@@ -71,11 +71,7 @@ func runBrowserWait(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	approvalTimeout, err := browserApprovalTimeout(inv)
-	if err != nil {
-		return nil, err
-	}
-	b, err := openBrowserCall(inv, browserLimit(browserWaitBudget(timeout, approvalTimeout)))
+	b, err := openBrowserCall(inv, browserLimit(timeout+browserWaitMargin))
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +95,6 @@ func runBrowserWait(inv *cli.Invocation) (any, error) {
 // untimed lane, as every call of b does (invokeIn).
 func (b *browserCall) wait(req *leapmuxv1.WaitForBrowserRequest) (*leapmuxv1.WaitForBrowserResponse, error) {
 	req.Target = b.target
-	req.ApprovalTimeoutMs = b.approvalTimeoutMs()
 	var resp leapmuxv1.WaitForBrowserResponse
 	if err := b.invoke(leapmuxv1connect.WorkerBrowserServiceWaitForBrowserProcedure, req, &resp); err != nil {
 		return nil, err

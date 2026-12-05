@@ -53,8 +53,6 @@ function renderToolbar(overrides: Partial<BrowserToolbarProps> = {}) {
     onToggleRecording: vi.fn(),
     windowEnabled: true,
     onToggleWindow: vi.fn(),
-    rawCdpEnabled: true,
-    onSetRawCdp: vi.fn<(allowed: boolean) => void>(),
     ...overrides,
   }
   render(() => <BrowserToolbar {...props} />)
@@ -253,8 +251,6 @@ describe('BrowserToolbar', () => {
         onToggleRecording={vi.fn()}
         windowEnabled
         onToggleWindow={vi.fn()}
-        rawCdpEnabled
-        onSetRawCdp={vi.fn()}
       />
     ))
     return {
@@ -681,41 +677,6 @@ describe('BrowserToolbar', () => {
       const button = screen.getByTestId('browser-window')
       expect(screen.getByTestId('browser-url').compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(button.compareDocumentPosition(screen.getByTestId('browser-page-menu-trigger')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    })
-  })
-
-  describe('allow raw CDP', () => {
-    // An agent's CDP client attaches while the agent controls the tab, so the
-    // user allows it then too.
-    it('allows raw CDP while an agent controls the tab', () => {
-      const props = renderToolbar({ disabled: true })
-      openMenu('browser-more-menu-trigger')
-      const item = screen.getByTestId('browser-allow-raw-cdp')
-      expect(item).toHaveAttribute('role', 'menuitemcheckbox')
-      expect(item).toHaveAttribute('aria-checked', 'false')
-      expect(item).toBeEnabled()
-      fireEvent.click(item)
-      expect(props.onSetRawCdp).toHaveBeenCalledExactlyOnceWith(true)
-    })
-
-    it('shows the state\'s allowance and turns it off', () => {
-      const props = renderToolbar({
-        state: state({ rawCdpAllowed: true }),
-      })
-      openMenu('browser-more-menu-trigger')
-      const item = screen.getByTestId('browser-allow-raw-cdp')
-      expect(item).toHaveAttribute('aria-checked', 'true')
-      fireEvent.click(item)
-      expect(props.onSetRawCdp).toHaveBeenCalledExactlyOnceWith(false)
-    })
-
-    it('cannot change while it is not enabled', () => {
-      const props = renderToolbar({ rawCdpEnabled: false })
-      openMenu('browser-more-menu-trigger')
-      const item = screen.getByTestId('browser-allow-raw-cdp')
-      expect(item).toBeDisabled()
-      fireEvent.click(item)
-      expect(props.onSetRawCdp).not.toHaveBeenCalled()
     })
   })
 

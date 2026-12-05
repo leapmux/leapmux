@@ -155,10 +155,7 @@ func (s *Session) NetworkList(pageID, caller string, q *leapmuxv1.BrowserNetwork
 
 // NetworkGet reads one request of a page, with its headers and, when asked,
 // its bodies. The values of the secret headers are redacted for every caller.
-// For an agent, a request that the page sent while the user controlled the
-// tab, or just after a hand-back, is withheld: no body, and every header
-// value redacted.
-func (s *Session) NetworkGet(ctx context.Context, pageID, caller string, q *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, *leapmuxv1.BrowserTargetInfo, error) {
+func (s *Session) NetworkGet(ctx context.Context, pageID string, q *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, *leapmuxv1.BrowserTargetInfo, error) {
 	var target *leapmuxv1.BrowserTargetInfo
 	maxBytes, err := limitOf(q.GetMaxBodyBytes(), defaultBodyBytes, maxBodyBytes, "max_body_bytes")
 	if err != nil {
@@ -178,16 +175,15 @@ func (s *Session) NetworkGet(ctx context.Context, pageID, caller string, q *leap
 		s.mu.Unlock()
 		return nil, target, &NotFoundError{Message: fmt.Sprintf("the page has no request %s; list them with `leapmux browser network`", q.GetRequestId())}
 	}
-	withheld := n.withheld && caller != UserCaller
+
 	out := &leapmuxv1.BrowserNetworkGetResult{
 		Entry:           cloneNetworkEntry(n.entry),
-		RequestHeaders:  headerList(n.requestHeaders, withheld),
-		ResponseHeaders: headerList(n.responseHeaders, withheld),
-		Withheld:        withheld,
+		RequestHeaders:  headerList(n.requestHeaders),
+		ResponseHeaders: headerList(n.responseHeaders),
 	}
 	sessionID, hasPostData, finished := n.sessionID, n.hasPostData, n.finished
 	s.mu.Unlock()
-	if withheld || !q.GetIncludeBodies() {
+	if !q.GetIncludeBodies() {
 		return out, target, nil
 	}
 	if hasPostData {
@@ -214,12 +210,11 @@ func capBody(data []byte, maxBytes int, truncated bool) ([]byte, bool) {
 	return data, truncated
 }
 
-// headerList sorts headers by name and redacts the secret ones, or every
-// value when withheld.
-func headerList(headers map[string]string, withheld bool) []*leapmuxv1.BrowserHeader {
+// headerList sorts headers by name and redacts the values of secret headers.
+func headerList(headers map[string]string) []*leapmuxv1.BrowserHeader {
 	out := make([]*leapmuxv1.BrowserHeader, 0, len(headers))
 	for name, value := range headers {
-		if withheld || secretHeaders[strings.ToLower(name)] {
+		if secretHeaders[strings.ToLower(name)] {
 			value = redactedValue
 		}
 		out = append(out, &leapmuxv1.BrowserHeader{Name: name, Value: value})
@@ -234,22 +229,19 @@ const elementVisibilityJS = `function isVisible(element) {
 	return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.visibility !== 'collapse' && style.display !== 'none';
 }`
 
-// readFn reads one field of an element. It also reports whether the element
-// is a password field (password.go), whose value an agent never reads.
+// readFn reads one field of an element.
 const readFn = `function(field, attribute) {
-	` + passwordFieldJS + `
 	` + elementVisibilityJS + `
 	` + elementDisabledJS + `
 	const e = this;
-	const password = isPasswordField(e);
 	switch (field) {
 	case 'text':
-		return {value: e.innerText ?? e.textContent ?? '', present: true, password};
+		return {value: e.innerText ?? e.textContent ?? '', present: true};
 	case 'value':
 		if (!('value' in e)) return {error: 'no-value'};
-		return {value: String(e.value), present: true, password};
+		return {value: String(e.value), present: true};
 	case 'attribute':
-		return {value: e.getAttribute(attribute) ?? '', present: e.hasAttribute(attribute), password};
+		return {value: e.getAttribute(attribute) ?? '', present: e.hasAttribute(attribute)};
 	case 'visible':
 		return {value: String(isVisible(e)), present: true};
 	case 'enabled':
@@ -262,16 +254,13 @@ const readFn = `function(field, attribute) {
 }`
 
 type readOutcome struct {
-	Value    string `json:"value"`
-	Present  bool   `json:"present"`
-	Password bool   `json:"password"`
-	Error    string `json:"error"`
+	Value   string `json:"value"`
+	Present bool   `json:"present"`
+	Error   string `json:"error"`
 }
 
-// Read reads one field of an element, or the page's selected text. An agent
-// never reads the value of a password field, by the VALUE field or by its
-// value attribute.
-func (s *Session) Read(ctx context.Context, actor Actor, pageID string, q *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, *leapmuxv1.BrowserTargetInfo, error) {
+// Read reads one field of an element or the page's selected text.
+func (s *Session) Read(ctx context.Context, pageID string, q *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, *leapmuxv1.BrowserTargetInfo, error) {
 	var target *leapmuxv1.BrowserTargetInfo
 	field := q.GetField()
 	if field == leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_UNSPECIFIED {
@@ -321,10 +310,6 @@ func (s *Session) Read(ctx context.Context, actor Actor, pageID string, q *leapm
 		return nil, target, &ActionError{Message: "the element has no value; read its text instead"}
 	default:
 		return nil, target, &ArgumentError{Message: fmt.Sprintf("the field %s cannot be read", field)}
-	}
-	if !actor.User && out.Password && (field == leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE ||
-		(field == leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE && strings.EqualFold(q.GetAttribute(), "value"))) {
-		return nil, target, &RefusedError{Message: msgPasswordWithheld}
 	}
 	return &leapmuxv1.BrowserReadResult{Value: out.Value, Present: out.Present}, target, nil
 }

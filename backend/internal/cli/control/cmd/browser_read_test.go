@@ -226,7 +226,7 @@ func TestBrowserDownloadsSave_CopiesTheDownloadUnderTheRepositoryTmpDirectory(t 
 		assert.Equal(t, wantOffset, reads[i].GetOffset())
 	}
 	for _, call := range w.recorded(leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure) {
-		assert.Greater(t, call.deadline, browserReadBudget(browserDefaultApprovalTimeout).deadline()-15*time.Second, "each read has a deadline of its own")
+		assert.Greater(t, call.deadline, defaultInnerRPCTimeout-15*time.Second, "each read has a deadline of its own")
 	}
 
 	second := runControl(t, "browser", "downloads", "--save", "d1complete000000").Data(t)
@@ -328,7 +328,6 @@ func TestBrowserDownloads_RefusesAnInvalidCommandLine(t *testing.T) {
 		{[]string{"--out", "x.pdf"}, "--out needs --save"},
 		{[]string{"--save", " "}, "--save is empty"},
 		{[]string{"--save", "d1complete000000", "--out", " "}, "--out is empty"},
-		{[]string{"--approval-timeout", "0s"}, "--approval-timeout must be from 1ms to 10m0s"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			w := &fakeBrowserWorker{}
@@ -419,8 +418,6 @@ func TestBrowserReadLeaves_RefuseAnInvalidCommandLine(t *testing.T) {
 		{[]string{"network", "show", "1000.5", "--max-body-bytes", "10"}, "--max-body-bytes needs --bodies"},
 		{[]string{"network", "show", "1000.5", "--bodies", "--out-dir", " "}, "--out-dir is empty"},
 		{[]string{"network", "show", "1000.5", "--bodies", "--max-body-bytes", "-1"}, "--max-body-bytes must be 0 or more"},
-		{[]string{"cdp", "--approval-timeout", "11m"}, "--approval-timeout must be from 1ms to 10m0s"},
-		{[]string{"record", "list", "--approval-timeout", "0s"}, "--approval-timeout must be from 1ms to 10m0s"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			w := &fakeBrowserWorker{}
@@ -653,7 +650,6 @@ func TestBrowserNetworkShow_PrintsTheRequestHeadersAndBodies(t *testing.T) {
 				Entry:          &leapmuxv1.BrowserNetworkEntry{RequestId: "1000.5", Method: "POST", Url: "http://localhost:5173/api", Status: 201, DurationMs: 4, EncodedBytes: 11},
 				RequestHeaders: []*leapmuxv1.BrowserHeader{{Name: "X-Note", Value: "a\nb"}},
 				BodyTruncated:  true,
-				Withheld:       true,
 			}
 			// The Worker reads the bodies only when the request asks for them.
 			if req.GetNetworkGet().GetIncludeBodies() {
@@ -667,22 +663,20 @@ func TestBrowserNetworkShow_PrintsTheRequestHeadersAndBodies(t *testing.T) {
 	o := runControlText(t, "browser", "network", "show", "1000.5", "--bodies", "--out-dir", outDir)
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
 	lines := strings.Split(strings.TrimRight(o.Stdout, "\n"), "\n")
-	require.Len(t, lines, 7, o.Stdout)
+	require.Len(t, lines, 6, o.Stdout)
 	assert.Equal(t, "[tab browser0 page p1 http://localhost:5173/]", lines[0])
 	assert.Equal(t, "1000.5 POST 201 http://localhost:5173/api (4 ms, 11 bytes)", lines[1])
-	assert.Equal(t, "withheld: the page sent this request while the user controlled the browser tab", lines[2])
-	assert.Equal(t, "request headers:", lines[3], "an empty group of headers prints no title")
-	assert.True(t, strings.HasPrefix(lines[4], "  X-Note: a"), lines[4])
-	require.True(t, strings.HasPrefix(lines[5], "request body: "+outDir), lines[5])
-	assert.True(t, strings.HasSuffix(lines[5], "-1000.5-request.body (truncated)"), lines[5])
-	require.True(t, strings.HasPrefix(lines[6], "response body: "+outDir), lines[6])
-	assert.True(t, strings.HasSuffix(lines[6], "-1000.5-response.body (truncated)"), lines[6])
-	requestBody, err := os.ReadFile(strings.TrimSuffix(strings.TrimPrefix(lines[5], "request body: "), " (truncated)"))
+	assert.Equal(t, "request headers:", lines[2], "an empty group of headers prints no title")
+	assert.True(t, strings.HasPrefix(lines[3], "  X-Note: a"), lines[3])
+	require.True(t, strings.HasPrefix(lines[4], "request body: "+outDir), lines[4])
+	assert.True(t, strings.HasSuffix(lines[4], "-1000.5-request.body (truncated)"), lines[4])
+	require.True(t, strings.HasPrefix(lines[5], "response body: "+outDir), lines[5])
+	assert.True(t, strings.HasSuffix(lines[5], "-1000.5-response.body (truncated)"), lines[5])
+	requestBody, err := os.ReadFile(strings.TrimSuffix(strings.TrimPrefix(lines[4], "request body: "), " (truncated)"))
 	require.NoError(t, err)
 	assert.Equal(t, `{"q":1}`, string(requestBody))
 
 	data := runControl(t, "browser", "network", "show", "1000.5").Data(t)
-	assert.Equal(t, true, data["withheld"])
 	assert.Equal(t, true, data["body_truncated"])
 	assert.NotContains(t, data, "request_body_path", "without --bodies, no body is written")
 	assert.NotContains(t, data, "response_body_path")

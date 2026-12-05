@@ -74,23 +74,21 @@ func TestBrowserHandoff_WaitsUntilTheUserHandsTheTabBack(t *testing.T) {
 	waits := recordedWaits(t, w)
 	require.Len(t, waits, 1)
 	requireProtoEqual(t, &leapmuxv1.WaitForBrowserRequest{
-		Target:            &leapmuxv1.BrowserTarget{TabId: testBrowserTabID},
-		TimeoutMs:         120000,
-		Condition:         &leapmuxv1.WaitForBrowserRequest_AgentControl{AgentControl: true},
-		ApprovalTimeoutMs: 60000,
+		Target:    &leapmuxv1.BrowserTarget{TabId: testBrowserTabID},
+		TimeoutMs: 120000,
+		Condition: &leapmuxv1.WaitForBrowserRequest_AgentControl{AgentControl: true},
 	}, waits[0])
 
-	data := runControl(t, "browser", "handoff", "Sign in", "--wait", "--timeout", "90s", "--approval-timeout", "17s").Data(t)
+	data := runControl(t, "browser", "handoff", "Sign in", "--wait", "--timeout", "90s").Data(t)
 	assert.Equal(t, true, data["waited"])
 	assert.Equal(t, float64(12), data["elapsed_ms"])
 	waits = recordedWaits(t, w)
 	require.Len(t, waits, 2)
 	assert.Equal(t, int32(90000), waits[1].GetTimeoutMs())
-	assert.Equal(t, int32(17000), waits[1].GetApprovalTimeoutMs())
 	acts := w.recorded(leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure)
 	require.Len(t, acts, 2)
-	firstCall := decodeCall(t, acts[1], &leapmuxv1.ActOnBrowserRequest{}).(*leapmuxv1.ActOnBrowserRequest)
-	assert.Equal(t, int32(17000), firstCall.GetApprovalTimeoutMs())
+	handoff := decodeCall(t, acts[1], &leapmuxv1.ActOnBrowserRequest{}).(*leapmuxv1.ActOnBrowserRequest)
+	assert.Equal(t, "Sign in", handoff.GetHandoff().GetMessage())
 }
 
 // A user who does not hand the tab back within --timeout ends the command
@@ -135,8 +133,6 @@ func TestBrowserHandoff_RefusesAnInvalidCommandLineBeforeTheHandoff(t *testing.T
 		{[]string{"Sign in", "--wait", "--timeout", "2m1s"}, "--timeout must be from 1ms to 2m0s"},
 		{[]string{"Sign in", "--wait", "--timeout", "0s"}, "--timeout must be from 1ms to 2m0s"},
 		{[]string{"Sign in", "--wait", "--timeout", "500us"}, "--timeout must be from 1ms to 2m0s"},
-		{[]string{"Sign in", "--approval-timeout", "11m"}, "--approval-timeout must be from 1ms to 10m0s"},
-		{[]string{"Sign in", "--wait", "--approval-timeout", "0s"}, "--approval-timeout must be from 1ms to 10m0s"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			w := &fakeBrowserWorker{}
@@ -347,7 +343,6 @@ func TestBrowserActionLeaves_RefuseAnInvalidCommandLine(t *testing.T) {
 		{[]string{"page", "close", ""}, "the page is empty"},
 		{[]string{"upload", "e11", " "}, "a path is empty"},
 		{[]string{"upload", "e11", "/srv/a.png", ""}, "a path is empty"},
-		{[]string{"dialog", "dismiss", "--approval-timeout", "10m1s"}, "--approval-timeout must be from 1ms to 10m0s"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			w := &fakeBrowserWorker{}

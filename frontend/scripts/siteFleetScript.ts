@@ -258,13 +258,6 @@ export const BROWSER_TAB_TURN = {
  * The turn of the approval banner screenshot, after BROWSER_TAB_TURN. The Worker asks first (the agent policy Ask), so
  * the agent's next browser command, a snapshot, waits until the user answers in the Browser tab.
  */
-export const BROWSER_APPROVAL_TURN = {
-  prompt: 'Read the settings form again before you change the billing email.',
-  callId: 'call_browser_reread',
-  answer: 'The form still shows `billing@acme.dev` as the billing email, so I can change it now.',
-  marker: 'so I can change it now',
-} as const
-
 const SAVE_BUTTON_LOCATION = `${SAVE_BUTTON_SOURCE.file}:${SAVE_BUTTON_SOURCE.line}`
 
 const UPDATED_BILLING_EMAIL = 'accounts@acme.dev'
@@ -288,13 +281,12 @@ export const BROWSER_PICK_TURN = {
 } as const
 
 /**
- * Match the pick and approval before the page-opening turn. Later requests
+ * Match the pick before the page-opening turn. Later requests
  * include the page-opening turn in their history. Each tool result rule
  * precedes the rule for the prompt that started the tool call.
  */
 export function browserTabRules(): MockModelRule[] {
   const tail = escapeRegExp(BROWSER_TAB_PROMPT_TAIL)
-  const approvalPrompt = escapeRegExp(BROWSER_APPROVAL_TURN.prompt)
   const workflowPrompt = [
     escapeRegExp(BROWSER_WORKFLOW_PROMPT_START),
     escapeRegExp(BROWSER_WORKFLOW_PROMPT_END),
@@ -334,23 +326,6 @@ export function browserTabRules(): MockModelRule[] {
         stream: { chunkChars: 10, delayMs: 100 },
         toolCalls: [
           bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_PICK_TURN.readCallId, `rg -n '<form|id="email"|type="submit"' settings.html`),
-        ],
-      },
-    },
-    {
-      name: 'browser-approval-result',
-      when: toolResult([approvalPrompt], BROWSER_APPROVAL_TURN.callId),
-      respond: { text: BROWSER_APPROVAL_TURN.answer },
-    },
-    {
-      name: 'browser-approval-read',
-      when: {
-        user: approvalPrompt,
-      },
-      respond: {
-        text: 'I will read the form again.',
-        toolCalls: [
-          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_APPROVAL_TURN.callId, 'leapmux browser snapshot -i'),
         ],
       },
     },

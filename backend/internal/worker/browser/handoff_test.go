@@ -77,16 +77,11 @@ func TestHandoffGivesControlToTheUser(t *testing.T) {
 	_, err = f.s.Act(t.Context(), agent, handoffRequest("again"), ActionOptions{})
 	requireActionRefused(t, err, msgUserControls)
 
-	// Taking control again keeps the request; the hand-back clears it and
-	// opens the window in which the user's requests stay withheld.
+	// Taking control again keeps the request. Handing back clears it.
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 	assert.NotNil(t, f.s.State().GetHandoff())
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 	assert.Nil(t, f.s.State().GetHandoff())
-	f.s.mu.Lock()
-	withheld := f.s.withheldLocked()
-	f.s.mu.Unlock()
-	assert.True(t, withheld, "a request right after the hand-back stays the user's")
 }
 
 func TestHandoffRefusals(t *testing.T) {
@@ -103,7 +98,8 @@ func TestHandoffRefusals(t *testing.T) {
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 
 	_, err = f.s.Act(t.Context(), Actor{AgentTabID: "other-agent"}, handoffRequest("Sign in"), ActionOptions{})
-	requireActionRefused(t, err, msgOtherAgent)
+	require.NoError(t, err, "another agent can hand off an explicitly targeted tab")
+	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 	_, err = f.s.Act(t.Context(), Actor{User: true}, handoffRequest("Sign in"), ActionOptions{})
 	requireActionRefused(t, err, msgTakeControl)
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
@@ -111,19 +107,6 @@ func TestHandoffRefusals(t *testing.T) {
 	var argErr *ArgumentError
 	require.ErrorAs(t, err, &argErr, "a user takes control; a user hands nothing off")
 	assert.Nil(t, f.s.State().GetHandoff())
-}
-
-func TestHandoffWithdrawsTheWaitingApprovals(t *testing.T) {
-	t.Parallel()
-	f := newTrustFixture(t, nil)
-	f.goTo("https://example.test/")
-	done := f.actAsync(t.Context(), f.agent, evalRequest("'waiting'", 0))
-	f.nextApproval()
-	_, err := f.s.Act(t.Context(), f.agent, handoffRequest("Sign in, then hand back."), ActionOptions{})
-	require.NoError(t, err, "a hand-off does not wait for an approval")
-	requireActionRefused(t, f.result(done), msgUserTookControl)
-	assert.Empty(t, f.s.State().GetApprovals())
-	assert.False(t, f.wasEvaluated("'waiting'"))
 }
 
 func TestPasswordRuleInGo(t *testing.T) {

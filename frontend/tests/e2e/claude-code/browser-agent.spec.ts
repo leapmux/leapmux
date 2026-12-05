@@ -25,7 +25,7 @@ import { nativeToolResult } from '../helpers/nativeToolResult'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { newProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { sendMessage, tabById, waitForAgentIdle, waitForAgentStarted } from '../helpers/ui'
-import { agentBanner, CLAUDE, exitLine, openBypassAgent, ownedBrowserTab, PRINT_EXIT, toolOutput } from './browserAgent'
+import { CLAUDE, exitLine, openBypassAgent, ownedBrowserTab, PRINT_EXIT, toolOutput } from './browserAgent'
 import { CLAUDE_AGENT } from './scenarios'
 
 const AGENT_TITLE = 'Form filler'
@@ -110,7 +110,7 @@ claudeTest.describe('an agent that uses a Browser tab', () => {
     await tabById(page, browserTab).click()
     const banner = browserPane(page, browserTab).getByTestId('browser-control-banner')
     await expect(banner).toHaveAttribute('data-controller', 'agent')
-    await expect(banner).toContainText(agentBanner(AGENT_TITLE))
+    await expect(banner).toContainText('Agents control this browser')
 
     const agentBorder = await banner.evaluate(element => getComputedStyle(element).borderColor)
     await takeControl(page, browserTab)
@@ -187,7 +187,7 @@ claudeTest.describe('an agent that uses a Browser tab', () => {
     expect(stale).toContain('run `leapmux browser snapshot` again')
   })
 
-  claudeTest('refuses an agent that neither opened the tab nor is bound to it', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript, testPages }) => {
+  claudeTest('lets another agent control an explicitly addressed browser tab', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript, testPages }) => {
     const { hubUrl, adminToken, workerId } = leapmuxServer
     const server = { hubUrl, adminToken, workerId }
     const { workspaceId } = authenticatedEmptyWorkspace
@@ -212,20 +212,19 @@ claudeTest.describe('an agent that uses a Browser tab', () => {
 
     await tabById(page, other.agentId).click()
     await waitForAgentStarted(page)
-    const refused = await modelScript.queue(
+    const clicked = await modelScript.queue(
       {
         toolCalls: [
           bashToolCall(CLAUDE, 'other', `leapmux browser click css=button --tab ${browserTab} 2>&1; ${PRINT_EXIT}`),
         ],
       },
-      { text: 'The tab belongs to another agent.' },
+      { text: 'The form is saved.' },
     )
     await sendMessage(page, modelScript.prompt('Click the first button of the form.'))
-    await modelScript.waitForSteps(refused + 2)
+    await modelScript.waitForSteps(clicked + 2)
     await waitForAgentIdle(page)
-    const refusal = await toolOutput(modelScript, refused + 1, 'other')
-    expect(refusal).toContain(exitLine(5))
-    expect(refusal).toContain('this browser tab belongs to another agent; ask the user to bind it to you')
+    expect(await toolOutput(modelScript, clicked + 1, 'other')).toContain(exitLine(0))
+    expect(await browserElementText(cli, browserTab, 'region', 'Status')).toBe('Saved')
   })
 
   claudeTest('uploads files with the same name and runs a script of commands', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript, testPages }) => {

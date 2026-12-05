@@ -8,7 +8,7 @@ import type { PickSend } from './BrowserPickPopover'
 import type { BrowserFrameDelivery, BrowserStreamHandle, BrowserViewSize } from './browserStream'
 import type { BrowserAction } from './BrowserToolbar'
 import type { BrowserViewportGeometry } from './BrowserViewport'
-import type { BrowserApprovalDecision, BrowserDevServer, BrowserDialog as BrowserDialogState, BrowserDownload, BrowserFileChooser, BrowserPage, BrowserPick, BrowserRecording, BrowserRect, BrowserSelectPopup as BrowserSelectPopupState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserDevServer, BrowserDialog as BrowserDialogState, BrowserDownload, BrowserFileChooser, BrowserPage, BrowserPick, BrowserRecording, BrowserRect, BrowserSelectPopup as BrowserSelectPopupState } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { Tab } from '~/stores/tab.types'
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { workerBrowser } from '~/api/workerRpc'
@@ -23,7 +23,6 @@ import { registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { BrowserActivityPanel } from './BrowserActivityPanel'
-import { BrowserApprovalBanner } from './BrowserApprovalBanner'
 import { BrowserBindMenu, browserBindSuggestions, servingAgent } from './BrowserBindMenu'
 import { browserActorLabel, BrowserControlBanner } from './BrowserControlBanner'
 import { BrowserDialog } from './BrowserDialog'
@@ -130,9 +129,7 @@ interface OpenPick {
  * binds the tab to the chosen agent and puts the pick in that agent's input
  * queue.
  *
- * Above the control banner, each approval that waits for the user shows with
- * its answers, outside the page area. The toolbar opens the activity drawer,
- * starts and stops a recording, and saves a download. The recording player
+ * The toolbar opens the activity drawer, toggles recording, and saves downloads. The recording player
  * replaces the live page until it closes, and the pane closes it when the tab
  * leaves the screen.
  */
@@ -284,7 +281,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       untrack(readDownloads)
   }))
 
-  // --- Recording, approvals, and the hand-off ---
+  // --- Recording and handoff ---
 
   // The network Worker that the status message reports offline, by the name
   // that this client knows; the Worker states it by id.
@@ -359,14 +356,10 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       .finally(() => setWindowBusy(false))
   }
 
-  /** The name of an agent or terminal tab, for the approvals, the hand-off, and the log. */
+  /** The name of an agent or terminal tab, for the handoff and activity log. */
   const nameOfTab = (tabId: string) => tabId
     ? browserActorLabel(props.resolveTab(tabId))
     : undefined
-
-  const answerApproval = async (approvalId: string, decision: BrowserApprovalDecision): Promise<void> => {
-    await workerBrowser.answerBrowserApproval(props.workerId, { tabId: props.tabId, approvalId, decision })
-  }
 
   const handoff = (): BrowserHandoffRequest | undefined => {
     const current = state()?.handoff
@@ -455,15 +448,6 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
         : 'Cannot hand the browser back', err))
       .finally(() => setControlBusy(false))
   }
-
-  /** Allow or forbid raw CDP for the tab. The state that the stream sends shows the result. */
-  const setRawCdp = (allowed: boolean) => {
-    void workerBrowser.setBrowserRawCdp(props.workerId, { tabId: props.tabId, allowed })
-      .catch(err => showWarnToast(allowed
-        ? 'Cannot allow raw CDP for this browser'
-        : 'Cannot turn off raw CDP for this browser', err))
-  }
-  const rawCdpEnabled = () => !props.archived && props.workerId !== '' && state() !== undefined
 
   /** Open the active page in the system's browser, when the shell can. */
   const openInSystemBrowser = () => {
@@ -787,8 +771,6 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     && state()?.status === BrowserSessionStatus.READY
     && activePage()?.url === BLANK_PAGE_URL
 
-  const agentName = () => nameOfTab(props.ownerTabId) ?? nameOfTab(props.boundAgentId)
-
   const dialog = createMemo(() => state()?.dialog, undefined, { equals: sameDialog })
   // The user answers through a modal, which only a tab on screen may show; an
   // agent's dialog is one line that any pane may state.
@@ -840,8 +822,6 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
           })
         }}
         onReloadSession={reopenStream}
-        rawCdpEnabled={rawCdpEnabled()}
-        onSetRawCdp={setRawCdp}
         onOpenInSystemBrowser={props.onOpenInSystemBrowser
           ? openInSystemBrowser
           : undefined}
@@ -873,19 +853,10 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
           </Show>
         )}
       />
-      <BrowserApprovalBanner
-        approvals={state()?.approvals ?? []}
-        agentName={nameOfTab}
-        disabledReason={props.archived
-          ? ARCHIVED_REASON
-          : undefined}
-        onAnswer={answerApproval}
-      />
       <BrowserControlBanner
         controller={controller()}
         picking={pickerActive()}
         windowShown={windowShown()}
-        agentName={agentName()}
         disabledReason={props.archived ? ARCHIVED_REASON : undefined}
         busy={controlBusy()}
         onTakeControl={() => setControl(BrowserController.USER)}
@@ -943,7 +914,6 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
             : undefined}
           restartNotice={browserStore.restartNotice(props.tabId)}
           onScreen={onScreen()}
-          persistentProfile={state()?.persistentProfile}
           networkWorkerName={networkWorkerName()}
           onCheckAgain={() => {
             void workerBrowserInfoStore.fetchBrowserInfo(props.workerId, { force: true })

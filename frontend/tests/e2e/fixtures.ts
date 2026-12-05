@@ -7,17 +7,14 @@ import type { AgentWorkspaceFixture, WorkspaceFixture } from './helpers/workspac
 import { writeFileSync } from 'node:fs'
 import { basename, relative } from 'node:path'
 import { test as base } from '@playwright/test'
-import { WorkerBrowserAgentPolicy } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { isResizeObserverLoopError } from '~/lib/ignorableErrorEvents'
 import {
   closeTestChannels,
-  deleteAllBrowserProfilesViaAPI,
   deleteAllWorkspacesViaAPI,
   elevateSessionViaAPI,
   openPinnedModeAgentViaAPI,
   resetAllUserSettingsViaAPI,
   resetHubSettingsViaAPI,
-  setWorkerBrowserPolicyViaAPI,
   TEST_ADMIN_PASSWORD,
 } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
@@ -356,12 +353,7 @@ export const test = base.extend<
         deleteAllWorkspacesViaAPI(hubUrl, adminToken),
         resetAllUserSettingsViaAPI(hubUrl, adminToken),
         resetHubSettingsViaAPI(hubUrl, adminToken, { baseline: baselineHubSettings, password: TEST_ADMIN_PASSWORD }),
-        // The Worker keeps its agent policy in its data directory, so a spec that sets ASK or OFF and then fails would
-        // change every later spec of the shard.
-        setWorkerBrowserPolicyViaAPI(leapmuxServer, WorkerBrowserAgentPolicy.ON),
       ])
-      // After the workspaces close, which closes the tabs that use a profile.
-      await deleteAllBrowserProfilesViaAPI(leapmuxServer)
       await use()
     },
     { auto: true },

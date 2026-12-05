@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -20,18 +19,17 @@ import (
 	"golang.org/x/net/proxy"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
-	"github.com/leapmux/leapmux/util/procutil"
 )
 
 func TestStrayTrafficReportJudgesWhatTheProxySaw(t *testing.T) {
 	t.Parallel()
 	const page = "localhost:4100"
 	for _, tc := range []struct {
-		name    string
-		seen    []string
-		allowed []string
-		stray   []string
-		err     []string
+		name string
+		seen []string
+
+		stray []string
+		err   []string
 	}{
 		{name: "only the page", seen: []string{page, page}},
 		{
@@ -48,24 +46,10 @@ func TestStrayTrafficReportJudgesWhatTheProxySaw(t *testing.T) {
 			stray: []string{"www.google.com:443"},
 			err:   []string{"connected by itself to www.google.com:443"},
 		},
-		{
-			name: "a profile's background hosts, on any port and in any case",
-			seen: []string{page, "accounts.google.com:443", "WWW.Google.com:443", "clients2.google.com:80"}, allowed: ProfileBackgroundHosts,
-		},
-		{
-			name: "a profile's own request to a host that is not allowed",
-			seen: []string{page, "www.gstatic.com:443", "evil.example:443", "accounts.google.com.evil.example:443"}, allowed: ProfileBackgroundHosts,
-			stray: []string{"evil.example:443", "accounts.google.com.evil.example:443"},
-			err:   []string{"evil.example:443, accounts.google.com.evil.example:443"},
-		},
-		{
-			name: "allowed hosts without the page", seen: []string{"www.gstatic.com:443"}, allowed: ProfileBackgroundHosts,
-			err: []string{"did not go through the egress proxy", page},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			report := StrayTrafficReport{Page: page, Seen: tc.seen, Allowed: tc.allowed}
+			report := StrayTrafficReport{Page: page, Seen: tc.seen}
 			assert.Equal(t, tc.stray, report.Stray())
 			if len(tc.err) == 0 {
 				assert.NoError(t, report.Err())
@@ -328,52 +312,4 @@ func TestManagerCheckStrayTrafficEndsWhenTheContextEndsDuringTheIdleWindow(t *te
 		t.Fatal("the check ignored the end of its context")
 	}
 	assert.Empty(t, f.m.allSessions(), "the check closes its session")
-}
-
-// The profile check removes its profile when the check fails too, after its
-// session stopped the profile's browser.
-func TestManagerCheckProfileStrayTrafficRemovesItsProfileWhenItFails(t *testing.T) {
-	t.Parallel()
-	f := newManagerFixture(t, fakeBehavior{}, nil, nil)
-	ctx, cancel := context.WithCancelCause(t.Context())
-	defer cancel(nil)
-	done := make(chan error, 1)
-	go func() {
-		_, err := f.m.CheckProfileStrayTraffic(ctx, StrayTrafficWindow)
-		done <- err
-	}()
-	// The fake browser never shows the check's title, so the check waits for
-	// it until its context ends.
-	eventually(t, "the check to wait for the title", func() bool {
-		for _, s := range f.m.allSessions() {
-			s.mu.Lock()
-			waiting := len(s.subscribers) > 0
-			s.mu.Unlock()
-			if waiting {
-				return true
-			}
-		}
-		return false
-	})
-	names, err := f.m.ListProfiles()
-	require.NoError(t, err)
-	require.Len(t, names, 1, "the check runs in a profile of its own")
-	assert.True(t, strings.HasPrefix(names[0], "stray-"), names[0])
-	runs := f.runs()
-	require.Len(t, runs, 1, "only the profile's browser starts")
-	assert.Equal(t, filepath.Join(ProfilesDir(f.dataDir), names[0]), flagValue(runs[0].Args, "user-data-dir"))
-
-	stop := errors.New("the operator stopped the check")
-	cancel(stop)
-	select {
-	case err := <-done:
-		require.ErrorIs(t, err, stop)
-	case <-time.After(30 * time.Second):
-		t.Fatal("the check ignored the end of its context")
-	}
-	assert.Empty(t, f.m.allSessions(), "the check closes its session")
-	assert.Empty(t, f.m.BrowserPIDs(), "the close stops the profile's browser")
-	assert.Empty(t, mustList(t, f.m), "the check removes its profile")
-	assert.NoDirExists(t, filepath.Join(ProfilesDir(f.dataDir), names[0]))
-	eventually(t, "the profile's browser to exit", func() bool { return !procutil.ProcessRuns(runs[0].PID) })
 }

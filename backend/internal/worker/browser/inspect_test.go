@@ -160,7 +160,7 @@ func TestSessionNetworkGetReadsTheBodiesOnTheSessionThatSawTheRequest(t *testing
 		t.Helper()
 		var got *leapmuxv1.BrowserNetworkGetResult
 		eventually(t, "the request", func() bool {
-			res, _, err := s.NetworkGet(t.Context(), "p1", UserCaller, q)
+			res, _, err := s.NetworkGet(t.Context(), "p1", q)
 			got = res
 			return err == nil
 		})
@@ -227,11 +227,8 @@ func TestHeaderListRedactsTheSecretHeadersInAnyCase(t *testing.T) {
 		{Name: "Proxy-Authorization", Value: redactedValue},
 		{Name: "X-Api-Key", Value: "visible"},
 		{Name: "set-cookie", Value: redactedValue},
-	}, headerList(headers, false))
-	for _, h := range headerList(headers, true) {
-		assert.Equal(t, redactedValue, h.GetValue(), "a withheld request redacts %s", h.GetName())
-	}
-	assert.Empty(t, headerList(nil, false))
+	}, headerList(headers))
+	assert.Empty(t, headerList(nil))
 }
 
 // The fake answers the element reads of Read: every ref resolves, and each
@@ -252,7 +249,7 @@ func answerReads(f *sessionFixture, outcome func(field, attribute string) map[st
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		if !strings.Contains(p.FunctionDeclaration, "isPasswordField") || len(p.Arguments) != 2 {
+		if !strings.HasPrefix(p.FunctionDeclaration, "function(field, attribute)") || len(p.Arguments) != 2 {
 			return nil, errors.New("not a read")
 		}
 		var field, attribute string
@@ -281,7 +278,7 @@ func TestReadRefusesAnIncompleteQueryBeforeItOpens(t *testing.T) {
 		"a text with no ref":        {Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_TEXT},
 		"a box with no ref":         {Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_BOX},
 	} {
-		_, _, err := s.Read(t.Context(), Actor{User: true}, "", q)
+		_, _, err := s.Read(t.Context(), "", q)
 		var argErr *ArgumentError
 		require.ErrorAs(t, err, &argErr, name)
 	}
@@ -296,17 +293,17 @@ func TestReadAsksTheElementForTheFieldByName(t *testing.T) {
 	args := answerReads(f, func(field, attribute string) map[string]any {
 		switch {
 		case field == "attribute" && attribute == "data-state":
-			return map[string]any{"value": "", "present": false, "password": false}
+			return map[string]any{"value": "", "present": false}
 		case field == "checked":
 			return map[string]any{"value": "true", "present": true}
 		default:
-			return map[string]any{"value": "Hello", "present": true, "password": false}
+			return map[string]any{"value": "Hello", "present": true}
 		}
 	})
 	ref := assignRef(t, s, "button", "Hello", 31)
 	read := func(field leapmuxv1.BrowserReadField, attribute string) *leapmuxv1.BrowserReadResult {
 		t.Helper()
-		res, _, err := s.Read(t.Context(), Actor{AgentTabID: "agent-tab"}, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: field, Attribute: attribute})
+		res, _, err := s.Read(t.Context(), "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: field, Attribute: attribute})
 		require.NoError(t, err, "%s", field)
 		return res
 	}
@@ -317,45 +314,6 @@ func TestReadAsksTheElementForTheFieldByName(t *testing.T) {
 	assert.False(t, absent.GetPresent(), "an absent attribute reads as absent")
 	assert.Equal(t, "true", read(leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_CHECKED, "").GetValue())
 	assert.Equal(t, [][2]string{{"text", ""}, {"attribute", "data-state"}, {"checked", ""}}, args(), "the field goes to the element in lowercase")
-}
-
-// An agent never reads the value of a password field, but its text and its
-// other attributes are no secret.
-func TestReadOfAPasswordFieldWithholdsOnlyItsValueFromAnAgent(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	s := f.session("tab-read-password", "")
-	f.open(s)
-	answerReads(f, func(field, attribute string) map[string]any {
-		return map[string]any{"value": "read:" + field + ":" + attribute, "present": true, "password": true}
-	})
-	ref := assignRef(t, s, "textbox", "Password", 32)
-	agent := Actor{AgentTabID: "agent-tab"}
-	read := func(actor Actor, field leapmuxv1.BrowserReadField, attribute string) (string, error) {
-		res, _, err := s.Read(t.Context(), actor, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: field, Attribute: attribute})
-		return res.GetValue(), err
-	}
-	var refused *RefusedError
-	_, err := read(agent, leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE, "")
-	require.ErrorAs(t, err, &refused)
-	assert.Equal(t, msgPasswordWithheld, refused.Message)
-	_, err = read(agent, leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE, "vAlUe")
-	require.ErrorAs(t, err, &refused, "the value attribute in any case")
-	for _, tc := range []struct {
-		field     leapmuxv1.BrowserReadField
-		attribute string
-		want      string
-	}{
-		{leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_TEXT, "", "read:text:"},
-		{leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE, "placeholder", "read:attribute:placeholder"},
-	} {
-		value, err := read(agent, tc.field, tc.attribute)
-		require.NoError(t, err, "%s %s", tc.field, tc.attribute)
-		assert.Equal(t, tc.want, value)
-	}
-	value, err := read(Actor{User: true}, leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE, "")
-	require.NoError(t, err, "the user reads the field")
-	assert.Equal(t, "read:value:", value)
 }
 
 func TestReadReportsAnElementWithoutAValueAndAFieldThatItCannotRead(t *testing.T) {
@@ -370,17 +328,17 @@ func TestReadReportsAnElementWithoutAValueAndAFieldThatItCannotRead(t *testing.T
 		return map[string]any{"error": "field"}
 	})
 	ref := assignRef(t, s, "link", "Docs", 33)
-	_, _, err := s.Read(t.Context(), Actor{User: true}, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE})
+	_, _, err := s.Read(t.Context(), "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE})
 	var actionErr *ActionError
 	require.ErrorAs(t, err, &actionErr)
 	assert.Contains(t, actionErr.Message, "has no value; read its text instead")
-	_, _, err = s.Read(t.Context(), Actor{User: true}, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VISIBLE})
+	_, _, err = s.Read(t.Context(), "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VISIBLE})
 	var argErr *ArgumentError
 	require.ErrorAs(t, err, &argErr)
 	assert.Contains(t, argErr.Message, "BROWSER_READ_FIELD_VISIBLE cannot be read")
 
 	f.server.hook("DOM.resolveNode", func(json.RawMessage) (any, error) { return nil, errors.New("No node with given id found") })
-	_, _, err = s.Read(t.Context(), Actor{User: true}, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_TEXT})
+	_, _, err = s.Read(t.Context(), "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_TEXT})
 	require.ErrorIs(t, err, ErrStaleRef, "a node that is gone makes the ref stale")
 }
 
@@ -397,7 +355,7 @@ func TestReadSelectionEvaluatesInLeapMuxsWorld(t *testing.T) {
 	f.server.hook("Runtime.evaluate", func(json.RawMessage) (any, error) {
 		return map[string]any{"result": map[string]any{"type": "string", "value": "chosen words"}}, nil
 	})
-	res, _, err := s.Read(t.Context(), Actor{AgentTabID: "agent-tab"}, "", &leapmuxv1.BrowserReadQuery{Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_SELECTION})
+	res, _, err := s.Read(t.Context(), "", &leapmuxv1.BrowserReadQuery{Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_SELECTION})
 	require.NoError(t, err)
 	assert.Equal(t, "chosen words", res.GetValue())
 	assert.True(t, res.GetPresent())
@@ -441,7 +399,7 @@ func TestReadBoxOfAnElement(t *testing.T) {
 	})
 	ref := assignRef(t, s, "img", "Logo", 34)
 	query := &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_BOX}
-	res, _, err := s.Read(t.Context(), Actor{User: true}, "", query)
+	res, _, err := s.Read(t.Context(), "", query)
 	require.NoError(t, err)
 	assert.True(t, res.GetPresent())
 	assert.Equal(t, &leapmuxv1.BrowserRect{X: 10, Y: 20, Width: 100, Height: 70}, res.GetBox(), "the box holds every quad")
@@ -449,7 +407,7 @@ func TestReadBoxOfAnElement(t *testing.T) {
 	mu.Lock()
 	quads = []any{}
 	mu.Unlock()
-	res, _, err = s.Read(t.Context(), Actor{User: true}, "", query)
+	res, _, err = s.Read(t.Context(), "", query)
 	require.NoError(t, err)
 	assert.False(t, res.GetPresent(), "an element with no quads has no box")
 	assert.Nil(t, res.GetBox())
@@ -467,7 +425,7 @@ func TestReadBoxPreservesAProtocolFailure(t *testing.T) {
 		return nil, errors.New("geometry transport failed")
 	})
 	ref := assignRef(t, s, "img", "Logo", 34)
-	_, _, err := s.Read(t.Context(), Actor{User: true}, "", &leapmuxv1.BrowserReadQuery{
+	_, _, err := s.Read(t.Context(), "", &leapmuxv1.BrowserReadQuery{
 		Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_BOX,
 	})
 	require.ErrorContains(t, err, "geometry transport failed")

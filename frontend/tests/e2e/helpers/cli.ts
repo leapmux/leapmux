@@ -50,7 +50,7 @@ export interface CLITokenSource {
  * The list derives from the scope contract (contracts/scopes.json), so a new scope joins it with no edit here.
  * Admin procedures require admin scopes even when the credential belongs to an administrator. See site/content/docs/admin/security-and-auth.md.
  * An unscoped elevated session can issue this requested set.
- * `browser:control` makes the credential the user to the browser rules of a Worker, so `browserCLI` acts as the user.
+ * The CLI uses a direct account credential, so browser:write permits user controls.
  * The request and credential file share this list, so auth status cannot report permissions absent from the stored grant.
  */
 const E2E_CLI_SCOPES: readonly string[] = Object.values(SCOPE_TOKENS)

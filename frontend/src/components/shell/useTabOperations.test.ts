@@ -137,8 +137,6 @@ function setup(
     tabContext?: { workerId: string, workingDir: string }
     /** The online Workers of the account; defaults to `w-1` alone. */
     onlineWorkerIds?: readonly string[]
-    /** The browser profiles of every Worker, or a listing that fails; defaults to none. */
-    browserProfiles?: readonly string[] | Error
   } = {},
 ) {
   // Override the global test bridge with a known tile id so the
@@ -166,12 +164,6 @@ function setup(
   // The descendant path retires locally instead of firing a per-child RPC, so
   // this is the seam that records which subagents went, and in what order.
   const retireAgentTabLocally = vi.fn()
-
-  const listBrowserProfiles = vi.fn(async (_workerId: string): Promise<readonly string[]> => {
-    if (opts.browserProfiles instanceof Error)
-      throw opts.browserProfiles
-    return opts.browserProfiles ?? []
-  })
 
   const ops = useTabOperations({
     view,
@@ -202,7 +194,6 @@ function setup(
     },
     workerOnlineState,
     onlineWorkerIds: () => opts.onlineWorkerIds ?? ['w-1'],
-    listBrowserProfiles,
     creation: createTestTabCreation(stores),
   })
 
@@ -211,7 +202,6 @@ function setup(
     chatStore,
     ops,
     tileId,
-    listBrowserProfiles,
     handleAgentClose,
     handleTerminalClose,
     retireAgentTabLocally,
@@ -411,45 +401,6 @@ describe('useTabOperations', () => {
         })
       })
 
-      it.each(['resolves', 'rejects'])('keeps the original placement when the profile lookup %s after selection changes', async (result) => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops, view, layoutStore, tileId, addAgent, listBrowserProfiles } = setup()
-            const otherTile = layoutStore.splitTile(tileId, 'horizontal')!
-            addAgent('agent-c', otherTile)
-            const sourceTile = view.getById(TabType.AGENT, 'agent-a')!.tileId!
-            expect(sourceTile).not.toBe(otherTile)
-            layoutStore.setFocusedTile(sourceTile)
-
-            const listing = deferred<readonly string[]>()
-            listBrowserProfiles.mockReturnValueOnce(listing.promise)
-            ops.requestBrowserOpen({ workerId: 'w-1', workingDir: '/repo' })
-            ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-c')!)
-            expect(layoutStore.focusedTileIdFor('ws-test')).toBe(otherTile)
-            if (result === 'resolves')
-              listing.resolve([])
-            else
-              listing.reject(new Error('listing failed'))
-            await settle()
-            expect(mockRegisterTabPayload).toHaveBeenCalledOnce()
-            const [, request] = mockRegisterTabPayload.mock.calls[0] ?? []
-            expect(request).toMatchObject({
-              payload: { workingDir: '/repo' },
-              creation: {
-                placement: {
-                  workspaceId: 'ws-test',
-                  destination: { case: 'tileId', value: sourceTile },
-                  relativeTabId: 'agent-a',
-                },
-              },
-            })
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
       // The branch and repository menus pass their checkout, which is often on
       // another machine than the focused tab.
       it('runs the browser where the target says, not where the current tab is', async () => {
@@ -590,81 +541,12 @@ describe('useTabOperations', () => {
       it('opens the New browser tab dialog when more than one Worker is online', async () => {
         await createRoot(async (dispose) => {
           try {
-            const { ops, listBrowserProfiles } = setup(DEFAULT_SCROLL_STATE, () => true, {
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
               onlineWorkerIds: ['w-1', 'w-2'],
             })
             ops.requestBrowserOpen({ workerId: 'w-2', workingDir: '/srv/repo' })
             await settle()
             expect(mockRegisterTabPayload).not.toHaveBeenCalled()
-            expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-2', workingDir: '/srv/repo' })
-            // The dialog lists the profiles of the host that the user picks.
-            expect(listBrowserProfiles).not.toHaveBeenCalled()
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      // A profile is a choice too: the dialog asks whether the tab runs in it.
-      it('opens the New browser tab dialog when the one Worker has a profile', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              browserProfiles: ['work'],
-            })
-            ops.requestBrowserOpen()
-            await settle()
-            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
-            expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-1', workingDir: '/tmp' })
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      // The tab then states the Worker's answer, as an open with no dialog does.
-      it('opens a fresh tab when the Worker cannot list its profiles', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              browserProfiles: new Error('browsers are disabled on this Worker'),
-            })
-            ops.requestBrowserOpen()
-            await settle()
-            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
-            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
-            expect(workerId).toBe('w-1')
-            expect(req).toMatchObject({
-              payload: {
-                kind: {
-                  case: 'browser',
-                  value: { url: 'about:blank', profile: '', networkWorkerId: '' },
-                },
-              },
-            })
-            expect(ops.newBrowserTabDialog.value()).toBeNull()
-            // The failure of the listing is the tab's to state, not a toast.
-            expect(mockShowWarnToast).not.toHaveBeenCalled()
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      // The profiles that decide the dialog are the target Worker's, not the
-      // current tab's.
-      it('asks the target Worker for its profiles', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops, listBrowserProfiles } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              browserProfiles: ['work'],
-            })
-            ops.requestBrowserOpen({ workerId: 'w-2', workingDir: '/srv/repo' })
-            await settle()
-            expect(listBrowserProfiles).toHaveBeenCalledExactlyOnceWith('w-2')
             expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-2', workingDir: '/srv/repo' })
           }
           finally {
@@ -751,7 +633,7 @@ describe('useTabOperations', () => {
                 hostWorkerId: 'w-1',
                 networkWorkerId: 'w-2',
                 url: 'http://localhost:5173',
-                profile: 'work',
+
               },
             )
             await settle()
@@ -762,7 +644,7 @@ describe('useTabOperations', () => {
                 workingDir: '/srv/repo',
                 kind: {
                   case: 'browser',
-                  value: { url: 'http://localhost:5173', networkWorkerId: 'w-2', profile: 'work' },
+                  value: { url: 'http://localhost:5173', networkWorkerId: 'w-2' },
                 },
               },
             })
@@ -788,7 +670,7 @@ describe('useTabOperations', () => {
                 hostWorkerId: 'w-2',
                 networkWorkerId: '',
                 url: '',
-                profile: '',
+
               },
             )
             await settle()
@@ -883,28 +765,6 @@ describe('useTabOperations', () => {
         })
       })
 
-      it('states the profile that the tab runs in', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup()
-            ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp', profile: 'work' })
-            await settle()
-            const [, req] = mockRegisterTabPayload.mock.calls[0] ?? []
-            expect(req).toMatchObject({
-              payload: {
-                kind: {
-                  case: 'browser',
-                  value: { profile: 'work', networkWorkerId: '' },
-                },
-              },
-            })
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
       // Two opens that differ only in their network are two tabs, not one
       // pending attempt.
       it('keeps two opens apart that differ in their network Worker', async () => {
@@ -915,25 +775,6 @@ describe('useTabOperations', () => {
             mockRegisterTabPayload.mockImplementationOnce(() => pending.promise)
             ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp' })
             ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp', networkWorkerId: 'w-2' })
-            await flush()
-            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
-            pending.resolve({})
-            await settle()
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      it('keeps two opens apart that differ in their profile', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup()
-            const pending = deferred<object>()
-            mockRegisterTabPayload.mockImplementationOnce(() => pending.promise)
-            ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp' })
-            ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp', profile: 'work' })
             await flush()
             expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
             pending.resolve({})
@@ -2238,7 +2079,6 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
       },
       workerOnlineState: () => true,
       onlineWorkerIds: () => ['w-1'],
-      listBrowserProfiles: async () => [],
       creation: createTestTabCreation(stores),
     })
 
@@ -2391,7 +2231,6 @@ describe('useTabOperations.handleTabClose focus migration', () => {
         },
         workerOnlineState: () => true,
         onlineWorkerIds: () => ['w-1'],
-        listBrowserProfiles: async () => [],
         creation: createTestTabCreation(stores),
       })
 
@@ -2458,7 +2297,6 @@ describe('useTabOperations.handleTabClose focus migration', () => {
         },
         workerOnlineState: () => true,
         onlineWorkerIds: () => ['w-1'],
-        listBrowserProfiles: async () => [],
         creation: createTestTabCreation(stores),
       })
 
@@ -2517,7 +2355,6 @@ function setupWithFloatingWindow() {
     },
     workerOnlineState: () => true,
     onlineWorkerIds: () => ['w-1'],
-    listBrowserProfiles: async () => [],
     creation: createTestTabCreation(stores),
   })
 
@@ -2928,7 +2765,6 @@ describe('useTabOperations.closeTabWithAction', () => {
       },
       workerOnlineState: () => true,
       onlineWorkerIds: () => ['w-1'],
-      listBrowserProfiles: async () => [],
       creation: createTestTabCreation(stores),
     })
     return {
@@ -3037,7 +2873,6 @@ function setupForFocusMigration() {
     },
     workerOnlineState: () => true,
     onlineWorkerIds: () => ['w-1'],
-    listBrowserProfiles: async () => [],
     creation: createTestTabCreation(stores),
   })
   return {

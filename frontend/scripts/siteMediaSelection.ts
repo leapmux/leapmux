@@ -147,7 +147,6 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'browser-tab-agent-control',
     'browser-tab-user-control',
     'browser-pick-popover',
-    'browser-approval-banner',
   ],
 }
 

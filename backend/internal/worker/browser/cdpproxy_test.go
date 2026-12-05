@@ -228,7 +228,7 @@ func openCDPSession(t *testing.T, f *sessionFixture, tabID string) (*Session, st
 	t.Helper()
 	s := f.session(tabID, "agent-tab")
 	f.open(s)
-	s.SetRawCDP(true)
+
 	resp, err := s.OpenCDPEndpoint(Actor{AgentTabID: "agent-tab"})
 	require.NoError(t, err)
 	return s, resp.GetWsUrl()
@@ -273,34 +273,17 @@ func TestCdpProxyOpenRefusals(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-refusals", "agent-tab")
-	agent := Actor{AgentTabID: "agent-tab"}
-
+	agent := Actor{AgentTabID: "other-agent"}
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 	_, err := s.OpenCDPEndpoint(agent)
 	var refused *RefusedError
-	require.ErrorAs(t, err, &refused, "refused until the user allows raw CDP")
-	assert.Equal(t, msgRawCDPNotAllowed, refused.Message)
-
-	s.SetRawCDP(true)
-	assert.True(t, s.State().GetRawCdpAllowed())
-	_, err = s.OpenCDPEndpoint(Actor{AgentTabID: "stranger"})
-	require.ErrorAs(t, err, &refused, "an agent that neither owns the tab nor is bound to it")
-	assert.Equal(t, msgOtherAgent, refused.Message)
-	_, err = s.OpenCDPEndpoint(Actor{})
-	require.ErrorAs(t, err, &refused, "an agent with no tab owns none")
-
-	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	for _, actor := range []Actor{agent, {User: true}} {
-		_, err = s.OpenCDPEndpoint(actor)
-		require.ErrorAs(t, err, &refused, "no endpoint opens while the user controls")
-		assert.Equal(t, msgRawCDPUserControls, refused.Message)
-	}
-
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, msgRawCDPUserControls, refused.Message)
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
-	resp, err := s.OpenCDPEndpoint(Actor{User: true})
-	require.NoError(t, err, "the user may open one while an agent controls")
-	assert.True(t, strings.HasPrefix(resp.GetWsUrl(), "ws://127.0.0.1:"), resp.GetWsUrl())
-
-	f.m.CloseSession(s.UserID(), "tab-refusals")
+	resp, err := s.OpenCDPEndpoint(agent)
+	require.NoError(t, err)
+	require.NotEmpty(t, resp.GetWsUrl())
+	s.close()
 	_, err = s.OpenCDPEndpoint(agent)
 	require.ErrorIs(t, err, errSessionClosed)
 }
@@ -311,7 +294,7 @@ func TestCdpProxyEndpointURLs(t *testing.T) {
 	clock.Set(time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC))
 	f := newSessionFixture(t, clock)
 	s := f.session("tab-urls", "agent-tab")
-	s.SetRawCDP(true)
+
 	agent := Actor{AgentTabID: "agent-tab"}
 
 	first, err := s.OpenCDPEndpoint(agent)
@@ -796,8 +779,6 @@ func TestCdpProxyDisconnects(t *testing.T) {
 		{"take control", func(_ *sessionFixture, s *Session) {
 			s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 		}, cdpReasonUserTookControl, false},
-		{"forbid raw CDP", func(_ *sessionFixture, s *Session) { s.SetRawCDP(false) }, cdpReasonForbidden, false},
-		{"agent policy OFF", func(f *sessionFixture, _ *Session) { f.m.CloseCDPEndpoints(MsgAgentBrowsersOff) }, MsgAgentBrowsersOff, false},
 		{"tab close", func(f *sessionFixture, s *Session) { f.m.CloseSession(s.UserID(), s.TabID()) }, cdpReasonTabClosed, false},
 		// The archive suspends the tab; a client that connected again would
 		// reopen it in the archived workspace.
@@ -1508,7 +1489,7 @@ func TestCdpProxyURLExpiresAtItsTTL(t *testing.T) {
 	s := f.session("tab-ttl", "agent-tab")
 	defer f.m.Hold("tab-ttl")()
 	f.open(s)
-	s.SetRawCDP(true)
+
 	agent := Actor{AgentTabID: "agent-tab"}
 	first, err := s.OpenCDPEndpoint(agent)
 	require.NoError(t, err)
@@ -1544,7 +1525,8 @@ func TestCdpProxyEndpointStartsAgainAfterItsClose(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
 	s, oldURL := openCDPSession(t, f, "tab-restart")
-	f.m.CloseCDPEndpoints(MsgAgentBrowsersOff)
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 	resp, err := s.OpenCDPEndpoint(Actor{AgentTabID: "agent-tab"})
 	require.NoError(t, err)
 	newURL := resp.GetWsUrl()
@@ -1557,23 +1539,6 @@ func TestCdpProxyEndpointStartsAgainAfterItsClose(t *testing.T) {
 	if oldResp != nil {
 		assert.NotEqual(t, http.StatusSwitchingProtocols, oldResp.StatusCode)
 	}
-}
-
-// SetRawCDP reports a change of the state, and only a change.
-func TestCdpProxySetRawCDPReportsOnlyAChange(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	s := f.session("tab-raw-change", "agent-tab")
-	start := f.changeCount("tab-raw-change")
-	s.SetRawCDP(false)
-	assert.Equal(t, start, f.changeCount("tab-raw-change"), "it was off already")
-	s.SetRawCDP(true)
-	assert.Equal(t, start+1, f.changeCount("tab-raw-change"))
-	s.SetRawCDP(true)
-	assert.Equal(t, start+1, f.changeCount("tab-raw-change"), "it was on already")
-	s.SetRawCDP(false)
-	assert.Equal(t, start+2, f.changeCount("tab-raw-change"))
-	assert.False(t, s.State().GetRawCdpAllowed())
 }
 
 // A browser that crashes disconnects the client with the reason that asks it
@@ -1729,40 +1694,6 @@ func TestCdpProxyRefusesTheBrowsersOwnTargetsOfTheContext(t *testing.T) {
 		assert.NotContains(t, string(event.Params), "extension-session")
 	}
 	assert.NotNil(t, client.Call("extension-session", "Runtime.enable", nil).Error)
-}
-
-func TestCdpProxyRebindRevokesOnlyTheFormerBoundAgent(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	s := f.session("tab-rebound-cdp", "owner")
-	f.open(s)
-	s.SetBoundAgent("former")
-	s.SetRawCDP(true)
-	open := func(actor Actor) string {
-		t.Helper()
-		endpoint, err := s.OpenCDPEndpoint(actor)
-		require.NoError(t, err)
-		return endpoint.GetWsUrl()
-	}
-	former := open(Actor{AgentTabID: "former"})
-	owner := open(Actor{AgentTabID: "owner"})
-	user := open(Actor{User: true})
-	oldClient, _, err := DialCDPForTest(t, former)
-	require.NoError(t, err)
-	require.Nil(t, oldClient.Call("", "Browser.getVersion", nil).Error)
-	s.SetBoundAgent("current")
-	// Inspect the already-created handles before attempting any later call.
-	s.mu.Lock()
-	remaining := len(s.cdp.clients)
-	tokens := len(s.cdp.tokens)
-	s.mu.Unlock()
-	require.Zero(t, remaining, "the old binding no longer admits the connected client")
-	require.Equal(t, 2, tokens, "the owner and user retain their credentials")
-	for _, endpoint := range []string{owner, user, open(Actor{AgentTabID: "current"})} {
-		client, _, err := DialCDPForTest(t, endpoint)
-		require.NoError(t, err)
-		require.Nil(t, client.Call("", "Browser.getVersion", nil).Error)
-	}
 }
 
 type blockedCDPWriter struct {

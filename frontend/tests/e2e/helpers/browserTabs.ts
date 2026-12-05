@@ -304,7 +304,7 @@ export async function browserElementText(cli: CLIConfigDir, tabId: string, role:
  * `data` of its JSON envelope. A refusal throws `CLIError`: a refusal of the Worker has the code `browser_refused`.
  *
  * The command runs outside every LeapMux tab, because `runCLI` removes the variables of a tab. So:
- * - It acts as the user: `E2E_CLI_SCOPES` holds `browser:control`, which no agent holds.
+ * - It uses a direct account grant with browser:write.
  * - A leaf that acts on one browser tab needs `--tab <id>`, because no calling tab supplies a default one.
  * - `list` lists every browser tab of the sole online Worker.
  */

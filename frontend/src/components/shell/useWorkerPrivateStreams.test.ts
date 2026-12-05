@@ -1137,18 +1137,18 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     })
   })
 
-  // The Worker gives a browser approval's notification the tab as its
-  // destination, and clears the notification when the approval ends.
-  it('reveals the browser tab of an approval\'s notification, and dismisses the notification that the worker clears', async () => {
+  // The Worker gives a browser handoff notification the tab as its
+  // destination, and clears the notification when the handoff ends.
+  it('reveals the browser tab of a handoff notification, and dismisses the notification that the worker clears', async () => {
     await createRoot(async (dispose) => {
       try {
         const s = mountTwoWorkers()
         s.publisher.publish(TabType.BROWSER, 'b1', { workerId: 'w1' })
         await flush()
         s.streamOf('w1').onUserNotification({
-          id: 'browser-approval-b1-approval-1',
-          title: 'Claude Code waits for your approval in a browser tab',
-          body: 'click button "Create pull request" on https://github.com',
+          id: 'browser-handoff-b1-handoff-1',
+          title: 'Claude Code handed you a browser tab',
+          body: 'Sign in, then hand the tab back.',
           sourceTabId: 'a1',
           destination: create(NotificationDestinationSchema, {
             target: {
@@ -1162,8 +1162,8 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
         content?.destination?.run()
         expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1', type: TabType.BROWSER, workerId: 'w1' }))
 
-        s.streamOf('w1').onUserNotificationCleared('browser-approval-b1-approval-1')
-        expect(dismissNotificationToast).toHaveBeenCalledExactlyOnceWith('browser-approval-b1-approval-1')
+        s.streamOf('w1').onUserNotificationCleared('browser-handoff-b1-handoff-1')
+        expect(dismissNotificationToast).toHaveBeenCalledExactlyOnceWith('browser-handoff-b1-handoff-1')
       }
       finally { dispose() }
     })

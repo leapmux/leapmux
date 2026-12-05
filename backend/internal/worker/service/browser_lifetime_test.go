@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -69,11 +68,11 @@ func TestBrowserCancellationRequiresMatchingOwner(t *testing.T) {
 
 	owner := userid.MustNew("owner")
 	foreignOwner := userid.MustNew("foreign-owner")
-	ownerCall, releaseOwner := state.beginUse(t.Context(), owner, browser.Actor{}, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE)
+	ownerCall, releaseOwner := state.beginUse(t.Context(), owner, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE)
 	defer releaseOwner()
-	foreignCall, releaseForeign := state.beginUse(t.Context(), foreignOwner, browser.Actor{}, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE)
+	foreignCall, releaseForeign := state.beginUse(t.Context(), foreignOwner, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE)
 	defer releaseForeign()
-	unownedCall, releaseUnowned := state.beginUse(t.Context(), userid.UserID{}, browser.Actor{}, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE)
+	unownedCall, releaseUnowned := state.beginUse(t.Context(), userid.UserID{}, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE)
 	defer releaseUnowned()
 
 	state.cancelUses(userid.UserID{}, tabID, errBrowserArchived, nil)
@@ -92,69 +91,47 @@ func (s pausingBrowserControls) SetController(controller leapmuxv1.BrowserContro
 	s.browserSession.SetController(controller)
 }
 
-func (s pausingBrowserControls) SetRawCDP(allowed bool) {
-	s.beforeChange()
-	s.browserSession.SetRawCDP(allowed)
-}
-
 func TestBrowserControlCommitsBeforeAnArchiveCanSupersedeIt(t *testing.T) {
 	t.Parallel()
 	const tabID = "b-control-commit"
-	for _, tc := range []struct {
-		name    string
-		method  string
-		request proto.Message
-	}{
-		{
-			name: "controller", method: leapmuxv1connect.WorkerBrowserServiceSetBrowserControlProcedure,
-			request: &leapmuxv1.SetBrowserControlRequest{TabId: tabID, Controller: leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT},
-		},
-		{
-			name: "raw CDP", method: leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure,
-			request: &leapmuxv1.SetBrowserRawCdpRequest{TabId: tabID, Allowed: true},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			svc, d, fake := setupBrowserService(t)
-			registerStoredBrowserTab(t, svc, tabID, "agent-tab")
-			entering, resume := make(chan struct{}), make(chan struct{})
-			release := sync.OnceFunc(func() { close(resume) })
-			defer release()
-			svc.Browsers = browserLifetimeManager{fakeBrowserManager: fake, wrap: func(session browserSession) browserSession {
-				return pausingBrowserControls{browserSession: session, beforeChange: func() {
-					close(entering)
-					<-resume
-				}}
-			}}
-			changed := make(chan *testResponseWriter, 1)
-			go func() {
-				changed <- callBrowser(t, d, browserUserCaller(), tc.method, tc.request)
-			}()
-			testutil.Receive(t, entering, "control write to reach its mutation")
-			archived := make(chan struct{})
-			var archiveErr error
-			go func() {
-				defer close(archived)
-				_, archiveErr = svc.ApplyTabArchiveState(t.Context(), leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, testTabOwner,
-					[]*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: tabID}})
-			}()
-			eventuallyTrue(t, "archive reaches the tab lifetime lock or returns", func() bool {
-				select {
-				case <-archived:
-					return true
-				default:
-					return browserTabLockUsers(svc, tabID) >= 2
-				}
-			})
-			release()
-			testutil.Receive(t, archived, "archive to finish")
-			require.NoError(t, archiveErr)
-			requireBrowserAllowed(t, testutil.Receive(t, changed, "control reply"), "the admitted control change committed")
-			state := fake.session(tabID).State()
-			assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, state.GetStatus())
-		})
-	}
+	request := &leapmuxv1.SetBrowserControlRequest{TabId: tabID, Controller: leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER}
+	svc, d, fake := setupBrowserService(t)
+	registerStoredBrowserTab(t, svc, tabID, "agent-tab")
+	entering, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	svc.Browsers = browserLifetimeManager{fakeBrowserManager: fake, wrap: func(session browserSession) browserSession {
+		return pausingBrowserControls{browserSession: session, beforeChange: func() {
+			close(entering)
+			<-resume
+		}}
+	}}
+	changed := make(chan *testResponseWriter, 1)
+	go func() {
+		changed <- callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceSetBrowserControlProcedure, request)
+	}()
+	testutil.Receive(t, entering, "control write to reach its mutation")
+	archived := make(chan struct{})
+	var archiveErr error
+	go func() {
+		defer close(archived)
+		_, archiveErr = svc.ApplyTabArchiveState(t.Context(), leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, testTabOwner,
+			[]*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: tabID}})
+	}()
+	eventuallyTrue(t, "archive reaches the tab lifetime lock or returns", func() bool {
+		select {
+		case <-archived:
+			return true
+		default:
+			return browserTabLockUsers(svc, tabID) >= 2
+		}
+	})
+	release()
+	testutil.Receive(t, archived, "archive to finish")
+	require.NoError(t, archiveErr)
+	requireBrowserAllowed(t, testutil.Receive(t, changed, "control reply"), "the admitted control change committed")
+	state := fake.session(tabID).State()
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, state.GetStatus())
 }
 
 func TestBrowserArchiveInvalidatesTheFirstWrite(t *testing.T) {
@@ -222,63 +199,6 @@ func TestBrowserCloseCancelsPendingCreationAndStopsRecording(t *testing.T) {
 	assert.True(t, row.CancelAction.Valid)
 	assert.False(t, session.UserIsRecording())
 	assert.Nil(t, fake.session(tabID))
-}
-
-func TestBrowserUnbindingEndsAnOPENDelayedRead(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	const tabID = "b-delayed-read"
-	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: browserTabPayload("", "", "agent-tab")}))
-	session := openBrowserSession(t, d, fake, tabID)
-	require.NoError(t, svc.browserPolicy.Set(leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK))
-	entered, resume := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(resume) })
-	defer release()
-	session.mu.Lock()
-	session.onAdmit = func() {
-		close(entered)
-		<-resume
-	}
-	session.mu.Unlock()
-	done := make(chan *testResponseWriter, 1)
-	go func() {
-		done <- callBrowser(t, d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure,
-			&leapmuxv1.ListBrowserTabsRequest{TabId: proto.String(tabID)})
-	}()
-	<-entered
-	requireBrowserAllowed(t, callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
-		&leapmuxv1.BindBrowserTabRequest{TabId: tabID}), "the user removes the binding")
-	release()
-
-	w := <-done
-	requireBrowserCode(t, w, codes.FailedPrecondition, errForeignBrowserTab)
-	assert.Empty(t, w.responsesSnapshot())
-}
-
-func TestBrowserUnbindingEndsTheFormerAgentsWatch(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	const tabID = "b-watched-binding"
-	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: browserTabPayload("", "", "agent-tab")}))
-	w := newTestWriter()
-	done := make(chan struct{})
-	const method = leapmuxv1connect.WorkerBrowserServiceWatchBrowserProcedure
-	go func() {
-		defer close(done)
-		dispatchBrowserCaller(d, browserAgentCaller("agent-tab"), method, browserRequest(method, tabID), w)
-	}()
-	viewer := watchViewer(t, w, fake, tabID)
-	defer func() { w.deliverStreamRequest(nil, true); <-done }()
-	require.NotNil(t, streamEvent(t, w, 0).GetState())
-	requireBrowserAllowed(t, callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
-		&leapmuxv1.BindBrowserTabRequest{TabId: tabID}), "the user removes the binding")
-	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 1}
-	fake.session(tabID).changed()
-	fake.session(tabID).pick(&leapmuxv1.BrowserPick{PickId: "pick-after-unbind"})
-	eventuallyTrue(t, "the next stream message", func() bool { return len(w.streamsSnapshot()) >= 2 })
-	messages := w.streamsSnapshot()
-	assert.True(t, messages[1].GetEnd())
-	assert.Empty(t, messages[1].GetPayload())
 }
 
 func TestBrowserChooserStagingCannotOutliveClose(t *testing.T) {
@@ -385,38 +305,6 @@ func browserTabLockUsers(svc *Service, tabID string) int {
 	return 0
 }
 
-func TestBrowserPageListAsksForOPENWhileTheUserControls(t *testing.T) {
-	t.Parallel()
-	svc, d, _ := setupBrowserService(t)
-	const tabID = "b-user-open-approval"
-	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: browserTabPayload("", "", "agent-tab")}))
-	require.NoError(t, svc.browserPolicy.Set(leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK))
-	approvals := make(chan *leapmuxv1.BrowserApproval, 1)
-	manager := browser.NewManager(browser.ManagerConfig{
-		OnApproval: func(_ context.Context, _ string, approval *leapmuxv1.BrowserApproval) {
-			approvals <- approval
-		},
-	})
-	t.Cleanup(func() { manager.Shutdown(time.Second) })
-	svc.SetBrowserManager(manager)
-	done := make(chan *testResponseWriter, 1)
-	go func() {
-		done <- callBrowser(t, d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure,
-			&leapmuxv1.ListBrowserTabsRequest{TabId: proto.String(tabID)})
-	}()
-	eventuallyTrue(t, "OPEN admission or an RPC response", func() bool { return len(approvals) != 0 || len(done) != 0 })
-	require.Len(t, approvals, 1)
-	approval := <-approvals
-	assert.Equal(t, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_OPEN, approval.GetKind())
-	requireBrowserAllowed(t, callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceAnswerBrowserApprovalProcedure,
-		&leapmuxv1.AnswerBrowserApprovalRequest{TabId: tabID, ApprovalId: approval.GetApprovalId(), Decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE}), "the user allows page list")
-	requireBrowserAllowed(t, <-done, "the agent may read")
-	session, registered := manager.Registered(tabID)
-	require.True(t, registered)
-	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, session.Controller())
-	assert.Empty(t, manager.BrowserPIDs(), "the page list needs no browser process")
-}
-
 func TestBrowserOwnerCloseWaitsForTheUsersRecordingStart(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
@@ -506,23 +394,6 @@ func startLifetimeTestRecording(t *testing.T, d *testServiceDispatcher, tabID st
 		Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_START}},
 	}
 	return callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure, start)
-}
-
-func TestBrowserDiscoveryRefusesAnObsoleteBindingRow(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	const tabID = "b-discovery-binding"
-	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: browserTabPayload("", "", "agent-tab")}))
-	session := openBrowserSession(t, d, fake, tabID)
-	caller := browserAgentCaller("agent-tab")
-	stored, found, err := svc.readBrowserRow(t.Context(), caller, tabID)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.True(t, stored.agentMayUse(caller.SourceTabID))
-	requireBrowserAllowed(t, callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
-		&leapmuxv1.BindBrowserTabRequest{TabId: tabID}), "the user removes the binding")
-	session.navigate("http://localhost:5173/after-unbind", nil)
-	assert.Nil(t, svc.discoverBrowserTab(t.Context(), caller, browserActor(caller), stored))
 }
 
 type switchingBrowserInspection struct {

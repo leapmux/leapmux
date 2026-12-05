@@ -60,6 +60,7 @@ async function startClipRecording(
     workDir,
     viewport: CLIP_VIEWPORT,
     scaleFactor: 2,
+    preset: 'fast',
     ...(initialPointer
       ? { initialPointer }
       : {}),
@@ -139,61 +140,72 @@ export async function captureBrowserTabClip(
         x: inputBox.x + inputBox.width / 2,
         y: inputBox.y + inputBox.height / 2,
       })
-      const click = (locator: Locator) => recorder.clickLocator(locator)
+      const click = (locator: Locator) => recorder.clickLocator(locator, 500)
       await recorder.wait(550)
       await editor.pressSequentially(BROWSER_WORKFLOW_TURN.prompt(pageUrl), { delay: 20 })
       await recorder.wait(850)
       await page.keyboard.press(`${MOD_KEY}+Enter`)
-      const tiles = page.getByTestId('tile')
-      await waitFor('the agent splits the workspace', async () => (await tiles.count()) === 2, 20_000)
-      await tiles.nth(1).getByTestId('browser-pane').waitFor({ state: 'visible', timeout: 15_000 })
-      const { pane } = await waitForOpenedTab()
-      await waitForBrowserPaneFrame(pane)
-      if (await expandedRightSidebar.isVisible())
-        throw new Error('The Files sidebar reopened after the agent split the tile.')
-      await waitFor('the agent controls the browser in the right tile', async () => {
-        return (await pane.getByTestId('browser-control-banner').getAttribute('data-controller')) === 'agent'
-      }, 15_000)
-      const editReply = assistantBubbles(page).filter({ hasText: BROWSER_WORKFLOW_TURN.marker }).last()
-      await editReply.waitFor({ state: 'visible', timeout: 30_000 })
+      const { pane } = await recorder.shortenWait(2200, async () => {
+        const tiles = page.getByTestId('tile')
+        await waitFor('the agent splits the workspace', async () => (await tiles.count()) === 2, 20_000)
+        await tiles.nth(1).getByTestId('browser-pane').waitFor({ state: 'visible', timeout: 15_000 })
+        const opened = await waitForOpenedTab()
+        await waitForBrowserPaneFrame(opened.pane)
+        if (await expandedRightSidebar.isVisible())
+          throw new Error('The Files sidebar reopened after the agent split the tile.')
+        await waitFor('the agent controls the browser in the right tile', async () => {
+          return (await opened.pane.getByTestId('browser-control-banner').getAttribute('data-controller')) === 'agent'
+        }, 15_000)
+        const editReply = assistantBubbles(page).filter({ hasText: BROWSER_WORKFLOW_TURN.marker }).last()
+        await editReply.waitFor({ state: 'visible', timeout: 30_000 })
+        return opened
+      })
       await recorder.wait(1500)
 
       await switchBrowserController(pane, 'user', click)
-      await waitForFittedBrowserPage(pane)
+      await recorder.shortenWait(800, () => waitForFittedBrowserPage(pane))
       await recorder.wait(500)
 
       const picker = pane.getByTestId('browser-pick')
       await click(picker)
-      await waitFor('the element picker is on', async () => (await picker.getAttribute('aria-pressed')) === 'true', 10_000)
-      const save = await browserSaveButtonPoint(pane)
+      const save = await recorder.shortenWait(800, async () => {
+        await waitFor('the element picker is on', async () => (await picker.getAttribute('aria-pressed')) === 'true', 10_000)
+        return browserSaveButtonPoint(pane)
+      })
       await recorder.movePointer(save.x, save.y, 18, 900)
       await recorder.wait(950)
-      await page.mouse.click(save.x, save.y)
-      const popover = await waitForSaveButtonPick(pane)
-      await waitFor('the element picker is off', async () => (await picker.getAttribute('aria-pressed')) === 'false', 10_000)
+      await page.mouse.down()
+      await page.mouse.up()
+      const popover = await recorder.shortenWait(900, async () => {
+        const picked = await waitForSaveButtonPick(pane)
+        await waitFor('the element picker is off', async () => (await picker.getAttribute('aria-pressed')) === 'false', 10_000)
+        return picked
+      })
       await recorder.wait(750)
       await chooseBrowserPickOwner(page, popover, agentId, click)
       const note = popover.getByTestId('browser-pick-note')
       await click(note)
-      await note.pressSequentially(BROWSER_PICK_TURN.note, { delay: 14 })
-      await recorder.wait(1700)
+      await note.fill(BROWSER_PICK_TURN.note)
+      await recorder.wait(1000)
 
       const send = popover.getByTestId('browser-pick-send')
       await waitFor('the pick can be sent', () => locatorIsEnabledQuick(send), 10_000)
       await click(send)
-      await popover.waitFor({ state: 'hidden', timeout: 10_000 })
-      await waitFor('Send returns focus to the agent composer', () => editor.evaluate(element => element.contains(element.ownerDocument.activeElement)), 10_000)
-      const thinking = page.getByTestId('thinking-indicator').filter({ visible: true })
-      await waitFor('the model reports thinking tokens', async () => {
-        const counts = await thinking.locator('[data-animated-count] > :first-child').allTextContents()
-        return counts.some(count => /\btokens?$/.test(count.trim()))
-      }, 10_000)
-      const reply = assistantBubbles(page).filter({ hasText: BROWSER_PICK_TURN.marker }).last()
-      await reply.waitFor({ state: 'visible', timeout: 30_000 })
-      await thinking.waitFor({ state: 'hidden', timeout: 30_000 })
+      await recorder.shortenWait(2000, async () => {
+        await popover.waitFor({ state: 'hidden', timeout: 10_000 })
+        await waitFor('Send returns focus to the agent composer', () => editor.evaluate(element => element.contains(element.ownerDocument.activeElement)), 10_000)
+        const thinking = page.getByTestId('thinking-indicator').filter({ visible: true })
+        await waitFor('the model reports thinking tokens', async () => {
+          const counts = await thinking.locator('[data-animated-count] > :first-child').allTextContents()
+          return counts.some(count => /\btokens?$/.test(count.trim()))
+        }, 10_000)
+        const reply = assistantBubbles(page).filter({ hasText: BROWSER_PICK_TURN.marker }).last()
+        await reply.waitFor({ state: 'visible', timeout: 30_000 })
+        await thinking.waitFor({ state: 'hidden', timeout: 30_000 })
+      })
       await recorder.captureFrame()
       // The last second blends into the first frame.
-      await recorder.wait(5500)
+      await recorder.wait(2250)
       await finishClipRecording(recorder, outputs)
     })
   }
@@ -948,7 +960,7 @@ export async function captureRemoteWorkersClip(
         const val = await pathInput.inputValue().catch(() => '')
         if (val.includes('ml-service'))
           return true
-        await mlServiceDir.click().catch(() => {})
+        await recorder.clickLocator(mlServiceDir, 300).catch(() => {})
         return false
       }, 10_000, 200)
       await recorder.wait(700)
@@ -1262,6 +1274,11 @@ export async function captureTranscriptNavigationClip(
           workDir,
           viewport: CLIP_VIEWPORT,
           scaleFactor: 2,
+          preset: 'fast',
+          initialPointer: {
+            x: scrollerBox.x + scrollerBox.width / 2,
+            y: scrollerBox.y + scrollerBox.height / 2,
+          },
         })
         await recorder.wait(1000)
 

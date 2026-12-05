@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -36,8 +35,7 @@ import (
 // The files of the group:
 //   - browser.go: the group, the shared flags and calls, the deadlines of the
 //     calls, the leaves that open, list and close browser tabs and their
-//     pages, `devservers`, `cdp`, and `profile`, which lists and deletes the
-//     named profiles
+//     pages, `devservers`, and `cdp`
 //   - browser_read.go: the leaves that read a page; `picks`, which reads the
 //     elements that the user picked; and `log` and `downloads`, which read
 //     what the browser tab kept
@@ -64,7 +62,6 @@ func newBrowserGroup() *cobra.Command {
 		newBrowserCloseLeaf(),
 		newBrowserPageCommand(),
 		newBrowserDevServersLeaf(),
-		newBrowserProfileCommand(),
 		newBrowserGotoLeaf(),
 		newBrowserHistoryLeaf("back", leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_BACK),
 		newBrowserHistoryLeaf("forward", leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_FORWARD),
@@ -103,21 +100,15 @@ func newBrowserGroup() *cobra.Command {
 	), "br")
 }
 
-// The flags that address a browser tab and its page, the flags of a new
-// browser tab, and the flag that limits the wait of an action for the user's
-// approval.
+// The flags that select a browser tab and its page or open a new tab.
 const (
-	browserTabFlag             = "tab"
-	browserPageFlag            = "page"
-	browserExpectURLFlag       = "expect-url"
-	browserApprovalTimeoutFlag = "approval-timeout"
-	browserNetworkFlag         = "network"
-	browserProfileFlag         = "profile"
+	browserTabFlag       = "tab"
+	browserPageFlag      = "page"
+	browserExpectURLFlag = "expect-url"
+	browserNetworkFlag   = "network"
 	// browserTargetGroup is the help section of the flags that address a tab
 	// and its page, --worker included.
 	browserTargetGroup = "Target"
-	// browserApprovalGroup is the help section of --approval-timeout.
-	browserApprovalGroup = "Approval"
 	// browserNewTabGroup is the help section of the flags that only a new
 	// browser tab takes.
 	browserNewTabGroup = "New browser tab"
@@ -145,52 +136,33 @@ func addBrowserTargetFlags(fs *pflag.FlagSet) {
 }
 
 // addBrowserActionFlags registers the flags of a leaf that acts on a page:
-// --tab, --page, --expect-url, and --approval-timeout.
+// --tab, --page, --expect-url.
 func addBrowserActionFlags(fs *pflag.FlagSet) {
 	addBrowserTargetFlags(fs)
 	fs.String(browserExpectURLFlag, "", "refuse the action unless the URL of the page starts with this prefix")
 	cli.SetFlagGroup(fs, browserExpectURLFlag, browserTargetGroup)
-	addBrowserApprovalFlag(fs)
+
 }
 
 // addBrowserTabActionFlags registers the flags of an action leaf that takes no
-// --page: --tab and --approval-timeout.
+// --page: --tab.
 func addBrowserTabActionFlags(fs *pflag.FlagSet) {
 	addBrowserTabFlag(fs)
-	addBrowserApprovalFlag(fs)
-}
 
-// addBrowserApprovalFlag registers --approval-timeout, which every leaf that
-// addresses a browser tab with a call that can wait for the user's approval
-// declares: under the agent policy ASK, an agent's first call waits for the
-// user to admit it, and an action can then wait for a site approval.
-func addBrowserApprovalFlag(fs *pflag.FlagSet) {
-	fs.Duration(browserApprovalTimeoutFlag, browserDefaultApprovalTimeout, "how long the command waits for the user to approve it, such as 2m; at most 10m")
-	cli.SetFlagGroup(fs, browserApprovalTimeoutFlag, browserApprovalGroup)
 }
 
 // addBrowserReadFlags registers the flags of a leaf that reads one page of a
-// browser tab: --tab, --page, and --approval-timeout.
+// browser tab: --tab, --page.
 func addBrowserReadFlags(fs *pflag.FlagSet) {
 	addBrowserTargetFlags(fs)
-	addBrowserApprovalFlag(fs)
+
 }
 
 // addBrowserTabReadFlags registers the flags of a leaf that reads a browser
-// tab and takes no --page: --tab and --approval-timeout.
+// tab and takes no --page: --tab.
 func addBrowserTabReadFlags(fs *pflag.FlagSet) {
 	addBrowserTabFlag(fs)
-	addBrowserApprovalFlag(fs)
-}
 
-// browserApprovalTimeout reads --approval-timeout, from 1 ms to
-// browserMaxApprovalTimeout (see browserDurationFlag). A leaf that does not
-// declare the flag gets browserDefaultApprovalTimeout.
-func browserApprovalTimeout(inv *cli.Invocation) (time.Duration, error) {
-	if inv.Command.Flags().Lookup(browserApprovalTimeoutFlag) == nil {
-		return browserDefaultApprovalTimeout, nil
-	}
-	return browserDurationFlag(inv, browserApprovalTimeoutFlag, browserMaxApprovalTimeout)
 }
 
 // browserDurationFlag reads the duration flag name for a request field that
@@ -256,7 +228,7 @@ func browserLeaf(l cli.Leaf) *cobra.Command {
 // refuseBrowserHubInTab refuses an explicit --hub when the command runs inside
 // a LeapMux tab. The flag would send the call with the stored credential of
 // the user, so the Worker would take an agent's call for the user's: the
-// user may take control, answer approvals, and use every browser tab. Inside a
+// user may take control and use every browser tab. Inside a
 // tab, the call goes through the tab's socket, which carries the agent's
 // identity. requireAdminClient refuses the admin commands inside a tab for
 // the same reason.
@@ -268,7 +240,7 @@ func refuseBrowserHubInTab(inv *cli.Invocation) error {
 		WithHint("--hub sends the command with your stored credential, which acts as the user; leave it out to act through this tab")
 }
 
-// The times that the deadlines of the browser calls add up from (browserBudget).
+// Time limits for a browser action and for reporting a wait result.
 const (
 	// browserActionTimeout is the work of an action. A navigation alone can
 	// take 30 s, so an action gets twice the default deadline.
@@ -277,73 +249,11 @@ const (
 	// answer that the condition did not hold arrives before the deadline of
 	// the call ends it.
 	browserWaitMargin = 5 * time.Second
-	// browserDefaultApprovalTimeout is the approval timeout without
-	// --approval-timeout. It is also the Worker's default of each request's
-	// approval_timeout_ms, which a call whose request states none gets.
-	browserDefaultApprovalTimeout = 60 * time.Second
-	// browserMaxApprovalTimeout is the maximum of approval_timeout_ms.
-	browserMaxApprovalTimeout = 10 * time.Minute
-	// browserApprovalMargin is added to the deadline of a call that can wait
-	// for an approval, so the Worker's answer that nobody answered the
-	// approval arrives before the deadline of the call ends it.
-	browserApprovalMargin = 5 * time.Second
 )
 
-// browserBudget is how long one call to WorkerBrowserService may take before
-// the CLI gives up on it. Under the agent policy ASK, an agent's call can first
-// wait for the user's OPEN approval; an action can then wait for an
-// ORIGIN_WRITE approval too, so an action can wait for two approvals in turn.
-// The deadline adds the call's own work, each approval at its full timeout,
-// and browserApprovalMargin. The Worker's refusal of an approval that nobody
-// answered ("no answer within <n> s", exit code 5) then always arrives before
-// the CLI's deadline (exit code 7). A user's call never waits for an
-// approval, so its deadline is only longer than it needs to be: the Worker,
-// not the CLI, tells an agent's call from a user's.
-type browserBudget struct {
-	// work is the call's own time: the default deadline of a call, the
-	// action timeout, or a wait's timeout with its margin.
-	work time.Duration
-	// approvals is how many approvals the call can wait for in turn.
-	approvals int
-	// approvalTimeout is how long the Worker waits for each approval.
-	approvalTimeout time.Duration
-}
-
-// deadline returns how long the call may take.
-func (b browserBudget) deadline() time.Duration {
-	return b.work + time.Duration(b.approvals)*b.approvalTimeout + browserApprovalMargin
-}
-
-// browserReadBudget is the budget of a call that reads a browser tab, such as
-// InspectBrowser, ReadBrowserDownload, and OpenBrowserCdpEndpoint, whose
-// request states approvalTimeout: it can wait for an OPEN approval.
-func browserReadBudget(approvalTimeout time.Duration) browserBudget {
-	return browserBudget{work: defaultInnerRPCTimeout, approvals: 1, approvalTimeout: approvalTimeout}
-}
-
-// browserActionBudget is the budget of an ActOnBrowser call whose request
-// states approvalTimeout: it can wait for an OPEN approval, then for an
-// ORIGIN_WRITE approval.
-func browserActionBudget(approvalTimeout time.Duration) browserBudget {
-	return browserBudget{work: browserActionTimeout, approvals: 2, approvalTimeout: approvalTimeout}
-}
-
-// browserWaitBudget is the budget of a WaitForBrowser call whose condition
-// waits up to timeout, and whose request states approvalTimeout: it can wait
-// for an OPEN approval before its condition.
-func browserWaitBudget(timeout, approvalTimeout time.Duration) browserBudget {
-	return browserBudget{work: timeout + browserWaitMargin, approvals: 1, approvalTimeout: approvalTimeout}
-}
-
-// browserLimit returns the session limit of a leaf whose calls run in turn
-// under budgets: the sum of their deadlines.
-func browserLimit(budgets ...browserBudget) func(context.Context) (context.Context, context.CancelFunc) {
-	var total time.Duration
-	for _, b := range budgets {
-		total += b.deadline()
-	}
+func browserLimit(timeout time.Duration) func(context.Context) (context.Context, context.CancelFunc) {
 	return func(ctx context.Context) (context.Context, context.CancelFunc) {
-		return context.WithTimeout(ctx, total)
+		return context.WithTimeout(ctx, timeout)
 	}
 }
 
@@ -356,19 +266,12 @@ type browserCall struct {
 	// target is the tab and the page that the request states. An empty tab id
 	// lets the Worker select the caller's default browser tab.
 	target *leapmuxv1.BrowserTarget
-	// approvalTimeout is the leaf's --approval-timeout, which each request
-	// that can wait for the user's admission states (approvalTimeoutMs).
-	approvalTimeout time.Duration
 }
 
 // openBrowserCall opens the session of a leaf, with the deadline that limit
 // sets, and resolves the tab and the page that the leaf addresses.
 func openBrowserCall(inv *cli.Invocation, limit func(context.Context) (context.Context, context.CancelFunc)) (*browserCall, error) {
 	pageID, err := browserPageID(inv)
-	if err != nil {
-		return nil, err
-	}
-	approvalTimeout, err := browserApprovalTimeout(inv)
 	if err != nil {
 		return nil, err
 	}
@@ -381,14 +284,8 @@ func openBrowserCall(inv *cli.Invocation, limit func(context.Context) (context.C
 		s.Close()
 		return nil, err
 	}
-	b.approvalTimeout = approvalTimeout
-	return b, nil
-}
 
-// approvalTimeoutMs is the approval_timeout_ms that a request of b states:
-// the leaf's --approval-timeout, or the default for a call that has none.
-func (b *browserCall) approvalTimeoutMs() int32 {
-	return int32(cmp.Or(b.approvalTimeout, browserDefaultApprovalTimeout).Milliseconds())
+	return b, nil
 }
 
 // browserCallFor resolves the Worker and the target of a call to tabInput, a
@@ -482,10 +379,8 @@ func (b *browserCall) invoke(method string, in, out proto.Message) error {
 }
 
 // invokeIn calls method on the Worker of b under ctx, and converts the
-// Worker's refusal (see browserWorkerError). Every call of b can wait for the
-// user's approval (browserBudget), and an approval can outlast the 60-second
-// limit of the tab socket's timed lane, so every call goes through the untimed
-// lane, and the deadline on ctx limits it instead.
+// Worker's refusal. Browser waits can outlast the tab socket's timed lane,
+// so the caller's context supplies the deadline.
 func (b *browserCall) invokeIn(ctx context.Context, method string, in, out proto.Message) error {
 	return browserWorkerError(callInnerRPC(ctx, b.s.c, b.workerID, method, in, out, untimedIPCLane))
 }
@@ -503,7 +398,6 @@ func (b *browserCall) act(req *leapmuxv1.ActOnBrowserRequest) (*leapmuxv1.ActOnB
 // inspect sends req, with the target of b, to InspectBrowser.
 func (b *browserCall) inspect(req *leapmuxv1.InspectBrowserRequest) (*leapmuxv1.InspectBrowserResponse, error) {
 	req.Target = b.target
-	req.ApprovalTimeoutMs = b.approvalTimeoutMs()
 	var resp leapmuxv1.InspectBrowserResponse
 	if err := b.invoke(leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure, req, &resp); err != nil {
 		return nil, err
@@ -516,9 +410,8 @@ func (b *browserCall) close() { b.s.Close() }
 
 // browserWorkerError converts a Worker's FailedPrecondition to
 // cli.CodeBrowserRefused, which exits with 5. The Worker answers a browser
-// refusal with FailedPrecondition: the user controls the tab, the tab belongs
-// to another agent, a dialog is open, a limit or the policy refuses, or an
-// approval was denied or timed out. The shared conversion maps
+// refusal with FailedPrecondition, for example when the other controller
+// drives the tab, a dialog is open, or the tab reaches a resource limit. The shared conversion maps
 // FailedPrecondition to CodeConflict for every other command, and it stays so;
 // only the browser leaves call this. Every other error, a refusal of the hub
 // included, returns unchanged.
@@ -542,8 +435,7 @@ func browserWorkerError(err error) error {
 // navigation when the caller has no default browser tab.
 var errNoDefaultBrowser = errors.New("no default browser tab")
 
-// listBrowserTabs reads ListBrowserTabs from workerID. An agent's list holds
-// only the tabs that it owns or is bound to.
+// listBrowserTabs reads the account's browser tabs from workerID.
 func (s *session) listBrowserTabs(workerID string) ([]*leapmuxv1.BrowserTabSummary, error) {
 	var resp leapmuxv1.ListBrowserTabsResponse
 	err := browserWorkerError(callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, &leapmuxv1.ListBrowserTabsRequest{}, &resp))
@@ -554,8 +446,7 @@ func (s *session) listBrowserTabs(workerID string) ([]*leapmuxv1.BrowserTabSumma
 }
 
 // defaultBrowserTabID reads the caller's default Browser tab for close.
-// ListBrowserTabs orders the calling agent's accessible tabs by the same
-// created_at and rowid rule as a browser call with no explicit tab.
+// Ask the Worker to choose the default for the calling tab.
 func (s *session) defaultBrowserTabID() (string, error) {
 	if err := s.requireCallingTab(); err != nil {
 		return "", err
@@ -564,13 +455,14 @@ func (s *session) defaultBrowserTabID() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tabs, err := s.listBrowserTabs(workerID)
-	if err != nil {
+	var resp leapmuxv1.ListBrowserTabsResponse
+	req := &leapmuxv1.ListBrowserTabsRequest{TabId: proto.String("")}
+	if err := browserWorkerError(callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, req, &resp)); err != nil {
 		return "", err
 	}
-	if len(tabs) == 0 {
-		return "", cli.Newf(cli.CodeNotFound, "this tab owns no browser tab and is bound to none").
-			WithHint(`open one with "leapmux browser open <url>"`)
+	tabs := resp.GetTabs()
+	if len(tabs) != 1 || tabs[0].GetTabId() == "" {
+		return "", cli.Newf(cli.CodeInternal, "the Worker did not return a default browser tab")
 	}
 	return tabs[0].GetTabId(), nil
 }
@@ -584,7 +476,7 @@ func newBrowserOpenLeaf() *cobra.Command {
 Inside a LeapMux tab, open with a URL uses the newest browser tab that this
 tab owns or is bound to. If there is none, it creates one. Use --tab to
 target an existing browser tab explicitly. The --new, --after, --tile,
---network, and --profile flags create a new tab.
+and --network flags create a new tab.
 
 By default, the new tab follows the calling tab. Use --after to place it
 after another tab or --tile to place it in a specific tile, including a tile
@@ -600,13 +492,7 @@ with your own IP address. Pass --tab to route later commands to the tab's
 Worker, or use --worker to select where the CLI looks for the default tab.
 With --network, the browser runs on its Worker and every
 connection of its pages leaves from the --network Worker, so a page at
-localhost is a server on that Worker's machine.
-
-With --profile, the new tab runs in a named profile of its Worker, which
-keeps its sign-ins across restarts, as "leapmux browser profile list" lists
-them; a new name creates the profile. A profile holds the user's sign-ins, so
-only the user opens a tab with one: inside an agent's or a terminal's tab,
-the Worker refuses it. One tab at a time uses a profile.`,
+localhost is a server on that Worker's machine.`,
 		Mutates: true,
 		Args: map[string]string{
 			"url": `An http or https URL, or "about:blank". Omit it with a creation flag such as --new or --tile to open a blank page.`,
@@ -626,10 +512,7 @@ the Worker refuses it. One tab at a time uses a profile.`,
 				cli.SetFlagGroup(fs, name, "Placement")
 			}
 			fs.String(browserNetworkFlag, "", `open a new browser tab whose connections leave from this Worker: an id, a unique id prefix, "name:<name>", or "self" (implies --new; default: the Worker that runs the browser)`)
-			fs.String(browserProfileFlag, "", "open a new browser tab in this named profile, which keeps its sign-ins; only the user may (implies --new)")
-			for _, name := range []string{browserNetworkFlag, browserProfileFlag} {
-				cli.SetFlagGroup(fs, name, browserNewTabGroup)
-			}
+			cli.SetFlagGroup(fs, browserNetworkFlag, browserNewTabGroup)
 			addBrowserActionFlags(fs)
 		},
 		FlagComplete: map[string]cobra.CompletionFunc{"after": completeTabPositionFlag},
@@ -639,7 +522,7 @@ the Worker refuses it. One tab at a time uses a profile.`,
 
 // newBrowserTabFlags are the flags of open that only a new browser tab takes:
 // each one makes open create a tab, as --new does.
-var newBrowserTabFlags = []string{"after", "tile", browserNetworkFlag, browserProfileFlag}
+var newBrowserTabFlags = []string{"after", "tile", browserNetworkFlag}
 
 // runBrowserOpen navigates the addressed browser tab, or creates one.
 func runBrowserOpen(inv *cli.Invocation) (any, error) {
@@ -665,10 +548,6 @@ func runBrowserOpen(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	approvalTimeout, err := browserApprovalTimeout(inv)
-	if err != nil {
-		return nil, err
-	}
 	tabInput := browserTabInput(inv)
 	expectURL := stringFlag(inv, browserExpectURLFlag)
 	if inv.Changed(browserExpectURLFlag) && expectURL == "" {
@@ -684,13 +563,13 @@ func runBrowserOpen(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("--%s opens a new browser tab, so it excludes --%s", newTabFlag, browserExpectURLFlag)
 	}
 	focus := boolFlag(inv, "focus")
-	s, err := openSessionWith(inv, browserLimit(browserActionBudget(approvalTimeout)))
+	s, err := openSessionWith(inv, browserLimit(browserActionTimeout))
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close()
 	if !newTab && (tabInput != "" || pageID != "" || expectURL != "" || s.hasCallingTab()) {
-		result, err := navigateBrowserTab(s, tabInput, pageID, url, expectURL, focus, approvalTimeout)
+		result, err := navigateBrowserTab(s, tabInput, pageID, url, expectURL, focus)
 		if err == nil {
 			return result, nil
 		}
@@ -702,17 +581,16 @@ func runBrowserOpen(inv *cli.Invocation) (any, error) {
 }
 
 // navigateBrowserTab navigates the browser tab that tabInput addresses, or the
-// default one, to url. The navigation waits up to approvalTimeout for each
-// approval that it needs.
-func navigateBrowserTab(s *session, tabInput, pageID, url, expectURL string, focus bool, approvalTimeout time.Duration) (any, error) {
+// default one, to url.
+func navigateBrowserTab(s *session, tabInput, pageID, url, expectURL string, focus bool) (any, error) {
 	b, err := s.browserCallFor(tabInput, pageID)
 	if err != nil {
 		return nil, err
 	}
 	reportMissingDefault := tabInput == "" && pageID == "" && expectURL == ""
 	resp, err := b.act(&leapmuxv1.ActOnBrowserRequest{
-		Action:               &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: url},
-		ApprovalTimeoutMs:    int32(approvalTimeout.Milliseconds()),
+		Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: url},
+
 		ExpectUrlPrefix:      expectURL,
 		ReportMissingDefault: reportMissingDefault,
 	})
@@ -738,7 +616,7 @@ func navigateBrowserTab(s *session, tabInput, pageID, url, expectURL string, foc
 // after the calling tab. The tab runs on the Worker that workerScope
 // selects: --worker, or inside a LeapMux tab the Worker of the calling tab, so
 // the browser reaches the caller's servers at localhost. It reaches the
-// network of --network, and runs in the profile --profile, when given. The
+// network of --network when given. The
 // Worker sets the owner from the calling tab, so the request states none.
 func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (any, error) {
 	var dest placement
@@ -777,8 +655,6 @@ func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (
 		Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{
 			Url:             url,
 			NetworkWorkerId: networkWorkerID,
-			// The Worker checks the name, and refuses a profile to an agent.
-			Profile: strings.TrimSpace(stringFlag(inv, browserProfileFlag)),
 		}},
 	}
 	var resp *leapmuxv1.RegisterTabPayloadResponse
@@ -824,12 +700,11 @@ func newBrowserListLeaf() *cobra.Command {
 	return browserLeaf(cli.Leaf{
 		Use:     "list",
 		Aliases: []string{"ls"},
-		Short:   "List the browser tabs that you may use on a Worker",
-		Long: `List the browser tabs that you may use on a Worker.
+		Short:   "List your account's browser tabs on a Worker",
+		Long: `List your account's browser tabs on a Worker.
 
-Inside a LeapMux tab, the list holds the browser tabs of this tab's Worker that
-this tab owns or is bound to. Outside a tab, it holds every browser tab of the
-selected Worker.`,
+Inside a LeapMux tab, the list defaults to this tab's Worker. Use --worker
+to list the browser tabs of another Worker.`,
 		Examples: []cli.Example{
 			{Command: "leapmux browser list"},
 		},
@@ -864,7 +739,7 @@ func newBrowserCloseLeaf() *cobra.Command {
 The close runs as "leapmux tab close" does: the Worker checks the close first,
 then the hub removes the tab, then the Worker closes the session and deletes
 its files. Without --tab, close selects the newest browser tab that your tab
-owns or is bound to. An agent may close only a browser tab that it opened.`,
+owns or is bound to. An agent may close a browser tab under agent control.`,
 		Mutates:     true,
 		Destructive: true,
 		Examples: []cli.Example{
@@ -1003,19 +878,14 @@ func browserPageAction(op leapmuxv1.BrowserPageOperation, pageID, url string) *l
 }
 
 func runBrowserPageList(inv *cli.Invocation) (any, error) {
-	approvalTimeout, err := browserApprovalTimeout(inv)
-	if err != nil {
-		return nil, err
-	}
-	b, err := openBrowserCall(inv, browserLimit(browserReadBudget(approvalTimeout)))
+	b, err := openBrowserCall(inv, browserLimit(defaultInnerRPCTimeout))
 	if err != nil {
 		return nil, err
 	}
 	defer b.close()
 	var resp leapmuxv1.ListBrowserTabsResponse
 	if err := b.invoke(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, &leapmuxv1.ListBrowserTabsRequest{
-		TabId:             proto.String(b.target.GetTabId()),
-		ApprovalTimeoutMs: b.approvalTimeoutMs(),
+		TabId: proto.String(b.target.GetTabId()),
 	}, &resp); err != nil {
 		return nil, err
 	}
@@ -1073,12 +943,10 @@ func newBrowserCDPLeaf() *cobra.Command {
 browser context and its pages. A CDP client attaches through it to the page that
 the user watches, such as Playwright with chromium.connectOverCDP(url).
 
-The user must first turn on Allow raw CDP in the browser tab's ⋯ menu, because a
-CDP client bypasses LeapMux's rules for agents' actions. The URL admits a new
-client for one hour. The endpoint closes, and its clients disconnect, when the
-user takes control of the browser tab or turns raw CDP off; run cdp again after
-the user hands the tab back. The token in the URL is its only credential, so
-keep the URL out of logs and files.`,
+The browser tab must be under agent control. The URL admits a new client for one
+hour. When the user takes control, the endpoint closes and disconnects its
+clients. Run cdp again after the user hands the tab back. The token in the URL
+is its only credential, so keep the URL out of logs and files.`,
 		Mutates: true,
 		Examples: []cli.Example{
 			{Command: "leapmux browser cdp"},
@@ -1092,91 +960,14 @@ keep the URL out of logs and files.`,
 // runBrowserCDP asks the Worker for a URL of the addressed browser tab's CDP
 // endpoint.
 func runBrowserCDP(inv *cli.Invocation) (any, error) {
-	approvalTimeout, err := browserApprovalTimeout(inv)
-	if err != nil {
-		return nil, err
-	}
-	b, err := openBrowserCall(inv, browserLimit(browserReadBudget(approvalTimeout)))
+	b, err := openBrowserCall(inv, browserLimit(defaultInnerRPCTimeout))
 	if err != nil {
 		return nil, err
 	}
 	defer b.close()
 	var resp leapmuxv1.OpenBrowserCdpEndpointResponse
-	if err := b.invoke(leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, &leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: b.target.GetTabId(), ApprovalTimeoutMs: b.approvalTimeoutMs()}, &resp); err != nil {
+	if err := b.invoke(leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, &leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: b.target.GetTabId()}, &resp); err != nil {
 		return nil, err
 	}
 	return browserCDPResultOf(&resp), nil
-}
-
-func newBrowserProfileCommand() *cobra.Command {
-	return cli.Group("profile", "List and delete the named browser profiles of a Worker",
-		browserLeaf(cli.Leaf{
-			Use:     "list",
-			Aliases: []string{"ls"},
-			Short:   "List the named browser profiles of a Worker",
-			Long: `List the named browser profiles of a Worker. A profile keeps the sign-ins of
-the browser tab that runs in it across restarts; "leapmux browser open
---profile <name>" opens a tab in one.`,
-			Examples: []cli.Example{
-				{Command: "leapmux browser profile list"},
-			},
-			Run: runBrowserProfileList,
-		}),
-		browserLeaf(cli.Leaf{
-			Use:     "delete <name>",
-			Aliases: []string{"rm"},
-			Short:   "Delete a named browser profile and its sign-ins",
-			Long: `Delete a named browser profile of a Worker and its sign-ins. The Worker
-refuses a profile that a browser tab uses (exit code 5); close the tab
-first. Only the user may delete a profile.`,
-			Mutates:     true,
-			Destructive: true,
-			Args: map[string]string{
-				"name": "The name of the profile, as \"leapmux browser profile list\" prints it.",
-			},
-			Examples: []cli.Example{
-				{Command: "leapmux browser profile delete work"},
-			},
-			Run: runBrowserProfileDelete,
-		}),
-	)
-}
-
-func runBrowserProfileList(inv *cli.Invocation) (any, error) {
-	s, err := openSession(inv)
-	if err != nil {
-		return nil, err
-	}
-	defer s.Close()
-	workerID, err := s.workerScope()
-	if err != nil {
-		return nil, err
-	}
-	var resp leapmuxv1.ListBrowserProfilesResponse
-	err = browserWorkerError(callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure, &leapmuxv1.ListBrowserProfilesRequest{}, &resp))
-	if err != nil {
-		return nil, err
-	}
-	return browserProfileListOf(resp.GetProfiles()), nil
-}
-
-func runBrowserProfileDelete(inv *cli.Invocation) (any, error) {
-	name, err := requireNonEmptyArg(inv, "name")
-	if err != nil {
-		return nil, err
-	}
-	s, err := openSession(inv)
-	if err != nil {
-		return nil, err
-	}
-	defer s.Close()
-	workerID, err := s.workerScope()
-	if err != nil {
-		return nil, err
-	}
-	err = browserWorkerError(callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure, &leapmuxv1.DeleteBrowserProfileRequest{Profile: name}, &leapmuxv1.DeleteBrowserProfileResponse{}))
-	if err != nil {
-		return nil, err
-	}
-	return browserProfileDeleted{Profile: name, Deleted: true}, nil
 }

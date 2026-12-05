@@ -58,7 +58,6 @@ func TestCdpProxyServesPlaywrightsConnectSequence(t *testing.T) {
 		return page != nil && page.GetTitle() == "Form"
 	})
 
-	s.SetRawCDP(true)
 	agent := browser.Actor{AgentTabID: "agent-1"}
 	endpoint, err := s.OpenCDPEndpoint(agent)
 	require.NoError(t, err)
@@ -226,36 +225,6 @@ func TestCdpProxyServesPlaywrightsConnectSequence(t *testing.T) {
 	require.Error(t, err, "no endpoint opens while the user controls")
 }
 
-// TestCdpProxyDisallowingRawCDPDisconnectsTheClient: the user's Allow raw
-// CDP off closes the endpoint of a real session and its client.
-func TestCdpProxyDisallowingRawCDPDisconnectsTheClient(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
-	defer cancel()
-	s, err := h.manager.Session(ctx, browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-cdp-off", URL: browser.AboutBlank, OwnerTabID: "agent-1"})
-	require.NoError(t, err)
-	require.NoError(t, s.EnsureOpen(ctx))
-	s.SetRawCDP(true)
-	endpoint, err := s.OpenCDPEndpoint(browser.Actor{AgentTabID: "agent-1"})
-	require.NoError(t, err)
-	client, _, err := browser.DialCDPForTest(t, endpoint.GetWsUrl())
-	require.NoError(t, err)
-	require.Nil(t, client.Call("", "Browser.getVersion", nil).Error)
-
-	s.SetRawCDP(false)
-	var closeErr websocket.CloseError
-	require.ErrorAs(t, client.WaitClosed(), &closeErr)
-	assert.Equal(t, "the user turned off raw CDP for the browser tab", closeErr.Reason)
-	_, resp, err := browser.DialCDPForTest(t, endpoint.GetWsUrl())
-	require.Error(t, err, "the endpoint closed")
-	if resp != nil {
-		// Another listener took the free port; it does not know the token.
-		assert.NotEqual(t, 101, resp.StatusCode)
-	}
-	assert.False(t, s.State().GetRawCdpAllowed())
-}
-
 // TestCdpProxyDiscoveryNamesOnlyTheSessionsTargets: a discovering client of
 // the real browser hears of its session's targets, a page that it opens among
 // them, and nothing of a second session in the same browser, whose page
@@ -275,7 +244,6 @@ func TestCdpProxyDiscoveryNamesOnlyTheSessionsTargets(t *testing.T) {
 	require.NotEmpty(t, otherPage)
 	require.NotEmpty(t, mine)
 
-	s.SetRawCDP(true)
 	endpoint, err := s.OpenCDPEndpoint(browser.Actor{AgentTabID: "agent-1"})
 	require.NoError(t, err)
 	client, _, err := browser.DialCDPForTest(t, endpoint.GetWsUrl())

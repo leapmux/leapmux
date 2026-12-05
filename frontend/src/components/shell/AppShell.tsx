@@ -23,7 +23,6 @@ import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, 
 import { isTauriApp, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerFile } from '~/api/workerRpc'
-import { listBrowserProfiles } from '~/components/browser/browserProfiles'
 import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { pluginFor } from '~/components/chat/providers/registry'
@@ -973,7 +972,6 @@ export const AppShell: Component = () => {
     getActiveWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
     onlineWorkerIds: () => workerSection.workers().filter(w => w.online).map(w => w.id),
-    listBrowserProfiles,
   })
 
   /**

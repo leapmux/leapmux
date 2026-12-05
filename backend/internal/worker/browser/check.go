@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"slices"
@@ -53,43 +52,20 @@ const (
 var strayTrafficUser = userid.MustNew("leapmux-stray-traffic-check")
 
 // StrayTrafficReport is what the egress proxy of a session saw during
-// CheckStrayTraffic or CheckProfileStrayTraffic.
+// CheckStrayTraffic.
 type StrayTrafficReport struct {
 	// Page is the destination of the loopback page, "localhost:<port>".
 	Page string
 	// Seen lists each destination that the proxy saw, as host:port, in the
 	// order of the connections.
 	Seen []string
-	// Allowed lists the hosts that the session may reach besides the page:
-	// none for a session of the shared browser, and Chromium's own background
-	// hosts for a profile's session (ProfileBackgroundHosts).
-	Allowed []string
 }
 
-// ProfileBackgroundHosts are the hosts that Chromium contacts by itself from
-// a profile: network time (clients2.google.com), the account listing
-// (accounts.google.com), the Safe Browsing keys (www.gstatic.com), and the AI
-// Mode eligibility check (www.google.com), as Probe results → Launch lists
-// them. A profile's process uses its default browser context, whose proxy is
-// the session's, so they leave through the session's egress proxy, as a
-// desktop Chrome's do.
-var ProfileBackgroundHosts = []string{
-	"accounts.google.com",
-	"clients2.google.com",
-	"www.gstatic.com",
-	"www.google.com",
-}
-
-// Stray lists the destinations of Seen other than Page and the Allowed
-// hosts, each once, in the order of their first connection: the connections
-// that the page did not make.
+// Stray lists distinct destinations besides the test page in connection order.
 func (r StrayTrafficReport) Stray() []string {
 	var stray []string
 	for _, dest := range r.Seen {
 		if dest == r.Page || slices.Contains(stray, dest) {
-			continue
-		}
-		if host, _, err := net.SplitHostPort(dest); err == nil && slices.Contains(r.Allowed, strings.ToLower(host)) {
 			continue
 		}
 		stray = append(stray, dest)
@@ -117,29 +93,6 @@ func (r StrayTrafficReport) Err() error {
 // that the proxy saw. Report.Err judges the result. The session and the page's
 // server end before CheckStrayTraffic returns.
 func (m *Manager) CheckStrayTraffic(ctx context.Context, window time.Duration) (StrayTrafficReport, error) {
-	return m.checkStrayTraffic(ctx, window, "")
-}
-
-// CheckProfileStrayTraffic is CheckStrayTraffic for the session of a new
-// profile, whose process sends Chromium's own requests through the session's
-// proxy: the report allows ProfileBackgroundHosts, so Report.Err fails only on
-// another host. The profile's directory is removed before the check returns.
-func (m *Manager) CheckProfileStrayTraffic(ctx context.Context, window time.Duration) (StrayTrafficReport, error) {
-	profile := "stray-" + randomID()
-	defer func() {
-		if err := m.DeleteProfile(profile, func() (bool, error) { return false, nil }); err != nil {
-			var notFound *NotFoundError
-			if !errors.As(err, &notFound) {
-				slog.Warn("browser: remove the profile of the stray-traffic check", "profile", profile, "error", err)
-			}
-		}
-	}()
-	return m.checkStrayTraffic(ctx, window, profile)
-}
-
-// checkStrayTraffic runs the check on a session of profile; empty runs it on
-// a session of the shared browser.
-func (m *Manager) checkStrayTraffic(ctx context.Context, window time.Duration, profile string) (StrayTrafficReport, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return StrayTrafficReport{}, fmt.Errorf("listen for the loopback page: %w", err)
@@ -168,13 +121,10 @@ func (m *Manager) checkStrayTraffic(ctx context.Context, window time.Duration, p
 	// (proxyBypassList "<-loopback>"), so the proxy sees the page's own
 	// connections under this name.
 	report := StrayTrafficReport{Page: net.JoinHostPort("localhost", port)}
-	if profile != "" {
-		report.Allowed = ProfileBackgroundHosts
-	}
 
 	user := strayTrafficUser
 	tabID := "stray-traffic-check-" + randomID()
-	s, err := m.Session(ctx, SessionKey{UserID: user, TabID: tabID, URL: AboutBlank, Profile: profile})
+	s, err := m.Session(ctx, SessionKey{UserID: user, TabID: tabID, URL: AboutBlank})
 	if err != nil {
 		return StrayTrafficReport{}, err
 	}

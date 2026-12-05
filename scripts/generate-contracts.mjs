@@ -629,64 +629,6 @@ export function checkPagination(v) {
 }
 
 // ---------------------------------------------------------------------------
-// browser-profile: the rule of a named browser profile's name
-// ---------------------------------------------------------------------------
-
-// Names that a profile name must never be: each one would reach a path other
-// than the profile's own directory, or none.
-const BROWSER_PROFILE_REFUSED_NAMES = [
-  '',
-  '.',
-  '..',
-  'a/b',
-  'a\\b',
-  '../a',
-  '/a',
-]
-
-export function checkBrowserProfile(v) {
-  mustBe(v.namePattern.startsWith('^') && v.namePattern.endsWith('$'), 'browser-profile.json', 'namePattern must be anchored with ^ and $, so it matches a whole name')
-  let pattern
-  try {
-    pattern = new RegExp(v.namePattern)
-  }
-  catch (err) {
-    throw new ContractError('browser-profile.json', `namePattern is no regular expression: ${err.message}`)
-  }
-  for (const name of BROWSER_PROFILE_REFUSED_NAMES)
-    mustBe(!pattern.test(name), 'browser-profile.json', `namePattern must refuse ${JSON.stringify(name)}, which is no single path element of its own`)
-  // Both Go and JavaScript interpret these ASCII character classes and
-  // repetitions the same way. Go rejects some features JavaScript accepts.
-  const body = v.namePattern.slice(1, -1)
-  const elements = body.match(/(?:[a-z0-9-]|\[(?:[a-z]-[a-z]|\d-\d|[a-z0-9])+-?\])(?:\{(?:0|[1-9]\d{0,2})(?:,(?:0|[1-9]\d{0,2}))?\})?/g)
-  mustBe(elements?.join('') === body, 'browser-profile.json', 'namePattern must use the shared ASCII pattern syntax')
-  mustBe(typeof v.nameRule === 'string' && v.nameRule.trim() !== '', 'browser-profile.json', 'nameRule must state the pattern to a person')
-  return {}
-}
-
-export function emitGoBrowserProfile(v) {
-  return `${GO_HEADER('browser-profile.json')}package contracts
-
-// BrowserProfileNamePattern is the rule of a named browser profile's name. A
-// name that matches is one path element under <DataDir>/browser/profiles.
-const BrowserProfileNamePattern = ${jsonString(v.namePattern)}
-
-// BrowserProfileNameRule states BrowserProfileNamePattern to a person.
-const BrowserProfileNameRule = ${jsonString(v.nameRule)}
-`
-}
-
-export function emitTsBrowserProfile(v) {
-  return `${TS_HEADER('browser-profile.json')}
-/** The rule of a named browser profile's name, as the Worker checks it. */
-export const BROWSER_PROFILE_NAME_PATTERN = new RegExp(${jsonString(v.namePattern)})
-
-/** BROWSER_PROFILE_NAME_PATTERN stated to a person. */
-export const BROWSER_PROFILE_NAME_RULE = ${jsonString(v.nameRule)} as const
-`
-}
-
-// ---------------------------------------------------------------------------
 // terminal: the scrollback of a rendered terminal
 // ---------------------------------------------------------------------------
 
@@ -8802,15 +8744,6 @@ export const BROWSER_VIEWPORT_MIN_SIZE_PX = ${minSizePx} as const
 export const BROWSER_VIEWPORT_MAX_SIZE_PX = ${maxSizePx} as const
 export const BROWSER_VIEWPORT_MAX_DEVICE_SCALE_FACTOR = ${maxDeviceScaleFactor} as const
 `
-    },
-  },
-  {
-    name: 'browser-profile',
-    emit(out, read) {
-      const v = read('browser-profile')
-      checkBrowserProfile(v)
-      out['backend/generated/contracts/browser-profile.go'] = emitGoBrowserProfile(v)
-      out['frontend/src/generated/contracts/browser-profile.ts'] = emitTsBrowserProfile(v)
     },
   },
   {

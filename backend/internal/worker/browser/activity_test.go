@@ -61,30 +61,6 @@ func activityEntries(t *testing.T, s *Session, limit int32) []*leapmuxv1.Browser
 	return result.GetEntries()
 }
 
-func TestActivityCapsTheExcerptOfAnApprovalOutcome(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	s := f.session("tab-approval-limit", "agent-tab")
-	s.mu.Lock()
-	s.logApprovalLocked(&leapmuxv1.BrowserApproval{
-		Kind:    leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE,
-		AgentId: "agent-tab",
-		Origin:  "https://" + strings.Repeat("x", activityExcerptBytes) + ".test",
-	}, approvalOutcome{err: errors.New(strings.Repeat("한", activityExcerptBytes))})
-	s.mu.Unlock()
-
-	out, err := s.Activity(&leapmuxv1.BrowserActivityQuery{})
-	require.NoError(t, err)
-	require.Len(t, out.GetEntries(), 1)
-	entry := out.GetEntries()[0]
-	assert.LessOrEqual(t, len(entry.GetOrigin()), activityExcerptBytes)
-	assert.LessOrEqual(t, len(entry.GetResult()), activityExcerptBytes)
-	assert.True(t, strings.HasSuffix(entry.GetOrigin(), "…"))
-	assert.True(t, strings.HasSuffix(entry.GetResult(), "…"))
-	_, err = proto.Marshal(out)
-	require.NoError(t, err)
-}
-
 func TestActivityFitsAllRetainedEntriesInOneReply(t *testing.T) {
 	t.Parallel()
 	fixture := newSessionFixture(t, nil)
@@ -120,8 +96,6 @@ func TestActivityRecordsAnAgentsFillThatChangesNoOtherState(t *testing.T) {
 	answerFillCalls(f.server)
 	s := f.session("tab-activity", "agent-tab")
 	f.open(s)
-	// An app origin: a write on any other page waits for the user's approval
-	// (trust.go).
 	const appURL = "http://localhost:5173/settings"
 	require.NoError(t, s.Navigate(t.Context(), "", appURL))
 	// The fake commits and loads the page after its answer; a ref of the
@@ -183,7 +157,7 @@ func TestActivityRecordsEachRefusalAndError(t *testing.T) {
 	requireActionRefused(t, err, msgUserControls)
 	// The ownership refuses another agent, which the log names.
 	_, err = s.Act(t.Context(), Actor{AgentTabID: "stranger"}, navigate(AboutBlank), ActionOptions{})
-	requireActionRefused(t, err, msgOtherAgent)
+	requireActionRefused(t, err, msgUserControls)
 	// An argument error.
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 	_, err = s.Act(t.Context(), owner, navigate("javascript:alert(1)"), ActionOptions{})
@@ -198,7 +172,7 @@ func TestActivityRecordsEachRefusalAndError(t *testing.T) {
 	assert.Equal(t, "https://example.com", entries[0].GetOrigin(), "a navigation logs the origin that it goes to")
 	assert.Equal(t, msgUserControls, entries[0].GetResult())
 	assert.Equal(t, "stranger", entries[1].GetAgentId())
-	assert.Equal(t, msgOtherAgent, entries[1].GetResult())
+	assert.Equal(t, msgUserControls, entries[1].GetResult())
 	assert.Empty(t, entries[2].GetOrigin(), "a URL with no host has no origin")
 	assert.Contains(t, entries[2].GetResult(), "javascript:")
 	assert.Equal(t, "e999", entries[3].GetRef())
@@ -339,46 +313,6 @@ func TestActivityVerbs(t *testing.T) {
 	}
 }
 
-// Each read of a page is named by its CLI command, which an OPEN approval
-// shows the user as the waiting call.
-func TestInspectVerbNamesTheCommandOfEachQuery(t *testing.T) {
-	t.Parallel()
-	read := func(field leapmuxv1.BrowserReadField) *leapmuxv1.InspectBrowserRequest {
-		return &leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_Read{Read: &leapmuxv1.BrowserReadQuery{Ref: "e5", Field: field}}}
-	}
-	for _, tc := range []struct {
-		req  *leapmuxv1.InspectBrowserRequest
-		verb string
-	}{
-		{&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_Snapshot{Snapshot: &leapmuxv1.BrowserSnapshotQuery{}}}, "snapshot"},
-		{&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_Find{Find: &leapmuxv1.BrowserFindQuery{Text: "Save"}}}, "find"},
-		{&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}}}, "screenshot"},
-		{&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_Console{Console: &leapmuxv1.BrowserConsoleQuery{}}}, "console"},
-		{&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_NetworkList{NetworkList: &leapmuxv1.BrowserNetworkListQuery{}}}, "network list"},
-		{&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_NetworkGet{NetworkGet: &leapmuxv1.BrowserNetworkGetQuery{}}}, "network show"},
-		{read(leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_TEXT), "get text"},
-		{read(leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE), "get value"},
-		{read(leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE), "get attr"},
-		{read(leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_BOX), "get box"},
-		{read(leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_SELECTION), "get selection"},
-		{read(leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VISIBLE), "is visible"},
-		{read(leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ENABLED), "is enabled"},
-		{read(leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_CHECKED), "is checked"},
-		{read(leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_UNSPECIFIED), "get"},
-		{&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_Picks{Picks: &leapmuxv1.BrowserPicksQuery{}}}, "picks"},
-		{&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_Activity{Activity: &leapmuxv1.BrowserActivityQuery{}}}, "log"},
-		{&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_Downloads{Downloads: &leapmuxv1.BrowserDownloadsQuery{}}}, "downloads"},
-		{&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_Recordings{Recordings: &leapmuxv1.BrowserRecordingsQuery{}}}, "record list"},
-		{&leapmuxv1.InspectBrowserRequest{}, "read the page"},
-	} {
-		assert.Equal(t, tc.verb, InspectVerb(tc.req), "request %v", tc.req)
-	}
-	// Every case of the query names its own command, so a new query cannot
-	// reach the user as the generic words.
-	cases := (&leapmuxv1.InspectBrowserRequest{}).ProtoReflect().Descriptor().Oneofs().ByName("query").Fields()
-	assert.Equal(t, 11, cases.Len(), "a new query needs its verb in InspectVerb and a row above")
-}
-
 func TestActivityDescribesTheTarget(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
@@ -480,18 +414,6 @@ func TestActivityLogsTheOriginThatAnActionActsAt(t *testing.T) {
 	assert.Equal(t, "http://localhost:5173", lastOrigin(), "an action acts at the page that it targets")
 	s.LogRefusal(agent, clickOn(""), refused)
 	assert.Equal(t, "http://localhost:4000", lastOrigin(), "an action with no page acts at the active page")
-}
-
-// Each action that takes a locator states its element in the log.
-func TestActivityRecordsDragOriginsInTargetOrder(t *testing.T) {
-	t.Parallel()
-	entry := &leapmuxv1.BrowserActivityEntry{Origin: "https://top.test"}
-	recordActivityFrameOrigins(entry, []reachedFrame{
-		{origin: "https://source.test"},
-		{origin: "https://source.test"},
-		{origin: "https://destination.test"},
-	})
-	assert.Equal(t, "https://source.test, https://destination.test", entry.GetOrigin())
 }
 
 func TestActivityDescribesTheTargetOfEachActionWithALocator(t *testing.T) {

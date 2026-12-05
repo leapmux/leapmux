@@ -11,7 +11,6 @@ function renderBanner(overrides: Partial<BrowserControlBannerProps> = {}) {
   const props: BrowserControlBannerProps = {
     controller: BrowserController.AGENT,
     picking: false,
-    agentName: 'Claude Code · fix-auth',
     disabledReason: undefined,
     busy: false,
     onTakeControl: vi.fn(),
@@ -84,17 +83,12 @@ describe('browserActorLabel', () => {
 })
 
 describe('BrowserControlBanner', () => {
-  it('names the agent that uses the browser, with Take control', () => {
+  it('shows agent control and offers Take control', () => {
     const props = renderBanner()
-    expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Claude Code · fix-auth is using this browser')
+    expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Agents control this browser')
     fireEvent.click(screen.getByTestId('browser-take-control'))
     expect(props.onTakeControl).toHaveBeenCalledOnce()
     expect(screen.queryByTestId('browser-hand-back')).toBeNull()
-  })
-
-  it('says an agent controls when the tab names none', () => {
-    renderBanner({ agentName: undefined })
-    expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('An agent controls this browser')
   })
 
   it('tells the user who controls, with Hand back', () => {
@@ -150,14 +144,9 @@ describe('BrowserControlBanner', () => {
   describe('while the window is shown', () => {
     it('says that the window ignores input while an agent controls, with Take control', () => {
       const props = renderBanner({ windowShown: true })
-      expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Claude Code · fix-auth is using this browser. The window shows it; input there is ignored.')
+      expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Agents control this browser. The window ignores input.')
       fireEvent.click(screen.getByTestId('browser-take-control'))
       expect(props.onTakeControl).toHaveBeenCalledOnce()
-    })
-
-    it('says so for an agent that the tab does not name', () => {
-      renderBanner({ windowShown: true, agentName: undefined })
-      expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('An agent controls this browser. The window shows it; input there is ignored.')
     })
 
     it('says that the user acts in the pane or the window, with Hand back', () => {
@@ -230,7 +219,7 @@ describe('BrowserControlBanner', () => {
 
   it('states a line below the controller', () => {
     render(() => (
-      <BrowserControlBanner controller={BrowserController.AGENT} picking={false} agentName={undefined} disabledReason={undefined} busy={false} onTakeControl={() => {}} onHandBack={() => {}}>
+      <BrowserControlBanner controller={BrowserController.AGENT} picking={false} disabledReason={undefined} busy={false} onTakeControl={() => {}} onHandBack={() => {}}>
         <div data-testid="extra">A dialog waits</div>
       </BrowserControlBanner>
     ))
@@ -239,7 +228,7 @@ describe('BrowserControlBanner', () => {
 
   it('states a line below the user\'s state too', () => {
     render(() => (
-      <BrowserControlBanner controller={BrowserController.USER} picking={false} agentName={undefined} disabledReason={undefined} busy={false} onTakeControl={() => {}} onHandBack={() => {}}>
+      <BrowserControlBanner controller={BrowserController.USER} picking={false} disabledReason={undefined} busy={false} onTakeControl={() => {}} onHandBack={() => {}}>
         <div data-testid="extra">A dialog waits</div>
       </BrowserControlBanner>
     ))
@@ -250,7 +239,7 @@ describe('BrowserControlBanner', () => {
 
   it('shows no line below while no banner shows', () => {
     render(() => (
-      <BrowserControlBanner controller={BrowserController.UNSPECIFIED} picking={false} agentName={undefined} disabledReason={undefined} busy={false} onTakeControl={() => {}} onHandBack={() => {}}>
+      <BrowserControlBanner controller={BrowserController.UNSPECIFIED} picking={false} disabledReason={undefined} busy={false} onTakeControl={() => {}} onHandBack={() => {}}>
         <div data-testid="extra">A dialog waits</div>
       </BrowserControlBanner>
     ))

@@ -35,11 +35,6 @@ export function agentLabel(title: string): string {
   return `${PROVIDER_DISPLAY_NAME[CLAUDE]} · ${title}`
 }
 
-/** The text that the Browser tab's banner states while the agent `title` controls it. */
-export function agentBanner(title: string): string {
-  return `${agentLabel(title)} is using this browser`
-}
-
 /**
  * Open a Claude Code agent that runs its Bash tool without a prompt, in `workingDir`, or else in a working directory
  * of its own.

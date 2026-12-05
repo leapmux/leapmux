@@ -211,12 +211,6 @@ type Service struct {
 	// devServers caches the list of ListBrowserDevServers. Always non-nil
 	// after New.
 	devServers *devServerLister
-	// browserPolicy is the agent policy of this Worker's browsers, kept in
-	// <DataDir>/browser-policy.json. Always non-nil after New.
-	browserPolicy *browser.PolicyStore
-	// browserPolicyMu serializes policy updates and endpoint revocation with
-	// raw CDP endpoint publication. Acquire any per-tab lock first.
-	browserPolicyMu sync.Mutex
 
 	// TabStatuses holds the status entries for each hosted tab in memory.
 	// Always non-nil after New.
@@ -817,7 +811,6 @@ func New(cfg Config) *Service {
 	svc.browserTabs = newBrowserTabState()
 	svc.startedAt = cfg.Clock.Now()
 	svc.devServers = svc.newDevServerLister(cfg.Clock, machineDevServerSources())
-	svc.browserPolicy = browser.LoadPolicyStore(cfg.DataDir)
 	svc.TabStatuses = NewTabStatusStore(svc.PrivateEvents)
 	svc.TabTunnels = NewTabTunnelStore(svc.PrivateEvents)
 	if cfg.SshEnabled {
@@ -2004,7 +1997,6 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerSysInfoHandlers(ownerOnly, svc)
 	registerSshHostHandlers(ownerOnly, svc)
 	registerBrowserHandlers(ownerOnly, svc)
-	registerBrowserPolicyHandlers(ownerOnly, svc)
 	tunnels := registerTunnelHandlers(ownerOnly, svc.BrowserEgress)
 	// Swap in the new manager and Stop the prior one it displaced. A
 	// re-registration (a future reconnect flow, or a test re-running RegisterAll

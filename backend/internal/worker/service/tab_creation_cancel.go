@@ -51,13 +51,6 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 	if !requireCloseScopes(sender, caller, scope, request.GetWorktreeAction()) {
 		return true
 	}
-	// Before both the replay of a recorded cancellation and the request of a
-	// new one, so a refused cancel persists nothing.
-	if err := refuseForeignBrowserCreationCancel(caller, row); err != nil {
-		unlock()
-		sendBrowserError(sender, err)
-		return true
-	}
 	if row.State == creationCanceled && row.CancelAction.Valid {
 		action, actionErr := normalizedCreationCloseAction(request.GetWorktreeAction())
 		if actionErr != nil {
@@ -135,7 +128,7 @@ func tabCloseScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
 		return leapmuxv1.Scope_SCOPE_FILE_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
-		return leapmuxv1.Scope_SCOPE_BROWSER_READ, true
+		return leapmuxv1.Scope_SCOPE_BROWSER_WRITE, true
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 	}
 	return leapmuxv1.Scope_SCOPE_UNSPECIFIED, false
@@ -311,10 +304,6 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	if current.State != creationCancelRequested {
 		return nil, errors.New("tab cancellation changed before cleanup")
 	}
-	replayRequest, err := creationCancellationReplayRequest(current)
-	if err != nil {
-		return nil, fmt.Errorf("encode the cancellation replay request: %w", err)
-	}
 	journal, err := loadCreationCancelJournal(svc, current)
 	if err != nil {
 		return nil, err
@@ -342,7 +331,7 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	}
 	changed, err := svc.Queries.FinishTabCreationCancel(ctx, db.FinishTabCreationCancelParams{
 		State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: payload, Valid: true},
-		RequestPayload: replayRequest, UserID: ownerID.String(), WorkerID: row.WorkerID, TabID: row.TabID,
+		RequestPayload: []byte{}, UserID: ownerID.String(), WorkerID: row.WorkerID, TabID: row.TabID,
 		State_2: creationCancelRequested,
 	})
 	if err != nil {

@@ -23,15 +23,9 @@ import (
 // browserRefHelp states the form of a <ref> argument.
 const browserRefHelp = `A ref from a snapshot, such as "e5" or "@e5".`
 
-// runBrowserInspect sends req to InspectBrowser under the deadline of
-// browserReadBudget, with the tab and the page that the flags of inv address,
-// and its --approval-timeout.
+// runBrowserInspect reads the tab and page that the invocation selects.
 func runBrowserInspect(inv *cli.Invocation, req *leapmuxv1.InspectBrowserRequest) (*leapmuxv1.InspectBrowserResponse, error) {
-	approvalTimeout, err := browserApprovalTimeout(inv)
-	if err != nil {
-		return nil, err
-	}
-	b, err := openBrowserCall(inv, browserLimit(browserReadBudget(approvalTimeout)))
+	b, err := openBrowserCall(inv, browserLimit(defaultInnerRPCTimeout))
 	if err != nil {
 		return nil, err
 	}
@@ -798,11 +792,7 @@ func runBrowserDownloads(inv *cli.Invocation) (any, error) {
 	case inv.Changed("out") && strings.TrimSpace(out) == "":
 		return nil, cli.Usagef("--out is empty")
 	}
-	approvalTimeout, err := browserApprovalTimeout(inv)
-	if err != nil {
-		return nil, err
-	}
-	b, err := openBrowserCall(inv, browserLimit(browserReadBudget(approvalTimeout)))
+	b, err := openBrowserCall(inv, browserLimit(defaultInnerRPCTimeout))
 	if err != nil {
 		return nil, err
 	}
@@ -843,7 +833,7 @@ func runBrowserDownloads(inv *cli.Invocation) (any, error) {
 func (b *browserCall) copyDownload(w io.Writer, tabID, downloadID string) (int64, error) {
 	var copied int64
 	for {
-		chunk, err := b.readDownload(&leapmuxv1.ReadBrowserDownloadRequest{TabId: tabID, DownloadId: downloadID, Offset: copied, ApprovalTimeoutMs: b.approvalTimeoutMs()})
+		chunk, err := b.readDownload(&leapmuxv1.ReadBrowserDownloadRequest{TabId: tabID, DownloadId: downloadID, Offset: copied})
 		if err != nil {
 			return copied, err
 		}
@@ -864,11 +854,10 @@ func (b *browserCall) copyDownload(w io.Writer, tabID, downloadID string) (int64
 }
 
 // readDownload reads one chunk of a download of the browser tab. Each chunk
-// gets the deadline of browserReadBudget from the invocation's context, not
-// the session's: a large download takes many chunks, and the session's
-// deadline covers only the list before them.
+// gets its own deadline from the invocation's context. The session deadline
+// covers only the list before them.
 func (b *browserCall) readDownload(req *leapmuxv1.ReadBrowserDownloadRequest) (*leapmuxv1.ReadBrowserDownloadResponse, error) {
-	ctx, cancel := browserLimit(browserReadBudget(cmp.Or(b.approvalTimeout, browserDefaultApprovalTimeout)))(b.s.inv.Context)
+	ctx, cancel := browserLimit(defaultInnerRPCTimeout)(b.s.inv.Context)
 	defer cancel()
 	var resp leapmuxv1.ReadBrowserDownloadResponse
 	if err := b.invokeIn(ctx, leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure, req, &resp); err != nil {

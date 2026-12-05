@@ -14,8 +14,7 @@ import { tabDisplayLabel } from '~/stores/tab.helpers'
 import * as styles from './BrowserPane.css'
 
 /**
- * The name of an agent or a terminal tab, as the banner states who uses a
- * browser: the provider and the tab's title (`Claude Code · fix-auth`), or the
+ * The name of an agent or terminal tab in a handoff or activity entry: the provider and the tab's title (`Claude Code · fix-auth`), or the
  * terminal's label (`Terminal · zsh`, or `Terminal` for a terminal with no
  * title). Undefined for no tab.
  */
@@ -56,11 +55,6 @@ export interface BrowserControlBannerProps {
    * banner says where input goes. Absent is false.
    */
   windowShown?: boolean | undefined
-  /**
-   * The agent that uses the tab: its owner, else the agent the user bound to
-   * it. Undefined when the tab names none, or before its payload arrived.
-   */
-  agentName: string | undefined
   /** Why neither button can act, such as an archived workspace. Undefined while they can. */
   disabledReason: string | undefined
   /** A control change is on its way: the button waits for it. */
@@ -108,17 +102,10 @@ const ControlButton: Component<{
   </Tooltip>
 )
 
-/**
- * The agent's line of the banner: who uses the browser, and, while the window
- * is shown, that the window takes no input.
- */
-function agentLine(agentName: string | undefined, windowShown: boolean): string {
-  const who = agentName
-    ? `${agentName} is using this browser`
-    : 'An agent controls this browser'
+function agentLine(windowShown: boolean): string {
   return windowShown
-    ? `${who}. The window shows it; input there is ignored.`
-    : who
+    ? 'Agents control this browser. The window ignores input.'
+    : 'Agents control this browser'
 }
 
 /** The user's line of the banner, while the picker does not run. */
@@ -131,12 +118,12 @@ function userLine(windowShown: boolean): string {
 /**
  * Who controls a Browser tab, and the one button that changes it.
  *
- * - An agent controls: "<agent> is using this browser", with **Take control**.
+ * - Agents control the browser. The button offers **Take control**.
  *   Viewers watch, and the page area forwards no input. While the window of
  *   the page is shown on the Worker's display, the line also says that input
  *   there is ignored.
  * - The user controls: "You control this browser. Agents wait.", with
- *   **Hand back**. The Worker refuses every agent action until then. While
+ *   **Hand back**. The Worker refuses agent page input until then. While
  *   the window is shown, the line says that the user acts in the pane or the
  *   window. While the element picker runs, the banner says how to pick
  *   instead; the picker took control for the user, and Hand back stops it
@@ -153,7 +140,7 @@ export const BrowserControlBanner: Component<BrowserControlBannerProps> = props 
         <div class={styles.bannerRow}>
           <span class={styles.bannerText}>
             <span class={styles.agentDot} aria-hidden="true" />
-            {agentLine(props.agentName, props.windowShown === true)}
+            {agentLine(props.windowShown === true)}
           </span>
           <ControlButton
             label="Take control"

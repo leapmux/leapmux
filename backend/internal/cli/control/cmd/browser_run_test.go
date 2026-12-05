@@ -129,44 +129,6 @@ func TestBrowserRun_PassesItsTargetToEachLine(t *testing.T) {
 	assert.Len(t, w.recorded(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure), 1, "list takes no --page, and runs without it")
 }
 
-// --approval-timeout of run applies to each line that takes it and does not
-// give its own; a line that takes no such flag runs without it.
-func TestBrowserRun_PassesItsApprovalTimeoutToEachLine(t *testing.T) {
-	t.Run("with the flag", func(t *testing.T) {
-		w := &fakeBrowserWorker{}
-		startBrowserIPC(t, &recordingHub{}, w)
-		o := runControlIn(t, "click e1\nclick e2 --approval-timeout 5s\nsnapshot\n", "browser", "run", "--approval-timeout", "2m", "--json")
-		require.Equal(t, cli.ExitOK, o.Code, "stdout: %s\nstderr: %s", o.Stdout, o.Stderr)
-		actions := recordedActions(t, w)
-		require.Len(t, actions, 2)
-		assert.Equal(t, int32(120000), actions[0].GetApprovalTimeoutMs())
-		assert.Equal(t, int32(5000), actions[1].GetApprovalTimeoutMs(), "a line's own --approval-timeout wins")
-		inspects := w.recorded(leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure)
-		require.Len(t, inspects, 1)
-		snapshot := decodeCall(t, inspects[0], &leapmuxv1.InspectBrowserRequest{}).(*leapmuxv1.InspectBrowserRequest)
-		assert.Equal(t, int32(120000), snapshot.GetApprovalTimeoutMs(), "a read takes --approval-timeout too")
-	})
-	t.Run("without the flag", func(t *testing.T) {
-		w := &fakeBrowserWorker{}
-		startBrowserIPC(t, &recordingHub{}, w)
-		o := runControlIn(t, "click e1\n", "browser", "run", "--json")
-		require.Equal(t, cli.ExitOK, o.Code, "stdout: %s\nstderr: %s", o.Stdout, o.Stderr)
-		actions := recordedActions(t, w)
-		require.Len(t, actions, 1)
-		assert.Equal(t, int32(60000), actions[0].GetApprovalTimeoutMs(), "a line keeps its default")
-	})
-}
-
-// An --approval-timeout of run that a line would refuse stops the whole input
-// before a line runs.
-func TestBrowserRun_RefusesAnInvalidApprovalTimeoutBeforeRunningALine(t *testing.T) {
-	w := &fakeBrowserWorker{}
-	startBrowserIPC(t, &recordingHub{}, w)
-	f := runControlIn(t, "snapshot\nclick e1\n", "browser", "run", "--approval-timeout", "11m", "--json").requireFailure(t, cli.CodeUsage)
-	assert.Contains(t, f.Message, "--approval-timeout must be from 1ms to 10m0s")
-	assert.Empty(t, w.methods(), "no line runs")
-}
-
 // An explicit --worker of run applies to each line that does not give its
 // own; a line's own --worker wins.
 func TestBrowserRun_PassesItsWorkerToEachLine(t *testing.T) {

@@ -154,10 +154,4 @@ enum Scope {
   // scripts in their pages. It is separate from reading, because acting in a
   // signed-in page acts as that account.
   SCOPE_BROWSER_WRITE = 24;
-  // Act as the person at the screen in a Worker's browser tabs: take and
-  // hand back control, give input, answer approvals, pick elements, bind
-  // agents, and set the agent policy. It lies outside the delegation
-  // ceiling, so no agent holds it; its holder is the user to every browser
-  // rule.
-  SCOPE_BROWSER_CONTROL = 25;
 }

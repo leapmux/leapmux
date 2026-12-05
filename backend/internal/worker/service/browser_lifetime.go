@@ -16,26 +16,22 @@ import (
 )
 
 var (
-	errBrowserAccessRevoked = browserRefusal(codes.FailedPrecondition, errForeignBrowserTab+"; ask the user to bind it to you")
-	errBrowserArchived      = browserRefusal(codes.FailedPrecondition, "browser tab belongs to an archived workspace")
-	errBrowserClosed        = browserRefusal(codes.NotFound, "the browser tab is closed")
-	errBrowserClosing       = browserRefusal(codes.FailedPrecondition, "the browser tab is closing")
+	errBrowserArchived = browserRefusal(codes.FailedPrecondition, "browser tab belongs to an archived workspace")
+	errBrowserClosed   = browserRefusal(codes.NotFound, "the browser tab is closed")
+	errBrowserClosing  = browserRefusal(codes.FailedPrecondition, "the browser tab is closing")
 )
 
-// browserUse follows the authorization of a resolved call after it releases
-// the tab lock. Binding changes can stop the former agent's use while an
-// approval, a read, or a stream waits.
+// browserUse tracks a resolved call so closure, archive, or shutdown can cancel it.
 type browserUse struct {
 	owner  userid.UserID
-	actor  browser.Actor
 	scope  leapmuxv1.Scope
 	cancel context.CancelCauseFunc
 }
 
 // beginUse registers a call while it still holds the tab lock.
-func (b *browserTabState) beginUse(ctx context.Context, owner userid.UserID, actor browser.Actor, tabID string, scope leapmuxv1.Scope) (context.Context, func()) {
+func (b *browserTabState) beginUse(ctx context.Context, owner userid.UserID, tabID string, scope leapmuxv1.Scope) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
-	use := &browserUse{owner: owner, actor: actor, scope: scope, cancel: cancel}
+	use := &browserUse{owner: owner, scope: scope, cancel: cancel}
 	b.mu.Lock()
 	if b.stopping {
 		b.mu.Unlock()

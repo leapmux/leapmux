@@ -80,12 +80,6 @@ interface UseTabOperationsOpts {
    * a new Browser tab asks where it runs (see `requestBrowserOpen`).
    */
   onlineWorkerIds: () => readonly string[]
-  /**
-   * Lists the named browser profiles of a Worker. When the target Worker has
-   * one, a new Browser tab asks whether it runs in it (see
-   * `requestBrowserOpen`).
-   */
-  listBrowserProfiles: (workerId: string) => Promise<readonly string[]>
   /** Answers "would closing this tab interrupt running work". */
   busyProbe: Pick<TabBusyProbe, 'probe' | 'probeMany'>
 }
@@ -107,11 +101,6 @@ export interface BrowserOpen {
   networkWorkerId?: string
   /** The URL that the tab opens; empty or absent opens about:blank. */
   url?: string
-  /**
-   * The named profile of the host Worker that the tab runs in; empty or
-   * absent opens a fresh, isolated context.
-   */
-  profile?: string
 }
 
 /** Where the New browser tab dialog starts: the target of the Browser item. */
@@ -864,16 +853,14 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     const networkWorkerId = open.networkWorkerId === open.hostWorkerId
       ? ''
       : open.networkWorkerId ?? ''
-    const profile = open.profile ?? ''
     persistPayloadTab({
-      key: JSON.stringify([url, networkWorkerId, profile]),
+      key: JSON.stringify([url, networkWorkerId]),
       workerId: open.hostWorkerId,
       payload: browserTabPayload({
         url,
         boundAgentId: '',
         workingDir: open.workingDir,
         networkWorkerId,
-        profile,
       }),
       label: 'Cannot open a browser tab',
       origin,
@@ -898,10 +885,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    * The Browser item of a new-tab menu: open a Browser tab at once, or the New
    * browser tab dialog when there is a choice to make. The dialog shows when
    * the account has more than one online Worker, so the user chooses where the
-   * browser runs and whose network it reaches, and when the target Worker has
-   * a named profile, so the user chooses whether the tab runs in it. A Worker
-   * that cannot list its profiles opens a fresh tab, which then states the
-   * Worker's answer.
+   * browser runs and whose network it reaches.
    *
    * `target` says WHERE the browser runs by default, as it does for a new agent
    * or terminal: the branch and repository menus pass their checkout, and the
@@ -932,17 +916,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       newBrowserTabDialog.open(dialog)
       return
     }
-    void opts.listBrowserProfiles(hostWorkerId).then(
-      names => names.length > 0,
-      () => false,
-    ).then((hasProfiles) => {
-      if (!origin.isCurrent())
-        return
-      if (hasProfiles)
-        newBrowserTabDialog.open(dialog)
-      else
-        handleBrowserOpen(dialog, origin)
-    })
+    handleBrowserOpen(dialog, origin)
   }
 
   /**

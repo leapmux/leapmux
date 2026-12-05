@@ -186,21 +186,6 @@ func TestStartBrowserExplainsABrowserThatExits(t *testing.T) {
 	assert.Empty(t, runDirEntries(t, dataDir), "a failed start removes its run directory")
 }
 
-// A profile's start that fails keeps the profile's directory, which holds the
-// user's sign-ins, and makes no run directory.
-func TestStartBrowserOfAProfileThatFailsKeepsItsDirectory(t *testing.T) {
-	t.Parallel()
-	dataDir := t.TempDir()
-	writeFakeBehavior(t, dataDir, fakeBehavior{Mode: "exit-at-start", Stderr: "no display"})
-	profileDir := filepath.Join(ProfilesDir(dataDir), "work")
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	_, err := startBrowser(ctx, processConfig{exe: Executable{Path: testBinary(t)}, dataDir: dataDir, profileDir: profileDir, proxyServer: "socks5://127.0.0.1:1"})
-	require.ErrorIs(t, err, errExitedBeforeAnswer)
-	assert.DirExists(t, profileDir)
-	assert.NoDirExists(t, RunDir(dataDir))
-}
-
 func TestStartBrowserOfAMissingExecutableLeavesNothing(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()

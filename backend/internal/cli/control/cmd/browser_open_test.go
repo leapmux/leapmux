@@ -245,7 +245,7 @@ func TestBrowserOpen_ForwardsAnExpectedURLAndPreservesARefusal(t *testing.T) {
 func TestBrowserOpen_RejectsGuardWithNewTabFlags(t *testing.T) {
 	w := &fakeBrowserWorker{}
 	startBrowserIPC(t, &recordingHub{}, w)
-	for _, flags := range [][]string{{"--new"}, {"--network", "other"}, {"--profile", "testing"}, {"--after", "self"}, {"--tile", "tile-2"}} {
+	for _, flags := range [][]string{{"--new"}, {"--network", "other"}, {"--after", "self"}, {"--tile", "tile-2"}} {
 		args := append([]string{"browser", "open", "http://localhost:5173/next", "--expect-url", "http://localhost:5173/current"}, flags...)
 		f := runControl(t, args...).requireFailure(t, cli.CodeUsage)
 		assert.Contains(t, f.Message, "excludes --expect-url")

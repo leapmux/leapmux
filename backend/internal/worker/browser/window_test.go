@@ -564,8 +564,7 @@ func dispatchCalls(f *fakeCDPServer, sessionID string, from int) []string {
 	return out
 }
 
-// openAppPage moves the session's page to an app origin, where an agent acts
-// without the user's approval (trust.go), and waits for its load.
+// openAppPage opens the fixture page and waits for it to load.
 func openAppPage(t *testing.T, s *Session) {
 	t.Helper()
 	const appURL = "http://localhost:5173/settings"
@@ -581,8 +580,7 @@ func openAppPage(t *testing.T, s *Session) {
 }
 
 // answerPointHits makes the fake's hit test find one element of p's own
-// document at every point. A point action resolves its element, and the frame
-// whose origin the approval reads, through that hit test (Page.elementAt).
+// document at every point.
 func answerPointHits(server *fakeCDPServer, p *Page) {
 	frame := string(p.mainFrame())
 	server.hook("DOM.getNodeForLocation", func(json.RawMessage) (any, error) {

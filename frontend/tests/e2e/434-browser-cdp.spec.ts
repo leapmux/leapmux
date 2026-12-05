@@ -1,7 +1,6 @@
 /**
- * The raw CDP endpoint of a Browser tab: a CDP client, such as Playwright, drives the page that the user watches,
- * once the user allows raw CDP for the tab. The endpoint serves no client while the user controls the tab, and taking
- * control disconnects the client.
+ * The raw CDP endpoint of a Browser tab: a CDP client, such as Playwright, drives the page that the user watches
+ * while an agent controls it. Taking control closes the endpoint and disconnects its client.
  */
 
 import { chromium, expect } from '@playwright/test'
@@ -15,15 +14,12 @@ interface CDPEndpoint {
 }
 
 test.describe('the raw CDP endpoint of a Browser tab', () => {
-  test('serves a CDP client only after the user allows it, and disconnects it when the user takes control', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+  test('serves CDP under agent control and disconnects it when the user takes control', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
     void authenticatedWorkspace
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const tabId = await openBrowserTabViaUI(page, testPages.url('form.html'))
     await waitForBrowserFrame(page, tabId, 0)
     const pane = browserPane(page, tabId)
-    // The endpoint serves no client while the user controls the tab.
-    await handBack(page, tabId)
-
     const refusal = await runCLIText(cli, [
       '--json',
       'browser',
@@ -31,18 +27,12 @@ test.describe('the raw CDP endpoint of a Browser tab', () => {
       '--tab',
       tabId,
     ], { allowNonZero: true })
-    expect(refusal.code, 'the user has not allowed raw CDP').toBe(5)
+    expect(refusal.code, 'the user controls the tab').toBe(5)
     expect(JSON.parse(refusal.stdout)).toMatchObject({
       error: { code: 'browser_refused' },
     })
 
-    await pane.getByTestId('browser-more-menu-trigger').click()
-    const allow = page.getByTestId('browser-allow-raw-cdp')
-    await expect(allow).toHaveAttribute('aria-checked', 'false')
-    await allow.click()
-    await pane.getByTestId('browser-more-menu-trigger').click()
-    await expect(allow, 'the item states the allowance').toHaveAttribute('aria-checked', 'true')
-    await page.keyboard.press('Escape')
+    await handBack(page, tabId)
 
     const { ws_url: url } = await browserCLI(cli, ['cdp', '--tab', tabId]) as CDPEndpoint
     const remote = await chromium.connectOverCDP(url)

@@ -6,9 +6,8 @@ import "leapmux/v1/access.proto";
 // WorkerBrowserService drives the Chromium that a Worker runs for its BROWSER
 // tabs. The Worker serves it inside an E2EE channel and on the tab control
 // socket. A BROWSER tab is a session: one Chromium browser context with one or
-// more pages. A direct account client may target the account's tabs within
-// its grant. User controls require SCOPE_BROWSER_CONTROL. A delegated caller
-// may use only the tabs that its source tab owns or is bound to.
+// more pages. Callers may target the account's tabs within their grants.
+// User controls require a direct account caller with browser write access.
 service WorkerBrowserService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
 
@@ -23,16 +22,15 @@ service WorkerBrowserService {
   // Applies a batch of a user's input to the active page. Refused unless the
   // controller is USER.
   rpc SendBrowserInput(SendBrowserInputRequest) returns (SendBrowserInputResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
   }
   // Takes control of a tab for the user, or hands it back to agents.
   rpc SetBrowserControl(SetBrowserControlRequest) returns (SetBrowserControlResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
   }
-  // Binds a tab to an agent: the agent may use it besides the owner, and
-  // receives the user's picks by default.
+  // Sets the default tab association and pick recipient for an agent.
   rpc BindBrowserTab(BindBrowserTabRequest) returns (BindBrowserTabResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
   }
   // Reads a page without changing it.
   rpc InspectBrowser(InspectBrowserRequest) returns (InspectBrowserResponse) {
@@ -49,8 +47,7 @@ service WorkerBrowserService {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
   }
   // Lists the caller's browser tabs on this Worker, newest first by
-  // created_at, then by rowid. An agent sees only the tabs that it owns
-  // or is bound to. An explicit request target reads just that tab.
+  // created_at, then by rowid. An explicit request target reads just that tab.
   rpc ListBrowserTabs(ListBrowserTabsRequest) returns (ListBrowserTabsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
   }
@@ -58,16 +55,12 @@ service WorkerBrowserService {
   // for the user when an agent controls, and gives it back after the pick or
   // the cancel.
   rpc SetBrowserPicker(SetBrowserPickerRequest) returns (SetBrowserPickerResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
   }
   // Lists the TCP ports that listen on this Worker, with the agent or the
   // terminal whose processes listen on each one.
   rpc ListBrowserDevServers(ListBrowserDevServersRequest) returns (ListBrowserDevServersResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
-  }
-  // Answers an approval.
-  rpc AnswerBrowserApproval(AnswerBrowserApprovalRequest) returns (AnswerBrowserApprovalResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
   }
   // Reads the frames of a recording, in order.
   rpc ReadBrowserRecording(ReadBrowserRecordingRequest) returns (ReadBrowserRecordingResponse) {
@@ -76,30 +69,15 @@ service WorkerBrowserService {
   // Gives files to the open file chooser of the active page. Refused unless
   // the controller is USER.
   rpc ProvideBrowserFiles(ProvideBrowserFilesRequest) returns (ProvideBrowserFilesResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
   }
   // Reads a downloaded file, for the viewer to save.
   rpc ReadBrowserDownload(ReadBrowserDownloadRequest) returns (ReadBrowserDownloadResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
   }
-  // Opens a loopback CDP endpoint scoped to one tab. Refused until the user
-  // allows raw CDP for the tab, and while the controller is USER.
+  // Opens a loopback CDP endpoint scoped to one tab while agents control it.
   rpc OpenBrowserCdpEndpoint(OpenBrowserCdpEndpointRequest) returns (OpenBrowserCdpEndpointResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
-  }
-  // Allows or forbids raw CDP for a tab. Forbidding it closes every CDP
-  // endpoint of the tab and disconnects its clients.
-  rpc SetBrowserRawCdp(SetBrowserRawCdpRequest) returns (SetBrowserRawCdpResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
-  }
-  // Lists this Worker's named profiles.
-  rpc ListBrowserProfiles(ListBrowserProfilesRequest) returns (ListBrowserProfilesResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
-  }
-  // Deletes a named profile and its sign-ins. Refused while any browser
-  // tab's payload names the profile.
-  rpc DeleteBrowserProfile(DeleteBrowserProfileRequest) returns (DeleteBrowserProfileResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
   }
 }
 
@@ -220,38 +198,33 @@ message BrowserState {
   // The <select> popup that the user opened; absent when none is open.
   BrowserSelectPopup select_popup = 9;
   bool picker_active = 10;
-  repeated BrowserApproval approvals = 11;
   // The agent's hand-off request; absent when none is open.
-  BrowserHandoff handoff = 12;
+  BrowserHandoff handoff = 11;
   // The id of the recording in progress; empty when none is.
-  string recording_id = 13;
+  string recording_id = 12;
   // The open file chooser of the active page; absent when none is open.
-  BrowserFileChooser file_chooser = 14;
+  BrowserFileChooser file_chooser = 13;
   // The seq of the newest activity log entry; it grows with each entry, so
   // an open Activity panel reads the log again when it changes.
-  uint64 activity_seq = 15;
+  uint64 activity_seq = 14;
   // Whether this Worker can show the tab's active page in a window of its
   // own browser, on the display of the Worker's machine (the window action).
-  bool window_supported = 16;
+  bool window_supported = 15;
   // Whether that window is shown now; false while it is hidden (minimized).
-  bool window_shown = 17;
-  // Whether the user allows raw CDP for this tab (SetBrowserRawCdp).
-  bool raw_cdp_allowed = 18;
+  bool window_shown = 16;
   // Grows with each change of the tab's downloads: a download's start, its
   // completion, and its end without completion, but not its progress. The
   // pane lists the downloads again when it changes; 0 means that the tab had
   // no download.
-  uint64 downloads_seq = 19;
+  uint64 downloads_seq = 17;
   // The network Worker of the tab's route, while status_message reports
   // that it is offline or unreachable; empty otherwise. The pane names it.
-  string unreachable_network_worker_id = 20;
+  string unreachable_network_worker_id = 18;
   // The latest restart, including after the session becomes ready. A viewer
   // can join after another client already reopened the session.
-  BrowserRestart restart = 21;
+  BrowserRestart restart = 19;
   // The current picker activation ID, or empty when the picker is off.
-  string picker_activation_id = 22;
-  // The session uses a persistent profile, even before Chromium starts.
-  bool persistent_profile = 23;
+  string picker_activation_id = 20;
 }
 
 message BrowserRestart {
@@ -414,10 +387,6 @@ message InspectBrowserRequest {
     BrowserDownloadsQuery downloads = 11;
     BrowserRecordingsQuery recordings = 12;
   }
-  // How long an agent's call waits for the user to admit it under the agent
-  // policy ASK; 0 selects 60000, and the maximum is 600000. A user's call
-  // never waits.
-  int32 approval_timeout_ms = 13;
 }
 
 message InspectBrowserResponse {
@@ -582,9 +551,6 @@ message BrowserNetworkGetResult {
   bytes request_body = 4;
   bytes response_body = 5;
   bool body_truncated = 6;
-  // The page sent the request while the user controlled the tab, so an agent
-  // receives no body and every header value redacted.
-  bool withheld = 7;
 }
 
 enum BrowserReadField {
@@ -648,15 +614,11 @@ message ActOnBrowserRequest {
     // Shows or hides the window of the active page. Only the user may; an
     // agent's call fails with PermissionDenied. It changes no page, so it runs
     // under either controller.
-    BrowserWindowAction window = 23;
+    BrowserWindowAction window = 22;
   }
-  // How long an agent's action waits for each approval: the user's admission
-  // under the agent policy ASK, then a site approval; 0 selects 60000, and
-  // the maximum is 600000. A user's action never waits for one.
-  int32 approval_timeout_ms = 22;
   // An implicit navigation without a page or URL guard may ask for an
   // explicit result when no default tab exists.
-  bool report_missing_default = 24;
+  bool report_missing_default = 23;
 }
 
 enum BrowserHistoryStep {
@@ -820,10 +782,6 @@ message WaitForBrowserRequest {
     // A plain pause, at most timeout_ms.
     int32 delay_ms = 9;
   }
-  // How long an agent's call waits for the user to admit it under the agent
-  // policy ASK; 0 selects 60000, and the maximum is 600000. A user's call
-  // never waits.
-  int32 approval_timeout_ms = 10;
 }
 
 message WaitForBrowserResponse {
@@ -836,12 +794,8 @@ message WaitForBrowserResponse {
 
 message ListBrowserTabsRequest {
   // Absent lists all visible tabs. Present reads one tab, with an empty
-  // value selecting the agent's default tab. The single-tab read waits
-  // for OPEN approval when the agent policy is ASK.
+  // value selecting the agent's default tab.
   optional string tab_id = 1;
-  // How long the single-tab read waits for the user's approval: 0 selects
-  // 60000, and the maximum is 600000.
-  int32 approval_timeout_ms = 2;
 }
 
 message BrowserTabSummary {
@@ -859,8 +813,7 @@ message BrowserTabSummary {
 }
 
 message ListBrowserTabsResponse {
-  // In newest-first order. Under ASK, discovery omits page data and the
-  // URL and title of tabs where the calling agent lacks OPEN approval.
+  // In newest-first order.
   repeated BrowserTabSummary tabs = 1;
 }
 
@@ -975,45 +928,6 @@ message BrowserDevServer {
 message ListBrowserDevServersResponse {
   repeated BrowserDevServer servers = 1;
 }
-
-enum BrowserApprovalKind {
-  BROWSER_APPROVAL_KIND_UNSPECIFIED = 0;
-  // An input action on an origin outside the app.
-  BROWSER_APPROVAL_KIND_ORIGIN_WRITE = 1;
-  // The agent's first WorkerBrowserService call in a session, under the
-  // agent policy ASK.
-  BROWSER_APPROVAL_KIND_OPEN = 2;
-}
-
-message BrowserApproval {
-  string approval_id = 1;
-  BrowserApprovalKind kind = 2;
-  string agent_id = 3;
-  // The origin of the frame that the action reaches, such as
-  // "https://github.com". Empty for OPEN, and for an ORIGIN_WRITE on a frame
-  // whose site the Worker cannot tell, such as a data: frame: such an approval
-  // takes ALLOW_ONCE or DENY only.
-  string origin = 4;
-  // A line that says what waits, such as `click button "Sign in"`.
-  string summary = 5;
-  int64 time_unix_ms = 6;
-}
-
-enum BrowserApprovalDecision {
-  BROWSER_APPROVAL_DECISION_UNSPECIFIED = 0;
-  BROWSER_APPROVAL_DECISION_ALLOW_ONCE = 1;
-  // Allows the origin for this tab until the tab closes.
-  BROWSER_APPROVAL_DECISION_ALLOW_ORIGIN = 2;
-  BROWSER_APPROVAL_DECISION_DENY = 3;
-}
-
-message AnswerBrowserApprovalRequest {
-  string tab_id = 1;
-  string approval_id = 2;
-  BrowserApprovalDecision decision = 3;
-}
-
-message AnswerBrowserApprovalResponse {}
 
 message BrowserHandoff {
   string message = 1;
@@ -1155,10 +1069,6 @@ message ReadBrowserDownloadRequest {
   int64 offset = 3;
   // 0 selects 4194304; the maximum is 8388608.
   int32 limit = 4;
-  // How long an agent's call waits for the user to admit it under the agent
-  // policy ASK; 0 selects 60000, and the maximum is 600000. A user's call
-  // never waits.
-  int32 approval_timeout_ms = 5;
 }
 
 message ReadBrowserDownloadResponse {
@@ -1166,15 +1076,11 @@ message ReadBrowserDownloadResponse {
   bool end = 2;
 }
 
-// ---- OpenBrowserCdpEndpoint, SetBrowserRawCdp ---------------------------------
+// ---- OpenBrowserCdpEndpoint ---------------------------------
 
 message OpenBrowserCdpEndpointRequest {
   // Empty selects the caller's default tab, as BrowserTarget.tab_id does.
   string tab_id = 1;
-  // How long an agent's call waits for the user to admit it under the agent
-  // policy ASK; 0 selects 60000, and the maximum is 600000. A user's call
-  // never waits.
-  int32 approval_timeout_ms = 2;
 }
 
 message OpenBrowserCdpEndpointResponse {
@@ -1187,23 +1093,3 @@ message OpenBrowserCdpEndpointResponse {
   // The tab whose pages the endpoint exposes, and its active page.
   BrowserTargetInfo target = 3;
 }
-
-message SetBrowserRawCdpRequest {
-  string tab_id = 1;
-  bool allowed = 2;
-}
-
-message SetBrowserRawCdpResponse {}
-
-message ListBrowserProfilesRequest {}
-
-message ListBrowserProfilesResponse {
-  // The names of the profiles, sorted.
-  repeated string profiles = 1;
-}
-
-message DeleteBrowserProfileRequest {
-  string profile = 1;
-}
-
-message DeleteBrowserProfileResponse {}

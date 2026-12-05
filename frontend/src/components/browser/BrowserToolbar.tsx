@@ -154,14 +154,6 @@ export interface BrowserToolbarProps {
   /** The Downloads menu, which the pane builds while the tab has downloads. */
   downloadsMenu?: JSX.Element
   /**
-   * Allow raw CDP can change: the stream stated the tab, and the workspace is
-   * not archived. It stays usable while an agent controls the tab, because
-   * that is when an agent's CDP client may attach.
-   */
-  rawCdpEnabled: boolean
-  /** Allow or forbid raw CDP for the tab. */
-  onSetRawCdp: (allowed: boolean) => void
-  /**
    * Open the active page in the system's browser. Absent in the web client,
    * which hides the item: a page on localhost there would mean the client's
    * own machine, not the Worker's.
@@ -184,7 +176,7 @@ function opensInSystemBrowser(url: string | undefined): boolean {
  * Every page control is disabled while an agent controls the tab: the Worker
  * refuses a user's action then, and an enabled control that always fails
  * would only say so after the click. The `⋯` items stay usable: most act on
- * this client alone, and Allow raw CDP is the user's at any time. Select
+ * this client alone. Select
  * element and the `To:` menu stay usable too: the picker takes control for the
  * user, and the user may bind the tab at any time. So do Activity, Record and
  * Downloads, which read the tab or record it without acting on the page, and
@@ -501,14 +493,6 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
             </button>
           )}
         </Show>
-        <DropdownMenuCheckableItem
-          kind="checkbox"
-          label="Allow raw CDP"
-          checked={props.state?.rawCdpAllowed === true}
-          disabled={!props.rawCdpEnabled}
-          data-testid="browser-allow-raw-cdp"
-          onSelect={() => props.onSetRawCdp(props.state?.rawCdpAllowed !== true)}
-        />
       </DropdownMenu>
     </div>
   )

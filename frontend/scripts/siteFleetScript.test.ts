@@ -2,7 +2,7 @@ import type { MockModelRule } from '../tests/e2e/helpers/mockModelScript'
 import { describe, expect, it } from 'vitest'
 import { lastUserText, matchesRequest, resolveStepCaptures } from '../tests/e2e/helpers/mockModelScript'
 import { SAVE_BUTTON_SOURCE } from './siteBrowserPage'
-import { BROWSER_APPROVAL_TURN, BROWSER_PICK_TURN, BROWSER_TAB_TURN, BROWSER_WORKFLOW_TURN, browserTabRules } from './siteFleetScript'
+import { BROWSER_PICK_TURN, BROWSER_TAB_TURN, BROWSER_WORKFLOW_TURN, browserTabRules } from './siteFleetScript'
 
 const PAGE_URL = 'http://localhost:43123/settings'
 
@@ -76,8 +76,6 @@ describe('browserTabRules', () => {
     expect(browserTabRules().map(rule => rule.name)).toEqual([
       'browser-pick-reply',
       'browser-pick-read-source',
-      'browser-approval-result',
-      'browser-approval-read',
       'browser-workflow-result',
       'browser-workflow-snapshot',
       'browser-workflow-fill',
@@ -190,21 +188,5 @@ describe('browserTabRules', () => {
     expect(sent([
       user(BROWSER_PICK_TURN.note),
     ])).toBeUndefined()
-    const approvalTurn = [
-      ...openTurn,
-      answer(BROWSER_TAB_TURN.answer),
-      user(BROWSER_APPROVAL_TURN.prompt),
-    ]
-    expect(sent(approvalTurn)).toBe('browser-approval-read')
-    expect(sent([
-      ...approvalTurn,
-      call(BROWSER_APPROVAL_TURN.callId),
-      result(BROWSER_APPROVAL_TURN.callId),
-    ])).toBe('browser-approval-result')
-  })
-
-  it('reads the page again in the approval turn, so its snapshot waits for the user\'s approval', () => {
-    const rule = browserTabRules().find(candidate => candidate.name === 'browser-approval-read')
-    expect(rule && resolvedCommand(rule, claudeRequest(BROWSER_APPROVAL_TURN.prompt))).toContain('leapmux browser snapshot -i')
   })
 })

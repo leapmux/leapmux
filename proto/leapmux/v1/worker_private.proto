@@ -231,24 +231,20 @@ message BrowserTabPayload {
   // it. The Worker sets it from the caller's SourceTabID; a request must leave
   // it empty.
   string owner_tab_id = 2;
-  // The agent that may drive this tab besides its owner, and that receives
-  // the user's element picks by default; empty when none is bound. The agent
+  // The agent that uses this tab as a default and receives the user's
+  // element picks by default. Empty when none is bound. The agent
   // may run on another Worker of the user.
   string bound_agent_id = 3;
   // The Worker whose network carries this tab's traffic; empty is this Worker.
   // A routed tab's proxy dials every destination through that Worker, which
   // applies the browser egress policy.
   string network_worker_id = 4;
-  // A named profile that persists logins; empty is a fresh, isolated context.
-  // It matches ^[a-z0-9][a-z0-9-]{0,31}$. Only the user opens a tab with a
-  // profile, and a profile backs one tab at a time.
-  string profile = 5;
   // The title of the active page. Clients can label a background tab from
   // this payload before they open a WatchBrowser stream.
-  string title = 6;
+  string title = 5;
   // The Worker starts at 1 and increments this on every payload edit.
   // A creation request and its optimistic client state use 0.
-  uint64 revision = 7;
+  uint64 revision = 6;
 }
 
 message TabPayloadRegistered {

@@ -135,9 +135,7 @@ func nonNegativeIntFlag(inv *cli.Invocation, name string) (int32, error) {
 type browserActionBuilder func(inv *cli.Invocation) (*leapmuxv1.ActOnBrowserRequest, error)
 
 // runBrowserAction runs one action leaf: it builds the request, sends it to
-// ActOnBrowser with the approval timeout of --approval-timeout, under the
-// deadline of browserActionBudget, and returns the target and the effects of
-// the action.
+// ActOnBrowser under the action deadline and returns the target and effects.
 func runBrowserAction(inv *cli.Invocation, build browserActionBuilder) (browserActionResult, error) {
 	req, err := build(inv)
 	if err != nil {
@@ -146,12 +144,8 @@ func runBrowserAction(inv *cli.Invocation, build browserActionBuilder) (browserA
 	if inv.Command.Flags().Lookup(browserExpectURLFlag) != nil {
 		req.ExpectUrlPrefix = stringFlag(inv, browserExpectURLFlag)
 	}
-	approvalTimeout, err := browserApprovalTimeout(inv)
-	if err != nil {
-		return browserActionResult{}, err
-	}
-	req.ApprovalTimeoutMs = int32(approvalTimeout.Milliseconds())
-	b, err := openBrowserCall(inv, browserLimit(browserActionBudget(approvalTimeout)))
+
+	b, err := openBrowserCall(inv, browserLimit(browserActionTimeout))
 	if err != nil {
 		return browserActionResult{}, err
 	}
@@ -727,19 +721,16 @@ func runBrowserHandoff(inv *cli.Invocation) (any, error) {
 	if inv.Changed("timeout") && !wait {
 		return nil, cli.Usagef("--timeout needs --wait")
 	}
-	approvalTimeout, err := browserApprovalTimeout(inv)
-	if err != nil {
-		return nil, err
-	}
-	budgets := []browserBudget{browserActionBudget(approvalTimeout)}
+	budget := browserActionTimeout
 	var timeout time.Duration
 	if wait {
+		var err error
 		if timeout, err = browserDurationFlag(inv, "timeout", browserMaxWaitTimeout); err != nil {
 			return nil, err
 		}
-		budgets = append(budgets, browserWaitBudget(timeout, approvalTimeout))
+		budget += timeout + browserWaitMargin
 	}
-	b, err := openBrowserCall(inv, browserLimit(budgets...))
+	b, err := openBrowserCall(inv, browserLimit(budget))
 	if err != nil {
 		return nil, err
 	}
@@ -752,8 +743,7 @@ func runBrowserHandoff(inv *cli.Invocation) (any, error) {
 // untimed lane (invokeIn), so only the deadline of the session limits them.
 func (b *browserCall) handoff(message string, wait bool, timeout time.Duration) (browserHandoffResult, error) {
 	resp, err := b.act(&leapmuxv1.ActOnBrowserRequest{
-		Action:            &leapmuxv1.ActOnBrowserRequest_Handoff{Handoff: &leapmuxv1.BrowserHandoff{Message: message}},
-		ApprovalTimeoutMs: b.approvalTimeoutMs(),
+		Action: &leapmuxv1.ActOnBrowserRequest_Handoff{Handoff: &leapmuxv1.BrowserHandoff{Message: message}},
 	})
 	if err != nil {
 		return browserHandoffResult{}, err

@@ -20,7 +20,6 @@ These selectors and flags repeat across commands on this page.
 | `--tab string` | browser tab: an id, a unique id prefix, "id:&lt;id&gt;", or "title:&lt;title&gt;" (default: the newest browser tab that this tab owns or is bound to) |
 | `--page string` | page of the browser tab, such as "p2" (default: its active page) |
 | `--expect-url string` | refuse the action unless the URL of the page starts with this prefix |
-| `--approval-timeout duration` | how long the command waits for the user to approve it, such as 2m; at most 10m (default: 1m0s) |
 | `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `<ref>` | A ref from a snapshot, such as "e5" or "@e5". |
 | `<loc>` | An element: a ref from a snapshot, such as "e5" or "@e5"; "css=&lt;selector&gt;" for the first match of a CSS selector in the main frame; or "&lt;x&gt;,&lt;y&gt;" for a point in CSS pixels of the viewport. |
@@ -36,13 +35,11 @@ Aliases: `br`.
 
 Open a web page in your browser tab, or in a new browser tab.
 
-Inside a LeapMux tab, open with a URL uses the newest browser tab that this tab owns or is bound to. If there is none, it creates one. Use `--tab` to target an existing browser tab explicitly. The `--new`, `--after`, `--tile`, `--network`, and `--profile` flags create a new tab.
+Inside a LeapMux tab, open with a URL uses the newest browser tab that this tab owns or is bound to. If there is none, it creates one. Use `--tab` to target an existing browser tab explicitly. The `--new`, `--after`, `--tile`, and `--network` flags create a new tab.
 
 By default, the new tab follows the calling tab. Use `--after` to place it after another tab or `--tile` to place it in a specific tile, including a tile in a floating window. Outside a LeapMux tab, give `--tab` to navigate an existing tab, or `--after` or `--tile` to create one. Open prints the new tab's id. It opens in the background unless you pass `--focus`. It runs on this tab's Worker or on `--worker`, and reaches that Worker's network unless you pass `--network`.
 
 A browser on another Worker uses that Worker's IP address and reaches its machine's servers at localhost: run it on the Desktop's local Worker to browse with your own IP address. Pass `--tab` to route later commands to the tab's Worker, or use `--worker` to select where the CLI looks for the default tab. With `--network`, the browser runs on its Worker and every connection of its pages leaves from the `--network` Worker, so a page at localhost is a server on that Worker's machine.
-
-With `--profile`, the new tab runs in a named profile of its Worker, which keeps its sign-ins across restarts, as "leapmux browser profile list" lists them; a new name creates the profile. A profile holds the user's sign-ins, so only the user opens a tab with one: inside an agent's or a terminal's tab, the Worker refuses it. One tab at a time uses a profile.
 
 _Mutates state._
 
@@ -61,9 +58,8 @@ leapmux browser open [url] [flags]
 | `--after string` | when open creates a browser tab, put it right after this tab (default: the tab that runs this command) |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--network string` | open a new browser tab whose connections leave from this Worker: an id, a unique id prefix, "name:&lt;name&gt;", or "self" (implies `--new`; default: the Worker that runs the browser) |
-| `--profile string` | open a new browser tab in this named profile, which keeps its sign-ins; only the user may (implies `--new`) |
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser open http://localhost:5173
@@ -81,9 +77,9 @@ leapmux browser open --network name:build-box http://localhost:5173
 
 ### `leapmux browser list`
 
-List the browser tabs that you may use on a Worker.
+List your account's browser tabs on a Worker.
 
-Inside a LeapMux tab, the list holds the browser tabs of this tab's Worker that this tab owns or is bound to. Outside a tab, it holds every browser tab of the selected Worker.
+Inside a LeapMux tab, the list defaults to this tab's Worker. Use `--worker` to list the browser tabs of another Worker.
 
 _Aliases: `ls`._
 
@@ -101,7 +97,7 @@ leapmux browser list
 
 Close a browser tab and its browser session.
 
-The close runs as "leapmux tab close" does: the Worker checks the close first, then the hub removes the tab, then the Worker closes the session and deletes its files. Without `--tab`, close selects the newest browser tab that your tab owns or is bound to. An agent may close only a browser tab that it opened.
+The close runs as "leapmux tab close" does: the Worker checks the close first, then the hub removes the tab, then the Worker closes the session and deletes its files. Without `--tab`, close selects the newest browser tab that your tab owns or is bound to. An agent may close a browser tab under agent control.
 
 _Aliases: `rm` · Mutates state._
 
@@ -140,7 +136,7 @@ leapmux browser page new [url] [flags]
 |---|---|
 | `[url]` | An http or https URL, or "about:blank" (default: "about:blank"). |
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser page new http://localhost:5173/settings
@@ -154,7 +150,7 @@ List the pages of a browser tab, with the active page marked.
 leapmux browser page list [flags]
 ```
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser page list
@@ -178,7 +174,7 @@ leapmux browser page select <page> [flags]
 |---|---|
 | `--page string` | page id matching the positional argument |
 
-_Common: `--tab`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser page select p2
@@ -202,7 +198,7 @@ leapmux browser page close <page> [flags]
 |---|---|
 | `--page string` | page id matching the positional argument |
 
-_Common: `--tab`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser page close p2
@@ -224,46 +220,6 @@ _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flag
 leapmux browser devservers
 ```
 
-### `leapmux browser profile`
-
-List and delete the named browser profiles of a Worker.
-
-#### `leapmux browser profile list`
-
-List the named browser profiles of a Worker. A profile keeps the sign-ins of the browser tab that runs in it across restarts; "leapmux browser open `--profile` &lt;name&gt;" opens a tab in one.
-
-_Aliases: `ls`._
-
-```text
-leapmux browser profile list [flags]
-```
-
-_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux browser profile list
-```
-
-#### `leapmux browser profile delete`
-
-Delete a named browser profile of a Worker and its sign-ins. The Worker refuses a profile that a browser tab uses (exit code 5); close the tab first. Only the user may delete a profile.
-
-_Aliases: `rm` · Mutates state._
-
-```text
-leapmux browser profile delete <name> [flags]
-```
-
-| Argument | Description |
-|---|---|
-| `<name>` | The name of the profile, as "leapmux browser profile list" prints it. |
-
-_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux browser profile delete work
-```
-
 ### `leapmux browser goto`
 
 Navigate the page to a URL.
@@ -278,7 +234,7 @@ leapmux browser goto <url> [flags]
 |---|---|
 | `<url>` | An http or https URL, or "about:blank". |
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser goto http://localhost:5173/settings
@@ -294,7 +250,7 @@ _Mutates state._
 leapmux browser back [flags]
 ```
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser back
@@ -310,7 +266,7 @@ _Mutates state._
 leapmux browser forward [flags]
 ```
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser forward
@@ -326,7 +282,7 @@ _Mutates state._
 leapmux browser reload [flags]
 ```
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser reload
@@ -351,7 +307,7 @@ leapmux browser snapshot [flags]
 | `--depth int` | maximum depth of the outline; 0 has no limit |
 | `--max-chars int` | maximum size of the outline in characters; 0 selects 20000, and the Worker allows at most 100000 |
 
-_Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser snapshot -i
@@ -377,7 +333,7 @@ leapmux browser find <text> [flags]
 | `--role string` | keep only the elements of this ARIA role, such as button or link |
 | `--limit int` | maximum number of elements; 0 selects 20, and the Worker allows at most 100 |
 
-_Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser find "Sign in"
@@ -400,7 +356,7 @@ _Does not support `-q` / `--quiet`._
 leapmux browser get text <ref> [flags]
 ```
 
-_Common: `<ref>`, `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<ref>`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser get text e5
@@ -416,7 +372,7 @@ _Does not support `-q` / `--quiet`._
 leapmux browser get value <ref> [flags]
 ```
 
-_Common: `<ref>`, `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<ref>`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser get value e3
@@ -436,7 +392,7 @@ leapmux browser get attr <name> <ref> [flags]
 |---|---|
 | `<name>` | The name of the attribute, such as href. |
 
-_Common: `<ref>`, `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<ref>`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser get attr href e7
@@ -452,7 +408,7 @@ _Does not support `-q` / `--quiet`._
 leapmux browser get box <ref> [flags]
 ```
 
-_Common: `<ref>`, `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<ref>`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser get box e5
@@ -468,7 +424,7 @@ _Does not support `-q` / `--quiet`._
 leapmux browser get selection [flags]
 ```
 
-_Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser get selection
@@ -488,7 +444,7 @@ _Does not support `-q` / `--quiet`._
 leapmux browser is visible <ref> [flags]
 ```
 
-_Common: `<ref>`, `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<ref>`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser is visible e5
@@ -504,7 +460,7 @@ _Does not support `-q` / `--quiet`._
 leapmux browser is enabled <ref> [flags]
 ```
 
-_Common: `<ref>`, `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<ref>`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser is enabled e5
@@ -520,7 +476,7 @@ _Does not support `-q` / `--quiet`._
 leapmux browser is checked <ref> [flags]
 ```
 
-_Common: `<ref>`, `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<ref>`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser is checked e4
@@ -548,7 +504,7 @@ leapmux browser screenshot [ref] [flags]
 | `--max-width int` | scale the image down to at most this width in pixels; 0 selects 1568 |
 | `--out string` | file to write (default: a new file in .leapmux/tmp/browser/) |
 
-_Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser screenshot
@@ -573,7 +529,7 @@ leapmux browser console [flags]
 | `--all` | print the messages already read too |
 | `--limit int` | maximum number of messages; 0 selects 100, and the Worker allows at most 500 |
 
-_Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser console
@@ -597,7 +553,7 @@ leapmux browser network [flags]
 | `--all` | list the requests already read too |
 | `--limit int` | maximum number of requests; 0 selects 100, and the Worker allows at most 1000 |
 
-_Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser network
@@ -628,7 +584,7 @@ leapmux browser network show <request-id> [flags]
 | `--max-body-bytes int` | maximum size of each body in bytes; 0 selects 65536, and the Worker allows at most 4194304 |
 | `--out-dir string` | directory of the body files (default: .leapmux/tmp/browser/) |
 
-_Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser network show 1234.56 --bodies
@@ -654,7 +610,7 @@ leapmux browser picks [flags]
 | `--limit int` | maximum number of picks; 0 selects 10, and the Worker allows at most 50 |
 | `--save-crops` | save the image of each element to a new file in .leapmux/tmp/browser/ and print its path |
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser picks
@@ -677,7 +633,7 @@ leapmux browser log [flags]
 |---|---|
 | `--limit int` | maximum number of entries, the newest ones; 0 selects 50, and the Worker allows at most 1000 |
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser log
@@ -701,7 +657,7 @@ leapmux browser downloads [flags]
 | `--save string` | save the download with this id to a file, and print its path |
 | `--out string` | file to write with `--save` (default: a new file in .leapmux/tmp/browser/) |
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser downloads
@@ -724,7 +680,7 @@ leapmux browser click <loc> [flags]
 |---|---|
 | `--button string` | mouse button to press (one of: left, middle, right; default: left) |
 
-_Common: `<loc>`, `--modifiers`, `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<loc>`, `--modifiers`, `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser click e5
@@ -744,7 +700,7 @@ leapmux browser dblclick <loc> [flags]
 |---|---|
 | `--button string` | mouse button to press (one of: left, middle, right; default: left) |
 
-_Common: `<loc>`, `--modifiers`, `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<loc>`, `--modifiers`, `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser dblclick e5
@@ -760,7 +716,7 @@ _Mutates state._
 leapmux browser hover <loc> [flags]
 ```
 
-_Common: `<loc>`, `--modifiers`, `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<loc>`, `--modifiers`, `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser hover css=nav.menu
@@ -786,7 +742,7 @@ leapmux browser fill <loc> [text] [flags]
 |---|---|
 | `--stdin` | read the text from standard input |
 
-_Common: `<loc>`, `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<loc>`, `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser fill e3 "ada@example.com"
@@ -814,7 +770,7 @@ leapmux browser type <text> [flags]
 | `--into string` | element to focus first: a ref, "css=&lt;selector&gt;", or "&lt;x&gt;,&lt;y&gt;" (default: the focused element) |
 | `--delay-ms int` | pause between keys in milliseconds; 0 types at once |
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser type "hello world" --into e3
@@ -838,7 +794,7 @@ leapmux browser press <keys> [flags]
 |---|---|
 | `--on string` | element to focus first: a ref, "css=&lt;selector&gt;", or "&lt;x&gt;,&lt;y&gt;" (default: the focused element) |
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser press Enter
@@ -861,7 +817,7 @@ leapmux browser select <loc> <value>... [flags]
 |---|---|
 | `<value>...` | The value or the label of an option; give several for a multiple select. |
 
-_Common: `<loc>`, `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<loc>`, `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser select e9 dark
@@ -877,7 +833,7 @@ _Mutates state._
 leapmux browser check <loc> [flags]
 ```
 
-_Common: `<loc>`, `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<loc>`, `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser check e4
@@ -893,7 +849,7 @@ _Mutates state._
 leapmux browser uncheck <loc> [flags]
 ```
 
-_Common: `<loc>`, `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<loc>`, `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser uncheck e4
@@ -918,7 +874,7 @@ leapmux browser scroll [loc] [flags]
 | `--dx number` | pixels to scroll right; a negative value scrolls left |
 | `--dy number` | pixels to scroll down; a negative value scrolls up (default: 600 when neither `--dx` nor `--dy` is given) |
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser scroll
@@ -942,7 +898,7 @@ leapmux browser drag <from> <to> [flags]
 | `<from>` | The element to drag. An element: a ref from a snapshot, such as "e5" or "@e5"; "css=&lt;selector&gt;" for the first match of a CSS selector in the main frame; or "&lt;x&gt;,&lt;y&gt;" for a point in CSS pixels of the viewport. |
 | `<to>` | The element or the point to drop it on. An element: a ref from a snapshot, such as "e5" or "@e5"; "css=&lt;selector&gt;" for the first match of a CSS selector in the main frame; or "&lt;x&gt;,&lt;y&gt;" for a point in CSS pixels of the viewport. |
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser drag e14 e20
@@ -964,7 +920,7 @@ leapmux browser upload <loc> <path>... [flags]
 |---|---|
 | `<path>...` | A file on the Worker that hosts the browser tab. |
 
-_Common: `<loc>`, `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<loc>`, `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser upload e11 ./fixtures/avatar.png
@@ -988,7 +944,7 @@ leapmux browser dialog accept [flags]
 |---|---|
 | `--text string` | the answer of a prompt dialog |
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser dialog accept
@@ -1007,7 +963,7 @@ _Mutates state._
 leapmux browser dialog dismiss [flags]
 ```
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser dialog dismiss
@@ -1031,7 +987,7 @@ leapmux browser eval <expression> [flags]
 |---|---|
 | `--on string` | element that el refers to: a ref, "css=&lt;selector&gt;", or "&lt;x&gt;,&lt;y&gt;" |
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser eval document.title
@@ -1058,7 +1014,7 @@ leapmux browser viewport <size> [flags]
 |---|---|
 | `--scale number` | device scale factor; 0 keeps the default of 1 |
 
-_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser viewport 390x844 --scale 3
@@ -1087,7 +1043,7 @@ leapmux browser handoff <message> [flags]
 | `--wait` | wait until the user hands the browser tab back |
 | `--timeout duration` | with `--wait`, stop waiting after this long, such as 90s; at most 2m (default: 2m0s) |
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser handoff "Sign in to GitHub, then hand the tab back" --wait --timeout 2m
@@ -1109,7 +1065,7 @@ _Mutates state._
 leapmux browser record start [flags]
 ```
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser record start
@@ -1127,7 +1083,7 @@ _Mutates state._
 leapmux browser record stop [flags]
 ```
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser record stop
@@ -1141,7 +1097,7 @@ List the recordings of a browser tab, oldest first: the id of each one, its star
 leapmux browser record list [flags]
 ```
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser record list
@@ -1165,7 +1121,7 @@ _Mutates state._
 leapmux browser window show [flags]
 ```
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser window show --tab 4cbb3f34
@@ -1183,7 +1139,7 @@ _Mutates state._
 leapmux browser window hide [flags]
 ```
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser window hide --tab 4cbb3f34
@@ -1212,7 +1168,7 @@ leapmux browser wait [flags]
 | `--delay-ms int` | wait this many milliseconds |
 | `--timeout duration` | stop waiting after this long, such as 90s; the Worker allows at most 2m (default: 30s) |
 
-_Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser wait --text "Saved"
@@ -1232,7 +1188,7 @@ Each line is a browser command without "leapmux browser", with full command name
 
 run checks every line before it runs the first one. It refuses the whole input when a line does not split, gives no browser command, or has a flag or an argument that the command does not take. Then it runs the lines in order, prints the result of each one, stops at the first line that fails, and exits with the code of that line.
 
-Output flags such as `--json` go on run, not on a line. `--tab`, `--page`, `--approval-timeout`, and an explicit `--worker` on run apply to each line that takes them and does not give its own. A required positional argument overrides a batch default with the same name.
+Output flags such as `--json` go on run, not on a line. `--tab`, `--page`, and an explicit `--worker` on run apply to each line that takes them and does not give its own. A required positional argument overrides a batch default with the same name.
 
 _Mutates state._
 
@@ -1240,7 +1196,7 @@ _Mutates state._
 leapmux browser run [flags]
 ```
 
-_Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Fill a form, submit it, and wait for the result in one call.
@@ -1251,7 +1207,7 @@ printf '%s\n' 'fill e3 "Ada Lovelace"' 'click e5' 'wait --text Saved' | leapmux 
 
 Print a WebSocket URL of a CDP endpoint that exposes only your browser tab: its browser context and its pages. A CDP client attaches through it to the page that the user watches, such as Playwright with chromium.connectOverCDP(url).
 
-The user must first turn on Allow raw CDP in the browser tab's ⋯ menu, because a CDP client bypasses LeapMux's rules for agents' actions. The URL admits a new client for one hour. The endpoint closes, and its clients disconnect, when the user takes control of the browser tab or turns raw CDP off; run cdp again after the user hands the tab back. The token in the URL is its only credential, so keep the URL out of logs and files.
+The browser tab must be under agent control. The URL admits a new client for one hour. When the user takes control, the endpoint closes and disconnects its clients. Run cdp again after the user hands the tab back. The token in the URL is its only credential, so keep the URL out of logs and files.
 
 _Mutates state._
 
@@ -1259,7 +1215,7 @@ _Mutates state._
 leapmux browser cdp [flags]
 ```
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser cdp

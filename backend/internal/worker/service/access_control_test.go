@@ -611,26 +611,8 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure, leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure, func() proto.Message {
 			return &leapmuxv1.ProvideBrowserFilesRequest{TabId: "browser-1", ChooserId: "chooser1", Files: []*leapmuxv1.BrowserProvidedFile{{FileName: "a.txt", Data: []byte("x")}}}
 		}},
-		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceAnswerBrowserApprovalProcedure, leapmuxv1connect.WorkerBrowserServiceAnswerBrowserApprovalProcedure, func() proto.Message {
-			return &leapmuxv1.AnswerBrowserApprovalRequest{TabId: "browser-1", ApprovalId: "approval-1", Decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE}
-		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, func() proto.Message {
 			return &leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: "browser-1"}
-		}},
-		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure, leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure, func() proto.Message {
-			return &leapmuxv1.SetBrowserRawCdpRequest{TabId: "browser-1", Allowed: true}
-		}},
-		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure, leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure, func() proto.Message {
-			return &leapmuxv1.ListBrowserProfilesRequest{}
-		}},
-		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure, leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure, func() proto.Message {
-			return &leapmuxv1.DeleteBrowserProfileRequest{Profile: "work"}
-		}},
-		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceGetWorkerBrowserPolicyProcedure, leapmuxv1connect.WorkerSystemServiceGetWorkerBrowserPolicyProcedure, func() proto.Message {
-			return &leapmuxv1.GetWorkerBrowserPolicyRequest{}
-		}},
-		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceUpdateWorkerBrowserPolicyProcedure, leapmuxv1connect.WorkerSystemServiceUpdateWorkerBrowserPolicyProcedure, func() proto.Message {
-			return &leapmuxv1.UpdateWorkerBrowserPolicyRequest{AgentPolicy: leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.SshHostServiceListSshHostsProcedure, leapmuxv1connect.SshHostServiceListSshHostsProcedure, func() proto.Message {
 			return &leapmuxv1.ListSshHostsRequest{}
@@ -1579,9 +1561,8 @@ func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 	methods := d.Methods()
 	require.NotEmpty(t, methods)
 	excluded := map[leapmuxv1.Scope]int{
-		leapmuxv1.Scope_SCOPE_WORKER_ADMIN:    0,
-		leapmuxv1.Scope_SCOPE_WORKER_SETUP:    0,
-		leapmuxv1.Scope_SCOPE_BROWSER_CONTROL: 0,
+		leapmuxv1.Scope_SCOPE_WORKER_ADMIN: 0,
+		leapmuxv1.Scope_SCOPE_WORKER_SETUP: 0,
 	}
 	for _, method := range methods {
 		_, gated := gates[method]

@@ -491,14 +491,20 @@ type actionHarness struct {
 
 func (a *actionHarness) ref(role, name string) string {
 	a.t.Helper()
-	found, _, err := a.s.Find(a.ctx, "", &leapmuxv1.BrowserFindQuery{Text: name, Role: role})
-	require.NoError(a.t, err)
+	ref := findRef(a.t, a.ctx, a.s, role, name)
+	require.NotEmpty(a.t, ref, "no %s named %q", role, name)
+	return ref
+}
+
+func findRef(t *testing.T, ctx context.Context, s *browser.Session, role, name string) string {
+	t.Helper()
+	found, _, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: name, Role: role})
+	require.NoError(t, err)
 	for _, e := range found.GetElements() {
 		if e.GetName() == name {
 			return e.GetRef()
 		}
 	}
-	a.t.Fatalf("no %s named %q", role, name)
 	return ""
 }
 
@@ -507,7 +513,11 @@ func (a *actionHarness) act(req *leapmuxv1.ActOnBrowserRequest) (*leapmuxv1.ActO
 }
 
 func (a *actionHarness) click(ref string) (*leapmuxv1.ActOnBrowserResponse, error) {
-	return a.act(&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{Locator: refLocator(ref)}}})
+	return a.act(clickRequest(ref))
+}
+
+func clickRequest(ref string) *leapmuxv1.ActOnBrowserRequest {
+	return &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{Locator: refLocator(ref)}}}
 }
 
 func refLocator(ref string) *leapmuxv1.BrowserLocator {
@@ -526,7 +536,7 @@ func (a *actionHarness) events() []string {
 
 func (a *actionHarness) value(ref string) string {
 	a.t.Helper()
-	res, _, err := a.s.Read(a.ctx, browser.Actor{User: true}, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE})
+	res, _, err := a.s.Read(a.ctx, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE})
 	require.NoError(a.t, err)
 	return res.GetValue()
 }
@@ -696,22 +706,19 @@ func TestActionsOnARealPage(t *testing.T) {
 		require.NoError(t, err)
 		eventually(t, "the frame's message", func() bool { return slices.Contains(a.events(), "frame clicked") })
 	})
-	t.Run("reads keep a password from agents", func(t *testing.T) {
+	t.Run("explicit reads include a password field", func(t *testing.T) {
 		secret := a.ref("textbox", "Secret")
-		assert.Equal(t, "hunter2", a.value(secret), "the user reads the field")
-		agent := browser.Actor{AgentTabID: "agent-tab"}
-		_, _, err := s.Read(ctx, agent, "", &leapmuxv1.BrowserReadQuery{Ref: secret, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE})
-		var refused *browser.RefusedError
-		require.ErrorAs(t, err, &refused)
-		_, _, err = s.Read(ctx, agent, "", &leapmuxv1.BrowserReadQuery{Ref: secret, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE, Attribute: "VALUE"})
-		require.ErrorAs(t, err, &refused)
-		id, _, err := s.Read(ctx, agent, "", &leapmuxv1.BrowserReadQuery{Ref: secret, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE, Attribute: "id"})
+		assert.Equal(t, "hunter2", a.value(secret))
+		value, _, err := s.Read(ctx, "", &leapmuxv1.BrowserReadQuery{Ref: secret, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE, Attribute: "VALUE"})
+		require.NoError(t, err)
+		assert.Equal(t, "hunter2", value.GetValue())
+		id, _, err := s.Read(ctx, "", &leapmuxv1.BrowserReadQuery{Ref: secret, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE, Attribute: "id"})
 		require.NoError(t, err)
 		assert.Equal(t, "secret", id.GetValue())
-		box, _, err := s.Read(ctx, agent, "", &leapmuxv1.BrowserReadQuery{Ref: secret, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_BOX})
+		box, _, err := s.Read(ctx, "", &leapmuxv1.BrowserReadQuery{Ref: secret, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_BOX})
 		require.NoError(t, err)
 		assert.Positive(t, box.GetBox().GetWidth())
-		enabled, _, err := s.Read(ctx, agent, "", &leapmuxv1.BrowserReadQuery{Ref: a.ref("button", "Disabled"), Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ENABLED})
+		enabled, _, err := s.Read(ctx, "", &leapmuxv1.BrowserReadQuery{Ref: a.ref("button", "Disabled"), Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ENABLED})
 		require.NoError(t, err)
 		assert.Equal(t, "false", enabled.GetValue())
 	})

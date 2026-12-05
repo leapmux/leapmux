@@ -198,8 +198,8 @@ func TestDevServerListMapsListenersToTabs(t *testing.T) {
 	worker, agentRoot, npm, vite := fakePID(1), fakePID(100), fakePID(101), fakePID(102)
 	termChild, quakeChild, postgres := fakePID(200), fakePID(250), fakePID(400)
 	browserRoot, renderer := fakePID(300), fakePID(301)
-	// A profile's browser runs beside the shared one, in a process of its own.
-	profileRoot, profileRenderer := fakePID(350), fakePID(351)
+	// The process scan can still see the browser during shutdown.
+	stoppingRoot, stoppingRenderer := fakePID(350), fakePID(351)
 
 	svc.Agents.PutAgentForTest("agent-a", &rootPIDAgent{pid: agentRoot})
 	svc.Agents.PutAgentForTest("agent-idle", &rootPIDAgent{})
@@ -211,7 +211,7 @@ func TestDevServerListMapsListenersToTabs(t *testing.T) {
 	termShell, quakeShell := int(shells["term-a"]), int(shells["quake-a"])
 	require.Positive(t, termShell)
 	require.Positive(t, quakeShell)
-	fake.setBrowserPIDs(browserRoot, profileRoot)
+	fake.setBrowserPIDs(browserRoot, stoppingRoot)
 
 	machine := &fakeMachine{
 		records: []procutil.ProcessRecord{
@@ -220,7 +220,7 @@ func TestDevServerListMapsListenersToTabs(t *testing.T) {
 			{PID: termShell, PPID: worker}, {PID: termChild, PPID: termShell},
 			{PID: quakeShell, PPID: worker}, {PID: quakeChild, PPID: quakeShell},
 			{PID: browserRoot, PPID: worker}, {PID: renderer, PPID: browserRoot},
-			{PID: profileRoot, PPID: worker}, {PID: profileRenderer, PPID: profileRoot},
+			{PID: stoppingRoot, PPID: worker}, {PID: stoppingRenderer, PPID: stoppingRoot},
 			{PID: postgres, PPID: 1},
 		},
 		connections: []gopsnet.ConnectionStat{
@@ -250,8 +250,8 @@ func TestDevServerListMapsListenersToTabs(t *testing.T) {
 			listening(worker, "127.0.0.1", 4327),
 			listening(browserRoot, "127.0.0.1", 9223),
 			listening(renderer, "127.0.0.1", 9222),
-			listening(profileRoot, "127.0.0.1", 9225),
-			listening(profileRenderer, "127.0.0.1", 9224),
+			listening(stoppingRoot, "127.0.0.1", 9225),
+			listening(stoppingRenderer, "127.0.0.1", 9224),
 		},
 	}
 	useFakeMachine(t, svc, machine, worker)

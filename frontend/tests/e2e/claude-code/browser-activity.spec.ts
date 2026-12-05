@@ -16,16 +16,8 @@ import { CLAUDE, exitLine, openBypassAgent, ownedBrowserTab, PRINT_EXIT, toolOut
 /** The refs of the form page's fields and button, which a step copies from the snapshot before it. */
 const FORM_REFS = {
   email: String.raw`textbox "Email" \[ref=(e\d+)\]`,
-  password: String.raw`textbox "Password" \[ref=(e\d+)\]`,
   save: String.raw`button "Save" \[ref=(e\d+)\]`,
 }
-
-/** What the log states of each of the agent's three actions, oldest first. */
-const EXPECTED_ENTRIES = [
-  { verb: 'fill', element: 'textbox "Email"', result: 'ok' },
-  { verb: 'click', element: 'button "Save"', result: 'ok' },
-  { verb: 'fill', element: 'textbox "Password"', result: 'the agent may not type a password; ask the user with `leapmux browser handoff`' },
-]
 
 claudeTest.describe('the activity log of a Browser tab', () => {
   claudeTest('lists each action of an agent with its result, in the drawer and in `leapmux browser log`', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript, testPages }) => {
@@ -35,10 +27,17 @@ claudeTest.describe('the activity log of a Browser tab', () => {
     await tabById(page, agentId).click()
     await waitForAgentStarted(page)
 
+    const formUrl = testPages.url('form.html')
+    const expectedEntries = [
+      { verb: 'fill', element: 'textbox "Email"', result: 'ok' },
+      { verb: 'click', element: 'button "Save"', result: 'ok' },
+      { verb: 'click', element: 'button "Save"', result: `the page is at ${formUrl}, which does not start with about:blank; the action did not run` },
+    ]
+
     const start = await modelScript.queue(
       {
         toolCalls: [
-          bashToolCall(CLAUDE, 'open', `leapmux browser open ${testPages.url('form.html')}`),
+          bashToolCall(CLAUDE, 'open', `leapmux browser open ${formUrl}`),
         ],
       },
       {
@@ -48,7 +47,7 @@ claudeTest.describe('the activity log of a Browser tab', () => {
       },
       {
         toolCalls: [
-          bashToolCall(CLAUDE, 'act', `leapmux browser fill {{email}} ada@example.com && leapmux browser click {{save}} && leapmux browser fill {{password}} hunter2; ${PRINT_EXIT}`),
+          bashToolCall(CLAUDE, 'act', `leapmux browser fill {{email}} ada@example.com && leapmux browser click {{save}} && leapmux browser click {{save}} --expect-url about:blank; ${PRINT_EXIT}`),
         ],
         captures: FORM_REFS,
       },
@@ -62,12 +61,12 @@ claudeTest.describe('the activity log of a Browser tab', () => {
     await sendMessage(page, modelScript.prompt('Fill in the test form.'))
     await modelScript.waitForSteps(start + 5)
     await waitForAgentIdle(page)
-    expect(await toolOutput(modelScript, start + 3, 'act'), 'the password guard refuses the third action').toContain(exitLine(5))
+    expect(await toolOutput(modelScript, start + 3, 'act'), 'the URL guard refuses the third action').toContain(exitLine(5))
 
     // `leapmux browser log` prints one line for each entry, oldest first, after the header of the tab.
     const logLines = (await toolOutput(modelScript, start + 4, 'log')).split('\n').filter(line => / agent \S+ /.test(line))
-    expect(logLines).toHaveLength(EXPECTED_ENTRIES.length)
-    for (const [index, entry] of EXPECTED_ENTRIES.entries()) {
+    expect(logLines).toHaveLength(expectedEntries.length)
+    for (const [index, entry] of expectedEntries.entries()) {
       expect(logLines[index]).toContain(` ${entry.verb} `)
       expect(logLines[index]).toContain(entry.element)
       expect(logLines[index]).toMatch(new RegExp(`: ${escapeRegExp(entry.result)}$`))
@@ -79,8 +78,8 @@ claudeTest.describe('the activity log of a Browser tab', () => {
     const pane = browserPane(page, tabId)
     await pane.getByTestId('browser-activity-toggle').click()
     const entries = pane.getByTestId('browser-activity-panel').getByTestId('browser-activity-entry')
-    await expect(entries).toHaveCount(EXPECTED_ENTRIES.length)
-    for (const [index, entry] of EXPECTED_ENTRIES.entries()) {
+    await expect(entries).toHaveCount(expectedEntries.length)
+    for (const [index, entry] of expectedEntries.entries()) {
       const row = entries.nth(index)
       await expect(row).toContainText(entry.verb)
       await expect(row).toContainText(entry.element)

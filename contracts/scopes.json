@@ -114,12 +114,7 @@
     "SCOPE_BROWSER_WRITE": {
       "token": "browser:write",
       "description": "Drive browser tabs on a worker.",
-      "consentSentence": "Act in your browser tabs: open pages, click, type, upload files and run scripts in them."
-    },
-    "SCOPE_BROWSER_CONTROL": {
-      "token": "browser:control",
-      "description": "Act as the user in browser tabs on a worker.",
-      "consentSentence": "Act as you in your browser tabs: take control from agents, answer their approvals, and change which agents may use them."
+      "consentSentence": "Take control of your browser tabs, open pages, click, type, upload files and run scripts in them."
     }
   },
   "categories": [
@@ -182,8 +177,7 @@
       "label": "Browser",
       "scopes": [
         "SCOPE_BROWSER_READ",
-        "SCOPE_BROWSER_WRITE",
-        "SCOPE_BROWSER_CONTROL"
+        "SCOPE_BROWSER_WRITE"
       ]
     },
     {
@@ -255,11 +249,6 @@
     "SCOPE_BROWSER_WRITE": [
       "SCOPE_WORKER_READ",
       "SCOPE_BROWSER_READ"
-    ],
-    "SCOPE_BROWSER_CONTROL": [
-      "SCOPE_WORKER_READ",
-      "SCOPE_BROWSER_READ",
-      "SCOPE_BROWSER_WRITE"
     ]
   }
 }

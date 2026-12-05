@@ -242,10 +242,6 @@ func defaultBrowserAnswer(method string, payload []byte) (proto.Message, error) 
 		}}, nil
 	case leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure:
 		return &leapmuxv1.OpenBrowserCdpEndpointResponse{WsUrl: testCDPURL, ExpiresUnixMs: testCDPExpiry, Target: testBrowserTarget()}, nil
-	case leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure:
-		return &leapmuxv1.ListBrowserProfilesResponse{Profiles: []string{"home", "work"}}, nil
-	case leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:
-		return &leapmuxv1.DeleteBrowserProfileResponse{}, nil
 	case leapmuxv1connect.WorkerPrivateServiceRevealTabProcedure:
 		return &leapmuxv1.RevealTabResponse{}, nil
 	case leapmuxv1connect.WorkerTabServiceCloseTabProcedure:
@@ -311,16 +307,15 @@ func locRef(ref string) *leapmuxv1.BrowserLocator {
 	return &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Ref{Ref: ref}}
 }
 
-// actOn returns the ActOnBrowser request of an action leaf without
-// --approval-timeout: it states the default of 60 s.
+// actOn returns the ActOnBrowser request of an action leaf.
 func actOn(action func(*leapmuxv1.ActOnBrowserRequest)) *leapmuxv1.ActOnBrowserRequest {
-	req := &leapmuxv1.ActOnBrowserRequest{Target: &leapmuxv1.BrowserTarget{}, ApprovalTimeoutMs: 60000}
+	req := &leapmuxv1.ActOnBrowserRequest{Target: &leapmuxv1.BrowserTarget{}}
 	action(req)
 	return req
 }
 
 func inspectWith(query func(*leapmuxv1.InspectBrowserRequest)) *leapmuxv1.InspectBrowserRequest {
-	req := &leapmuxv1.InspectBrowserRequest{Target: &leapmuxv1.BrowserTarget{}, ApprovalTimeoutMs: 60000}
+	req := &leapmuxv1.InspectBrowserRequest{Target: &leapmuxv1.BrowserTarget{}}
 	query(req)
 	return req
 }
@@ -332,7 +327,7 @@ func readQuery(field leapmuxv1.BrowserReadField, ref, attribute string) *leapmux
 }
 
 func waitFor(timeoutMS int32, condition func(*leapmuxv1.WaitForBrowserRequest)) *leapmuxv1.WaitForBrowserRequest {
-	req := &leapmuxv1.WaitForBrowserRequest{Target: &leapmuxv1.BrowserTarget{}, TimeoutMs: timeoutMS, ApprovalTimeoutMs: 60000}
+	req := &leapmuxv1.WaitForBrowserRequest{Target: &leapmuxv1.BrowserTarget{}, TimeoutMs: timeoutMS}
 	condition(req)
 	return req
 }
@@ -372,9 +367,9 @@ func browserLeafRequests(t *testing.T) []browserLeafRequest {
 			r.Action = &leapmuxv1.ActOnBrowserRequest_History{History: leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_RELOAD}
 		})},
 		{"click with a button, modifiers, a page, and an expected URL", []string{"click", "e5", "--button", "right", "--modifiers", "ctrl,shift", "--page", "p2", "--expect-url", "http://localhost:5173/"}, "", act, &leapmuxv1.ActOnBrowserRequest{
-			Target:            &leapmuxv1.BrowserTarget{PageId: "p2"},
-			ExpectUrlPrefix:   "http://localhost:5173/",
-			ApprovalTimeoutMs: 60000,
+			Target:          &leapmuxv1.BrowserTarget{PageId: "p2"},
+			ExpectUrlPrefix: "http://localhost:5173/",
+
 			Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{
 				Locator: locRef("e5"), Button: leapmuxv1.BrowserMouseButton_BROWSER_MOUSE_BUTTON_RIGHT, ClickCount: 1, Modifiers: 10,
 			}},
@@ -554,7 +549,7 @@ func browserLeafRequests(t *testing.T) []browserLeafRequest {
 		{"downloads", []string{"downloads"}, "", inspect, inspectWith(func(r *leapmuxv1.InspectBrowserRequest) {
 			r.Query = &leapmuxv1.InspectBrowserRequest_Downloads{Downloads: &leapmuxv1.BrowserDownloadsQuery{}}
 		})},
-		{"cdp", []string{"cdp"}, "", leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, &leapmuxv1.OpenBrowserCdpEndpointRequest{ApprovalTimeoutMs: 60000}},
+		{"cdp", []string{"cdp"}, "", leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, &leapmuxv1.OpenBrowserCdpEndpointRequest{}},
 	}
 }
 
@@ -572,101 +567,7 @@ func TestBrowserLeaves_BuildTheirRequests(t *testing.T) {
 	}
 }
 
-// Every leaf that sends ActOnBrowser takes --approval-timeout and sends it as
-// approval_timeout_ms.
-func TestBrowserActionLeaves_SendTheApprovalTimeout(t *testing.T) {
-	actions := 0
-	for _, tc := range browserLeafRequests(t) {
-		if tc.method != leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure {
-			continue
-		}
-		actions++
-		t.Run(tc.name, func(t *testing.T) {
-			w := &fakeBrowserWorker{}
-			startBrowserIPC(t, &recordingHub{}, w)
-			args := append(append([]string{"browser"}, tc.args...), "--approval-timeout", "1m30s", "--json")
-			o := runControlIn(t, tc.stdin, args...)
-			require.Equal(t, cli.ExitOK, o.Code, "stdout: %s\nstderr: %s", o.Stdout, o.Stderr)
-			calls := w.recorded(tc.method)
-			require.Len(t, calls, 1)
-			want := proto.CloneOf(tc.want.(*leapmuxv1.ActOnBrowserRequest))
-			want.ApprovalTimeoutMs = 90000
-			requireProtoEqual(t, want, decodeCall(t, calls[0], want))
-		})
-	}
-	require.GreaterOrEqual(t, actions, 30, "the sweep reaches every action leaf")
-}
-
-// --approval-timeout takes 1 ms to 10 m. A value outside them is a usage error
-// that sends nothing; below 1 ms, approval_timeout_ms would read 0, which
-// selects the Worker's default instead.
-func TestBrowserApprovalTimeout_TakesOneMillisecondToTenMinutes(t *testing.T) {
-	for _, value := range []string{"0s", "-1s", "500us", "10m0.001s", "1h"} {
-		t.Run(value, func(t *testing.T) {
-			w := &fakeBrowserWorker{}
-			startBrowserIPC(t, &recordingHub{}, w)
-			f := runControl(t, "browser", "click", "e5", "--approval-timeout", value).requireFailure(t, cli.CodeUsage)
-			assert.Contains(t, f.Message, "--approval-timeout must be from 1ms to 10m0s")
-			assert.Empty(t, w.methods())
-		})
-	}
-	for value, wantMS := range map[string]int32{"1ms": 1, "10m": 600000} {
-		t.Run(value, func(t *testing.T) {
-			w := &fakeBrowserWorker{}
-			startBrowserIPC(t, &recordingHub{}, w)
-			runControl(t, "browser", "click", "e5", "--approval-timeout", value).Data(t)
-			actions := recordedActions(t, w)
-			require.Len(t, actions, 1)
-			assert.Equal(t, wantMS, actions[0].GetApprovalTimeoutMs())
-		})
-	}
-}
-
-// The plan's check: a Worker that answers "no answer within 2 s" after 2 s to
-// a call with --approval-timeout 2s. Its answer arrives before the CLI's
-// deadline, so the leaf exits with 5 and the Worker's words, not with 7.
-func TestBrowserAction_ExitsWithFiveWhenNobodyAnswersTheApproval(t *testing.T) {
-	const message = "no answer within 2 s"
-	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
-		leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure: func([]byte) (proto.Message, error) {
-			// The Worker's approval timer, which runs out after 2 s.
-			time.Sleep(2 * time.Second)
-			return nil, connect.NewError(connect.CodeFailedPrecondition, message)
-		},
-	}}
-	startBrowserIPC(t, &recordingHub{}, w)
-
-	f := runControl(t, "browser", "click", "e5", "--approval-timeout", "2s").requireFailure(t, cli.CodeBrowserRefused)
-	assert.Equal(t, message, f.Message)
-	actions := recordedActions(t, w)
-	require.Len(t, actions, 1)
-	assert.Equal(t, int32(2000), actions[0].GetApprovalTimeoutMs())
-}
-
-// The deadline of a call outlasts each approval that the call can wait for:
-// its own work, plus each approval at its full timeout, plus 5 s.
-func TestBrowserBudget_OutlastsEachApproval(t *testing.T) {
-	assert.Equal(t, 30*time.Second+60*time.Second+5*time.Second, browserReadBudget(time.Minute).deadline(),
-		"a read can wait for an OPEN approval")
-	assert.Equal(t, 30*time.Second+10*time.Minute+5*time.Second, browserReadBudget(10*time.Minute).deadline())
-	assert.Equal(t, 60*time.Second+2*2*time.Second+5*time.Second, browserActionBudget(2*time.Second).deadline(),
-		"an action can wait for an OPEN approval, then for an ORIGIN_WRITE approval")
-	assert.Equal(t, 60*time.Second+2*10*time.Minute+5*time.Second, browserActionBudget(10*time.Minute).deadline())
-	assert.Equal(t, 2*time.Minute+5*time.Second+60*time.Second+5*time.Second, browserWaitBudget(2*time.Minute, time.Minute).deadline(),
-		"a wait can wait for an OPEN approval before its condition")
-	assert.Equal(t, 2*time.Minute+5*time.Second+3*time.Second+5*time.Second, browserWaitBudget(2*time.Minute, 3*time.Second).deadline())
-
-	ctx, cancel := browserLimit(browserActionBudget(2*time.Second), browserWaitBudget(time.Minute, 2*time.Second))(t.Context())
-	defer cancel()
-	deadline, ok := ctx.Deadline()
-	require.True(t, ok)
-	assert.WithinDuration(t, time.Now().Add(69*time.Second+(time.Minute+12*time.Second)), deadline, 5*time.Second,
-		"the calls of one leaf run in turn, so the session's deadline is the sum of theirs")
-}
-
-// Each leaf puts the deadline of its budget on its call, and the tab socket
-// hands that deadline to the Worker. A call that cannot wait for an approval
-// keeps the default deadline of 30 s.
+// Each leaf passes its deadline through the tab socket to the Worker.
 func TestBrowserLeaves_PutTheirBudgetOnEachCall(t *testing.T) {
 	inspect := leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure
 	act := leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure
@@ -678,14 +579,12 @@ func TestBrowserLeaves_PutTheirBudgetOnEachCall(t *testing.T) {
 		want   time.Duration
 		slack  time.Duration
 	}{
-		{"a read", []string{"snapshot"}, inspect, 95 * time.Second, 15 * time.Second},
-		{"a read with --approval-timeout", []string{"snapshot", "--approval-timeout", "2s"}, inspect, 37 * time.Second, 15 * time.Second},
-		{"an action", []string{"click", "e5", "--approval-timeout", "2s"}, act, 69 * time.Second, 15 * time.Second},
-		{"a wait", []string{"wait", "--text", "Saved", "--timeout", "2s"}, wait, 72 * time.Second, 15 * time.Second},
-		{"a wait with --approval-timeout", []string{"wait", "--text", "Saved", "--timeout", "2s", "--approval-timeout", "2s"}, wait, 14 * time.Second, time.Second},
-		{"a hand-off that waits", []string{"handoff", "Sign in", "--wait", "--timeout", "1m", "--approval-timeout", "2s"}, act, 69*time.Second + 72*time.Second, 15 * time.Second},
-		{"a CDP endpoint", []string{"cdp", "--approval-timeout", "5m"}, leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, 30*time.Second + 5*time.Minute + 5*time.Second, 15 * time.Second},
-		{"a page list", []string{"page", "list", "--approval-timeout", "2m"}, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, 155 * time.Second, 15 * time.Second},
+		{"a read", []string{"snapshot"}, inspect, 30 * time.Second, 15 * time.Second},
+		{"an action", []string{"click", "e5"}, act, 60 * time.Second, 15 * time.Second},
+		{"a short wait", []string{"wait", "--text", "Saved", "--timeout", "2s"}, wait, 7 * time.Second, time.Second},
+		{"a hand-off that waits", []string{"handoff", "Sign in", "--wait", "--timeout", "1m"}, act, 60*time.Second + 65*time.Second, 15 * time.Second},
+		{"a CDP endpoint", []string{"cdp"}, leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, 30 * time.Second, 15 * time.Second},
+		{"a page list", []string{"page", "list"}, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, 30 * time.Second, 15 * time.Second},
 		{"a list", []string{"list"}, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, 30 * time.Second, 15 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -698,64 +597,6 @@ func TestBrowserLeaves_PutTheirBudgetOnEachCall(t *testing.T) {
 			require.Positive(t, got, "the Worker receives an unexpired deadline")
 			assert.LessOrEqual(t, got, tc.want)
 			assert.Greater(t, got, tc.want-tc.slack, "the deadline includes each part of the leaf's budget")
-		})
-	}
-}
-
-// Under the agent policy ASK any agent call can wait for the user's
-// admission, so each leaf that sends InspectBrowser, WaitForBrowser,
-// OpenBrowserCdpEndpoint, or ReadBrowserDownload sends its --approval-timeout,
-// or the default of 60 s.
-func TestBrowserLeaves_SendTheirApprovalTimeoutWithEveryCallThatCanWait(t *testing.T) {
-	inspect := leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure
-	timeoutOf := func(t *testing.T, call fakeBrowserCall, method string) int32 {
-		t.Helper()
-		switch method {
-		case inspect:
-			return decodeCall(t, call, &leapmuxv1.InspectBrowserRequest{}).(*leapmuxv1.InspectBrowserRequest).GetApprovalTimeoutMs()
-		case leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure:
-			return decodeCall(t, call, &leapmuxv1.ListBrowserTabsRequest{}).(*leapmuxv1.ListBrowserTabsRequest).GetApprovalTimeoutMs()
-		case leapmuxv1connect.WorkerBrowserServiceWaitForBrowserProcedure:
-			return decodeCall(t, call, &leapmuxv1.WaitForBrowserRequest{}).(*leapmuxv1.WaitForBrowserRequest).GetApprovalTimeoutMs()
-		case leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure:
-			return decodeCall(t, call, &leapmuxv1.OpenBrowserCdpEndpointRequest{}).(*leapmuxv1.OpenBrowserCdpEndpointRequest).GetApprovalTimeoutMs()
-		default:
-			t.Fatalf("no approval timeout in %s", method)
-			return 0
-		}
-	}
-	for _, tc := range []struct {
-		args   []string
-		method string
-	}{
-		{[]string{"snapshot"}, inspect},
-		{[]string{"find", "Save"}, inspect},
-		{[]string{"get", "text", "e5"}, inspect},
-		{[]string{"is", "visible", "e5"}, inspect},
-		{[]string{"console"}, inspect},
-		{[]string{"network"}, inspect},
-		{[]string{"page", "list"}, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure},
-		{[]string{"picks"}, inspect},
-		{[]string{"log"}, inspect},
-		{[]string{"downloads"}, inspect},
-		{[]string{"record", "list"}, inspect},
-		{[]string{"wait", "--text", "Saved"}, leapmuxv1connect.WorkerBrowserServiceWaitForBrowserProcedure},
-		{[]string{"cdp"}, leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure},
-	} {
-		name := strings.Join(tc.args, " ")
-		t.Run(name, func(t *testing.T) {
-			for flag, wantMS := range map[string]int32{"": 60000, "90s": 90000} {
-				w := &fakeBrowserWorker{}
-				startBrowserIPC(t, &recordingHub{}, w)
-				args := append([]string{"browser"}, tc.args...)
-				if flag != "" {
-					args = append(args, "--approval-timeout", flag)
-				}
-				runControl(t, args...).Data(t)
-				calls := w.recorded(tc.method)
-				require.NotEmpty(t, calls, name)
-				assert.Equal(t, wantMS, timeoutOf(t, calls[0], tc.method), "%s with --approval-timeout %q", name, flag)
-			}
 		})
 	}
 }
@@ -872,87 +713,6 @@ func TestBrowserOpen_NetworkFlagOpensARoutedTab(t *testing.T) {
 	}
 }
 
-// `open --profile` opens a new browser tab in the named profile, even when a
-// default tab exists; the Worker refuses an agent's, which exits with 3.
-func TestBrowserOpen_ProfileFlagOpensATabInTheProfile(t *testing.T) {
-	w := &fakeBrowserWorker{}
-	startBrowserIPC(t, &recordingHub{locateTab: testAgentTabRow()}, w)
-
-	data := runControl(t, "browser", "open", "--profile", "work", "http://localhost:5173/").Data(t)
-	assert.Equal(t, true, data["created"])
-	assert.Equal(t, []string{leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure}, w.methods(),
-		"--profile opens a new tab; it navigates no default tab")
-	req := decodeCall(t, w.recorded(leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure)[0], &leapmuxv1.RegisterTabPayloadRequest{}).(*leapmuxv1.RegisterTabPayloadRequest)
-	assert.Equal(t, "work", req.GetPayload().GetBrowser().GetProfile())
-
-	refused := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
-		leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure: func([]byte) (proto.Message, error) {
-			return nil, connect.NewError(connect.CodePermissionDenied, "only the user can open a browser profile")
-		},
-	}}
-	startBrowserIPC(t, &recordingHub{locateTab: testAgentTabRow()}, refused)
-	f := runControl(t, "browser", "open", "--profile", "work", "http://localhost:5173/").requireFailure(t, cli.CodePermissionDenied)
-	assert.Contains(t, f.Message, "only the user can open a browser profile")
-}
-
-func TestBrowserProfileList_PrintsTheWorkersProfiles(t *testing.T) {
-	w := &fakeBrowserWorker{}
-	startBrowserIPC(t, &recordingHub{}, w)
-
-	data := runControl(t, "browser", "profile", "list").Data(t)
-	assert.Equal(t, []any{map[string]any{"name": "home"}, map[string]any{"name": "work"}}, data["profiles"])
-	assert.Equal(t, []string{leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure}, w.methods())
-
-	o := runControlText(t, "browser", "profile", "list")
-	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
-	assert.Contains(t, o.Stdout, "PROFILE")
-	assert.Contains(t, o.Stdout, "work")
-}
-
-func TestBrowserProfileDelete_DeletesOnTheWorker(t *testing.T) {
-	w := &fakeBrowserWorker{}
-	startBrowserIPC(t, &recordingHub{}, w)
-
-	data := runControl(t, "browser", "profile", "delete", "work").Data(t)
-	assert.Equal(t, "work", data["profile"])
-	assert.Equal(t, true, data["deleted"])
-	calls := w.recorded(leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure)
-	require.Len(t, calls, 1)
-	requireProtoEqual(t, &leapmuxv1.DeleteBrowserProfileRequest{Profile: "work"}, decodeCall(t, calls[0], &leapmuxv1.DeleteBrowserProfileRequest{}))
-
-	o := runControlText(t, "browser", "profile", "delete", "work")
-	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
-	assert.Equal(t, "deleted the browser profile work\n", o.Stdout)
-}
-
-// The Worker refuses a profile in use with FailedPrecondition, which a
-// browser command exits with 5; a name that is no profile name is the
-// Worker's InvalidArgument.
-func TestBrowserProfileDelete_MapsTheWorkersRefusals(t *testing.T) {
-	for _, tc := range []struct {
-		code connect.Code
-		want cli.Code
-	}{
-		{connect.CodeFailedPrecondition, cli.CodeBrowserRefused},
-		{connect.CodeNotFound, cli.CodeNotFound},
-		{connect.CodePermissionDenied, cli.CodePermissionDenied},
-	} {
-		t.Run(tc.code.String(), func(t *testing.T) {
-			w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
-				leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure: func([]byte) (proto.Message, error) {
-					return nil, connect.NewError(tc.code, "refused")
-				},
-			}}
-			startBrowserIPC(t, &recordingHub{}, w)
-			runControl(t, "browser", "profile", "delete", "work").requireFailure(t, tc.want)
-		})
-	}
-	w := &fakeBrowserWorker{}
-	startBrowserIPC(t, &recordingHub{}, w)
-	runControl(t, "browser", "profile", "delete", " ").requireFailure(t, cli.CodeUsage)
-	assert.Empty(t, w.methods(), "an empty name reaches no Worker")
-}
-
 func TestBrowserOpen_NetworkFlagRefusesConflictingArguments(t *testing.T) {
 	for _, tc := range []struct {
 		args    []string
@@ -961,8 +721,6 @@ func TestBrowserOpen_NetworkFlagRefusesConflictingArguments(t *testing.T) {
 		{[]string{"--network", "worker-B", "--tab", "abcd1234", "http://x/"}, "--network opens a new browser tab, so it excludes --tab and --page"},
 		{[]string{"--network", "worker-B", "--page", "p2", "http://x/"}, "--network opens a new browser tab, so it excludes --tab and --page"},
 		{[]string{"--network", " ", "http://x/"}, "--network is empty"},
-		{[]string{"--profile", "work", "--tab", "abcd1234", "http://x/"}, "--profile opens a new browser tab, so it excludes --tab and --page"},
-		{[]string{"--profile", "", "http://x/"}, "--profile is empty"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			w := &fakeBrowserWorker{}
@@ -1204,10 +962,10 @@ func TestTabClose_KeepsItsExitCodesForAWorkerRefusal(t *testing.T) {
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {
 			env := startBrowserCloseEnv(t, func([]byte) (proto.Message, error) {
-				return nil, connect.NewError(tc.code, foreignBrowserMessage)
+				return nil, connect.NewError(tc.code, userControlsBrowserMessage)
 			})
 			f := runControl(t, "tab", "close", testBrowserTabID).requireFailure(t, tc.want)
-			assert.Contains(t, f.Message, foreignBrowserMessage)
+			assert.Contains(t, f.Message, userControlsBrowserMessage)
 			assert.Empty(t, env.worker.recorded(leapmuxv1connect.WorkerTabServiceCloseTabProcedure))
 		})
 	}
@@ -1291,12 +1049,18 @@ func TestBrowserClose_InspectsThenTombstonesThenClosesOnTheWorker(t *testing.T) 
 		assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_BROWSER, got.GetTab().GetTabType())
 		assert.Equal(t, testBrowserTabID, got.GetTab().GetTabId())
 	})
-	t.Run("without --tab closes the newest browser tab", func(t *testing.T) {
+	t.Run("without --tab asks the Worker for the default tab", func(t *testing.T) {
 		env := startBrowserCloseEnv(t, nil)
-		env.worker.setAnswer(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, func([]byte) (proto.Message, error) {
-			return &leapmuxv1.ListBrowserTabsResponse{Tabs: []*leapmuxv1.BrowserTabSummary{
-				{TabId: testBrowserTabID}, {TabId: fullTestID("browser-old")},
-			}}, nil
+		env.worker.setAnswer(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, func(data []byte) (proto.Message, error) {
+			var req leapmuxv1.ListBrowserTabsRequest
+			if err := proto.Unmarshal(data, &req); err != nil {
+				return nil, err
+			}
+			tabs := []*leapmuxv1.BrowserTabSummary{{TabId: testBrowserTabID}}
+			if req.TabId == nil {
+				tabs = append([]*leapmuxv1.BrowserTabSummary{{TabId: fullTestID("newer-unassociated-tab")}}, tabs...)
+			}
+			return &leapmuxv1.ListBrowserTabsResponse{Tabs: tabs}, nil
 		})
 		data := runControl(t, "browser", "close").Data(t)
 		assert.Equal(t, testBrowserTabID, data["id"])
@@ -1308,18 +1072,17 @@ func TestBrowserClose_InspectsThenTombstonesThenClosesOnTheWorker(t *testing.T) 
 // tombstone, so the hub keeps the tab.
 func TestBrowserClose_StopsBeforeTheTombstoneWhenTheInspectionRefuses(t *testing.T) {
 	env := startBrowserCloseEnv(t, func([]byte) (proto.Message, error) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, foreignBrowserMessage)
+		return nil, connect.NewError(connect.CodeFailedPrecondition, userControlsBrowserMessage)
 	})
 	env.worker.setAnswer(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, func([]byte) (proto.Message, error) {
 		return &leapmuxv1.ListBrowserTabsResponse{Tabs: []*leapmuxv1.BrowserTabSummary{
-			{TabId: testBrowserTabID, OwnerTabId: "other-agent", BoundAgentId: "agent-1"},
-			{TabId: fullTestID("browser-old"), OwnerTabId: "agent-1"},
+			{TabId: testBrowserTabID, BoundAgentId: "agent-1"},
 		}}, nil
 	})
 	for _, target := range [][]string{nil, {"--tab", testBrowserTabID}} {
 		args := append([]string{"browser", "close"}, target...)
 		f := runControl(t, args...).requireFailure(t, cli.CodeBrowserRefused)
-		assert.Equal(t, foreignBrowserMessage, f.Message)
+		assert.Equal(t, userControlsBrowserMessage, f.Message)
 	}
 	assert.Equal(t, []string{"InspectLastTabClose", "InspectLastTabClose"}, env.closeSteps())
 }
@@ -1870,7 +1633,6 @@ func TestBrowserOpen_RefusesConflictingArguments(t *testing.T) {
 		{[]string{"--tile", "root-1", "--tab", "abcd1234", "http://x/"}, "--tile opens a new browser tab, so it excludes --tab and --page"},
 		{[]string{"--tile", " ", "http://x/"}, "--tile is empty"},
 		{[]string{"--page", " ", "http://x/"}, "--page is empty"},
-		{[]string{"--approval-timeout", "0s", "http://x/"}, "--approval-timeout must be from 1ms to 10m0s"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			w := &fakeBrowserWorker{}
@@ -2033,11 +1795,10 @@ func cappedBrowserCall(t *testing.T) (*browserCall, *control.WorkerIPCClient) {
 	return &browserCall{s: s, workerID: "worker-A", target: &leapmuxv1.BrowserTarget{}}, ipc
 }
 
-// The plan's check: every call that can wait for an approval goes through the
-// untimed lane. On a client whose timed lane gives up after 100 ms, the Worker
+// Browser calls with their own deadlines go through the untimed lane. On a client whose timed lane gives up after 100 ms, the Worker
 // holds the answer of each call until a call on the timed lane has given up;
 // each call still succeeds. A hand-off that waits makes two such calls.
-func TestBrowserCalls_ThatCanWaitForAnApprovalUseTheUntimedLane(t *testing.T) {
+func TestBrowserCalls_UseTheUntimedLane(t *testing.T) {
 	act := leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure
 	inspect := leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure
 	wait := leapmuxv1connect.WorkerBrowserServiceWaitForBrowserProcedure
@@ -2049,15 +1810,15 @@ func TestBrowserCalls_ThatCanWaitForAnApprovalUseTheUntimedLane(t *testing.T) {
 		held []string
 		run  func(b *browserCall) error
 	}{
-		{"an action under the policy ASK", []string{act}, func(b *browserCall) error {
-			_, err := b.act(&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{Locator: locRef("e5")}}, ApprovalTimeoutMs: 60000})
+		{"an action", []string{act}, func(b *browserCall) error {
+			_, err := b.act(&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{Locator: locRef("e5")}}})
 			return err
 		}},
 		{"handoff --wait", []string{act, wait}, func(b *browserCall) error {
 			_, err := b.handoff("Sign in, then hand the tab back", true, time.Minute)
 			return err
 		}},
-		{"a read under the policy ASK", []string{inspect}, func(b *browserCall) error {
+		{"a read", []string{inspect}, func(b *browserCall) error {
 			_, err := b.inspect(&leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_Snapshot{Snapshot: &leapmuxv1.BrowserSnapshotQuery{}}})
 			return err
 		}},
@@ -2472,11 +2233,10 @@ func TestBrowserCDP_TabFlagResolvesTheBrowserTab(t *testing.T) {
 	runControl(t, "browser", "cdp", "--tab", cli.ShortID(testBrowserTabID)).Data(t)
 	calls := w.recorded(leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure)
 	require.Len(t, calls, 1)
-	requireProtoEqual(t, &leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: testBrowserTabID, ApprovalTimeoutMs: 60000}, decodeCall(t, calls[0], &leapmuxv1.OpenBrowserCdpEndpointRequest{}))
+	requireProtoEqual(t, &leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: testBrowserTabID}, decodeCall(t, calls[0], &leapmuxv1.OpenBrowserCdpEndpointRequest{}))
 }
 
-// A tab whose user has not allowed raw CDP, or that the user controls, is a
-// refusal that exits with 5; a missing default tab exits with 4.
+// CDP on a user-controlled tab exits with 5. A missing tab exits with 4.
 func TestBrowserCDP_MapsTheWorkersStatusToItsExitCodes(t *testing.T) {
 	for _, tc := range []struct {
 		code connect.Code
@@ -2487,7 +2247,7 @@ func TestBrowserCDP_MapsTheWorkersStatusToItsExitCodes(t *testing.T) {
 		{connect.CodePermissionDenied, cli.CodePermissionDenied},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {
-			const message = "the user has not allowed raw CDP for this browser tab"
+			const message = "the user controls this browser tab"
 			w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
 				leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure: func([]byte) (proto.Message, error) {
 					return nil, connect.NewError(tc.code, message)
@@ -2534,14 +2294,6 @@ func TestBrowserWorkerError(t *testing.T) {
 	} {
 		assert.Same(t, err, browserWorkerError(err), name)
 	}
-}
-
-// A call without an approval timeout states the default of 60 s, never 0,
-// which would select the Worker's default only by accident.
-func TestBrowserCallApprovalTimeoutMs(t *testing.T) {
-	assert.Equal(t, int32(60000), (&browserCall{}).approvalTimeoutMs())
-	assert.Equal(t, int32(1), (&browserCall{approvalTimeout: time.Millisecond}).approvalTimeoutMs())
-	assert.Equal(t, int32(600000), (&browserCall{approvalTimeout: browserMaxApprovalTimeout}).approvalTimeoutMs())
 }
 
 // A refusal of a browser tab on another Worker reaches the caller through the
@@ -2601,13 +2353,12 @@ func TestBrowserPageList_TabFlagReadsThatTab(t *testing.T) {
 	}}
 	startBrowserIPC(t, &recordingHub{locateTab: browserRow, tabs: []*leapmuxv1.WorkspaceTab{browserRow}}, w)
 
-	data := runControl(t, "browser", "page", "list", "--tab", testBrowserTabID, "--approval-timeout", "90s").Data(t)
+	data := runControl(t, "browser", "page", "list", "--tab", testBrowserTabID).Data(t)
 	calls := w.recorded(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure)
 	require.Len(t, calls, 1)
 	req := decodeCall(t, calls[0], &leapmuxv1.ListBrowserTabsRequest{}).(*leapmuxv1.ListBrowserTabsRequest)
 	require.NotNil(t, req.TabId)
 	assert.Equal(t, testBrowserTabID, req.GetTabId())
-	assert.EqualValues(t, 90000, req.GetApprovalTimeoutMs())
 	target, ok := data["target"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, testBrowserTabID, target["tab_id"])

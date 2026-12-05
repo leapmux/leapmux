@@ -47,7 +47,7 @@ func TestFromError_KeepsTheSharedExitCodesOfAWorkerRefusal(t *testing.T) {
 	assert.Equal(t, CodeConflict, refused.Code)
 	assert.Equal(t, ExitFailure, refused.ExitCode())
 
-	denied := FromError(connect.NewError(connect.CodePermissionDenied, "the grant lacks browser:control"))
+	denied := FromError(connect.NewError(connect.CodePermissionDenied, "the grant lacks browser:write"))
 	assert.Equal(t, CodePermissionDenied, denied.Code)
 	assert.Equal(t, ExitAuth, denied.ExitCode())
 

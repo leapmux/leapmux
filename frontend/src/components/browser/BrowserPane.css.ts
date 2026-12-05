@@ -2,7 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { overlineProperties } from '~/styles/shared.css'
 
 // One stylesheet for every part of a Browser tab's pane: the toolbar, the
-// control and approval banners, the viewport, the activity drawer, the
+// control banner, the viewport, the activity drawer, the
 // recording player, and the status views. The parts render only inside the
 // pane, and their layout is one layout.
 
@@ -102,7 +102,7 @@ export const menuNote = style({
 
 // --- Control banner ---
 
-/** The surface shared by the browser control and approval banners. */
+/** The surface shared by the browser control banner. */
 export const banner = style({
   display: 'flex',
   flexDirection: 'column',
@@ -143,7 +143,7 @@ export const agentDot = style({
 
 /**
  * A small button of the pane with a label, and an icon or a spinner before
- * it: Take control, an approval's answer, Play, Close player.
+ * it: Take control, Play, Close player.
  */
 export const labeledButton = style({
   display: 'inline-flex',
@@ -166,47 +166,6 @@ export const handoffLine = style({
   minWidth: 0,
   fontWeight: 600,
   overflowWrap: 'anywhere',
-})
-
-// --- Approvals ---
-
-/**
- * An approval that waits for the user: the banner with the warning start bar
- * and surface of the design language's alerts.
- */
-export const bannerWarning = style({
-  borderInlineStart: '3px solid var(--warning)',
-  backgroundColor: 'var(--lm-warning-subtle)',
-})
-
-export const approvalTitle = style({
-  display: 'flex',
-  alignItems: 'flex-start',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  fontWeight: 600,
-  overflowWrap: 'anywhere',
-})
-
-/** The warning icon, in the semantic text color that passes AA on the warning surface. */
-export const approvalIcon = style({
-  flexShrink: 0,
-  height: '1lh',
-  color: 'var(--warning-text)',
-})
-
-/** What waits, such as `click button "Sign in"`. */
-export const approvalSummary = style({
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  overflowWrap: 'anywhere',
-})
-
-export const approvalActions = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  justifyContent: 'flex-end',
-  gap: 'var(--space-2)',
 })
 
 // --- The page area ---

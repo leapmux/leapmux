@@ -17,7 +17,6 @@ import type { createSectionStore } from '~/stores/section.store'
 import type { RepoRef } from '~/stores/tab.helpers'
 import type { Tab } from '~/stores/tab.types'
 import { createSignal, onCleanup, Show } from 'solid-js'
-import { listBrowserProfiles } from '~/components/browser/browserProfiles'
 import { NewBrowserTabDialog } from '~/components/browser/NewBrowserTabDialog'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { KeyPinMismatchDialog } from '~/components/common/KeyPinMismatchDialog'
@@ -508,7 +507,6 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
           <NewBrowserTabDialog
             initialWorkerId={state.hostWorkerId}
             workers={onlineWorkers}
-            listProfiles={listBrowserProfiles}
             onOpen={choice => props.tabOps.openBrowserFromDialog(state, choice)}
             onClose={() => props.dialogs.newBrowserTab.close()}
           />

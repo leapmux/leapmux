@@ -1,7 +1,6 @@
 // Package browser runs the Chromium behind a Worker's BROWSER tabs: it
-// provisions the browser, starts one shared process per Worker and one
-// process per named profile in use, and drives them over the Chrome DevTools
-// Protocol. A BROWSER tab is a Session: one browser context with its pages,
+// provisions one shared browser process per Worker and drives it over the
+// Chrome DevTools Protocol. A BROWSER tab is a Session: one browser context with its pages,
 // its refs, its console and network rings, and its own egress proxy.
 package browser
 
@@ -41,8 +40,7 @@ const (
 type ManagerConfig struct {
 	// Locate says where the browser comes from.
 	Locate LocateConfig
-	// IdleTimeout stops the shared browser when no session without a profile
-	// is held for this long, and a profile's browser when its session is not.
+	// IdleTimeout stops the browser when no session is held for this long.
 	IdleTimeout time.Duration
 	// MaxSessions caps the sessions that run at once.
 	MaxSessions int
@@ -62,17 +60,6 @@ type ManagerConfig struct {
 	// OnSessionChange runs after any state change of a session, outside every
 	// lock of the manager. The service rewrites the tab's payload from it.
 	OnSessionChange func(tabID string)
-	// OnApproval runs when an agent's call starts to wait for an approval,
-	// after the approval joined the session's state, outside every lock of
-	// the session. ctx is the waiting call's. The service notifies the user
-	// from it.
-	OnApproval func(ctx context.Context, tabID string, approval *leapmuxv1.BrowserApproval)
-	// OnApprovalEnded runs once for each approval that OnApproval announced,
-	// when it ends for any reason: an answer, a timeout, a caller that left,
-	// the user's taking control, or the tab's close. It states the tab's
-	// user, because a closed tab's session is no longer registered. The
-	// service clears the approval's notification from it.
-	OnApprovalEnded func(userID userid.UserID, tabID, approvalID string)
 	// OnHandoff runs when an agent handed control to the user, after the
 	// hand-off joined the session's state, outside every lock of the session.
 	// ctx is the agent's call's. The service notifies the user from it.
@@ -98,18 +85,13 @@ type ManagerConfig struct {
 // SessionKey identifies a session and carries what the caller read from the
 // tab's payload row.
 type SessionKey struct {
-	UserID       userid.UserID
-	TabID        string
-	URL          string
-	OwnerTabID   string
-	BoundAgentID string
+	UserID     userid.UserID
+	TabID      string
+	URL        string
+	OwnerTabID string
 	// NetworkWorkerID is the Worker whose network carries the session's
 	// traffic, through a Route; empty dials from this Worker.
 	NetworkWorkerID string
-	// Profile is the named profile that the session runs in, in a browser
-	// process of its own (profiles.go); empty is a fresh, isolated browser
-	// context of the shared browser.
-	Profile string
 	// WorkingDir is the tab's working directory, where a pick's source file
 	// must lie; empty reads no source.
 	WorkingDir string
@@ -141,22 +123,16 @@ type Manager struct {
 
 	mu       sync.Mutex
 	sessions map[string]*Session
-	// proc is the shared browser, the one of every session without a
-	// profile; start is its start in flight, and idleTimer its idle stop.
+	// proc is the shared browser. start tracks a launch and idleTimer the idle stop.
 	proc         *browserProcess
 	start        *startFlight
 	stopping     *sharedStop
 	idleTimer    *quartz.Timer
 	idleInterval uint64
-	// holds counts the holds of each tab (Hold). The shared browser's idle
-	// stop waits for every hold of a tab without a profile, and a profile's
-	// for the holds of its tab.
+	// holds counts the holds of each tab (Hold). The idle stop waits for all holds.
 	holds    map[string]int
 	shutdown bool
 	exe      *Executable
-	// profiles reserves each profile through startup, use, and process reap,
-	// or through deletion. Each profile has an independent reservation.
-	profiles map[string]*profileReservation
 
 	// loops tracks browser launches, event routers, watchers and idle stops.
 	// They join under mu before shutdown starts. Shutdown waits for these
@@ -175,8 +151,7 @@ type Manager struct {
 
 	// startFn starts a browser process; a test replaces it with an
 	// in-process fake.
-	startFn        func(ctx context.Context) (*browserProcess, error)
-	startProfileFn func(name, proxyURL string) (*browserProcess, error)
+	startFn func(ctx context.Context) (*browserProcess, error)
 }
 
 // startFlight is one start of the browser, shared by every caller that waits
@@ -217,13 +192,13 @@ func NewManager(cfg ManagerConfig) *Manager {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
-		cfg:       cfg,
-		clock:     cfg.Clock,
-		ctx:       ctx,
-		cancel:    cancel,
-		sessions:  map[string]*Session{},
-		holds:     map[string]int{},
-		profiles:  map[string]*profileReservation{},
+		cfg:      cfg,
+		clock:    cfg.Clock,
+		ctx:      ctx,
+		cancel:   cancel,
+		sessions: map[string]*Session{},
+		holds:    map[string]int{},
+
 		sweepDone: make(chan struct{}),
 		window:    newWindowMode(cfg.Window, platform),
 	}
@@ -290,8 +265,7 @@ func (m *Manager) Availability(ctx context.Context) Availability {
 }
 
 // BrowserPIDs returns the PID of each running browser process, the root of its
-// process tree: the shared browser's and each profile's. It is empty when no
-// browser runs.
+// process tree for the running and stopping browser.
 func (m *Manager) BrowserPIDs() []int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -307,22 +281,12 @@ func (m *Manager) BrowserPIDs() []int {
 	if m.stopping != nil {
 		add(m.stopping.proc)
 	}
-	for _, pp := range m.profiles {
-		add(pp.proc)
-	}
 	return pids
 }
 
 // Session returns the session of a tab, and registers it on first use. It
-// starts nothing: the session opens on its first use that needs a page. A
-// profile backs one tab at a time, so a session of another tab with the same
-// profile is refused.
+// starts nothing. The session opens on its first use that needs a page.
 func (m *Manager) Session(_ context.Context, key SessionKey) (*Session, error) {
-	if key.Profile != "" {
-		if err := CheckProfileName(key.Profile); err != nil {
-			return nil, err
-		}
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.shutdown {
@@ -333,9 +297,6 @@ func (m *Manager) Session(_ context.Context, key SessionKey) (*Session, error) {
 	}
 	if len(m.sessions) >= m.cfg.MaxSessions {
 		return nil, &LimitError{Message: fmt.Sprintf("at most %d browser tabs run at once on this Worker; close one first", m.cfg.MaxSessions)}
-	}
-	if key.Profile != "" && m.profileInUseLocked(key.Profile) {
-		return nil, profileInUseError(key.Profile)
 	}
 	s := newSession(m, key)
 	// Under mu, before the session is registered: nothing can open it and
@@ -392,13 +353,7 @@ func (m *Manager) SuspendSession(tabID string) {
 func (m *Manager) Hold(tabID string) (release func()) {
 	m.mu.Lock()
 	m.holds[tabID]++
-	// A tab whose session runs in a profile holds the profile's browser, and
-	// never the shared one.
-	if s := m.sessions[tabID]; s != nil && s.key.Profile != "" {
-		if pp := m.profiles[s.key.Profile]; pp != nil && pp.tabID == tabID {
-			pp.stopIdleTimer()
-		}
-	} else if m.idleTimer != nil {
+	if m.idleTimer != nil {
 		m.idleTimer.Stop()
 		m.idleTimer = nil
 	}
@@ -412,29 +367,14 @@ func (m *Manager) Hold(tabID string) (release func()) {
 				delete(m.holds, tabID)
 			}
 			m.armIdleLocked()
-			for _, pp := range m.profiles {
-				m.armProfileIdleLocked(pp)
-			}
 		})
 	}
-}
-
-// sharedHeldLocked reports whether a tab that the shared browser serves holds
-// its session: a tab whose registered session has no profile, or a tab with
-// no registered session.
-func (m *Manager) sharedHeldLocked() bool {
-	for tabID := range m.holds {
-		if s := m.sessions[tabID]; s == nil || s.key.Profile == "" {
-			return true
-		}
-	}
-	return false
 }
 
 // armIdleLocked starts the shared browser's idle timer when nothing holds it
 // and it runs.
 func (m *Manager) armIdleLocked() {
-	if m.proc == nil || m.shutdown || m.idleTimer != nil || m.sharedHeldLocked() {
+	if m.proc == nil || m.shutdown || m.idleTimer != nil || len(m.holds) != 0 {
 		return
 	}
 	proc := m.proc
@@ -444,15 +384,15 @@ func (m *Manager) armIdleLocked() {
 }
 
 // idleStop stops the shared browser proc when it still runs and nothing holds
-// it. The sessions of the profiles keep their own browsers.
+// it.
 func (m *Manager) idleStop(proc *browserProcess, interval uint64) {
 	m.mu.Lock()
-	if m.proc != proc || m.idleTimer == nil || m.idleInterval != interval || m.sharedHeldLocked() || m.shutdown {
+	if m.proc != proc || m.idleTimer == nil || m.idleInterval != interval || len(m.holds) != 0 || m.shutdown {
 		m.mu.Unlock()
 		return
 	}
 	stopping := m.beginSharedStopLocked(proc)
-	sessions := m.sharedSessionsLocked()
+	sessions := m.sessionsLocked()
 	m.loops.Add(1)
 	m.mu.Unlock()
 	defer m.loops.Done()
@@ -502,18 +442,6 @@ func (m *Manager) sessionsLocked() []*Session {
 	out := make([]*Session, 0, len(m.sessions))
 	for _, s := range m.sessions {
 		out = append(out, s)
-	}
-	return out
-}
-
-// sharedSessionsLocked are the sessions that the shared browser runs: every
-// session without a profile.
-func (m *Manager) sharedSessionsLocked() []*Session {
-	out := make([]*Session, 0, len(m.sessions))
-	for _, s := range m.sessions {
-		if s.key.Profile == "" {
-			out = append(out, s)
-		}
 	}
 	return out
 }
@@ -694,7 +622,7 @@ func (m *Manager) watchProcess(proc *browserProcess) {
 		return
 	}
 	stopping := m.beginSharedStopLocked(proc)
-	sessions := m.sharedSessionsLocked()
+	sessions := m.sessionsLocked()
 	m.mu.Unlock()
 	m.stopSharedProcess(stopping, sessions, "The browser stopped unexpectedly. The next use starts it again.", func() {
 		proc.kill()
@@ -804,10 +732,6 @@ func (m *Manager) sessionOfContext(contextID cdp.BrowserContextID) *Session {
 // Shutdown closes every session and stops the browsers within budget, then
 // waits for the browsers' event loops for what remains of it. After it
 // begins, Session and every start of a browser fail with ErrShutdown.
-//
-// The sessions close in parallel: closing a profile's session stops the
-// profile's browser with Browser.close, which waits up to closeGrace for the
-// browser to commit its cookies and exit.
 func (m *Manager) Shutdown(budget time.Duration) {
 	deadline := m.clock.Now().Add(budget)
 	m.mu.Lock()
@@ -824,11 +748,6 @@ func (m *Manager) Shutdown(budget time.Duration) {
 	}
 	if stopping != nil {
 		owned = append(owned, stopping.proc)
-	}
-	for _, profile := range m.profiles {
-		if profile.proc != nil {
-			owned = append(owned, profile.proc)
-		}
 	}
 	m.proc = nil
 	if m.idleTimer != nil {
@@ -854,7 +773,6 @@ func (m *Manager) Shutdown(budget time.Duration) {
 			<-stopping.done
 		})
 	}
-	closing.Go(func() { m.stopAllProfiles(deadline) })
 	closing.Go(func() {
 		m.recorder.stopAll()
 		var sessionsClosing sync.WaitGroup

@@ -25,12 +25,12 @@ interface PointerCaptureWindow extends Window {
 }
 
 /** Record input events without painting graphics into Chromium's screencast. */
-export async function installVideoPointerCapture(page: Page): Promise<void> {
-  await page.evaluate(() => {
+export async function installVideoPointerCapture(page: Page, initialPosition?: Point): Promise<void> {
+  await page.evaluate((initial) => {
     const win = window as PointerCaptureWindow
     win.__lmVideoPointer?.finish()
     const events: VideoPointerEvent[] = []
-    let position: Point | undefined
+    let position = initial
     let nextGlide = 0
     let glide = 0
 
@@ -42,6 +42,8 @@ export async function installVideoPointerCapture(page: Page): Promise<void> {
         glide,
       })
     }
+    if (position)
+      record('move', position)
     const onMove = (event: MouseEvent) => {
       if (position?.x === event.clientX && position.y === event.clientY)
         return
@@ -85,7 +87,7 @@ export async function installVideoPointerCapture(page: Page): Promise<void> {
         return events
       },
     }
-  })
+  }, initialPosition)
 }
 
 export function setVideoPointerGliding(page: Page, gliding: boolean): Promise<void> {
@@ -102,6 +104,8 @@ export function finishVideoPointerCapture(page: Page): Promise<VideoPointerEvent
 
 const CLICK_RIPPLE_MS = 340
 const WHEEL_RIPPLE_MS = 280
+export const DEFAULT_POINTER_GLIDE_MS = 300
+export const POINTER_PIXELS_PER_MS = 2
 const SPRITE_SIZE = 72
 const CENTER = SPRITE_SIZE / 2
 
@@ -115,7 +119,7 @@ interface PointerFrame {
   ripples: Ripple[]
 }
 
-/** Sample ordered events on the output frame clock. Only scripted glides interpolate. */
+/** Sample cursor motion and ripples on the output frame clock. */
 export function samplePointerFrames(events: readonly VideoPointerEvent[], durationMs: number, fps: number): PointerFrame[] {
   const positions = events.filter(event => event.kind !== 'wheel')
   const pulses = events.filter(event => event.kind !== 'move')
@@ -132,6 +136,9 @@ export function samplePointerFrames(events: readonly VideoPointerEvent[], durati
   let nextPosition = 0
   let nextPulse = 0
   let firstPulse = 0
+  let displayedCursor: Point | undefined
+  // Smoothstep peaks at 1.5 times the average glide speed.
+  const maxStep = 1.5 * POINTER_PIXELS_PER_MS * 1000 / fps
   return Array.from({
     length: Math.ceil(durationMs * fps / 1000),
   }, (_, index) => {
@@ -141,18 +148,36 @@ export function samplePointerFrames(events: readonly VideoPointerEvent[], durati
     const last = positions[nextPosition - 1]
     const next = positions[nextPosition]
     let cursor = last && { x: last.x, y: last.y }
-    const glide = last && last.glide === next?.glide
-      ? glides.get(last.glide)
-      : undefined
-    if (glide) {
-      const { start, end } = glide
-      const fraction = (tMs - start.tMs) / (end.tMs - start.tMs)
-      const eased = fraction * fraction * (3 - 2 * fraction)
-      cursor = {
-        x: start.x + (end.x - start.x) * eased,
-        y: start.y + (end.y - start.y) * eased,
+    if (last && next) {
+      const glide = last.glide === next.glide
+        ? glides.get(last.glide)
+        : undefined
+      const start = glide?.start ?? last
+      const end = glide?.end ?? next
+      // Playwright can move directly to a click target. Glide into the
+      // recorded position and leave the click ripple at its original time.
+      const distance = Math.hypot(end.x - start.x, end.y - start.y)
+      const durationMs = Math.max(DEFAULT_POINTER_GLIDE_MS, distance / POINTER_PIXELS_PER_MS)
+      const startMs = glide
+        ? start.tMs
+        : Math.max(start.tMs, end.tMs - durationMs)
+      if (tMs > startMs && end.tMs > startMs) {
+        const fraction = (tMs - startMs) / (end.tMs - startMs)
+        const eased = fraction * fraction * (3 - 2 * fraction)
+        cursor = {
+          x: start.x + (end.x - start.x) * eased,
+          y: start.y + (end.y - start.y) * eased,
+        }
       }
     }
+    if (displayedCursor && cursor) {
+      const dx = cursor.x - displayedCursor.x
+      const dy = cursor.y - displayedCursor.y
+      const distance = Math.hypot(dx, dy)
+      if (distance > maxStep)
+        cursor = { x: displayedCursor.x + dx * maxStep / distance, y: displayedCursor.y + dy * maxStep / distance }
+    }
+    displayedCursor = cursor
     while (nextPulse < pulses.length && pulses[nextPulse]!.tMs <= tMs)
       ++nextPulse
     while (firstPulse < nextPulse && tMs - pulses[firstPulse]!.tMs >= CLICK_RIPPLE_MS)

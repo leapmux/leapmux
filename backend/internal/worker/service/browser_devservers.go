@@ -46,7 +46,7 @@ const (
 // tab's ownership applies. Any process of the user can read the same ports
 // from the OS, and every owner is a tab of the same user.
 func (svc *Service) handleListBrowserDevServers(ctx context.Context, caller channel.Caller, _ *leapmuxv1.ListBrowserDevServersRequest, sender channel.ResponseWriter) {
-	if svc.refuseBrowsersDisabled(sender) || svc.refuseAgentBrowsersOff(browserActor(caller), sender) {
+	if svc.refuseBrowsersDisabled(sender) {
 		return
 	}
 	sendProtoResponse(sender, &leapmuxv1.ListBrowserDevServersResponse{Servers: svc.devServers.list(ctx)})
@@ -225,8 +225,7 @@ func (svc *Service) findDevServers(ctx context.Context, sources devServerSources
 	return servers, nil
 }
 
-// browserPIDs are the root PIDs of the running browsers: the shared one and
-// each profile's.
+// browserPIDs are the root PIDs of the running or stopping browser.
 func (svc *Service) browserPIDs() []int {
 	if svc.Browsers == nil {
 		return nil

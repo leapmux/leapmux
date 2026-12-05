@@ -789,9 +789,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		{leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure, &leapmuxv1.BindBrowserTabRequest{TabId: browserTabID, AgentId: "agent-proposed"}},
 		{leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure, &leapmuxv1.SetBrowserPickerRequest{TabId: browserTabID, Active: true, ActivationId: "activation-1"}},
 		{leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure, &leapmuxv1.ProvideBrowserFilesRequest{TabId: browserTabID, ChooserId: "chooser1", Files: []*leapmuxv1.BrowserProvidedFile{{FileName: "a.txt", Data: []byte("x")}}}},
-		{leapmuxv1connect.WorkerBrowserServiceAnswerBrowserApprovalProcedure, &leapmuxv1.AnswerBrowserApprovalRequest{TabId: browserTabID, ApprovalId: "approval-1", Decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE}},
 		{leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, &leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: browserTabID}},
-		{leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure, &leapmuxv1.SetBrowserRawCdpRequest{TabId: browserTabID, Allowed: true}},
 	}
 	for _, tc := range refused {
 		t.Run(tc.method, func(t *testing.T) {
@@ -831,7 +829,6 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	browserAfter, err := svc.TabPayloads.Get(ctx, testTabOwner.String(), browserTabID)
 	require.NoError(t, err)
 	assert.True(t, proto.Equal(browserBefore, browserAfter))
-	assert.Equal(t, "agent-original", session.boundAgent())
 	assert.Empty(t, session.actions())
 	readAfter := newTestWriter()
 	dispatch(dispatcher, browserRead, browserRequest(browserRead, browserTabID), readAfter)
@@ -856,12 +853,10 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	// methods register through registerOwnerGuarded for that reason, not through
 	// the agent/terminal guards.
 	unguarded := map[string]string{
-		leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:                  "creates a tab, so it addresses no archived one",
-		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:            "creates a tab, so it addresses no archived one",
-		leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:            "addresses the workspace, not one tab",
-		leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:        "configures Worker-wide agent skills, not a tab or workspace",
-		leapmuxv1connect.WorkerSystemServiceUpdateWorkerBrowserPolicyProcedure: "configures the Worker-wide agent policy of its browsers, not a tab or workspace",
-		leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:     "configures Worker-wide browser state, not a tab",
+		leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:           "creates a tab, so it addresses no archived one",
+		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:     "creates a tab, so it addresses no archived one",
+		leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:     "addresses the workspace, not one tab",
+		leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure: "configures Worker-wide agent skills, not a tab or workspace",
 	}
 	gates := registerAllWithGuards(channel.NewDispatcher(), svc)
 	for method := range gates {
@@ -874,7 +869,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		}
 		switch scope {
 		case leapmuxv1.Scope_SCOPE_AGENT_WRITE, leapmuxv1.Scope_SCOPE_TERMINAL_WRITE,
-			leapmuxv1.Scope_SCOPE_BROWSER_WRITE, leapmuxv1.Scope_SCOPE_BROWSER_CONTROL:
+			leapmuxv1.Scope_SCOPE_BROWSER_WRITE:
 		default:
 			continue
 		}

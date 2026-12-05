@@ -21,7 +21,7 @@ func registerBrowserEvidenceHandlers(o ownerOnlyRegistrar, svc *Service) {
 // recordings. The session looks the recording up only among the tab's own,
 // so the id of another tab's recording reads nothing.
 func (svc *Service) handleReadBrowserRecording(ctx context.Context, caller channel.Caller, req *leapmuxv1.ReadBrowserRecordingRequest, sender channel.ResponseWriter) {
-	call, ok := svc.resolveBrowserCall(ctx, caller, browserCallRequest{tabID: req.GetTabId(), scope: leapmuxv1.Scope_SCOPE_BROWSER_READ, summary: "play a recording"}, sender)
+	call, ok := svc.resolveBrowserCall(ctx, caller, browserCallRequest{tabID: req.GetTabId(), scope: leapmuxv1.Scope_SCOPE_BROWSER_READ}, sender)
 	if !ok {
 		return
 	}
@@ -37,7 +37,7 @@ func (svc *Service) handleReadBrowserRecording(ctx context.Context, caller chann
 // handleReadBrowserDownload reads a chunk of one of the resolved tab's
 // downloads, which the session looks up only in its own list.
 func (svc *Service) handleReadBrowserDownload(ctx context.Context, caller channel.Caller, req *leapmuxv1.ReadBrowserDownloadRequest, sender channel.ResponseWriter) {
-	call, ok := svc.resolveBrowserCall(ctx, caller, browserCallRequest{tabID: req.GetTabId(), scope: leapmuxv1.Scope_SCOPE_BROWSER_READ, summary: "downloads --save", approvalTimeoutMs: req.GetApprovalTimeoutMs()}, sender)
+	call, ok := svc.resolveBrowserCall(ctx, caller, browserCallRequest{tabID: req.GetTabId(), scope: leapmuxv1.Scope_SCOPE_BROWSER_READ}, sender)
 	if !ok {
 		return
 	}
@@ -51,10 +51,13 @@ func (svc *Service) handleReadBrowserDownload(ctx context.Context, caller channe
 }
 
 // handleProvideBrowserFiles gives the user's files to the open file chooser of
-// the active page. It is a user's method (SCOPE_BROWSER_CONTROL), and the
+// the active page. It is a user's method (SCOPE_BROWSER_WRITE), and the
 // session refuses it unless the user controls.
 func (svc *Service) handleProvideBrowserFiles(ctx context.Context, caller channel.Caller, req *leapmuxv1.ProvideBrowserFilesRequest, sender channel.ResponseWriter) {
-	call, ok := svc.resolveBrowserCall(ctx, caller, browserCallRequest{tabID: req.GetTabId(), scope: leapmuxv1.Scope_SCOPE_BROWSER_CONTROL, summary: "give files to the page"}, sender)
+	if !requireBrowserUser(caller, sender) {
+		return
+	}
+	call, ok := svc.resolveBrowserCall(ctx, caller, browserCallRequest{tabID: req.GetTabId(), scope: leapmuxv1.Scope_SCOPE_BROWSER_WRITE}, sender)
 	if !ok {
 		return
 	}

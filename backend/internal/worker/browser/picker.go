@@ -549,9 +549,7 @@ const pickInfoFn = `function(styleNames) {
 		if (cls) s += '.' + cls;
 		path.unshift(s);
 	}
-	// The outer HTML drops the value attribute of every password field: the
-	// password guard's rule (password.go), which a controlled input keeps in
-	// step with what the user typed.
+	// Remove password values from the HTML returned by the picker.
 	const clone = e.cloneNode(true);
 	const strip = (n) => {
 		if (isPasswordField(n)) n.removeAttribute('value');

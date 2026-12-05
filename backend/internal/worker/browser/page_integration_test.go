@@ -64,7 +64,7 @@ func TestNetworkRecordsEachHopOfARealRedirect(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	got, _, err := s.NetworkGet(ctx, "", browser.UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: hops[0].GetRequestId(), IncludeBodies: true})
+	got, _, err := s.NetworkGet(ctx, "", &leapmuxv1.BrowserNetworkGetQuery{RequestId: hops[0].GetRequestId(), IncludeBodies: true})
 	require.NoError(t, err)
 	assert.Equal(t, srv.URL+"/final", got.GetEntry().GetUrl(), "the id reads the last hop")
 	assert.Contains(t, string(got.GetResponseBody()), "arrived")

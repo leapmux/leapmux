@@ -17,12 +17,11 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
-// foreignBrowserMessage is the Worker's refusal of an agent's close of a
-// Browser tab that it does not own.
-const foreignBrowserMessage = "this browser tab belongs to another agent"
+// userControlsBrowserMessage is the refusal of a delegated close under user control.
+const userControlsBrowserMessage = "the user controls this browser tab"
 
 // browserCloseRefusingWorker answers both close inspections as the Worker
-// does for an agent that does not own the Browser tab: FailedPrecondition for
+// does for an agent trying to close a user-controlled Browser tab. It returns FailedPrecondition for
 // any request that names a BROWSER tab, and a clean inspection otherwise. It
 // records every CloseTab, which a refused close must never reach.
 type browserCloseRefusingWorker struct {
@@ -45,7 +44,7 @@ func (w *browserCloseRefusingWorker) DispatchWith(_ context.Context, _ channel.C
 		var in leapmuxv1.InspectLastTabCloseRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		if namesABrowserTab(in.GetTab()) {
-			_ = rw.SendError(int32(codes.FailedPrecondition), foreignBrowserMessage)
+			_ = rw.SendError(int32(codes.FailedPrecondition), userControlsBrowserMessage)
 			return
 		}
 		writeProtoResponse(rw, &leapmuxv1.InspectLastTabCloseResponse{})
@@ -53,7 +52,7 @@ func (w *browserCloseRefusingWorker) DispatchWith(_ context.Context, _ channel.C
 		var in leapmuxv1.InspectTabsCloseRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		if namesABrowserTab(in.GetTabs()...) {
-			_ = rw.SendError(int32(codes.FailedPrecondition), foreignBrowserMessage)
+			_ = rw.SendError(int32(codes.FailedPrecondition), userControlsBrowserMessage)
 			return
 		}
 		items := make([]*leapmuxv1.TabCloseInspection, 0, len(in.GetTabs()))
@@ -128,7 +127,7 @@ func TestTabClose_StopsBeforeTheTombstoneWhenTheWorkerRefusesABrowserClose(t *te
 	// tab close keeps its conversion of a Worker refusal: FailedPrecondition is
 	// a conflict, which exits 1.
 	f := runControl(t, "tab", "close", browserID).requireFailure(t, cli.CodeConflict)
-	assert.Contains(t, f.Message, foreignBrowserMessage)
+	assert.Contains(t, f.Message, userControlsBrowserMessage)
 	mu.Lock()
 	assert.Zero(t, submitCount, "a refused inspection submits no tombstone")
 	mu.Unlock()
@@ -137,7 +136,7 @@ func TestTabClose_StopsBeforeTheTombstoneWhenTheWorkerRefusesABrowserClose(t *te
 
 // TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy covers every bulk close:
 // --allow-busy overrides the busy and dirty checks only, so a Browser tab of
-// another owner still stops the close before any CRDT op or Hub delete.
+// under user control still stops the close before any CRDT op or Hub delete.
 func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 	t.Run("workspace delete", func(t *testing.T) {
 		rootID := fullTestID("root-ws")
@@ -150,7 +149,7 @@ func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 		startSpawnIPC(t, hub, &browserCloseRefusingWorker{})
 
 		f := runControl(t, "workspace", "delete", "ws-1", "--allow-busy").requireFailure(t, cli.CodeConflict)
-		assert.Contains(t, f.Message, foreignBrowserMessage)
+		assert.Contains(t, f.Message, userControlsBrowserMessage)
 		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
 		assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
 	})
@@ -167,7 +166,7 @@ func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 		startCustomSpawnIPC(t, hub, &browserCloseRefusingWorker{})
 
 		f := runControl(t, "tile", "close", "leaf-a", "--with-tabs", "close", "--allow-busy").requireFailure(t, cli.CodeConflict)
-		assert.Contains(t, f.Message, foreignBrowserMessage)
+		assert.Contains(t, f.Message, userControlsBrowserMessage)
 		assert.Empty(t, hub.submitted)
 	})
 
@@ -184,7 +183,7 @@ func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 		startCustomSpawnIPC(t, hub, &browserCloseRefusingWorker{})
 
 		f := runControl(t, "tile", "remove-grid", "grid-b", "--with-tabs", "close", "--allow-busy").requireFailure(t, cli.CodeConflict)
-		assert.Contains(t, f.Message, foreignBrowserMessage)
+		assert.Contains(t, f.Message, userControlsBrowserMessage)
 		assert.Empty(t, hub.submitted)
 	})
 
@@ -195,7 +194,7 @@ func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 		startCustomSpawnIPC(t, hub, &browserCloseRefusingWorker{})
 
 		f := runControl(t, "window", "close", "win-1234", "--allow-busy").requireFailure(t, cli.CodeConflict)
-		assert.Contains(t, f.Message, foreignBrowserMessage)
+		assert.Contains(t, f.Message, userControlsBrowserMessage)
 		assert.Empty(t, hub.submitted)
 	})
 
@@ -263,14 +262,14 @@ func TestBulkCloses_AskEachWorkerAboutItsBrowserTabs(t *testing.T) {
 		}}
 		remote := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
 			leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure: func([]byte) (proto.Message, error) {
-				return nil, connect.NewError(connect.CodeFailedPrecondition, foreignBrowserMessage)
+				return nil, connect.NewError(connect.CodeFailedPrecondition, userControlsBrowserMessage)
 			},
 		}}
 		hub := &recordingHub{workers: workerRows("worker-A", "worker-B"), materialized: workspaceWithBrowserTabs("worker-A", "worker-B")}
 		startBrowserIPCWithSibling(t, hub, local, remote)
 
 		f := runControl(t, "workspace", "delete", "ws-1", "--allow-self", "--allow-busy").requireFailure(t, cli.CodeConflict)
-		assert.Contains(t, f.Message, foreignBrowserMessage)
+		assert.Contains(t, f.Message, userControlsBrowserMessage)
 		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
 		assert.Equal(t, [][]string{{fullTestID("br-worker-A")}}, askedTabs(t, local), "the agent tab is not a Browser tab, so the rule asks nothing about it")
 		assert.Equal(t, [][]string{{fullTestID("br-worker-B")}}, askedTabs(t, remote))
@@ -338,7 +337,7 @@ func TestBulkCloses_RunTheBrowserRuleBeforeTheBusyProbes(t *testing.T) {
 	startCustomSpawnIPC(t, hub, w)
 
 	f := runControl(t, "window", "close", "win-1234").requireFailure(t, cli.CodeConflict)
-	assert.Equal(t, foreignBrowserMessage, f.Message)
+	assert.Equal(t, userControlsBrowserMessage, f.Message)
 	assert.NotContains(t, f.Hints, "pass --allow-busy to close even if activity cannot be verified")
 	assert.Empty(t, hub.submitted)
 	assert.Zero(t, w.closeCount())

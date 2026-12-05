@@ -90,12 +90,12 @@ const (
 // reads them in the WebSocket close frame, which holds at most 123 bytes.
 const (
 	cdpReasonUserTookControl = "the user took control of the browser tab"
-	cdpReasonForbidden       = "the user turned off raw CDP for the browser tab"
-	cdpReasonTabClosed       = "the browser tab closed"
-	cdpReasonSuspended       = "the browser tab was suspended; ask for a new URL when it runs again"
-	cdpReasonBrowserStopped  = "the browser stopped; connect again"
-	cdpReasonEndpointClosed  = "the raw CDP endpoint closed; ask for a new URL"
-	cdpReasonWriteFailed     = "the client did not read its messages"
+
+	cdpReasonTabClosed      = "the browser tab closed"
+	cdpReasonSuspended      = "the browser tab was suspended; ask for a new URL when it runs again"
+	cdpReasonBrowserStopped = "the browser stopped; connect again"
+	cdpReasonEndpointClosed = "the raw CDP endpoint closed; ask for a new URL"
+	cdpReasonWriteFailed    = "the client did not read its messages"
 )
 
 // The verbs of the activity log's entries for a raw CDP client. A Target
@@ -109,7 +109,6 @@ const (
 
 // The refusals of OpenCDPEndpoint.
 const (
-	msgRawCDPNotAllowed   = "the user has not allowed raw CDP for this browser tab; ask the user to turn on Allow raw CDP in the tab's ⋯ menu"
 	msgRawCDPUserControls = "the user controls this browser tab, and a raw CDP endpoint opens only while agents control it; wait with `leapmux browser wait --agent-control`"
 )
 
@@ -135,24 +134,6 @@ func cdpRefusal(method, where string) error {
 
 // ---- The session's side ---------------------------------------------------
 
-// SetRawCDP allows or forbids raw CDP for the tab, as SetBrowserRawCdp does.
-// Forbidding it closes the tab's endpoint and disconnects its clients before
-// it returns.
-func (s *Session) SetRawCDP(allowed bool) {
-	s.mu.Lock()
-	changed := s.rawCDPAllowed != allowed
-	s.rawCDPAllowed = allowed
-	closeCDP := func() {}
-	if !allowed {
-		closeCDP = s.detachCDPLocked(cdpReasonForbidden)
-	}
-	s.mu.Unlock()
-	closeCDP()
-	if changed {
-		s.changed()
-	}
-}
-
 // CloseCDPEndpoint closes the tab's endpoint and disconnects its clients,
 // which read reason. A later OpenCDPEndpoint starts a new endpoint.
 func (s *Session) CloseCDPEndpoint(reason string) {
@@ -164,8 +145,7 @@ func (s *Session) CloseCDPEndpoint(reason string) {
 
 // OpenCDPEndpoint returns a new URL of the tab's raw CDP endpoint, which
 // admits a client for cdpEndpointTTL, and starts the endpoint when none runs.
-// It refuses an agent that neither owns the tab nor is bound to it, a tab for
-// which the user did not allow raw CDP, and a tab that the user controls.
+// The endpoint serves a tab while agents control it.
 func (s *Session) OpenCDPEndpoint(actor Actor) (*leapmuxv1.OpenBrowserCdpEndpointResponse, error) {
 	token, err := newCDPToken()
 	if err != nil {
@@ -173,7 +153,7 @@ func (s *Session) OpenCDPEndpoint(actor Actor) (*leapmuxv1.OpenBrowserCdpEndpoin
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.cdpRefusalLocked(actor); err != nil {
+	if err := s.cdpRefusalLocked(); err != nil {
 		return nil, err
 	}
 	if s.cdp == nil {
@@ -193,14 +173,10 @@ func (s *Session) OpenCDPEndpoint(actor Actor) (*leapmuxv1.OpenBrowserCdpEndpoin
 	return &leapmuxv1.OpenBrowserCdpEndpointResponse{WsUrl: s.cdp.url(token), ExpiresUnixMs: expires.UnixMilli()}, nil
 }
 
-func (s *Session) cdpRefusalLocked(actor Actor) error {
+func (s *Session) cdpRefusalLocked() error {
 	switch {
 	case s.closed:
 		return errSessionClosed
-	case !actor.User && !s.agentMayUseLocked(actor.AgentTabID):
-		return &RefusedError{Message: msgOtherAgent}
-	case !s.rawCDPAllowed:
-		return &RefusedError{Message: msgRawCDPNotAllowed}
 	case s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER:
 		return &RefusedError{Message: msgRawCDPUserControls}
 	}
@@ -225,34 +201,6 @@ func (s *Session) detachCDPLocked(reason string) func() {
 		_ = ep.server.Close()
 		for _, c := range clients {
 			c.disconnect(reason)
-		}
-	}
-}
-
-// revokeRawCDPAgentLocked removes the raw CDP attachments that depended on
-// the former agent binding. The tab owner and the user keep their access.
-func (s *Session) revokeRawCDPAgentLocked(agentID string) func() {
-	ep := s.cdp
-	if ep == nil || agentID == "" || s.agentMayUseLocked(agentID) {
-		return func() {}
-	}
-	belongsToAgent := func(opener Actor) bool { return !opener.User && opener.AgentTabID == agentID }
-	for token, admission := range ep.tokens {
-		if belongsToAgent(admission.opener) {
-			delete(ep.tokens, token)
-		}
-	}
-	var revoked []*cdpClient
-	for c := range ep.clients {
-		if belongsToAgent(c.opener) {
-			delete(ep.clients, c)
-			c.cancel()
-			revoked = append(revoked, c)
-		}
-	}
-	return func() {
-		for _, c := range revoked {
-			c.disconnect(msgOtherAgent)
 		}
 	}
 }
@@ -311,15 +259,6 @@ func (s *Session) pageOfTarget(targetID target.ID) (string, string) {
 		}
 	}
 	return "", ""
-}
-
-// CloseCDPEndpoints closes the raw CDP endpoint of every session and
-// disconnects its clients, which read reason. The service calls it when the
-// agent policy turns OFF.
-func (m *Manager) CloseCDPEndpoints(reason string) {
-	for _, s := range m.allSessions() {
-		s.CloseCDPEndpoint(reason)
-	}
 }
 
 // ---- The endpoint -------------------------------------------------------------
@@ -407,7 +346,7 @@ func (ep *cdpEndpoint) admitLocked(token string, now time.Time) (cdpToken, bool)
 		delete(ep.tokens, match)
 		return cdpToken{}, false
 	}
-	return found, ep.s.cdpRefusalLocked(found.opener) == nil
+	return found, ep.s.cdpRefusalLocked() == nil
 }
 
 // takeClientsLocked returns the endpoint's clients and forgets them.

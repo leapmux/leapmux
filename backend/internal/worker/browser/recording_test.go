@@ -232,7 +232,7 @@ func TestRecordingStartStopRules(t *testing.T) {
 	require.NoError(t, record(userActor, start), "a user records while an agent controls")
 	requireActionRefused(t, record(userActor, start), msgAlreadyRecording)
 	requireActionRefused(t, record(agentActor, stop), msgUserStartedRecording)
-	requireActionRefused(t, record(Actor{AgentTabID: "stranger"}, stop), msgOtherAgent)
+	requireActionRefused(t, record(Actor{AgentTabID: "stranger"}, stop), msgUserStartedRecording)
 	assert.True(t, s.UserIsRecording())
 	assert.Equal(t, 1, f.server.called("Page.startScreencast"), "a recording runs the screencast with no viewer")
 	require.NoError(t, record(userActor, stop))

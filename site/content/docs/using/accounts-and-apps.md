@@ -78,7 +78,7 @@ When an app requests access, your Hub shows a consent screen (requiring a verifi
 
 1. **Verification status:** Administrator-vouched apps read **"Authorize {name}?"**; unvouched apps display an **"Authorize an unverified app?"** warning banner. Deny any request you did not initiate.
 2. **Account and destination:** Confirm your account and expected callback destination.
-3. **Requested permissions:** Each requested scope is checked and explained in plain language (for example, `terminal:write` can run shell commands on your Workers, and `tunnel:open` can reach services on a Worker's network). A connected app needs `browser:control` to use Browser tabs. It includes `browser:read` and `browser:write` and lets the app act as you, including taking control and answering approvals. See [Browser tab permissions](/docs/using/browser/#who-counts-as-the-user).
+3. **Requested permissions:** Each requested scope is checked and explained in plain language (for example, `terminal:write` can run shell commands on your Workers, and `tunnel:open` can reach services on a Worker's network). A connected app can inspect Browser tabs with `browser:read`. With `browser:write`, it can also act in the browser, take control, and hand control back. See [Browser tab permissions](/docs/using/browser/#who-counts-as-the-user).
 4. **Hub administration scopes:** Never requested by default and available only to administrators; headless device-code approvals require a second confirmation click for admin scopes.
 
 ### Inspecting and revoking apps

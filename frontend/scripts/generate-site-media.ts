@@ -31,10 +31,9 @@ import { AppClientType, AppVisibility } from '../src/generated/proto/leapmux/v1/
 import { Scope } from '../src/generated/proto/leapmux/v1/scope_pb'
 import { TabFileViewMode, TabInsertion } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerTerminalService } from '../src/generated/proto/leapmux/v1/terminal_pb'
-import { WorkerBrowserAgentPolicy } from '../src/generated/proto/leapmux/v1/worker_system_pb'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/browserStorage'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
-import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, setWorkerBrowserPolicyViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
+import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
 import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
 import { LENS, LENS_CURRENT_ROW, LENS_HINT, RAIL_CARET, RAIL_MARK, RAIL_READ_LINE, THUMB } from '../tests/e2e/helpers/chatScrollRail'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
@@ -59,7 +58,7 @@ import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { browserSaveButtonPoint, chooseBrowserPickOwner, switchBrowserController, waitForBrowserPaneFrame, waitForFittedBrowserPage, waitForSaveButtonPick, withBrowserTabScene } from './siteBrowserScene'
 import { captureAgentFleetClip, captureBrowserTabClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip } from './siteClips'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
-import { BROWSER_APPROVAL_TURN, BROWSER_PICK_TURN, BROWSER_TAB_TURN, browserTabRules, fleetRules, MOBILE_DIFF_TURN, mobileDiffRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
+import { BROWSER_PICK_TURN, BROWSER_TAB_TURN, browserTabRules, fleetRules, MOBILE_DIFF_TURN, mobileDiffRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
 import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 
@@ -1946,7 +1945,6 @@ async function captureTranscriptNavigationViews(
 
 /** How much of the page to show below each banner, in CSS pixels. */
 const CONTROL_PAGE_PREVIEW_HEIGHT = 160
-const APPROVAL_PAGE_PREVIEW_HEIGHT = 72
 const PICK_CONTEXT_HEIGHT = 72
 
 /** Capture both themes from separately opened pages so the pick crop matches the page theme. */
@@ -1958,7 +1956,7 @@ async function captureBrowserTabViews(
 ): Promise<void> {
   for (const theme of ['light', 'dark'] as const) {
     await withBrowserTabScene(browser, server, repos.billingWebRepo, { theme, viewport: VIEWPORT }, async (scene) => {
-      const { page: p, tile, agentTab, agentId, pageUrl, waitForOpenedTab } = scene
+      const { page: p, tile, agentId, pageUrl, waitForOpenedTab } = scene
       await typeComposerAndSend(p, BROWSER_TAB_TURN.prompt(pageUrl))
       await waitForTileAnswer(tile, BROWSER_TAB_TURN.marker)
       const { pane, browserTab } = await waitForOpenedTab()
@@ -1975,7 +1973,7 @@ async function captureBrowserTabViews(
       await switchBrowserController(pane, 'agent')
       const banner = pane.getByTestId('browser-control-banner')
       // Put the pointer on banner text so the controls show their normal state.
-      await banner.getByText('is using this browser').hover()
+      await banner.getByText('Agents control this browser').hover()
       const controlClip = await clipThroughPageTop(CONTROL_PAGE_PREVIEW_HEIGHT)
       await snap(p, 'browser-tab-agent-control', theme, controlClip, recorded)
 
@@ -2000,28 +1998,6 @@ async function captureBrowserTabViews(
       await snap(p, 'browser-pick-popover', theme, pickClip, recorded)
       await p.keyboard.press('Escape')
       await popover.waitFor({ state: 'hidden', timeout: 5_000 })
-
-      // The agent's next command waits for permission. Reset the Worker's
-      // policy before the next theme opens its page.
-      await switchBrowserController(pane, 'agent')
-      try {
-        await setWorkerBrowserPolicyViaAPI(server, WorkerBrowserAgentPolicy.ASK)
-        await agentTab.click()
-        await typeComposerAndSend(p, BROWSER_APPROVAL_TURN.prompt)
-        await browserTab.click()
-        const approval = pane.getByTestId('browser-approval')
-        await approval.waitFor({ state: 'visible', timeout: 30_000 })
-        await approval.getByTestId('browser-approval-title').hover()
-        const approvalClip = await clipThroughPageTop(APPROVAL_PAGE_PREVIEW_HEIGHT)
-        await snap(p, 'browser-approval-banner', theme, approvalClip, recorded)
-        await approval.getByTestId('browser-approval-allow').click()
-        await approval.waitFor({ state: 'hidden', timeout: 10_000 })
-        await agentTab.click()
-        await waitForTileAnswer(tile, BROWSER_APPROVAL_TURN.marker)
-      }
-      finally {
-        await setWorkerBrowserPolicyViaAPI(server, WorkerBrowserAgentPolicy.ON)
-      }
     })
   }
 }

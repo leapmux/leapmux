@@ -40,41 +40,6 @@ func requireBrowserTabDestination(t *testing.T, notice *leapmuxv1.UserNotificati
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_BROWSER, notice.GetDestination().GetTab().GetTabType())
 }
 
-func TestBrowserApprovalRequestedNotifiesTheUser(t *testing.T) {
-	t.Parallel()
-	svc := setupNotifyingBrowserTab(t)
-
-	svc.BrowserApprovalRequested(t.Context(), "b-1", &leapmuxv1.BrowserApproval{
-		ApprovalId: "approval-1",
-		Kind:       leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE,
-		AgentId:    "agent-tab",
-		Origin:     "https://github.com",
-		Summary:    `click button "Create pull request"`,
-	})
-	notices := recordedNotifications(svc)
-	require.Len(t, notices, 1)
-	notice := notices[0]
-	assert.NotEmpty(t, notice.GetId())
-	assert.Equal(t, "Claude Code waits for your approval in a browser tab", notice.GetTitle())
-	assert.Equal(t, `click button "Create pull request" on https://github.com`, notice.GetBody())
-	assert.Equal(t, "agent-tab", notice.GetSourceTabId())
-	requireBrowserTabDestination(t, notice, "b-1")
-
-	// A terminal is named as one, and a source that no row describes as an
-	// agent. An approval with no origin states its summary alone.
-	svc.BrowserApprovalRequested(t.Context(), "b-1", &leapmuxv1.BrowserApproval{ApprovalId: "approval-2", AgentId: "term-tab", Origin: "http://192.168.1.20", Summary: `eval "1"`})
-	svc.BrowserApprovalRequested(t.Context(), "b-1", &leapmuxv1.BrowserApproval{ApprovalId: "approval-3", AgentId: "gone-tab", Summary: "snapshot"})
-	svc.BrowserApprovalRequested(t.Context(), "b-1", &leapmuxv1.BrowserApproval{ApprovalId: "approval-4", Summary: "snapshot"})
-	notices = recordedNotifications(svc)
-	require.Len(t, notices, 4)
-	assert.Equal(t, "A terminal waits for your approval in a browser tab", notices[1].GetTitle())
-	assert.Equal(t, `eval "1" on http://192.168.1.20`, notices[1].GetBody())
-	assert.Equal(t, "An agent waits for your approval in a browser tab", notices[2].GetTitle())
-	assert.Equal(t, "snapshot", notices[2].GetBody())
-	assert.Equal(t, "An agent waits for your approval in a browser tab", notices[3].GetTitle(), "a source with no tab is an agent")
-	assert.NotEqual(t, notices[1].GetId(), notices[2].GetId(), "each notification has its own id")
-}
-
 func TestBrowserHandoffRequestedNotifiesTheUser(t *testing.T) {
 	t.Parallel()
 	svc := setupNotifyingBrowserTab(t)
@@ -105,42 +70,11 @@ func TestBrowserHandOffsHaveIndependentNotifications(t *testing.T) {
 func TestBrowserNotificationsOfATabWithNoSessionNotifyNobody(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupBrowserService(t)
-	svc.BrowserApprovalRequested(t.Context(), "b-unregistered", &leapmuxv1.BrowserApproval{AgentId: "agent-tab", Summary: "click"})
 	svc.BrowserHandoffRequested(t.Context(), "b-unregistered", "handoff-1", &leapmuxv1.BrowserHandoff{AgentId: "agent-tab", Message: "Sign in"})
 	assert.Empty(t, recordedNotifications(svc))
 
 	svc.Browsers = nil
-	svc.BrowserApprovalRequested(t.Context(), "b-unregistered", &leapmuxv1.BrowserApproval{AgentId: "agent-tab", Summary: "click"})
 	assert.Empty(t, recordedNotifications(svc), "a Worker with no browser manager notifies nobody")
-}
-
-func TestBrowserApprovalEndedClearsItsNotification(t *testing.T) {
-	t.Parallel()
-	svc := setupNotifyingBrowserTab(t)
-	approval := func(id string) *leapmuxv1.BrowserApproval {
-		return &leapmuxv1.BrowserApproval{
-			ApprovalId: id,
-			Kind:       leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE,
-			AgentId:    "agent-tab",
-			Origin:     "https://github.com",
-			Summary:    `click button "Merge"`,
-		}
-	}
-	svc.BrowserApprovalRequested(t.Context(), "b-1", approval("approval-1"))
-	svc.BrowserApprovalRequested(t.Context(), "b-1", approval("approval-2"))
-	require.Len(t, recordedNotifications(svc), 2)
-
-	svc.BrowserApprovalEnded(userid.MustNew("user-1"), "b-1", "approval-1")
-	notices := recordedNotifications(svc)
-	require.Len(t, notices, 1, "only the ended approval's notification goes")
-	assert.Equal(t, browserApprovalNotificationID("b-1", "approval-2"), notices[0].GetId())
-
-	// An approval of another tab with the same id is another notification.
-	svc.BrowserApprovalEnded(userid.MustNew("user-1"), "b-2", "approval-2")
-	assert.Len(t, recordedNotifications(svc), 1)
-	// An end that comes twice clears nothing more.
-	svc.BrowserApprovalEnded(userid.MustNew("user-1"), "b-1", "approval-1")
-	assert.Len(t, recordedNotifications(svc), 1)
 }
 
 // BrowserHandoffEnded clears the notification for the matching tab and hand-off.

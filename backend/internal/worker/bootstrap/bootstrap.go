@@ -893,13 +893,9 @@ func newBrowserManager(p Params, svc *service.Service, egress *browser.EgressDia
 		// The service writes the page URL and title from its session's changes.
 		OnSessionChange: svc.BrowserSessionChanged,
 		LiveTabIDs:      browserLiveTabIDs(svc.Queries),
-		// The service tells the user when an agent waits for an approval,
-		// and when an agent hands control over, and it clears each
-		// notification when its approval or hand-off ends.
-		OnApproval:      svc.BrowserApprovalRequested,
-		OnApprovalEnded: svc.BrowserApprovalEnded,
-		OnHandoff:       svc.BrowserHandoffRequested,
-		OnHandoffEnded:  svc.BrowserHandoffEnded,
+		// The service notifies the user of a handoff and clears it when it ends.
+		OnHandoff:      svc.BrowserHandoffRequested,
+		OnHandoffEnded: svc.BrowserHandoffEnded,
 	})
 }
 

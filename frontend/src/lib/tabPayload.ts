@@ -144,7 +144,7 @@ export function imageTabPayload(image: {
 export function browserTabPayload(browser: {
   /** An http or https URL, or about:blank. */
   url: string
-  /** The agent that may drive the tab besides its owner; empty binds none. */
+  /** The agent that uses this tab as a default. Empty clears the association. */
   boundAgentId: string
   workingDir: string
   /**
@@ -152,11 +152,6 @@ export function browserTabPayload(browser: {
    * network of the Worker that runs the browser. The Worker refuses its own id.
    */
   networkWorkerId: string
-  /**
-   * The named profile that the tab runs in; empty for a fresh, isolated
-   * context. The Worker refuses a profile to an agent.
-   */
-  profile: string
 }): MessageInitShape<typeof TabPayloadSchema> {
   return {
     workingDir: browser.workingDir,
@@ -166,7 +161,6 @@ export function browserTabPayload(browser: {
         url: browser.url,
         boundAgentId: browser.boundAgentId,
         networkWorkerId: browser.networkWorkerId,
-        profile: browser.profile,
       },
     },
   }

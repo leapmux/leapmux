@@ -62,7 +62,6 @@ These settings control chat display, composer behavior, and agent access to Brow
 | **Enter key behavior** | This device | `⌘Enter` / `Ctrl+Enter` sends | Composer **[+]** menu | Switches between `⌘Enter` / `Ctrl+Enter` sends and plain `Enter` sends. |
 | **Composer status bar** | This device | On | Composer **[+]** menu | Shows or hides the branch, model, effort, and mode chips below the composer. |
 | **Agent skills** | Shortcut | — | [Developer tools](#developer-tools) | Opens setup for the selected machines. Each Worker keeps its own startup refresh policy. |
-| **Agents and browsers** | Account (per Worker) | On | None | Sets whether agents may open and drive browser tabs on each online Worker: **Off** refuses every agent's browser command, **Ask** pauses each agent's first command to read, act in, or wait on a browser tab until you answer, and **On** lets agents use browsers. An offline Worker shows as unavailable. See [Browser Tabs](/docs/using/browser/). |
 
 ## Developer tools
 

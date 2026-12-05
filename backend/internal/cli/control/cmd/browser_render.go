@@ -644,10 +644,6 @@ type browserNetworkShowResult struct {
 	RequestBodyPath  string `json:"request_body_path,omitempty"`
 	ResponseBodyPath string `json:"response_body_path,omitempty"`
 	BodyTruncated    bool   `json:"body_truncated"`
-	// Withheld reports a request that the page sent while the user controlled
-	// the browser tab: an agent receives no body and every header value
-	// redacted.
-	Withheld bool `json:"withheld"`
 }
 
 func browserNetworkShowResultOf(resp *leapmuxv1.InspectBrowserResponse) browserNetworkShowResult {
@@ -658,7 +654,6 @@ func browserNetworkShowResultOf(resp *leapmuxv1.InspectBrowserResponse) browserN
 		RequestHeaders:  browserHeadersOf(got.GetRequestHeaders()),
 		ResponseHeaders: browserHeadersOf(got.GetResponseHeaders()),
 		BodyTruncated:   got.GetBodyTruncated(),
-		Withheld:        got.GetWithheld(),
 	}
 }
 
@@ -666,9 +661,6 @@ func browserNetworkShowResultOf(resp *leapmuxv1.InspectBrowserResponse) browserN
 // its bodies.
 func (r browserNetworkShowResult) RenderText(w io.Writer) error {
 	lines := []string{r.Target.header(), r.Request.line()}
-	if r.Withheld {
-		lines = append(lines, "withheld: the page sent this request while the user controlled the browser tab")
-	}
 	for _, group := range []struct {
 		title   string
 		headers []browserHeaderView
@@ -1181,44 +1173,3 @@ func (r browserCDPResult) RenderText(w io.Writer) error {
 
 // QuietLines prints the URL alone, for a test runner to read.
 func (r browserCDPResult) QuietLines() []string { return []string{r.URL} }
-
-// browserProfileRow is one named profile of `profile list`.
-type browserProfileRow struct {
-	Name string `json:"name" table:"PROFILE"`
-}
-
-// browserProfileList is the result of `profile list`.
-type browserProfileList struct {
-	Profiles []browserProfileRow `json:"profiles"`
-}
-
-func browserProfileListOf(names []string) browserProfileList {
-	rows := make([]browserProfileRow, 0, len(names))
-	for _, name := range names {
-		rows = append(rows, browserProfileRow{Name: name})
-	}
-	return browserProfileList{Profiles: rows}
-}
-
-// QuietLines prints the name of each profile, which `open --profile` takes.
-func (l browserProfileList) QuietLines() []string {
-	out := make([]string, 0, len(l.Profiles))
-	for _, p := range l.Profiles {
-		out = append(out, p.Name)
-	}
-	return out
-}
-
-// browserProfileDeleted is the result of `profile delete`.
-type browserProfileDeleted struct {
-	Profile string `json:"profile"`
-	Deleted bool   `json:"deleted"`
-}
-
-// RenderText states the profile that the Worker deleted.
-func (r browserProfileDeleted) RenderText(w io.Writer) error {
-	return writeBrowserLines(w, termsanitize.SingleLine("deleted the browser profile "+r.Profile))
-}
-
-// QuietLines prints the name of the deleted profile.
-func (r browserProfileDeleted) QuietLines() []string { return []string{r.Profile} }

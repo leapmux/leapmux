@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -30,10 +29,6 @@ const (
 	// size until a user or an agent changes it.
 	defaultViewportWidth  = 1280
 	defaultViewportHeight = 800
-	// withheldAfterHandBack is how long after a hand-back to agents the
-	// network ring still withholds a request from them: a sign-in that a
-	// script sends right after the user hands back stays the user's.
-	withheldAfterHandBack = 10 * time.Second
 	// UserCaller is the read-cursor key of the user; an agent's key is its
 	// tab id.
 	UserCaller = "user"
@@ -55,29 +50,24 @@ type Session struct {
 	// actionMu serializes every action and every picker change of the
 	// session. Each action checks the controller under it, so an agent action
 	// never runs under USER. A control change does not take it: taking control
-	// cancels the agent's action in flight, which holds it. A read and an
-	// approval's wait do not take it either.
+	// cancels the agent's action in flight, which holds it. Reads also run independently.
 	actionMu sync.Mutex
 
-	mu                     sync.Mutex
-	status                 leapmuxv1.BrowserSessionStatus
-	statusMessage          string
-	restartID              string
-	closed                 bool
-	key                    SessionKey
-	url                    string
-	controller             leapmuxv1.BrowserController
-	controllerRevision     uint64
-	handBackAt             time.Time
-	navigatedSinceHandBack bool
-	viewport               *leapmuxv1.BrowserViewport
+	mu                 sync.Mutex
+	status             leapmuxv1.BrowserSessionStatus
+	statusMessage      string
+	restartID          string
+	closed             bool
+	key                SessionKey
+	url                string
+	controller         leapmuxv1.BrowserController
+	controllerRevision uint64
+	viewport           *leapmuxv1.BrowserViewport
 
 	// proc runs the session while it is open; contextID is its browser
-	// context, empty for a profile's session, which uses the default context
-	// of its own process, profile.
+	// context and holds this tab's pages.
 	proc      *browserProcess
 	contextID cdp.BrowserContextID
-	profile   *profileReservation
 	proxy     *EgressProxy
 	// route carries the proxy's connections through the network Worker of a
 	// routed session; nil for a session that dials from this Worker.
@@ -143,9 +133,7 @@ type Session struct {
 	// control calls it with errUserTookControl. Guarded by mu.
 	agentCancel context.CancelCauseFunc
 
-	// trust holds pending approvals and granted origins. handoff is the
-	// current hand-off request, if any. Both are guarded by mu.
-	trust   trustState
+	// handoff and cdp are guarded by mu.
 	handoff *handoffOccurrence
 
 	// viewers watch the screencast; cast is what Chromium streams, and
@@ -159,11 +147,7 @@ type Session struct {
 	// A window's new screencast has not supplied a frame to its viewers yet.
 	windowFrameSeed *screencast
 
-	// rawCDPAllowed is whether the user allows raw CDP for the tab, and cdp
-	// is the tab's raw CDP endpoint, nil while none runs (cdpproxy.go).
-	// Guarded by mu.
-	rawCDPAllowed bool
-	cdp           *cdpEndpoint
+	cdp *cdpEndpoint
 
 	// The window mode (window.go). shownPage is the page whose window is
 	// shown, nil while every window of the session is hidden, and windowHold
@@ -240,33 +224,6 @@ func (s *Session) Owner() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.key.OwnerTabID
-}
-
-// BoundAgent is the agent bound to the tab; empty when none is.
-func (s *Session) BoundAgent() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.key.BoundAgentID
-}
-
-// SetBoundAgent records a binding that the service already wrote to the
-// tab's payload row, the binding's one source.
-func (s *Session) SetBoundAgent(agentID string) {
-	s.mu.Lock()
-	previous := s.key.BoundAgentID
-	s.key.BoundAgentID = agentID
-	disconnect := s.revokeRawCDPAgentLocked(previous)
-	if previous != "" && !s.agentMayUseLocked(previous) {
-		delete(s.trust.admitted, previous)
-		for _, pending := range slices.Clone(s.trust.waiting) {
-			if pending.approval.GetAgentId() == previous {
-				s.resolveApprovalLocked(pending, approvalOutcome{err: &RefusedError{Message: msgOtherAgent}})
-			}
-		}
-	}
-	s.mu.Unlock()
-	disconnect()
-	s.changed()
 }
 
 // URL is the URL that the session reopens at: the last committed main-frame
@@ -360,13 +317,12 @@ func (s *Session) State() *leapmuxv1.BrowserState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state := &leapmuxv1.BrowserState{
-		TabId:             s.tabID,
-		Status:            s.status,
-		StatusMessage:     s.statusMessage,
-		ActivePageId:      s.active,
-		Controller:        s.controller,
-		Viewport:          cloneViewport(s.viewport),
-		PersistentProfile: s.key.Profile != "",
+		TabId:         s.tabID,
+		Status:        s.status,
+		StatusMessage: s.statusMessage,
+		ActivePageId:  s.active,
+		Controller:    s.controller,
+		Viewport:      cloneViewport(s.viewport),
 	}
 	state.Pages = s.pageInfosLocked()
 	if active := s.selectablePageLocked(s.active); active != nil && active.dialog != nil {
@@ -391,11 +347,9 @@ func (s *Session) State() *leapmuxv1.BrowserState {
 	if s.recording != nil {
 		state.RecordingId = s.recording.id
 	}
-	state.Approvals = s.trust.approvalsLocked()
 	if s.handoff != nil {
 		state.Handoff = cloneHandoff(s.handoff.request)
 	}
-	state.RawCdpAllowed = s.rawCDPAllowed
 	state.WindowSupported = s.windowSupportedLocked()
 	state.WindowShown = s.shownPage != nil
 	if s.restartID != "" {
@@ -513,23 +467,9 @@ type NotFoundError struct{ Message string }
 
 func (e *NotFoundError) Error() string { return e.Message }
 
-// withheldLocked reports whether a request that the page sends now stays the
-// user's: the user controls, or handed back less than 10 s ago and no
-// main-frame navigation committed since.
-func (s *Session) withheldLocked() bool {
-	if s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
-		return true
-	}
-	if s.handBackAt.IsZero() || s.navigatedSinceHandBack {
-		return false
-	}
-	return s.m.clock.Since(s.handBackAt) < withheldAfterHandBack
-}
-
 // EnsureOpen makes the session ready: it starts the browser when none runs,
 // opens the session's browser context through its own egress proxy, and opens
-// the first page at the stored URL. A profile's session starts its profile's
-// own browser instead, whose browser-wide proxy is the session's. Concurrent
+// the first page at the stored URL. Concurrent
 // calls share one open, and a call waits for the reopen of a last page that
 // went away (reopenLastPage).
 func (s *Session) EnsureOpen(ctx context.Context) error {
@@ -617,7 +557,7 @@ type sessionOpen struct {
 
 // open runs the steps of EnsureOpen. When a step fails, or the session
 // closed while a step ran, it undoes the steps before it, so a failed open
-// leaves no route, listener, browser process of a profile, browser context,
+// leaves no route, listener, browser context,
 // or page.
 //
 // A routed session opens its route first, before it starts the browser: a
@@ -628,14 +568,12 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 	if err != nil {
 		return err
 	}
-	profileName := s.key.Profile
 	var proc *browserProcess
 	dial := s.m.cfg.Dialer.Dial
 	if route != nil {
 		dial = route.Dial
 	}
 	proxy := NewEgressProxy(dial)
-	var profile *profileReservation
 	var contextID cdp.BrowserContextID
 	var first *Page
 	var opening *pageOpening
@@ -656,15 +594,13 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 			}
 		}
 		s.mu.Unlock()
-		openResources{m: s.m, proc: proc, contextID: contextID, profile: profile, proxy: proxy, route: route}.release()
+		openResources{m: s.m, proc: proc, contextID: contextID, proxy: proxy, route: route}.release()
 	}()
-	if profileName == "" {
-		if proc, err = s.m.process(ctx); err != nil {
-			return err
-		}
-		if err := s.checkOpening(ctx, flight, proc); err != nil {
-			return err
-		}
+	if proc, err = s.m.process(ctx); err != nil {
+		return err
+	}
+	if err := s.checkOpening(ctx, flight, proc); err != nil {
+		return err
 	}
 	proxyURL, err := proxy.Listen()
 	if err != nil {
@@ -673,17 +609,8 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 	if err := s.checkOpening(ctx, flight, proc); err != nil {
 		return err
 	}
-	if profileName != "" {
-		// The profile's process takes the session's proxy as its
-		// browser-wide proxy, and the session uses its default context.
-		if profile, err = s.m.startProfile(ctx, s, proxyURL); err != nil {
-			return err
-		}
-		proc = profile.proc
-	} else {
-		if contextID, err = s.createBrowserContext(ctx, proc, proxyURL); err != nil {
-			return err
-		}
+	if contextID, err = s.createBrowserContext(ctx, proc, proxyURL); err != nil {
+		return err
 	}
 	if err := s.checkOpening(ctx, flight, proc); err != nil {
 		return err
@@ -725,7 +652,6 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 	}
 	s.proc = proc
 	s.contextID = contextID
-	s.profile = profile
 	s.proxy = proxy
 	s.route = route
 	s.routeError = nil
@@ -1035,10 +961,8 @@ func (s *Session) createPage(ctx context.Context, opening *pageOpening, contextI
 	}
 	if url != AboutBlank {
 		// The page starts at about:blank. The open waits until the main frame
-		// commits url, so the first action after the open acts on url's page:
-		// a trust check would otherwise read about:blank, which no agent may
-		// write to without an approval. It waits for the commit only, not for
-		// the load, so a slow page does not hold the session in STARTING.
+		// commits url before the first action. It does not wait for the
+		// page load, so a slow page does not hold the session in STARTING.
 		if err := p.navigateAndWait(ctx, url, ""); err != nil {
 			slog.Debug("browser: the stored URL did not load", "tab_id", s.tabID, "error", err)
 		}
@@ -1139,7 +1063,6 @@ func (s *Session) closeAt(deadline time.Time) {
 	}
 	s.closed = true
 	held := s.detachLocked()
-	s.withdrawAllApprovalsLocked(errSessionClosed)
 	endedHandoffID := s.endHandoffLocked()
 	closeCDP := s.detachCDPLocked(cdpReasonTabClosed)
 	s.mu.Unlock()
@@ -1160,7 +1083,6 @@ type openResources struct {
 	stopPages []func()
 	proc      *browserProcess
 	contextID cdp.BrowserContextID
-	profile   *profileReservation
 	proxy     *EgressProxy
 	route     *sessionRoute
 	// windowHold is the hold of a shown window; nil when none was shown.
@@ -1177,7 +1099,7 @@ func (s *Session) detachLocked() openResources {
 		s.openFlight.cancel()
 		s.openFlight = nil
 	}
-	held := openResources{m: s.m, proc: s.proc, contextID: s.contextID, profile: s.profile, proxy: s.proxy, route: s.route, windowHold: s.windowHold}
+	held := openResources{m: s.m, proc: s.proc, contextID: s.contextID, proxy: s.proxy, route: s.route, windowHold: s.windowHold}
 	for _, page := range s.sortedPagesLocked() {
 		held.stopPages = append(held.stopPages, page.retireLocked())
 	}
@@ -1196,7 +1118,6 @@ func (s *Session) detachLocked() openResources {
 	s.setActivePageLocked("")
 	s.proc = nil
 	s.contextID = ""
-	s.profile = nil
 	s.proxy = nil
 	s.route = nil
 	s.shownPage = nil
@@ -1207,11 +1128,7 @@ func (s *Session) detachLocked() openResources {
 	return held
 }
 
-// release stops the pages, disposes the browser context or stops the
-// profile's process, and closes the proxy and then the route, so no
-// connection outlives the session's open. A profile's process stops with
-// Browser.close, so it commits its cookies before the proxy goes. The hold
-// of a shown window ends last.
+// release stops the pages, disposes their browser context, and closes the proxy and route.
 func (h openResources) release() {
 	h.releaseAt(h.m.clock.Now().Add(closeGrace))
 }
@@ -1222,9 +1139,6 @@ func (h openResources) releaseAt(deadline time.Time) {
 	}
 	for _, stop := range h.stopPages {
 		stop()
-	}
-	if h.profile != nil {
-		h.m.stopProfileAt(h.profile, deadline)
 	}
 	if remaining := deadline.Sub(h.m.clock.Now()); h.proc != nil && h.contextID != "" && remaining > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), remaining)
@@ -1639,13 +1553,6 @@ func (s *Session) ownsContext(contextID cdp.BrowserContextID) bool {
 	return contextID != "" && (s.contextID == contextID || (s.openFlight != nil && s.openFlight.contextID == contextID))
 }
 
-// runsOn reports whether the session's open runs in the browser proc.
-func (s *Session) runsOn(proc *browserProcess) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return proc != nil && (s.proc == proc || (s.openFlight != nil && s.openFlight.proc == proc))
-}
-
 // Navigate loads url in a page, the active page for an empty id.
 func (s *Session) Navigate(ctx context.Context, pageID, url string) error {
 	p, err := s.page(pageID)
@@ -1655,15 +1562,10 @@ func (s *Session) Navigate(ctx context.Context, pageID, url string) error {
 	return p.navigate(ctx, url)
 }
 
-// SetController sets the session's controller, as SetBrowserControl does. A
-// change from USER to AGENT starts the window in which the network ring
-// still withholds the page's requests from agents. An explicit change clears
-// the picker's record that it took control, and every change to AGENT turns
-// the picker off, so an agent's click never becomes a pick. Setting USER
-// withdraws every waiting approval and closes the raw CDP endpoint, and
-// setting AGENT (the hand-back) clears the agent's hand-off request. In a
-// windowed browser, the change sets or lifts the pages' input guard before
-// it is published (window.go).
+// SetController explicitly sets who drives the tab. Taking control cancels the
+// agent's action and closes the CDP endpoint. Handing back disables the picker
+// and clears the handoff request. Either transition clears the picker's claim
+// to control and updates the window's input guard before publishing the change.
 func (s *Session) SetController(controller leapmuxv1.BrowserController) {
 	s.mu.Lock()
 	s.pickerControl = nil
@@ -1685,10 +1587,6 @@ func (s *Session) setControllerLocked(controller leapmuxv1.BrowserController) fu
 	if previous != controller {
 		s.controllerRevision++
 	}
-	if previous == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER && controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT {
-		s.handBackAt = s.m.clock.Now()
-		s.navigatedSinceHandBack = false
-	}
 	if controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER && s.agentCancel != nil {
 		// The agent's action in flight fails with "the user took control",
 		// before the new controller is published.
@@ -1697,9 +1595,7 @@ func (s *Session) setControllerLocked(controller leapmuxv1.BrowserController) fu
 	endedHandoffID := ""
 	closeCDP := func() {}
 	if controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
-		// So do the agents' actions that wait for an approval, and a raw CDP
-		// client never acts while the user controls.
-		s.withdrawAllApprovalsLocked(&RefusedError{Message: msgUserTookControl})
+		// Disconnect automation clients before user control takes effect.
 		closeCDP = s.detachCDPLocked(cdpReasonUserTookControl)
 	} else {
 		// A popup is the user's: it closes when the agents take over, and

@@ -26,8 +26,6 @@ var browserWorkerProcedures = []string{
 	leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure,
 	leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure,
 	leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure,
-	leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure,
-	leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure,
 }
 
 // startBrowserHub starts a hub whose Worker worker-A answers the browser calls

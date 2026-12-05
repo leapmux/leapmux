@@ -146,13 +146,11 @@ func (f *pageFrames) subtree(id cdp.FrameID) []cdp.FrameID {
 	return out
 }
 
-// frameOrigin is the origin of a frame's document, as the trust zones read
-// it, and its host:
+// frameOrigin returns a frame document's origin and host:
 //   - the origin of the frame's URL, when the URL has a host;
 //   - else the security origin that the document took from the document that
 //     made it, as about:blank, about:srcdoc, and blob: documents do;
-//   - else about:blank or another about: URL itself, which is how the trust
-//     zones identify a fresh page;
+//   - else about:blank or another about: URL itself;
 //   - else no origin when neither field identifies a site.
 func frameOrigin(frame *cdp.Frame) (origin, host string) {
 	origin, host = originOf(frame.URL)
@@ -170,7 +168,7 @@ func frameOrigin(frame *cdp.Frame) (origin, host string) {
 
 // readEffectiveFrameOrigin reads the document's effective origin in LeapMux's world.
 // Chromium can report "://" in the frame tree for both inherited and
-// sandboxed srcdoc documents. An opaque document has no site to allow.
+// sandboxed srcdoc documents. An opaque document has no host.
 func (p *Page) readEffectiveFrameOrigin(ctx context.Context, ref NodeRef) (origin, host string) {
 	var world cdppage.CreateIsolatedWorldResult
 	if err := p.callOn(ctx, ref.SessionID, cdppage.CommandCreateIsolatedWorld,
@@ -291,4 +289,37 @@ func (p *Page) frameOffset(ctx context.Context, frameID cdp.FrameID) (float64, f
 		return 0, 0
 	}
 	return placement.origin.x, placement.origin.y
+}
+
+// originOf returns the origin of a page URL, such as "https://github.com",
+// and its host; a URL with no host, such as about:blank, is its own origin
+// and has no host.
+func originOf(rawURL string) (origin, host string) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return rawURL, ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), u.Hostname()
+}
+
+// hostClass is the address class that the session recorded for host at its
+// first dial; false when the session never dialed it.
+func (s *Session) hostClass(host string) (AddressClass, bool) {
+	proxy := s.Proxy()
+	if proxy == nil {
+		return ClassUnknown, false
+	}
+	return proxy.HostClass(host)
+}
+
+// isAppHost reports whether a host serves an app origin.
+func (s *Session) isAppHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if isLocalhostName(host) {
+		return true
+	}
+	class, ok := s.hostClass(host)
+	return ok && class == ClassLocal
 }

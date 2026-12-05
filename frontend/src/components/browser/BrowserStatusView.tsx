@@ -33,8 +33,7 @@ export interface BrowserStatusViewProps {
   /** The ready restart that still needs to be shown. */
   restartNotice: BrowserRestart | undefined
   onScreen: boolean
-  /** The session uses a persistent profile. */
-  persistentProfile?: boolean | undefined
+
   /**
    * The name of the network Worker that `statusMessage` reports as offline or
    * unreachable; undefined when it reports none. The Worker states it by id.
@@ -146,9 +145,7 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
         <Match when={props.status === BrowserSessionStatus.SUSPENDED}>
           <div class={styles.statusOverlay} data-testid="browser-status-suspended">
             <p class={styles.statusMessage}>
-              {message() || (props.persistentProfile
-                ? 'The browser stopped. It starts again at its last page and keeps its sign-ins.'
-                : 'The browser stopped. It starts again at its last page, without its sign-ins.')}
+              {message() || 'Restart the browser to reopen its last page. Sign-ins were lost.'}
             </p>
             <button type="button" class="outline" data-testid="browser-start-again" onClick={() => props.onStartAgain()}>
               Start again
@@ -180,8 +177,7 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
           <div class={styles.notice} role="status" data-testid="browser-restart-notice">
             <Icon icon={Info} size="sm" />
             <span>
-              The browser restarted, so this page was reloaded.
-              {props.persistentProfile ? '' : ' Sign-ins were lost.'}
+              The browser restarted and reloaded this page. Sign-ins were lost.
             </span>
             <IconButton icon={X} size="sm" title="Dismiss" data-testid="browser-restart-notice-dismiss" onClick={() => props.onDismissRestartNotice(restart.id)} />
           </div>

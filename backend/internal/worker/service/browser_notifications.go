@@ -8,31 +8,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
-// BrowserApprovalRequested is the manager's OnApproval: it tells the tab's
-// user that an agent's call waits for an approval, with the tab as the
-// notification's destination.
-func (svc *Service) BrowserApprovalRequested(ctx context.Context, tabID string, approval *leapmuxv1.BrowserApproval) {
-	body := approval.GetSummary()
-	if origin := approval.GetOrigin(); origin != "" {
-		body += " on " + origin
-	}
-	title := svc.browserSourceName(ctx, approval.GetAgentId()) + " waits for your approval in a browser tab"
-	svc.notifyBrowserUser(tabID, approval.GetAgentId(), browserApprovalNotificationID(tabID, approval.GetApprovalId()), title, body)
-}
-
-// BrowserApprovalEnded is the manager's OnApprovalEnded: it clears the
-// approval's notification, whose tab no longer asks anything.
-func (svc *Service) BrowserApprovalEnded(userID userid.UserID, tabID, approvalID string) {
-	svc.clearNotification(userID, browserApprovalNotificationID(tabID, approvalID))
-}
-
-// browserApprovalNotificationID is the id of an approval's notification. An
-// approval id is unique in its tab, so the pair finds the notification again
-// when the approval ends.
-func browserApprovalNotificationID(tabID, approvalID string) string {
-	return "browser-approval-" + tabID + "-" + approvalID
-}
-
 // BrowserHandoffRequested is the manager's OnHandoff: it tells the tab's user
 // that an agent handed control over and what the agent asks, with the tab as
 // the notification's destination.

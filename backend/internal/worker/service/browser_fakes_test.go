@@ -31,13 +31,6 @@ type fakeBrowserManager struct {
 	// browserPIDs is what BrowserPIDs returns: empty stands for no running
 	// browser.
 	browserPIDs []int
-	// profiles are the names that ListProfiles lists; DeleteProfile removes
-	// one when inUse says that no tab uses it, and records it in deleted.
-	profiles          []string
-	deleted           []string
-	afterProfileCheck func()
-	// cdpCloses records the reason of each CloseCDPEndpoints.
-	cdpCloses []string
 	// availability, when set, is what Availability returns.
 	availability *browser.Availability
 	// shutdowns records the budget of each Shutdown; onShutdown, when set,
@@ -137,67 +130,10 @@ func (f *fakeBrowserManager) BrowserPIDs() []int {
 	return slices.Clone(f.browserPIDs)
 }
 
-func (f *fakeBrowserManager) ListProfiles() ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.profiles), nil
-}
-
-// DeleteProfile checks the name as the manager does, asks inUse, and removes
-// the name from profiles.
-func (f *fakeBrowserManager) DeleteProfile(name string, inUse func() (bool, error)) error {
-	if err := browser.CheckProfileName(name); err != nil {
-		return err
-	}
-	used, err := inUse()
-	if err != nil {
-		return err
-	}
-	if used {
-		return &browser.RefusedError{Message: fmt.Sprintf("the profile %s is in use by a browser tab; close the tab first", name)}
-	}
-	if f.afterProfileCheck != nil {
-		f.afterProfileCheck()
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	i := slices.Index(f.profiles, name)
-	if i < 0 {
-		return &browser.NotFoundError{Message: fmt.Sprintf("no browser profile %s on this Worker", name)}
-	}
-	f.profiles = slices.Delete(f.profiles, i, i+1)
-	f.deleted = append(f.deleted, name)
-	return nil
-}
-
-func (f *fakeBrowserManager) setProfiles(names ...string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.profiles = names
-}
-
-func (f *fakeBrowserManager) deletedProfiles() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.deleted)
-}
-
 func (f *fakeBrowserManager) setBrowserPIDs(pids ...int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.browserPIDs = pids
-}
-
-func (f *fakeBrowserManager) CloseCDPEndpoints(reason string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.cdpCloses = append(f.cdpCloses, reason)
-}
-
-func (f *fakeBrowserManager) cdpCloseReasons() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.cdpCloses...)
 }
 
 func (f *fakeBrowserManager) Shutdown(budget time.Duration) {
@@ -239,7 +175,6 @@ type fakeBrowserSession struct {
 	mu          sync.Mutex
 	state       *leapmuxv1.BrowserState
 	url         string
-	bound       string
 	acts        []*leapmuxv1.ActOnBrowserRequest
 	inputs      int
 	viewers     []*fakeBrowserViewer
@@ -256,35 +191,7 @@ type fakeBrowserSession struct {
 	downloadReads   []string
 	provided        []*leapmuxv1.ProvideBrowserFilesRequest
 
-	// answers records each AnswerApproval call; answerErr, when set, is its
-	// error.
-	answers   []fakeApprovalAnswer
-	answerErr error
-
-	// admissions records each AdmitAgent call; admitErr, when set, is its
-	// error.
-	admissions     []fakeAdmission
-	admitErr       error
-	onAdmit        func()
-	admittedAgents map[string]bool
-
-	// rawCDPAllowed is what SetRawCDP set; cdpOpeners records the actor of
-	// each OpenCDPEndpoint that succeeded.
-	rawCDPAllowed bool
-	cdpOpeners    []browser.Actor
-}
-
-// fakeAdmission is one AdmitAgent call.
-type fakeAdmission struct {
-	agentTabID        string
-	summary           string
-	approvalTimeoutMs int32
-}
-
-// fakeApprovalAnswer is one AnswerApproval call.
-type fakeApprovalAnswer struct {
-	approvalID string
-	decision   leapmuxv1.BrowserApprovalDecision
+	cdpOpeners []browser.Actor
 }
 
 func newFakeBrowserSession(key browser.SessionKey) *fakeBrowserSession {
@@ -293,9 +200,8 @@ func newFakeBrowserSession(key browser.SessionKey) *fakeBrowserSession {
 		controller = leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
 	}
 	return &fakeBrowserSession{
-		key:   key,
-		url:   key.URL,
-		bound: key.BoundAgentID,
+		key: key,
+		url: key.URL,
 		state: &leapmuxv1.BrowserState{
 			TabId:        key.TabID,
 			Status:       leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY,
@@ -426,18 +332,6 @@ func (s *fakeBrowserSession) SetController(c leapmuxv1.BrowserController) {
 	s.changed()
 }
 
-func (s *fakeBrowserSession) SetBoundAgent(agentID string) {
-	s.mu.Lock()
-	s.bound = agentID
-	s.mu.Unlock()
-}
-
-func (s *fakeBrowserSession) boundAgent() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.bound
-}
-
 // Act applies Session.Act's controller rule, from which `record` and the
 // user's `window` are exempt; the ownership rule is the handler's, which a
 // test of the handler checks.
@@ -451,9 +345,9 @@ func (s *fakeBrowserSession) Act(_ context.Context, actor browser.Actor, req *le
 	_, window := req.GetAction().(*leapmuxv1.ActOnBrowserRequest_Window)
 	switch {
 	case record, window:
-	case actor.UsesAccountTabs() && s.state.Controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT:
+	case actor.User && s.state.Controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT:
 		return nil, &browser.RefusedError{Message: "take control first"}
-	case !actor.UsesAccountTabs() && s.state.Controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER:
+	case !actor.User && s.state.Controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER:
 		return nil, &browser.RefusedError{Message: "the user controls this browser tab; wait with `leapmux browser wait --agent-control`"}
 	}
 	if req.GetUpload() != nil && options.BeforeUploadDispatch != nil {
@@ -493,11 +387,11 @@ func (s *fakeBrowserSession) NetworkList(pageID string, _ string, _ *leapmuxv1.B
 	return &leapmuxv1.BrowserNetworkListResult{}, targetInfo(s, pageID), nil
 }
 
-func (s *fakeBrowserSession) NetworkGet(_ context.Context, pageID string, _ string, _ *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, *leapmuxv1.BrowserTargetInfo, error) {
+func (s *fakeBrowserSession) NetworkGet(_ context.Context, pageID string, _ *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, *leapmuxv1.BrowserTargetInfo, error) {
 	return &leapmuxv1.BrowserNetworkGetResult{}, targetInfo(s, pageID), nil
 }
 
-func (s *fakeBrowserSession) Read(_ context.Context, _ browser.Actor, pageID string, _ *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, *leapmuxv1.BrowserTargetInfo, error) {
+func (s *fakeBrowserSession) Read(_ context.Context, pageID string, _ *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, *leapmuxv1.BrowserTargetInfo, error) {
 	return &leapmuxv1.BrowserReadResult{}, targetInfo(s, pageID), nil
 }
 
@@ -537,60 +431,6 @@ func (s *fakeBrowserSession) pick(p *leapmuxv1.BrowserPick) {
 	for _, ch := range subscribers {
 		ch <- p
 	}
-}
-
-func (s *fakeBrowserSession) AnswerApproval(approvalID string, decision leapmuxv1.BrowserApprovalDecision) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.answers = append(s.answers, fakeApprovalAnswer{approvalID: approvalID, decision: decision})
-	return s.answerErr
-}
-
-func (s *fakeBrowserSession) AgentAdmitted(agentTabID string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.admittedAgents[agentTabID]
-}
-
-func (s *fakeBrowserSession) AdmitAgent(_ context.Context, actor browser.Actor, summary string, approvalTimeoutMs int32, _ bool) error {
-	s.mu.Lock()
-	s.admissions = append(s.admissions, fakeAdmission{agentTabID: actor.AgentTabID, summary: summary, approvalTimeoutMs: approvalTimeoutMs})
-	onAdmit, err := s.onAdmit, s.admitErr
-	if err == nil {
-		if s.admittedAgents == nil {
-			s.admittedAgents = make(map[string]bool)
-		}
-		s.admittedAgents[actor.AgentTabID] = true
-	}
-	s.mu.Unlock()
-	if onAdmit != nil {
-		onAdmit()
-	}
-	return err
-}
-
-func (s *fakeBrowserSession) agentAdmissions() []fakeAdmission {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]fakeAdmission(nil), s.admissions...)
-}
-
-func (s *fakeBrowserSession) setAdmitErr(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.admitErr = err
-}
-
-func (s *fakeBrowserSession) approvalAnswers() []fakeApprovalAnswer {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]fakeApprovalAnswer(nil), s.answers...)
-}
-
-func (s *fakeBrowserSession) setAnswerErr(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.answerErr = err
 }
 
 func (s *fakeBrowserSession) Activity(*leapmuxv1.BrowserActivityQuery) (*leapmuxv1.BrowserActivityResult, error) {
@@ -657,28 +497,11 @@ func (s *fakeBrowserSession) ProvideFiles(_ context.Context, req *leapmuxv1.Prov
 	return nil
 }
 
-func (s *fakeBrowserSession) SetRawCDP(allowed bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.rawCDPAllowed = allowed
-}
-
-func (s *fakeBrowserSession) rawCDP() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.rawCDPAllowed
-}
-
-// OpenCDPEndpoint applies the session's rules: refused unless raw CDP is
-// allowed, and while the user controls. The ownership rule is the
-// handler's, which a test of the handler checks.
+// OpenCDPEndpoint follows the tab controller.
 func (s *fakeBrowserSession) OpenCDPEndpoint(actor browser.Actor) (*leapmuxv1.OpenBrowserCdpEndpointResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch {
-	case !s.rawCDPAllowed:
-		return nil, &browser.RefusedError{Message: "the user has not allowed raw CDP for this browser tab"}
-	case s.state.Controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER:
+	if s.state.Controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
 		return nil, &browser.RefusedError{Message: "the user controls this browser tab"}
 	}
 	s.cdpOpeners = append(s.cdpOpeners, actor)

@@ -251,7 +251,8 @@ func TestRoutedSessionPinsTheClassThatTheRouteStates(t *testing.T) {
 		"https://public2.test/":    false,
 		"https://silent.test/":     false,
 	} {
-		assert.Equal(t, !app, s.needsApproval(originOf(url)), "%s is an app origin: %v", url, app)
+		_, host := originOf(url)
+		assert.Equal(t, app, s.isAppHost(host), "%s is an app origin", url)
 	}
 }
 

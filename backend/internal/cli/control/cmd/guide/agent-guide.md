@@ -318,28 +318,11 @@ leapmux browser screenshot --tab "$browser_tab"
   print the ones that you have not read yet.
 - When the user takes control, commands that drive the page fail with exit
   code 5 (`browser_refused`). Wait with `leapmux browser wait --agent-control`.
-  If you have tab access, you can still inspect it or record its frames.
-  Exit code 5 also means
-  that the tab belongs to another agent, that a JavaScript dialog is open,
-  that a limit or the user's policy refused the command, or that the user
-  denied an approval or did not answer it in time. Answer a dialog with
-  `leapmux browser dialog accept` or `leapmux browser dialog dismiss`.
-- Your app is a site on `localhost`, on a `*.localhost` name, or on an address
-  of this machine. Every other site is read-only for you until the user
-  approves: `click`, `dblclick`, `fill`, `type`, `press`, `select`, `check`,
-  `uncheck`, `drag`, `upload`, and `eval` there wait until the user answers in
-  the browser tab. An action counts on the frame that holds its element, so an
-  element in a frame of another site inside your app waits too. Navigation,
-  the read commands, `hover`, and `scroll` never wait for this approval. An
-  action waits up to `--approval-timeout` (default 60 s, at most 10 m), and a
-  denial or no answer in time exits with code 5.
-  When the user set this Worker to ask first, your first command that reads,
-  acts on, or waits on a browser tab also waits for the user's approval, up
-  to its `--approval-timeout`.
-- Never type a password or another secret. `fill`, `type`, and `press` into a
-  password field fail with exit code 5, and so do `get value` and
-  `get attr value` on one. For a sign-in, a CAPTCHA, or a payment, hand the
-  tab to the user with a message, and wait until the user hands it back:
+  You can still inspect the tab. If a JavaScript dialog blocks an action,
+  answer it with `leapmux browser dialog accept` or
+  `leapmux browser dialog dismiss`.
+- For a sign-in, a CAPTCHA, or a payment that needs the user, hand off the
+  tab with a message and wait for the user to hand it back:
 
   ```sh
   leapmux browser handoff "Sign in to GitHub, then hand the tab back" --tab "$browser_tab" --wait --timeout 2m
@@ -347,10 +330,7 @@ leapmux browser screenshot --tab "$browser_tab"
 
   The user sees the message in the browser tab. When the timeout passes first,
   the command exits with code 6. The user still controls the tab. Wait
-  again with `leapmux browser wait --tab "$browser_tab" --agent-control --timeout 2m`. For each
-  request that the page sends while the user controls the tab, or right after
-  the user hands it back, `leapmux browser network show` gives you no body and
-  no header value.
+  again with `leapmux browser wait --tab "$browser_tab" --agent-control --timeout 2m`.
 - `leapmux browser log` prints what each agent did in the browser tab: the
   time, the agent, the command, the site, the element, and the result, a
   refusal included. The user sees the same log in the tab.
@@ -386,7 +366,6 @@ leapmux browser screenshot --tab "$browser_tab"
   const page = browser.contexts()[0].pages()[0]
   ```
 
-  The user must turn on Allow raw CDP in the browser tab's `⋯` menu first;
   until then the command exits with code 5. The endpoint closes, and your
   client disconnects, when the user takes control; run
   `leapmux browser cdp` again after the user hands the tab back. The URL is a

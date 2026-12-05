@@ -33,7 +33,7 @@ func requireActionRefused(t *testing.T, err error, message string) {
 	assert.Contains(t, refused.Message, message)
 }
 
-func TestActChecksTheControllerAndTheOwner(t *testing.T) {
+func TestActChecksTheController(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-act", "agent-tab")
@@ -46,30 +46,14 @@ func TestActChecksTheControllerAndTheOwner(t *testing.T) {
 	_, err = s.Act(t.Context(), owner, navigate(AboutBlank), ActionOptions{})
 	require.NoError(t, err, "the owner acts while the agents control")
 
-	for _, stranger := range []Actor{{AgentTabID: "other-agent"}, {}} {
-		_, err = s.Act(t.Context(), stranger, navigate(AboutBlank), ActionOptions{})
-		requireActionRefused(t, err, msgOtherAgent)
-	}
-
-	s.SetBoundAgent("bound-agent")
-	_, err = s.Act(t.Context(), Actor{AgentTabID: "bound-agent"}, navigate(AboutBlank), ActionOptions{})
-	require.NoError(t, err, "the bound agent acts")
+	_, err = s.Act(t.Context(), Actor{AgentTabID: "other-agent"}, navigate(AboutBlank), ActionOptions{})
+	require.NoError(t, err, "an explicitly targeted tab accepts another agent while agents control")
 
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 	_, err = s.Act(t.Context(), owner, navigate(AboutBlank), ActionOptions{})
 	requireActionRefused(t, err, msgUserControls)
 	_, err = s.Act(t.Context(), user, navigate(AboutBlank), ActionOptions{})
 	require.NoError(t, err, "the user acts while the user controls")
-}
-
-func TestActAnEmptyOwnerMatchesNoAgent(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	s := f.session("tab-user-made", "")
-	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
-	_, err := s.Act(t.Context(), Actor{}, navigate(AboutBlank), ActionOptions{})
-	requireActionRefused(t, err, msgOtherAgent)
-	assert.False(t, s.AgentMayUse(""))
 }
 
 func TestActTakingControlEndsTheAgentsActionInFlight(t *testing.T) {

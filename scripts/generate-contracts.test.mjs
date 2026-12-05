@@ -18,7 +18,6 @@ import {
   bufDescriptor,
   checkBackgroundTaskRoles,
   checkBrowserFiles,
-  checkBrowserProfile,
   checkChatHistory,
   checkDesignTokens,
   checkDesktop,
@@ -51,7 +50,6 @@ import {
   DESKTOP_TS_BEHAVIOR_NAMES,
   emitGoBackgroundTaskRoles,
   emitGoBrowserFiles,
-  emitGoBrowserProfile,
   emitGoChatHistory,
   emitGoDesignTokens,
   emitGoDesktop,
@@ -74,7 +72,6 @@ import {
   emitRsDesktop,
   emitTsBackgroundTaskRoles,
   emitTsBrowserFiles,
-  emitTsBrowserProfile,
   emitTsChatHistory,
   emitTsDesignTokens,
   emitTsDesktop,
@@ -157,7 +154,6 @@ const HEADERS = readContract('headers')
 const RETRY = readContract('retry')
 const CHAT_HISTORY = readContract('chat-history')
 const PAGINATION = readContract('pagination')
-const BROWSER_PROFILE = readContract('browser-profile')
 const FILE_READ = readContract('file-read')
 const BROWSER_FILES = readContract('browser-files')
 const TERMINAL = readContract('terminal')
@@ -397,77 +393,6 @@ describe('checkHeaders / checkRetry', () => {
       () => checkRetry({ policies: {} }),
       'matches no policies key',
     )
-  })
-})
-
-describe('checkBrowserProfile', () => {
-  it('accepts the shipped contract', () => {
-    expect(() => checkBrowserProfile(BROWSER_PROFILE)).not.toThrow()
-  })
-
-  it('rejects a pattern that is not anchored', () => {
-    expectContractError(
-      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '[a-z0-9][a-z0-9-]{0,31}$' }),
-      'namePattern must be anchored with ^ and $',
-    )
-    expectContractError(
-      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '^[a-z0-9][a-z0-9-]{0,31}' }),
-      'namePattern must be anchored with ^ and $',
-    )
-  })
-
-  it('rejects a pattern that admits a name with a separator or a dot', () => {
-    expectContractError(
-      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '^[a-z0-9./-]{1,32}$' }),
-      'namePattern must refuse',
-    )
-    expectContractError(
-      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '^[a-z0-9-]*$' }),
-      'namePattern must refuse ""',
-    )
-  })
-
-  it('rejects a pattern that admits any one name that is no single path element', () => {
-    // Each pattern admits the shipped names and one name more, so each refused
-    // name needs its own check.
-    for (const name of [
-      '',
-      '.',
-      '..',
-      'a/b',
-      'a\\b',
-      '../a',
-      '/a',
-    ]) {
-      const extra = name.replaceAll(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-      expectContractError(
-        () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: `^(?:[a-z0-9][a-z0-9-]{0,31}|${extra})$` }),
-        `namePattern must refuse ${JSON.stringify(name)}`,
-      )
-    }
-  })
-
-  it('rejects a pattern that does not compile', () => {
-    expectContractError(
-      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '^[a-z$' }),
-      'namePattern is no regular expression',
-    )
-  })
-
-  it('rejects profile patterns that use JavaScript-only syntax', () => {
-    expectContractError(
-      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '^(?=.{1,32}$)[a-z0-9]+$' }),
-      'namePattern must use the shared ASCII pattern syntax',
-    )
-  })
-
-  it('rejects an empty or absent rule', () => {
-    for (const nameRule of [' ', '', undefined, 1]) {
-      expectContractError(
-        () => checkBrowserProfile({ ...BROWSER_PROFILE, nameRule }),
-        'nameRule must state the pattern to a person',
-      )
-    }
   })
 })
 
@@ -839,15 +764,6 @@ describe('emitters', () => {
     const ts = emitTsPagination(PAGINATION)
     expect(ts).toContain('DEFAULT_PAGE_LIMIT = 50 as const')
     expect(ts).toContain('MAX_PAGE_LIMIT = 500 as const')
-  })
-
-  it('emits the browser profile name rule for Go and TypeScript', () => {
-    const go = emitGoBrowserProfile(BROWSER_PROFILE)
-    expect(go).toContain('const BrowserProfileNamePattern = "^[a-z0-9][a-z0-9-]{0,31}$"\n')
-    expect(go).toContain(`const BrowserProfileNameRule = ${JSON.stringify(BROWSER_PROFILE.nameRule)}\n`)
-    const ts = emitTsBrowserProfile(BROWSER_PROFILE)
-    expect(ts).toContain('export const BROWSER_PROFILE_NAME_PATTERN = new RegExp("^[a-z0-9][a-z0-9-]{0,31}$")\n')
-    expect(ts).toContain(`export const BROWSER_PROFILE_NAME_RULE = ${JSON.stringify(BROWSER_PROFILE.nameRule)} as const\n`)
   })
 
   it('emits the browser file limits for Go and TypeScript', () => {
@@ -2111,7 +2027,6 @@ describe('generate', () => {
       'backend/generated/contracts/background-task-roles.go',
       'backend/generated/contracts/browser-activity.go',
       'backend/generated/contracts/browser-files.go',
-      'backend/generated/contracts/browser-profile.go',
       'backend/generated/contracts/browser-viewport.go',
       'backend/generated/contracts/captcha.go',
       'backend/generated/contracts/chat-history.go',
@@ -2177,7 +2092,6 @@ describe('generate', () => {
       'frontend/src/generated/contracts/background-task-roles.ts',
       'frontend/src/generated/contracts/browser-activity.ts',
       'frontend/src/generated/contracts/browser-files.ts',
-      'frontend/src/generated/contracts/browser-profile.ts',
       'frontend/src/generated/contracts/browser-viewport.ts',
       'frontend/src/generated/contracts/captcha.ts',
       'frontend/src/generated/contracts/chat-history.ts',

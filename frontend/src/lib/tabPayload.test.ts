@@ -61,22 +61,10 @@ describe('tabPayloadView', () => {
       boundAgentId: '',
       workingDir: '',
       networkWorkerId: '',
-      profile: '',
+
     }))
     expect(built.kind.case).toBe('browser')
     expect(built.kind.case === 'browser' && built.kind.value.ownerTabId).toBe('')
-  })
-
-  it('states the profile of a browser tab', () => {
-    const built = create(TabPayloadSchema, browserTabPayload({
-      url: 'about:blank',
-      boundAgentId: '',
-      workingDir: '',
-      networkWorkerId: '',
-      profile: 'work',
-    }))
-    const payload = fromBinary(TabPayloadSchema, toBinary(TabPayloadSchema, built))
-    expect(payload.kind.case === 'browser' && payload.kind.value.profile).toBe('work')
   })
 
   it('states the network Worker of a routed browser tab', () => {
@@ -85,7 +73,7 @@ describe('tabPayloadView', () => {
       boundAgentId: '',
       workingDir: '',
       networkWorkerId: 'w-2',
-      profile: '',
+
     }))
     const payload = fromBinary(TabPayloadSchema, toBinary(TabPayloadSchema, built))
     expect(payload.kind.case === 'browser' && payload.kind.value.networkWorkerId).toBe('w-2')

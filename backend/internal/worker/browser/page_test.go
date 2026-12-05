@@ -518,7 +518,7 @@ func TestPageRecordsEachHopOfARedirect(t *testing.T) {
 	assert.Equal(t, int64(250), second.GetDurationMs())
 	assert.Equal(t, int64(512), second.GetEncodedBytes())
 
-	got, _, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1"})
+	got, _, err := s.NetworkGet(t.Context(), "", &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1"})
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com/final#done", got.GetEntry().GetUrl(), "the id reads the newest hop")
 }
@@ -548,7 +548,7 @@ func TestPageRecordsACanceledRequestAndIgnoresAnUnknownOne(t *testing.T) {
 	assert.Equal(t, "canceled", list.GetEntries()[0].GetFailure(), "a cancel with no error text reads as canceled")
 	assert.Equal(t, int64(1000), list.GetEntries()[0].GetDurationMs())
 	assert.Equal(t, "net::ERR_ABORTED", list.GetEntries()[1].GetFailure(), "the error text wins over the cancel")
-	_, _, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "ghost"})
+	_, _, err = s.NetworkGet(t.Context(), "", &leapmuxv1.BrowserNetworkGetQuery{RequestId: "ghost"})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound)
 }
@@ -735,22 +735,6 @@ func TestPageLoadEventFromChildDoesNotFinishTheMainPage(t *testing.T) {
 	assert.True(t, s.Pages()[0].GetLoading())
 	p.handle(cdpconn.Event{SessionID: p.sessionID, Method: "Page.loadEventFired"})
 	assert.False(t, s.Pages()[0].GetLoading())
-}
-
-func TestRetiredPageNavigationKeepsTheHandBackWindow(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	s := f.session("tab-retired-navigation", "")
-	f.open(s)
-	p := pageOf(t, s, "p1")
-	f.m.SuspendSession(s.TabID())
-	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
-	p.handle(cdpconn.Event{SessionID: p.sessionID, Method: "Page.frameNavigated", Params: json.RawMessage(`{
-		"frame": {"id": "frame-1", "loaderId": "retired-loader", "url": "https://example.test/", "securityOrigin": "https://example.test", "mimeType": "text/html"}
-	}`)})
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	assert.True(t, s.withheldLocked(), "a retired page cannot end the current hand-back window")
 }
 
 func TestDelayedPageTitleReadKeepsNewerTargetMetadata(t *testing.T) {

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -843,80 +842,26 @@ func TestSessionNetworkQueries(t *testing.T) {
 	assert.Equal(t, int64(750), entry.GetDurationMs())
 	assert.Equal(t, int64(10), entry.GetEncodedBytes())
 
-	got, _, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1", IncludeBodies: true, MaxBodyBytes: 4})
+	got, _, err := s.NetworkGet(t.Context(), "", &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1", IncludeBodies: true, MaxBodyBytes: 4})
 	require.NoError(t, err)
-	assert.False(t, got.GetWithheld())
 	assert.Equal(t, []*leapmuxv1.BrowserHeader{{Name: "Accept", Value: "application/json"}, {Name: "Cookie", Value: redactedValue}}, got.GetRequestHeaders())
 	assert.Equal(t, []*leapmuxv1.BrowserHeader{{Name: "Content-Type", Value: "application/json"}, {Name: "Set-Cookie", Value: redactedValue}}, got.GetResponseHeaders())
 	assert.Equal(t, []byte("0123"), got.GetResponseBody())
 	assert.True(t, got.GetBodyTruncated())
 
-	failed, _, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r2", IncludeBodies: true})
+	failed, _, err := s.NetworkGet(t.Context(), "", &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r2", IncludeBodies: true})
 	require.NoError(t, err)
 	assert.Equal(t, "net::ERR_NAME_NOT_RESOLVED", failed.GetEntry().GetFailure())
 	assert.Empty(t, failed.GetResponseBody(), "a failed request has no body to read")
 
-	_, _, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "nope"})
+	_, _, err = s.NetworkGet(t.Context(), "", &leapmuxv1.BrowserNetworkGetQuery{RequestId: "nope"})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound)
-	_, _, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{})
+	_, _, err = s.NetworkGet(t.Context(), "", &leapmuxv1.BrowserNetworkGetQuery{})
 	var argErr *ArgumentError
 	require.ErrorAs(t, err, &argErr)
-	_, _, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1", MaxBodyBytes: maxBodyBytes + 1})
+	_, _, err = s.NetworkGet(t.Context(), "", &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1", MaxBodyBytes: maxBodyBytes + 1})
 	require.ErrorAs(t, err, &argErr)
-}
-
-func TestSessionWithholdsTheUsersRequestsFromAgents(t *testing.T) {
-	t.Parallel()
-	clock := testutil.NewQuartzMock(t)
-	f := newSessionFixture(t, clock)
-	s := f.session("tab-withheld", "agent-tab")
-	f.open(s)
-	p1 := pageOf(t, s, "p1")
-	send := func(id string) {
-		f.server.emit(p1.sessionID, "Network.requestWillBeSent", requestEvent(id, "https://example.com/"+id, map[string]any{"X-Token": "abc"}))
-		eventually(t, "request "+id, func() bool {
-			_, _, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: id})
-			return err == nil
-		})
-	}
-	withheld := func(id string) bool {
-		got, _, err := s.NetworkGet(t.Context(), "", "agent-tab", &leapmuxv1.BrowserNetworkGetQuery{RequestId: id, IncludeBodies: true})
-		require.NoError(t, err)
-		if got.GetWithheld() {
-			assert.Equal(t, redactedValue, got.GetRequestHeaders()[0].GetValue(), "a withheld request redacts every header value")
-			assert.Empty(t, got.GetResponseBody())
-		}
-		return got.GetWithheld()
-	}
-
-	send("agent-1")
-	assert.False(t, withheld("agent-1"), "an agent reads its own requests")
-
-	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	send("user-1")
-	assert.True(t, withheld("user-1"))
-	user, _, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "user-1"})
-	require.NoError(t, err)
-	assert.False(t, user.GetWithheld(), "the user reads its own requests")
-	assert.Equal(t, "abc", user.GetRequestHeaders()[0].GetValue())
-
-	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
-	clock.Advance(9 * time.Second)
-	send("handback-1")
-	assert.True(t, withheld("handback-1"), "a request just after the hand-back stays the user's")
-	clock.Advance(time.Second)
-	send("handback-2")
-	assert.False(t, withheld("handback-2"), "the window lasts 10 s")
-
-	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
-	f.server.emit(p1.sessionID, "Page.frameNavigated", map[string]any{"frame": map[string]any{
-		"id": "frame-1", "loaderId": "loader-2", "url": "https://example.com/next", "securityOrigin": "https://example.com", "mimeType": "text/html",
-	}})
-	eventually(t, "the commit", func() bool { return s.URL() == "https://example.com/next" })
-	send("after-commit")
-	assert.False(t, withheld("after-commit"), "a main-frame commit ends the window")
 }
 
 func TestRingCursorsAndCapacity(t *testing.T) {
@@ -1003,10 +948,7 @@ func TestSessionStatusAfterAnUnavailableStart(t *testing.T) {
 }
 
 // The open of a session waits until the page commits the stored URL, so the
-// first action of the session acts on that page and not on the about:blank
-// that the page target starts at. Before, the open returned at the answer to
-// Page.navigate, and an agent's write right after a new tab's open read
-// about:blank and waited for an approval on the agent's own app.
+// first action runs on that page after the main frame navigates.
 func TestSessionOpenWaitsUntilThePageCommitsTheStoredURL(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
@@ -1065,7 +1007,7 @@ func TestSessionStateOfANewSession(t *testing.T) {
 		return s
 	}
 	user := register(SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-user"})
-	owned := register(SessionKey{UserID: userid.MustNew("user-2"), TabID: "tab-owned", URL: "https://example.com/a", OwnerTabID: "agent-tab", BoundAgentID: "agent-7"})
+	owned := register(SessionKey{UserID: userid.MustNew("user-2"), TabID: "tab-owned", URL: "https://example.com/a", OwnerTabID: "agent-tab"})
 	restored := register(SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-restored", Restored: true})
 
 	state := user.State()
@@ -1077,52 +1019,16 @@ func TestSessionStateOfANewSession(t *testing.T) {
 	assert.InDelta(t, 1.0, state.GetViewport().GetDeviceScaleFactor(), 0)
 	assert.Empty(t, state.GetPages())
 	assert.Empty(t, user.Owner())
-	assert.Empty(t, user.BoundAgent())
 	assert.Equal(t, AboutBlank, user.URL())
 
 	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, owned.Controller(), "a tab that an agent opened starts under the agents")
 	assert.Equal(t, "agent-tab", owned.Owner())
-	assert.Equal(t, "agent-7", owned.BoundAgent())
 	assert.Equal(t, "user-2", owned.UserID().String())
 	assert.Equal(t, "https://example.com/a", owned.URL())
 
 	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, restored.State().GetStatus(),
 		"a tab from before the Worker's start reports its reload before it opens")
 	assert.Zero(t, f.server.called("Target.createBrowserContext"), "a registration opens nothing")
-}
-
-// SetBoundAgent publishes the change. A signal coalesces with the ones that
-// the reader did not take, and an ended subscription receives none.
-func TestSessionSetBoundAgentPublishesTheChange(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	s := f.session("tab-bind", "agent-tab")
-	changes, unsubscribe := s.Subscribe()
-	before := f.changeCount("tab-bind")
-
-	s.SetBoundAgent("agent-8")
-	s.SetBoundAgent("agent-9")
-	assert.Equal(t, "agent-9", s.BoundAgent())
-	assert.Equal(t, before+2, f.changeCount("tab-bind"), "OnSessionChange runs for each change")
-	select {
-	case <-changes:
-	default:
-		t.Fatal("no change signal")
-	}
-	select {
-	case <-changes:
-		t.Fatal("two changes that the reader did not take gave two signals")
-	default:
-	}
-
-	unsubscribe()
-	s.SetBoundAgent("")
-	assert.Empty(t, s.BoundAgent())
-	select {
-	case <-changes:
-		t.Fatal("an ended subscription received a signal")
-	default:
-	}
 }
 
 // A caller that leaves while another call opens the session fails alone: the
@@ -1256,37 +1162,6 @@ func TestSessionOpenKeepsAStoredURLThatDoesNotLoad(t *testing.T) {
 	assert.Equal(t, stored, s.URL())
 }
 
-// A profile's session whose browser does not start reports why, and closes
-// the egress proxy that the browser was to use.
-func TestSessionOpenOfAProfileThatCannotStartClosesItsProxy(t *testing.T) {
-	t.Parallel()
-	f := newManagerFixture(t, fakeBehavior{Mode: "exit-at-start", Stderr: "Missing X server or $DISPLAY"}, nil, nil)
-	s := f.profileSession("tab-profile-fails", "work")
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	err := s.EnsureOpen(ctx)
-	var unavailable *UnavailableError
-	require.ErrorAs(t, err, &unavailable)
-	assert.Contains(t, unavailable.Reason, "Missing X server")
-	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_UNAVAILABLE, s.State().GetStatus())
-	assert.Nil(t, s.Proxy())
-	f.m.mu.Lock()
-	running := len(f.m.profiles)
-	f.m.mu.Unlock()
-	assert.Zero(t, running, "no process of the profile is registered")
-	runs := f.runs()
-	require.Len(t, runs, 1)
-	proxy := ""
-	for _, arg := range runs[0].Args {
-		if v, ok := strings.CutPrefix(arg, "--proxy-server="); ok {
-			proxy = v
-		}
-	}
-	require.NotEmpty(t, proxy)
-	requirePortRefuses(t, proxy)
-	assert.DirExists(t, filepath.Join(ProfilesDir(f.dataDir), "work"), "a failed start keeps the profile's directory")
-}
-
 // A popup that the session cannot attach to is left alone; it takes no page
 // id, and the next popup is adopted.
 func TestSessionIgnoresAPopupThatItCouldNotAttach(t *testing.T) {
@@ -1365,7 +1240,6 @@ func TestSessionReadyStateIdentifiesTheRestart(t *testing.T) {
 	require.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, initial.GetStatus())
 	f.open(s)
 	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, s.State().GetStatus())
-	assert.False(t, s.State().GetPersistentProfile())
 	first := s.State().GetRestart().GetId()
 	require.NotEmpty(t, first)
 	assert.Equal(t, first, initial.GetRestart().GetId())
@@ -1380,15 +1254,6 @@ func TestSessionReadyStateIdentifiesTheRestart(t *testing.T) {
 	fresh := f.session("tab-fresh", "")
 	f.open(fresh)
 	assert.Nil(t, fresh.State().GetRestart())
-}
-
-func TestSessionRestartReportsWhetherItUsesAPersistentProfile(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	s := newSession(f.m, SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-profile", Restored: true, Profile: "saved"})
-	restart := s.State().GetRestart()
-	require.NotNil(t, restart)
-	assert.True(t, s.State().GetPersistentProfile())
 }
 
 func TestSessionSharesLastPageSlotBetweenExplicitOpenAndPopup(t *testing.T) {
@@ -1468,21 +1333,6 @@ func TestSessionClearsSelectPopupWhenSwitchingPages(t *testing.T) {
 	require.NoError(t, s.selectPage(second.id))
 	require.NoError(t, s.selectPage(p1.id))
 	assert.Nil(t, s.State().GetSelectPopup(), "a page switch retires the old popup")
-}
-
-func TestSuspendedProfileReportsPersistenceBeforeChromiumStarts(t *testing.T) {
-	t.Parallel()
-	manager := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
-	t.Cleanup(func() { manager.Shutdown(time.Second) })
-	owner := userid.MustNew("user-1")
-	const tabID = "tab-suspended-before-profile-start"
-	session, err := manager.Session(t.Context(), SessionKey{UserID: owner, TabID: tabID, Profile: "saved-profile"})
-	require.NoError(t, err)
-	manager.SuspendSession(tabID)
-	state := session.State()
-	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, state.GetStatus())
-	assert.Nil(t, state.GetRestart(), "no Chromium process restarted")
-	assert.True(t, state.GetPersistentProfile(), "the live state reports the profile before a restart")
 }
 
 func TestSessionPublishesATitleReportedDuringPageSetup(t *testing.T) {

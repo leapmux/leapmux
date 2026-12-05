@@ -75,7 +75,7 @@ describe('mintCLITokenForAdmin', () => {
     const scopes = (requests[2]?.body as { scopes?: string[] } | undefined)?.scopes ?? []
     expect([...scopes].sort()).toEqual(Object.values(SCOPE_TOKENS).sort())
     // The browser scopes make the credential act as the user in a browser tab.
-    expect(scopes).toEqual(expect.arrayContaining(['browser:read', 'browser:write', 'browser:control']))
+    expect(scopes).toEqual(expect.arrayContaining(['browser:read', 'browser:write']))
   })
 
   it('requests the scopes that the caller gives instead of the default', async () => {

@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test'
 import { describe, expect, it } from 'vitest'
 import {
   buildConcatManifest,
@@ -10,9 +11,94 @@ import {
   evaluateCameraAt,
   fullCameraFrame,
   resolveZoomWaitMs,
+  retimeAfterWaitCuts,
+  retimeCapturedFrames,
+  SiteVideoRecorder,
 } from './siteVideoRecorder'
 
 const VIEWPORT = { width: 1280, height: 800 }
+
+describe('SiteVideoRecorder clickLocator', () => {
+  it('scrolls before the glide and sends the click after the cursor arrives', async () => {
+    const calls: string[] = []
+    const locator = {
+      scrollIntoViewIfNeeded: async () => { calls.push('scroll') },
+      boundingBox: async () => ({
+        x: 700,
+        y: 100,
+        width: 80,
+        height: 40,
+      }),
+      click: async (options?: { trial?: boolean }) => { calls.push(options?.trial ? 'trial' : 'click') },
+    } as Locator
+    const recorder: SiteVideoRecorder = Object.assign(Object.create(SiteVideoRecorder.prototype), {
+      shortenWait: async (_keepMs: number, waitForReady: () => Promise<void>) => waitForReady(),
+      movePointer: async (x: number, y: number) => { calls.push(`glide ${x},${y}`) },
+      wait: async () => { calls.push('pause') },
+    })
+
+    await recorder.clickLocator(locator)
+
+    expect(calls).toEqual([
+      'scroll',
+      'glide 740,120',
+      'pause',
+      'click',
+    ])
+  })
+})
+
+describe('retimeAfterWaitCuts', () => {
+  it('shortens passive waits and preserves the timing of later input', () => {
+    const cuts = [
+      { startMs: 500, endMs: 4500 },
+      { startMs: 5500, endMs: 6500 },
+    ]
+    const captureTimes = [
+      -50,
+      0,
+      500,
+      3000,
+      4500,
+      5000,
+      5500,
+      6500,
+      6750,
+      8000,
+    ]
+    expect(captureTimes.map(tMs => retimeAfterWaitCuts(tMs, cuts))).toEqual([
+      -50,
+      0,
+      500,
+      500,
+      500,
+      1000,
+      1500,
+      1500,
+      1750,
+      3000,
+    ])
+  })
+})
+
+describe('retimeCapturedFrames', () => {
+  it('exports the latest screen at the cut and holds the final screen at its new time', () => {
+    const frames = [
+      { path: 'initial.png', tMs: 0 },
+      { path: 'waiting.png', tMs: 700 },
+      { path: 'ready.png', tMs: 4200 },
+      { path: 'clicked.png', tMs: 6000 },
+    ]
+    expect(retimeCapturedFrames(frames, [
+      { startMs: 500, endMs: 4500 },
+    ])).toEqual([
+      { path: 'initial.png', tMs: 0 },
+      { path: 'ready.png', tMs: 500 },
+      { path: 'clicked.png', tMs: 2000 },
+    ])
+    expect(retimeCapturedFrames(frames, [])).toEqual(frames)
+  })
+})
 
 describe('computeTargetCameraFrame', () => {
   it('centers on an interior target and preserves exact aspect ratio', () => {

@@ -86,10 +86,9 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 //
 // Closing an absent row is idempotent and can still clear its worktree link.
 //
-// An agent may close only a BROWSER tab that it owns. The rule reads the
-// STORED kind, because the requested one comes from the client: a close that
-// states FILE for a BROWSER row is refused the same way. An absent row passes,
-// so a retried close of the agent's own tab still succeeds.
+// A delegated caller can close an agent-controlled browser tab. The stored
+// kind applies even if the request specifies FILE. An absent row passes,
+// so a caller can retry a close.
 func (svc *Service) closePayloadTab(caller channel.Caller, sender channel.ResponseWriter, tabID string, requested leapmuxv1.TabType, action leapmuxv1.WorktreeAction, unlockCreation func()) {
 	unlockBrowser := svc.browserTabs.lock(tabID)
 	unlock := sync.OnceFunc(func() {
@@ -120,7 +119,7 @@ func (svc *Service) closePayloadTab(caller channel.Caller, sender channel.Respon
 	if !requireCloseScopes(sender, caller, scope, action) {
 		return
 	}
-	if tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER && svc.refuseForeignBrowserClose(bgCtx(), caller, sender, tabID) {
+	if tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER && svc.refuseBrowserClose(bgCtx(), caller, sender, tabID) {
 		return
 	}
 	sendProtoResponse(sender, svc.closePayloadTabWithLifetimeLock(userID, tabID, tabType, action, dropWorktreeLink, unlock))

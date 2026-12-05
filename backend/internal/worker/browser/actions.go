@@ -54,30 +54,20 @@ type ActionOptions struct {
 // Actor is the caller of a session method: the user, or an agent that its
 // tab identifies.
 type Actor struct {
-	User bool
-	// ScopedAccount identifies a direct account client with limited authority.
-	ScopedAccount bool
-	// AgentTabID is the agent's SourceTabID; empty for an agent with no tab,
-	// which owns no browser tab and is bound to none.
+	User       bool
 	AgentTabID string
 }
-
-func (a Actor) UsesAccountTabs() bool { return a.User || a.ScopedAccount }
 
 // CallerKey is the actor's read-cursor key in the console and network rings.
 func (a Actor) CallerKey() string {
 	if a.User {
 		return UserCaller
 	}
-	if a.ScopedAccount {
-		return "scoped-account"
-	}
 	return "agent:" + a.AgentTabID
 }
 
-// The refusals of the controller and the ownership rules.
+// Controller refusals.
 const (
-	msgOtherAgent      = "this browser tab belongs to another agent; ask the user to bind it to you"
 	msgUserControls    = "the user controls this browser tab; wait with `leapmux browser wait --agent-control`"
 	msgTakeControl     = "take control first"
 	msgUserTookControl = "the user took control"
@@ -88,8 +78,7 @@ const (
 var errUserTookControl = errors.New(msgUserTookControl)
 
 // RefusedError is an action or a call that the session refuses without
-// running it: the controller, the ownership, an open dialog, or the URL
-// check.
+// running it because of the controller, an open dialog, or the URL check.
 type RefusedError struct{ Message string }
 
 func (e *RefusedError) Error() string { return e.Message }
@@ -105,8 +94,7 @@ const msgWindowUserOnly = "only the user can show the browser window"
 
 // CheckActionActor refuses an action that the actor may never run, whatever
 // the tab and its controller: an agent's window action. Act checks it first,
-// and the service checks it before it resolves the tab, so an agent's window
-// action never waits for the user's admission.
+// and the service checks it before it resolves the tab.
 func CheckActionActor(actor Actor, req *leapmuxv1.ActOnBrowserRequest) error {
 	if _, window := req.GetAction().(*leapmuxv1.ActOnBrowserRequest_Window); window && !actor.User {
 		return &ForbiddenError{Message: msgWindowUserOnly}
@@ -120,30 +108,13 @@ type ActionError struct{ Message string }
 
 func (e *ActionError) Error() string { return e.Message }
 
-// AgentMayUse reports whether an agent's tab owns the session or is bound to
-// it. An empty tab id matches no session, and an empty owner or binding
-// matches no agent.
-func (s *Session) AgentMayUse(agentTabID string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.agentMayUseLocked(agentTabID)
-}
-
-func (s *Session) agentMayUseLocked(agentTabID string) bool {
-	return agentTabID != "" && (agentTabID == s.key.OwnerTabID || agentTabID == s.key.BoundAgentID)
-}
-
-// checkActorLocked applies the ownership and the controller rules. exempt
-// skips the controller rule, for an action that either side may run.
-func (s *Session) checkActorLocked(actor Actor, exempt bool) error {
-	if actor.UsesAccountTabs() {
+// checkControllerLocked checks whose turn it is. An exempt action can run under either controller.
+func (s *Session) checkControllerLocked(actor Actor, exempt bool) error {
+	if actor.User {
 		if !exempt && s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT {
 			return &RefusedError{Message: msgTakeControl}
 		}
 		return nil
-	}
-	if !s.agentMayUseLocked(actor.AgentTabID) {
-		return &RefusedError{Message: msgOtherAgent}
 	}
 	if !exempt && s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
 		return &RefusedError{Message: msgUserControls}
@@ -159,12 +130,8 @@ func controllerExempt(req *leapmuxv1.ActOnBrowserRequest) bool {
 	return record
 }
 
-// Act runs one action under the session's action lock. An agent's write on a
-// read-only origin first waits for the user's approval, before the lock
-// (trust.go). It checks the actor under the lock; an agent's action runs on a
-// context that the user's taking control ends, and it then fails with "the
-// user took control". The activity log records each agent's action with the
-// outcome that Act returns, a refused approval included.
+// Act runs one action under the session's action lock. Taking control
+// cancels an agent action in flight. The activity log records its result.
 //
 // The window action is the user's alone, and it changes no page, so it runs
 // under either controller and takes no action lock: showing the window never
@@ -181,11 +148,6 @@ func (s *Session) Act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 		}
 		return s.windowAction(ctx, req.GetTarget().GetPageId(), window.Window.GetOperation())
 	}
-	approval, err := s.approveWrite(ctx, actor, req)
-	recordActivityFrameOrigins(activity, approval.initialFrames)
-	if err != nil {
-		return nil, err
-	}
 	s.actionMu.Lock()
 	defer s.actionMu.Unlock()
 	s.mu.Lock()
@@ -193,7 +155,7 @@ func (s *Session) Act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 		s.mu.Unlock()
 		return nil, err
 	}
-	if err := s.checkActorLocked(actor, controllerExempt(req)); err != nil {
+	if err := s.checkControllerLocked(actor, controllerExempt(req)); err != nil {
 		s.mu.Unlock()
 		return nil, err
 	}
@@ -214,10 +176,10 @@ func (s *Session) Act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 		}()
 	}
 	s.mu.Unlock()
-	return s.act(actx, actor, req, approval, activity, options)
+	return s.act(actx, actor, req, activity, options)
 }
 
-func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrowserRequest, approval writeApproval, activity *leapmuxv1.BrowserActivityEntry, options ActionOptions) (*leapmuxv1.ActOnBrowserResponse, error) {
+func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrowserRequest, activity *leapmuxv1.BrowserActivityEntry, options ActionOptions) (*leapmuxv1.ActOnBrowserResponse, error) {
 	if record, ok := req.GetAction().(*leapmuxv1.ActOnBrowserRequest_Record); ok {
 		// A recording acts on the session, not on a page: an open dialog or
 		// an expected URL does not stop it.
@@ -243,19 +205,13 @@ func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 	if err := checkPageGuards(p, req); err != nil {
 		return nil, err
 	}
-	frames, err := s.recheckWrite(ctx, approval, p, req)
-	if err != nil {
-		return nil, err
-	}
-	if len(frames) > 0 {
-		recordActivityFrameOrigins(activity, frames)
-	} else if activity != nil {
+	if activity != nil {
 		if _, navigates := activityNavigationURL(req); !navigates {
 			activity.Origin = urlOrigin(p.URL())
 		}
 	}
 	mark := p.markEffects()
-	evalJSON, err := s.runAction(ctx, actor, p, req, approval, options)
+	evalJSON, err := s.runAction(ctx, p, req, options)
 	// errDialogOpen here means that the action opened a dialog, since the
 	// check above refused a page that had one: the action ran, and its
 	// effects report the dialog.
@@ -381,9 +337,6 @@ func (p *Page) URL() string {
 // validateAction checks the arguments that need no page, so an invalid
 // request fails before anything moves.
 func validateAction(req *leapmuxv1.ActOnBrowserRequest) error {
-	if err := validateApprovalTimeout(req.GetApprovalTimeoutMs()); err != nil {
-		return err
-	}
 	switch a := req.GetAction().(type) {
 	case nil:
 		return &ArgumentError{Message: "the request has no action"}
@@ -448,9 +401,8 @@ func validateViewport(v *leapmuxv1.BrowserViewport) error {
 	return nil
 }
 
-// runAction runs the action itself and returns an eval's JSON. The actor
-// and approval determine whether the focused document may receive input.
-func (s *Session) runAction(ctx context.Context, actor Actor, p *Page, req *leapmuxv1.ActOnBrowserRequest, approval writeApproval, options ActionOptions) (string, error) {
+// runAction dispatches the action and returns the JSON of an eval.
+func (s *Session) runAction(ctx context.Context, p *Page, req *leapmuxv1.ActOnBrowserRequest, options ActionOptions) (string, error) {
 	switch a := req.GetAction().(type) {
 	case *leapmuxv1.ActOnBrowserRequest_NavigateUrl:
 		return "", p.navigateAndWait(ctx, a.NavigateUrl, "DOMContentLoaded")
@@ -461,11 +413,11 @@ func (s *Session) runAction(ctx context.Context, actor Actor, p *Page, req *leap
 	case *leapmuxv1.ActOnBrowserRequest_Hover:
 		return "", p.pointer(ctx, a.Hover, false)
 	case *leapmuxv1.ActOnBrowserRequest_Fill:
-		return "", p.fill(ctx, actor, approval, a.Fill)
+		return "", p.fill(ctx, a.Fill)
 	case *leapmuxv1.ActOnBrowserRequest_Type:
-		return "", p.typeText(ctx, actor, approval, a.Type)
+		return "", p.typeText(ctx, a.Type)
 	case *leapmuxv1.ActOnBrowserRequest_Press:
-		return "", p.press(ctx, actor, approval, a.Press)
+		return "", p.press(ctx, a.Press)
 	case *leapmuxv1.ActOnBrowserRequest_Select:
 		return "", p.selectOptions(ctx, a.Select)
 	case *leapmuxv1.ActOnBrowserRequest_Check:
@@ -502,7 +454,7 @@ type element struct {
 	contextID runtime.ExecutionContextID
 	// frameID is the frame whose document holds the element, as the browser
 	// reported it: the ref's frame, the main frame of a selector's document,
-	// or the frame of the node at a point. The trust zones read its origin.
+	// or the frame of the node at a point.
 	// Empty where no caller needs it.
 	frameID cdp.FrameID
 }
@@ -1096,9 +1048,8 @@ func editableRefusal(state string) error {
 }
 
 // fill focuses an editable element, selects its content, and inserts the
-// text; an empty text deletes the content. An agent's fill into a password
-// field is refused (password.go).
-func (p *Page) fill(ctx context.Context, actor Actor, approval writeApproval, a *leapmuxv1.BrowserFillAction) error {
+// text. Empty text deletes the content.
+func (p *Page) fill(ctx context.Context, a *leapmuxv1.BrowserFillAction) error {
 	e, err := p.resolveElement(ctx, a.GetLocator())
 	if err != nil {
 		return err
@@ -1114,27 +1065,21 @@ func (p *Page) fill(ctx context.Context, actor Actor, approval writeApproval, a 
 	if err := e.focus(ctx); err != nil {
 		return err
 	}
-	if err := p.checkKeyboardDestination(ctx, actor, approval); err != nil {
-		return err
-	}
 	if err := e.callOn(ctx, selectContentFn, nil); err != nil {
 		return err
 	}
 	if a.GetText() == "" {
 		c, _ := parseChord("Delete", goruntime.GOOS)
-		return p.sendKeys(ctx, actor, approval, c.keyEvents())
+		return p.sendKeys(ctx, c.keyEvents())
 	}
-	return p.insertText(ctx, actor, approval, a.GetText())
+	return p.insertText(ctx, a.GetText())
 }
 
-func (p *Page) insertText(ctx context.Context, actor Actor, approval writeApproval, text string) error {
-	if err := p.checkKeyboardDestination(ctx, actor, approval); err != nil {
-		return err
-	}
+func (p *Page) insertText(ctx context.Context, text string) error {
 	return p.call(ctx, input.CommandInsertText, &input.InsertTextParams{Text: text}, nil)
 }
 
-func (p *Page) sendKeys(ctx context.Context, actor Actor, approval writeApproval, events []*input.DispatchKeyEventParams) error {
+func (p *Page) sendKeys(ctx context.Context, events []*input.DispatchKeyEventParams) error {
 	var pressed []*input.DispatchKeyEventParams
 	defer func() {
 		if len(pressed) == 0 {
@@ -1155,9 +1100,6 @@ func (p *Page) sendKeys(ctx context.Context, actor Actor, approval writeApproval
 	for _, event := range events {
 		releasing := event.Type == input.DispatchKeyEventTypeKeyUp
 		if !releasing {
-			if err := p.checkKeyboardDestination(ctx, actor, approval); err != nil {
-				return err
-			}
 			pressed = append(pressed, event)
 		}
 		if err := p.dispatchActionInput(ctx, input.CommandDispatchKeyEvent, event); err != nil {
@@ -1184,9 +1126,8 @@ func (p *Page) focusOptional(ctx context.Context, loc *leapmuxv1.BrowserLocator)
 }
 
 // typeText types each character as key events, or inserts a character
-// outside the US layout as text. An agent's text into a password field is
-// refused (password.go).
-func (p *Page) typeText(ctx context.Context, actor Actor, approval writeApproval, a *leapmuxv1.BrowserTypeAction) error {
+// outside the US layout as text.
+func (p *Page) typeText(ctx context.Context, a *leapmuxv1.BrowserTypeAction) error {
 	if err := p.focusOptional(ctx, a.GetLocator()); err != nil {
 		return err
 	}
@@ -1200,21 +1141,20 @@ func (p *Page) typeText(ctx context.Context, actor Actor, approval writeApproval
 		}
 		first = false
 		if events := typeEvents(r); events != nil {
-			if err := p.sendKeys(ctx, actor, approval, events); err != nil {
+			if err := p.sendKeys(ctx, events); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := p.insertText(ctx, actor, approval, string(r)); err != nil {
+		if err := p.insertText(ctx, string(r)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// press presses one key or chord. An agent's key into a password field is
-// refused (password.go).
-func (p *Page) press(ctx context.Context, actor Actor, approval writeApproval, a *leapmuxv1.BrowserPressAction) error {
+// press presses one key or chord.
+func (p *Page) press(ctx context.Context, a *leapmuxv1.BrowserPressAction) error {
 	c, err := parseChord(a.GetKeys(), goruntime.GOOS)
 	if err != nil {
 		return err
@@ -1222,7 +1162,7 @@ func (p *Page) press(ctx context.Context, actor Actor, approval writeApproval, a
 	if err := p.focusOptional(ctx, a.GetLocator()); err != nil {
 		return err
 	}
-	return p.sendKeys(ctx, actor, approval, c.keyEvents())
+	return p.sendKeys(ctx, c.keyEvents())
 }
 
 // selectFn sets the options of a <select> whose value or label matches,

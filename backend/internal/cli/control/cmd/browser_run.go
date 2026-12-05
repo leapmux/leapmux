@@ -31,18 +31,15 @@ prints the result of each one, stops at the first line that fails, and exits
 with the code of that line.
 
 Output flags such as --json go on run, not on a line. --tab, --page,
---approval-timeout, and an explicit --worker on run apply to each line that
+and an explicit --worker on run apply to each line that
 takes them and does not give its own. A required positional argument overrides
 a batch default with the same name.`,
 		Mutates: true,
 		Examples: []cli.Example{
 			{Comment: "Fill a form, submit it, and wait for the result in one call.", Command: `printf '%s\n' 'fill e3 "Ada Lovelace"' 'click e5' 'wait --text Saved' | leapmux browser run`},
 		},
-		Flags: func(fs *pflag.FlagSet) {
-			addBrowserTargetFlags(fs)
-			addBrowserApprovalFlag(fs)
-		},
-		Run: runBrowserRun,
+		Flags: addBrowserTargetFlags,
+		Run:   runBrowserRun,
 	})
 }
 
@@ -191,7 +188,7 @@ func splitShellWords(line string) ([]string, error) {
 }
 
 // browserRunInheritedFlags reads the flags of `run` that its lines inherit:
-// --tab, --page, --approval-timeout, and --worker, each when run gives it.
+// --tab, --page, and --worker, each when run gives it.
 // Only an explicit --worker passes on: each line reads the default from the
 // environment itself. It checks them before any line runs, so a value that a
 // line would refuse stops the whole input.
@@ -206,13 +203,6 @@ func browserRunInheritedFlags(inv *cli.Invocation) ([]browserInheritedFlag, erro
 	}
 	if pageID != "" {
 		out = append(out, browserInheritedFlag{browserPageFlag, pageID})
-	}
-	if inv.Changed(browserApprovalTimeoutFlag) {
-		timeout, err := browserApprovalTimeout(inv)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, browserInheritedFlag{browserApprovalTimeoutFlag, timeout.String()})
 	}
 	if worker, changed := explicitWorkerFlag(inv.Command); changed {
 		out = append(out, browserInheritedFlag{workerFlag, worker})

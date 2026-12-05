@@ -6,13 +6,13 @@ import type { BrowserEvent, BrowserInputEvent, BrowserPickSchema, SetBrowserPick
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import type { FakeStreamChannel } from '~/test-support/channelStreamFake'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { __resetProviderRegistryForTest, registerProvider } from '~/components/chat/providers/registry'
 import { createBrowserAgentDirectory } from '~/components/shell/browserAgentDirectory'
 import { AgentActivityState, AgentInputKind, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { BrowserApprovalDecision, BrowserApprovalKind, BrowserController, BrowserDialogKind, BrowserEventSchema, BrowserReadField, BrowserRecordOperation, BrowserRectSchema, BrowserSessionStatus, BrowserStateSchema, BrowserWindowOperation, WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
+import { BrowserController, BrowserDialogKind, BrowserEventSchema, BrowserReadField, BrowserRecordOperation, BrowserRectSchema, BrowserSessionStatus, BrowserStateSchema, BrowserWindowOperation, WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ChannelError } from '~/lib/channelError'
 import { WORKER_STREAM_RECONNECT_BACKOFF } from '~/lib/workerPrivateEvents'
@@ -45,7 +45,6 @@ const rpc = vi.hoisted(() => ({
     inspectAnswers.get(request.query.case) ?? {
       result: { case: undefined },
     }),
-  answerBrowserApproval: vi.fn(async () => ({})),
   readBrowserRecording: vi.fn(async () => ({ frames: [], end: true, nextIndex: 0 })),
   getWorkerSystemInfo: vi.fn(async () => ({
     name: 'w',
@@ -60,7 +59,6 @@ const rpc = vi.hoisted(() => ({
     installCommand: '',
   })),
   setBrowserPicker: vi.fn<(workerId: string, request: MessageInitShape<typeof SetBrowserPickerRequestSchema>) => Promise<unknown>>(),
-  setBrowserRawCdp: vi.fn(),
   bindBrowserTab: vi.fn(),
   listBrowserDevServers: vi.fn(),
   enqueueAgentInput: vi.fn(),
@@ -77,10 +75,8 @@ vi.mock('~/api/workerRpc', () => ({
     setBrowserControl: rpc.setBrowserControl,
     sendBrowserInput: rpc.sendBrowserInput,
     inspectBrowser: rpc.inspectBrowser,
-    answerBrowserApproval: rpc.answerBrowserApproval,
     readBrowserRecording: rpc.readBrowserRecording,
     setBrowserPicker: rpc.setBrowserPicker,
-    setBrowserRawCdp: rpc.setBrowserRawCdp,
     bindBrowserTab: rpc.bindBrowserTab,
     listBrowserDevServers: rpc.listBrowserDevServers,
   },
@@ -131,8 +127,6 @@ beforeEach(() => {
   inspectAnswers.clear()
   browserStore.reset()
   rpc.setBrowserPicker.mockResolvedValue({})
-  rpc.setBrowserRawCdp.mockReset()
-  rpc.setBrowserRawCdp.mockResolvedValue({})
   rpc.bindBrowserTab.mockResolvedValue({})
   rpc.listBrowserDevServers.mockResolvedValue({ servers: [] })
   rpc.enqueueAgentInput.mockResolvedValue({ snapshot: undefined })
@@ -565,8 +559,6 @@ describe('BrowserPane', () => {
     expect(screen.getByTestId('browser-record')).toBeDisabled()
     expect(screen.getByTestId('browser-window')).toBeDisabled()
     expect(screen.getByTestId('browser-pick')).toBeDisabled()
-    fireEvent.click(screen.getByTestId('browser-more-menu-trigger'))
-    expect(screen.getByTestId('browser-allow-raw-cdp')).toBeDisabled()
     fireEvent.click(screen.getByTestId('browser-activity-toggle'))
     expect(screen.queryByTestId('browser-activity-panel')).toBeNull()
     screen.getByTestId('browser-keyboard').focus()
@@ -574,14 +566,14 @@ describe('BrowserPane', () => {
     expect(rpc.setBrowserPicker).not.toHaveBeenCalled()
   })
 
-  it('names the owner from the tab\'s payload while an agent controls', async () => {
-    await openedPane({ controller: BrowserController.AGENT })
-    expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Claude Code · fix-auth is using this browser')
-  })
-
-  it('names the bound agent when the tab has no owner', async () => {
-    await openedPane({ controller: BrowserController.AGENT }, { ownerTabId: '', boundAgentId: 'agent-1' })
-    expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Claude Code · fix-auth is using this browser')
+  it.each([
+    { ownerTabId: 'agent-1', boundAgentId: '' },
+    { ownerTabId: '', boundAgentId: 'agent-1' },
+  ])('shows agent control with association $ownerTabId and $boundAgentId', async (association) => {
+    await openedPane({ controller: BrowserController.AGENT }, association)
+    const banner = screen.getByTestId('browser-control-banner')
+    expect(banner).toHaveAttribute('data-controller', 'agent')
+    expect(banner).toHaveTextContent('Agents control this browser')
   })
 
   it('takes control for the user, and hands it back', async () => {
@@ -709,35 +701,6 @@ describe('BrowserPane', () => {
   })
 
   describe('the more menu', () => {
-    it('allows raw CDP for its tab while an agent controls it', async () => {
-      await openedPane({ controller: BrowserController.AGENT })
-      fireEvent.click(screen.getByTestId('browser-more-menu-trigger'))
-      fireEvent.click(screen.getByTestId('browser-allow-raw-cdp'))
-      expect(rpc.setBrowserRawCdp).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', allowed: true })
-    })
-
-    it('turns raw CDP off when the state allows it', async () => {
-      await openedPane({ controller: BrowserController.AGENT, rawCdpAllowed: true })
-      fireEvent.click(screen.getByTestId('browser-more-menu-trigger'))
-      fireEvent.click(screen.getByTestId('browser-allow-raw-cdp'))
-      expect(rpc.setBrowserRawCdp).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', allowed: false })
-    })
-
-    it('says when the Worker refuses the change of raw CDP', async () => {
-      const refusal = new Error('the browser tab belongs to an archived workspace')
-      rpc.setBrowserRawCdp.mockRejectedValueOnce(refusal)
-      await openedPane({ controller: BrowserController.AGENT })
-      fireEvent.click(screen.getByTestId('browser-more-menu-trigger'))
-      fireEvent.click(screen.getByTestId('browser-allow-raw-cdp'))
-      await waitFor(() => expect(toasts.showWarnToast).toHaveBeenCalledWith('Cannot allow raw CDP for this browser', refusal))
-    })
-
-    it('cannot change raw CDP in an archived workspace', async () => {
-      await openedPane({ controller: BrowserController.AGENT }, { archived: true })
-      fireEvent.click(screen.getByTestId('browser-more-menu-trigger'))
-      expect(screen.getByTestId('browser-allow-raw-cdp')).toBeDisabled()
-    })
-
     it('opens the active page in the system browser when the shell can', async () => {
       const onOpenInSystemBrowser = vi.fn()
       await openedPane({
@@ -1274,19 +1237,6 @@ describe('BrowserPane', () => {
     finally {
       vi.useRealTimers()
     }
-  })
-
-  it('describes a stop and restart of a persistent profile without claiming lost sign-ins', async () => {
-    await openedPane({ status: BrowserSessionStatus.SUSPENDED, persistentProfile: true })
-    expect(screen.getByTestId('browser-status-suspended')).toHaveTextContent('It starts again at its last page and keeps its sign-ins.')
-    channel.last().message(stateEvent({
-      status: BrowserSessionStatus.READY,
-      persistentProfile: true,
-      restart: { id: 'persistent' },
-    }))
-    await flush()
-    expect(screen.getByTestId('browser-restart-notice')).toHaveTextContent('The browser restarted, so this page was reloaded.')
-    expect(screen.getByTestId('browser-restart-notice')).not.toHaveTextContent('Sign-ins were lost.')
   })
 
   describe('the element picker', () => {
@@ -2123,78 +2073,7 @@ describe('BrowserPane', () => {
     })
   })
 
-  describe('approvals and the hand-off', () => {
-    const ORIGIN_WRITE = {
-      approvalId: 'approval-1',
-      kind: BrowserApprovalKind.ORIGIN_WRITE,
-      agentId: 'agent-1',
-      origin: 'https://github.com',
-      summary: 'click button "Create pull request"',
-    }
-
-    it('lists each approval above the control banner and outside the page area', async () => {
-      await openedPane({
-        controller: BrowserController.AGENT,
-        approvals: [ORIGIN_WRITE],
-      })
-      const alert = screen.getByTestId('browser-approval')
-      expect(alert).toHaveTextContent('Claude Code · fix-auth wants to act on github.com (outside the app)')
-      expect(alert.compareDocumentPosition(screen.getByTestId('browser-control-banner')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      expect(screen.getByTestId('browser-viewport').parentElement!.contains(alert)).toBe(false)
-    })
-
-    it('answers an approval for its tab', async () => {
-      await openedPane({
-        controller: BrowserController.AGENT,
-        approvals: [ORIGIN_WRITE],
-      })
-      fireEvent.click(within(screen.getByTestId('browser-approval')).getByTestId('browser-approval-allow-origin'))
-      expect(rpc.answerBrowserApproval).toHaveBeenCalledExactlyOnceWith('w-1', {
-        tabId: 'b1',
-        approvalId: 'approval-1',
-        decision: BrowserApprovalDecision.ALLOW_ORIGIN,
-      })
-    })
-
-    it('answers an agent\'s first call under Ask with Allow', async () => {
-      await openedPane({
-        controller: BrowserController.AGENT,
-        approvals: [
-          {
-            approvalId: 'approval-2',
-            kind: BrowserApprovalKind.OPEN,
-            agentId: 'agent-1',
-            summary: 'use this browser tab',
-          },
-        ],
-      })
-      expect(screen.getByTestId('browser-approval')).toHaveTextContent('Claude Code · fix-auth wants to use this browser')
-      fireEvent.click(screen.getByTestId('browser-approval-allow'))
-      expect(rpc.answerBrowserApproval).toHaveBeenCalledExactlyOnceWith('w-1', {
-        tabId: 'b1',
-        approvalId: 'approval-2',
-        decision: BrowserApprovalDecision.ALLOW_ONCE,
-      })
-    })
-
-    it('removes an approval that the state no longer lists', async () => {
-      await openedPane({
-        controller: BrowserController.AGENT,
-        approvals: [ORIGIN_WRITE],
-      })
-      channel.last().message(stateEvent({ controller: BrowserController.AGENT }))
-      await flush()
-      expect(screen.queryByTestId('browser-approval')).toBeNull()
-    })
-
-    it('answers nothing in an archived workspace', async () => {
-      await openedPane({
-        controller: BrowserController.AGENT,
-        approvals: [ORIGIN_WRITE],
-      }, { archived: true })
-      expect(screen.getByTestId('browser-approval-deny')).toBeDisabled()
-    })
-
+  describe('the handoff', () => {
     it('shows the agent\'s hand-off request while the user controls', async () => {
       await openedPane({
         controller: BrowserController.USER,
@@ -2318,7 +2197,7 @@ describe('BrowserPane', () => {
 
       channel.last().message(stateEvent({ controller: BrowserController.AGENT, windowSupported: true, windowShown: true }))
       await flush()
-      expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('The window shows it; input there is ignored.')
+      expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('The window ignores input.')
       fireEvent.click(screen.getByTestId('browser-window'))
       expect(rpc.actOnBrowser).toHaveBeenLastCalledWith('w-1', {
         target: { tabId: 'b1' },

@@ -4,7 +4,7 @@ import { browserActorLabel } from '~/components/browser/BrowserControlBanner'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { browserCLI } from '../helpers/browserTabs'
-import { agentBanner, agentLabel, exitLine, ownedBrowserTab, PRINT_EXIT } from './browserAgent'
+import { agentLabel, exitLine, ownedBrowserTab, PRINT_EXIT } from './browserAgent'
 
 vi.mock('../helpers/browserTabs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../helpers/browserTabs')>()
@@ -48,12 +48,6 @@ describe('agentLabel', () => {
       title: 'Form filler',
     }))
     expect(agentLabel('Form filler')).toBe('Claude Code · Form filler')
-  })
-})
-
-describe('agentBanner', () => {
-  it('states that the agent uses the browser', () => {
-    expect(agentBanner('Form filler')).toBe('Claude Code · Form filler is using this browser')
   })
 })
 

@@ -10,6 +10,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
@@ -72,11 +73,13 @@ func TestBrowserRecordingsQueryAndRead(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(w.responsesSnapshot()[0].GetPayload(), &read))
 	assert.True(t, read.GetEnd())
 
-	// Another agent's read of the tab is refused before any lookup.
-	w = callBrowser(t, d, browserAgentCaller("stranger"), leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure, &leapmuxv1.ReadBrowserRecordingRequest{TabId: "b-rec", RecordingId: "abc123"})
-	requireBrowserCode(t, w, codes.FailedPrecondition, "ask the user to bind it to you")
+	request := &leapmuxv1.ReadBrowserRecordingRequest{TabId: "b-rec", RecordingId: "abc123"}
+	method := leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure
+	requireNoRejection(t, callBrowser(t, d, browserAgentCaller("other-agent"), method, request))
+	foreign := channel.NewCaller(userid.MustNew("another-user"), mustScopes("browser:read"))
+	requireBrowserCode(t, callBrowser(t, d, foreign, method, request), codes.PermissionDenied, workerOwnerDenial)
 	session.mu.Lock()
-	assert.Equal(t, []string{"abc123"}, session.recordingReads)
+	assert.Equal(t, []string{"abc123", "abc123"}, session.recordingReads)
 	session.mu.Unlock()
 }
 
@@ -112,14 +115,15 @@ func TestBrowserDownloadsQueryAndRead(t *testing.T) {
 	require.Len(t, resp.GetDownloads().GetDownloads(), 1)
 	assert.Equal(t, "report.pdf", resp.GetDownloads().GetDownloads()[0].GetFileName())
 
-	for _, caller := range []channel.Caller{browserUserCaller(), browserAgentCaller("agent-tab")} {
+	for _, caller := range []channel.Caller{browserUserCaller(), browserAgentCaller("agent-tab"), browserAgentCaller("other-agent")} {
 		w := callBrowser(t, d, caller, leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure, &leapmuxv1.ReadBrowserDownloadRequest{TabId: "b-dl", DownloadId: "dl1"})
 		requireBrowserAllowed(t, w, "a read of the tab's download")
 	}
-	w := callBrowser(t, d, browserAgentCaller("stranger"), leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure, &leapmuxv1.ReadBrowserDownloadRequest{TabId: "b-dl", DownloadId: "dl1"})
-	requireBrowserCode(t, w, codes.FailedPrecondition, "ask the user to bind it to you")
+	foreign := channel.NewCaller(userid.MustNew("another-user"), mustScopes("browser:read"))
+	w := callBrowser(t, d, foreign, leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure, &leapmuxv1.ReadBrowserDownloadRequest{TabId: "b-dl", DownloadId: "dl1"})
+	requireBrowserCode(t, w, codes.PermissionDenied, workerOwnerDenial)
 	session.mu.Lock()
-	assert.Equal(t, []string{"dl1", "dl1"}, session.downloadReads, "the stranger's read reached no session")
+	assert.Equal(t, []string{"dl1", "dl1", "dl1"}, session.downloadReads)
 	session.mu.Unlock()
 }
 

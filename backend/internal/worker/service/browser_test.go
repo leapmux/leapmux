@@ -37,9 +37,6 @@ var usersOnlyBrowserMethods = []string{
 	leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
 	leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure,
 	leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure,
-	leapmuxv1connect.WorkerBrowserServiceAnswerBrowserApprovalProcedure,
-	leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure,
-	leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure,
 }
 
 // browserRelayedCaller is a call that a sibling Worker relays for one of its
@@ -90,16 +87,8 @@ func browserRequest(method, tabID string) proto.Message {
 		return &leapmuxv1.ReadBrowserDownloadRequest{TabId: tabID, DownloadId: "download1"}
 	case leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure:
 		return &leapmuxv1.ProvideBrowserFilesRequest{TabId: tabID, ChooserId: "chooser1"}
-	case leapmuxv1connect.WorkerBrowserServiceAnswerBrowserApprovalProcedure:
-		return &leapmuxv1.AnswerBrowserApprovalRequest{TabId: tabID, ApprovalId: "approval-1", Decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE}
 	case leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure:
 		return &leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: tabID}
-	case leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure:
-		return &leapmuxv1.SetBrowserRawCdpRequest{TabId: tabID, Allowed: true}
-	case leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure:
-		return &leapmuxv1.ListBrowserProfilesRequest{}
-	case leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:
-		return &leapmuxv1.DeleteBrowserProfileRequest{Profile: "work"}
 	}
 	panic("no request for " + method)
 }
@@ -177,6 +166,13 @@ func requireBrowserCode(t *testing.T, w *testResponseWriter, code codes.Code, co
 	}
 }
 
+func lastResponsePayload(t *testing.T, w *testResponseWriter) []byte {
+	t.Helper()
+	responses := w.responsesSnapshot()
+	require.NotEmpty(t, responses)
+	return responses[len(responses)-1].GetPayload()
+}
+
 func requireBrowserAllowed(t *testing.T, w *testResponseWriter, method string) {
 	t.Helper()
 	got := browserAnswerError(w)
@@ -188,12 +184,10 @@ func TestBrowserUsersOnlyMethodsRefuseEveryAgent(t *testing.T) {
 	svc, d, fake := setupBrowserService(t)
 	registerStoredBrowserTab(t, svc, "b-1", "agent-tab")
 
-	listed := map[string]bool{}
 	for _, method := range usersOnlyBrowserMethods {
-		listed[method] = true
 		declared, ok := rpcaccess.Lookup(method)
 		require.True(t, ok)
-		assert.Equal(t, leapmuxv1.Scope_SCOPE_BROWSER_CONTROL, declared.Access.GetScope(), "%s must declare browser:control", method)
+		assert.Equal(t, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, declared.Access.GetScope(), "%s must declare browser:write", method)
 		for name, caller := range map[string]channel.Caller{
 			"tab":     browserAgentCaller("agent-tab"),
 			"quake":   browserQuakeCaller(),
@@ -202,13 +196,6 @@ func TestBrowserUsersOnlyMethodsRefuseEveryAgent(t *testing.T) {
 			w := callBrowser(t, d, caller, method, browserRequest(method, "b-1"))
 			requireBrowserCode(t, w, codes.PermissionDenied, "")
 			assert.Empty(t, fake.registrations(), "%s from the %s caller reached the handler", method, name)
-		}
-	}
-	for _, method := range registeredBrowserMethods(t, svc) {
-		declared, ok := rpcaccess.Lookup(method)
-		require.True(t, ok)
-		if declared.Access.GetScope() == leapmuxv1.Scope_SCOPE_BROWSER_CONTROL {
-			assert.True(t, listed[method], "%s declares browser:control but the users-only list lacks it", method)
 		}
 	}
 }
@@ -224,8 +211,7 @@ func tabResolvingMethods(t *testing.T, svc *Service) []string {
 	var methods []string
 	for _, method := range registeredBrowserMethods(t, svc) {
 		if usersOnly[method] || method == leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure ||
-			method == leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure ||
-			method == leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure {
+			method == leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure {
 			continue
 		}
 		methods = append(methods, method)
@@ -237,14 +223,12 @@ func TestBrowserOwnershipSweep(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
 	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: "b-owned", Payload: browserTabPayload("http://localhost:5173/", "owner-agent", "bound-agent")}))
-	// The user allows raw CDP, so OpenBrowserCdpEndpoint answers the owner and
-	// the bound agent; the ownership rule refuses the stranger first.
-	session, err := fake.Session(t.Context(), browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: "b-owned", OwnerTabID: "owner-agent", BoundAgentID: "bound-agent"})
+	// Every caller here has the account's browser scopes.
+	_, err := fake.Session(t.Context(), browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: "b-owned", OwnerTabID: "owner-agent"})
 	require.NoError(t, err)
-	session.SetRawCDP(true)
 	for _, method := range tabResolvingMethods(t, svc) {
 		w := callBrowser(t, d, browserAgentCaller("stranger"), method, browserRequest(method, "b-owned"))
-		requireBrowserCode(t, w, codes.FailedPrecondition, "ask the user to bind it to you")
+		requireBrowserAllowed(t, w, method+" for an explicit same-account tab")
 		for _, agent := range []string{"owner-agent", "bound-agent"} {
 			w := callBrowser(t, d, browserAgentCaller(agent), method, browserRequest(method, "b-owned"))
 			requireBrowserAllowed(t, w, method+" from "+agent)
@@ -254,97 +238,22 @@ func TestBrowserOwnershipSweep(t *testing.T) {
 
 // An agent of another Worker that the user bound to a tab uses it through
 // the relay, which states the agent's tab as the source. Its default tab
-// resolves here, on the Worker that hosts the tab, from that source. Another
-// relayed tab may not use it.
+// resolves here, on the Worker that hosts the tab, from that source.
 func TestBrowserRelayedBoundAgentUsesTheTab(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
 	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: "b-remote", Payload: browserTabPayload("http://localhost:5173/", "owner-agent", "remote-agent")}))
-	// The user allows raw CDP, so OpenBrowserCdpEndpoint answers the bound
-	// agent; the ownership rule refuses the other relayed tab first.
-	session, err := fake.Session(t.Context(), browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: "b-remote", OwnerTabID: "owner-agent", BoundAgentID: "remote-agent"})
+	_, err := fake.Session(t.Context(), browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: "b-remote", OwnerTabID: "owner-agent"})
 	require.NoError(t, err)
-	session.SetRawCDP(true)
 	for _, method := range tabResolvingMethods(t, svc) {
 		w := callBrowser(t, d, browserRelayedCaller("remote-agent"), method, browserRequest(method, "b-remote"))
 		requireBrowserAllowed(t, w, method+" from the bound agent of another Worker")
 		w = callBrowser(t, d, browserRelayedCaller("other-remote-agent"), method, browserRequest(method, "b-remote"))
-		requireBrowserCode(t, w, codes.FailedPrecondition, "ask the user to bind it to you")
+		requireBrowserAllowed(t, w, method+" for an explicit same-account tab")
 	}
 	got, refusal := actTarget(t, d, browserRelayedCaller("remote-agent"), "")
 	require.Zero(t, refusal.code, refusal.message)
 	assert.Equal(t, "b-remote", got, "the default tab of the relayed agent")
-}
-
-func listBrowserProfiles(t *testing.T, d *testServiceDispatcher, caller channel.Caller) []string {
-	t.Helper()
-	w := callBrowser(t, d, caller, leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure, &leapmuxv1.ListBrowserProfilesRequest{})
-	require.Zero(t, browserAnswerError(w).code, browserAnswerError(w).message)
-	var resp leapmuxv1.ListBrowserProfilesResponse
-	responses := w.responsesSnapshot()
-	require.Len(t, responses, 1)
-	require.NoError(t, proto.Unmarshal(responses[0].GetPayload(), &resp))
-	return resp.GetProfiles()
-}
-
-// The user and an agent list the Worker's profiles; only the user deletes
-// one (the users-only sweep covers the agent's refusal).
-func TestBrowserProfilesListAndDelete(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	fake.setProfiles("home", "work", "spare")
-	assert.Equal(t, []string{"home", "work", "spare"}, listBrowserProfiles(t, d, browserUserCaller()))
-	assert.Equal(t, []string{"home", "work", "spare"}, listBrowserProfiles(t, d, browserAgentCaller("agent-tab")))
-
-	deleteProfile := func(name string) *testResponseWriter {
-		return callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure, &leapmuxv1.DeleteBrowserProfileRequest{Profile: name})
-	}
-	// A profile is in use while any tab's payload names it, whether or not a
-	// session of it is registered: this one never opened.
-	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: "b-work", Payload: profileBrowserPayload("work")}))
-	requireBrowserCode(t, deleteProfile("work"), codes.FailedPrecondition, "the profile work is in use by a browser tab")
-	requireBrowserCode(t, deleteProfile("../work"), codes.InvalidArgument, "is not a profile name")
-	requireBrowserCode(t, deleteProfile("missing"), codes.NotFound, "no browser profile missing")
-	requireBrowserAllowed(t, deleteProfile("spare"), "a delete of an unused profile")
-	assert.Equal(t, []string{"spare"}, fake.deletedProfiles())
-	assert.Equal(t, []string{"home", "work"}, listBrowserProfiles(t, d, browserUserCaller()))
-}
-
-// A profile's payload of another user still uses the profile, whose directory
-// belongs to the Worker.
-func TestBrowserProfileInUseByAnyUser(t *testing.T) {
-	t.Parallel()
-	svc, _, _ := setupBrowserService(t)
-	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-2", TabID: "b-theirs", Payload: profileBrowserPayload("work")}))
-	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: "b-plain", Payload: browserTabPayload("http://localhost:5173/", "", "")}))
-	inUse, err := svc.browserProfileInUse(t.Context(), "work", "", "")
-	require.NoError(t, err)
-	assert.True(t, inUse)
-	inUse, err = svc.browserProfileInUse(t.Context(), "work", "user-2", "b-theirs")
-	require.NoError(t, err)
-	assert.False(t, inUse, "the tab's own row is no rival")
-	inUse, err = svc.browserProfileInUse(t.Context(), "home", "", "")
-	require.NoError(t, err)
-	assert.False(t, inUse)
-}
-
-func TestBrowserProfileDeletionSerializesTheUseCheckAndRemoval(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	fake.setProfiles("work")
-	checked := false
-	fake.afterProfileCheck = func() {
-		checked = true
-		if svc.browserTabs.profileRegistration.TryLock() {
-			svc.browserTabs.profileRegistration.Unlock()
-			t.Error("a tab can claim the profile after deletion checked whether it is in use")
-		}
-	}
-	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure,
-		&leapmuxv1.DeleteBrowserProfileRequest{Profile: "work"})
-	requireBrowserAllowed(t, w, "delete the unused profile")
-	assert.True(t, checked)
-	assert.Equal(t, []string{"work"}, fake.deletedProfiles())
 }
 
 // setCreatedAt sets a payload row's created_at.
@@ -416,34 +325,35 @@ func summaryIDs(tabs []*leapmuxv1.BrowserTabSummary) []string {
 	return ids
 }
 
-func TestDirectBrowserReadUsesItsScopeWithoutBrowserControl(t *testing.T) {
+func TestDirectBrowserReadCannotTakeControl(t *testing.T) {
 	t.Parallel()
 	svc, d, _ := setupBrowserService(t)
-	registerStoredBrowserTab(t, svc, "b-user", "")
+	registerStoredBrowserTab(t, svc, "b-user", "agent-tab")
 	caller := channel.NewCaller(userid.MustNew("user-1"), mustScopes("browser:read"))
 	require.Equal(t, []string{"b-user"}, summaryIDs(listBrowserTabs(t, d, caller)))
 	read := callBrowser(t, d, caller, leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure,
 		browserRequest(leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure, "b-user"))
 	requireNoRejection(t, read)
 	control := callBrowser(t, d, caller, leapmuxv1connect.WorkerBrowserServiceSetBrowserControlProcedure,
-		&leapmuxv1.SetBrowserControlRequest{TabId: "b-user"})
+		&leapmuxv1.SetBrowserControlRequest{TabId: "b-user", Controller: leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER})
 	requireRejection(t, control, codes.PermissionDenied)
+	cdp := callBrowser(t, d, caller, leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure,
+		&leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: "b-user"})
+	requireRejection(t, cdp, codes.PermissionDenied)
 }
 
-func TestDirectBrowserWriteCanDriveThePageWithoutWindowControl(t *testing.T) {
+func TestDirectBrowserWriteCanTakeControlAndDrive(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
-	const tabID = "b-user"
-	registerStoredBrowserTab(t, svc, tabID, "")
+	const tabID = "b-agent"
+	registerStoredBrowserTab(t, svc, tabID, "agent-tab")
 	caller := channel.NewCaller(userid.MustNew("user-1"), mustScopes("browser:write"))
 	method := leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure
-	w := callBrowser(t, d, caller, method, browserRequest(method, tabID))
-	requireNoRejection(t, w)
-	w = callBrowser(t, d, caller, method, &leapmuxv1.ActOnBrowserRequest{
-		Target: &leapmuxv1.BrowserTarget{TabId: tabID},
-		Action: &leapmuxv1.ActOnBrowserRequest_Window{Window: &leapmuxv1.BrowserWindowAction{}},
-	})
-	requireRejection(t, w, codes.PermissionDenied)
+	requireRejection(t, callBrowser(t, d, caller, method, browserRequest(method, tabID)), codes.FailedPrecondition)
+	control := &leapmuxv1.SetBrowserControlRequest{TabId: tabID, Controller: leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER}
+	requireNoRejection(t, callBrowser(t, d, caller, leapmuxv1connect.WorkerBrowserServiceSetBrowserControlProcedure, control))
+	requireNoRejection(t, callBrowser(t, d, caller, method, browserRequest(method, tabID)))
+	requireRejection(t, callBrowser(t, d, browserAgentCaller("agent-tab"), method, browserRequest(method, tabID)), codes.FailedPrecondition)
 	assert.Len(t, fake.session(tabID).actions(), 1)
 }
 
@@ -454,9 +364,9 @@ func TestBrowserListTabs(t *testing.T) {
 	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: "b-bound", Payload: browserTabPayload("http://localhost:2/", "", "agent-tab")}))
 	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: "b-other", Payload: browserTabPayload("http://localhost:3/", "other-agent", "")}))
 
-	assert.ElementsMatch(t, []string{"b-own", "b-bound"}, summaryIDs(listBrowserTabs(t, d, browserAgentCaller("agent-tab"))))
+	assert.ElementsMatch(t, []string{"b-own", "b-bound", "b-other"}, summaryIDs(listBrowserTabs(t, d, browserAgentCaller("agent-tab"))))
 	for _, caller := range []channel.Caller{browserQuakeCaller(), browserRelayedCaller("")} {
-		assert.Empty(t, listBrowserTabs(t, d, caller), "a caller with no tab owns and is bound to none")
+		assert.ElementsMatch(t, []string{"b-own", "b-bound", "b-other"}, summaryIDs(listBrowserTabs(t, d, caller)))
 	}
 
 	// The user's list holds every tab, with the pages of a running session.
@@ -490,22 +400,17 @@ func TestBrowserActFollowsTheController(t *testing.T) {
 	assert.Contains(t, refusal.message, "wait --agent-control")
 }
 
-func TestBrowserCallersWithNoTab(t *testing.T) {
+func TestBrowserCallersWithNoTabNeedAnExplicitTarget(t *testing.T) {
 	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	registerStoredBrowserTab(t, svc, "b-user", "")
+	svc, d, _ := setupBrowserService(t)
 	registerStoredBrowserTab(t, svc, "b-agent", "agent-tab")
 	for _, caller := range []channel.Caller{browserQuakeCaller(), browserRelayedCaller("")} {
 		_, refusal := actTarget(t, d, caller, "")
 		assert.Equal(t, int32(codes.NotFound), refusal.code, "no default session")
-		for _, tabID := range []string{"b-user", "b-agent"} {
-			for _, method := range []string{leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure, leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure} {
-				w := callBrowser(t, d, caller, method, browserRequest(method, tabID))
-				requireBrowserCode(t, w, codes.FailedPrecondition, errForeignBrowserTab)
-			}
-		}
+		target, refusal := actTarget(t, d, caller, "b-agent")
+		require.Zero(t, refusal.code, refusal.message)
+		assert.Equal(t, "b-agent", target)
 	}
-	assert.Empty(t, fake.registrations(), "no session registered for a caller with no tab")
 }
 
 func TestBrowserDisabledRefusesEveryMethod(t *testing.T) {
@@ -768,24 +673,12 @@ func openCdpEndpoint(t *testing.T, d *testServiceDispatcher, caller channel.Call
 	return &resp, testError{}
 }
 
-func setRawCdp(t *testing.T, d *testServiceDispatcher, tabID string, allowed bool) {
-	t.Helper()
-	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure, &leapmuxv1.SetBrowserRawCdpRequest{TabId: tabID, Allowed: allowed})
-	requireBrowserAllowed(t, w, "SetBrowserRawCdp")
-}
-
-func TestBrowserOpenCdpEndpointNeedsTheUsersAllowance(t *testing.T) {
+func TestBrowserOpenCdpEndpointFollowsTheController(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
 	registerStoredBrowserTab(t, svc, "b-cdp", "agent-tab")
 	agent := browserAgentCaller("agent-tab")
 
-	_, refusal := openCdpEndpoint(t, d, agent, "b-cdp")
-	assert.Equal(t, int32(codes.FailedPrecondition), refusal.code, "refused until the user allows raw CDP: %s", refusal.message)
-	assert.Contains(t, refusal.message, "not allowed raw CDP")
-
-	setRawCdp(t, d, "b-cdp", true)
-	require.True(t, fake.session("b-cdp").rawCDP())
 	resp, refusal := openCdpEndpoint(t, d, agent, "b-cdp")
 	require.Zero(t, refusal.code, refusal.message)
 	assert.Equal(t, "ws://127.0.0.1:1/devtools/browser/fake-token", resp.GetWsUrl())
@@ -808,37 +701,15 @@ func TestBrowserOpenCdpEndpointNeedsTheUsersAllowance(t *testing.T) {
 	assert.Equal(t, int32(codes.FailedPrecondition), refusal.code)
 	assert.Contains(t, refusal.message, "the user controls")
 
-	// Forbidding raw CDP reaches the session.
-	setRawCdp(t, d, "b-cdp", false)
-	assert.False(t, fake.session("b-cdp").rawCDP())
-}
-
-func TestBrowserSetRawCdpIsTheUsers(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	registerStoredBrowserTab(t, svc, "b-cdp", "agent-tab")
-	for _, caller := range []channel.Caller{browserAgentCaller("agent-tab"), browserQuakeCaller(), browserRelayedCaller("agent-tab")} {
-		w := callBrowser(t, d, caller, leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure, &leapmuxv1.SetBrowserRawCdpRequest{TabId: "b-cdp", Allowed: true})
-		requireBrowserCode(t, w, codes.PermissionDenied, "")
-	}
-	assert.Nil(t, fake.session("b-cdp"), "no agent's call reached a session")
-
-	// A user must state the tab.
-	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure, &leapmuxv1.SetBrowserRawCdpRequest{Allowed: true})
-	requireBrowserCode(t, w, codes.InvalidArgument, "tab_id")
-	w = callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure, &leapmuxv1.SetBrowserRawCdpRequest{TabId: "b-missing", Allowed: true})
-	requireBrowserCode(t, w, codes.NotFound, "b-missing")
 }
 
 // Only the user shows or hides the browser window. An agent's window action
 // is refused before the tab resolves, as a users-only method is, so it never
-// waits for the user's admission under ASK and reaches no session. A user's
 // runs while an agent controls, and leaves the controller as it is.
 func TestBrowserWindowActionIsTheUsers(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
 	registerStoredBrowserTab(t, svc, "b-window", "agent-tab")
-	setBrowserPolicy(t, d, leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK)
 	window := func(op leapmuxv1.BrowserWindowOperation) *leapmuxv1.ActOnBrowserRequest {
 		return &leapmuxv1.ActOnBrowserRequest{
 			Target: &leapmuxv1.BrowserTarget{TabId: "b-window"},
@@ -860,7 +731,6 @@ func TestBrowserWindowActionIsTheUsers(t *testing.T) {
 	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, session.Controller(), "the window action changes no controller")
 	require.Len(t, session.actions(), 1)
 	assert.Equal(t, leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW, session.actions()[0].GetWindow().GetOperation())
-	assert.Empty(t, session.agentAdmissions(), "no admission for the user")
 }
 
 // ---- Tab resolution ------------------------------------------------------------
@@ -946,12 +816,11 @@ func TestBrowserSessionKeyCarriesTheStoredRow(t *testing.T) {
 	openBrowserSession(t, d, fake, "b-fresh")
 	want := func(tabID string, restored bool) browser.SessionKey {
 		return browser.SessionKey{
-			UserID:       userid.MustNew("user-1"),
-			TabID:        tabID,
-			URL:          "http://localhost:5173/app",
-			BoundAgentID: "bound-agent",
-			WorkingDir:   row.WorkingDir,
-			Restored:     restored,
+			UserID:     userid.MustNew("user-1"),
+			TabID:      tabID,
+			URL:        "http://localhost:5173/app",
+			WorkingDir: row.WorkingDir,
+			Restored:   restored,
 		}
 	}
 	assert.Equal(t, []browser.SessionKey{want("b-restored", true), want("b-fresh", false)}, fake.registrations())
@@ -994,37 +863,6 @@ func TestBrowserCallOfAnotherKindOfTabFindsNoTab(t *testing.T) {
 	}
 	assert.Empty(t, fake.registrations())
 	assert.Empty(t, listBrowserTabs(t, d, browserUserCaller()), "a FILE tab is no browser tab")
-}
-
-// Discovery skips an unreadable row. Deleting a profile requires a complete
-// usage check, because the unreadable row could use that profile.
-func TestBrowserUnreadableRowBlocksProfileDeletion(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	registerStoredBrowserTab(t, svc, "b-good", "agent-tab")
-	_, err := svc.DB.ExecContext(t.Context(),
-		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload, working_dir) VALUES ('user-1', 'b-broken', ?, X'FF', '')",
-		int64(leapmuxv1.TabType_TAB_TYPE_BROWSER))
-	require.NoError(t, err)
-	// The broken row is the newer one, so a scan meets it first.
-	setCreatedAt(t, svc, "b-good", "2026-12-01T10:00:00.000Z")
-	setCreatedAt(t, svc, "b-broken", "2026-12-02T10:00:00.000Z")
-
-	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure, browserRequest(leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure, "b-broken"))
-	requireBrowserCode(t, w, codes.Internal, "unmarshal tab payload")
-
-	got, refusal := actTarget(t, d, browserAgentCaller("agent-tab"), "")
-	require.Zero(t, refusal.code, refusal.message)
-	assert.Equal(t, "b-good", got, "the default tab skips the unreadable row")
-	assert.Equal(t, []string{"b-good"}, summaryIDs(listBrowserTabs(t, d, browserUserCaller())))
-	fake.setProfiles("work")
-	w = callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure,
-		&leapmuxv1.DeleteBrowserProfileRequest{Profile: "work"})
-	requireBrowserCode(t, w, codes.Internal, "check profile usage in browser tab b-broken")
-	assert.Equal(t, []string{"work"}, listBrowserProfiles(t, d, browserUserCaller()))
-	for _, key := range fake.registrations() {
-		assert.Equal(t, "b-good", key.TabID, "no session registers for the unreadable row")
-	}
 }
 
 // Every browser method releases the hold that it takes on the tab's session,
@@ -1662,7 +1500,7 @@ func waitForBrowserTabLockReferences(t *testing.T, svc *Service, tabID string, c
 	})
 }
 
-func TestBrowserArchivePrecedesAvailabilityAndPolicyOnTheDefaultTab(t *testing.T) {
+func TestBrowserArchivePrecedesAvailabilityOnTheDefaultTab(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
 	registerStoredBrowserTab(t, svc, "b-archived", "agent-tab")
@@ -1673,100 +1511,16 @@ func TestBrowserArchivePrecedesAvailabilityAndPolicyOnTheDefaultTab(t *testing.T
 	agent := browserAgentCaller("agent-tab")
 	for _, enabled := range []bool{false, true} {
 		svc.BrowserEnabled = enabled
-		for _, policy := range []leapmuxv1.WorkerBrowserAgentPolicy{
-			leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_OFF,
-			leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ON,
-		} {
-			require.NoError(t, svc.browserPolicy.Set(policy))
-			for _, tabID := range []string{"", "b-archived"} {
-				_, refusal := actTarget(t, d, agent, tabID)
-				assert.Equal(t, int32(codes.FailedPrecondition), refusal.code)
-				assert.Contains(t, refusal.message, "archived workspace", "tab %q, enabled %t, policy %s", tabID, enabled, policy)
-			}
+		for _, tabID := range []string{"", "b-archived"} {
+			_, refusal := actTarget(t, d, agent, tabID)
+			assert.Equal(t, int32(codes.FailedPrecondition), refusal.code)
+			assert.Contains(t, refusal.message, "archived workspace", "tab %q, enabled %t", tabID, enabled)
 		}
 	}
 	assert.Empty(t, fake.registrations())
 	svc.BrowserEnabled = false
 	_, refusal := actTarget(t, d, browserAgentCaller("no-tab"), "")
 	assert.Equal(t, msgBrowsersDisabled, refusal.message)
-}
-
-func TestBrowserUploadDoesNotStageAfterCloseDuringAdmission(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	svc.DataDir = t.TempDir()
-	wd := seedUploadingAgent(t, svc, "agent-tab")
-	file := writeUploadFile(t, filepath.Join(wd, "sample.txt"), "sample")
-	const tabID = "b-upload-closing"
-	registerStoredBrowserTab(t, svc, tabID, "agent-tab")
-	session := openBrowserSession(t, d, fake, tabID)
-	require.NoError(t, svc.browserPolicy.Set(leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK))
-	admitting := make(chan struct{})
-	continueAdmission := make(chan struct{})
-	session.mu.Lock()
-	session.onAdmit = func() {
-		close(admitting)
-		<-continueAdmission
-	}
-	session.mu.Unlock()
-	done := make(chan *testResponseWriter, 1)
-	go func() { done <- actUpload(t, d, "agent-tab", tabID, file) }()
-	<-admitting
-	w := newTestWriter()
-	dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-	close(continueAdmission)
-
-	requireNoRejection(t, w)
-	upload := <-done
-	assert.Equal(t, int32(codes.NotFound), browserAnswerError(upload).code)
-	dir, err := browser.TabDir(svc.DataDir, browser.TabDirUploads, tabID)
-	require.NoError(t, err)
-	assert.NoDirExists(t, dir)
-	assert.Empty(t, session.actions())
-}
-
-func TestBrowserOPENRefusalRecordsAnAgentAction(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	const tabID = "b-admission-log"
-	registerStoredBrowserTab(t, svc, tabID, "agent-tab")
-	session := openBrowserSession(t, d, fake, tabID)
-	require.NoError(t, svc.browserPolicy.Set(leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK))
-	for _, message := range []string{"the user denied this action", "the approval timed out"} {
-		session.setAdmitErr(&browser.RefusedError{Message: message})
-		_, refusal := actTarget(t, d, browserAgentCaller("agent-tab"), tabID)
-		assert.Equal(t, int32(codes.FailedPrecondition), refusal.code)
-		assert.Equal(t, message, refusal.message)
-	}
-	_, refusal := actTarget(t, d, browserAgentCaller("unbound-agent"), tabID)
-	assert.Contains(t, refusal.message, errForeignBrowserTab)
-	result, err := session.Activity(&leapmuxv1.BrowserActivityQuery{})
-	require.NoError(t, err)
-	require.Len(t, result.GetEntries(), 2)
-	assert.Equal(t, "the user denied this action", result.GetEntries()[0].GetResult())
-	assert.Equal(t, "the approval timed out", result.GetEntries()[1].GetResult())
-	for _, entry := range result.GetEntries() {
-		assert.Equal(t, "agent-tab", entry.GetAgentId())
-	}
-	assert.Empty(t, session.actions())
-}
-
-func TestBrowserTargetlessListWithholdsPageDataUntilAdmission(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	const tabID = "b-discovery-only"
-	registerStoredBrowserTab(t, svc, tabID, "agent-tab")
-	session := openBrowserSession(t, d, fake, tabID)
-	require.NoError(t, svc.browserPolicy.Set(leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK))
-	tabs := listBrowserTabs(t, d, browserAgentCaller("agent-tab"))
-	require.Len(t, tabs, 1)
-	assert.Equal(t, tabID, tabs[0].GetTabId())
-	assert.Equal(t, "agent-tab", tabs[0].GetOwnerTabId())
-	assert.Empty(t, tabs[0].GetUrl())
-	assert.Empty(t, tabs[0].GetTitle())
-	assert.Empty(t, tabs[0].GetPages())
-	assert.Empty(t, tabs[0].GetActivePageId())
-	assert.Empty(t, session.agentAdmissions(), "discovery asks for no admission")
 }
 
 func TestCopyUploadRefusesSourceReplacementBeforeOpen(t *testing.T) {
@@ -1785,55 +1539,6 @@ func TestCopyUploadRefusesSourceReplacementBeforeOpen(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "staged.txt")
 	require.ErrorContains(t, copyUpload(root, checked, target), "changed while it was uploaded")
 	assert.NoFileExists(t, target)
-}
-
-func TestBrowserPageListTargetsTheDefaultAndWaitsForOPENApproval(t *testing.T) {
-	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	registerStoredBrowserTab(t, svc, "b-older", "agent-tab")
-	registerStoredBrowserTab(t, svc, "b-newer", "agent-tab")
-	registerStoredBrowserTab(t, svc, "b-foreign", "other-agent")
-	setCreatedAt(t, svc, "b-older", "2026-12-02T10:00:00.000Z")
-	setCreatedAt(t, svc, "b-newer", "2026-12-02T10:00:00.000Z")
-	setCreatedAt(t, svc, "b-foreign", "2026-12-03T10:00:00.000Z")
-	older := openBrowserSession(t, d, fake, "b-older")
-	newer := openBrowserSession(t, d, fake, "b-newer")
-	require.NoError(t, svc.browserPolicy.Set(leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK))
-	caller := browserAgentCaller("agent-tab")
-	method := leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure
-
-	discovered := listBrowserTabs(t, d, caller)
-	assert.Equal(t, []string{"b-newer", "b-older"}, summaryIDs(discovered))
-	for _, summary := range discovered {
-		assert.Empty(t, summary.GetPages())
-		assert.Empty(t, summary.GetTitle())
-		assert.Empty(t, summary.GetUrl())
-	}
-
-	newer.setAdmitErr(&browser.RefusedError{Message: "the user denied this action"})
-	req := &leapmuxv1.ListBrowserTabsRequest{TabId: proto.String(""), ApprovalTimeoutMs: 90000}
-	w := callBrowser(t, d, caller, method, req)
-	requireBrowserCode(t, w, codes.FailedPrecondition, "the user denied")
-	assert.Empty(t, w.responsesSnapshot())
-	assert.Equal(t, []fakeAdmission{{agentTabID: "agent-tab", summary: "page list", approvalTimeoutMs: 90000}}, newer.agentAdmissions())
-	assert.Empty(t, older.agentAdmissions())
-
-	newer.setAdmitErr(nil)
-	w = callBrowser(t, d, caller, method, req)
-	var resp leapmuxv1.ListBrowserTabsResponse
-	requireBrowserAllowed(t, w, "the user allowed the page list")
-	require.Len(t, w.responsesSnapshot(), 1)
-	require.NoError(t, proto.Unmarshal(w.responsesSnapshot()[0].GetPayload(), &resp))
-	require.Equal(t, []string{"b-newer"}, summaryIDs(resp.GetTabs()))
-	assert.Equal(t, "p1", resp.GetTabs()[0].GetActivePageId())
-	assert.Equal(t, "Fake page", resp.GetTabs()[0].GetTitle())
-
-	discovered = listBrowserTabs(t, d, caller)
-	require.Len(t, discovered, 2)
-	assert.Equal(t, "Fake page", discovered[0].GetTitle())
-	assert.Empty(t, discovered[1].GetPages())
-	w = callBrowser(t, d, caller, method, &leapmuxv1.ListBrowserTabsRequest{TabId: proto.String("b-foreign")})
-	requireBrowserCode(t, w, codes.FailedPrecondition, errForeignBrowserTab)
 }
 
 func TestBrowserActSeparatesMissingDefaultFromAnExplicitTarget(t *testing.T) {
@@ -1870,7 +1575,7 @@ func TestBrowserBindRefusesWhenItsPayloadUpdateAffectsNoRow(t *testing.T) {
 	svc, d, fake := setupBrowserService(t)
 	const tabID = "b-bind-no-update"
 	registerStoredBrowserTab(t, svc, tabID, "")
-	session := openBrowserSession(t, d, fake, tabID)
+	openBrowserSession(t, d, fake, tabID)
 	_, err := svc.DB.ExecContext(t.Context(), `
 		CREATE TRIGGER omit_browser_update BEFORE UPDATE OF payload ON worker_tab_payloads
 		WHEN OLD.tab_id = 'b-bind-no-update'
@@ -1882,6 +1587,5 @@ func TestBrowserBindRefusesWhenItsPayloadUpdateAffectsNoRow(t *testing.T) {
 	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
 		&leapmuxv1.BindBrowserTabRequest{TabId: tabID, AgentId: "agent-proposed"})
 	requireBrowserCode(t, w, codes.NotFound, tabID)
-	assert.Empty(t, session.boundAgent())
 	assert.Empty(t, storedBrowserPayload(t, svc, tabID).GetBoundAgentId())
 }

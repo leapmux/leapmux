@@ -134,12 +134,8 @@ type networkEntry struct {
 	requestHeaders  map[string]string
 	responseHeaders map[string]string
 	hasPostData     bool
-	// withheld is true for a request that the page sent while the user
-	// controlled the tab, or just after a hand-back: an agent reads no body
-	// and no header value of it.
-	withheld bool
-	started  float64
-	finished bool
+	started         float64
+	finished        bool
 }
 
 func newPage(s *Session, proc *browserProcess, number int, targetID target.ID, sessionID string) *Page {
@@ -511,7 +507,6 @@ func (p *Page) frameNavigated(sessionID string, frame *cdp.Frame, restored bool)
 		p.mainFrameID = frame.ID
 		p.navigations++
 		p.recordCommittedURLLocked(frame.URL + frame.URLFragment)
-		p.s.navigatedSinceHandBack = true
 		p.setDialogLocked(nil)
 		p.chooser = nil
 		p.clearSelectPopupLocked(nil)
@@ -904,7 +899,6 @@ func (p *Page) requestWillBeSent(sessionID string, ev network.EventRequestWillBe
 		sessionID:      sessionID,
 		requestHeaders: headerMap(ev.Request.Headers),
 		hasPostData:    ev.Request.HasPostData,
-		withheld:       p.s.withheldLocked(),
 		started:        float64(ev.Timestamp),
 	}
 	p.requests[ev.RequestID] = entry

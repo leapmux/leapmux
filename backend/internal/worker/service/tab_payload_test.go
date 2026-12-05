@@ -3,7 +3,6 @@ package service_test
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -462,29 +461,6 @@ func TestTabPayload_BrowserArm(t *testing.T) {
 		require.Error(t, err, url)
 	}
 	_, err := store.Get(ctx, "user-1", "browser-bad")
-	assert.ErrorIs(t, err, service.ErrTabPayloadNotFound)
-}
-
-// TestTabPayload_BrowserProfileName pins the profile rule of a BROWSER
-// payload: a name that matches the pattern is stored, and every other name is
-// refused, before it can reach a path, also when the payload has no caller.
-func TestTabPayload_BrowserProfileName(t *testing.T) {
-	t.Parallel()
-
-	store, _, _ := newTabPayloadTestStore(t)
-	ctx := context.Background()
-	withProfile := func(profile string) *leapmuxv1.TabPayload {
-		return &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: "about:blank", Profile: profile}}}
-	}
-	for i, profile := range []string{"a", "work-2", strings.Repeat("a", 32)} {
-		tabID := fmt.Sprintf("browser-profile-%d", i)
-		require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: withProfile(profile)}), profile)
-	}
-	for _, profile := range []string{"A/b", "..", "-a", "Work", strings.Repeat("a", 33)} {
-		err := store.Register(ctx, service.RegisterTabPayloadParams{UserID: "user-1", TabID: "browser-profile-bad", Payload: withProfile(profile)})
-		require.ErrorContains(t, err, "is not a profile name", profile)
-	}
-	_, err := store.Get(ctx, "user-1", "browser-profile-bad")
 	assert.ErrorIs(t, err, service.ErrTabPayloadNotFound)
 }
 

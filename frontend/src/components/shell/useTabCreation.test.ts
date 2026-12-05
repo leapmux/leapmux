@@ -339,7 +339,6 @@ function openKind(s: ReturnType<typeof setup>, kind: CreationKind, callbacks: Pa
               ownerTabId: '',
               boundAgentId: '',
               networkWorkerId: '',
-              profile: '',
             },
           },
         },

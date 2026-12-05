@@ -8,9 +8,17 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { BROWSER_ACTIVITY_MAX_ENTRIES } from '~/generated/contracts/browser-activity'
 import { formatErrorMessage } from '~/lib/errors'
 import { errorText } from '~/styles/shared.css'
-import { hostOfOrigin } from './BrowserApprovalBanner'
 import * as styles from './BrowserPane.css'
 import { formatPlayerTime } from './BrowserRecordingPlayer'
+
+function hostOfOrigin(origin: string): string {
+  try {
+    return new URL(origin).host || origin
+  }
+  catch {
+    return origin
+  }
+}
 
 /** The result of an action that succeeded, as the Worker states it. */
 const RESULT_OK = 'ok'

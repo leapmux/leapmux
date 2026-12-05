@@ -9,7 +9,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
-// The activity log records an agent's actions and approval outcomes. The
+// The activity log records an agent's actions and outcomes. The
 // session keeps the newest entries until its tab closes or the Worker stops.
 
 const (
@@ -109,48 +109,6 @@ func (s *Session) appendActivityLocked(entry *leapmuxv1.BrowserActivityEntry) {
 	entry.Element = activityExcerpt(entry.Element)
 	entry.Result = activityExcerpt(entry.Result)
 	entry.Seq = s.activity.add(entry)
-}
-
-// logApprovalLocked appends the outcome in the same state change that
-// removed the approval from the waiting list.
-func (s *Session) logApprovalLocked(approval *leapmuxv1.BrowserApproval, outcome approvalOutcome) {
-	kind := strings.TrimPrefix(approval.GetKind().String(), "BROWSER_APPROVAL_KIND_")
-	entry := &leapmuxv1.BrowserActivityEntry{
-		TimeUnixMs: s.m.clock.Now().UnixMilli(),
-		AgentId:    approval.GetAgentId(),
-		Verb:       "approve " + strings.ToLower(strings.ReplaceAll(kind, "_", " ")),
-		Origin:     urlOrigin(approval.GetOrigin()),
-		Result:     "allowed once",
-	}
-	if err := outcome.refusal(); err != nil {
-		entry.Result = err.Error()
-	} else if outcome.decision == leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ORIGIN {
-		entry.Result = "allowed for this tab"
-	}
-	s.appendActivityLocked(entry)
-}
-
-// recordActivityFrameOrigins records distinct frame origins in target order.
-// A drag across origins lists the source origin before the destination.
-func recordActivityFrameOrigins(entry *leapmuxv1.BrowserActivityEntry, frames []reachedFrame) {
-	if entry == nil || len(frames) == 0 {
-		return
-	}
-	origins := make([]string, 0, len(frames))
-	seen := make(map[string]bool, len(frames))
-	for _, f := range frames {
-		origin := urlOrigin(f.origin)
-		if !seen[origin] {
-			seen[origin] = true
-			origins = append(origins, origin)
-		}
-	}
-	if len(origins) > 1 {
-		for i := range origins {
-			origins[i] = siteText(origins[i])
-		}
-	}
-	entry.Origin = strings.Join(origins, ", ")
 }
 
 // activityExcerpt keeps a valid UTF-8 prefix and flags omitted text.
@@ -292,52 +250,6 @@ func ActionVerb(req *leapmuxv1.ActOnBrowserRequest) string {
 		return "window " + strings.ToLower(strings.TrimPrefix(a.Window.GetOperation().String(), "BROWSER_WINDOW_OPERATION_"))
 	default:
 		return "unknown"
-	}
-}
-
-// inspectReadVerbs are the CLI commands of the read fields.
-var inspectReadVerbs = map[leapmuxv1.BrowserReadField]string{
-	leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_TEXT:      "get text",
-	leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE:     "get value",
-	leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE: "get attr",
-	leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_BOX:       "get box",
-	leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_SELECTION: "get selection",
-	leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VISIBLE:   "is visible",
-	leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ENABLED:   "is enabled",
-	leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_CHECKED:   "is checked",
-}
-
-// InspectVerb is the CLI command of a read of a page, such as "snapshot" or
-// "get text": what an OPEN approval shows the user as the waiting call.
-func InspectVerb(req *leapmuxv1.InspectBrowserRequest) string {
-	switch q := req.GetQuery().(type) {
-	case *leapmuxv1.InspectBrowserRequest_Snapshot:
-		return "snapshot"
-	case *leapmuxv1.InspectBrowserRequest_Find:
-		return "find"
-	case *leapmuxv1.InspectBrowserRequest_Screenshot:
-		return "screenshot"
-	case *leapmuxv1.InspectBrowserRequest_Console:
-		return "console"
-	case *leapmuxv1.InspectBrowserRequest_NetworkList:
-		return "network list"
-	case *leapmuxv1.InspectBrowserRequest_NetworkGet:
-		return "network show"
-	case *leapmuxv1.InspectBrowserRequest_Read:
-		if verb, ok := inspectReadVerbs[q.Read.GetField()]; ok {
-			return verb
-		}
-		return "get"
-	case *leapmuxv1.InspectBrowserRequest_Picks:
-		return "picks"
-	case *leapmuxv1.InspectBrowserRequest_Activity:
-		return "log"
-	case *leapmuxv1.InspectBrowserRequest_Downloads:
-		return "downloads"
-	case *leapmuxv1.InspectBrowserRequest_Recordings:
-		return "record list"
-	default:
-		return "read the page"
 	}
 }
 

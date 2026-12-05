@@ -115,7 +115,7 @@ describe('BrowserStatusView', () => {
 
   it('offers to start a stopped browser again', () => {
     const props = renderStatus({ status: BrowserSessionStatus.SUSPENDED, statusMessage: '' })
-    expect(screen.getByTestId('browser-status-suspended')).toHaveTextContent('The browser stopped.')
+    expect(screen.getByTestId('browser-status-suspended')).toHaveTextContent('Restart the browser to reopen its last page. Sign-ins were lost.')
     fireEvent.click(screen.getByTestId('browser-start-again'))
     expect(props.onStartAgain).toHaveBeenCalledOnce()
   })
@@ -204,19 +204,9 @@ describe('BrowserStatusView', () => {
 
   it('shows the restart notice, and its button dismisses it', () => {
     const props = renderStatus({ restartNotice: restart })
-    expect(screen.getByTestId('browser-restart-notice')).toHaveTextContent('The browser restarted, so this page was reloaded. Sign-ins were lost.')
+    expect(screen.getByTestId('browser-restart-notice')).toHaveTextContent('The browser restarted and reloaded this page. Sign-ins were lost.')
     fireEvent.click(screen.getByTestId('browser-restart-notice-dismiss'))
     expect(props.onDismissRestartNotice).toHaveBeenCalledOnce()
-  })
-
-  it('describes a profile restart without claiming its sign-ins were lost', () => {
-    renderStatus({
-      restartNotice: create(BrowserRestartSchema, { id: 'persistent' }),
-      persistentProfile: true,
-    })
-    const notice = screen.getByTestId('browser-restart-notice')
-    expect(notice).toHaveTextContent('The browser restarted, so this page was reloaded.')
-    expect(notice).not.toHaveTextContent('Sign-ins were lost.')
   })
 
   it('dismisses the restart notice by itself after 8 s', () => {

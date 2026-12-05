@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { finishVideoPointerCapture, installVideoPointerCapture, readVideoPointerPosition, samplePointerFrames, setVideoPointerGliding, writePointerOverlay } from './siteVideoPointer'
+import { DEFAULT_POINTER_GLIDE_MS, finishVideoPointerCapture, installVideoPointerCapture, POINTER_PIXELS_PER_MS, readVideoPointerPosition, samplePointerFrames, setVideoPointerGliding, writePointerOverlay } from './siteVideoPointer'
 
 const execFileAsync = promisify(execFile)
 
@@ -51,10 +51,9 @@ export const DEFAULT_ZOOM_TRANSITION_MS = 550
  * target before the pointer moves or clicks.
  */
 export const DEFAULT_ZOOM_SETTLE_MS = 350
-/** Default pointer glide duration for moves, hovers, and clicks. */
-export const DEFAULT_POINTER_GLIDE_MS = 300
 /** Default pause after the pointer lands on a target and before clicking. */
 export const DEFAULT_PRE_CLICK_PAUSE_MS = 100
+const MIN_POINTER_GLIDE_MS = 120
 
 export interface ZoomOptions {
   /** Margin in CSS pixels around the target box (default: 56). */
@@ -137,6 +136,40 @@ export interface RecorderOptions {
 interface CapturedFrame {
   path: string
   tMs: number
+}
+
+interface VideoWaitCut {
+  startMs: number
+  endMs: number
+}
+
+/** Map capture time to playback time after removing sequential waits. */
+export function retimeAfterWaitCuts(tMs: number, cuts: readonly VideoWaitCut[]): number {
+  let removedMs = 0
+  for (const cut of cuts) {
+    if (tMs < cut.startMs)
+      break
+    if (tMs <= cut.endMs)
+      return cut.startMs - removedMs
+    removedMs += cut.endMs - cut.startMs
+  }
+  return tMs - removedMs
+}
+
+/** At a cut, keep the most recent screen so the next action sees the ready UI. */
+export function retimeCapturedFrames(frames: readonly CapturedFrame[], cuts: readonly VideoWaitCut[]): CapturedFrame[] {
+  const playback: CapturedFrame[] = []
+  for (const frame of frames) {
+    const next = {
+      path: frame.path,
+      tMs: retimeAfterWaitCuts(frame.tMs, cuts),
+    }
+    if (playback.at(-1)?.tMs === next.tMs)
+      playback[playback.length - 1] = next
+    else
+      playback.push(next)
+  }
+  return playback
 }
 
 export interface ZoompanExpressions {
@@ -574,6 +607,8 @@ export class SiteVideoRecorder {
   private readonly startPerfMs: number
   private readonly frames: CapturedFrame[] = []
   private readonly keyframes: CameraKeyframe[] = []
+  private readonly waitCuts: VideoWaitCut[] = []
+  private readonly initialPointer: { x: number, y: number }
   private currentCamera: CameraFrame
   private writeQueue: Promise<void> = Promise.resolve()
   private stopped = false
@@ -601,6 +636,7 @@ export class SiteVideoRecorder {
     this.startPerfMs = startPerfMs
     this.currentCamera = fullCameraFrame(options.viewport)
     this.keyframes.push({ tMs: 0, frame: this.currentCamera })
+    this.initialPointer = options.initialPointer
     this.pointerX = options.initialPointer.x
     this.pointerY = options.initialPointer.y
   }
@@ -623,9 +659,8 @@ export class SiteVideoRecorder {
 
     mkdirSync(options.workDir, { recursive: true })
     if (showCursor) {
-      await installVideoPointerCapture(page)
-      if (options.initialPointer)
-        await page.mouse.move(initialPointer.x, initialPointer.y)
+      await page.mouse.move(initialPointer.x, initialPointer.y)
+      await installVideoPointerCapture(page, initialPointer)
     }
 
     const cdp = await page.context().newCDPSession(page)
@@ -686,6 +721,16 @@ export class SiteVideoRecorder {
       await this.page.waitForTimeout(ms)
   }
 
+  /** Keep the beginning and end of a passive wait in the clip. */
+  async shortenWait<T>(keepMs: number, waitForReady: () => Promise<T>): Promise<T> {
+    const startMs = this.nowMs()
+    const result = await waitForReady()
+    const endMs = this.nowMs()
+    if (endMs - startMs > keepMs)
+      this.waitCuts.push({ startMs: startMs + keepMs / 2, endMs: endMs - keepMs / 2 })
+    return result
+  }
+
   /** Capture an explicit lossless PNG snapshot at the current timestamp. */
   async captureFrame(): Promise<void> {
     if (this.stopped)
@@ -725,20 +770,22 @@ export class SiteVideoRecorder {
   async movePointer(x: number, y: number, steps = 14, durationMs = DEFAULT_POINTER_GLIDE_MS): Promise<void> {
     const startX = this.pointerX
     const startY = this.pointerY
+    const distance = Math.hypot(x - startX, y - startY)
+    if (distance === 0)
+      return
     const count = Math.max(1, steps)
-    const stepDelay = durationMs / count
+    const stepDelay = Math.max(MIN_POINTER_GLIDE_MS, durationMs, distance / POINTER_PIXELS_PER_MS) / count
     if (this.showCursor)
       await setVideoPointerGliding(this.page, true)
     try {
       for (let i = 1; i <= count; i++) {
+        await this.wait(stepDelay)
         const s = smoothstep(i / count)
         const nx = startX + (x - startX) * s
         const ny = startY + (y - startY) * s
         await this.page.mouse.move(nx, ny)
         this.pointerX = nx
         this.pointerY = ny
-        if (stepDelay >= 8)
-          await this.wait(Math.round(stepDelay))
       }
     }
     finally {
@@ -749,17 +796,17 @@ export class SiteVideoRecorder {
 
   /** Glide pointer smoothly to the center of `locator` and hover it. */
   async hoverLocator(locator: Locator, durationMs = DEFAULT_POINTER_GLIDE_MS): Promise<void> {
+    // A Playwright trial click dispatches pointer input before it suppresses
+    // the click. Scroll without moving the pointer so the glide starts here.
+    await this.shortenWait(650, () => locator.scrollIntoViewIfNeeded())
     const box = await locator.boundingBox()
-    if (!box || box.width <= 0 || box.height <= 0) {
-      await locator.hover()
-      return
-    }
+    if (!box || box.width <= 0 || box.height <= 0)
+      throw new Error(`Cannot glide to a locator with no visible box: ${locator}`)
     await this.movePointer(box.x + box.width / 2, box.y + box.height / 2, 14, durationMs)
   }
 
   /** Wait for the target to settle, glide to it, then click. */
   async clickLocator(locator: Locator, durationMs = DEFAULT_POINTER_GLIDE_MS): Promise<void> {
-    await locator.click({ trial: true })
     await this.hoverLocator(locator, durationMs)
     await this.wait(DEFAULT_PRE_CLICK_PAUSE_MS)
     await locator.click()
@@ -792,29 +839,44 @@ export class SiteVideoRecorder {
     if (this.stopped)
       throw new Error('SiteVideoRecorder.finish() was already called')
 
+    // The two sides of the loop blend share a cursor position.
+    if (this.showCursor && this.loopCrossfadeMs > 0 && (this.pointerX !== this.initialPointer.x || this.pointerY !== this.initialPointer.y)) {
+      await this.movePointer(this.initialPointer.x, this.initialPointer.y)
+      await this.wait(100)
+    }
     const finalPng = await this.page.screenshot({ type: 'png' })
-    const totalMs = Math.max(100, this.nowMs())
+    const captureMs = Math.max(100, this.nowMs())
     this.stopped = true
 
     await this.cdp.send('Page.stopScreencast').catch(() => {})
     await this.writeQueue
-    await this.recordPngAsync(finalPng, totalMs)
+    await this.recordPngAsync(finalPng, captureMs)
     await this.cdp.detach().catch(() => {})
 
     // Hold the final camera state until the end of the clip.
-    this.keyframes.push({ tMs: totalMs, frame: this.currentCamera })
+    this.keyframes.push({ tMs: captureMs, frame: this.currentCamera })
+    const playbackTime = (tMs: number) => retimeAfterWaitCuts(tMs, this.waitCuts)
+    const totalMs = playbackTime(captureMs)
+    const screenFrames = retimeCapturedFrames(this.frames, this.waitCuts)
+    const cameraFrames = this.keyframes.map(keyframe => ({
+      ...keyframe,
+      tMs: playbackTime(keyframe.tMs),
+    }))
 
     const manifestPath = join(this.workDir, 'concat.txt')
-    writeFileSync(manifestPath, buildConcatManifest(this.frames, totalMs), 'utf8')
+    writeFileSync(manifestPath, buildConcatManifest(screenFrames, totalMs), 'utf8')
 
-    const firstScreenFrame = this.frames[0]!.path
+    const firstScreenFrame = screenFrames[0]!.path
     const events = this.showCursor
       ? await finishVideoPointerCapture(this.page)
       : []
     let pointer: PointerOverlay | undefined
     if (events.length > 0) {
       const startedAt = performance.timeOrigin + this.startPerfMs
-      const recordedEvents = events.map(event => ({ ...event, tMs: event.tMs - startedAt }))
+      const recordedEvents = events.map(event => ({
+        ...event,
+        tMs: playbackTime(event.tMs - startedAt),
+      }))
       const frames = samplePointerFrames(recordedEvents, totalMs, this.fps)
       pointer = writePointerOverlay(this.workDir, frames, this.scaleFactor)
     }
@@ -845,7 +907,7 @@ export class SiteVideoRecorder {
       sourceHeight: this.expectedHeight,
       durationSec: totalMs / 1000,
       loopCrossfadeSec: this.loopCrossfadeMs / 1000,
-      zoompan: buildZoompanExpressions(this.keyframes, this.viewport, this.scaleFactor, this.fps),
+      zoompan: buildZoompanExpressions(cameraFrames, this.viewport, this.scaleFactor, this.fps),
       ...(pointer
         ? { pointer }
         : {}),

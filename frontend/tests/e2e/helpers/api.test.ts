@@ -7,12 +7,10 @@ import { MAX_PAGE_LIMIT } from '~/generated/contracts/pagination'
 import { AdminSettingsService } from '~/generated/proto/leapmux/v1/admin_pb'
 import { AgentProvider, OpenAgentRequestSchema, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AuthService } from '~/generated/proto/leapmux/v1/auth_pb'
-import { WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SystemService } from '~/generated/proto/leapmux/v1/system_pb'
 import { UserService } from '~/generated/proto/leapmux/v1/user_pb'
 import { WorkerManagementService } from '~/generated/proto/leapmux/v1/worker_pb'
-import { WorkerBrowserAgentPolicy, WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { WorkerTabService } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { unitWorkingDir } from '~/test-support/unitWorkingDir'
@@ -24,7 +22,6 @@ import {
   clearSmtpViaAPI,
   closeTestChannels,
   configureBrokenSmtpViaAPI,
-  deleteAllBrowserProfilesViaAPI,
   deleteAllWorkspacesViaAPI,
   deletePasskeyViaAPI,
   deleteWorkspaceViaAPI,
@@ -42,7 +39,6 @@ import {
   logoutViaAPI,
   openAgentViaAPI,
   resetHubSettingsViaAPI,
-  setWorkerBrowserPolicyViaAPI,
   signUpViaAPI,
   sqliteTextLiteral,
   TEST_ADMIN_PASSWORD,
@@ -1443,103 +1439,5 @@ describe('sqliteTextLiteral', () => {
 
   it('refuses a NUL character, which the sqlite3 command line cannot carry', () => {
     expect(() => sqliteTextLiteral('a\0b')).toThrow('NUL')
-  })
-})
-
-describe('setWorkerBrowserPolicyViaAPI', () => {
-  const server = () => ({ hubUrl, adminToken: 'session', workerId: 'worker-a' })
-
-  it.each([
-    { name: 'OFF', policy: WorkerBrowserAgentPolicy.OFF },
-    { name: 'ASK', policy: WorkerBrowserAgentPolicy.ASK },
-    { name: 'ON', policy: WorkerBrowserAgentPolicy.ON },
-  ])('sets the agent policy $name on the Worker through the channel of the admin session', async ({ policy }) => {
-    await setWorkerBrowserPolicyViaAPI(server(), policy)
-
-    expect(createTestChannelManager).toHaveBeenCalledExactlyOnceWith(hubUrl, 'session')
-    expect(callWorker).toHaveBeenCalledExactlyOnceWith('worker-a', WorkerSystemService.method.updateWorkerBrowserPolicy, { agentPolicy: policy })
-  })
-
-  it('refuses UNSPECIFIED before it opens a channel', async () => {
-    await expect(setWorkerBrowserPolicyViaAPI(server(), WorkerBrowserAgentPolicy.UNSPECIFIED)).rejects.toThrow('give OFF, ASK, or ON, not UNSPECIFIED')
-    expect(createTestChannelManager).not.toHaveBeenCalled()
-    expect(callWorker).not.toHaveBeenCalled()
-  })
-
-  it('passes on a refusal of the Worker', async () => {
-    const refusal = new Error('the Worker refused the policy')
-    callWorker.mockRejectedValueOnce(refusal)
-
-    await expect(setWorkerBrowserPolicyViaAPI(server(), WorkerBrowserAgentPolicy.ON)).rejects.toBe(refusal)
-  })
-})
-
-describe('deleteAllBrowserProfilesViaAPI', () => {
-  const server = () => ({ hubUrl, adminToken: 'session', workerId: 'worker-a' })
-
-  /** Answer ListBrowserProfiles with `profiles`, and every other call with nothing. */
-  function profilesAnswer(profiles: string[]) {
-    callWorker.mockImplementation(async (_workerId, method) => method === WorkerBrowserService.method.listBrowserProfiles
-      ? { profiles }
-      : undefined)
-  }
-
-  it('lists the profiles of the Worker, then deletes each one in order', async () => {
-    profilesAnswer(['qa', 'work'])
-
-    await deleteAllBrowserProfilesViaAPI(server())
-
-    expect(createTestChannelManager).toHaveBeenCalledExactlyOnceWith(hubUrl, 'session')
-    expect(callWorker.mock.calls).toEqual([
-      ['worker-a', WorkerBrowserService.method.listBrowserProfiles, {}],
-      [
-        'worker-a',
-        WorkerBrowserService.method.deleteBrowserProfile,
-        { profile: 'qa' },
-      ],
-      [
-        'worker-a',
-        WorkerBrowserService.method.deleteBrowserProfile,
-        { profile: 'work' },
-      ],
-    ])
-  })
-
-  it('deletes nothing for a Worker that has no profile', async () => {
-    profilesAnswer([])
-
-    await deleteAllBrowserProfilesViaAPI(server())
-
-    expect(callWorker.mock.calls.map(call => call[1])).toEqual([WorkerBrowserService.method.listBrowserProfiles])
-  })
-
-  it('deletes every other profile when one delete is refused, and then reports the refusal', async () => {
-    const refusal = new Error('the profile qa is in use')
-    callWorker.mockImplementation(async (_workerId, method, request) => {
-      if (method === WorkerBrowserService.method.listBrowserProfiles) {
-        return {
-          profiles: ['qa', 'e2e'],
-        }
-      }
-      if ((request as { profile?: string }).profile === 'qa')
-        throw refusal
-      return {}
-    })
-
-    const failure = await deleteAllBrowserProfilesViaAPI(server()).then(() => undefined, (error: unknown) => error)
-    expect(failure).toBeInstanceOf(AggregateError)
-    expect((failure as AggregateError).errors).toEqual([refusal])
-    expect(callWorker.mock.calls.slice(1).map(call => call[2])).toEqual([
-      { profile: 'qa' },
-      { profile: 'e2e' },
-    ])
-  })
-
-  it('passes on a failure to list the profiles, and deletes nothing', async () => {
-    const failure = new Error('the Worker is offline')
-    callWorker.mockRejectedValueOnce(failure)
-
-    await expect(deleteAllBrowserProfilesViaAPI(server())).rejects.toBe(failure)
-    expect(callWorker).toHaveBeenCalledOnce()
   })
 })

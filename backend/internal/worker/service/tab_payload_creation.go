@@ -56,9 +56,6 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 				sendFailedPrecondition(sender, msgBrowsersDisabled)
 				return
 			}
-			if svc.refuseAgentBrowsersOff(browserActor(op.caller), sender) {
-				return
-			}
 			if bound := payload.GetBoundAgentId(); bound != "" {
 				if err := svc.checkBrowserBinding(op.coordinator.ctx, "bound_agent_id", bound); err != nil {
 					sendBrowserError(sender, err)
@@ -105,9 +102,6 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 }
 
 // persistPayloadCreation orders registration before cancellation can revoke the payload.
-//
-// The insert transaction checks that no other tab uses the profile. The
-// profile lock excludes competing claims and deletion through the commit.
 func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmuxv1.TabPayload) error {
 	blob, err := proto.Marshal(stored)
 	if err != nil {
@@ -118,21 +112,7 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 	if stored.GetBrowser() != nil {
 		defer svc.browserTabs.lock(op.key().tabID)()
 	}
-	profile := stored.GetBrowser().GetProfile()
-	if profile != "" {
-		svc.browserTabs.profileRegistration.Lock()
-		defer svc.browserTabs.profileRegistration.Unlock()
-	}
 	err = op.persistLocked(&payloadCreationRuntime{}, func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
-		if profile != "" {
-			inUse, err := browserProfileInUseIn(ctx, q, profile, op.key().owner, op.key().tabID)
-			if err != nil {
-				return err
-			}
-			if inUse {
-				return profileInUseRefusal(profile)
-			}
-		}
 		if err := q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{UserID: op.key().owner, TabID: op.key().tabID, TabType: int64(op.publication.GetTabType()), Payload: blob, WorkingDir: stored.WorkingDir}); err != nil {
 			return err
 		}

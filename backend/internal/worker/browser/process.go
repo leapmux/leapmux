@@ -82,8 +82,7 @@ func filterBrowserEnv(environ []string, windows bool) []string {
 // RunDir is the directory that holds the user data directories of the shared
 // browser processes that this Worker runs. Every start creates a new
 // run/<random> directory, and the stop, the idle stop, and the crash path
-// remove it; the manager's start sweeps the ones that a killed Worker left. A
-// profile's process keeps its own directory (ProfileDir) instead.
+// remove it. The manager's start sweeps the directories a killed Worker left.
 func RunDir(dataDir string) string { return filepath.Join(dataDir, "browser", "run") }
 
 // processConfig is how one browser process starts.
@@ -94,15 +93,6 @@ type processConfig struct {
 	clock     quartz.Clock
 	// startTimeout limits the wait for the first CDP answer.
 	startTimeout time.Duration
-	// profileDir is the user data directory of a profile's process, which
-	// outlives the process. Empty starts the shared browser in a new
-	// run/<random> directory, which the process's stop removes.
-	profileDir string
-	// proxyServer is the browser-wide proxy of a profile's process: the egress
-	// proxy of its one session. Empty selects a loopback listener that refuses
-	// every connection, so nothing outside a session's context reaches the
-	// network.
-	proxyServer string
 	// windowed starts the browser without --headless, so each page has a
 	// window on the display (window.go). ozonePlatform is the display server
 	// of a windowed browser on Linux, "wayland" or "x11"; empty elsewhere.
@@ -126,11 +116,9 @@ const (
 type browserProcess struct {
 	conn  *cdp.Conn
 	owner *procutil.ProcessOwner
-	// runDir is the user data directory that the release removes; empty for a
-	// profile's process, whose directory outlives it.
+	// runDir is the temporary user data directory that the release removes.
 	runDir string
-	// refuse is the refusing listener of the shared browser; nil for a
-	// profile's process, whose proxy is its session's.
+	// refuse is the proxy listener that rejects traffic outside tab contexts.
 	refuse  net.Listener
 	stderr  *tailBuffer
 	clock   quartz.Clock
@@ -176,10 +164,7 @@ func launchArgs(cfg processConfig, proxyServer, goos string) []string {
 		"--disable-features="+disabledFeatures,
 		// The shared browser: everything outside a session's context (the
 		// default profile's network time, account listing, and Safe Browsing
-		// keys) goes to a proxy that refuses every connection, so none of it
-		// leaves. A profile's process: its session's egress proxy, so
-		// Chromium's own requests from the profile leave through it, as a
-		// desktop Chrome's do.
+		// keys) goes to a proxy that refuses every connection.
 		"--proxy-server="+proxyServer,
 		// Use the proxy for loopback requests in the default browser context.
 		"--proxy-bypass-list=<-loopback>",
@@ -213,34 +198,20 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 	if cfg.startTimeout <= 0 {
 		cfg.startTimeout = defaultStartTimeout
 	}
-	userDataDir, runDir := cfg.profileDir, ""
-	if userDataDir == "" {
-		runDir = filepath.Join(RunDir(cfg.dataDir), randomID())
-		userDataDir = runDir
-	}
-	if err := os.MkdirAll(userDataDir, 0o700); err != nil {
+	runDir := filepath.Join(RunDir(cfg.dataDir), randomID())
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
 	}
-	var refuse net.Listener
-	// undo releases what a start that failed took: the refusing listener and
-	// the run directory. A profile's directory stays.
+	refuse, err := newRefusingListener()
+	if err != nil {
+		_ = os.RemoveAll(runDir)
+		return nil, err
+	}
 	undo := func() {
-		if refuse != nil {
-			_ = refuse.Close()
-		}
-		if runDir != "" {
-			_ = os.RemoveAll(runDir)
-		}
+		_ = refuse.Close()
+		_ = os.RemoveAll(runDir)
 	}
-	proxyServer := cfg.proxyServer
-	if proxyServer == "" {
-		var err error
-		if refuse, err = newRefusingListener(); err != nil {
-			undo()
-			return nil, err
-		}
-		proxyServer = "socks5://" + refuse.Addr().String()
-	}
+	proxyServer := "socks5://" + refuse.Addr().String()
 	pipes, err := cdp.NewPipes()
 	if err != nil {
 		undo()
@@ -254,7 +225,7 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 		return nil, err
 	}
 	cmd.Args = append(cmd.Args, pipeArgs...)
-	cmd.Args = append(cmd.Args, "--user-data-dir="+userDataDir)
+	cmd.Args = append(cmd.Args, "--user-data-dir="+runDir)
 	cmd.Args = append(cmd.Args, launchArgs(cfg, proxyServer, runtime.GOOS)...)
 	cmd.Env = browserEnv()
 	tail := newTailBuffer(stderrTailBytes)
@@ -373,7 +344,7 @@ func (p *browserProcess) stop(budget time.Duration) {
 }
 
 // stopAt waits for Chromium to exit by deadline, including the time it takes
-// to receive Browser.close. A profile can commit its cookies before exit.
+// to receive Browser.close.
 func (p *browserProcess) stopAt(deadline time.Time) {
 	grace := min(closeGrace, deadline.Sub(p.clock.Now()))
 	if grace > 0 {

@@ -72,15 +72,6 @@ func (f *managerFixture) session(tabID string) *Session {
 	return s
 }
 
-// profileSession registers the session of a tab that the user opened with a
-// profile.
-func (f *managerFixture) profileSession(tabID, profile string) *Session {
-	f.t.Helper()
-	s, err := f.m.Session(f.t.Context(), SessionKey{UserID: userid.MustNew("user-1"), TabID: tabID, URL: AboutBlank, Profile: profile})
-	require.NoError(f.t, err)
-	return s
-}
-
 func (f *managerFixture) open(s *Session) {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(f.t.Context(), 60*time.Second)
@@ -135,12 +126,6 @@ func TestManagerBrowserPIDs(t *testing.T) {
 	runs := f.runs()
 	require.Len(t, runs, 1)
 	assert.Equal(t, []int{runs[0].PID}, f.m.BrowserPIDs(), "the PID of the process that the manager started")
-
-	// A profile's session runs a browser of its own.
-	f.open(f.profileSession("tab-pid-profile", "work"))
-	runs = f.runs()
-	require.Len(t, runs, 2)
-	assert.ElementsMatch(t, []int{runs[0].PID, runs[1].PID}, f.m.BrowserPIDs(), "the shared browser and the profile's")
 
 	f.m.Shutdown(5 * time.Second)
 	assert.Empty(t, f.m.BrowserPIDs(), "no browser runs after the shutdown")
@@ -404,7 +389,7 @@ func TestManagerLaunchFlags(t *testing.T) {
 		assert.Contains(t, args, "--headless")
 		assert.Contains(t, args, "--remote-debugging-pipe")
 		assert.Contains(t, args, "--disable-features="+disabledFeatures)
-		assert.Equal(t, "<-loopback>", flagValue(args, "proxy-bypass-list"))
+		assert.Contains(t, args, "--proxy-bypass-list=<-loopback>")
 		var proxy string
 		for _, arg := range args {
 			if v, ok := strings.CutPrefix(arg, "--proxy-server=socks5://"); ok {
@@ -862,41 +847,28 @@ func TestManagerIdleStopThatFiresLateStopsNothing(t *testing.T) {
 }
 
 // A hold of an open session stops the idle timer that the open started, and
-// its release starts the whole timeout again, for the shared browser and for a
-// profile's browser alike.
+// its release restarts the timeout.
 func TestManagerHoldOfAnOpenSessionStartsTheIdleTimeoutAgain(t *testing.T) {
 	t.Parallel()
-	for _, profile := range []string{"", "work"} {
-		t.Run("profile "+strconv.Quote(profile), func(t *testing.T) {
-			t.Parallel()
-			clock := testutil.NewQuartzMock(t)
-			ctx := testutil.DeadlineContext(t)
-			f := newManagerFixture(t, fakeBehavior{}, clock, nil)
-			var s *Session
-			var running func() bool
-			if profile == "" {
-				s = f.session("tab-hold")
-				running = func() bool { return f.process() != nil }
-			} else {
-				s = f.profileSession("tab-hold", profile)
-				running = func() bool { return profileProcessOf(f.m, profile) != nil }
-			}
-			f.open(s)
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newManagerFixture(t, fakeBehavior{}, clock, nil)
+	s := f.session("tab-hold")
+	running := func() bool { return f.process() != nil }
+	f.open(s)
 
-			clock.Advance(30 * time.Second).MustWait(ctx)
-			release := f.m.Hold("tab-hold")
-			release()
-			clock.Advance(30 * time.Second).MustWait(ctx)
-			assert.True(t, running(), "the timeout runs from the release, not from the open")
-			assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, s.State().GetStatus())
+	clock.Advance(30 * time.Second).MustWait(ctx)
+	release := f.m.Hold("tab-hold")
+	release()
+	clock.Advance(30 * time.Second).MustWait(ctx)
+	assert.True(t, running(), "the timeout runs from the release, not from the open")
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, s.State().GetStatus())
 
-			clock.Advance(30 * time.Second).MustWait(ctx)
-			eventually(t, "the idle stop", func() bool { return !running() })
-			eventually(t, "the session to suspend", func() bool {
-				return s.State().GetStatus() == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED
-			})
-		})
-	}
+	clock.Advance(30 * time.Second).MustWait(ctx)
+	eventually(t, "the idle stop", func() bool { return !running() })
+	eventually(t, "the session to suspend", func() bool {
+		return s.State().GetStatus() == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED
+	})
 }
 
 // Each hold ends once, however often its release runs; a hold of a tab with no
@@ -1036,7 +1008,7 @@ type idleCallbackClock struct {
 }
 
 func (c idleCallbackClock) AfterFunc(d time.Duration, fn func(), tags ...string) *quartz.Timer {
-	if slices.Equal(tags, []string{"browser", "idle"}) || slices.Equal(tags, []string{"browser", "profile-idle"}) {
+	if slices.Equal(tags, []string{"browser", "idle"}) {
 		c.callbacks <- fn
 	}
 	return c.Clock.AfterFunc(d, fn, tags...)
@@ -1044,29 +1016,19 @@ func (c idleCallbackClock) AfterFunc(d time.Duration, fn func(), tags ...string)
 
 func TestManagerExpiredIdleCallbackCannotClaimReplacementInterval(t *testing.T) {
 	t.Parallel()
-	for _, profile := range []string{"", "work"} {
-		t.Run(strconv.Quote(profile), func(t *testing.T) {
-			t.Parallel()
-			clock := idleCallbackClock{Clock: testutil.NewQuartzMock(t), callbacks: make(chan func(), 4)}
-			f := newManagerFixture(t, fakeBehavior{}, clock, nil)
-			const tab = "tab-replaced-idle"
-			var s *Session
-			if profile == "" {
-				s = f.session(tab)
-			} else {
-				s = f.profileSession(tab, profile)
-			}
-			f.open(s)
-			expired := <-clock.callbacks
-			// The timer callback already started but has yet to acquire the lock.
-			f.m.Hold(tab)()
-			replacement := <-clock.callbacks
-			expired()
-			require.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, s.State().GetStatus())
-			replacement()
-			require.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, s.State().GetStatus())
-		})
-	}
+	clock := idleCallbackClock{Clock: testutil.NewQuartzMock(t), callbacks: make(chan func(), 4)}
+	f := newManagerFixture(t, fakeBehavior{}, clock, nil)
+	const tab = "tab-replaced-idle"
+	s := f.session(tab)
+	f.open(s)
+	expired := <-clock.callbacks
+	// The timer callback already started but has yet to acquire the lock.
+	f.m.Hold(tab)()
+	replacement := <-clock.callbacks
+	expired()
+	require.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, s.State().GetStatus())
+	replacement()
+	require.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, s.State().GetStatus())
 }
 
 func TestManagerShutdownBudgetIncludesAStoppedBrowserNotification(t *testing.T) {

@@ -23,17 +23,9 @@ import { waitForActiveTabContext } from './helpers/ui'
 
 /** The name of the second Worker, which the pane states when it goes offline. */
 const NETWORK_WORKER_NAME = 'route-net'
-/** The profile that the dialog creates; the per-test reset deletes it if the spec fails first. */
-const PROFILE = 'e2e'
-
 /** The `data` of `leapmux browser network`. */
 interface NetworkList {
   requests: Array<{ url: string, request_id: string, status?: number, failure?: string }>
-}
-
-/** The `data` of `leapmux browser profile list`. */
-interface ProfileList {
-  profiles: Array<{ name: string }>
 }
 
 /** The buttons that open a tab bar's new-tab menu (see browserTabs.ts). */
@@ -50,7 +42,7 @@ function paneIds(page: Page): Promise<string[]> {
 
 /**
  * Open a Browser tab through the New browser tab dialog, which the Browser item opens while two Workers are online:
- * the suite Worker runs it, the second Worker is its network, and it runs in a new profile.
+ * the suite Worker runs it, the second Worker is its network.
  */
 async function openRoutedTabViaDialog(page: Page, networkWorkerId: string, url: string): Promise<string> {
   await waitForActiveTabContext(page)
@@ -62,9 +54,6 @@ async function openRoutedTabViaDialog(page: Page, networkWorkerId: string, url: 
   await dialog.getByTestId('new-browser-tab-network-trigger').click()
   await page.getByTestId(`loading-menu-option-${networkWorkerId}`).click()
   await expect(dialog.getByTestId('new-browser-tab-network-note')).toContainText(`The URL resolves on ${NETWORK_WORKER_NAME}`)
-  await dialog.getByTestId('new-browser-tab-profile-trigger').click()
-  await page.getByTestId('loading-menu-option-_new').click()
-  await dialog.getByTestId('new-browser-tab-profile-name').fill(PROFILE)
   await dialog.getByTestId('new-browser-tab-url').fill(url)
   await page.getByRole('button', { name: 'Open', exact: true }).click()
   let opened = ''
@@ -103,20 +92,12 @@ test.describe('a Browser tab that reaches another Worker\'s network', () => {
         },
       })
 
-      // The dialog opens the tab on the suite Worker, in a new profile, with the second Worker as its network.
+      // The dialog opens the tab on the suite Worker, with the second Worker as its network.
       routedTab = await openRoutedTabViaDialog(page, network.workerId, testPages.url('form.html'))
       await waitForBrowserFrame(page, routedTab, 0)
       await expect.poll(() => pageTitle(cli, routedTab), 'the routed tab loads the form').toBe('Test form')
       const { requests } = await browserCLI(cli, ['network', '--tab', routedTab]) as NetworkList
       expect(requests.map(request => request.url)).toContain(testPages.url('form.html'))
-      const { profiles } = await browserCLI(cli, [
-        'profile',
-        'list',
-        '--worker',
-        workerId,
-      ]) as ProfileList
-      expect(profiles.map(profile => profile.name)).toContain(PROFILE)
-
       // The network Worker refuses a link-local address, as the browser's own Worker would.
       await expect(browserCLI(cli, [
         'goto',
@@ -135,7 +116,7 @@ test.describe('a Browser tab that reaches another Worker\'s network', () => {
       await expect.poll(() => pageTitle(cli, routedTab), 'the same route loads the form again').toBe('Test form')
 
       // Without the network Worker, the routed tab cannot load, and its pane identifies that Worker.
-      const beforeReload = await browserCLI(cli, ['network', '--tab', routedTab]) as NetworkList
+      const beforeReload = await browserCLI(cli, ['network', '--all', '--tab', routedTab]) as NetworkList
       const previousRequestIds = new Set(beforeReload.requests.map(request => request.request_id))
       await stopProcess(networkProc!)
       networkProc = undefined
@@ -146,7 +127,14 @@ test.describe('a Browser tab that reaches another Worker\'s network', () => {
       await expect(browserPane(page, routedTab).getByTestId('browser-status-notice'))
         .toHaveText(`The network Worker ${NETWORK_WORKER_NAME} is offline or unreachable.`)
       await expect.poll(async () => {
-        const afterReload = await browserCLI(cli, ['network', '--tab', routedTab]) as NetworkList
+        // A poll can read the request before Chromium marks it failed. Include requests the CLI already read.
+        const afterReload = await browserCLI(cli, [
+          'network',
+          '--all',
+          '--failed',
+          '--tab',
+          routedTab,
+        ]) as NetworkList
         return afterReload.requests
           .filter(request => request.url === testPages.url('form.html') && !previousRequestIds.has(request.request_id))
           .map(request => ({ status: request.status ?? 0, failure: request.failure }))
@@ -174,14 +162,6 @@ test.describe('a Browser tab that reaches another Worker\'s network', () => {
         await stopProcess(networkProc)
       if (routedTab)
         await browserCLI(cli, ['close', '--tab', routedTab]).catch(() => {})
-      // A profile outlives its tab; the per-test reset deletes it too when this spec fails first.
-      await browserCLI(cli, [
-        'profile',
-        'delete',
-        PROFILE,
-        '--worker',
-        workerId,
-      ]).catch(() => {})
       rmSync(dataDir, { recursive: true, force: true })
     })
   })
