@@ -118,7 +118,7 @@ export interface ChannelTransport {
    * Fetches the public key material and live encryption mode in one round
    * trip. Both are needed before every OpenChannel, so they travel together.
    */
-  getWorkerHandshakeParams: (workerId: string) => Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }>
+  getWorkerHandshakeParams: (workerId: string, signal?: AbortSignal) => Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }>
   openChannel: (workerId: string, handshakePayload: Uint8Array) => Promise<{ channelId: string, handshakePayload: Uint8Array, userId: string, maxMessageSize?: number }>
   closeChannel: (channelId: string) => Promise<void>
   createWebSocket: () => ChannelSocket
@@ -276,7 +276,7 @@ export class ChannelManager {
       ...(this.testReassembledCeiling !== undefined
         ? { testReassembledCeiling: this.testReassembledCeiling }
         : {}),
-      verifySession: ch => this.verifySession(ch),
+      verifySession: (ch, signal) => this.verifySession(ch, signal),
       evictGhost: (ch, reason) => this.retire(ch, reason, 'error'),
     })
 
@@ -443,7 +443,8 @@ export class ChannelManager {
           }
       const shareReview = operationSignal === undefined && expectedPublicKeyHex === undefined
       const channelId = await this.openScopedChannel(workerId, scope, mode, expectedPublicKeyHex, captured, shareReview)
-      const channel = this.verifiedChannel(channelId, scope)
+      operationSignal?.throwIfAborted()
+      const channel = this.verifiedChannel(channelId, captured)
       if (channel.committedPin === undefined)
         throw new ChannelError('client', 'The reviewed Worker key has no committed pin state.')
       const candidates = [
@@ -525,7 +526,7 @@ export class ChannelManager {
     coordinationScope: ChannelOpenScope = scope,
     shareSameMode = true,
   ): Promise<string> {
-    return this.pool.dedupeOpen(workerId, coordinationScope, () => this.openChannelUncached(workerId, scope, mode, reviewExpectedPublicKeyHex), mode, shareSameMode)
+    return this.pool.dedupeOpen(workerId, coordinationScope, () => this.openChannelUncached(workerId, scope, mode, reviewExpectedPublicKeyHex, coordinationScope), mode, shareSameMode)
   }
 
   private async openChannelUncached(
@@ -533,6 +534,7 @@ export class ChannelManager {
     scope: ChannelOpenScope,
     mode: ChannelOpenMode,
     reviewExpectedPublicKeyHex?: string,
+    channelScope: ChannelOpenScope = scope,
   ): Promise<string> {
     // Fail before the Hub round-trip, not just before the dial. The open path
     // is openChannel RPC -> WS dial -> closeChannel rollback, so a latch that
@@ -544,13 +546,13 @@ export class ChannelManager {
     if (fatal) {
       throw fatalCloseError(fatal)
     }
-    return this.open.openUncached(workerId, scope, mode, reviewExpectedPublicKeyHex)
+    return this.open.openUncached(workerId, scope, mode, reviewExpectedPublicKeyHex, channelScope)
   }
 
   /** Round-trip WorkerSystemService.Ping to prove that both sides can decrypt. */
-  private async verifySession(channel: ActiveChannel): Promise<void> {
+  private async verifySession(channel: ActiveChannel, signal: AbortSignal): Promise<void> {
     try {
-      await this.call(channel.channelId, procedureOf(WorkerSystemService.method.ping), new Uint8Array(), undefined, channel.scope.signal)
+      await this.call(channel.channelId, procedureOf(WorkerSystemService.method.ping), new Uint8Array(), undefined, signal)
     }
     catch (err) {
       throw err instanceof ChannelError

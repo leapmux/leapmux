@@ -203,9 +203,12 @@ type recordingKeyPin struct {
 	afterWrite    chan struct{} // holds the commit after the write
 }
 
-func (p *recordingKeyPin) Resolve(_ context.Context, workerID string, publicKey, mlkemPublicKey, slhdsaPublicKey []byte) (func(context.Context) error, error) {
+func (p *recordingKeyPin) Resolve(_ context.Context, workerID string, keys *leapmuxv1.WorkerPublicKeys) (func(context.Context) error, error) {
 	p.mu.Lock()
-	p.workerID, p.p521, p.mlkem, p.slhdsa = workerID, publicKey, mlkemPublicKey, slhdsaPublicKey
+	p.workerID = workerID
+	p.p521 = append([]byte(nil), keys.GetP521()...)
+	p.mlkem = append([]byte(nil), keys.GetMlkem()...)
+	p.slhdsa = append([]byte(nil), keys.GetSlhdsa()...)
 	refuse := p.err
 	p.mu.Unlock()
 	if refuse != nil {

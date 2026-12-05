@@ -8,17 +8,42 @@ interface WorkerKeyComparisonProps {
   announcedPublicKeyHex: string
 }
 
+interface WorkerKeySectionProps {
+  side: 'expected' | 'announced'
+  publicKeyHex: string
+}
+
+const WorkerKeySection: Component<WorkerKeySectionProps> = (props) => {
+  const expected = () => props.side === 'expected'
+  const heading = () => expected()
+    ? 'Expected'
+    : 'Announced'
+  const testPrefix = () => expected()
+    ? 'expected'
+    : 'actual'
+  return (
+    <section class={styles.bundle} aria-label={`${heading()} Worker key`}>
+      <strong>{heading()}</strong>
+      <KeyMaterial
+        label="SHA-256"
+        copyLabel={`Copy ${props.side} SHA-256 digest`}
+        value={keyFingerprintHex(props.publicKeyHex)}
+        testId={`${testPrefix()}-fingerprint`}
+      />
+      <KeyMaterial
+        label="Full public key"
+        copyLabel={`Copy ${props.side} public key`}
+        value={props.publicKeyHex}
+        testId={`${testPrefix()}-public-key`}
+        scrollable
+      />
+    </section>
+  )
+}
+
 export const WorkerKeyComparison: Component<WorkerKeyComparisonProps> = props => (
   <div class={styles.comparison}>
-    <section class={styles.bundle} aria-label="Expected Worker key">
-      <strong>Expected</strong>
-      <KeyMaterial label="SHA-256" copyLabel="Copy expected SHA-256 digest" value={keyFingerprintHex(props.expectedPublicKeyHex)} testId="expected-fingerprint" />
-      <KeyMaterial label="Full public key" copyLabel="Copy expected public key" value={props.expectedPublicKeyHex} testId="expected-public-key" scrollable />
-    </section>
-    <section class={styles.bundle} aria-label="Announced Worker key">
-      <strong>Announced</strong>
-      <KeyMaterial label="SHA-256" copyLabel="Copy announced SHA-256 digest" value={keyFingerprintHex(props.announcedPublicKeyHex)} testId="actual-fingerprint" />
-      <KeyMaterial label="Full public key" copyLabel="Copy announced public key" value={props.announcedPublicKeyHex} testId="actual-public-key" scrollable />
-    </section>
+    <WorkerKeySection side="expected" publicKeyHex={props.expectedPublicKeyHex} />
+    <WorkerKeySection side="announced" publicKeyHex={props.announcedPublicKeyHex} />
   </div>
 )

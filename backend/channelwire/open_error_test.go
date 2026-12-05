@@ -19,6 +19,7 @@ func TestConnectCodeFromChannelOpenError(t *testing.T) {
 		{leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_CHANNEL_ALREADY_ACTIVE, connect.CodeFailedPrecondition},
 		{leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_NO_AUTHENTICATED_USER, connect.CodeInternal},
 		{leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED, connect.CodeInvalidArgument},
+		{leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RESOURCE_EXHAUSTED, connect.CodeResourceExhausted},
 		{leapmuxv1.ChannelOpenErrorCode(99), connect.CodeInternal},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {

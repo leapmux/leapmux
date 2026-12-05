@@ -79,7 +79,7 @@ func TestControlCompletionCompletesLocalWorkerPins(t *testing.T) {
 	const hub = "https://pins.example.invalid"
 	pins, err := control.NewPinStore(hub)
 	require.NoError(t, err)
-	commit, err := pins.Resolve(t.Context(), "spare-worker", workerkeystest.LabeledKeys("p521").P521, workerkeystest.LabeledKeys("mlkem").Mlkem, workerkeystest.LabeledKeys("slhdsa").Slhdsa)
+	commit, err := pins.Resolve(t.Context(), "spare-worker", workerkeystest.LabeledKeyParts("p521", "mlkem", "slhdsa"))
 	require.NoError(t, err)
 	require.NoError(t, commit(t.Context()))
 	for _, verb := range []string{"get", "remove"} {
@@ -265,7 +265,7 @@ func TestCompletion_NilCommandContextDoesNotPanic(t *testing.T) {
 		const hub = "https://pins-nilctx.example.invalid"
 		pins, err := control.NewPinStore(hub)
 		require.NoError(t, err)
-		commit, err := pins.Resolve(t.Context(), "spare-worker", workerkeystest.LabeledKeys("p521").P521, workerkeystest.LabeledKeys("mlkem").Mlkem, workerkeystest.LabeledKeys("slhdsa").Slhdsa)
+		commit, err := pins.Resolve(t.Context(), "spare-worker", workerkeystest.LabeledKeyParts("p521", "mlkem", "slhdsa"))
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 
@@ -529,12 +529,14 @@ func TestShortestUniquePrefixes_AndCompletionIDToken(t *testing.T) {
 }
 
 type targetMetadataDispatcher struct {
-	tabTitles     map[string]string
-	hasWorkerName bool
-	workerName    string
+	tabTitles       map[string]string
+	hasWorkerName   bool
+	workerName      string
+	holdUntilCancel bool
+	entered         chan<- struct{}
 }
 
-func (d targetMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+func (d targetMetadataDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
 	switch req.GetMethod() {
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		var listReq leapmuxv1.ListAgentsRequest
@@ -550,6 +552,16 @@ func (d targetMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Call
 		payload, _ := proto.Marshal(&leapmuxv1.ListAgentsResponse{Agents: agents})
 		_ = w.SendResponse(channelwire.NewPayloadResponse(payload))
 	case leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure:
+		if d.entered != nil {
+			select {
+			case d.entered <- struct{}{}:
+			default:
+			}
+		}
+		if d.holdUntilCancel {
+			<-ctx.Done()
+			return
+		}
 		name := "Box"
 		if d.hasWorkerName {
 			name = d.workerName
@@ -559,6 +571,61 @@ func (d targetMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Call
 	default:
 		_ = w.SendError(12, req.GetMethod())
 	}
+}
+
+func TestControlCompletionShellEntrypointUsesItsBudget(t *testing.T) {
+	clock := testutil.NewQuartzMock(t)
+	previousTimeoutContext := completionTimeoutContext
+	completionTimeoutContext = func(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+		return withClockTimeout(parent, clock, timeout, completionTimeoutTimerTag)
+	}
+	defer func() { completionTimeoutContext = previousTimeoutContext }()
+
+	t.Run("returns signed metadata before the frozen deadline", func(t *testing.T) {
+		workerID := fullTestID("worker-alpha")
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: workerID, Online: true}}}
+		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{hasWorkerName: true, workerName: "Box"})
+		out := runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, "worker")
+		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		assert.Contains(t, out.Stdout, cli.ShortID(workerID)+"\tBox\n")
+	})
+
+	t.Run("falls back when signed metadata reaches the deadline", func(t *testing.T) {
+		workerID := fullTestID("worker-alpha")
+		entered := make(chan struct{}, 1)
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: workerID, Online: true}}}
+		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{holdUntilCancel: true, entered: entered})
+		for _, test := range []struct {
+			word     string
+			want     string
+			unwanted string
+		}{
+			{word: "worker", want: cli.ShortID(workerID) + "\n", unwanted: "\t"},
+			{word: "name:", unwanted: "worker-alpha"},
+		} {
+			done := make(chan cliOutcome, 1)
+			go func() {
+				done <- runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, test.word)
+			}()
+			ctx := testutil.DeadlineContext(t)
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("signed metadata request did not start")
+			}
+			clock.Advance(completionTimeout - time.Nanosecond).MustWait(ctx)
+			select {
+			case <-done:
+				t.Fatal("completion expired before its 750 ms budget")
+			default:
+			}
+			clock.Advance(time.Nanosecond).MustWait(ctx)
+			out := <-done
+			require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+			assert.Contains(t, out.Stdout, test.want)
+			assert.NotContains(t, out.Stdout, test.unwanted)
+		}
+	})
 }
 
 // completeSignedMetadata exercises the live Hub and signed Worker calls with

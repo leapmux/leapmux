@@ -347,7 +347,7 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 
 	slhdsaPub, err := ck.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	hs, msg1, err := noiseutil.InitiatorHandshake1("worker-test", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, ck.P521Public, ck.MlkemPublicKeyBytes(), slhdsaPub)
+	hs, msg1, err := noiseutil.InitiatorHandshake1("worker-test", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, ck.P521PublicKeyBytes(), ck.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
 	chmgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 		ChannelId:        testChannelID,

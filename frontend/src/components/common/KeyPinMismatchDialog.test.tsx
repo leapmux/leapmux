@@ -26,6 +26,7 @@ describe('KeyPinMismatchDialog', () => {
         workerId="w-1"
         expectedPublicKeyHex={expectedKey}
         actualPublicKeyHex={announcedKey}
+        expectedSource="browser-pin"
         resolve={resolve}
       />
     ))
@@ -37,6 +38,19 @@ describe('KeyPinMismatchDialog', () => {
     expect(screen.getByTestId('actual-public-key')).toHaveTextContent(announcedKey)
     expect(screen.getByTestId('expected-fingerprint')).toHaveTextContent(keyFingerprintHex(expectedKey))
     expect(screen.getByTestId('actual-fingerprint')).toHaveTextContent(keyFingerprintHex(announcedKey))
+  })
+
+  it('explains when the expected key came from a tunnel operation', () => {
+    render(() => (
+      <KeyPinMismatchDialog
+        workerId="w-1"
+        expectedPublicKeyHex={expectedKey}
+        actualPublicKeyHex={announcedKey}
+        expectedSource="tunnel-expectation"
+        resolve={() => {}}
+      />
+    ))
+    expect(screen.getByTestId('key-pin-mismatch-dialog')).toHaveTextContent('key expected by this tunnel operation')
   })
 
   it('resolves reject on a click', () => {

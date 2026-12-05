@@ -66,7 +66,7 @@ type TunnelConfig struct {
 	// expectation, fails before a listener is bound or a channel opened.
 	ExpectedUserID        string
 	ExpectedWorkerKeysHex string
-	expectedWorkerKeyPin  tunnelpkg.KeyPinStore
+	expectedWorkerKeyPin  *tunnelpkg.ExpectedWorkerKeyPin
 	credentialKey         [32]byte
 	// ChannelEpoch is the channel epoch the caller read from a tunnel
 	// listing. The create is admitted against that exact epoch: a submission
@@ -163,8 +163,8 @@ func keyMismatchOf(err error) *TunnelKeyMismatch {
 		return nil
 	}
 	return &TunnelKeyMismatch{
-		ExpectedPublicKeyHex:  mismatch.ExpectedPublicKeyHex,
-		PresentedPublicKeyHex: mismatch.PresentedPublicKeyHex,
+		ExpectedPublicKeyHex:  mismatch.ExpectedPublicKeyHex(),
+		PresentedPublicKeyHex: mismatch.PresentedPublicKeyHex(),
 	}
 }
 
@@ -388,7 +388,6 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 	}
 	expect := channelExpectation{
 		userID:        cfg.ExpectedUserID,
-		keysHex:       cfg.ExpectedWorkerKeysHex,
 		pin:           cfg.expectedWorkerKeyPin,
 		credentialKey: cfg.credentialKey,
 	}
@@ -487,9 +486,6 @@ func (m *TunnelManager) replacementTunnelLocked(cfg TunnelConfig) (*tunnel, erro
 	}
 	if replaced.info.WorkerID != cfg.WorkerID || replaced.expect.userID != cfg.ExpectedUserID {
 		return nil, fmt.Errorf("the tunnel being replaced belongs to another Worker or user")
-	}
-	if replaced.info.KeyMismatch.PresentedPublicKeyHex != cfg.ExpectedWorkerKeysHex {
-		return nil, fmt.Errorf("the approved Worker key no longer matches the stopped tunnel")
 	}
 	return replaced, nil
 }

@@ -19,17 +19,25 @@ type pinMap map[string]*Entry
 
 // UnmarshalJSON validates every pin before exposing any of them to the store.
 func (pins *pinMap) UnmarshalJSON(data []byte) error {
+	decoded, err := decodePinMap(data, func(string) bool { return true })
+	if err != nil {
+		return err
+	}
+	*pins = decoded
+	return nil
+}
+
+func decodePinMap(data []byte, validateSemantic func(string) bool) (pinMap, error) {
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
-		*pins = nil
-		return nil
+		return nil, nil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	start, err := decoder.Token()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if start != json.Delim('{') {
-		return errors.New("pins must be an object")
+		return nil, errors.New("pins must be an object")
 	}
 	type rawPinEntry struct {
 		workerID string
@@ -40,45 +48,44 @@ func (pins *pinMap) UnmarshalJSON(data []byte) error {
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		workerID, ok := key.(string)
 		if !ok {
-			return errors.New("pin worker id must be a string")
+			return nil, errors.New("pin worker id must be a string")
 		}
 		if _, exists := seen[workerID]; exists {
-			return fmt.Errorf("duplicate pin for worker %q", workerID)
+			return nil, fmt.Errorf("duplicate pin for worker %q", workerID)
 		}
 		seen[workerID] = struct{}{}
 		var rawPin json.RawMessage
 		if err := decoder.Decode(&rawPin); err != nil {
-			return err
+			return nil, err
 		}
 		rawPins = append(rawPins, rawPinEntry{workerID: workerID, pin: rawPin})
 	}
 	decoded := make(pinMap, len(rawPins))
 	for _, raw := range rawPins {
-		pin, err := decodePin(raw.workerID, raw.pin)
+		pin, err := decodePin(raw.workerID, raw.pin, validateSemantic(raw.workerID))
 		if err != nil {
-			return fmt.Errorf("pin for worker %q: %w", raw.workerID, err)
+			return nil, fmt.Errorf("pin for worker %q: %w", raw.workerID, err)
 		}
 		decoded[raw.workerID] = pin
 	}
 	end, err := decoder.Token()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if end != json.Delim('}') {
-		return errors.New("pins object is not closed")
+		return nil, errors.New("pins object is not closed")
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		if err == nil {
-			return errors.New("unexpected data after pins object")
+			return nil, errors.New("unexpected data after pins object")
 		}
-		return err
+		return nil, err
 	}
-	*pins = decoded
-	return nil
+	return decoded, nil
 }
 
 // unreadablePinError lets Resolve describe the presented key when the
@@ -91,7 +98,7 @@ type unreadablePinError struct {
 func (e *unreadablePinError) Error() string { return e.cause.Error() }
 func (e *unreadablePinError) Unwrap() error { return e.cause }
 
-func decodePin(workerID string, data json.RawMessage) (*Entry, error) {
+func decodePin(workerID string, data json.RawMessage, validateSemantic bool) (*Entry, error) {
 	var fields *pinFields[*string, *string]
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, err
@@ -125,8 +132,10 @@ func decodePin(workerID string, data json.RawMessage) (*Entry, error) {
 		*key.value = *key.encoded
 		*key.decoded = decoded
 	}
-	if err := workerkeys.Validate(keys); err != nil {
-		return nil, &unreadablePinError{workerID: workerID, cause: err}
+	if validateSemantic {
+		if err := workerkeys.Validate(keys); err != nil {
+			return nil, &unreadablePinError{workerID: workerID, cause: err}
+		}
 	}
 
 	var err error

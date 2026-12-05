@@ -10,6 +10,7 @@
  */
 import type { Session } from './noise'
 import type { HybridHandshakeState, RekeyPQOffer } from './noise-hybrid'
+import type { SlhDsaVerify } from './slhDsaVerifyHere'
 import type { WorkerKeyBundle } from './workerKeyBundle'
 import type { RekeyAck } from '~/generated/proto/leapmux/v1/channel_pb'
 import { create, toBinary } from '@bufbuild/protobuf'
@@ -220,6 +221,7 @@ export interface ChannelSessionDeps {
 export interface ChannelSessionOpts {
   handshake1?: typeof initiatorHandshake1
   handshake2?: typeof initiatorHandshake2
+  verifySlhDsa?: SlhDsaVerify
 }
 
 /** The ChannelError that ends a session after `err` failed an encrypt or a send. */
@@ -270,11 +272,13 @@ export class ChannelSession {
   private deps: ChannelSessionDeps
   private handshake1: typeof initiatorHandshake1
   private handshake2: typeof initiatorHandshake2
+  private verifySlhDsa: SlhDsaVerify
 
   constructor(deps: ChannelSessionDeps, opts?: ChannelSessionOpts) {
     this.deps = deps
     this.handshake1 = opts?.handshake1 ?? initiatorHandshake1
     this.handshake2 = opts?.handshake2 ?? initiatorHandshake2
+    this.verifySlhDsa = opts?.verifySlhDsa ?? verifySlhDsaHere
   }
 
   /**
@@ -293,7 +297,7 @@ export class ChannelSession {
     const state: HybridHandshakeState = hs.handshakeState
     return pendingHandshake(
       hs.message1,
-      payload => this.handshake2(state, payload, verifySlhDsaHere),
+      payload => this.handshake2(state, payload, this.verifySlhDsa),
       () => clearHandshakeState(state),
     )
   }

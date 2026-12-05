@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import type { KeyPinDecision } from '~/lib/keyPinStore'
+import type { KeyPinDecision, KeyPinExpectedSource } from '~/lib/keyPinStore'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmButton } from './ConfirmButton'
 import { Dialog } from './Dialog'
@@ -9,6 +9,7 @@ interface KeyPinMismatchDialogProps {
   workerId: string
   expectedPublicKeyHex: string
   actualPublicKeyHex: string
+  expectedSource: KeyPinExpectedSource
   resolve: (decision: KeyPinDecision) => void
 }
 
@@ -29,7 +30,10 @@ export const KeyPinMismatchDialog: Component<KeyPinMismatchDialogProps> = (props
           {' '}
           <code>{props.workerId}</code>
           {' '}
-          differs from the pinned key.
+          {props.expectedSource === 'tunnel-expectation'
+            ? ' differs from the key expected by this tunnel operation.'
+            : ' differs from the key saved in this browser.'}
+          {' '}
           Compare the announced public key and SHA-256 digest with the values printed on the Worker console before accepting.
         </p>
         <WorkerKeyComparison

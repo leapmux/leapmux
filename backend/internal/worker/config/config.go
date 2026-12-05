@@ -189,8 +189,13 @@ func (k *KeyMaterial) GenerateKeypair() (*noiseutil.CompositeKeypair, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal slhdsa private key: %w", err)
 	}
-	k.P521PrivateKey = base64.StdEncoding.EncodeToString(ck.P521Private)
-	k.MlkemPrivateKey = base64.StdEncoding.EncodeToString(ck.MlkemDecapsulationKey.Bytes())
+	defer clear(slhdsaPriv)
+	p521Priv := ck.P521PrivateKeyBytes()
+	defer clear(p521Priv)
+	mlkemSeed := ck.MlkemDecapsulationKey.Bytes()
+	defer clear(mlkemSeed)
+	k.P521PrivateKey = base64.StdEncoding.EncodeToString(p521Priv)
+	k.MlkemPrivateKey = base64.StdEncoding.EncodeToString(mlkemSeed)
 	k.SlhdsaPrivateKey = base64.StdEncoding.EncodeToString(slhdsaPriv)
 	return ck, nil
 }
@@ -202,14 +207,17 @@ func (k KeyMaterial) CompositeKeypair() (*noiseutil.CompositeKeypair, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer clear(p521Priv)
 	mlkemSeed, err := decode64("mlkem_private_key", k.MlkemPrivateKey)
 	if err != nil {
 		return nil, err
 	}
+	defer clear(mlkemSeed)
 	slhdsaPriv, err := decode64("slhdsa_private_key", k.SlhdsaPrivateKey)
 	if err != nil {
 		return nil, err
 	}
+	defer clear(slhdsaPriv)
 	return noiseutil.RestoreCompositeKeypair(p521Priv, mlkemSeed, slhdsaPriv)
 }
 
@@ -281,7 +289,7 @@ type LoadOptions struct {
 	// and shows; config is always registered. The config file and
 	// LEAPMUX_WORKER_* variables still reach every key.
 	CLIFlags    []string
-	Environment internalconfig.EnvironmentInput
+	Environment internalconfig.EnvironmentLayers
 }
 
 // Load parses worker configuration from defaults, config file, env vars, and CLI flags.

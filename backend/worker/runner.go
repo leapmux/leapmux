@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/logging"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/bootstrap"
@@ -284,13 +285,15 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 			return fmt.Errorf("hub URL %q: %w", cfg.HubURL, err)
 		}
 	}
-	slog.Info("worker initialized",
+	if err := logging.InfoAlways(ctx, "worker initialized",
 		"worker_id", cfg.WorkerID,
 		"hub", hubEndpoint.URL(),
 		"public_key_hex", hex.EncodeToString(publicKeyBundle),
 		"key_sha256", noiseutil.KeyFingerprint(publicKeyBundle),
 		"encryption_mode", cfg.EncryptionMode,
-	)
+	); err != nil {
+		return fmt.Errorf("write Worker key comparison record: %w", err)
+	}
 	client := hub.New(hubEndpoint)
 	// wiring is nil on every return before Wire succeeds, and WaitHandlers
 	// tolerates nil. The closure is required: `defer wiring.WaitHandlers()`

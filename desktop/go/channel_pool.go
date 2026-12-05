@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -105,27 +104,21 @@ type channelKey struct {
 // channel only when their expectations are equal.
 type channelExpectation struct {
 	userID        string
-	pin           tunnelpkg.KeyPinStore
+	pin           *tunnelpkg.ExpectedWorkerKeyPin
 	credentialKey [32]byte
-	// keysHex is the composite encoding NewExpectedWorkerKeyPin decodes. It is
-	// the input for the per-open pin and, once normalized to lowercase, for
-	// the cache identity. Empty means no expectation:
-	// the pool is internal and a production create never admits one (see
-	// TunnelConfig.validateAndNormalize).
-	keysHex string
 }
 
-// buildPin derives the per-open KeyPin from the expectation. A nil pin for an
-// empty expectation means the open trusts whatever the Hub announces -- the
-// pre-expectation behaviour, reachable only from internal callers.
-func (e channelExpectation) buildPin() (tunnelpkg.KeyPinStore, error) {
-	if e.pin != nil {
-		return e.pin, nil
+// buildPin returns the one immutable expectation used for both cache identity
+// and key verification. Nil is reachable only from internal test callers.
+func (e channelExpectation) buildPin() tunnelpkg.KeyPinStore {
+	return e.pin
+}
+
+func (e channelExpectation) canonicalHex() string {
+	if e.pin == nil {
+		return ""
 	}
-	if e.keysHex == "" {
-		return nil, nil
-	}
-	return tunnelpkg.NewExpectedWorkerKeyPin(e.keysHex)
+	return e.pin.CanonicalHex()
 }
 
 type channelOpen struct {
@@ -246,12 +239,7 @@ func (p *channelPool) getOrOpen(
 	hubURL, workerID string,
 	expect channelExpectation,
 ) (*managedChannel, error) {
-	// The pin is derived from the expectation; build it before the lock so a
-	// malformed expectation fails without occupying an in-flight slot.
-	pin, err := expect.buildPin()
-	if err != nil {
-		return nil, err
-	}
+	pin := expect.buildPin()
 	p.mu.Lock()
 	if err := operationCtx.Err(); err != nil {
 		p.mu.Unlock()
@@ -266,7 +254,7 @@ func (p *channelPool) getOrOpen(
 		hubURL:         hubURL,
 		workerID:       workerID,
 		expectedUserID: expect.userID,
-		expectedKeys:   strings.ToLower(expect.keysHex),
+		expectedKeys:   expect.canonicalHex(),
 		credentialKey:  expect.credentialKey,
 	}
 	if ch := activeEpoch.cache[key]; ch != nil {

@@ -14,17 +14,19 @@ export const heading = style({
 })
 
 export const value = style({
+  color: 'var(--foreground)',
   fontFamily: 'var(--font-mono)',
   background: 'transparent',
   padding: 0,
   fontVariantLigatures: 'none',
   lineHeight: 1.55,
   whiteSpace: 'pre-wrap',
-  overflowWrap: 'anywhere',
+  overflowWrap: 'normal',
   userSelect: 'text',
 })
 
-export const accent = style({ color: 'var(--primary)' })
+export const accent = style({ color: 'color-mix(in oklab, var(--foreground), light-dark(black, white))' })
+export const group = style({ display: 'inline-block' })
 export const gapAfter = style({ marginInlineEnd: '0.48ch' })
 
 export const well = style({

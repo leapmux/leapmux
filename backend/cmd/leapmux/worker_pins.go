@@ -74,8 +74,13 @@ Worker's new keys, remove its pin. The next verified connection pins the new key
 			},
 		}, func(ctx context.Context, inv *cli.Invocation, store *tofupins.Store) (any, error) {
 			id := inv.Arg("worker-id")
-			if _, err := lookupCrossWorkerPin(ctx, store, id); err != nil {
+			candidates, err := store.RemovalCandidates(ctx)
+			if err != nil {
 				return nil, err
+			}
+			if !slices.Contains(candidates, id) {
+				return nil, cli.Newf(cli.CodeNotFound, "no pin for the sibling Worker %q", id).
+					WithHint("run \"leapmux daemon worker cross-worker-pins list\" for the pinned Workers")
 			}
 			if err := store.Remove(ctx, id); err != nil {
 				return nil, fmt.Errorf("remove the pin of %s: %w", id, err)

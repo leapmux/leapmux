@@ -734,7 +734,6 @@ describe('resolveTunnelTrust', () => {
         workerId,
         expectedUserId: 'account',
         identityGeneration: 2,
-        publicKeyHex: 'committed',
         pinSnapshot: savedPin,
       })
       expect(seams.reviewOpen).toHaveBeenCalledExactlyOnceWith(workerId, undefined, 'previous')
@@ -764,10 +763,29 @@ describe('establishWorkerTrustForTunnel', () => {
         workerId: 'worker',
         expectedUserId: 'account',
         identityGeneration: 3,
-        publicKeyHex: 'committed',
         pinSnapshot,
       })
       expect(seams.firstContactOpen).toHaveBeenCalledExactlyOnceWith('worker', undefined, undefined)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('rejects review data whose proven key differs from its committed pin', async () => {
+    const { establishWorkerTrustForTunnel, setExpectedUserId, TunnelKeyApprovalExpiredError } = await import('./workerRpc')
+    const scope = trustScope('account', 4)
+    const dispose = setExpectedUserId(() => scope)
+    seams.firstContactOpen.mockResolvedValueOnce({
+      publicKeyHex: 'proven',
+      scope,
+      pinSnapshot: {
+        pin: { publicKeyHex: 'different', firstSeen: 1000 },
+        removalRevision: 0,
+      },
+    })
+    try {
+      await expect(establishWorkerTrustForTunnel('worker', scope)).rejects.toBeInstanceOf(TunnelKeyApprovalExpiredError)
     }
     finally {
       dispose()

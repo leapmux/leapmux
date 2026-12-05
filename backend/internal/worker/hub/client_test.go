@@ -1167,10 +1167,96 @@ func TestConnect_AControlReplyOnAClosedStreamKeepsTheHubsRefusal(t *testing.T) {
 		synctest.Wait()
 		close(stream.receiveOK)
 		assert.Equal(t, refusalWorkerDeleted, classifyStreamRefusal(<-result))
-		assert.Contains(t, logs.String(), "rejecting channel open")
 		assert.NotContains(t, logs.String(), "saturated")
 		assert.NotContains(t, logs.String(), "over budget")
 	})
+}
+
+func TestChannelOpenExecutorKeepsReceiveWorkMovingAndCapsAcceptedCrypto(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	manager := channel.NewManager("worker", nil, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, nil, nil, 0, 0)
+	sent := make(chan *leapmuxv1.ConnectRequest, 1)
+	executor := newChannelOpenExecutor(ctx, manager, func(message *leapmuxv1.ConnectRequest) controlSendOutcome {
+		sent <- message
+		return controlQueued
+	})
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	executor.handle = func(request *leapmuxv1.ChannelOpenRequest, _ channel.OpenAttempt) *leapmuxv1.ChannelOpenResponse {
+		if request.GetChannelId() == "running" {
+			close(entered)
+			<-release
+		}
+		return &leapmuxv1.ChannelOpenResponse{ChannelId: request.GetChannelId()}
+	}
+
+	executor.enqueue("request-running", &leapmuxv1.ChannelOpenRequest{ChannelId: "running"})
+	<-entered
+	receiveContinued := make(chan struct{})
+	go func() {
+		executor.enqueue("request-queued", &leapmuxv1.ChannelOpenRequest{ChannelId: "queued"})
+		close(receiveContinued)
+	}()
+	select {
+	case <-receiveContinued:
+	case <-time.After(30 * time.Second):
+		t.Fatal("a running handshake blocked the next receive-loop action")
+	}
+	for i := 2; i < channelOpenCapacity; i++ {
+		executor.enqueue(fmt.Sprintf("request-%d", i), &leapmuxv1.ChannelOpenRequest{ChannelId: fmt.Sprintf("queued-%d", i)})
+	}
+	executor.enqueue("request-over-capacity", &leapmuxv1.ChannelOpenRequest{ChannelId: "over-capacity"})
+	overload := <-sent
+	assert.Equal(t, "request-over-capacity", overload.GetRequestId())
+	assert.Equal(t, leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RESOURCE_EXHAUSTED,
+		overload.GetChannelOpenResp().GetErrorCode())
+
+	cancel()
+	executor.stop()
+	close(release)
+}
+
+func TestChannelOpenExecutorDoesNotReplyToAReplacementConnection(t *testing.T) {
+	manager := channel.NewManager("worker", nil, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, nil, nil, 0, 0)
+	oldCtx, cancelOld := context.WithCancel(t.Context())
+	oldReplies := make(chan *leapmuxv1.ConnectRequest, 1)
+	oldExecutor := newChannelOpenExecutor(oldCtx, manager, func(message *leapmuxv1.ConnectRequest) controlSendOutcome {
+		oldReplies <- message
+		return controlQueued
+	})
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	oldExecutor.handle = func(request *leapmuxv1.ChannelOpenRequest, _ channel.OpenAttempt) *leapmuxv1.ChannelOpenResponse {
+		close(entered)
+		<-release
+		return &leapmuxv1.ChannelOpenResponse{ChannelId: request.GetChannelId()}
+	}
+	oldExecutor.enqueue("old-request", &leapmuxv1.ChannelOpenRequest{ChannelId: "shared-id"})
+	<-entered
+	cancelOld()
+	oldExecutor.stop()
+
+	newCtx, cancelNew := context.WithCancel(t.Context())
+	defer cancelNew()
+	newReplies := make(chan *leapmuxv1.ConnectRequest, 1)
+	newExecutor := newChannelOpenExecutor(newCtx, manager, func(message *leapmuxv1.ConnectRequest) controlSendOutcome {
+		newReplies <- message
+		return controlQueued
+	})
+	newExecutor.handle = func(request *leapmuxv1.ChannelOpenRequest, attempt channel.OpenAttempt) *leapmuxv1.ChannelOpenResponse {
+		manager.CancelOpen(attempt)
+		return &leapmuxv1.ChannelOpenResponse{ChannelId: request.GetChannelId()}
+	}
+	newExecutor.enqueue("new-request", &leapmuxv1.ChannelOpenRequest{ChannelId: "shared-id"})
+	assert.Equal(t, "new-request", (<-newReplies).GetRequestId())
+	close(release)
+	<-oldExecutor.done
+	select {
+	case reply := <-oldReplies:
+		t.Fatalf("retired connection received late reply %q", reply.GetRequestId())
+	default:
+	}
+	newExecutor.stop()
 }
 
 func TestClientWriteFailureCancelsConnection(t *testing.T) {

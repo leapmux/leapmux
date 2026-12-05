@@ -802,6 +802,35 @@ func findPin(ctx context.Context, pins *control.PinStore, input string) (control
 	return control.PinListEntry{}, e
 }
 
+func findPinForRemoval(ctx context.Context, pins *control.PinStore, input string) (string, error) {
+	input = strings.TrimSpace(input)
+	if rest, ok := strings.CutPrefix(input, "id:"); ok {
+		input = strings.TrimSpace(rest)
+		if input == "" {
+			return "", cli.Usagef(`"id:" needs a worker id after the colon`)
+		}
+	}
+	ids, err := pins.RemovalCandidates(ctx)
+	if err != nil {
+		return "", err
+	}
+	found, ambiguous, ok := lookupByIDPrefixMin(ids, input, resolve.MinPrefixLength, func(id string) string { return id })
+	if ok {
+		return found, nil
+	}
+	if len(ambiguous) == 0 {
+		return "", cli.Newf(cli.CodeNotFound, "no worker key is pinned for %q", input).
+			WithHint(`list pinned workers with "leapmux worker pins list"`)
+	}
+	candidates := make([]cli.Candidate, 0, len(ambiguous))
+	for _, id := range ambiguous {
+		candidates = append(candidates, cli.Candidate{ID: id, Kind: "worker"})
+	}
+	e := cli.Newf(cli.CodeAmbiguousTarget, "%d pinned workers match %q", len(candidates), input)
+	e.Candidates = candidates
+	return "", e
+}
+
 func runWorkerPinsGet(inv *cli.Invocation) (any, error) {
 	return withPinStore(inv, func(ctx context.Context, pins *control.PinStore) (any, error) {
 		p, err := findPin(ctx, pins, inv.Arg("worker"))
@@ -823,13 +852,13 @@ func (r pinRemoveResult) QuietLines() []string { return []string{r.WorkerID} }
 // runWorkerPinsRemove drops a pin so the next verified channel can pin its key.
 func runWorkerPinsRemove(inv *cli.Invocation) (any, error) {
 	return withPinStore(inv, func(ctx context.Context, pins *control.PinStore) (any, error) {
-		p, err := findPin(ctx, pins, inv.Arg("worker"))
+		workerID, err := findPinForRemoval(ctx, pins, inv.Arg("worker"))
 		if err != nil {
 			return nil, err
 		}
-		if err := pins.Remove(ctx, p.WorkerID); err != nil {
+		if err := pins.Remove(ctx, workerID); err != nil {
 			return nil, err
 		}
-		return pinRemoveResult{WorkerID: p.WorkerID, Removed: true}, nil
+		return pinRemoveResult{WorkerID: workerID, Removed: true}, nil
 	})
 }

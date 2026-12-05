@@ -24,6 +24,9 @@ import (
 
 // completionTimeout limits the time a shell waits on Hub or pin-store reads.
 const completionTimeout = 750 * time.Millisecond
+const completionTimeoutTimerTag = "shell-completion-timeout"
+
+var completionTimeoutContext = context.WithTimeout
 
 const (
 	minShortenIDLen = 16
@@ -42,7 +45,7 @@ func completionContext(cmd *cobra.Command) (context.Context, context.CancelFunc)
 	if cmd != nil && cmd.Context() != nil {
 		parent = cmd.Context()
 	}
-	return context.WithTimeout(parent, completionTimeout)
+	return completionTimeoutContext(parent, completionTimeout)
 }
 
 func formatCompletionCandidate(value, desc string) string {

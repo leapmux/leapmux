@@ -177,7 +177,7 @@ func ExpandHome(path string) string {
 // list, which the env provider splits into a []string. It does not affect the
 // config file (whose lists are already lists) or the flags (whose repeatable
 // form appends one value at a time).
-func Load(k *koanf.Koanf, defaults map[string]interface{}, configFilePath, envPrefix string, envListKeys map[string]bool, fp *FlagProvider, input EnvironmentInput) error {
+func Load(k *koanf.Koanf, defaults map[string]interface{}, configFilePath, envPrefix string, envListKeys map[string]bool, fp *FlagProvider, layers EnvironmentLayers) error {
 	// 1. Defaults.
 	if err := k.Load(confmapProvider(defaults), nil); err != nil {
 		return err
@@ -191,9 +191,15 @@ func Load(k *koanf.Koanf, defaults map[string]interface{}, configFilePath, envPr
 		}
 	}
 
-	// 3. Env vars.
-	if err := k.Load(envProvider(envPrefix, envListKeys, input), nil); err != nil {
-		return err
+	// 3. Environment layers. Each source normalizes before the next source
+	// merges, so source precedence cannot depend on raw name spelling.
+	if layers == nil {
+		layers = EnvironmentLayers{nil}
+	}
+	for _, input := range layers {
+		if err := k.Load(envProvider(envPrefix, envListKeys, input), nil); err != nil {
+			return err
+		}
 	}
 
 	// 4. CLI flags (only explicitly-set).

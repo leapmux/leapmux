@@ -238,7 +238,7 @@ type Config struct {
 	Args []string
 	// CLIFlags restricts which flags are registered (nil = all hub flags).
 	CLIFlags    []string
-	Environment internalconfig.EnvironmentInput
+	Environment internalconfig.EnvironmentLayers
 	// ExtraFlags registers additional koanf-backed flags; nil uses the
 	// desktop-oriented default (encryption-mode, use-login-shell).
 	ExtraFlags []hubconfig.ExtraFlagDef

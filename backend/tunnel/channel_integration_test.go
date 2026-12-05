@@ -228,8 +228,8 @@ type pinCommitDecorator struct {
 	commit func(context.Context, func(context.Context) error) error
 }
 
-func (policy pinCommitDecorator) Resolve(ctx context.Context, workerID string, x, m, sl []byte) (func(context.Context) error, error) {
-	commit, err := policy.store.Resolve(ctx, workerID, x, m, sl)
+func (policy pinCommitDecorator) Resolve(ctx context.Context, workerID string, keys *leapmuxv1.WorkerPublicKeys) (func(context.Context) error, error) {
+	commit, err := policy.store.Resolve(ctx, workerID, keys)
 	if err != nil {
 		return nil, err
 	}

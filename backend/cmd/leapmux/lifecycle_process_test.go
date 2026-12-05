@@ -653,7 +653,7 @@ func TestStopControlsForegroundProcess(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, atomicfile.WriteFileDurable(filepath.Join(dataDir, "state.json"), stateBytes, 0o600))
 
-	cmd := exec.Command(os.Args[0], "daemon", "worker", "run", "--data-dir", dataDir, "--log-level", "info")
+	cmd := exec.Command(os.Args[0], "daemon", "worker", "run", "--data-dir", dataDir, "--log-level", "warn")
 	cmd.Env = append(os.Environ(), runMainEnv+"=1")
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -697,7 +697,7 @@ func TestStopControlsForegroundProcess(t *testing.T) {
 	require.NoError(t, err)
 	signingKey, err := keys.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	bundle := bytes.Join([][]byte{keys.P521Public, keys.MlkemPublicKeyBytes(), signingKey}, nil)
+	bundle := bytes.Join([][]byte{keys.P521PublicKeyBytes(), keys.MlkemPublicKeyBytes(), signingKey}, nil)
 	digest := sha256.Sum256(bundle)
 	fingerprintLogs := 0
 	for _, line := range strings.Split(output.String(), "\n") {

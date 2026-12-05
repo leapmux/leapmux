@@ -71,7 +71,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
         return
       const current = trust()
       const expectedPublicKeyHex = current.kind === 'approved'
-        ? current.approval.publicKeyHex
+        ? current.approval.pinSnapshot.pin.publicKeyHex
         : undefined
       if (err instanceof TunnelKeyPinMissingError)
         setTrust({ kind: 'needsFirstContact', expectedPublicKeyHex })

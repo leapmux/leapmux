@@ -142,7 +142,7 @@ func TestWorkerSetupChannelLogsMetadataAndDiagnosticErrors(t *testing.T) {
 	handshake, first, err := noiseutil.InitiatorHandshake1(
 		workerID,
 		pb.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
-		keys.P521Public,
+		keys.P521PublicKeyBytes(),
 		keys.MlkemPublicKeyBytes(),
 		publicKey,
 	)

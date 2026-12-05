@@ -34,6 +34,7 @@ import { waitWithAbort } from './waitWithAbort'
 import { encodeWorkerKeyBundle } from './workerKeyBundle'
 
 export type KeyPinDecision = 'accept' | 'reject'
+export type KeyPinExpectedSource = 'browser-pin' | 'tunnel-expectation'
 
 /** Prompt invoked when a previously-pinned worker public key changes. */
 export type KeyPinConfirmFn = (
@@ -41,6 +42,7 @@ export type KeyPinConfirmFn = (
   expectedPublicKeyHex: string,
   actualPublicKeyHex: string,
   signal: AbortSignal,
+  expectedSource: KeyPinExpectedSource,
 ) => Promise<KeyPinDecision>
 
 /** The public-key material resolve compares against the stored pin. */
@@ -243,7 +245,7 @@ export class KeyPinStore {
     }
 
     if (pin === null) {
-      if (review && !firstContactReview && reviewExpectedPublicKeyHex === undefined)
+      if (review && !firstContactReview)
         throw new KeyPinMissingReviewError()
       if (reviewExpectedPublicKeyHex === undefined)
         return result
@@ -259,6 +261,9 @@ export class KeyPinStore {
     const expectedPublicKeyHex = explicitReview && (durablePublicKeyHex === undefined || durablePublicKeyHex === publicKeyHex)
       ? reviewExpectedPublicKeyHex ?? durablePublicKeyHex ?? publicKeyHex
       : durablePublicKeyHex ?? publicKeyHex
+    const expectedSource: KeyPinExpectedSource = reviewExpectedPublicKeyHex !== undefined && expectedPublicKeyHex === reviewExpectedPublicKeyHex
+      ? 'tunnel-expectation'
+      : 'browser-pin'
     if (expectedPublicKeyHex === publicKeyHex)
       return result
 
@@ -285,7 +290,7 @@ export class KeyPinStore {
       if (!explicitReview && rejectedWorkers.has(workerId))
         throw new KeyPinRejectedError()
       const decision = await waitWithAbort(
-        registration.confirm(workerId, expectedPublicKeyHex, publicKeyHex, promptSignal),
+        registration.confirm(workerId, expectedPublicKeyHex, publicKeyHex, promptSignal, expectedSource),
         promptSignal,
       )
       promptSignal.throwIfAborted()

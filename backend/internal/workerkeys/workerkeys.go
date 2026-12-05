@@ -76,7 +76,7 @@ func Of(ck *noise.CompositeKeypair) (*leapmuxv1.WorkerPublicKeys, error) {
 		return nil, fmt.Errorf("marshal the worker's slhdsa public key: %w", err)
 	}
 	keys := &leapmuxv1.WorkerPublicKeys{
-		P521:   ck.P521Public,
+		P521:   ck.P521PublicKeyBytes(),
 		Mlkem:  ck.MlkemPublicKeyBytes(),
 		Slhdsa: slhdsa,
 	}

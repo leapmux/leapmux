@@ -35,6 +35,11 @@ func EnvKey(name, prefix string) string {
 // A nil input reads the process environment.
 type EnvironmentInput []string
 
+// EnvironmentLayers holds environment sources in increasing precedence.
+// Nil reads the process environment as one layer. A non-nil empty value reads
+// no environment. Each layer normalizes its keys before the next layer merges.
+type EnvironmentLayers []EnvironmentInput
+
 // envProvider reads the environment as koanf keys. Keys in listKeys take a
 // comma-delimited value and become a []string, which is the one shape a
 // list-typed field can unmarshal from: koanf's env provider stores whatever

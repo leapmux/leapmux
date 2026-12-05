@@ -3,9 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	internalconfig "github.com/leapmux/leapmux/internal/config"
@@ -66,27 +68,49 @@ func managedConfigArguments(spec lifecycle.ServiceSpec) []string {
 
 // managedEnvironment prepares the exported variables and the configuration
 // environment from one read of the launch's sources.
-func managedEnvironment(launch servicelaunch.LaunchSpec) (map[string]string, internalconfig.EnvironmentInput, error) {
+func managedEnvironment(launch servicelaunch.LaunchSpec) (map[string]string, internalconfig.EnvironmentLayers, error) {
 	sources, err := launch.LoadEnvironmentSources()
 	if err != nil {
 		return nil, nil, err
 	}
 	values := sources.Merge()
-	modeInput, err := managedEncryptionModeInput(launch.Mode, sources)
+	layers, err := managedConfigurationLayers(launch.Mode, sources, os.Environ())
+	return values, layers, err
+}
+
+// managedConfigurationLayers keeps source precedence until after each layer's
+// names normalize. Process exports still use the platform-specific raw merge.
+func managedConfigurationLayers(role lifecycle.Role, sources servicelaunch.EnvironmentSources, inherited []string) (internalconfig.EnvironmentLayers, error) {
+	modeInput, err := managedEncryptionModeInput(role, sources)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	input := servicelaunch.OverlayEnvironment(os.Environ(), values)
-	prefix := managedEncryptionModePrefix(launch.Mode)
-	filtered := input[:0]
-	for _, entry := range input {
-		name, _, _ := strings.Cut(entry, "=")
-		normalized := internalconfig.EnvKey(name, prefix)
-		if normalized != "encryption_mode" && !strings.HasPrefix(normalized, "encryption_mode"+internalconfig.Delim) {
-			filtered = append(filtered, entry)
+	prefix := managedEncryptionModePrefix(role)
+	filterMode := func(input internalconfig.EnvironmentInput) internalconfig.EnvironmentInput {
+		filtered := make(internalconfig.EnvironmentInput, 0, len(input))
+		for _, entry := range input {
+			name, _, _ := strings.Cut(entry, "=")
+			normalized := internalconfig.EnvKey(name, prefix)
+			if normalized != "encryption_mode" && !strings.HasPrefix(normalized, "encryption_mode"+internalconfig.Delim) {
+				filtered = append(filtered, entry)
+			}
 		}
+		return filtered
 	}
-	return values, append(filtered, modeInput...), nil
+	entries := func(values map[string]string) internalconfig.EnvironmentInput {
+		input := make(internalconfig.EnvironmentInput, 0, len(values))
+		for _, name := range slices.Sorted(maps.Keys(values)) {
+			input = append(input, name+"="+values[name])
+		}
+		return input
+	}
+	layers := internalconfig.EnvironmentLayers{
+		filterMode(internalconfig.EnvironmentInput(inherited)),
+		filterMode(entries(sources.File)),
+		filterMode(entries(sources.Saved)),
+	}
+	layers[len(layers)-1] = append(layers[len(layers)-1], modeInput...)
+	return layers, nil
 }
 
 func managedEncryptionModePrefix(role lifecycle.Role) string {
@@ -100,8 +124,8 @@ func managedEncryptionModePrefix(role lifecycle.Role) string {
 	}
 }
 
-// managedEncryptionModeInput supplies only the selected mode to preflight.
-// Other inherited settings belong to the managed child's launch environment.
+// managedEncryptionModeInput supplies the one canonical mode entry to both
+// preflight and the managed child. Other settings retain their source layers.
 func managedEncryptionModeInput(role lifecycle.Role, sources servicelaunch.EnvironmentSources) (internalconfig.EnvironmentInput, error) {
 	prefix := managedEncryptionModePrefix(role)
 	if prefix == "" {

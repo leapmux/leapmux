@@ -11,10 +11,21 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/cli/clitest"
+	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLoadWithOptionsNormalizesBeforeEnvironmentLayerPrecedence(t *testing.T) {
+	cfg, err := LoadWithOptions(nil, LoadOptions{Environment: internalconfig.EnvironmentLayers{
+		{"LEAPMUX_WORKER_MAX_MESSAGE_SIZE=5", "LEAPMUX_WORKER_max_message_size=1000000000"},
+		{"LEAPMUX_WORKER_MAX_MESSAGE_SIZE=7"},
+		{"LEAPMUX_WORKER_max_message_size=9"},
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, 9, cfg.MaxMessageSize)
+}
 
 func TestLoad(t *testing.T) {
 	home, err := os.UserHomeDir()

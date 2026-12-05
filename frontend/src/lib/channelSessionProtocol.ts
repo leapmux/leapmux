@@ -43,8 +43,8 @@ export interface SessionError {
 /** Set the debug flag of the worker's logger to the main thread's. Posted first after a spawn, and on each change. */
 export interface ConfigureCommand { type: 'configure', debug: boolean }
 
-/** Validate the announced point before the browser resolves trust. */
-export interface ValidateWorkerPointCommand { type: 'validateWorkerPoint', requestId: number, point: Uint8Array }
+/** Validate the complete announced key bundle before the browser resolves trust. */
+export interface ValidateWorkerKeysCommand { type: 'validateWorkerKeys', requestId: number, keys: WorkerKeyBundle }
 
 /** Build handshake message 1 for a worker's keys. Answered by `handshakeBegun` or `requestFailed`. */
 export interface BeginHandshakeCommand {
@@ -105,7 +105,7 @@ export interface CloseCommand { type: 'close', channelId: string }
 export interface ShutdownCommand { type: 'shutdown' }
 
 export type SessionCommand
-  = | ConfigureCommand | ValidateWorkerPointCommand | BeginHandshakeCommand | FinishHandshakeCommand | AbandonHandshakeCommand
+  = | ConfigureCommand | ValidateWorkerKeysCommand | BeginHandshakeCommand | FinishHandshakeCommand | AbandonHandshakeCommand
     | SendCommand | ReleaseCommand | InboundCommand | EnsureReadyCommand | CheckRekeyCommand
     | CloseCommand | ShutdownCommand
 

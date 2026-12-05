@@ -350,7 +350,7 @@ func TestWire_AdvertisesCompleteIdentityAndMode(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NotNil(t, client.PublicKeys)
-	assert.Equal(t, key.P521Public, client.PublicKeys.GetP521())
+	assert.Equal(t, key.P521PublicKeyBytes(), client.PublicKeys.GetP521())
 	assert.Equal(t, key.MlkemPublicKeyBytes(), client.PublicKeys.GetMlkem())
 	assert.Equal(t, slhdsa, client.PublicKeys.GetSlhdsa())
 	assert.Len(t, client.PublicKeys.GetP521(), contracts.P521PublicKeySize)
@@ -528,7 +528,7 @@ func TestWire_PropagatesMaxMessageSize(t *testing.T) {
 
 	slhdsaPub, err := workerKey.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	_, msg1, err := noiseutil.InitiatorHandshake1("worker-test", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, workerKey.P521Public, workerKey.MlkemPublicKeyBytes(), slhdsaPub)
+	_, msg1, err := noiseutil.InitiatorHandshake1("worker-test", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
 	resp := w.Service.Channels.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 		ChannelId:        "ch-wired-max",

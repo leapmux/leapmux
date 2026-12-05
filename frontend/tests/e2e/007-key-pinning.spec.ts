@@ -7,6 +7,7 @@ import { MLKEM_PUBLIC_KEY_SIZE, P521_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE } f
 import { ChannelService } from '../../src/generated/proto/leapmux/v1/channel_pb'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../../src/lib/browserStorage'
 import { procedureOf } from '../../src/lib/rpcProcedure'
+import { contrast, cssColor4ToSrgb } from '../../src/styles/colorMath'
 import { testKeyPinHex } from '../../src/test-support/keyPins'
 import { test } from './fixtures'
 import { readEntry, writeEntry } from './helpers/storage'
@@ -94,6 +95,7 @@ test.describe('Key Pinning', () => {
     await expect.poll(() => getKeyPin(page, account, workerId)).not.toBeNull()
 
     await expect.poll(() => page.workers().some(worker => worker.url().includes('channelSessionWorker'))).toBe(true)
+    await expect.poll(() => page.workers().some(worker => worker.url().includes('slhDsaVerifierWorker'))).toBe(true)
   })
 
   test('accept: key mismatch dialog appears, user accepts, workspace loads', async ({
@@ -126,6 +128,7 @@ test.describe('Key Pinning', () => {
     await expect(dialog).toBeVisible()
 
     await expect(dialog).toContainText('Worker console')
+    await expect(dialog).toContainText('key saved in this browser')
     await expect(dialog.getByTestId('expected-public-key')).toHaveText(oldPublicKey)
     await expect(dialog.getByTestId('expected-fingerprint')).toHaveText(createHash('sha256').update(Buffer.from(oldPublicKey, 'hex')).digest('hex'))
     await expect(dialog.getByTestId('actual-public-key')).toHaveText(workerKeyLog!.public_key_hex!)
@@ -146,7 +149,11 @@ test.describe('Key Pinning', () => {
       selection.addRange(range)
       const value = selection.toString()
       selection.removeAllRanges()
-      return { groups, selected: value }
+      return {
+        background: getComputedStyle(code.parentElement!).backgroundColor,
+        groups,
+        selected: value,
+      }
     })
     expect(displayedKey.selected).toBe(workerKeyLog!.public_key_hex)
     expect(displayedKey.groups.map(group => group.text)).toEqual(verifiedKeyHex!.slice(0, 12).match(/.{4}/g))
@@ -155,6 +162,11 @@ test.describe('Key Pinning', () => {
     }
     expect(displayedKey.groups[0]!.color).not.toBe(displayedKey.groups[1]!.color)
     expect(displayedKey.groups[0]!.color).toBe(displayedKey.groups[2]!.color)
+    const background = cssColor4ToSrgb(displayedKey.background) ?? displayedKey.background
+    for (const group of displayedKey.groups) {
+      const foreground = cssColor4ToSrgb(group.color) ?? group.color
+      expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5)
+    }
     await page.setViewportSize({ width: 360, height: 780 })
     await expect(dialog).toBeVisible()
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)

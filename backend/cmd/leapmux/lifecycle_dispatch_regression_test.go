@@ -25,7 +25,7 @@ func TestWorkerPinListForwardsItsArguments(t *testing.T) {
 	} {
 		store, err := crossworker.NewPinStore(directory)
 		require.NoError(t, err)
-		commit, err := store.Resolve(t.Context(), id, workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
+		commit, err := store.Resolve(t.Context(), id, workerkeystest.Keys(1))
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
@@ -51,14 +51,14 @@ func TestWorkerPinRemoveUpdatesAnExistingHandle(t *testing.T) {
 	store, err := crossworker.NewPinStore(workerDir)
 	require.NoError(t, err)
 	for _, workerID := range []string{"worker-to-remove", "worker-to-keep"} {
-		commit, err := store.Resolve(t.Context(), workerID, workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
+		commit, err := store.Resolve(t.Context(), workerID, workerkeystest.Keys(1))
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
 	before, err := store.Snapshot(t.Context())
 	require.NoError(t, err)
 	require.Len(t, before, 2)
-	waitingCommit, err := store.Resolve(t.Context(), "worker-to-remove", workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
+	waitingCommit, err := store.Resolve(t.Context(), "worker-to-remove", workerkeystest.Keys(1))
 	require.NoError(t, err)
 
 	result := invokeLifecycleCLI(t, home, "worker", "cross-worker-pins", "remove",

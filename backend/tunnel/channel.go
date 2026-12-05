@@ -350,7 +350,7 @@ type KeyPinStore interface {
 	// Only a stateless immutable pin policy may return a nil commit.
 	// A matching stateful resolve returns a revalidation callback even
 	// inside a timestamp throttle.
-	Resolve(ctx context.Context, workerID string, publicKey, mlkemPublicKey, slhdsaPublicKey []byte) (commit func(context.Context) error, err error)
+	Resolve(ctx context.Context, workerID string, keys *leapmuxv1.WorkerPublicKeys) (commit func(context.Context) error, err error)
 }
 
 // OpenChannel opens a new E2EE channel to the specified worker via Hub.
@@ -453,8 +453,8 @@ func OpenChannel(ctx context.Context, hubURL, workerID string, opts *OpenChannel
 	// Ping failure records no pin. https://github.com/leapmux/leapmux/issues/661
 	var pinCommit func(context.Context) error
 	if pinStore != nil {
-		keys := paramsResp.GetKeys()
-		commit, err := pinStore.Resolve(ctx, workerID, keys.GetP521(), keys.GetMlkem(), keys.GetSlhdsa())
+		keys := proto.Clone(paramsResp.GetKeys()).(*leapmuxv1.WorkerPublicKeys)
+		commit, err := pinStore.Resolve(ctx, workerID, keys)
 		if err != nil {
 			return nil, fmt.Errorf("worker key pin: %w", err)
 		}

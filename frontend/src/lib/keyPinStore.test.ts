@@ -117,7 +117,7 @@ describe('keyPinStore', () => {
 
     const commit = await store.resolve('w1', bundle(9))
     expect(confirmKeyPin).toHaveBeenCalledOnce()
-    expect(confirmKeyPin).toHaveBeenCalledWith('w1', expect.any(String), expect.any(String), expect.any(AbortSignal))
+    expect(confirmKeyPin).toHaveBeenCalledWith('w1', expect.any(String), expect.any(String), expect.any(AbortSignal), 'browser-pin')
     // Deferred-commit fence: the pin stays on the old key until the caller
     // proves the session and runs commit (open-time Ping contract).
     expect((await readWorkerKeyPin('w1')).pin?.publicKeyHex).toBe(before)

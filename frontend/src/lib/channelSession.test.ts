@@ -140,7 +140,7 @@ function expectOfferZero(offer: RekeyPQOffer): void {
   expect(allZero(offer.ephemeralSecretKey)).toBe(true)
 }
 
-/** Put non-zero bytes into every secret of a classic handshake state, so that a test can see them zeroed. */
+/** Put non-zero bytes into every secret of a signed hybrid handshake state, so that a test can see them zeroed. */
 function fillBaseSecrets(state: HandshakeState): void {
   state.e.privateKey.fill(0x11)
   state.ss.ck.fill(0x22)

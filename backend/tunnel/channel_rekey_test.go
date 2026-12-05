@@ -86,7 +86,7 @@ func pairedRekeyChannel(t *testing.T, opts ...rekeyChannelOption) (ch *Channel, 
 	slhdsaPub, err := key.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
 	const mode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
-	hs, msg1, err := noiseutil.InitiatorHandshake1("worker-test", mode, key.P521Public, key.MlkemPublicKeyBytes(), slhdsaPub)
+	hs, msg1, err := noiseutil.InitiatorHandshake1("worker-test", mode, key.P521PublicKeyBytes(), key.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
 	msg2, peerSess, err := noiseutil.ResponderHandshake(key, "worker-test", mode, msg1)
 	require.NoError(t, err)

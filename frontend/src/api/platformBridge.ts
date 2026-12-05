@@ -275,19 +275,22 @@ export interface TunnelKeyMismatch {
   presentedPublicKeyHex: string
 }
 
-/** Editable fields for a new tunnel. The bridge supplies trust and the native epoch. */
-export interface TunnelConfig {
+interface TunnelFields {
   workerId: string
   type: 'port_forward' | 'socks5'
   targetAddr: string
   targetPort: number
   bindAddr: string
   bindPort: number
+}
+
+/** Editable fields for a new tunnel. The bridge supplies trust and the native epoch. */
+export interface TunnelConfig extends TunnelFields {
   /** A stopped mismatch row removed atomically after successful recreation. */
   replacesTunnelId?: string
 }
 
-export interface TunnelInfo extends TunnelConfig {
+export interface TunnelInfo extends TunnelFields {
   id: string
   /** Set only on a stopped row: the Worker key mismatch that stopped the tunnel. */
   keyMismatch?: TunnelKeyMismatch
@@ -296,7 +299,7 @@ export interface TunnelInfo extends TunnelConfig {
 /**
  * A create's outcome: the created row, or the Worker key mismatch that
  * refused it. A mismatch is a RESULT, not a failure — it carries the two
- * fingerprints the caller compares and acts on. Any other refusal rejects.
+ * complete bundles the caller compares and acts on. Any other refusal rejects.
  * Mirrors the CreateTunnelResponse oneof.
  */
 export type CreateTunnelResult

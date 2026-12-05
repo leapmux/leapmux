@@ -29,7 +29,6 @@ describe('verifyWorkerKey', () => {
       workerId: 'w1',
       expectedUserId: 'user',
       identityGeneration: 1,
-      publicKeyHex: 'approved',
       pinSnapshot: {
         pin: { publicKeyHex: 'approved', firstSeen: 1 },
         removalRevision: 0,
@@ -66,7 +65,6 @@ describe('verifyWorkerKey', () => {
       workerId: 'w1',
       expectedUserId: 'user',
       identityGeneration: 1,
-      publicKeyHex: 'approved',
       pinSnapshot: {
         pin: { publicKeyHex: 'approved', firstSeen: 1 },
         removalRevision: 0,

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -37,7 +38,7 @@ func TestRunWorkerPinsRemoveUpdatesAnExistingHandle(t *testing.T) {
 	pins, err := control.NewPinStore(hub)
 	require.NoError(t, err)
 	for _, workerID := range []string{"worker-to-remove", "worker-to-keep"} {
-		commit, err := pins.Resolve(t.Context(), workerID, workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
+		commit, err := pins.Resolve(t.Context(), workerID, workerkeystest.Keys(1))
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
@@ -45,7 +46,7 @@ func TestRunWorkerPinsRemoveUpdatesAnExistingHandle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, before, 2)
 	require.Equal(t, "worker-to-keep", before[0].WorkerID)
-	waitingCommit, err := pins.Resolve(t.Context(), "worker-to-remove", workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
+	waitingCommit, err := pins.Resolve(t.Context(), "worker-to-remove", workerkeystest.Keys(1))
 	require.NoError(t, err)
 
 	reply := runControl(t, "worker", "pins", "remove", "worker-to-remove", "--hub", hub).Data(t)
@@ -54,6 +55,42 @@ func TestRunWorkerPinsRemoveUpdatesAnExistingHandle(t *testing.T) {
 	after, err := pins.List(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, before[:1], after)
+}
+
+func TestRunWorkerPinsRemoveRepairsASelectedOffCurvePin(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", dir)
+	const hub = "http://127.0.0.1:4327"
+	pins, err := control.NewPinStore(hub)
+	require.NoError(t, err)
+	for _, workerID := range []string{"worker-broken", "worker-good"} {
+		keys := workerkeystest.LabeledKeys(workerID)
+		commit, err := pins.Resolve(t.Context(), workerID, keys)
+		require.NoError(t, err)
+		require.NoError(t, commit(t.Context()))
+	}
+	host, err := control.HubHost(hub)
+	require.NoError(t, err)
+	path := filepath.Join(dir, host, "pins.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var document struct {
+		Pins map[string]map[string]any `json:"pins"`
+	}
+	require.NoError(t, json.Unmarshal(data, &document))
+	offCurve := make([]byte, len(workerkeystest.LabeledKeys("point").P521))
+	offCurve[0] = 4
+	document.Pins["worker-broken"]["p521_public_key"] = base64.StdEncoding.EncodeToString(offCurve)
+	data, err = json.Marshal(document)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o644))
+
+	reply := runControl(t, "worker", "pins", "remove", "worker-brok", "--hub", hub).Data(t)
+	assert.Equal(t, map[string]any{"worker_id": "worker-broken", "removed": true}, reply)
+	after, err := pins.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	assert.Equal(t, "worker-good", after[0].WorkerID)
 }
 
 func TestRunWorkerPinsListAndGetDistinguishReadErrorsFromMissingPins(t *testing.T) {
@@ -740,7 +777,7 @@ func TestFindPin_SupportsExactAndPrefixMatchingWithIDQualifier(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, wid := range []string{"worker-alpha-1234", "w1"} {
-		commit, err := pins.Resolve(t.Context(), wid, workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
+		commit, err := pins.Resolve(t.Context(), wid, workerkeystest.Keys(1))
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
@@ -773,7 +810,7 @@ func TestFindPin_SupportsExactAndPrefixMatchingWithIDQualifier(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
 
-	commit2, err := pins.Resolve(t.Context(), "worker-alpha-5678", workerkeystest.Keys(2).P521, workerkeystest.Keys(2).Mlkem, workerkeystest.Keys(2).Slhdsa)
+	commit2, err := pins.Resolve(t.Context(), "worker-alpha-5678", workerkeystest.Keys(2))
 	require.NoError(t, err)
 	require.NoError(t, commit2(t.Context()))
 

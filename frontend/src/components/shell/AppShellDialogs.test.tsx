@@ -484,6 +484,7 @@ describe('AppShellDialogs branch dialogs', () => {
       workerId: 'w1',
       expectedPublicKeyHex: testKeyPinHex('10'),
       actualPublicKeyHex: testKeyPinHex('11'),
+      expectedSource: 'browser-pin',
       resolve,
     })
 

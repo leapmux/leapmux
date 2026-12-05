@@ -106,7 +106,7 @@ func startTestHandshake(t *testing.T, ck *noiseutil.CompositeKeypair) (*noiseuti
 	t.Helper()
 	slhdsaPub, err := ck.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	return noiseutil.InitiatorHandshake1(testWorkerID, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, ck.P521Public, ck.MlkemPublicKeyBytes(), slhdsaPub)
+	return noiseutil.InitiatorHandshake1(testWorkerID, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, ck.P521PublicKeyBytes(), ck.MlkemPublicKeyBytes(), slhdsaPub)
 }
 
 // performHandshake runs a full hybrid Noise_NK handshake between initiator and responder (Manager).
@@ -262,7 +262,7 @@ func TestHandleOpen_RefusesAHandshakeForAnotherWorker(t *testing.T) {
 
 	slhdsaPub, err := key.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	hs, message1, err := noiseutil.InitiatorHandshake1("worker-a", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, key.P521Public, key.MlkemPublicKeyBytes(), slhdsaPub)
+	hs, message1, err := noiseutil.InitiatorHandshake1("worker-a", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, key.P521PublicKeyBytes(), key.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
 	defer hs.Clear()
 	resp := second.HandleOpen(&leapmuxv1.ChannelOpenRequest{
@@ -628,6 +628,43 @@ func TestHandleOpen_DuplicateChannelIdRejected(t *testing.T) {
 	current := mgr.sessions["ch-reuse"]
 	mgr.mu.RUnlock()
 	assert.Same(t, first, current, "the original session must still be the one registered for ch-reuse")
+}
+
+func TestHandleOpenAttemptCannotPublishAfterCloseOrCancelASuccessor(t *testing.T) {
+	mgr, key, _ := setupTestManager(t)
+	handshake, message1, err := startTestHandshake(t, key)
+	require.NoError(t, err)
+	defer handshake.Clear()
+	request := &leapmuxv1.ChannelOpenRequest{
+		ChannelId: "ch-held", UserId: "user-1", HandshakePayload: message1,
+		MaxMessageSize: uint64(contracts.MaxMessageSize), GrantedScopes: testChannelGrant,
+	}
+	attempt, ok := mgr.ReserveOpen(request.GetChannelId())
+	require.True(t, ok)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	originalHandshake := mgr.responderHandshake
+	mgr.responderHandshake = func(key *noiseutil.CompositeKeypair, workerID string, mode leapmuxv1.EncryptionMode, payload []byte) ([]byte, *noiseutil.Session, error) {
+		close(entered)
+		<-release
+		return originalHandshake(key, workerID, mode, payload)
+	}
+	response := make(chan *leapmuxv1.ChannelOpenResponse, 1)
+	go func() { response <- mgr.HandleOpenAttempt(request, attempt) }()
+	<-entered
+	mgr.HandleClose(request.GetChannelId())
+	successor, ok := mgr.ReserveOpen(request.GetChannelId())
+	require.True(t, ok)
+	close(release)
+	refused := <-response
+	assert.Contains(t, refused.GetError(), "canceled before publication")
+	mgr.mu.RLock()
+	_, installed := mgr.sessions[request.GetChannelId()]
+	current := mgr.pendingOpens[request.GetChannelId()]
+	mgr.mu.RUnlock()
+	assert.False(t, installed)
+	assert.Equal(t, successor.generation, current, "the canceled attempt must not clear its successor")
+	mgr.CancelOpen(successor)
 }
 
 // The Hub establishes channel identity and names it in the open request, so an

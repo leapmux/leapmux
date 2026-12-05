@@ -301,7 +301,7 @@ func TestSealAndOpenChannelMessage(t *testing.T) {
 	require.NoError(t, err)
 	slhdsaPub, err := worker.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	hs, message1, err := noiseutil.InitiatorHandshake1("worker-1", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, worker.P521Public, worker.MlkemPublicKeyBytes(), slhdsaPub)
+	hs, message1, err := noiseutil.InitiatorHandshake1("worker-1", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
 	message2, responder, err := noiseutil.ResponderHandshake(worker, "worker-1", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, message1)
 	require.NoError(t, err)

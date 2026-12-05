@@ -159,6 +159,8 @@ enum ChannelOpenErrorCode {
   CHANNEL_OPEN_ERROR_CODE_NO_AUTHENTICATED_USER = 3;
   // Noise handshake failed (bad payload, key mismatch, crypto error).
   CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED = 4;
+  // Worker has reached its bounded concurrent handshake capacity.
+  CHANNEL_OPEN_ERROR_CODE_RESOURCE_EXHAUSTED = 5;
 }
 
 // Hub -> Worker: notification that a channel was closed.

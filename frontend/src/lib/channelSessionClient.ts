@@ -181,25 +181,25 @@ export class ChannelSessionClient {
 
   /**
    * Spawn the worker now, ahead of the first handshake, so that it loads while
-   * the open waits for the Hub. A spawn that throws is left for the next request,
-   * which reports it.
+   * the open waits for the Hub. A spawn that throws is left for validation or
+   * handshake start, which retries the spawn and reports the failure.
    */
   prepare(): void {
     try {
       this.liveWorker()
     }
     catch {
-      // beginHandshake spawns again, and rejects with the spawn failure.
+      // validateWorkerKeys or beginHandshake spawns again and rejects with the failure.
     }
   }
 
-  /** Validate a public point without creating pending handshake state. */
-  async validateWorkerPoint(point: Uint8Array): Promise<void> {
+  /** Validate a complete Worker key bundle without creating pending handshake state. */
+  async validateWorkerKeys(keys: WorkerKeyBundle): Promise<void> {
     const worker = this.liveWorker()
     await this.request(worker, {
-      type: 'validateWorkerPoint',
+      type: 'validateWorkerKeys',
       requestId: this.nextRequestId++,
-      point,
+      keys,
     }, 'requestDone')
   }
 

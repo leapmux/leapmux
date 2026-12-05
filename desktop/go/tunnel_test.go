@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/solo/solotest"
 	tunnelpkg "github.com/leapmux/leapmux/tunnel"
@@ -1319,8 +1320,9 @@ func checkAnnouncedWorkerKeys(ctx context.Context, workerID string, opts *tunnel
 		return err
 	}
 	const mlkemEnd = contracts.P521PublicKeySize + contracts.MlkemPublicKeySize
-	commit, err := opts.KeyPin.Resolve(ctx, workerID, keys[:contracts.P521PublicKeySize],
-		keys[contracts.P521PublicKeySize:mlkemEnd], keys[mlkemEnd:])
+	commit, err := opts.KeyPin.Resolve(ctx, workerID, &leapmuxv1.WorkerPublicKeys{
+		P521: keys[:contracts.P521PublicKeySize], Mlkem: keys[contracts.P521PublicKeySize:mlkemEnd], Slhdsa: keys[mlkemEnd:],
+	})
 	if err != nil {
 		return err
 	}
@@ -1464,9 +1466,11 @@ func TestTunnelManager_UsesFixedPinOnCreateAndReconnect(t *testing.T) {
 			require.NoError(t, err, "the stopped tunnel must have released the listener before its hint")
 			portReservation = listener
 			replacementCfg := cfg
-			replacementCfg.ExpectedWorkerKeysHex = testOtherWorkerKeysHex
 			replacementCfg.ReplacesTunnelID = info.ID
-			announcements <- testOtherWorkerKeysHex
+			// The Worker may rotate back to the key that this tunnel originally
+			// trusted. The live verified expectation is authoritative. The key
+			// that triggered the stopped row is only historical evidence.
+			announcements <- testExpectedWorkerKeysHex
 			replacementInfo, err := m.CreateTunnel(t.Context(), t.Context(), replacementCfg)
 			require.NoError(t, err)
 			assert.NotEqual(t, info.ID, replacementInfo.ID)
@@ -2029,7 +2033,9 @@ func TestTunnelManager_HeldReconnectCannotPopulateSuccessorEpoch(t *testing.T) {
 		tun, tunCtx := installTestTunnel(t, m, "outgoing", newScriptedListener())
 		tun.admittedEpoch = epoch
 		tun.hubURL = "http://hub"
-		tun.expect.keysHex = testExpectedWorkerKeysHex
+		pin, err := tunnelpkg.NewExpectedWorkerKeyPin(testExpectedWorkerKeysHex)
+		require.NoError(t, err)
+		tun.expect.pin = pin
 		m.dial = func(_ context.Context, _ *managedChannel, _ string, _ uint32) (net.Conn, error) {
 			t.Error("the retiring reconnect reached the target dial")
 			return nil, errors.New("unexpected target dial")
@@ -2080,7 +2086,7 @@ func TestTunnelManager_HeldReconnectCannotPopulateSuccessorEpoch(t *testing.T) {
 		<-createDone
 		require.NoError(t, createErr)
 		assert.True(t, late.closed(), "a channel returned after its epoch retired must close before reset acknowledges")
-		expect := channelExpectation{userID: cfg.ExpectedUserID, keysHex: cfg.ExpectedWorkerKeysHex}
+		expect := keyedChannelExpectation(t, cfg.ExpectedUserID, cfg.ExpectedWorkerKeysHex)
 		reused, err := m.pool.getOrOpen(ctx, successor, cfg.HubURL, cfg.WorkerID, expect)
 		assert.NoError(t, err)
 		assert.Same(t, fresh, reused, "a held reconnect must never replace the successor cache")
@@ -2258,26 +2264,26 @@ func TestNativeTunnelTransfersAfterAWorkerKeyRefusal(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	reserve, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	bindPort := reserve.Addr().(*net.TCPAddr).Port
-	require.NoError(t, reserve.Close())
-
 	manager := NewTunnelManager()
 	defer manager.CloseAll()
+	var binds atomic.Int32
+	manager.listen = func(network, _ string) (net.Listener, error) {
+		binds.Add(1)
+		return net.Listen(network, "127.0.0.1:0")
+	}
 	opts := &tunnelpkg.OpenChannelOptions{HTTPClient: endpoint.UnaryClient(10 * time.Second), WebSocketHTTPClient: endpoint.WebSocketClient()}
 	manager.SetChannelOptions(opts)
 	config := TunnelConfig{
 		WorkerID: instance.WorkerID, Type: tunnelTypePortForward,
 		TargetAddr: "127.0.0.1", TargetPort: echo.Addr().(*net.TCPAddr).Port,
-		BindAddr: "127.0.0.1", BindPort: bindPort, HubURL: endpoint.BaseURL(),
+		BindAddr: "127.0.0.1", BindPort: 1, HubURL: endpoint.BaseURL(),
 		ExpectedUserID: instance.UserID, ExpectedWorkerKeysHex: verifiedBundle,
 		ChannelEpoch: manager.currentEpoch(),
 	}
-	exchange := func(payload string) {
+	exchange := func(info *TunnelInfo, payload string) {
 		t.Helper()
 		dialer := net.Dialer{}
-		conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(config.BindAddr, strconv.Itoa(config.BindPort)))
+		conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(info.BindAddr, strconv.Itoa(info.BindPort)))
 		require.NoError(t, err)
 		defer func() { _ = conn.Close() }()
 		deadline, _ := ctx.Deadline()
@@ -2291,7 +2297,7 @@ func TestNativeTunnelTransfersAfterAWorkerKeyRefusal(t *testing.T) {
 	}
 	first, err := manager.CreateTunnel(ctx, ctx, config)
 	require.NoError(t, err)
-	exchange("initial native transfer")
+	exchange(first, "initial native transfer")
 	require.NoError(t, manager.DeleteTunnel(first.ID, config.ChannelEpoch, instance.UserID))
 	manager.SetChannelOptions(opts)
 	config.ChannelEpoch = manager.currentEpoch()
@@ -2301,16 +2307,17 @@ func TestNativeTunnelTransfersAfterAWorkerKeyRefusal(t *testing.T) {
 	var mismatch *tunnelpkg.WorkerKeyMismatchError
 	require.ErrorAs(t, err, &mismatch)
 	require.Nil(t, refusedTunnel)
-	assert.Equal(t, testOtherWorkerKeysHex, mismatch.ExpectedPublicKeyHex)
-	assert.Equal(t, verifiedBundle, mismatch.PresentedPublicKeyHex)
+	assert.EqualValues(t, 1, binds.Load(), "a refused key must not bind a listener")
+	assert.Equal(t, testOtherWorkerKeysHex, mismatch.ExpectedPublicKeyHex())
+	assert.Equal(t, verifiedBundle, mismatch.PresentedPublicKeyHex())
 	require.Empty(t, listTunnelRows(t, manager, instance.UserID))
 
 	second, err := manager.CreateTunnel(ctx, ctx, config)
 	require.NoError(t, err)
-	exchange("native transfer after fresh proof")
+	exchange(second, "native transfer after fresh proof")
 	require.NoError(t, manager.DeleteTunnel(second.ID, config.ChannelEpoch, instance.UserID))
 	dialer := net.Dialer{}
-	listener, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(config.BindAddr, strconv.Itoa(config.BindPort)))
+	listener, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(second.BindAddr, strconv.Itoa(second.BindPort)))
 	require.ErrorAs(t, err, new(*net.OpError))
 	require.Nil(t, listener)
 }

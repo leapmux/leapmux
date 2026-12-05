@@ -332,6 +332,63 @@ describe('createChannelSessionEndpoint handshake', () => {
     expect(state?.workerMlkemPub.byteLength).toBe(1568)
   })
 
+  it('sends on an established channel while another handshake waits for verification', async () => {
+    const established = [
+      createTestSession(),
+      createTestSession(),
+    ]
+    let finishCount = 0
+    let releaseVerification!: (valid: boolean) => void
+    const verification = new Promise<boolean>((resolve) => {
+      releaseVerification = resolve
+    })
+    const verificationStarted = vi.fn()
+    const h = endpointHarness({
+      handshake2: async (_state, _payload, verify) => {
+        const current = finishCount++
+        if (current === 1)
+          await verify(new Uint8Array(1), new Uint8Array(1), new Uint8Array(1))
+        return established[current]!.initiator
+      },
+      verifySlhDsa: async () => {
+        verificationStarted()
+        return verification
+      },
+    })
+    await openSession(h, 'ch-established', 1)
+    h.endpoint.handleCommand({
+      type: 'beginHandshake',
+      workerId: 'worker-2',
+      requestId: 3,
+      mode: EncryptionMode.POST_QUANTUM,
+      keys,
+    })
+    h.endpoint.handleCommand({
+      type: 'finishHandshake',
+      requestId: 4,
+      handshakeId: 3,
+      channelId: 'ch-opening',
+      payload: new Uint8Array(8),
+      maxReassembledMessageSize: 1 << 20,
+    })
+    await vi.waitFor(() => expect(verificationStarted).toHaveBeenCalledOnce())
+
+    h.endpoint.handleCommand({
+      type: 'send',
+      channelId: 'ch-established',
+      correlationId: 1,
+      plaintext: new Uint8Array([7]),
+      startsRequest: true,
+    })
+    expect(eventsOf(h.posted, 'wire').map(event => event.channelId)).toContain('ch-established')
+
+    releaseVerification(true)
+    await vi.waitFor(() => expect(eventsOf(h.posted, 'requestDone')).toContainEqual({
+      type: 'requestDone',
+      requestId: 4,
+    }))
+  })
+
   it('answers requestFailed with the cause for a failing handshake 2, registers nothing, and zeroes the state', async () => {
     const h = endpointHarness({
       handshake2: async () => {
@@ -789,6 +846,16 @@ describe('createChannelSessionEndpoint ensureReady', () => {
 })
 
 describe('createChannelSessionEndpoint lifecycle', () => {
+  it('closes the worker even when verifier cleanup throws', () => {
+    const h = endpointHarness({
+      onDispose: () => {
+        throw new Error('verifier cleanup failed')
+      },
+    })
+    h.endpoint.handleCommand({ type: 'shutdown' })
+    expect(h.closeSelf).toHaveBeenCalledOnce()
+  })
+
   it('posts no event for close, after which an inbound frame for that channel does nothing', async () => {
     const h = endpointHarness()
     await openSession(h)

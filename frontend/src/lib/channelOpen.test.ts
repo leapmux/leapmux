@@ -1,6 +1,7 @@
 import type { OpeningChannel } from './channelOpen'
 import type { ChannelOpenScope } from './channelPool'
 import type { SessionHandshake } from './channelSessionClient'
+import type { WorkerKeyBundle } from './workerKeyBundle'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAX_MESSAGE_SIZE, MAX_CHUNK_SIZE, MAX_CONFIGURABLE_MESSAGE_SIZE } from '~/generated/contracts/wire'
 import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
@@ -42,7 +43,7 @@ function openHarness(overrides?: {
     prepare: vi.fn(() => {
       steps.push('prepare')
     }),
-    validateWorkerPoint: vi.fn(async (_point: Uint8Array) => {}),
+    validateWorkerKeys: vi.fn(async (_keys: WorkerKeyBundle) => {}),
     beginHandshake: vi.fn(async () => {
       steps.push('beginHandshake')
       return handshake

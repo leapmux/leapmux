@@ -56,9 +56,8 @@ const (
 
 // CompositeKeypair holds P521, ML-KEM-1024, and SLH-DSA-SHAKE-256f key material.
 type CompositeKeypair struct {
-	// P-521
-	P521Public  []byte
-	P521Private []byte
+	// P-521 stays opaque and immutable. Accessors return owned encodings.
+	p521PrivateKey *ecdh.PrivateKey
 
 	// ML-KEM-1024
 	MlkemDecapsulationKey *mlkem.DecapsulationKey1024
@@ -66,6 +65,22 @@ type CompositeKeypair struct {
 	// SLH-DSA-SHAKE-256f
 	SlhdsaPublicKey  slhdsa.PublicKey
 	SlhdsaPrivateKey slhdsa.PrivateKey
+}
+
+// P521PublicKeyBytes returns an owned uncompressed SEC 1 public point.
+func (ck *CompositeKeypair) P521PublicKeyBytes() []byte {
+	if ck == nil || ck.p521PrivateKey == nil {
+		return nil
+	}
+	return ck.p521PrivateKey.PublicKey().Bytes()
+}
+
+// P521PrivateKeyBytes returns an owned fixed-width private scalar.
+func (ck *CompositeKeypair) P521PrivateKeyBytes() []byte {
+	if ck == nil || ck.p521PrivateKey == nil {
+		return nil
+	}
+	return ck.p521PrivateKey.Bytes()
 }
 
 // MlkemPublicKeyBytes returns the ML-KEM-1024 encapsulation key bytes.
@@ -81,7 +96,7 @@ func (ck *CompositeKeypair) SlhdsaPublicKeyBytes() ([]byte, error) {
 // Fingerprint returns the SHA-256 digest of the complete public key bundle.
 func (ck *CompositeKeypair) Fingerprint() string {
 	slhdsaPub, _ := ck.SlhdsaPublicKeyBytes()
-	return CompositeKeyFingerprint(ck.P521Public, ck.MlkemPublicKeyBytes(), slhdsaPub)
+	return CompositeKeyFingerprint(ck.P521PublicKeyBytes(), ck.MlkemPublicKeyBytes(), slhdsaPub)
 }
 
 // GenerateCompositeKeypair generates P521 + ML-KEM-1024 + SLH-DSA-SHAKE-256f key material.
@@ -105,8 +120,7 @@ func GenerateCompositeKeypair() (*CompositeKeypair, error) {
 	}
 
 	return &CompositeKeypair{
-		P521Public:            p521Priv.PublicKey().Bytes(),
-		P521Private:           p521Priv.Bytes(),
+		p521PrivateKey:        p521Priv,
 		MlkemDecapsulationKey: mlkemDK,
 		SlhdsaPublicKey:       slhdsaPub,
 		SlhdsaPrivateKey:      slhdsaPriv,
@@ -135,9 +149,9 @@ func GenerateCompositeKeypair() (*CompositeKeypair, error) {
 // twentieth of a signature. It cannot detect a corrupt SK.prf, which is harmless
 // because every signature carries its own randomizer R.
 func RestoreCompositeKeypair(p521Priv, mlkemSeed, slhdsaPrivBytes []byte) (*CompositeKeypair, error) {
-	p521Pub, err := P521PublicFromScalar(p521Priv)
+	p521Key, err := ParseP521PrivateKey(p521Priv)
 	if err != nil {
-		return nil, fmt.Errorf("restore P-521 public key: %w", err)
+		return nil, fmt.Errorf("restore P-521 private key: %w", err)
 	}
 
 	mlkemDK, err := mlkem.NewDecapsulationKey1024(mlkemSeed)
@@ -165,8 +179,7 @@ func RestoreCompositeKeypair(p521Priv, mlkemSeed, slhdsaPrivBytes []byte) (*Comp
 	}
 
 	return &CompositeKeypair{
-		P521Public:            p521Pub,
-		P521Private:           p521Priv,
+		p521PrivateKey:        p521Key,
 		MlkemDecapsulationKey: mlkemDK,
 		SlhdsaPublicKey:       slhdsaPub,
 		SlhdsaPrivateKey:      slhdsaPriv,
@@ -818,9 +831,6 @@ func handshakeSignatureInput(handshakeHash []byte) []byte {
 
 // ResponderHandshake completes the exchange in the Worker's configured mode.
 func ResponderHandshake(compositeKey *CompositeKeypair, workerID string, mode leapmuxv1.EncryptionMode, message1 []byte) (response []byte, session *Session, err error) {
-	if mode != leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM {
-		return nil, nil, fmt.Errorf("noise: unsupported responder encryption mode %d", mode)
-	}
 	return responderHandshake(systemEntropy, compositeKey, workerID, mode, message1)
 }
 
@@ -851,15 +861,14 @@ func responderHandshake(rnd entropy, compositeKey *CompositeKeypair, workerID st
 	ss := newSymmetricState(protocolName)
 	defer ss.clear()
 	ss.mixHash(prologue)
-	mixStaticKeys(ss, compositeKey.P521Public, compositeKey.MlkemPublicKeyBytes(), slhdsaPub)
+	mixStaticKeys(ss, compositeKey.P521PublicKeyBytes(), compositeKey.MlkemPublicKeyBytes(), slhdsaPub)
 
 	offset := modeLen + dhLen
 	ss.mixHash(initiatorEphemeral)
-	staticKey, err := ParseP521PrivateKey(compositeKey.P521Private)
-	if err != nil {
-		return nil, nil, err
+	if compositeKey.p521PrivateKey == nil {
+		return nil, nil, errors.New("noise: responder has no P-521 private key")
 	}
-	dhES, err := staticKey.ECDH(initiatorKey)
+	dhES, err := compositeKey.p521PrivateKey.ECDH(initiatorKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("noise: es DH(responder static, initiator ephemeral): %w", err)
 	}
@@ -933,9 +942,6 @@ func responderHandshake(rnd entropy, compositeKey *CompositeKeypair, workerID st
 
 // InitiatorHandshake1 creates the first message in the selected mode.
 func InitiatorHandshake1(workerID string, mode leapmuxv1.EncryptionMode, remoteP521Pub, remoteMlkemPub, remoteSlhdsaPub []byte) (*HandshakeState, []byte, error) {
-	if mode != leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM {
-		return nil, nil, fmt.Errorf("noise: unsupported initiator encryption mode %d", mode)
-	}
 	return initiatorHandshake1(systemEntropy, workerID, mode, remoteP521Pub, remoteMlkemPub, remoteSlhdsaPub)
 }
 

@@ -20,7 +20,7 @@ func TestWorkerPins_AutoPinOnFirstContact(t *testing.T) {
 	// can't answer interactive prompts, so the design is to auto-pin
 	// and rely on user-driven removal for re-key.
 	ctx := context.Background()
-	commit, err := store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("s").Slhdsa)
+	commit, err := store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeyParts("x", "m", "s"))
 	require.NoError(t, err)
 	require.NoError(t, commit(ctx))
 	pins, err := store.Snapshot(ctx)
@@ -34,7 +34,7 @@ func TestWorkerPins_ResolveAloneRecordsNoPin(t *testing.T) {
 	store, err := crossworker.NewPinStore(t.TempDir())
 	require.NoError(t, err)
 	ctx := context.Background()
-	_, err = store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("s").Slhdsa)
+	_, err = store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeyParts("x", "m", "s"))
 	require.NoError(t, err)
 
 	pins, err := store.Snapshot(ctx)
@@ -47,22 +47,22 @@ func TestWorkerPins_MismatchRefusesUntilCleared(t *testing.T) {
 	store, err := crossworker.NewPinStore(dir)
 	require.NoError(t, err)
 	ctx := context.Background()
-	commit, err := store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("s").Slhdsa)
+	commit, err := store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeyParts("x", "m", "s"))
 	require.NoError(t, err)
 	require.NoError(t, commit(ctx))
 
 	// Mismatch: must error AND must keep refusing until explicit clear.
-	_, err = store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeys("x-new").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("s").Slhdsa)
+	_, err = store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeyParts("x-new", "m", "s"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "key mismatch")
 
 	// Even retrying with the same wrong keys must still fail.
-	_, err = store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeys("x-new").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("s").Slhdsa)
+	_, err = store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeyParts("x-new", "m", "s"))
 	require.Error(t, err)
 
 	// After explicit Remove, the new keys re-pin.
 	require.NoError(t, store.Remove(ctx, "target-worker"))
-	commit, err = store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeys("x-new").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("s").Slhdsa)
+	commit, err = store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeyParts("x-new", "m", "s"))
 	require.NoError(t, err)
 	require.NoError(t, commit(ctx))
 }
@@ -74,7 +74,7 @@ func TestWorkerPins_RemovePreservesUnrelatedPins(t *testing.T) {
 	require.NoError(t, err)
 	ctx := context.Background()
 	for _, id := range []string{"worker-A", "worker-B"} {
-		commit, err := store.Resolve(ctx, id, workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("s").Slhdsa)
+		commit, err := store.Resolve(ctx, id, workerkeystest.LabeledKeyParts("x", "m", "s"))
 		require.NoError(t, err)
 		require.NoError(t, commit(ctx))
 	}
@@ -105,7 +105,7 @@ func TestWorkerPins_PersistsAcrossOpens(t *testing.T) {
 	ctx := context.Background()
 	first, err := crossworker.NewPinStore(dir)
 	require.NoError(t, err)
-	commit, err := first.Resolve(ctx, "worker-A", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("s").Slhdsa)
+	commit, err := first.Resolve(ctx, "worker-A", workerkeystest.LabeledKeyParts("x", "m", "s"))
 	require.NoError(t, err)
 	require.NoError(t, commit(ctx))
 

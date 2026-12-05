@@ -23,10 +23,7 @@ export const KeyMaterialValue: Component<KeyMaterialValueProps> = (props) => {
     <code class={[styles.value, props.class].filter(Boolean).join(' ')} data-testid={props.testId}>
       <For each={parts()}>
         {part => (
-          <>
-            <span classList={{ [styles.accent]: part.accent, [styles.gapAfter]: part.gapAfter }}>{part.text}</span>
-            <wbr />
-          </>
+          <span class={styles.group} classList={{ [styles.accent]: part.accent, [styles.gapAfter]: part.gapAfter }}>{part.text}</span>
         )}
       </For>
     </code>
@@ -43,6 +40,9 @@ export const KeyMaterial: Component<KeyMaterialProps> = (props) => {
   const labelId = createUniqueId()
   const [copied, setCopied] = createSignal<string>()
   const hasCopied = () => copied() === props.value
+  const actionLabel = () => hasCopied()
+    ? 'Copied'
+    : props.copyLabel
 
   async function copy(): Promise<void> {
     const text = props.value
@@ -58,8 +58,8 @@ export const KeyMaterial: Component<KeyMaterialProps> = (props) => {
           icon={hasCopied()
             ? Check
             : Copy}
-          title={props.copyLabel}
-          aria-label={props.copyLabel}
+          title={actionLabel()}
+          aria-label={actionLabel()}
           onClick={() => void copy()}
         />
       </div>

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ func TestCrossWorkerPins_GetAndRemove(t *testing.T) {
 	store, err := crossworker.NewPinStore(dataDir)
 	require.NoError(t, err)
 	for _, workerID := range []string{"sibling-b", "sibling-a"} {
-		commit, err := store.Resolve(t.Context(), workerID, workerkeystest.LabeledKeys("daemon pin").P521, workerkeystest.LabeledKeys("daemon pin").Mlkem, workerkeystest.LabeledKeys("daemon pin").Slhdsa)
+		commit, err := store.Resolve(t.Context(), workerID, workerkeystest.LabeledKeyParts("daemon pin", "daemon pin", "daemon pin"))
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
@@ -103,6 +104,42 @@ func TestCrossWorkerPins_GetAndRemove(t *testing.T) {
 	assert.Empty(t, stored)
 }
 
+func TestCrossWorkerPinsRemoveRepairsASelectedOffCurvePin(t *testing.T) {
+	dataDir := t.TempDir()
+	store, err := crossworker.NewPinStore(dataDir)
+	require.NoError(t, err)
+	for _, workerID := range []string{"sibling-broken", "sibling-good"} {
+		keys := workerkeystest.LabeledKeys(workerID)
+		commit, err := store.Resolve(t.Context(), workerID, keys)
+		require.NoError(t, err)
+		require.NoError(t, commit(t.Context()))
+	}
+	path := filepath.Join(dataDir, "cross_worker_pins.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var document struct {
+		Pins map[string]map[string]any `json:"pins"`
+	}
+	require.NoError(t, json.Unmarshal(data, &document))
+	offCurve := make([]byte, len(workerkeystest.LabeledKeys("point").P521))
+	offCurve[0] = 4
+	document.Pins["sibling-broken"]["p521_public_key"] = base64.StdEncoding.EncodeToString(offCurve)
+	data, err = json.Marshal(document)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+
+	config := filepath.Join(dataDir, "absent-worker.yaml")
+	result := runTestCLI(t,
+		"daemon", "worker", "cross-worker-pins", "remove", "sibling-broken",
+		"--data-dir", dataDir, "--config", config, "--json")
+	require.Equal(t, cli.ExitOK, result.code, result.stderr)
+	assert.JSONEq(t, `{"data":{"removed":"sibling-broken"}}`, result.stdout)
+	remaining, err := store.Snapshot(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, remaining, "sibling-good")
+	assert.NotContains(t, remaining, "sibling-broken")
+}
+
 func TestCrossWorkerPinsExplicitDataDirIgnoresMalformedDefaultConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -116,7 +153,7 @@ func TestCrossWorkerPinsExplicitDataDirIgnoresMalformedDefaultConfig(t *testing.
 	dataDir := filepath.Join(home, "explicit-worker-data")
 	store, err := crossworker.NewPinStore(dataDir)
 	require.NoError(t, err)
-	commit, err := store.Resolve(t.Context(), "sibling-z", workerkeystest.LabeledKeys("daemon pin").P521, workerkeystest.LabeledKeys("daemon pin").Mlkem, workerkeystest.LabeledKeys("daemon pin").Slhdsa)
+	commit, err := store.Resolve(t.Context(), "sibling-z", workerkeystest.LabeledKeyParts("daemon pin", "daemon pin", "daemon pin"))
 	require.NoError(t, err)
 	require.NoError(t, commit(t.Context()))
 
@@ -142,7 +179,7 @@ func TestCrossWorkerPinsEmptyStoreTextGetAndExplicitConfig(t *testing.T) {
 		dataDir := t.TempDir()
 		store, err := crossworker.NewPinStore(dataDir)
 		require.NoError(t, err)
-		commit, err := store.Resolve(t.Context(), "sibling-text", workerkeystest.LabeledKeys("daemon pin").P521, workerkeystest.LabeledKeys("daemon pin").Mlkem, workerkeystest.LabeledKeys("daemon pin").Slhdsa)
+		commit, err := store.Resolve(t.Context(), "sibling-text", workerkeystest.LabeledKeyParts("daemon pin", "daemon pin", "daemon pin"))
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 

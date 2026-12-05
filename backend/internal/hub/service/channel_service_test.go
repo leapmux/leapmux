@@ -891,6 +891,11 @@ func TestOpenChannel_MapsWorkerErrorCodes(t *testing.T) {
 			want: connect.CodeInvalidArgument,
 		},
 		{
+			name: "worker handshake capacity exhausted",
+			code: leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RESOURCE_EXHAUSTED,
+			want: connect.CodeResourceExhausted,
+		},
+		{
 			name: "unspecified stays internal",
 			code: leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_UNSPECIFIED,
 			want: connect.CodeInternal,

@@ -63,3 +63,13 @@ func LabeledKeys(label string) *leapmuxv1.WorkerPublicKeys {
 	}
 	return &leapmuxv1.WorkerPublicKeys{P521: point, Mlkem: kem.EncapsulationKey().Bytes(), Slhdsa: seed[:]}
 }
+
+// LabeledKeyParts returns one structurally valid bundle with independently
+// labeled keys. Tests use it when only one algorithm changes between opens.
+func LabeledKeyParts(p521, mlkem, slhdsa string) *leapmuxv1.WorkerPublicKeys {
+	return &leapmuxv1.WorkerPublicKeys{
+		P521:   LabeledKeys(p521).GetP521(),
+		Mlkem:  LabeledKeys(mlkem).GetMlkem(),
+		Slhdsa: LabeledKeys(slhdsa).GetSlhdsa(),
+	}
+}

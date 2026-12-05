@@ -86,7 +86,7 @@ func registerLifecycleFlags(mode, verb string, fs *pflag.FlagSet) (*lifecycleFla
 	return registerLifecycleFlagsWithEnvironment(mode, verb, fs, nil)
 }
 
-func registerLifecycleFlagsWithEnvironment(mode, verb string, fs *pflag.FlagSet, environment internalconfig.EnvironmentInput) (*lifecycleFlags, error) {
+func registerLifecycleFlagsWithEnvironment(mode, verb string, fs *pflag.FlagSet, environment internalconfig.EnvironmentLayers) (*lifecycleFlags, error) {
 	role, err := lifecycle.ParseRole(mode)
 	if err != nil {
 		return nil, err
@@ -169,7 +169,7 @@ func loadLifecycleCommand(mode, verb string, args []string) (*lifecycleConfigura
 	return loadLifecycleCommandWithEnvironment(mode, verb, args, nil)
 }
 
-func loadLifecycleCommandWithEnvironment(mode, verb string, args []string, input internalconfig.EnvironmentInput) (*lifecycleConfiguration, lifecycleOptions, error) {
+func loadLifecycleCommandWithEnvironment(mode, verb string, args []string, input internalconfig.EnvironmentLayers) (*lifecycleConfiguration, lifecycleOptions, error) {
 	var flags *lifecycleFlags
 	fs, err := internalconfig.ParseFlags("leapmux "+mode+" "+verb, args, func(fs *pflag.FlagSet) error {
 		var regErr error
@@ -266,9 +266,9 @@ func selectsOnly(verb string) bool {
 	}
 }
 
-// validateNativeEncryptionMode validates the configuration selected by the
-// merged service candidate with the same environment rules as the managed child.
-func validateNativeEncryptionMode(launch servicelaunch.LaunchSpec) error {
+// validateNativeConfiguration validates the complete configuration selected by
+// the service candidate without inheriting settings from the invoking shell.
+func validateNativeConfiguration(launch servicelaunch.LaunchSpec) error {
 	switch launch.Mode {
 	case lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev:
 	default:
@@ -278,34 +278,16 @@ func validateNativeEncryptionMode(launch servicelaunch.LaunchSpec) error {
 	if err != nil {
 		return err
 	}
-	input, err := managedEncryptionModeInput(launch.Mode, sources)
+	input, err := managedConfigurationLayers(launch.Mode, sources, nil)
 	if err != nil {
 		return err
 	}
 	args := managedConfigArguments(lifecycle.ServiceSpec(launch))
-	var flags *lifecycleFlags
-	fs, err := internalconfig.ParseFlags("leapmux "+launch.Mode.String()+" run", args, func(fs *pflag.FlagSet) error {
-		var registerErr error
-		flags, registerErr = registerLifecycleFlagsWithEnvironment(launch.Mode.String(), "run", fs, input)
-		return registerErr
-	})
+	configuration, _, err := loadLifecycleCommandWithEnvironment(launch.Mode.String(), "run", args, input)
 	if err != nil {
 		return err
 	}
-	if launch.Mode == lifecycle.RoleWorker {
-		if err := refuseWorkerRegistrationFlags(fs); err != nil {
-			return err
-		}
-	}
-	switch launch.Mode {
-	case lifecycle.RoleWorker:
-		_, err = flags.worker.SelectEncryptionMode(fs)
-	case lifecycle.RoleSolo, lifecycle.RoleDev:
-		_, err = solo.SelectParsedEncryptionMode(flags.solo, fs)
-	case lifecycle.RoleHub:
-		return nil
-	}
-	return err
+	return configuration.validateRuntime()
 }
 
 // loadConfiguration loads the mode's configuration from fs.

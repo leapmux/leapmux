@@ -128,7 +128,7 @@ async function addTunnelMockInitScript(page: Page, expectedUserId: string) {
             const replaced = tunnels.findIndex(tunnel =>
               tunnel.info.id === config.replacesTunnelId
               && tunnel.expectedUserId === config.expectedUserId
-              && tunnel.info.keyMismatch?.presentedPublicKeyHex === config.expectedWorkerKeysHex)
+              && tunnel.info.keyMismatch !== undefined)
             if (replaced < 0)
               return Promise.reject(new Error('invalid stopped tunnel replacement'))
             tunnels.splice(replaced, 1)
@@ -433,6 +433,7 @@ test.describe('Tunnel UI', () => {
     })
     await verify.click()
     await expect(prompt).toBeVisible()
+    await expect(prompt).toContainText('key expected by this tunnel operation')
     await expect(prompt.getByTestId('expected-public-key')).toHaveText(previousKey)
     await expect(prompt.getByTestId('actual-public-key')).toHaveText(liveKey)
     await expect(prompt.getByTestId('expected-fingerprint')).toHaveText(keyFingerprintHex(previousKey))
@@ -484,11 +485,16 @@ test.describe('Tunnel UI', () => {
     await expect(stoppedRows).toHaveCount(1)
     const laterStopped = stoppedRows.first()
     await laterStopped.getByTestId('tunnel-verify-key').click()
+    await expect(prompt).toContainText('key saved in this browser')
     await expect(prompt.getByTestId('expected-fingerprint')).toHaveText(keyFingerprintHex(laterMismatch.presentedPublicKeyHex))
     await expect(prompt.getByTestId('actual-fingerprint')).toHaveText(realFingerprint)
     await acceptWorkerKeyReview(prompt)
     await expect(dialog.getByTestId('tunnel-create')).toBeEnabled()
     expect(await createArguments(page)).toEqual([original, recreated])
+    await dialog.getByTestId('tunnel-create').click()
+    await expect(dialog).not.toBeVisible()
+    await expect(stoppedRows).toHaveCount(0)
+    await expect(workersSection.getByText('[::1]:9443 → internal.example:8443', { exact: true })).toHaveCount(1)
   })
 
   test('closes the dialog without creating a tunnel after cancellation', async ({ page }) => {

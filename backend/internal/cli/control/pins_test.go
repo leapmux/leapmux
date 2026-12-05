@@ -26,7 +26,7 @@ func newPinsForTest(t *testing.T) *control.PinStore {
 func TestPins_TOFUFirstSeenRecordsPin(t *testing.T) {
 	store := newPinsForTest(t)
 	ctx := context.Background()
-	commit, err := store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeys("p521").P521, workerkeystest.LabeledKeys("mlkem").Mlkem, workerkeystest.LabeledKeys("slhdsa").Slhdsa)
+	commit, err := store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeyParts("p521", "mlkem", "slhdsa"))
 	require.NoError(t, err)
 	require.NoError(t, commit(ctx))
 
@@ -41,7 +41,7 @@ func TestPins_TOFUFirstSeenRecordsPin(t *testing.T) {
 func TestPins_ResolveAloneRecordsNoPin(t *testing.T) {
 	store := newPinsForTest(t)
 	ctx := context.Background()
-	_, err := store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeys("p521").P521, workerkeystest.LabeledKeys("mlkem").Mlkem, workerkeystest.LabeledKeys("slhdsa").Slhdsa)
+	_, err := store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeyParts("p521", "mlkem", "slhdsa"))
 	require.NoError(t, err)
 
 	pins, err := store.List(ctx)
@@ -52,12 +52,12 @@ func TestPins_ResolveAloneRecordsNoPin(t *testing.T) {
 func TestPins_MismatchAborts(t *testing.T) {
 	store := newPinsForTest(t)
 	ctx := context.Background()
-	commit, err := store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeys("p521").P521, workerkeystest.LabeledKeys("mlkem").Mlkem, workerkeystest.LabeledKeys("slhdsa").Slhdsa)
+	commit, err := store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeyParts("p521", "mlkem", "slhdsa"))
 	require.NoError(t, err)
 	require.NoError(t, commit(ctx))
 
 	// Different key bytes for the same worker_id → mismatch.
-	_, err = store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeys("p521-new").P521, workerkeystest.LabeledKeys("mlkem").Mlkem, workerkeystest.LabeledKeys("slhdsa").Slhdsa)
+	_, err = store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeyParts("p521-new", "mlkem", "slhdsa"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "key mismatch")
 	// The mismatch hint points the user at the control command to clear
@@ -69,7 +69,7 @@ func TestPins_MismatchAborts(t *testing.T) {
 func TestPins_RemoveAllowsRePin(t *testing.T) {
 	store := newPinsForTest(t)
 	ctx := context.Background()
-	commit, err := store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeys("p521").P521, workerkeystest.LabeledKeys("mlkem").Mlkem, workerkeystest.LabeledKeys("slhdsa").Slhdsa)
+	commit, err := store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeyParts("p521", "mlkem", "slhdsa"))
 	require.NoError(t, err)
 	require.NoError(t, commit(ctx))
 
@@ -79,7 +79,7 @@ func TestPins_RemoveAllowsRePin(t *testing.T) {
 	assert.Empty(t, pins)
 
 	// New keys must now succeed (TOFU re-records).
-	commit, err = store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeys("p521-new").P521, workerkeystest.LabeledKeys("mlkem-new").Mlkem, workerkeystest.LabeledKeys("slhdsa-new").Slhdsa)
+	commit, err = store.Resolve(ctx, "worker-1", workerkeystest.LabeledKeyParts("p521-new", "mlkem-new", "slhdsa-new"))
 	require.NoError(t, err)
 	require.NoError(t, commit(ctx))
 	pins, err = store.List(ctx)
@@ -98,7 +98,7 @@ func TestPins_RemovePreservesUnrelatedPins(t *testing.T) {
 	store := newPinsForTest(t)
 	ctx := context.Background()
 	for _, id := range []string{"worker-1", "worker-2"} {
-		commit, err := store.Resolve(ctx, id, workerkeystest.LabeledKeys("p521").P521, workerkeystest.LabeledKeys("mlkem").Mlkem, workerkeystest.LabeledKeys("slhdsa").Slhdsa)
+		commit, err := store.Resolve(ctx, id, workerkeystest.LabeledKeyParts("p521", "mlkem", "slhdsa"))
 		require.NoError(t, err)
 		require.NoError(t, commit(ctx))
 	}
@@ -134,7 +134,7 @@ func TestPins_PersistsAcrossInstances(t *testing.T) {
 
 	first, err := control.NewPinStore(testHub)
 	require.NoError(t, err)
-	commit, err := first.Resolve(ctx, "worker-1", workerkeystest.LabeledKeys("p521").P521, workerkeystest.LabeledKeys("mlkem").Mlkem, workerkeystest.LabeledKeys("slhdsa").Slhdsa)
+	commit, err := first.Resolve(ctx, "worker-1", workerkeystest.LabeledKeyParts("p521", "mlkem", "slhdsa"))
 	require.NoError(t, err)
 	require.NoError(t, commit(ctx))
 

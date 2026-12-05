@@ -28,7 +28,7 @@ func TestOf(t *testing.T) {
 
 	slhdsa, err := ck.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	assert.Equal(t, ck.P521Public, keys.GetP521())
+	assert.Equal(t, ck.P521PublicKeyBytes(), keys.GetP521())
 	assert.Equal(t, ck.MlkemPublicKeyBytes(), keys.GetMlkem())
 	assert.Equal(t, slhdsa, keys.GetSlhdsa())
 	assert.Len(t, keys.GetP521(), contracts.P521PublicKeySize)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,6 +37,17 @@ type nativeStartRecorder struct {
 	inspectErr error
 	authorize  func(context.Context, servicelaunch.LaunchSpec) error
 	inspect    func(context.Context, servicelaunch.LaunchSpec) (servicelaunch.NativeStatus, error)
+}
+
+type callbackReader struct {
+	once   sync.Once
+	read   *strings.Reader
+	before func()
+}
+
+func (r *callbackReader) Read(p []byte) (int, error) {
+	r.once.Do(r.before)
+	return r.read.Read(p)
 }
 
 func (m *nativeStartRecorder) AuthorizeStart(ctx context.Context, spec servicelaunch.LaunchSpec) error {
@@ -701,32 +713,40 @@ func TestNativeWorkerSelectionUsesSavedLaunchDespiteMalformedInvokingMode(t *tes
 	require.ErrorContains(t, err, "encryption_mode")
 }
 
-func TestNativeWorkerPreflightUsesOnlyTheSelectedModeEnvironment(t *testing.T) {
+func TestNativeWorkerPreflightUsesSelectedEnvironmentLayers(t *testing.T) {
 	const maxMessageSize = "LEAPMUX_WORKER_MAX_MESSAGE_SIZE"
 	for _, tc := range []struct {
-		name      string
-		inherited string
-		file      string
-		saved     string
-		childErr  bool
+		name             string
+		inherited        string
+		fileName         string
+		fileValue        string
+		savedName        string
+		savedValue       string
+		preflightMessage string
 	}{
-		{"valid saved override", "invalid", "invalid-file", "0", false},
-		{"invalid saved override", "0", "0", "1000000000", true},
-		{"caller-only invalid value", "1000000000", "0", "0", false},
+		{"saved alias overrides file alias", "invalid", "LEAPMUX_WORKER_max_message_size", "1000000000", maxMessageSize, "0", ""},
+		{"invalid saved override", "0", maxMessageSize, "0", maxMessageSize, "1000000000", "max_message_size"},
+		{"caller-only invalid value", "1000000000", maxMessageSize, "0", maxMessageSize, "0", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(maxMessageSize, tc.inherited)
 			spec := managedModeTestSpec(t, lifecycle.RoleWorker)
 			file := filepath.Join(t.TempDir(), "environment.yaml")
-			require.NoError(t, os.WriteFile(file, fmt.Appendf(nil, "%s: %q\n", maxMessageSize, tc.file), 0o600))
+			require.NoError(t, os.WriteFile(file, fmt.Appendf(nil, "%s: %q\n", tc.fileName, tc.fileValue), 0o600))
 			spec.EnvironmentFile = &file
-			spec.RuntimeEnvironment = map[string]string{maxMessageSize: tc.saved}
+			spec.RuntimeEnvironment = map[string]string{tc.savedName: tc.savedValue}
 			path := saveManagedTestSpec(t, spec)
 
 			manager := &nativeStartRecorder{t: t, installed: true}
 			err := runLifecycleWithController("worker", "enable", nativeRecorderController(manager),
 				"--data-dir", spec.DataDirectory, "--yes")
-			assert.NoError(t, err, "mode preflight must ignore unrelated settings from the invoking shell")
+			if tc.preflightMessage != "" {
+				require.ErrorContains(t, err, tc.preflightMessage)
+				assert.Empty(t, manager.installs)
+				assert.Empty(t, manager.starts)
+				return
+			}
+			require.NoError(t, err)
 			require.Len(t, manager.installs, 1)
 			assert.Empty(t, manager.starts, "enable does not start the service")
 			assert.Equal(t, tc.inherited, os.Getenv(maxMessageSize))
@@ -734,14 +754,8 @@ func TestNativeWorkerPreflightUsesOnlyTheSelectedModeEnvironment(t *testing.T) {
 			directory, err := os.Getwd()
 			require.NoError(t, err)
 			ready, err := runManagedLifecycleForTest(t, spec.Mode, path)
-			if tc.childErr {
-				require.ErrorContains(t, err, "max_message_size")
-				assert.False(t, ready)
-				require.NoFileExists(t, lifecycle.PathsOf(spec.DataDirectory).RuntimeRecord)
-			} else {
-				require.NoError(t, err)
-				assert.True(t, ready)
-			}
+			require.NoError(t, err)
+			assert.True(t, ready)
 			restoredDirectory, err := os.Getwd()
 			require.NoError(t, err)
 			assert.Equal(t, directory, restoredDirectory)
@@ -1365,7 +1379,7 @@ func TestNativeModePreflightUsesTheCandidateEnvironment(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				return validateNativeEncryptionMode(launch)
+				return validateNativeConfiguration(launch)
 			}
 
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -1414,6 +1428,47 @@ func TestNativeModePreflightUsesTheCandidateEnvironment(t *testing.T) {
 	}
 }
 
+func TestNativeConfigurationPreflightValidatesEverySelectedSetting(t *testing.T) {
+	for _, role := range []lifecycle.Role{lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev} {
+		t.Run(role.String(), func(t *testing.T) {
+			spec := managedModeTestSpec(t, role)
+			require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("encryption_mode: post_quantum\nlog_level: [warn]\n"), 0o600))
+			launch, err := servicelaunch.LaunchSpecFromService(spec)
+			require.NoError(t, err)
+			require.Error(t, validateNativeConfiguration(launch))
+		})
+	}
+}
+
+func TestNativeEnableRevalidatesAfterInteractiveConsent(t *testing.T) {
+	spec := managedModeTestSpec(t, lifecycle.RoleWorker)
+	require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("encryption_mode: post_quantum\nlog_level: info\n"), 0o600))
+	manager := &nativeStartRecorder{t: t}
+	runners := testCLIRunners(t)
+	runners.modes.controller = nativeRecorderController(manager)
+	previousInteractive := isInteractiveInput
+	isInteractiveInput = func() bool { return true }
+	t.Cleanup(func() { isInteractiveInput = previousInteractive })
+	input := &callbackReader{
+		read: strings.NewReader("y\n"),
+		before: func() {
+			require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("encryption_mode: post_quantum\nlog_level: [warn]\n"), 0o600))
+		},
+	}
+	var stdout, stderr bytes.Buffer
+	code := runCLI(t.Context(), []string{
+		"daemon", "worker", "enable",
+		"--config", spec.ConfigFile,
+		"--data-dir", spec.DataDirectory,
+		"--startup", "boot",
+	}, input, &stdout, &stderr, runners)
+
+	assert.NotEqual(t, cli.ExitOK, code)
+	assert.Contains(t, stderr.String(), "log_level")
+	assert.Empty(t, manager.installs)
+	assert.Empty(t, manager.starts)
+}
+
 func TestManagedChildExcludesInheritedEncryptionModeDescendants(t *testing.T) {
 	for _, role := range []lifecycle.Role{lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev} {
 		t.Run(role.String(), func(t *testing.T) {
@@ -1426,7 +1481,7 @@ func TestManagedChildExcludesInheritedEncryptionModeDescendants(t *testing.T) {
 			}
 			launch, err := servicelaunch.LaunchSpecFromService(spec)
 			require.NoError(t, err)
-			require.NoError(t, validateNativeEncryptionMode(launch))
+			require.NoError(t, validateNativeConfiguration(launch))
 
 			path := saveManagedTestSpec(t, spec)
 			ready, err := runManagedLifecycleForTest(t, role, path)

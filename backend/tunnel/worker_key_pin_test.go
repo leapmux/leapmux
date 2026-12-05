@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 )
@@ -75,8 +76,7 @@ func TestExpectedWorkerKeyPinResolvesOnlyTheExpectedSet(t *testing.T) {
 
 	expected, err := workerkeys.Of(ck)
 	require.NoError(t, err)
-	commit, err := pin.Resolve(context.Background(), "worker-a",
-		expected.GetP521(), expected.GetMlkem(), expected.GetSlhdsa())
+	commit, err := pin.Resolve(context.Background(), "worker-a", expected)
 	require.NoError(t, err)
 	assert.Nil(t, commit, "an immutable expectation records nothing")
 }
@@ -91,19 +91,20 @@ func TestExpectedWorkerKeyPinRefusesADifferentSet(t *testing.T) {
 	presented, err := workerkeys.Of(other)
 	require.NoError(t, err)
 
-	commit, err := pin.Resolve(context.Background(), "worker-a",
-		presented.GetP521(), presented.GetMlkem(), presented.GetSlhdsa())
+	commit, err := pin.Resolve(context.Background(), "worker-a", presented)
 	require.Error(t, err)
 	assert.Nil(t, commit)
 
 	var mismatch *WorkerKeyMismatchError
 	require.ErrorAs(t, err, &mismatch)
-	assert.Equal(t, compositeHex, mismatch.ExpectedPublicKeyHex)
-	assert.Equal(t, otherHex, mismatch.PresentedPublicKeyHex)
+	assert.Equal(t, compositeHex, mismatch.ExpectedPublicKeyHex())
+	assert.Equal(t, otherHex, mismatch.PresentedPublicKeyHex())
 	expected, err := workerkeys.Of(ck)
 	require.NoError(t, err)
-	assert.Equal(t, workerkeys.Fingerprint(expected), mismatch.ExpectedFingerprint)
-	assert.Equal(t, workerkeys.Fingerprint(presented), mismatch.PresentedFingerprint)
+	assert.Equal(t, workerkeys.Fingerprint(expected), mismatch.ExpectedFingerprint())
+	assert.Equal(t, workerkeys.Fingerprint(presented), mismatch.PresentedFingerprint())
+	presented.P521[0] ^= 0xff
+	assert.Equal(t, otherHex, mismatch.PresentedPublicKeyHex(), "the mismatch owns its evidence")
 }
 
 func TestExpectedWorkerKeyPinMismatchSurvivesWrapping(t *testing.T) {
@@ -123,11 +124,11 @@ func TestExpectedWorkerKeyPinMismatchSurvivesWrapping(t *testing.T) {
 
 	var mismatch *WorkerKeyMismatchError
 	require.ErrorAs(t, wrapped, &mismatch)
-	assert.Equal(t, compositeHex, mismatch.ExpectedPublicKeyHex)
-	assert.Equal(t, otherHex, mismatch.PresentedPublicKeyHex)
-	assert.NotEmpty(t, mismatch.ExpectedFingerprint)
-	assert.NotEmpty(t, mismatch.PresentedFingerprint)
-	assert.NotEqual(t, mismatch.ExpectedFingerprint, mismatch.PresentedFingerprint)
+	assert.Equal(t, compositeHex, mismatch.ExpectedPublicKeyHex())
+	assert.Equal(t, otherHex, mismatch.PresentedPublicKeyHex())
+	assert.NotEmpty(t, mismatch.ExpectedFingerprint())
+	assert.NotEmpty(t, mismatch.PresentedFingerprint())
+	assert.NotEqual(t, mismatch.ExpectedFingerprint(), mismatch.PresentedFingerprint())
 }
 
 // splitComposite splits the composite encoding at the generated key sizes.
@@ -141,7 +142,7 @@ func splitComposite(t *testing.T, raw []byte) (x, m, s []byte) {
 
 func mustResolveErr(t *testing.T, pin *ExpectedWorkerKeyPin, x, m, s []byte) error {
 	t.Helper()
-	commit, err := pin.Resolve(context.Background(), "worker-a", x, m, s)
+	commit, err := pin.Resolve(context.Background(), "worker-a", &leapmuxv1.WorkerPublicKeys{P521: x, Mlkem: m, Slhdsa: s})
 	require.Error(t, err)
 	assert.Nil(t, commit)
 	return err

@@ -665,10 +665,10 @@ func IntExtraFlag(name, koanfKey, category, usage string, def int) ExtraFlagDef 
 	return newExtraFlag(intFlag(name, koanfKey, category, usage, def))
 }
 
-// LoadOptions parameterizes differences between hub and solo/dev mode config loading.
 // EnvironmentPrefix selects Hub settings from the process environment.
 const EnvironmentPrefix = "LEAPMUX_HUB_"
 
+// LoadOptions parameterizes differences between hub and solo/dev mode config loading.
 type LoadOptions struct {
 	DefaultListen     string         // default TCP listen address (hub: ":4327", solo: "127.0.0.1:4327")
 	DefaultConfigDir  string         // for data_dir resolution (e.g. "~/.config/leapmux/solo")
@@ -676,7 +676,7 @@ type LoadOptions struct {
 	CLIFlags          []string       // if non-nil, only register these flags (solo exposes a subset)
 	ExtraFlags        []ExtraFlagDef // additional flags not in the hub's allFlags list
 	SoloMode          bool           // set on resulting Config
-	Environment       internalconfig.EnvironmentInput
+	Environment       internalconfig.EnvironmentLayers
 }
 
 // Load parses hub configuration from defaults, config file, env vars, and CLI flags.

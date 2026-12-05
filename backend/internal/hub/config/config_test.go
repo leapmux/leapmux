@@ -8,11 +8,22 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/cli/clitest"
+	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLoadWithOptionsAppliesEnvironmentListsByNormalizedLayer(t *testing.T) {
+	cfg, err := LoadWithOptions(nil, LoadOptions{Environment: internalconfig.EnvironmentLayers{
+		{"LEAPMUX_HUB_LISTEN=:4001"},
+		{"LEAPMUX_HUB_listen=:4002,:4003"},
+		{"LEAPMUX_HUB_LISTEN=:4004"},
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{":4004"}, cfg.Listen)
+}
 
 func unsetAmbientEnvPrefix(t *testing.T, prefix string) {
 	t.Helper()

@@ -10,8 +10,9 @@ import type { DescMessage, DescMethod, DescMethodUnary, DescService, Message, Me
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import type { WatchEventsRequestSchema, WatchEventsResponse } from '~/generated/proto/leapmux/v1/watch_pb'
+import type { WorkerKeyPinRecord } from '~/lib/browserStorage'
 import type { ChannelSocket, ChannelTransport, WorkerKeyBundle } from '~/lib/channel'
-import type { KeyPinConfirmFn, WorkerKeyPinSnapshot } from '~/lib/keyPinStore'
+import type { KeyPinConfirmFn } from '~/lib/keyPinStore'
 import { Code, createClient } from '@connectrpc/connect'
 import { isTauriApp } from '~/api/platformBridge'
 import { bufferStreamHandle } from '~/api/streamBuffer'
@@ -63,8 +64,13 @@ export function getCurrentWorkerTrustScope(): WorkerTrustScope | undefined {
 }
 
 class BrowserChannelTransport implements ChannelTransport {
-  async getWorkerHandshakeParams(workerId: string): Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }> {
-    const resp = await channelRpcClient.getWorkerHandshakeParams({ workerId })
+  async getWorkerHandshakeParams(workerId: string, signal?: AbortSignal): Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }> {
+    const resp = await channelRpcClient.getWorkerHandshakeParams(
+      { workerId },
+      signal === undefined
+        ? {}
+        : { signal },
+    )
     validateWorkerHandshakeMode(workerId, resp.encryptionMode)
     return {
       // Refuses an absent key set and a key of the wrong size, before the
@@ -113,11 +119,13 @@ export const channelManager = new ChannelManager(new BrowserChannelTransport(), 
 
 /** Proof of the exact key accepted by an explicit review in one identity lifetime. */
 export interface TunnelKeyApproval {
-  workerId: string
-  expectedUserId: string
-  identityGeneration: number
-  publicKeyHex: string
-  pinSnapshot: WorkerKeyPinSnapshot
+  readonly workerId: string
+  readonly expectedUserId: string
+  readonly identityGeneration: number
+  readonly pinSnapshot: Readonly<{
+    pin: Readonly<WorkerKeyPinRecord>
+    removalRevision: number
+  }>
 }
 
 export class TunnelKeyApprovalExpiredError extends Error {
@@ -155,11 +163,11 @@ export async function resolveTunnelTrust(workerId: string, scope: WorkerTrustSco
     if (pin === null)
       throw new TunnelKeyPinMissingError()
     if (removalRevision !== approval.pinSnapshot.removalRevision
-      || pin?.publicKeyHex !== approval.pinSnapshot.pin?.publicKeyHex
-      || pin?.firstSeen !== approval.pinSnapshot.pin?.firstSeen) {
+      || pin?.publicKeyHex !== approval.pinSnapshot.pin.publicKeyHex
+      || pin?.firstSeen !== approval.pinSnapshot.pin.firstSeen) {
       throw new TunnelKeyApprovalExpiredError()
     }
-    return approval.publicKeyHex
+    return approval.pinSnapshot.pin.publicKeyHex
   }
   if (pin?.publicKeyHex)
     return pin.publicKeyHex
@@ -206,12 +214,16 @@ async function reviewWorkerTrustForTunnel(
   requireTunnelTrustAccount(scope)
   if (review.scope !== scope)
     throw new TunnelKeyApprovalExpiredError()
+  if (review.pinSnapshot.pin === null || review.pinSnapshot.pin.publicKeyHex !== review.publicKeyHex)
+    throw new TunnelKeyApprovalExpiredError()
   return {
     workerId,
     expectedUserId,
     identityGeneration: scope.generation,
-    publicKeyHex: review.publicKeyHex,
-    pinSnapshot: review.pinSnapshot,
+    pinSnapshot: {
+      pin: { ...review.pinSnapshot.pin },
+      removalRevision: review.pinSnapshot.removalRevision,
+    },
   }
 }
 

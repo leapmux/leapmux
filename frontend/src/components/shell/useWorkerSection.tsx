@@ -403,7 +403,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   }
 
   // The singleton registration retires with this owner and aborts its prompt.
-  onCleanup(setConfirmKeyPin((workerId, expectedPublicKeyHex, actualPublicKeyHex, signal) =>
+  onCleanup(setConfirmKeyPin((workerId, expectedPublicKeyHex, actualPublicKeyHex, signal, expectedSource) =>
     new Promise((resolve, reject) => {
       signal.throwIfAborted()
       const dialog = opts.keyPinConfirmDialog
@@ -420,6 +420,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         workerId,
         expectedPublicKeyHex,
         actualPublicKeyHex,
+        expectedSource,
         resolve: (decision) => {
           if (signal.aborted || dialog.value() !== state)
             return
