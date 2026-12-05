@@ -244,6 +244,7 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, successor.Steps, 1)
 				assert.Equal(t, pb.SetupStepOperation_SETUP_STEP_OPERATION_VERIFY_REVIEWED_SKILL_MARKER, successor.Steps[0].GetOperation())
+				assert.False(t, isNewSkillStep(successor.Steps[0], successor))
 				current, err := testutil.StatByHandle(path)
 				require.NoError(t, err)
 				assert.True(t, os.SameFile(keptMarker, current))
@@ -254,6 +255,16 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 				require.True(t, inspectedActive)
 				assert.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED, result.Receipt.Items[0].NextAction)
 				assert.False(t, result.Receipt.Items[0].CanSupersede)
+				store, err := h.journalStore(t.Context(), account.destinationID())
+				require.NoError(t, err)
+				successor, err := store.load(request.OperationId)
+				require.NoError(t, err)
+				require.Len(t, successor.Steps, 1)
+				step := successor.Steps[0]
+				require.Equal(t, pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_REVIEWED_SKILL_MARKER, step.Operation)
+				// Unix captures the original before replacing it. Windows
+				// updates the existing marker in place.
+				assert.Equal(t, runtime.GOOS != "windows", isNewSkillStep(step, successor))
 			}
 			if tc.replacePayload || tc.restoreRetired || tc.relaxRoot {
 				require.NotNil(t, foreign, "the fixture must change after durable admission")

@@ -110,7 +110,7 @@ func inspectSkillTarget(path string, account *Account) (skills.PinnedRoot, bool,
 		if profile.accountID != account.ID || !samePath(profile.home, p.dir.Name()) {
 			return pin, false, err
 		}
-		if err := profile.checkDirectory(p.dir); err != nil {
+		if err := profile.checkHome(p.dir); err != nil {
 			return pin, false, err
 		}
 		profileCreation = true

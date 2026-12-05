@@ -1,6 +1,7 @@
 package developertools
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,11 +55,10 @@ func TestWindowsSkillCreationUsesTheReviewedProfileObject(t *testing.T) {
 
 	observed, err := inspectParent(filepath.Join(root, "marker"))
 	require.NoError(t, err)
-	require.NoError(t, profile.checkDirectory(observed.dir))
+	require.NoError(t, profile.checkHome(observed.dir))
 	observed.close()
 
-	// A read grant outside the account cannot turn a pre-existing child into
-	// a directory created by the private writer.
+	// A valid profile proof authorizes checks on that directory alone.
 	descriptor, err := windows.SecurityDescriptorFromString("O:" + token.User.Sid.String() + "D:P(A;;FA;;;" + token.User.Sid.String() + ")(A;;FR;;;BU)")
 	require.NoError(t, err)
 	opened, err := inspectParent(filepath.Join(home, ".agents"))
@@ -67,7 +67,7 @@ func TestWindowsSkillCreationUsesTheReviewedProfileObject(t *testing.T) {
 		synchronousEntry|windows.FILE_DIRECTORY_FILE, windows.FILE_CREATE, descriptor)
 	opened.close()
 	require.NoError(t, err)
-	assert.ErrorContains(t, profile.checkDirectory(child), "grants access outside this account")
+	assert.ErrorIs(t, profile.checkHome(child), ErrReviewChanged)
 	require.NoError(t, child.Close())
 
 	require.NoError(t, os.Rename(home, home+"-moved"))
@@ -75,7 +75,7 @@ func TestWindowsSkillCreationUsesTheReviewedProfileObject(t *testing.T) {
 	replaced, err := inspectParent(filepath.Join(home, "marker"))
 	require.NoError(t, err)
 	defer replaced.close()
-	assert.ErrorIs(t, profile.checkDirectory(replaced.dir), ErrReviewChanged)
+	assert.ErrorIs(t, profile.checkHome(replaced.dir), ErrReviewChanged)
 }
 
 func TestWindowsSkillCreationRefusesAProfileWithoutCreateAccess(t *testing.T) {
@@ -88,13 +88,26 @@ func TestWindowsSkillCreationRefusesAProfileWithoutCreateAccess(t *testing.T) {
 	require.NoError(t, err)
 	defer parent.close()
 	sid := token.User.Sid
-	descriptor, err := windows.SecurityDescriptorFromString("O:" + sid.String() + "D:P(A;;FR;;;" + sid.String() + ")")
+	const inspectAccess = windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES | windows.FILE_TRAVERSE |
+		windows.FILE_LIST_DIRECTORY | windows.SYNCHRONIZE
+	descriptor, err := windows.SecurityDescriptorFromString(fmt.Sprintf("O:%sD:P(A;;%#x;;;%s)", sid, inspectAccess, sid))
 	require.NoError(t, err)
 	dir, err := setupfs.NativeEntryWithSecurity(parent.dir, filepath.Base(home), windows.READ_CONTROL|windows.SYNCHRONIZE,
 		synchronousEntry|windows.FILE_DIRECTORY_FILE, windows.FILE_CREATE, descriptor)
 	require.NoError(t, err)
+	created, err := inspectIdentity(dir)
+	require.NoError(t, err)
 	require.NoError(t, dir.Close())
 
+	observed, err := inspectParent(filepath.Join(home, ".leapmux-directory-identity"))
+	require.NoError(t, err, "the fixture must allow no-follow directory inspection")
+	defer observed.close()
+	require.Equal(t, created.object, observed.objectID)
+	require.NoError(t, checkSkillCreationProfileHandle(observed.dir, sid))
+	canCreate, readOnly, err := checkDirectoryAccess(observed.dir, windows.FILE_APPEND_DATA)
+	require.NoError(t, err)
+	require.False(t, readOnly, "the fixture must test the DACL on a writable volume")
+	require.False(t, canCreate)
 	_, err = verifySkillCreationProfile(home, filepath.Join(home, ".agents", "skills"), sid)
 	assert.ErrorContains(t, err, "does not allow this account to create directories")
 	assert.NoDirExists(t, filepath.Join(home, ".agents"))

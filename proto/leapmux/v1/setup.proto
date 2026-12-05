@@ -603,6 +603,8 @@ message SetupCreatedDirectory {
   string object_id = 3;
   // Present from durable preparation until the reviewed directory is published.
   string staging_name = 4;
+  // The actual access rules on a new Windows skill directory.
+  string access_fingerprint = 5;
 }
 
 message SetupJournal {

@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var errWindowsACLForeignWriter = errors.New("the access rules allow another account or group to write")
+
 func privilegedSID(sid *windows.SID) bool {
 	if sid == nil {
 		return false
@@ -54,7 +56,7 @@ func checkWriteACL(sd *windows.SECURITY_DESCRIPTOR, account *windows.SID) error 
 		}
 		sid := (*windows.SID)(unsafe.Pointer(&entry.SidStart))
 		if entry.Mask&writeAccess != 0 && !privilegedSID(sid) && (account == nil || !sid.Equals(account)) {
-			return errors.New("the access rules allow another account or group to write")
+			return errWindowsACLForeignWriter
 		}
 	}
 	return nil

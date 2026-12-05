@@ -92,6 +92,7 @@ $userSid = $env:LEAPMUX_NATIVE_FIXTURE_USER
 $root = Join-Path (Join-Path $homeDir '.agents') 'skills'
 $skill = Join-Path $root 'leapmux'
 $payload = Join-Path $skill 'SKILL.md'
+$marker = Join-Path $skill '.leapmux-skill.json'
 $script:installed = $false
 
 function Test-FirstUseSkillTarget($Program, $HomeDir) {
@@ -101,13 +102,26 @@ function Test-FirstUseSkillTarget($Program, $HomeDir) {
 
 function Get-Acl($LiteralPath) {
     $isHome = $LiteralPath -ceq $homeDir
-    if (!$isHome -and !($LiteralPath -in @((Split-Path -Parent $root), $root, $skill))) { throw 'Unexpected ACL lookup.' }
+    if (!$isHome -and !($LiteralPath -in @((Split-Path -Parent $root), $root, $skill, $payload, $marker))) { throw 'Unexpected ACL lookup.' }
     $owner = if ($isHome) { $env:LEAPMUX_NATIVE_FIXTURE_OWNER } else { $userSid }
     $profileDescriptor = if ($isHome -and $script:installed -and $env:LEAPMUX_NATIVE_FIXTURE_CHANGED -ceq 'true') { 'changed' } else { 'original' }
-    $rules = @([pscustomobject]@{ AccessControlType = [Security.AccessControl.AccessControlType]::Allow; IdentityReference = @{ Value = $userSid } })
-    if ($env:LEAPMUX_NATIVE_FIXTURE_FOREIGN_ACCESS -ceq 'true') {
-        $rules += [pscustomobject]@{ AccessControlType = [Security.AccessControl.AccessControlType]::Allow; IdentityReference = @{ Value = 'S-1-5-18' } }
-        $rules += [pscustomobject]@{ AccessControlType = [Security.AccessControl.AccessControlType]::Allow; IdentityReference = @{ Value = 'S-1-5-32-544' } }
+    $rules = @()
+    $principals = @{ $userSid = [Security.AccessControl.FileSystemRights]::FullControl }
+    switch ($env:LEAPMUX_NATIVE_FIXTURE_ACCESS) {
+        'trusted-write' {
+            $principals['S-1-5-18'] = [Security.AccessControl.FileSystemRights]::Write
+            $principals['S-1-5-32-544'] = [Security.AccessControl.FileSystemRights]::Write
+        }
+        'ordinary-read' { $principals['S-1-5-32-545'] = [Security.AccessControl.FileSystemRights]::Read }
+        'ordinary-write' { $principals['S-1-5-32-545'] = [Security.AccessControl.FileSystemRights]::Write }
+    }
+    foreach ($principal in $principals.GetEnumerator()) {
+        $rules += [pscustomobject]@{
+            AccessControlType = [Security.AccessControl.AccessControlType]::Allow
+            IdentityReference = @{ Value = $principal.Key }
+            FileSystemRights = $principal.Value
+            PropagationFlags = [Security.AccessControl.PropagationFlags]::None
+        }
     }
     $acl = [pscustomobject]@{
         OwnerSid = $owner
@@ -135,7 +149,7 @@ function Invoke-NativeSetupCli($Program, $Step, $Arguments) {
             $script:installed = $true
             [IO.Directory]::CreateDirectory($skill) | Out-Null
             [IO.File]::WriteAllText($payload, 'fixture skill')
-            [IO.File]::WriteAllText((Join-Path $skill '.leapmux-skill.json'), '{}')
+            [IO.File]::WriteAllText($marker, '{}')
             return @{ data = @{ destinations = @(@{ receipt = @{ state = 'SETUP_RUN_STATE_COMPLETE'; items = @(@{
                 outcome = 'SETUP_OUTCOME_APPLIED'; paths = @($payload)
             }) } }) } } | ConvertTo-Json -Depth 8
@@ -148,15 +162,15 @@ Test-FirstUseSkillInstall 'fixture-cli' $homeDir $userSid
 if (!$script:installed) { throw 'The fixture did not install the skill.' }
 `
 	for _, tc := range []struct {
-		name, owner, wantCase, wantError  string
-		protected, foreignAccess, changed bool
+		name, owner, access, wantCase, wantError string
+		protected, changed                       bool
 	}{
-		{name: "account-owned profile allows inherited system and administrator access", owner: userSid, foreignAccess: true, wantCase: "account-owned profile"},
-		{name: "SYSTEM profile requires private children", owner: "S-1-5-18", protected: true, wantCase: "privileged-owner fallback"},
-		{name: "Administrators profile requires private children", owner: "S-1-5-32-544", protected: true, wantCase: "privileged-owner fallback"},
-		{name: "privileged profile rejects unprotected children", owner: "S-1-5-18", wantError: "did not create a private directory"},
-		{name: "privileged profile rejects outside access even with protection", owner: "S-1-5-32-544", protected: true, foreignAccess: true, wantError: "did not create a private directory"},
-		{name: "account-owned profile still requires unchanged access rules", owner: userSid, foreignAccess: true, changed: true, wantError: "changed the existing profile owner or access rules"},
+		{name: "account-owned profile allows inherited trusted writes", owner: userSid, access: "trusted-write", wantCase: "account-owned profile"},
+		{name: "SYSTEM profile allows inherited trusted writes", owner: "S-1-5-18", access: "trusted-write", wantCase: "privileged-owner fallback"},
+		{name: "Administrators profile allows protected children", owner: "S-1-5-32-544", protected: true, wantCase: "privileged-owner fallback"},
+		{name: "privileged profile allows ordinary read", owner: "S-1-5-18", access: "ordinary-read", wantCase: "privileged-owner fallback"},
+		{name: "privileged profile rejects ordinary writes even with protection", owner: "S-1-5-32-544", protected: true, access: "ordinary-write", wantError: "allows another account or group to write"},
+		{name: "account-owned profile still requires unchanged access rules", owner: userSid, changed: true, wantError: "changed the existing profile owner or access rules"},
 		{name: "refuses evidence from a different account", owner: "S-1-5-19", wantError: "unexpected initial owner"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,7 +181,7 @@ if (!$script:installed) { throw 'The fixture did not install the skill.' }
 				"LEAPMUX_NATIVE_FIXTURE_USER="+userSid,
 				"LEAPMUX_NATIVE_FIXTURE_OWNER="+tc.owner,
 				"LEAPMUX_NATIVE_FIXTURE_PROTECTED="+strconv.FormatBool(tc.protected),
-				"LEAPMUX_NATIVE_FIXTURE_FOREIGN_ACCESS="+strconv.FormatBool(tc.foreignAccess),
+				"LEAPMUX_NATIVE_FIXTURE_ACCESS="+tc.access,
 				"LEAPMUX_NATIVE_FIXTURE_CHANGED="+strconv.FormatBool(tc.changed),
 			)
 			out, err := cmd.CombinedOutput()

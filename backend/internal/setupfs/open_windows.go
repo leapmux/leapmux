@@ -40,8 +40,14 @@ func NativeEntryWithSecurity(parent *os.File, name string, access, options, disp
 // OpenExclusiveRegular opens or creates a handle that excludes data readers,
 // other writers and deletion while the caller verifies and writes the file.
 func OpenExclusiveRegular(parent *os.File, name string, access, disposition uint32) (*os.File, error) {
+	return OpenExclusiveRegularWithSecurity(parent, name, access, disposition, nil)
+}
+
+// OpenExclusiveRegularWithSecurity applies the supplied descriptor on creation
+// while keeping the same exclusive sharing and no-follow semantics.
+func OpenExclusiveRegularWithSecurity(parent *os.File, name string, access, disposition uint32, sd *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
 	const options = windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_NON_DIRECTORY_FILE | windows.FILE_WRITE_THROUGH
-	return nativeEntry(parent, name, access|windows.SYNCHRONIZE, options, disposition, 0, nil)
+	return nativeEntry(parent, name, access|windows.SYNCHRONIZE, options, disposition, 0, sd)
 }
 
 func nativeEntry(parent *os.File, name string, access, options, disposition, sharing uint32, sd *windows.SECURITY_DESCRIPTOR) (*os.File, error) {

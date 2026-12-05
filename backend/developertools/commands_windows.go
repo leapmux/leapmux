@@ -41,8 +41,12 @@ func publishNewDirectory(dir *os.File, leaf string, private bool) (string, error
 	return id.object, errors.Join(err, file.Close())
 }
 
-func renameWindowsEntry(src *os.File, from string, dst *os.File, to string, replace bool, expected string, entryType uint32) error {
-	file, err := setupfs.NativeEntry(src, from, windows.DELETE|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, synchronousEntry|entryType|windows.FILE_WRITE_THROUGH, windows.FILE_OPEN)
+func renameWindowsEntry(src *os.File, from string, dst *os.File, to string, replace bool, expected string, entryType uint32, checkDirectory func(*os.File) error) error {
+	access := uint32(windows.DELETE | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
+	if checkDirectory != nil {
+		access |= windows.READ_CONTROL | windows.FILE_LIST_DIRECTORY
+	}
+	file, err := setupfs.NativeEntry(src, from, access, synchronousEntry|entryType|windows.FILE_WRITE_THROUGH, windows.FILE_OPEN)
 	if err != nil {
 		return err
 	}
@@ -54,6 +58,11 @@ func renameWindowsEntry(src *os.File, from string, dst *os.File, to string, repl
 		}
 		if id.object != expected {
 			return ErrReviewChanged
+		}
+	}
+	if checkDirectory != nil {
+		if err := checkDirectory(file); err != nil {
+			return err
 		}
 	}
 	return renameWindowsHandle(file, dst, to, replace)
@@ -92,10 +101,10 @@ func renameWindowsHandle(file, dst *os.File, to string, replace bool) error {
 	return err
 }
 func captureEntry(src *os.File, leaf string, recovery *os.File, slot, expected string) error {
-	return renameWindowsEntry(src, leaf, recovery, slot, true, expected, windows.FILE_NON_DIRECTORY_FILE)
+	return renameWindowsEntry(src, leaf, recovery, slot, true, expected, windows.FILE_NON_DIRECTORY_FILE, nil)
 }
 func publishExclusive(src *os.File, from string, dst *os.File, to string) error {
-	return renameWindowsEntry(src, from, dst, to, false, "", windows.FILE_NON_DIRECTORY_FILE)
+	return renameWindowsEntry(src, from, dst, to, false, "", windows.FILE_NON_DIRECTORY_FILE, nil)
 }
 
 func syncDirectoryHandle(*os.File) error {
@@ -219,6 +228,6 @@ func isSetupSharingViolation(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }
 
-func publishDirectoryExclusive(dir *os.File, from, to, expected string) error {
-	return renameWindowsEntry(dir, from, dir, to, false, expected, windows.FILE_DIRECTORY_FILE)
+func publishDirectoryExclusive(dir *os.File, from, to, expected string, check func(*os.File) error) error {
+	return renameWindowsEntry(dir, from, dir, to, false, expected, windows.FILE_DIRECTORY_FILE, check)
 }

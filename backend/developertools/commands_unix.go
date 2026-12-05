@@ -111,6 +111,6 @@ func recoverySlotIdentity(dir *os.File, leaf string) (fileIdentity, error) {
 
 func isSetupSharingViolation(error) bool { return false }
 
-func publishDirectoryExclusive(dir *os.File, from, to, _ string) error {
+func publishDirectoryExclusive(dir *os.File, from, to, _ string, _ func(*os.File) error) error {
 	return publishExclusive(dir, from, dir, to)
 }

@@ -7,10 +7,14 @@ import (
 
 type skillCreationProfile struct {
 	home, accountID string
-	checkDirectory  func(*os.File) error
+	checkHome       func(*os.File) error
 }
 
 func pathBelow(directory, path string) bool {
 	relative, err := filepath.Rel(directory, path)
 	return err == nil && relative != "." && filepath.IsLocal(relative)
+}
+
+func skillDirectoryAccessFingerprint(access string) string {
+	return digestParts("windows-skill-directory-access-v1", access)
 }

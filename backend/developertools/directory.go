@@ -20,6 +20,7 @@ type reviewedDirectory struct {
 	profilePaths        []*pb.SetupProfilePath
 	profilePhysicalKeys []string
 	checkDirectory      func(*os.File) error
+	skillCreation       bool
 }
 
 func openReviewedDirectory(path, ancestry string) (*reviewedDirectory, error) {

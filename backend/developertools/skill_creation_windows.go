@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/leapmux/leapmux/util/useronly"
 	"golang.org/x/sys/windows"
 )
 
@@ -46,19 +45,15 @@ func verifySkillCreationProfile(home, root string, owner *windows.SID) (skillCre
 		return skillCreationProfile{}, errors.New("the Windows account profile does not allow this account to create directories")
 	}
 	homeIdentity := parent.objectID
-	return skillCreationProfile{home: home, accountID: owner.String(), checkDirectory: func(dir *os.File) error {
-		switch {
-		case samePath(dir.Name(), home):
-			live, err := inspectIdentity(dir)
-			if err != nil || live.object != homeIdentity {
-				return errors.Join(ErrReviewChanged, err)
-			}
-			return checkSkillCreationProfileHandle(dir, owner)
-		case pathBelow(home, dir.Name()):
-			return useronly.VerifyOpen(dir)
-		default:
-			return nil
+	return skillCreationProfile{home: home, accountID: owner.String(), checkHome: func(dir *os.File) error {
+		if !samePath(dir.Name(), home) {
+			return ErrReviewChanged
 		}
+		live, err := inspectIdentity(dir)
+		if err != nil || live.object != homeIdentity {
+			return errors.Join(ErrReviewChanged, err)
+		}
+		return checkSkillCreationProfileHandle(dir, owner)
 	}}, nil
 }
 

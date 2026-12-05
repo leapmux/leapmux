@@ -6,20 +6,51 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
+func isNewSkillStep(step *pb.SetupJournalStep, j *pb.SetupJournal) bool {
+	if step.RemoveFile || step.BeforeObjectId != "" {
+		return false
+	}
+	return slices.ContainsFunc(j.GetReceipt().GetItems(), func(item *pb.SetupResultItem) bool {
+		if item.GetChangeId() != step.ChangeId {
+			return false
+		}
+		switch step.Operation {
+		case pb.SetupStepOperation_SETUP_STEP_OPERATION_CREATE_DIRECTORY:
+			return item.GetKey().GetSkillTarget() != ""
+		case pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_FILE,
+			pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_SKILL_MARKER,
+			pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_REVIEWED_SKILL_MARKER:
+			return item.GetKey().GetSkillName() != ""
+		default:
+			return false
+		}
+	})
+}
+
+func checkCreatedSkillDirectory(dir *os.File, expected *pb.SetupCreatedDirectory) error {
+	access, err := windowsSkillPublicationObjectAccess(dir, expected.ObjectId)
+	if err != nil || skillDirectoryAccessFingerprint(access) != expected.AccessFingerprint {
+		return errors.Join(ErrReviewChanged, err)
+	}
+	return nil
+}
+
 func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func() error, afterCreate func(string)) (*reviewedDirectory, error) {
 	dir := filepath.Dir(step.Path)
 	for range step.MissingParentComponents {
 		dir = filepath.Dir(dir)
 	}
-	var check func(*os.File) error
+	skillCreation := runtime.GOOS == "windows" && isNewSkillStep(step, j)
+	var checkHome func(*os.File) error
 	if step.CreateSkillRoot != "" {
-		if !pathBelow(step.CreateSkillRoot, step.Path) {
+		if !skillCreation || !pathBelow(step.CreateSkillRoot, step.Path) {
 			return nil, ErrReviewChanged
 		}
 		profile, err := nativeSkillCreationProfile(step.CreateSkillRoot)
@@ -29,7 +60,28 @@ func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func()
 		if !samePath(dir, profile.home) {
 			return nil, ErrReviewChanged
 		}
-		check = profile.checkDirectory
+		checkHome = profile.checkHome
+	}
+	var check func(*os.File) error
+	if skillCreation {
+		initialParent := dir
+		check = func(opened *os.File) error {
+			if samePath(opened.Name(), initialParent) {
+				if checkHome != nil {
+					return checkHome(opened)
+				}
+				return checkSkillDirectory(opened)
+			}
+			if !pathBelow(initialParent, opened.Name()) {
+				return nil
+			}
+			for _, entry := range j.CreatedDirectories {
+				if samePath(opened.Name(), entry.Path) {
+					return checkCreatedSkillDirectory(opened, entry)
+				}
+			}
+			return ErrReviewChanged
+		}
 	}
 	ancestry := step.ParentIdentity
 	for _, component := range step.MissingParentComponents {
@@ -38,6 +90,7 @@ func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func()
 		if err != nil {
 			return nil, err
 		}
+		parent.skillCreation = skillCreation
 		var prior *pb.SetupCreatedDirectory
 		for _, entry := range j.CreatedDirectories {
 			if entry.Path == next {
@@ -70,6 +123,7 @@ func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func()
 	if err != nil {
 		return nil, err
 	}
+	reviewed.skillCreation = skillCreation
 	reviewed.profilePaths, _ = startupPathsThroughCreatedParent(step.ProfilePaths, step.ParentIdentity, ancestry)
 	if len(step.MissingParentComponents) == 0 {
 		reviewed.profilePhysicalKeys = step.PhysicalKeys

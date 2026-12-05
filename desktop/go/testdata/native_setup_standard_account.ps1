@@ -39,11 +39,11 @@ function Test-FirstUseSkillInstall([string]$Program, [string]$HomeDir, [string]$
     $profileAcl = Get-Acl -LiteralPath $HomeDir
     $profileDescriptor = $profileAcl.GetSecurityDescriptorSddlForm($sections)
     $ownerSid = $profileAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-    $requiresPrivateChildren = $ownerSid -in @('S-1-5-18', 'S-1-5-32-544')
-    if (!$requiresPrivateChildren -and $ownerSid -cne $UserSid) {
+    $privilegedProfile = $ownerSid -in @('S-1-5-18', 'S-1-5-32-544')
+    if (!$privilegedProfile -and $ownerSid -cne $UserSid) {
         throw "The first-use skill profile has unexpected initial owner SID $ownerSid."
     }
-    $profileCase = if ($requiresPrivateChildren) { 'privileged-owner fallback' } else { 'account-owned profile' }
+    $profileCase = if ($privilegedProfile) { 'privileged-owner fallback' } else { 'account-owned profile' }
     [Console]::WriteLine("The first-use skill profile initially had owner SID $ownerSid ($profileCase).")
     $root = Test-FirstUseSkillTarget $Program $HomeDir
     $agents = [IO.Path]::GetDirectoryName($root)
@@ -64,19 +64,30 @@ function Test-FirstUseSkillInstall([string]$Program, [string]$HomeDir, [string]$
         !(Test-Path -LiteralPath $payload -PathType Leaf) -or !(Test-Path -LiteralPath $marker -PathType Leaf)) {
         throw 'Setup did not complete the first skill install and publish its ownership marker.'
     }
-    foreach ($path in @($agents, $root, $skill)) {
+    $trustedWriters = @($UserSid, 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $writeRights = [Security.AccessControl.FileSystemRights]::Write -bor
+        [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+        [Security.AccessControl.FileSystemRights]::Delete -bor
+        [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+        [Security.AccessControl.FileSystemRights]::TakeOwnership
+    $protected = 0
+    foreach ($path in @($agents, $root, $skill, $payload, $marker)) {
         $acl = Get-Acl -LiteralPath $path
         if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $UserSid) {
-            throw "Setup did not create a directory owned by the disposable account at $path."
+            throw "Setup did not create a skill entry owned by the disposable account at $path."
         }
-        if (!$requiresPrivateChildren) { continue }
-        $foreignAccess = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
-            $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and $_.IdentityReference.Value -ne $UserSid
+        if ($acl.AreAccessRulesProtected) { $protected++ }
+        $foreignWrites = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
+            $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
+            $_.IdentityReference.Value -notin $trustedWriters -and
+            !($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+            ($_.FileSystemRights -band $writeRights)
         })
-        if (!$acl.AreAccessRulesProtected -or $foreignAccess.Count) {
-            throw "Setup did not create a private directory owned by the disposable account at $path."
+        if ($foreignWrites.Count) {
+            throw "The installed skill entry at $path allows another account or group to write."
         }
     }
+    [Console]::WriteLine("The skill install verified five account-owned entries with safe write access ($protected protected DACLs).")
     $currentDescriptor = (Get-Acl -LiteralPath $HomeDir).GetSecurityDescriptorSddlForm($sections)
     if ($currentDescriptor -cne $profileDescriptor) { throw 'The skill install changed the existing profile owner or access rules.' }
     return "The packaged CLI installed the first skill and its ownership marker at $skill ($profileCase)."

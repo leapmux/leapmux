@@ -85,10 +85,23 @@ func (w fileWriter) prepareNewWindowsFile(ctx context.Context, step *pb.SetupJou
 		}
 		create := step.WindowsStagedObjectId == ""
 		disposition := uint32(windows.FILE_OPEN)
+		var descriptor *windows.SECURITY_DESCRIPTOR
 		if create {
 			disposition = windows.FILE_CREATE
+			if dst.skillCreation {
+				private, err := windowsSkillChildNeedsPrivate(dir, false)
+				if err != nil {
+					return err
+				}
+				if private {
+					descriptor, err = privateWindowsFileDescriptor()
+					if err != nil {
+						return err
+					}
+				}
+			}
 		}
-		file, err := setupfs.OpenExclusiveRegular(dir, name, newWindowsFileAccess, disposition)
+		file, err := setupfs.OpenExclusiveRegularWithSecurity(dir, name, newWindowsFileAccess, disposition, descriptor)
 		if err != nil {
 			if create && errors.Is(err, os.ErrExist) {
 				return ErrReviewChanged
@@ -154,6 +167,15 @@ func (w fileWriter) saveNewWindowsStageIdentity(file *os.File, step *pb.SetupJou
 	meta, err := readMetadata(file)
 	if err != nil {
 		return err
+	}
+	if dst.skillCreation {
+		info, err := file.Stat()
+		if err != nil || info.Size() != 0 {
+			return errors.Join(ErrReviewChanged, err)
+		}
+		if err := checkWindowsSkillPublicationAccess(string(meta.Security)); err != nil {
+			return err
+		}
 	}
 	parent, err := storedFileAccess(dst.parent.dir)
 	if err != nil {
@@ -234,12 +256,18 @@ func emptyStageHasReviewedOwner(file *os.File, expected backupMetadata) bool {
 	return errors.Join(err, ownerErr, groupErr, wantGroupErr) == nil && owner != nil && wantOwner != nil && group != nil && wantGroup != nil && owner.Equals(wantOwner) && group.Equals(wantGroup)
 }
 
-func restrictWindowsStage(file *os.File) error {
+// privateWindowsFileDescriptor supplies a protected DACL without changing
+// native audit inheritance.
+func privateWindowsFileDescriptor() (*windows.SECURITY_DESCRIPTOR, error) {
 	user, err := useronly.CurrentUserSID()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	sd, err := windows.SecurityDescriptorFromString(fmt.Sprintf("D:P(A;;FA;;;%s)", user))
+	return windows.SecurityDescriptorFromString(fmt.Sprintf("D:P(A;;FA;;;%s)", user))
+}
+
+func restrictWindowsStage(file *os.File) error {
+	sd, err := privateWindowsFileDescriptor()
 	if err != nil {
 		return err
 	}
@@ -315,6 +343,11 @@ func readNewWindowsStageAccess(step *pb.SetupJournalStep, dst *reviewedDirectory
 	err := json.Unmarshal(step.WindowsStagedAccess, &expected)
 	if err != nil || expected.Parent == "" || len(expected.File.Security) == 0 {
 		return expected, errors.Join(ErrReviewChanged, err)
+	}
+	if dst.skillCreation {
+		if err := checkWindowsSkillPublicationAccess(string(expected.File.Security)); err != nil {
+			return expected, errors.Join(ErrReviewChanged, err)
+		}
 	}
 	return expected, checkNewWindowsParentAccess(dst, expected.Parent)
 }
