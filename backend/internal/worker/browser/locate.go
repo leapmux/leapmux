@@ -1,0 +1,269 @@
+package browser
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// Executable is the browser that the Worker runs.
+type Executable struct {
+	Path string
+	// Version is the browser's version, such as "158.0.8127.107"; empty when
+	// the explicit executable did not report one.
+	Version string
+	// Managed is true for the pinned Chrome for Testing that the Worker
+	// installed, and false for an explicit --browser-executable.
+	Managed bool
+}
+
+// LocateConfig says where the Worker finds its browser.
+type LocateConfig struct {
+	// ExplicitPath is --browser-executable; empty selects the pinned Chrome
+	// for Testing.
+	ExplicitPath string
+	// DataDir is the Worker's data directory. The pinned browser lives under
+	// <DataDir>/browser/chrome/.
+	DataDir string
+	// AllowDownload is --browser-download.
+	AllowDownload bool
+	// HTTPClient downloads the pinned browser. Nil selects a default.
+	HTTPClient *http.Client
+	// OnProgress receives the download's percentage.
+	OnProgress func(percent int32)
+
+	// pin replaces the embedded pin of this platform; a test seam.
+	pin *Pin
+}
+
+// Availability is what the Worker reports about its browser: whether it can
+// run one, which, and how to fix it when it cannot.
+type Availability struct {
+	Available  bool
+	Executable string
+	Version    string
+	// Reason says why no browser is available and how to install one; empty
+	// when one is.
+	Reason string
+	// InstallCommand is a shell command that installs what Reason says is
+	// missing; empty when no single command applies.
+	InstallCommand string
+}
+
+// UnavailableError is a Worker that cannot run a browser.
+type UnavailableError struct {
+	Reason         string
+	InstallCommand string
+}
+
+func (e *UnavailableError) Error() string { return e.Reason }
+
+// ChromeDir is the directory of the pinned browser installs.
+func ChromeDir(dataDir string) string { return filepath.Join(dataDir, "browser", "chrome") }
+
+// versionTimeout limits `<executable> --version`.
+const versionTimeout = 5 * time.Second
+
+// Locate returns the browser that the Worker runs, following this order:
+//  1. The explicit executable, whose version comes from `--version`. The
+//     version is reported, never checked against the pin.
+//  2. The pinned Chrome for Testing, installed under <DataDir>/browser/chrome,
+//     downloaded when it is absent and AllowDownload allows it.
+//
+// On Linux it then checks the executable's shared libraries, and reports the
+// missing ones with the command that installs them.
+func Locate(ctx context.Context, cfg LocateConfig) (Executable, error) {
+	if cfg.ExplicitPath != "" {
+		return locateExplicitExecutable(ctx, cfg.ExplicitPath)
+	}
+	pin, err := cfg.hostPin()
+	if err != nil {
+		return Executable{}, err
+	}
+	dir := ChromeDir(cfg.DataDir)
+	exe, ok := installedExecutable(dir, pin)
+	if !ok {
+		if !cfg.AllowDownload {
+			return Executable{}, &UnavailableError{Reason: downloadOffMessage(pin, cfg.DataDir)}
+		}
+		exe, err = Install(ctx, InstallOptions{Dir: dir, Pin: &pin, HTTPClient: cfg.HTTPClient, OnProgress: cfg.OnProgress, Prune: PruneUnused})
+		if err != nil {
+			var install *InstallError
+			if errors.As(err, &install) {
+				return Executable{}, &UnavailableError{Reason: install.Message}
+			}
+			return Executable{}, err
+		}
+	}
+	if err := checkLibraries(ctx, exe.Path, true); err != nil {
+		return Executable{}, err
+	}
+	return exe, nil
+}
+
+// Probe reports what Locate would use, and never downloads.
+func Probe(ctx context.Context, cfg LocateConfig) Availability {
+	if err := ctx.Err(); err != nil {
+		return unavailable(err)
+	}
+	if cfg.ExplicitPath != "" {
+		exe, err := locateExplicitExecutable(ctx, cfg.ExplicitPath)
+		if err != nil {
+			return unavailable(err)
+		}
+		return Availability{Available: true, Executable: exe.Path, Version: exe.Version}
+	}
+	pin, err := cfg.hostPin()
+	if err != nil {
+		return unavailable(err)
+	}
+	exe, ok := installedExecutable(ChromeDir(cfg.DataDir), pin)
+	if !ok {
+		if !cfg.AllowDownload {
+			return Availability{Reason: downloadOffMessage(pin, cfg.DataDir)}
+		}
+		// The Worker would download it at the first use.
+		return Availability{Available: true, Version: pin.Version}
+	}
+	if err := checkLibraries(ctx, exe.Path, true); err != nil {
+		return unavailable(err)
+	}
+	return Availability{Available: true, Executable: exe.Path, Version: exe.Version}
+}
+
+func unavailable(err error) Availability {
+	var u *UnavailableError
+	if errors.As(err, &u) {
+		return Availability{Reason: u.Reason, InstallCommand: u.InstallCommand}
+	}
+	return Availability{Reason: err.Error()}
+}
+
+// Installed returns the pinned Chrome for Testing of this platform when it is
+// installed under <dataDir>/browser/chrome. Unlike Probe, it does not check
+// the executable's libraries, so it finds a browser whose libraries are still
+// missing.
+func Installed(dataDir string) (Executable, bool) {
+	pin, err := hostPinOrUnavailable()
+	if err != nil {
+		return Executable{}, false
+	}
+	return installedExecutable(ChromeDir(dataDir), pin)
+}
+
+func installedExecutable(dir string, pin Pin) (Executable, bool) {
+	path, ok := executableIn(filepath.Join(dir, pin.Version+"-"+pin.Platform), pin.Platform)
+	if !ok {
+		return Executable{}, false
+	}
+	return Executable{Path: path, Version: pin.Version, Managed: true}, true
+}
+
+func (cfg LocateConfig) hostPin() (Pin, error) {
+	if cfg.pin != nil {
+		return *cfg.pin, nil
+	}
+	return hostPinOrUnavailable()
+}
+
+// hostPinOrUnavailable returns this platform's pin, or the message that says
+// how to install a browser where Chrome for Testing has no build.
+func hostPinOrUnavailable() (Pin, error) {
+	if isMuslLinux() {
+		return Pin{}, &UnavailableError{Reason: alpineMessage}
+	}
+	pin, ok := HostPin()
+	if !ok {
+		return Pin{}, &UnavailableError{Reason: unsupportedPlatformMessage(runtime.GOOS, runtime.GOARCH)}
+	}
+	return pin, nil
+}
+
+const alpineMessage = "Chrome for Testing has no build for Alpine Linux, whose C library is musl. " +
+	"Install Chromium with `apk add chromium`, then run the Worker with --browser-executable /usr/bin/chromium, " +
+	"or run a -browser image of LeapMux."
+
+func unsupportedPlatformMessage(goos, goarch string) string {
+	return fmt.Sprintf("Chrome for Testing has no build for %s/%s. Install Chromium or Chrome, then run the Worker with --browser-executable <path>.", goos, goarch)
+}
+
+// downloadOffMessage is the reason of a Worker that has no browser and may
+// not download one. The install command installs into the data directory that
+// its own --data-dir selects, so the remedy states this Worker's: without it,
+// the install of a Worker with another data directory goes where the Worker
+// does not look.
+func downloadOffMessage(pin Pin, dataDir string) string {
+	install := "Run `leapmux daemon worker browser install`"
+	if dataDir != "" {
+		install += fmt.Sprintf(" with this Worker's --data-dir (%s)", dataDir)
+	}
+	return fmt.Sprintf("No browser is installed, and --browser-download=false forbids the download of Chrome for Testing %s for %s. "+
+		"%s, or run the Worker with --browser-executable <path>.", pin.Version, pin.Platform, install)
+}
+
+// isMuslLinux reports whether this Linux uses musl, as Alpine does. Chrome
+// for Testing links against glibc and cannot run there.
+func isMuslLinux() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	if _, err := os.Stat("/etc/alpine-release"); err == nil {
+		return true
+	}
+	matches, _ := filepath.Glob("/lib/ld-musl-*.so.1")
+	return len(matches) > 0
+}
+
+var versionPattern = regexp.MustCompile(`\d+\.\d+\.\d+\.\d+`)
+
+func locateExplicitExecutable(ctx context.Context, path string) (Executable, error) {
+	exe, err := explicitExecutable(ctx, path)
+	if err != nil {
+		return Executable{}, err
+	}
+	if err := checkLibraries(ctx, exe.Path, false); err != nil {
+		return Executable{}, err
+	}
+	return exe, nil
+}
+
+// explicitExecutable checks the --browser-executable path and reads its
+// version from `<path> --version`.
+func explicitExecutable(ctx context.Context, path string) (Executable, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return Executable{}, fmt.Errorf("resolve the browser executable path: %w", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable %s does not exist: %v", path, err)}
+	}
+	if info.IsDir() {
+		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable %s is a directory.", path)}
+	}
+	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.Env = browserEnv()
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return Executable{}, ctx.Err()
+		}
+		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable %s could not start: %v", path, err)}
+	}
+	// A browser can start even if its version command exits unsuccessfully.
+	_ = cmd.Wait()
+	return Executable{Path: path, Version: versionPattern.FindString(strings.TrimSpace(out.String()))}, nil
+}

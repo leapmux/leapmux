@@ -46,7 +46,8 @@ const DesktopScopes = ""
 // constants so it cannot.
 const ControlCLIScopes = "account:read account:write workspace:read workspace:write " +
 	"worker:read worker:admin worker:setup agent:read agent:write terminal:read terminal:write " +
-	"file:read git:read git:write tunnel:open admin:read admin:users admin:settings admin:workers admin:apps"
+	"file:read git:read git:write tunnel:open admin:read admin:users admin:settings admin:workers admin:apps " +
+	"browser:read browser:write browser:control"
 
 // ControlCLIGrantTypes is the flow set the CLI's seeded registration runs.
 // See ControlCLIScopes for why it is a constant.

@@ -5,6 +5,7 @@ import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { DragAxis, GuardedDragRow } from '~/lib/dragRow'
 import type { Tab, TerminalDisplayStatus } from '~/stores/tab.types'
+import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
 import Bot from 'lucide-solid/icons/bot'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
@@ -87,6 +88,9 @@ interface TabBarNewTabProps {
   onNewTerminalWithShell?: (shell: string) => void
   onNewAgentAdvanced?: () => void
   onNewTerminalAdvanced?: () => void
+  onNewBrowser?: () => void
+  /** The browser part of the target Worker's system info; see `NewTabMenuItems`. */
+  browserInfo?: WorkerBrowserInfo
   availableProviders?: AgentProvider[]
   availableShells?: string[]
   defaultShell?: string
@@ -613,6 +617,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
         onNewAgentAdvanced={() => props.newTab.onNewAgentAdvanced?.()}
         onNewTerminalWithShell={shell => props.newTab.onNewTerminalWithShell?.(shell)}
         onNewTerminalAdvanced={() => props.newTab.onNewTerminalAdvanced?.()}
+        onNewBrowser={() => props.newTab.onNewBrowser?.()}
+        browserInfo={props.newTab.browserInfo}
       />
       <hr />
       <li class={menuSectionHeader}>Advanced</li>

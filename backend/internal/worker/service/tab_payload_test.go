@@ -2,6 +2,8 @@ package service_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,11 +181,11 @@ func TestTabPayload_RevokeRemovesAndEmits(t *testing.T) {
 	subscribed := make(chan struct{})
 	go func() {
 		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"),
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(subscribed)
 				return nil
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				got <- evt
 				return nil
 			})
@@ -269,7 +271,7 @@ func TestTabPayload_SnapshotAndSubscribe_RaceFreeBootstrap(t *testing.T) {
 	subscribed := make(chan struct{})
 	go func() {
 		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"),
-			func(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(_ context.Context, owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(subscribed)
 				snap, err := store.SnapshotForOwner(subCtx, owner)
 				if err != nil {
@@ -277,7 +279,7 @@ func TestTabPayload_SnapshotAndSubscribe_RaceFreeBootstrap(t *testing.T) {
 				}
 				return snap
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				got <- evt
 				return nil
 			})
@@ -434,6 +436,56 @@ func TestTabPayload_ImageArm(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+// TestTabPayload_BrowserArm pins the shape check of a BROWSER payload: an
+// empty URL (the tab opens about:blank), an http or https URL, and about:blank
+// are stored as BROWSER; every other scheme, and a URL that does not parse,
+// is refused.
+func TestTabPayload_BrowserArm(t *testing.T) {
+	t.Parallel()
+
+	store, _, _ := newTabPayloadTestStore(t)
+	ctx := context.Background()
+	browserPayload := func(url string) *leapmuxv1.TabPayload {
+		return &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: url}}}
+	}
+	for i, url := range []string{"", "https://example.com", "about:blank"} {
+		tabID := fmt.Sprintf("browser-%d", i)
+		require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: browserPayload(url)}), url)
+		tabType, err := store.TabTypeOf(ctx, "user-1", tabID)
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_BROWSER, tabType, url)
+	}
+	for _, url := range []string{"file:///", "javascript:alert(1)", "http://[::1"} {
+		err := store.Register(ctx, service.RegisterTabPayloadParams{UserID: "user-1", TabID: "browser-bad", Payload: browserPayload(url)})
+		require.Error(t, err, url)
+	}
+	_, err := store.Get(ctx, "user-1", "browser-bad")
+	assert.ErrorIs(t, err, service.ErrTabPayloadNotFound)
+}
+
+// TestTabPayload_BrowserProfileName pins the profile rule of a BROWSER
+// payload: a name that matches the pattern is stored, and every other name is
+// refused, before it can reach a path, also when the payload has no caller.
+func TestTabPayload_BrowserProfileName(t *testing.T) {
+	t.Parallel()
+
+	store, _, _ := newTabPayloadTestStore(t)
+	ctx := context.Background()
+	withProfile := func(profile string) *leapmuxv1.TabPayload {
+		return &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: "about:blank", Profile: profile}}}
+	}
+	for i, profile := range []string{"a", "work-2", strings.Repeat("a", 32)} {
+		tabID := fmt.Sprintf("browser-profile-%d", i)
+		require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: withProfile(profile)}), profile)
+	}
+	for _, profile := range []string{"A/b", "..", "-a", "Work", strings.Repeat("a", 33)} {
+		err := store.Register(ctx, service.RegisterTabPayloadParams{UserID: "user-1", TabID: "browser-profile-bad", Payload: withProfile(profile)})
+		require.ErrorContains(t, err, "is not a profile name", profile)
+	}
+	_, err := store.Get(ctx, "user-1", "browser-profile-bad")
+	assert.ErrorIs(t, err, service.ErrTabPayloadNotFound)
 }
 
 // TestTabPayload_RefusesAPayloadWithNoKind pins the default branch: a payload

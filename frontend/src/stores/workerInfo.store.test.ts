@@ -2,6 +2,7 @@ import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { createEffect, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerProjectionsEqual } from '~/components/workspace/workspaceTabTree.model'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred, flush } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 
@@ -106,6 +107,119 @@ describe('workerInfoStore', () => {
       expect(store.workerInfo(id)?.sshAvailable).toBe(true)
       expect((await getWorkerInfo(id))?.sshHostsEnabled).toBe(true)
       expect((await getWorkerInfo(id))?.sshAvailable).toBe(true)
+      dispose()
+    })
+  })
+
+  it('asks again after a fetch that started before a forced call', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      const before = deferred<ReturnType<typeof makeRespFor>>()
+      mockGetWorkerSystemInfo.mockReturnValueOnce(before.promise)
+      mockGetWorkerSystemInfo.mockResolvedValueOnce({
+        ...makeRespFor(id),
+        name: 'after the change',
+      })
+
+      const store = createWorkerInfoStore()
+      const earlier = store.fetchWorkerInfo(id)
+      // The unforced fetch reads the stored reading first; wait until its
+      // round trip is in flight.
+      await vi.waitFor(() => expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(1))
+      const forced = store.fetchWorkerInfo(id, { force: true })
+      const forcedToo = store.fetchWorkerInfo(id, { force: true })
+      await flush()
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(1)
+      before.resolve({
+        ...makeRespFor(id),
+        name: 'before the change',
+      })
+      expect((await earlier)?.name).toBe('before the change')
+      expect((await forced)?.name).toBe('after the change')
+      expect((await forcedToo)?.name).toBe('after the change')
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(2)
+      dispose()
+    })
+  })
+
+  // The fetch that a forced call waits for may fail. Its failure is no answer
+  // either, so the forced call still asks the Worker itself.
+  it('asks again after a failed fetch that started before a forced call', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      const before = deferred<ReturnType<typeof makeRespFor>>()
+      mockGetWorkerSystemInfo.mockReturnValueOnce(before.promise)
+      mockGetWorkerSystemInfo.mockResolvedValueOnce({
+        ...makeRespFor(id),
+        name: 'after the failure',
+      })
+
+      const store = createWorkerInfoStore()
+      const earlier = store.fetchWorkerInfo(id)
+      await vi.waitFor(() => expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(1))
+      const forced = store.fetchWorkerInfo(id, { force: true })
+      await flush()
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(1)
+      before.reject(new Error('the channel closed'))
+      expect(await earlier).toBeNull()
+      expect((await forced)?.name).toBe('after the failure')
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(2)
+      expect(store.workerInfo(id)?.name).toBe('after the failure')
+      dispose()
+    })
+  })
+
+  it('discards an in-flight result when the storage account changes', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      const oldReply = deferred<ReturnType<typeof makeRespFor>>()
+      mockGetWorkerSystemInfo.mockReturnValueOnce(oldReply.promise)
+      const store = createWorkerInfoStore()
+      const old = store.fetchWorkerInfo(id, { force: true })
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledOnce()
+
+      setStorageAccountForTests('another-account')
+      oldReply.resolve(makeRespFor(id, { name: 'previous account worker' }))
+      await expect(old).resolves.toBeNull()
+      expect(store.workerInfo(id)).toBeNull()
+      expect(await getWorkerInfo(id)).toBeNull()
+
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, { name: 'current account worker' }))
+      expect((await store.fetchWorkerInfo(id))?.name).toBe('current account worker')
+      dispose()
+    })
+  })
+
+  it('keeps a forced refresh that completed before an older storage read', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      const oldRead = deferred<WorkerInfo | null>()
+      const persisted = vi.spyOn(workerInfoCache, 'getWorkerInfo').mockReturnValueOnce(oldRead.promise)
+      const store = createWorkerInfoStore()
+      const early = store.fetchWorkerInfo(id)
+      expect(persisted).toHaveBeenCalledWith(id)
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, { name: 'fresh' }))
+      const fresh = await store.fetchWorkerInfo(id, { force: true })
+      oldRead.resolve({ ...fresh!, updatedAt: fresh!.updatedAt - 1, name: 'old' })
+
+      expect(await early).toEqual(fresh)
+      expect(store.workerInfo(id)).toEqual(fresh)
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledOnce()
+      persisted.mockRestore()
+      dispose()
+    })
+  })
+
+  // Nothing stored and nothing in flight: a forced call is one plain fetch.
+  it('fetches once when forced with nothing stored and nothing in flight', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id))
+
+      const info = await createWorkerInfoStore().fetchWorkerInfo(id, { force: true })
+
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledOnce()
+      expect(info?.name).toBe(makeRespFor(id).name)
       dispose()
     })
   })

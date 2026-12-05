@@ -24,7 +24,9 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/hub/workermgr/workermgrtest"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -205,6 +207,7 @@ func TestWorkerInventorySegments_RejectsMalformedReports(t *testing.T) {
 		{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}}, Complete: true},
 		{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType(-1), TabId: "tab"}}, Complete: true},
 		{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType(999), TabId: "tab"}}, Complete: true},
+		{Tabs: []*leapmuxv1.TabIdent{{TabType: lastDeclaredTabType() + 1, TabId: "tab"}}, Complete: true},
 	} {
 		t.Run(fmt.Sprint(report), func(t *testing.T) {
 			svc := &WorkerConnectorService{
@@ -212,6 +215,43 @@ func TestWorkerInventorySegments_RejectsMalformedReports(t *testing.T) {
 			}
 			conn := workermgrtest.NewConnWithWrite(t, "w1", func(*leapmuxv1.ConnectResponse) error { t.Error("malformed inventory was acknowledged"); return nil })
 			require.Error(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", report, &workerInventory{}))
+		})
+	}
+}
+
+// lastDeclaredTabType is the highest TabType that common.proto declares.
+func lastDeclaredTabType() leapmuxv1.TabType {
+	var last int32
+	for ordinal := range leapmuxv1.TabType_name {
+		last = max(last, ordinal)
+	}
+	return leapmuxv1.TabType(last)
+}
+
+// A Worker reports every tab it hosts, so every declared tab type, from the
+// first after UNSPECIFIED to the last, is a valid inventory entry. A type
+// added to common.proto that the check does not admit would make every Worker
+// hosting such a tab fail its inventory and lose its connection.
+func TestWorkerInventorySegments_AcceptsEveryDeclaredTabType(t *testing.T) {
+	require.GreaterOrEqual(t, lastDeclaredTabType(), leapmuxv1.TabType_TAB_TYPE_BROWSER,
+		"precondition: the browser tab is declared")
+	for tabType := leapmuxv1.TabType_TAB_TYPE_AGENT; tabType <= lastDeclaredTabType(); tabType++ {
+		t.Run(tabType.String(), func(t *testing.T) {
+			svc := &WorkerConnectorService{hasher: hubtestutil.TestSecretHasher()}
+			acks := make(chan *leapmuxv1.ConnectResponse, 1)
+			conn := workermgrtest.NewConnWithWrite(t, "w1", func(msg *leapmuxv1.ConnectResponse) error {
+				acks <- msg
+				return nil
+			})
+			report := &leapmuxv1.WorkerTabInventory{Complete: true, Tabs: []*leapmuxv1.TabIdent{{TabType: tabType, TabId: "tab"}}}
+			require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "req-1", report, &workerInventory{}))
+			select {
+			case ack := <-acks:
+				assert.Equal(t, "req-1", ack.GetRequestId())
+				assert.NotNil(t, ack.GetWorkerTabInventoryResp(), "the Hub acknowledges the inventory")
+			case <-time.After(30 * time.Second):
+				t.Fatal("the Hub did not acknowledge the inventory")
+			}
 		})
 	}
 }
@@ -273,6 +313,134 @@ func TestCloseWorkerChannels_ClosesTheWorkersChannels(t *testing.T) {
 	assert.False(t, cMgr.Exists("ch1"))
 	assert.False(t, cMgr.Exists("ch2"))
 	assert.True(t, cMgr.Exists("ch-other"), "another worker's channels are not this worker's to close")
+}
+
+// The Worker connection that registerGreetedConn builds closes a channel its
+// queue shed: the Hub forgets the channel, and the Worker is told with the same
+// close a frontend-side close sends. A handler that only forgot the lane would
+// leave the Worker holding a channel that the Hub no longer relays.
+func TestWorkerConnector_AShedChannelIsClosedOnTheHubAndTheWorker(t *testing.T) {
+	st := hubtestutil.OpenTestStore(t)
+	owner := storetest.SeedUser(t, st, "shed-owner")
+	worker, _ := hubtestutil.CreateTestWorker(t, st, owner.ID)
+	cm := channelmgr.New(0)
+	cm.RegisterWithAuthInfo("ch-1", worker.ID, owner.ID, channelmgr.AuthInfo{}, nil)
+	cm.RegisterWithAuthInfo("ch-2", worker.ID, owner.ID, channelmgr.AuthInfo{}, nil)
+	svc := NewWorkerConnectorService(WorkerConnectorServiceDeps{
+		Store: st, Hasher: hubtestutil.TestSecretHasher(), WorkerManager: workermgr.New(workermgr.DenyAllReach()),
+		ChannelManager: cm, Clock: quartz.NewReal(), QueuePool: sendq.NewMaxBytesPoolForTest(),
+		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+	})
+
+	var (
+		mu      sync.Mutex
+		written []*leapmuxv1.ConnectResponse
+	)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	conn, pump, _, err := svc.registerGreetedConn(ctx, cancel, worker,
+		&leapmuxv1.WorkerHello{Keys: worker.PublicKeys.Proto(), EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM},
+		func(_ context.Context, msg *leapmuxv1.ConnectResponse) error {
+			mu.Lock()
+			defer mu.Unlock()
+			written = append(written, msg)
+			return nil
+		})
+	require.NoError(t, err)
+	t.Cleanup(conn.Fence)
+
+	// No pump drains until the flood is over, so the queue fills and sheds ch-1.
+	var sendErr error
+	for i := uint64(1); sendErr == nil && i < 64; i++ {
+		sendErr = conn.Send(&leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
+			ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: "ch-1", CorrelationId: i, Ciphertext: make([]byte, 1<<20)},
+		}})
+	}
+	require.ErrorIs(t, sendErr, workermgr.ErrChannelShed)
+
+	closes := func() []*leapmuxv1.ConnectResponse {
+		mu.Lock()
+		defer mu.Unlock()
+		var out []*leapmuxv1.ConnectResponse
+		for _, msg := range written {
+			if msg.GetChannelClose() != nil {
+				out = append(out, msg)
+			}
+		}
+		return out
+	}
+	// Eventually runs one condition at a time, so this is the only drainer.
+	require.Eventually(t, func() bool {
+		assert.NoError(t, pump.Drain())
+		return len(closes()) == 1
+	}, 30*time.Second, time.Millisecond, "the Worker must be told that the shed channel closed")
+	assert.True(t, proto.Equal(newChannelCloseResponse("ch-1"), closes()[0]))
+	assert.False(t, cm.Exists("ch-1"), "the Hub forgets the shed channel")
+	assert.True(t, cm.Exists("ch-2"), "the Worker's other channel stays")
+	mu.Lock()
+	for _, msg := range written {
+		assert.Empty(t, msg.GetChannelMessage().GetChannelId(), "no frame of the shed channel reaches the Worker")
+	}
+	mu.Unlock()
+	select {
+	case <-conn.Done():
+		t.Fatal("shedding one channel must not fence the Worker connection")
+	default:
+	}
+}
+
+// closeShedChannel matches a channel by its Worker alone: the shed belongs to
+// the Worker connection, so the channel goes whatever frontend connection it is
+// bound to. A channel of another Worker is not this connection's to close.
+func TestWorkerConnector_CloseShedChannelClosesOnlyAChannelOfItsWorker(t *testing.T) {
+	cm := channelmgr.New(0)
+	cm.RegisterWithAuthInfo("ch-mine", "w1", "u1", channelmgr.AuthInfo{}, nil)
+	cm.RegisterWithAuthInfo("ch-other", "w2", "u1", channelmgr.AuthInfo{}, nil)
+	var (
+		mu         sync.Mutex
+		toFrontend []*leapmuxv1.ChannelMessage
+	)
+	cm.BindUser("u1", "conn-1", func(msg *leapmuxv1.ChannelMessage) error {
+		mu.Lock()
+		defer mu.Unlock()
+		toFrontend = append(toFrontend, msg)
+		return nil
+	}, func() {})
+	_, bound, err := cm.UseAuthorizedChannel("ch-mine", "conn-1", func(channelmgr.ChannelInfo) bool { return true }, nil)
+	require.NoError(t, err)
+	require.True(t, bound, "precondition: the channel is bound to a frontend connection")
+	toWorker := &toWorkerRecorder{}
+	conn := workermgrtest.NewConnWithWrite(t, "w1", toWorker.write)
+	svc := &WorkerConnectorService{hasher: hubtestutil.TestSecretHasher(), channelMgr: cm}
+
+	svc.closeShedChannel(conn, "w1", "ch-other")
+	assert.True(t, cm.Exists("ch-other"), "another Worker's channel stays")
+
+	svc.closeShedChannel(conn, "w1", "ch-mine")
+	assert.False(t, cm.Exists("ch-mine"), "the shed channel goes, whatever connection it is bound to")
+	mu.Lock()
+	require.Len(t, toFrontend, 1)
+	assert.True(t, channelwire.IsCloseNotification(toFrontend[0]), "the frontend reads the channel's close")
+	assert.Equal(t, "ch-mine", toFrontend[0].GetChannelId())
+	mu.Unlock()
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelFlush()
+	require.NoError(t, conn.Flush(flushCtx))
+	assert.Equal(t, []string{"ch-mine"}, toWorker.closes(), "the Worker hears only of its own shed channel")
+}
+
+// A service built without a channel manager holds no channel, so a shed has
+// nothing to close, and must neither panic nor tell the Worker anything.
+func TestWorkerConnector_CloseShedChannelWithoutAChannelManagerDoesNothing(t *testing.T) {
+	toWorker := &toWorkerRecorder{}
+	conn := workermgrtest.NewConnWithWrite(t, "w1", toWorker.write)
+	svc := &WorkerConnectorService{hasher: hubtestutil.TestSecretHasher()}
+
+	assert.NotPanics(t, func() { svc.closeShedChannel(conn, "w1", "ch-1") })
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelFlush()
+	require.NoError(t, conn.Flush(flushCtx))
+	assert.Empty(t, toWorker.closes())
 }
 
 // The channels a relay disconnect already closed are the common case at

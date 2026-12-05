@@ -57,8 +57,16 @@ func addPositionFlags(fs *pflag.FlagSet, verb string) {
 // --before or --after gives accepts every target form, so it resolves to a
 // full id here.
 func (s *session) positionSpec() (positionSpec, error) {
-	before, after := stringFlag(s.inv, "before"), stringFlag(s.inv, "after")
-	spec, err := parsePositionSpec(boolFlag(s.inv, "first"), boolFlag(s.inv, "last"), before, after)
+	var before, after string
+	if s.inv.Changed("before") {
+		before = stringFlag(s.inv, "before")
+	}
+	if s.inv.Changed("after") {
+		after = stringFlag(s.inv, "after")
+	}
+	first := s.inv.Changed("first") && boolFlag(s.inv, "first")
+	last := s.inv.Changed("last") && boolFlag(s.inv, "last")
+	spec, err := parsePositionSpec(first, last, before, after)
 	if err != nil {
 		return positionSpec{}, cli.Usagef("%s", err.Error())
 	}

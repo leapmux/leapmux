@@ -2,15 +2,17 @@ import type { DescMethod, JsonValue } from '@bufbuild/protobuf'
 import type { ChannelTransport } from '../../../src/lib/channel'
 import { create, fromJson } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ELEVATION_REQUIRED_HEADER } from '~/generated/contracts/headers'
+import { ELEVATION_REQUIRED_HEADER, SESSION_COOKIE_NAME } from '~/generated/contracts/headers'
 import { MAX_PAGE_LIMIT } from '~/generated/contracts/pagination'
 import { AdminSettingsService } from '~/generated/proto/leapmux/v1/admin_pb'
 import { AgentProvider, OpenAgentRequestSchema, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AuthService } from '~/generated/proto/leapmux/v1/auth_pb'
+import { WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SystemService } from '~/generated/proto/leapmux/v1/system_pb'
 import { UserService } from '~/generated/proto/leapmux/v1/user_pb'
 import { WorkerManagementService } from '~/generated/proto/leapmux/v1/worker_pb'
+import { WorkerBrowserAgentPolicy, WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { WorkerTabService } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { unitWorkingDir } from '~/test-support/unitWorkingDir'
@@ -22,6 +24,7 @@ import {
   clearSmtpViaAPI,
   closeTestChannels,
   configureBrokenSmtpViaAPI,
+  deleteAllBrowserProfilesViaAPI,
   deleteAllWorkspacesViaAPI,
   deletePasskeyViaAPI,
   deleteWorkspaceViaAPI,
@@ -39,6 +42,7 @@ import {
   logoutViaAPI,
   openAgentViaAPI,
   resetHubSettingsViaAPI,
+  setWorkerBrowserPolicyViaAPI,
   signUpViaAPI,
   sqliteTextLiteral,
   TEST_ADMIN_PASSWORD,
@@ -998,14 +1002,14 @@ function hubAnswer(method: DescMethod, json: JsonValue): Response {
 describe('callHub', () => {
   it('posts the JSON body with the session cookie and returns the JSON answer', async () => {
     const requests = recordedRequests(() => Response.json({ workspaceId: 'ws-9' }))
-    await expect(callHub(hubUrl, 'WorkspaceService/CreateWorkspace', { title: 'Docs' }, { cookie: 'leapmux-session=s1', operation: 'unit' }))
+    await expect(callHub(hubUrl, 'WorkspaceService/CreateWorkspace', { title: 'Docs' }, { cookie: `${SESSION_COOKIE_NAME}=s1`, operation: 'unit' }))
       .resolves
       .toEqual({ workspaceId: 'ws-9' })
     expect(requests).toEqual([
       {
         url: `${hubUrl}/leapmux.v1.WorkspaceService/CreateWorkspace`,
         method: 'WorkspaceService/CreateWorkspace',
-        headers: { 'Content-Type': 'application/json', 'Cookie': 'leapmux-session=s1' },
+        headers: { 'Content-Type': 'application/json', 'Cookie': `${SESSION_COOKIE_NAME}=s1` },
         body: { title: 'Docs' },
       },
     ])
@@ -1104,9 +1108,9 @@ describe('attemptLoginViaAPI', () => {
 describe('loginViaAPI', () => {
   it('returns the session cookie of an accepted sign-in', async () => {
     recordedRequests(() => new Response('{}', {
-      headers: { 'Set-Cookie': 'leapmux-session=abc; Path=/; HttpOnly' },
+      headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=abc; Path=/; HttpOnly` },
     }))
-    await expect(loginViaAPI(hubUrl, 'alice', 'secret')).resolves.toBe('leapmux-session=abc')
+    await expect(loginViaAPI(hubUrl, 'alice', 'secret')).resolves.toBe(`${SESSION_COOKIE_NAME}=abc`)
   })
 
   it('states the hub reason of a refused sign-in', async () => {
@@ -1118,9 +1122,9 @@ describe('loginViaAPI', () => {
 describe('freshAdminSessionViaAPI', () => {
   it('signs in as the test administrator and drops the sign-in window', async () => {
     const requests = recordedRequests(() => new Response('{}', {
-      headers: { 'Set-Cookie': 'leapmux-session=fresh; Path=/' },
+      headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=fresh; Path=/` },
     }))
-    await expect(freshAdminSessionViaAPI(hubUrl)).resolves.toBe('leapmux-session=fresh')
+    await expect(freshAdminSessionViaAPI(hubUrl)).resolves.toBe(`${SESSION_COOKIE_NAME}=fresh`)
     expect(requests.map(request => [request.method, request.body])).toEqual([
       [
         'AuthService/Login',
@@ -1142,10 +1146,10 @@ describe('elevatedAdminSessionViaAPI', () => {
   it('signs in as the test administrator, then elevates that new session with the password', async () => {
     const requests = recordedRequests(method => method === 'AuthService/Login'
       ? new Response('{}', {
-          headers: { 'Set-Cookie': 'leapmux-session=own; Path=/' },
+          headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=own; Path=/` },
         })
       : Response.json({}))
-    await expect(elevatedAdminSessionViaAPI(hubUrl)).resolves.toBe('leapmux-session=own')
+    await expect(elevatedAdminSessionViaAPI(hubUrl)).resolves.toBe(`${SESSION_COOKIE_NAME}=own`)
     expect(requests.map(request => [request.method, request.headers.Cookie, request.body])).toEqual([
       [
         'AuthService/Login',
@@ -1158,7 +1162,7 @@ describe('elevatedAdminSessionViaAPI', () => {
       ],
       [
         'UserService/ElevateSession',
-        'leapmux-session=own',
+        `${SESSION_COOKIE_NAME}=own`,
         { currentPassword: TEST_ADMIN_PASSWORD },
       ],
     ])
@@ -1167,7 +1171,7 @@ describe('elevatedAdminSessionViaAPI', () => {
   it('returns no session when the elevation is refused', async () => {
     recordedRequests(method => method === 'AuthService/Login'
       ? new Response('{}', {
-          headers: { 'Set-Cookie': 'leapmux-session=own; Path=/' },
+          headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=own; Path=/` },
         })
       : new Response('{"code":"permission_denied"}', { status: 403 }))
     await expect(elevatedAdminSessionViaAPI(hubUrl)).rejects.toThrow('elevateSessionViaAPI failed')
@@ -1177,15 +1181,15 @@ describe('elevatedAdminSessionViaAPI', () => {
 describe('logoutViaAPI', () => {
   it('ends the session of the cookie', async () => {
     const requests = recordedRequests(() => Response.json({}))
-    await logoutViaAPI(hubUrl, 'leapmux-session=s2')
+    await logoutViaAPI(hubUrl, `${SESSION_COOKIE_NAME}=s2`)
     expect(requests.map(request => [request.method, request.headers.Cookie])).toEqual([
-      ['AuthService/Logout', 'leapmux-session=s2'],
+      ['AuthService/Logout', `${SESSION_COOKIE_NAME}=s2`],
     ])
   })
 
   it('throws for a refused logout', async () => {
     recordedRequests(() => new Response('gone', { status: 500 }))
-    await expect(logoutViaAPI(hubUrl, 'leapmux-session=s2')).rejects.toThrow('logoutViaAPI failed: AuthService/Logout returned HTTP 500: gone')
+    await expect(logoutViaAPI(hubUrl, `${SESSION_COOKIE_NAME}=s2`)).rejects.toThrow('logoutViaAPI failed: AuthService/Logout returned HTTP 500: gone')
   })
 })
 
@@ -1202,9 +1206,9 @@ describe('getCurrentUser', () => {
     const requests = recordedRequests(() => hubAnswer(AuthService.method.getCurrentUser, {
       sessionReport: { user },
     }))
-    await expect(getCurrentUser(hubUrl, 'leapmux-session=s1')).resolves.toEqual(user)
+    await expect(getCurrentUser(hubUrl, `${SESSION_COOKIE_NAME}=s1`)).resolves.toEqual(user)
     expectHubRequest(requests[0], AuthService.method.getCurrentUser)
-    expect(requests[0]?.headers.Cookie).toBe('leapmux-session=s1')
+    expect(requests[0]?.headers.Cookie).toBe(`${SESSION_COOKIE_NAME}=s1`)
   })
 
   it.each([
@@ -1226,9 +1230,9 @@ describe('getCurrentUser', () => {
 describe('signUpViaAPI', () => {
   it('sends the solved captcha as one proof beside the account fields, and returns the session cookie', async () => {
     const requests = recordedRequests(() => new Response('{}', {
-      headers: { 'Set-Cookie': 'leapmux-session=new; Path=/; HttpOnly' },
+      headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=new; Path=/; HttpOnly` },
     }))
-    await expect(signUpViaAPI(hubUrl, 'bob', 'secret', 'Bob', 'bob@test.local')).resolves.toBe('leapmux-session=new')
+    await expect(signUpViaAPI(hubUrl, 'bob', 'secret', 'Bob', 'bob@test.local')).resolves.toBe(`${SESSION_COOKIE_NAME}=new`)
     expect(requests).toHaveLength(1)
     expectHubRequest(requests[0], AuthService.method.signUp)
     expect(requests[0]?.body).toEqual({
@@ -1245,14 +1249,14 @@ describe('signUpViaAPI', () => {
 describe('verifyEmailViaAPI', () => {
   it('sends the verification token and the solved captcha proof with the session cookie', async () => {
     const requests = recordedRequests(() => Response.json({}))
-    await verifyEmailViaAPI(hubUrl, 'leapmux-session=s3', 'token-1')
+    await verifyEmailViaAPI(hubUrl, `${SESSION_COOKIE_NAME}=s3`, 'token-1')
     expect(requests).toHaveLength(1)
     expectHubRequest(requests[0], UserService.method.verifyEmail)
     expect(requests[0]?.body).toEqual({
       verificationToken: 'token-1',
       captcha: { payload: 'solved-captcha', honeypot: '' },
     })
-    expect(requests[0]?.headers.Cookie).toBe('leapmux-session=s3')
+    expect(requests[0]?.headers.Cookie).toBe(`${SESSION_COOKIE_NAME}=s3`)
   })
 })
 
@@ -1439,5 +1443,103 @@ describe('sqliteTextLiteral', () => {
 
   it('refuses a NUL character, which the sqlite3 command line cannot carry', () => {
     expect(() => sqliteTextLiteral('a\0b')).toThrow('NUL')
+  })
+})
+
+describe('setWorkerBrowserPolicyViaAPI', () => {
+  const server = () => ({ hubUrl, adminToken: 'session', workerId: 'worker-a' })
+
+  it.each([
+    { name: 'OFF', policy: WorkerBrowserAgentPolicy.OFF },
+    { name: 'ASK', policy: WorkerBrowserAgentPolicy.ASK },
+    { name: 'ON', policy: WorkerBrowserAgentPolicy.ON },
+  ])('sets the agent policy $name on the Worker through the channel of the admin session', async ({ policy }) => {
+    await setWorkerBrowserPolicyViaAPI(server(), policy)
+
+    expect(createTestChannelManager).toHaveBeenCalledExactlyOnceWith(hubUrl, 'session')
+    expect(callWorker).toHaveBeenCalledExactlyOnceWith('worker-a', WorkerSystemService.method.updateWorkerBrowserPolicy, { agentPolicy: policy })
+  })
+
+  it('refuses UNSPECIFIED before it opens a channel', async () => {
+    await expect(setWorkerBrowserPolicyViaAPI(server(), WorkerBrowserAgentPolicy.UNSPECIFIED)).rejects.toThrow('give OFF, ASK, or ON, not UNSPECIFIED')
+    expect(createTestChannelManager).not.toHaveBeenCalled()
+    expect(callWorker).not.toHaveBeenCalled()
+  })
+
+  it('passes on a refusal of the Worker', async () => {
+    const refusal = new Error('the Worker refused the policy')
+    callWorker.mockRejectedValueOnce(refusal)
+
+    await expect(setWorkerBrowserPolicyViaAPI(server(), WorkerBrowserAgentPolicy.ON)).rejects.toBe(refusal)
+  })
+})
+
+describe('deleteAllBrowserProfilesViaAPI', () => {
+  const server = () => ({ hubUrl, adminToken: 'session', workerId: 'worker-a' })
+
+  /** Answer ListBrowserProfiles with `profiles`, and every other call with nothing. */
+  function profilesAnswer(profiles: string[]) {
+    callWorker.mockImplementation(async (_workerId, method) => method === WorkerBrowserService.method.listBrowserProfiles
+      ? { profiles }
+      : undefined)
+  }
+
+  it('lists the profiles of the Worker, then deletes each one in order', async () => {
+    profilesAnswer(['qa', 'work'])
+
+    await deleteAllBrowserProfilesViaAPI(server())
+
+    expect(createTestChannelManager).toHaveBeenCalledExactlyOnceWith(hubUrl, 'session')
+    expect(callWorker.mock.calls).toEqual([
+      ['worker-a', WorkerBrowserService.method.listBrowserProfiles, {}],
+      [
+        'worker-a',
+        WorkerBrowserService.method.deleteBrowserProfile,
+        { profile: 'qa' },
+      ],
+      [
+        'worker-a',
+        WorkerBrowserService.method.deleteBrowserProfile,
+        { profile: 'work' },
+      ],
+    ])
+  })
+
+  it('deletes nothing for a Worker that has no profile', async () => {
+    profilesAnswer([])
+
+    await deleteAllBrowserProfilesViaAPI(server())
+
+    expect(callWorker.mock.calls.map(call => call[1])).toEqual([WorkerBrowserService.method.listBrowserProfiles])
+  })
+
+  it('deletes every other profile when one delete is refused, and then reports the refusal', async () => {
+    const refusal = new Error('the profile qa is in use')
+    callWorker.mockImplementation(async (_workerId, method, request) => {
+      if (method === WorkerBrowserService.method.listBrowserProfiles) {
+        return {
+          profiles: ['qa', 'e2e'],
+        }
+      }
+      if ((request as { profile?: string }).profile === 'qa')
+        throw refusal
+      return {}
+    })
+
+    const failure = await deleteAllBrowserProfilesViaAPI(server()).then(() => undefined, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(AggregateError)
+    expect((failure as AggregateError).errors).toEqual([refusal])
+    expect(callWorker.mock.calls.slice(1).map(call => call[2])).toEqual([
+      { profile: 'qa' },
+      { profile: 'e2e' },
+    ])
+  })
+
+  it('passes on a failure to list the profiles, and deletes nothing', async () => {
+    const failure = new Error('the Worker is offline')
+    callWorker.mockRejectedValueOnce(failure)
+
+    await expect(deleteAllBrowserProfilesViaAPI(server())).rejects.toBe(failure)
+    expect(callWorker).toHaveBeenCalledOnce()
   })
 })

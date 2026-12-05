@@ -108,9 +108,9 @@ FROM scratch AS go-cache-files
 COPY --from=go-cache-export /out/ /
 
 # ------------------------------------------------------------------
-# Stage 2: Runtime image with s6-overlay
+# Stage: runtime image with s6-overlay (the lean tags)
 # ------------------------------------------------------------------
-FROM ${BASE_IMAGE}
+FROM ${BASE_IMAGE} AS runtime
 
 ARG S6_OVERLAY_VERSION
 ARG TARGETARCH
@@ -185,3 +185,51 @@ VOLUME /data
 
 ENTRYPOINT ["/init"]
 CMD ["/usr/local/bin/leapmux-start"]
+
+# ------------------------------------------------------------------
+# Stage: runtime image with a browser for browser tabs (the -browser tags)
+# ------------------------------------------------------------------
+FROM runtime AS runtime-browser
+
+# Install the browser that the Worker runs for browser tabs, and fonts:
+# - Alpine gets its own Chromium, because Chrome for Testing has no musl build.
+# - Ubuntu gets the pinned Chrome for Testing through the install command that
+#   the Worker and CI share, and the packages that its deb.deps lists.
+# Without the Noto fonts, a page shows CJK text and emoji as boxes.
+# /usr/local/bin/leapmux-browser links to the browser on Alpine and on Ubuntu
+# alike, so the settings below hold for both.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    if [ -f /etc/alpine-release ]; then \
+      apk add --no-cache chromium font-noto font-noto-cjk font-noto-emoji && \
+      ln -s /usr/bin/chromium /usr/local/bin/leapmux-browser; \
+    else \
+      leapmux daemon worker browser install --dir /opt/leapmux/browser --link /usr/local/bin/leapmux-browser && \
+      apt-get -o Acquire::Retries=10 update && \
+      packages="$(leapmux daemon worker browser deps --exe /usr/local/bin/leapmux-browser)" && \
+      if [ -z "$packages" ]; then echo "leapmux daemon worker browser deps found no package to install" >&2; exit 1; fi && \
+      apt-get -o Acquire::Retries=10 install -y --no-install-recommends $packages \
+        fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# The browser's sandbox cannot run here: the image runs the Worker as root, and
+# a default container has no user namespaces. A container has no display
+# either, so the browser runs without windows. Each setting has both
+# spellings, because LEAPMUX_MODE starts either a standalone Worker, which
+# reads LEAPMUX_WORKER_*, or a Solo or Dev daemon, whose bundled Worker reads
+# the Hub's LEAPMUX_HUB_*.
+ENV LEAPMUX_WORKER_BROWSER_EXECUTABLE=/usr/local/bin/leapmux-browser \
+    LEAPMUX_HUB_BROWSER_EXECUTABLE=/usr/local/bin/leapmux-browser \
+    LEAPMUX_WORKER_BROWSER_NO_SANDBOX=true \
+    LEAPMUX_HUB_BROWSER_NO_SANDBOX=true \
+    LEAPMUX_WORKER_BROWSER_WINDOW=off \
+    LEAPMUX_HUB_BROWSER_WINDOW=off
+
+# An image whose browser cannot start, or connects to the network by itself,
+# fails to build. The browser writes its crash-report database under
+# $HOME/.config, so the check runs with a HOME of its own, and no file of it
+# stays in the image.
+RUN check_home="$(mktemp -d)" && \
+    HOME="$check_home" leapmux daemon worker browser check --stray-traffic && \
+    rm -rf "$check_home"

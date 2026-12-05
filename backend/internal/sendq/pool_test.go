@@ -56,7 +56,7 @@ func TestPoolRefuseAskerNeverNominatesAPeer(t *testing.T) {
 	asker := p.Attach(noEvict(t))
 	require.Equal(t, Admitted, asker.charge(1<<10, 0))
 
-	assert.Equal(t, relieveNoHog, asker.relieve(capacity, 0),
+	assert.Equal(t, relieveNoHog, asker.relieve(capacity, 0, new(reclaimHistory)),
 		"the asker must be told to shed itself, not handed somebody else's memory -- "+
 			"and it is well inside its floor, so its own backlog is not the finding")
 	assert.Equal(t, int64(0), p.Evictions(), "and nothing may be counted as evicted")
@@ -87,7 +87,7 @@ func TestPoolRefuseAskerStillDistinguishesAHogFromPressure(t *testing.T) {
 	asker := p.Attach(noEvict(t))
 	require.Equal(t, Admitted, asker.charge(floor+1, 0))
 
-	assert.Equal(t, relieveAskerAtFault, asker.relieve(capacity, 0),
+	assert.Equal(t, relieveAskerAtFault, asker.relieve(capacity, 0, new(reclaimHistory)),
 		"an asker holding more than its guarantee is the hog, scan or no scan")
 }
 
@@ -107,7 +107,7 @@ func TestPoolDefaultsToEvictLargest(t *testing.T) {
 	require.Equal(t, Admitted, hog.charge(4<<20, 0))
 
 	asker := p.Attach(noEvict(t))
-	require.Equal(t, relieveEvicted, asker.relieve(capacity, 0))
+	require.Equal(t, relieveEvicted, asker.relieve(capacity, 0, new(reclaimHistory)))
 	select {
 	case <-evicted:
 	default:
@@ -363,9 +363,9 @@ func TestPoolRelieveReclaimsFromTheLargestHolder(t *testing.T) {
 	// next -- would drop it; the point of choosing a victim is that the
 	// connection actually holding the memory is the one that goes.
 	//
-	// `want` is past anything the pool could grant, so this is real pressure
+	// The requested frame exceeds the available share, so this is real pressure
 	// rather than a stale reading.
-	assert.Equal(t, relieveEvicted, small.relieve(capacity, 0))
+	assert.Equal(t, relieveEvicted, small.relieve(capacity, 0, new(reclaimHistory)))
 	assert.Equal(t, []string{"large"}, evicted)
 	assert.Equal(t, int64(1), p.Evictions())
 }
@@ -382,7 +382,7 @@ func TestPoolRelieveBlamesTheAskerWhenItIsTheLargest(t *testing.T) {
 	// Nobody holds more than the asker, so there is nothing to reclaim and the
 	// asker's own backlog is the finding. A bystander must not be taken down
 	// for it.
-	assert.Equal(t, relieveAskerAtFault, hog.relieve(8<<20, 0))
+	assert.Equal(t, relieveAskerAtFault, hog.relieve(8<<20, 0, new(reclaimHistory)))
 	assert.Zero(t, p.Evictions())
 }
 
@@ -398,7 +398,7 @@ func TestPoolRelieveWillNotEvictAWriterInsideItsFloor(t *testing.T) {
 	// The peer holds more than the asker but no more than it was PROMISED.
 	// Reclaiming from it would make the floor a lie, so the honest answer is
 	// that the pool is undersized -- not that this connection misbehaved.
-	assert.Equal(t, relieveNoHog, asker.relieve(4<<20, 0))
+	assert.Equal(t, relieveNoHog, asker.relieve(4<<20, 0, new(reclaimHistory)))
 	assert.Zero(t, p.Evictions())
 }
 
@@ -592,7 +592,7 @@ func TestPoolRelieveDoesNotEvictOnStalePressure(t *testing.T) {
 	// under none, so an ordinary drain elsewhere can free the needed bytes in
 	// between. Reclaiming on that stale reading would disconnect somebody for
 	// memory that is already there.
-	assert.Equal(t, relieveRaced, asker.relieve(1<<20, 0))
+	assert.Equal(t, relieveRaced, asker.relieve(1<<20, 0, new(reclaimHistory)))
 	assert.Zero(t, p.Evictions())
 }
 
@@ -1259,7 +1259,7 @@ func TestPoolCountsOnlyEvictionsThatReclaimed(t *testing.T) {
 	require.Equal(t, Admitted, victim.charge(4<<20, 0))
 
 	asker := p.Attach(noEvict(t))
-	assert.Equal(t, relieveEvicted, asker.relieve(capacity, 0))
+	assert.Equal(t, relieveEvicted, asker.relieve(capacity, 0, new(reclaimHistory)))
 	assert.Equal(t, 1, calls, "the victim must still be nominated")
 	assert.Zero(t, p.Evictions(), "but a teardown that freed nothing is not a reclaim")
 }
@@ -1288,14 +1288,14 @@ func TestPoolDoesNotRenominateAVictimStillUnwinding(t *testing.T) {
 	require.Equal(t, Admitted, slow.charge(4<<20, 0))
 
 	asker := p.Attach(noEvict(t))
-	require.Equal(t, relieveEvicted, asker.relieve(capacity, 0))
+	require.Equal(t, relieveEvicted, asker.relieve(capacity, 0, new(reclaimHistory)))
 	require.Equal(t, 1, nominations)
 
 	// Second turn: the victim still holds every byte, so a scan that ranked by
 	// holding alone would pick it again.
 	require.Equal(t, int64(4<<20), slow.Charged(), "precondition: the victim has not refunded yet")
 	require.Zero(t, asker.Charged(), "precondition: the asker holds nothing at all")
-	assert.Equal(t, relieveRaced, asker.relieve(capacity, 0),
+	assert.Equal(t, relieveRaced, asker.relieve(capacity, 0, new(reclaimHistory)),
 		"a victim already unwinding must not be nominated a second time -- and an asker "+
 			"holding nothing must be told to retry, never that it is the hog")
 	assert.Equal(t, 1, nominations, "and its evict must not be called again")
@@ -1326,10 +1326,95 @@ func TestPoolStillReclaimsWhileAnEarlierTeardownUnwinds(t *testing.T) {
 	require.Equal(t, Admitted, runnerUp.charge(2<<20, 0))
 
 	asker := p.Attach(noEvict(t))
-	require.Equal(t, relieveEvicted, asker.relieve(capacity, 0), "the biggest holder goes first")
+	require.Equal(t, relieveEvicted, asker.relieve(capacity, 0, new(reclaimHistory)), "the biggest holder goes first")
 	require.Zero(t, runnerUpEvicts, "and it is not the runner-up")
 
-	assert.Equal(t, relieveEvicted, asker.relieve(capacity, 0),
+	assert.Equal(t, relieveEvicted, asker.relieve(capacity, 0, new(reclaimHistory)),
 		"a peer above its floor is still reclaimable while an earlier victim unwinds")
 	assert.Equal(t, 1, runnerUpEvicts, "and it is torn down exactly once")
+}
+
+// A victim that survives its eviction -- a Writer that shed lanes down to its
+// floor -- is not on its way out. Leaving it marked would exempt it from every
+// later scan, so its backlog could grow back without limit; counting it would
+// report a disconnect that never happened.
+func TestPoolClearsTheMarkOfAVictimThatSurvived(t *testing.T) {
+	t.Parallel()
+
+	const (
+		capacity = 8 << 20
+		floor    = 1 << 20
+	)
+	p := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
+	var victim *PoolMember
+	nominations := 0
+	victim = p.attachOwned(func(error) EvictOutcome {
+		nominations++
+		// Shed down to the floor, as a Writer with lanes does.
+		victim.Release(victim.Charged() - floor)
+		return EvictOutcome{Reclaimed: true, Survived: true}
+	})
+	require.Equal(t, Admitted, victim.charge(4<<20, 0))
+	asker := p.Attach(noEvict(t))
+
+	require.Equal(t, relieveEvicted, asker.relieve(capacity, 0, new(reclaimHistory)))
+	assert.Equal(t, 1, nominations)
+	assert.Equal(t, int64(floor), victim.Charged())
+	p.mu.Lock()
+	marked := victim.evicting
+	p.mu.Unlock()
+	assert.False(t, marked, "a victim that survived must be nominable again")
+	assert.Zero(t, p.Evictions(), "a victim that survived was not evicted")
+
+	assert.Equal(t, relieveNoHog, asker.relieve(capacity, 0, new(reclaimHistory)),
+		"a victim back at its floor is no hog, so the next scan finds nobody to reclaim from")
+	assert.Equal(t, 1, nominations, "and it must not be nominated again")
+	victim.Release(victim.Charged())
+}
+
+// Attach and AttachShared keep a bool evict. A member attached through either
+// has no lanes to shed, so its eviction never survives: the pool keeps its mark
+// and counts it.
+func TestPoolNeverLetsAMemberWithoutLanesSurvive(t *testing.T) {
+	t.Parallel()
+
+	const capacity = 8 << 20
+	tests := []struct {
+		name   string
+		attach func(p *Pool, evict func(error) bool) (*member, func())
+	}{
+		{
+			name: "Attach",
+			attach: func(p *Pool, evict func(error) bool) (*member, func()) {
+				m := p.Attach(evict)
+				require.Equal(t, Admitted, m.charge(4<<20, 0))
+				return m.member, func() { m.Release(m.Charged()) }
+			},
+		},
+		{
+			name: "AttachShared",
+			attach: func(p *Pool, evict func(error) bool) (*member, func()) {
+				m := p.AttachShared(evict)
+				require.Equal(t, Admitted, m.Admit(4<<20, 4<<20))
+				return m.member, func() { m.Release(m.Charged(), m.Charged()) }
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := NewPool(PoolConfig{Capacity: capacity, MinFloor: 1 << 10, MaxFloor: 1 << 10})
+			// Signals teardown and returns, so its bytes are still held.
+			victim, release := tt.attach(p, func(error) bool { return true })
+			t.Cleanup(release)
+			asker := p.Attach(noEvict(t))
+
+			require.Equal(t, relieveEvicted, asker.relieve(capacity, 0, new(reclaimHistory)))
+			p.mu.Lock()
+			marked := victim.evicting
+			p.mu.Unlock()
+			assert.True(t, marked, "a member without lanes is on its way out once nominated")
+			assert.Equal(t, int64(1), p.Evictions())
+		})
+	}
 }

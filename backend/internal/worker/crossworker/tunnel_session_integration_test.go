@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/leapmux/leapmux/channelwire"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/tofupins"
@@ -170,4 +171,34 @@ func TestTunnelSession_DialReportsARefusedTarget(t *testing.T) {
 
 	// The session survives a refused dial.
 	requireEcho(t, dialEcho(t, session), []byte("next"))
+}
+
+// A browser egress dial goes through the Worker's browser egress dialer, which
+// bootstrap installs: a loopback target opens with the class LOCAL, and the
+// cloud metadata address is refused with the policy's message. A plain dial
+// states no class.
+func TestTunnelSession_DialWithBrowserEgressAppliesThePolicy(t *testing.T) {
+	fixture := startSoloTunnelFixture(t)
+	session := fixture.openSession(t)
+	host, port := testutil.ParseAddr(testutil.StartEchoServer(t))
+
+	conn, err := session.DialWithOptions(testutil.DeadlineContext(t), host, port, tunnel.DialOptions{BrowserEgress: &leapmuxv1.BrowserTunnelEgress{
+		RequiredClass: leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_LOCAL, RequiredLoopbackAddress: host,
+	}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	assert.Equal(t, leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_LOCAL, conn.AddressClass())
+	assert.Equal(t, host, conn.LoopbackAddress().String())
+	requireEcho(t, conn, []byte("routed"))
+
+	refused, err := session.DialWithOptions(testutil.DeadlineContext(t), "169.254.169.254", 80, tunnel.DialOptions{BrowserEgress: &leapmuxv1.BrowserTunnelEgress{}})
+	require.Error(t, err)
+	assert.Nil(t, refused)
+	var rpcErr *channelwire.RPCError
+	require.ErrorAs(t, err, &rpcErr, "the refusal of the Worker must keep its code")
+	assert.Equal(t, int32(codes.PermissionDenied), rpcErr.Code)
+	assert.Equal(t, "the browser may not reach 169.254.169.254 (a link-local address)", rpcErr.Message)
+
+	plain := dialEcho(t, session)
+	assert.Equal(t, leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED, plain.AddressClass())
 }

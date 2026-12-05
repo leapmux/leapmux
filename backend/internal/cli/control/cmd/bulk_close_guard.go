@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"connectrpc.com/connect/v2"
 	"golang.org/x/sync/errgroup"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -20,8 +21,19 @@ import (
 // Busy tabs take priority over dirty checkouts, and dirty checkouts take
 // priority over probe failures. Any verification failure fails closed unless
 // allowBusy is true.
+//
+// The Browser close rule runs first and whatever allowBusy says: an agent may
+// close only a Browser tab that it owns. The Worker's inspection refuses the
+// others with FailedPrecondition, which is a refusal, not a probe failure that
+// --allow-busy overrides.
 func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, allowBusy bool) error {
-	if allowBusy || len(tabs) == 0 {
+	if len(tabs) == 0 {
+		return nil
+	}
+	if err := guardBrowserTabCloses(cc, tabs); err != nil {
+		return err
+	}
+	if allowBusy {
 		return nil
 	}
 	byWorker, order, workerless := groupTabsByWorker(tabs, cc.bs.State)
@@ -103,6 +115,49 @@ func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, 
 	for _, result := range results {
 		for _, advisory := range result.advisories {
 			_ = printer.Notice("warning: %s", termsanitize.SingleLine(advisory))
+		}
+	}
+	return nil
+}
+
+// guardBrowserTabCloses asks each Worker that hosts a Browser tab of the set
+// whether this caller may close those tabs, and returns the first refusal. A
+// Worker that cannot be reached raises no objection, as a single tab close
+// treats it; any other failure of the question is left to the busy and dirty
+// probes, which --allow-busy may override.
+func guardBrowserTabCloses(cc *crdtCall, tabs []crdt.TabRef) error {
+	var browserTabs []crdt.TabRef
+	for _, t := range tabs {
+		if t.TabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+			browserTabs = append(browserTabs, t)
+		}
+	}
+	if len(browserTabs) == 0 {
+		return nil
+	}
+	byWorker, order, _ := groupTabsByWorker(browserTabs, cc.bs.State)
+	refusals := make([]error, len(order))
+	var g errgroup.Group
+	g.SetLimit(detailFanoutLimit)
+	for i, workerID := range order {
+		refs := byWorker[workerID]
+		g.Go(func() error {
+			_ = withBestEffortWorkerChannel(cc.ctx, cc.c, workerID, func(w workerCall) error {
+				if w.openErr != nil {
+					return w.openErr
+				}
+				if _, err := inspectTabsCloseOnChannel(cc.ctx, w, refs); connect.CodeOf(err) == connect.CodeFailedPrecondition {
+					refusals[i] = err
+				}
+				return nil
+			})
+			return nil
+		})
+	}
+	_ = g.Wait()
+	for _, refusal := range refusals {
+		if refusal != nil {
+			return refusal
 		}
 	}
 	return nil

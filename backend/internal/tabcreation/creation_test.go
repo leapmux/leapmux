@@ -17,10 +17,10 @@ func validCreation() *leapmuxv1.TabCreation {
 	return &leapmuxv1.TabCreation{TabId: "tab", Placement: &leapmuxv1.TabPlacement{WorkspaceId: "workspace", Destination: &leapmuxv1.TabPlacement_TileId{TileId: "tile"}, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST}}
 }
 func TestValidate(t *testing.T) {
-	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE} {
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER} {
 		require.NoError(t, Validate(validCreation(), kind))
 	}
-	for _, kind := range []leapmuxv1.TabType{0, -1, 999} {
+	for _, kind := range []leapmuxv1.TabType{0, -1, 999, leapmuxv1.TabType_TAB_TYPE_BROWSER + 1} {
 		require.Error(t, Validate(validCreation(), kind))
 	}
 	require.Error(t, Validate(nil, leapmuxv1.TabType_TAB_TYPE_FILE))
@@ -63,6 +63,45 @@ func TestValidate(t *testing.T) {
 		require.NoError(t, Validate(boundary, leapmuxv1.TabType_TAB_TYPE_FILE))
 	}
 }
+
+// ValidTabID is the check a Worker path runs before it joins a tab id into a
+// file path, so it must refuse every id that could name another directory.
+func TestValidTabID(t *testing.T) {
+	for _, id := range []string{
+		"a",
+		"tab",
+		"TAB_1-x",
+		"com42",
+		"0123456789",
+		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-",
+		"-",
+		"_",
+		strings.Repeat("x", MaxTabIDBytes),
+	} {
+		assert.True(t, ValidTabID(id), "%q", id)
+	}
+	for _, id := range []string{
+		"",
+		".",
+		"..",
+		"../..",
+		"a/b",
+		`a\b`,
+		"a.b",
+		"tab ",
+		"tab\x00",
+		"tab\n",
+		"CoN", "PRN", "AuX", "nul", "COM1", "lPt9",
+		"t\u00e9",
+		string([]byte{0xff}),
+		// The characters just outside each allowed range.
+		"a`", "a{", "a@", "a[", "a:",
+		strings.Repeat("x", MaxTabIDBytes+1),
+	} {
+		assert.False(t, ValidTabID(id), "%q", id)
+	}
+}
+
 func TestFingerprint(t *testing.T) {
 	original := &leapmuxv1.OpenAgentRequest{Options: map[string]string{"model": "one", "effort": "high"}, Creation: validCreation()}
 	reordered := &leapmuxv1.OpenAgentRequest{Options: map[string]string{"effort": "high", "model": "one"}, Creation: proto.CloneOf(original.Creation)}

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -663,7 +664,7 @@ func TestArchiveTabIDs(t *testing.T) {
 		assert.Equal(t, []string{"agent-1"}, set.agents, "a repeated agent is listed once")
 		assert.Equal(t, []string{"term-1"}, set.terminals)
 		assert.Equal(t, []payloadTabRef{
-			{userID: "user-a", tabID: "tab-1"},
+			{owner: owner, tabID: "tab-1"},
 		}, set.payloads, "one owner's id is one row, whatever its payload kind")
 	})
 
@@ -676,7 +677,7 @@ func TestArchiveTabIDs(t *testing.T) {
 	})
 
 	t.Run("refuses a payload-backed tab without an owner", func(t *testing.T) {
-		for _, tabType := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE} {
+		for _, tabType := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER} {
 			_, err := archiveTabIDs(userid.UserID{}, []*leapmuxv1.TabIdent{
 				tab(leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1"),
 				tab(tabType, "tab-1"),
@@ -728,12 +729,20 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		ID: terminalID, WorkingDir: t.TempDir(), Title: "before",
 		Shell: testutil.TestShell(), Cols: 80, Rows: 24, Screen: []byte{},
 	}))
+	const browserTabID = "archived-browser"
+	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{UserID: testTabOwner.String(), TabID: browserTabID, Payload: browserTabPayload("http://localhost:5173/", agentID, "agent-original")}))
 	_, err := svc.ApplyTabArchiveState(ctx, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
 		testTabOwner,
 		[]*leapmuxv1.TabIdent{
 			{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agentID},
 			{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: terminalID},
+			{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: browserTabID},
 		})
+	require.NoError(t, err)
+	// The archive check runs before the availability check: a Worker with no
+	// browser refuses an archived tab's write with the archive message too.
+	svc.BrowserEnabled = false
+	browserBeforeDisabled, err := svc.TabPayloads.Get(ctx, testTabOwner.String(), browserTabID)
 	require.NoError(t, err)
 
 	refused := []struct {
@@ -774,6 +783,15 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		{leapmuxv1connect.WorkerTerminalServiceSendInputProcedure, &leapmuxv1.SendInputRequest{TerminalId: terminalID, Data: []byte("x")}},
 		{leapmuxv1connect.WorkerTerminalServiceResizeTerminalProcedure, &leapmuxv1.ResizeTerminalRequest{TerminalId: terminalID, Cols: 10, Rows: 10}},
 		{leapmuxv1connect.WorkerTerminalServiceRestartTerminalProcedure, &leapmuxv1.RestartTerminalRequest{TerminalId: terminalID}},
+		{leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure, &leapmuxv1.ActOnBrowserRequest{Target: &leapmuxv1.BrowserTarget{TabId: browserTabID}, Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: "about:blank"}}},
+		{leapmuxv1connect.WorkerBrowserServiceSendBrowserInputProcedure, &leapmuxv1.SendBrowserInputRequest{TabId: browserTabID, ViewerId: "viewer-1", Seq: 1}},
+		{leapmuxv1connect.WorkerBrowserServiceSetBrowserControlProcedure, &leapmuxv1.SetBrowserControlRequest{TabId: browserTabID, Controller: leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT}},
+		{leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure, &leapmuxv1.BindBrowserTabRequest{TabId: browserTabID, AgentId: "agent-proposed"}},
+		{leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure, &leapmuxv1.SetBrowserPickerRequest{TabId: browserTabID, Active: true, ActivationId: "activation-1"}},
+		{leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure, &leapmuxv1.ProvideBrowserFilesRequest{TabId: browserTabID, ChooserId: "chooser1", Files: []*leapmuxv1.BrowserProvidedFile{{FileName: "a.txt", Data: []byte("x")}}}},
+		{leapmuxv1connect.WorkerBrowserServiceAnswerBrowserApprovalProcedure, &leapmuxv1.AnswerBrowserApprovalRequest{TabId: browserTabID, ApprovalId: "approval-1", Decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE}},
+		{leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, &leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: browserTabID}},
+		{leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure, &leapmuxv1.SetBrowserRawCdpRequest{TabId: browserTabID, Allowed: true}},
 	}
 	for _, tc := range refused {
 		t.Run(tc.method, func(t *testing.T) {
@@ -782,8 +800,42 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 			require.Len(t, w.errors, 1, "%s must answer an error while archived", tc.method)
 			assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code,
 				"%s must name the archive as the reason, not fail for some other cause", tc.method)
+			assert.Contains(t, w.errors[0].message, "archived workspace", "%s must name the archive as the reason", tc.method)
 		})
 	}
+
+	fake := newFakeBrowserManager(svc)
+	svc.Browsers = fake
+	svc.BrowserEnabled = true
+	browserRead := leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure
+	browserBefore, err := svc.TabPayloads.Get(ctx, testTabOwner.String(), browserTabID)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(browserBeforeDisabled, browserBefore))
+	readBefore := newTestWriter()
+	dispatch(dispatcher, browserRead, browserRequest(browserRead, browserTabID), readBefore)
+	requireNoRejection(t, readBefore)
+	session := fake.session(browserTabID)
+	require.NotNil(t, session)
+	require.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, session.Controller())
+
+	for _, tc := range refused {
+		if !strings.Contains(tc.method, "WorkerBrowserService/") {
+			continue
+		}
+		t.Run("enabled "+tc.method, func(t *testing.T) {
+			w := newTestWriter()
+			dispatch(dispatcher, tc.method, tc.req, w)
+			requireBrowserCode(t, w, codes.FailedPrecondition, "archived workspace")
+		})
+	}
+	browserAfter, err := svc.TabPayloads.Get(ctx, testTabOwner.String(), browserTabID)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(browserBefore, browserAfter))
+	assert.Equal(t, "agent-original", session.boundAgent())
+	assert.Empty(t, session.actions())
+	readAfter := newTestWriter()
+	dispatch(dispatcher, browserRead, browserRequest(browserRead, browserTabID), readAfter)
+	requireNoRejection(t, readAfter)
 
 	// The table above is hand-written, so it covers the methods somebody already
 	// listed rather than the RULE. This derives the write surface from the
@@ -804,10 +856,12 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	// methods register through registerOwnerGuarded for that reason, not through
 	// the agent/terminal guards.
 	unguarded := map[string]string{
-		leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:           "creates a tab, so it addresses no archived one",
-		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:     "creates a tab, so it addresses no archived one",
-		leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:     "addresses the workspace, not one tab",
-		leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure: "configures Worker-wide agent skills, not a tab or workspace",
+		leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:                  "creates a tab, so it addresses no archived one",
+		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:            "creates a tab, so it addresses no archived one",
+		leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:            "addresses the workspace, not one tab",
+		leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:        "configures Worker-wide agent skills, not a tab or workspace",
+		leapmuxv1connect.WorkerSystemServiceUpdateWorkerBrowserPolicyProcedure: "configures the Worker-wide agent policy of its browsers, not a tab or workspace",
+		leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:     "configures Worker-wide browser state, not a tab",
 	}
 	gates := registerAllWithGuards(channel.NewDispatcher(), svc)
 	for method := range gates {
@@ -818,7 +872,10 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 			assert.Equal(t, guardOwnerOnly, gates[method], "%s must authorize the Worker owner independently of the workspace", method)
 			continue
 		}
-		if scope != leapmuxv1.Scope_SCOPE_AGENT_WRITE && scope != leapmuxv1.Scope_SCOPE_TERMINAL_WRITE {
+		switch scope {
+		case leapmuxv1.Scope_SCOPE_AGENT_WRITE, leapmuxv1.Scope_SCOPE_TERMINAL_WRITE,
+			leapmuxv1.Scope_SCOPE_BROWSER_WRITE, leapmuxv1.Scope_SCOPE_BROWSER_CONTROL:
+		default:
 			continue
 		}
 		if _, ok := listed[method]; ok {
@@ -827,7 +884,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		if _, ok := unguarded[method]; ok {
 			continue
 		}
-		t.Errorf("%s is an agent or terminal WRITE method with no case above: "+
+		t.Errorf("%s is a WRITE or browser CONTROL method with no case above: "+
 			"an archived workspace must refuse it, and nothing here proves it does", method)
 	}
 

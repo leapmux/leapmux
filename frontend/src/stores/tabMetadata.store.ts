@@ -8,6 +8,7 @@ import { equals, isMessage } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, getOwner, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { AgentStartupPromptSchema, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { assertNever } from '~/lib/assertNever'
 import { KEY_TAB_MRU, onStorageAccountChange, sessionStorageGet, sessionStorageSet, storageAccountId, storageAccountUserId } from '~/lib/browserStorage'
 import { hlcIsZero } from '~/lib/crdt/hlc'
 import { assignDefined } from '~/lib/jsonPick'
@@ -205,11 +206,34 @@ export interface ImageMeta {
 }
 
 /**
+ * Browser tab fields from its `BrowserTabPayload`.
+ *
+ * They travel to the worker over E2EE for the reason `filePath` does: a URL
+ * can name a signed-in page, so the hub must never see it. The worker rewrites
+ * the payload when the page URL or title changes or the user binds an agent, and
+ * publishes it again, so every field here can change after the tab opened.
+ */
+export interface BrowserMeta {
+  /** The last committed URL of the active page, as the worker stored it. */
+  browserUrl?: string | undefined
+  /** The active page title from the private tab payload. */
+  browserTitle?: string | undefined
+  /** The agent or terminal tab that opened the tab; `''` when a user opened it. */
+  browserOwnerTabId?: string | undefined
+  /** The agent the user bound to the tab; `''` when none is bound. */
+  browserBoundAgentId?: string | undefined
+  /** The network Worker, or `''` for the Worker that runs the browser. */
+  browserNetworkWorkerId?: string | undefined
+  /** Revision of the complete browser payload that populated these fields. */
+  browserPayloadRevision?: bigint | undefined
+}
+
+/**
  * Everything about a tab the CRDT does not carry. The intersection is what
  * `patch` accepts, so a caller may still write any field -- see `SharedMeta`
  * for why that laxity is deliberate rather than an oversight.
  */
-export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta
+export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta
 
 /** Narrowing helpers for callers that only hold a `FileViewMode`-ish value. */
 export type { FileDiffBase, FileViewMode }
@@ -222,23 +246,39 @@ export type { FileDiffBase, FileViewMode }
  * field for field, because both mark the tab `hydrated` and whichever runs
  * second is what the tab keeps.
  *
- * Empty proto strings map to ABSENCE (via assignDefined) rather than `''`
- * because they arrive as proto3 fields: an absent one is `''`, and
- * `mergeDefined` treats a real `''` as a CLEARING write rather than as "no
- * opinion".
+ * Empty proto strings of a FILE or an IMAGE payload map to ABSENCE (via
+ * assignDefined) rather than `''` because they arrive as proto3 fields: an
+ * absent one is `''`, and `mergeDefined` treats a real `''` as a CLEARING write
+ * rather than as "no opinion". A BROWSER payload is the exception, and its case
+ * below says why.
  */
 export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
   const shared: TabMetadata = { hydrated: true }
   assignDefined(shared, 'workingDir', payload.workingDir || undefined)
-  if (payload.kind === 'file') {
-    assignDefined(shared, 'filePath', payload.filePath || undefined)
-    return shared
+  switch (payload.kind) {
+    case 'file':
+      assignDefined(shared, 'filePath', payload.filePath || undefined)
+      return shared
+    case 'image':
+      assignDefined(shared, 'title', payload.title || undefined)
+      assignDefined(shared, 'imageAgentId', payload.agentId || undefined)
+      shared.imageSeq = payload.seq
+      shared.imageIndex = payload.imageIndex
+      return shared
+    case 'browser':
+      // The real values, `''` included, and NOT through `assignDefined`. The
+      // Worker publishes the whole payload again on every change. An empty
+      // binding clears the old agent, and an empty route uses the browser host.
+      shared.browserUrl = payload.url
+      shared.browserTitle = payload.title
+      shared.browserOwnerTabId = payload.ownerTabId
+      shared.browserBoundAgentId = payload.boundAgentId
+      shared.browserNetworkWorkerId = payload.networkWorkerId
+      assignDefined(shared, 'browserPayloadRevision', payload.revision)
+      return shared
+    default:
+      return assertNever(payload)
   }
-  assignDefined(shared, 'title', payload.title || undefined)
-  assignDefined(shared, 'imageAgentId', payload.agentId || undefined)
-  shared.imageSeq = payload.seq
-  shared.imageIndex = payload.imageIndex
-  return shared
 }
 
 /**
@@ -494,6 +534,8 @@ export function createTabMetadataStore() {
   }
 
   const patch = (tabId: string, fields: TabMetadata) => {
+    if (fields.browserUrl !== undefined && (fields.browserPayloadRevision ?? 0n) < (state.byTabId[tabId]?.browserPayloadRevision ?? 0n))
+      return
     recordTitleWrite(tabId, fields)
     setState(produce((s) => {
       const existing = s.byTabId[tabId] ?? {}
@@ -607,13 +649,7 @@ export function createTabMetadataStore() {
     patchExisting(tabId: string, fields: TabMetadata) {
       if (state.byTabId[tabId] === undefined)
         return
-      recordTitleWrite(tabId, fields)
-      setState(produce((s) => {
-        const existing = s.byTabId[tabId]
-        if (!existing)
-          return
-        mergeDefined(existing, fields)
-      }))
+      patch(tabId, fields)
     },
 
     remove(tabId: string) {

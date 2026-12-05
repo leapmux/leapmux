@@ -30,6 +30,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/config"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
@@ -185,9 +186,37 @@ type Service struct {
 	sendInputReceipts terminalSendInputReceipts
 
 	// TabPayloads persists (user_id, tab_id) -> TabPayload for every
-	// payload-backed tab kind (FILE, IMAGE). Always non-nil after New.
-	// The hub never sees these rows; clients fetch payloads over E2EE.
+	// payload-backed tab kind (FILE, IMAGE, BROWSER). Always non-nil after
+	// New. The hub never sees these rows; clients fetch payloads over E2EE.
 	TabPayloads *TabPayloadStore
+
+	// Browsers runs the Chromium behind the BROWSER tabs. Bootstrap sets it;
+	// nil in a Service that a test builds without one, where a close of a
+	// BROWSER tab releases nothing.
+	Browsers browserManager
+	// BrowserEgress is the one dial of every browser egress path: the same
+	// dialer that the browser manager's sessions use, and the dial of a
+	// browser_egress tunnel open, through which a routed browser session of a
+	// sibling Worker reaches this Worker's network. Bootstrap sets it before
+	// RegisterAll; nil in a Service that a test builds without one, which
+	// refuses every browser_egress open.
+	BrowserEgress *browser.EgressDialer
+	// browserTabs is the per-tab state of the BROWSER tabs: their locks and
+	// their pending page metadata updates. Always non-nil after New.
+	browserTabs *browserTabState
+	// startedAt is when this Service was built. A BROWSER tab whose row is
+	// older was restored across a restart, so its session reports SUSPENDED
+	// until it opens.
+	startedAt time.Time
+	// devServers caches the list of ListBrowserDevServers. Always non-nil
+	// after New.
+	devServers *devServerLister
+	// browserPolicy is the agent policy of this Worker's browsers, kept in
+	// <DataDir>/browser-policy.json. Always non-nil after New.
+	browserPolicy *browser.PolicyStore
+	// browserPolicyMu serializes policy updates and endpoint revocation with
+	// raw CDP endpoint publication. Acquire any per-tab lock first.
+	browserPolicyMu sync.Mutex
 
 	// TabStatuses holds the status entries for each hosted tab in memory.
 	// Always non-nil after New.
@@ -674,6 +703,9 @@ type Config struct {
 	// grants, local askpass IPC, conditional HostAgentProxy, and session/OS
 	// keyring credentials. Nil on headless/remote Workers (strict BatchMode=yes).
 	SshAuthBroker sshworker.InteractiveAuthBroker
+	// BrowserEnabled is --browser-enabled: false refuses every browser tab
+	// and every WorkerBrowserService call.
+	BrowserEnabled bool
 	// HubBridgeDial, when non-nil, takes precedence over HubEndpoint as the SSH
 	// bridge proxy upstream so Solo Workers never dial local IPC.
 	HubBridgeDial func(context.Context) (net.Conn, error)
@@ -782,6 +814,10 @@ func New(cfg Config) *Service {
 		svc.SetRegisteredBy(seed)
 	}
 	svc.TabPayloads = NewTabPayloadStore(svc.Queries, svc.PrivateEvents, &svc.worktreeLifecycle)
+	svc.browserTabs = newBrowserTabState()
+	svc.startedAt = cfg.Clock.Now()
+	svc.devServers = svc.newDevServerLister(cfg.Clock, machineDevServerSources())
+	svc.browserPolicy = browser.LoadPolicyStore(cfg.DataDir)
 	svc.TabStatuses = NewTabStatusStore(svc.PrivateEvents)
 	svc.TabTunnels = NewTabTunnelStore(svc.PrivateEvents)
 	if cfg.SshEnabled {
@@ -1385,6 +1421,9 @@ func (svc *Service) shutdown() {
 	logShutdownStragglers("agent startup", agentStartups)
 	terminalStartups := svc.TerminalStartup.drainForShutdown(svc.ShutdownDeadline)
 	logShutdownStragglers("terminal startup", terminalStartups)
+	// Browser streams can outlive the shutdown request's transport. End them
+	// before waiting for tracked calls, while the browser can still stop cleanly.
+	svc.browserTabs.stopUses()
 	// Also drain in-flight close handlers. The frontend fires close RPCs
 	// as fire-and-forget, so a close can still be running on the
 	// dispatcher goroutine while the worker receives a deregister/SIGTERM.
@@ -1407,6 +1446,9 @@ func (svc *Service) shutdown() {
 	// concurrently, so the budget covers the worst single agent plus a
 	// margin rather than their sum.
 	const agentStopTimeout = 45 * time.Second
+	// browserStopTimeout limits the browser's stop: Browser.close, a 5 s
+	// wait for Chromium to exit, then the kill of its tree.
+	const browserStopTimeout = 10 * time.Second
 	// Setsid (DetachFromTerminal, go-pty) takes agent CLIs out of the
 	// worker's process group. Ctrl+C and SIGHUP therefore no longer
 	// reap them. Stop them here, after the startup drain, while
@@ -1436,6 +1478,21 @@ func (svc *Service) shutdown() {
 	stops.Go(func() {
 		terminalExits = svc.Terminals.HangUpAll(svc.ShutdownDeadline.Cap(terminalHangUpGrace))
 		logShutdownStragglers("terminal", terminalExits)
+	})
+	// The browser closes its sessions, asks Chromium to close, and kills its
+	// process tree after the grace.
+	stops.Go(func() {
+		sessions := svc.stopBrowserPageRewrites()
+		if svc.Browsers != nil {
+			svc.Browsers.Shutdown(svc.ShutdownDeadline.Cap(browserStopTimeout))
+		}
+		// Chromium can commit a navigation while shutdown starts. The
+		// sessions still hold their final URLs after Chromium stops.
+		for _, session := range sessions {
+			unlock := svc.browserTabs.lock(session.TabID())
+			svc.rewriteBrowserPageLocked(bgCtx(), session)
+			unlock()
+		}
 	})
 	stops.Wait()
 
@@ -1946,7 +2003,9 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerCleanupHandlers(ownerOnly, svc)
 	registerSysInfoHandlers(ownerOnly, svc)
 	registerSshHostHandlers(ownerOnly, svc)
-	tunnels := registerTunnelHandlers(ownerOnly)
+	registerBrowserHandlers(ownerOnly, svc)
+	registerBrowserPolicyHandlers(ownerOnly, svc)
+	tunnels := registerTunnelHandlers(ownerOnly, svc.BrowserEgress)
 	// Swap in the new manager and Stop the prior one it displaced. A
 	// re-registration (a future reconnect flow, or a test re-running RegisterAll
 	// on a throwaway dispatcher) would otherwise orphan the prior manager's

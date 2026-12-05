@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Color latency</title>
+  <style>
+    html, body { margin: 0; }
+    body { font: 24px/1.5 system-ui, sans-serif; }
+    #swatch {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      background: #000000;
+      color: #ffffff;
+    }
+    #swatch[data-color="white"] { background: #ffffff; color: #000000; }
+    /* The field stays in view over the swatch, so a measurement can type in it and still read the swatch's color. */
+    label { position: fixed; top: 0; left: 0; padding: 24px; background: #808080; color: #000000; }
+    input { font: inherit; padding: 4px 8px; }
+    .scroll { height: 8000px; background: repeating-linear-gradient(#dddddd 0 40px, #ffffff 40px 80px); }
+  </style>
+</head>
+<body>
+  <!--
+    The page that measures how long the Browser tab takes from an input to the frame that shows its result.
+    - Each mousedown and each keydown flips the swatch between black and white.
+    - window.colorLatency records each flip: the event type, the new color, and receivedAt, the time in milliseconds
+      since the Unix epoch at which the page received the event.
+    - A viewer that records when it sent each input and when the pane first drew the new color measures the latency.
+    - The Type here field takes the typing. It stays fixed at the top left, so the swatch stays in view while the
+      field has the focus. The striped block below makes the page long enough to scroll.
+  -->
+  <div id="swatch" data-color="black">0</div>
+  <label>Type here <input id="field" type="text" autocomplete="off"></label>
+  <div class="scroll" aria-hidden="true"></div>
+  <script>
+    const swatch = document.getElementById('swatch')
+    window.colorLatency = []
+    const flip = (event) => {
+      const color = swatch.dataset.color === 'black'
+        ? 'white'
+        : 'black'
+      swatch.dataset.color = color
+      window.colorLatency.push({ type: event.type, color, receivedAt: performance.timeOrigin + event.timeStamp })
+      swatch.textContent = String(window.colorLatency.length)
+    }
+    document.addEventListener('mousedown', flip)
+    document.addEventListener('keydown', flip)
+  </script>
+</body>
+</html>

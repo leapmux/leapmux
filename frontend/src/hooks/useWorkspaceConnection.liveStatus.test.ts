@@ -76,6 +76,7 @@ function mountConnection(initial: AgentStatus) {
     dispose = d
     useWorkspaceConnection({
       workerOnline: createWorkerOnlineStore(),
+      revealTab: vi.fn(),
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
@@ -288,6 +289,7 @@ function mountTerminalConnection(initial: TerminalStatus | undefined) {
     dispose = d
     useWorkspaceConnection({
       workerOnline: createWorkerOnlineStore(),
+      revealTab: vi.fn(),
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view,

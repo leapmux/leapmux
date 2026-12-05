@@ -136,6 +136,104 @@ describe('stripNeedlessEscapes', () => {
     expect(stripNeedlessEscapes('')).toBe('')
   })
 
+  // The autolink rule escapes the colon between `p` or `s` and a slash, so that a
+  // bare URL cannot become a link on a second read. A URL with no dot in its host is
+  // never a link, and the agent reads every URL as text, so the escape breaks it.
+  describe('the colon of a URL', () => {
+    it('undoes the escape of a URL that the reader typed', () => {
+      expect(stripNeedlessEscapes('Open http\\://localhost:5173 now')).toBe('Open http://localhost:5173 now')
+    })
+
+    it('undoes the escape of a secure URL and of a URL with a dot in its host', () => {
+      expect(stripNeedlessEscapes('https\\://github.com/a/b and http\\://example.com'))
+        .toBe('https://github.com/a/b and http://example.com')
+    })
+
+    it('undoes the escape of every scheme that ends in p or s', () => {
+      expect(stripNeedlessEscapes('ftp\\://host ws\\://host wss\\://host'))
+        .toBe('ftp://host ws://host wss://host')
+    })
+
+    it('leaves a colon that carries no escape', () => {
+      expect(stripNeedlessEscapes('file:///tmp/a and see: this')).toBe('file:///tmp/a and see: this')
+    })
+
+    // The rule escapes a colon only between a lower-case `p` or `s` and a slash. An
+    // escaped colon anywhere else is not the rule's, so it stays.
+    it('leaves an escaped colon that the rule never adds', () => {
+      expect(stripNeedlessEscapes('HTTPS\\://HOST and p\\:x')).toBe('HTTPS\\://HOST and p\\:x')
+    })
+
+    // The serializer writes a backslash of the reader as two characters. The rule
+    // looks at the character before the colon, which is then a backslash, and adds
+    // no escape.
+    it('keeps a backslash the reader typed before the colon', () => {
+      expect(stripNeedlessEscapes('http\\\\://x')).toBe('http\\\\://x')
+    })
+
+    it('leaves an inline code span and a fenced block alone', () => {
+      expect(stripNeedlessEscapes('http\\://a `http\\://b`\n```\nhttp\\://c\n```\nhttp\\://d'))
+        .toBe('http://a `http\\://b`\n```\nhttp\\://c\n```\nhttp://d')
+    })
+
+    // The rule's `after` is one slash; a colon before anything else is not its.
+    it('leaves an escaped colon that no slash follows', () => {
+      expect(stripNeedlessEscapes('http\\:x and https\\: then')).toBe('http\\:x and https\\: then')
+    })
+
+    it('undoes the escapes of a URL whose host starts with www', () => {
+      expect(stripNeedlessEscapes('See https\\://www\\.example.com/a\\_b now'))
+        .toBe('See https://www.example.com/a_b now')
+    })
+  })
+
+  // The autolink rule escapes the `@` between two characters of an email address,
+  // so that a bare address cannot become a mailto link on a second read.
+  describe('the at sign of an email address', () => {
+    it('undoes the escape of an address that the reader typed', () => {
+      expect(stripNeedlessEscapes('Mail ops\\@example.com and a+b\\@c-d.io'))
+        .toBe('Mail ops@example.com and a+b@c-d.io')
+    })
+
+    it('undoes the escape of a mention between word characters', () => {
+      expect(stripNeedlessEscapes('ping user\\@host')).toBe('ping user@host')
+    })
+
+    it('leaves an at sign that carries no escape, and one with a space after it', () => {
+      expect(stripNeedlessEscapes('@here and user @ host')).toBe('@here and user @ host')
+    })
+
+    it('keeps a backslash the reader typed before the at sign', () => {
+      expect(stripNeedlessEscapes('a\\\\@b')).toBe('a\\\\@b')
+    })
+
+    it('leaves an inline code span alone', () => {
+      expect(stripNeedlessEscapes('a\\@b `c\\@d` e\\@f')).toBe('a@b `c\\@d` e@f')
+    })
+
+    // The rule escapes an `@` only between the characters of an address. An
+    // escaped `@` with white space or a line edge beside it is not the rule's.
+    it('leaves an escaped at sign that has no address character on one side', () => {
+      expect(stripNeedlessEscapes('\\@here and user\\@ host and x \\@y and end\\@'))
+        .toBe('\\@here and user\\@ host and x \\@y and end\\@')
+    })
+
+    // `\w` is ASCII in the rule, so an `@` after a letter that is not ASCII
+    // carries no escape of the rule's.
+    it('leaves an escaped at sign after a letter that is not ASCII', () => {
+      expect(stripNeedlessEscapes('café\\@example.com')).toBe('café\\@example.com')
+    })
+
+    it('undoes the escape between the dots and hyphens of an address', () => {
+      expect(stripNeedlessEscapes('first.last-\\@-mail.example.com and a.\\@.b'))
+        .toBe('first.last-@-mail.example.com and a.@.b')
+    })
+
+    it('leaves a fenced block alone', () => {
+      expect(stripNeedlessEscapes('a\\@b\n```\nc\\@d\n```\ne\\@f')).toBe('a@b\n```\nc\\@d\n```\ne@f')
+    })
+  })
+
   // The serializer escapes EVERY `_` of ordinary text. An underscore run between two
   // letters or digits can neither open nor close emphasis (CommonMark flanking rules),
   // so the escape protects nothing and only corrupts an identifier the agent receives.

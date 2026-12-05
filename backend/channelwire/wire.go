@@ -13,9 +13,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
 	"github.com/coder/websocket"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -685,6 +687,54 @@ func ReadChannelMessage(ctx context.Context, ws *websocket.Conn) (*leapmuxv1.Cha
 		return nil, err
 	}
 	return msg, nil
+}
+
+// channelMessageChannelIDField is the field number of ChannelMessage.channel_id,
+// read from the generated descriptor, so renumbering channel.proto cannot leave
+// PeekChannelID reading another field.
+var channelMessageChannelIDField = (&leapmuxv1.ChannelMessage{}).ProtoReflect().
+	Descriptor().Fields().ByName("channel_id").Number()
+
+// PeekChannelID reads the channel id of a ChannelMessage frame as /ws/channel
+// carries it -- a 4-byte big-endian length, then the protobuf -- without
+// decoding the rest: the ciphertext is skipped, not copied. It reports false
+// for a frame with no channel id, and for a frame that a full decode would
+// refuse up to that point: a short frame, a length prefix that does not match,
+// a malformed field, or an id that is not UTF-8. A repeated id yields its last
+// value, as a full decode does.
+func PeekChannelID(frame []byte) (string, bool) {
+	if len(frame) < contracts.LengthPrefixBytes {
+		return "", false
+	}
+	payload := frame[contracts.LengthPrefixBytes:]
+	if uint64(binary.BigEndian.Uint32(frame[:contracts.LengthPrefixBytes])) != uint64(len(payload)) {
+		return "", false
+	}
+	var id string
+	for len(payload) > 0 {
+		num, typ, n := protowire.ConsumeTag(payload)
+		if n < 0 || !num.IsValid() {
+			return "", false
+		}
+		payload = payload[n:]
+		if num == channelMessageChannelIDField {
+			if typ != protowire.BytesType {
+				return "", false
+			}
+			value, n := protowire.ConsumeString(payload)
+			if n < 0 || !utf8.ValidString(value) {
+				return "", false
+			}
+			id, payload = value, payload[n:]
+			continue
+		}
+		n = protowire.ConsumeFieldValue(num, typ, payload)
+		if n < 0 {
+			return "", false
+		}
+		payload = payload[n:]
+	}
+	return id, id != ""
 }
 
 // UserEventsReadLimit is the per-message read budget for /ws/userevents

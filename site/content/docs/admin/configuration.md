@@ -255,8 +255,8 @@ When left at `0` (default), the Hub sizes each pool as a fraction of its detecte
 
 | Pool (`queue_budget` field) | Default share of memory limit | Auto-size cap | Recovery under pressure |
 | --- | --- | --- | --- |
-| Channel relays (`relay_bytes`) | `12.5%` | 8 GiB | Disconnects largest holder (`pool_pressure`); peer reconnects. |
-| Worker streams (`worker_bytes`) | `6.25%` | 8 GiB | Disconnects largest holder (`pool_pressure`); Worker reconnects. |
+| Channel relays (`relay_bytes`) | `12.5%` | 8 GiB | Closes the channel that holds the most queued bytes; the client reopens it. A stall or a write timeout disconnects the client, which reconnects. |
+| Worker streams (`worker_bytes`) | `6.25%` | 8 GiB | Closes the channel that holds the most queued bytes; the client reopens it. A write timeout disconnects the Worker, which reconnects. |
 | User events (`userevents_bytes`) | `6.25%` | 8 GiB | Drops event frame and resynchronizes from cursor or reconnects. |
 
 The Hub detects its memory limit in order from `GOMEMLIMIT`, the Linux cgroup memory limit, total physical RAM, or a `512 MiB` fallback, and logs the resolved budgets at startup. Override any pool explicitly when needed:
@@ -271,10 +271,11 @@ Key sizing rules:
 - User-event frames are charged at twice their encoded wire size to account for resident memory overhead. Size budgets against `leapmux_sendq_pool_used_bytes`.
 - If an account's opening user-events snapshot exceeds the entire `userevents_bytes` pool, the Hub refuses the connection until you raise `userevents_bytes`.
 - Sustained growth in `leapmux_sendq_pool_overcommits_total` means active connections exceed guaranteed working sets — raise the pool budget or increase host memory.
+- Sustained growth in `leapmux_sendq_lane_sheds_total` means a channel produces output faster than its client reads it, such as a terminal that prints a large file to a slow web client. Each closed channel reopens and replays.
 
 ### Per-user connection and Worker caps
 
-- **`max_connections_per_user`** (default `32`, `0` = unlimited, minimum non-zero value `4`): caps concurrent long-lived sockets per user account. An active browser tab uses two sockets (`/ws/userevents` and `/ws/channel`), so the default supports roughly 16 active tabs alongside CLI sessions. Multiple desktop tunnels to one Worker share one connection. Refusals keep existing tabs open and increment `leapmux_connections_refused_total{reason="too_many_connections"}`.
+- **`max_connections_per_user`** (default `32`, `0` = unlimited, minimum non-zero value `4`): caps concurrent long-lived sockets per user account. An open tab of the web app uses two sockets (`/ws/userevents` and `/ws/channel`), so the default supports roughly 16 open tabs of the web app alongside CLI sessions. Multiple desktop tunnels to one Worker share one connection. Refusals keep existing tabs open and increment `leapmux_connections_refused_total{reason="too_many_connections"}`.
 - **`max_workers_per_user`** (default `64`, `0` = unlimited): caps live Worker pool membership per account at both registration (`resource_exhausted`) and stream connect (WebSocket close `1013`), counted in `leapmux_worker_admissions_refused_total`. Worker streams do not count toward `max_connections_per_user`.
 - **Idle probes:** the Hub pings every browser and Worker WebSocket every 10 seconds (10-second timeout) and closes a connection after two consecutive missed pings so dead peers release slots promptly.
 

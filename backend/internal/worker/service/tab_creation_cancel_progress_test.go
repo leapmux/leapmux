@@ -148,8 +148,8 @@ func TestCreationCancellation_UsesConfiguredPayloadEvents(t *testing.T) {
 			t.Cleanup(bus.Stop)
 			configuredEvents := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
 			otherEvents := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
-			bus.subscribers["user-1"] = map[string]chan *leapmuxv1.WorkerPrivateEvent{"test": configuredEvents}
-			svc.PrivateEvents.subscribers["user-1"] = map[string]chan *leapmuxv1.WorkerPrivateEvent{"test": otherEvents}
+			bus.subscribers["user-1"] = map[string]privateEventSubscriber{"test": testPrivateEventSubscriber(t, configuredEvents)}
+			svc.PrivateEvents.subscribers["user-1"] = map[string]privateEventSubscriber{"test": testPrivateEventSubscriber(t, otherEvents)}
 			if configured {
 				svc.TabPayloads.events = bus
 			} else {
@@ -177,7 +177,7 @@ func TestCreationCancellation_RejectsWrongTypeBeforeResultReplay(t *testing.T) {
 	require.NoError(t, err)
 	w := newTestWriter()
 	caller := channel.NewCaller(userid.MustNew(row.UserID), mustScopes("worker:read file:read git:write"))
-	require.True(t, svc.cancelPendingCreation(t.Context(), caller, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: row.TabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, w))
+	svc.handleCloseTab(t.Context(), caller, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: row.TabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, w)
 	assert.Empty(t, w.responsesSnapshot())
 	require.Len(t, w.rejections(), 1)
 	assert.Equal(t, codeInvalidArgument, w.rejections()[0].code)
@@ -504,7 +504,7 @@ func TestCreationCancellation_DistinguishesEmptyAndAbsentRecordedResults(t *test
 	row := savedPayloadCancellation(t, svc, t.TempDir())
 	_, err := recordedCreationCloseResponse(row)
 	require.ErrorContains(t, err, "no recorded result")
-	changed, err := svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
+	changed, err := svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, RequestPayload: []byte{}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), changed)
 	completed, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID})
@@ -524,7 +524,7 @@ func TestCreationCancellation_RetriesMarkerDeletionDurabilityBeforeClearingProgr
 	require.NoError(t, err)
 	require.NoError(t, journal.prepare(t.Context(), row))
 	require.NoError(t, journal.retire(t.Context()))
-	_, err = svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
+	_, err = svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, RequestPayload: []byte{}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
 	require.NoError(t, err)
 	key := db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID}
 	calls := 0
@@ -564,7 +564,7 @@ func TestCreationCancellation_ConcurrentCompletedCleanupPreservesTheResult(t *te
 	require.NoError(t, err)
 	require.NoError(t, journal.prepare(t.Context(), row))
 	require.NoError(t, journal.retire(t.Context()))
-	_, err = svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
+	_, err = svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, RequestPayload: []byte{}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
 	require.NoError(t, err)
 	row, err = svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID})
 	require.NoError(t, err)

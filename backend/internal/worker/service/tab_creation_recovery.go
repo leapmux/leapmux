@@ -113,7 +113,7 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 			return errors.New("pending terminal creation has no creation grant")
 		}
 		request = &leapmuxv1.OpenTerminalRequest{}
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		if !callerReadsTabType(caller, leapmuxv1.TabType(row.TabType)) {
 			return errors.New("pending payload creation has no creation grant")
 		}
@@ -132,7 +132,9 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 	case *leapmuxv1.OpenTerminalRequest:
 		svc.handleOpenTerminal(ctx, caller, request, writer)
 	case *leapmuxv1.RegisterTabPayloadRequest:
-		svc.handleRegisterTabPayload(ctx, caller, request, writer)
+		// The inner function, not the RPC entry: the stored request already
+		// holds the owner that the entry stamped.
+		svc.registerTabPayloadCreation(ctx, caller, request, leapmuxv1.TabType(row.TabType), writer)
 	}
 	if err := ctx.Err(); err != nil {
 		return err

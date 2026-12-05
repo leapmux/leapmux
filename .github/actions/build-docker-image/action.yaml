@@ -11,7 +11,12 @@ description: Build one prepared native Docker image and export its Go cache.
 # Layer-cache transport failures must not block image publication.
 inputs:
   variant:
-    description: The alpine or ubuntu image variant.
+    description: The alpine, ubuntu, alpine-browser, or ubuntu-browser image variant.
+    required: true
+  target:
+    # Required: without it, Buildx builds the Dockerfile's last stage, which
+    # is the browser image.
+    description: The Dockerfile stage of the image, from setup-docker-build.
     required: true
   arch:
     description: The amd64 or arm64 native architecture.
@@ -113,6 +118,7 @@ runs:
         builder: ${{ inputs.builder }}
         context: .
         file: docker/Dockerfile
+        target: ${{ inputs.target }}
         platforms: linux/${{ inputs.arch }}
         push: false
         load: true

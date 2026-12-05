@@ -395,7 +395,12 @@ func relayQueueClass(configured int64) queueClass {
 		configured: configured,
 		// A channel relay frame is the ciphertext the browser sent, bounded by
 		// the socket's own read limit.
-		maxFrame: channelwire.WSReadLimit + queueFrameEnvelopeHeadroom + sendq.DefaultFrameOverhead,
+		//
+		// Plus the private control allowance, which the relay holds for the
+		// close of a shed channel: charge tests `size > capacity - reserve`, so
+		// the reserve is headroom the data path never sees.
+		maxFrame: channelwire.WSReadLimit + queueFrameEnvelopeHeadroom +
+			sendq.DefaultFrameOverhead + sendq.DefaultControlReserve,
 	}
 }
 

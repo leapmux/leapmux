@@ -15,6 +15,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { isLoopbackAddress, isValidPort, normalizeBindAddr } from '~/lib/ipAddress'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './AddTunnelDialog.css'
+import { TUNNEL_KEY_MISMATCH_ADVICE, TUNNEL_KEY_MISMATCH_LEAD } from './tunnelKeyMismatch'
 import { trustWorkerOnFirstContact, verifyWorkerKey, WorkerKeyPinMissingError, WorkerKeyPinPresentError } from './verifyWorkerKey'
 
 export interface AddTunnelTarget {
@@ -120,6 +121,8 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
     const v = normalizeBindAddr(bindAddr())
     if (!v)
       return 'Required'
+    if (tunnelType() === 'port_forward' && v === 'localhost')
+      return null
     if (!isLoopbackAddress(v))
       return 'Must be a loopback address (127.0.0.1 or ::1) — the tunnel listener is unauthenticated'
     return null
@@ -196,6 +199,10 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
       : undefined)
     if (!identityIsLive())
       return
+    if (result.kind === 'bindFailure') {
+      setSubmissionError(result.bindFailure.message)
+      return
+    }
     if (result.kind === 'workerKeyMismatch') {
       setMismatch(result.keyMismatch)
       setTrust({ kind: 'needsReview' })
@@ -297,9 +304,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
         <Show when={mismatch()}>
           {m => (
             <div class={styles.keyMismatch} role="alert" data-testid="tunnel-key-mismatch">
-              <p>
-                The Hub reported a different Worker key.
-              </p>
+              <p>{TUNNEL_KEY_MISMATCH_LEAD}</p>
               <p>
                 <strong>Expected:</strong>
                 {' '}
@@ -310,9 +315,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
                 {' '}
                 <code data-testid="tunnel-presented-fingerprint">{m().presentedFingerprint}</code>
               </p>
-              <p>
-                Compare the presented fingerprint with the one the Worker logs when it starts.
-              </p>
+              <p>{TUNNEL_KEY_MISMATCH_ADVICE}</p>
             </div>
           )}
         </Show>

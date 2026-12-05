@@ -10,9 +10,9 @@ import (
 )
 
 func init() {
+	cobra.AddTemplateFunc("commandRuns", commandRuns)
 	cobra.AddTemplateFunc("inheritedFlagUsages", inheritedFlagUsages)
 	cobra.AddTemplateFunc("flagSections", flagSections)
-	cobra.AddTemplateFunc("declaresInvocation", func(c *cobra.Command) bool { return readCommandMeta(c, func(m *commandMeta) bool { return m.leaf }) })
 	cobra.AddTemplateFunc("argUsages", argUsages)
 	cobra.AddTemplateFunc("commandSections", commandSections)
 	cobra.AddTemplateFunc("nextHints", nextHints)

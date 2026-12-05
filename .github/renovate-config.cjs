@@ -22,6 +22,13 @@ module.exports = async () => {
   if (shims !== undefined && (!path.isAbsolute(shims) || ['bun', 'cargo'].some(tool => !fs.existsSync(path.join(shims, tool)))))
     throw new Error(`LEAPMUX_TOOL_SHIMS must give a directory that holds the bun and cargo shims: ${shims}`)
   const { configureSkippedDependencies } = await import('../scripts/renovate-dashboard.mjs')
+  const { chromeForTestingRegistryUrl } = await import('../scripts/renovate-chrome-for-testing.mjs')
+  const chromePort = process.env.LEAPMUX_RENOVATE_CHROME_PORT
+  // The trusted runner serves the prepared release outside Renovate's worktree.
+  // Renovate only permits a file:// registry inside that worktree.
+  const chromeRegistry = prepared.chromeForTesting && chromePort !== undefined
+    ? chromeForTestingRegistryUrl(chromePort)
+    : null
   const { footer } = await configureSkippedDependencies({ policy: config, alerts: prepared.alerts ?? [] })
   return {
     platform: 'github',
@@ -51,6 +58,21 @@ module.exports = async () => {
     baseDir: path.join(trusted, '.tmp/renovate-run'),
     globalExtends,
     ...config,
+    ...(chromeRegistry === null
+      ? {}
+      : {
+          customDatasources: {
+            ...config.customDatasources,
+            'chrome-for-testing': {
+              ...config.customDatasources['chrome-for-testing'],
+              defaultRegistryUrlTemplate: chromeRegistry,
+            },
+          },
+          hostRules: [
+            ...(config.hostRules ?? []),
+            { hostType: 'custom', matchHost: chromeRegistry, allowInternal: true },
+          ],
+        }),
     // Renovate re-extracts a package file after an update to check its lockfile result,
     // which the bun manager cannot do. The tool shims and check-dependency-age enforce
     // the release age of lockfile versions instead. A remap of the repository applies too.
@@ -76,6 +98,7 @@ module.exports = async () => {
       fileFilters: [
         'versions.env',
         'scripts/cli-tools.sha256',
+        'backend/internal/worker/browser/chrome-for-testing.sha256',
         'README.md',
         'site/content/docs/getting-started/installation.md',
         'go.work',

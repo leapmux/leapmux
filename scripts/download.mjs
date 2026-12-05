@@ -100,11 +100,13 @@ function writeDownloadedFile(destination, body) {
  * failure is not transient, when a wait would exceed what is left of the
  * retry budget, or when the next attempt would start after the download
  * deadline. Each scheduled retry and each give-up writes one log line. The
- * fetch follows the server's redirects. A malformed URL and a failed write
- * of the destination fail at once.
+ * fetch follows the server's redirects by default. If the caller disables
+ * redirects, a redirect fails as an HTTP error. A malformed URL and a
+ * failed write of the destination fail at once.
  */
 export async function downloadFile(url, destination, {
   fetchImpl = fetch,
+  followRedirects = true,
   sleep = wait,
   random = Math.random,
   retries = DOWNLOAD_RETRIES,
@@ -125,7 +127,7 @@ export async function downloadFile(url, destination, {
     let body = null
     try {
       const response = await fetchImpl(url, {
-        redirect: 'follow',
+        redirect: followRedirects ? 'follow' : 'manual',
         signal: AbortSignal.timeout(Math.max(1, Math.min(FETCH_TIMEOUT_MS, deadline - now()))),
       })
       if (response.ok) {

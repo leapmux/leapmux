@@ -584,16 +584,16 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
     })
   }
 
-  // FILE and IMAGE: GetTabPayload populates whatever the tab shows, via worker
-  // E2EE. The WatchWorkerPrivateEvents stream's bootstrap reply covers the
-  // late-joiner case, but if a tab lands before the private-event
+  // FILE, IMAGE and BROWSER: GetTabPayload populates whatever the tab shows,
+  // via worker E2EE. The WatchWorkerPrivateEvents stream's bootstrap reply
+  // covers the late-joiner case, but if a tab lands before the private-event
   // stream has finished its bootstrap, we issue a one-shot
   // GetTabPayload so the title renders without a perceptible delay.
   //
-  // One hydrator for both kinds because the fetch is one RPC and the patch is
-  // one shared mapping. An IMAGE tab needs this at least as much as a FILE tab
-  // does: without the payload it knows no agent, no seq and no index, so it can
-  // resolve nothing at all.
+  // One hydrator for every payload kind because the fetch is one RPC and the
+  // patch is one shared mapping. An IMAGE tab needs this at least as much as a
+  // FILE tab does: without the payload it knows no agent, no seq and no index,
+  // so it can resolve nothing at all.
   //
   // `hydrated` ALONE, with no `!tab.filePath` clause and no second cache. The
   // payload sniff was a stand-in for a flag the local open path forgot to set,
@@ -624,13 +624,14 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       // build still could not decode, so leaving the tab un-hydrated would only
       // spin the retry loop forever.
       //
-      // What the tab then shows is the open problem, not this early return.
-      // `tabView`'s assembly falls to its FILE branch for a kind it does not
-      // know, so such a tab renders as a file viewer with no path, which holds
-      // "Loading..." for the life of the session. The app has no
-      // unsupported-tab state to render instead. Do NOT restate this as "left
-      // un-hydrated on purpose" -- an earlier comment here claimed exactly
-      // that, and no such branch has ever existed.
+      // What the tab then shows comes from its CRDT tab type, not from this
+      // early return. `tabView`'s assembly switches on that type and refuses
+      // one that this build does not know (`assertNever`), so a newer tab kind
+      // never renders as some other kind. A known kind whose payload did not
+      // decode renders without its payload fields: a file viewer with no path,
+      // an image pane that holds "Loading image…", a browser pane with no URL.
+      // Do NOT restate this as "left un-hydrated on purpose" -- an earlier
+      // comment here claimed exactly that, and no such branch has ever existed.
       if (!payload)
         return
       // The patch is `tabPayloadMetadata`, shared with the private-event

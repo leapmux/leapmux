@@ -1,5 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ChannelManagerOpts, ChannelSocket, ChannelTransport, WorkerKeyBundle } from './channel'
+import type { ChannelOverflowEvent } from './channelRelay'
 import type { SessionChannel } from './channelSession'
 import type { SessionWorkerHandlers, SessionWorkerPort } from './channelSessionClient'
 import type { ChannelSessionEndpointOptions } from './channelSessionEndpoint'
@@ -29,6 +30,7 @@ import { testWorkerKeyBundle } from '~/test-support/keyPins'
 import { storageAccountFor, TEST_HUB } from './browserStorage'
 import { ChannelManager } from './channel'
 import { frameAssociatedData, frameBytes, unframeBytes } from './channelFraming'
+import { CHANNEL_OVERFLOW_EVENT } from './channelRelay'
 import { createInProcessSessionHost } from './channelSessionInProcess'
 import { FIRST_REQUEST_ID } from './channelSessionProtocol'
 import { clearAllKeyPins, KeyPinStore } from './keyPinStore'
@@ -384,6 +386,12 @@ export class MockWebSocket {
   simulateClose() {
     this.readyState = MockWebSocket.CLOSED
     this.emit('close')
+  }
+
+  /** The desktop's native relay shed channelId, as TauriRelayWebSocket reports it. */
+  simulateChannelOverflow(channelId: string) {
+    const overflow: ChannelOverflowEvent = { channelId }
+    this.emit(CHANNEL_OVERFLOW_EVENT, overflow)
   }
 
   simulateError() {

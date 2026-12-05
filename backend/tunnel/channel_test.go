@@ -1166,6 +1166,24 @@ func TestDialTunnelRejectsNilChannel(t *testing.T) {
 	})
 }
 
+// A browser egress dial reaches the exported entry with options directly, so
+// that entry refuses a missing context or channel as the plain one does,
+// before it sends anything.
+func TestDialTunnelContextWithOptionsRejectsAMissingContextOrChannel(t *testing.T) {
+	opts := DialOptions{BrowserEgress: &leapmuxv1.BrowserTunnelEgress{}}
+	require.NotPanics(t, func() {
+		//nolint:staticcheck // SA1012: the nil context is the input under test.
+		conn, err := DialTunnelContextWithOptions(nil, &Channel{}, "example.test", 443, opts)
+		assert.ErrorContains(t, err, "operation context is required")
+		assert.Nil(t, conn)
+	})
+	require.NotPanics(t, func() {
+		conn, err := DialTunnelContextWithOptions(context.Background(), nil, "example.test", 443, opts)
+		assert.ErrorContains(t, err, "channel is required")
+		assert.Nil(t, conn)
+	})
+}
+
 type canceledOpenChannel struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
@@ -1213,7 +1231,7 @@ func TestDialTunnelDoesNotReturnConnectionAfterOperationCancellation(t *testing.
 			closeRequests: make(chan string, 1),
 		}
 
-		conn, err := dialTunnelContext(operationCtx, channel, "example.test", 443)
+		conn, err := dialTunnelContext(operationCtx, channel, "example.test", 443, DialOptions{})
 		if conn != nil {
 			_ = conn.Close()
 		}
@@ -1883,7 +1901,7 @@ func TestDialTunnelSendFailureReleasesCreditLoop(t *testing.T) {
 
 	const dials = 20
 	for range dials {
-		conn, err := dialTunnelContext(ctx, ch, "example.test", 443)
+		conn, err := dialTunnelContext(ctx, ch, "example.test", 443, DialOptions{})
 		require.Error(t, err, "the dial fails when its open frame cannot be sent")
 		require.Nil(t, conn)
 	}
@@ -1911,7 +1929,7 @@ func TestDialTunnelAbandonedReleasesAckLoop(t *testing.T) {
 
 	const dials = 20
 	for range dials {
-		conn, err := dialTunnelContext(ctx, ch, "example.test", 443)
+		conn, err := dialTunnelContext(ctx, ch, "example.test", 443, DialOptions{})
 		require.Error(t, err)
 		require.Nil(t, conn)
 	}

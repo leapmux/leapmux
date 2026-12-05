@@ -13,7 +13,7 @@ export type StubBranchRefActions = { [K in keyof BranchRefActions]: Mock<BranchR
  * A complete BOUND bundle, for any surface that renders a branch context menu
  * against one branch: `BranchContextMenu` itself and the composer.
  *
- * Shared rather than rewritten per suite, so a seventh action added to
+ * Shared rather than rewritten per suite, so an eighth action added to
  * {@link BranchMenuActions} makes every caller fail to compile in one place
  * instead of silently leaving the new item unwired in five of them.
  */
@@ -25,6 +25,7 @@ export function stubBranchMenuActions(): StubBranchMenuActions {
     onNewAgentAdvanced: vi.fn(),
     onNewTerminalWithShell: vi.fn(),
     onNewTerminalAdvanced: vi.fn(),
+    onNewBrowser: vi.fn(),
   }
 }
 
@@ -40,6 +41,7 @@ export function stubBranchRefActions(): StubBranchRefActions {
     onNewAgentAdvanced: vi.fn(),
     onNewTerminalWithShell: vi.fn(),
     onNewTerminalAdvanced: vi.fn(),
+    onNewBrowser: vi.fn(),
   }
 }
 

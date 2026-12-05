@@ -500,10 +500,16 @@ func (r *ChannelRelay) readLoop() {
 			return
 		}
 
+		// The shell queues each frame under its channel, so it can shed the one
+		// channel that holds the most when the renderer falls behind. A frame
+		// whose id cannot be read goes with an empty id, which the shell treats
+		// as a frame of no channel.
+		channelID, _ := channelwire.PeekChannelID(data)
 		r.emit(&desktoppb.Event{
 			Payload: &desktoppb.Event_ChannelMessage{
 				ChannelMessage: &desktoppb.ChannelMessageEvent{
-					Data: data,
+					Data:      data,
+					ChannelId: channelID,
 				},
 			},
 		})

@@ -28,6 +28,7 @@ function affectedTabs(overrides: Partial<AffectedTabs> = {}): AffectedTabs {
     terminals: 0,
     files: 0,
     images: 0,
+    browsers: 0,
     willStop: true,
     ...overrides,
   }
@@ -285,6 +286,36 @@ describe('BranchStatusInfo', () => {
       />
     ))
     expect(screen.getByText('1 agent will be stopped, 3 files will be closed.')).toBeInTheDocument()
+  })
+
+  // A Browser tab holds no process of the branch either, so it joins the files
+  // and the images after the verb, never the agents before it.
+  it('counts one browser tab as a closed viewer, not as a stopped process', () => {
+    render(() => (
+      <BranchStatusInfo
+        branch={branch()}
+        affectedTabs={affectedTabs({ browsers: 1, willStop: false })}
+      />
+    ))
+    expect(screen.getByText('1 browser will be closed.')).toBeInTheDocument()
+    expect(screen.queryByText(/will be stopped/)).toBeNull()
+    expect(screen.queryByText(/will keep running/)).toBeNull()
+  })
+
+  it('pluralizes browser tabs and lists three viewer kinds with commas', () => {
+    render(() => (
+      <BranchStatusInfo
+        branch={branch()}
+        affectedTabs={affectedTabs({
+          agents: 1,
+          terminals: 2,
+          files: 1,
+          images: 1,
+          browsers: 2,
+        })}
+      />
+    ))
+    expect(screen.getByText('1 agent and 2 terminals will be stopped, 1 file, 1 image and 2 browsers will be closed.')).toBeInTheDocument()
   })
 
   it('hides the clean message when gitState is undefined (fast-path skipped)', () => {

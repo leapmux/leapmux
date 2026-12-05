@@ -148,6 +148,14 @@ func (b *Base) SetSessionIDForTest(v string) {
 	b.sessionID = v
 }
 
+// SetWorkingDirForTest sets the working directory of the session, as a session
+// start does.
+func (b *Base) SetWorkingDirForTest(v string) {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	b.workingDir = v
+}
+
 // SessionMuForTest returns the lock that serializes the session lifecycle
 // against each session/* request.
 func (b *Base) SessionMuForTest() *sync.RWMutex {

@@ -145,6 +145,28 @@ func CountSendqGiveUp(pool, reason string) {
 	SendqGiveUpsTotal.WithLabelValues(pool, reason).Inc()
 }
 
+// SendqLaneShedsTotal counts channels closed because they held the most queued
+// bytes when an outbound queue went over its byte budget or was reclaimed by its
+// pool. Each shed counts one channel. The writer survives if the sheds free
+// enough memory. If the pool still needs to evict it, the connection also
+// counts in leapmux_sendq_giveups_total and leapmux_sendq_pool_evictions_total.
+//
+// A steady rate on one pool means a channel whose producer outruns its link:
+// it loops through shed, reopen, and replay.
+//
+// The pool label uses the same vocabulary as leapmux_sendq_pool_* and
+// leapmux_sendq_giveups_total, so the three join on it.
+var SendqLaneShedsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "leapmux_sendq_lane_sheds_total",
+	Help: "Channels closed to reclaim outbound queue memory, by pool.",
+}, []string{"pool"})
+
+// CountSendqLaneShed records one channel that an outbound queue shed. `pool`
+// must be one of the Pool* constants.
+func CountSendqLaneShed(pool string) {
+	SendqLaneShedsTotal.WithLabelValues(pool).Inc()
+}
+
 // WorkerAdmissionsRefusedTotal counts Workers turned away because the account
 // is at max_workers_per_user, by the stage that refused them.
 //

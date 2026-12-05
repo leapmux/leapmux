@@ -245,6 +245,7 @@ describe('bindBranchActions', () => {
     bound.onNewAgentAdvanced()
     bound.onNewTerminalWithShell('/bin/zsh')
     bound.onNewTerminalAdvanced()
+    bound.onNewBrowser()
 
     expect(actions.onChangeBranch).toHaveBeenCalledWith(ref, GitMode.CreateWorktree)
     expect(actions.onDeleteBranch).toHaveBeenCalledWith(ref)
@@ -252,6 +253,7 @@ describe('bindBranchActions', () => {
     expect(actions.onNewAgentAdvanced).toHaveBeenCalledWith(ref)
     expect(actions.onNewTerminalWithShell).toHaveBeenCalledWith(ref, '/bin/zsh')
     expect(actions.onNewTerminalAdvanced).toHaveBeenCalledWith(ref)
+    expect(actions.onNewBrowser).toHaveBeenCalledWith(ref)
   })
 
   // Building a ref walks every tab of the workspace, and the sidebar mounts one
@@ -288,6 +290,7 @@ describe('bindBranchActions', () => {
     bound.onNewAgentAdvanced()
     bound.onNewTerminalWithShell('/bin/zsh')
     bound.onNewTerminalAdvanced()
+    bound.onNewBrowser()
     for (const fn of Object.values(actions))
       expect(fn).not.toHaveBeenCalled()
   })

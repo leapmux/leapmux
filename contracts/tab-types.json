@@ -20,6 +20,10 @@
     "TAB_TYPE_IMAGE": {
       "wireToken": "image",
       "parseAliases": []
+    },
+    "TAB_TYPE_BROWSER": {
+      "wireToken": "browser",
+      "parseAliases": []
     }
   }
 }

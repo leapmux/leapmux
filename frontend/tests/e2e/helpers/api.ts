@@ -12,10 +12,13 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { create, fromJson } from '@bufbuild/protobuf'
 import { OPTION_ID_MODEL } from '../../../src/components/chat/settingsGroups'
+import { SESSION_COOKIE_NAME } from '../../../src/generated/contracts/headers'
 import { MAX_PAGE_LIMIT } from '../../../src/generated/contracts/pagination'
 import { AgentForkSourceSchema, AgentProvider, WorkerAgentService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { WorkerBrowserService } from '../../../src/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
 import { TabInsertion } from '../../../src/generated/proto/leapmux/v1/tab_creation_pb'
+import { WorkerBrowserAgentPolicy, WorkerSystemService } from '../../../src/generated/proto/leapmux/v1/worker_system_pb'
 import {
   WorkerTabService,
 } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
@@ -72,9 +75,6 @@ export const TEST_ADMIN_PASSWORD = 'admin123'
 export const TEST_ADMIN_DISPLAY_NAME = 'Admin'
 
 // ---- Cookie helpers ----
-
-/** The name of the hub's session cookie. `readSessionCookie` in `ui.ts` reads it from here. */
-export const SESSION_COOKIE_NAME = 'leapmux-session'
 
 /**
  * Extract the session cookie value from a Set-Cookie header.
@@ -1136,6 +1136,37 @@ export async function resetAllUserSettingsViaAPI(
       continue
     await callHub(hubUrl, 'UserService/ResetUserSetting', { key: value.key }, { cookie, operation: `resetAllUserSettingsViaAPI(${value.key})` })
   }
+}
+
+/**
+ * Set the agent policy of the browsers of a Worker, as Settings → Agents and browsers does: whether agents may use them
+ * (ON), must ask the user first (ASK), or may not (OFF).
+ *
+ * The policy belongs to the Worker, and every test of a shard shares the suite's Worker, so the per-test reset sets it
+ * back to ON: a spec's own cleanup does not run when the spec times out.
+ */
+export async function setWorkerBrowserPolicyViaAPI(
+  server: { hubUrl: string, adminToken: string, workerId: string },
+  policy: WorkerBrowserAgentPolicy,
+): Promise<void> {
+  if (policy === WorkerBrowserAgentPolicy.UNSPECIFIED)
+    throw new Error('setWorkerBrowserPolicyViaAPI: give OFF, ASK, or ON, not UNSPECIFIED.')
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  await channel.callWorker(server.workerId, WorkerSystemService.method.updateWorkerBrowserPolicy, { agentPolicy: policy })
+}
+
+/**
+ * Delete every named browser profile of a Worker. A profile outlives its tabs, and once one exists the new-tab menu's
+ * Browser item opens the New browser tab dialog, so the per-test reset deletes the profiles that a failed spec left.
+ * Run it after the workspaces close: the Worker refuses to delete a profile that a tab uses.
+ *
+ * It starts every delete, waits for all of them, and then throws one `AggregateError` that holds each refusal, as
+ * `deleteAllWorkspacesViaAPI` does: one refused profile must not leave the others for a later spec.
+ */
+export async function deleteAllBrowserProfilesViaAPI(server: { hubUrl: string, adminToken: string, workerId: string }): Promise<void> {
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  const { profiles } = await channel.callWorker(server.workerId, WorkerBrowserService.method.listBrowserProfiles, {})
+  await finishCleanup(profiles.map(profile => channel.callWorker(server.workerId, WorkerBrowserService.method.deleteBrowserProfile, { profile })))
 }
 
 /** Clear SMTP so EmailVerificationEffective turns off. */

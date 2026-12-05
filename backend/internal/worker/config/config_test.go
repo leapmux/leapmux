@@ -173,6 +173,115 @@ func TestSshEnabledConfig(t *testing.T) {
 	})
 }
 
+func TestBrowserConfig(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		cfg, err := Load(nil)
+		require.NoError(t, err)
+		assert.True(t, cfg.BrowserEnabled)
+		assert.Empty(t, cfg.BrowserExecutable)
+		assert.True(t, cfg.BrowserDownload)
+		assert.Equal(t, DefaultBrowserIdleTimeout, cfg.BrowserIdleTimeout)
+		assert.Equal(t, 15*time.Minute, cfg.BrowserIdleTimeout)
+		assert.Equal(t, DefaultBrowserMaxSessions, cfg.BrowserMaxSessions)
+		assert.Equal(t, 16, cfg.BrowserMaxSessions)
+		assert.False(t, cfg.BrowserNoSandbox)
+		assert.Equal(t, "auto", cfg.BrowserWindow)
+		window, err := cfg.BrowserWindowEnabled()
+		require.NoError(t, err)
+		assert.False(t, window, "auto is off for a standalone Worker")
+	})
+
+	t.Run("browser window", func(t *testing.T) {
+		t.Setenv("LEAPMUX_WORKER_BROWSER_WINDOW", "on")
+		cfg, err := Load(nil)
+		require.NoError(t, err)
+		window, err := cfg.BrowserWindowEnabled()
+		require.NoError(t, err)
+		assert.True(t, window)
+
+		cfg, err = Load([]string{"--browser-window", "off"})
+		require.NoError(t, err)
+		window, err = cfg.BrowserWindowEnabled()
+		require.NoError(t, err)
+		assert.False(t, window, "the flag overrides the environment")
+
+		cfg, err = Load([]string{"--browser-window", "sometimes"})
+		require.NoError(t, err, "the load keeps the value; the validation refuses it")
+		_, err = cfg.BrowserWindowEnabled()
+		require.ErrorContains(t, err, `browser_window must be auto, on, or off, got "sometimes"`)
+		require.ErrorContains(t, cfg.ValidateRuntime(), "LEAPMUX_WORKER_BROWSER_WINDOW, --browser-window")
+		cfg.DataDir = t.TempDir()
+		require.ErrorContains(t, cfg.Validate(), "browser_window must be auto, on, or off")
+	})
+
+	t.Run("each environment variable", func(t *testing.T) {
+		t.Setenv("LEAPMUX_WORKER_BROWSER_ENABLED", "false")
+		t.Setenv("LEAPMUX_WORKER_BROWSER_EXECUTABLE", "/usr/bin/chromium")
+		t.Setenv("LEAPMUX_WORKER_BROWSER_DOWNLOAD", "false")
+		t.Setenv("LEAPMUX_WORKER_BROWSER_IDLE_TIMEOUT", "3m")
+		t.Setenv("LEAPMUX_WORKER_BROWSER_MAX_SESSIONS", "4")
+		t.Setenv("LEAPMUX_WORKER_BROWSER_NO_SANDBOX", "true")
+		cfg, err := Load(nil)
+		require.NoError(t, err)
+		assert.False(t, cfg.BrowserEnabled)
+		assert.Equal(t, "/usr/bin/chromium", cfg.BrowserExecutable)
+		assert.False(t, cfg.BrowserDownload)
+		assert.Equal(t, 3*time.Minute, cfg.BrowserIdleTimeout)
+		assert.Equal(t, 4, cfg.BrowserMaxSessions)
+		assert.True(t, cfg.BrowserNoSandbox)
+	})
+
+	t.Run("a zero idle timeout selects the default", func(t *testing.T) {
+		cfg, err := Load([]string{"--browser-idle-timeout", "0s"})
+		require.NoError(t, err)
+		assert.Equal(t, DefaultBrowserIdleTimeout, cfg.BrowserIdleTimeout)
+
+		t.Setenv("LEAPMUX_WORKER_BROWSER_IDLE_TIMEOUT", "0")
+		cfg, err = Load(nil)
+		require.NoError(t, err)
+		assert.Equal(t, DefaultBrowserIdleTimeout, cfg.BrowserIdleTimeout)
+	})
+
+	t.Run("each browser window value of the environment", func(t *testing.T) {
+		for value, want := range map[string]bool{"": false, "auto": false, "AUTO": false, "on": true, " on ": true, "off": false} {
+			t.Setenv("LEAPMUX_WORKER_BROWSER_WINDOW", value)
+			cfg, err := Load(nil)
+			require.NoError(t, err, "%q", value)
+			require.NoError(t, cfg.ValidateRuntime(), "%q", value)
+			window, err := cfg.BrowserWindowEnabled()
+			require.NoError(t, err, "%q", value)
+			assert.Equal(t, want, window, "%q", value)
+		}
+	})
+
+	t.Run("flags override the environment", func(t *testing.T) {
+		t.Setenv("LEAPMUX_WORKER_BROWSER_EXECUTABLE", "/usr/bin/chromium")
+		cfg, err := Load([]string{"--browser-executable", "/opt/chrome", "--browser-no-sandbox", "--browser-idle-timeout", "90s"})
+		require.NoError(t, err)
+		assert.Equal(t, "/opt/chrome", cfg.BrowserExecutable)
+		assert.True(t, cfg.BrowserNoSandbox)
+		assert.Equal(t, 90*time.Second, cfg.BrowserIdleTimeout)
+	})
+}
+
+func TestBrowserWindowSetting(t *testing.T) {
+	for raw, want := range map[string]BrowserWindow{"": BrowserWindowAuto, "auto": BrowserWindowAuto, " On ": BrowserWindowOn, "off": BrowserWindowOff} {
+		got, err := ParseBrowserWindow(raw)
+		require.NoError(t, err, raw)
+		assert.Equal(t, want, got, raw)
+	}
+	for _, raw := range []string{"yes", "true", "1", "headless"} {
+		_, err := ParseBrowserWindow(raw)
+		require.Error(t, err, raw)
+	}
+	assert.True(t, BrowserWindowAuto.Enabled(true), "auto gives windows on the user's machine")
+	assert.False(t, BrowserWindowAuto.Enabled(false), "auto is off for a standalone Worker")
+	for _, onUsersMachine := range []bool{false, true} {
+		assert.True(t, BrowserWindowOn.Enabled(onUsersMachine))
+		assert.False(t, BrowserWindowOff.Enabled(onUsersMachine))
+	}
+}
+
 // The Worker's two timeouts take the same spellings as the Hub's, from every
 // source. They are registered separately from the Hub's, so nothing but a test
 // keeps the two flag sets speaking the same language.

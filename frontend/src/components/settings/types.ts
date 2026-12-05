@@ -34,6 +34,7 @@ export const CUSTOM_EDITOR_IDS = [
   'syntaxTheme',
   'agentSkills',
   'developerTools',
+  'agentBrowsers',
   'desktopLocalWorker',
   'desktopSshAuth',
 ] as const

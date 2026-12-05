@@ -5,6 +5,7 @@ import type { PublishedTab, TabCreation, TabPlacement, TabPresentation } from '~
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
+import type { OptimisticRepoGitSource } from '~/stores/tab.helpers'
 import type { FileOpenSource, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore, TabWritesLanded } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
@@ -25,7 +26,7 @@ import { ChannelError } from '~/lib/channelError'
 import { cmpStr, hlcIsZero } from '~/lib/crdt'
 import { generateId } from '~/lib/crdt/ops'
 import { basename } from '~/lib/paths'
-import { tabPayloadView } from '~/lib/tabPayload'
+import { tabPayloadView, tabTypeOfPayload } from '~/lib/tabPayload'
 import { parseTabKey, planOptimisticRepoGit, protoToAgentTabFields, tabKey, withoutLiveStatusFields } from '~/stores/tab.helpers'
 import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
 
@@ -38,9 +39,16 @@ export interface TabCreationOrigin {
   viewIdentity?: Accessor<unknown>
   /** Account-scoped bookkeeping after the Worker confirms publication. */
   onCommitted?: (publication: PublishedTab, isCurrent: () => boolean) => void
-  /** Local UI completion after the canonical tab arrives. */
-  onObserved?: () => void
+  /** Local UI completion after the canonical tab arrives, with that tab. */
+  onObserved?: (tab: Tab) => void
   onError: (error: unknown) => void
+  /**
+   * Whether the arrival selects the new tab, as a new tab normally does: it
+   * becomes the active tab of its tile, its tile takes the focus, and so does
+   * its editor. False adds the tab beside the tab that its tile shows, and that
+   * tab stays on screen. Default true.
+   */
+  select?: boolean | undefined
 }
 
 export interface AgentTabCreation extends TabCreationOrigin {
@@ -57,6 +65,13 @@ export interface PayloadTabCreation extends TabCreationOrigin {
   request: Omit<MessageInitShape<typeof RegisterTabPayloadRequestSchema>, 'creation' | '$typeName'>
   fileOpenSource?: FileOpenSource
   presentation?: MessageInitShape<typeof TabPresentationSchema>
+}
+
+/** Placement and account captured before a payload open does asynchronous work. */
+export interface PayloadOpenOrigin {
+  workspaceId: string
+  isCurrent: () => boolean
+  registerPayload: (input: Omit<PayloadTabCreation, 'workspaceId'>) => Promise<boolean>
 }
 
 export interface WorkspaceTabCreation extends Omit<AgentTabCreation, 'workspaceId'> {
@@ -95,7 +110,7 @@ interface TabSelectionSnapshot {
 interface CreationFrame extends AccountLifetime {
   activeWorkspace: string | null | undefined
   focusedTile: string | null
-  sourceTab: Tab | undefined
+  sourceTab: OptimisticRepoGitSource | undefined
   selectedWorkspaceTab: TabSelectionSnapshot | undefined
   selectedFocusedTab: TabSelectionSnapshot | undefined
   view: Accessor<unknown> | undefined
@@ -106,6 +121,8 @@ interface CreationObserver {
   workspaceId: string
   onObserved: TabCreationOrigin['onObserved']
   onError: TabCreationOrigin['onError']
+  /** See `TabCreationOrigin.select`. */
+  select: boolean
   frame: CreationFrame
   destinationFocus: string | null
   selectedDestinationTab: TabSelectionSnapshot
@@ -257,9 +274,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
       // Retain Git facts without retaining a terminal screen or agent catalogs.
       sourceTab: source
         ? {
-            id: source.id,
-            workspaceId: source.workspaceId,
-            type: source.type,
             workerId: source.workerId,
             workingDir: source.workingDir,
             gitToplevel: source.gitToplevel,
@@ -425,7 +439,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
           observer.resolve(false)
           continue
         }
-        const activate = selectionIsCurrent(observer, attempt)
+        const activate = observer.select && selectionIsCurrent(observer, attempt)
         batch(() => {
           if (activate) {
             if (options.activeWorkspaceId() !== tab.workspaceId)
@@ -434,7 +448,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
             if (tab.tileId)
               options.layoutStore.setFocusedTile(tab.tileId, tab.workspaceId)
           }
-          runLocalCallback(() => observer.onObserved?.())
+          runLocalCallback(() => observer.onObserved?.(tab))
           observer.resolve(true)
           if (activate)
             focusAfterCompletion(observer, tab)
@@ -491,6 +505,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         workspaceId: origin.workspaceId,
         onObserved: origin.onObserved,
         onError: origin.onError,
+        select: origin.select !== false,
         frame,
         resolve,
         destinationFocus: options.layoutStore.focusedTileIdFor(origin.workspaceId),
@@ -808,19 +823,36 @@ export function useTabCreation(options: UseTabCreationOptions) {
     }
   }
 
+  function capturePayloadOpenOrigin(workspaceId: string): PayloadOpenOrigin | undefined {
+    const frame = captureFrame({})
+    if (!frame)
+      return undefined
+    const placement = capturePlacement(workspaceId)
+    const isCurrent = () => accountIsCurrent(frame)
+    return {
+      workspaceId,
+      isCurrent,
+      registerPayload: input => isCurrent()
+        ? registerPayloadAt({ ...input, workspaceId }, frame, placement)
+        : Promise.resolve(false),
+    }
+  }
+
   function registerPayload(input: PayloadTabCreation): Promise<boolean> {
     const frame = captureFrame(input)
-    if (!frame)
-      return Promise.resolve(false)
+    return frame
+      ? registerPayloadAt(input, frame)
+      : Promise.resolve(false)
+  }
+
+  function registerPayloadAt(input: PayloadTabCreation, frame: CreationFrame, placement?: TabPlacement): Promise<boolean> {
     try {
       const request = clone(RegisterTabPayloadRequestSchema, create(RegisterTabPayloadRequestSchema, input.request))
       request.creation = undefined
       const payload = tabPayloadView(request.payload)
       if (!payload)
         throw new Error('The tab payload is invalid.')
-      const type = payload.kind === 'file'
-        ? TabType.FILE
-        : TabType.IMAGE
+      const type = tabTypeOfPayload(payload)
       const fileOpenSource = input.fileOpenSource
       const presentation = input.presentation
         ? create(TabPresentationSchema, input.presentation)
@@ -838,7 +870,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         origin: input,
         frame,
         presentation,
-        placement: () => capturePlacement(input.workspaceId),
+        placement: () => placement ?? capturePlacement(input.workspaceId),
         prepare: (prepared) => {
           request.creation = prepared.creation
           options.metadata.patch(prepared.creation.tabId, {
@@ -887,6 +919,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
 
   return {
     acceptsEarlyMetadata,
+    capturePayloadOpenOrigin,
     openAgent,
     openTerminal,
     registerPayload,

@@ -16,6 +16,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -230,6 +231,11 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 	// does not retain ManagedConfig's registration callbacks or *workerconfig.Config.
 	leaseDataDir := wcfg.DataDir
 	onDeregister := cfg.OnDeregister
+	// The Desktop's local Worker runs on the user's own machine, so its
+	// browser gives each page a window that the user can show
+	// (--browser-window auto).
+	browserSettings := browser.DefaultSettings()
+	browserSettings.Window = workerconfig.BrowserWindowAuto.Enabled(true)
 	runCfg := RunConfig{
 		HubEndpoint:        cfg.HubEndpoint,
 		Directory:          lease,
@@ -242,6 +248,7 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 		UseLoginShell:      true,
 		SshEnabled:         cfg.SshEnabled,
 		SshAuthBroker:      cfg.SshAuthBroker,
+		Browser:            browserSettings,
 		ControlCLI:         cfg.ControlCLI,
 		ShutdownDeadline:   shutdownDeadline,
 		Drained:            func() {},

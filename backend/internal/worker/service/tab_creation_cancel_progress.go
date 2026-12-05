@@ -133,6 +133,18 @@ func (j *creationCancelJournal) prepare(ctx context.Context, row db.TabCreation)
 	return nil
 }
 
+func (j *creationCancelJournal) retireAndApplyEffects(ctx context.Context) error {
+	snapshot := j.progress.Snapshot
+	key := newOwnedTabKey(snapshot.TabType, snapshot.TabID, snapshot.UserID)
+	unlock := j.svc.lockBrowserTabForRetirement(key)
+	defer unlock()
+	if err := j.retire(ctx); err != nil {
+		return err
+	}
+	j.svc.applyTabCloseEffects(ctx, key, *j.progress.Retirement)
+	return nil
+}
+
 func (j *creationCancelJournal) retire(ctx context.Context) error {
 	if j.progress.Retirement != nil {
 		return nil
@@ -226,7 +238,7 @@ func (svc *Service) cancellationStopAction(ctx context.Context, row db.TabCreati
 		return func() {
 			svc.stopTerminalTabForClose(row.UserID, row.TabID, workingDir, known, action, dropWorktreeLink)
 		}, nil
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		resource, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID.String(), TabID: row.TabID})
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err

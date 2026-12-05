@@ -1,5 +1,5 @@
 /**
- * Mechanical audit proving every runnable leaf CLI command exposed by
+ * Mechanical audit proving every runnable CLI command exposed by
  * `leapmux commands --json` is exercised by at least one Playwright E2E spec
  * under `frontend/tests/e2e/`.
  */
@@ -14,21 +14,90 @@ import ts from 'typescript'
 export interface CLICommandNode {
   path: string
   group?: boolean
+  runs_without_subcommand?: boolean
 }
 
-/** Command runner function names whose argument-array literal specifies a CLI subcommand. */
-const RUNNER_CALLS: Record<string, number> = {
-  runCLI: 1,
-  runDeveloperToolsCLI: 1,
-  runCLIText: 1,
-  runCLILocal: 0,
-  runCLILocalText: 0,
-  spawnCLILive: 1,
-  spawnTestProcess: 1,
-  spawn: 1,
+/** How a command runner function receives the CLI command of a call. */
+interface RunnerCall {
+  /** The position of the argument-array literal that specifies the command among the arguments of the call. */
+  argIndex: number
+  /** The command path that the runner puts before that array, such as `browser` for `browserCLI`. */
+  commandPrefix: readonly string[]
 }
 
-/** Named helper functions that wrap a fixed CLI leaf command. */
+/**
+ * The command runner functions, by name, whose argument-array literal specifies a CLI subcommand. A map, so a call
+ * named like a property of every object, such as `toString`, finds no runner.
+ */
+const RUNNER_CALLS: ReadonlyMap<string, RunnerCall> = new Map(Object.entries({
+  runCLI: { argIndex: 1, commandPrefix: [] },
+  runDeveloperToolsCLI: { argIndex: 1, commandPrefix: [] },
+  runCLIText: { argIndex: 1, commandPrefix: [] },
+  runCLILocal: { argIndex: 0, commandPrefix: [] },
+  runCLILocalText: { argIndex: 0, commandPrefix: [] },
+  spawnCLILive: { argIndex: 1, commandPrefix: [] },
+  spawnTestProcess: { argIndex: 1, commandPrefix: [] },
+  spawn: { argIndex: 1, commandPrefix: [] },
+  browserCLI: {
+    argIndex: 1,
+    commandPrefix: ['browser'],
+  },
+} satisfies Record<string, RunnerCall>))
+
+/**
+ * The tool-call builders, by name, whose argument at this position is a shell command line that a scripted agent runs.
+ * Each `leapmux <command>` in that line runs inside the agent's tab, so it exercises the command as a runner call does.
+ */
+const SHELL_COMMAND_CALLS: ReadonlyMap<string, number> = new Map([
+  ['bashToolCall', 2],
+])
+
+/** The stand-in for each substitution of a template literal. It holds no shell word, so it ends a command. */
+const SUBSTITUTION = '\u0000'
+
+/** The words of a shell command line that end the arguments of a command: operators, and redirections. */
+const SHELL_COMMAND_END = /^(?:&&|\|\||[;|&<>()]|\d?>.*|<.*)$/
+
+/**
+ * Split a command line into the token sequences after each `leapmux` word, without its flags. A sequence ends at a shell
+ * operator, at a redirection, or at `SUBSTITUTION`, the stand-in for a template substitution, whose value the audit
+ * cannot know.
+ */
+export function leapmuxCommandsInShellLine(line: string): string[][] {
+  const words = line.split(/\s+/).flatMap(word => word.split(/(&&|\|\||[;|&()])/)).filter(word => word !== '')
+  const commands: string[][] = []
+  for (let index = 0; index < words.length; index++) {
+    if (words[index] !== 'leapmux')
+      continue
+    const tokens: string[] = []
+    for (let next = index + 1; next < words.length; next++) {
+      const word = words[next]!
+      if (word === SUBSTITUTION || SHELL_COMMAND_END.test(word))
+        break
+      // Skip a flag, as a runner call's array does: the command path is the words that are not flags.
+      if (!word.startsWith('-'))
+        tokens.push(word)
+    }
+    commands.push(tokens)
+  }
+  return commands
+}
+
+/** The text of a string or template literal, with `SUBSTITUTION` in place of each substitution. */
+function literalShellText(expr: ts.Expression): string | undefined {
+  const inner = unwrapExpression(expr)
+  if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner))
+    return inner.text
+  if (ts.isTemplateExpression(inner)) {
+    return [
+      inner.head.text,
+      ...inner.templateSpans.map(span => span.literal.text),
+    ].join(` ${SUBSTITUTION} `)
+  }
+  return undefined
+}
+
+/** Named helper functions that wrap a fixed CLI command. */
 const WRAPPER_COMMANDS: Record<string, string> = {
   startControlEventStream: 'events',
   cliAgentOpen: 'agent open',
@@ -37,10 +106,10 @@ const WRAPPER_COMMANDS: Record<string, string> = {
 }
 
 /**
- * Load all runnable leaf command paths from `leapmux commands --json`.
+ * Load all runnable command paths from `leapmux commands --json`.
  * The frontend test targets build the binary before the audit runs.
  */
-export function loadRunnableLeafCommands(repoRoot: string): string[] {
+export function loadRunnableCommands(repoRoot: string): string[] {
   const binName = process.platform === 'win32'
     ? 'leapmux.exe'
     : 'leapmux'
@@ -51,20 +120,10 @@ export function loadRunnableLeafCommands(repoRoot: string): string[] {
 
   const parsed = JSON.parse(raw) as { data?: { commands?: CLICommandNode[] }, commands?: CLICommandNode[] }
   const nodes = parsed.data?.commands ?? parsed.commands ?? []
-  const allPaths = new Set(nodes.map(n => n.path))
   return nodes
-    .filter(n => !n.group && !hasChildPath(n.path, allPaths))
+    .filter(n => !n.group || n.runs_without_subcommand)
     .map(n => n.path)
     .sort()
-}
-
-function hasChildPath(path: string, allPaths: ReadonlySet<string>): boolean {
-  const prefix = `${path} `
-  for (const candidate of allPaths) {
-    if (candidate.startsWith(prefix))
-      return true
-  }
-  return false
 }
 
 /** Recursively collect every `.spec.ts` file under `e2eDir`. */
@@ -108,12 +167,18 @@ function resolveStringValues(expr: ts.Expression, bindings: ReadonlyMap<string, 
   return []
 }
 
-/** Expand an array literal of CLI args into all possible concrete leading token sequences. */
+/**
+ * Expand an array literal of CLI args into all possible concrete leading token sequences, each after `commandPrefix`,
+ * the command path that the runner puts before the array.
+ */
 function expandArgTokenSequences(
   arrayExpr: ts.ArrayLiteralExpression,
   bindings: ReadonlyMap<string, readonly string[]>,
+  commandPrefix: readonly string[],
 ): string[][] {
-  let prefixes: string[][] = [[]]
+  let prefixes: string[][] = [
+    [...commandPrefix],
+  ]
   for (const elem of arrayExpr.elements) {
     if (ts.isSpreadElement(elem))
       break
@@ -131,7 +196,7 @@ function expandArgTokenSequences(
       }
     }
     prefixes = next
-    // Leaf command paths are at most 5 tokens deep (`daemon worker cross-worker-pins list`).
+    // Command paths are at most 5 tokens deep (`daemon worker cross-worker-pins list`).
     if (prefixes[0] && prefixes[0].length >= 5)
       break
   }
@@ -194,12 +259,12 @@ function collectLocalFunctionParamValues(sf: ts.SourceFile): Map<string, Map<str
 }
 
 /**
- * Extract all runnable leaf command paths invoked inside one TypeScript E2E spec file.
+ * Extract all runnable command paths invoked inside one TypeScript E2E spec file.
  */
 export function extractCoveredCommandsFromSource(
   sourceText: string,
   fileName: string,
-  knownLeafCommands: ReadonlySet<string>,
+  knownCommands: ReadonlySet<string>,
 ): Set<string> {
   const sf = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true)
   const fnParamValues = collectLocalFunctionParamValues(sf)
@@ -208,7 +273,7 @@ export function extractCoveredCommandsFromSource(
   const matchTokens = (tokens: readonly string[]) => {
     for (let len = tokens.length; len >= 1; len--) {
       const candidate = tokens.slice(0, len).join(' ')
-      if (knownLeafCommands.has(candidate)) {
+      if (knownCommands.has(candidate)) {
         covered.add(candidate)
         return
       }
@@ -270,13 +335,14 @@ export function extractCoveredCommandsFromSource(
       if (localArrays.size > 0) {
         const scanStmt = (n: ts.Node) => {
           if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
-            const argIdx = RUNNER_CALLS[n.expression.text]
-            if (argIdx !== undefined && n.arguments[argIdx]) {
-              const arg = unwrapExpression(n.arguments[argIdx])
+            const runner = RUNNER_CALLS.get(n.expression.text)
+            const argument = runner && n.arguments[runner.argIndex]
+            if (runner && argument) {
+              const arg = unwrapExpression(argument)
               if (ts.isIdentifier(arg)) {
                 const arr = localArrays.get(arg.text)
                 if (arr) {
-                  for (const seq of expandArgTokenSequences(arr, bindings))
+                  for (const seq of expandArgTokenSequences(arr, bindings, runner.commandPrefix))
                     matchTokens(seq)
                 }
               }
@@ -291,14 +357,25 @@ export function extractCoveredCommandsFromSource(
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       const callee = node.expression.text
       const wrapped = WRAPPER_COMMANDS[callee]
-      if (wrapped && knownLeafCommands.has(wrapped))
+      if (wrapped && knownCommands.has(wrapped))
         covered.add(wrapped)
 
-      const argIdx = RUNNER_CALLS[callee]
-      if (argIdx !== undefined && node.arguments[argIdx]) {
-        const arg = unwrapExpression(node.arguments[argIdx])
+      const shellIndex = SHELL_COMMAND_CALLS.get(callee)
+      const shellArgument = shellIndex === undefined
+        ? undefined
+        : node.arguments[shellIndex]
+      const shellLine = shellArgument && literalShellText(shellArgument)
+      if (shellLine !== undefined) {
+        for (const tokens of leapmuxCommandsInShellLine(shellLine))
+          matchTokens(tokens)
+      }
+
+      const runner = RUNNER_CALLS.get(callee)
+      const argument = runner && node.arguments[runner.argIndex]
+      if (runner && argument) {
+        const arg = unwrapExpression(argument)
         if (ts.isArrayLiteralExpression(arg)) {
-          for (const seq of expandArgTokenSequences(arg, bindings))
+          for (const seq of expandArgTokenSequences(arg, bindings, runner.commandPrefix))
             matchTokens(seq)
         }
       }
@@ -311,14 +388,14 @@ export function extractCoveredCommandsFromSource(
   return covered
 }
 
-/** Audit every E2E spec under `e2eDir` against all runnable leaf commands. */
+/** Audit every E2E spec under `e2eDir` against all runnable commands. */
 export function auditE2ECLICoverage(repoRoot: string, e2eDir: string): {
-  leafCommands: string[]
+  runnableCommands: string[]
   covered: Map<string, string[]>
   uncovered: string[]
 } {
-  const leafCommands = loadRunnableLeafCommands(repoRoot)
-  const knownSet = new Set(leafCommands)
+  const runnableCommands = loadRunnableCommands(repoRoot)
+  const knownSet = new Set(runnableCommands)
   const covered = new Map<string, string[]>()
 
   for (const specFile of listE2ESpecFiles(e2eDir)) {
@@ -332,6 +409,6 @@ export function auditE2ECLICoverage(repoRoot: string, e2eDir: string): {
     }
   }
 
-  const uncovered = leafCommands.filter(cmd => !covered.has(cmd))
-  return { leafCommands, covered, uncovered }
+  const uncovered = runnableCommands.filter(cmd => !covered.has(cmd))
+  return { runnableCommands, covered, uncovered }
 }

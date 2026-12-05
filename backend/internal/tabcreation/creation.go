@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"google.golang.org/protobuf/proto"
@@ -12,19 +13,42 @@ import (
 
 const MaxTabIDBytes = 128
 
+// ValidTabID reports whether id is a tab id that a creation may state: not
+// empty, at most MaxTabIDBytes, with only ASCII letters, digits, '_' and '-'.
+// Windows device names are refused on every platform.
+// A Worker path that joins a tab id into a file path checks it first, so an
+// id such as "../.." never reaches the file system.
+func ValidTabID(id string) bool {
+	if id == "" || len(id) > MaxTabIDBytes {
+		return false
+	}
+	for _, character := range []byte(id) {
+		if (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') && (character < '0' || character > '9') && character != '_' && character != '-' {
+			return false
+		}
+	}
+	upper := strings.ToUpper(id)
+	switch upper {
+	case "CON", "PRN", "AUX", "NUL":
+		return false
+	}
+	if len(upper) != 4 || upper[3] < '0' || upper[3] > '9' {
+		return true
+	}
+	return !strings.HasPrefix(upper, "COM") && !strings.HasPrefix(upper, "LPT")
+}
+
 // Validate checks the shared request boundary. Canonical layout and presentation
 // validation remains on the Hub's manager when it commits the creation.
 func Validate(creation *leapmuxv1.TabCreation, kind leapmuxv1.TabType) error {
-	if kind < leapmuxv1.TabType_TAB_TYPE_AGENT || kind > leapmuxv1.TabType_TAB_TYPE_IMAGE {
+	if kind < leapmuxv1.TabType_TAB_TYPE_AGENT || kind > leapmuxv1.TabType_TAB_TYPE_BROWSER {
 		return errors.New("the tab type cannot be created")
 	}
 	if creation == nil || creation.GetTabId() == "" || len(creation.GetTabId()) > MaxTabIDBytes {
 		return errors.New("a valid fresh tab ID is required")
 	}
-	for _, character := range []byte(creation.GetTabId()) {
-		if (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') && (character < '0' || character > '9') && character != '_' && character != '-' {
-			return errors.New("the tab ID must use ASCII letters, digits, underscores, or hyphens")
-		}
+	if !ValidTabID(creation.GetTabId()) {
+		return errors.New("the tab ID must be a portable path component using ASCII letters, digits, underscores, or hyphens")
 	}
 	placement := creation.GetPlacement()
 	if placement == nil || placement.GetWorkspaceId() == "" {

@@ -21,6 +21,8 @@ import (
 
 func TestListAvailableShellsDiscoversNushellAndElvish(t *testing.T) {
 	dir := t.TempDir()
+	// The PATH scan runs only without a configured list.
+	t.Setenv("LEAPMUX_SHELLS", "")
 	for _, name := range []string{"sh", "elvish", "nu", "unlisted-shell"} {
 		testutil.WriteExecutable(t, filepath.Join(dir, name), "#!/bin/sh\nexit 0\n")
 	}
@@ -41,6 +43,7 @@ func TestListAvailableShellsDiscoversNushellAndElvish(t *testing.T) {
 
 func TestListAvailableShellsDiscoversTheNushellAlias(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("LEAPMUX_SHELLS", "")
 	sh := filepath.Join(dir, "sh")
 	nu := filepath.Join(dir, "nu")
 	alias := filepath.Join(dir, "nushell")
@@ -62,6 +65,54 @@ func TestListAvailableShellsDiscoversTheNushellAlias(t *testing.T) {
 	shells, defaultShell = newShellsResolver()()
 	assert.Equal(t, alias, defaultShell)
 	assert.Equal(t, []string{alias, sh}, shells)
+}
+
+// LEAPMUX_SHELLS replaces the PATH scan: the Worker offers its default shell,
+// then each listed shell in its order. An absolute path stays as it is, a
+// command name resolves through PATH, and an empty entry, an unknown command,
+// and a repeat are left out.
+func TestListAvailableShellsOffersTheConfiguredShells(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"sh", "bash", "zsh", "fish"} {
+		testutil.WriteExecutable(t, filepath.Join(dir, name), "#!/bin/sh\nexit 0\n")
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("LEAPMUX_DEFAULT_SHELL", "/opt/shells/zsh")
+	t.Setenv("LEAPMUX_SHELLS", strings.Join([]string{"/opt/shells/zsh", "", "fish", "/bin/bash", "no-such-shell", "fish", "/bin/bash"}, string(os.PathListSeparator)))
+
+	shells, defaultShell := newShellsResolver()()
+
+	assert.Equal(t, "/opt/shells/zsh", defaultShell)
+	assert.Equal(t, []string{"/opt/shells/zsh", filepath.Join(dir, "fish"), "/bin/bash"}, shells,
+		"the PATH scan would add sh, bash and zsh of PATH")
+}
+
+// An empty LEAPMUX_SHELLS keeps the PATH scan.
+func TestListAvailableShellsScansPathWhenNoShellIsConfigured(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"sh", "bash"} {
+		testutil.WriteExecutable(t, filepath.Join(dir, name), "#!/bin/sh\nexit 0\n")
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("LEAPMUX_DEFAULT_SHELL", "sh")
+	t.Setenv("LEAPMUX_SHELLS", "")
+
+	shells, defaultShell := newShellsResolver()()
+
+	assert.Equal(t, filepath.Join(dir, "sh"), defaultShell)
+	assert.Equal(t, []string{filepath.Join(dir, "sh"), filepath.Join(dir, "bash")}, shells)
+}
+
+// A list whose entries all fail leaves the default shell alone.
+func TestListAvailableShellsKeepsTheDefaultWhenNoConfiguredShellResolves(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("LEAPMUX_DEFAULT_SHELL", "/bin/sh")
+	t.Setenv("LEAPMUX_SHELLS", "no-such-shell")
+
+	shells, defaultShell := newShellsResolver()()
+
+	assert.Equal(t, "/bin/sh", defaultShell)
+	assert.Equal(t, []string{"/bin/sh"}, shells)
 }
 
 func TestStartRunsNushellAndElvishInteractively(t *testing.T) {

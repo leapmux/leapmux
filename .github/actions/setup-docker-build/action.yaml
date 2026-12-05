@@ -2,7 +2,7 @@ name: Setup Docker build
 description: Prepare the native Docker builder and cache inputs.
 inputs:
   variant:
-    description: The alpine or ubuntu image variant.
+    description: The alpine, ubuntu, alpine-browser, or ubuntu-browser image variant.
     required: true
   arch:
     description: The amd64 or arm64 native architecture.
@@ -35,6 +35,9 @@ outputs:
   build-args:
     description: The complete Docker build arguments.
     value: ${{ steps.plan.outputs.build-args }}
+  target:
+    description: The Dockerfile stage that the variant's image is, runtime or runtime-browser.
+    value: ${{ steps.plan.outputs.target }}
 runs:
   using: composite
   steps:
@@ -45,9 +48,9 @@ runs:
         VARIANT: ${{ inputs.variant }}
       run: |
         case "$VARIANT" in
-          alpine|ubuntu) ;;
+          alpine|ubuntu|alpine-browser|ubuntu-browser) ;;
           *)
-            echo "::error::variant must be alpine or ubuntu, got '$VARIANT'" >&2
+            echo "::error::variant must be alpine, ubuntu, alpine-browser, or ubuntu-browser, got '$VARIANT'" >&2
             exit 1
             ;;
         esac
@@ -107,7 +110,13 @@ runs:
         SAVE_CACHES: ${{ inputs.save-caches }}
         VARIANT: ${{ inputs.variant }}
       run: |
-        if [ "$VARIANT" = "alpine" ]; then
+        # A -browser variant is the runtime-browser stage on top of its base
+        # variant's image.
+        case "$VARIANT" in
+          *-browser) target=runtime-browser ;;
+          *) target=runtime ;;
+        esac
+        if [ "${VARIANT%-browser}" = "alpine" ]; then
           base_image="$ALPINE_IMAGE"
         else
           base_image="$UBUNTU_IMAGE"
@@ -136,6 +145,7 @@ runs:
         key="$(node scripts/cache-snapshot.mjs key --kind docker-go --hash "$hash" --week "$week")"
         {
           echo "writes-shared=$writes_shared"
+          echo "target=$target"
           echo "key=$key"
           echo "restore-prefix=${prefix}"
           echo "cache-path=$cache_path"

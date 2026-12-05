@@ -410,3 +410,11 @@ func TestWorkerSetupScope(t *testing.T) {
 	}
 	assert.True(t, authscope.DefaultGrant(authscope.ScopeSet{}).IsEmpty())
 }
+
+func TestDelegationCeilingReadsAndDrivesBrowsersButNeverControlsThem(t *testing.T) {
+	ceiling := authscope.DelegationCeiling()
+	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ))
+	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE))
+	assert.False(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_CONTROL),
+		"an agent must never act as the user in a browser tab")
+}

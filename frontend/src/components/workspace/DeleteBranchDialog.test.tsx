@@ -72,6 +72,20 @@ function makeFileTab(id: string): Tab {
   } as Tab
 }
 
+function makeBrowserTab(id: string): Tab {
+  return {
+    type: TabType.BROWSER,
+    id,
+    tileId: 'tile-1',
+    position: '0',
+    workerId: 'w1',
+    workingDir: '/repo',
+    url: 'http://localhost:5173/',
+    ownerTabId: '',
+    boundAgentId: '',
+  } as Tab
+}
+
 // The close hand-off. It reports the outcome itself (see
 // closeWorktreeTabsAndReport in useTabOperations), so the dialog neither
 // awaits it nor reads a summary from it -- these tests assert WHAT the dialog
@@ -677,6 +691,34 @@ describe('DeleteBranchDialog', () => {
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
   })
 
+  // Every Browser tab of the group is counted, and the count reads as closed
+  // viewers: a browser session holds no process of the branch.
+  it('worktree variant counts the group\'s browser tabs', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+      makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
+    )
+    renderDialog({
+      tabs: [
+        makeAgentTab('a1'),
+        makeBrowserTab('b1'),
+        makeBrowserTab('b2'),
+      ],
+    })
+    await waitFor(() => expect(screen.getByText('1 agent will be stopped, 2 browsers will be closed.')).toBeInTheDocument())
+  })
+
+  it('worktree variant counts a lone browser tab in the singular', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+      makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
+    )
+    renderDialog({
+      tabs: [
+        makeBrowserTab('b1'),
+      ],
+    })
+    await waitFor(() => expect(screen.getByText('1 browser will be closed.')).toBeInTheDocument())
+  })
+
   it('non-worktree variant: Delete disabled until switch-to is chosen', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
     renderDialog()
@@ -1260,6 +1302,21 @@ describe('DeleteBranchDialog', () => {
     })
     await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
     expect(screen.getByText('1 agent and 1 terminal will keep running.')).toBeInTheDocument()
+  })
+
+  // An in-place delete closes no tab, so a Browser tab stays open and is not
+  // counted as closed.
+  it('non-worktree variant leaves the browser tabs out of the count', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
+    renderDialog({
+      tabs: [
+        makeAgentTab('a1'),
+        makeBrowserTab('b1'),
+      ],
+    })
+    await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
+    expect(screen.getByText('1 agent will keep running.')).toBeInTheDocument()
+    expect(screen.queryByText(/browser/)).toBeNull()
   })
 
   it('calls a non-worktree checkout a branch, not a worktree', async () => {

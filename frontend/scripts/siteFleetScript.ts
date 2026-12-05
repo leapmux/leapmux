@@ -3,7 +3,7 @@
  * fleet clip, the turns of the main workspace's tabs, and the mock model rules that answer them.
  */
 
-import type { MockModelRule } from '../tests/e2e/helpers/mockModelScript'
+import type { MockModelMatcher, MockModelRule } from '../tests/e2e/helpers/mockModelScript'
 import type { FixtureRepos } from './siteFixtures'
 import { join } from 'node:path'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
@@ -13,6 +13,7 @@ import { CLAUDE_SUMMARIZER_PATTERN } from '../tests/e2e/helpers/manualCompaction
 import { readScenarioStatus } from '../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID, describeScenarioStatus, lastUserText } from '../tests/e2e/helpers/mockModelScript'
 import { bashToolCall, editToolCall, readToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
+import { SAVE_BUTTON_SOURCE, SETTINGS_PAGE_PATH } from './siteBrowserPage'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET } from './siteFixtures'
 
 /**
@@ -232,6 +233,191 @@ export function workspaceTabRules(): MockModelRule[] {
         toolCalls: [
           bashToolCall(AgentProvider.ANTIGRAVITY_CLI, antigravity.callId, antigravity.command),
         ],
+      },
+    },
+  ]
+}
+
+/** The part of BROWSER_TAB_TURN's prompt after its URL. The rules match it, because the URL differs in each run. */
+const BROWSER_TAB_PROMPT_TAIL = 'in a browser tab, and check that Save keeps the billing email.'
+
+/**
+ * The turn of the Browser tab screenshots. The agent opens the settings page of the billing app
+ * with `leapmux browser open`, so it owns the new Browser tab and controls it, and reads the page
+ * with a snapshot. The page server chooses its port at run time, so the prompt states the URL,
+ * and the rule copies the port from there.
+ */
+export const BROWSER_TAB_TURN = {
+  prompt: (url: string) => `Open ${url} ${BROWSER_TAB_PROMPT_TAIL}`,
+  callId: 'call_browser_open',
+  answer: 'The settings page is open in the browser tab beside this one. The billing email is `billing@acme.dev`, and the Save button is in the save bar at the bottom of the page.',
+  marker: 'in the save bar at the bottom of the page',
+} as const
+
+/**
+ * The turn of the approval banner screenshot, after BROWSER_TAB_TURN. The Worker asks first (the agent policy Ask), so
+ * the agent's next browser command, a snapshot, waits until the user answers in the Browser tab.
+ */
+export const BROWSER_APPROVAL_TURN = {
+  prompt: 'Read the settings form again before you change the billing email.',
+  callId: 'call_browser_reread',
+  answer: 'The form still shows `billing@acme.dev` as the billing email, so I can change it now.',
+  marker: 'so I can change it now',
+} as const
+
+const SAVE_BUTTON_LOCATION = `${SAVE_BUTTON_SOURCE.file}:${SAVE_BUTTON_SOURCE.line}`
+
+const UPDATED_BILLING_EMAIL = 'accounts@acme.dev'
+const BROWSER_WORKFLOW_PROMPT_START = 'Split this tile to the right and open'
+const BROWSER_WORKFLOW_PROMPT_END = 'in the new tile. Then change the billing email to'
+
+export const BROWSER_WORKFLOW_TURN = {
+  prompt: (url: string) => `${BROWSER_WORKFLOW_PROMPT_START} ${url} ${BROWSER_WORKFLOW_PROMPT_END} ${UPDATED_BILLING_EMAIL}.`,
+  openCallId: 'call_browser_open_in_right_tile',
+  fillCallId: 'call_browser_fill_billing_email',
+  snapshotCallId: 'call_browser_verify_billing_email',
+  answer: `The browser is beside our chat. The snapshot shows \`${UPDATED_BILLING_EMAIL}\` in the Billing email field. The form is ready to save.`,
+  marker: 'The form is ready to save.',
+} as const
+
+export const BROWSER_PICK_TURN = {
+  note: 'Save does nothing after I change the billing email. Why?',
+  readCallId: 'call_browser_read_billing_form',
+  answer: 'Save reloads the page with the original billing email. The form uses the default GET request, and the email field has no name, so the request omits the new address. Add a submit handler that sends the new email to a billing update API.',
+  marker: 'sends the new email to a billing update API',
+} as const
+
+/**
+ * Match the pick and approval before the page-opening turn. Later requests
+ * include the page-opening turn in their history. Each tool result rule
+ * precedes the rule for the prompt that started the tool call.
+ */
+export function browserTabRules(): MockModelRule[] {
+  const tail = escapeRegExp(BROWSER_TAB_PROMPT_TAIL)
+  const approvalPrompt = escapeRegExp(BROWSER_APPROVAL_TURN.prompt)
+  const workflowPrompt = [
+    escapeRegExp(BROWSER_WORKFLOW_PROMPT_START),
+    escapeRegExp(BROWSER_WORKFLOW_PROMPT_END),
+    escapeRegExp(UPDATED_BILLING_EMAIL),
+  ]
+  // The user can type the URL as text or the composer can turn it into a link.
+  const captures = { port: String.raw`localhost:(\d+)${escapeRegExp(SETTINGS_PAGE_PATH)}` }
+  const pickPrompt = [
+    escapeRegExp(BROWSER_PICK_TURN.note),
+    '```leapmux-browser-pick',
+    escapeRegExp(SAVE_BUTTON_LOCATION),
+  ]
+  const toolResult = (prompt: string[], callId: string, ...evidence: string[]): MockModelMatcher => ({
+    userHistory: prompt,
+    lastMessage: {
+      role: 'user',
+      text: [callId, ...evidence].map(escapeRegExp),
+    },
+  })
+  return [
+    {
+      name: 'browser-pick-reply',
+      when: toolResult(pickPrompt, BROWSER_PICK_TURN.readCallId, '<form id="billing" novalidate>', '<input id="email" type="email" value="billing@acme.dev">'),
+      respond: {
+        text: BROWSER_PICK_TURN.answer,
+        delayMs: 450,
+        stream: { chunkChars: 9, delayMs: 105 },
+        usage: { inputTokens: 5400, outputTokens: 52, contextWindow: 200000 },
+      },
+    },
+    {
+      name: 'browser-pick-read-source',
+      when: { user: pickPrompt },
+      respond: {
+        reasoning: 'The pick identifies the Save button. I’ll read the form and the email field in the page source to see what Save submits.',
+        delayMs: 1000,
+        stream: { chunkChars: 10, delayMs: 100 },
+        toolCalls: [
+          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_PICK_TURN.readCallId, `rg -n '<form|id="email"|type="submit"' settings.html`),
+        ],
+      },
+    },
+    {
+      name: 'browser-approval-result',
+      when: toolResult([approvalPrompt], BROWSER_APPROVAL_TURN.callId),
+      respond: { text: BROWSER_APPROVAL_TURN.answer },
+    },
+    {
+      name: 'browser-approval-read',
+      when: {
+        user: approvalPrompt,
+      },
+      respond: {
+        text: 'I will read the form again.',
+        toolCalls: [
+          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_APPROVAL_TURN.callId, 'leapmux browser snapshot -i'),
+        ],
+      },
+    },
+    {
+      name: 'browser-workflow-result',
+      when: toolResult(workflowPrompt, BROWSER_WORKFLOW_TURN.snapshotCallId, UPDATED_BILLING_EMAIL),
+      respond: { text: BROWSER_WORKFLOW_TURN.answer },
+    },
+    {
+      name: 'browser-workflow-snapshot',
+      when: toolResult(workflowPrompt, BROWSER_WORKFLOW_TURN.fillCallId),
+      respond: {
+        delayMs: 1100,
+        reasoning: 'I’ll take a snapshot to verify the email field and see what the form shows before saving.',
+        stream: { chunkChars: 10, delayMs: 95 },
+        toolCalls: [
+          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_WORKFLOW_TURN.snapshotCallId, 'leapmux browser snapshot -i'),
+        ],
+      },
+    },
+    {
+      name: 'browser-workflow-fill',
+      when: toolResult(workflowPrompt, BROWSER_WORKFLOW_TURN.openCallId, 'opened a new browser tab'),
+      respond: {
+        delayMs: 1200,
+        reasoning: 'The billing page is in the right tile. I’ll update its email field and leave the form open for review.',
+        stream: { chunkChars: 10, delayMs: 95 },
+        toolCalls: [
+          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_WORKFLOW_TURN.fillCallId, `leapmux browser fill css=#email ${UPDATED_BILLING_EMAIL}`),
+        ],
+      },
+    },
+    {
+      name: 'browser-workflow-open',
+      when: { user: workflowPrompt },
+      respond: {
+        text: 'I’ll split this tile and open the billing page on the right.',
+        delayMs: 550,
+        toolCalls: [
+          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_WORKFLOW_TURN.openCallId, [
+            'right_tile=$(leapmux tile split self -q)',
+            `leapmux browser open --tile "$right_tile" http://localhost:{{port}}${SETTINGS_PAGE_PATH}`,
+            'leapmux browser viewport 520x660 --scale 2',
+          ].join(' && ')),
+        ],
+        captures,
+      },
+    },
+    {
+      name: 'browser-tab-open-result',
+      when: toolResult([tail], BROWSER_TAB_TURN.callId),
+      respond: { text: BROWSER_TAB_TURN.answer },
+    },
+    {
+      name: 'browser-tab-open',
+      when: {
+        user: tail,
+      },
+      respond: {
+        text: 'I will open the settings page in a browser tab beside this one, and read its form.',
+        toolCalls: [
+          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_TAB_TURN.callId, `leapmux browser open http://localhost:{{port}}${SETTINGS_PAGE_PATH} && leapmux browser snapshot -i`),
+        ],
+        // The port of the prompt's URL, which the page server chose. The composer sends the URL as Markdown: a typed
+        // URL as `http\://…`, because the GFM autolink rule escapes its colon, and a parsed one as a link. The port
+        // and the path read the same in each form.
+        captures: { port: String.raw`localhost:(\d+)${escapeRegExp(SETTINGS_PAGE_PATH)}` },
       },
     },
   ]

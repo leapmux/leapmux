@@ -1,0 +1,20 @@
+<!doctype html>
+<title>vue</title>
+<form class="settings">
+  <button id="save" type="submit">Save settings</button>
+  <section class="host"><p class="writer"><a id="written" href="#written">Written here</a></p></section>
+</form>
+<script>
+// Vue's development build keeps the vnode on the element. ctx is the
+// component that wrote the element; __vueParentComponent names the host of
+// a slot instead.
+const settings = { __file: '%WORKING_DIR%/src/Settings.vue', __name: 'Settings' }
+const writer = { __file: '%WORKING_DIR%/src/Writer.vue', __name: null }
+const host = { __file: '%WORKING_DIR%/src/Host.vue', __name: 'Host' }
+const save = document.getElementById('save')
+save.__vnode = { ctx: { type: settings }, props: { __v_inspector: 'src/Settings.vue:4:5' } }
+const written = document.getElementById('written')
+written.__vnode = { ctx: { type: writer }, props: { __v_inspector: 'src/Writer.vue:3:5' } }
+written.__vueParentComponent = { type: host }
+document.title = 'vue ready'
+</script>

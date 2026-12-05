@@ -4,6 +4,8 @@ import type { AppShellDialogStates } from './AppShellDialogs'
 import type { TabBusyProbe } from './tabBusyProbe'
 import type { AgentCreationSubmission, TerminalCreationSubmission } from './useTabCreation'
 import type { useTabOperations } from './useTabOperations'
+import type { NewBrowserTabChoice, NewBrowserTabDialogProps } from '~/components/browser/NewBrowserTabDialog'
+import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
@@ -11,8 +13,10 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentInfoSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { GitMode } from '~/hooks/useGitModeState'
 import { repoKey } from '~/stores/repoGit'
@@ -131,6 +135,27 @@ vi.mock('~/components/workspace/ChangeBranchDialog', () => ({
   ),
 }))
 
+// This stub states what the shell hands the New browser tab dialog, and
+// answers through the same two callbacks as the real form. `mounts` counts
+// each mount, so a case can see the keyed <Show> remount the dialog.
+const newBrowserTabDialog = vi.hoisted(() => ({
+  mounts: 0,
+  choice: undefined as undefined | NewBrowserTabChoice,
+}))
+vi.mock('~/components/browser/NewBrowserTabDialog', () => ({
+  NewBrowserTabDialog: (props: NewBrowserTabDialogProps) => {
+    newBrowserTabDialog.mounts += 1
+    return (
+      <>
+        <div data-testid="new-browser-initial">{props.initialWorkerId}</div>
+        <div data-testid="new-browser-workers">{props.workers().map(w => w.id).join(',')}</div>
+        <button type="button" data-testid="new-browser-open" onClick={() => props.onOpen(newBrowserTabDialog.choice!)}>open</button>
+        <button type="button" data-testid="new-browser-close" onClick={() => props.onClose()}>close</button>
+      </>
+    )
+  },
+}))
+
 function makeTab(): Tab {
   return {
     type: TabType.AGENT,
@@ -157,6 +182,7 @@ function makeDialogs(): AppShellDialogStates {
     confirmDeleteSection: createDialogState(),
     lastTabConfirm: createUpdatableDialogState(),
     busyTabConfirm: createDialogState(),
+    newBrowserTab: createDialogState(),
     keyPinConfirm: createDialogState(),
     changeBranch: createDialogState(),
     deleteBranch: createDialogState(),
@@ -166,12 +192,19 @@ function makeDialogs(): AppShellDialogStates {
 
 function renderDialogs(
   activeWorkspace: () => { id: string } | null = () => null,
-  opts: { placementTileId?: string, mutatable?: boolean, readyWorkspaceIds?: string[] } = {},
+  opts: {
+    placementTileId?: string
+    mutatable?: boolean
+    readyWorkspaceIds?: string[]
+    /** The shell's live Worker registry; absent, as in an isolated test, by default. */
+    workerRegistry?: WorkerRegistry
+  } = {},
 ) {
   const dialogs = makeDialogs()
   const onBranchChanged = vi.fn()
   const creation = {
     acceptsEarlyMetadata: () => false,
+    capturePayloadOpenOrigin: vi.fn(),
     openAgent: vi.fn(async () => true),
     openTerminal: vi.fn(async () => true),
     registerPayload: vi.fn(async () => true),
@@ -209,7 +242,11 @@ function renderDialogs(
   // other dialog's props stay unread. The alternative constructs eight
   // operational stores (agentOps / termOps / view / metadata / …) that the
   // closed dialogs never ask for.
-  const tabOps = { closeWorktreeTabsAndReport: closeWorktreeTabs } satisfies Pick<ReturnType<typeof useTabOperations>, 'closeWorktreeTabsAndReport'>
+  const openBrowserFromDialog = vi.fn()
+  const tabOps = {
+    closeWorktreeTabsAndReport: closeWorktreeTabs,
+    openBrowserFromDialog,
+  } satisfies Pick<ReturnType<typeof useTabOperations>, 'closeWorktreeTabsAndReport' | 'openBrowserFromDialog'>
   const repoGitStore = createRepoGitStore()
   const props = {
     creation,
@@ -232,12 +269,17 @@ function renderDialogs(
       gitToplevel: '/repo',
     }),
   } satisfies Partial<ComponentProps<typeof AppShellDialogs>>
-  render(() => <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} />)
+  const dialogsTree = () => <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} />
+  const registry = opts.workerRegistry
+  render(() => registry
+    ? <WorkerRegistryProvider registry={registry}>{dialogsTree()}</WorkerRegistryProvider>
+    : dialogsTree())
   return {
     creation,
     dialogs,
     onBranchChanged,
     closeWorktreeTabs,
+    openBrowserFromDialog,
     placementTileId,
     firstLeafIdFor,
   }
@@ -846,5 +888,95 @@ describe('AppShellDialogs section and bulk confirms', () => {
 
     expect(await screen.findByText(/Delete "Reviews"\? Its workspaces move to In progress\./))
       .toBeInTheDocument()
+  })
+})
+
+describe('AppShellDialogs new browser tab', () => {
+  beforeEach(() => {
+    newBrowserTabDialog.mounts = 0
+    newBrowserTabDialog.choice = undefined
+  })
+
+  function registryOf(workers: Array<{ id: string, online: boolean }>): WorkerRegistry {
+    return {
+      workers: () => workers.map(w => create(WorkerSchema, w)),
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn().mockResolvedValue(undefined),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+  }
+
+  const origin = {
+    workspaceId: 'ws',
+    isCurrent: () => true,
+    registerPayload: vi.fn(),
+  }
+
+  it('renders nothing until the dialog opens', () => {
+    renderDialogs()
+    expect(screen.queryByTestId('new-browser-initial')).toBeNull()
+    expect(newBrowserTabDialog.mounts).toBe(0)
+  })
+
+  // The dialog's answer goes back WITH the state that opened it: the target's
+  // working directory applies on the target's Worker only, and only the shell
+  // knows the target.
+  it('opens the chosen tab with the state that opened the dialog', async () => {
+    const { dialogs, openBrowserFromDialog } = renderDialogs()
+    const state = { hostWorkerId: 'w2', workingDir: '/srv/repo', origin }
+    dialogs.newBrowserTab.open(state)
+    expect(await screen.findByTestId('new-browser-initial')).toHaveTextContent('w2')
+
+    const choice = {
+      hostWorkerId: 'w1',
+      networkWorkerId: 'w2',
+      url: 'http://localhost:5173/',
+      profile: 'work',
+    }
+    newBrowserTabDialog.choice = choice
+    fireEvent.click(screen.getByTestId('new-browser-open'))
+    expect(openBrowserFromDialog).toHaveBeenCalledExactlyOnceWith(state, choice)
+  })
+
+  it('closes the dialog from its own close', async () => {
+    const { dialogs, openBrowserFromDialog } = renderDialogs()
+    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
+    fireEvent.click(await screen.findByTestId('new-browser-close'))
+    expect(dialogs.newBrowserTab.value()).toBeNull()
+    await waitFor(() => expect(screen.queryByTestId('new-browser-initial')).toBeNull())
+    expect(openBrowserFromDialog).not.toHaveBeenCalled()
+  })
+
+  // Read once by the dialog, so another target must remount it instead of
+  // moving the choice under the user.
+  it('remounts the dialog for another target', async () => {
+    const { dialogs } = renderDialogs()
+    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
+    await screen.findByTestId('new-browser-initial')
+    dialogs.newBrowserTab.open({ hostWorkerId: 'w2', workingDir: '/srv/repo', origin })
+    await waitFor(() => expect(screen.getByTestId('new-browser-initial')).toHaveTextContent('w2'))
+    expect(newBrowserTabDialog.mounts).toBe(2)
+  })
+
+  // An offline Worker can neither run the browser nor carry its network.
+  it('offers the online Workers of the registry only', async () => {
+    const { dialogs } = renderDialogs(() => null, {
+      workerRegistry: registryOf([
+        { id: 'w1', online: true },
+        { id: 'w2', online: false },
+        { id: 'w3', online: true },
+      ]),
+    })
+    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
+    expect(await screen.findByTestId('new-browser-workers')).toHaveTextContent('w1,w3')
+  })
+
+  it('offers no Worker without a registry', async () => {
+    const { dialogs } = renderDialogs()
+    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
+    expect(await screen.findByTestId('new-browser-workers')).toBeEmptyDOMElement()
   })
 })

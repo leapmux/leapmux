@@ -353,7 +353,7 @@ CREATE TABLE workspace_tab_owned (
     user_id      TEXT COLLATE "C" NOT NULL,
     workspace_id TEXT COLLATE "C" NOT NULL,
     -- A TabType ordinal.
-    tab_type     INTEGER NOT NULL CHECK (tab_type BETWEEN 1 AND 4),
+    tab_type     INTEGER NOT NULL CHECK (tab_type BETWEEN 1 AND 5),
     tab_id       TEXT COLLATE "C" NOT NULL,
     worker_id    TEXT COLLATE "C" NOT NULL,
     tile_id      TEXT COLLATE "C" NOT NULL,

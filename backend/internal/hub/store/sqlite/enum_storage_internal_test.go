@@ -38,7 +38,7 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 		{
 			column: "workspace_tab_owned.tab_type",
 			valid:  int32(leapmuxv1.TabType_TAB_TYPE_AGENT),
-			last:   int32(leapmuxv1.TabType_TAB_TYPE_IMAGE),
+			last:   int32(leapmuxv1.TabType_TAB_TYPE_BROWSER),
 			insert: func(value any) error {
 				_, err := db.ExecContext(ctx,
 					`INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)

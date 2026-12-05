@@ -99,21 +99,29 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 //
 // A steer carries text only: the inbox takes uploaded attachment references,
 // not the inline data that session/send carries. Text attachments inline into
-// the text, as a send inlines them, and anything else goes in the next turn.
+// the text, as a send inlines them. Each image goes to a file under
+// .leapmux/tmp, and the text states its path (providerkit.PlanSteerImages).
+// Anything else goes in the next turn.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	content, attachments := request.Content, request.Attachments
+	images, others, err := providerkit.PlanSteerImages(a.workingDir, agent.ClassifyAttachments(request.Attachments))
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
 	var blocks []string
-	for _, attachment := range agent.ClassifyAttachments(attachments) {
+	for _, attachment := range others {
 		if attachment.Kind != contracts.AttachmentMediaKindText {
-			return agent.NativeInputReceipt{}, fmt.Errorf("%w: a ZCode steer carries text only, so %q goes in the next turn",
+			return agent.NativeInputReceipt{}, fmt.Errorf("%w: a ZCode steer carries text and images only, so %q goes in the next turn",
 				agent.ErrSteeringUnsupported, attachment.Filename)
 		}
 		blocks = append(blocks, providerkit.BuildInlineTextAttachmentBlock(attachment))
 	}
-	text := zcodeJoinPrompt(content, blocks)
+	text := zcodeJoinPrompt(images.Text(request.Content), blocks)
 	if len(text) > zcodeSteerInputMaxBytes {
 		return agent.NativeInputReceipt{}, fmt.Errorf("%w: the input is %d bytes, and ZCode steers at most %d, so it goes in the next turn",
 			agent.ErrSteeringUnsupported, len(text), zcodeSteerInputMaxBytes)
+	}
+	if err := images.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
 	}
 
 	a.steerMu.Lock()

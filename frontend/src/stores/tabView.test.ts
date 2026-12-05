@@ -397,6 +397,47 @@ describe('tabView', () => {
     })
   })
 
+  it('copies every browser metadata field onto the assembled tab', () => {
+    withTestBridge((harness) => {
+      createRoot((dispose) => {
+        const { view, metadata } = mountView()
+        emitAddTab({
+          type: TabType.BROWSER,
+          id: 'b1',
+          tileId: harness.rootTileId,
+          position: 'M',
+          workerId: 'wkr-1',
+        })
+
+        const unhydrated = view.getBrowserTab('b1')!
+        expect(unhydrated.type).toBe(TabType.BROWSER)
+        expect(unhydrated.url).toBe('')
+        expect(unhydrated.ownerTabId).toBe('')
+        expect(unhydrated.boundAgentId).toBe('')
+        expect(unhydrated.networkWorkerId).toBe('')
+
+        metadata.patch('b1', {
+          workingDir: '/repo',
+          browserUrl: 'http://localhost:5173/settings',
+          browserOwnerTabId: 'agent-1',
+          browserBoundAgentId: 'agent-2',
+          browserNetworkWorkerId: 'wkr-route',
+        })
+
+        const tab = view.getBrowserTab('b1')!
+        expect(tab.id).toBe('b1')
+        expect(tab.workspaceId).toBe(harness.workspaceId)
+        expect(tab.workerId).toBe('wkr-1')
+        expect(tab.workingDir).toBe('/repo')
+        expect(tab.url).toBe('http://localhost:5173/settings')
+        expect(tab.ownerTabId).toBe('agent-1')
+        expect(tab.boundAgentId).toBe('agent-2')
+        expect(tab.networkWorkerId).toBe('wkr-route')
+        dispose()
+      })
+    })
+  })
+
   // A tab whose tile is not in the projection yet must stay put rather than
   // blink out. The hub now orders a split's frames so this cannot happen for
   // the routine case, but a tile tombstoned by another client mid-flight, or
@@ -1651,14 +1692,32 @@ describe('tabView', () => {
             tileId: harness.rootTileId,
             position: 'c',
           })
+          emitAddTab({
+            type: TabType.IMAGE,
+            id: 'i1',
+            tileId: harness.rootTileId,
+            position: 'd',
+          })
+          emitAddTab({
+            type: TabType.BROWSER,
+            id: 'b1',
+            tileId: harness.rootTileId,
+            position: 'e',
+          })
 
           expect(view.getAgentTab('a1')?.type).toBe(TabType.AGENT)
           expect(view.getTerminalTab('t1')?.type).toBe(TabType.TERMINAL)
+          // The view assembles a FILE tab through its own case.
           expect(view.getFileTab('f1')?.type).toBe(TabType.FILE)
+          expect(view.getImageTab('i1')?.type).toBe(TabType.IMAGE)
+          expect(view.getBrowserTab('b1')?.type).toBe(TabType.BROWSER)
 
           expect(view.getFileTab('a1'), 'an agent id is not a file tab').toBeUndefined()
           expect(view.getAgentTab('f1'), 'a file id is not an agent tab').toBeUndefined()
           expect(view.getTerminalTab('f1'), 'a file id is not a terminal tab').toBeUndefined()
+          expect(view.getFileTab('b1'), 'a browser id is not a file tab').toBeUndefined()
+          expect(view.getBrowserTab('f1'), 'a file id is not a browser tab').toBeUndefined()
+          expect(view.getBrowserTab('i1'), 'an image id is not a browser tab').toBeUndefined()
           dispose()
         })
       })

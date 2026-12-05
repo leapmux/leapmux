@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "browser-activity.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "maxEntries"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "maxEntries": { "type": "integer", "minimum": 50, "maximum": 1000 }
+  }
+}

@@ -199,6 +199,21 @@ interface TerminalBadgeDeps {
    * where the user goes to reach the panel, so the badge belongs there.
    */
   detachedOwnerOf?: (terminalId: string) => string | undefined
+  /**
+   * Bring the tab with this id on screen, as a click on it in the sidebar
+   * does. A click on a terminal's desktop notification reveals the tab that
+   * holds the terminal's badge. A tab that is gone by then is not revealed.
+   */
+  revealTabById?: (tabId: string) => void
+}
+
+/**
+ * The tab that stands for a terminal: a tab in the directory for a quake
+ * terminal, the terminal itself otherwise. See `detachedOwnerOf` for why the
+ * quake terminal's own row is the wrong target.
+ */
+function terminalBadgeTabId(terminalId: string, deps: TerminalBadgeDeps): string {
+  return deps.detachedOwnerOf?.(terminalId) ?? terminalId
 }
 
 /**
@@ -209,12 +224,8 @@ interface TerminalBadgeDeps {
  */
 function badgeTerminalIfNotOnScreen(terminalId: string, deps: TerminalBadgeDeps): boolean {
   const active = isWorkspaceActiveTerminal(terminalId, deps.selection, deps.getActiveWorkspaceId, deps.view, deps.isDetachedOnScreen)
-  if (!active) {
-    // A tab in the directory for a quake terminal, the terminal itself
-    // otherwise. See `detachedOwnerOf` for why its own row is the wrong target.
-    const badgeTabId = deps.detachedOwnerOf?.(terminalId) ?? terminalId
-    deps.metadata.patch(badgeTabId, { hasNotification: true })
-  }
+  if (!active)
+    deps.metadata.patch(terminalBadgeTabId(terminalId, deps), { hasNotification: true })
   return active
 }
 
@@ -223,7 +234,12 @@ export function handleTerminalBell(terminalId: string, deps: TerminalBadgeDeps):
   badgeTerminalIfNotOnScreen(terminalId, deps)
 }
 
-/** NOTIFY-class OSC notification: badge + optional OS notification when not focused. */
+/**
+ * NOTIFY-class OSC notification: badge + optional OS notification when not
+ * focused. A click on the OS notification reveals the tab that holds the
+ * badge, which it resolves at the click: a quake terminal's directory may have
+ * another tab by then.
+ */
 export function handleTerminalNotification(
   terminalId: string,
   value: TerminalNotification,
@@ -234,7 +250,17 @@ export function handleTerminalNotification(
     return
   const title = value.title || 'Terminal'
   const body = value.body || ''
-  notifyOs({ title, body, tag: terminalId })
+  const reveal = deps.revealTabById
+  notifyOs({
+    title,
+    body,
+    tag: terminalId,
+    ...(reveal
+      ? {
+          open: () => reveal(terminalBadgeTabId(terminalId, deps)),
+        }
+      : {}),
+  })
 }
 
 /**

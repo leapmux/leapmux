@@ -7,7 +7,9 @@
 // (internal/hub/workermgr.Conn). All face the same hazard -- a synchronous
 // write under shared infrastructure turns one slow peer into a stall of every
 // multiplexed producer behind it -- and all recover the same way: queue,
-// drain from one owner, disconnect (or park) when the peer cannot keep up.
+// drain from one owner, and act when the peer cannot keep up. The Hub's two
+// close the channel that holds the most and disconnect only when no channel
+// is to blame; the worker's parks.
 //
 // Two drain modes share one queue:
 //
@@ -25,8 +27,10 @@
 //
 // Delivery classes (three deliberate APIs, not one "must"):
 //
-//   - Enqueue / EnqueueWait: data path. Over budget disconnects (Enqueue) or
-//     parks (EnqueueWait). Ordered ciphertext has no resync for a hole.
+//   - Enqueue / EnqueueWait: data path. Over budget, Enqueue sheds the lane
+//     that holds the most (see lane.go) and disconnects only when that lane
+//     is the connection lane; EnqueueWait parks. Ordered ciphertext has no
+//     resync for a hole, which is why a shed lane is closed, never resumed.
 //   - TryEnqueue: best-effort, never blocks, never tears down.
 //   - TryEnqueueControl: reserved-budget TRY-enqueue. Data paths leave
 //     ControlReserve free so a saturated bulk burst cannot starve tiny
@@ -94,8 +98,8 @@ type Config[T any] struct {
 	// are still counted in the pool's total -- they are real memory -- but the
 	// pool can never REFUSE them.
 	//
-	// Must be strictly less than MaxBytes, or (with a Pool) at most the pool's
-	// MinFloor, so the guaranteed working set always covers it.
+	// Must be strictly less than MaxBytes or, with a pool, its MinFloor. The
+	// writer's guaranteed allowance must also carry data frames.
 	ControlReserve int64
 	// FrameOverhead is charged per item so many tiny frames cost something.
 	FrameOverhead int64
@@ -115,6 +119,24 @@ type Config[T any] struct {
 	OnGiveUp func(GiveUpReason, error)
 	// OnDiscard reports frames/bytes discarded on teardown. Optional.
 	OnDiscard func(frames int, bytes int64)
+	// Lane returns the lane of a frame: the channel it belongs to. The empty
+	// lane is the connection lane, which is never shed. With Lane unset every
+	// frame is on the connection lane, and the writer gives up on a byte-budget
+	// verdict as it always did. See lane.go.
+	//
+	// Lane and OnLaneShed are set together: a writer that sheds a lane its owner
+	// never hears about would refuse that channel's frames forever.
+	Lane func(T) string
+	// OnLaneShed runs once per shed: the writer removed lane's queued data
+	// frames (frames of them, bytes charged) and refuses the lane's later frames
+	// until ForgetLane. The owner closes that channel end to end and then calls
+	// ForgetLane.
+	//
+	// It runs with no lock of the writer held, on the goroutine that caused the
+	// shed -- an Enqueue, or another member's eviction scan -- so it must not
+	// block. It must not close the channel inline either: the caller of that
+	// Enqueue may hold the channel's own locks.
+	OnLaneShed func(lane string, frames int, bytes int64)
 	// Now is a seam so tests can advance the stall clock without sleeping.
 	// Nil means time.Now.
 	Now func() time.Time
@@ -137,6 +159,10 @@ var (
 	// matching on the message. Unexported: the give-up REASON is the caller's
 	// interface to this, not the sentinel.
 	errStalled = errors.New("sendq: queue stalled")
+	// errWatchdogFired is what a write returns when the write watchdog fired
+	// during it. The watchdog owns that give-up, so the drain reports none of
+	// its own. It wraps ErrClosed, which the drain's caller reads.
+	errWatchdogFired = fmt.Errorf("%w: the write watchdog fired", ErrClosed)
 )
 
 // IsConcurrentDrainPanic reports whether a recovered panic value is the
@@ -220,10 +246,33 @@ type queued[T any] struct {
 	// pool's total exactly in step even if Size is expensive, non-deterministic,
 	// or reads a field the item's owner mutates afterwards.
 	size int64
-	// control marks a frame admitted against ControlReserve, so the release
-	// paths know to refund the reserve rather than the data budget.
-	control bool
+	// admission records which path admitted the frame, so the release paths
+	// know to refund the reserve rather than the data budget, and a shed knows
+	// to leave a control frame in place.
+	admission admission
+	// lane is Config.Lane's answer, recorded at admission like size, so every
+	// release path debits the lane that it credited.
+	lane string
 }
+
+// admission is the path that admitted a queued frame.
+type admission int
+
+const (
+	// admittedData: a data path (Enqueue, EnqueueWait, TryEnqueue). A shed
+	// removes it.
+	admittedData admission = iota
+	// admittedControl: TryEnqueueControl, charged against the data budget
+	// because the reserve was spent or is zero. No shed removes it.
+	admittedControl
+	// admittedReserve: TryEnqueueControl, charged against ControlReserve. No
+	// shed removes it, and its release refunds the reserve.
+	admittedReserve
+)
+
+// isControl reports whether TryEnqueueControl admitted the frame, from either
+// budget.
+func (a admission) isControl() bool { return a != admittedData }
 
 // Writer is a bounded outbound queue drained by exactly one owner -- either
 // the goroutine New starts, or the caller of NewUnstarted via Drain.
@@ -235,7 +284,10 @@ type Writer[T any] struct {
 
 	watchdog      *time.Timer
 	watchdogArmed atomic.Bool
-	lastProgress  time.Time
+	// watchdogIdle acknowledges an expired callback that lost the disarm
+	// race. It must finish checking the flag before the next write arms it.
+	watchdogIdle chan struct{}
+	lastProgress time.Time
 
 	// draining is set for the duration of Drain so a concurrent second
 	// drainer panics rather than racing finishWrite / writing.
@@ -252,6 +304,9 @@ type Writer[T any] struct {
 
 	mu    sync.Mutex
 	queue []queued[T]
+	// lanes is the queued bytes of each lane, which add up to the member's
+	// charge, and the set of shed lanes. See lane.go.
+	lanes laneLedger
 	// controlBytes is the part of this writer's holding that was admitted
 	// against ControlReserve. Not a mirror of the member's ledger like the
 	// queued-bytes counter that used to sit here: it tracks a DIFFERENT
@@ -265,6 +320,10 @@ type Writer[T any] struct {
 	// prove the watchdog disarmed without a give-up guard, while shutdown
 	// notify can still file the failure as Hub-side rather than "worker left".
 	writePanicked bool
+	// closeCalled is set by Close. closed alone cannot say why the writer
+	// closed: a latched panic sets it too, and giveUpAfterPanic gives up such a
+	// writer only while no Close followed the latch.
+	closeCalled bool
 	// writing is true from the moment the drain pops a frame until
 	// its Write returns. Flush needs it because pop() removes the frame before
 	// the write happens, so an empty queue alone does not mean the last frame
@@ -288,6 +347,14 @@ type Writer[T any] struct {
 	// exported and any number of goroutines may be parked in it. Flush
 	// re-checks the real condition under the mutex after every wake-up.
 	drained chan struct{}
+
+	// testHookBeforePressureVerdict pauses an admission after pool relief
+	// declines to reclaim or retry, so a test can drain it before the verdict.
+	testHookBeforePressureVerdict func()
+
+	// testHookAfterWatchdogClaim pauses a watchdog that has claimed the
+	// current write before recording its give-up.
+	testHookAfterWatchdogClaim func()
 }
 
 // New starts the drain goroutine, bound to ctx.
@@ -319,6 +386,9 @@ func newWriter[T any](ctx context.Context, cfg Config[T]) *Writer[T] {
 	}
 	if cfg.ControlReserve < 0 {
 		panic("sendq: Config.ControlReserve must not be negative")
+	}
+	if (cfg.Lane == nil) != (cfg.OnLaneShed == nil) {
+		panic("sendq: Config.Lane and Config.OnLaneShed must be set together")
 	}
 	pool := cfg.Pool
 	switch {
@@ -371,39 +441,44 @@ func newWriter[T any](ctx context.Context, cfg Config[T]) *Writer[T] {
 	// assignment visible before any evict can dereference it, instead of relying
 	// on a fresh member never being nominated because it holds nothing.
 	w.mu.Lock()
-	w.member = pool.Attach(func(err error) bool { return w.giveUp(GiveUpPoolPressure, err) })
+	w.member = pool.attachOwned(w.evict)
 	w.mu.Unlock()
 	if cfg.WriteTimeout > 0 {
-		// Created armed-then-stopped so writeItem only ever has to Reset it.
-		// CompareAndSwap on watchdogArmed ensures only one of the write
-		// completion path and the AfterFunc callback "owns" the give-up: a
-		// timer that fires in the same instant Write returns cannot spuriously
-		// tear down a connection that just made progress.
-		//
-		// Winning that CAS is necessary but not sufficient. Close tears the
-		// writer down for a reason that is NOT a write timeout -- workermgr's
-		// Fence, an application close, the drain goroutine's own defer -- and it
-		// cannot interrupt a Write already blocked on peer flow control, so the
-		// timer stays armed and fires up to WriteTimeout later. Close sets
-		// closed, never gaveUp, so nothing downstream stopped that late fire
-		// from reporting write_timeout for a connection already gone for
-		// something else. GiveUpReason promises to partition the give-up paths;
-		// a timer outliving a close breaks that promise exactly as a timer
-		// outliving a panic did (see writeUnderWatchdog).
-		w.watchdog = time.AfterFunc(time.Hour, func() {
-			if w.watchdogArmed.CompareAndSwap(true, false) && !w.isClosed() {
-				w.giveUp(GiveUpWriteTimeout,
-					fmt.Errorf("write timed out after %s", cfg.WriteTimeout))
-			}
-		})
+		w.watchdogIdle = make(chan struct{}, 1)
+		// Create and stop the timer so each write can reuse it.
+		w.watchdog = time.AfterFunc(time.Hour, w.expireWatchdog)
 		w.watchdog.Stop()
 	}
 	return w
 }
 
-// Enqueue appends item, giving up (discard + close + OnGiveUp) when the data
-// byte budget would be exceeded. The Hub's policy: a client that cannot keep
-// up is disconnected, because reconnect + replay-from-DB already exist.
+func (w *Writer[T]) expireWatchdog() {
+	w.mu.Lock()
+	if !w.watchdogArmed.CompareAndSwap(true, false) {
+		w.mu.Unlock()
+		w.watchdogIdle <- struct{}{}
+		return
+	}
+	if hook := w.testHookAfterWatchdogClaim; hook != nil {
+		hook()
+	}
+	// Claim the write and record the give-up under the same lock. A drain
+	// whose transport just returned can observe the claim, then defer Close.
+	// Close must wait until this transition records the timeout. A Close
+	// that already stopped the writer still suppresses the give-up.
+	w.abandonLocked(GiveUpWriteTimeout,
+		fmt.Errorf("write timed out after %s", w.cfg.WriteTimeout), false)
+}
+
+// Enqueue appends item. When the data byte budget would be exceeded, a writer
+// with lanes sheds the lane that holds the most queued bytes, counting item
+// toward its own lane, and retries; it returns ErrLaneShed when that lane is
+// item's own. A writer gives up (discard + close + OnGiveUp) when the lane that
+// holds the most is the connection lane -- always, for a writer without lanes.
+// The Hub's policy: a channel or a client that cannot keep up is closed,
+// because reconnect + replay-from-DB already exist.
+//
+// A frame of a shed lane is refused with ErrLaneShed until ForgetLane.
 //
 // Data paths leave ControlReserve free for TryEnqueueControl, so the ceiling
 // they see is this member's admission threshold minus that reserve. For a
@@ -411,13 +486,18 @@ func newWriter[T any](ctx context.Context, cfg Config[T]) *Writer[T] {
 // one it is the fixed MaxBytes.
 func (w *Writer[T]) Enqueue(item T) error {
 	size := int64(w.cfg.Size(item)) + w.cfg.FrameOverhead
+	lane := w.laneOf(item)
 
-	// Each turn either queues the item, gives up, or reclaims one writer's worth
-	// of pool bytes and retries.
+	// Each turn either queues the item, gives up, or frees room -- by shedding
+	// one lane, or by reclaiming one writer's worth of pool bytes -- and
+	// retries.
 	//
-	// The EVICTED arm terminates on its own: the pool marks a nominated victim
-	// ineligible before tearing it down, so the scan cannot return the same one
-	// twice and the arm is bounded by the member count.
+	// The SHED path ends on its own: a shed lane is never a candidate again,
+	// so the lane count limits how often it runs.
+	//
+	// Each admission reclaims from a pool member at most once. The pool marks
+	// members during reclamation, and this admission remembers survivors after
+	// the pool clears their mark.
 	//
 	// The RACED arm is not self-limiting. It fires when the pool freed enough
 	// between the failed admission and the re-test, which is the same predicate
@@ -431,15 +511,19 @@ func (w *Writer[T]) Enqueue(item T) error {
 	// number of consecutive races take the ordinary over-budget verdict: at that
 	// point this connection genuinely is not getting in.
 	races := 0
+	var reclaim reclaimHistory
 	for {
 		w.mu.Lock()
 		if w.closed {
 			w.mu.Unlock()
 			return ErrClosed
 		}
-		outcome := w.member.charge(size, w.cfg.ControlReserve)
+		if w.lanes.isShed(lane) {
+			w.mu.Unlock()
+			return ErrLaneShed
+		}
+		outcome := w.admitDataLocked(item, lane, size)
 		if outcome == Admitted {
-			w.appendLocked(item, size, false)
 			w.mu.Unlock()
 			w.signalWake()
 			return nil
@@ -453,8 +537,7 @@ func (w *Writer[T]) Enqueue(item T) error {
 		// victim.
 		reason, cause := GiveUpOverBudget, ErrOverBudget
 		if outcome == Pressure {
-			want := queued + size
-			switch w.member.relieve(want, w.cfg.ControlReserve) {
+			switch w.member.relieve(size, w.cfg.ControlReserve, &reclaim) {
 			case relieveEvicted:
 				races = 0
 				continue
@@ -467,15 +550,30 @@ func (w *Writer[T]) Enqueue(item T) error {
 				// pool pressure. Nobody was evicted and nothing is structurally
 				// wrong with the deployment -- this connection simply lost the
 				// race for the last bytes repeatedly.
-			case relieveAskerAtFault:
-				// This writer holds more than anyone else, so the pool is full
-				// because of IT. Same verdict a private budget would reach.
+			case relieveAskerAtFault, relieveAlreadyReclaimed:
+				// The writer holds the most bytes or has exhausted its options
+				// for reclaiming from peers. Apply its local byte-budget policy.
 			case relieveNoHog:
 				// Everyone is inside the working set they were promised. Nobody
 				// misbehaved; there is simply not enough budget for this many
 				// connections.
 				reason, cause = GiveUpPoolPressure, ErrPoolPressure
 			}
+			if w.testHookBeforePressureVerdict != nil {
+				w.testHookBeforePressureVerdict()
+			}
+		}
+		// The byte-budget verdict. A channel that holds the most closes alone;
+		// only the connection lane holding the most gives up on the writer.
+		switch w.applyPressureVerdict(item, lane, size, outcome == Unfittable) {
+		case laneVerdictAdmitted:
+			return nil
+		case laneVerdictShedOther:
+			races = 0
+			continue
+		case laneVerdictShedAsker:
+			return ErrLaneShed
+		case laneVerdictGiveUp:
 		}
 		w.giveUp(reason, fmt.Errorf(
 			"%w: queued %d frames / %d bytes, pool %d/%d bytes across %d members",
@@ -496,12 +594,14 @@ func (w *Writer[T]) Enqueue(item T) error {
 // too-conservative "never fits" test would strand the goroutine for the life of
 // the process. ControlReserve headroom is not available to this path.
 //
-// A parked caller does NOT evict anyone. Reclaiming is the data path's job,
-// where the volume (and therefore the pressure) actually comes from; a
-// request/response RPC waiting its turn is not evidence that some other
-// connection should be torn down.
+// A parked caller does NOT evict anyone, and sheds no lane. Reclaiming is the
+// data path's job, where the volume (and therefore the pressure) actually comes
+// from; a request/response RPC waiting its turn is not evidence that some other
+// connection should be torn down. A frame of a shed lane is refused with
+// ErrLaneShed, also when the lane is shed while the caller is parked.
 func (w *Writer[T]) EnqueueWait(ctx context.Context, item T) error {
 	size := int64(w.cfg.Size(item)) + w.cfg.FrameOverhead
+	lane := w.laneOf(item)
 
 	// Registered only once this call is genuinely about to park -- i.e. after an
 	// admission attempt has already failed. Both counters gate a BROADCAST: the
@@ -537,9 +637,12 @@ func (w *Writer[T]) EnqueueWait(ctx context.Context, item T) error {
 			w.mu.Unlock()
 			return ErrClosed
 		}
-		outcome := w.member.charge(size, w.cfg.ControlReserve)
+		if w.lanes.isShed(lane) {
+			w.mu.Unlock()
+			return ErrLaneShed
+		}
+		outcome := w.admitDataLocked(item, lane, size)
 		if outcome == Admitted {
-			w.appendLocked(item, size, false)
 			w.mu.Unlock()
 			w.signalWake()
 			return nil
@@ -578,23 +681,24 @@ func (w *Writer[T]) EnqueueWait(ctx context.Context, item T) error {
 }
 
 // TryEnqueue appends item if the data budget allows and reports whether it
-// did. It never blocks and never tears the connection down. The policy for
-// best-effort sends issued from a shared receive goroutine.
+// did. It never blocks, never tears the connection down, and never sheds a
+// lane. A frame of a shed lane is refused. The policy for best-effort sends
+// issued from a shared receive goroutine.
 func (w *Writer[T]) TryEnqueue(item T) bool {
 	size := int64(w.cfg.Size(item)) + w.cfg.FrameOverhead
+	lane := w.laneOf(item)
 
 	w.mu.Lock()
-	if w.closed {
+	if w.closed || w.lanes.isShed(lane) {
 		w.mu.Unlock()
 		return false
 	}
 	// No relieve() here: this path exists precisely because its caller has
 	// nothing at stake in the frame, so it must not take a connection down.
-	if w.member.charge(size, w.cfg.ControlReserve) != Admitted {
+	if w.admitDataLocked(item, lane, size) != Admitted {
 		w.mu.Unlock()
 		return false
 	}
-	w.appendLocked(item, size, false)
 	w.mu.Unlock()
 
 	w.signalWake()
@@ -616,13 +720,17 @@ func (w *Writer[T]) TryEnqueue(item T) bool {
 //
 // Still never blocks and never tears the connection down; a false return means
 // this writer's own reserve is full, and the caller must decide soft-fail vs
-// reset. It is not a delivery guarantee. With ControlReserve zero there is no
-// separate ledger and this behaves exactly like TryEnqueue.
+// reset. It is not a delivery guarantee.
+//
+// It ignores the shed set, and no shed ever removes a frame it admitted: a
+// control frame is how an owner closes a shed channel, so refusing or dropping
+// it would leave the peer holding a channel that the queue already ended.
+//
+// With ControlReserve zero there is no separate ledger, and the frame is
+// charged against the data budget exactly as TryEnqueue charges it.
 func (w *Writer[T]) TryEnqueueControl(item T) bool {
-	if w.cfg.ControlReserve == 0 {
-		return w.TryEnqueue(item)
-	}
 	size := int64(w.cfg.Size(item)) + w.cfg.FrameOverhead
+	lane := w.laneOf(item)
 
 	w.mu.Lock()
 	if w.closed {
@@ -642,9 +750,9 @@ func (w *Writer[T]) TryEnqueueControl(item T) bool {
 	// mass channel teardown -- into a fence that drops every user's channels on
 	// that worker.
 	switch {
-	case w.controlBytes+size <= w.cfg.ControlReserve:
+	case w.cfg.ControlReserve > 0 && w.controlBytes+size <= w.cfg.ControlReserve:
 		w.member.chargeReserved(size)
-		w.appendLocked(item, size, true)
+		w.appendLocked(item, lane, size, admittedReserve)
 	case w.member.charge(size, 0) == Admitted:
 		// Zero reserve, not ControlReserve: charge's reserve argument means "hold
 		// this much back for control", which is a DATA path's obligation. The
@@ -657,7 +765,7 @@ func (w *Writer[T]) TryEnqueueControl(item T) bool {
 		//
 		// No relieve(): a control frame must not be the reason another
 		// connection is torn down.
-		w.appendLocked(item, size, false)
+		w.appendLocked(item, lane, size, admittedControl)
 	default:
 		w.mu.Unlock()
 		return false
@@ -668,11 +776,22 @@ func (w *Writer[T]) TryEnqueueControl(item T) bool {
 	return true
 }
 
+// admitDataLocked charges and queues a frame against the data budget. The
+// caller holds mu and has already checked the writer and lane are open.
+func (w *Writer[T]) admitDataLocked(item T, lane string, size int64) AdmitOutcome {
+	outcome := w.member.charge(size, w.cfg.ControlReserve)
+	if outcome == Admitted {
+		w.appendLocked(item, lane, size, admittedData)
+	}
+	return outcome
+}
+
 // appendLocked records item as queued. Caller holds mu and has already charged
 // the budget, so this only updates the writer's own ledgers.
-func (w *Writer[T]) appendLocked(item T, size int64, control bool) {
-	w.queue = append(w.queue, queued[T]{item: item, size: size, control: control})
-	if control {
+func (w *Writer[T]) appendLocked(item T, lane string, size int64, how admission) {
+	w.queue = append(w.queue, queued[T]{item: item, size: size, admission: how, lane: lane})
+	w.lanes.add(lane, size)
+	if how == admittedReserve {
 		w.controlBytes += size
 	}
 }
@@ -690,6 +809,7 @@ func (w *Writer[T]) Close() {
 	alreadyClosed := w.closed
 	bytes, frames := w.discardQueueLocked()
 	w.closed = true
+	w.closeCalled = true
 	w.mu.Unlock()
 
 	if frames > 0 && w.cfg.OnDiscard != nil {
@@ -716,6 +836,7 @@ func (w *Writer[T]) discardQueueLocked() (bytes int64, frames int) {
 	bytes, frames = w.member.Charged(), len(w.queue)
 	w.queue = nil
 	w.controlBytes = 0
+	w.lanes.reset()
 	w.member.Release(bytes)
 	return bytes, frames
 }
@@ -784,7 +905,10 @@ func (w *Writer[T]) signalDrained() {
 // so every frame enqueued before the call has been handed to the transport.
 //
 // Returns nil only when the queue is idle (empty and not writing) while the
-// writer is still open. Returns ErrClosed if the writer closed or gave up --
+// writer is still open. A lane shed removes frames without writing them, and
+// Flush counts them as gone rather than failed: the shed reports them through
+// Config.OnLaneShed, and the owner closes their channel. Returns ErrClosed if
+// the writer closed or gave up --
 // including when Close discarded queued frames, and when a refused or
 // panicking Write latched the writer torn down -- so a caller that needs
 // "reached the wire" (shutdown notify) cannot mistakenly treat a failed
@@ -859,9 +983,10 @@ func (w *Writer[T]) pop() (queued[T], bool) {
 	var zero queued[T]
 	w.queue[0] = zero
 	w.queue = w.queue[1:]
-	if f.control {
+	if f.admission == admittedReserve {
 		w.controlBytes -= f.size
 	}
+	w.lanes.remove(f.lane, f.size)
 	// The charge is refunded here rather than after the write returns, so
 	// backpressure relief is not coupled to write latency. The frame is still
 	// resident until Write returns, so the pool undercounts by at most one
@@ -895,9 +1020,41 @@ func (w *Writer[T]) isClosed() bool {
 // bytes. The pool counts an eviction only when this says true: a writer that had
 // already given up, closed, or drained to nothing frees no memory, and counting
 // it inflated the eviction metric an operator sizes from.
+//
+// A writer that is already closed does not give up: OnGiveUp does not fire,
+// and GaveUp stays false. Each caller reaches here with no lock held after it
+// read the writer open -- Enqueue while it reclaims or sheds, the pool between
+// its nomination and its eviction, a Write that a Close interrupted, a
+// watchdog that fired after a Close -- so a Close in between already closed
+// the writer for a reason of its own. A give-up reported then counted a
+// connection that the sender never abandoned. The test of closed is under the
+// same lock as the teardown, so no Close can come between the two.
 func (w *Writer[T]) giveUp(reason GiveUpReason, err error) bool {
+	return w.abandon(reason, err, false)
+}
+
+// giveUpAfterPanic reports a panicking Write as a give-up. writeTurn latched
+// the writer closed before the panic reached run, so this is the one give-up
+// of a closed writer: the latched one, while no Close has followed the latch.
+// A handler-drained writer reports its panic through the owner's recover
+// instead, which Fences and so closes the writer.
+func (w *Writer[T]) giveUpAfterPanic(err error) {
+	w.abandon(GiveUpWriteError, err, true)
+}
+
+// abandon tears the writer down for giveUp and giveUpAfterPanic, and reports
+// whether it reclaimed pool bytes. With afterPanic, it also gives up a writer
+// that latchClosedAfterTransportFailure closed, while no Close closed it since.
+func (w *Writer[T]) abandon(reason GiveUpReason, err error, afterPanic bool) bool {
 	w.mu.Lock()
-	if w.gaveUp {
+	return w.abandonLocked(reason, err, afterPanic)
+}
+
+// abandonLocked records the give-up under w.mu, then releases the lock before
+// detaching the member and calling the owner's callbacks.
+func (w *Writer[T]) abandonLocked(reason GiveUpReason, err error, afterPanic bool) bool {
+	latched := afterPanic && w.writePanicked && !w.closeCalled
+	if w.gaveUp || (w.closed && !latched) {
 		w.mu.Unlock()
 		return false
 	}
@@ -1055,7 +1212,11 @@ func (w *Writer[T]) writeTurn(item T) (err error) {
 		}
 	}()
 	err = w.writeItem(item)
-	if err != nil && !w.isClosed() {
+	// A Write that a Close interrupted fails too, and giveUp refuses that
+	// closed writer, so its failure is no give-up. A write that the watchdog
+	// cut off is the watchdog's to give up, as write_timeout: a give-up here
+	// could take the lock first and report it as write_error.
+	if err != nil && !errors.Is(err, errWatchdogFired) {
 		reason := GiveUpWriteError
 		if errors.Is(err, errStalled) {
 			reason = GiveUpStall
@@ -1128,7 +1289,7 @@ func (w *Writer[T]) run() {
 			"panic", r)
 		// Same teardown a write error takes, so the owner learns about it
 		// through the channel it already watches rather than a silent stop.
-		w.giveUp(GiveUpWriteError, fmt.Errorf("sendq: transport write panicked: %v", r))
+		w.giveUpAfterPanic(fmt.Errorf("sendq: transport write panicked: %v", r))
 	}()
 	w.lastProgress = w.now()
 	for {
@@ -1164,23 +1325,27 @@ func (w *Writer[T]) writeItem(item T) error {
 	}
 
 	err, disarmed := w.writeUnderWatchdog(item)
+	if !disarmed {
+		// The AfterFunc won the race, so it owns the teardown: it either calls
+		// giveUp, or finds the writer already closed and leaves it to Close.
+		// Either way this writer is finished and the frame's fate is decided
+		// elsewhere. That holds also for a Write that failed in the same
+		// instant: its failure is not the cause that the give-up reports.
+		if err != nil {
+			return fmt.Errorf("%w; write: %w", errWatchdogFired, err)
+		}
+		return errWatchdogFired
+	}
 	if err != nil {
 		return fmt.Errorf("write: %w", err)
-	}
-	if !disarmed {
-		// The AfterFunc won the race, so it owns the teardown: it either called
-		// giveUp, or found the writer already closed and left it to Close.
-		// Either way this writer is finished and the frame's fate is decided
-		// elsewhere.
-		return ErrClosed
 	}
 	w.lastProgress = w.now()
 	return nil
 }
 
 // writeUnderWatchdog runs one transport Write with the per-write watchdog armed,
-// and reports whether THIS goroutine disarmed it. False means the AfterFunc won
-// the race and has already given the writer up.
+// and reports whether this goroutine disarmed it. False means the AfterFunc
+// claimed the write and owns the timeout transition.
 //
 // One reusable timer rather than a context+timer per frame. Timer.Stop cannot
 // retract a callback already running, so the watchdogArmed CAS -- not the Stop
@@ -1201,7 +1366,12 @@ func (w *Writer[T]) writeUnderWatchdog(item T) (err error, disarmed bool) {
 	w.watchdog.Reset(w.cfg.WriteTimeout)
 	defer func() {
 		disarmed = w.watchdogArmed.CompareAndSwap(true, false)
-		w.watchdog.Stop()
+		if stopped := w.watchdog.Stop(); !stopped && disarmed {
+			// Stop cannot retract a callback that is already running. Wait
+			// until it has observed the disarm before the next write can
+			// arm the same timer.
+			<-w.watchdogIdle
+		}
 	}()
 	err = w.cfg.Write(w.ctx, item)
 	// Naked, because disarmed is the deferred disarm's to set -- on this path

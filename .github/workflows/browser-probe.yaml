@@ -1,0 +1,82 @@
+name: Browser probe
+
+# TEMPORARY: facts that the browser-use plan needs from a Windows Worker.
+# It checks whether CDP over --remote-debugging-pipe works when a Go program
+# starts Chromium with inherited handles (Go has no ExtraFiles on Windows), and
+# how a minimized window keeps the screencast. Remove this workflow, the
+# .github/browser-probe directory, and its runner claim in
+# scripts/sync-versions.mjs before the PR merges.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/browser-probe/**
+      - .github/workflows/browser-probe.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    env:
+      GOWORK: 'off'
+      CFT_URL: https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/win64/chrome-win64.zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Load tool versions
+        uses: ./.github/actions/load-versions
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GOLANG_VERSION }}
+          cache: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download Chrome for Testing
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri $env:CFT_URL -OutFile "$env:RUNNER_TEMP\cft.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\cft.zip" -DestinationPath "$env:RUNNER_TEMP\cft"
+          $exe = Join-Path $env:RUNNER_TEMP 'cft\chrome-win64\chrome.exe'
+          & $exe --version
+          "CFT_EXE=$exe" >> $env:GITHUB_ENV
+
+      - name: Build the pipe probe
+        shell: pwsh
+        working-directory: .github/browser-probe/launch
+        run: go build -o "$env:RUNNER_TEMP\launch.exe" .
+
+      - name: Probe CDP over pipes
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $fix = '--proxy-server=socks5://127.0.0.1:1 --disable-features=SearchEnginePreconnect2,AimServerRequestOnStartupEnabled'
+          $system = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+          $cases = @(
+            @{ name = 'cft, decimal handles'; exe = $env:CFT_EXE; mode = ''; extra = '' },
+            @{ name = 'cft, hexadecimal handles'; exe = $env:CFT_EXE; mode = 'hex'; extra = '' },
+            @{ name = 'cft, decimal handles, fix flags'; exe = $env:CFT_EXE; mode = ''; extra = $fix },
+            @{ name = 'system chrome, decimal handles, fix flags'; exe = $system; mode = ''; extra = $fix }
+          )
+          foreach ($c in $cases) {
+            if (-not (Test-Path $c.exe)) { "## $($c.name): executable missing: $($c.exe)"; continue }
+            $env:PIPE_MODE = $c.mode
+            $env:PROBE_PLAN_FLAGS = '1'
+            $env:PROBE_EXTRA_FLAGS = $c.extra
+            "## $($c.name)"
+            # The probe ends by itself: every CDP call has a 60 s deadline.
+            & "$env:RUNNER_TEMP\launch.exe" -chrome $c.exe 2>&1
+          }
+
+      - name: Probe a minimized window
+        shell: pwsh
+        run: node .github/browser-probe/window/window-auto.mjs $env:CFT_EXE $env:RUNNER_TEMP

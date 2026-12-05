@@ -193,8 +193,11 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
             images: props.state.tabType === TabType.IMAGE
               ? 1
               : 0,
-            // AGENT / TERMINAL closes stop a running process; a FILE or
-            // IMAGE close only drops a viewer. The dialog uses willStop
+            browsers: props.state.tabType === TabType.BROWSER
+              ? 1
+              : 0,
+            // AGENT / TERMINAL closes stop a running process; a FILE, IMAGE
+            // or BROWSER close stops none. The dialog uses willStop
             // to pick the verb ("will be stopped" vs. "will keep
             // running"), and a closed viewer tab is just gone — there's
             // no process to stop or keep — so the more accurate phrasing

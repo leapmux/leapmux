@@ -7,6 +7,7 @@ import { deferred } from '~/test-support/async'
 import { fakeLocator, fakeLocatorTree, recordingLocator } from '~/test-support/fakeLocator'
 import { permissionPresetAvailable, permissionPresetsFromProto } from '../../../src/components/chat/providerSettings'
 import { AMP_PERMISSION_MODE } from '../../../src/generated/contracts/amp-protocol'
+import { SESSION_COOKIE_NAME } from '../../../src/generated/contracts/headers'
 import { MIMO_OPTION, MIMO_PERMISSION_POLICY } from '../../../src/generated/contracts/mimo-protocol'
 import { AgentInfoSchema, AgentProvider, AgentStatus, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { solveCaptchaViaUI } from './captcha'
@@ -322,7 +323,7 @@ function pageWithNativeCatalog(options: { agent?: AgentInfo, presetMenuWitness?:
   const context = opaqueHandle<BrowserContext>({
     cookies: async () => [
       {
-        name: 'leapmux-session',
+        name: SESSION_COOKIE_NAME,
         value: 'unit-native-session',
         domain: 'localhost',
         path: '/',
@@ -427,7 +428,7 @@ describe('chooseSettingsOption', () => {
     expect(observed.message).toBe(expected)
     expect(native.agent).toHaveBeenCalledTimes(1)
     expect(native.agent).toHaveBeenCalledWith({
-      leapmuxServer: { hubUrl: 'http://127.0.0.1:61616', adminToken: 'leapmux-session=unit-native-session', workerId: 'resolved-native-worker' },
+      leapmuxServer: { hubUrl: 'http://127.0.0.1:61616', adminToken: `${SESSION_COOKIE_NAME}=unit-native-session`, workerId: 'resolved-native-worker' },
     }, 'selected-native-agent')
   })
 
@@ -437,7 +438,7 @@ describe('chooseSettingsOption', () => {
     await expect(chooseSettingsOption(page, 'permissionPolicy-ask')).rejects.toThrow('The native catalog has no option group permissionPolicy.')
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledWith('http://127.0.0.1:52222/leapmux.v1.WorkspaceService/LocateTab', expect.anything())
     expect(native.agent).toHaveBeenCalledWith({
-      leapmuxServer: { hubUrl: 'http://127.0.0.1:52222', adminToken: 'leapmux-session=unit-native-session', workerId: 'resolved-native-worker' },
+      leapmuxServer: { hubUrl: 'http://127.0.0.1:52222', adminToken: `${SESSION_COOKIE_NAME}=unit-native-session`, workerId: 'resolved-native-worker' },
     }, 'selected-native-agent')
   })
 
@@ -652,7 +653,7 @@ describe('waitForNativeSettingsHydrated', () => {
     const context = opaqueHandle<BrowserContext>({
       cookies: async () => [
         {
-          name: 'leapmux-session',
+          name: SESSION_COOKIE_NAME,
           value: 'unit-native-session',
           domain: 'localhost',
           path: '/',
@@ -706,7 +707,7 @@ describe('waitForNativeSettingsHydrated', () => {
     await expect(waitForNativeSettingsHydrated(page)).resolves.toBeUndefined()
     expect(read).toEqual(['permissionMode'])
     expect(native.agent).toHaveBeenCalledWith({
-      leapmuxServer: { hubUrl: 'http://127.0.0.1:61616', adminToken: 'leapmux-session=unit-native-session', workerId: 'resolved-native-worker' },
+      leapmuxServer: { hubUrl: 'http://127.0.0.1:61616', adminToken: `${SESSION_COOKIE_NAME}=unit-native-session`, workerId: 'resolved-native-worker' },
     }, 'selected-native-agent')
   })
 
@@ -2219,13 +2220,13 @@ describe('openAppAs', () => {
 
   it('sets the session cookie before the load, and requires the authenticated shell', async () => {
     const { root, log } = fakeTree()
-    await openAppAs(root, 'leapmux-session=abc=def')
-    expect(log).toEqual(['cookies leapmux-session=abc=def', 'goto /', `to.be.visible ${shell}`])
+    await openAppAs(root, `${SESSION_COOKIE_NAME}=abc=def`)
+    expect(log).toEqual([`cookies ${SESSION_COOKIE_NAME}=abc=def`, 'goto /', `to.be.visible ${shell}`])
   })
 
   it('fails when the app does not accept the session', async () => {
     const { root } = fakeTree((_expression, path) => path !== shell)
-    await expect(openAppAs(root, 'leapmux-session=expired')).rejects.toThrow('the app accepts the session')
+    await expect(openAppAs(root, `${SESSION_COOKIE_NAME}=expired`)).rejects.toThrow('the app accepts the session')
   })
 })
 

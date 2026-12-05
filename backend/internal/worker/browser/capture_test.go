@@ -1,0 +1,427 @@
+package browser
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/jpeg"
+	"image/png"
+	"math"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+)
+
+// layoutMetricsAnswer is Chromium's answer to Page.getLayoutMetrics for a
+// viewport of clientWidth x clientHeight CSS px scrolled to pageX, pageY, over
+// a document of contentWidth x contentHeight.
+func layoutMetricsAnswer(pageX, pageY, clientWidth, clientHeight, contentWidth, contentHeight float64) map[string]any {
+	visual := map[string]any{"offsetX": 0, "offsetY": 0, "pageX": pageX, "pageY": pageY, "clientWidth": clientWidth, "clientHeight": clientHeight, "scale": 1}
+	layout := map[string]any{"pageX": int(pageX), "pageY": int(pageY), "clientWidth": int(clientWidth), "clientHeight": int(clientHeight)}
+	content := map[string]any{"x": 0, "y": 0, "width": contentWidth, "height": contentHeight}
+	return map[string]any{
+		"layoutViewport": layout, "visualViewport": visual, "contentSize": content,
+		"cssLayoutViewport": layout, "cssVisualViewport": visual, "cssContentSize": content,
+	}
+}
+
+// capturedShot is the params of one Page.captureScreenshot.
+type capturedShot struct {
+	Format  string `json:"format"`
+	Quality *int   `json:"quality"`
+	Clip    struct {
+		X      float64 `json:"x"`
+		Y      float64 `json:"y"`
+		Width  float64 `json:"width"`
+		Height float64 `json:"height"`
+		Scale  float64 `json:"scale"`
+	} `json:"clip"`
+	CaptureBeyondViewport bool `json:"captureBeyondViewport"`
+}
+
+// screenshotCaptures records each Page.captureScreenshot of a session.
+type screenshotCaptures struct {
+	mu    sync.Mutex
+	shots []capturedShot
+}
+
+func (c *screenshotCaptures) all() []capturedShot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.shots)
+}
+
+// hookScreenshotCaptures answers each capture with the image that imageOf
+// returns for its attempt, from 1, and records the capture's params.
+func hookScreenshotCaptures(f *sessionFixture, imageOf func(attempt int) []byte) *screenshotCaptures {
+	c := &screenshotCaptures{}
+	f.server.hook("Page.captureScreenshot", func(params json.RawMessage) (any, error) {
+		var shot capturedShot
+		if err := json.Unmarshal(params, &shot); err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		c.shots = append(c.shots, shot)
+		attempt := len(c.shots)
+		c.mu.Unlock()
+		return map[string]any{"data": imageOf(attempt)}, nil
+	})
+	return c
+}
+
+func encodedPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, width, height))))
+	return buf.Bytes()
+}
+
+func encodedJPEG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	require.NoError(t, jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, width, height)), nil))
+	return buf.Bytes()
+}
+
+// oversizedPNG is a PNG of width x height whose bytes pass the cap of a
+// full-page screenshot: the image's size reads from its header, so the
+// padding after the image does not matter.
+func oversizedPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	data := encodedPNG(t, width, height)
+	return append(data, make([]byte, maxFullPageBytes+1-len(data))...)
+}
+
+func TestScreenshotRefusesAnInvalidQueryBeforeItOpens(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-shot-args", "")
+	const jpegFormat = leapmuxv1.BrowserImageFormat_BROWSER_IMAGE_FORMAT_JPEG
+	for name, q := range map[string]*leapmuxv1.BrowserScreenshotQuery{
+		"a quality for a PNG":          {Quality: 50},
+		"a JPEG quality above 100":     {Format: jpegFormat, Quality: 101},
+		"a negative JPEG quality":      {Format: jpegFormat, Quality: -1},
+		"a negative maximum width":     {MaxWidth: -1},
+		"an element and the full page": {Ref: "e1", FullPage: true},
+	} {
+		_, _, err := s.Screenshot(t.Context(), "", q)
+		var argErr *ArgumentError
+		require.ErrorAs(t, err, &argErr, name)
+	}
+	assert.Zero(t, f.server.called("Target.createBrowserContext"), "no refused screenshot opened the session")
+}
+
+// A screenshot of the viewport captures the visible part of the document,
+// at a scale that keeps the image within the maximum width in image pixels.
+func TestScreenshotOfTheViewportScalesToTheMaximumWidth(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-shot-viewport", "")
+	f.open(s)
+	var mu sync.Mutex
+	metrics := layoutMetricsAnswer(5, 100, 2000, 1000, 2000, 5000)
+	f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return metrics, nil
+	})
+	setMetrics := func(m map[string]any) {
+		mu.Lock()
+		metrics = m
+		mu.Unlock()
+	}
+	// The fake's image is small: the result's size comes from the image
+	// that the browser returns, whatever the clip asked for.
+	shotImage := encodedPNG(t, 392, 196)
+	shots := hookScreenshotCaptures(f, func(int) []byte { return shotImage })
+
+	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{})
+	require.NoError(t, err)
+	assert.Equal(t, "image/png", res.GetMimeType())
+	assert.Equal(t, shotImage, res.GetImage())
+	assert.Equal(t, int32(392), res.GetWidth(), "the size comes from the image")
+	assert.Equal(t, int32(196), res.GetHeight())
+	require.Len(t, shots.all(), 1)
+	shot := shots.all()[0]
+	assert.Equal(t, "png", shot.Format)
+	assert.Nil(t, shot.Quality, "a PNG has no quality")
+	assert.True(t, shot.CaptureBeyondViewport)
+	assert.InDelta(t, 5, shot.Clip.X, 0)
+	assert.InDelta(t, 100, shot.Clip.Y, 0, "the clip is in document coordinates")
+	assert.InDelta(t, 2000, shot.Clip.Width, 0)
+	assert.InDelta(t, 1000, shot.Clip.Height, 0)
+	assert.InDelta(t, 1568.0/2000, shot.Clip.Scale, 1e-9)
+
+	setMetrics(layoutMetricsAnswer(0, 0, 800, 600, 800, 600))
+	_, _, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{})
+	require.NoError(t, err)
+	assert.InDelta(t, 1, shots.all()[1].Clip.Scale, 0, "a viewport narrower than the maximum is never scaled up")
+
+	// At a device scale factor of 2, each CSS px is two image px.
+	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 1000, Height: 800, DeviceScaleFactor: 2}}}, ActionOptions{})
+	require.NoError(t, err)
+	setMetrics(layoutMetricsAnswer(0, 0, 1000, 800, 1000, 800))
+	_, _, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{MaxWidth: 500})
+	require.NoError(t, err)
+	assert.InDelta(t, 0.25, shots.all()[2].Clip.Scale, 1e-9)
+}
+
+func TestScreenshotOfJPEGTakesTheDefaultQuality(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-shot-jpeg", "")
+	f.open(s)
+	f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
+		return layoutMetricsAnswer(0, 0, 640, 480, 640, 480), nil
+	})
+	shotImage := encodedJPEG(t, 64, 48)
+	shots := hookScreenshotCaptures(f, func(int) []byte { return shotImage })
+	jpegFormat := leapmuxv1.BrowserImageFormat_BROWSER_IMAGE_FORMAT_JPEG
+
+	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Format: jpegFormat})
+	require.NoError(t, err)
+	assert.Equal(t, "image/jpeg", res.GetMimeType())
+	assert.Equal(t, int32(64), res.GetWidth())
+	_, _, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Format: jpegFormat, Quality: 1})
+	require.NoError(t, err)
+	_, _, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Format: jpegFormat, Quality: 100})
+	require.NoError(t, err)
+
+	all := shots.all()
+	require.Len(t, all, 3)
+	var qualities []int
+	for _, shot := range all {
+		assert.Equal(t, "jpeg", shot.Format)
+		require.NotNil(t, shot.Quality)
+		qualities = append(qualities, *shot.Quality)
+	}
+	assert.Equal(t, []int{defaultJPEGQuality, 1, 100}, qualities, "no quality takes the default; 1 and 100 are valid")
+}
+
+// A full-page screenshot above 8 MiB is taken again at a smaller scale until
+// it fits. A screenshot of the viewport is never taken again.
+func TestScreenshotOfTheFullPageShrinksUntilItFits(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-shot-shrink", "")
+	f.open(s)
+	f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
+		return layoutMetricsAnswer(0, 400, 1000, 800, 3000, 10000), nil
+	})
+	big := oversizedPNG(t, 30, 100)
+	small := encodedPNG(t, 12, 40)
+	shots := hookScreenshotCaptures(f, func(attempt int) []byte {
+		if attempt == 1 {
+			return big
+		}
+		return small
+	})
+
+	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true})
+	require.NoError(t, err)
+	assert.Equal(t, int32(12), res.GetWidth(), "the image that fits stands")
+	assert.Equal(t, small, res.GetImage())
+	all := shots.all()
+	require.Len(t, all, 2)
+	first, second := all[0].Clip, all[1].Clip
+	assert.InDelta(t, 0, first.X, 0)
+	assert.InDelta(t, 0, first.Y, 0, "the full page starts at the document's top, wherever the viewport is")
+	assert.InDelta(t, 3000, first.Width, 0)
+	assert.InDelta(t, 10000, first.Height, 0)
+	assert.InDelta(t, 1568.0/3000, first.Scale, 1e-9)
+	want := first.Scale * math.Sqrt(float64(maxFullPageBytes)/float64(len(big))) * 0.9
+	assert.InDelta(t, want, second.Scale, 1e-9, "the side shrinks with the square root of the size, with a margin")
+
+	viewport := hookScreenshotCaptures(f, func(int) []byte { return big })
+	res, _, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{})
+	require.NoError(t, err)
+	assert.Len(t, viewport.all(), 1, "only a full-page screenshot is taken again")
+	assert.Len(t, res.GetImage(), len(big))
+}
+
+// A page that never fits fails after the last attempt.
+func TestScreenshotOfTheFullPageStopsAfterItsLastAttempt(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-shot-attempts", "")
+	f.open(s)
+	f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
+		return layoutMetricsAnswer(0, 0, 1000, 800, 1000, 50000), nil
+	})
+	big := oversizedPNG(t, 10, 500)
+	shots := hookScreenshotCaptures(f, func(int) []byte { return big })
+	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true})
+	assert.ErrorContains(t, err, "8 MiB")
+	assert.Zero(t, len(res.GetImage()))
+	all := shots.all()
+	require.Len(t, all, maxScreenshotAttempts)
+	for i := 1; i < len(all); i++ {
+		assert.Less(t, all[i].Clip.Scale, all[i-1].Clip.Scale, "attempt %d is smaller than the one before", i+1)
+	}
+}
+
+// A screenshot of an element scrolls it into view first, then reads the
+// viewport's offset again, and clips to the element's box in the document.
+func TestScreenshotOfAnElementClipsToItsBoxInTheDocument(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-shot-element", "")
+	f.open(s)
+	p1 := pageOf(t, s, "p1")
+	f.server.hook("DOM.resolveNode", func(json.RawMessage) (any, error) {
+		return map[string]any{"object": map[string]any{"type": "object", "objectId": "obj-shot"}}, nil
+	})
+	var mu sync.Mutex
+	reads := 0
+	f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
+		if reads == 1 {
+			return layoutMetricsAnswer(0, 0, 1000, 800, 1000, 3000), nil
+		}
+		// The scroll into view moved the viewport down the document.
+		return layoutMetricsAnswer(7, 300, 1000, 800, 1000, 3000), nil
+	})
+	f.server.hook("DOM.getContentQuads", func(json.RawMessage) (any, error) {
+		return map[string]any{"quads": []any{[]any{10, 20, 110, 20, 110, 70, 10, 70}}}, nil
+	})
+	shotImage := encodedPNG(t, 100, 50)
+	shots := hookScreenshotCaptures(f, func(int) []byte { return shotImage })
+	ref := assignRef(t, s, "button", "Save", 41)
+
+	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Ref: ref})
+	require.NoError(t, err)
+	assert.Equal(t, int32(100), res.GetWidth())
+	require.Len(t, shots.all(), 1)
+	clip := shots.all()[0].Clip
+	assert.InDelta(t, 17, clip.X, 0)
+	assert.InDelta(t, 320, clip.Y, 0, "the box is in the viewport; the clip adds the viewport's offset after the scroll")
+	assert.InDelta(t, 100, clip.Width, 0)
+	assert.InDelta(t, 50, clip.Height, 0)
+	assert.InDelta(t, 1, clip.Scale, 0, "an element narrower than the maximum is not scaled")
+	methods := methodsOnSession(f.server, p1.sessionID)
+	scroll := slices.Index(methods, "DOM.scrollIntoViewIfNeeded")
+	require.GreaterOrEqual(t, scroll, 0)
+	assert.Equal(t, 1, slices.Index(methods[scroll:], "Page.getLayoutMetrics"), "the offset is read again right after the scroll")
+}
+
+func TestScreenshotOfAnElementThatCannotBeCapturedFails(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-shot-element-fails", "")
+	f.open(s)
+	f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
+		return layoutMetricsAnswer(0, 0, 1000, 800, 1000, 800), nil
+	})
+	var mu sync.Mutex
+	resolveErr, scrollErr := error(nil), error(nil)
+	f.server.hook("DOM.resolveNode", func(json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		return map[string]any{"object": map[string]any{"type": "object", "objectId": "obj-shot"}}, nil
+	})
+	f.server.hook("DOM.scrollIntoViewIfNeeded", func(json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return nil, scrollErr
+	})
+	f.server.hook("DOM.getContentQuads", func(json.RawMessage) (any, error) {
+		return map[string]any{"quads": []any{}}, nil
+	})
+	set := func(resolve, scroll error) {
+		mu.Lock()
+		resolveErr, scrollErr = resolve, scroll
+		mu.Unlock()
+	}
+	shots := hookScreenshotCaptures(f, func(int) []byte { return nil })
+	ref := assignRef(t, s, "button", "Hidden", 42)
+	shoot := func() error {
+		_, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Ref: ref})
+		return err
+	}
+
+	var actionErr *ActionError
+	require.ErrorAs(t, shoot(), &actionErr)
+	assert.Equal(t, "the element has no size to capture", actionErr.Message)
+
+	set(nil, errors.New("Node does not have a layout object"))
+	require.ErrorAs(t, shoot(), &actionErr)
+	assert.Equal(t, "the element is not rendered: it has no layout box", actionErr.Message)
+
+	set(errors.New("No node with given id found"), nil)
+	require.ErrorIs(t, shoot(), ErrStaleRef)
+	assert.Empty(t, shots.all(), "nothing was captured")
+}
+
+func TestScreenshotOfAPageThatCannotBeCapturedFails(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-shot-page-fails", "")
+	f.open(s)
+	var mu sync.Mutex
+	var metrics any
+	var metricsErr error
+	f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return metrics, metricsErr
+	})
+	setMetrics := func(m any, err error) {
+		mu.Lock()
+		metrics, metricsErr = m, err
+		mu.Unlock()
+	}
+	var capture []byte
+	var captureErr error
+	f.server.hook("Page.captureScreenshot", func(json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return map[string]any{"data": capture}, captureErr
+	})
+	setCapture := func(data []byte, err error) {
+		mu.Lock()
+		capture, captureErr = data, err
+		mu.Unlock()
+	}
+	shoot := func(q *leapmuxv1.BrowserScreenshotQuery) error {
+		_, _, err := s.Screenshot(t.Context(), "", q)
+		return err
+	}
+
+	setMetrics(layoutMetricsAnswer(0, 0, 1000, 800, 0, 0), nil)
+	var actionErr *ActionError
+	require.ErrorAs(t, shoot(&leapmuxv1.BrowserScreenshotQuery{FullPage: true}), &actionErr)
+	assert.Equal(t, "the page has no content to capture", actionErr.Message)
+
+	noViewport := layoutMetricsAnswer(0, 0, 1000, 800, 1000, 800)
+	delete(noViewport, "cssVisualViewport")
+	setMetrics(noViewport, nil)
+	require.EqualError(t, shoot(&leapmuxv1.BrowserScreenshotQuery{}), "the page reports no viewport")
+
+	setMetrics(nil, errors.New("Target closed"))
+	err := shoot(&leapmuxv1.BrowserScreenshotQuery{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read the page's size")
+
+	setMetrics(layoutMetricsAnswer(0, 0, 1000, 800, 1000, 800), nil)
+	setCapture(nil, errors.New("Unable to capture screenshot"))
+	err = shoot(&leapmuxv1.BrowserScreenshotQuery{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "capture the screenshot")
+	assert.Contains(t, err.Error(), "Unable to capture screenshot")
+
+	setCapture([]byte("not an image"), nil)
+	err = shoot(&leapmuxv1.BrowserScreenshotQuery{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read the screenshot's size")
+}

@@ -254,6 +254,9 @@ message RelayReadResponse {
   oneof item {
     bytes data = 2;
     RelayClose close = 3;
+    // The relay dropped this channel's queued frames because the renderer
+    // fell behind; the renderer closes the channel through the Hub.
+    string channel_overflow = 4;
   }
 }
 
@@ -381,7 +384,19 @@ message CreateTunnelResponse {
   oneof result {
     TunnelInfo info = 1;
     TunnelWorkerKeyMismatch key_mismatch = 2;
+    TunnelBindFailure bind_failure = 3;
   }
+}
+
+message TunnelBindFailure {
+  TunnelBindFailureReason reason = 1;
+  string message = 2;
+}
+
+enum TunnelBindFailureReason {
+  TUNNEL_BIND_FAILURE_REASON_UNSPECIFIED = 0;
+  TUNNEL_BIND_FAILURE_REASON_ADDRESS_IN_USE = 1;
+  TUNNEL_BIND_FAILURE_REASON_ADDRESS_UNAVAILABLE = 2;
 }
 
 message ListTunnelsResponse {
@@ -472,6 +487,9 @@ message BrowserAuthResultEvent {
 
 message ChannelMessageEvent {
   bytes data = 1;
+  // The channel of the frame in data, read by the sidecar so that the
+  // shell can account for each channel; empty for a malformed frame.
+  string channel_id = 2;
 }
 
 message ChannelCloseEvent {

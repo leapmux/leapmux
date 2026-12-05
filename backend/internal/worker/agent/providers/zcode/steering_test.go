@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -409,8 +411,9 @@ func TestZCodeSteerInputPreconditions(t *testing.T) {
 	})
 }
 
-// A steer carries text: a text attachment inlines into it, and any other one
-// sends the input in the next turn.
+// A steer carries text: a text attachment inlines into it, an image goes to a
+// file that the text states, and any other attachment sends the input in the
+// next turn.
 func TestZCodeSteerInputAttachments(t *testing.T) {
 	t.Parallel()
 	t.Run("a text attachment inlines", func(t *testing.T) {
@@ -426,13 +429,62 @@ func TestZCodeSteerInputAttachments(t *testing.T) {
 		assert.Contains(t, payload.Text, "the notes")
 		assert.Contains(t, payload.Text, "notes.txt")
 	})
-	t.Run("an image goes in the next turn", func(t *testing.T) {
+	t.Run("an image goes to a file that the text states", func(t *testing.T) {
 		t.Parallel()
 		a, _, stdin := newZCodeSteerAgent(t)
-		err := agenttest.SteerInput(a, agent.SteerRequest{Content: "Look.", Attachments: []*leapmuxv1.Attachment{{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}}}})
-		require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
-		assert.Empty(t, zcodeSentCommands(t, stdin))
+		a.workingDir = t.TempDir()
+		answerZCodeCommand(t, a, stdin, zcodeCommandSendText, 1, zcodeAcceptedSteer("queue"))
+		require.NoError(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "Look.", Attachments: []*leapmuxv1.Attachment{
+			{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}},
+			{Filename: "notes.txt", MimeType: "text/plain", Data: []byte("the notes")},
+		}}))
+		commands := zcodeSentCommands(t, stdin)
+		require.Len(t, commands, 1)
+		var payload zcodeSendTextPayload
+		require.NoError(t, json.Unmarshal(commands[0].Payload, &payload))
+		assert.True(t, strings.HasPrefix(payload.Text, "Look.\n\nAttached image, saved as a file."), payload.Text)
+		assert.Contains(t, payload.Text, "the notes", "a text attachment still inlines")
+		path := zcodeSteerImagePath(t, payload.Text, a.workingDir)
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, []byte{0x89, 'P', 'N', 'G'}, data)
+		assert.Equal(t, "shot.png", filepath.Base(path))
 	})
+	t.Run("a PDF goes in the next turn and writes no file", func(t *testing.T) {
+		t.Parallel()
+		a, _, stdin := newZCodeSteerAgent(t)
+		a.workingDir = t.TempDir()
+		err := agenttest.SteerInput(a, agent.SteerRequest{Content: "Read.", Attachments: []*leapmuxv1.Attachment{
+			{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}},
+			{Filename: "spec.pdf", MimeType: "application/pdf", Data: []byte("%PDF-1.7")},
+		}})
+		require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+		assert.Contains(t, err.Error(), "spec.pdf")
+		assert.Empty(t, zcodeSentCommands(t, stdin))
+		assert.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
+	})
+	t.Run("an image with text above the runtime's limit writes no file", func(t *testing.T) {
+		t.Parallel()
+		a, _, stdin := newZCodeSteerAgent(t)
+		a.workingDir = t.TempDir()
+		err := agenttest.SteerInput(a, agent.SteerRequest{Content: strings.Repeat("x", zcodeSteerInputMaxBytes), Attachments: []*leapmuxv1.Attachment{
+			{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}},
+		}})
+		require.ErrorIs(t, err, agent.ErrSteeringUnsupported, "the paths count toward the limit")
+		assert.Empty(t, zcodeSentCommands(t, stdin))
+		assert.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
+	})
+}
+
+// zcodeSteerImagePath returns the one image path that a steer text states, and
+// checks that it lies under .leapmux/tmp of workingDir.
+func zcodeSteerImagePath(t *testing.T, text, workingDir string) string {
+	t.Helper()
+	_, list, ok := strings.Cut(text, "\n- ")
+	require.True(t, ok, "the text states no path: %q", text)
+	path, _, _ := strings.Cut(list, "\n")
+	assert.True(t, strings.HasPrefix(path, filepath.Join(workingDir, ".leapmux", "tmp", "steer-images")+string(filepath.Separator)), path)
+	return path
 }
 
 // A promoted steer waits for its own turn. Other discards removed it unread.

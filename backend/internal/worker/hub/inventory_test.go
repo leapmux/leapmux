@@ -191,6 +191,37 @@ func TestInventorySegments_ImmutableAndRejectsMalformedEntries(t *testing.T) {
 	}
 }
 
+// TestInventorySegments_AcceptsEveryDeclaredTabType pins the range check to
+// TabType: every declared kind but UNSPECIFIED, BROWSER included, goes into
+// the report, and the first ordinal past the last declared one is refused. A
+// new tab type that the check does not admit would fail every inventory of a
+// Worker that hosts one.
+func TestInventorySegments_AcceptsEveryDeclaredTabType(t *testing.T) {
+	var last leapmuxv1.TabType
+	var tabs []*leapmuxv1.TabIdent
+	for ordinal, name := range leapmuxv1.TabType_name {
+		kind := leapmuxv1.TabType(ordinal)
+		last = max(last, kind)
+		if kind == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
+			continue
+		}
+		tabs = append(tabs, &leapmuxv1.TabIdent{TabType: kind, TabId: "tab-" + name})
+	}
+	require.GreaterOrEqual(t, last, leapmuxv1.TabType_TAB_TYPE_BROWSER)
+
+	segments, err := inventorySegments(t.Context(), &leapmuxv1.WorkerTabInventory{Tabs: tabs})
+	require.NoError(t, err)
+	var reported []*leapmuxv1.TabIdent
+	for _, segment := range segments {
+		reported = append(reported, segment.GetWorkerTabInventory().GetTabs()...)
+	}
+	assert.Len(t, reported, len(tabs), "every declared tab type is reported")
+
+	reports, err := inventorySegments(t.Context(), &leapmuxv1.WorkerTabInventory{Tabs: []*leapmuxv1.TabIdent{{TabId: "next", TabType: last + 1}}})
+	require.Error(t, err)
+	assert.Nil(t, reports)
+}
+
 func TestInventorySegments_StopsOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

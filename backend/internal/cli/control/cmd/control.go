@@ -72,6 +72,7 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newTabCommand(),
 		newAgentCommand(),
 		newTerminalCommand(),
+		newBrowserCommand(),
 		newEventsCommand(),
 		newNotifyCommand(),
 		newNotificationCommand(),

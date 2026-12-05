@@ -1,0 +1,259 @@
+import type { BrowserControlBannerProps } from './BrowserControlBanner'
+import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { describe, expect, it, vi } from 'vitest'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { BrowserController } from '~/generated/proto/leapmux/v1/browser_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { spinner } from '~/styles/animations.css'
+import { browserActorLabel, BrowserControlBanner } from './BrowserControlBanner'
+
+function renderBanner(overrides: Partial<BrowserControlBannerProps> = {}) {
+  const props: BrowserControlBannerProps = {
+    controller: BrowserController.AGENT,
+    picking: false,
+    agentName: 'Claude Code · fix-auth',
+    disabledReason: undefined,
+    busy: false,
+    onTakeControl: vi.fn(),
+    onHandBack: vi.fn(),
+    ...overrides,
+  }
+  render(() => <BrowserControlBanner {...props} />)
+  return props
+}
+
+describe('browserActorLabel', () => {
+  it('names an agent by its provider and its title', () => {
+    expect(browserActorLabel({
+      type: TabType.AGENT,
+      id: 'a1',
+      workspaceId: 'ws',
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      title: 'fix-auth',
+    }))
+      .toBe('Claude Code · fix-auth')
+  })
+
+  it('names an untitled agent by its provider', () => {
+    expect(browserActorLabel({
+      type: TabType.AGENT,
+      id: 'a1',
+      workspaceId: 'ws',
+      agentProvider: AgentProvider.CODEX,
+    })).toBe('Codex')
+  })
+
+  it('names a terminal by its label', () => {
+    expect(browserActorLabel({
+      type: TabType.TERMINAL,
+      id: 't1',
+      workspaceId: 'ws',
+      title: 'zsh',
+    })).toBe('Terminal · zsh')
+  })
+
+  it('names an untitled terminal by the title that its shell set', () => {
+    expect(browserActorLabel({
+      type: TabType.TERMINAL,
+      id: 't1',
+      workspaceId: 'ws',
+      ptyTitle: 'vim',
+    })).toBe('Terminal · vim')
+  })
+
+  it('names a terminal with no title once', () => {
+    expect(browserActorLabel({
+      type: TabType.TERMINAL,
+      id: 't1',
+      workspaceId: 'ws',
+    })).toBe('Terminal')
+  })
+
+  it('names a tab of another kind by its display label', () => {
+    expect(browserActorLabel({
+      type: TabType.FILE,
+      id: 'f1',
+      workspaceId: 'ws',
+      filePath: '/home/alice/notes.md',
+    })).toBe('notes.md')
+  })
+
+  it('names nothing for no tab', () => {
+    expect(browserActorLabel(undefined)).toBeUndefined()
+  })
+})
+
+describe('BrowserControlBanner', () => {
+  it('names the agent that uses the browser, with Take control', () => {
+    const props = renderBanner()
+    expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Claude Code · fix-auth is using this browser')
+    fireEvent.click(screen.getByTestId('browser-take-control'))
+    expect(props.onTakeControl).toHaveBeenCalledOnce()
+    expect(screen.queryByTestId('browser-hand-back')).toBeNull()
+  })
+
+  it('says an agent controls when the tab names none', () => {
+    renderBanner({ agentName: undefined })
+    expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('An agent controls this browser')
+  })
+
+  it('tells the user who controls, with Hand back', () => {
+    const props = renderBanner({ controller: BrowserController.USER })
+    expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('You control this browser. Agents wait.')
+    fireEvent.click(screen.getByTestId('browser-hand-back'))
+    expect(props.onHandBack).toHaveBeenCalledOnce()
+    expect(screen.queryByTestId('browser-take-control')).toBeNull()
+  })
+
+  it('says how to pick while the picker runs, and keeps Hand back', () => {
+    const props = renderBanner({ controller: BrowserController.USER, picking: true })
+    expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Click an element to select it. Esc cancels.')
+    expect(screen.getByTestId('browser-control-banner')).not.toHaveTextContent('Agents wait')
+    fireEvent.click(screen.getByTestId('browser-hand-back'))
+    expect(props.onHandBack).toHaveBeenCalledOnce()
+  })
+
+  it('shows the agent\'s hand-off request above the user\'s line, with Hand back', () => {
+    const props = renderBanner({
+      controller: BrowserController.USER,
+      handoff: { agentName: 'Claude Code · fix-auth', message: 'Sign in to the staging dashboard, then hand back.' },
+    })
+    const banner = screen.getByTestId('browser-control-banner')
+    expect(screen.getByTestId('browser-handoff')).toHaveTextContent('Claude Code · fix-auth asks: "Sign in to the staging dashboard, then hand back."')
+    expect(banner.textContent!.indexOf('asks:')).toBeLessThan(banner.textContent!.indexOf('You control this browser. Agents wait.'))
+    fireEvent.click(screen.getByTestId('browser-hand-back'))
+    expect(props.onHandBack).toHaveBeenCalledOnce()
+  })
+
+  it('names an agent that this client does not know in a hand-off', () => {
+    renderBanner({
+      controller: BrowserController.USER,
+      handoff: { agentName: undefined, message: 'Solve the captcha.' },
+    })
+    expect(screen.getByTestId('browser-handoff')).toHaveTextContent('An agent asks: "Solve the captcha."')
+  })
+
+  it('shows no hand-off line without a request', () => {
+    renderBanner({ controller: BrowserController.USER })
+    expect(screen.queryByTestId('browser-handoff')).toBeNull()
+  })
+
+  // The hand-off made the user the controller, so a request under AGENT is
+  // a state on its way out; the agent's banner does not repeat it.
+  it('shows no hand-off line while an agent controls', () => {
+    renderBanner({
+      handoff: { agentName: 'Claude Code', message: 'Sign in.' },
+    })
+    expect(screen.queryByTestId('browser-handoff')).toBeNull()
+  })
+
+  describe('while the window is shown', () => {
+    it('says that the window ignores input while an agent controls, with Take control', () => {
+      const props = renderBanner({ windowShown: true })
+      expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Claude Code · fix-auth is using this browser. The window shows it; input there is ignored.')
+      fireEvent.click(screen.getByTestId('browser-take-control'))
+      expect(props.onTakeControl).toHaveBeenCalledOnce()
+    })
+
+    it('says so for an agent that the tab does not name', () => {
+      renderBanner({ windowShown: true, agentName: undefined })
+      expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('An agent controls this browser. The window shows it; input there is ignored.')
+    })
+
+    it('says that the user acts in the pane or the window, with Hand back', () => {
+      const props = renderBanner({ controller: BrowserController.USER, windowShown: true })
+      expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('You control this browser, in the pane or its window. Agents wait.')
+      fireEvent.click(screen.getByTestId('browser-hand-back'))
+      expect(props.onHandBack).toHaveBeenCalledOnce()
+    })
+
+    it('says how to pick while the picker runs', () => {
+      renderBanner({ controller: BrowserController.USER, picking: true, windowShown: true })
+      expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Click an element to select it. Esc cancels.')
+      expect(screen.getByTestId('browser-control-banner')).not.toHaveTextContent('its window')
+    })
+
+    it('says nothing of a window that is hidden', () => {
+      renderBanner({ windowShown: false })
+      expect(screen.getByTestId('browser-control-banner')).not.toHaveTextContent('The window')
+    })
+  })
+
+  it('shows nothing before the stream states a controller', () => {
+    renderBanner({ controller: BrowserController.UNSPECIFIED })
+    expect(screen.queryByTestId('browser-control-banner')).toBeNull()
+  })
+
+  it('disables its button with the reason while nothing can act', () => {
+    const props = renderBanner({ disabledReason: 'This workspace is archived.' })
+    const button = screen.getByTestId('browser-take-control')
+    expect(button).toBeDisabled()
+    expect(button).not.toHaveAttribute('title')
+    expect(document.getElementById(button.getAttribute('aria-describedby')!)?.textContent).toBe('This workspace is archived.')
+    fireEvent.click(button)
+    expect(props.onTakeControl).not.toHaveBeenCalled()
+  })
+
+  it('holds its button while a change is on its way', () => {
+    renderBanner({ controller: BrowserController.USER, busy: true })
+    expect(screen.getByTestId('browser-hand-back')).toBeDisabled()
+  })
+
+  it('shows the spinner in place of the icon, and ignores a click, while a change is on its way', () => {
+    const props = renderBanner({ busy: true })
+    const button = screen.getByTestId('browser-take-control')
+    expect(button).toBeDisabled()
+    expect(button.querySelectorAll('svg')).toHaveLength(1)
+    expect(button.querySelector(`.${spinner}`)).not.toBeNull()
+    fireEvent.click(button)
+    expect(props.onTakeControl).not.toHaveBeenCalled()
+  })
+
+  it('shows the icon and no spinner while no change is on its way', () => {
+    renderBanner({ controller: BrowserController.USER })
+    const button = screen.getByTestId('browser-hand-back')
+    expect(button).toBeEnabled()
+    expect(button.querySelectorAll('svg')).toHaveLength(1)
+    expect(button.querySelector(`.${spinner}`)).toBeNull()
+    expect(button).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('hands its Take control button to the pane', () => {
+    let button: HTMLButtonElement | undefined
+    renderBanner({
+      takeControlRef: (el) => {
+        button = el
+      },
+    })
+    expect(button).toBe(screen.getByTestId('browser-take-control'))
+  })
+
+  it('states a line below the controller', () => {
+    render(() => (
+      <BrowserControlBanner controller={BrowserController.AGENT} picking={false} agentName={undefined} disabledReason={undefined} busy={false} onTakeControl={() => {}} onHandBack={() => {}}>
+        <div data-testid="extra">A dialog waits</div>
+      </BrowserControlBanner>
+    ))
+    expect(screen.getByTestId('browser-control-banner')).toContainElement(screen.getByTestId('extra'))
+  })
+
+  it('states a line below the user\'s state too', () => {
+    render(() => (
+      <BrowserControlBanner controller={BrowserController.USER} picking={false} agentName={undefined} disabledReason={undefined} busy={false} onTakeControl={() => {}} onHandBack={() => {}}>
+        <div data-testid="extra">A dialog waits</div>
+      </BrowserControlBanner>
+    ))
+    const banner = screen.getByTestId('browser-control-banner')
+    expect(banner).toHaveAttribute('data-controller', 'user')
+    expect(banner).toContainElement(screen.getByTestId('extra'))
+  })
+
+  it('shows no line below while no banner shows', () => {
+    render(() => (
+      <BrowserControlBanner controller={BrowserController.UNSPECIFIED} picking={false} agentName={undefined} disabledReason={undefined} busy={false} onTakeControl={() => {}} onHandBack={() => {}}>
+        <div data-testid="extra">A dialog waits</div>
+      </BrowserControlBanner>
+    ))
+    expect(screen.queryByTestId('extra')).toBeNull()
+  })
+})

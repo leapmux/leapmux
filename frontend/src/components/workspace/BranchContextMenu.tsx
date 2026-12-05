@@ -14,6 +14,7 @@ import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { GitMode, gitModeMenuLabel } from '~/hooks/useGitModeState'
 import { escapeMarkdownProse, formatFileMention } from '~/lib/quoteUtils'
+import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
 
@@ -22,7 +23,8 @@ interface BranchContextMenuProps extends ContextMenuTargetProps {
   'actions': BranchMenuActions
   /**
    * The Worker the branch is checked out on. The menu lists THIS Worker's agent
-   * providers and shells, which is the whole point of asking for it: the lists
+   * providers and shells, and states whether it can open a Browser tab, which
+   * is the whole point of asking for it: the lists
    * the app already holds belong to whichever Worker the active tab sits on,
    * and that is a different machine whenever the row is on another one.
    */
@@ -188,6 +190,10 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
         onNewAgentAdvanced={() => props.actions.onNewAgentAdvanced()}
         onNewTerminalWithShell={shell => props.actions.onNewTerminalWithShell(shell)}
         onNewTerminalAdvanced={() => props.actions.onNewTerminalAdvanced()}
+        onNewBrowser={() => props.actions.onNewBrowser()}
+        browserInfo={menuOpen()
+          ? workerBrowserInfoStore.browserInfo(props.workerId)
+          : undefined}
       />
       {/* Repository commands use the checkout details already available to the menu.
           They do not need a live connection to the checkout's Worker. */}

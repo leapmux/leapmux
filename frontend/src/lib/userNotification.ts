@@ -1,5 +1,5 @@
 import type { NotificationToastContent } from '~/components/common/Toast'
-import { showNotificationToast } from '~/components/common/Toast'
+import { dismissNotificationToast, showNotificationToast } from '~/components/common/Toast'
 import { showDesktopNotification } from '~/lib/osNotification'
 
 /** A notification that a process asked for through `leapmux control notify`. */
@@ -15,6 +15,9 @@ export interface UserNotificationContent extends NotificationToastContent {
  * Every open window of the account shows the toast, because each one holds
  * its own stream. The desktop notification uses the Worker's ID so each
  * window uses the same tag for the same post.
+ *
+ * A click on the desktop notification opens its destination, as the toast's
+ * button does, and dismisses the toast: the user acted on the notification.
  */
 export function showUserNotification(notification: UserNotificationContent): void {
   showNotificationToast(notification)
@@ -27,5 +30,16 @@ export function showUserNotification(notification: UserNotificationContent): voi
   // The toast above already told the user, so a missing desktop notification
   // needs no fallback.
   const tag = `leapmux-notify:${notification.id}`
-  showDesktopNotification({ title: notification.title, body, tag }, () => {})
+  const destination = notification.destination
+  showDesktopNotification({
+    title: notification.title,
+    body,
+    tag,
+    open: destination
+      ? () => {
+          dismissNotificationToast(notification.id)
+          destination.run()
+        }
+      : undefined,
+  }, () => {})
 }

@@ -42,6 +42,8 @@ func (IdleAgent) Wait() error { return nil }
 
 func (IdleAgent) Stderr() string { return "" }
 
+func (IdleAgent) RootPID() int { return 0 }
+
 func (IdleAgent) HandleOutput([]byte) {}
 
 func (IdleAgent) OptionGroups() []*leapmuxv1.AvailableOptionGroup { return nil }

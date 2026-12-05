@@ -39,6 +39,7 @@ Run these three commands first to narrow down the failing layer:
 
 | Symptom | First command or check | Fix |
 |---|---|---|
+| Browser tab is disabled or cannot start | Hover the **Browser** item or read the tab’s error | [When a Worker cannot run a browser](/docs/using/browser/#when-a-worker-cannot-run-a-browser) |
 | macOS Solo mode asks for Full Disk Access | Open **System Settings → Privacy & Security → Full Disk Access** | [macOS Full Disk Access required](/docs/reference/troubleshooting/install-and-desktop/#macos-full-disk-access-required) |
 | `start` or `restart` prints `Startup wait expired` | `leapmux daemon <mode> status` | [Startup wait expired](/docs/reference/troubleshooting/install-and-desktop/#startup-wait-expired) |
 | Login startup fails over SSH on Linux | `leapmux daemon hub start --startup=boot` | [Login startup fails on headless Linux](/docs/reference/troubleshooting/install-and-desktop/#login-startup-fails-on-headless-linux) |

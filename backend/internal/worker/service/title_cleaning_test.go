@@ -274,11 +274,11 @@ func subscribeTabRenames(t *testing.T, svc *Service) <-chan *leapmuxv1.TabRename
 	registered := make(chan struct{})
 	go func() {
 		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-1"),
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if renamed := evt.GetTabRenamed(); renamed != nil {
 					renames <- renamed
 				}

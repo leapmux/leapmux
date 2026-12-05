@@ -15,35 +15,24 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// cancelPendingCreation persists close admission before waiting for the Hub.
-// A pending close also changes canonical workspace state, so it requires write.
-func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Caller, request *leapmuxv1.CloseTabRequest, sender channel.ResponseWriter) bool {
+// cancelPendingCreation reads and writes the journal under the caller's
+// creation lock. It releases the lock before waiting for the Hub. When it
+// returns false, the caller still holds the lock for ordinary retirement.
+func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Caller, request *leapmuxv1.CloseTabRequest, sender channel.ResponseWriter, unlock func()) bool {
 	validatedOwner, ownerOK := userid.OwnerFilter(caller.UserID)
 	if !ownerOK {
 		sendFailedPrecondition(sender, errCreationOwnerMissing.Error())
 		return true
 	}
 	kind := request.GetTab().GetTabType()
-	var scope leapmuxv1.Scope
-	switch kind {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
-		scope = leapmuxv1.Scope_SCOPE_AGENT_WRITE
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-		scope = leapmuxv1.Scope_SCOPE_TERMINAL_WRITE
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
-		scope = leapmuxv1.Scope_SCOPE_FILE_READ
-	default:
+	scope, supported := tabCloseScope(kind)
+	if !supported {
 		return false
-	}
-	if !requireCloseScopes(sender, caller, scope, request.GetWorktreeAction()) {
-		return true
 	}
 	key := creationKey{validatedOwner, request.GetTab().GetTabId()}
 	c := svc.creations
-	unlock := c.lock(key)
 	row, err := svc.Queries.GetTabCreation(c.ctx, db.GetTabCreationParams{UserID: key.owner, WorkerID: svc.WorkerID, TabID: key.tabID})
 	if errors.Is(err, sql.ErrNoRows) {
-		unlock()
 		return false
 	}
 	if err != nil {
@@ -52,12 +41,21 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		return true
 	}
 	if row.State == creationCommitted || row.State == creationRejected || (row.State == creationCanceled && !row.CancelAction.Valid) {
-		unlock()
 		return false
 	}
 	if row.TabType != int64(kind) {
 		unlock()
 		sendInvalidArgument(sender, "the tab type does not match its creation")
+		return true
+	}
+	if !requireCloseScopes(sender, caller, scope, request.GetWorktreeAction()) {
+		return true
+	}
+	// Before both the replay of a recorded cancellation and the request of a
+	// new one, so a refused cancel persists nothing.
+	if err := refuseForeignBrowserCreationCancel(caller, row); err != nil {
+		unlock()
+		sendBrowserError(sender, err)
 		return true
 	}
 	if row.State == creationCanceled && row.CancelAction.Valid {
@@ -100,10 +98,9 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		return true
 	}
 	if row.State == creationPending || row.State == creationPublished {
-		changed, err := svc.Queries.RequestTabCreationCancel(c.ctx, db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(action), Valid: true}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: row.State})
-		if err != nil || changed != 1 {
+		if err := svc.requestPendingCreationCancellation(c.ctx, caller, row, action); err != nil {
 			unlock()
-			sendInternalError(sender, "failed to persist tab creation cancellation")
+			sendBrowserError(sender, err)
 			return true
 		}
 		row.State = creationCancelRequested
@@ -127,6 +124,51 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		sendProtoResponse(sender, result)
 	}
 	return true
+}
+
+func tabCloseScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
+	switch tabType {
+	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+		return leapmuxv1.Scope_SCOPE_AGENT_WRITE, true
+	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+		return leapmuxv1.Scope_SCOPE_TERMINAL_WRITE, true
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+		return leapmuxv1.Scope_SCOPE_FILE_READ, true
+	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		return leapmuxv1.Scope_SCOPE_BROWSER_READ, true
+	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
+	}
+	return leapmuxv1.Scope_SCOPE_UNSPECIFIED, false
+}
+
+// requestPendingCreationCancellation checks browser close permissions in the
+// same critical section that admits cancellation. The journal
+// does the retirement and cleanup later, after the Hub reaches a decision.
+func (svc *Service) requestPendingCreationCancellation(ctx context.Context, caller channel.Caller, row db.TabCreation, action leapmuxv1.WorktreeAction) error {
+	owner, ownerOK := userid.OwnerFilter(caller.UserID)
+	if !ownerOK {
+		return errCreationOwnerMissing
+	}
+	kind := leapmuxv1.TabType(row.TabType)
+	unlock := svc.lockBrowserTabForRetirement(newOwnedTabKey(kind, row.TabID, owner))
+	defer unlock()
+	if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		if err := svc.checkBrowserClose(ctx, caller, row.TabID); err != nil {
+			return err
+		}
+	}
+	changed, err := svc.Queries.RequestTabCreationCancel(ctx, db.RequestTabCreationCancelParams{
+		State:        creationCancelRequested,
+		CancelAction: sql.NullInt64{Int64: int64(action), Valid: true},
+		UserID:       owner, WorkerID: row.WorkerID, TabID: row.TabID, State_2: row.State,
+	})
+	if err != nil || changed != 1 {
+		return errors.New("failed to persist tab creation cancellation")
+	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		svc.browserTabs.cancelUses(caller.UserID, row.TabID, errBrowserClosing, nil)
+	}
+	return nil
 }
 
 type creationCancellationFlight struct {
@@ -269,6 +311,10 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	if current.State != creationCancelRequested {
 		return nil, errors.New("tab cancellation changed before cleanup")
 	}
+	replayRequest, err := creationCancellationReplayRequest(current)
+	if err != nil {
+		return nil, fmt.Errorf("encode the cancellation replay request: %w", err)
+	}
 	journal, err := loadCreationCancelJournal(svc, current)
 	if err != nil {
 		return nil, err
@@ -276,12 +322,11 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	if err := journal.prepare(ctx, current); err != nil {
 		return nil, err
 	}
-	if err := journal.retire(ctx); err != nil {
+	if err := journal.retireAndApplyEffects(ctx); err != nil {
 		return nil, err
 	}
 	snapshot := journal.progress.Snapshot
 	retirement := *journal.progress.Retirement
-	svc.applyTabCloseEffects(ctx, newOwnedTabKey(snapshot.TabType, snapshot.TabID, snapshot.UserID), retirement)
 	result, err := svc.continueTabClose(ctx, snapshot, retirement.RetiredLiveRow, journal)
 	if err != nil {
 		return nil, err
@@ -295,7 +340,11 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	if payload == nil {
 		payload = []byte{}
 	}
-	changed, err := svc.Queries.FinishTabCreationCancel(ctx, db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: payload, Valid: true}, UserID: ownerID.String(), WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
+	changed, err := svc.Queries.FinishTabCreationCancel(ctx, db.FinishTabCreationCancelParams{
+		State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: payload, Valid: true},
+		RequestPayload: replayRequest, UserID: ownerID.String(), WorkerID: row.WorkerID, TabID: row.TabID,
+		State_2: creationCancelRequested,
+	})
 	if err != nil {
 		return nil, err
 	}

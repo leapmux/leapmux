@@ -36,14 +36,19 @@ import (
 // addPlacementFlags registers the placement of a new tab.
 func addPlacementFlags(fs *pflag.FlagSet) {
 	fs.String("workspace", "", `workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless --tile says otherwise`)
-	fs.String("tile", "", "tile of the new tab (default: the tile of this tab)")
+	addTabTileFlag(fs)
 	addWorkerFlag(fs)
 	addPositionFlags(fs, "put the new tab")
 	fs.Bool("focus", false, "reveal and focus the new tab in open LeapMux windows")
 	fs.Bool("no-focus", false, "keep the new tab in the background without focusing it")
-	for _, name := range []string{"workspace", "tile", workerFlag, "first", "last", "before", "after", "focus", "no-focus"} {
+	for _, name := range []string{"workspace", workerFlag, "first", "last", "before", "after", "focus", "no-focus"} {
 		cli.SetFlagGroup(fs, name, "Placement")
 	}
+}
+
+func addTabTileFlag(fs *pflag.FlagSet) {
+	fs.String("tile", "", "tile of the new tab (default: the tile of this tab)")
+	cli.SetFlagGroup(fs, "tile", "Placement")
 }
 
 func validateFocusFlags(inv *cli.Invocation) error {
@@ -926,7 +931,7 @@ func resolvePlacementTile(state *leapmuxv1.UserMaterialized, p placement) (strin
 	return resolvedTileID, nil
 }
 
-// registerTabPayload registers an encrypted FILE or IMAGE tab payload on w,
+// registerTabPayload registers an encrypted FILE, IMAGE or BROWSER tab payload on w,
 // validates the returned publication receipt, and optionally reveals the tab
 // over the same Worker channel.
 func registerTabPayload(ctx context.Context, w workerCall, tabType leapmuxv1.TabType, creation *leapmuxv1.TabCreation, payload *leapmuxv1.TabPayload, focus bool) (*leapmuxv1.RegisterTabPayloadResponse, error) {

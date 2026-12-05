@@ -607,7 +607,7 @@ func (b *Base) newSessionLocked() (sessionID string, resp json.RawMessage, outgo
 			b.finishSessionUpdates()
 		}
 	}()
-	_, params := buildACPSessionRequest("", b.currentWorkingDir(), MethodSessionNew, "", b.hooks.SessionParams)
+	_, params := buildACPSessionRequest("", b.WorkingDir(), MethodSessionNew, "", b.hooks.SessionParams)
 	resp, err = b.SendRequest(MethodSessionNew, json.RawMessage(params), b.APITimeout())
 	if err != nil {
 		return "", nil, acpTurnSnapshot{}, err

@@ -64,12 +64,11 @@ func warnLines(out string) []string {
 // printed that diagnosis three times inside ONE log line, which is where a
 // signal goes to be missed.
 //
-// This is the log's half of that: given budgets that account for themselves
-// without restating the basis, one failed probe produces one mention. The other
-// half -- that a budget's Source never carries the failure in the first place --
-// is pinned where the Source is built, in config's
-// TestResolveQueueMemoryBudgets/"a budget names the basis without rendering it";
-// a Config cannot be handed a synthetic failing basis from outside its package.
+// This test pins both halves of that. budgetsOf builds the budgets with
+// config's own Resolve*QueueMemoryBudget functions from the same failing
+// basis, so a budget's Source that carried the failure would appear in the
+// log once per budget and fail the count below; and the log itself must
+// state the failure once.
 func TestLogQueueMemoryBudgetsReportsAProbeFailureOnce(t *testing.T) {
 	logger, logged := captureLogs()
 	// The shape that makes this matter: a confined machine whose limit could not

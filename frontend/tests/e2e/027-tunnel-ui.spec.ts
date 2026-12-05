@@ -1,16 +1,13 @@
 import type { Locator, Page } from '@playwright/test'
-import type { TunnelConfig, TunnelInfo, TunnelKeyMismatch } from '../../src/api/platformBridge'
 import type { StorageAccount } from '../../src/lib/browserStorage'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { decodeProxyResponse } from '~/api/platformBridge'
-import { TAURI_EVENT_TUNNELS_CHANGED } from '../../src/generated/contracts/desktop'
-import { MLKEM_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE, X25519_PUBLIC_KEY_SIZE } from '../../src/generated/contracts/wire'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../../src/lib/browserStorage'
 import { keyFingerprintHex } from '../../src/lib/fingerprint'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
+import { desktopTunnelCreates, failNextDesktopTunnelCreate, installDesktopTunnelMock, stopDesktopTunnel, WORKER_KEYS_HEX_LENGTH } from './helpers/desktopTunnelMock'
 import { connectionResult, echoThroughPort, startEchoServer } from './helpers/echoServer'
 import { readTextIfPresent } from './helpers/fileText'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -21,15 +18,6 @@ import { expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeade
 // The tunnel feature requires desktop capabilities, which aren't available in
 // normal browser E2E runs. These tests inject a mock desktop bridge before page
 // load so the UI renders the tunnel entrypoints at initial render time.
-
-type NativeCreate = TunnelConfig & { expectedWorkerKeysHex: string, expectedUserId: string, channelEpoch: string }
-const EXPECTED_KEY_HEX_LENGTH = 2 * (X25519_PUBLIC_KEY_SIZE + MLKEM_PUBLIC_KEY_SIZE + SLHDSA_PUBLIC_KEY_SIZE)
-
-interface DesktopTunnelHarness {
-  creates: NativeCreate[]
-  failNextCreate: (failure: string | TunnelKeyMismatch) => void
-  stopTunnel: (tunnelId: string, mismatch: TunnelKeyMismatch) => void
-}
 
 interface StoredKeyPin {
   publicKeyHex: string
@@ -57,138 +45,6 @@ async function changePin(page: Page, account: StorageAccount, workerId: string, 
     delete pins[workerId]
   }
   await writeEntry(page, key, pins, row.e)
-}
-
-function createArguments(page: Page): Promise<NativeCreate[]> {
-  return page.evaluate(() => (window as unknown as { __desktopTunnels: DesktopTunnelHarness }).__desktopTunnels.creates)
-}
-
-/**
- * Add a page.addInitScript that sets up a mock Tauri desktop environment.
- * The bridge answers the tunnel methods, `proxy_http` for hub RPC, and the
- * channel and user-events relays, because under Tauri the page routes hub
- * traffic through the bridge.
- */
-async function addTunnelMockInitScript(page: Page, expectedUserId: string) {
-  await installDesktopBridgeMock(page)
-  return page.addInitScript(({ expectedKeyHexLength, expectedUserId, tunnelEvent }) => {
-    const win = window as any
-    const tunnels: Array<{ expectedUserId: string, info: TunnelInfo }> = []
-    let epochNumber = 1
-    let localWorkerEpoch = 1
-    let nextCreateFailure: string | TunnelKeyMismatch | undefined
-    const currentEpoch = () => `epoch-${epochNumber}`
-    const disabledLocalWorkerStatus = () => ({
-      enabled: false,
-      state: 'disabled',
-      workerId: '',
-      errorMessage: '',
-      resetEpoch: localWorkerEpoch,
-    })
-    const harness: DesktopTunnelHarness = {
-      creates: [],
-      failNextCreate: (failure) => { nextCreateFailure = failure },
-      stopTunnel: (tunnelId, mismatch) => {
-        const entry = tunnels.find(tunnel => tunnel.info.id === tunnelId)
-        if (!entry)
-          throw new Error(`Unknown tunnel ${tunnelId}`)
-        entry.info = { ...entry.info, keyMismatch: mismatch }
-        win.__TAURI_INTERNALS__.emitEvent(tunnelEvent, null)
-      },
-    }
-    win.__desktopTunnels = harness
-    let nextId = 1
-
-    win.__TAURI_INVOKE__ = (cmd: string, args?: any) => {
-      switch (cmd) {
-        case 'create_tunnel': {
-          const config = args.config as NativeCreate
-          harness.creates.push(config)
-          if (config.expectedUserId !== expectedUserId || config.channelEpoch !== currentEpoch()
-            || !new RegExp(`^[a-f0-9]{${expectedKeyHexLength}}$`).test(config.expectedWorkerKeysHex)) {
-            return Promise.reject(new Error('invalid tunnel admission'))
-          }
-          const failure = nextCreateFailure
-          nextCreateFailure = undefined
-          if (typeof failure === 'string')
-            return Promise.reject(failure)
-          if (failure)
-            return Promise.resolve({ kind: 'workerKeyMismatch', keyMismatch: failure })
-          const info: TunnelInfo = {
-            id: `tunnel-${nextId++}`,
-            workerId: config.workerId,
-            type: config.type,
-            bindAddr: config.bindAddr,
-            bindPort: config.bindPort,
-            targetAddr: config.targetAddr,
-            targetPort: config.targetPort,
-          }
-          tunnels.push({ expectedUserId: config.expectedUserId, info })
-          return Promise.resolve({ kind: 'created', info })
-        }
-        case 'delete_tunnel': {
-          if (args.channelEpoch !== currentEpoch())
-            return Promise.reject(new Error('stale tunnel epoch'))
-          const idx = tunnels.findIndex(t => t.info.id === args.tunnelId)
-          if (idx >= 0)
-            tunnels.splice(idx, 1)
-          return Promise.resolve()
-        }
-        case 'list_tunnels':
-          if (!args.expectedUserId)
-            return Promise.reject(new Error('missing tunnel account'))
-          return Promise.resolve({
-            tunnels: tunnels.filter(t => t.expectedUserId === args.expectedUserId).map(t => t.info),
-            channelEpoch: currentEpoch(),
-          })
-        case 'reset_tunnels':
-          if (args.channelEpoch === currentEpoch()) {
-            tunnels.length = 0
-            epochNumber++
-          }
-          return Promise.resolve()
-        case 'get_local_worker_status':
-        case 'reconcile_local_worker':
-          if (!args?.expectedUserId)
-            return Promise.reject(new Error('missing local worker account'))
-          return Promise.resolve(disabledLocalWorkerStatus())
-        case 'set_local_worker_enabled':
-          return Promise.resolve(disabledLocalWorkerStatus())
-        case 'reset_local_worker':
-          if (args?.resetEpoch === localWorkerEpoch)
-            localWorkerEpoch++
-          return Promise.resolve({ resetEpoch: localWorkerEpoch })
-        case 'inspect_local_busy_work':
-          return Promise.resolve({ agents: [], terminals: [] })
-        case 'check_full_disk_access':
-          return Promise.resolve(true)
-        case 'get_runtime_state':
-          return Promise.resolve({
-            shellMode: 'distributed',
-            connected: true,
-            hubUrl: window.location.origin,
-            localWorkerRunning: false,
-            localWorkerId: '',
-            capabilities: {
-              mode: 'tauri-desktop-distributed',
-              tunnels: true,
-              localWorker: true,
-              appControl: true,
-              windowControl: true,
-              systemPermissions: true,
-              localSolo: false,
-              sshInteractiveAuth: true,
-            },
-          })
-        default:
-          return Promise.reject(new Error(`unhandled Tauri invoke: ${cmd}`))
-      }
-    }
-  }, {
-    expectedKeyHexLength: EXPECTED_KEY_HEX_LENGTH,
-    expectedUserId,
-    tunnelEvent: TAURI_EVENT_TUNNELS_CHANGED,
-  })
 }
 
 /** Open the worker context menu in the Workers sidebar section. */
@@ -226,7 +82,7 @@ test.describe('Tunnel UI', () => {
   // available on first render.
   test.beforeEach(async ({ page, workspace, leapmuxServer }) => {
     await loginViaToken(page, leapmuxServer.adminToken)
-    await addTunnelMockInitScript(page, leapmuxServer.adminUserId)
+    await installDesktopTunnelMock(page, { expectedUserId: leapmuxServer.adminUserId })
     await openWorkspace(page, workspace.workspaceId)
   })
 
@@ -268,9 +124,9 @@ test.describe('Tunnel UI', () => {
     await expect(dialog).not.toBeVisible()
     await expect(workersSection.getByText(/127\.0\.0\.1:3000/)).toBeVisible()
     const trusted = await readPin(page, account, workerId)
-    expect(trusted?.publicKeyHex).toHaveLength(EXPECTED_KEY_HEX_LENGTH)
+    expect(trusted?.publicKeyHex).toHaveLength(WORKER_KEYS_HEX_LENGTH)
     expect(trusted?.publicKeyHex).toMatch(/^[a-f0-9]+$/)
-    expect(await createArguments(page)).toEqual([
+    expect(await desktopTunnelCreates(page)).toEqual([
       {
         workerId,
         type: 'port_forward',
@@ -286,10 +142,7 @@ test.describe('Tunnel UI', () => {
   })
 
   test('shows an ordinary create failure without closing the form', async ({ page }) => {
-    await page.evaluate(() => {
-      const { __desktopTunnels } = window as unknown as { __desktopTunnels: DesktopTunnelHarness }
-      __desktopTunnels.failNextCreate('bind 127.0.0.1:3000: address already in use')
-    })
+    await failNextDesktopTunnelCreate(page, 'bind 127.0.0.1:3000: address already in use')
 
     const replyBytes = await page.evaluate(async () => {
       const reply: number[] = await (window as any).__TAURI_INTERNALS__.invoke(
@@ -323,10 +176,7 @@ test.describe('Tunnel UI', () => {
   })
 
   test('shows the native fingerprints when an initial creation is refused', async ({ page }) => {
-    await page.evaluate(() => {
-      const { __desktopTunnels } = window as unknown as { __desktopTunnels: DesktopTunnelHarness }
-      __desktopTunnels.failNextCreate({ expectedFingerprint: 'able-arch-bird-clay', presentedFingerprint: 'fern-golf-harp-iris' })
-    })
+    await failNextDesktopTunnelCreate(page, { expectedFingerprint: 'able-arch-bird-clay', presentedFingerprint: 'fern-golf-harp-iris' })
     const { workersSection, dialog } = await openAddTunnelDialog(page)
     await dialog.getByTestId('target-port').fill('3000')
     await dialog.getByTestId('tunnel-create').click()
@@ -350,7 +200,7 @@ test.describe('Tunnel UI', () => {
     await dialog.getByTestId('tunnel-create').click()
     await expect(dialog).not.toBeVisible()
 
-    const original = (await createArguments(page))[0]!
+    const original = (await desktopTunnelCreates(page))[0]!
     const realFingerprint = keyFingerprintHex(original.expectedWorkerKeysHex)
     const firstAnnouncedKey = 'aa'.repeat(original.expectedWorkerKeysHex.length / 2)
     const firstMismatch = {
@@ -358,10 +208,7 @@ test.describe('Tunnel UI', () => {
       presentedFingerprint: keyFingerprintHex(firstAnnouncedKey),
     }
     await changePin(page, account, workerId, firstAnnouncedKey)
-    await page.evaluate((mismatch) => {
-      const { __desktopTunnels } = window as unknown as { __desktopTunnels: DesktopTunnelHarness }
-      __desktopTunnels.stopTunnel('tunnel-1', mismatch)
-    }, firstMismatch)
+    await stopDesktopTunnel(page, 'tunnel-1', firstMismatch)
 
     const stopped = workersSection.getByTestId('tunnel-stopped')
     await expect(stopped.getByTestId('tunnel-expected-fingerprint')).toHaveText(firstMismatch.expectedFingerprint)
@@ -380,7 +227,7 @@ test.describe('Tunnel UI', () => {
     await expect(dialog.getByTestId('target-port')).toHaveValue('8443')
     await expect(dialog.getByTestId('bind-addr')).toHaveValue('::1')
     await expect(dialog.getByTestId('bind-port')).toHaveValue('9443')
-    expect(await createArguments(page)).toEqual([original])
+    expect(await desktopTunnelCreates(page)).toEqual([original])
     expect((await readPin(page, account, workerId))?.publicKeyHex).toBe(original.expectedWorkerKeysHex)
 
     const changedAfterApproval = 'bb'.repeat(original.expectedWorkerKeysHex.length / 2)
@@ -388,18 +235,18 @@ test.describe('Tunnel UI', () => {
     await dialog.getByTestId('tunnel-create').click()
     await expect(dialog.getByTestId('tunnel-create-error')).toHaveText('The approved Worker key changed or was removed. Verify the Worker key again.')
     await expect(dialog.getByTestId('tunnel-create')).toBeDisabled()
-    expect(await createArguments(page)).toEqual([original])
+    expect(await desktopTunnelCreates(page)).toEqual([original])
     expect((await readPin(page, account, workerId))?.publicKeyHex).toBe(changedAfterApproval)
 
     await dialog.getByTestId('tunnel-verify-key').click()
     await expect(prompt.getByTestId('expected-fingerprint')).toHaveText(keyFingerprintHex(changedAfterApproval))
     await acceptWorkerKeyReview(prompt)
     await expect(dialog.getByTestId('tunnel-create')).toBeEnabled()
-    expect(await createArguments(page)).toEqual([original])
+    expect(await desktopTunnelCreates(page)).toEqual([original])
     expect((await readPin(page, account, workerId))?.publicKeyHex).toBe(original.expectedWorkerKeysHex)
     await dialog.getByTestId('tunnel-create').click()
     await expect(dialog).not.toBeVisible()
-    expect(await createArguments(page)).toEqual([original, original])
+    expect(await desktopTunnelCreates(page)).toEqual([original, original])
     await expect(workersSection.getByText('[::1]:9443 → internal.example:8443', { exact: true })).toHaveCount(2)
 
     const laterAnnouncedKey = 'cc'.repeat(original.expectedWorkerKeysHex.length / 2)
@@ -409,10 +256,7 @@ test.describe('Tunnel UI', () => {
     }
     expect(laterMismatch.presentedFingerprint).not.toBe(firstMismatch.presentedFingerprint)
     await changePin(page, account, workerId, laterAnnouncedKey)
-    await page.evaluate((mismatch) => {
-      const { __desktopTunnels } = window as unknown as { __desktopTunnels: DesktopTunnelHarness }
-      __desktopTunnels.stopTunnel('tunnel-2', mismatch)
-    }, laterMismatch)
+    await stopDesktopTunnel(page, 'tunnel-2', laterMismatch)
     const laterStopped = workersSection.getByTestId('tunnel-stopped').filter({ hasText: laterMismatch.presentedFingerprint })
     await expect(laterStopped.getByTestId('tunnel-expected-fingerprint')).toHaveText(realFingerprint)
     await expect(laterStopped.getByTestId('tunnel-presented-fingerprint')).toHaveText(laterMismatch.presentedFingerprint)
@@ -421,7 +265,7 @@ test.describe('Tunnel UI', () => {
     await expect(prompt.getByTestId('actual-fingerprint')).toHaveText(realFingerprint)
     await acceptWorkerKeyReview(prompt)
     await expect(dialog.getByTestId('tunnel-create')).toBeEnabled()
-    expect(await createArguments(page)).toEqual([original, original])
+    expect(await desktopTunnelCreates(page)).toEqual([original, original])
   })
 
   test('closes the dialog without creating a tunnel after cancellation', async ({ page }) => {

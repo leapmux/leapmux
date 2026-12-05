@@ -2,7 +2,7 @@
 title: "Layout & Windows"
 description: "Reference for leapmux tile, window, and layout commands."
 type: docs
-weight: 4
+weight: 5
 ---
 
 <!-- The command tree generates this page. Do not edit it by hand: change the command, then run

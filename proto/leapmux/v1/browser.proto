@@ -1,0 +1,1209 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "leapmux/v1/access.proto";
+
+// WorkerBrowserService drives the Chromium that a Worker runs for its BROWSER
+// tabs. The Worker serves it inside an E2EE channel and on the tab control
+// socket. A BROWSER tab is a session: one Chromium browser context with one or
+// more pages. A direct account client may target the account's tabs within
+// its grant. User controls require SCOPE_BROWSER_CONTROL. A delegated caller
+// may use only the tabs that its source tab owns or is bound to.
+service WorkerBrowserService {
+  option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+
+  // Streams one tab to a viewer: the full BrowserState first, then each
+  // change of it, then the screencast frames of the active page. The viewer
+  // revises the stream with InnerStreamRequest follow-ups that carry a
+  // WatchBrowserRequest for the same tab_id: a new view size, and the seq of
+  // the last frame that it painted.
+  rpc WatchBrowser(WatchBrowserRequest) returns (stream BrowserEvent) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
+  }
+  // Applies a batch of a user's input to the active page. Refused unless the
+  // controller is USER.
+  rpc SendBrowserInput(SendBrowserInputRequest) returns (SendBrowserInputResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+  }
+  // Takes control of a tab for the user, or hands it back to agents.
+  rpc SetBrowserControl(SetBrowserControlRequest) returns (SetBrowserControlResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+  }
+  // Binds a tab to an agent: the agent may use it besides the owner, and
+  // receives the user's picks by default.
+  rpc BindBrowserTab(BindBrowserTabRequest) returns (BindBrowserTabResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+  }
+  // Reads a page without changing it.
+  rpc InspectBrowser(InspectBrowserRequest) returns (InspectBrowserResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
+  }
+  // Acts on a page. An agent's call is refused while the controller is USER,
+  // and a user's call is refused while it is AGENT.
+  rpc ActOnBrowser(ActOnBrowserRequest) returns (ActOnBrowserResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
+  }
+  // Waits until a condition holds or the timeout passes. A timeout is a
+  // result (met = false), not an error.
+  rpc WaitForBrowser(WaitForBrowserRequest) returns (WaitForBrowserResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
+  }
+  // Lists the caller's browser tabs on this Worker, newest first by
+  // created_at, then by rowid. An agent sees only the tabs that it owns
+  // or is bound to. An explicit request target reads just that tab.
+  rpc ListBrowserTabs(ListBrowserTabsRequest) returns (ListBrowserTabsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
+  }
+  // Turns the element picker on or off for the active page. It takes control
+  // for the user when an agent controls, and gives it back after the pick or
+  // the cancel.
+  rpc SetBrowserPicker(SetBrowserPickerRequest) returns (SetBrowserPickerResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+  }
+  // Lists the TCP ports that listen on this Worker, with the agent or the
+  // terminal whose processes listen on each one.
+  rpc ListBrowserDevServers(ListBrowserDevServersRequest) returns (ListBrowserDevServersResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
+  }
+  // Answers an approval.
+  rpc AnswerBrowserApproval(AnswerBrowserApprovalRequest) returns (AnswerBrowserApprovalResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+  }
+  // Reads the frames of a recording, in order.
+  rpc ReadBrowserRecording(ReadBrowserRecordingRequest) returns (ReadBrowserRecordingResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
+  }
+  // Gives files to the open file chooser of the active page. Refused unless
+  // the controller is USER.
+  rpc ProvideBrowserFiles(ProvideBrowserFilesRequest) returns (ProvideBrowserFilesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+  }
+  // Reads a downloaded file, for the viewer to save.
+  rpc ReadBrowserDownload(ReadBrowserDownloadRequest) returns (ReadBrowserDownloadResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
+  }
+  // Opens a loopback CDP endpoint scoped to one tab. Refused until the user
+  // allows raw CDP for the tab, and while the controller is USER.
+  rpc OpenBrowserCdpEndpoint(OpenBrowserCdpEndpointRequest) returns (OpenBrowserCdpEndpointResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
+  }
+  // Allows or forbids raw CDP for a tab. Forbidding it closes every CDP
+  // endpoint of the tab and disconnects its clients.
+  rpc SetBrowserRawCdp(SetBrowserRawCdpRequest) returns (SetBrowserRawCdpResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+  }
+  // Lists this Worker's named profiles.
+  rpc ListBrowserProfiles(ListBrowserProfilesRequest) returns (ListBrowserProfilesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
+  }
+  // Deletes a named profile and its sign-ins. Refused while any browser
+  // tab's payload names the profile.
+  rpc DeleteBrowserProfile(DeleteBrowserProfileRequest) returns (DeleteBrowserProfileResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_CONTROL };
+  }
+}
+
+// ---- Shared types -----------------------------------------------------------
+
+// The tab and page that a command addresses.
+message BrowserTarget {
+  // Empty selects the caller's default tab: for an agent, the newest browser
+  // tab that it owns or is bound to. A user's call must set it.
+  string tab_id = 1;
+  // Empty selects the tab's active page.
+  string page_id = 2;
+}
+
+// The tab and the page that a command addressed, with the URL and the title
+// that the page has when the Worker answers. After an action, they are the URL
+// and the title that the action left: a click that navigates reports the page
+// that it reached.
+message BrowserTargetInfo {
+  string tab_id = 1;
+  string page_id = 2;
+  string url = 3;
+  string title = 4;
+}
+
+message BrowserPage {
+  // "p1", "p2", …: unique within the tab and never reused.
+  string page_id = 1;
+  string url = 2;
+  string title = 3;
+  bool loading = 4;
+  bool can_go_back = 5;
+  bool can_go_forward = 6;
+  // The numeric loopback address reached for the current URL, if known.
+  string loopback_address = 7;
+}
+
+enum BrowserController {
+  BROWSER_CONTROLLER_UNSPECIFIED = 0;
+  // Agents that own or are bound to the tab may act. Users watch.
+  BROWSER_CONTROLLER_AGENT = 1;
+  // A user acts. Every agent action is refused.
+  BROWSER_CONTROLLER_USER = 2;
+}
+
+enum BrowserSessionStatus {
+  BROWSER_SESSION_STATUS_UNSPECIFIED = 0;
+  // Chromium is starting, or the tab's browser context is opening.
+  BROWSER_SESSION_STATUS_STARTING = 1;
+  BROWSER_SESSION_STATUS_READY = 2;
+  // This Worker cannot run a browser. status_message says why and how to fix it.
+  BROWSER_SESSION_STATUS_UNAVAILABLE = 3;
+  // Chromium stopped (idle, crash, or Worker restart). The next use starts it
+  // again at the stored URL; cookies and page state are lost.
+  BROWSER_SESSION_STATUS_SUSPENDED = 4;
+}
+
+message BrowserViewport {
+  int32 width = 1;   // CSS px, 200..3840
+  int32 height = 2;  // CSS px, 200..3840
+  double device_scale_factor = 3;  // 0 selects 1; 1..4
+}
+
+enum BrowserDialogKind {
+  BROWSER_DIALOG_KIND_UNSPECIFIED = 0;
+  BROWSER_DIALOG_KIND_ALERT = 1;
+  BROWSER_DIALOG_KIND_CONFIRM = 2;
+  BROWSER_DIALOG_KIND_PROMPT = 3;
+  BROWSER_DIALOG_KIND_BEFORE_UNLOAD = 4;
+}
+
+message BrowserDialog {
+  BrowserDialogKind kind = 1;
+  string message = 2;
+  string default_prompt = 3;
+}
+
+// A box in CSS px of the page viewport.
+message BrowserRect {
+  double x = 1;
+  double y = 2;
+  double width = 3;
+  double height = 4;
+}
+
+message BrowserSelectOption {
+  string value = 1;
+  string label = 2;
+  bool selected = 3;
+  bool disabled = 4;
+  // The label of the enclosing <optgroup>; empty outside one.
+  string group = 5;
+}
+
+// A <select> that the user opened while in control. Headless Chromium draws
+// no native popup, so the viewer draws this one and answers it with
+// ActOnBrowserRequest.select_popup.
+message BrowserSelectPopup {
+  string popup_id = 1;
+  BrowserRect anchor = 2;
+  bool multiple = 3;
+  repeated BrowserSelectOption options = 4;
+}
+
+// The live state of a tab. The tab's owner and bound agent are not here: the
+// pane reads them from the tab's payload (TabPayloadRegistered), their one
+// source.
+message BrowserState {
+  string tab_id = 1;
+  BrowserSessionStatus status = 2;
+  string status_message = 3;
+  repeated BrowserPage pages = 4;
+  string active_page_id = 5;
+  BrowserController controller = 6;
+  BrowserViewport viewport = 7;
+  // The open JavaScript dialog of the active page; absent when none is open.
+  BrowserDialog dialog = 8;
+  // The <select> popup that the user opened; absent when none is open.
+  BrowserSelectPopup select_popup = 9;
+  bool picker_active = 10;
+  repeated BrowserApproval approvals = 11;
+  // The agent's hand-off request; absent when none is open.
+  BrowserHandoff handoff = 12;
+  // The id of the recording in progress; empty when none is.
+  string recording_id = 13;
+  // The open file chooser of the active page; absent when none is open.
+  BrowserFileChooser file_chooser = 14;
+  // The seq of the newest activity log entry; it grows with each entry, so
+  // an open Activity panel reads the log again when it changes.
+  uint64 activity_seq = 15;
+  // Whether this Worker can show the tab's active page in a window of its
+  // own browser, on the display of the Worker's machine (the window action).
+  bool window_supported = 16;
+  // Whether that window is shown now; false while it is hidden (minimized).
+  bool window_shown = 17;
+  // Whether the user allows raw CDP for this tab (SetBrowserRawCdp).
+  bool raw_cdp_allowed = 18;
+  // Grows with each change of the tab's downloads: a download's start, its
+  // completion, and its end without completion, but not its progress. The
+  // pane lists the downloads again when it changes; 0 means that the tab had
+  // no download.
+  uint64 downloads_seq = 19;
+  // The network Worker of the tab's route, while status_message reports
+  // that it is offline or unreachable; empty otherwise. The pane names it.
+  string unreachable_network_worker_id = 20;
+  // The latest restart, including after the session becomes ready. A viewer
+  // can join after another client already reopened the session.
+  BrowserRestart restart = 21;
+  // The current picker activation ID, or empty when the picker is off.
+  string picker_activation_id = 22;
+  // The session uses a persistent profile, even before Chromium starts.
+  bool persistent_profile = 23;
+}
+
+message BrowserRestart {
+  string id = 1;
+}
+
+// ---- WatchBrowser ---------------------------------------------------------------
+
+message BrowserViewSize {
+  int32 width = 1;   // CSS px of the viewer's pane
+  int32 height = 2;
+  double device_pixel_ratio = 3;
+}
+
+message WatchBrowserRequest {
+  string tab_id = 1;
+  BrowserViewSize view = 2;
+  // The seq of the last frame that the viewer painted; 0 before the first.
+  uint64 ack_frame_seq = 3;
+}
+
+message BrowserFrame {
+  // Increases by one for each frame that this stream sends.
+  uint64 seq = 1;
+  string page_id = 2;
+  bytes jpeg = 3;
+  // CDP Page.ScreencastFrameMetadata, in CSS px.
+  double device_width = 4;
+  double device_height = 5;
+  double page_scale_factor = 6;
+  double offset_top = 7;
+  double scroll_offset_x = 8;
+  double scroll_offset_y = 9;
+}
+
+message BrowserEvent {
+  oneof event {
+    BrowserState state = 1;
+    BrowserFrame frame = 2;
+    BrowserPick pick = 3;
+  }
+}
+
+// ---- SendBrowserInput -----------------------------------------------------------
+
+message SendBrowserInputRequest {
+  string tab_id = 1;
+  // A random id that the viewer picks once per stream, and a number that
+  // increases by one per batch from 1. The Worker applies each (viewer_id,
+  // seq) once, in seq order, so a retried batch is not applied twice.
+  string viewer_id = 2;
+  uint64 seq = 3;
+  repeated BrowserInputEvent events = 4;
+}
+
+message SendBrowserInputResponse {}
+
+message BrowserInputEvent {
+  oneof event {
+    BrowserMouseInput mouse = 1;
+    BrowserWheelInput wheel = 2;
+    BrowserKeyInput key = 3;
+    BrowserCompositionInput composition = 4;
+    // Text to insert at the caret: a paste, or a committed composition.
+    string insert_text = 5;
+    // The picker activation ID whose pointer left the rendered page.
+    string picker_pointer_leave = 6;
+  }
+}
+
+enum BrowserMouseAction {
+  BROWSER_MOUSE_ACTION_UNSPECIFIED = 0;
+  BROWSER_MOUSE_ACTION_MOVE = 1;
+  BROWSER_MOUSE_ACTION_DOWN = 2;
+  BROWSER_MOUSE_ACTION_UP = 3;
+}
+
+enum BrowserMouseButton {
+  BROWSER_MOUSE_BUTTON_UNSPECIFIED = 0;
+  BROWSER_MOUSE_BUTTON_NONE = 1;
+  BROWSER_MOUSE_BUTTON_LEFT = 2;
+  BROWSER_MOUSE_BUTTON_MIDDLE = 3;
+  BROWSER_MOUSE_BUTTON_RIGHT = 4;
+}
+
+// modifiers is the CDP Input bit mask: Alt=1, Ctrl=2, Meta=4, Shift=8.
+message BrowserMouseInput {
+  BrowserMouseAction action = 1;
+  double x = 2;  // CSS px of the page viewport
+  double y = 3;
+  BrowserMouseButton button = 4;
+  int32 buttons = 5;  // pressed buttons: left=1, right=2, middle=4
+  int32 click_count = 6;
+  int32 modifiers = 7;
+}
+
+message BrowserWheelInput {
+  double x = 1;
+  double y = 2;
+  double delta_x = 3;
+  double delta_y = 4;
+  int32 modifiers = 5;
+}
+
+enum BrowserKeyAction {
+  BROWSER_KEY_ACTION_UNSPECIFIED = 0;
+  BROWSER_KEY_ACTION_DOWN = 1;
+  BROWSER_KEY_ACTION_UP = 2;
+}
+
+message BrowserKeyInput {
+  BrowserKeyAction action = 1;
+  string key = 2;   // KeyboardEvent.key
+  string code = 3;  // KeyboardEvent.code
+  int32 modifiers = 4;
+  bool repeat = 5;
+  int32 location = 6;  // KeyboardEvent.location
+}
+
+message BrowserCompositionInput {
+  string text = 1;
+  int32 selection_start = 2;
+  int32 selection_end = 3;
+}
+
+// ---- SetBrowserControl and BindBrowserTab --------------------------------------
+
+message SetBrowserControlRequest {
+  string tab_id = 1;
+  // USER takes control; AGENT hands it back.
+  BrowserController controller = 2;
+}
+
+message SetBrowserControlResponse {
+  BrowserController controller = 1;
+}
+
+message BindBrowserTabRequest {
+  string tab_id = 1;
+  // An agent tab id of this user; empty clears the binding.
+  string agent_id = 2;
+}
+
+message BindBrowserTabResponse {}
+
+// ---- InspectBrowser ---------------------------------------------------------------
+
+message InspectBrowserRequest {
+  BrowserTarget target = 1;
+  oneof query {
+    BrowserSnapshotQuery snapshot = 2;
+    BrowserFindQuery find = 3;
+    BrowserScreenshotQuery screenshot = 4;
+    BrowserConsoleQuery console = 5;
+    BrowserNetworkListQuery network_list = 6;
+    BrowserNetworkGetQuery network_get = 7;
+    BrowserReadQuery read = 8;
+    BrowserPicksQuery picks = 9;
+    BrowserActivityQuery activity = 10;
+    BrowserDownloadsQuery downloads = 11;
+    BrowserRecordingsQuery recordings = 12;
+  }
+  // How long an agent's call waits for the user to admit it under the agent
+  // policy ASK; 0 selects 60000, and the maximum is 600000. A user's call
+  // never waits.
+  int32 approval_timeout_ms = 13;
+}
+
+message InspectBrowserResponse {
+  BrowserTargetInfo target = 1;
+  oneof result {
+    BrowserSnapshotResult snapshot = 2;
+    BrowserFindResult find = 3;
+    BrowserScreenshotResult screenshot = 4;
+    BrowserConsoleResult console = 5;
+    BrowserNetworkListResult network_list = 6;
+    BrowserNetworkGetResult network_get = 7;
+    BrowserReadResult read = 8;
+    BrowserPicksResult picks = 9;
+    BrowserActivityResult activity = 10;
+    BrowserDownloadsResult downloads = 11;
+    BrowserRecordingsResult recordings = 12;
+  }
+}
+
+message BrowserSnapshotQuery {
+  // Limits the snapshot to this ref's subtree; empty is the whole page.
+  string ref = 1;
+  // 0 is unlimited.
+  int32 depth = 2;
+  bool interactive_only = 3;
+  // 0 selects 20000; the maximum is 100000.
+  int32 max_chars = 4;
+}
+
+message BrowserSnapshotResult {
+  string text = 1;
+  bool truncated = 2;
+  // How to narrow a truncated snapshot; empty when not truncated.
+  string hint = 3;
+}
+
+message BrowserFindQuery {
+  // A case-insensitive substring of the accessible name or the text.
+  string text = 1;
+  // Limits the matches to this ARIA role; empty is any role.
+  string role = 2;
+  // 0 selects 20; the maximum is 100.
+  int32 limit = 3;
+}
+
+message BrowserFoundElement {
+  string ref = 1;
+  string role = 2;
+  string name = 3;
+  // The snapshot line of the nearest named ancestor, for context.
+  string context = 4;
+}
+
+message BrowserFindResult {
+  repeated BrowserFoundElement elements = 1;
+  bool truncated = 2;
+}
+
+enum BrowserImageFormat {
+  BROWSER_IMAGE_FORMAT_UNSPECIFIED = 0;
+  BROWSER_IMAGE_FORMAT_PNG = 1;
+  BROWSER_IMAGE_FORMAT_JPEG = 2;
+}
+
+message BrowserScreenshotQuery {
+  // Clips to this element; empty is the viewport.
+  string ref = 1;
+  bool full_page = 2;
+  // UNSPECIFIED selects PNG.
+  BrowserImageFormat format = 3;
+  // JPEG only; 0 selects 80.
+  int32 quality = 4;
+  // Scales the image down to at most this width; 0 selects 1568. A
+  // full-page image above 8 MiB is scaled down further until it fits.
+  int32 max_width = 5;
+}
+
+message BrowserScreenshotResult {
+  bytes image = 1;
+  string mime_type = 2;
+  int32 width = 3;
+  int32 height = 4;
+}
+
+enum BrowserConsoleLevel {
+  BROWSER_CONSOLE_LEVEL_UNSPECIFIED = 0;
+  BROWSER_CONSOLE_LEVEL_DEBUG = 1;
+  BROWSER_CONSOLE_LEVEL_INFO = 2;
+  BROWSER_CONSOLE_LEVEL_WARNING = 3;
+  BROWSER_CONSOLE_LEVEL_ERROR = 4;
+}
+
+message BrowserConsoleEntry {
+  uint64 seq = 1;
+  BrowserConsoleLevel level = 2;
+  string text = 3;
+  string url = 4;
+  int32 line = 5;
+  int64 time_unix_ms = 6;
+}
+
+message BrowserConsoleQuery {
+  // Skips the entries below this level; UNSPECIFIED keeps every level.
+  BrowserConsoleLevel min_level = 1;
+  // false returns only the entries that this caller has not read yet.
+  bool include_read = 2;
+  // 0 selects 100; the maximum is 500.
+  int32 limit = 3;
+}
+
+message BrowserConsoleResult {
+  repeated BrowserConsoleEntry entries = 1;
+  bool truncated = 2;
+}
+
+message BrowserNetworkEntry {
+  string request_id = 1;
+  string method = 2;
+  string url = 3;
+  // 0 when no response arrived.
+  int32 status = 4;
+  string resource_type = 5;
+  // The net error of a failed request; empty otherwise.
+  string failure = 6;
+  int64 start_unix_ms = 7;
+  int64 duration_ms = 8;
+  int64 encoded_bytes = 9;
+}
+
+message BrowserNetworkListQuery {
+  string url_contains = 1;
+  bool failed_only = 2;
+  // false returns only the entries that this caller has not read yet.
+  bool include_read = 3;
+  // 0 selects 100; the maximum is 1000.
+  int32 limit = 4;
+}
+
+message BrowserNetworkListResult {
+  repeated BrowserNetworkEntry entries = 1;
+  bool truncated = 2;
+}
+
+message BrowserHeader {
+  string name = 1;
+  string value = 2;
+}
+
+message BrowserNetworkGetQuery {
+  string request_id = 1;
+  bool include_bodies = 2;
+  // 0 selects 65536; the maximum is 4194304.
+  int32 max_body_bytes = 3;
+}
+
+message BrowserNetworkGetResult {
+  BrowserNetworkEntry entry = 1;
+  // The values of Cookie, Set-Cookie, Authorization and Proxy-Authorization
+  // are replaced with "[redacted]".
+  repeated BrowserHeader request_headers = 2;
+  repeated BrowserHeader response_headers = 3;
+  bytes request_body = 4;
+  bytes response_body = 5;
+  bool body_truncated = 6;
+  // The page sent the request while the user controlled the tab, so an agent
+  // receives no body and every header value redacted.
+  bool withheld = 7;
+}
+
+enum BrowserReadField {
+  BROWSER_READ_FIELD_UNSPECIFIED = 0;
+  BROWSER_READ_FIELD_TEXT = 1;
+  // Refused to an agent for a password field.
+  BROWSER_READ_FIELD_VALUE = 2;
+  // Refused to an agent for the value attribute of a password field.
+  BROWSER_READ_FIELD_ATTRIBUTE = 3;
+  BROWSER_READ_FIELD_VISIBLE = 4;
+  BROWSER_READ_FIELD_ENABLED = 5;
+  BROWSER_READ_FIELD_CHECKED = 6;
+  BROWSER_READ_FIELD_BOX = 7;
+  // The page's selected text; ref is ignored.
+  BROWSER_READ_FIELD_SELECTION = 8;
+}
+
+message BrowserReadQuery {
+  string ref = 1;
+  BrowserReadField field = 2;
+  // The attribute name for BROWSER_READ_FIELD_ATTRIBUTE.
+  string attribute = 3;
+}
+
+message BrowserReadResult {
+  // TEXT, VALUE, ATTRIBUTE and SELECTION; "true"/"false" for the states.
+  string value = 1;
+  // false when the attribute is absent.
+  bool present = 2;
+  // BROWSER_READ_FIELD_BOX only.
+  BrowserRect box = 3;
+}
+
+// ---- ActOnBrowser --------------------------------------------------------------
+
+message ActOnBrowserRequest {
+  BrowserTarget target = 1;
+  // Refuses the action unless the page's URL starts with this value.
+  string expect_url_prefix = 2;
+  oneof action {
+    // An http or https URL, or about:blank.
+    string navigate_url = 3;
+    BrowserHistoryStep history = 4;
+    BrowserPointerAction click = 5;
+    BrowserFillAction fill = 6;
+    BrowserTypeAction type = 7;
+    BrowserPressAction press = 8;
+    BrowserPointerAction hover = 9;
+    BrowserSelectAction select = 10;
+    BrowserCheckAction check = 11;
+    BrowserScrollAction scroll = 12;
+    BrowserDragAction drag = 13;
+    BrowserUploadAction upload = 14;
+    BrowserDialogAnswer dialog = 15;
+    BrowserEvalAction eval = 16;
+    BrowserPageAction page = 17;
+    BrowserViewport viewport = 18;
+    BrowserSelectPopupAnswer select_popup = 19;
+    BrowserHandoff handoff = 20;
+    BrowserRecordAction record = 21;
+    // Shows or hides the window of the active page. Only the user may; an
+    // agent's call fails with PermissionDenied. It changes no page, so it runs
+    // under either controller.
+    BrowserWindowAction window = 23;
+  }
+  // How long an agent's action waits for each approval: the user's admission
+  // under the agent policy ASK, then a site approval; 0 selects 60000, and
+  // the maximum is 600000. A user's action never waits for one.
+  int32 approval_timeout_ms = 22;
+  // An implicit navigation without a page or URL guard may ask for an
+  // explicit result when no default tab exists.
+  bool report_missing_default = 24;
+}
+
+enum BrowserHistoryStep {
+  BROWSER_HISTORY_STEP_UNSPECIFIED = 0;
+  BROWSER_HISTORY_STEP_BACK = 1;
+  BROWSER_HISTORY_STEP_FORWARD = 2;
+  BROWSER_HISTORY_STEP_RELOAD = 3;
+  BROWSER_HISTORY_STEP_STOP = 4;
+}
+
+message BrowserPoint {
+  double x = 1;
+  double y = 2;
+}
+
+// An element: by ref, by CSS selector (the first match in the main frame), or
+// by a point in CSS px of the page viewport.
+message BrowserLocator {
+  oneof locator {
+    string ref = 1;
+    string selector = 2;
+    BrowserPoint point = 3;
+  }
+}
+
+message BrowserPointerAction {
+  BrowserLocator locator = 1;
+  // UNSPECIFIED selects LEFT.
+  BrowserMouseButton button = 2;
+  // 0 selects 1.
+  int32 click_count = 3;
+  int32 modifiers = 4;
+}
+
+message BrowserFillAction {
+  BrowserLocator locator = 1;
+  string text = 2;
+}
+
+message BrowserTypeAction {
+  // Absent types into the focused element.
+  BrowserLocator locator = 1;
+  string text = 2;
+  // A pause between keys; 0 types at once; the maximum is 1000.
+  int32 delay_ms = 3;
+}
+
+message BrowserPressAction {
+  // Absent presses on the focused element.
+  BrowserLocator locator = 1;
+  // One key or a chord: "Enter", "Control+A", "Shift+Tab", "Meta+K".
+  string keys = 2;
+}
+
+message BrowserSelectAction {
+  BrowserLocator locator = 1;
+  // Each matches an option's value or its label.
+  repeated string values = 2;
+}
+
+message BrowserCheckAction {
+  BrowserLocator locator = 1;
+  bool checked = 2;
+}
+
+message BrowserScrollAction {
+  // Absent scrolls the page at the viewport's center.
+  BrowserLocator locator = 1;
+  double delta_x = 2;
+  double delta_y = 3;
+}
+
+message BrowserDragAction {
+  BrowserLocator from = 1;
+  BrowserLocator to = 2;
+}
+
+message BrowserUploadAction {
+  BrowserLocator locator = 1;
+  // Absolute paths on the Worker. An agent may name only paths inside its
+  // working directory.
+  repeated string paths = 2;
+}
+
+message BrowserDialogAnswer {
+  bool accept = 1;
+  string prompt_text = 2;
+}
+
+message BrowserEvalAction {
+  // A JavaScript expression. When element is set, the expression runs with
+  // `el` bound to that element.
+  string expression = 1;
+  BrowserLocator element = 2;
+}
+
+enum BrowserPageOperation {
+  BROWSER_PAGE_OPERATION_UNSPECIFIED = 0;
+  BROWSER_PAGE_OPERATION_NEW = 1;
+  BROWSER_PAGE_OPERATION_SELECT = 2;
+  BROWSER_PAGE_OPERATION_CLOSE = 3;
+}
+
+message BrowserPageAction {
+  BrowserPageOperation operation = 1;
+  // SELECT and CLOSE.
+  string page_id = 2;
+  // NEW; empty opens about:blank. An http or https URL, or about:blank.
+  string url = 3;
+}
+
+message BrowserSelectPopupAnswer {
+  string popup_id = 1;
+  // Empty dismisses the popup without a change.
+  repeated string values = 2;
+}
+
+message BrowserEffects {
+  bool navigated = 1;
+  repeated string opened_page_ids = 2;
+  // A JavaScript dialog that the action opened.
+  BrowserDialog dialog = 3;
+  // Console errors and uncaught exceptions logged while the action ran.
+  repeated BrowserConsoleEntry errors = 4;
+  // Requests that failed while the action ran.
+  repeated BrowserNetworkEntry failed_requests = 5;
+}
+
+message ActOnBrowserResponse {
+  BrowserTargetInfo target = 1;
+  BrowserEffects effects = 2;
+  // The JSON of an eval's result; empty for every other action.
+  string eval_json = 3;
+  // True only when requested and no default tab exists. No action ran.
+  bool missing_default = 4;
+}
+
+// ---- WaitForBrowser -------------------------------------------------------------
+
+enum BrowserLoadState {
+  BROWSER_LOAD_STATE_UNSPECIFIED = 0;
+  BROWSER_LOAD_STATE_DOM_CONTENT_LOADED = 1;
+  BROWSER_LOAD_STATE_LOAD = 2;
+  // No request in flight for 500 ms.
+  BROWSER_LOAD_STATE_NETWORK_IDLE = 3;
+}
+
+message WaitForBrowserRequest {
+  BrowserTarget target = 1;
+  // 0 selects 30000; the maximum is 120000.
+  int32 timeout_ms = 2;
+  oneof condition {
+    string text = 3;
+    string text_gone = 4;
+    string url_contains = 5;
+    // A CSS selector that matches a visible element.
+    string selector = 6;
+    BrowserLoadState load = 7;
+    // Holds when the controller is AGENT.
+    bool agent_control = 8;
+    // A plain pause, at most timeout_ms.
+    int32 delay_ms = 9;
+  }
+  // How long an agent's call waits for the user to admit it under the agent
+  // policy ASK; 0 selects 60000, and the maximum is 600000. A user's call
+  // never waits.
+  int32 approval_timeout_ms = 10;
+}
+
+message WaitForBrowserResponse {
+  BrowserTargetInfo target = 1;
+  bool met = 2;
+  int64 elapsed_ms = 3;
+}
+
+// ---- ListBrowserTabs ------------------------------------------------------------
+
+message ListBrowserTabsRequest {
+  // Absent lists all visible tabs. Present reads one tab, with an empty
+  // value selecting the agent's default tab. The single-tab read waits
+  // for OPEN approval when the agent policy is ASK.
+  optional string tab_id = 1;
+  // How long the single-tab read waits for the user's approval: 0 selects
+  // 60000, and the maximum is 600000.
+  int32 approval_timeout_ms = 2;
+}
+
+message BrowserTabSummary {
+  string tab_id = 1;
+  string owner_tab_id = 2;
+  string bound_agent_id = 3;
+  BrowserSessionStatus status = 4;
+  BrowserController controller = 5;
+  string url = 6;
+  string title = 7;
+  // Every page of the tab, in the order of their ids; empty while the
+  // session is suspended or unavailable.
+  repeated BrowserPage pages = 8;
+  string active_page_id = 9;
+}
+
+message ListBrowserTabsResponse {
+  // In newest-first order. Under ASK, discovery omits page data and the
+  // URL and title of tabs where the calling agent lacks OPEN approval.
+  repeated BrowserTabSummary tabs = 1;
+}
+
+// ---- SetBrowserPicker and the picks -------------------------------------------
+
+message SetBrowserPickerRequest {
+  string tab_id = 1;
+  bool active = 2;
+  // A new client-generated ID for a start. A stop affects only this ID.
+  string activation_id = 3;
+}
+
+message SetBrowserPickerResponse {}
+
+message BrowserStyle {
+  string property = 1;
+  string value = 2;
+}
+
+message BrowserSourceLocation {
+  // "react", "vue", "svelte", "solid", or "attribute".
+  string framework = 1;
+  string component = 2;
+  // Relative to the tab's working directory.
+  string file = 3;
+  // 1-based.
+  int32 line = 4;
+  // 1-based; 0 when unknown.
+  int32 column = 5;
+  // The file on disk does not open the element's tag at this line, and no
+  // nearby line does either: the framework's metadata may be stale (a reused
+  // React 19 fiber, a hot update), so the line is a hint only.
+  bool approximate = 6;
+}
+
+// The Worker caps each field that the page can make long, so that a
+// BrowserPicksResult of every kept pick fits its 8 MiB: a cut text ends with
+// "…".
+message BrowserPick {
+  string pick_id = 1;
+  string page_id = 2;
+  // At most 2048 bytes.
+  string url = 3;
+  // A ref in the tab's ref table, valid until the frame navigates.
+  string ref = 4;
+  // At most 512 bytes.
+  string role = 5;
+  // At most 512 bytes.
+  string name = 6;
+  // A test id selector, else a role-and-name locator, else a CSS path: the
+  // first of them that takes at most 512 bytes. Empty when none does.
+  string locator = 7;
+  // Ancestors from the body, such as "main > form.settings > div.actions".
+  // At most 512 bytes.
+  string element_path = 8;
+  // At most 2048 bytes.
+  string outer_html = 9;
+  // Each value takes at most 256 bytes.
+  repeated BrowserStyle styles = 10;
+  BrowserRect box = 11;
+  // A PNG of the box with an 8 px margin, scaled down until it fits the
+  // pick's share of a full BrowserPicksResult. Empty when no scale fits.
+  bytes crop_png = 12;
+  // Absent when the page exposes none, on an origin outside the app, or when
+  // its file takes more than 1024 bytes. Its component and its framework take
+  // at most 512 bytes each.
+  BrowserSourceLocation source = 13;
+  // The page's newest console errors of the last minute, at most 5, oldest
+  // first. Each text and URL takes at most 512 bytes.
+  repeated BrowserConsoleEntry recent_errors = 14;
+  int64 time_unix_ms = 15;
+  // The pick as the agent receives it: a fenced text block that the Worker
+  // formats from the fields above. Its fence is one backtick longer than the
+  // longest run of backticks in its content, and every single-line field has
+  // its CR and LF removed, so text from the page cannot end the block. Its
+  // last line names `leapmux browser screenshot <ref> --tab <tab id>`.
+  string block = 16;
+}
+
+message BrowserPicksQuery {
+  // false returns only the picks that this caller has not read yet.
+  bool include_read = 1;
+  // 0 selects 10; the maximum is 50.
+  int32 limit = 2;
+}
+
+message BrowserPicksResult {
+  // Stops before the response passes 8 MiB. Every pick that the tab keeps
+  // fits one response.
+  repeated BrowserPick picks = 1;
+  // More picks remain; read again to get them.
+  bool truncated = 2;
+}
+
+// ---- ListBrowserDevServers -------------------------------------------------------
+
+message ListBrowserDevServersRequest {}
+
+message BrowserDevServer {
+  int32 port = 1;
+  // The address that it listens on, such as "127.0.0.1" or "::".
+  string address = 2;
+  // "http://localhost:<port>".
+  string url = 3;
+  // The agent tab whose process tree holds the listener; empty when none does.
+  string agent_id = 4;
+  // The terminal tab whose process tree holds it; empty when none does.
+  string terminal_id = 5;
+  string process_name = 6;
+}
+
+message ListBrowserDevServersResponse {
+  repeated BrowserDevServer servers = 1;
+}
+
+enum BrowserApprovalKind {
+  BROWSER_APPROVAL_KIND_UNSPECIFIED = 0;
+  // An input action on an origin outside the app.
+  BROWSER_APPROVAL_KIND_ORIGIN_WRITE = 1;
+  // The agent's first WorkerBrowserService call in a session, under the
+  // agent policy ASK.
+  BROWSER_APPROVAL_KIND_OPEN = 2;
+}
+
+message BrowserApproval {
+  string approval_id = 1;
+  BrowserApprovalKind kind = 2;
+  string agent_id = 3;
+  // The origin of the frame that the action reaches, such as
+  // "https://github.com". Empty for OPEN, and for an ORIGIN_WRITE on a frame
+  // whose site the Worker cannot tell, such as a data: frame: such an approval
+  // takes ALLOW_ONCE or DENY only.
+  string origin = 4;
+  // A line that says what waits, such as `click button "Sign in"`.
+  string summary = 5;
+  int64 time_unix_ms = 6;
+}
+
+enum BrowserApprovalDecision {
+  BROWSER_APPROVAL_DECISION_UNSPECIFIED = 0;
+  BROWSER_APPROVAL_DECISION_ALLOW_ONCE = 1;
+  // Allows the origin for this tab until the tab closes.
+  BROWSER_APPROVAL_DECISION_ALLOW_ORIGIN = 2;
+  BROWSER_APPROVAL_DECISION_DENY = 3;
+}
+
+message AnswerBrowserApprovalRequest {
+  string tab_id = 1;
+  string approval_id = 2;
+  BrowserApprovalDecision decision = 3;
+}
+
+message AnswerBrowserApprovalResponse {}
+
+message BrowserHandoff {
+  string message = 1;
+  // Set by the Worker: the agent that asked.
+  string agent_id = 2;
+}
+
+enum BrowserRecordOperation {
+  BROWSER_RECORD_OPERATION_UNSPECIFIED = 0;
+  BROWSER_RECORD_OPERATION_START = 1;
+  BROWSER_RECORD_OPERATION_STOP = 2;
+}
+
+message BrowserRecordAction {
+  BrowserRecordOperation operation = 1;
+}
+
+enum BrowserWindowOperation {
+  BROWSER_WINDOW_OPERATION_UNSPECIFIED = 0;
+  // Shows the window of the active page, with the bounds that it had before
+  // it was hidden.
+  BROWSER_WINDOW_OPERATION_SHOW = 1;
+  // Hides the window again: it is minimized, not closed.
+  BROWSER_WINDOW_OPERATION_HIDE = 2;
+}
+
+message BrowserWindowAction {
+  BrowserWindowOperation operation = 1;
+}
+
+message BrowserActivityEntry {
+  uint64 seq = 1;
+  int64 time_unix_ms = 2;
+  // The agent tab that acted; empty for a user.
+  string agent_id = 3;
+  // The CLI verb, such as "click" or "fill".
+  string verb = 4;
+  string origin = 5;
+  string ref = 6;
+  // The element's role and name, such as `button "Save"`.
+  string element = 7;
+  // "ok", or the refusal or the error.
+  string result = 8;
+}
+
+message BrowserActivityQuery {
+  // 0 selects 50. The maximum is the activity log capacity.
+  int32 limit = 1;
+}
+
+message BrowserActivityResult {
+  repeated BrowserActivityEntry entries = 1;
+}
+
+message BrowserDownload {
+  string download_id = 1;
+  string file_name = 2;
+  // Where the file came from. Empty for a file that the Worker found in the
+  // tab's download directory when it started again: the Worker keeps no
+  // record of a download across a restart.
+  string url = 3;
+  int64 bytes = 4;
+  bool complete = 5;
+  // The absolute path on the Worker.
+  string path = 6;
+}
+
+message BrowserDownloadsQuery {}
+
+message BrowserDownloadsResult {
+  repeated BrowserDownload downloads = 1;
+}
+
+message BrowserRecording {
+  string recording_id = 1;
+  int64 start_unix_ms = 2;
+  int64 end_unix_ms = 3;
+  int32 frame_count = 4;
+  int64 bytes = 5;
+}
+
+message BrowserRecordingsQuery {}
+
+message BrowserRecordingsResult {
+  repeated BrowserRecording recordings = 1;
+}
+
+message ReadBrowserRecordingRequest {
+  string tab_id = 1;
+  string recording_id = 2;
+  int32 from_index = 3;
+  // 0 selects 30; the maximum is 120.
+  int32 limit = 4;
+}
+
+message BrowserRecordedFrame {
+  int32 index = 1;
+  int64 time_unix_ms = 2;
+  bytes jpeg = 3;
+}
+
+message ReadBrowserRecordingResponse {
+  // At most limit frames, and stops before the response passes 8 MiB.
+  repeated BrowserRecordedFrame frames = 1;
+  bool end = 2;
+  // The from_index of the next read; meaningful when end is false.
+  int32 next_index = 3;
+}
+
+message BrowserFileChooser {
+  string chooser_id = 1;
+  bool multiple = 2;
+  // The accept attribute, such as "image/*,.pdf".
+  string accept = 3;
+  // The chooser frame's effective HTTP or HTTPS origin. Empty for an opaque or unknown origin.
+  string origin = 4;
+}
+
+message BrowserProvidedFile {
+  string file_name = 1;
+  bytes data = 2;
+}
+
+message ProvideBrowserFilesRequest {
+  string tab_id = 1;
+  string chooser_id = 2;
+  // Empty cancels the chooser. At most providedFilesMax files and
+  // providedBytesMax bytes of data in total (contracts/browser-files.json),
+  // so that the request fits the default message limit. A file name is a
+  // base name: no separator, no leading dot, not empty.
+  repeated BrowserProvidedFile files = 3;
+}
+
+message ProvideBrowserFilesResponse {}
+
+message ReadBrowserDownloadRequest {
+  string tab_id = 1;
+  string download_id = 2;
+  int64 offset = 3;
+  // 0 selects 4194304; the maximum is 8388608.
+  int32 limit = 4;
+  // How long an agent's call waits for the user to admit it under the agent
+  // policy ASK; 0 selects 60000, and the maximum is 600000. A user's call
+  // never waits.
+  int32 approval_timeout_ms = 5;
+}
+
+message ReadBrowserDownloadResponse {
+  bytes data = 1;
+  bool end = 2;
+}
+
+// ---- OpenBrowserCdpEndpoint, SetBrowserRawCdp ---------------------------------
+
+message OpenBrowserCdpEndpointRequest {
+  // Empty selects the caller's default tab, as BrowserTarget.tab_id does.
+  string tab_id = 1;
+  // How long an agent's call waits for the user to admit it under the agent
+  // policy ASK; 0 selects 60000, and the maximum is 600000. A user's call
+  // never waits.
+  int32 approval_timeout_ms = 2;
+}
+
+message OpenBrowserCdpEndpointResponse {
+  // ws://127.0.0.1:<port>/devtools/browser/<token>. The token is the only
+  // credential, so the URL is a secret.
+  string ws_url = 1;
+  // When the URL stops admitting a new client. A client that is connected
+  // then stays connected.
+  int64 expires_unix_ms = 2;
+  // The tab whose pages the endpoint exposes, and its active page.
+  BrowserTargetInfo target = 3;
+}
+
+message SetBrowserRawCdpRequest {
+  string tab_id = 1;
+  bool allowed = 2;
+}
+
+message SetBrowserRawCdpResponse {}
+
+message ListBrowserProfilesRequest {}
+
+message ListBrowserProfilesResponse {
+  // The names of the profiles, sorted.
+  repeated string profiles = 1;
+}
+
+message DeleteBrowserProfileRequest {
+  string profile = 1;
+}
+
+message DeleteBrowserProfileResponse {}

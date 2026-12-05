@@ -1,12 +1,17 @@
 package dirac
 
 import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
@@ -76,10 +81,93 @@ func TestDiracSteerInputSendsAWhisper(t *testing.T) {
 	assert.Equal(t, "also mention bananas", whispers[0].Params["text"])
 }
 
+// The whisper carries text alone, so an image goes to a file under
+// .leapmux/tmp, and the whisper states its path after the text. An image alone
+// still makes a whisper.
+func TestDiracSteerInputSavesAnImageToAFile(t *testing.T) {
+	t.Parallel()
+	for _, content := range []string{"look", ""} {
+		t.Run("content "+strconv.Quote(content), func(t *testing.T) {
+			t.Parallel()
+			a, requests := newDiracAgent(t)
+			workingDir := t.TempDir()
+			a.SetWorkingDirForTest(workingDir)
+			a.SetPromptActiveForTest(true)
+
+			require.NoError(t, agenttest.SteerInput(a, agent.SteerRequest{Content: content, Attachments: []*leapmuxv1.Attachment{
+				{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}},
+			}}))
+			syncPeer(t, a)
+
+			whispers := requestsFor(requests(), diracSteerMethod)
+			require.Len(t, whispers, 1)
+			text, ok := whispers[0].Params["text"].(string)
+			require.True(t, ok)
+			prefix := "Attached image, saved as a file. Read the file to see the image:\n- "
+			if content != "" {
+				prefix = content + "\n\n" + prefix
+			}
+			path, ok := strings.CutPrefix(text, prefix)
+			require.True(t, ok, "the whisper states the text, then the path: %q", text)
+			assert.True(t, strings.HasPrefix(path, filepath.Join(workingDir, ".leapmux", "tmp", "steer-images")+string(filepath.Separator)), path)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, []byte{0x89, 'P', 'N', 'G'}, data)
+		})
+	}
+}
+
+// Any attachment but an image sends the input in the next turn, and the steer
+// writes none of its images then.
+func TestDiracSteerInputRefusesAnAttachmentOtherThanAnImage(t *testing.T) {
+	t.Parallel()
+	a, requests := newDiracAgent(t)
+	workingDir := t.TempDir()
+	a.SetWorkingDirForTest(workingDir)
+	a.SetPromptActiveForTest(true)
+
+	err := agenttest.SteerInput(a, agent.SteerRequest{Content: "read", Attachments: []*leapmuxv1.Attachment{
+		{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}},
+		{Filename: "notes.txt", MimeType: "text/plain", Data: []byte("the notes")},
+	}})
+	require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+	assert.Contains(t, err.Error(), "notes.txt")
+	syncPeer(t, a)
+	assert.Empty(t, requestsFor(requests(), diracSteerMethod))
+	assert.NoDirExists(t, filepath.Join(workingDir, ".leapmux"))
+}
+
+// The session's working directory holds the image files, and it is empty
+// until the session starts. A steer with an image then sends the input,
+// image and all, in the next turn, and no whisper reaches Dirac.
+func TestDiracSteerInputRefusesAnImageWithoutAWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	a, requests := newDiracAgent(t)
+	a.SetPromptActiveForTest(true)
+	require.Empty(t, a.WorkingDir(), "precondition: no session gave the agent a working directory")
+
+	err := agenttest.SteerInput(a, agent.SteerRequest{Content: "look", Attachments: []*leapmuxv1.Attachment{
+		{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}},
+	}})
+	require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+	assert.Contains(t, err.Error(), `"shot.png"`)
+	syncPeer(t, a)
+	assert.Empty(t, requestsFor(requests(), diracSteerMethod))
+}
+
 func TestDiracSteerInputRefusesWhenNoTurnRuns(t *testing.T) {
 	t.Parallel()
-	a, _ := newDiracAgent(t)
+	a, requests := newDiracAgent(t)
 	assert.ErrorIs(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "late"}), agent.ErrNoActiveTurn)
+
+	// An image makes no difference: the queue keeps the input for the next
+	// turn, as it keeps a text-only one.
+	a.SetWorkingDirForTest(t.TempDir())
+	assert.ErrorIs(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "late", Attachments: []*leapmuxv1.Attachment{
+		{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}},
+	}}), agent.ErrNoActiveTurn)
+	syncPeer(t, a)
+	assert.Empty(t, requestsFor(requests(), diracSteerMethod), "no whisper reaches a session with no turn")
 }
 
 // diracUpdateFrame is a session/update frame of one session that carries the

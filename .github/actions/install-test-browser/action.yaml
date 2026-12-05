@@ -1,0 +1,67 @@
+name: Install the test browser
+description: |
+  Install the pinned Chrome for Testing for the browser integration tests
+  through the chrome-for-testing cache snapshot: a hit restores the unpacked
+  browser, which the install then finds, and a miss downloads the pinned
+  archive once and publishes the snapshot for every later job. The install
+  exports LEAPMUX_TEST_BROWSER_EXECUTABLE to the following steps.
+
+# Callers build the leapmux binary into the workspace root first: the install
+# runs `leapmux daemon worker browser install`, which the Worker and the Ubuntu
+# browser image also use, and never the runner's own Chrome.
+#
+# The key covers the pinned archive digests and the installer that lays the
+# archive out (see the chrome-for-testing policy in scripts/cache-policy.mjs).
+#
+# Every job that restores is also a writer: actions/cache never replaces an
+# existing key, so the first job to save publishes the archive and every
+# later job hits it. A missed exact key means that the pin or the installer
+# changed, or that the archive is gone; downloading the archive again is the
+# accepted cost.
+outputs:
+  executable:
+    description: The absolute path of the installed browser executable.
+    value: ${{ steps.install.outputs.executable }}
+
+runs:
+  using: composite
+  steps:
+    - name: Locate the browser snapshot
+      id: locate
+      shell: bash
+      env:
+        INSTALL_RECIPE_HASH: ${{ hashFiles('backend/internal/worker/browser/chrome-for-testing.sha256', 'backend/internal/worker/browser/install.go', 'backend/internal/worker/browser/locate.go') }}
+      run: |
+        key="$(node scripts/cache-snapshot.mjs key --kind chrome-for-testing --hash "$INSTALL_RECIPE_HASH")"
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the browser snapshot
+      id: restore
+      uses: ./.github/actions/build-output-cache
+      with:
+        kind: chrome-for-testing
+        key: ${{ steps.locate.outputs.key }}
+        writer: 'true'
+
+    - name: Install the browser
+      id: install
+      shell: bash
+      env:
+        # The active root of the snapshot, so the install finds a restored
+        # browser and downloads nothing.
+        BROWSER_DIR: ${{ steps.restore.outputs.active-path }}
+      run: |
+        leapmux=./leapmux
+        if [ "$RUNNER_OS" = Windows ]; then
+          leapmux=./leapmux.exe
+        fi
+        exe="$("$leapmux" daemon worker browser install --dir "$BROWSER_DIR" -q)"
+        echo "executable=$exe" >> "$GITHUB_OUTPUT"
+        echo "LEAPMUX_TEST_BROWSER_EXECUTABLE=$exe" >> "$GITHUB_ENV"
+
+    - name: Save the browser snapshot
+      if: steps.restore.outputs.save-required == 'true'
+      uses: ./.github/actions/save-cache-snapshot
+      with:
+        kind: chrome-for-testing
+        key: ${{ steps.restore.outputs.cache-key }}

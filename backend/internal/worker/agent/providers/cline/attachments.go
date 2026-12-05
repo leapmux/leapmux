@@ -3,7 +3,6 @@ package cline
 import (
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -130,7 +129,7 @@ func (a *Agent) writeTextAttachments(texts []agent.ClassifiedAttachment) ([]stri
 	paths := make([]string, 0, len(texts))
 	taken := make(map[string]bool)
 	for _, text := range texts {
-		name := attachmentFileName(text.Filename, taken)
+		name := providerkit.AttachmentFileName(text.Filename, "attachment.txt", taken)
 		path := filepath.Join(dir, name)
 		if err := os.WriteFile(path, text.Data, 0o600); err != nil {
 			return nil, fmt.Errorf("write the attachment %s: %w", text.Filename, err)
@@ -138,24 +137,4 @@ func (a *Agent) writeTextAttachments(texts []agent.ClassifiedAttachment) ([]stri
 		paths = append(paths, path)
 	}
 	return paths, nil
-}
-
-// attachmentFileName is the file's base name, kept inside the directory, and
-// made unique within one message: a second `notes.md` becomes `notes-2.md`, or
-// the next free number when another file of the message has that name too.
-func attachmentFileName(filename string, taken map[string]bool) string {
-	// Slash semantics on every platform: a Windows backslash separator and a
-	// drive-relative name must not survive into the file name.
-	base := path.Base(path.Clean("/" + strings.ReplaceAll(filename, `\`, "/")))
-	if base == "" || base == "." || base == "/" || base == ".." {
-		base = "attachment.txt"
-	}
-	ext := filepath.Ext(base)
-	stem := strings.TrimSuffix(base, ext)
-	name := base
-	for n := 2; taken[name]; n++ {
-		name = stem + "-" + strconv.Itoa(n) + ext
-	}
-	taken[name] = true
-	return name
 }

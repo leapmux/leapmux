@@ -143,4 +143,21 @@ enum Scope {
   // the hub's own security policy.
   SCOPE_ADMIN_APPS = 21;
   SCOPE_WORKER_SETUP = 22;
+
+  // --- Browser ---------------------------------------------------------------
+
+  // Watch a Worker's browser tabs and read their pages: text, screenshots,
+  // console messages and network activity. It stands apart from
+  // SCOPE_FILE_READ, because a page can show a signed-in account.
+  SCOPE_BROWSER_READ = 23;
+  // Drive a Worker's browser tabs: navigate, click, type, upload, and run
+  // scripts in their pages. It is separate from reading, because acting in a
+  // signed-in page acts as that account.
+  SCOPE_BROWSER_WRITE = 24;
+  // Act as the person at the screen in a Worker's browser tabs: take and
+  // hand back control, give input, answer approvals, pick elements, bind
+  // agents, and set the agent policy. It lies outside the delegation
+  // ceiling, so no agent holds it; its holder is the user to every browser
+  // rule.
+  SCOPE_BROWSER_CONTROL = 25;
 }

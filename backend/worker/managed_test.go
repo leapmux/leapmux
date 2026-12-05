@@ -17,6 +17,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -113,6 +114,11 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	assert.Equal(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, capturedRunCfg.EncryptionMode)
 	assert.True(t, capturedRunCfg.UseLoginShell, "managed Worker must wrap agent launches in the user's login shell")
 	assert.True(t, capturedRunCfg.SshEnabled)
+	assert.True(t, capturedRunCfg.Browser.Enabled, "the Desktop's local Worker allows browser tabs")
+	assert.True(t, capturedRunCfg.Browser.Window, "the Desktop's local Worker runs on the user's machine, so its browser has windows")
+	wantBrowser := browser.DefaultSettings()
+	wantBrowser.Window = true
+	assert.Equal(t, wantBrowser, capturedRunCfg.Browser)
 	assert.Equal(t, "/usr/local/bin/leapmux", capturedRunCfg.ControlCLI)
 
 	busy := inst.InspectBusyWork(context.Background())

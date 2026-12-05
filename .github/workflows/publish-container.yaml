@@ -28,7 +28,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [alpine, ubuntu]
+        # A -browser variant adds a browser for browser tabs to its base
+        # variant (the runtime-browser stage of docker/Dockerfile).
+        variant: [alpine, ubuntu, alpine-browser, ubuntu-browser]
         arch: [amd64, arm64]
 
     steps:
@@ -71,6 +73,7 @@ jobs:
         uses: ./.github/actions/build-docker-image
         with:
           variant: ${{ matrix.variant }}
+          target: ${{ steps.setup.outputs.target }}
           arch: ${{ matrix.arch }}
           builder: ${{ steps.setup.outputs.builder }}
           go-modcache: ${{ steps.setup.outputs.go-modcache }}
@@ -121,6 +124,10 @@ jobs:
             suffix: ''
           - variant: ubuntu
             suffix: '-ubuntu'
+          - variant: alpine-browser
+            suffix: '-browser'
+          - variant: ubuntu-browser
+            suffix: '-ubuntu-browser'
 
     steps:
       - name: Setup Docker Buildx
@@ -133,12 +140,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download digests
+      # Each architecture's digest is downloaded by its exact name. A pattern
+      # such as digest-alpine-* also matches the artifacts of alpine-browser,
+      # whose digest files have the same names, so one variant's tags could
+      # point at the other variant's image.
+      - name: Download the amd64 digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: digest-${{ matrix.variant }}-*
+          name: digest-${{ matrix.variant }}-amd64
           path: ${{ runner.temp }}/digests/${{ matrix.variant }}
-          merge-multiple: true
+
+      - name: Download the arm64 digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: digest-${{ matrix.variant }}-arm64
+          path: ${{ runner.temp }}/digests/${{ matrix.variant }}
 
       - name: Publish multi-architecture image
         shell: bash

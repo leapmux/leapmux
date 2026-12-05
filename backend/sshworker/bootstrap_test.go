@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/sshworker/sshtest"
+	"github.com/leapmux/leapmux/util/verifieddownload"
 )
 
 // makeMinimalELF64 creates a minimal valid 64-bit little-endian ELF executable
@@ -160,7 +162,7 @@ func TestBinaryProviderHTTPSOnly(t *testing.T) {
 		pHTTP := &BinaryProvider{ReleasesURL: "http://insecure.example.com/releases"}
 		_, err := pHTTP.FetchReleaseEntry(ctx, "linux", "amd64")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "https://")
+		require.EqualError(t, err, "release URL \"http://insecure.example.com/releases\" must use https://")
 
 		// HTTPS index serving an http:// archive URL must be rejected.
 		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +177,7 @@ func TestBinaryProviderHTTPSOnly(t *testing.T) {
 		}
 		_, err = pBadArchive.FetchReleaseEntry(ctx, "linux", "amd64")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "https://")
+		require.EqualError(t, err, "release index entry for cli-linux-amd64-tar: release URL \"http://evil.example.com/leapmux.tar.gz\" must use https://")
 	})
 
 	t.Run("verifies SHA-256 over TLS and refuses tampered archive with zero cached file", func(t *testing.T) {
@@ -645,13 +647,77 @@ func TestBinaryProviderRejectsOversizedAndTruncatedArchives(t *testing.T) {
 		_, err = provider.ResolveLocalOrDownload(ctx, "linux", "amd64", nil)
 		require.Error(t, err)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
-		assert.Contains(t, err.Error(), "truncated")
+		assert.EqualError(t, err, fmt.Sprintf("release archive truncated: expected %d bytes, got %d", len(archiveBytes)+128, len(archiveBytes)))
 
 		mode = "huge-index"
 		_, err = provider.FetchReleaseEntry(ctx, "linux", "amd64")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "invalid size")
 	})
+}
+
+// releaseArchiveError keeps the errors that this provider returned before
+// verifieddownload: a size or digest verdict is BINARY_UNAVAILABLE, and an HTTP
+// status or a transport failure is a plain error that names the archive.
+func TestReleaseArchiveErrorMapsEachRefusal(t *testing.T) {
+	t.Parallel()
+	const archiveURL = "https://releases.example.com/leapmux.tar.gz"
+
+	for kind, message := range map[verifieddownload.ErrorKind]string{
+		verifieddownload.ErrorSizeOutOfRange: "size 0 is outside the allowed range (at least 1 byte)",
+		verifieddownload.ErrorTooLarge:       "exceeds declared size (101 > 100 bytes)",
+		verifieddownload.ErrorTruncated:      "truncated: expected 100 bytes, got 99",
+		verifieddownload.ErrorDigestMismatch: "SHA-256 mismatch: expected a, got b",
+	} {
+		// Fetch wraps the verdict of its last attempt.
+		refused := &verifieddownload.Error{Kind: kind, Message: message}
+		err := releaseArchiveError(archiveURL, fmt.Errorf("%w (after 4 attempts)", refused))
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err), message)
+		assert.Contains(t, err.Error(), "release archive "+message)
+	}
+
+	err := releaseArchiveError(archiveURL, &verifieddownload.Error{Kind: verifieddownload.ErrorHTTPStatus, Message: "HTTP 404"})
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED, ErrorCodeOf(err), "an HTTP status is no verdict on the archive")
+	assert.EqualError(t, err, "download release archive "+archiveURL+": HTTP 404")
+
+	transport := errors.New("connection reset by peer")
+	err = releaseArchiveError(archiveURL, transport)
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED, ErrorCodeOf(err))
+	assert.EqualError(t, err, "download release archive "+archiveURL+": connection reset by peer")
+	assert.ErrorIs(t, err, transport, "a transport failure keeps its cause")
+}
+
+// An archive that the release server does not have is no verdict on the
+// archive: the error names the archive and its status, and the cache stays
+// empty.
+func TestBinaryProviderReportsAMissingArchiveAsAPlainError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, goodSum := buildReleaseTarGz(t, makeMinimalELF64(62, 2, 0, 0x401000))
+	var srvURL string
+	var archiveHits atomic.Int32
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/default.txt":
+			_, _ = fmt.Fprintf(w, "cli-linux-amd64-tar %s 100 %s/missing.tar.gz\n", goodSum, srvURL)
+		default:
+			archiveHits.Add(1)
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	srvURL = ts.URL
+	cacheDir := t.TempDir()
+	provider := &BinaryProvider{ReleasesURL: ts.URL, HTTPClient: ts.Client(), CacheDir: cacheDir}
+
+	_, err := provider.ResolveLocalOrDownload(ctx, "linux", "amd64", nil)
+	require.Error(t, err)
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED, ErrorCodeOf(err))
+	assert.EqualError(t, err, "download release archive "+srvURL+"/missing.tar.gz: HTTP 404")
+	assert.Equal(t, int32(1), archiveHits.Load(), "a missing archive is never fetched again")
+	entries, readErr := os.ReadDir(cacheDir)
+	require.NoError(t, readErr)
+	assert.Empty(t, entries)
 }
 
 func TestBinaryProviderConcurrentColdCacheDownloadSingleFlights(t *testing.T) {

@@ -2,7 +2,7 @@
 title: "CLI Guide"
 description: "Drive LeapMux from scripts, CI jobs, or coding agents: authenticate, select targets, wait for agents and terminals without polling, stream events, and open Worker tunnels."
 type: docs
-weight: 9
+weight: 10
 ---
 
 The `leapmux` CLI (also available as `lmx`) drives any running LeapMux instance from a shell, a CI pipeline, or another coding agent. It manages workspaces, tabs, layouts, coding agents, terminals, files, git worktrees, live events, and Worker TCP tunnels over the same end-to-end encrypted (E2EE) channels used by the web and desktop apps.
@@ -16,6 +16,7 @@ For every command's complete argument and flag table, see the **[Control Command
 | Run a quick action or inspect state | Standard `leapmux <group> <cmd>` | Short aliases, `--json`/`--quiet`, and automatic Hub or tab discovery. |
 | Send a prompt and get a structured, retry-safe answer | `leapmux agent send --wait --output-schema --request-id` | Event-driven wait with automatic schema validation retries and idempotent deduplication. |
 | Run shell commands and wait for output or exit | `leapmux terminal open/run/wait --regex\|--change\|--exit` | Zero-polling waits over live output streams with offset tracking (`--after-offset`). |
+| Open or drive a page on a Worker | [`leapmux browser`](/docs/using/browser/#how-agents-use-a-browser-tab) | Read page snapshots, use element refs, and take screenshots. |
 | React to activity across workspaces without missing events | `leapmux events --checkpoint <file>` | Unified Hub + Worker event stream with durable replay across disconnects. |
 | Let coding agents orchestrate other agents automatically | [Agent Skills](/docs/using/agent-skills/) (`leapmux skill install --all`) | Curated playbooks for parallel delegation, cross-provider review, councils, and handoffs. |
 | Call an advanced unary protobuf procedure directly | `leapmux rpc <service/method> [json]` | Direct JSON access to any Hub or Worker unary RPC (bypasses CLI safety guards). |
@@ -162,9 +163,9 @@ Worker-scoped control commands can target a reachable Linux (`amd64`/`arm64`) or
 | `2` | `usage` | Bad CLI syntax, missing/invalid argument before dialing. |
 | `3` | `not_logged_in`, `permission_denied` | Missing credential or insufficient OAuth scope. |
 | `4` | `not_found`, `ambiguous_target` | Target missing or matched multiple objects. |
-| `5` | `self_target_refused`, `tab_busy_refused`, `agent_waiting` | Safety guard refused the action, or a pending prompt blocked `agent send --wait`. |
+| `5` | `self_target_refused`, `tab_busy_refused`, `agent_waiting`, `browser_refused` | Safety guard refused the action, or a pending prompt blocked `agent send --wait`. For `browser_refused`, the Worker refused a `leapmux browser` command, and the message gives the reason (see [Browser Tabs](/docs/using/browser/)). |
 | `6` | `timeout` (or unmet wait) | Wait timed out, closed, or settled with an interrupted/failed outcome. |
-| `7` | `worker_offline`, `unavailable` | Transient connectivity outage; safe to retry. |
+| `7` | `worker_offline`, `unavailable` | Transient connectivity outage; safe to retry. A `leapmux browser` command also exits `7` while the Worker downloads its browser, and when the Worker cannot run one. The message gives the reason. |
 | `8` | — | Local daemon is stopped (`leapmux daemon <mode> status`). |
 | `130` | — | Interrupted by `SIGINT`. |
 

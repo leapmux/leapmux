@@ -1,5 +1,6 @@
 import type { Mock } from 'vitest'
 import type { NewTabMenuItemsProps } from './NewTabMenuItems'
+import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -13,7 +14,7 @@ afterEach(() => {
   unbindAll()
 })
 
-type Handlers = { [K in 'onNewAgent' | 'onNewAgentAdvanced' | 'onNewTerminalWithShell' | 'onNewTerminalAdvanced']: Mock<NewTabMenuItemsProps[K]> }
+type Handlers = { [K in 'onNewAgent' | 'onNewAgentAdvanced' | 'onNewTerminalWithShell' | 'onNewTerminalAdvanced' | 'onNewBrowser']: Mock<NewTabMenuItemsProps[K]> }
 
 // Optional keys accept an explicit `undefined`: these tests use it as the
 // "still unknown" fixture, distinct from leaving the key out (which takes the
@@ -24,12 +25,14 @@ function renderItems(overrides: {
   defaultShell?: string | undefined
   shortcuts?: boolean | undefined
   disabledReason?: string | undefined
+  browserInfo?: WorkerBrowserInfo | undefined
 } = {}) {
   const handlers: Handlers = {
     onNewAgent: vi.fn(),
     onNewAgentAdvanced: vi.fn(),
     onNewTerminalWithShell: vi.fn(),
     onNewTerminalAdvanced: vi.fn(),
+    onNewBrowser: vi.fn(),
   }
   // `in`, not `??`: the two "still unknown" cases pass an explicit `undefined`,
   // which a nullish default would silently replace with the populated list.
@@ -60,6 +63,7 @@ function renderItems(overrides: {
         {...(overrides.disabledReason !== undefined
           ? { disabledReason: overrides.disabledReason }
           : {})}
+        browserInfo={overrides.browserInfo}
         {...handlers}
       />
     </menu>
@@ -78,10 +82,106 @@ function item(label: string): HTMLElement {
 }
 
 describe('NewTabMenuItems', () => {
-  it('renders both section headers', () => {
+  it('renders every section header', () => {
     renderItems()
     expect(screen.getByText('Agents')).toBeInTheDocument()
     expect(screen.getByText('Terminals')).toBeInTheDocument()
+    expect(screen.getByText('Browser', { selector: 'li' })).toBeInTheDocument()
+  })
+
+  describe('the browser section', () => {
+    /** The reason a disabled control carries, read the way a screen reader gets it. */
+    function reasonOf(control: HTMLElement): string {
+      const describedBy = control.getAttribute('aria-describedby')
+      expect(describedBy).toBeTruthy()
+      return document.getElementById(describedBy!)?.textContent ?? ''
+    }
+
+    it('opens a browser tab from its one item', async () => {
+      const { onNewBrowser, onNewAgentAdvanced } = renderItems()
+      await fireEvent.click(screen.getByTestId('menu-new-browser'))
+      expect(onNewBrowser).toHaveBeenCalledTimes(1)
+      expect(onNewAgentAdvanced).not.toHaveBeenCalled()
+    })
+
+    // The system info has not arrived: the tab itself states the Worker's
+    // answer, so the menu does not guess one.
+    it('leaves the item enabled while the system info is unknown', () => {
+      renderItems({ browserInfo: undefined })
+      expect(screen.getByTestId('menu-new-browser')).toBeEnabled()
+    })
+
+    it('leaves the item enabled when the Worker reports a browser', () => {
+      renderItems({
+        browserInfo: { browserAvailable: true, browserEnabled: true },
+      })
+      expect(screen.getByTestId('menu-new-browser')).toBeEnabled()
+    })
+
+    it('disables the item with the Worker\'s reason when no browser is available', async () => {
+      const reason = 'Chrome for Testing needs libraries that this system lacks: libnss3.so.'
+      const { onNewBrowser } = renderItems({
+        browserInfo: { browserAvailable: false, browserEnabled: true, browserReason: reason },
+      })
+      const item = screen.getByTestId('menu-new-browser')
+      expect(item).toBeDisabled()
+      expect(item).not.toHaveAttribute('title')
+      expect(reasonOf(item)).toBe(reason)
+      await fireEvent.click(item)
+      expect(onNewBrowser).not.toHaveBeenCalled()
+    })
+
+    it('states a reason of its own when an unavailable Worker gives none', () => {
+      renderItems({
+        browserInfo: { browserAvailable: false, browserEnabled: true, browserReason: '' },
+      })
+      expect(reasonOf(screen.getByTestId('menu-new-browser'))).toBe('This Worker cannot run a browser.')
+    })
+
+    it('states a reason of its own when the info of an unavailable Worker holds no reason', () => {
+      renderItems({
+        browserInfo: { browserAvailable: false },
+      })
+      const item = screen.getByTestId('menu-new-browser')
+      expect(item).toBeDisabled()
+      expect(reasonOf(item)).toBe('This Worker cannot run a browser.')
+    })
+
+    // A cached system info may hold none of the browser facts. Only an
+    // explicit `false` disables the item.
+    it('leaves the item enabled when the system info states no browser facts', async () => {
+      const { onNewBrowser } = renderItems({ browserInfo: {} })
+      const item = screen.getByTestId('menu-new-browser')
+      expect(item).toBeEnabled()
+      await fireEvent.click(item)
+      expect(onNewBrowser).toHaveBeenCalledOnce()
+    })
+
+    it('disables the item when the Worker turns browser tabs off', () => {
+      renderItems({
+        browserInfo: { browserAvailable: true, browserEnabled: false },
+      })
+      const item = screen.getByTestId('menu-new-browser')
+      expect(item).toBeDisabled()
+      expect(reasonOf(item)).toBe('Browser tabs are turned off on this Worker (--browser-enabled=false).')
+    })
+
+    it.each([true, false])('shows the Worker reason while disabled and availability is %s', (browserAvailable) => {
+      renderItems({
+        browserInfo: { browserAvailable, browserEnabled: false, browserReason: 'Browser tabs are disabled by this Worker.' },
+      })
+      const item = screen.getByTestId('menu-new-browser')
+      expect(item).toBeDisabled()
+      expect(reasonOf(item)).toBe('Browser tabs are disabled by this Worker.')
+    })
+
+    it('gives the block\'s own reason first', () => {
+      renderItems({
+        disabledReason: 'This Worker is offline.',
+        browserInfo: { browserAvailable: false, browserEnabled: true, browserReason: 'No browser.' },
+      })
+      expect(reasonOf(screen.getByTestId('menu-new-browser'))).toBe('This Worker is offline.')
+    })
   })
 
   describe('the provider glyph row', () => {
@@ -184,6 +284,7 @@ describe('NewTabMenuItems', () => {
         item('New terminal...'),
         item('/bin/zsh'),
         item('/bin/bash'),
+        screen.getByTestId('menu-new-browser'),
       ]
       for (const control of controls) {
         expect(control).toBeDisabled()
@@ -214,10 +315,12 @@ describe('NewTabMenuItems', () => {
       await fireEvent.click(item('New agent...'))
       await fireEvent.click(item('New terminal...'))
       await fireEvent.click(item('/bin/zsh'))
+      await fireEvent.click(screen.getByTestId('menu-new-browser'))
       expect(handlers.onNewAgent).not.toHaveBeenCalled()
       expect(handlers.onNewAgentAdvanced).not.toHaveBeenCalled()
       expect(handlers.onNewTerminalAdvanced).not.toHaveBeenCalled()
       expect(handlers.onNewTerminalWithShell).not.toHaveBeenCalled()
+      expect(handlers.onNewBrowser).not.toHaveBeenCalled()
     })
 
     it('leaves everything enabled without one', () => {

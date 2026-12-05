@@ -533,7 +533,8 @@ describe('useAgentOperations', () => {
         try {
           const { ops, newAgentDialog } = opsWithContext({ workerId: 'w-1', workingDir: '' })
 
-          await ops.handleOpenAgent()
+          // The dialog opens the agent, if any, so this call knows no id.
+          await expect(ops.handleOpenAgent()).resolves.toBeUndefined()
 
           expect(newAgentDialog.open).toHaveBeenCalled()
           expect(mockOpenAgent).not.toHaveBeenCalled()
@@ -553,7 +554,7 @@ describe('useAgentOperations', () => {
         try {
           const { ops, newAgentDialog } = opsWithContext({ workerId: '', workingDir: '' })
 
-          await ops.handleOpenAgent(undefined, { workingDir: '/other/worktree' })
+          await expect(ops.handleOpenAgent(undefined, { workingDir: '/other/worktree' })).resolves.toBeUndefined()
 
           expect(mockOpenAgent).not.toHaveBeenCalled()
           expect(newAgentDialog.open).toHaveBeenCalledTimes(1)
@@ -579,10 +580,76 @@ describe('useAgentOperations', () => {
           const { ops } = setup('ws-never-bootstrapped')
 
           await flush()
-          await ops.handleOpenAgent()
+          // No agent opened, so a caller that binds the agent gets no id.
+          await expect(ops.handleOpenAgent()).resolves.toBeUndefined()
 
           expect(mockOpenAgent).not.toHaveBeenCalled()
           expect(mockShowWarnToast).toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    // A Browser tab's To: menu binds the agent that it opened, so the id of
+    // the new tab must come back through the call.
+    it('resolves with the id of the agent tab that it opened', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
+          mockOpenAgent.mockResolvedValue({
+            agent: create(AgentInfoSchema, { workerId: 'w-1', workingDir: '/tmp' }),
+          })
+          const { ops, view } = setup()
+          await flush()
+
+          const opened = await ops.handleOpenAgent(AgentProvider.CLAUDE_CODE)
+
+          const request = mockOpenAgent.mock.calls[0]?.[1] as { creation: { tabId: string } }
+          expect(opened).toBe(request.creation.tabId)
+          expect(view.getAgentTab(request.creation.tabId)).toBeDefined()
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('resolves with no id when the Worker refuses the open', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
+          mockOpenAgent.mockRejectedValue(new ConnectError('no such directory', Code.NotFound))
+          const { ops } = setup()
+          await flush()
+
+          await expect(ops.handleOpenAgent(AgentProvider.CLAUDE_CODE)).resolves.toBeUndefined()
+
+          expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to open agent', expect.anything())
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('adds the agent beside the tab on screen when the caller does not select it', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
+          mockOpenAgent.mockResolvedValue({
+            agent: create(AgentInfoSchema, { workerId: 'w-1', workingDir: '/tmp' }),
+          })
+          const { ops, add, view, selection } = setup()
+          add({ id: 'on-screen', workerId: 'w-1', workingDir: '/tmp' })
+          await flush()
+
+          const opened = await ops.handleOpenAgent(AgentProvider.CLAUDE_CODE, undefined, { select: false })
+
+          expect(opened).toBeDefined()
+          expect(view.getAgentTab(opened!)?.tileId).toBe(view.getAgentTab('on-screen')?.tileId)
+          expect(selection.activeTabForWorkspace('ws-1')?.id).toBe('on-screen')
         }
         finally {
           dispose()
@@ -627,9 +694,16 @@ describe('useAgentOperations', () => {
           })
           const { ops } = setup()
 
-          await expect(ops.openAgentInWorkspace('ws-1', 'w-1', '/tmp', 'sess-42', AgentProvider.CODEX)).resolves.toBe(true)
+          const opened = await ops.openAgentInWorkspace({
+            workspaceId: 'ws-1',
+            workerId: 'w-1',
+            workingDir: '/tmp',
+            sessionId: 'sess-42',
+            agentProvider: AgentProvider.CODEX,
+          })
 
           expect(mockOpenAgent).toHaveBeenCalledOnce()
+          expect(opened).toBe(mockOpenAgent.mock.calls[0]?.[1].creation.tabId)
           expect(mockOpenAgent.mock.calls[0]?.[1]).toMatchObject({
             agentProvider: AgentProvider.CODEX,
             workingDir: '/tmp',
@@ -659,9 +733,15 @@ describe('useAgentOperations', () => {
           })
           const { ops } = setup()
 
-          await expect(ops.openAgentInWorkspace('ws-1', 'w-1', '/tmp', undefined, AgentProvider.CODEX)).resolves.toBe(true)
+          const opened = await ops.openAgentInWorkspace({
+            workspaceId: 'ws-1',
+            workerId: 'w-1',
+            workingDir: '/tmp',
+            agentProvider: AgentProvider.CODEX,
+          })
 
           expect(mockOpenAgent).toHaveBeenCalledOnce()
+          expect(opened).toBe(mockOpenAgent.mock.calls[0]?.[1].creation.tabId)
           expect(mockOpenAgent.mock.calls[0]?.[1].sessionSource).toEqual({ case: undefined })
         }
         finally {

@@ -1,3 +1,4 @@
+import type { DesktopAppNotification } from '~/api/platformBridge'
 import { isTauriApp, platformBridge } from '~/api/platformBridge'
 import { showInfoToast } from '~/components/common/Toast'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
@@ -52,39 +53,60 @@ function prefEnabled(): boolean {
 }
 
 /**
+ * A desktop notification: its text, and what a click on it opens. A click
+ * brings the app's window forward whether or not the notification opens
+ * anything.
+ */
+export interface DesktopNotification extends DesktopAppNotification {
+  /**
+   * A notification with a tag replaces an earlier one with the same tag where
+   * the platform supports tags, as browsers do. The desktop app ignores it.
+   */
+  tag?: string | undefined
+}
+
+/**
  * Show a desktop notification, when the user turned desktop notifications on
  * and the platform shows one. Calls `onUnavailable` instead when it cannot: the
  * preference is off, the permission is missing, the API is absent, or the
  * platform refused. The desktop app shows it through its own notification
  * plugin, and a browser through the Notification API.
- *
- * A notification with a `tag` replaces an earlier one with the same tag where
- * the platform supports tags, as browsers do.
  */
-export function showDesktopNotification(opts: { title: string, body: string, tag?: string }, onUnavailable: () => void): void {
+export function showDesktopNotification(notification: DesktopNotification, onUnavailable: () => void): void {
   if (!prefEnabled()) {
     onUnavailable()
     return
   }
   if (isTauriApp()) {
-    void platformBridge.showNotification(opts.title, opts.body, opts.tag).catch(onUnavailable)
+    void platformBridge.showNotification({
+      title: notification.title,
+      body: notification.body,
+      open: notification.open,
+    }).catch(onUnavailable)
     return
   }
   if (!osNotificationsAvailable() || Notification.permission !== 'granted') {
     onUnavailable()
     return
   }
+  let shown: Notification
   try {
-    const notification = new Notification(opts.title, {
-      body: opts.body,
-      ...(opts.tag !== undefined
-        ? { tag: opts.tag }
+    shown = new Notification(notification.title, {
+      body: notification.body,
+      ...(notification.tag !== undefined
+        ? { tag: notification.tag }
         : {}),
     })
-    void notification
   }
   catch {
     onUnavailable()
+    return
+  }
+  // A click does not bring the page forward by itself in every browser.
+  shown.onclick = () => {
+    window.focus()
+    shown.close()
+    notification.open?.()
   }
 }
 
@@ -95,7 +117,7 @@ export function showDesktopNotification(opts: { title: string, body: string, tag
  * cannot spam toasts when OS notifications are disabled — without it the
  * pre-pref `return` skips the dedupe entirely.
  */
-export function notifyOs(opts: { title: string, body: string, tag?: string }): void {
+export function notifyOs(opts: DesktopNotification): void {
   const message = opts.body
     ? `${opts.title}: ${opts.body}`
     : opts.title

@@ -89,12 +89,15 @@ func TestWorktreeTabs_FileLinksAreOwnerScoped(t *testing.T) {
 }
 
 // TestWorktreeTabUserID pins the one rule every by-tab worktree_tabs read and
-// delete shares: FILE links carry the owner, AGENT/TERMINAL links carry "".
-// Callers may pass the authenticated user for any type; only FILE keeps it.
+// delete shares: the links of the payload-backed kinds (FILE, IMAGE, BROWSER)
+// carry the owner, AGENT/TERMINAL links carry "". Callers may pass the
+// authenticated user for any type; only a payload-backed kind keeps it.
 func TestWorktreeTabUserID(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "user-a", worktreeTabUserID(leapmuxv1.TabType_TAB_TYPE_FILE, "user-a"))
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER} {
+		assert.Equal(t, "user-a", worktreeTabUserID(kind, "user-a"), kind.String())
+	}
 	assert.Equal(t, "", worktreeTabUserID(leapmuxv1.TabType_TAB_TYPE_FILE, ""))
 	assert.Equal(t, "", worktreeTabUserID(leapmuxv1.TabType_TAB_TYPE_AGENT, "user-a"))
 	assert.Equal(t, "", worktreeTabUserID(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "user-a"))

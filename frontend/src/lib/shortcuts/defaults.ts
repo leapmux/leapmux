@@ -59,13 +59,13 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: 'Alt+PageDown', command: 'app.scrollActiveTabPageDown', when: '!dialogOpen' },
 
   // Chat landmark navigation
-  { key: '$mod+Alt+ArrowUp', command: 'chat.previousPrompt', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
-  { key: '$mod+Alt+ArrowDown', command: 'chat.nextPrompt', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
-  { key: '$mod+Alt+Shift+ArrowUp', command: 'chat.previousAttention', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
-  { key: '$mod+Alt+Shift+ArrowDown', command: 'chat.nextAttention', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
-  { key: '$mod+Alt+e', command: 'chat.nextError', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
-  { key: '$mod+Alt+o', command: 'chat.toggleOutline', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
-  { key: '$mod+Alt+b', command: 'chat.navigateBack', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
+  { key: '$mod+Alt+ArrowUp', command: 'chat.previousPrompt', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
+  { key: '$mod+Alt+ArrowDown', command: 'chat.nextPrompt', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
+  { key: '$mod+Alt+Shift+ArrowUp', command: 'chat.previousAttention', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
+  { key: '$mod+Alt+Shift+ArrowDown', command: 'chat.nextAttention', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
+  { key: '$mod+Alt+e', command: 'chat.nextError', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
+  { key: '$mod+Alt+o', command: 'chat.toggleOutline', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
+  { key: '$mod+Alt+b', command: 'chat.navigateBack', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
 
   // Layout
   { key: '$mod+Backslash', command: 'app.splitTileHorizontal' },
@@ -91,6 +91,13 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: 'Alt+ArrowLeft', command: 'terminal.wordLeft', when: 'terminalFocused && platform == "mac"' },
   { key: 'Alt+ArrowRight', command: 'terminal.wordRight', when: 'terminalFocused && platform == "mac"' },
 
+  // Browser tab: Select element starts or stops the element picker of the
+  // pane that holds focus. It comes BEFORE the Desktop binding of the same
+  // chord, because `resolve` takes the first binding whose `when` holds: in a
+  // Browser tab's pane the chord picks, and everywhere else it still opens the
+  // external app.
+  { key: '$mod+Shift+e', command: 'browser.selectElement', when: 'browserPaneFocused && !dialogOpen' },
+
   // Desktop-only
   { key: '$mod+Shift+e', command: 'app.openInExternalApp', when: '!dialogOpen && isDesktop' },
 
@@ -108,7 +115,9 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   // one thing that lets Send keep working. `!terminalFocused` matters because a
   // quake terminal lives INSIDE an agent tab, and without it the chord typed
   // into that shell would act on the queue instead of reaching the PTY.
-  { key: '$mod+Enter', command: 'chat.advanceInputQueue', when: 'activeTabType == "agent" && chatInputEmpty && !terminalFocused && !dialogOpen' },
+  // `!browserFocused` does the same for a Browser tab: while its pane holds
+  // focus, the chord goes to the page.
+  { key: '$mod+Enter', command: 'chat.advanceInputQueue', when: 'activeTabType == "agent" && chatInputEmpty && !terminalFocused && !browserFocused && !dialogOpen' },
 
   // `chat.sendMessage` gives up its chord, because Enter and Cmd+Enter in the
   // composer already send. It keeps its ENTRY, with an empty key, and that

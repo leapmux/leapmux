@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
+import { SCOPE_TOKENS } from '../../../src/generated/contracts/scopes'
 import { callHub, elevateSessionViaAPI, getCurrentUser, TEST_ADMIN_PASSWORD } from './api'
 import { fetchHub } from './hubTransport'
 import { createTestDirectory } from './runDirectory'
@@ -45,32 +46,14 @@ export interface CLITokenSource {
 }
 
 /**
- * Permissions for the test CLI credential, using the scope format from RFC 6749 section 3.3.
+ * Permissions for the test CLI credential: every scope that the hub grants, using the scope format from RFC 6749 section 3.3.
+ * The list derives from the scope contract (contracts/scopes.json), so a new scope joins it with no edit here.
  * Admin procedures require admin scopes even when the credential belongs to an administrator. See site/content/docs/admin/security-and-auth.md.
- * The remaining scopes match the default grant. An unscoped elevated session can issue this requested set.
+ * An unscoped elevated session can issue this requested set.
+ * `browser:control` makes the credential the user to the browser rules of a Worker, so `browserCLI` acts as the user.
  * The request and credential file share this list, so auth status cannot report permissions absent from the stored grant.
  */
-const E2E_CLI_SCOPES = [
-  'account:read',
-  'account:write',
-  'workspace:read',
-  'workspace:write',
-  'worker:read',
-  'worker:admin',
-  'agent:read',
-  'agent:write',
-  'terminal:read',
-  'terminal:write',
-  'file:read',
-  'git:read',
-  'git:write',
-  'tunnel:open',
-  'admin:read',
-  'admin:users',
-  'admin:settings',
-  'admin:workers',
-  'admin:apps',
-]
+const E2E_CLI_SCOPES: readonly string[] = Object.values(SCOPE_TOKENS)
 
 /**
  * Issue an administrator API token through the hub and write it in a new private credential directory.

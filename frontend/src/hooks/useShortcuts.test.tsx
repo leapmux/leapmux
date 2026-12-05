@@ -5,7 +5,8 @@ import { cleanup, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
-import { evaluateWhen, getContext } from '~/lib/shortcuts/context'
+import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/shortcuts/context'
+import { BROWSER_PANE_ATTRIBUTE, registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
 import { editorApp, fileManagerApp } from '~/test-support/externalAppFixtures'
 import { useShortcuts } from './useShortcuts'
@@ -80,6 +81,15 @@ function makeTab(type: Tab['type'], fields: Omit<BaseTab, 'workspaceId'> & { wor
       return { ...base, type: TabType.FILE }
     case TabType.IMAGE:
       return { ...base, type: TabType.IMAGE }
+    case TabType.BROWSER:
+      return {
+        ...base,
+        type: TabType.BROWSER,
+        url: '',
+        ownerTabId: '',
+        boundAgentId: '',
+        networkWorkerId: '',
+      }
   }
 }
 
@@ -352,6 +362,192 @@ describe('useShortcuts', () => {
 
       outside.focus()
       expect(evaluateWhen('chatInputFocused')).toBe(false)
+    })
+  })
+
+  // A Browser tab's page takes its keys while the pane holds focus, as a
+  // terminal does: every binding that stands down for a terminal stands down
+  // for the page too.
+  describe('browserFocused', () => {
+    function mountViewport() {
+      const viewport = document.createElement('div')
+      viewport.setAttribute('data-browser-viewport', '')
+      const sink = document.createElement('textarea')
+      viewport.appendChild(sink)
+      const outside = document.createElement('input')
+      document.body.append(viewport, outside)
+      return { sink, outside }
+    }
+
+    /** The chord of `chat.previousPrompt`, as the platform's keyboard sends it. */
+    function pressPreviousPrompt(target: Element) {
+      target.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        code: 'ArrowUp',
+        ctrlKey: true,
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      }))
+    }
+
+    it('reports browserFocused as true only when focus is inside [data-browser-viewport]', () => {
+      renderShortcuts()
+      const { sink, outside } = mountViewport()
+
+      sink.focus()
+      expect(evaluateWhen('browserFocused')).toBe(true)
+
+      outside.focus()
+      expect(evaluateWhen('browserFocused')).toBe(false)
+    })
+
+    it('keeps an app shortcut from taking a key while focus is in the browser viewport', () => {
+      const props = makeProps()
+      renderShortcuts({
+        ...props,
+        activeTabType: () => TabType.AGENT,
+      })
+      const { sink, outside } = mountViewport()
+
+      sink.focus()
+      pressPreviousPrompt(sink)
+      expect(props.stepFocusedChat).not.toHaveBeenCalled()
+
+      outside.focus()
+      pressPreviousPrompt(outside)
+      expect(props.stepFocusedChat).toHaveBeenCalledWith('prompt', -1)
+    })
+
+    it('stops answering once the hook tears down', () => {
+      renderShortcuts()
+      cleanup()
+      expect(getContext('browserFocused')).toBeUndefined()
+    })
+  })
+
+  // Select element acts on the Browser tab's pane that holds focus, wherever
+  // in the pane the focus is: while an agent controls, the page takes none.
+  describe('browser.selectElement', () => {
+    function mountPane() {
+      const pane = document.createElement('div')
+      pane.setAttribute(BROWSER_PANE_ATTRIBUTE, '')
+      const toolbarButton = document.createElement('button')
+      pane.appendChild(toolbarButton)
+      const outside = document.createElement('input')
+      document.body.append(pane, outside)
+      const handle = {
+        toggleElementPicker: vi.fn(),
+      }
+      onTestFinished(registerBrowserPane(pane, handle))
+      return { toolbarButton, outside, handle }
+    }
+
+    /** `$mod+Shift+e` as a keyboard off macOS sends it. */
+    function pressSelectElement(target: Element) {
+      target.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'E',
+        code: 'KeyE',
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }))
+    }
+
+    it('registers the command under Browser', () => {
+      renderShortcuts()
+      expect(getCommand('browser.selectElement')).toMatchObject({ title: 'Select Element', category: 'Browser' })
+    })
+
+    it('reports browserPaneFocused as true only when focus is inside a pane', () => {
+      renderShortcuts()
+      const { toolbarButton, outside } = mountPane()
+      toolbarButton.focus()
+      expect(evaluateWhen('browserPaneFocused')).toBe(true)
+      outside.focus()
+      expect(evaluateWhen('browserPaneFocused')).toBe(false)
+    })
+
+    it('toggles the picker of the focused pane on the chord, and leaves the chord alone elsewhere', () => {
+      renderShortcuts()
+      const { toolbarButton, outside, handle } = mountPane()
+      toolbarButton.focus()
+      pressSelectElement(toolbarButton)
+      expect(handle.toggleElementPicker).toHaveBeenCalledOnce()
+
+      outside.focus()
+      const elsewhere = new KeyboardEvent('keydown', {
+        key: 'E',
+        code: 'KeyE',
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      outside.dispatchEvent(elsewhere)
+      expect(handle.toggleElementPicker).toHaveBeenCalledOnce()
+      expect(elsewhere.defaultPrevented).toBe(false)
+    })
+
+    it('does nothing when no pane holds focus', () => {
+      renderShortcuts()
+      const { outside, handle } = mountPane()
+      outside.focus()
+      executeCommand('browser.selectElement')
+      expect(handle.toggleElementPicker).not.toHaveBeenCalled()
+    })
+
+    // The Desktop app binds the same chord to Open in External App. Inside a
+    // pane the chord picks, and nothing launches; the external app keeps it
+    // everywhere else.
+    it('takes the chord from the Desktop external-app binding while a pane holds focus', async () => {
+      setContext('isDesktop', true)
+      onTestFinished(() => deleteContext('isDesktop'))
+      const props = makeProps()
+      props.getLocalActiveWorkingDir = () => '/p'
+      loadExternalAppsMock.mockResolvedValue([
+        editorApp('vscode', 'VS Code'),
+      ])
+      renderShortcuts(props)
+      const { toolbarButton, outside, handle } = mountPane()
+
+      toolbarButton.focus()
+      pressSelectElement(toolbarButton)
+      expect(handle.toggleElementPicker).toHaveBeenCalledOnce()
+      expect(loadExternalAppsMock).not.toHaveBeenCalled()
+
+      outside.focus()
+      pressSelectElement(outside)
+      await vi.waitFor(() => expect(openInExternalAppMock).toHaveBeenCalledExactlyOnceWith('vscode', '/p'))
+      expect(handle.toggleElementPicker).toHaveBeenCalledOnce()
+    })
+
+    it('leaves the chord alone while a dialog is open', () => {
+      const dialog = document.createElement('dialog')
+      dialog.setAttribute('open', '')
+      document.body.appendChild(dialog)
+      renderShortcuts()
+      const { toolbarButton, handle } = mountPane()
+      toolbarButton.focus()
+
+      const press = new KeyboardEvent('keydown', {
+        key: 'E',
+        code: 'KeyE',
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      toolbarButton.dispatchEvent(press)
+      expect(handle.toggleElementPicker).not.toHaveBeenCalled()
+      expect(press.defaultPrevented).toBe(false)
+    })
+
+    it('stops answering once the hook tears down', () => {
+      renderShortcuts()
+      cleanup()
+      expect(getContext('browserPaneFocused')).toBeUndefined()
     })
   })
 

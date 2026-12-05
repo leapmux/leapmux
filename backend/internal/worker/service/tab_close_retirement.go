@@ -37,6 +37,15 @@ func (svc *Service) retireAgentTree(ctx context.Context, key ownedTabKey) (tabCl
 	return retirement, nil
 }
 
+// lockBrowserTabForRetirement keeps Browser row deletion and its close
+// effects in one critical section with registration and upload staging.
+func (svc *Service) lockBrowserTabForRetirement(key ownedTabKey) func() {
+	if key.tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		return svc.browserTabs.lock(key.tabID)
+	}
+	return func() {}
+}
+
 // retireTabResource writes SQL only. Its caller publishes effects after commit.
 func (svc *Service) retireTabResource(ctx context.Context, q *db.Queries, key ownedTabKey) (tabCloseRetirement, error) {
 	var retirement tabCloseRetirement
@@ -75,7 +84,7 @@ func (svc *Service) retireTabResource(ctx context.Context, q *db.Queries, key ow
 		retired, err := rowsAffected(q.CloseTerminal(ctx, key.tabID))
 		retirement.RetiredLiveRow = retired
 		return retirement, err
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		retired, err := revokeTabPayloadRow(ctx, q, key.userID, key.tabID)
 		retirement.RetiredLiveRow = retired
 		retirement.PayloadRevoked = retired
@@ -116,6 +125,15 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 	}
 	if retirement.PayloadRevoked {
 		svc.TabPayloads.publishRevoked(key.userID, key.tabID)
+	}
+	if key.tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		// A retry can finish cleaning up a session or creation that belonged
+		// to this account. An absent row alone gives no authority over the
+		// session or directories, which use the tab ID across accounts.
+		if owner, ok := userid.New(key.userID); ok &&
+			(retirement.PayloadRevoked || svc.ownsBrowserResources(ctx, owner, key.tabID)) {
+			svc.browserTabClosed(owner, key.tabID)
+		}
 	}
 }
 

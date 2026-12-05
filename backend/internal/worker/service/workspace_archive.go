@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -21,22 +22,21 @@ import (
 type archiveTabSet struct {
 	agents    []string
 	terminals []string
-	// payloads holds the FILE and IMAGE tabs, as (owner, id) pairs.
+	// payloads holds the FILE, IMAGE, and BROWSER tabs, as (owner, id) pairs.
 	//
 	// worker_tab_payloads uses (user_id, tab_id) as its primary key, so both
 	// fields identify the row to exclude. An ID alone could match another
 	// account's payload. Agent and terminal tables use global ID primary keys.
 	//
-	// Such a tab owns no process, so nothing pauses or stops for it. The flag
-	// exists only so the quake reference count can tell a viewer the user can
-	// still reach from one nobody can open the panel from.
+	// Archiving suspends Browser sessions. The flag also excludes the tab
+	// from the quake reference count.
 	payloads []payloadTabRef
 }
 
 // payloadTabRef addresses one payload-backed tab. See archiveTabSet.payloads.
 type payloadTabRef struct {
-	userID string
-	tabID  string
+	owner userid.UserID
+	tabID string
 }
 
 // ApplyTabArchiveState applies the Hub's authoritative archive state to this
@@ -138,7 +138,7 @@ func (svc *Service) writeArchiveFlagsAndTearDown(
 		finish := svc.semanticEvents.agentMutations.begin(rootID)
 		defer finish()
 	}
-	changed, err := svc.persistArchiveFlags(ctx, flag, requested)
+	changed, err := svc.persistArchiveFlagsAndSuspendBrowsers(ctx, flag, requested)
 	if err != nil {
 		return archiveTabSet{}, err
 	}
@@ -185,6 +185,33 @@ func (svc *Service) lockArchiveTabs(tabs archiveTabSet) func() {
 	}
 }
 
+// persistArchiveFlagsAndSuspendBrowsers excludes first registration from
+// the archive write and teardown. An admitted write is canceled before the
+// session suspends, so it cannot start a new open afterward.
+func (svc *Service) persistArchiveFlagsAndSuspendBrowsers(ctx context.Context, flag bool, requested archiveTabSet) (archiveTabSet, error) {
+	tabIDs := make([]string, 0, len(requested.payloads))
+	for _, ref := range requested.payloads {
+		tabIDs = append(tabIDs, ref.tabID)
+	}
+	slices.Sort(tabIDs)
+	for _, tabID := range slices.Compact(tabIDs) {
+		defer svc.browserTabs.lock(tabID)()
+	}
+	changed, err := svc.persistArchiveFlags(ctx, flag, requested)
+	if err != nil || !flag || svc.Browsers == nil {
+		return changed, err
+	}
+	for _, ref := range changed.payloads {
+		svc.browserTabs.cancelUses(ref.owner, ref.tabID, errBrowserArchived, func(use *browserUse) bool {
+			return use.scope != leapmuxv1.Scope_SCOPE_BROWSER_READ
+		})
+		if svc.registeredBrowserSession(ref.owner, ref.tabID) != nil {
+			svc.Browsers.SuspendSession(ref.tabID)
+		}
+	}
+	return changed, nil
+}
+
 // persistArchiveFlags writes the flag for every requested tab in one
 // transaction, and reports the tabs whose stored value actually changed.
 //
@@ -223,17 +250,13 @@ func (svc *Service) persistArchiveFlags(ctx context.Context, flag bool, requeste
 	}
 	changedPayloads := make([]payloadTabRef, 0, len(requested.payloads))
 	for _, ref := range requested.payloads {
-		// Through userid.New, with an early return on the miss: a zero id
-		// unwraps to "", which MATCHES every blank-owner row instead of none.
-		// archiveTabIDs already refuses an empty owner, so reaching this is a
-		// caller that built an archiveTabSet by hand.
-		owner, ok := userid.New(ref.userID)
+		owner, ok := userid.OwnerFilter(ref.owner)
 		if !ok {
-			return archiveTabSet{}, fmt.Errorf("payload tab %s has an unmintable owner", ref.tabID)
+			return archiveTabSet{}, fmt.Errorf("payload tab %s needs an owner", ref.tabID)
 		}
 		rows, setErr := queries.SetPayloadTabWorkspaceArchived(ctx, db.SetPayloadTabWorkspaceArchivedParams{
 			WorkspaceArchived: flag,
-			UserID:            owner.String(),
+			UserID:            owner,
 			TabID:             ref.tabID,
 		})
 		if setErr != nil {
@@ -289,7 +312,7 @@ func workspaceArchiveFlag(state leapmuxv1.WorkspaceArchiveState) (bool, error) {
 func archiveTabIDs(owner userid.UserID, tabs []*leapmuxv1.TabIdent) (archiveTabSet, error) {
 	agentSeen := make(map[string]struct{})
 	terminalSeen := make(map[string]struct{})
-	payloadSeen := make(map[payloadTabRef]struct{})
+	payloadSeen := make(map[string]struct{})
 	var set archiveTabSet
 	for _, tab := range tabs {
 		if tab.GetTabId() == "" {
@@ -306,22 +329,16 @@ func archiveTabIDs(owner userid.UserID, tabs []*leapmuxv1.TabIdent) (archiveTabS
 				terminalSeen[tab.GetTabId()] = struct{}{}
 				set.terminals = append(set.terminals, tab.GetTabId())
 			}
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
-			// Payload-backed tabs own no process, so they take no teardown --
-			// but they DO take the flag, because they are references for the
-			// quake reference count and an archived tab is not a live one.
-			//
-			// REFUSED without an owner, rather than written with a blank one: a
-			// blank user_id matches no row on a write and another account's row
-			// on a read, so a caller that forgot the owner must hear about it
-			// rather than have its request half-applied.
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
+			// A blank owner can match a blank-owner row. Refuse the
+			// request before writing any flags.
 			if owner.IsZero() {
 				return archiveTabSet{}, fmt.Errorf("tab %q is payload-backed and needs an owner", tab.GetTabId())
 			}
-			key := payloadTabRef{userID: owner.String(), tabID: tab.GetTabId()}
-			if _, exists := payloadSeen[key]; !exists {
-				payloadSeen[key] = struct{}{}
-				set.payloads = append(set.payloads, key)
+			id := tab.GetTabId()
+			if _, exists := payloadSeen[id]; !exists {
+				payloadSeen[id] = struct{}{}
+				set.payloads = append(set.payloads, payloadTabRef{owner: owner, tabID: id})
 			}
 		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 			return archiveTabSet{}, fmt.Errorf("tab %q has an unspecified type", tab.GetTabId())
@@ -341,7 +358,8 @@ func archivableTabType(tabType leapmuxv1.TabType) bool {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT,
 		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
 		leapmuxv1.TabType_TAB_TYPE_FILE,
-		leapmuxv1.TabType_TAB_TYPE_IMAGE:
+		leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		return true
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 		return false
