@@ -35,7 +35,7 @@ func checkStepDestinationPublication(destination *inspectedParent, step *pb.Setu
 }
 
 func reviewPublication(account Account, step *pb.SetupJournalStep) error {
-	destination, err := openReviewedDirectoryOrMissing(step.Path, step.ParentIdentity)
+	destination, err := openReviewedDirectoryOrMissing(step.Path, step.ParentIdentity, nil)
 	if err != nil {
 		return err
 	}

@@ -1,7 +1,7 @@
 # Run only on the disposable Windows package runner.
 param(
     [Parameter(Mandatory)][string]$Cli,
-    [ValidateSet('Parent','InspectSkills','Prepare','Apply','Uninstall')][string]$Phase = 'Parent',
+    [ValidateSet('Parent','Skills','Prepare','Apply','Uninstall')][string]$Phase = 'Parent',
     [string]$ExpectedSid
 )
 
@@ -17,8 +17,9 @@ function Invoke-NativeSetupCli([string]$Program, [string]$Step, [string[]]$Argum
 }
 
 function Test-FirstUseSkillTarget([string]$Program, [string]$HomeDir) {
-    $root = Join-Path (Join-Path $HomeDir '.agents') 'skills'
-    if (Test-Path -LiteralPath $root) { throw "The first-use check expected an absent skill directory at $root." }
+    $agents = Join-Path $HomeDir '.agents'
+    $root = Join-Path $agents 'skills'
+    if (Test-Path -LiteralPath $agents) { throw "The first-use check expected the profile to be the first existing parent of $root." }
     $json = Invoke-NativeSetupCli $Program 'first-use skill inspection' @('setup','status','--this-computer','--json')
     $destinations = @(($json | ConvertFrom-Json).data.destinations)
     if ($destinations.Count -ne 1 -or $destinations[0].status.home -ne $HomeDir) {
@@ -28,9 +29,45 @@ function Test-FirstUseSkillTarget([string]$Program, [string]$HomeDir) {
     if ($targets.Count -ne 1 -or @($targets[0].resolved_paths).Count -ne 1 -or $targets[0].resolved_paths[0] -ne $root) {
         throw "Setup did not report the default agents target at $root."
     }
-    if (Test-Path -LiteralPath $root) { throw "Inspection created the skill directory at $root." }
+    if (Test-Path -LiteralPath $agents) { throw "Inspection created a parent of the skill directory at $root." }
     if (!$targets[0].applicable) { throw "Setup refused the absent skill directory at $root. $($targets[0].reason)" }
-    return "The packaged CLI found the absent skill directory eligible at $root."
+    return $root
+}
+
+function Test-FirstUseSkillInstall([string]$Program, [string]$HomeDir, [string]$UserSid) {
+    $root = Test-FirstUseSkillTarget $Program $HomeDir
+    $agents = [IO.Path]::GetDirectoryName($root)
+    $sections = [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Access
+    $profileDescriptor = (Get-Acl -LiteralPath $HomeDir).GetSecurityDescriptorSddlForm($sections)
+    $setupArgs = @('setup','--skills','--target','agents','--this-computer','--json')
+    $preview = Invoke-NativeSetupCli $Program 'first-use skill preview' ($setupArgs + '--dry-run')
+    $review = ($preview | ConvertFrom-Json).data.destinations[0].review
+    if (!@($review.changes | Where-Object { $_.actionable -and $_.action -eq 'SETUP_ACTION_INSTALL_SKILL' }).Count) {
+        throw 'The first-use preview did not include a skill install.'
+    }
+    if (Test-Path -LiteralPath $agents) { throw "The skill preview created a parent of $root." }
+    $applied = Invoke-NativeSetupCli $Program 'first-use skill install' ($setupArgs + '--yes')
+    $receipt = ($applied | ConvertFrom-Json).data.destinations[0].receipt
+    $skill = Join-Path $root 'leapmux'
+    $payload = Join-Path $skill 'SKILL.md'
+    $marker = Join-Path $skill '.leapmux-skill.json'
+    $installed = @($receipt.items | Where-Object { $_.outcome -eq 'SETUP_OUTCOME_APPLIED' -and $_.paths -contains $payload })
+    if ($receipt.state -ne 'SETUP_RUN_STATE_COMPLETE' -or $installed.Count -ne 1 -or
+        !(Test-Path -LiteralPath $payload -PathType Leaf) -or !(Test-Path -LiteralPath $marker -PathType Leaf)) {
+        throw 'Setup did not complete the first skill install and publish its ownership marker.'
+    }
+    foreach ($path in @($agents, $root, $skill)) {
+        $acl = Get-Acl -LiteralPath $path
+        $foreignAccess = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
+            $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and $_.IdentityReference.Value -ne $UserSid
+        })
+        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $UserSid -or !$acl.AreAccessRulesProtected -or $foreignAccess.Count) {
+            throw "Setup did not create a private directory owned by the disposable account at $path."
+        }
+    }
+    $currentDescriptor = (Get-Acl -LiteralPath $HomeDir).GetSecurityDescriptorSddlForm($sections)
+    if ($currentDescriptor -cne $profileDescriptor) { throw 'The skill install changed the existing profile owner or access rules.' }
+    return "The packaged CLI installed the first skill and its ownership marker at $skill."
 }
 
 $ErrorActionPreference = 'Stop'
@@ -47,8 +84,8 @@ if ($Phase -ne 'Parent') {
     $env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
     $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
     $env:TMP = $env:TEMP
-    if ($Phase -eq 'InspectSkills') {
-        Test-FirstUseSkillTarget $Cli $homeDir
+    if ($Phase -eq 'Skills') {
+        Test-FirstUseSkillInstall $Cli $homeDir $ExpectedSid
         return
     }
     [IO.Directory]::CreateDirectory($env:TEMP) | Out-Null
@@ -138,9 +175,9 @@ try {
     Copy-Item -LiteralPath $Cli -Destination (Join-Path $stage 'leapmux.exe')
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $stage 'check.ps1')
     # Check first use before creating any profile fixture. Run the profile checks
-    # even if this independent read-only inspection fails.
+    # even if this independent first-use installation fails.
     $skillFailure = $null
-    try { Write-Output (Invoke-StandardUser 'InspectSkills') }
+    try { Write-Output (Invoke-StandardUser 'Skills') }
     catch {
         $skillFailure = $_
         [Console]::Error.WriteLine($_.Exception.Message)

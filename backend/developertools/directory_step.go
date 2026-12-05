@@ -17,7 +17,7 @@ func (d *reviewedDirectory) stageDirectory(j *pb.SetupJournal, persist func() er
 		if _, err := childDirectoryIdentity(dir, leaf); !errors.Is(err, os.ErrNotExist) {
 			return errors.Join(ErrReviewChanged, err)
 		}
-		id, err := publishNewDirectory(dir, r.StagingName, false)
+		id, err := publishNewDirectory(dir, r.StagingName, d.checkDirectory != nil)
 		if err != nil {
 			return err
 		}
@@ -42,9 +42,9 @@ func (d *reviewedDirectory) finishDirectory(r *pb.SetupCreatedDirectory, persist
 		}
 	}
 	err := d.write(func(dir *os.File, leaf string) error {
-		current, err := childDirectoryIdentity(dir, leaf)
+		current, err := childDirectoryIdentityChecked(dir, leaf, d.checkDirectory)
 		if errors.Is(err, os.ErrNotExist) && r.StagingName != "" {
-			staged, err := childDirectoryIdentity(dir, r.StagingName)
+			staged, err := childDirectoryIdentityChecked(dir, r.StagingName, d.checkDirectory)
 			if err != nil || staged != r.ObjectId {
 				return errors.Join(ErrReviewChanged, err)
 			}
@@ -57,7 +57,7 @@ func (d *reviewedDirectory) finishDirectory(r *pb.SetupCreatedDirectory, persist
 			if afterCreate != nil {
 				afterCreate(d.path)
 			}
-			current, err = childDirectoryIdentity(dir, leaf)
+			current, err = childDirectoryIdentityChecked(dir, leaf, d.checkDirectory)
 			if err != nil {
 				return err
 			}

@@ -19,10 +19,15 @@ type reviewedDirectory struct {
 	parent              *inspectedParent
 	profilePaths        []*pb.SetupProfilePath
 	profilePhysicalKeys []string
+	checkDirectory      func(*os.File) error
 }
 
 func openReviewedDirectory(path, ancestry string) (*reviewedDirectory, error) {
-	p, err := inspectParent(path)
+	return openReviewedDirectoryChecked(path, ancestry, nil)
+}
+
+func openReviewedDirectoryChecked(path, ancestry string, check func(*os.File) error) (*reviewedDirectory, error) {
+	p, err := inspectParentChecked(path, nil, check)
 	if err != nil {
 		return nil, err
 	}
@@ -30,11 +35,11 @@ func openReviewedDirectory(path, ancestry string) (*reviewedDirectory, error) {
 		p.close()
 		return nil, ErrReviewChanged
 	}
-	return &reviewedDirectory{path: path, parent: p}, nil
+	return &reviewedDirectory{path: path, parent: p, checkDirectory: check}, nil
 }
 
 func (d *reviewedDirectory) check() error {
-	current, err := inspectParent(d.path)
+	current, err := inspectParentChecked(d.path, nil, d.checkDirectory)
 	if err != nil {
 		return errors.Join(ErrReviewChanged, err)
 	}

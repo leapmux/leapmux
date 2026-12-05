@@ -511,6 +511,7 @@ message SetupJournalStep {
   bool remove_file = 22;
   bool file_read_required = 23;
   repeated string physical_keys = 24;
+  // The absent skill target whose approved creation starts at the Windows profile.
   string create_skill_root = 25;
   SetupStandaloneSkills standalone_selection = 26;
   SetupPolicyBinding confirm_policy = 27;

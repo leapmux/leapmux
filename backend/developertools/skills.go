@@ -30,12 +30,13 @@ func updatesKey() *pb.SetupKey {
 }
 
 type skillRoot struct {
-	target   skills.Target
-	path     string
-	pin      skills.PinnedRoot
-	eligible bool
-	reason   string
-	err      error
+	target          skills.Target
+	path            string
+	pin             skills.PinnedRoot
+	eligible        bool
+	profileCreation bool
+	reason          string
+	err             error
 }
 type installedSkill struct {
 	root       *skillRoot
@@ -82,6 +83,11 @@ func checkSkillDirectory(dir *os.File) error {
 }
 
 func inspectSkillRootPin(path string) (skills.PinnedRoot, bool, error) {
+	pin, _, err := inspectSkillTarget(path, nil)
+	return pin, err == nil, err
+}
+
+func inspectSkillTarget(path string, account *Account) (skills.PinnedRoot, bool, error) {
 	pin := skills.PinnedRoot{Path: path}
 	p, e := inspectParent(filepath.Join(path, skills.MarkerFileName))
 	if e != nil {
@@ -92,8 +98,22 @@ func inspectSkillRootPin(path string) (skills.PinnedRoot, bool, error) {
 	if e != nil {
 		return pin, false, e
 	}
+	profileCreation := false
 	if err := checkSkillDirectory(p.dir); err != nil {
-		return pin, false, err
+		if runtime.GOOS != "windows" || account == nil || len(p.remaining) == 1 || !samePath(p.dir.Name(), account.Home) {
+			return pin, false, err
+		}
+		profile, profileErr := nativeSkillCreationProfile(path)
+		if profileErr != nil {
+			return pin, false, fmt.Errorf("cannot use the Windows account profile for skills: %w", profileErr)
+		}
+		if profile.accountID != account.ID || !samePath(profile.home, p.dir.Name()) {
+			return pin, false, err
+		}
+		if err := profile.checkDirectory(p.dir); err != nil {
+			return pin, false, err
+		}
+		profileCreation = true
 	}
 	pin.ParentID = p.ancestry
 	pin.Volume = filesystemVolume(id.object)
@@ -106,7 +126,18 @@ func inspectSkillRootPin(path string) (skills.PinnedRoot, bool, error) {
 		pin.ParentID = parent.ancestry
 		parent.close()
 	}
-	return pin, true, nil
+	return pin, profileCreation, nil
+}
+
+func (root *skillRoot) bindProfileCreation(step *pb.SetupJournalStep) error {
+	if !root.profileCreation {
+		return nil
+	}
+	if step.ParentIdentity != root.pin.ParentID || len(step.MissingParentComponents) == 0 {
+		return ErrReviewChanged
+	}
+	step.CreateSkillRoot = root.path
+	return nil
 }
 func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.SetupAccountState) error {
 	si := &skillInventory{}
@@ -177,7 +208,8 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 		}
 		root := &skillRoot{target: t, path: path}
 		if err == nil {
-			root.pin, root.eligible, err = inspectSkillRootPin(path)
+			root.pin, root.profileCreation, err = inspectSkillTarget(path, &scan.account)
+			root.eligible = err == nil
 		}
 		if err != nil {
 			root.reason, root.err = err.Error(), err
@@ -499,7 +531,9 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 				}
 				c.review.Paths = []string{root.path}
 				c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_CREATE_DIRECTORY, r, nil, nil, "", "")
-				c.step.CreateSkillRoot = root.path
+				if err := root.bindProfileCreation(c.step); err != nil {
+					return err
+				}
 				out.add(c)
 			}
 		}
@@ -730,6 +764,9 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 			}
 			c.step.PhysicalKeys = physical
 			c.step.FileReadRequired = protected
+			if err := copy.root.bindProfileCreation(c.step); err != nil {
+				return err
+			}
 			out.add(c)
 		}
 		if !maps.Equal(desired, current) || copy.marker != nil && !maps.Equal(identities, copy.marker.FileIdentities) || !removeCopy && len(desired) > 0 && copy.marker != nil && copy.marker.Version != skills.BundledVersion() {
@@ -750,6 +787,9 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 			}
 			c.step.PhysicalKeys = physical
 			c.step.SkillMarkerPayloads = retainedPayloads
+			if err := copy.root.bindProfileCreation(c.step); err != nil {
+				return err
+			}
 			out.add(c)
 		}
 	}

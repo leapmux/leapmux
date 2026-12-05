@@ -17,10 +17,24 @@ func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func()
 	for range step.MissingParentComponents {
 		dir = filepath.Dir(dir)
 	}
+	var check func(*os.File) error
+	if step.CreateSkillRoot != "" {
+		if !pathBelow(step.CreateSkillRoot, step.Path) {
+			return nil, ErrReviewChanged
+		}
+		profile, err := nativeSkillCreationProfile(step.CreateSkillRoot)
+		if err != nil {
+			return nil, errors.Join(ErrReviewChanged, err)
+		}
+		if !samePath(dir, profile.home) {
+			return nil, ErrReviewChanged
+		}
+		check = profile.checkDirectory
+	}
 	ancestry := step.ParentIdentity
 	for _, component := range step.MissingParentComponents {
 		next := filepath.Join(dir, component)
-		parent, err := openReviewedDirectory(next, ancestry)
+		parent, err := openReviewedDirectoryChecked(next, ancestry, check)
 		if err != nil {
 			return nil, err
 		}
@@ -33,7 +47,7 @@ func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func()
 		}
 		if prior == nil && persist == nil {
 			parent.parent.close()
-			return openReviewedDirectoryOrMissing(step.Path, ancestry)
+			return openReviewedDirectoryOrMissing(step.Path, ancestry, check)
 		}
 		if prior == nil {
 			prior, err = parent.stageDirectory(j, persist)
@@ -43,7 +57,7 @@ func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func()
 		}
 		parent.parent.close()
 		if errors.Is(err, errDirectoryStaged) && persist == nil {
-			return openReviewedDirectoryOrMissing(step.Path, ancestry)
+			return openReviewedDirectoryOrMissing(step.Path, ancestry, check)
 		}
 		if err != nil {
 			return nil, err
@@ -52,7 +66,7 @@ func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func()
 		ancestry = digestParts(ancestry, id)
 		dir = next
 	}
-	reviewed, err := openReviewedDirectory(step.Path, ancestry)
+	reviewed, err := openReviewedDirectoryChecked(step.Path, ancestry, check)
 	if err != nil {
 		return nil, err
 	}
@@ -69,8 +83,8 @@ func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func()
 	return reviewed, nil
 }
 
-func openReviewedDirectoryOrMissing(path, ancestry string) (*reviewedDirectory, error) {
-	parent, err := inspectParent(path)
+func openReviewedDirectoryOrMissing(path, ancestry string, check func(*os.File) error) (*reviewedDirectory, error) {
+	parent, err := inspectParentChecked(path, nil, check)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +92,7 @@ func openReviewedDirectoryOrMissing(path, ancestry string) (*reviewedDirectory, 
 		parent.close()
 		return nil, ErrReviewChanged
 	}
-	return &reviewedDirectory{path: path, parent: parent}, nil
+	return &reviewedDirectory{path: path, parent: parent, checkDirectory: check}, nil
 }
 
 var errUncertainCapture = errors.New("the captured original no longer matches the reviewed file")

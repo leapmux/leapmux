@@ -296,11 +296,20 @@ func readSetupText(file *os.File, size int64) ([]byte, error) {
 }
 
 func childDirectoryIdentity(parent *os.File, name string) (string, error) {
+	return childDirectoryIdentityChecked(parent, name, nil)
+}
+
+func childDirectoryIdentityChecked(parent *os.File, name string, check func(*os.File) error) (string, error) {
 	child, err := setupfs.OpenEntry(parent, name, true)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = child.Close() }()
+	if check != nil {
+		if err := check(child); err != nil {
+			return "", err
+		}
+	}
 	id, err := inspectIdentity(child)
 	return id.object, err
 }
