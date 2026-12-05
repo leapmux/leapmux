@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,6 +143,7 @@ func TestActRefusesBadArgumentsBeforeAnythingMoves(t *testing.T) {
 		{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 100, Height: 800}}},
 		{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 800, Height: 800, DeviceScaleFactor: 5}}},
 		{Action: &leapmuxv1.ActOnBrowserRequest_History{}},
+		{Action: &leapmuxv1.ActOnBrowserRequest_History{History: 100}},
 		{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: "  "}}},
 		{Action: &leapmuxv1.ActOnBrowserRequest_Select{Select: &leapmuxv1.BrowserSelectAction{}}},
 		{Action: &leapmuxv1.ActOnBrowserRequest_Upload{Upload: &leapmuxv1.BrowserUploadAction{}}},
@@ -902,8 +905,9 @@ func TestActSelectExplainsEachRefusal(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(c.params, &p))
 				if p.FunctionDeclaration == selectFn {
-					require.Len(t, p.Arguments, 1)
+					require.Len(t, p.Arguments, 2)
 					sent = append(sent, p.Arguments[0].Value)
+					assert.JSONEq(t, "false", string(p.Arguments[1].Value), "a direct selection accepts option labels")
 				}
 			}
 			require.Len(t, sent, 1)
@@ -930,7 +934,7 @@ func TestActCheckClicksOnlyToChangeTheState(t *testing.T) {
 		{"already checked", []any{checked}, true, "", false},
 		{"already unchecked", []any{unchecked}, false, "", false},
 		{"a radio to uncheck", []any{map[string]any{"checkable": true, "checked": true, "radio": true}}, false, "a radio button cannot be unchecked; check another one of its group", false},
-		{"a click that changes it", []any{unchecked, checked}, true, "", true},
+		{"a click that changes it", []any{unchecked, unchecked, checked}, true, "", true},
 		{"a click that the page ignores", []any{unchecked, unchecked}, true, "the click did not change the state; the page may handle the click itself", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1171,12 +1175,11 @@ func TestActEvalTrimsTheExpressionAndBindsTheElement(t *testing.T) {
 	requireActionErrorMessage(t, err, "the expression threw: ReferenceError: boom is not defined")
 }
 
-func TestEvalCallErrorNamesTheTimeout(t *testing.T) {
+func TestEvalCallErrorReportsTheTimeout(t *testing.T) {
 	t.Parallel()
-	expired, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
-	defer cancel()
-	<-expired.Done()
-	requireActionErrorMessage(t, evalCallError(errors.New("context deadline exceeded"), expired), "the expression did not finish within 10s")
+	expired, cancel := context.WithCancelCause(t.Context())
+	cancel(errEvalTimeout)
+	requireActionErrorMessage(t, evalCallError(context.Canceled, expired), "the expression did not finish within 10s")
 
 	live := t.Context()
 	cause := errors.New("Target closed")
@@ -1305,6 +1308,7 @@ func TestValidateViewportLimits(t *testing.T) {
 		{Width: 800, Height: 600, DeviceScaleFactor: 0.5},
 		{Width: 800, Height: 600, DeviceScaleFactor: contracts.BrowserViewportMaxDeviceScaleFactor + 0.5},
 		{Width: 800, Height: 600, DeviceScaleFactor: -1},
+		{Width: 800, Height: 600, DeviceScaleFactor: math.NaN()},
 	} {
 		var argErr *ArgumentError
 		assert.ErrorAs(t, validateViewport(v), &argErr, "%v", v)
@@ -1326,8 +1330,8 @@ func TestDialogNoun(t *testing.T) {
 
 // The guards of a page let an action run when the URL starts with the
 // expected prefix, and refuse every action but the answer while a dialog is
-// open, naming the kind of dialog.
-func TestActPageGuardsPassAMatchingPrefixAndNameTheDialog(t *testing.T) {
+// open, reporting the kind of dialog.
+func TestActPageGuardsPassAMatchingPrefixAndIdentifyTheDialog(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-guard-prefix", "")
@@ -1397,6 +1401,19 @@ func TestActOnARefOfAnOutOfProcessFrameAddsTheFrameOffset(t *testing.T) {
 		quad := boxQuad(100, 50, 300, 200)
 		return map[string]any{"model": map[string]any{"content": quad, "padding": quad, "border": quad, "margin": quad, "width": 300, "height": 200}}, nil
 	})
+	f.server.hook("DOM.getNodeForLocation", func(raw json.RawMessage) (any, error) {
+		var location struct {
+			X int `json:"x"`
+		}
+		if err := json.Unmarshal(raw, &location); err != nil {
+			return nil, err
+		}
+		if location.X == 120 {
+			return map[string]any{"backendNodeId": 9, "frameId": "frame-1"}, nil
+		}
+		return map[string]any{"backendNodeId": 77, "frameId": "frame-oopif"}, nil
+	})
+
 	ref := s.refs.Assign(NodeRef{PageID: "p1", SessionID: "oopif-session", FrameID: "frame-oopif", LoaderID: "loader-oopif", BackendNodeID: 42, Role: "button", Name: "Pay"})
 
 	_, err := s.Act(t.Context(), Actor{User: true}, clickRequestAt(&leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Ref{Ref: ref}}), ActionOptions{})
@@ -1409,8 +1426,12 @@ func TestActOnARefOfAnOutOfProcessFrameAddsTheFrameOffset(t *testing.T) {
 	hits := f.server.callLog("DOM.getNodeForLocation")
 	require.NotEmpty(t, hits)
 	for _, hit := range hits {
-		assert.Equal(t, "oopif-session", hit.sessionID, "the covering check runs in the iframe")
-		assert.JSONEq(t, `{"x":20,"y":20,"includeUserAgentShadowDOM":true}`, string(hit.params), "at the iframe's own coordinates")
+		if hit.sessionID == "oopif-session" {
+			assert.JSONEq(t, `{"x":20,"y":20,"includeUserAgentShadowDOM":true}`, string(hit.params))
+		} else {
+			assert.Equal(t, pageOf(t, s, "p1").sessionID, hit.sessionID)
+			assert.JSONEq(t, `{"x":120,"y":70,"includeUserAgentShadowDOM":true}`, string(hit.params))
+		}
 	}
 	for _, c := range f.server.callLog("DOM.getFrameOwner", "DOM.getBoxModel") {
 		assert.Equal(t, pageOf(t, s, "p1").sessionID, c.sessionID, "the page's session places the iframe")
@@ -1418,7 +1439,13 @@ func TestActOnARefOfAnOutOfProcessFrameAddsTheFrameOffset(t *testing.T) {
 	resolved := f.server.callLog("DOM.resolveNode")
 	require.NotEmpty(t, resolved)
 	assert.Equal(t, "oopif-session", resolved[0].sessionID)
-	assert.JSONEq(t, `{"backendNodeId":42}`, string(resolved[0].params))
+	var refResolution struct {
+		BackendNodeID      int64 `json:"backendNodeId"`
+		ExecutionContextID int64 `json:"executionContextId"`
+	}
+	require.NoError(t, json.Unmarshal(resolved[0].params, &refResolution))
+	assert.Equal(t, int64(42), refResolution.BackendNodeID)
+	assert.Positive(t, refResolution.ExecutionContextID, "the Worker resolves the node in its isolated world")
 }
 
 // A ref acts only on the page that holds it, and a ref whose node is gone is
@@ -1494,7 +1521,13 @@ func TestActOnASelectorThatIsInvalidOrMatchesNothing(t *testing.T) {
 	assert.Equal(t, `no element of the page matches the selector a[title="x"]`, notFound.Message)
 	evaluated := f.server.callLog("Runtime.evaluate")
 	require.NotEmpty(t, evaluated)
-	assert.JSONEq(t, `{"expression":"document.querySelector(\"a[title=\\\"x\\\"]\")"}`, string(evaluated[len(evaluated)-1].params), "the selector reaches the page quoted")
+	var lookup struct {
+		Expression string `json:"expression"`
+		ContextID  int64  `json:"contextId"`
+	}
+	require.NoError(t, json.Unmarshal(evaluated[len(evaluated)-1].params, &lookup))
+	assert.Equal(t, `document.querySelector("a[title=\"x\"]")`, lookup.Expression)
+	assert.Positive(t, lookup.ContextID, "the selector runs in LeapMux's world")
 	assert.Zero(t, f.server.called("DOM.scrollIntoViewIfNeeded"), "no element, no checks")
 	assert.Empty(t, actionMouseEvents(t, f.server, 0))
 }
@@ -1529,4 +1562,134 @@ func TestActOnTheElementAtAPoint(t *testing.T) {
 	require.ErrorAs(t, err, &notFound)
 	assert.Equal(t, "no element is at 5,6", notFound.Message)
 	assert.Len(t, f.server.callLog("DOM.setFileInputFiles"), 1)
+}
+
+func TestActKeepsThePageWhenChromiumRefusesToCloseIt(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-failed-close", "")
+	f.open(s)
+	user := Actor{User: true}
+	_, err := s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{
+		Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW},
+	}}, ActionOptions{})
+	require.NoError(t, err)
+	f.server.hook("Target.closeTarget", func(json.RawMessage) (any, error) {
+		return nil, errors.New("the target refused to close")
+	})
+	_, err = s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{
+		Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_CLOSE, PageId: "p2"},
+	}}, ActionOptions{})
+	require.ErrorContains(t, err, "the target refused to close")
+	assert.Len(t, s.Pages(), 2)
+	assert.Equal(t, "p2", s.ActivePageID())
+}
+
+func TestActGuardsThePageSpecifiedInTheCloseAction(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-close-url-guard", "")
+	f.open(s)
+	user := Actor{User: true}
+	_, err := s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{
+		Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW, Url: "https://example.com/second"},
+	}}, ActionOptions{})
+	require.NoError(t, err)
+	require.Equal(t, "p2", s.ActivePageID())
+	_, err = s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{
+		ExpectUrlPrefix: "https://example.com/second",
+		Action: &leapmuxv1.ActOnBrowserRequest_Page{
+			Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_CLOSE, PageId: "p1"},
+		},
+	}, ActionOptions{})
+	requireActionRefused(t, err, "the page is at about:blank")
+	assert.Len(t, s.Pages(), 2)
+	assert.Zero(t, f.server.called("Target.closeTarget"))
+}
+
+func TestActRestoresPageMetricsWhenAViewportUpdateFails(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-viewport-rollback", "")
+	f.open(s)
+	user := Actor{User: true}
+	_, err := s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{
+		Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW},
+	}}, ActionOptions{})
+	require.NoError(t, err)
+	original := s.State().GetViewport()
+	before := len(f.server.callLog("Emulation.setDeviceMetricsOverride"))
+	var requests atomic.Int32
+	f.server.hook("Emulation.setDeviceMetricsOverride", func(json.RawMessage) (any, error) {
+		if requests.Add(1) == 2 {
+			return nil, errors.New("the second page rejected its viewport")
+		}
+		return nil, nil
+	})
+	_, err = s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{
+		Viewport: &leapmuxv1.BrowserViewport{Width: 900, Height: 600},
+	}}, ActionOptions{})
+	require.ErrorContains(t, err, "the second page rejected its viewport")
+	assert.Equal(t, original, s.State().GetViewport())
+	calls := f.server.callLog("Emulation.setDeviceMetricsOverride")[before:]
+	require.GreaterOrEqual(t, len(calls), 3, "the first page must receive the original metrics")
+	first := pageOf(t, s, "p1").sessionID
+	var widths []int32
+	for _, call := range calls {
+		if call.sessionID == first {
+			var params struct {
+				Width int32 `json:"width"`
+			}
+			require.NoError(t, json.Unmarshal(call.params, &params))
+			widths = append(widths, params.Width)
+		}
+	}
+	assert.Equal(t, []int32{900, original.GetWidth()}, widths)
+}
+
+func TestActReleasesTheMouseAfterADragMoveFails(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-broken-drag", "")
+	f.open(s)
+	f.server.hook("Input.dispatchMouseEvent", func(params json.RawMessage) (any, error) {
+		var event actionMouseEvent
+		if err := json.Unmarshal(params, &event); err != nil {
+			return nil, err
+		}
+		if event.Type == "mouseMoved" && event.Buttons != 0 {
+			return nil, errors.New("the browser rejected the drag move")
+		}
+		return nil, nil
+	})
+	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Drag{
+		Drag: &leapmuxv1.BrowserDragAction{From: pointLocator(10, 10), To: pointLocator(60, 110)},
+	}}, ActionOptions{})
+	require.ErrorContains(t, err, "the browser rejected the drag move")
+	events := actionMouseEvents(t, f.server, 0)
+	require.NotEmpty(t, events)
+	assert.Equal(t, "mouseReleased", events[len(events)-1].Type)
+	assert.Equal(t, 2, f.server.called("Input.setInterceptDrags"))
+}
+
+func TestNavigateDoesNotCompleteForAnotherLoader(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newSessionFixture(t, clock)
+	s := f.session("tab-navigation-loader", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	f.server.hook("Page.navigate", func(json.RawMessage) (any, error) {
+		f.server.emit(p.sessionID, "Page.frameNavigated", map[string]any{"frame": map[string]any{
+			"id": "frame-1", "loaderId": "loader-unrelated", "url": "https://example.test/previous", "mimeType": "text/html",
+		}})
+		f.server.emit(p.sessionID, "Page.lifecycleEvent", map[string]any{
+			"frameId": "frame-1", "loaderId": "loader-unrelated", "name": "DOMContentLoaded", "timestamp": 1,
+		})
+		return map[string]any{"frameId": "frame-1", "loaderId": "loader-requested"}, nil
+	})
+	done, outcome := actInBackground(ctx, s, Actor{User: true}, navigate("https://example.test/requested"))
+	driveActionTimers(t, ctx, clock, done)
+	require.ErrorContains(t, outcome().err, "the requested document")
 }

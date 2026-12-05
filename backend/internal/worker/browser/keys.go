@@ -283,7 +283,7 @@ func (c chord) keyEvents() []*input.DispatchKeyEventParams {
 	// A shortcut types nothing: Chromium ignores the text of a key with
 	// Control, Alt, or Meta held.
 	typing := c.modifiers&(modifierCtrl|modifierAlt|modifierMeta) == 0
-	events = append(events, keyEvent(input.DispatchKeyEventTypeKeyDown, c.key, c.modifiers, typing, c.commands))
+	events = append(events, keyEvent(input.DispatchKeyEventTypeKeyDown, c.key, c.modifiers|modifierBit(c.key.key), typing, c.commands))
 	events = append(events, keyEvent(input.DispatchKeyEventTypeKeyUp, c.key, c.modifiers, false, nil))
 	for i := len(c.held) - 1; i >= 0; i-- {
 		modifiers &^= modifierBit(c.held[i].key)

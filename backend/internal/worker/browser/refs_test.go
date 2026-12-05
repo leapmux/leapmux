@@ -217,3 +217,16 @@ func TestRefTableResolveReturnsTheNodeAsAssigned(t *testing.T) {
 	renamed.Name = "Pay now"
 	assert.Equal(t, ref, refs.Assign(renamed), "the role and the name are not part of the node's identity")
 }
+
+func TestRefTableForgetsClosedPageLoadersWithNoLiveRefs(t *testing.T) {
+	t.Parallel()
+	refs := NewRefTable()
+	refs.max = 1
+	refs.Assign(nodeAt("p1", "f1", "loader-1", 10))
+	other := refs.Assign(nodeAt("p2", "f2", "loader-2", 20))
+	require.Len(t, refs.loaders, 2)
+	refs.ForgetPage("p1")
+	assert.NotContains(t, refs.loaders, cdp.FrameID("f1"))
+	_, err := refs.Resolve(other)
+	require.NoError(t, err)
+}

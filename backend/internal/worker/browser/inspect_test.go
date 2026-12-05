@@ -454,3 +454,21 @@ func TestReadBoxOfAnElement(t *testing.T) {
 	assert.False(t, res.GetPresent(), "an element with no quads has no box")
 	assert.Nil(t, res.GetBox())
 }
+
+func TestReadBoxPreservesAProtocolFailure(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-read-box-error", "")
+	f.open(s)
+	f.server.hook("DOM.resolveNode", func(json.RawMessage) (any, error) {
+		return map[string]any{"object": map[string]any{"type": "object", "objectId": "obj-box"}}, nil
+	})
+	f.server.hook("DOM.getContentQuads", func(json.RawMessage) (any, error) {
+		return nil, errors.New("geometry transport failed")
+	})
+	ref := assignRef(t, s, "img", "Logo", 34)
+	_, _, err := s.Read(t.Context(), Actor{User: true}, "", &leapmuxv1.BrowserReadQuery{
+		Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_BOX,
+	})
+	require.ErrorContains(t, err, "geometry transport failed")
+}

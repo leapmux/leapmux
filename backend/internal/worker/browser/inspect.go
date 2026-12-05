@@ -228,10 +228,18 @@ func headerList(headers map[string]string, withheld bool) []*leapmuxv1.BrowserHe
 	return out
 }
 
+const elementVisibilityJS = `function isVisible(element) {
+	const rect = element.getBoundingClientRect();
+	const style = getComputedStyle(element);
+	return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.visibility !== 'collapse' && style.display !== 'none';
+}`
+
 // readFn reads one field of an element. It also reports whether the element
 // is a password field (password.go), whose value an agent never reads.
 const readFn = `function(field, attribute) {
 	` + passwordFieldJS + `
+	` + elementVisibilityJS + `
+	` + elementDisabledJS + `
 	const e = this;
 	const password = isPasswordField(e);
 	switch (field) {
@@ -242,15 +250,10 @@ const readFn = `function(field, attribute) {
 		return {value: String(e.value), present: true, password};
 	case 'attribute':
 		return {value: e.getAttribute(attribute) ?? '', present: e.hasAttribute(attribute), password};
-	case 'visible': {
-		const r = e.getBoundingClientRect();
-		const style = getComputedStyle(e);
-		return {value: String(r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'), present: true};
-	}
-	case 'enabled': {
-		const aria = e.closest('[aria-disabled]');
-		return {value: String(!(e.matches(':disabled') || (!!aria && aria.getAttribute('aria-disabled') === 'true'))), present: true};
-	}
+	case 'visible':
+		return {value: String(isVisible(e)), present: true};
+	case 'enabled':
+		return {value: String(!isDisabled(e)), present: true};
 	case 'checked':
 		if (e.tagName === 'INPUT' && (e.type === 'checkbox' || e.type === 'radio')) return {value: String(e.checked), present: true};
 		return {value: String(e.getAttribute('aria-checked') === 'true'), present: true};
@@ -299,6 +302,7 @@ func (s *Session) Read(ctx context.Context, actor Actor, pageID string, q *leapm
 	if err != nil {
 		return nil, target, err
 	}
+	defer e.release(ctx)
 	if field == leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_BOX {
 		box, err := e.box(ctx)
 		if err != nil {

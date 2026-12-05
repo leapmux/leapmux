@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -11,6 +12,7 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	cdpjson "github.com/chromedp/cdproto/cdp/jsonv2"
 	cdpdom "github.com/chromedp/cdproto/dom"
+	"golang.org/x/sync/errgroup"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
@@ -28,7 +30,7 @@ const (
 	maxFrameNesting = 8
 	// maxNameRunes cuts a long name or text in the outline.
 	maxNameRunes = 200
-	// hintSubtrees is how many omitted subtrees a truncated outline names.
+	// hintSubtrees is how many omitted subtrees a truncated outline lists.
 	hintSubtrees = 3
 )
 
@@ -76,6 +78,7 @@ type snapNode struct {
 	value       string
 	states      []string
 	ref         string
+	showRef     bool
 	interactive bool
 	password    bool
 	text        bool
@@ -156,9 +159,10 @@ type axReader interface {
 // outlineBuilder turns the accessibility trees of a page into an outline,
 // and assigns the refs of its nodes.
 type outlineBuilder struct {
-	ctx    context.Context
-	reader axReader
-	refs   *RefTable
+	ctx          context.Context
+	reader       axReader
+	anchor       *NodeRef
+	anchoredNode *snapNode
 }
 
 func (b *outlineBuilder) build() (*snapNode, error) {
@@ -181,7 +185,8 @@ func (b *outlineBuilder) buildFrame(frame *axFrame, nesting int) (*snapNode, err
 	if root == nil {
 		return nil, fmt.Errorf("the page has no accessibility tree")
 	}
-	c := &frameConverter{b: b, frame: frame, byID: byID, nesting: nesting}
+	passwords := b.passwordFields(frame)
+	c := &frameConverter{b: b, frame: frame, byID: byID, nesting: nesting, passwords: passwords}
 	nodes := c.convert(root, nil)
 	if len(nodes) != 1 {
 		// A root that is not a document: wrap its nodes in a page line.
@@ -192,10 +197,11 @@ func (b *outlineBuilder) buildFrame(frame *axFrame, nesting int) (*snapNode, err
 
 // frameConverter converts the nodes of one frame.
 type frameConverter struct {
-	b       *outlineBuilder
-	frame   *axFrame
-	byID    map[accessibility.NodeID]*accessibility.Node
-	nesting int
+	b         *outlineBuilder
+	frame     *axFrame
+	byID      map[accessibility.NodeID]*accessibility.Node
+	nesting   int
+	passwords map[cdp.BackendNodeID]bool
 }
 
 func (c *frameConverter) locOf(n *accessibility.Node) NodeRef {
@@ -213,7 +219,7 @@ func (c *frameConverter) convert(n *accessibility.Node, parent *accessibility.No
 		return nil
 	}
 	if n.Ignored {
-		return c.children(n, nil)
+		return c.hoistedChildren(n, role)
 	}
 	name := axText(n.Name)
 	switch role {
@@ -236,13 +242,24 @@ func (c *frameConverter) convert(n *accessibility.Node, parent *accessibility.No
 		return []*snapNode{node}
 	}
 	if hoistedRoles[role] && strings.TrimSpace(name) == "" {
-		return c.children(n, nil)
+		return c.hoistedChildren(n, role)
 	}
 	node := c.element(n, strings.ToLower(role), name)
 	if !opaqueRoles[role] && !node.password {
 		node.children = c.children(n, node)
 	}
 	return []*snapNode{node}
+}
+
+func (c *frameConverter) hoistedChildren(n *accessibility.Node, role string) []*snapNode {
+	children := c.children(n, nil)
+	if c.b.anchor != nil {
+		loc := c.locOf(n)
+		if c.b.anchor.key() == loc.key() {
+			c.b.anchoredNode = &snapNode{role: strings.ToLower(role), loc: loc, showRef: true, children: children}
+		}
+	}
+	return children
 }
 
 // element builds the node of an element, with its states, value, and ref.
@@ -264,34 +281,46 @@ func (c *frameConverter) element(n *accessibility.Node, role, name string) *snap
 		node.states = append(node.states, "level="+level)
 	}
 	if valueRoles[role] {
-		node.password = c.isPassword(n)
+		node.password = c.passwords[n.BackendDOMNodeID]
 		if node.password {
 			node.states = append(node.states, "password")
 		} else {
 			node.value = axText(n.Value)
 		}
 	}
-	if n.BackendDOMNodeID != 0 && (node.interactive || role == "iframe" || (refContainerRoles[role] && strings.TrimSpace(name) != "")) {
-		node.ref = c.b.refs.Assign(node.loc)
-	}
+	node.showRef = n.BackendDOMNodeID != 0 && (node.interactive || role == "iframe" || (refContainerRoles[role] && strings.TrimSpace(name) != ""))
 	return node
 }
 
-// isPassword reads whether an element is a password field (password.go).
-// Chromium masks the value of an <input type="password"> already, but not of
-// a text field whose autocomplete attribute marks a password; the outline
-// marks both and never shows a value.
-func (c *frameConverter) isPassword(n *accessibility.Node) bool {
-	if n.BackendDOMNodeID == 0 {
-		return false
+// passwordFields checks value controls in parallel. A failed description
+// withholds the value and any children that could repeat it.
+func (b *outlineBuilder) passwordFields(frame *axFrame) map[cdp.BackendNodeID]bool {
+	fields := make(map[cdp.BackendNodeID]bool)
+	var ids []cdp.BackendNodeID
+	for _, node := range frame.nodes {
+		id := node.BackendDOMNodeID
+		if id == 0 || node.Ignored || !valueRoles[strings.ToLower(axText(node.Role))] || fields[id] {
+			continue
+		}
+		fields[id] = true
+		ids = append(ids, id)
 	}
-	desc, err := c.b.reader.describe(c.b.ctx, c.frame.base.SessionID, n.BackendDOMNodeID)
-	if err != nil || desc == nil {
-		// A field that cannot be described is treated as a password, so a
-		// failed read never shows a secret.
-		return true
+	masked := make([]bool, len(ids))
+	var reads errgroup.Group
+	reads.SetLimit(frameReadConcurrency)
+	for i, id := range ids {
+		reads.Go(func() error {
+			desc, err := b.reader.describe(b.ctx, frame.base.SessionID, id)
+			masked[i] = err != nil || desc == nil || isPasswordAttributes(desc.NodeName, desc.Attributes)
+			return nil
+		})
 	}
-	return isPasswordAttributes(desc.NodeName, desc.Attributes)
+	// The description errors are represented by masked.
+	_ = reads.Wait()
+	for i, id := range ids {
+		fields[id] = masked[i]
+	}
+	return fields
 }
 
 // childFrame reads the frame of an iframe element and converts its tree.
@@ -325,11 +354,20 @@ func (c *frameConverter) children(n *accessibility.Node, owner *snapNode) []*sna
 		}
 		flat = append(flat, c.convert(child, n)...)
 	}
-	merged := flat[:0:0]
-	for _, node := range flat {
-		if last := len(merged) - 1; node.text && last >= 0 && merged[last].text {
-			merged[last] = &snapNode{role: "text", text: true, name: merged[last].name + node.name, loc: merged[last].loc, locRole: merged[last].locRole}
-			continue
+	merged := flat[:0]
+	for i := 0; i < len(flat); {
+		node := flat[i]
+		i++
+		if node.text && i < len(flat) && flat[i].text {
+			var text strings.Builder
+			text.WriteString(node.name)
+			for i < len(flat) && flat[i].text {
+				text.WriteString(flat[i].name)
+				i++
+			}
+			combined := *node
+			combined.name = text.String()
+			node = &combined
 		}
 		merged = append(merged, node)
 	}
@@ -396,10 +434,11 @@ type outlineOptions struct {
 	depth           int
 	interactiveOnly bool
 	maxChars        int
+	refs            *RefTable
 }
 
 // renderOutline renders an outline within its budget. A truncated outline
-// ends with a line that names the omitted subtrees and how to narrow the
+// ends with the omitted subtrees and advice on how to narrow the
 // query; hint holds that advice alone.
 func renderOutline(root *snapNode, opts outlineOptions) (text string, truncated bool, hint string) {
 	if opts.interactiveOnly {
@@ -452,6 +491,9 @@ type outlineRenderer struct {
 }
 
 func (r *outlineRenderer) visit(n *snapNode, depth int) {
+	if !r.exhausted {
+		r.assignRef(n)
+	}
 	line := strings.Repeat("  ", depth) + n.line() + "\n"
 	if r.exhausted || r.used+len(line) > r.opts.maxChars {
 		r.exhausted = true
@@ -469,6 +511,12 @@ func (r *outlineRenderer) visit(n *snapNode, depth int) {
 	}
 }
 
+func (r *outlineRenderer) assignRef(n *snapNode) {
+	if r.opts.refs != nil && n.showRef {
+		n.ref = r.opts.refs.Assign(n.loc)
+	}
+}
+
 // count is the number of lines of n's subtree within the depth limit.
 func (r *outlineRenderer) count(n *snapNode, depth int) int {
 	total := 1
@@ -481,13 +529,16 @@ func (r *outlineRenderer) count(n *snapNode, depth int) int {
 	return total
 }
 
-// hint names the omitted subtrees and how to narrow the query, such as
+// hint lists the omitted subtrees and explains how to narrow the query, such as
 // `13 more lines omitted, in 7 subtrees such as e3 (button "Save") and e4
 // (checkbox "Remember"). Narrow the snapshot with --ref <ref>, --depth, or
 // --interactive, or raise --max-chars.`
 func (r *outlineRenderer) hint() string {
 	var named []string
 	for _, n := range r.omitted {
+		if n.ref == "" {
+			r.assignRef(n)
+		}
 		if n.ref == "" {
 			continue
 		}
@@ -517,13 +568,13 @@ func (r *outlineRenderer) hint() string {
 	return b.String()
 }
 
-// findNode returns the node of the tree that carries ref.
-func findNode(root *snapNode, ref string) *snapNode {
-	if root.ref == ref {
+// findNode returns the outline node for a DOM element.
+func findNode(root *snapNode, key refKey) *snapNode {
+	if !root.text && root.loc.key() == key {
 		return root
 	}
 	for _, child := range root.children {
-		if found := findNode(child, ref); found != nil {
+		if found := findNode(child, key); found != nil {
 			return found
 		}
 	}
@@ -537,7 +588,7 @@ func findNode(root *snapNode, ref string) *snapNode {
 func findElements(root *snapNode, refs *RefTable, text, role string, limit int) ([]*leapmuxv1.BrowserFoundElement, bool) {
 	query := strings.ToLower(collapseSpace(text))
 	var out []*leapmuxv1.BrowserFoundElement
-	seen := map[string]bool{}
+	seen := map[refKey]bool{}
 	truncated := false
 	var walk func(n *snapNode, context string)
 	walk = func(n *snapNode, context string) {
@@ -545,16 +596,17 @@ func findElements(root *snapNode, refs *RefTable, text, role string, limit int) 
 			return
 		}
 		if n != root && matches(n, query, role) && n.loc.BackendNodeID != 0 {
-			ref := n.ref
-			if ref == "" {
-				ref = refs.Assign(n.loc)
-			}
-			if !seen[ref] {
+			key := n.loc.key()
+			if !seen[key] {
 				if len(out) == limit {
 					truncated = true
 					return
 				}
-				seen[ref] = true
+				seen[key] = true
+				ref := refs.Assign(n.loc)
+				if n.showRef {
+					n.ref = ref
+				}
 				out = append(out, &leapmuxv1.BrowserFoundElement{Ref: ref, Role: n.locRole, Name: collapseSpace(n.name), Context: context})
 			}
 		}
@@ -595,10 +647,7 @@ func (s *Session) Snapshot(ctx context.Context, pageID string, q *leapmuxv1.Brow
 		return nil, target, err
 	}
 	target = s.targetInfo(p)
-	root, err := p.outline(ctx)
-	if err != nil {
-		return nil, target, err
-	}
+	var anchor *NodeRef
 	if ref := q.GetRef(); ref != "" {
 		node, err := s.refs.Resolve(ref)
 		if err != nil {
@@ -607,90 +656,115 @@ func (s *Session) Snapshot(ctx context.Context, pageID string, q *leapmuxv1.Brow
 		if node.PageID != p.id {
 			return nil, target, &NotFoundError{Message: fmt.Sprintf("%s is on page %s, not on page %s", strings.TrimPrefix(ref, "@"), node.PageID, p.id)}
 		}
-		subtree := findNode(root, strings.TrimPrefix(ref, "@"))
-		if subtree == nil {
-			return nil, target, &NotFoundError{Message: fmt.Sprintf("%s is no longer in the page's accessibility tree; run `leapmux browser snapshot` again", strings.TrimPrefix(ref, "@"))}
-		}
-		root = subtree
+		anchor = &node
 	}
-	text, truncated, hint := renderOutline(root, outlineOptions{depth: int(q.GetDepth()), interactiveOnly: q.GetInteractiveOnly(), maxChars: maxChars})
-	return &leapmuxv1.BrowserSnapshotResult{Text: text, Truncated: truncated, Hint: hint}, target, nil
+	var result *leapmuxv1.BrowserSnapshotResult
+	err = p.withOutline(ctx, anchor, strings.TrimPrefix(q.GetRef(), "@"), func(root *snapNode) {
+		text, truncated, hint := renderOutline(root, outlineOptions{
+			depth: int(q.GetDepth()), interactiveOnly: q.GetInteractiveOnly(), maxChars: maxChars, refs: s.refs,
+		})
+		result = &leapmuxv1.BrowserSnapshotResult{Text: text, Truncated: truncated, Hint: hint}
+	})
+	return result, target, err
 }
 
 // Find returns the elements of a page whose accessible name or text holds
 // the query.
 func (s *Session) Find(ctx context.Context, pageID string, q *leapmuxv1.BrowserFindQuery) (*leapmuxv1.BrowserFindResult, *leapmuxv1.BrowserTargetInfo, error) {
-	var target *leapmuxv1.BrowserTargetInfo
 	if strings.TrimSpace(q.GetText()) == "" {
-		return nil, target, &ArgumentError{Message: "the text to find is empty"}
+		return nil, nil, &ArgumentError{Message: "the text to find is empty"}
 	}
 	limit, err := limitOf(q.GetLimit(), defaultFindLimit, maxFindLimit, "the find limit")
 	if err != nil {
-		return nil, target, err
+		return nil, nil, err
 	}
 	p, err := s.page(pageID)
 	if err != nil {
-		return nil, target, err
+		return nil, nil, err
 	}
-	target = s.targetInfo(p)
-	root, err := p.outline(ctx)
-	if err != nil {
-		return nil, target, err
-	}
-	elements, truncated := findElements(root, s.refs, q.GetText(), q.GetRole(), limit)
-	return &leapmuxv1.BrowserFindResult{Elements: elements, Truncated: truncated}, target, nil
+	target := s.targetInfo(p)
+	var result *leapmuxv1.BrowserFindResult
+	err = p.withOutline(ctx, nil, "", func(root *snapNode) {
+		elements, truncated := findElements(root, s.refs, q.GetText(), q.GetRole(), limit)
+		result = &leapmuxv1.BrowserFindResult{Elements: elements, Truncated: truncated}
+	})
+	return result, target, err
 }
 
-// outline reads the page's accessibility trees and builds its outline.
-//
-// The read is not atomic: the frame tree, which gives each frame's document,
-// comes before the accessibility trees, so a frame that commits a navigation
-// in between yields refs of a document that is already gone. The outline
-// therefore reads the documents again after the build, and builds again
-// when a frame that it read changed, up to maxOutlineAttempts times.
-func (p *Page) outline(ctx context.Context) (*snapNode, error) {
-	for attempt := 1; ; attempt++ {
+// withOutline reads each accessibility tree without publishing refs. It
+// compares both browser reads and the frame events before it lets the
+// callback issue refs under the page ownership lock.
+func (p *Page) withOutline(ctx context.Context, anchor *NodeRef, ref string, publish func(*snapNode)) error {
+	for range maxOutlineAttempts {
+		p.s.mu.Lock()
+		recorded := maps.Clone(p.frames)
+		loaderRevision := p.s.refs.documentRevision()
+		p.s.mu.Unlock()
 		reader, err := p.newAXReader(ctx)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		root, err := (&outlineBuilder{ctx: ctx, reader: reader, refs: p.s.refs}).build()
+		builder := &outlineBuilder{ctx: ctx, reader: reader, anchor: anchor}
+		root, err := builder.build()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		after, err := p.newAXReader(ctx)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if !p.documentsChanged(reader, after) || attempt == maxOutlineAttempts {
-			return root, nil
+
+		p.s.mu.Lock()
+		if p.stopped || p.s.pages[p.id] != p {
+			p.s.mu.Unlock()
+			return &NotFoundError{Message: fmt.Sprintf("browser page %s closed while reading its accessibility tree", p.id)}
 		}
+		if err := ctx.Err(); err != nil {
+			p.s.mu.Unlock()
+			return err
+		}
+		if !maps.Equal(recorded, p.frames) || !outlineDocumentsAgree(reader, after, recorded) {
+			p.s.mu.Unlock()
+			continue
+		}
+		if anchor != nil {
+			if builder.anchoredNode != nil {
+				root = builder.anchoredNode
+			} else {
+				root = findNode(root, anchor.key())
+			}
+			if root == nil {
+				p.s.mu.Unlock()
+				return &NotFoundError{Message: fmt.Sprintf("%s is no longer in the page's accessibility tree; run `leapmux browser snapshot` again", ref)}
+			}
+			root.showRef = true
+		}
+		if !p.s.refs.recordOutlineDocuments(loaderRevision, p.id, after.frames, reader.read) {
+			p.s.mu.Unlock()
+			continue
+		}
+		publish(root)
+		p.s.mu.Unlock()
+		return nil
 	}
+	return &ActionError{Message: "the page kept changing while its accessibility tree was read"}
 }
 
-// maxOutlineAttempts limits the builds of one outline while the page keeps
-// navigating; the last build stands, and its refs of a navigated frame read
-// as stale.
+// maxOutlineAttempts limits retries while a page navigates.
 const maxOutlineAttempts = 3
 
-// documentsChanged reports whether a frame that before read changed its
-// document by the time of after, and records each change in the ref table
-// at once, so the refs of the abandoned build are stale before its events
-// arrive.
-func (p *Page) documentsChanged(before, after *pageAXReader) bool {
-	changed := false
+func outlineDocumentsAgree(before, after *pageAXReader, recorded map[cdp.FrameID]cdp.LoaderID) bool {
 	for frameID := range before.read {
-		now, ok := after.frames.byID[frameID]
-		switch {
-		case !ok:
-			p.s.refs.FrameDetached(frameID)
-			changed = true
-		case now.ref.LoaderID != before.frames.byID[frameID].ref.LoaderID:
-			p.s.refs.FrameNavigated(frameID, now.ref.LoaderID)
-			changed = true
+		now := after.frames.byID[frameID]
+		earlier := before.frames.byID[frameID]
+		if now == nil || now.ref.SessionID != earlier.ref.SessionID || now.ref.LoaderID != earlier.ref.LoaderID {
+			return false
+		}
+		if loader, known := recorded[frameID]; known && loader != now.ref.LoaderID {
+			return false
 		}
 	}
-	return changed
+	return true
 }
 
 // pageAXReader reads the frames of a live page: its own session's frames,

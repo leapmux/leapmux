@@ -83,14 +83,7 @@ const versionTimeout = 5 * time.Second
 // missing ones with the command that installs them.
 func Locate(ctx context.Context, cfg LocateConfig) (Executable, error) {
 	if cfg.ExplicitPath != "" {
-		exe, err := explicitExecutable(ctx, cfg.ExplicitPath)
-		if err != nil {
-			return Executable{}, err
-		}
-		if err := checkLibraries(ctx, exe.Path, false); err != nil {
-			return Executable{}, err
-		}
-		return exe, nil
+		return locateExplicitExecutable(ctx, cfg.ExplicitPath)
 	}
 	pin, err := cfg.hostPin()
 	if err != nil {
@@ -123,11 +116,8 @@ func Probe(ctx context.Context, cfg LocateConfig) Availability {
 		return unavailable(err)
 	}
 	if cfg.ExplicitPath != "" {
-		exe, err := explicitExecutable(ctx, cfg.ExplicitPath)
+		exe, err := locateExplicitExecutable(ctx, cfg.ExplicitPath)
 		if err != nil {
-			return unavailable(err)
-		}
-		if err := checkLibraries(ctx, exe.Path, false); err != nil {
 			return unavailable(err)
 		}
 		return Availability{Available: true, Executable: exe.Path, Version: exe.Version}
@@ -235,9 +225,24 @@ func isMuslLinux() bool {
 
 var versionPattern = regexp.MustCompile(`\d+\.\d+\.\d+\.\d+`)
 
+func locateExplicitExecutable(ctx context.Context, path string) (Executable, error) {
+	exe, err := explicitExecutable(ctx, path)
+	if err != nil {
+		return Executable{}, err
+	}
+	if err := checkLibraries(ctx, exe.Path, false); err != nil {
+		return Executable{}, err
+	}
+	return exe, nil
+}
+
 // explicitExecutable checks the --browser-executable path and reads its
 // version from `<path> --version`.
 func explicitExecutable(ctx context.Context, path string) (Executable, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return Executable{}, fmt.Errorf("resolve the browser executable path: %w", err)
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable %s does not exist: %v", path, err)}
@@ -252,8 +257,13 @@ func explicitExecutable(ctx context.Context, path string) (Executable, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	// A browser that cannot report its version may still run; the version is
-	// informative only.
-	_ = cmd.Run()
+	if err := cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return Executable{}, ctx.Err()
+		}
+		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable %s could not start: %v", path, err)}
+	}
+	// A browser can start even if its version command exits unsuccessfully.
+	_ = cmd.Wait()
 	return Executable{Path: path, Version: versionPattern.FindString(strings.TrimSpace(out.String()))}, nil
 }

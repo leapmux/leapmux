@@ -9,9 +9,14 @@ import (
 	"strings"
 
 	"github.com/chromedp/cdproto/cdp"
+	cdpdom "github.com/chromedp/cdproto/dom"
 	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
+	"golang.org/x/sync/errgroup"
 )
+
+// frameReadConcurrency limits simultaneous requests for independent frame data.
+const frameReadConcurrency = 8
 
 // pageFrames is the frame tree of a page at one read: the frames of the
 // page's own session, and the frames of each out-of-process iframe through
@@ -26,10 +31,11 @@ type pageFrames struct {
 // pageFrame is one frame of a page: the session and the document that hold
 // it, its parent, and the origin of its document.
 type pageFrame struct {
-	ref      NodeRef
-	parentID cdp.FrameID
-	origin   string
-	host     string
+	ref           NodeRef
+	parentID      cdp.FrameID
+	origin        string
+	host          string
+	isSessionRoot bool
 }
 
 // readFrames reads the frame tree of the page and of each of its
@@ -52,14 +58,31 @@ func (p *Page) readFrames(ctx context.Context) (*pageFrames, error) {
 		}
 	}
 	p.s.mu.Unlock()
-	for _, sessionID := range iframes {
-		var childTree cdppage.GetFrameTreeResult
-		if err := p.callOn(ctx, sessionID, cdppage.CommandGetFrameTree, nil, &childTree); err != nil || childTree.FrameTree == nil {
+	trees := make([]*cdppage.FrameTree, len(iframes))
+	var reads errgroup.Group
+	reads.SetLimit(frameReadConcurrency)
+	for i, sessionID := range iframes {
+		reads.Go(func() error {
+			var result cdppage.GetFrameTreeResult
+			if err := p.callOn(ctx, sessionID, cdppage.CommandGetFrameTree, nil, &result); err == nil {
+				trees[i] = result.FrameTree
+			}
+			return nil
+		})
+	}
+	if err := reads.Wait(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for i, tree := range trees {
+		if tree == nil {
 			// A frame that detaches during the read is gone: what it held
 			// cannot take an action either.
 			continue
 		}
-		frames.index(p.id, childTree.FrameTree, sessionID, "")
+		frames.index(p.id, tree, iframes[i], "")
 	}
 	return frames, nil
 }
@@ -81,12 +104,20 @@ func (f *pageFrames) index(pageID string, tree *cdppage.FrameTree, sessionID str
 		parentID = known.parentID
 	}
 	origin, host := frameOrigin(frame)
-	f.byID[frame.ID] = &pageFrame{
-		ref:      NodeRef{PageID: pageID, SessionID: sessionID, FrameID: frame.ID, LoaderID: frame.LoaderID},
-		parentID: parentID,
-		origin:   origin,
-		host:     host,
+	indexed := &pageFrame{
+		ref:           NodeRef{PageID: pageID, SessionID: sessionID, FrameID: frame.ID, LoaderID: frame.LoaderID},
+		parentID:      parentID,
+		origin:        origin,
+		host:          host,
+		isSessionRoot: parent == "",
 	}
+	if known := f.byID[frame.ID]; known != nil && known.isSessionRoot && !indexed.isSessionRoot {
+		// The parent report can supply the edge but cannot replace the
+		// document served by the iframe's own session.
+		indexed = known
+		indexed.parentID = parentID
+	}
+	f.byID[frame.ID] = indexed
 	for _, child := range tree.ChildFrames {
 		f.index(pageID, child, sessionID, frame.ID)
 	}
@@ -95,17 +126,19 @@ func (f *pageFrames) index(pageID string, tree *cdppage.FrameTree, sessionID str
 // subtree lists a frame and every frame nested in it, parents before their
 // children. A frame that the read did not find is listed alone.
 func (f *pageFrames) subtree(id cdp.FrameID) []cdp.FrameID {
+	childrenByParent := make(map[cdp.FrameID][]cdp.FrameID)
+	for childID, frame := range f.byID {
+		childrenByParent[frame.parentID] = append(childrenByParent[frame.parentID], childID)
+	}
 	out := []cdp.FrameID{id}
 	seen := map[cdp.FrameID]bool{id: true}
 	for i := 0; i < len(out); i++ {
-		var children []cdp.FrameID
-		for childID, frame := range f.byID {
-			if frame.parentID == out[i] && !seen[childID] {
-				children = append(children, childID)
-			}
-		}
+		children := childrenByParent[out[i]]
 		slices.Sort(children)
 		for _, childID := range children {
+			if seen[childID] {
+				continue
+			}
 			seen[childID] = true
 			out = append(out, childID)
 		}
@@ -119,9 +152,8 @@ func (f *pageFrames) subtree(id cdp.FrameID) []cdp.FrameID {
 //   - else the security origin that the document took from the document that
 //     made it, as about:blank, about:srcdoc, and blob: documents do;
 //   - else about:blank or another about: URL itself, which is how the trust
-//     zones always named a fresh page;
-//   - else no origin: an opaque document, such as a data: frame or a
-//     sandboxed frame, has no site that the user could allow.
+//     zones identify a fresh page;
+//   - else no origin when neither field identifies a site.
 func frameOrigin(frame *cdp.Frame) (origin, host string) {
 	origin, host = originOf(frame.URL)
 	if host != "" {
@@ -160,4 +192,103 @@ func (p *Page) readEffectiveFrameOrigin(ctx context.Context, ref NodeRef) (origi
 		return "", ""
 	}
 	return origin, host
+}
+
+type iframePlacement struct {
+	parentSession string
+	owner         cdp.BackendNodeID
+	origin        point
+	scale         point
+}
+
+func (p iframePlacement) fromParent(parent point) point {
+	return point{x: (parent.x - p.origin.x) / p.scale.x, y: (parent.y - p.origin.y) / p.scale.y}
+}
+
+func placeInPage(local point, placements []iframePlacement) point {
+	for _, placement := range placements {
+		local.x = placement.origin.x + local.x*placement.scale.x
+		local.y = placement.origin.y + local.y*placement.scale.y
+	}
+	return local
+}
+
+// iframePlacements returns the steps from a frame to the page viewport.
+// CDP element geometry is already relative to its renderer's viewport.
+// DOM rectangles from JavaScript also need their own frame's placement.
+func (p *Page) iframePlacements(ctx context.Context, sessionID string, frameID cdp.FrameID, documentLocal bool) ([]iframePlacement, error) {
+	if sessionID == p.sessionID && (!documentLocal || frameID == p.mainFrame()) {
+		return nil, nil
+	}
+	frames, err := p.readFrames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var placements []iframePlacement
+	visited := make(map[cdp.FrameID]bool)
+	for frameID != frames.main {
+		if visited[frameID] {
+			return nil, &ActionError{Message: "the iframe's layout could not be verified"}
+		}
+		visited[frameID] = true
+		frame := frames.byID[frameID]
+		parentSession := p.sessionID
+		parentID := frames.main
+		if frame != nil && frame.parentID != "" {
+			parent := frames.byID[frame.parentID]
+			if parent == nil {
+				return nil, &ActionError{Message: "the iframe's parent document could not be verified"}
+			}
+			parentSession = parent.ref.SessionID
+			parentID = frame.parentID
+		}
+		if sessionID != parentSession || documentLocal {
+			placement, err := p.readIframePlacement(ctx, parentSession, frameID)
+			if err != nil {
+				return nil, err
+			}
+			placements = append(placements, placement)
+		}
+		frameID, sessionID = parentID, parentSession
+		documentLocal = false
+	}
+	return placements, nil
+}
+
+func (p *Page) readIframePlacement(ctx context.Context, parentSession string, frameID cdp.FrameID) (iframePlacement, error) {
+	var owner cdpdom.GetFrameOwnerResult
+	if err := p.callOn(ctx, parentSession, cdpdom.CommandGetFrameOwner, &cdpdom.GetFrameOwnerParams{FrameID: frameID}, &owner); err != nil {
+		return iframePlacement{}, fmt.Errorf("locate the iframe in its parent: %w", err)
+	}
+	var box cdpdom.GetBoxModelResult
+	if err := p.callOn(ctx, parentSession, cdpdom.CommandGetBoxModel, &cdpdom.GetBoxModelParams{BackendNodeID: owner.BackendNodeID}, &box); err != nil {
+		return iframePlacement{}, fmt.Errorf("read the iframe's content box: %w", err)
+	}
+	if owner.BackendNodeID == 0 || box.Model == nil || len(box.Model.Content) != 8 || len(box.Model.Border) != 8 ||
+		box.Model.Width <= 0 || box.Model.Height <= 0 {
+		return iframePlacement{}, &ActionError{Message: "the iframe has no usable content box"}
+	}
+	quad := box.Model.Content
+	border := box.Model.Border
+	if quad[0] >= quad[2] || quad[1] >= quad[5] || quad[1] != quad[3] ||
+		quad[2] != quad[4] || quad[5] != quad[7] || quad[0] != quad[6] {
+		return iframePlacement{}, &ActionError{Message: "the iframe has a rotated or skewed content box"}
+	}
+	// Chromium gives the transformed border quad and the original CSS
+	// dimensions. Their ratio maps the child viewport into the parent.
+	scale := point{x: (border[2] - border[0]) / float64(box.Model.Width), y: (border[5] - border[1]) / float64(box.Model.Height)}
+	if scale.x <= 0 || scale.y <= 0 {
+		return iframePlacement{}, &ActionError{Message: "the iframe has no usable scale"}
+	}
+	return iframePlacement{parentSession: parentSession, owner: owner.BackendNodeID, origin: point{quad[0], quad[1]}, scale: scale}, nil
+}
+
+// frameOffset places a picked frame in the page viewport. It returns zero
+// when its caller cannot get the parent geometry.
+func (p *Page) frameOffset(ctx context.Context, frameID cdp.FrameID) (float64, float64) {
+	placement, err := p.readIframePlacement(ctx, p.sessionID, frameID)
+	if err != nil {
+		return 0, 0
+	}
+	return placement.origin.x, placement.origin.y
 }

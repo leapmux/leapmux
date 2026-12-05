@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"container/list"
 	"errors"
 	"fmt"
 	"strconv"
@@ -39,12 +40,16 @@ type NodeRef struct {
 }
 
 type refKey struct {
+	page    string
+	session string
 	frame   cdp.FrameID
 	loader  cdp.LoaderID
 	backend cdp.BackendNodeID
 }
 
-func (n NodeRef) key() refKey { return refKey{n.FrameID, n.LoaderID, n.BackendNodeID} }
+func (n NodeRef) key() refKey {
+	return refKey{n.PageID, n.SessionID, n.FrameID, n.LoaderID, n.BackendNodeID}
+}
 
 // RefTable maps the refs of one session (e1, e2, …) to nodes. A ref number
 // is never reused within the session. A node keeps its ref while its frame's
@@ -57,10 +62,15 @@ type RefTable struct {
 	byFrame map[cdp.FrameID]map[int]struct{}
 	// loaders holds each frame's current document, from its navigations and
 	// from the snapshots that read it.
-	loaders map[cdp.FrameID]cdp.LoaderID
-	// oldest is at or below the smallest live ref number.
-	oldest int
-	max    int
+	loaders        map[cdp.FrameID]cdp.LoaderID
+	loaderRevision uint64
+	// framePages tracks ownership after a ref is evicted, until the frame
+	// detaches or the page closes.
+	framePages map[cdp.FrameID]string
+	// liveOrder starts with the ref whose last issuance was earliest.
+	liveOrder      list.List
+	liveOrderEntry map[int]*list.Element
+	max            int
 	// stale holds the numbers of the refs that a navigation, a detach, or a
 	// page close removed, so Resolve tells them from unknown ones. It keeps
 	// the newest max of them; staleOldest is at or below its smallest.
@@ -71,13 +81,14 @@ type RefTable struct {
 // NewRefTable returns an empty table.
 func NewRefTable() *RefTable {
 	return &RefTable{
-		refs:    map[int]NodeRef{},
-		byKey:   map[refKey]int{},
-		byFrame: map[cdp.FrameID]map[int]struct{}{},
-		loaders: map[cdp.FrameID]cdp.LoaderID{},
-		oldest:  1,
-		max:     maxLiveRefs,
-		stale:   map[int]struct{}{},
+		refs:           map[int]NodeRef{},
+		byKey:          map[refKey]int{},
+		byFrame:        map[cdp.FrameID]map[int]struct{}{},
+		loaders:        map[cdp.FrameID]cdp.LoaderID{},
+		framePages:     map[cdp.FrameID]string{},
+		liveOrderEntry: map[int]*list.Element{},
+		max:            maxLiveRefs,
+		stale:          map[int]struct{}{},
 
 		staleOldest: 1,
 	}
@@ -101,17 +112,21 @@ func (t *RefTable) Assign(node NodeRef) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if n, ok := t.byKey[node.key()]; ok {
+		t.liveOrder.MoveToBack(t.liveOrderEntry[n])
 		return formatRef(n)
 	}
+	t.framePages[node.FrameID] = node.PageID
 	if _, known := t.loaders[node.FrameID]; !known {
 		// A frame whose navigation the session never saw, such as an
 		// out-of-process iframe that committed before its session attached:
 		// the snapshot's read is its current document.
 		t.loaders[node.FrameID] = node.LoaderID
+		t.loaderRevision++
 	}
 	t.issued++
 	n := t.issued
 	t.refs[n] = node
+	t.liveOrderEntry[n] = t.liveOrder.PushBack(n)
 	t.byKey[node.key()] = n
 	frame := t.byFrame[node.FrameID]
 	if frame == nil {
@@ -120,12 +135,9 @@ func (t *RefTable) Assign(node NodeRef) string {
 	}
 	frame[n] = struct{}{}
 	for len(t.refs) > t.max {
-		for _, live := t.refs[t.oldest]; !live; _, live = t.refs[t.oldest] {
-			t.oldest++
-		}
 		// A ref past the cap is forgotten, not stale: no change of its page
 		// explains it.
-		t.removeLocked(t.oldest)
+		t.removeLocked(t.liveOrder.Front().Value.(int))
 	}
 	return formatRef(n)
 }
@@ -161,7 +173,38 @@ func (t *RefTable) Resolve(ref string) (NodeRef, error) {
 func (t *RefTable) FrameNavigated(frameID cdp.FrameID, loaderID cdp.LoaderID) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.frameNavigatedLocked(frameID, loaderID)
+}
+
+func (t *RefTable) documentRevision() uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.loaderRevision
+}
+
+// recordOutlineDocuments rejects observations superseded by a frame event
+// or another outline during the read.
+func (t *RefTable) recordOutlineDocuments(revision uint64, pageID string, frames *pageFrames, read map[cdp.FrameID]bool) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if revision != t.loaderRevision {
+		return false
+	}
+	for frameID := range read {
+		if frame := frames.byID[frameID]; frame != nil {
+			t.framePages[frameID] = pageID
+			t.frameNavigatedLocked(frameID, frame.ref.LoaderID)
+		}
+	}
+	return true
+}
+
+func (t *RefTable) frameNavigatedLocked(frameID cdp.FrameID, loaderID cdp.LoaderID) {
+	if previous, known := t.loaders[frameID]; known && previous == loaderID {
+		return
+	}
 	t.loaders[frameID] = loaderID
+	t.loaderRevision++
 	for n := range t.byFrame[frameID] {
 		if t.refs[n].LoaderID != loaderID {
 			t.staleLocked(n)
@@ -173,7 +216,11 @@ func (t *RefTable) FrameNavigated(frameID cdp.FrameID, loaderID cdp.LoaderID) {
 func (t *RefTable) FrameDetached(frameID cdp.FrameID) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	delete(t.loaders, frameID)
+	if _, known := t.loaders[frameID]; known {
+		delete(t.loaders, frameID)
+		t.loaderRevision++
+	}
+	delete(t.framePages, frameID)
 	for n := range t.byFrame[frameID] {
 		t.staleLocked(n)
 	}
@@ -184,10 +231,14 @@ func (t *RefTable) FrameDetached(frameID cdp.FrameID) {
 func (t *RefTable) ForgetPage(pageID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for n, node := range t.refs {
-		if node.PageID == pageID {
-			t.staleLocked(n)
-			delete(t.loaders, node.FrameID)
+	for frameID, owner := range t.framePages {
+		if owner == pageID {
+			for n := range t.byFrame[frameID] {
+				t.staleLocked(n)
+			}
+			delete(t.loaders, frameID)
+			t.loaderRevision++
+			delete(t.framePages, frameID)
 		}
 	}
 }
@@ -220,6 +271,8 @@ func (t *RefTable) removeLocked(n int) {
 		return
 	}
 	delete(t.refs, n)
+	t.liveOrder.Remove(t.liveOrderEntry[n])
+	delete(t.liveOrderEntry, n)
 	if t.byKey[node.key()] == n {
 		delete(t.byKey, node.key())
 	}

@@ -282,3 +282,32 @@ func TestInstalledFindsThePinnedBrowserOfThisHost(t *testing.T) {
 	_, found = Installed(otherData)
 	assert.False(t, found)
 }
+
+func TestLocateUsesTheValidatedRelativeExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture uses shell scripts")
+	}
+	current := t.TempDir()
+	pathDir := t.TempDir()
+	localExecutable := filepath.Join(current, "chromium")
+	testutil.WriteExecutable(t, localExecutable, "#!/bin/sh\necho 'Chromium 158.0.8127.36'\n")
+	testutil.WriteExecutable(t, filepath.Join(pathDir, "chromium"), "#!/bin/sh\necho 'Chromium 159.0.8127.36'\n")
+	t.Chdir(current)
+	t.Setenv("PATH", pathDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	executable, err := explicitExecutable(t.Context(), "chromium")
+	require.NoError(t, err)
+	assert.True(t, filepath.IsAbs(executable.Path))
+	assert.Equal(t, "158.0.8127.36", executable.Version)
+}
+
+func TestLocateReportsAnExecutableThatCannotStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture uses a shebang")
+	}
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "chromium")
+	testutil.WriteExecutable(t, path, "#!/missing-interpreter\n")
+	_, err := explicitExecutable(t.Context(), path)
+	var unavailable *UnavailableError
+	require.ErrorAs(t, err, &unavailable)
+}

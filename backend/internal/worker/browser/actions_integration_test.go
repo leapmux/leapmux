@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 )
 
 // moreActionsPage holds the controls of the actions that the fake browser
@@ -131,4 +133,107 @@ func TestActionsThatOnlyARealBrowserProves(t *testing.T) {
 		assert.Equal(t, srv.URL+"/other", resp.GetTarget().GetUrl())
 		assert.True(t, resp.GetEffects().GetNavigated())
 	})
+}
+
+func TestWaitForSelectorFindsALaterVisibleMatch(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<!doctype html><title>Ready</title><p hidden class="ready">Hidden</p><p class="ready">Visible</p>`})
+	s := h.open("tab-visible-selector", srv.URL+"/")
+	waitState(t, s, "the page", func(state *leapmuxv1.BrowserState) bool {
+		return activePage(state).GetTitle() == "Ready"
+	})
+	response, err := s.Wait(t.Context(), &leapmuxv1.WaitForBrowserRequest{
+		TimeoutMs: 500,
+		Condition: &leapmuxv1.WaitForBrowserRequest_Selector{Selector: ".ready"},
+	})
+	require.NoError(t, err)
+	assert.True(t, response.GetMet())
+}
+
+func TestSelectRefusesDisabledControlsAndOptions(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<!doctype html><title>Disabled controls</title>
+<fieldset disabled><select id="fieldset"><option value="a">A</option><option value="b">B</option></select></fieldset>
+<select id="group"><option value="a">A</option><optgroup disabled><option value="b">B</option></optgroup></select>
+<select id="option"><option value="a">A</option><option disabled value="b">B</option></select>`})
+	s := h.open("tab-disabled-select", srv.URL+"/")
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	waitState(t, s, "the page", func(state *leapmuxv1.BrowserState) bool {
+		return activePage(state).GetTitle() == "Disabled controls"
+	})
+	for _, selector := range []string{"#fieldset", "#group", "#option"} {
+		_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+			Action: &leapmuxv1.ActOnBrowserRequest_Select{
+				Select: &leapmuxv1.BrowserSelectAction{Locator: selectorOf(selector), Values: []string{"b"}},
+			},
+		}, browser.ActionOptions{})
+		require.ErrorContains(t, err, "disabled", selector)
+	}
+	assert.JSONEq(t, `["a","a","a"]`, evalJSONOn(t, ctx, s, "Array.from(document.querySelectorAll('select'), s => s.value)"))
+}
+
+func TestBackThroughAFragmentReturnsWithTheUpdatedURL(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<!doctype html><title>History</title><p id="top">History</p>`})
+	s := h.open("tab-fragment-back", srv.URL+"/")
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	evalJSONOn(t, ctx, s, "(location.hash = 'top')")
+	waitState(t, s, "the fragment", func(state *leapmuxv1.BrowserState) bool {
+		return activePage(state).GetUrl() == srv.URL+"/#top"
+	})
+	// The same-document event must complete this action before the normal
+	// cross-document load timer.
+	backCtx, cancelBack := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelBack()
+	response, err := s.Act(backCtx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+		Action: &leapmuxv1.ActOnBrowserRequest_History{History: leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_BACK},
+	}, browser.ActionOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, srv.URL+"/", response.GetTarget().GetUrl())
+	assert.True(t, response.GetEffects().GetNavigated())
+}
+
+func TestClickOnAnIframeRefUsesItsCurrentPositionAndParentHit(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePagesOnPort(t, func(port string) map[string]string {
+		return map[string]string{
+			"/": `<!doctype html><title>Frame host</title>
+<div style="height:1200px"></div>
+<iframe title="Child" style="transform-origin:top left; transform:scale(.5)" src="http://localhost:` + port + `/child"></iframe>
+<div id="overlay" hidden style="position:fixed; inset:0; z-index:1">Overlay</div>`,
+			"/child": `<!doctype html><title>Child</title><button style="position:absolute; left:110px; top:80px" onclick="console.log('child clicked')">Child action</button>`,
+		}
+	})
+	s := h.open("tab-frame-pointer", srv.URL+"/")
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	var ref string
+	eventually(t, "the child button to appear in Find", func() bool {
+		found, _, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: "Child action", Role: "button"})
+		if err != nil || len(found.GetElements()) != 1 {
+			return false
+		}
+		ref = found.GetElements()[0].GetRef()
+		return true
+	})
+	click := &leapmuxv1.ActOnBrowserRequest{
+		Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{
+			Locator: &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Ref{Ref: ref}},
+		}},
+	}
+	user := browser.Actor{User: true}
+	_, err := s.Act(ctx, user, click, browser.ActionOptions{})
+	require.NoError(t, err)
+	eventually(t, "the child button to receive the click after scrolling", func() bool {
+		return containsText(consoleTexts(t, s, ""), "child clicked")
+	})
+	evalJSONOn(t, ctx, s, "(document.getElementById('overlay').hidden = false)")
+	_, err = s.Act(ctx, user, click, browser.ActionOptions{})
+	require.ErrorContains(t, err, "covered by an element in a parent frame")
 }

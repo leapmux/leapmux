@@ -269,9 +269,29 @@ func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 // pageForAction lets the user select an initializing popup and answer its
 // dialog. Other actions need a page whose setup is complete.
 func (s *Session) pageForAction(req *leapmuxv1.ActOnBrowserRequest) (*Page, error) {
+	pageID := req.GetTarget().GetPageId()
+	if pageAction := req.GetPage(); pageAction != nil {
+		switch pageAction.GetOperation() {
+		case leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_SELECT, leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_CLOSE:
+			if pageAction.GetPageId() == "" {
+				return nil, &ArgumentError{Message: "the page operation needs a page id"}
+			}
+			if pageID != "" && pageID != pageAction.GetPageId() {
+				return nil, &ArgumentError{Message: "the request and the page operation specify different pages"}
+			}
+			pageID = pageAction.GetPageId()
+		case leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_UNSPECIFIED, leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW:
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p, err := s.resolvePageLocked(req.GetTarget().GetPageId())
+	if answer := req.GetSelectPopup(); answer != nil && s.popup != nil && s.popup.state.GetPopupId() == answer.GetPopupId() {
+		if pageID != "" && pageID != s.popup.page.id {
+			return nil, &ArgumentError{Message: "the request targets a different page from the select popup"}
+		}
+		pageID = s.popup.page.id
+	}
+	p, err := s.resolvePageLocked(pageID)
 	if err != nil || s.pages[p.id] == p {
 		return p, err
 	}
@@ -310,12 +330,12 @@ func (s *Session) openFirstPage(ctx context.Context, req *leapmuxv1.ActOnBrowser
 	return &leapmuxv1.ActOnBrowserResponse{Target: s.targetInfo(p), Effects: &leapmuxv1.BrowserEffects{OpenedPageIds: []string{p.id}}}, true, nil
 }
 
-// checkPageGuards refuses an action that its page cannot take now: a page
-// with an open JavaScript dialog takes nothing but the dialog's answer, and a
-// page whose URL does not start with the request's expected prefix takes
-// nothing.
+// checkPageGuards checks the resolved page's URL and JavaScript dialog.
+// Selecting a page with an open dialog lets the user see and answer it.
 func checkPageGuards(p *Page, req *leapmuxv1.ActOnBrowserRequest) error {
-	if _, answering := req.GetAction().(*leapmuxv1.ActOnBrowserRequest_Dialog); !answering {
+	_, answering := req.GetAction().(*leapmuxv1.ActOnBrowserRequest_Dialog)
+	selecting := req.GetPage().GetOperation() == leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_SELECT
+	if !answering && !selecting {
 		if d := p.Dialog(); d != nil {
 			return &RefusedError{Message: fmt.Sprintf("a JavaScript %s is open on the page: %q; answer it with `leapmux browser dialog accept` or `leapmux browser dialog dismiss`", dialogNoun(d.GetKind()), d.GetMessage())}
 		}
@@ -380,8 +400,13 @@ func validateAction(req *leapmuxv1.ActOnBrowserRequest) error {
 	case *leapmuxv1.ActOnBrowserRequest_Viewport:
 		return validateViewport(a.Viewport)
 	case *leapmuxv1.ActOnBrowserRequest_History:
-		if a.History == leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_UNSPECIFIED {
+		switch a.History {
+		case leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_BACK, leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_FORWARD,
+			leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_RELOAD, leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_STOP:
+		case leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_UNSPECIFIED:
 			return &ArgumentError{Message: "the history step is missing: back, forward, reload, or stop"}
+		default:
+			return &ArgumentError{Message: "the history step must be back, forward, reload, or stop"}
 		}
 	case *leapmuxv1.ActOnBrowserRequest_Eval:
 		if strings.TrimSpace(a.Eval.GetExpression()) == "" {
@@ -417,7 +442,7 @@ func validateViewport(v *leapmuxv1.BrowserViewport) error {
 	if v.GetWidth() < contracts.BrowserViewportMinSizePx || v.GetWidth() > contracts.BrowserViewportMaxSizePx || v.GetHeight() < contracts.BrowserViewportMinSizePx || v.GetHeight() > contracts.BrowserViewportMaxSizePx {
 		return &ArgumentError{Message: fmt.Sprintf("the viewport must be between %d and %d CSS px on each side", contracts.BrowserViewportMinSizePx, contracts.BrowserViewportMaxSizePx)}
 	}
-	if scale := v.GetDeviceScaleFactor(); scale != 0 && (scale < 1 || scale > contracts.BrowserViewportMaxDeviceScaleFactor) {
+	if scale := v.GetDeviceScaleFactor(); math.IsNaN(scale) || (scale != 0 && (scale < 1 || scale > contracts.BrowserViewportMaxDeviceScaleFactor)) {
 		return &ArgumentError{Message: fmt.Sprintf("the device scale factor must be between 1 and %d", contracts.BrowserViewportMaxDeviceScaleFactor)}
 	}
 	return nil
@@ -474,29 +499,25 @@ type element struct {
 	p         *Page
 	sessionID string
 	objectID  runtime.RemoteObjectID
+	contextID runtime.ExecutionContextID
 	// frameID is the frame whose document holds the element, as the browser
 	// reported it: the ref's frame, the main frame of a selector's document,
 	// or the frame of the node at a point. The trust zones read its origin.
 	// Empty where no caller needs it.
 	frameID cdp.FrameID
-	// offsetX and offsetY place the element's frame in the page viewport:
-	// zero for the page's own frames, and the iframe's content box for an
-	// element of an out-of-process iframe, whose session reports positions
-	// in its own viewport.
-	offsetX, offsetY float64
 }
 
 // point is a position in CSS px of the page viewport.
 type point struct{ x, y float64 }
 
 // resolve finds the element or the point that a locator gives.
-func (p *Page) resolve(ctx context.Context, loc *leapmuxv1.BrowserLocator) (*element, *point, error) {
+func (p *Page) resolve(ctx context.Context, loc *leapmuxv1.BrowserLocator, pageWorld bool) (*element, *point, error) {
 	switch l := loc.GetLocator().(type) {
 	case *leapmuxv1.BrowserLocator_Ref:
-		e, err := p.resolveRef(ctx, l.Ref)
+		e, err := p.resolveRefInWorld(ctx, l.Ref, pageWorld)
 		return e, nil, err
 	case *leapmuxv1.BrowserLocator_Selector:
-		e, err := p.resolveSelector(ctx, l.Selector)
+		e, err := p.resolveSelector(ctx, l.Selector, pageWorld)
 		return e, nil, err
 	case *leapmuxv1.BrowserLocator_Point:
 		return nil, &point{l.Point.GetX(), l.Point.GetY()}, nil
@@ -507,17 +528,25 @@ func (p *Page) resolve(ctx context.Context, loc *leapmuxv1.BrowserLocator) (*ele
 
 // resolveElement resolves a locator that must give an element.
 func (p *Page) resolveElement(ctx context.Context, loc *leapmuxv1.BrowserLocator) (*element, error) {
-	e, pt, err := p.resolve(ctx, loc)
+	return p.resolveElementInWorld(ctx, loc, false)
+}
+
+func (p *Page) resolveElementInWorld(ctx context.Context, loc *leapmuxv1.BrowserLocator, pageWorld bool) (*element, error) {
+	e, pt, err := p.resolve(ctx, loc, pageWorld)
 	if err != nil {
 		return nil, err
 	}
 	if pt != nil {
-		return p.elementAt(ctx, *pt)
+		return p.elementAt(ctx, *pt, pageWorld)
 	}
 	return e, nil
 }
 
 func (p *Page) resolveRef(ctx context.Context, ref string) (*element, error) {
+	return p.resolveRefInWorld(ctx, ref, false)
+}
+
+func (p *Page) resolveRefInWorld(ctx context.Context, ref string, pageWorld bool) (*element, error) {
 	node, err := p.s.refs.Resolve(ref)
 	if err != nil {
 		return nil, err
@@ -525,35 +554,38 @@ func (p *Page) resolveRef(ctx context.Context, ref string) (*element, error) {
 	if node.PageID != p.id {
 		return nil, &NotFoundError{Message: fmt.Sprintf("%s is on page %s, not on page %s", strings.TrimPrefix(ref, "@"), node.PageID, p.id)}
 	}
+	contextID, err := p.elementContext(ctx, node.SessionID, node.FrameID, pageWorld)
+	if err != nil {
+		return nil, err
+	}
 	var resolved cdpdom.ResolveNodeResult
-	if err := p.callOn(ctx, node.SessionID, cdpdom.CommandResolveNode, &cdpdom.ResolveNodeParams{BackendNodeID: node.BackendNodeID}, &resolved); err != nil || resolved.Object == nil || resolved.Object.ObjectID == "" {
+	err = p.callOn(ctx, node.SessionID, cdpdom.CommandResolveNode, &cdpdom.ResolveNodeParams{
+		BackendNodeID: node.BackendNodeID, ExecutionContextID: contextID,
+	}, &resolved)
+	if err != nil && !cdpErrorIs(err, "No node with given id found") {
+		return nil, err
+	}
+	if resolved.Object == nil || resolved.Object.ObjectID == "" {
 		return nil, fmt.Errorf("%s: %w", strings.TrimPrefix(ref, "@"), ErrStaleRef)
 	}
-	e := &element{p: p, sessionID: node.SessionID, objectID: resolved.Object.ObjectID, frameID: node.FrameID}
-	if node.SessionID != p.sessionID {
-		e.offsetX, e.offsetY = p.frameOffset(ctx, node.FrameID)
-	}
-	return e, nil
+	return &element{p: p, sessionID: node.SessionID, objectID: resolved.Object.ObjectID, contextID: contextID, frameID: node.FrameID}, nil
 }
 
-// frameOffset is the top left of an iframe's content box in the page
-// viewport.
-func (p *Page) frameOffset(ctx context.Context, frameID cdp.FrameID) (float64, float64) {
-	var owner cdpdom.GetFrameOwnerResult
-	if err := p.call(ctx, cdpdom.CommandGetFrameOwner, &cdpdom.GetFrameOwnerParams{FrameID: frameID}, &owner); err != nil {
-		return 0, 0
+func (p *Page) resolveSelector(ctx context.Context, selector string, pageWorld bool) (*element, error) {
+	frameID := p.mainFrame()
+	var contextID runtime.ExecutionContextID
+	if !pageWorld {
+		var err error
+		contextID, err = p.isolatedContext(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
-	var box cdpdom.GetBoxModelResult
-	if err := p.call(ctx, cdpdom.CommandGetBoxModel, &cdpdom.GetBoxModelParams{BackendNodeID: owner.BackendNodeID}, &box); err != nil || box.Model == nil || len(box.Model.Content) < 2 {
-		return 0, 0
-	}
-	return box.Model.Content[0], box.Model.Content[1]
-}
-
-func (p *Page) resolveSelector(ctx context.Context, selector string) (*element, error) {
 	quoted, _ := json.Marshal(selector)
 	var result runtime.EvaluateResult
-	if err := p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: "document.querySelector(" + string(quoted) + ")"}, &result); err != nil {
+	if err := p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{
+		Expression: "document.querySelector(" + string(quoted) + ")", ContextID: contextID,
+	}, &result); err != nil {
 		return nil, err
 	}
 	if result.ExceptionDetails != nil {
@@ -564,7 +596,7 @@ func (p *Page) resolveSelector(ctx context.Context, selector string) (*element, 
 	}
 	// document.querySelector searches the main frame's document, and a
 	// document of another origin is out of its reach.
-	return &element{p: p, sessionID: p.sessionID, objectID: result.Result.ObjectID, frameID: p.mainFrame()}, nil
+	return &element{p: p, sessionID: p.sessionID, objectID: result.Result.ObjectID, contextID: contextID, frameID: frameID}, nil
 }
 
 // mainFrame is the page's main frame, as the page's events recorded it.
@@ -577,16 +609,48 @@ func (p *Page) mainFrame() cdp.FrameID {
 // elementAt is the element at a point of the page viewport: the node that
 // the browser's hit test finds there, through the frames of the page's own
 // process. Over an out-of-process iframe it is the iframe element itself.
-func (p *Page) elementAt(ctx context.Context, pt point) (*element, error) {
-	var hit cdpdom.GetNodeForLocationResult
-	if err := p.call(ctx, cdpdom.CommandGetNodeForLocation, &cdpdom.GetNodeForLocationParams{X: int64(pt.x), Y: int64(pt.y), IncludeUserAgentShadowDOM: ptr(true)}, &hit); err != nil {
-		return nil, &NotFoundError{Message: fmt.Sprintf("no element is at %g,%g", pt.x, pt.y)}
+func (p *Page) elementAt(ctx context.Context, pt point, pageWorld bool) (*element, error) {
+	hit, err := p.nodeAtViewportPoint(ctx, p.sessionID, int64(pt.x), int64(pt.y))
+	if err != nil {
+		if hitOutsidePage(err) {
+			return nil, &NotFoundError{Message: fmt.Sprintf("no element is at %g,%g", pt.x, pt.y)}
+		}
+		return nil, err
+	}
+	frameID := hit.FrameID
+	if frameID == "" {
+		frameID = p.mainFrame()
+	}
+	contextID, err := p.elementContext(ctx, p.sessionID, frameID, pageWorld)
+	if err != nil {
+		return nil, err
 	}
 	var resolved cdpdom.ResolveNodeResult
-	if err := p.call(ctx, cdpdom.CommandResolveNode, &cdpdom.ResolveNodeParams{BackendNodeID: hit.BackendNodeID}, &resolved); err != nil || resolved.Object == nil {
+	if err := p.call(ctx, cdpdom.CommandResolveNode, &cdpdom.ResolveNodeParams{
+		BackendNodeID: hit.BackendNodeID, ExecutionContextID: contextID,
+	}, &resolved); err != nil {
+		return nil, err
+	}
+	if resolved.Object == nil || resolved.Object.ObjectID == "" {
 		return nil, &NotFoundError{Message: fmt.Sprintf("no element is at %g,%g", pt.x, pt.y)}
 	}
-	return &element{p: p, sessionID: p.sessionID, objectID: resolved.Object.ObjectID, frameID: hit.FrameID}, nil
+	return &element{p: p, sessionID: p.sessionID, objectID: resolved.Object.ObjectID, contextID: contextID, frameID: frameID}, nil
+}
+
+func (p *Page) elementContext(ctx context.Context, sessionID string, frameID cdp.FrameID, pageWorld bool) (runtime.ExecutionContextID, error) {
+	if pageWorld {
+		return 0, nil
+	}
+	if frameID == "" && sessionID == p.sessionID {
+		return p.isolatedContext(ctx)
+	}
+	if id, ok := p.worldOf(ctx, sessionID, frameID); ok {
+		return id, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return 0, &ActionError{Message: "the element's isolated frame context is unavailable"}
 }
 
 // callOn runs a function with the element as `this` and decodes its JSON
@@ -620,7 +684,10 @@ func jsonArg(v any) *runtime.CallArgument {
 // viewport.
 func (e *element) box(ctx context.Context) (*leapmuxv1.BrowserRect, error) {
 	var quads cdpdom.GetContentQuadsResult
-	if err := e.p.callOn(ctx, e.sessionID, cdpdom.CommandGetContentQuads, &cdpdom.GetContentQuadsParams{ObjectID: e.objectID}, &quads); err != nil || len(quads.Quads) == 0 {
+	if err := e.p.callOn(ctx, e.sessionID, cdpdom.CommandGetContentQuads, &cdpdom.GetContentQuadsParams{ObjectID: e.objectID}, &quads); err != nil {
+		return nil, err
+	}
+	if len(quads.Quads) == 0 {
 		return nil, nil
 	}
 	minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
@@ -633,7 +700,18 @@ func (e *element) box(ctx context.Context) (*leapmuxv1.BrowserRect, error) {
 	if maxX-minX < 1 || maxY-minY < 1 {
 		return nil, nil
 	}
-	return &leapmuxv1.BrowserRect{X: minX + e.offsetX, Y: minY + e.offsetY, Width: maxX - minX, Height: maxY - minY}, nil
+	placements, err := e.p.iframePlacements(ctx, e.sessionID, e.frameID, false)
+	if err != nil {
+		return nil, err
+	}
+	topLeft := placeInPage(point{minX, minY}, placements)
+	bottomRight := placeInPage(point{maxX, maxY}, placements)
+	return &leapmuxv1.BrowserRect{X: topLeft.x, Y: topLeft.y, Width: bottomRight.x - topLeft.x, Height: bottomRight.y - topLeft.y}, nil
+}
+
+func cdpErrorIs(err error, message string) bool {
+	var protocolErr *cdpconn.Error
+	return errors.As(err, &protocolErr) && protocolErr.Message == message
 }
 
 func sameBox(a, b *leapmuxv1.BrowserRect) bool {
@@ -646,8 +724,7 @@ func sameBox(a, b *leapmuxv1.BrowserRect) bool {
 // element that has no layout box.
 func (e *element) scrollIntoView(ctx context.Context) error {
 	err := e.p.callOn(ctx, e.sessionID, cdpdom.CommandScrollIntoViewIfNeeded, &cdpdom.ScrollIntoViewIfNeededParams{ObjectID: e.objectID}, nil)
-	var browserErr *cdpconn.Error
-	if errors.As(err, &browserErr) {
+	if cdpErrorIs(err, "Node does not have a layout object") {
 		// Chromium answers "Node does not have a layout object" for an
 		// element that display:none or a detached tree hides.
 		return &ActionError{Message: "the element is not rendered: it has no layout box"}
@@ -664,16 +741,20 @@ const containsFn = `function(n) {
 	return false;
 }`
 
-// disabledFn reports whether the element is disabled, by its own state, a
-// disabled fieldset, or aria-disabled.
-const disabledFn = `function() {
-	if (this.nodeType !== 1) return false;
-	if (this.matches(':disabled')) return true;
-	const aria = this.closest('[aria-disabled]');
+// elementDisabledJS checks native and ARIA disabled state.
+const elementDisabledJS = `function isDisabled(element) {
+	if (element.nodeType !== 1) return false;
+	if (element.matches(':disabled')) return true;
+	const aria = element.closest('[aria-disabled]');
 	return !!aria && aria.getAttribute('aria-disabled') === 'true';
 }`
 
-// describeFn names a node for a message: its tag, id, classes, and the start
+const disabledFn = `function() {
+	` + elementDisabledJS + `
+	return isDisabled(this);
+}`
+
+// describeFn identifies a node by its tag, id, classes, and the start
 // of its text.
 const describeFn = `function() {
 	const e = this.nodeType === 1 ? this : this.parentElement;
@@ -689,7 +770,7 @@ const describeFn = `function() {
 // actionablePoint runs the checks of a pointer action and returns the point
 // to act at: the element scrolled into view, a box that holds still across
 // two reads 50 ms apart, the element itself at its center, and not
-// disabled. It retries every 100 ms for up to 5 s, and its error names the
+// disabled. It retries every 100 ms for up to 5 s, and its error reports the
 // last failed check.
 func (e *element) actionablePoint(ctx context.Context) (point, error) {
 	clock := e.p.s.m.clock
@@ -751,7 +832,7 @@ func (e *element) checkActionable(ctx context.Context) (point, string, error) {
 		return point{}, "it is disabled", nil
 	}
 	center := point{second.GetX() + second.GetWidth()/2, second.GetY() + second.GetHeight()/2}
-	covering, err := e.coveringNode(ctx, point{center.x - e.offsetX, center.y - e.offsetY})
+	covering, err := e.pointerObstruction(ctx, center)
 	if err != nil {
 		return point{}, "", err
 	}
@@ -761,19 +842,76 @@ func (e *element) checkActionable(ctx context.Context) (point, string, error) {
 	return center, "", nil
 }
 
-// coveringNode hit-tests a point of the element's own frame, and names the
-// node there when it is not the element or inside it.
-func (e *element) coveringNode(ctx context.Context, local point) (string, error) {
-	var hit cdpdom.GetNodeForLocationResult
-	if err := e.p.callOn(ctx, e.sessionID, cdpdom.CommandGetNodeForLocation, &cdpdom.GetNodeForLocationParams{
-		X: int64(math.Round(local.x)), Y: int64(math.Round(local.y)), IncludeUserAgentShadowDOM: ptr(true),
-	}, &hit); err != nil {
-		return "something outside the page", nil
-	}
-	var resolved cdpdom.ResolveNodeResult
-	if err := e.p.callOn(ctx, e.sessionID, cdpdom.CommandResolveNode, &cdpdom.ResolveNodeParams{BackendNodeID: hit.BackendNodeID}, &resolved); err != nil || resolved.Object == nil {
+func (e *element) pointerObstruction(ctx context.Context, at point) (string, error) {
+	placements, err := e.p.iframePlacements(ctx, e.sessionID, e.frameID, false)
+	if err != nil {
 		return "", err
 	}
+	for i := len(placements) - 1; i >= 0; i-- {
+		placement := placements[i]
+		hit, err := e.p.nodeAtViewportPoint(ctx, placement.parentSession, int64(math.Round(at.x)), int64(math.Round(at.y)))
+		if err != nil {
+			if hitOutsidePage(err) {
+				return "something outside the page", nil
+			}
+			return "", err
+		}
+		if hit.BackendNodeID != placement.owner {
+			return "an element in a parent frame", nil
+		}
+		at = placement.fromParent(at)
+	}
+	return e.coveringNode(ctx, at)
+}
+
+var errHitOutsideViewport = errors.New("the point is outside the viewport")
+
+func hitOutsidePage(err error) bool {
+	return errors.Is(err, errHitOutsideViewport) || cdpErrorIs(err, "No node found at given location")
+}
+
+// nodeAtViewportPoint converts the point used by Input.dispatchMouseEvent
+// into document coordinates for DOM.getNodeForLocation.
+func (p *Page) nodeAtViewportPoint(ctx context.Context, sessionID string, x, y int64) (cdpdom.GetNodeForLocationResult, error) {
+	var hit cdpdom.GetNodeForLocationResult
+	var metrics cdppage.GetLayoutMetricsResult
+	if err := p.callOn(ctx, sessionID, cdppage.CommandGetLayoutMetrics, nil, &metrics); err != nil {
+		return hit, err
+	}
+	if viewport := metrics.CSSLayoutViewport; viewport != nil {
+		if x < 0 || y < 0 || x >= viewport.ClientWidth || y >= viewport.ClientHeight {
+			return hit, errHitOutsideViewport
+		}
+		x += viewport.PageX
+		y += viewport.PageY
+	}
+	err := p.callOn(ctx, sessionID, cdpdom.CommandGetNodeForLocation, &cdpdom.GetNodeForLocationParams{
+		X: x, Y: y, IncludeUserAgentShadowDOM: ptr(true),
+	}, &hit)
+	return hit, err
+}
+
+// coveringNode hit-tests a point of the element's own frame and describes the
+// node there when it is not the element or inside it.
+func (e *element) coveringNode(ctx context.Context, local point) (string, error) {
+	hit, err := e.p.nodeAtViewportPoint(ctx, e.sessionID, int64(math.Round(local.x)), int64(math.Round(local.y)))
+	if err != nil {
+		if hitOutsidePage(err) {
+			return "something outside the page", nil
+		}
+		return "", err
+	}
+	var resolved cdpdom.ResolveNodeResult
+	if err := e.p.callOn(ctx, e.sessionID, cdpdom.CommandResolveNode, &cdpdom.ResolveNodeParams{BackendNodeID: hit.BackendNodeID, ExecutionContextID: e.contextID}, &resolved); err != nil {
+		return "", err
+	}
+	if resolved.Object == nil || resolved.Object.ObjectID == "" {
+		return "an element that could not be resolved", nil
+	}
+	if resolved.Object.ObjectID == e.objectID {
+		return "", nil
+	}
+	defer e.releaseObject(ctx, resolved.Object.ObjectID)
 	var inside bool
 	if err := e.callOn(ctx, containsFn, &inside, &runtime.CallArgument{ObjectID: resolved.Object.ObjectID}); err != nil {
 		return "", err
@@ -795,9 +933,22 @@ func (e *element) focus(ctx context.Context) error {
 		return err
 	}
 	if err := e.p.callOn(ctx, e.sessionID, cdpdom.CommandFocus, &cdpdom.FocusParams{ObjectID: e.objectID}, nil); err != nil {
-		return &ActionError{Message: "the element cannot take the focus"}
+		if cdpErrorIs(err, "Element is not focusable") {
+			return &ActionError{Message: "the element cannot take the focus"}
+		}
+		return fmt.Errorf("focus the element: %w", err)
 	}
 	return nil
+}
+
+func (e *element) releaseObject(ctx context.Context, objectID runtime.RemoteObjectID) {
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
+	defer cancel()
+	_ = e.p.callOn(releaseCtx, e.sessionID, runtime.CommandReleaseObject, &runtime.ReleaseObjectParams{ObjectID: objectID}, nil)
+}
+
+func (e *element) release(ctx context.Context) {
+	e.releaseObject(ctx, e.objectID)
 }
 
 // ---- Input ------------------------------------------------------------------
@@ -830,7 +981,7 @@ func (p *Page) dispatchActionInput(ctx context.Context, method string, params an
 
 // pointer clicks or hovers an element or a point.
 func (p *Page) pointer(ctx context.Context, a *leapmuxv1.BrowserPointerAction, click bool) error {
-	e, at, err := p.resolve(ctx, a.GetLocator())
+	e, at, err := p.resolve(ctx, a.GetLocator(), false)
 	if err != nil {
 		return err
 	}
@@ -838,6 +989,7 @@ func (p *Page) pointer(ctx context.Context, a *leapmuxv1.BrowserPointerAction, c
 	if at != nil {
 		target = *at
 	} else {
+		defer e.release(ctx)
 		if target, err = e.actionablePoint(ctx); err != nil {
 			return err
 		}
@@ -855,14 +1007,45 @@ func (p *Page) pointer(ctx context.Context, a *leapmuxv1.BrowserPointerAction, c
 		count = 1
 	}
 	for i := int64(1); i <= count; i++ {
-		if err := p.mouse(ctx, input.DispatchMouseEventTypeMousePressed, target, button, buttons, i, modifiers); err != nil {
-			return err
+		if e != nil {
+			if err := e.verifyPointerTarget(ctx, target); err != nil {
+				return err
+			}
 		}
-		if err := p.mouse(ctx, input.DispatchMouseEventTypeMouseReleased, target, button, 0, i, modifiers); err != nil {
+		if err := p.clickAt(ctx, target, button, buttons, i, modifiers); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (e *element) verifyPointerTarget(ctx context.Context, at point) error {
+	covering, err := e.pointerObstruction(ctx, at)
+	if err != nil {
+		return err
+	}
+	if covering != "" {
+		return &ActionError{Message: "the element is covered by " + covering}
+	}
+	return nil
+}
+
+func (p *Page) clickAt(ctx context.Context, at point, button input.MouseButton, buttons, count, modifiers int64) (err error) {
+	defer func() {
+		if err != nil {
+			p.releaseMouse(ctx, at, button, count, modifiers)
+		}
+	}()
+	if err = p.mouse(ctx, input.DispatchMouseEventTypeMousePressed, at, button, buttons, count, modifiers); err != nil {
+		return err
+	}
+	return p.mouse(ctx, input.DispatchMouseEventTypeMouseReleased, at, button, 0, count, modifiers)
+}
+
+func (p *Page) releaseMouse(ctx context.Context, at point, button input.MouseButton, count, modifiers int64) {
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
+	defer cancel()
+	_ = p.mouse(releaseCtx, input.DispatchMouseEventTypeMouseReleased, at, button, 0, count, modifiers)
 }
 
 // editableFn reports why an element takes no text, or "ok".
@@ -876,7 +1059,7 @@ const editableFn = `function() {
 		const t = (e.type || 'text').toLowerCase();
 		if (['checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image', 'range', 'color', 'hidden'].includes(t)) return 'type:' + t;
 	}
-	if (e.disabled) return 'disabled';
+	if (e.matches(':disabled')) return 'disabled';
 	if (e.readOnly) return 'readonly';
 	return 'ok';
 }`
@@ -920,6 +1103,7 @@ func (p *Page) fill(ctx context.Context, actor Actor, approval writeApproval, a 
 	if err != nil {
 		return err
 	}
+	defer e.release(ctx)
 	var state string
 	if err := e.callOn(ctx, editableFn, &state); err != nil {
 		return err
@@ -951,12 +1135,36 @@ func (p *Page) insertText(ctx context.Context, actor Actor, approval writeApprov
 }
 
 func (p *Page) sendKeys(ctx context.Context, actor Actor, approval writeApproval, events []*input.DispatchKeyEventParams) error {
-	if err := p.checkKeyboardDestination(ctx, actor, approval); err != nil {
-		return err
-	}
+	var pressed []*input.DispatchKeyEventParams
+	defer func() {
+		if len(pressed) == 0 {
+			return
+		}
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
+		defer cancel()
+		modifiers := pressed[len(pressed)-1].Modifiers
+		for i := len(pressed) - 1; i >= 0; i-- {
+			release := *pressed[i]
+			modifiers &^= modifierBit(release.Key)
+			release.Type = input.DispatchKeyEventTypeKeyUp
+			release.Modifiers = modifiers
+			release.Text, release.UnmodifiedText, release.Commands = "", "", nil
+			_ = p.dispatchActionInput(releaseCtx, input.CommandDispatchKeyEvent, &release)
+		}
+	}()
 	for _, event := range events {
+		releasing := event.Type == input.DispatchKeyEventTypeKeyUp
+		if !releasing {
+			if err := p.checkKeyboardDestination(ctx, actor, approval); err != nil {
+				return err
+			}
+			pressed = append(pressed, event)
+		}
 		if err := p.dispatchActionInput(ctx, input.CommandDispatchKeyEvent, event); err != nil {
 			return err
+		}
+		if releasing {
+			pressed = pressed[:len(pressed)-1]
 		}
 	}
 	return nil
@@ -971,6 +1179,7 @@ func (p *Page) focusOptional(ctx context.Context, loc *leapmuxv1.BrowserLocator)
 	if err != nil {
 		return err
 	}
+	defer e.release(ctx)
 	return e.focus(ctx)
 }
 
@@ -1018,23 +1227,43 @@ func (p *Page) press(ctx context.Context, actor Actor, approval writeApproval, a
 
 // selectFn sets the options of a <select> whose value or label matches,
 // then dispatches input and change.
-const selectFn = `function(values) {
+const selectFn = `function(values, byValue, popupID) {
+	if (byValue) {
+		const status = globalThis.__leapmuxPopupStatus(popupID, this);
+		if (status === 'answered') return {};
+		if (status !== 'open') return {error: 'popup-gone'};
+	}
 	if (this.tagName !== 'SELECT') return {error: 'not-select'};
-	if (this.disabled) return {error: 'disabled'};
+	if (this.matches(':disabled')) return {error: 'disabled'};
 	const options = Array.from(this.options);
-	const matched = [];
+	const matches = new Map();
+	const repeatedValues = new Set();
+	for (const option of options) {
+		const keys = byValue ? [option.value] : [option.value, option.label, option.text.trim()];
+		for (const key of keys) {
+			if (!matches.has(key)) matches.set(key, option);
+			else if (byValue) repeatedValues.add(key);
+		}
+	}
+	const matched = new Set();
 	const missing = [];
 	for (const v of values) {
-		const o = options.find((o) => o.value === v || o.label === v || o.text.trim() === v);
-		if (o) matched.push(o); else missing.push(v);
+		if (repeatedValues.has(v)) return {error: 'ambiguous', missing: [v]};
+		const option = matches.get(v);
+		if (!option) {
+			missing.push(v);
+			continue;
+		}
+		if (option.matches(':disabled')) return {error: 'option-disabled', missing: [v]};
+		matched.add(option);
 	}
-	const list = options.map((o) => ({value: o.value, label: o.label}));
-	if (missing.length) return {error: 'no-match', missing, options: list};
-	if (!this.multiple && matched.length > 1) return {error: 'single'};
-	for (const o of options) o.selected = matched.includes(o);
+	if (missing.length) return {error: 'no-match', missing, options: options.map(o => ({value: o.value, label: o.label}))};
+	if (!this.multiple && matched.size > 1) return {error: 'single'};
+	if (byValue) globalThis.__leapmuxMarkPopupAnswered(popupID);
+	for (const o of options) o.selected = matched.has(o);
 	this.dispatchEvent(new Event('input', {bubbles: true}));
 	this.dispatchEvent(new Event('change', {bubbles: true}));
-	return {selected: matched.map((o) => o.value)};
+	return {};
 }`
 
 type selectOutcome struct {
@@ -1053,17 +1282,22 @@ func (p *Page) selectOptions(ctx context.Context, a *leapmuxv1.BrowserSelectActi
 	if err != nil {
 		return err
 	}
+	defer e.release(ctx)
 	if err := e.scrollIntoView(ctx); err != nil {
 		return err
 	}
-	return e.selectValues(ctx, a.GetValues())
+	return e.selectValues(ctx, a.GetValues(), "")
 }
 
 // selectValues sets the options of a <select> element, then dispatches input
 // and change: the one path of the select action and of a popup's answer.
-func (e *element) selectValues(ctx context.Context, values []string) error {
+func (e *element) selectValues(ctx context.Context, values []string, popupID string) error {
 	var out selectOutcome
-	if err := e.callOn(ctx, selectFn, &out, jsonArg(values)); err != nil {
+	args := []*runtime.CallArgument{jsonArg(values), jsonArg(popupID != "")}
+	if popupID != "" {
+		args = append(args, jsonArg(popupID))
+	}
+	if err := e.callOn(ctx, selectFn, &out, args...); err != nil {
 		return err
 	}
 	switch out.Error {
@@ -1073,6 +1307,12 @@ func (e *element) selectValues(ctx context.Context, values []string) error {
 		return &ActionError{Message: "the element is not a <select>; click it and pick an option instead"}
 	case "disabled":
 		return &ActionError{Message: "the <select> is disabled"}
+	case "option-disabled":
+		return &ActionError{Message: fmt.Sprintf("the option %s is disabled", quoteList(out.Missing))}
+	case "ambiguous":
+		return &ActionError{Message: fmt.Sprintf("more than one option has the value %s", quoteList(out.Missing))}
+	case "popup-gone":
+		return &NotFoundError{Message: "the <select> popup is no longer open"}
 	case "single":
 		return &ActionError{Message: "the <select> takes one option, and the values match more than one"}
 	default:
@@ -1096,8 +1336,7 @@ func quoteList(values []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-// checkStateFn reads whether a checkable element is checked; null for one
-// that is not checkable.
+// checkStateFn reports whether the element is checkable and reads its state.
 const checkStateFn = `function() {
 	if (this.tagName === 'INPUT' && (this.type === 'checkbox' || this.type === 'radio')) return {checkable: true, checked: this.checked, radio: this.type === 'radio'};
 	const role = this.getAttribute && this.getAttribute('role');
@@ -1118,6 +1357,7 @@ func (p *Page) check(ctx context.Context, a *leapmuxv1.BrowserCheckAction) error
 	if err != nil {
 		return err
 	}
+	defer e.release(ctx)
 	var state checkState
 	if err := e.callOn(ctx, checkStateFn, &state); err != nil {
 		return err
@@ -1138,10 +1378,19 @@ func (p *Page) check(ctx context.Context, a *leapmuxv1.BrowserCheckAction) error
 	if err := p.mouse(ctx, input.DispatchMouseEventTypeMouseMoved, at, input.MouseButtonNone, 0, 0, 0); err != nil {
 		return err
 	}
-	if err := p.mouse(ctx, input.DispatchMouseEventTypeMousePressed, at, input.MouseButtonLeft, 1, 1, 0); err != nil {
+	if err := e.verifyPointerTarget(ctx, at); err != nil {
 		return err
 	}
-	if err := p.mouse(ctx, input.DispatchMouseEventTypeMouseReleased, at, input.MouseButtonLeft, 0, 1, 0); err != nil {
+	if err := e.callOn(ctx, checkStateFn, &state); err != nil {
+		return err
+	}
+	if !state.Checkable {
+		return &ActionError{Message: "the element is no longer checkable"}
+	}
+	if state.Checked == a.GetChecked() {
+		return nil
+	}
+	if err := p.clickAt(ctx, at, input.MouseButtonLeft, 1, 1, 0); err != nil {
 		return err
 	}
 	if err := e.callOn(ctx, checkStateFn, &state); err != nil {
@@ -1158,13 +1407,14 @@ func (p *Page) check(ctx context.Context, a *leapmuxv1.BrowserCheckAction) error
 func (p *Page) scroll(ctx context.Context, a *leapmuxv1.BrowserScrollAction) error {
 	at := p.viewportCenter()
 	if a.GetLocator().GetLocator() != nil {
-		e, pt, err := p.resolve(ctx, a.GetLocator())
+		e, pt, err := p.resolve(ctx, a.GetLocator(), false)
 		if err != nil {
 			return err
 		}
 		if pt != nil {
 			at = *pt
 		} else {
+			defer e.release(ctx)
 			box, err := e.box(ctx)
 			if err != nil {
 				return err
@@ -1203,31 +1453,62 @@ func (p *Page) viewportCenter() point {
 // Chromium has no native drag loop, so the page's drag data comes back in
 // Input.dragIntercepted, and the drag events go to the target from there.
 func (p *Page) drag(ctx context.Context, a *leapmuxv1.BrowserDragAction) error {
-	from, err := p.pointOf(ctx, a.GetFrom(), true)
+	to, err := p.dropPoint(ctx, a.GetTo())
 	if err != nil {
 		return err
 	}
-	to, err := p.pointOf(ctx, a.GetTo(), false)
+	source, pointOfSource, err := p.resolve(ctx, a.GetFrom(), false)
 	if err != nil {
 		return err
+	}
+	var from point
+	if pointOfSource != nil {
+		from = *pointOfSource
+	} else {
+		defer source.release(ctx)
+		from, err = source.actionablePoint(ctx)
+		if err != nil {
+			return err
+		}
 	}
 	events := p.proc.conn.Subscribe(p.sessionID)
 	defer events.Close()
 	if err := p.call(ctx, input.CommandSetInterceptDrags, &input.SetInterceptDragsParams{Enabled: true}, nil); err != nil {
 		return err
 	}
+	var data *input.DragData
+	at := from
+	pressed := false
 	defer func() {
-		_ = p.call(context.WithoutCancel(ctx), input.CommandSetInterceptDrags, &input.SetInterceptDragsParams{Enabled: false}, nil)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
+		defer cancel()
+		if pressed {
+			if data != nil {
+				_ = p.dragEvent(cleanupCtx, input.DispatchDragEventTypeDragCancel, at, data)
+			}
+			_ = p.mouse(cleanupCtx, input.DispatchMouseEventTypeMouseReleased, at, input.MouseButtonLeft, 0, 1, 0)
+		}
+		_ = p.call(cleanupCtx, input.CommandSetInterceptDrags, &input.SetInterceptDragsParams{Enabled: false}, nil)
 	}()
 	if err := p.mouse(ctx, input.DispatchMouseEventTypeMouseMoved, from, input.MouseButtonNone, 0, 0, 0); err != nil {
 		return err
 	}
+	if source != nil {
+		if err := source.verifyPointerTarget(ctx, from); err != nil {
+			return err
+		}
+	}
+	pressed = true
 	if err := p.mouse(ctx, input.DispatchMouseEventTypeMousePressed, from, input.MouseButtonLeft, 1, 1, 0); err != nil {
 		return err
 	}
-	var data *input.DragData
+	if _, byPoint := a.GetTo().GetLocator().(*leapmuxv1.BrowserLocator_Point); !byPoint {
+		if to, err = p.dropPoint(ctx, a.GetTo()); err != nil {
+			return err
+		}
+	}
 	for step := 1; step <= dragSteps; step++ {
-		at := point{from.x + (to.x-from.x)*float64(step)/dragSteps, from.y + (to.y-from.y)*float64(step)/dragSteps}
+		at = point{from.x + (to.x-from.x)*float64(step)/dragSteps, from.y + (to.y-from.y)*float64(step)/dragSteps}
 		if data == nil {
 			if err := p.mouse(ctx, input.DispatchMouseEventTypeMouseMoved, at, input.MouseButtonLeft, 1, 0, 0); err != nil {
 				return err
@@ -1250,8 +1531,13 @@ func (p *Page) drag(ctx context.Context, a *leapmuxv1.BrowserDragAction) error {
 		if err := p.dragEvent(ctx, input.DispatchDragEventTypeDrop, to, data); err != nil {
 			return err
 		}
+		data = nil
 	}
-	return p.mouse(ctx, input.DispatchMouseEventTypeMouseReleased, to, input.MouseButtonLeft, 0, 1, 0)
+	if err := p.mouse(ctx, input.DispatchMouseEventTypeMouseReleased, to, input.MouseButtonLeft, 0, 1, 0); err != nil {
+		return err
+	}
+	pressed = false
+	return nil
 }
 
 func (p *Page) dragEvent(ctx context.Context, kind input.DispatchDragEventType, at point, data *input.DragData) error {
@@ -1276,19 +1562,16 @@ func interceptedDrag(events *cdpconn.EventStream) *input.DragData {
 	}
 }
 
-// pointOf is the point of a locator: an element's actionable center, or its
-// box center when actionable is false, or the point itself.
-func (p *Page) pointOf(ctx context.Context, loc *leapmuxv1.BrowserLocator, actionable bool) (point, error) {
-	e, at, err := p.resolve(ctx, loc)
+// dropPoint gives the center of a drop target after scrolling it into view.
+func (p *Page) dropPoint(ctx context.Context, loc *leapmuxv1.BrowserLocator) (point, error) {
+	e, at, err := p.resolve(ctx, loc, false)
 	if err != nil {
 		return point{}, err
 	}
 	if at != nil {
 		return *at, nil
 	}
-	if actionable {
-		return e.actionablePoint(ctx)
-	}
+	defer e.release(ctx)
 	if err := e.scrollIntoView(ctx); err != nil {
 		return point{}, err
 	}
@@ -1305,7 +1588,7 @@ func (p *Page) pointOf(ctx context.Context, loc *leapmuxv1.BrowserLocator, actio
 // fileInputFn reports whether the element is a file input, and whether it
 // takes several files.
 const fileInputFn = `function() {
-	return {file: this.tagName === 'INPUT' && this.type === 'file', multiple: !!this.multiple, disabled: !!this.disabled};
+	return {file: this.tagName === 'INPUT' && this.type === 'file', multiple: !!this.multiple, disabled: this.nodeType === 1 && this.matches(':disabled')};
 }`
 
 // upload gives files to a file input.
@@ -1314,6 +1597,7 @@ func (p *Page) upload(ctx context.Context, a *leapmuxv1.BrowserUploadAction, bef
 	if err != nil {
 		return err
 	}
+	defer e.release(ctx)
 	var kind struct {
 		File     bool `json:"file"`
 		Multiple bool `json:"multiple"`
@@ -1349,16 +1633,19 @@ func (p *Page) answerDialog(ctx context.Context, a *leapmuxv1.BrowserDialogAnswe
 // eval runs an expression in the page, or with `el` bound to an element, and
 // returns its result as JSON, cut at 64 KiB.
 func (p *Page) eval(ctx context.Context, a *leapmuxv1.BrowserEvalAction) (string, error) {
+	evalCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := p.s.m.clock.AfterFunc(evalTimeout, func() { cancel(errEvalTimeout) }, "browser", "eval")
+	defer timer.Stop()
 	expression := strings.TrimRight(strings.TrimSpace(a.GetExpression()), "; \t\n")
 	var result *runtime.RemoteObject
 	var exception *runtime.ExceptionDetails
 	if a.GetElement().GetLocator() != nil {
-		e, err := p.resolveElement(ctx, a.GetElement())
+		e, err := p.resolveElementInWorld(evalCtx, a.GetElement(), true)
 		if err != nil {
-			return "", err
+			return "", evalCallError(err, evalCtx)
 		}
-		evalCtx, cancel := context.WithTimeout(ctx, evalTimeout)
-		defer cancel()
+		defer e.release(ctx)
 		var out runtime.CallFunctionOnResult
 		if err := p.callOn(evalCtx, e.sessionID, runtime.CommandCallFunctionOn, &runtime.CallFunctionOnParams{
 			FunctionDeclaration: "async function() { const el = this; return (" + expression + "\n); }",
@@ -1372,14 +1659,14 @@ func (p *Page) eval(ctx context.Context, a *leapmuxv1.BrowserEvalAction) (string
 		result, exception = out.Result, out.ExceptionDetails
 	} else {
 		var out runtime.EvaluateResult
-		if err := p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{
+		if err := p.call(evalCtx, runtime.CommandEvaluate, &runtime.EvaluateParams{
 			Expression:    expression,
 			ReturnByValue: ptr(true),
 			AwaitPromise:  ptr(true),
 			UserGesture:   ptr(true),
 			Timeout:       runtime.TimeDelta(evalTimeout.Milliseconds()),
 		}, &out); err != nil {
-			return "", err
+			return "", evalCallError(err, evalCtx)
 		}
 		result, exception = out.Result, out.ExceptionDetails
 	}
@@ -1389,8 +1676,10 @@ func (p *Page) eval(ctx context.Context, a *leapmuxv1.BrowserEvalAction) (string
 	return evalJSON(result), nil
 }
 
+var errEvalTimeout = errors.New("browser evaluation timed out")
+
 func evalCallError(err error, ctx context.Context) error {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(context.Cause(ctx), errEvalTimeout) || cdpErrorIs(err, "Execution was terminated") {
 		return &ActionError{Message: fmt.Sprintf("the expression did not finish within %s", evalTimeout)}
 	}
 	return err
@@ -1450,7 +1739,6 @@ func evalJSONPreview(value, prefix, suffix string) string {
 // reaches stage, up to 30 s; an empty stage waits for the commit alone. A
 // navigation that fails fails with Chromium's error.
 func (p *Page) navigateAndWait(ctx context.Context, url, stage string) error {
-	before := p.navigationCount()
 	var result cdppage.NavigateResult
 	if err := p.call(ctx, cdppage.CommandNavigate, &cdppage.NavigateParams{URL: url}, &result); err != nil {
 		return err
@@ -1462,7 +1750,9 @@ func (p *Page) navigateAndWait(ctx context.Context, url, stage string) error {
 		// A navigation within the document, such as to a fragment.
 		return nil
 	}
-	return p.waitForLoad(ctx, before, stage, navigationTimeout)
+	return p.waitForLoad(ctx, stage, func() bool {
+		return p.frames[p.mainFrameID] == result.LoaderID
+	}, nil, true)
 }
 
 // navigationCount is the number of main-frame commits so far.
@@ -1472,18 +1762,17 @@ func (p *Page) navigationCount() uint64 {
 	return p.navigations
 }
 
-// waitForLoad waits until the main frame committed a navigation after
-// before and reached the lifecycle stage, or until timeout; an empty stage
-// waits for the commit alone. A timeout is not an error: the action's
-// effects say what happened.
-func (p *Page) waitForLoad(ctx context.Context, before uint64, stage string, timeout time.Duration) error {
+// waitForLoad waits for the requested main-frame commit and lifecycle stage.
+// The predicates run under the session lock. A same-document history move
+// leaves the lifecycle unchanged.
+func (p *Page) waitForLoad(ctx context.Context, stage string, committed func() bool, sameDocument func() bool, requireCommit bool) error {
 	changes, unsubscribe := p.s.Subscribe()
 	defer unsubscribe()
-	timer := p.s.m.clock.NewTimer(timeout, "browser", "load")
+	timer := p.s.m.clock.NewTimer(navigationTimeout, "browser", "load")
 	defer timer.Stop()
 	for {
 		p.s.mu.Lock()
-		done := p.navigations > before && (stage == "" || p.lifecycle[stage])
+		done := (committed() && (stage == "" || p.lifecycle[stage])) || (sameDocument != nil && sameDocument())
 		stopped := p.stopped
 		p.s.mu.Unlock()
 		if done || stopped {
@@ -1492,6 +1781,14 @@ func (p *Page) waitForLoad(ctx context.Context, before uint64, stage string, tim
 		select {
 		case <-changes:
 		case <-timer.C:
+			if requireCommit {
+				p.s.mu.Lock()
+				didCommit := committed()
+				p.s.mu.Unlock()
+				if !didCommit {
+					return &ActionError{Message: "the requested document did not commit before the navigation timed out"}
+				}
+			}
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
@@ -1502,6 +1799,7 @@ func (p *Page) waitForLoad(ctx context.Context, before uint64, stage string, tim
 // history goes back, forward, reloads, or stops the page.
 func (p *Page) history(ctx context.Context, step leapmuxv1.BrowserHistoryStep) error {
 	before := p.navigationCount()
+	committed := func() bool { return p.navigations > before }
 	switch step {
 	case leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_STOP:
 		return p.call(ctx, cdppage.CommandStopLoading, nil, nil)
@@ -1524,11 +1822,26 @@ func (p *Page) history(ctx context.Context, step leapmuxv1.BrowserHistoryStep) e
 			}
 			return &ActionError{Message: "the page has no earlier page to go back to"}
 		}
-		if err := p.call(ctx, cdppage.CommandNavigateToHistoryEntry, &cdppage.NavigateToHistoryEntryParams{EntryID: history.Entries[index].ID}, nil); err != nil {
+		entry := history.Entries[index]
+		events := p.proc.conn.Subscribe(p.sessionID)
+		defer events.Close()
+		if err := p.call(ctx, cdppage.CommandNavigateToHistoryEntry, &cdppage.NavigateToHistoryEntryParams{EntryID: entry.ID}, nil); err != nil {
 			return err
 		}
+		var movedWithinDocument bool
+		return p.waitForLoad(ctx, "DOMContentLoaded", committed, func() bool {
+			for event, ok := events.TryNext(); ok; event, ok = events.TryNext() {
+				if event.Method == "Page.navigatedWithinDocument" {
+					var observed cdppage.EventNavigatedWithinDocument
+					if cdpconn.DecodeEvent(event, &observed) == nil && observed.FrameID == p.mainFrameID && observed.URL == entry.URL {
+						movedWithinDocument = true
+					}
+				}
+			}
+			return movedWithinDocument && p.url == entry.URL
+		}, false)
 	}
-	return p.waitForLoad(ctx, before, "DOMContentLoaded", navigationTimeout)
+	return p.waitForLoad(ctx, "DOMContentLoaded", committed, nil, false)
 }
 
 // ---- Pages and the viewport -------------------------------------------------
@@ -1618,15 +1931,18 @@ func (s *Session) closePage(ctx context.Context, pageID string) error {
 		s.mu.Unlock()
 		return &LimitError{Message: "a browser tab keeps at least one page; close the tab instead"}
 	}
-	proc := s.proc
-	releaseHold, publish := s.removePageLocked(p)
 	s.mu.Unlock()
-	p.stop()
-	releaseHold()
-	if proc != nil {
-		_ = proc.conn.Call(ctx, "", target.CommandCloseTarget, &target.CloseTargetParams{TargetID: p.targetID}, nil)
+	var closed struct {
+		Success *bool `json:"success"`
 	}
-	publish()
+	if err := p.proc.conn.Call(ctx, "", target.CommandCloseTarget, &target.CloseTargetParams{TargetID: p.targetID}, &closed); err != nil {
+		return fmt.Errorf("close browser page %s: %w", pageID, err)
+	}
+	if closed.Success != nil && !*closed.Success {
+		return &ActionError{Message: fmt.Sprintf("Chromium refused to close page %s", pageID)}
+	}
+	// Chromium can send targetDestroyed before or after its reply.
+	s.onTargetDestroyed(p.proc, p.targetID, pageClosed)
 	return nil
 }
 
@@ -1637,17 +1953,88 @@ func (s *Session) setViewport(ctx context.Context, v *leapmuxv1.BrowserViewport)
 		viewport.DeviceScaleFactor = 1
 	}
 	s.mu.Lock()
-	s.viewport = viewport
-	pages := s.sortedPagesLocked()
+	previous, proc := s.viewport, s.proc
 	s.mu.Unlock()
-	for _, p := range pages {
-		if err := p.call(ctx, emulation.CommandSetDeviceMetricsOverride, deviceMetrics(viewport), nil); err != nil {
-			return err
+	applied := make(map[*Page]bool)
+	var appliedPages []*Page
+	for {
+		s.mu.Lock()
+		if err := context.Cause(ctx); err != nil {
+			s.mu.Unlock()
+			return s.restoreViewport(ctx, proc, previous, appliedPages, err)
 		}
+		if s.proc != proc || s.closed {
+			s.mu.Unlock()
+			return errSessionSuspended
+		}
+		var next *Page
+		for _, p := range s.sortedPagesLocked() {
+			if !applied[p] {
+				next = p
+				break
+			}
+		}
+		if next == nil {
+			if len(s.pages) == 0 {
+				s.mu.Unlock()
+				return &NotFoundError{Message: "the browser pages closed during the viewport change"}
+			}
+			// Popup setup compares its metrics with this value under the
+			// same lock before publishing. Include pages it published while
+			// the update was in progress.
+			s.viewport = viewport
+			s.mu.Unlock()
+			break
+		}
+		s.mu.Unlock()
+		if err := next.call(ctx, emulation.CommandSetDeviceMetricsOverride, deviceMetrics(viewport), nil); err != nil {
+			s.mu.Lock()
+			stillOpen := s.pages[next.id] == next
+			s.mu.Unlock()
+			if !stillOpen {
+				continue
+			}
+			var protocolErr *cdpconn.Error
+			if !errors.As(err, &protocolErr) {
+				// Without a reply, Chromium may have applied the request.
+				appliedPages = append(appliedPages, next)
+			}
+			if errors.Is(err, errDialogOpen) {
+				err = &RefusedError{Message: fmt.Sprintf("answer the dialog on page %s before changing the viewport", next.id)}
+			} else {
+				err = fmt.Errorf("resize page %s: %w", next.id, err)
+			}
+			return s.restoreViewport(ctx, proc, previous, appliedPages, err)
+		}
+		applied[next] = true
+		appliedPages = append(appliedPages, next)
 	}
 	s.restartScreencast()
 	s.changed()
 	return nil
+}
+
+func (s *Session) restoreViewport(ctx context.Context, proc *browserProcess, previous *leapmuxv1.BrowserViewport, pages []*Page, updateErr error) error {
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
+	defer cancel()
+	for _, p := range pages {
+		s.mu.Lock()
+		stillOpen := s.pages[p.id] == p
+		s.mu.Unlock()
+		if !stillOpen {
+			continue
+		}
+		if err := p.proc.conn.Call(restoreCtx, p.sessionID, emulation.CommandSetDeviceMetricsOverride, deviceMetrics(previous), nil); err != nil {
+			s.mu.Lock()
+			stillOpen := s.pages[p.id] == p
+			s.mu.Unlock()
+			if stillOpen {
+				s.suspendOn(proc, "The browser stopped because its viewport could not be restored.")
+				return errors.Join(updateErr, fmt.Errorf("restore the viewport of page %s: %w", p.id, err))
+			}
+		}
+	}
+	return updateErr
 }
 
 // answerSelectPopup sets the values that the user picked in a <select>
@@ -1660,10 +2047,12 @@ func (s *Session) answerSelectPopup(ctx context.Context, a *leapmuxv1.BrowserSel
 		s.mu.Unlock()
 		return &NotFoundError{Message: "the <select> popup is no longer open"}
 	}
-	s.popup = nil
 	s.mu.Unlock()
-	s.changed()
-	quoted, _ := json.Marshal(a.GetPopupId())
+	if len(a.GetValues()) == 0 {
+		s.dismissSelectPopup(pop)
+		return nil
+	}
+	quoted, _ := json.Marshal(pop.localID)
 	var result runtime.EvaluateResult
 	if err := pop.page.callOn(ctx, pop.world.key.sessionID, runtime.CommandEvaluate, &runtime.EvaluateParams{
 		Expression:      "globalThis.__leapmuxPopupElement(" + string(quoted) + ")",
@@ -1671,14 +2060,26 @@ func (s *Session) answerSelectPopup(ctx context.Context, a *leapmuxv1.BrowserSel
 	}, &result); err != nil {
 		return err
 	}
-	// The lookup above also drops the world's reference to the element, so a
-	// dismissal still makes it.
-	if len(a.GetValues()) == 0 {
-		return nil
-	}
 	if result.Result == nil || result.Result.ObjectID == "" {
+		s.dismissSelectPopup(pop)
 		return &ActionError{Message: "the <select> of the popup is gone from the page"}
 	}
 	e := &element{p: pop.page, sessionID: pop.world.key.sessionID, objectID: result.Result.ObjectID}
-	return e.selectValues(ctx, a.GetValues())
+	defer e.release(ctx)
+	if err := e.selectValues(ctx, a.GetValues(), pop.localID); err != nil {
+		return err
+	}
+	s.dismissSelectPopup(pop)
+	return nil
+}
+
+func (s *Session) dismissSelectPopup(pop *popup) {
+	s.mu.Lock()
+	if s.popup != pop {
+		s.mu.Unlock()
+		return
+	}
+	s.popup = nil
+	s.mu.Unlock()
+	s.changed()
 }

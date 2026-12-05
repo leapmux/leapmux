@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/chromedp/cdproto/cdp"
@@ -93,7 +94,7 @@ func TestSelectPopupFromLeapMuxsWorld(t *testing.T) {
 	emitSelectReport(f, p1, 7, "select-1")
 	state := waitStateOf(t, s, func(st *leapmuxv1.BrowserState) bool { return st.GetSelectPopup() != nil })
 	popup := state.GetSelectPopup()
-	assert.Equal(t, "select-1", popup.GetPopupId())
+	assert.Equal(t, "world-7/select-1", popup.GetPopupId())
 	assert.InDelta(t, 120, popup.GetAnchor().GetWidth(), 0)
 	require.Len(t, popup.GetOptions(), 2)
 	assert.Equal(t, "Cool", popup.GetOptions()[1].GetGroup())
@@ -104,11 +105,11 @@ func TestSelectPopupFromLeapMuxsWorld(t *testing.T) {
 	f.server.hook("Runtime.callFunctionOn", func(json.RawMessage) (any, error) {
 		return map[string]any{"result": map[string]any{"type": "object", "value": map[string]any{"selected": []any{"b"}}}}, nil
 	})
-	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: "select-1", Values: []string{"Blue"}}}}, ActionOptions{})
+	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: popup.GetPopupId(), Values: []string{"Blue"}}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.server.called("Runtime.callFunctionOn"), "the answer runs the select action's path")
 	assert.Nil(t, s.State().GetSelectPopup(), "an answer closes the popup")
-	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: "select-1", Values: []string{"Blue"}}}}, ActionOptions{})
+	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: popup.GetPopupId(), Values: []string{"Blue"}}}}, ActionOptions{})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound, "a popup answers once")
 
@@ -486,7 +487,7 @@ func TestSelectPopupOfAnOutOfProcessIframeIsPlacedInThePage(t *testing.T) {
 	assert.JSONEq(t, `{"frameId":"pay-frame"}`, string(owners[0].params))
 
 	p1.frameNavigated("other-child", &cdp.Frame{ID: "other-frame", ParentID: "main", LoaderID: "other-loader"}, false)
-	assert.Equal(t, "select-1", s.State().GetSelectPopup().GetPopupId(), "an unrelated frame leaves the popup open")
+	assert.Equal(t, popup.GetPopupId(), s.State().GetSelectPopup().GetPopupId(), "an unrelated frame leaves the popup open")
 	p1.frameNavigated("frame-child", &cdp.Frame{ID: "pay-frame", ParentID: "main", LoaderID: "next-loader"}, false)
 	assert.Nil(t, s.State().GetSelectPopup(), "the owning frame's navigation closes the popup")
 }
@@ -552,4 +553,71 @@ func TestSelectPopupIgnoresAMalformedReport(t *testing.T) {
 	}
 	flushPageEvents(t, f, p1)
 	assert.Nil(t, s.State().GetSelectPopup(), "a report with no popup id opens nothing")
+}
+
+func TestSelectPopupRefusesAnAnswerFromAnotherWorld(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-stale-popup-answer", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	emitWorld(f, p, 7, "old-world")
+	emitSelectReport(f, p, 7, "select-1")
+	first := waitStateOf(t, s, func(state *leapmuxv1.BrowserState) bool {
+		return state.GetSelectPopup() != nil
+	}).GetSelectPopup()
+	p.worldDestroyed(p.sessionID, "old-world")
+	require.Nil(t, s.State().GetSelectPopup())
+
+	emitWorld(f, p, 8, "new-world")
+	emitSelectReport(f, p, 8, "select-1")
+	second := waitStateOf(t, s, func(state *leapmuxv1.BrowserState) bool {
+		return state.GetSelectPopup() != nil
+	}).GetSelectPopup()
+	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{
+		SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: first.GetPopupId()},
+	}}, ActionOptions{})
+	var notFound *NotFoundError
+	require.ErrorAs(t, err, &notFound)
+	require.NotEqual(t, first.GetPopupId(), second.GetPopupId())
+	assert.Equal(t, second.GetPopupId(), s.State().GetSelectPopup().GetPopupId())
+}
+
+func TestSelectPopupCanBeAnsweredAfterAnInvalidChoice(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-popup-retry", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	emitWorld(f, p, 7, "world-7")
+	emitSelectReport(f, p, 7, "select-1")
+	pop := waitStateOf(t, s, func(state *leapmuxv1.BrowserState) bool {
+		return state.GetSelectPopup() != nil
+	}).GetSelectPopup()
+
+	f.server.hook("Runtime.evaluate", func(json.RawMessage) (any, error) {
+		return map[string]any{"result": map[string]any{"type": "object", "objectId": "select-object"}}, nil
+	})
+	var tries atomic.Int32
+	f.server.hook("Runtime.callFunctionOn", func(json.RawMessage) (any, error) {
+		out := map[string]any{}
+		if tries.Add(1) == 1 {
+			out["error"] = "no-match"
+			out["missing"] = []string{"old"}
+		}
+		return map[string]any{"result": map[string]any{"type": "object", "value": out}}, nil
+	})
+	answer := func(value string) error {
+		_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+			Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{
+				PopupId: pop.GetPopupId(), Values: []string{value},
+			}},
+		}, ActionOptions{})
+		return err
+	}
+	require.ErrorContains(t, answer("old"), "no option matches")
+	assert.Equal(t, pop.GetPopupId(), s.State().GetSelectPopup().GetPopupId())
+	require.NoError(t, answer("b"))
+	assert.Nil(t, s.State().GetSelectPopup())
+	assert.Equal(t, 2, f.server.called("Runtime.releaseObject"))
 }

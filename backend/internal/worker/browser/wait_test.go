@@ -15,6 +15,11 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
+type testWaitOutcome struct {
+	response *leapmuxv1.WaitForBrowserResponse
+	err      error
+}
+
 func TestWaitForTextThatAppearsLater(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
@@ -29,17 +34,18 @@ func TestWaitForTextThatAppearsLater(t *testing.T) {
 	})
 	polls := clock.Trap().NewTimer("browser", "wait-poll")
 	defer polls.Close()
-	done := make(chan *leapmuxv1.WaitForBrowserResponse, 1)
+	done := make(chan testWaitOutcome, 1)
 	go func() {
 		resp, err := s.Wait(t.Context(), &leapmuxv1.WaitForBrowserRequest{Condition: &leapmuxv1.WaitForBrowserRequest_Text{Text: "Saved"}})
-		require.NoError(t, err)
-		done <- resp
+		done <- testWaitOutcome{response: resp, err: err}
 	}()
 	for range 3 {
 		polls.MustWait(ctx).MustRelease(ctx)
 		clock.Advance(waitPoll).MustWait(ctx)
 	}
-	resp := <-done
+	outcome := testutil.Receive(t, done, "the browser wait result")
+	require.NoError(t, outcome.err)
+	resp := outcome.response
 	assert.True(t, resp.GetMet())
 	assert.Equal(t, int64(300), resp.GetElapsedMs())
 	assert.Equal(t, int32(4), checks.Load())
@@ -69,7 +75,7 @@ func TestWaitTimesOutDuringAnEvaluation(t *testing.T) {
 		assert.NoError(t, err)
 		done <- resp
 	}()
-	<-started
+	testutil.Receive(t, started, "the evaluation to start")
 	clock.Advance(100 * time.Millisecond).MustWait(ctx)
 	var resp *leapmuxv1.WaitForBrowserResponse
 	select {
@@ -91,17 +97,18 @@ func TestWaitTimeoutDefaultsAndLimits(t *testing.T) {
 	f.open(s)
 	deadlines := clock.Trap().NewTimer("browser", "wait")
 	defer deadlines.Close()
-	done := make(chan *leapmuxv1.WaitForBrowserResponse, 1)
+	done := make(chan testWaitOutcome, 1)
 	go func() {
 		resp, err := s.Wait(t.Context(), &leapmuxv1.WaitForBrowserRequest{Condition: &leapmuxv1.WaitForBrowserRequest_UrlContains{UrlContains: "/never"}})
-		require.NoError(t, err)
-		done <- resp
+		done <- testWaitOutcome{response: resp, err: err}
 	}()
 	call := deadlines.MustWait(ctx)
 	assert.Equal(t, defaultWaitTimeout, call.Duration, "timeout_ms 0 selects 30 s")
 	call.MustRelease(ctx)
 	clock.Advance(defaultWaitTimeout).MustWait(ctx)
-	resp := <-done
+	outcome := testutil.Receive(t, done, "the browser wait result")
+	require.NoError(t, outcome.err)
+	resp := outcome.response
 	assert.False(t, resp.GetMet(), "a timeout is met = false, not an error")
 	assert.Equal(t, defaultWaitTimeout.Milliseconds(), resp.GetElapsedMs())
 
@@ -206,18 +213,19 @@ func TestWaitDelay(t *testing.T) {
 		{delay: 2000, timeout: 1000, met: false, elapsed: time.Second},
 	} {
 		trap := clock.Trap().NewTimer("browser", "wait")
-		done := make(chan *leapmuxv1.WaitForBrowserResponse, 1)
+		done := make(chan testWaitOutcome, 1)
 		go func() {
 			resp, err := s.Wait(t.Context(), &leapmuxv1.WaitForBrowserRequest{TimeoutMs: tc.timeout, Condition: &leapmuxv1.WaitForBrowserRequest_DelayMs{DelayMs: tc.delay}})
-			require.NoError(t, err)
-			done <- resp
+			done <- testWaitOutcome{response: resp, err: err}
 		}()
 		call := trap.MustWait(ctx)
 		assert.Equal(t, tc.elapsed, call.Duration)
 		call.MustRelease(ctx)
 		trap.Close()
 		clock.Advance(tc.elapsed).MustWait(ctx)
-		resp := <-done
+		outcome := testutil.Receive(t, done, "the browser wait result")
+		require.NoError(t, outcome.err)
+		resp := outcome.response
 		assert.Equal(t, tc.met, resp.GetMet())
 		assert.Equal(t, tc.elapsed.Milliseconds(), resp.GetElapsedMs())
 	}
@@ -436,4 +444,35 @@ func TestWaitOnAPageThatTheTabDoesNotHoldFails(t *testing.T) {
 	_, err := s.Wait(t.Context(), &leapmuxv1.WaitForBrowserRequest{Target: &leapmuxv1.BrowserTarget{PageId: "p9"}, Condition: &leapmuxv1.WaitForBrowserRequest_UrlContains{UrlContains: "x"}})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound)
+}
+
+func TestWaitEndsWhenItsPageRetires(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newSessionFixture(t, clock)
+	s := f.session("tab-wait-for-retired-page", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	f.server.hook("Runtime.evaluate", func(json.RawMessage) (any, error) {
+		close(started)
+		<-release
+		return map[string]any{"result": map[string]any{"type": "boolean", "value": false}}, nil
+	})
+	result := make(chan testWaitOutcome, 1)
+	go func() {
+		response, err := s.Wait(ctx, &leapmuxv1.WaitForBrowserRequest{
+			Target:    &leapmuxv1.BrowserTarget{PageId: p.id},
+			Condition: &leapmuxv1.WaitForBrowserRequest_Text{Text: "Ready"},
+		})
+		result <- testWaitOutcome{response: response, err: err}
+	}()
+	testutil.Receive(t, started, "the text evaluation to start")
+	p.stop()
+	outcome := testutil.Receive(t, result, "the wait to end on page retirement")
+	var closed *NotFoundError
+	require.ErrorAs(t, outcome.err, &closed)
+	assert.Nil(t, outcome.response)
 }

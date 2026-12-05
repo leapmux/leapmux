@@ -12,16 +12,16 @@
   // The Worker sets this when the controller changes.
   globalThis.__leapmuxUserControls = globalThis.__leapmuxUserControls === true;
 
-  const popups = new Map();
+  let popup;
   let nextPopup = 0;
 
   // A <select> that renders as a list box takes clicks itself; only one
   // that renders as a drop-down list opens a popup.
-  const opensPopup = (select) => !select.disabled && !select.multiple && select.size <= 1;
+  const opensPopup = (select) => !select.matches(':disabled') && !select.multiple && select.size <= 1;
 
   const report = (select) => {
     const popupId = 'select-' + ++nextPopup;
-    popups.set(popupId, new WeakRef(select));
+    popup = { id: popupId, element: new WeakRef(select) };
     const box = select.getBoundingClientRect();
     __leapmuxSelect(JSON.stringify({
       popupId,
@@ -31,7 +31,7 @@
         value: o.value,
         label: o.label,
         selected: o.selected,
-        disabled: o.disabled,
+        disabled: o.matches(':disabled'),
         group: o.parentElement instanceof HTMLOptGroupElement ? o.parentElement.label : '',
       })),
     }));
@@ -66,8 +66,19 @@
 
   // The element of a popup, for the answer; null when it is gone.
   globalThis.__leapmuxPopupElement = (popupId) => {
-    const ref = popups.get(popupId);
-    popups.delete(popupId);
-    return ref ? ref.deref() ?? null : null;
+    if (popup?.id !== popupId) return null;
+    const select = popup.element.deref();
+    return select?.isConnected ? select : null;
+  };
+
+  globalThis.__leapmuxPopupStatus = (popupId, element) => {
+    if (!popup || popup.id !== popupId || popup.element.deref() !== element || !element.isConnected) return 'gone';
+    return popup.answered ? 'answered' : 'open';
+  };
+
+  // Record completion before event handlers can open a dialog or another
+  // popup. A lost CDP reply must not apply the same answer twice.
+  globalThis.__leapmuxMarkPopupAnswered = (popupId) => {
+    if (popup && popup.id === popupId) popup.answered = true;
   };
 })();

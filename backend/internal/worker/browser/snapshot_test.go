@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 var updateGolden = flag.Bool("update-golden", false, "rewrite the snapshot golden files under testdata/")
@@ -173,8 +174,9 @@ func (f fixtureAX) describe(_ context.Context, sessionID string, backend cdp.Bac
 
 func buildFixture(t *testing.T, reader *fixtureReader, refs *RefTable) *snapNode {
 	t.Helper()
-	root, err := (&outlineBuilder{ctx: t.Context(), reader: fixtureAX{reader}, refs: refs}).build()
+	root, err := (&outlineBuilder{ctx: t.Context(), reader: fixtureAX{reader}}).build()
 	require.NoError(t, err)
+	_, _, _ = renderOutline(root, outlineOptions{maxChars: maxSnapshotChars, refs: refs})
 	return root
 }
 
@@ -222,7 +224,9 @@ func TestSnapshotSubtreeOfARef(t *testing.T) {
 	t.Parallel()
 	refs := NewRefTable()
 	root := buildFixture(t, formPage(), refs)
-	iframe := findNode(root, "e11")
+	node, err := refs.Resolve("e11")
+	require.NoError(t, err)
+	iframe := findNode(root, node.key())
 	require.NotNil(t, iframe, "e11 is the cross-site iframe")
 	text, _, _ := renderOutline(iframe, outlineOptions{maxChars: defaultSnapshotChars})
 	requireGolden(t, "form_ref", text)
@@ -393,12 +397,12 @@ func TestSnapshotRebuildsWhenAFrameNavigatesDuringTheRead(t *testing.T) {
 	res, _, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
 	require.NoError(t, err)
 	assert.Equal(t, 2, axReads(), "the outline built again after the frame changed its document")
-	assert.Equal(t, "- page \"Moving\"\n  - button \"Go\" [ref=e2]\n", res.GetText())
-	node, err := s.refs.Resolve("e2")
+	assert.Equal(t, "- page \"Moving\"\n  - button \"Go\" [ref=e1]\n", res.GetText())
+	node, err := s.refs.Resolve("e1")
 	require.NoError(t, err, "the second build's ref is live")
 	assert.Equal(t, cdp.LoaderID("L2"), node.LoaderID)
-	_, err = s.refs.Resolve("e1")
-	require.ErrorIs(t, err, ErrStaleRef, "the abandoned build's ref is stale")
+	_, err = s.refs.Resolve("e2")
+	require.ErrorIs(t, err, ErrUnknownRef, "the abandoned build issued no ref")
 }
 
 func TestSnapshotStopsRebuildingAPageThatKeepsNavigating(t *testing.T) {
@@ -408,9 +412,10 @@ func TestSnapshotStopsRebuildingAPageThatKeepsNavigating(t *testing.T) {
 	f.open(s)
 	axReads := hookNavigatingFrame(f, func(int) bool { return true })
 	res, _, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "the page kept changing")
 	assert.Equal(t, maxOutlineAttempts, axReads())
-	assert.Contains(t, res.GetText(), `button "Go" [ref=e3]`, "the last build stands")
+	assert.Nil(t, res)
+	assert.Zero(t, s.refs.Len(), "an unstable read issues no refs")
 }
 
 func TestSnapshotOfAnEmptyPageIsOneLine(t *testing.T) {
@@ -509,10 +514,10 @@ func TestOutlineOfAFrameWithNoRootFails(t *testing.T) {
 		"every node has a parent":  oneFrame(axNode("1", "9", "button", "Orphan", 1, nil)),
 		"the main frame is absent": {main: "gone", frames: map[cdp.FrameID]*axFrame{}},
 	} {
-		_, err := (&outlineBuilder{ctx: t.Context(), reader: fixtureAX{reader}, refs: NewRefTable()}).build()
+		_, err := (&outlineBuilder{ctx: t.Context(), reader: fixtureAX{reader}}).build()
 		require.Error(t, err, name)
 	}
-	_, err := (&outlineBuilder{ctx: t.Context(), reader: fixtureAX{oneFrame()}, refs: NewRefTable()}).build()
+	_, err := (&outlineBuilder{ctx: t.Context(), reader: fixtureAX{oneFrame()}}).build()
 	require.EqualError(t, err, "the page has no accessibility tree")
 }
 
@@ -828,7 +833,7 @@ func TestSnapshotRebuildsWhenAFrameDetachesDuringTheRead(t *testing.T) {
 	assert.Equal(t, []string{"frame-1", "ad-frame", "frame-1"}, axFrames, "the first build read the frame; the second did not find it")
 	mu.Unlock()
 	_, err = s.refs.Resolve("e2")
-	require.ErrorIs(t, err, ErrStaleRef, "the ref of the detached frame's button is stale")
+	require.ErrorIs(t, err, ErrUnknownRef, "the abandoned read did not issue a ref for the detached frame")
 }
 
 func TestSnapshotOfAPageWhoseTreeCannotBeReadFails(t *testing.T) {
@@ -860,4 +865,125 @@ func TestSnapshotOfAPageWhoseTreeCannotBeReadFails(t *testing.T) {
 	set(map[string]any{"nodes": []any{}}, nil)
 	_, _, err = s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
 	require.EqualError(t, err, "the page has no accessibility tree")
+}
+
+func TestSnapshotNarrowsToAHeadingFoundByFind(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-found-heading", "")
+	f.open(s)
+	f.server.hook("Accessibility.getFullAXTree", func(json.RawMessage) (any, error) {
+		return map[string]any{"nodes": []any{
+			liveAXNode("1", "", "RootWebArea", "Shop", 1, "2", "3"),
+			liveAXNode("2", "1", "heading", "Your orders", 2),
+			liveAXNode("3", "1", "button", "Buy", 3),
+		}}, nil
+	})
+	result, _, err := s.Find(t.Context(), "", &leapmuxv1.BrowserFindQuery{Text: "Your orders"})
+	require.NoError(t, err)
+	require.Len(t, result.GetElements(), 1)
+	ref := result.GetElements()[0].GetRef()
+	snapshot, _, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{Ref: ref})
+	require.NoError(t, err)
+	assert.Contains(t, snapshot.GetText(), "Your orders")
+	assert.NotContains(t, snapshot.GetText(), "Buy")
+}
+
+func TestSnapshotKeepsRefsItReturnsOnALargePage(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-large-snapshot", "")
+	f.open(s)
+	nodes := make([]any, 1, maxLiveRefs+2)
+	children := make([]string, 0, maxLiveRefs+1)
+	for i := 2; i <= maxLiveRefs+2; i++ {
+		id := strconv.Itoa(i)
+		children = append(children, id)
+		nodes = append(nodes, liveAXNode(id, "1", "button", "Buy", i))
+	}
+	nodes[0] = liveAXNode("1", "", "RootWebArea", "Shop", 1, children...)
+	f.server.hook("Accessibility.getFullAXTree", func(json.RawMessage) (any, error) {
+		return map[string]any{"nodes": nodes}, nil
+	})
+	snapshot, _, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{MaxChars: 100})
+	require.NoError(t, err)
+	assert.True(t, snapshot.GetTruncated())
+	_, after, ok := strings.Cut(snapshot.GetText(), "[ref=")
+	require.True(t, ok)
+	ref, _, _ := strings.Cut(after, "]")
+	node, err := s.refs.Resolve(ref)
+	require.NoError(t, err)
+	assert.Equal(t, cdp.BackendNodeID(2), node.BackendNodeID)
+}
+func TestSnapshotUsesARefIssuedForAnIgnoredTextContainer(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-ignored-heading", "")
+	f.open(s)
+	f.server.hook("Accessibility.getFullAXTree", func(json.RawMessage) (any, error) {
+		wrapper := liveAXNode("2", "1", "generic", "", 2, "3")
+		wrapper["ignored"] = true
+		return map[string]any{"nodes": []any{
+			liveAXNode("1", "", "RootWebArea", "Shop", 1, "2", "4"),
+			wrapper,
+			liveAXNode("3", "2", "StaticText", "Your orders", 3),
+			liveAXNode("4", "1", "button", "Buy", 4),
+		}}, nil
+	})
+	result, _, err := s.Find(t.Context(), "", &leapmuxv1.BrowserFindQuery{Text: "Your orders"})
+	require.NoError(t, err)
+	require.Len(t, result.GetElements(), 1)
+	ref := result.GetElements()[0].GetRef()
+	snapshot, _, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{Ref: ref})
+	require.NoError(t, err)
+	assert.Contains(t, snapshot.GetText(), "Your orders")
+	assert.NotContains(t, snapshot.GetText(), "Buy")
+}
+
+func TestOlderSnapshotCannotInvalidateRefsFromANewerRead(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-snapshot-order", "")
+	f.open(s)
+	var reads atomic.Int32
+	held, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	defer release()
+	f.server.hook("Page.getFrameTree", func(json.RawMessage) (any, error) {
+		read := reads.Add(1)
+		loader := "new-loader"
+		if read <= 2 {
+			loader = "old-loader"
+		}
+		if read == 2 {
+			close(held)
+			<-proceed
+		}
+		return map[string]any{"frameTree": map[string]any{"frame": map[string]any{
+			"id": "frame-with-no-event", "loaderId": loader, "url": "https://example.test/", "mimeType": "text/html",
+		}}}, nil
+	})
+	f.server.hook("Accessibility.getFullAXTree", func(json.RawMessage) (any, error) {
+		return map[string]any{"nodes": []any{
+			liveAXNode("1", "", "RootWebArea", "Shop", 1, "2"),
+			liveAXNode("2", "1", "button", "Buy", 2),
+		}}, nil
+	})
+	ctx := testutil.DeadlineContext(t)
+	earlier := make(chan error, 1)
+	go func() {
+		_, _, err := s.Snapshot(ctx, "", nil)
+		earlier <- err
+	}()
+	testutil.Receive(t, held, "the earlier frame-tree verification")
+	newer, _, err := s.Snapshot(ctx, "", nil)
+	require.NoError(t, err)
+	_, after, ok := strings.Cut(newer.GetText(), "[ref=")
+	require.True(t, ok)
+	ref, _, _ := strings.Cut(after, "]")
+	release()
+	require.NoError(t, testutil.Receive(t, earlier, "the earlier snapshot"))
+	node, err := s.refs.Resolve(ref)
+	require.NoError(t, err)
+	assert.Equal(t, cdp.LoaderID("new-loader"), node.LoaderID)
 }

@@ -44,7 +44,7 @@ func (s *Session) Wait(ctx context.Context, req *leapmuxv1.WaitForBrowserRequest
 	clock := s.m.clock
 	start := clock.Now()
 	if delay, ok := req.GetCondition().(*leapmuxv1.WaitForBrowserRequest_DelayMs); ok {
-		return s.waitDelay(ctx, req, delay.DelayMs, timeout)
+		return s.waitDelay(ctx, delay.DelayMs, timeout)
 	}
 	cond, err := conditionOf(req)
 	if err != nil {
@@ -63,9 +63,13 @@ func (s *Session) Wait(ctx context.Context, req *leapmuxv1.WaitForBrowserRequest
 	}()
 
 	var p *Page
+	var pageClosed error
 	result := func(met bool, err error) (*leapmuxv1.WaitForBrowserResponse, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if p != nil && p.ctx.Err() != nil {
+			return nil, pageClosed
 		}
 		elapsed := clock.Since(start)
 		if elapsed >= timeout || context.Cause(waitCtx) == context.DeadlineExceeded {
@@ -83,10 +87,20 @@ func (s *Session) Wait(ctx context.Context, req *leapmuxv1.WaitForBrowserRequest
 		if p, err = s.page(req.GetTarget().GetPageId()); err != nil {
 			return result(false, err)
 		}
+		pageClosed = &NotFoundError{Message: fmt.Sprintf("browser page %s closed while waiting", p.id)}
+		stopWatchingPage := context.AfterFunc(p.ctx, func() { cancel(pageClosed) })
+		defer stopWatchingPage()
 	}
-	changes, unsubscribe := s.Subscribe()
-	defer unsubscribe()
+	var changes <-chan struct{}
+	if !cond.polled {
+		notifications, unsubscribe := s.Subscribe()
+		defer unsubscribe()
+		changes = notifications
+	}
 	for {
+		if waitCtx.Err() != nil {
+			return result(false, context.Cause(waitCtx))
+		}
 		met, err := cond.check(waitCtx, s, p)
 		if met || err != nil {
 			return result(met, err)
@@ -126,7 +140,7 @@ func (s *Session) waitResult(p *Page, met bool, elapsed time.Duration) *leapmuxv
 }
 
 // waitDelay pauses for the delay, at most the timeout.
-func (s *Session) waitDelay(ctx context.Context, req *leapmuxv1.WaitForBrowserRequest, delayMs int32, timeout time.Duration) (*leapmuxv1.WaitForBrowserResponse, error) {
+func (s *Session) waitDelay(ctx context.Context, delayMs int32, timeout time.Duration) (*leapmuxv1.WaitForBrowserResponse, error) {
 	if delayMs < 0 {
 		return nil, &ArgumentError{Message: "delay_ms must not be negative"}
 	}
@@ -212,11 +226,11 @@ func textCheck(text string, present bool) func(context.Context, *Session, *Page)
 func selectorCheck(selector string) func(context.Context, *Session, *Page) (bool, error) {
 	quoted, _ := json.Marshal(selector)
 	expression := `(() => {
-	const e = document.querySelector(` + string(quoted) + `);
-	if (!e) return false;
-	const r = e.getBoundingClientRect();
-	const style = getComputedStyle(e);
-	return r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+	` + elementVisibilityJS + `
+	for (const element of document.querySelectorAll(` + string(quoted) + `)) {
+		if (isVisible(element)) return true;
+	}
+	return false;
 })()`
 	return func(ctx context.Context, _ *Session, p *Page) (bool, error) {
 		var visible bool

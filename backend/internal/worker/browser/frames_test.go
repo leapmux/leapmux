@@ -151,3 +151,21 @@ func TestReadFramesFailsWithoutTheMainFrame(t *testing.T) {
 	require.ErrorContains(t, err, "read the page's frames")
 	require.ErrorContains(t, err, "Target closed")
 }
+
+func TestPageFramesKeepTheOwningSessionWhenTheParentReportArrivesLater(t *testing.T) {
+	t.Parallel()
+	frames := &pageFrames{main: "main", byID: map[cdp.FrameID]*pageFrame{}}
+	frames.index("p1", &cdppage.FrameTree{Frame: &cdp.Frame{
+		ID: "child", LoaderID: "child-loader", URL: "https://app.test/",
+	}}, "child-session", "")
+	frames.index("p1", &cdppage.FrameTree{
+		Frame: &cdp.Frame{ID: "main", LoaderID: "main-loader", URL: "https://parent.test/"},
+		ChildFrames: []*cdppage.FrameTree{{Frame: &cdp.Frame{
+			ID: "child", ParentID: "main", LoaderID: "placeholder-loader", URL: "about:blank",
+		}}},
+	}, "main-session", "")
+	child := frames.byID["child"]
+	assert.Equal(t, "child-session", child.ref.SessionID)
+	assert.Equal(t, cdp.LoaderID("child-loader"), child.ref.LoaderID)
+	assert.Equal(t, cdp.FrameID("main"), child.parentID)
+}

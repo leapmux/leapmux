@@ -19,7 +19,7 @@ import (
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
-// isolatedWorldName names LeapMux's own world in a page. A script of the page
+// isolatedWorldName identifies LeapMux's own world in a page. A script of the page
 // cannot reach a world other than its own, so what LeapMux runs there neither
 // sees nor changes the page's globals, and the page cannot call it.
 const isolatedWorldName = "leapmux"
@@ -150,25 +150,31 @@ func (s *Session) setWorldModes() {
 // isolatedContext returns the execution context of LeapMux's world in the
 // main frame's current document, and creates it when the page has none yet.
 func (p *Page) isolatedContext(ctx context.Context) (runtime.ExecutionContextID, error) {
+	main := p.mainFrame()
+	if main == "" {
+		var tree cdppage.GetFrameTreeResult
+		if err := p.call(ctx, cdppage.CommandGetFrameTree, nil, &tree); err != nil {
+			return 0, fmt.Errorf("read the page's main frame: %w", err)
+		}
+		if tree.FrameTree == nil || tree.FrameTree.Frame == nil || tree.FrameTree.Frame.ID == "" {
+			return 0, fmt.Errorf("read the page's main frame: the page has no main frame")
+		}
+		main = tree.FrameTree.Frame.ID
+	}
 	p.s.mu.Lock()
-	main := p.mainFrameID
 	for key, w := range p.worlds {
-		if key.sessionID == p.sessionID && (w.frameID == main || main == "") {
+		if key.sessionID == p.sessionID && w.frameID == main && key.contextID != 0 {
 			p.s.mu.Unlock()
 			return key.contextID, nil
 		}
 	}
 	p.s.mu.Unlock()
-	if main == "" {
-		var tree cdppage.GetFrameTreeResult
-		if err := p.call(ctx, cdppage.CommandGetFrameTree, nil, &tree); err != nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil {
-			return 0, fmt.Errorf("read the page's main frame: %w", err)
-		}
-		main = tree.FrameTree.Frame.ID
-	}
 	var created cdppage.CreateIsolatedWorldResult
 	if err := p.call(ctx, cdppage.CommandCreateIsolatedWorld, &cdppage.CreateIsolatedWorldParams{FrameID: main, WorldName: isolatedWorldName}, &created); err != nil {
 		return 0, fmt.Errorf("create LeapMux's world in the page: %w", err)
+	}
+	if created.ExecutionContextID == 0 {
+		return 0, errors.New("the browser returned no execution context for LeapMux's world")
 	}
 	return created.ExecutionContextID, nil
 }
@@ -182,11 +188,17 @@ func (p *Page) isolatedEval(ctx context.Context, expression string, out any) err
 		if err != nil {
 			return err
 		}
+		key := worldKey{p.sessionID, contextID}
+		p.s.mu.Lock()
+		cached := p.worlds[key]
+		p.s.mu.Unlock()
 		var result runtime.EvaluateResult
 		err = p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: expression, ContextID: contextID, ReturnByValue: ptr(true), AwaitPromise: ptr(true)}, &result)
 		var browserErr *cdpconn.Error
 		if errors.As(err, &browserErr) && strings.Contains(browserErr.Message, "context") && attempt == 0 {
-			p.forgetWorld(worldKey{p.sessionID, contextID})
+			if cached != nil {
+				p.forgetWorld(cached)
+			}
 			continue
 		}
 		if err != nil {
@@ -202,10 +214,17 @@ func (p *Page) isolatedEval(ctx context.Context, expression string, out any) err
 	}
 }
 
-func (p *Page) forgetWorld(key worldKey) {
+func (p *Page) forgetWorld(w *world) {
 	p.s.mu.Lock()
-	delete(p.worlds, key)
+	changed := false
+	if p.worlds[w.key] == w {
+		delete(p.worlds, w.key)
+		changed = p.clearSelectPopupLocked(w)
+	}
 	p.s.mu.Unlock()
+	if changed {
+		p.s.changed()
+	}
 }
 
 // selectReport is what LeapMux's world reports when a user opens a <select>.
@@ -230,9 +249,10 @@ type selectReport struct {
 // popup is the <select> popup that the user opened: where its element lives,
 // and what the state shows.
 type popup struct {
-	page  *Page
-	world *world
-	state *leapmuxv1.BrowserSelectPopup
+	page    *Page
+	world   *world
+	localID string
+	state   *leapmuxv1.BrowserSelectPopup
 }
 
 // clearSelectPopupLocked clears this page's popup when its world matches.
@@ -278,16 +298,19 @@ func (p *Page) onBindingCalled(sessionID string, ev runtime.EventBindingCalled) 
 	loaderID := p.frames[w.frameID]
 	s.mu.Unlock()
 	anchor := &leapmuxv1.BrowserRect{X: report.Anchor.X, Y: report.Anchor.Y, Width: report.Anchor.Width, Height: report.Anchor.Height}
-	if sessionID != p.sessionID {
-		// A <select> of an out-of-process iframe reports its box in the
-		// iframe's own viewport.
+	if sessionID != p.sessionID || w.frameID != p.mainFrame() {
 		ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
-		dx, dy := p.frameOffset(ctx, w.frameID)
+		placements, err := p.iframePlacements(ctx, sessionID, w.frameID, true)
 		cancel()
-		anchor.X += dx
-		anchor.Y += dy
+		if err != nil {
+			return
+		}
+		topLeft := placeInPage(point{anchor.X, anchor.Y}, placements)
+		bottomRight := placeInPage(point{anchor.X + anchor.Width, anchor.Y + anchor.Height}, placements)
+		anchor.X, anchor.Y = topLeft.x, topLeft.y
+		anchor.Width, anchor.Height = bottomRight.x-topLeft.x, bottomRight.y-topLeft.y
 	}
-	state := &leapmuxv1.BrowserSelectPopup{PopupId: report.PopupID, Multiple: report.Multiple, Anchor: anchor}
+	state := &leapmuxv1.BrowserSelectPopup{PopupId: w.uniqueID + "/" + report.PopupID, Multiple: report.Multiple, Anchor: anchor}
 	for _, o := range report.Options {
 		state.Options = append(state.Options, &leapmuxv1.BrowserSelectOption{Value: o.Value, Label: o.Label, Selected: o.Selected, Disabled: o.Disabled, Group: o.Group})
 	}
@@ -297,7 +320,7 @@ func (p *Page) onBindingCalled(sessionID string, ev runtime.EventBindingCalled) 
 		s.mu.Unlock()
 		return
 	}
-	s.popup = &popup{page: p, world: w, state: state}
+	s.popup = &popup{page: p, world: w, localID: report.PopupID, state: state}
 	s.mu.Unlock()
 	s.changed()
 }

@@ -23,6 +23,7 @@ type effectsMark struct {
 	console     uint64
 	network     uint64
 	navigations uint64
+	url         string
 	pages       map[string]bool
 	dialog      bool
 }
@@ -34,6 +35,7 @@ func (p *Page) markEffects() effectsMark {
 		console:     p.console.lastSeq(),
 		network:     p.network.lastSeq(),
 		navigations: p.navigations,
+		url:         p.url,
 		pages:       make(map[string]bool, len(p.s.pages)),
 		dialog:      p.dialog != nil,
 	}
@@ -86,7 +88,7 @@ wait:
 func (s *Session) collectEffects(p *Page, mark effectsMark) *leapmuxv1.BrowserEffects {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	effects := &leapmuxv1.BrowserEffects{Navigated: p.navigations > mark.navigations}
+	effects := &leapmuxv1.BrowserEffects{Navigated: p.navigations > mark.navigations || p.url != mark.url}
 	for _, page := range s.sortedPagesLocked() {
 		if !mark.pages[page.id] {
 			effects.OpenedPageIds = append(effects.OpenedPageIds, page.id)

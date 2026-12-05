@@ -57,6 +57,7 @@ func TestParseChord(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Shift", shift.key.key)
 	assert.Zero(t, shift.modifiers)
+	assert.Equal(t, []string{"rawKeyDown Shift 8 ", "keyUp Shift 0 "}, eventSummary(shift.keyEvents()))
 }
 
 func TestParseChordModMeansMetaOnMacOSOnly(t *testing.T) {
