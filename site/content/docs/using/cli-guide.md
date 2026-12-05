@@ -142,6 +142,14 @@ Commands accept targets (`<agent>`, `<terminal>`, `<tab>`, `<workspace>`, `<work
 
 Read-only commands default to `self` inside a tab; mutating commands require an explicit target. Tab-opening commands (`agent open`, `terminal open`, `file open`) default `--workspace`, `--tile`, `--worker`, and `--dir` to the calling tab's context. Pass `--workspace <ws>` to narrow ambiguous tab lookups.
 
+New tabs and forks open at the top level by default. Inside a managed tab, pass
+`--child` to use that tab as the parent. Pass `--parent id:<tab>` to choose a
+parent explicitly, including from an external shell. The parent supplies the default workspace. LeapMux uses the calling or fork
+source tile in that workspace when available, then the parent's tile. An
+explicit workspace, tile, or relative anchor must be in the parent's workspace. `--top-level` conflicts with either child flag.
+Use `leapmux tab set-parent <tab> <parent>` to attach an open tab, or
+`leapmux tab set-parent <tab> --top-level` to detach it.
+
 ## Targeting remote SSH hosts
 
 Worker-scoped control commands can target a reachable Linux (`amd64`/`arm64`) or Apple Silicon macOS (`arm64`) machine over SSH without pre-installing LeapMux on that machine. See [SSH Hosts](/docs/using/ssh-hosts/) for UI setup, architecture, provisioning, and host-key verification.
@@ -175,7 +183,17 @@ Worker-scoped control commands can target a reachable Linux (`amd64`/`arm64`) or
 - **Safety guards:** Three guards prevent accidental data loss and print their override flag on refusal:
   - **Self-target** (`--allow-self`) — blocks closing or deleting the tab, tile, window, or workspace running the command.
   - **Busy tab** (`--allow-busy`) — blocks closing an active agent turn, running terminal process, or workspace with busy tabs or dirty worktrees.
-  - **Last worktree tab** (`--worktree keep|push|discard`) — requires an explicit choice when closing the last tab on a git worktree or dirty branch.
+  - **Last worktree tab** — requires an explicit choice when closing the last tab on a Git worktree or dirty branch. Use `--worktree keep|push|discard` where a single tab supports those choices.
+
+Closing a parent checks its full subtree across Workers, including descendants
+in other tiles. Use `--worktree keep` for a cascade. Use separate Git commands
+for the checkouts you intend to push or remove. A committed close removes the
+tabs from the layout. Worker teardown can still be pending and is reported
+separately.
+
+`workspace delete` retires all tabs the workspace owns at deletion time,
+including arrivals after the safety check. The response reports pending Hub
+retirement and pending or failed Worker teardown.
 
 ## Event-driven waits, schemas, and safe retries
 
@@ -202,7 +220,8 @@ leapmux agent send "$A" "Review the diff and report findings" \
 - **Created agent IDs with `--wait`:** `agent open --wait -q` and `agent fork --wait -q` print the created agent ID on stdout (in text mode, they print a short ID notice on stderr before waiting).
 - **Turn correlation:** Providers that emit native turn IDs correlate `agent send --wait` replies directly to the submitted input; other providers correlate by turn boundaries. Unmet waits print current state and exit `6`.
 - **JSON Schema (`--output-schema`):** Accepts a file path, inline JSON, or `-` (stdin) alongside `--wait`. If a reply fails validation, the CLI automatically asks the agent to fix the schema errors up to `--schema-retries` times (default `2`, max `10`).
-- **Idempotent retries (`--request-id`):** Supported by `agent send`, `agent open`, `agent fork`, and `terminal run`. Repeating the same request ID with identical arguments returns the original result instead of duplicating work (and fails with `conflict` if arguments change). Inspect status with `leapmux agent request-status <agent> <request-id>`. With scheduled `--at`, use an absolute RFC 3339 timestamp with `--request-id` rather than a relative offset like `+10m`.
+- **Idempotent retries (`--request-id`):** Supported by `agent send`, `agent open`, `agent fork`, and `terminal run`. Repeating the same request ID with identical arguments returns the original result instead of duplicating work (and fails with `conflict` if arguments change). For a known agent's input, inspect status with `leapmux agent request-status <agent> <request-id>`. Use an absolute RFC 3339 timestamp with `--at` to preserve the scheduled time across retries.
+- **Uncertain agent launch:** Run the receipt's `leapmux agent launch-status id:<attempt> --worker id:<worker>` command first. This looks up the original attempt even if a parent, anchor, or fork source has moved or closed. `unknown` means the Worker cannot confirm the result and the original request can still arrive. Use the receipt's retry command only for an unknown attempt with recoverable inputs. It keeps the original request ID, Worker, and placement, and checks the reconstructed request before sending. A launch that read stdin, a prompt file, or attachments may have a status-only receipt.
 - **Forking agents (`agent fork`):** By default, `leapmux agent fork <agent>` performs a native conversation-history fork when the provider supports it, cloning both the provider session history and the Worker transcript so the forked tab preserves context and prompt cache. Pass `--fresh` to clone only provider, model, options, and working directory into a clean empty session without copying history.
 - **Repo-local scratch files (`.leapmux/tmp`):** Store repository-local briefs, JSON schemas, and event checkpoints under `<git toplevel>/.leapmux/tmp/` (part of the `.leapmux/<category>` layout, with `.leapmux/conf` reserved for future repository settings). LeapMux adds `.leapmux/tmp/` to `.git/info/exclude` automatically on worktree creation, `--file` and `--output-schema` reads, checkpoints, and exports.
 - **Answering prompts:** Inspect pending permissions, plans, questions, and forms with `leapmux agent requests` and respond with `agent approve`, `agent deny --message`, or `agent answer --option / --field`. An agent cannot answer its own prompts (`usage`).

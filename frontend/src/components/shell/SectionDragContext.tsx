@@ -1,4 +1,5 @@
 import type { JSX } from 'solid-js'
+import type { Droppable } from './sectionDragUtils'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import { closestCenter, DragDropProvider, DragOverlay } from '@thisbeyond/solid-dnd'
 import { createSignal, useContext } from 'solid-js'
@@ -13,8 +14,10 @@ import {
   isNearIndicator as isNearIndicatorFn,
   SECTION_DRAG_PREFIX,
   SIDEBAR_PARENT_PREFIX,
+  SIDEBAR_TAB_PREFIX,
   SIDEBAR_TOP_LEVEL_PREFIX,
   SIDEBAR_ZONE_PREFIX,
+  TABBAR_ZONE_PREFIX,
 } from './sectionDragUtils'
 
 export { SECTION_DRAG_PREFIX, SIDEBAR_ZONE_PREFIX }
@@ -151,10 +154,16 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
       const x = lastPointerX
       const y = lastPointerY
       if (x !== null && y !== null) {
-        const parent = droppables.find(({ id, layout }) => isParentZone(String(id))
-          && x >= layout.left && x <= layout.right && y >= layout.top && y <= layout.bottom)
+        const hits = ({ layout }: Droppable) =>
+          x >= layout.left && x <= layout.right && y >= layout.top && y <= layout.bottom
+        const parent = droppables.find(drop => isParentZone(String(drop.id)) && hits(drop))
         if (parent)
           return parent
+        if (dragId.startsWith(SIDEBAR_TAB_PREFIX)) {
+          const tabBar = droppables.find(drop => String(drop.id).startsWith(TABBAR_ZONE_PREFIX) && hits(drop))
+          if (tabBar)
+            return tabBar
+        }
       }
       const filtered = droppables.filter((d: any) => {
         const id = String(d.id)
@@ -431,7 +440,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     else {
       // Non-section drag — delegate to external handlers (workspace DnD, tab DnD)
       setDraggedSectionId(null)
-      if (draggable && droppable) {
+      if (draggable) {
         for (const handler of externalHandlers)
           handler({ draggable, droppable })
       }

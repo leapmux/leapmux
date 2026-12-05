@@ -27,7 +27,7 @@ import { BatchRejectionReason, WatchUserEventSchema } from '~/generated/proto/le
 import { applyOp, newState } from './apply'
 import { entityKey, entityMapFor, TOMBSTONED_CHUNK_KINDS } from './checkpointChunks'
 import { hlcClone, hlcCmp, hlcIsZero, hlcMax } from './hlc'
-import { guardedClose, opTarget, opTargetKey } from './ops'
+import { guardedClose, opTarget, opTargetKey, writesTabParent } from './ops'
 
 /**
  * PendingOpsState captures the local layered view: confirmed (from
@@ -641,10 +641,9 @@ export class PendingOpsManager {
 
   /** Push a fresh local batch and apply it speculatively. */
   submit(batch: OpBatch): void {
-    if (guardedClose(batch)) {
-      this.state.pendingBatches.push(batch)
+    this.state.pendingBatches.push(batch)
+    if (!canApplySpeculatively(this.state.speculativeState, batch))
       return
-    }
     // Detach every record THIS batch will touch, always — the clone is
     // per-batch, not per-manager. `apply.ts` writes registers in place, and
     // `cloneStateForBatches` deep-clones only the records the batches it was
@@ -663,7 +662,6 @@ export class PendingOpsManager {
     // the four maps per submit — the same O(records) pointer work
     // recomputeSpeculative already pays on every commit echo.
     this.state.speculativeState = cloneStateForBatches(this.state.speculativeState, [batch])
-    this.state.pendingBatches.push(batch)
     for (const op of batch.ops)
       applySpeculative(this.state.speculativeState, op)
     this.notify?.()
@@ -780,6 +778,12 @@ export class PendingOpsManager {
     const batch = this.state.pendingBatches[idx] ?? this.awaitingConfirmation.get(batchId)
     if (batch === undefined) {
       this.notify?.()
+      return
+    }
+    // An RPC receipt can arrive after a visibility change. The Hub's event
+    // stream carries the filtered canonical ops for the tabs we can still see.
+    if (writesTabParent(batch) && !parentBatchTargetsAreVisible(this.state.confirmedState, batch)) {
+      this.revertPendingBatch(batchId)
       return
     }
     const byOpId = new Map<string, CommittedOp>()
@@ -957,12 +961,9 @@ export class PendingOpsManager {
   }
 
   /**
-   * Apply an EntityRemoved: delete the entity from confirmedState
-   * AND drop any pending ops touching that entity (otherwise a
-   * pending mutation would resurrect a redacted entity from partial
-   * state). EntityRemoved is NOT a CRDT tombstone — it's a view-state
-   * notification triggered by a workspace move that pushed the entity
-   * out of the subscriber's allowed set.
+   * Apply an EntityRemoved when an entity leaves the subscriber's allowed
+   * view. Drop pending ops that could recreate the redacted entity, and hide
+   * whole parent-edit batches whose targets leave the view.
    *
    * Returns whether any pending ops were dropped so the caller can
    * surface a warn-toast when the dropped op was active-tab-related.
@@ -1026,11 +1027,8 @@ export class PendingOpsManager {
   private dropPendingByPredicate(pred: (op: CrdtOp) => boolean): boolean {
     let dropped = false
     for (const batch of this.state.pendingBatches) {
-      if (guardedClose(batch) || batch.ops.some(op =>
-        op.body.case === 'setTabRegister' && op.body.value.field.case === 'parentTabId',
-      )) {
+      if (guardedClose(batch) || writesTabParent(batch))
         continue
-      }
       const before = batch.ops.length
       batch.ops = batch.ops.filter(op => !pred(op))
       if (batch.ops.length !== before)
@@ -1096,13 +1094,46 @@ export class PendingOpsManager {
     }
     const cloned = cloneStateForBatches(this.state.confirmedState, this.state.pendingBatches)
     for (const batch of this.state.pendingBatches) {
-      if (guardedClose(batch))
-        continue
-      for (const op of batch.ops)
-        applySpeculative(cloned, op)
+      if (canApplySpeculatively(cloned, batch)) {
+        for (const op of batch.ops)
+          applySpeculative(cloned, op)
+      }
     }
     this.state.speculativeState = cloned
   }
+}
+
+function canApplySpeculatively(state: UserCrdtState, batch: OpBatch): boolean {
+  return !guardedClose(batch) && (!writesTabParent(batch) || parentBatchTargetsAreVisible(state, batch))
+}
+
+/**
+ * Parent edits and their companion writes describe one change to existing
+ * entities. Hide the whole overlay if any target or destination is missing.
+ */
+function parentBatchTargetsAreVisible(state: UserCrdtState, batch: OpBatch): boolean {
+  const isLive = (record: { tombstoneAt?: HLC | undefined } | undefined) =>
+    record !== undefined && hlcIsZero(record.tombstoneAt)
+  return batch.ops.every((op) => {
+    const target = opTarget(op)
+    if (target.case !== 'entity')
+      return false
+    const record = entityMapFor(state, target.kind)[target.id] as { tombstoneAt?: HLC | undefined } | undefined
+    if (!isLive(record))
+      return false
+    const body = op.body
+    if (body.case !== 'setTabRegister')
+      return true
+    const field = body.value.field
+    switch (field.case) {
+      case 'parentTabId':
+        return field.value === '' || isLive(state.tabs[field.value])
+      case 'tileId':
+        return isLive(state.nodes[field.value])
+      default:
+        return true
+    }
+  })
 }
 
 /**

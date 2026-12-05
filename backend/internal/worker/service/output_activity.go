@@ -1562,14 +1562,17 @@ func (h *OutputHandler) TurnActive(agentID string) bool {
 func (h *OutputHandler) noteTurnEnded(agentID, rootAgentID string, count int32, ok bool) {
 	st := h.activityFor(agentID, rootAgentID)
 	st.mu.Lock()
-	st.acceptedTurnEnd = true
-	if ok {
-		v := count
-		st.settledToolUses = &v
-	} else {
-		st.settledToolUses = nil
-	}
+	st.acceptTurnEndLocked(count, ok)
 	st.mu.Unlock()
+}
+
+// An accepted turn end may omit its tool count. The settle needs both facts.
+func (st *agentActivity) acceptTurnEndLocked(count int32, countKnown bool) {
+	st.acceptedTurnEnd = true
+	st.settledToolUses = nil
+	if countKnown {
+		st.settledToolUses = &count
+	}
 }
 
 // noteControlRequestAdded records a permission prompt the agent is now blocked

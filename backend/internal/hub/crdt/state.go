@@ -9,10 +9,10 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
-// PruneTombstonesAtOrBelow drops every node / tab / floating window
-// record whose tombstone_at is at or below `watermark`. Mutates state
-// in place; returns the number of records pruned across all three
-// kinds.
+// PruneTombstonesAtOrBelow drops layout tombstones at or below watermark.
+// It mutates state in place and returns the number of records pruned.
+// Native transcript tombstones retain their immutable account-scoped identity.
+// Ordinary tab identities are stored separately in publication receipts.
 //
 // Safety: callers MUST pass a PRIVATE, UNPUBLISHED state -- a fresh
 // CloneState, never `m.state` -- AND must only invoke this with
@@ -67,7 +67,7 @@ func PruneTombstonesAtOrBelow(state *leapmuxv1.UserCrdtState, watermark *leapmux
 	}
 	for id, t := range state.GetTabs() {
 		ts := t.GetTombstoneAt()
-		if HLCIsZero(ts) {
+		if HLCIsZero(ts) || t.GetNativeRootAgentId().GetValue() != "" {
 			continue
 		}
 		if HLCCmp(ts, watermark) <= 0 {

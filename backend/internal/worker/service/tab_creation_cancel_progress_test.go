@@ -155,7 +155,7 @@ func TestCreationCancellation_UsesConfiguredPayloadEvents(t *testing.T) {
 			} else {
 				svc.TabPayloads.events = nil
 			}
-			svc.applyTabCloseEffects(t.Context(), newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_FILE, "payload", "user-1"), tabCloseRetirement{PayloadRevoked: true})
+			require.NoError(t, svc.applyTabCloseEffects(t.Context(), newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_FILE, "payload", "user-1"), tabCloseRetirement{PayloadRevoked: true}))
 			assert.Len(t, otherEvents, 0, "the Service bus must not replace the payload store's dependency")
 			if configured {
 				require.Len(t, configuredEvents, 1)

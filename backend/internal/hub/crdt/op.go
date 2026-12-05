@@ -141,6 +141,18 @@ func (c *Clock) Current() *leapmuxv1.HLC {
 	}
 }
 
+// committedOpsBatch omits submission guards from the journal and broadcast.
+func committedOpsBatch(batch *leapmuxv1.OpBatch) *leapmuxv1.OpBatch {
+	if len(batch.GetTabClosePlans()) == 0 && len(batch.GetStructuralTabClosePlans()) == 0 {
+		return batch
+	}
+	return &leapmuxv1.OpBatch{
+		BatchId: batch.GetBatchId(),
+		Epoch:   batch.GetEpoch(),
+		Ops:     batch.GetOps(),
+	}
+}
+
 // BatchBodyHash returns the SHA-256 of the marshaled batch body (op
 // bodies only, with each op's hub-assigned identity fields stripped).
 // Used as the dedup key for principal-aware idempotent retries.

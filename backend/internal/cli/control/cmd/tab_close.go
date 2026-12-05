@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -18,6 +18,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
+
+const layoutOnlyFlag = "layout-only"
 
 // newTabCloseLeafFor builds `tab close`, `agent close`, or `terminal close`.
 func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
@@ -34,7 +36,7 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 		Use:         "close <" + noun + ">...",
 		Aliases:     []string{"rm"},
 		Short:       short,
-		Long:        short + ". Closing a parent also closes all of its child tabs. Use --worktree keep to close a subtree.",
+		Long:        short + ". Closing a parent also closes all of its child tabs. Use --worktree keep to close a subtree. Push and discard apply to a single tab only. An owner can use --layout-only to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.",
 		Mutates:     true,
 		Destructive: true,
 		Examples: []cli.Example{
@@ -45,8 +47,10 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 			fs.String("worktree", "", "choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs")
 			cli.SetEnum(fs, "worktree", "keep", "push", "discard")
 			cli.SetFlagGroup(fs, "worktree", "Worktree")
+			fs.Bool(layoutOnlyFlag, false, "remove one stale tab from the layout after its Worker is deregistered")
 			fs.Bool("allow-busy", false, allowBusyFlagHelp)
 			fs.Bool(allowSelfFlag, false, "close the tab even when it is this tab, which ends this command's own process")
+			cli.SetFlagGroup(fs, layoutOnlyFlag, "Safety")
 			cli.SetFlagGroup(fs, "allow-busy", "Safety")
 			cli.SetFlagGroup(fs, allowSelfFlag, "Safety")
 			addTargetWorkspaceFlag(fs)
@@ -60,8 +64,9 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 }
 
 type tabCloseBatchResult struct {
-	Closed    []*tabCloseResult                   `json:"closed"`
-	Checkouts []*leapmuxv1.TabCloseCheckoutReview `json:"checkouts,omitempty"`
+	Closed       []*tabCloseResult                   `json:"closed"`
+	Checkouts    []*leapmuxv1.TabCloseCheckoutReview `json:"checkouts,omitempty"`
+	BusyOverride bool                                `json:"busy_override,omitempty"`
 }
 
 func (r tabCloseBatchResult) QuietLines() []string {
@@ -133,6 +138,10 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 	targets := inv.Variadic(kind.String())
 	allowSelf := boolFlag(inv, allowSelfFlag)
 	allowBusy := boolFlag(inv, "allow-busy")
+	layoutOnly := boolFlag(inv, layoutOnlyFlag)
+	if layoutOnly && wt != closeWorktreeUnspecified {
+		return nil, cli.Usagef("--layout-only cannot be combined with --worktree")
+	}
 
 	resolved, err := s.resolveVariadicTabsWithOptions(kind, targets, resolve.Need{
 		WorkspaceID: true,
@@ -171,125 +180,57 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 			return nil, err
 		}
 	}
+	if layoutOnly {
+		if len(resolved) != 1 {
+			return nil, cli.Usagef("--layout-only requires one stale tab")
+		}
+		return closeLostWorkerTab(s, cc, resolved[0])
+	}
 	seeds := make([]crdt.TabRef, 0, len(resolved))
 	for _, got := range resolved {
 		seeds = append(seeds, crdt.TabRef{TabType: got.Type, TabID: got.ID})
 	}
 	topology := freezeTabClose(cc.bs.State, seeds)
-	if topology.cascade() || (len(resolved) > 1 && (wt == closeWorktreeUnspecified || wt == closeWorktreeKeep)) {
+	if len(resolved) > 1 && (wt == closeWorktreePush || wt == closeWorktreeDiscard) {
+		return nil, cli.Usagef("--worktree %s applies to a single tab only", wt).
+			WithHint("pass --worktree keep and use the Git commands for individual checkouts")
+	}
+	if topology.cascade() || len(resolved) > 1 {
 		return closePlannedTabs(s, cc, topology, wt, allowSelf, allowBusy)
 	}
 
-	// Group resolved targets by Worker in first-seen order so each Worker pays
-	// for one Noise_NK channel across all its tabs, while preserving the
-	// caller's target order in the returned results slice.
-	type indexedTarget struct {
-		index int
-		tab   tabTarget
+	target := resolved[0]
+	if len(topology.ordinary) == 0 {
+		if wt == closeWorktreePush || wt == closeWorktreeDiscard {
+			return nil, cli.Usagef("--worktree %s requires an ordinary tab", wt)
+		}
+		return closeNativeTranscript(s, cc, target)
 	}
-	var workerOrder []string
-	byWorker := make(map[string][]indexedTarget)
-	for i, got := range resolved {
-		if _, seen := byWorker[got.WorkerID]; !seen {
-			workerOrder = append(workerOrder, got.WorkerID)
-		}
-		byWorker[got.WorkerID] = append(byWorker[got.WorkerID], indexedTarget{index: i, tab: got})
-	}
-
-	tabRefsFor := func(items []indexedTarget) []crdt.TabRef {
-		refs := make([]crdt.TabRef, 0, len(items))
-		for _, item := range items {
-			if item.tab.Type != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-				refs = append(refs, crdt.TabRef{TabType: item.tab.Type, TabID: item.tab.ID})
-			}
-		}
-		return refs
-	}
-
-	// When closing 2+ tabs without --worktree, preflight dirty worktrees and
-	// branches for the full closing set before closing any tab. Otherwise
-	// closing two sibling tabs on a dirty worktree would destroy tab 1 (seeing
-	// tab 2 as a surviving sibling) and only fail on tab 2.
-	// When all tabs share one Worker, the preflight runs on that Worker's
-	// channel below to avoid opening a second Noise_NK channel.
-	preflightBatch := len(resolved) >= 2 && wt == closeWorktreeUnspecified
-	if preflightBatch && len(workerOrder) > 1 {
-		errs := make([]error, len(workerOrder))
-		var g errgroup.Group
-		g.SetLimit(detailFanoutLimit)
-		for i, workerID := range workerOrder {
-			refs := tabRefsFor(byWorker[workerID])
-			if len(refs) == 0 {
-				continue
-			}
-			g.Go(func() error {
-				errs[i] = withBestEffortWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
-					return preflightBatchWorktreesOnChannel(s.ctx, w, refs)
-				})
-				return nil
-			})
-		}
-		_ = g.Wait()
-		for _, perr := range errs {
-			if perr != nil {
-				return nil, perr
-			}
-		}
-	}
-
-	results := make([]*tabCloseResult, len(resolved))
-	discardFailed := false
-	for _, workerID := range workerOrder {
-		items := byWorker[workerID]
-		refs := tabRefsFor(items)
-		closeItems := func(w workerCall) error {
-			if len(refs) > 0 && preflightBatch && len(workerOrder) == 1 {
-				if perr := preflightBatchWorktreesOnChannel(s.ctx, w, refs); perr != nil {
-					return perr
-				}
-			}
-			for _, item := range items {
-				var res *tabCloseResult
-				var closeErr error
-				if item.tab.Type == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-					res, closeErr = closeArtifactTabInLayout(cc, item.tab.ID)
-				} else {
-					res, closeErr = closeTabOnWorker(s.ctx, w, cc, item.tab, wt, allowBusy)
-				}
-				if closeErr != nil {
-					return closeErr
-				}
-				s.invalidateLocatedTab(item.tab.ID)
-				if res.worktreeDiscardFailed() {
-					discardFailed = true
-				}
-				results[item.index] = res
-			}
-			return nil
-		}
-		if len(refs) == 0 {
-			err = closeItems(workerCall{})
-		} else {
-			// The operator can still close a tab on an unreachable Worker
-			// with the applicable override.
-			err = withBestEffortWorkerChannel(s.ctx, s.c, workerID, closeItems)
-		}
+	if target.Type == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		result, err := closeArtifactTabInLayout(cc, target.ID, topology)
 		if err != nil {
 			return nil, err
 		}
+		s.invalidateLocatedTab(target.ID)
+		return result, nil
 	}
-
-	var payload any = tabCloseBatchResult{Closed: results}
-	if len(results) == 1 {
-		payload = results[0]
+	var result *tabCloseResult
+	err = withBestEffortWorkerChannel(s.ctx, s.c, target.WorkerID, func(w workerCall) error {
+		var closeErr error
+		result, closeErr = closeTabOnWorker(s.ctx, w, cc, target, topology, wt, allowBusy)
+		return closeErr
+	})
+	if err != nil {
+		return nil, err
 	}
-	if discardFailed {
-		if err := inv.Printer.Result(payload); err != nil {
+	s.invalidateLocatedTab(target.ID)
+	if result.worktreeDiscardFailed() {
+		if err := inv.Printer.Result(result); err != nil {
 			return nil, err
 		}
 		return nil, &cli.ExitStatus{Code: cli.ExitFailure}
 	}
-	return payload, nil
+	return result, nil
 }
 
 // tabCloseResult is the result of `tab close`.
@@ -307,6 +248,7 @@ type tabCloseResult struct {
 	WorkerCloseError         string   `json:"worker_close_error,omitempty"`
 	Teardown                 string   `json:"worker_teardown,omitempty"`
 	WorktreeRemoval          string   `json:"worktree_removal,omitempty"`
+	WorktreePush             string   `json:"worktree_push,omitempty"`
 	WorktreePath             string   `json:"worktree_path,omitempty"`
 	WorktreeID               string   `json:"worktree_id,omitempty"`
 	WorkerCloseFailure       string   `json:"worker_close_failure,omitempty"`
@@ -325,6 +267,9 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 	line := fmt.Sprintf("closed %s %s", r.Type, cli.ShortID(r.ID))
 	if r.WorktreeRemoval != "" {
 		line += fmt.Sprintf(" (worktree: %s)", r.WorktreeRemoval)
+	}
+	if r.WorktreePush != "" {
+		line += fmt.Sprintf(" (Git push %s)", r.WorktreePush)
 	}
 	if r.Teardown != "" && r.Teardown != "confirmed" {
 		line += fmt.Sprintf(" (Worker cleanup %s)", r.Teardown)
@@ -362,9 +307,9 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 	return nil
 }
 
-func closeArtifactTabInLayout(cc *crdtCall, tabID string) (*tabCloseResult, error) {
+func closeArtifactTabInLayout(cc *crdtCall, tabID string, topology tabCloseTopology) (*tabCloseResult, error) {
 	kind := leapmuxv1.TabType_TAB_TYPE_ARTIFACT
-	if err := cc.submitOps(closeBatchOps(cc.bs, kind, tabID, nil)); err != nil {
+	if err := cc.submitCloseBatch(topology.batch(cc.bs, nil)); err != nil {
 		return nil, err
 	}
 	return &tabCloseResult{ID: tabID, Type: resolve.TabTypeWireName(kind), Status: "closed", Tombstoned: true}, nil
@@ -376,38 +321,34 @@ func closeArtifactTabInLayout(cc *crdtCall, tabID string) (*tabCloseResult, erro
 // w is valid only inside the body of withBestEffortWorkerChannel, which closes
 // the shared channel when it returns. A parameter keeps each use inside that
 // body, where a variable outside the body would allow a call after the close.
-func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTarget, wt tabCloseWorktree, allowBusy bool) (*tabCloseResult, error) {
+func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTarget, topology tabCloseTopology, wt tabCloseWorktree, allowBusy bool) (*tabCloseResult, error) {
 	tt := got.Type
 	callWorker := func(method string, in, out proto.Message) error {
 		return w.Call(ctx, method, in, out)
 	}
 
-	// Last-tab worktree gate, for every tab type. A file tab holds a
-	// worktree open exactly like an agent or terminal does (the worker
-	// ref-counts worktree_tabs type-agnostically) and answers branch
-	// questions from its own working dir, so skipping the inspect for it
-	// meant the CLI closed the last tab on a worktree without the
-	// forced --worktree choice the UI puts in front of the same close.
 	worktreeAction := wt.worktreeAction()
-	var inspectHint string
+	review, reviewErr := inspectTabsCloseOnChannel(ctx, w, topology.ordinary)
+	if reviewErr != nil && !isWorkerUnreachable(reviewErr) {
+		return nil, reviewErr
+	}
+	checkout, err := singleCloseCheckout(review, wt)
+	if err != nil {
+		return nil, err
+	}
+
+	// The legacy inspection identifies the working directory that the
+	// Worker can use for Push or Discard. A File can also hold a link to a
+	// different checkout, and the set-aware review includes both.
 	inspected, ierr := inspectLastTabCloseBest(callWorker, tt, got.ID)
-	if ierr != nil {
-		// Worker unreachable / not found is the same fallback the
-		// frontend uses: skip the dialog, proceed with implicit
-		// KEEP. The CRDT tombstone still runs and the worker's
-		// reconciler eventually catches up.
-		if !isWorkerUnreachable(ierr) {
-			return nil, ierr
-		}
+	if ierr != nil && !isWorkerUnreachable(ierr) {
+		return nil, ierr
 	}
-
-	// Refuse an ineligible discard before the tombstone, even when no dialog applies.
-	if msg := discardRefusalMessage(wt, inspected); msg != "" {
-		return nil, cli.Usagef("%s", msg)
-	}
-
-	if inspected.GetShouldPrompt() && wt == closeWorktreeUnspecified {
+	if wt == closeWorktreeUnspecified && inspected.GetShouldPrompt() {
 		return nil, lastTabPromptError(inspected)
+	}
+	if err := checkLegacyCloseAction(wt, checkout, inspected); err != nil {
+		return nil, err
 	}
 
 	// A worktree choice and permission to interrupt work apply to different
@@ -415,7 +356,10 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	busyOverridden := false
 	if tabNeedsBusyProbe(tt) {
 		var busy []tabBusyReason
-		probeErr := ierr
+		probeErr := reviewErr
+		if probeErr == nil {
+			probeErr = ierr
+		}
 		if probeErr == nil {
 			busy, probeErr = inspectTabsBusy(callWorker, []tabRef{{tabType: tt, tabID: got.ID}})
 		}
@@ -427,29 +371,39 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 		}
 	}
 
-	if inspected.GetShouldPrompt() {
-		if wt == closeWorktreePush {
-			if !inspected.GetGitState().GetCanPush() {
-				return nil, cli.Usagef("cannot push: %s", pushBlockedReason(inspected))
+	var push string
+	if wt == closeWorktreePush {
+		push = "skipped"
+		if checkout != nil {
+			decision := lastTabCheckoutDecision(checkout)
+			if !checkout.GetGitState().GetCanPush() {
+				return nil, cli.Usagef("cannot push: %s", pushBlockedReason(decision)).
+					WithHint("the requested Git push did not run")
 			}
 			if err := callWorker(leapmuxv1connect.WorkerGitServicePushBranchProcedure, &leapmuxv1.PushBranchRequest{WorkingDir: inspected.GetWorkingDir()}, &leapmuxv1.PushBranchResponse{}); err != nil {
-				return nil, err
+				return nil, cli.FromError(err).WithHint("the requested Git push could not be confirmed. Check the remote before retrying")
 			}
+			push = "confirmed"
 		}
 	}
-	// Carry the degraded-close hint into the output so a CLI user
-	// sees the close proceeded without the git-state check (mirrors
-	// the frontend's warn toast on the same field). Safe on the
-	// unreachable-worker path above: `inspected` is nil there, and a
-	// generated getter on a nil message answers the zero value.
-	inspectHint = inspected.GetErrorHint()
+	inspectHint := inspected.GetErrorHint()
+	for _, item := range review.GetItems() {
+		if hint := item.GetErrorHint(); hint != "" {
+			inspectHint = hint
+		}
+	}
+	if reviewErr != nil && inspectHint == "" {
+		inspectHint = "The Worker could not review the tab's checkout references"
+	}
 
 	batch := crdtNewBatch(closeBatchOps(cc.bs, tt, got.ID, inspected.GetDescendantAgentIds()))
-	frozen := freezeTabClose(cc.bs.State, []crdt.TabRef{{TabType: tt, TabID: got.ID}})
-	batch.TabClosePlans = frozen.plans
+	batch.TabClosePlans = topology.plans
 	if err := cc.submitCloseBatch(batch); err != nil {
-		if wt == closeWorktreePush && inspected.GetShouldPrompt() {
+		switch push {
+		case "confirmed":
 			return nil, cli.FromError(err).WithHint("the requested Git push completed before the layout close was checked")
+		case "skipped":
+			return nil, cli.FromError(err).WithHint("the requested Git push did not run")
 		}
 		return nil, err
 	}
@@ -494,6 +448,7 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 		BusyOverride:             busyOverridden,
 		InspectHint:              inspectHint,
 		WorktreeRemoval:          enumToken(closeResp.GetWorktreeRemoval()),
+		WorktreePush:             push,
 		WorktreePath:             closeResp.GetWorktreePath(),
 		WorktreeID:               closeResp.GetWorktreeId(),
 		WorkerCloseFailure:       closeResp.GetFailureMessage(),
@@ -508,10 +463,71 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	if subagentErr != nil {
 		out.SubagentCloseError = subagentErr.Error()
 	}
-	if out.WorkerCloseError != "" || out.SubagentCloseError != "" || out.WorkerCloseFailure != "" || out.WorktreeRemoval == "failed" {
+	if out.Teardown != "confirmed" || out.SubagentCloseError != "" || out.WorkerCloseFailure != "" || out.WorktreeRemoval == "failed" {
 		out.Status = "partial_failure"
 	}
 	return out, nil
+}
+
+// singleCloseCheckout requires an explicit choice for every checkout with a
+// last-reference review. Legacy Git actions can apply to only one checkout.
+func singleCloseCheckout(review *leapmuxv1.InspectTabsCloseResponse, action tabCloseWorktree) (*leapmuxv1.TabCloseCheckoutReview, error) {
+	var required []*leapmuxv1.TabCloseCheckoutReview
+	for _, checkout := range review.GetCheckouts() {
+		switch checkout.GetDisposition() {
+		case leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_UNVERIFIED:
+			if action == closeWorktreePush || action == closeWorktreeDiscard {
+				return nil, cli.Usagef("cannot %s: the Worker could not verify checkout %s", action, checkoutLabel(checkout)).
+					WithHint("pass --worktree keep to close the tab")
+			}
+		case leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED:
+			required = append(required, checkout)
+		default:
+			// Checkouts with remaining references or no review need no choice.
+		}
+	}
+	if len(required) == 0 || action == closeWorktreeKeep {
+		return nil, nil
+	}
+	checkout := required[0]
+	if action == closeWorktreeUnspecified {
+		decision := lastTabCheckoutDecision(checkout)
+		if len(required) == 1 && slices.ContainsFunc(review.GetItems(), func(item *leapmuxv1.TabCloseInspection) bool {
+			return item.GetWorkingDir() == checkout.GetCheckoutPath()
+		}) {
+			return nil, lastTabPromptError(decision)
+		}
+		return nil, cli.Usagef("%s", lastTabPromptMessage(decision)).
+			WithHint("pass --worktree keep and use the Git commands for individual checkouts")
+	}
+	if len(required) != 1 {
+		return nil, cli.Usagef("--worktree %s applies to one checkout, but this tab is the last reference to multiple checkouts", action).
+			WithHint("pass --worktree keep and use the Git commands for individual checkouts")
+	}
+	return checkout, nil
+}
+
+func checkLegacyCloseAction(action tabCloseWorktree, checkout *leapmuxv1.TabCloseCheckoutReview, legacy *leapmuxv1.InspectLastTabCloseResponse) error {
+	if msg := discardRefusalMessage(action, lastTabCheckoutDecision(checkout)); msg != "" {
+		return cli.Usagef("%s", msg)
+	}
+	if checkout == nil {
+		return nil
+	}
+	if !legacy.GetShouldPrompt() || legacy.GetTarget() != checkout.GetTarget() ||
+		legacy.GetWorkingDir() != checkout.GetCheckoutPath() ||
+		(legacy.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE && legacy.GetWorktreePath() != checkout.GetCheckoutPath()) {
+		return cli.Usagef("cannot %s checkout %s from this tab", action, checkoutLabel(checkout)).
+			WithHint("pass --worktree keep and use the Git commands for that checkout")
+	}
+	if msg := discardRefusalMessage(action, legacy); msg != "" {
+		return cli.Usagef("%s", msg)
+	}
+	if action == closeWorktreePush && checkout.GetGitState().GetCanPush() && !legacy.GetGitState().GetCanPush() {
+		return cli.Usagef("cannot push: %s", pushBlockedReason(legacy)).
+			WithHint("the requested Git push did not run")
+	}
+	return nil
 }
 
 // tabCloseWorktree is the parsed --worktree flag. Unspecified is
@@ -568,52 +584,6 @@ func inspectLastTabCloseBest(call workerCaller, tabType leapmuxv1.TabType, tabID
 		return nil, err
 	}
 	return resp, nil
-}
-
-// preflightBatchWorktreesOnChannel checks the full closing set on one Worker
-// via InspectTabsClose before any tab is tombstoned or closed. Unreachable
-// Workers follow the same fallback as single-tab closeTabOnWorker.
-func preflightBatchWorktreesOnChannel(ctx context.Context, w workerCall, refs []crdt.TabRef) error {
-	if len(refs) == 0 {
-		return nil
-	}
-	if w.openErr != nil {
-		if isWorkerUnreachable(w.openErr) {
-			return nil
-		}
-		return w.openErr
-	}
-	resp, err := inspectTabsCloseOnChannel(ctx, w, refs)
-	if err != nil {
-		if isWorkerUnreachable(err) {
-			return nil
-		}
-		return err
-	}
-	for _, item := range resp.GetItems() {
-		if item == nil {
-			continue
-		}
-		if item.GetShouldPrompt() || (item.GetIsWorktree() && item.GetGitState() != nil) {
-			return lastTabPromptError(tabCloseInspectionToLastTabResponse(item))
-		}
-	}
-	return nil
-}
-
-func tabCloseInspectionToLastTabResponse(item *leapmuxv1.TabCloseInspection) *leapmuxv1.InspectLastTabCloseResponse {
-	target := leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH
-	if item.GetIsWorktree() {
-		target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE
-	}
-	return &leapmuxv1.InspectLastTabCloseResponse{
-		Target:       target,
-		ShouldPrompt: true,
-		WorktreePath: item.GetWorktreePath(),
-		WorkingDir:   item.GetWorkingDir(),
-		BranchName:   item.GetBranchName(),
-		GitState:     item.GetGitState(),
-	}
 }
 
 // lastTabPromptError builds the "must pass --worktree" error so the user

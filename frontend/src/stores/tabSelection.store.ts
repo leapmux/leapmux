@@ -108,8 +108,8 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
    */
   function markTouched(tab: Tab) {
     metadata.touchMru(tab.id)
-    // Only when set, so subscribers aren't woken for a no-op write.
-    if (metadata.get(tab.id)?.hasNotification)
+    const current = metadata.get(tab.id)
+    if (current?.hasNotification || current?.hasCompletionNotification)
       metadata.patch(tab.id, { hasNotification: false, hasCompletionNotification: false })
   }
 

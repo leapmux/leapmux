@@ -241,8 +241,7 @@ func (svc *Service) closePayloadTabCommon(userID, tabID string, tabType leapmuxv
 		func() { svc.stopPayloadTabForClose(userID, tabID, tabType, payloadWorkingDir, linkPolicy) },
 		func() (bool, error) {
 			retirement, err := svc.retireTabResource(bgCtx(), svc.Queries, newOwnedTabKey(tabType, tabID, userID))
-			svc.applyTabCloseEffects(bgCtx(), newOwnedTabKey(tabType, tabID, userID), retirement)
-			return retirement.RetiredLiveRow, err
+			return retirement.RetiredLiveRow, errors.Join(err, svc.applyTabCloseEffects(bgCtx(), newOwnedTabKey(tabType, tabID, userID), retirement))
 		},
 		nil,
 	)
@@ -473,14 +472,16 @@ func (svc *Service) continueTabClose(ctx context.Context, snapshot *tabCloseSnap
 	// delete by worktree_id via removeTabFromWorktreeContext. Otherwise (KEEP,
 	// or REMOVE that degraded to no-worktree) fall through to the cheap
 	// single-query unregisterTab.
-	if wtForRemoval == nil {
-		if worktreeLookupFailed {
-			// Preserve the link on lookup failure. The reconciler can clean the dead link later.
+	if worktreeLookupFailed {
+		// The lookup failure only prevents Git removal. Unlink the exact
+		// retired tab so a failed Git lookup cannot leave teardown incomplete.
+		if linkPolicy == keepWorktreeLinkForReconciler {
 			return result, nil
 		}
+		return result, svc.unregisterTabContext(ctx, tabType, tabID, userID)
+	}
+	if wtForRemoval == nil {
 		if linkPolicy == keepWorktreeLinkForReconciler {
-			// Same reasoning as the worktreeLookupFailed branch above: keep the
-			// strand so the reconciler still sees a candidate.
 			return result, nil
 		}
 		if err := svc.unregisterTabContext(ctx, tabType, tabID, userID); err != nil {
@@ -794,8 +795,10 @@ func (svc *Service) closeAgentTabCommon(userID, agentID string, action leapmuxv1
 		}
 		retirement, err := svc.retireAgentTree(bgCtx(), newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, userID))
 		descendants = retirement.Descendants
-		svc.applyTabCloseEffects(bgCtx(), newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, userID), retirement)
-		return retirement.RetiredLiveRow, err
+		if err != nil {
+			return false, err
+		}
+		return retirement.RetiredLiveRow, svc.applyTabCloseEffects(bgCtx(), newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, userID), retirement)
 	}
 	result := svc.closeTabCommon(
 		leapmuxv1.TabType_TAB_TYPE_AGENT,
@@ -844,8 +847,7 @@ func (svc *Service) closeTerminalTabCommon(userID, terminalID string, action lea
 			retirement, err := svc.retireTabResource(bgCtx(), svc.Queries, key)
 			// As the agent and payload closes do, so every tab type publishes
 			// what its close changed through the one funnel.
-			svc.applyTabCloseEffects(bgCtx(), key, retirement)
-			return retirement.RetiredLiveRow, err
+			return retirement.RetiredLiveRow, errors.Join(err, svc.applyTabCloseEffects(bgCtx(), key, retirement))
 		},
 		waitForProcess,
 	)
@@ -872,13 +874,13 @@ func (svc *Service) closeQuakeTerminal(terminalID string) *leapmuxv1.CloseTabRes
 	go func() {
 		defer svc.Cleanup.Done()
 		defer release()
-		ctx, cancel := context.WithTimeout(context.Background(), svc.creationAttemptTimeout())
-		defer cancel()
-		if err := registry.waitForFinishedContext(ctx, entry); err == nil {
-			svc.Terminals.RemoveTerminal(terminalID)
-			if err := svc.Terminals.WaitForTabPublishers(ctx, terminalID); err == nil {
-				svc.QuakeTerminals.finishRetirement(terminalID)
-			}
+		ctx := svc.creations.ctx
+		if err := registry.waitForRetirement(ctx, entry); err != nil {
+			return
+		}
+		svc.Terminals.RemoveTerminal(terminalID)
+		if err := svc.Terminals.WaitForTabPublishers(ctx, terminalID); err == nil {
+			svc.QuakeTerminals.finishRetirement(terminalID)
 		}
 	}()
 	return &leapmuxv1.CloseTabResponse{}

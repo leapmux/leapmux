@@ -132,18 +132,41 @@ func TestCreationCancellation_OwnsCleanupAfterRecoveryCallerCancels(t *testing.T
 	})
 }
 
+func holdPayloadDeletionForCancellation(t *testing.T, ctx context.Context, svc *Service) func() {
+	t.Helper()
+	_, err := svc.DB.ExecContext(ctx, "CREATE TRIGGER hold_canceled_payload BEFORE DELETE ON worker_tab_payloads BEGIN SELECT RAISE(ABORT, 'hold canceled payload'); END")
+	require.NoError(t, err)
+	release := sync.OnceFunc(func() {
+		_, err := svc.DB.ExecContext(ctx, "DROP TRIGGER hold_canceled_payload")
+		assert.NoError(t, err)
+	})
+	t.Cleanup(release)
+	return release
+}
+
+func awaitAdmittedCreationCancellation(t *testing.T, ctx context.Context, svc *Service, key db.GetTabCreationParams) {
+	t.Helper()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		row, err := svc.Queries.GetTabCreation(ctx, key)
+		require.NoError(c, err)
+		require.Equal(c, creationCancelRequested, row.State)
+		assert.True(c, row.CancelAdmitted)
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
 func TestCreationCancellation_CloseCallerDetachesWhileOwnedCleanupContinues(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
 	svc, dispatcher, _ := setupTestService(t)
 	ctx := creationOutcomeContext(t)
 	publicationEntered, cancellationEntered := make(chan struct{}), make(chan struct{})
-	releasePublication, releaseCancellation := make(chan struct{}), make(chan struct{})
+	releasePublication := make(chan struct{})
 	var publicationOnce, cancellationOnce sync.Once
 	var callers sync.WaitGroup
 	finishPublication := sync.OnceFunc(func() { close(releasePublication) })
-	finishCancellation := sync.OnceFunc(func() { close(releaseCancellation) })
-	defer func() { finishCancellation(); finishPublication(); svc.creations.stop(); callers.Wait() }()
+	defer func() { finishPublication(); svc.creations.stop(); callers.Wait() }()
+	releaseCleanup := holdPayloadDeletionForCancellation(t, ctx, svc)
+	defer releaseCleanup()
 	svc.PublishTab = func(ctx context.Context, _ *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 		publicationOnce.Do(func() { close(publicationEntered) })
 		select {
@@ -154,17 +177,10 @@ func TestCreationCancellation_CloseCallerDetachesWhileOwnedCleanupContinues(t *t
 		}
 	}
 	var fences atomic.Int32
-	svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication, _ leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
-		if fences.Add(1) == 1 {
-			return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
-		}
+	svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		fences.Add(1)
 		cancellationOnce.Do(func() { close(cancellationEntered) })
-		select {
-		case <-releaseCancellation:
-			return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
-		case <-ctx.Done():
-			return 0, ctx.Err()
-		}
+		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
 	}
 	method, creation := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_FILE, "close-caller", directory)
 	creatorDone := make(chan struct{})
@@ -194,12 +210,10 @@ func TestCreationCancellation_CloseCallerDetachesWhileOwnedCleanupContinues(t *t
 		t.Fatal("the canceled CloseTab caller remained attached to owned cleanup")
 	}
 	key := db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "close-caller"}
-	row, err := svc.Queries.GetTabCreation(ctx, key)
-	require.NoError(t, err)
-	require.Equal(t, creationCancelRequested, row.State)
-	_, err = svc.TabPayloads.Get(ctx, "user-1", "close-caller")
+	awaitAdmittedCreationCancellation(t, ctx, svc, key)
+	_, err := svc.TabPayloads.Get(ctx, "user-1", "close-caller")
 	require.NoError(t, err, "caller cancellation must not stop or complete cleanup")
-	finishCancellation()
+	releaseCleanup()
 	finishPublication()
 	select {
 	case <-creatorDone:
@@ -207,10 +221,11 @@ func TestCreationCancellation_CloseCallerDetachesWhileOwnedCleanupContinues(t *t
 		t.Fatal("creator did not finish")
 	}
 	svc.creations.workers.Wait()
-	row, err = svc.Queries.GetTabCreation(ctx, key)
+	row, err := svc.Queries.GetTabCreation(ctx, key)
 	require.NoError(t, err)
 	assert.Equal(t, creationCanceled, row.State)
 	assert.True(t, row.CloseResponsePayload.Valid)
+	assert.EqualValues(t, 1, fences.Load(), "cleanup uses the durable fence after the CloseTab caller detaches")
 	_, err = svc.TabPayloads.Get(ctx, "user-1", "close-caller")
 	assert.ErrorIs(t, err, ErrTabPayloadNotFound)
 	replay := newTestWriter()

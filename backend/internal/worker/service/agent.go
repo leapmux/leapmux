@@ -3882,6 +3882,9 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 	if dbAgent.WorkspaceArchived {
 		return nil, errAgentArchivedDuringLaunch
 	}
+	if err := svc.requireCurrentHostedAgent(agentID); err != nil {
+		return nil, err
+	}
 
 	// Broadcast STARTING so frontends gate the thinking indicator and
 	// startup panel correctly while the process is bouncing. Without this,

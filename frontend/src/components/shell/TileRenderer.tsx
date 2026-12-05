@@ -7,6 +7,7 @@ import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import type { BusyTab } from './tabBusyProbe'
 import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
+import type { StructuralClose } from './useTabOperations'
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import type { AgentLifecycleProps, ChatScrollApi, ChatTimelineProps } from '~/components/chat/ChatView'
@@ -16,7 +17,6 @@ import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timelin
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
 import type { AgentInputProcessRecovery, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ImperativeRef } from '~/lib/imperativeRef'
@@ -26,7 +26,7 @@ import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import type { createAgentSessionStore } from '~/stores/agentSession.store'
 import type { createChatStore } from '~/stores/chat.store'
-import type { TabTaskScope } from '~/stores/chatBackgroundTasks'
+import type { BackgroundTaskItem, TabTaskScope } from '~/stores/chatBackgroundTasks'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { createControlStore } from '~/stores/control.store'
@@ -64,8 +64,10 @@ import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { ctxFromBridge, getCRDTBridge } from '~/lib/crdt/bridge'
+import { descendantsLeavesFirst, hlcIsZero } from '~/lib/crdt'
+import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { setNodeKind, tombstoneFloatingWindow } from '~/lib/crdt/ops'
+import { tabWorkspaces } from '~/lib/crdt/tabHierarchy'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
 import { detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
@@ -157,11 +159,7 @@ interface TileRendererOpts {
   tab: {
     handleTabSelect: (tab: Tab) => void
     handleTabClose: (tab: Tab, opts?: { skipBusyConfirm?: boolean }) => Promise<boolean>
-    closeTabTree?: ((tabs: readonly Tab[], structure: {
-      target: { case: 'nodeId' | 'floatingWindowId', value: string }
-      ops: CrdtOp[]
-      onMove?: (() => void) | undefined
-    }) => Promise<boolean>) | undefined
+    closeTabTree?: ((tabs: readonly Tab[], structure: StructuralClose) => Promise<boolean>) | undefined
     /** Which of a set of tabs are running work; see tabBusyProbe. */
     probeBusy: (tabs: readonly Tab[]) => Promise<BusyTab[]>
     setIsTabEditing: (tileId: string, fn: () => boolean) => () => void
@@ -202,7 +200,7 @@ interface TileRendererOpts {
    * section and the ThinkingIndicator chip popover). Omit to keep rows/chips
    * non-clickable.
    */
-  onOpenBackgroundTask?: (item: { childAgentId?: string, parentAgentId?: string, title?: string }) => void
+  onOpenBackgroundTask?: (item: { childAgentId?: string, parentAgentId?: string, title?: string }, rootAgentId: string) => void
   onGoalAction?: (agentId: string, action: GoalAction) => void
   onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }, mode?: ArtifactViewMode) => void
   originalViewerCloseFor?: (tab: ArtifactTab | undefined) => (() => Promise<boolean>) | undefined
@@ -578,33 +576,52 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const withReviewedClose = (plan: ClosePlan, kind: 'tile' | 'grid' | 'window', id: string): ClosePlan => {
     if (!opts.tab.closeTabTree)
       return plan
-    const bridge = getCRDTBridge()
-    const state = bridge?.speculativeState()
-    if (!bridge || !state)
+    const state = getCRDTBridge()?.speculativeState()
+    const initialRoot = kind === 'window'
+      ? state?.floatingWindows[id]?.rootNodeId
+      : id
+    const workspaceId = state && tabWorkspaces(state)(initialRoot ?? '')
+    if (!workspaceId)
       return plan
-    const ctx = ctxFromBridge(bridge)
-    const floating = kind === 'window'
-      ? state.floatingWindows[id]
-      : undefined
-    const isRootGrid = kind === 'grid' && !state.nodes[id]?.parentId
-    const ops = kind === 'tile'
-      ? buildCloseTileOps(ctx, state, id)
-      : buildCloseSubtreeOps(ctx, state, floating?.rootNodeId ?? id, { tombstoneRoot: !isRootGrid })
-    if (floating)
-      ops.push(tombstoneFloatingWindow(ctx, id))
-    if (isRootGrid)
-      ops.push(setNodeKind(ctx, id, NodeKind.LEAF))
     return {
       ...plan,
       async reviewedClose() {
         await opts.tab.closeTabTree?.(plan.tabs, {
-          target: {
-            case: kind === 'window'
-              ? 'floatingWindowId'
-              : 'nodeId',
-            value: id,
+          workspaceId,
+          build: (ctx, state) => {
+            const floating = kind === 'window'
+              ? state.floatingWindows[id]
+              : kind === 'grid' && !state.nodes[id]?.parentId
+                ? Object.values(state.floatingWindows).find(window => window.rootNodeId === id && hlcIsZero(window.tombstoneAt))
+                : undefined
+            const root = floating?.rootNodeId ?? id
+            const node = state.nodes[root]
+            if (!node || !hlcIsZero(node.tombstoneAt) || tabWorkspaces(state)(root) !== workspaceId
+              || (kind === 'window' && (!floating || !hlcIsZero(floating.tombstoneAt)))
+              || (kind === 'grid' && node.kind?.value !== NodeKind.GRID)
+              || (kind === 'tile' && (node.kind?.value !== NodeKind.LEAF || !node.parentId))) {
+              return undefined
+            }
+            const keepMainRoot = kind === 'grid' && !node.parentId && !floating
+            const ops = kind === 'tile'
+              ? buildCloseTileOps(ctx, state, id)
+              : buildCloseSubtreeOps(ctx, state, root, { tombstoneRoot: !keepMainRoot })
+            if (floating) {
+              const tileIds = descendantsLeavesFirst(state, root)
+              ops.push(tombstoneFloatingWindow(ctx, floating.windowId))
+              return {
+                target: { case: 'floatingWindowId', value: floating.windowId },
+                ops,
+                onCommitted: () => cleanupAfterWindowDisposal(layoutStore, tileIds),
+              }
+            }
+            if (keepMainRoot)
+              ops.push(setNodeKind(ctx, root, NodeKind.LEAF))
+            return {
+              target: { case: 'nodeId', value: root },
+              ops,
+            }
           },
-          ops,
           ...(plan.tabs.length
             ? { onMove: plan.preserve }
             : {}),
@@ -1325,7 +1342,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
               // Both callbacks stay omitted when the shell wired none: the
               // prop types take no explicit undefined.
               ...(onOpenBackgroundTask !== undefined
-                ? { onOpenSubagent: onOpenBackgroundTask }
+                ? {
+                    onOpenSubagent: (item: BackgroundTaskItem) => onOpenBackgroundTask(item, bgRootFor(agentId)),
+                  }
                 : {}),
               // The WORKER travels with the agent, from the tab that owns this
               // transcript. Reading it from the focused tile instead would take

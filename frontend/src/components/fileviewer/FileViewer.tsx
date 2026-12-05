@@ -205,8 +205,7 @@ export const FileViewer: Component<{
   /**
    * The file's current git-status entry, if any. Drives two
    * behaviors:
-   *   - the Unified/Split toolbar buttons are only shown when this is
-   *     defined (a file with no git diff has nothing to render);
+   *   - the Unified/Split toolbar buttons are shown for a changed file or an active diff.
    *   - for binary files, the diff verdict (identical/differs/added/
    *     deleted) is derived from this entry instead of attempted byte
    *     comparison (our readFile only sees the first FILE_READ_LIMIT_BYTES).
@@ -291,16 +290,12 @@ export const FileViewer: Component<{
 
   const isDiffMode = () => fileViewModeValue() === 'unified-diff' || fileViewModeValue() === 'split-diff'
 
-  // Whether a diff exists to render. A file with no git-status entry
-  // is either outside the repo or unchanged from HEAD — neither case
-  // has a meaningful unified/split diff. The toolbar hides those modes
-  // and an auto-fallback below switches off any stuck diff selection.
-  const diffAvailable = () => Boolean(props.gitFileStatus)
+  // The selected diff can read Git versions before the status list arrives.
+  // Keep its controls available even if the file is clean.
+  const diffAvailable = () => Boolean(props.gitFileStatus) || isDiffMode()
 
-  // Binary-file diff message from git status (computed only when the
-  // file is binary AND in a diff mode AND has a status entry). Used
-  // by the indicator that replaces DiffView for binary diffs — we
-  // can't show a meaningful unified/split view of binary bytes.
+  // The binary diff shows Git’s comparison without decoding file contents.
+  // An absent status entry leaves its comparison unavailable.
   const binaryDiffMessage = createMemo<string | null>(() => {
     if (!isDiffMode() || (!isLikelyBinaryExt(ext()) && (loading() || error() || viewMode() !== 'binary')))
       return null
@@ -308,15 +303,7 @@ export const FileViewer: Component<{
       props.gitFileStatus,
       props.fileDiffBase,
       basename(props.filePath, flavor()),
-    )
-  })
-
-  // If the file has no diff available (no git-status entry), don't
-  // leave the tab stuck in a diff mode whose buttons are hidden — fall
-  // back to working mode so the user sees the working copy.
-  createEffect(() => {
-    if (!diffAvailable() && isDiffMode())
-      props.onFileViewModeChange?.('working')
+    ) ?? 'Git status for this file is unavailable.'
   })
 
   // Promise of the current load's bytes (or null when the load

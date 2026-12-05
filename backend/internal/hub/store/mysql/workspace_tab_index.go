@@ -34,15 +34,16 @@ var _ store.WorkspaceTabIndexStore = (*workspaceTabIndexStore)(nil)
 
 func (s *workspaceTabIndexStore) UpsertOwned(ctx context.Context, p store.UpsertTabParams) error {
 	return s.conn.queryError(s.conn.q.UpsertOwnedTab(ctx, gendb.UpsertOwnedTabParams{
-		UserID:      p.UserID.String(),
-		WorkspaceID: p.WorkspaceID,
-		TabType:     p.TabType,
-		TabID:       p.TabID,
-		WorkerID:    p.WorkerID,
-		TileID:      p.TileID,
-		Position:    p.Position,
-		ParentTabID: p.ParentTabID,
-		Rendered:    p.Rendered,
+		UserID:            p.UserID.String(),
+		WorkspaceID:       p.WorkspaceID,
+		TabType:           p.TabType,
+		TabID:             p.TabID,
+		WorkerID:          p.WorkerID,
+		TileID:            p.TileID,
+		Position:          p.Position,
+		ParentTabID:       p.ParentTabID,
+		NativeRootAgentID: p.NativeRootAgentID,
+		Rendered:          p.Rendered,
 	}))
 }
 
@@ -50,7 +51,7 @@ func (s *workspaceTabIndexStore) UpsertOwned(ctx context.Context, p store.Upsert
 // INSERT ... VALUES (...), (...) ON DUPLICATE KEY UPDATE statement.
 func (s *workspaceTabIndexStore) BulkUpsert(ctx context.Context, rows []store.UpsertTabParams) error {
 	return sqlutil.BulkUpsertTabs(ctx, s.conn.exec, rows, sqlutil.BulkUpsertTabsConfig{
-		ConflictSuffix: " ON DUPLICATE KEY UPDATE workspace_id = VALUES(workspace_id), tab_type = VALUES(tab_type), worker_id = VALUES(worker_id), tile_id = VALUES(tile_id), position = VALUES(position), parent_tab_id = VALUES(parent_tab_id), rendered = VALUES(rendered)",
+		ConflictSuffix: " ON DUPLICATE KEY UPDATE workspace_id = VALUES(workspace_id), tab_type = VALUES(tab_type), worker_id = VALUES(worker_id), tile_id = VALUES(tile_id), position = VALUES(position), parent_tab_id = VALUES(parent_tab_id), native_root_agent_id = VALUES(native_root_agent_id), rendered = VALUES(rendered)",
 		ChunkRows:      bulkUpsertChunkRows,
 	}, s.conn.queryError)
 }
@@ -210,16 +211,13 @@ func (s *workspaceTabIndexStore) LocateAccessibleRendered(ctx context.Context, p
 	return &out, nil
 }
 
-// ownedTabRefFromDB converts one ListOwnedTabsByWorkspace row to the store's
-// (worker_id, tab_type, tab_id) triple. Named beside tabRowFromDB and used
-// through store.MapSlice for the same reason: the conversion is the one place the
-// generated column types meet the store's, so it should exist once per dialect
-// rather than being open-coded in the query method.
+// ownedTabRefFromDB converts a workspace snapshot row to the store type.
 func ownedTabRefFromDB(r gendb.ListOwnedTabsByWorkspaceRow) store.OwnedTabRef {
 	return store.OwnedTabRef{
-		WorkerID: r.WorkerID,
-		TabType:  r.TabType,
-		TabID:    r.TabID,
+		WorkerID:          r.WorkerID,
+		TabType:           r.TabType,
+		TabID:             r.TabID,
+		NativeRootAgentID: r.NativeRootAgentID,
 	}
 }
 
@@ -238,15 +236,16 @@ func ownedTabStateRowFromDB(r gendb.ListOwnedTabsByWorkerRow) store.WorkerTabSta
 // shape.
 func tabRowFromDB(r gendb.WorkspaceTabOwned) store.WorkspaceTabRow {
 	return store.WorkspaceTabRow{
-		UserID:      r.UserID,
-		WorkspaceID: r.WorkspaceID,
-		TabType:     r.TabType,
-		TabID:       r.TabID,
-		WorkerID:    r.WorkerID,
-		TileID:      r.TileID,
-		Position:    r.Position,
-		ParentTabID: r.ParentTabID,
-		Rendered:    r.Rendered,
+		UserID:            r.UserID,
+		WorkspaceID:       r.WorkspaceID,
+		TabType:           r.TabType,
+		TabID:             r.TabID,
+		WorkerID:          r.WorkerID,
+		TileID:            r.TileID,
+		Position:          r.Position,
+		ParentTabID:       r.ParentTabID,
+		NativeRootAgentID: r.NativeRootAgentID,
+		Rendered:          r.Rendered,
 	}
 }
 

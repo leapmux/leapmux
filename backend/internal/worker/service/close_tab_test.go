@@ -415,10 +415,10 @@ func TestCloseTabCommon_CountFailure_ReportsFailed(t *testing.T) {
 	assert.NoError(t, statErr, "worktree dir must remain when the count failed")
 }
 
-func TestCloseTabCommon_WorktreeLookupFailure_ReportsFailedAndKeepsLink(t *testing.T) {
+func TestCloseTabCommon_WorktreeLookupFailure_ReportsFailedAndDropsLink(t *testing.T) {
 	t.Parallel()
 
-	// A failed worktree lookup prevents removal and preserves the link for database cleanup.
+	// A failed worktree lookup prevents Git removal while local teardown completes.
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "lookup-fail")
 	realQueries := fx.svc.Queries
 	fx.svc.Queries = db.New(&faultingDBTX{real: fx.svc.DB, failSubstr: "JOIN worktree_tabs"})
@@ -436,14 +436,10 @@ func TestCloseTabCommon_WorktreeLookupFailure_ReportsFailedAndKeepsLink(t *testi
 	require.NoError(t, err)
 	assert.True(t, agent.ClosedAt.Valid, "the tab itself should still be closed")
 
-	// ...but its worktree link survives as a strand the GC can reap, rather
-	// than being dropped into a zero-link, un-GC-able orphan.
 	count, err := fx.svc.Queries.CountWorktreeTabs(context.Background(), fx.wtID)
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), count, "the closed tab's link must survive as a GC strand")
-	live, err := fx.svc.Queries.CountLiveWorktreeRefs(context.Background(), fx.wtID)
-	require.NoError(t, err)
-	assert.Equal(t, int64(0), live, "no live ref remains, so the orphan GC can reclaim it")
+	assert.Zero(t, count, "the closed tab's link must be dropped")
+	assert.DirExists(t, fx.wtDir)
 }
 
 func TestRemoveWorktreeIfLastReference_RowRemovedUnderLock_SkipsDiskRemoval(t *testing.T) {
@@ -1833,4 +1829,49 @@ func TestCloseTabRequiresExactRetirementProof(t *testing.T) {
 	require.Equal(t, teardownConfirmed, attempt(tab).GetTeardownState())
 	_, err = svc.TabPayloads.Get(t.Context(), "user-1", tab.GetTabId())
 	require.ErrorIs(t, err, ErrTabPayloadNotFound)
+}
+
+func TestCleanupWorkspaceReportsPendingUntilRetirementProof(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	ctx := t.Context()
+	tab := agentTabIdent("agent-with-unreadable-identity")
+	seedAgent(t, svc, tab.GetTabId())
+	readIdentity := svc.readTabCreationIdentityFn
+	svc.readTabCreationIdentityFn = func(context.Context, db.GetTabCreationParams) (db.TabCreation, error) {
+		return db.TabCreation{}, errors.New("temporary creation identity read failure")
+	}
+	proofCalls := 0
+	svc.CheckTabRetirement = func(_ context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+		proofCalls++
+		return tabs, nil
+	}
+	cleanup := func() *leapmuxv1.CleanupWorkspaceResponse {
+		t.Helper()
+		writer := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCleanupWorkspaceProcedure,
+			&leapmuxv1.CleanupWorkspaceRequest{Tabs: []*leapmuxv1.TabIdent{tab}}, writer)
+		require.Empty(t, writer.rejections())
+		require.Len(t, writer.responsesSnapshot(), 1)
+		var response leapmuxv1.CleanupWorkspaceResponse
+		require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))
+		return &response
+	}
+	pending := cleanup()
+	require.Len(t, pending.GetPendingTabs(), 1)
+	assert.True(t, proto.Equal(tab, pending.GetPendingTabs()[0]))
+	assert.Empty(t, pending.GetFailedTabs())
+	assert.Zero(t, proofCalls)
+	row, err := svc.Queries.GetAgentByID(ctx, tab.GetTabId())
+	require.NoError(t, err)
+	assert.False(t, row.ClosedAt.Valid)
+
+	svc.readTabCreationIdentityFn = readIdentity
+	finished := cleanup()
+	assert.Empty(t, finished.GetPendingTabs())
+	assert.Empty(t, finished.GetFailedTabs())
+	assert.Equal(t, 1, proofCalls)
+	row, err = svc.Queries.GetAgentByID(ctx, tab.GetTabId())
+	require.NoError(t, err)
+	assert.True(t, row.ClosedAt.Valid)
 }

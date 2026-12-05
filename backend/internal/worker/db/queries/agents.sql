@@ -99,12 +99,14 @@ SELECT id FROM agents;
 
 -- name: ListHostedAgentIDsForTabSync :many
 WITH RECURSIVE hosted_agents AS (
-    SELECT id FROM agents WHERE parent_agent_id IS NULL AND closed_at IS NULL
+    SELECT agents.id AS agent_id, agents.id AS root_id
+    FROM agents WHERE parent_agent_id IS NULL AND closed_at IS NULL
     UNION ALL
-    SELECT agents.id FROM agents JOIN hosted_agents ON agents.parent_agent_id = hosted_agents.id
+    SELECT agents.id, hosted_agents.root_id
+    FROM agents JOIN hosted_agents ON agents.parent_agent_id = hosted_agents.agent_id
     WHERE agents.closed_at IS NULL
 )
-SELECT id FROM hosted_agents;
+SELECT hosted_agents.agent_id, hosted_agents.root_id FROM hosted_agents;
 
 -- name: CloseAgent :execresult
 -- closed_at IS NULL makes this idempotent, which the retention sweep depends
@@ -339,7 +341,17 @@ SELECT * FROM agents WHERE id IN (sqlc.slice('ids')) AND closed_at IS NULL;
 -- name: DeleteClosedAgentsBefore :execresult
 -- Raw compare against a SQLiteNullTime cutoff (same canonical layout);
 -- see DeleteClosedTerminalsBefore for the rationale.
-DELETE FROM agents WHERE rowid IN (SELECT a.rowid FROM agents a WHERE a.closed_at < sqlc.arg(cutoff) LIMIT 1000);
+-- Keep the resource directory available to checkout review until teardown finishes.
+DELETE FROM agents WHERE rowid IN (
+    SELECT a.rowid FROM agents a
+    WHERE a.closed_at < sqlc.arg(cutoff)
+      AND NOT EXISTS (
+        SELECT 1 FROM tab_creations c
+        WHERE c.tab_id = a.id AND c.tab_type = sqlc.arg(tab_type)
+          AND (c.teardown_pending OR c.state = sqlc.arg(cancel_requested_state))
+      )
+    LIMIT 1000
+);
 
 -- ListAgentIDsWithPlanInDir returns the IDs of agents whose plan_file_path
 -- begins with the provided literal byte sequence. Used by the plan-archive

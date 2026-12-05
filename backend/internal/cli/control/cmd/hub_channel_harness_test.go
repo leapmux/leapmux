@@ -154,6 +154,10 @@ var harnessWorkerProcedures = []string{
 	leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure,
 	leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure,
 	leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+	leapmuxv1connect.WorkerTabServiceOpenNativeAgentTabProcedure,
+	leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure,
+	leapmuxv1connect.WorkerTabServiceCleanupWorkspaceProcedure,
+	leapmuxv1connect.WorkerGitServicePushBranchProcedure,
 	leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure,
 	leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure,
 	leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure,
@@ -347,6 +351,10 @@ func (h *hubChannelHarness) CloseChannel(_ context.Context, req *leapmuxv1.Close
 
 func (h *hubChannelHarness) GetWorkspace(ctx context.Context, req *leapmuxv1.GetWorkspaceRequest) (*leapmuxv1.GetWorkspaceResponse, error) {
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure, req, &leapmuxv1.GetWorkspaceResponse{})
+}
+
+func (h *hubChannelHarness) DeleteWorkspace(ctx context.Context, req *leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error) {
+	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure, req, &leapmuxv1.DeleteWorkspaceResponse{})
 }
 
 func (h *hubChannelHarness) LocateTab(ctx context.Context, req *leapmuxv1.LocateTabRequest) (*leapmuxv1.LocateTabResponse, error) {

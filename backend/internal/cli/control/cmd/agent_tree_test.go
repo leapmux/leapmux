@@ -40,13 +40,40 @@ func (h *interceptHub) CallInner(ctx context.Context, uid userid.UserID, procedu
 }
 
 type treeAgentDispatcher struct {
-	mu      sync.Mutex
-	agents  []*leapmuxv1.AgentInfo
-	listErr string
-	calls   []*leapmuxv1.ListAgentsRequest
+	mu                sync.Mutex
+	agents            []*leapmuxv1.AgentInfo
+	listErr           string
+	nativeOpens       []*leapmuxv1.OpenNativeAgentTabRequest
+	nativeResult      *leapmuxv1.PublishedTab
+	nativeRootRetired bool
+	calls             []*leapmuxv1.ListAgentsRequest
 }
 
 func (d *treeAgentDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+	if req.GetMethod() == leapmuxv1connect.WorkerTabServiceOpenNativeAgentTabProcedure {
+		var in leapmuxv1.OpenNativeAgentTabRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		d.mu.Lock()
+		d.nativeOpens = append(d.nativeOpens, &in)
+		d.mu.Unlock()
+		if d.nativeRootRetired {
+			_ = rw.SendError(int32(codes.FailedPrecondition), "the transcript's root agent is unavailable")
+			return
+		}
+		if d.nativeResult != nil {
+			writeProtoResponse(rw, d.nativeResult)
+			return
+		}
+		create := in.GetCreation()
+		writeProtoResponse(rw, &leapmuxv1.PublishedTab{
+			Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: create.GetTabId()},
+			WorkspaceId: create.GetPlacement().GetWorkspaceId(), TileId: create.GetPlacement().GetTileId(), Position: "native-rank",
+		})
+		return
+	}
 	if req.GetMethod() != leapmuxv1connect.WorkerAgentServiceListAgentsProcedure {
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 		return
@@ -322,7 +349,7 @@ func TestAgentTreeOverIPC_PropagatesListTabsError(t *testing.T) {
 	assert.Contains(t, f.Message, "hub tab store unavailable")
 }
 
-func TestAgentOpenTabOverIPC_FindsSubagentOutsideDestinationWorkspaceAndSetsOriginClient(t *testing.T) {
+func TestAgentOpenTabOverIPC_FindsSubagentOutsideDestinationWorkspaceAndUsesWorkerPlacement(t *testing.T) {
 	parentID := fullTestID("ag-parent")
 	subagentID := fullTestID("5e9a01bc-sub")
 
@@ -416,17 +443,16 @@ func TestAgentOpenTabOverIPC_FindsSubagentOutsideDestinationWorkspaceAndSetsOrig
 	defer mu.Unlock()
 	require.NotEmpty(t, listTabsReqs)
 	assert.Empty(t, listTabsReqs[0].GetWorkspaceIds(), "subagent discovery must search across all workspaces, not the destination --workspace")
-	require.NotNil(t, submittedBatch)
-	require.Len(t, submittedBatch.GetOps(), 4)
-	for i, op := range submittedBatch.GetOps() {
-		assert.NotEmpty(t, op.GetOpId(), "op %d must carry an OpId", i)
-		assert.NotEmpty(t, op.GetOriginClientId(), "op %d must carry OriginClientId from envelope()", i)
-		assert.NotNil(t, op.GetClientHlc(), "op %d must carry ClientHlc", i)
-	}
-	assert.NotNil(t, submittedBatch.GetOps()[0].GetReviveTab())
-	assert.Equal(t, "tile-first", submittedBatch.GetOps()[1].GetSetTabRegister().GetTileId())
-	assert.Equal(t, "worker-A", submittedBatch.GetOps()[2].GetSetTabRegister().GetWorkerId())
-	assert.NotEmpty(t, submittedBatch.GetOps()[3].GetSetTabRegister().GetPosition())
+	require.Nil(t, submittedBatch, "the CLI cannot publish a native identity")
+	disp.mu.Lock()
+	defer disp.mu.Unlock()
+	require.Len(t, disp.nativeOpens, 1)
+	creation := disp.nativeOpens[0].GetCreation()
+	assert.Equal(t, subagentID, creation.GetTabId())
+	assert.Equal(t, "ws-dest", creation.GetPlacement().GetWorkspaceId())
+	assert.Equal(t, "tile-first", creation.GetPlacement().GetTileId())
+	assert.Empty(t, creation.GetPlacement().GetParentTabId())
+	assert.Equal(t, "native-rank", data["position"])
 }
 
 func TestAgentOpenTabOverIPC_RejectsMismatchedTileAndWorkspace(t *testing.T) {

@@ -223,3 +223,42 @@ func TestCreationRecoveryInputs_EncodingFailurePrecedesResourceWrite(t *testing.
 		assert.ErrorIs(t, err, sql.ErrNoRows)
 	}
 }
+
+func TestCreationRecovery_InventoryResolvesLaterPublicationWhileRejectedCleanupWaits(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	ctx := t.Context()
+	releaseCleanup := holdPayloadDeletionForCancellation(t, ctx, svc)
+	defer releaseCleanup()
+
+	const rejectedID = "a-rejected-while-inventory-starts"
+	const laterID = "z-later-pending-publication"
+	var published atomic.Int32
+	svc.PublishTab = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		if publication.GetCreation().GetTabId() == rejectedID {
+			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{
+				Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID},
+			}}, nil
+		}
+		published.Add(1)
+		return fixturePublishTab(ctx, publication)
+	}
+	method, create := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_FILE, rejectedID, t.TempDir())
+	writer := newTestWriter()
+	dispatch(dispatcher, method, create, writer)
+	require.Len(t, writer.rejections(), 1)
+
+	later := seedPendingCreation(t, svc, "user-1", laterID)
+	row, err := svc.Queries.GetTabCreation(ctx, later)
+	require.NoError(t, err)
+	var request leapmuxv1.RegisterTabPayloadRequest
+	require.NoError(t, proto.Unmarshal(row.RequestPayload, &request))
+	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{UserID: later.UserID, TabID: later.TabID, Payload: request.Payload}))
+	require.NoError(t, svc.PrepareTabInventory(ctx))
+	row, err = svc.Queries.GetTabCreation(ctx, later)
+	require.NoError(t, err)
+	assert.Equal(t, creationCommitted, row.State)
+	assert.EqualValues(t, 1, published.Load())
+	_, err = svc.TabPayloads.Get(ctx, later.UserID, rejectedID)
+	require.NoError(t, err, "the rejected payload must still be waiting on local teardown")
+}

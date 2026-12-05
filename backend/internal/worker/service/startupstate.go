@@ -1482,9 +1482,19 @@ func (r *startupCore) hasProcessStartup(id string) bool {
 }
 
 func (r *startupCore) waitForFinishedContext(ctx context.Context, entry *startupEntry) error {
+	return r.waitForClaimContext(ctx, entry, false)
+}
+
+// Retirement releases the creation lock before joining every claimed startup.
+// Archive holds locks that an unhanded creation still needs.
+func (r *startupCore) waitForRetirement(ctx context.Context, entry *startupEntry) error {
+	return r.waitForClaimContext(ctx, entry, true)
+}
+
+func (r *startupCore) waitForClaimContext(ctx context.Context, entry *startupEntry, includeUnhandedCreation bool) error {
 	for ; entry != nil; entry = entry.enclosing {
 		r.mu.Lock()
-		join := entry.finished != nil && (entry.creation == nil || entry.creationHandedOff)
+		join := entry.finished != nil && (includeUnhandedCreation || entry.creation == nil || entry.creationHandedOff)
 		finished := entry.finished
 		r.mu.Unlock()
 		if join {

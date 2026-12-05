@@ -71,6 +71,42 @@ func (s *Suite) testWorkspaceTabIndex(t *testing.T) {
 		assert.NoError(t, st.WorkspaceTabIndex().BulkDelete(ctx, nil))
 	})
 
+	t.Run("workspace ownership snapshot includes native lineage", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "tabidx-native")
+		owner := userid.MustNew(user.ID)
+		worker := SeedWorker(t, st, user.ID)
+		workspace := SeedWorkspace(t, st, user.ID, "Transcript archive")
+		index := st.WorkspaceTabIndex()
+		root := store.UpsertTabParams{
+			UserID: owner, WorkspaceID: workspace, WorkerID: worker.ID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "agent", TileID: "tile", Position: "a0", Rendered: true,
+		}
+		native := root
+		native.TabID = "transcript"
+		native.NativeRootAgentID = root.TabID
+		native.Position = "a1"
+		native.Rendered = false
+
+		require.NoError(t, index.UpsertOwned(ctx, native))
+		snapshot := store.ListOwnedTabsByWorkspaceParams{UserID: owner, WorkspaceID: workspace}
+		owned, err := index.ListOwnedTabsByWorkspace(ctx, snapshot)
+		require.NoError(t, err)
+		require.Len(t, owned, 1)
+		assert.Equal(t, root.TabID, owned[0].NativeRootAgentID)
+		assert.Empty(t, renderedTabIDs(t, st, owner, workspace))
+
+		native.Rendered = true
+		require.NoError(t, index.BulkUpsert(ctx, []store.UpsertTabParams{root, native}))
+		owned, err = index.ListOwnedTabsByWorkspace(ctx, snapshot)
+		require.NoError(t, err)
+		assert.Equal(t, []store.OwnedTabRef{
+			{WorkerID: worker.ID, TabType: root.TabType, TabID: root.TabID},
+			{WorkerID: worker.ID, TabType: native.TabType, TabID: native.TabID, NativeRootAgentID: root.TabID},
+		}, owned)
+		assert.ElementsMatch(t, []string{root.TabID, native.TabID}, renderedTabIDs(t, st, owner, workspace))
+	})
+
 	t.Run("owned worker rows include authoritative archive state", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "tabidx-archive-state")

@@ -665,7 +665,7 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
     void opsSubmitter.restoreOutbox()
     setCRDTBridge({
       workspaceId: () => opts.getWorkspaceId(),
-      commit: batch => opsSubmitter.enqueueAndWait(batch),
+      commit: (batch, options) => opsSubmitter.enqueueAndWait(batch, options),
       confirmedState: () => {
         pendingVersion()
         return mgr.state.confirmedState

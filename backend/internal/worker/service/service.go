@@ -318,6 +318,10 @@ type Service struct {
 	reviewedPushSelections    reviewedPushSelections
 	// Tests can pin a loopback server CA independently of source Git config.
 	reviewedPushCAFile string
+	// Tests can synchronize the native invocation or supply its result.
+	beforeReviewedPushLaunch           func()
+	reviewedWorktreeRemoveRun          func(context.Context, gitutil.Repository, string) error
+	beforeReviewedTrackingRetirementFn func()
 	// archiveTabLocks serializes one tab's whole archive lifecycle -- the flag
 	// write AND the process teardown or resume that follows it -- keyed by tab.
 	//

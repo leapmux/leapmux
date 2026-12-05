@@ -390,12 +390,12 @@ func (*fakeJournal) ConfirmArtifactViewerClose(context.Context, string, string, 
 	return crdt.ErrArtifactViewerDenied
 }
 
-func (f *fakeJournal) LookupOwnedTabWorker(_ context.Context, _, tabID string) (string, error) {
+func (f *fakeJournal) LookupOwnedTabIdentity(_ context.Context, _, tabID string) (crdt.TabRef, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	row, ok := f.indexRows[tabID]
 	if !ok {
-		return "", crdt.ErrNotFound
+		return crdt.TabRef{}, "", crdt.ErrNotFound
 	}
-	return row.WorkerID, nil
+	return crdt.TabRef{TabID: row.TabID, TabType: row.TabType}, row.WorkerID, nil
 }

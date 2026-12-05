@@ -1,11 +1,17 @@
 import type { Component } from 'solid-js'
+import type { TabCreationOrigin } from './useTabCreation'
 import type { FileOpenSource, Tab } from '~/stores/tab.types'
-import { createSignal, Show } from 'solid-js'
+import { createMemo, createSignal, Show, untrack } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
+import { LabeledField } from '~/components/common/LabeledField'
 import { PillGroup } from '~/components/common/PillGroup'
-import { isAbsolute, resolvePath } from '~/lib/paths'
+import { WorkerSelector } from '~/components/shell/WorkerSelector'
+import { createWorkerDialogContext } from '~/hooks/createWorkerDialogContext'
+import { formatErrorMessage } from '~/lib/errors'
+import { flavorFromOs, isAbsolute, parentDirectory, resolvePath } from '~/lib/paths'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
 
 export const SetTabParentDialog: Component<{
@@ -66,19 +72,10 @@ const fileViews = [
 
 export const NewChildTabDialog: Component<{
   parent: Tab
-  onOpen: (kind: NewChildKind, path: string, fileView: FileOpenSource) => void
+  onOpen: (kind: NewChildKind) => void
   onCancel: () => void
 }> = (props) => {
   const [kind, setKind] = createSignal<NewChildKind>('agent')
-  const [path, setPath] = createSignal('')
-  const [fileView, setFileView] = createSignal<(typeof fileViews)[number]['key']>('all')
-  const absolutePath = () => {
-    const entered = path().trim()
-    return entered
-      ? resolvePath(props.parent.workingDir ?? '', entered)
-      : ''
-  }
-  const fileReady = () => isAbsolute(absolutePath())
   return (
     <Dialog title="New child tab" onClose={props.onCancel}>
       <p>
@@ -86,29 +83,27 @@ export const NewChildTabDialog: Component<{
         {tabDisplayLabel(props.parent)}
       </p>
       <PillGroup label="Tab type" options={kinds} selectedKey={kind()} onSelect={setKind} />
-      <Show when={kind() === 'file'}>
-        <label>
-          File path
-          <input value={path()} onInput={event => setPath(event.currentTarget.value)} />
-        </label>
-        <Show when={path().trim() && !fileReady()}>
-          <p role="status">Enter an absolute path or wait for the parent tab’s working directory.</p>
-        </Show>
-        <PillGroup label="File view" options={fileViews} selectedKey={fileView()} onSelect={setFileView} />
-      </Show>
       <footer class={actionsFooter}>
         <button type="button" onClick={() => props.onCancel()}>Cancel</button>
-        <button type="button" disabled={kind() === 'file' && !fileReady()} onClick={() => props.onOpen(kind(), absolutePath(), fileView())}>Continue</button>
+        <button type="button" onClick={() => props.onOpen(kind())}>Continue</button>
       </footer>
     </Dialog>
   )
 }
 
+type FileView = (typeof fileViews)[number]['key']
+export type FileOpenObserver = Pick<TabCreationOrigin, 'onParentInvalid' | 'onError' | 'onObserved' | 'viewIdentity' | 'parentTabId'>
+
 export const OpenChildFileDialog: Component<{
   path: string
+  openSource?: FileOpenSource | undefined
+  workerId: string
+  workingDir: string
   tabs: () => readonly Tab[]
   defaultParentId?: string | undefined
-  onOpen: (parentId: string) => void
+  unresolved: () => boolean
+  onOpen: (path: string, mode: FileOpenSource, workerId: string, workingDir: string, observer: FileOpenObserver) => Promise<boolean>
+  onRetry: (observer: FileOpenObserver) => Promise<boolean>
   onCancel: () => void
 }> = (props) => {
   const draft = createTabParentDraft(() => ({
@@ -116,13 +111,66 @@ export const OpenChildFileDialog: Component<{
     defaultParentId: props.defaultParentId,
     tabs: props.tabs,
   }))
+  const [error, setError] = createSignal('')
+  const [pending, setPending] = createSignal(false)
+  const worker = createWorkerDialogContext({
+    preselectedWorkerId: untrack(() => props.workerId),
+    onError: setError,
+  })
+  const [path, setPath] = createSignal(untrack(() => props.path))
+  const [mode, setMode] = createSignal<FileView>(untrack(() => props.openSource === 'unstaged'
+    ? 'changed'
+    : props.openSource ?? 'all'))
+  const flavor = createMemo(() => flavorFromOs(workerInfoStore.getOs(worker.workerId())))
+  const base = () => worker.workerId() === props.workerId
+    ? props.workingDir
+    : worker.getHomeDir()
+  const file = () => resolvePath(base(), path().trim(), flavor())
+  const canSubmit = () => !pending() && (props.unresolved()
+    || Boolean(worker.workerId() && path().trim() && isAbsolute(file(), flavor()) && !draft.issue()))
+  const submit = async () => {
+    if (!canSubmit())
+      return
+    setPending(true)
+    setError('')
+    const observer: FileOpenObserver = {
+      onParentInvalid: draft.invalidate,
+      onError: cause => setError(formatErrorMessage(cause, 'Cannot open the file.')),
+    }
+    try {
+      if (props.unresolved()) {
+        await props.onRetry(observer)
+      }
+      else {
+        await props.onOpen(file(), mode(), worker.workerId(), base() || parentDirectory(file(), flavor()), {
+          ...observer,
+          parentTabId: draft.parentTabId(),
+        })
+      }
+    }
+    finally {
+      setPending(false)
+    }
+  }
+  const locked = () => pending() || props.unresolved()
   return (
-    <Dialog title="Open file as child" onClose={props.onCancel}>
-      <p>{props.path}</p>
-      <TabParentPicker draft={draft} hidePlacement />
+    <Dialog title="Open file" onClose={props.onCancel} busy={pending()}>
+      <TabParentPicker draft={draft} disabled={locked()} />
+      <fieldset disabled={locked()}>
+        <WorkerSelector state={worker} />
+      </fieldset>
+      <LabeledField label="File">
+        <input aria-label="File" value={path()} disabled={locked()} onInput={event => setPath(event.currentTarget.value)} />
+      </LabeledField>
+      <PillGroup label="View" options={fileViews} selectedKey={mode()} disabled={locked()} onSelect={setMode} />
+      <Show when={error()}>{message => <p role="alert">{message()}</p>}</Show>
       <footer class={actionsFooter}>
-        <button type="button" onClick={() => props.onCancel()}>Cancel</button>
-        <button type="button" disabled={Boolean(draft.issue())} onClick={() => props.onOpen(draft.selected())}>Open file</button>
+        <button type="button" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
+        <button type="button" disabled={!canSubmit()} onClick={() => void submit()}>
+          {props.unresolved()
+            ? 'Check original request'
+            : 'Open file'}
+        </button>
       </footer>
     </Dialog>
   )

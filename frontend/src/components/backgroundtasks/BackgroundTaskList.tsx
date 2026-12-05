@@ -24,7 +24,7 @@ import * as statusDotStyles from '~/styles/statusDot.css'
 import * as styles from './BackgroundTaskList.css'
 
 interface BackgroundTaskListProps {
-  tasks: BackgroundTaskItem[]
+  tasks: BackgroundTaskDisplayItem[]
   /** Which kind the host's selected tab shows. */
   kind: BackgroundTaskKindFilter
   /** The host supplies the empty message for its selected kind. */
@@ -34,6 +34,7 @@ interface BackgroundTaskListProps {
    * Show the failure message because an empty registry normally hides the section.
    */
   loadFailed?: boolean
+  onOpenChildTab?: (tabId: string) => void
   onOpenSubagent?: (item: BackgroundTaskItem) => void
 }
 
@@ -69,14 +70,16 @@ export function rowDomIdentity(key: string): string {
 
 // Cursor keys can contain newlines, so the browser cleans display text without changing the key.
 // The Worker already cleans titles. cleanName preserves that cleaned value.
-function rowTitle(item: BackgroundTaskItem): string {
+function rowTitle(item: BackgroundTaskDisplayItem): string {
   // Optional descriptions skip the cleaner when absent.
   const readable = (text: string | undefined): string => (text
     ? cleanName(text)
     : '')
   // A valid identity can contain only invisible bidirectional characters.
   // Use the workspace's Untitled label when every cleaned candidate is empty.
-  return readable(item.title) || readable(item.description) || readable(item.rowKey) || 'Untitled'
+  return readable(item.title) || readable(item.displayType === 'child-tab'
+    ? undefined
+    : item.description) || readable(item.rowKey) || 'Untitled'
 }
 
 // Clean the group heading without changing the key that groups its rows.
@@ -90,8 +93,8 @@ function groupHeading(label: string): string {
 
 // Use monospace only when provider metadata identifies a verbatim command.
 // Claude shell titles prefer a description over the command, so the shell kind alone cannot decide.
-function titleClass(item: BackgroundTaskItem): string {
-  return item.titleIsCommand
+function titleClass(item: BackgroundTaskDisplayItem): string {
+  return item.displayType !== 'child-tab' && item.titleIsCommand
     ? `${styles.taskTitle} ${styles.taskTitleCommand}`
     : styles.taskTitle
 }
@@ -99,7 +102,9 @@ function titleClass(item: BackgroundTaskItem): string {
 // The second line must not repeat the first. Claude can supply the same command for both lines.
 // Clean raw activity and description text before comparison, including bidirectional controls and repeated interior spaces.
 // Compare that value with the caller's already-cleaned title. Trimming alone cannot normalize interior spaces.
-function secondary(item: BackgroundTaskItem, title: string): string {
+function secondary(item: BackgroundTaskDisplayItem, title: string): string {
+  if (item.displayType === 'child-tab')
+    return ''
   const raw = isOpenBackgroundTaskStatus(item.status)
     ? item.activity || item.description || ''
     : backgroundTaskEndLabel(item.status)
@@ -113,15 +118,15 @@ function secondary(item: BackgroundTaskItem, title: string): string {
 
 // Explain a final status whose label omits the cause, such as an interrupted process after a restart.
 // Return an empty string for an absent detail because ClippedText uses that convention.
-function secondaryTooltip(item: BackgroundTaskItem): string {
-  if (isOpenBackgroundTaskStatus(item.status))
+function secondaryTooltip(item: BackgroundTaskDisplayItem): string {
+  if (item.displayType === 'child-tab' || isOpenBackgroundTaskStatus(item.status))
     return ''
   return backgroundTaskEndTooltip(item.status) ?? ''
 }
 
 /** Select the status color and shape. */
 function childTabState(item: BackgroundTaskDisplayItem): string | undefined {
-  return 'childState' in item
+  return item.displayType === 'child-tab'
     ? item.childState
     : undefined
 }
@@ -148,11 +153,11 @@ function statusDotClass(status: BackgroundTaskItem['status']): string {
 }
 
 /**
- * BackgroundTaskList renders registry rows for the selected kind.
+ * BackgroundTaskList renders background tasks and ordinary agent children for the selected kind.
  * It sorts active rows before paused rows and groups workflow phases.
  * Each row contains a kind icon, a title, a status dot, and an optional second line.
  * Each clipped line exposes its full text on hover.
- * Subagent and linked workflow rows open transcripts. Shell rows and unlinked workflows remain static.
+ * Ordinary agent children open their tab. Native subagents and linked workflows open transcripts.
  * BackgroundTaskPanel owns the tabs and root. This component preserves row identity across broadcasts.
  */
 export const BackgroundTaskList: Component<BackgroundTaskListProps> = (props) => {
@@ -181,11 +186,13 @@ export const BackgroundTaskList: Component<BackgroundTaskListProps> = (props) =>
    * Replacing the status element would close its tooltip and restart its pulse after each progress update.
    * The store's setReconciled also preserves row identity, so For retains these elements across broadcasts.
    */
-  const rowBody = (item: BackgroundTaskItem): JSX.Element => {
+  const rowBody = (item: BackgroundTaskDisplayItem): JSX.Element => {
     // The title and repeat-text guard share one cleaned value per update.
     const title = createMemo(() => rowTitle(item))
     const secondaryText = createMemo(() => secondary(item, title()))
     const activityOnly = () => {
+      if (item.displayType === 'child-tab')
+        return false
       const role = BACKGROUND_TASK_ROLE_CAPABILITIES[item.role]
       return role?.canonicalChildActivity === true && !role.countsAsTask
     }
@@ -253,7 +260,7 @@ export const BackgroundTaskList: Component<BackgroundTaskListProps> = (props) =>
   // Attribute getters let Solid update a retained row after its fields change.
   // This includes exact task identity, status, and a child ID that arrives after the row.
   // taskRowStatic removes the pointer cursor while the row cannot open a transcript.
-  const rowAttrs = (item: BackgroundTaskItem, clickable?: () => boolean) => ({
+  const rowAttrs = (item: BackgroundTaskDisplayItem, clickable?: () => boolean) => ({
     'class': styles.taskRow,
     get 'classList'() {
       return {
@@ -268,15 +275,35 @@ export const BackgroundTaskList: Component<BackgroundTaskListProps> = (props) =>
     get 'data-task-id'() { return rowDomIdentity(item.rowKey) },
     get 'data-status'() { return item.status },
     get 'data-kind'() { return item.kind },
-    get 'data-role'() { return item.role },
-    get 'data-child-agent-id'() { return item.childAgentId ?? '' },
+    get 'data-role'() {
+      return item.displayType === 'child-tab'
+        ? undefined
+        : item.role
+    },
+    get 'data-child-agent-id'() {
+      return item.displayType === 'child-tab'
+        ? undefined
+        : (item.childAgentId ?? '')
+    },
+    get 'data-child-tab-id'() {
+      return item.displayType === 'child-tab'
+        ? item.childTabId
+        : undefined
+    },
   })
 
-  const renderRow = (item: BackgroundTaskItem): JSX.Element => {
-    const clickable = () => opensSubagentTranscript(item) && !!props.onOpenSubagent
-    // Subagent rows reserve their button while the child starts. A workflow
-    // becomes a button when its actual child transcript becomes available.
-    const openable = () => clickable() || (item.kind === 'subagent' && !!props.onOpenSubagent)
+  const renderRow = (item: BackgroundTaskDisplayItem): JSX.Element => {
+    const clickable = () => item.displayType === 'child-tab'
+      ? !!props.onOpenChildTab
+      : opensSubagentTranscript(item) && !!props.onOpenSubagent
+    // Native subagent rows reserve a button while the transcript starts.
+    const openable = () => clickable() || (item.displayType !== 'child-tab' && item.kind === 'subagent' && !!props.onOpenSubagent)
+    const open = () => {
+      if (item.displayType === 'child-tab')
+        props.onOpenChildTab?.(item.childTabId)
+      else if (opensSubagentTranscript(item))
+        props.onOpenSubagent?.(item)
+    }
     return (
       <Show when={openable()} fallback={<div {...rowAttrs(item)}>{rowBody(item)}</div>}>
         <button
@@ -287,7 +314,7 @@ export const BackgroundTaskList: Component<BackgroundTaskListProps> = (props) =>
           aria-disabled={clickable()
             ? undefined
             : 'true'}
-          onClick={() => clickable() && props.onOpenSubagent?.(item)}
+          onClick={open}
         >
           {rowBody(item)}
         </button>

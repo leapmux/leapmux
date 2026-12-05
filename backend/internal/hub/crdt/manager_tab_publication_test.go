@@ -280,6 +280,14 @@ func TestCancelTabPublication_PreservesTabOnMismatchAndStorageFailure(t *testing
 	response, err := manager.PublishTab(t.Context(), "worker", request, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response.GetPublished())
+	for _, edge := range [][2]string{{"child", "protected"}, {"grandchild", "child"}} {
+		child := publicationRequest(edge[0])
+		child.Creation.Placement.ParentTabId = edge[1]
+		child.InitiatingAuthority = &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}}
+		placed, err := manager.PublishTab(t.Context(), "surviving-worker", child, func(context.Context, ...string) (bool, error) { return true, nil })
+		require.NoError(t, err)
+		require.Equal(t, edge[1], placed.GetPublished().GetParentTabId())
+	}
 	changed := proto.CloneOf(request)
 	changed.Creation.Placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_FIRST
 	_, err = manager.CancelTabPublication(t.Context(), "worker", changed, lostResourceMode)
@@ -301,7 +309,18 @@ func TestCancelTabPublication_PreservesTabOnMismatchAndStorageFailure(t *testing
 	outcome, err := manager.CancelTabPublication(t.Context(), "worker", request, lostResourceMode)
 	require.NoError(t, err)
 	require.Equal(t, leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, outcome)
-	assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "protected")
+	remaining := manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
+	assert.NotContains(t, remaining, "protected")
+	require.NotNil(t, remaining["child"])
+	require.NotNil(t, remaining["grandchild"])
+	assert.Empty(t, remaining["child"].GetParentTabId().GetValue())
+	assert.Equal(t, "child", remaining["grandchild"].GetParentTabId().GetValue())
+	journal.mu.Lock()
+	defer journal.mu.Unlock()
+	assert.NotContains(t, journal.indexRows, "protected")
+	assert.Equal(t, "surviving-worker", journal.indexRows["child"].WorkerID)
+	assert.Empty(t, journal.indexRows["child"].ParentTabID)
+	assert.Equal(t, "child", journal.indexRows["grandchild"].ParentTabID)
 }
 
 func TestResolveTabPublication_PreservesReceiptAfterClose(t *testing.T) {
@@ -503,4 +522,121 @@ func TestInventoryDetachesSurvivingChildAndClosesNativeTranscript(t *testing.T) 
 	require.Empty(t, state.GetTabs()["ordinary-child"].GetParentTabId().GetValue())
 	_, err = manager.PlaceNativeAgentTab(t.Context(), "worker", viewRequest, allowReach)
 	require.Error(t, err)
+}
+
+func TestStructuralTabCloseRejectsOverlappingEmptyTargets(t *testing.T) {
+	t.Parallel()
+	for _, outerFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("outer_first_%t", outerFirst), func(t *testing.T) {
+			manager, journal, _ := runManager(t, "user-1", allowAll{}, 1000)
+			seedRootInternal(t, manager, "ws", "root")
+			manager.SeedStateForTest(func(state *leapmuxv1.UserCrdtState) {
+				grid := state.Nodes["root"]
+				grid.Kind = &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_GRID}
+				grid.Rows = &leapmuxv1.LWWUint32{Value: 1}
+				grid.Cols = &leapmuxv1.LWWUint32{Value: 1}
+				grid.RowRatios = &leapmuxv1.LWWDoubles{Value: &leapmuxv1.DoubleList{Values: crdt.EqualRatios(1)}}
+				grid.ColRatios = &leapmuxv1.LWWDoubles{Value: &leapmuxv1.DoubleList{Values: crdt.EqualRatios(1)}}
+				state.Nodes["tile"] = &leapmuxv1.NodeRecord{
+					NodeId: "tile", ParentId: "root",
+					Kind:     &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF},
+					Position: &leapmuxv1.LWWString{Value: "0,0"},
+				}
+			})
+			pre := manager.Materialized(crdt.SubscriberFilter{})
+			_, before, err := journal.LoadState(t.Context(), "user-1")
+			require.NoError(t, err)
+			plans := []*leapmuxv1.StructuralTabClosePlan{
+				{Target: &leapmuxv1.StructuralTabClosePlan_NodeId{NodeId: "root"}},
+				{Target: &leapmuxv1.StructuralTabClosePlan_NodeId{NodeId: "tile"}},
+			}
+			if !outerFirst {
+				slices.Reverse(plans)
+			}
+			batch := &leapmuxv1.OpBatch{
+				BatchId: "overlapping-empty-targets", Epoch: pre.GetCurrentEpoch(), StructuralTabClosePlans: plans,
+				Ops: []*leapmuxv1.CrdtOp{
+					{Body: &leapmuxv1.CrdtOp_SetNodeRegister{SetNodeRegister: &leapmuxv1.SetNodeRegisterOp{
+						NodeId: "tile", Field: &leapmuxv1.SetNodeRegisterOp_Position{Position: "0,0"},
+					}}},
+				},
+			}
+			results, err := manager.Submit(t.Context(), crdt.SubmitInput{
+				PrincipalID: "user-1", OriginClient: "browser", Batches: []*leapmuxv1.OpBatch{batch},
+			})
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			require.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_SUBTREE_CHANGED, results[0].GetRejected().GetReason())
+			assert.True(t, proto.Equal(pre, manager.Materialized(crdt.SubscriberFilter{})))
+			_, after, err := journal.LoadState(t.Context(), "user-1")
+			require.NoError(t, err)
+			assert.Len(t, after, len(before))
+		})
+	}
+}
+
+func TestNativeTabPlacementPreservesLineageThroughCompaction(t *testing.T) {
+	t.Parallel()
+	for _, otherWorker := range []bool{false, true} {
+		t.Run(fmt.Sprintf("other_worker_%t", otherWorker), func(t *testing.T) {
+			manager, journal, _ := runManager(t, "user-1", allowAll{}, 1000)
+			seedRootInternal(t, manager, "ws", "root")
+			targetWorker := "worker"
+			if otherWorker {
+				targetWorker = "other-worker"
+			}
+			root, err := manager.PublishTab(t.Context(), "worker", publicationRequest("native-root"), nil)
+			require.NoError(t, err)
+			require.NotNil(t, root.GetPublished())
+			other, err := manager.PublishTab(t.Context(), targetWorker, publicationRequest("other-root"), nil)
+			require.NoError(t, err)
+			require.NotNil(t, other.GetPublished())
+			request := &leapmuxv1.PlaceNativeAgentTabRequest{
+				Creation: publicationRequest("native-view").GetCreation(), RootAgentId: "native-root",
+				InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}},
+			}
+			reach := func(context.Context, ...string) (bool, error) { return true, nil }
+			view, err := manager.PlaceNativeAgentTab(t.Context(), "worker", request, reach)
+			require.NoError(t, err)
+			closed, err := manager.Submit(t.Context(), crdt.SubmitInput{
+				PrincipalID: "user-1", OriginClient: "browser",
+				Batches: []*leapmuxv1.OpBatch{{BatchId: "close-native-view", Epoch: 1, Ops: []*leapmuxv1.CrdtOp{
+					{Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: view.GetTab()}}},
+				}}},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, closed[0].GetCommitted())
+			manager.TickHousekeeping(t.Context())
+			persisted, _, err := journal.LoadState(t.Context(), "user-1")
+			require.NoError(t, err)
+			require.Zero(t, crdt.HLCCmp(closed[0].GetCommitted().GetMaxHlc(), persisted.GetCompactionWatermark()))
+
+			conflict := proto.CloneOf(request)
+			conflict.RootAgentId = "other-root"
+			_, err = manager.PlaceNativeAgentTab(t.Context(), targetWorker, conflict, reach)
+			require.Error(t, err, "a different root cannot claim a closed transcript after compaction")
+
+			ordinary := publicationRequest(view.GetTab().GetTabId())
+			collision, err := manager.PublishTab(t.Context(), targetWorker, ordinary, nil)
+			require.NoError(t, err)
+			require.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, collision.GetRejected().GetReason())
+			retry, err := manager.PublishTab(t.Context(), targetWorker, ordinary, nil)
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(collision, retry))
+			_, err = journal.LookupTabPublicationByTabID(t.Context(), "user-1", ordinary.GetCreation().GetTabId())
+			assert.ErrorIs(t, err, crdt.ErrNotFound)
+
+			reopened, err := manager.PlaceNativeAgentTab(t.Context(), "worker", request, reach)
+			require.NoError(t, err)
+			require.Equal(t, view.GetTab().GetTabId(), reopened.GetTab().GetTabId())
+			canonical := manager.Materialized(crdt.SubscriberFilter{}).GetTabs()[view.GetTab().GetTabId()]
+			require.Equal(t, "native-root", canonical.GetNativeRootAgentId().GetValue())
+			retry, err = manager.PublishTab(t.Context(), targetWorker, ordinary, nil)
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(collision, retry))
+			alreadyHosted, err := manager.PlaceNativeAgentTab(t.Context(), "worker", request, reach)
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(reopened, alreadyHosted))
+		})
+	}
 }

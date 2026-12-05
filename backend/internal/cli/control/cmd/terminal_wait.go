@@ -158,6 +158,7 @@ const (
 
 // terminalWaitSpec states one wait for a terminal.
 type terminalWaitSpec struct {
+	openParentTabID *string
 	// mode selects whether the wait checks for matching text, shell exit, or a
 	// visible screen change.
 	mode terminalWaitMode
@@ -289,8 +290,9 @@ const terminalStatusUnknown = "unknown"
 
 // terminalWaitResult is the result of `terminal wait`.
 type terminalWaitResult struct {
-	ID        string `json:"id"`
-	RequestID string `json:"request_id,omitempty"`
+	ParentTabID *string `json:"parent_tab_id,omitempty"`
+	ID          string  `json:"id"`
+	RequestID   string  `json:"request_id,omitempty"`
 	// Status is the last status of the shell that the wait observed: a token
 	// of TerminalStatus, such as "ready" or "exited", or "unknown".
 	Status string `json:"status"`
@@ -508,6 +510,7 @@ func waitTerminalWithInfo(inv *cli.Invocation, s *session, t tabTarget, info *le
 	if err != nil {
 		return nil, err
 	}
+	result.ParentTabID = spec.openParentTabID
 	if outcome != terminalWaitHeld {
 		return nil, terminalWaitEnded(inv.Printer, result, outcome, spec)
 	}

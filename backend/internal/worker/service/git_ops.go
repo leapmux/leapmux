@@ -500,8 +500,7 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, caller channel.Ca
 	sendProtoResponse(sender, &leapmuxv1.RemoveGitWorktreeResponse{})
 }
 
-// countLiveTabsInWorktree mirrors hasOtherLiveWorktreeTab's fail-closed
-// physical prefix containment across both workingDir and linkDir.
+// countLiveTabsInWorktree checks canonical directory containment for legacy removal.
 func (svc *Service) countLiveTabsInWorktree(ctx context.Context, canonicalTop string) (int, error) {
 	if svc.Queries == nil {
 		return 0, nil
@@ -514,21 +513,20 @@ func (svc *Service) countLiveTabsInWorktree(ctx context.Context, canonicalTop st
 	if err != nil {
 		return 0, err
 	}
-	dirs := make([]string, 0, len(tabs)*2)
+	count := 0
 	for _, tab := range tabs {
 		if tab.err != nil {
 			return 0, tab.err
 		}
-		dirs = append(dirs, tab.workingDir, tab.linkDir)
-	}
-	matches, err := matchPhysicalWorktreeReferences(ctx, top, dirs)
-	if err != nil {
-		return 0, err
-	}
-	count := 0
-	for _, tab := range tabs {
-		if matches[tab.workingDir] || matches[tab.linkDir] {
-			count++
+		for _, dir := range []string{tab.workingDir, tab.linkDir} {
+			candidate, err := worktreeDirectoryCandidate(dir, top)
+			if err != nil {
+				return 0, err
+			}
+			if candidate != "" {
+				count++
+				break
+			}
 		}
 	}
 	return count, nil

@@ -50,7 +50,8 @@ type creationFlight struct {
 }
 
 // tabCreationCoordinator owns admitted creation until a definite result or shutdown.
-// Its key locks protect persistence and startup handoff, never Hub requests.
+// Its key locks protect persistence and startup handoff. Close admission also
+// holds the lock while it verifies proof for the exact attempt.
 type tabCreationCoordinator struct {
 	svc             *Service
 	ctx             context.Context
@@ -343,13 +344,22 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 		if publishErr == nil && response.GetOutcome() != nil {
 			unlock := c.lock(op.key())
 			if rejected := response.GetRejected(); rejected != nil {
-				changed, rejectErr := svc.rejectTabCreation(c.ctx, row, rejected.GetMessage())
+				payload, marshalErr := proto.Marshal(response)
+				if marshalErr != nil {
+					unlock()
+					return nil, marshalErr
+				}
+				message := fmt.Sprintf("the Hub rejected tab creation: %s", rejected.GetMessage())
+				changed, rejectErr := svc.rejectTabCreation(c.ctx, row, message, payload)
 				unlock()
 				if rejectErr == nil {
 					if changed == 0 {
 						return nil, &creationAbortedError{message: "tab creation was canceled"}
 					}
-					return nil, &creationAbortedError{message: fmt.Sprintf("the Hub rejected tab creation: %s", rejected.GetMessage())}
+					// The exact rejected receipt fences this attempt. Independent
+					// recovery joins startup after this flight releases its claim.
+					svc.TriggerTabCreationRecovery()
+					return nil, &creationAbortedError{message: message}
 				}
 			} else if published := response.GetPublished(); published != nil {
 				present, err := op.resourcePresent(c.ctx, svc.Queries)
@@ -410,18 +420,17 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 
 // rejectTabCreation runs under the creation lock. Artifact rejection records
 // the definitive Hub result and removes the unpublished viewer in one commit.
-func (svc *Service) rejectTabCreation(ctx context.Context, row db.TabCreation, message string) (int64, error) {
+func (svc *Service) rejectTabCreation(ctx context.Context, row db.TabCreation, message string, payload []byte) (int64, error) {
+	kind := leapmuxv1.TabType(row.TabType)
+	if kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		return svc.Queries.SaveTabCreationRejection(ctx, db.SaveTabCreationRejectionParams{
+			State: creationRejected, FailureMessage: message, PublicationResult: payload,
+			UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending,
+		})
+	}
 	params := db.RejectTabCreationParams{
 		State: creationRejected, FailureMessage: message, UserID: row.UserID,
 		WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending,
-	}
-	kind := leapmuxv1.TabType(row.TabType)
-	if kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-		changed, err := svc.Queries.RejectTabCreation(ctx, params)
-		if err == nil && changed == 1 {
-			svc.closeTabForConvergence(kind, row.UserID, row.TabID, dropWorktreeLink)
-		}
-		return changed, err
 	}
 
 	tx, err := svc.DB.BeginTx(ctx, nil)

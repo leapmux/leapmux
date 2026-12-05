@@ -389,9 +389,13 @@ func (d *openWaitDispatcher) DispatchWith(ctx context.Context, caller channel.Ca
 }
 
 func TestTerminalOpenOverIPC_WaitForTextHappyPath(t *testing.T) {
+	parentID := fullTestID("wait-parent")
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(parentID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).st
+	state.Tabs[parentID].ParentTabId = &leapmuxv1.LWWString{}
 	hub := &recordingHub{
 		workers:      workerRows("worker-A"),
-		materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
+		materialized: state,
 	}
 	disp := &openWaitDispatcher{}
 	startSpawnIPC(t, hub, disp)
@@ -399,6 +403,7 @@ func TestTerminalOpenOverIPC_WaitForTextHappyPath(t *testing.T) {
 	o := runControl(t, "terminal", "open",
 		"--workspace", "ws-1",
 		"--tile", "root-1",
+		"--parent", "id:"+parentID,
 		"--worker", "worker-A",
 		"--dir", "/src/app",
 		"--command", "echo READY",
@@ -407,6 +412,8 @@ func TestTerminalOpenOverIPC_WaitForTextHappyPath(t *testing.T) {
 	data := o.Data(t)
 	opened := requireOpenTerminalRequest(t, disp.open.recorded())
 	assert.Equal(t, opened.GetCreation().GetTabId(), data["id"])
+	assert.Equal(t, parentID, data["parent_tab_id"])
+	assert.Equal(t, parentID, opened.GetCreation().GetPlacement().GetParentTabId())
 	assert.Equal(t, true, data["reached"])
 	assert.Equal(t, "ready", data["status"])
 	assert.Equal(t, "$ server READY", data["line"])

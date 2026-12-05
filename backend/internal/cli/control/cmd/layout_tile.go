@@ -194,6 +194,7 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 	// unless --allow-self. Skipped for --with-tabs=move because that path
 	// migrates the tab's tile_id before tombstoning its old tile, so
 	// the tab (and its PTY) survive.
+	var review bulkTabCloseReview
 	if policy != withTabsMove {
 		if err := guardLayoutClose("tile "+tileID, topology.all(), allowSelf); err != nil {
 			return nil, err
@@ -201,7 +202,7 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 		// Running work and dirty git checkouts, for the same reason and in the
 		// same place. Skipped for --with-tabs=move as well: migrating a tab
 		// keeps its agent, PTY, and worktree tabs alive.
-		if err := guardBulkCloseTabs(inv.Printer, cc, topology.ordinary, allowBusy); err != nil {
+		if review, err = guardBulkCloseTabs(inv.Printer, cc, topology.ordinary, allowBusy, false); err != nil {
 			return nil, err
 		}
 	}
@@ -256,7 +257,7 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 		}
 	} else {
 		var err error
-		cleanup, err = submitStructuralTabClose(cc, topology, ops)
+		cleanup, err = submitStructuralTabClose(cc, topology, ops, review.BusyOverride)
 		if err != nil {
 			return nil, err
 		}
@@ -275,10 +276,12 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 		// when tabs exist, so the zero counts above stand.
 	}
 	out.WorkerCleanup = cleanup
+	out.bulkTabCloseReview = review
 	return out, nil
 }
 
 type tileCloseResult struct {
+	bulkTabCloseReview
 	WorkerCleanup []*tabCloseResult `json:"worker_cleanup,omitempty"`
 	TileID        string            `json:"tile_id"`
 	TabsClosed    int               `json:"tabs_closed"`
@@ -300,6 +303,7 @@ type tileMakeGridResult struct {
 func (r tileMakeGridResult) QuietLines() []string { return []string{r.GridTileID} }
 
 type tileRemoveGridResult struct {
+	bulkTabCloseReview
 	WorkerCleanup []*tabCloseResult `json:"worker_cleanup,omitempty"`
 	GridTileID    string            `json:"grid_tile_id"`
 	TabsClosed    int               `json:"tabs_closed"`
@@ -766,11 +770,12 @@ func runTileRemoveGrid(inv *cli.Invocation) (any, error) {
 	// unless --allow-self. Skipped for --with-tabs=move because that path
 	// migrates every tab in the subtree onto the replacement leaf
 	// (or the root for a root grid), so the tab and its PTY survive.
+	var review bulkTabCloseReview
 	if policy != withTabsMove {
 		if err := guardLayoutClose("grid "+gridID, topology.all(), allowSelf); err != nil {
 			return nil, err
 		}
-		if err := guardBulkCloseTabs(inv.Printer, cc, topology.ordinary, allowBusy); err != nil {
+		if review, err = guardBulkCloseTabs(inv.Printer, cc, topology.ordinary, allowBusy, false); err != nil {
 			return nil, err
 		}
 	}
@@ -827,12 +832,13 @@ func runTileRemoveGrid(inv *cli.Invocation) (any, error) {
 		}
 	} else {
 		var err error
-		cleanup, err = submitStructuralTabClose(cc, topology, ops)
+		cleanup, err = submitStructuralTabClose(cc, topology, ops, review.BusyOverride)
 		if err != nil {
 			return nil, err
 		}
 	}
 	out.WorkerCleanup = cleanup
+	out.bulkTabCloseReview = review
 	return out, nil
 }
 

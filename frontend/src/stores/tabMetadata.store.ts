@@ -7,7 +7,7 @@ import type { StorageAccount } from '~/lib/browserStorage'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import { equals, isMessage } from '@bufbuild/protobuf'
-import { batch, createEffect, createMemo, getOwner, onCleanup } from 'solid-js'
+import { batch, createEffect, createMemo, getOwner, on, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { AgentStartupPromptSchema, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -181,6 +181,8 @@ export interface FileMeta {
    */
   filePath?: string | undefined
   fileOpenSource?: FileOpenSource | undefined
+  /** A Worker-verified working checkout. An empty string identifies a directory outside Git. */
+  fileCheckoutRoot?: string | undefined
   /**
    * Viewer controls store per-client overrides here. The join falls back to
    * the canonical creation preferences when this client has no override.
@@ -702,6 +704,23 @@ export function createTabMetadataStore() {
 }
 
 export type TabMetadataStore = ReturnType<typeof createTabMetadataStore>
+
+/** Retire a completion badge when the canonical placement makes its tab a child. */
+export function useClearChildCompletionNotifications(
+  confirmedState: () => UserCrdtState | null | undefined,
+  metadata: TabMetadataStore,
+): void {
+  createEffect(on(confirmedState, (state) => {
+    if (!state)
+      return
+    batch(() => {
+      for (const tab of Object.values(state.tabs)) {
+        if ((tab.parentTabId?.value || tab.nativeRootAgentId) && metadata.get(tab.tabId)?.hasCompletionNotification)
+          metadata.patchExisting(tab.tabId, { hasCompletionNotification: false })
+      }
+    })
+  }))
+}
 
 /**
  * Drop metadata rows for tabs the CRDT no longer has.

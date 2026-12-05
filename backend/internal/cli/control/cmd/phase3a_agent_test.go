@@ -265,48 +265,58 @@ func TestPhase3A_AgentGoalTodosTasksUsageAndOps(t *testing.T) {
 	assert.Contains(t, treeOut.Stdout, "(unopened)")
 }
 
-func TestPhase3A_AgentOpenTabSubmitsReviveTabOp(t *testing.T) {
-	wsID := fullTestID("ws-open")
-	tileID := fullTestID("tile-1")
-	subID := fullTestID("ag-child")
-	hub := &rpcHub{
-		answers: map[string]proto.Message{
-			leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure: &leapmuxv1.ListWorkspacesResponse{
-				Workspaces: []*leapmuxv1.Workspace{{Id: wsID, Title: "Main"}},
-			},
-			leapmuxv1connect.UserCRDTGetMaterializedProcedure: &leapmuxv1.GetMaterializedResponse{
-				State: &leapmuxv1.UserMaterialized{
-					Workspaces: map[string]*leapmuxv1.WorkspaceContentsRecord{wsID: {RootNodeId: tileID}},
-					Nodes: map[string]*leapmuxv1.NodeRecord{
-						tileID: {
-							NodeId: tileID,
-							Kind:   &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF},
-						},
-					},
-				},
-			},
-			leapmuxv1connect.UserCRDTSubmitOpsProcedure: &leapmuxv1.SubmitOpsResponse{
-				Results: []*leapmuxv1.BatchResult{{}},
-			},
-		},
+func TestPhase3A_AgentOpenTabUsesWorkerAuthorityForExistingTranscripts(t *testing.T) {
+	for _, stateName := range []string{"hosted", "closed", "retired root"} {
+		t.Run(stateName, func(t *testing.T) {
+			subID, rootID := fullTestID("ag-child"), fullTestID("ag-root")
+			state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+				workspace("ws-2", "root-2").leafNode("root-2", "", "m").
+				tabOnWorker(rootID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+				nativeTabOnWorker(subID, rootID, "root-2", "worker-A").st
+			if stateName != "hosted" {
+				state.Tabs[subID].TombstoneAt = &leapmuxv1.HLC{Physical: 1}
+			}
+			if stateName == "retired root" {
+				state.Tabs[rootID].TombstoneAt = &leapmuxv1.HLC{Physical: 2}
+			}
+			hub := &recordingHub{
+				materialized: state, workers: workerRows("worker-A"),
+				tabs:        []*leapmuxv1.WorkspaceTab{{Tab: identForTab(refForTab(state.Tabs[rootID])), WorkspaceId: "ws-1", TileId: "root-1", WorkerId: "worker-A"}},
+				onSubmitOps: tabCloseHub().onSubmitOps,
+			}
+			worker := &treeAgentDispatcher{
+				agents:            []*leapmuxv1.AgentInfo{{Id: rootID}, {Id: subID, ParentAgentId: rootID}},
+				nativeRootRetired: stateName == "retired root",
+			}
+			if stateName == "hosted" {
+				worker.nativeResult = &leapmuxv1.PublishedTab{
+					Tab: identForTab(refForTab(state.Tabs[subID])), WorkspaceId: "ws-2", TileId: "root-2", Position: "existing-position",
+				}
+			}
+			startSpawnIPC(t, hub, worker)
+			out := runControl(t, "agent", "open-tab", "id:"+subID, "--workspace", "id:ws-1")
+			switch stateName {
+			case "hosted":
+				data := out.Data(t)
+				assert.Equal(t, subID, data["id"])
+				assert.Equal(t, "ws-2", data["workspace_id"])
+				assert.Equal(t, "root-2", data["tile_id"])
+				assert.Equal(t, "existing-position", data["position"])
+			case "closed":
+				data := out.Data(t)
+				assert.Equal(t, subID, data["id"])
+				assert.Equal(t, "ws-1", data["workspace_id"])
+				assert.Equal(t, "root-1", data["tile_id"])
+			case "retired root":
+				assert.Contains(t, out.requireFailure(t, cli.CodeConflict).Message, "root agent is unavailable")
+			}
+			assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+			worker.mu.Lock()
+			defer worker.mu.Unlock()
+			require.Len(t, worker.nativeOpens, 1)
+			assert.Equal(t, subID, worker.nativeOpens[0].GetCreation().GetTabId())
+		})
 	}
-	worker := &phase3aWorker{
-		agents: []*leapmuxv1.AgentInfo{{Id: subID}},
-	}
-	startRPCIPC(t, hub, worker)
-	out := runControl(t, "agent", "open-tab", subID, "--workspace", wsID)
-	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
-	calls := hub.callsOf(leapmuxv1connect.UserCRDTSubmitOpsProcedure)
-	require.Len(t, calls, 1)
-	var req leapmuxv1.SubmitOpsRequest
-	require.NoError(t, proto.Unmarshal(calls[0].payload, &req))
-	require.Len(t, req.GetBatches(), 1)
-	ops := req.GetBatches()[0].GetOps()
-	require.Len(t, ops, 4)
-	assert.Equal(t, subID, ops[0].GetReviveTab().GetTab().GetTabId())
-	assert.Equal(t, tileID, ops[1].GetSetTabRegister().GetTileId())
-	assert.NotEmpty(t, ops[2].GetSetTabRegister().GetWorkerId())
-	assert.NotEmpty(t, ops[3].GetSetTabRegister().GetPosition())
 }
 
 func TestPhase3A_AgentOpenTabRefusesNonexistentSubagent(t *testing.T) {
@@ -335,5 +345,5 @@ func TestPhase3A_AgentOpenTabRefusesNonexistentSubagent(t *testing.T) {
 	startRPCIPC(t, hub, worker)
 	out := runControl(t, "agent", "open-tab", ghostID, "--workspace", wsID)
 	require.Equal(t, cli.ExitNotFound, out.Code, out.Stderr)
-	assert.Empty(t, hub.callsOf(leapmuxv1connect.UserCRDTSubmitOpsProcedure), "nonexistent subagent must not submit ReviveTabOp")
+	assert.Empty(t, hub.callsOf(leapmuxv1connect.UserCRDTSubmitOpsProcedure), "nonexistent subagent must not publish any layout change")
 }

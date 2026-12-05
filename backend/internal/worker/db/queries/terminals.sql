@@ -113,7 +113,17 @@ SELECT * FROM terminals WHERE id IN (sqlc.slice('ids')) AND closed_at IS NULL;
 -- canonical layout), so the lexicographic < is byte-exact. A raw time.Time bind
 -- here would compare in the driver's own layout and skip every same-day row
 -- until the date rolled over.
-DELETE FROM terminals WHERE rowid IN (SELECT t.rowid FROM terminals t WHERE t.closed_at < sqlc.arg(cutoff) LIMIT 1000);
+-- Keep the resource directory available to checkout review until teardown finishes.
+DELETE FROM terminals WHERE rowid IN (
+    SELECT t.rowid FROM terminals t
+    WHERE t.closed_at < sqlc.arg(cutoff)
+      AND NOT EXISTS (
+        SELECT 1 FROM tab_creations c
+        WHERE c.tab_id = t.id AND c.tab_type = sqlc.arg(tab_type)
+          AND (c.teardown_pending OR c.state = sqlc.arg(cancel_requested_state))
+      )
+    LIMIT 1000
+);
 
 -- name: SetTerminalStartupError :exec
 UPDATE terminals SET startup_error = ? WHERE id = ?;

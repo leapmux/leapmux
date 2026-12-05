@@ -124,6 +124,40 @@ describe('openSubagentTab', () => {
     expect(deps.focusTileId).toHaveBeenCalledWith('tile')
   })
 
+  it.each([false, true])('uses the hosted root for an unplaced native parent (revive %s)', async (revive) => {
+    const { deps, setChild } = harness(revive)
+    const originalLookup = deps.view.getAgentTab
+    const liveChild = () => originalLookup('child')
+    deps.view.getAgentTab = id => id === 'root'
+      ? {
+          ...agent('root'),
+          workerId: 'root-worker',
+        }
+      : id === 'child'
+        ? liveChild()
+        : id === 'unplaced'
+          ? {
+              ...agent(id),
+              tileId: '',
+            }
+          : undefined
+    vi.mocked(workerTab.openNativeAgentTab).mockResolvedValue(publication())
+    const nested = { ...row, rootAgentId: 'root', parentAgentId: 'unplaced' }
+    await expect(openSubagentTab(deps, nested)).resolves.toBe(revive ? 'revived' : 'opened')
+    expect(workerTab.openNativeAgentTab).toHaveBeenCalledWith('root-worker', {
+      creation: {
+        tabId: 'child',
+        placement: {
+          workspaceId: 'workspace',
+          destination: { case: 'tileId', value: 'tile' },
+          insertion: TabInsertion.AFTER,
+          relativeTabId: 'root',
+        },
+      },
+    })
+    setChild(agent('child'))
+  })
+
   it('keeps selection and metadata unchanged when the Worker refuses placement', async () => {
     const { deps } = harness()
     vi.mocked(workerTab.openNativeAgentTab).mockRejectedValue(new Error('The root has retired'))

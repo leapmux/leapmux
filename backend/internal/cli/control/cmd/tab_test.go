@@ -594,9 +594,8 @@ func TestDiscardRefusalMessage_EmptyReasonAllowsDiscard(t *testing.T) {
 }
 
 // closeDispatcher answers the worker-local inner RPCs `tab close` issues, and
-// records every method it was asked for. `inspect` is the InspectLastTabClose
-// verdict; every other method fails, so a test can prove which ones the command
-// reached.
+// records each method it receives. The same checkout supplies the batch
+// review and the legacy decision for the working directory.
 type closeDispatcher struct {
 	inspect *leapmuxv1.InspectLastTabCloseResponse
 	// agents and terminals specify the rows returned by the busy probes.
@@ -625,7 +624,12 @@ func (d *closeDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req 
 	case leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure:
 		reply = d.inspect
 	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
-		reply = &leapmuxv1.InspectTabsCloseResponse{}
+		var input leapmuxv1.InspectTabsCloseRequest
+		if err := proto.Unmarshal(req.GetPayload(), &input); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		reply = singleCheckoutInspectionFixture(d.inspect, input.GetTabs())
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		var input leapmuxv1.ListAgentsRequest
 		if err := proto.Unmarshal(req.GetPayload(), &input); err != nil {
@@ -686,6 +690,7 @@ func TestRunTabClose_BlockedDiscardRefusesBeforeTheTombstone(t *testing.T) {
 		ShouldPrompt:                 true,
 		Target:                       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
 		WorktreePath:                 "/tmp/wt",
+		WorkingDir:                   "/tmp/wt",
 		WorktreeRemovalBlockedReason: "This worktree is locked (held for review). Unlock it with `git worktree unlock` first.",
 	}}
 	hub := &recordingHub{
@@ -709,7 +714,7 @@ func TestRunTabClose_BlockedDiscardRefusesBeforeTheTombstone(t *testing.T) {
 
 	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure,
 		"the refusal must land BEFORE the CRDT tombstone, or the tab is destroyed and the refusal has nowhere to go")
-	assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure}, disp.called(),
+	assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure}, disp.called(),
 		"the command must stop after the inspect: no CloseTab, no worktree teardown")
 }
 
@@ -721,6 +726,7 @@ func TestRunTabClose_UnblockedDiscardProceedsToTheTombstone(t *testing.T) {
 		ShouldPrompt: true,
 		Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
 		WorktreePath: "/tmp/wt",
+		WorkingDir:   "/tmp/wt",
 	}}
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),
@@ -783,6 +789,7 @@ func TestRunTabClose_HubClientRunsTheCloseOverOneChannel(t *testing.T) {
 
 	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
 	assert.Equal(t, []string{
+		leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure,
 		leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure,
 		leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
 		leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
@@ -1307,7 +1314,7 @@ func TestRunTabClose_NestedDiscardRefusesBeforeTombstone(t *testing.T) {
 			_ = runControl(t, args...)
 			if discard {
 				assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
-				assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure}, disp.called())
+				assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure}, disp.called())
 			} else {
 				assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
 			}
@@ -1441,4 +1448,45 @@ func TestRunTabList_EmptyWorkspaceEncodesEmptyJSONArray(t *testing.T) {
 	tabs, ok := data["tabs"].([]any)
 	require.True(t, ok, "tabs must decode as a JSON array, not null")
 	assert.Empty(t, tabs)
+}
+
+func TestTabSetParent_AttachesAndDetachesTheSameTab(t *testing.T) {
+	child, parent := fullTestID("reparent-file"), fullTestID("reparent-terminal")
+	state := newStateBuilder().workspace("ws-1", "root-1").splitNode("root-1", "", "m").
+		leafNode("left", "root-1", "a").leafNode("right", "root-1", "b").
+		tabOnWorker(child, "left", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
+		tabOnWorker(parent, "right", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st
+	state.Tabs[child].ParentTabId = &leapmuxv1.LWWString{}
+	state.Tabs[parent].ParentTabId = &leapmuxv1.LWWString{}
+	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+	var mu sync.Mutex
+	var parents []string
+	hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !assert.Len(t, batch.GetOps(), 1) {
+			return nil, assert.AnError
+		}
+		op := batch.GetOps()[0].GetSetTabRegister()
+		parentField, ok := op.GetField().(*leapmuxv1.SetTabRegisterOp_ParentTabId)
+		if !assert.True(t, ok) {
+			return nil, assert.AnError
+		}
+		assert.Equal(t, child, op.GetTab().GetTabId())
+		parents = append(parents, parentField.ParentTabId)
+		state.Tabs[child].ParentTabId.Value = parentField.ParentTabId
+		return &leapmuxv1.BatchResult{}, nil
+	}
+	startSpawnIPC(t, hub, nil)
+	runControl(t, "tab", "set-parent", "id:"+child).requireFailure(t, cli.CodeUsage)
+	attached := runControl(t, "tab", "set-parent", "id:"+child, "id:"+parent).Data(t)
+	assert.Equal(t, child, attached["id"])
+	assert.Equal(t, parent, attached["parent_tab_id"])
+	detached := runControl(t, "tab", "set-parent", "id:"+child, "--top-level").Data(t)
+	assert.Equal(t, child, detached["id"])
+	assert.Equal(t, "", detached["parent_tab_id"])
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, []string{parent, ""}, parents)
+	assert.Equal(t, "left", state.Tabs[child].GetTileId().GetValue())
 }

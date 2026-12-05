@@ -601,6 +601,26 @@ func TestDetachedHEAD_ShowsShortSHA(t *testing.T) {
 	assert.NotEqual(t, "HEAD", resp.GetCurrentBranch())
 }
 
+func TestGetGitInfoSeparatesTheLinkedCheckoutFromItsRepository(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	repo := initRepo(t)
+	linked := createWorktreeForTest(t, svc, repo, "git-info-linked")
+	subdir := filepath.Join(linked.WorkingDir, "subdir")
+	require.NoError(t, os.Mkdir(subdir, 0o700))
+	for _, path := range []string{linked.WorkingDir, subdir} {
+		w := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, &leapmuxv1.GetGitInfoRequest{Path: path}, w)
+		require.Empty(t, w.errors)
+		require.Len(t, w.responses, 1)
+		var response leapmuxv1.GetGitInfoResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
+		require.True(t, response.GetIsWorktree())
+		require.Equal(t, pathutil.Canonicalize(repo), response.GetRepoRoot())
+		require.Equal(t, pathutil.Canonicalize(linked.WorkingDir), response.GetCheckoutRoot())
+	}
+}
+
 func TestQueryGitPathInfo_RegularRepo(t *testing.T) {
 	t.Parallel()
 
@@ -6184,8 +6204,7 @@ func TestEnsureTrackedWorktreeWith_RefusesConflictingRepositoryHints(t *testing.
 	firstID, err := svc.ensureTrackedWorktreeWith(context.Background(), wtDir, "", "", "")
 	require.NoError(t, err)
 
-	// Second call with bogus hints must return the same id and leave
-	// the row's fields unchanged.
+	// The second call refuses the mismatched repository and preserves the existing row.
 	_, err = svc.ensureTrackedWorktreeWith(context.Background(), wtDir, "/bogus", "/bogus/.git", "bogus-branch")
 	require.ErrorIs(t, err, errTrackedWorktreeRepository)
 

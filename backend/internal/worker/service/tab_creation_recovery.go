@@ -49,30 +49,61 @@ func decodeCreationRecoveryInputs(payload []byte) (creationRecoveryInputs, error
 	return inputs, nil
 }
 
-// ResolvePendingTabCreations runs before inventory uploads on usable identity.
-// The coordinator owns admitted publications after this caller disconnects.
+// PrepareTabInventory resolves exact publication and cancellation admission.
+// The Worker continues already admitted cleanup independently of the report.
+func (svc *Service) PrepareTabInventory(ctx context.Context) error {
+	return svc.resolvePendingTabCreations(ctx, false)
+}
+
+// ResolvePendingTabCreations also joins local cleanup during background recovery.
 func (svc *Service) ResolvePendingTabCreations(ctx context.Context) error {
+	return svc.resolvePendingTabCreations(ctx, true)
+}
+
+func (svc *Service) resolvePendingTabCreations(ctx context.Context, waitForCleanup bool) error {
 	validatedOwner, ownerOK := userid.OwnerFilter(svc.RegisteredBy())
 	if !ownerOK {
 		return errCreationOwnerMissing
 	}
-	rows, err := svc.Queries.ListPendingTabCreations(ctx, db.ListPendingTabCreationsParams{UserID: validatedOwner, WorkerID: svc.WorkerID, PendingState: creationPending, CancelRequestedState: creationCancelRequested, PublishedState: creationPublished, CanceledState: creationCanceled})
+	rows, err := svc.Queries.ListPendingTabCreations(ctx, db.ListPendingTabCreationsParams{UserID: validatedOwner, WorkerID: svc.WorkerID, PendingState: creationPending, CancelRequestedState: creationCancelRequested, PublishedState: creationPublished, CanceledState: creationCanceled, RejectedState: creationRejected})
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
-		if err := svc.resumeTabCreation(ctx, row); err != nil {
+	finishCancellation := func(row db.TabCreation) error {
+		if waitForCleanup {
+			_, err := svc.finishPendingCreationCancellation(ctx, row)
 			return err
 		}
-		if row.State == creationCancelRequested || row.State == creationCanceled {
+		if err := svc.admitCreationCancellation(ctx, row); err != nil {
+			return err
+		}
+		_, err := svc.startCreationCancellation(row)
+		return err
+	}
+	for _, row := range rows {
+		switch row.State {
+		case creationCancelRequested:
+			if err := finishCancellation(row); err != nil {
+				return err
+			}
 			continue
+		case creationCanceled, creationRejected:
+			if waitForCleanup {
+				if err := svc.resumeTabCreation(ctx, row); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if err := svc.resumeTabCreation(ctx, row); err != nil {
+			return err
 		}
 		current, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID})
 		if err != nil {
 			return err
 		}
 		if current.State == creationCancelRequested {
-			if _, err := svc.finishPendingCreationCancellation(ctx, current); err != nil {
+			if err := finishCancellation(current); err != nil {
 				return err
 			}
 		}
@@ -85,11 +116,8 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 	if !ok || !svc.RegisteredBy().Matches(row.UserID) {
 		return errors.New("pending tab creation has no matching Worker owner")
 	}
-	if row.State == creationCancelRequested {
-		if _, err := svc.finishPendingCreationCancellation(ctx, row); err != nil {
-			return err
-		}
-		return nil
+	if row.State == creationRejected {
+		return svc.drainRejectedTabCreation(ctx, row)
 	}
 	if row.State == creationCanceled {
 		if err := svc.cleanupCompletedCreationCancellation(ctx, row); err != nil {

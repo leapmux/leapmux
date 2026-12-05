@@ -10,8 +10,10 @@ import (
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -222,7 +224,7 @@ func TestCleanup_SweepsSameInstantBoundaries(t *testing.T) {
 	seedAgent("agent-at-cutoff", cutoffTime)
 	seedAgent("agent-live", cutoffTime.Add(time.Millisecond))
 
-	res, err := queries.DeleteClosedAgentsBefore(ctx, cutoff)
+	res, err := deleteClosedAgentsBefore(ctx, queries, cutoff)
 	require.NoError(t, err)
 	n, err := res.RowsAffected()
 	require.NoError(t, err)
@@ -245,7 +247,7 @@ func TestCleanup_SweepsSameInstantBoundaries(t *testing.T) {
 	seedTerminal("term-at-cutoff", cutoffTime)
 	seedTerminal("term-live", cutoffTime.Add(time.Millisecond))
 
-	res, err = queries.DeleteClosedTerminalsBefore(ctx, cutoff)
+	res, err = deleteClosedTerminalsBefore(ctx, queries, cutoff)
 	require.NoError(t, err)
 	n, err = res.RowsAffected()
 	require.NoError(t, err)
@@ -315,7 +317,7 @@ func TestCloseAgentAndCloseTerminalAreIdempotent(t *testing.T) {
 
 	// And the row is now genuinely reachable by retention, which is the point.
 	cutoff := sqltime.SQLiteNullTimeOf(time.Now().Add(-cleanupRetention))
-	res, err := queries.DeleteClosedTerminalsBefore(ctx, cutoff)
+	res, err := deleteClosedTerminalsBefore(ctx, queries, cutoff)
 	require.NoError(t, err)
 	affected, err := res.RowsAffected()
 	require.NoError(t, err)
@@ -479,7 +481,7 @@ func TestCleanup_DeleteClosedAgentsReclaimsChildAlongsideRoot(t *testing.T) {
 
 	// The retention sweep: same cutoff runCleanup uses.
 	cutoff := sqltime.SQLiteNullTimeOf(time.Now().Add(-cleanupRetention))
-	_, err = queries.DeleteClosedAgentsBefore(ctx, cutoff)
+	_, err = deleteClosedAgentsBefore(ctx, queries, cutoff)
 	require.NoError(t, err)
 
 	// Both rows are gone -- the child does not strand behind a deleted root. The
@@ -519,7 +521,7 @@ func TestCleanup_DeleteClosedAgentsRetainsChildWhenRootRetained(t *testing.T) {
 	require.NoError(t, err)
 
 	cutoff := sqltime.SQLiteNullTimeOf(time.Now().Add(-cleanupRetention))
-	res, err := queries.DeleteClosedAgentsBefore(ctx, cutoff)
+	res, err := deleteClosedAgentsBefore(ctx, queries, cutoff)
 	require.NoError(t, err)
 	n, err := res.RowsAffected()
 	require.NoError(t, err)
@@ -612,4 +614,86 @@ func TestCleanupStep_LogsAFailureOnlyWhenTheContextIsLive(t *testing.T) {
 		cleanupStep(ctx, "agents", func() (sql.Result, error) { return nil, ctx.Err() })
 		assert.NotContains(t, logs.String(), failureLog)
 	})
+}
+
+func TestCleanupRetainsRetiringProcessCheckoutReferences(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	ctx := testutil.DeadlineContext(t)
+	repo := initRepo(t)
+	for _, test := range []struct {
+		id   string
+		kind leapmuxv1.TabType
+	}{
+		{"retiring-agent", leapmuxv1.TabType_TAB_TYPE_AGENT},
+		{"canceling-terminal", leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+	} {
+		t.Run(test.id, func(t *testing.T) {
+			checkout := createWorktreeForTest(t, svc, repo, test.id)
+			info, err := queryGitPathInfo(ctx, checkout.WorkingDir)
+			require.NoError(t, err)
+			if test.kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
+				createAgentForPath(t, svc, test.id, checkout.WorkingDir)
+			} else {
+				createTerminalForPath(t, svc, test.id, checkout.WorkingDir)
+			}
+			key := gendb.GetTabCreationParams{UserID: svc.RegisteredBy().String(), WorkerID: svc.WorkerID, TabID: test.id}
+			require.NoError(t, svc.Queries.InsertTabCreation(ctx, gendb.InsertTabCreationParams{
+				UserID: key.UserID, WorkerID: key.WorkerID, TabID: key.TabID, TabType: int64(test.kind),
+				RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: []byte{},
+				RuntimePayload: []byte{}, PublicationResult: []byte{}, State: creationCommitted,
+			}))
+			old := timefmt.Format(time.Now().Add(-cleanupRetention - 24*time.Hour))
+			var finish func()
+			if test.kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
+				_, err = svc.DB.ExecContext(ctx, "UPDATE agents SET closed_at = ? WHERE id = ?", old, test.id)
+				require.NoError(t, err)
+				params := gendb.SetTabTeardownPendingParams{UserID: key.UserID, WorkerID: key.WorkerID, TabID: key.TabID, TabType: int64(test.kind)}
+				_, err = svc.Queries.SetTabTeardownPending(ctx, params)
+				require.NoError(t, err)
+				finish = func() {
+					_, err := svc.Queries.FinishTabTeardown(ctx, gendb.FinishTabTeardownParams(params))
+					require.NoError(t, err)
+				}
+			} else {
+				_, err = svc.DB.ExecContext(ctx, "UPDATE terminals SET closed_at = ? WHERE id = ?", old, test.id)
+				require.NoError(t, err)
+				_, err = svc.DB.ExecContext(ctx, "UPDATE tab_creations SET state = ?, cancel_mode = ?, cancel_action = ? WHERE user_id = ? AND worker_id = ? AND tab_id = ?",
+					creationCancelRequested, int64(cancelRetired), int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), key.UserID, key.WorkerID, key.TabID)
+				require.NoError(t, err)
+				finish = func() {
+					_, err := svc.Queries.FinishTabCreationCancel(ctx, gendb.FinishTabCreationCancelParams{
+						State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true},
+						UserID: key.UserID, WorkerID: key.WorkerID, TabID: key.TabID, State_2: creationCancelRequested,
+					})
+					require.NoError(t, err)
+				}
+			}
+			remove := func() *leapmuxv1.RemoveGitWorktreeResponse {
+				t.Helper()
+				token := storeWorktreeRemovalTestSelection(t, svc, svc.RegisteredBy(), info)
+				writer := newTestWriter()
+				dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure,
+					&leapmuxv1.RemoveGitWorktreeRequest{Path: checkout.WorkingDir, RemovalSelectionId: token}, writer)
+				require.Empty(t, writer.rejections())
+				require.Len(t, writer.responsesSnapshot(), 1)
+				var response leapmuxv1.RemoveGitWorktreeResponse
+				require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))
+				return &response
+			}
+			runCleanup(ctx, svc.Queries, svc.InputQueue)
+			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, remove().GetReviewedOutcome())
+			require.DirExists(t, checkout.WorkingDir)
+
+			finish()
+			runCleanup(ctx, svc.Queries, svc.InputQueue)
+			if test.kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
+				_, err = svc.Queries.GetAgentByID(ctx, test.id)
+			} else {
+				_, err = svc.Queries.GetTerminal(ctx, test.id)
+			}
+			require.ErrorIs(t, err, sql.ErrNoRows)
+			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, remove().GetReviewedOutcome())
+		})
+	}
 }

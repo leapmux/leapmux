@@ -1,4 +1,4 @@
-import type { Component, JSX } from 'solid-js'
+import type { Accessor, Component, JSX } from 'solid-js'
 import type { TabParentOptions } from './TabParentPicker'
 import type { AgentCreationSubmission } from './useTabCreation'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -32,7 +32,7 @@ import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
 interface NewAgentDialogProps {
   parentOptions?: TabParentOptions | undefined
   forkHeader?: JSX.Element
-  hideWorkerSelector?: boolean | undefined
+  fixedWorkerId?: Accessor<string | undefined>
   defaultWorkerId?: string
   defaultWorkingDir?: string
   defaultAgentProvider?: AgentProvider | undefined
@@ -62,6 +62,7 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
   const { submit: { submitting, error, setError, formHandler }, worker, gitMode, pathInfo } = useWorkerDialog({
     submit: { fallback: 'Failed to create agent' },
     worker: {
+      fixedWorkerId: () => props.fixedWorkerId?.(),
       ...(props.defaultWorkerId !== undefined
         ? { preselectedWorkerId: props.defaultWorkerId }
         : {}),
@@ -222,7 +223,7 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
       </Show>
       <DialogTopSection>
         <DialogTopRow>
-          <Show when={!props.hideWorkerSelector}><WorkerSelector state={worker} /></Show>
+          <Show when={!props.fixedWorkerId?.()}><WorkerSelector state={worker} /></Show>
           <Show when={!props.forkHeader}><AgentProviderSelector {...picker} /></Show>
         </DialogTopRow>
         <TitleInput state={title} />

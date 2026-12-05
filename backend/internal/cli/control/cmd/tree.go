@@ -213,8 +213,19 @@ func formatTreeTabLine(tab treeTab) string {
 	if len(tab.RunningCommands) > 0 {
 		parts = append(parts, "(running: "+termsanitize.SingleLine(strings.Join(tab.RunningCommands, ", "))+")")
 	}
-	if len(tab.Children) > 0 {
-		parts = append(parts, fmt.Sprintf("(%s)", pluralize(len(tab.Children), "subagent")))
+	var childTabs, subagents int
+	for _, child := range tab.Children {
+		if child.ParentTabID == tab.ID {
+			childTabs++
+		} else {
+			subagents++
+		}
+	}
+	if childTabs > 0 {
+		parts = append(parts, fmt.Sprintf("(%s)", pluralize(childTabs, "child tab")))
+	}
+	if subagents > 0 {
+		parts = append(parts, fmt.Sprintf("(%s)", pluralize(subagents, "subagent")))
 	}
 	if tab.Here {
 		parts = append(parts, "◀ here")

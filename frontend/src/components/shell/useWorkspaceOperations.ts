@@ -455,7 +455,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       const cleanup = await Promise.allSettled(
         resp.workerTabs.map(wt => workerTab.cleanupWorkspace(wt.workerId, { tabs: wt.tabs })),
       )
-      if (cleanup.some(result => result.status === 'rejected'
+      if (resp.lifecyclePending || cleanup.some(result => result.status === 'rejected'
         || result.value.pendingTabs.length > 0 || result.value.failedTabs.length > 0)) {
         showWarnToast('Workspace deleted. Worker cleanup is pending.')
       }

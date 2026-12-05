@@ -9,6 +9,7 @@ import { Dialog } from '~/components/common/Dialog'
 import { PillGroup } from '~/components/common/PillGroup'
 import { BranchStatusInfo } from '~/components/workspace/BranchStatusInfo'
 import { LastTabCloseTarget, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
+import { tabDisplayLabel } from '~/stores/tab.helpers'
 import * as styles from './CloseTabTreeDialog.css'
 import { TabBusyDetails } from './TabBusyDetails'
 
@@ -26,10 +27,12 @@ export interface CloseTabTreeReview {
   busy: readonly BusyTab[]
   checkouts: readonly CloseCheckout[]
   hints: readonly string[]
+  isLostWorkerRecovery?: boolean
 }
 
 interface CloseTabTreeDialogProps {
   review: CloseTabTreeReview
+  lookupTab?: ((type: Tab['type'], id: string) => Tab | undefined) | undefined
   onCancel: () => void
   onMove?: (() => void) | undefined
   onCloseTabs: (deletions: ReadonlySet<string>) => Promise<string | undefined>
@@ -50,7 +53,15 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
     const token = row.review.removalSelectionId
     return token && selected().get(closeCheckoutKey(row)) === token
   })
+  const checkoutLabel = (row: CloseCheckout) => {
+    const branch = row.review.branchName || 'Checkout'
+    return props.review.checkouts.some(other => other.workerId !== row.workerId && other.review.checkoutPath === row.review.checkoutPath)
+      ? `${branch} · Worker ${row.workerId}`
+      : branch
+  }
   const actionText = () => {
+    if (props.review.isLostWorkerRecovery)
+      return 'Remove tab from layout'
     const tabCount = props.review.tabs.length
     const deleteCount = selectedRows().length
     return `Close ${tabCount} ${tabCount === 1
@@ -95,15 +106,20 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
   }
 
   return (
-    <Dialog title="Close tabs" busy={pending()} onClose={() => !pending() && props.onCancel()}>
+    <Dialog title={props.review.isLostWorkerRecovery ? 'Remove stale tab' : 'Close tabs'} busy={pending()} onClose={() => !pending() && props.onCancel()}>
       <div class={styles.content}>
         <ul class={styles.tabs}>
           <For each={props.review.tabs}>
-            {tab => <li>{tab.title || 'Untitled tab'}</li>}
+            {tab => <li>{tabDisplayLabel(props.lookupTab?.(tab.type, tab.id) ?? tab)}</li>}
           </For>
         </ul>
         <For each={props.review.busy}>
-          {tab => <TabBusyDetails reason={tab.reason} />}
+          {tab => (
+            <section aria-label={`Activity for ${tab.title}`}>
+              <p>{tab.title}</p>
+              <TabBusyDetails reason={tab.reason} />
+            </section>
+          )}
         </For>
         <For each={props.review.hints}>
           {hint => <p role="status">{hint}</p>}
@@ -117,8 +133,17 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
             const blocked = () => row.review.worktreeRemovalBlockedReason || row.review.errorHint || 'Worktree deletion is unavailable for this checkout.'
             return (
               <fieldset class={styles.checkout}>
-                <legend>{row.review.branchName || 'Checkout'}</legend>
+                <legend>{checkoutLabel(row)}</legend>
                 <p class={styles.path}>{row.review.checkoutPath}</p>
+                <Show when={row.review.tabs.length}>
+                  {count => (
+                    <p class={styles.note}>
+                      {count() === 1
+                        ? '1 tab uses this checkout'
+                        : `${count()} tabs use this checkout`}
+                    </p>
+                  )}
+                </Show>
                 <Show when={row.review.gitState} keyed>
                   {state => (
                     <BranchStatusInfo
@@ -172,6 +197,12 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
                       ? 'Deleting the worktree keeps the branch.'
                       : blocked()}
                   </p>
+                </Show>
+                <Show when={row.review.target === LastTabCloseTarget.BRANCH && !inUse() && (row.review.disposition === TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED || reviewed())}>
+                  <p>Keep files</p>
+                </Show>
+                <Show when={!reviewed() && row.review.reviewedPushUnavailableReason}>
+                  {reason => <p class={styles.note}>{reason()}</p>}
                 </Show>
                 <Show when={reviewed()} keyed>
                   {selection => (

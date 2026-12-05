@@ -630,12 +630,26 @@ export function attachContextMenuGesture(
       openAfterRelease()
   }
 
+  const onKeyDown = (event: KeyboardEvent) => {
+    const opensMenu = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
+    if (!opensMenu || event.target !== el || event.defaultPrevented || event.repeat || pointerId !== null || fired)
+      return
+    if (opts.selectableText && selectionInside(el))
+      return
+    // Handle the focused row directly on platforms that do not emit contextmenu.
+    event.preventDefault()
+    const rect = el.getBoundingClientRect()
+    fire({ clientX: rect.left, clientY: rect.bottom }, false)
+    scheduleOpen()
+  }
+
   el.addEventListener('pointerdown', onPointerDown)
   el.addEventListener('pointermove', onPointerMove, { passive: true })
   el.addEventListener('pointercancel', onPointerCancel)
   el.addEventListener('pointerup', onPointerUp)
   el.addEventListener('click', onClickCapture, { capture: true })
   el.addEventListener('contextmenu', onContextMenu)
+  el.addEventListener('keydown', onKeyDown)
 
   return () => {
     el.removeEventListener('pointerdown', onPointerDown)
@@ -644,6 +658,7 @@ export function attachContextMenuGesture(
     el.removeEventListener('pointerup', onPointerUp)
     el.removeEventListener('click', onClickCapture, { capture: true })
     el.removeEventListener('contextmenu', onContextMenu)
+    el.removeEventListener('keydown', onKeyDown)
     clearTimeout(holdTimer)
     clearTimeout(openTimer)
     holdTimer = undefined

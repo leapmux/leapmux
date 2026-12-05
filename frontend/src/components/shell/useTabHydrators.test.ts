@@ -31,8 +31,12 @@ import { useTabHydrators } from './useTabHydrators'
 const mockListAgents = vi.fn()
 const mockListTerminals = vi.fn()
 const mockGetTabPayload = vi.fn()
+const mockGetGitInfo = vi.fn()
 
 vi.mock('~/api/workerRpc', () => ({
+  workerGit: {
+    getGitInfo: (...args: unknown[]) => mockGetGitInfo(...args),
+  },
   workerAgent: {
     listAgents: (...a: unknown[]) => mockListAgents(...a),
   },
@@ -49,6 +53,8 @@ beforeEach(() => {
   mockListAgents.mockResolvedValue({ agents: [], verdicts: [] })
   mockListTerminals.mockReset()
   mockListTerminals.mockResolvedValue({ terminals: [], verdicts: [] })
+  mockGetGitInfo.mockReset()
+  mockGetGitInfo.mockResolvedValue({ isGitRepo: false })
   mockGetTabPayload.mockReset()
   mockGetTabPayload.mockResolvedValue({
     payload: {
@@ -1513,6 +1519,28 @@ describe('useTabHydrators', () => {
       // file was opened from another checkout.
       expect(f1?.workingDir).toBe('/repo')
       d()
+    })
+
+    it('hydrates the working checkout from a file supplied by the private event stream', async () => {
+      const s = setup()
+      mockGetGitInfo.mockResolvedValue({ isGitRepo: true, repoRoot: '/main', checkoutRoot: '/linked' })
+      const dispose = createRoot((dispose) => {
+        s.add(TabType.FILE, 'f1')
+        s.metadata.patch('f1', { hydrated: true, workingDir: '/linked/src', filePath: '/different-repo/file.ts' })
+        s.mount()
+        return dispose
+      })
+
+      await settle()
+
+      expect(mockGetTabPayload).not.toHaveBeenCalled()
+      expect(mockGetGitInfo).toHaveBeenCalledExactlyOnceWith('w1', { path: '/linked/src' })
+      expect(s.view.getFileTab('f1')).toMatchObject({
+        workingDir: '/linked/src',
+        filePath: '/different-repo/file.ts',
+        gitToplevel: '/linked',
+      })
+      dispose()
     })
 
     it('fetches the message reference for an image tab, so it can resolve at all', async () => {

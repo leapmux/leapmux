@@ -130,7 +130,7 @@ func memoizedReceiptLookup(lookup func(context.Context, string) (*PublicationRec
 	}
 }
 
-func validateTabHierarchy(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, admission tabAdmission, principal string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, error) {
+func validateTabHierarchy(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, physicalTabs map[string]bool, admission tabAdmission, principal string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, error) {
 	for _, op := range batch.GetOps() {
 		set := op.GetSetTabRegister()
 		if _, ok := set.GetField().(*leapmuxv1.SetTabRegisterOp_ParentTabId); !ok {
@@ -160,7 +160,7 @@ func validateTabHierarchy(ctx context.Context, pre, post *leapmuxv1.UserCrdtStat
 			}
 		}
 	}
-	reason, opID, err := validateTabClose(ctx, pre, post, batch, admission.submitter, principal, auth)
+	reason, opID, err := validateTabClose(ctx, pre, post, batch, physicalTabs, admission.submitter, principal, auth)
 	if reason != 0 || err != nil {
 		return reason, opID, err
 	}
@@ -251,7 +251,7 @@ func closeTargetMatches(pre *leapmuxv1.UserCrdtState, roots rootSet, tab *leapmu
 		target.GetWorkspaceId() == tabWorkspace(pre, roots, tab)
 }
 
-func validateTabClose(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, submitter *TabSubmitAuthorization, principal string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, error) {
+func validateTabClose(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, physicalTabs map[string]bool, submitter *TabSubmitAuthorization, principal string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, error) {
 	closed := make(map[string]string)
 	for _, op := range batch.GetOps() {
 		if tombstone := op.GetTombstoneTab(); tombstone != nil {
@@ -305,7 +305,7 @@ func validateTabClose(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, b
 		}
 	}
 
-	if !validatePhysicalClose(pre, batch, closed, reviewed, children) {
+	if !validatePhysicalClose(pre, physicalTabs, closed, reviewed, children) {
 		return tabSubtreeChanged, "", nil
 	}
 	lostWorkerCloses := 0
@@ -346,17 +346,45 @@ func validateTabClose(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, b
 	if lostWorkerCloses != 0 && (lostWorkerCloses != len(closed) || len(reviewed) != 0 || len(batch.GetStructuralTabClosePlans()) != 0) {
 		return tabSubtreeChanged, "", nil
 	}
+	if lostWorkerCloses != 0 && !validateLostWorkerEdgeClears(batch, closed, children) {
+		return tabSubtreeChanged, "", nil
+	}
 	return 0, "", nil
 }
 
-func validatePhysicalClose(pre *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, closed map[string]string, reviewed map[string]struct{}, children map[string][]*leapmuxv1.TabRecord) bool {
-	if len(batch.GetStructuralTabClosePlans()) == 0 {
-		return true
+// A lost-Worker recovery can only clear the current direct surviving edges
+// of the tabs it removes. A child moved since review keeps its new parent.
+func validateLostWorkerEdgeClears(batch *leapmuxv1.OpBatch, closed map[string]string, children map[string][]*leapmuxv1.TabRecord) bool {
+	expected := make(map[string]leapmuxv1.TabType)
+	for tabID := range closed {
+		for _, child := range children[tabID] {
+			if closed[child.GetTabId()] == "" {
+				expected[child.GetTabId()] = child.GetTabType()
+			}
+		}
 	}
+	for _, op := range batch.GetOps() {
+		if op.GetTombstoneTab() != nil {
+			continue
+		}
+		set := op.GetSetTabRegister()
+		tab := set.GetTab()
+		parent, ok := set.GetField().(*leapmuxv1.SetTabRegisterOp_ParentTabId)
+		kind, expectedChild := expected[tab.GetTabId()]
+		if !ok || parent.ParentTabId != "" || !expectedChild || kind != tab.GetTabType() {
+			return false
+		}
+		delete(expected, tab.GetTabId())
+	}
+	return len(expected) == 0
+}
+
+// physicalCloseTabs verifies that the reviewed physical membership still
+// matches the committed layout. It does not expand ordinary descendants.
+func physicalCloseTabs(pre *leapmuxv1.UserCrdtState, plans []*leapmuxv1.StructuralTabClosePlan) (map[string]bool, bool) {
 	view := &leapmuxv1.UserMaterialized{Nodes: pre.GetNodes(), Tabs: pre.GetTabs()}
-	visited := make(map[string]struct{})
-	physical := make(map[string]bool)
-	for _, plan := range batch.GetStructuralTabClosePlans() {
+	plansByRoot := make(map[string]*leapmuxv1.StructuralTabClosePlan, len(plans))
+	for _, plan := range plans {
 		var rootID string
 		switch target := plan.GetTarget().(type) {
 		case *leapmuxv1.StructuralTabClosePlan_NodeId:
@@ -364,22 +392,40 @@ func validatePhysicalClose(pre *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatc
 		case *leapmuxv1.StructuralTabClosePlan_FloatingWindowId:
 			window := pre.GetFloatingWindows()[target.FloatingWindowId]
 			if window == nil || !HLCIsZero(window.GetTombstoneAt()) {
-				return false
+				return nil, false
 			}
 			rootID = window.GetRootNodeId()
 		default:
-			return false
+			return nil, false
 		}
 		if node := pre.GetNodes()[rootID]; node == nil || !HLCIsZero(node.GetTombstoneAt()) {
-			return false
+			return nil, false
 		}
-		if _, duplicate := visited[rootID]; duplicate {
-			return false
+		if _, duplicate := plansByRoot[rootID]; duplicate {
+			return nil, false
 		}
-		visited[rootID] = struct{}{}
+		plansByRoot[rootID] = plan
+	}
+	physical := make(map[string]bool)
+	for rootID, plan := range plansByRoot {
+		// Distinct roots can review the same subtree even when it has no tabs.
+		parentID := pre.GetNodes()[rootID].GetParentId()
+		for remaining := len(pre.GetNodes()); parentID != ""; remaining-- {
+			if remaining == 0 {
+				return nil, false
+			}
+			if _, overlap := plansByRoot[parentID]; overlap {
+				return nil, false
+			}
+			parent := pre.GetNodes()[parentID]
+			if parent == nil || !HLCIsZero(parent.GetTombstoneAt()) {
+				break
+			}
+			parentID = parent.GetParentId()
+		}
 		tabs := LiveTabsInSubtree(view, rootID)
 		if len(tabs) != len(plan.GetPhysicalTabs()) {
-			return false
+			return nil, false
 		}
 		expected := make(map[string]leapmuxv1.TabType, len(tabs))
 		for _, tab := range tabs {
@@ -388,11 +434,69 @@ func validatePhysicalClose(pre *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatc
 		for _, tab := range plan.GetPhysicalTabs() {
 			tabType, exists := expected[tab.GetTabId()]
 			if !exists || tabType != tab.GetTabType() {
-				return false
+				return nil, false
 			}
 			physical[tab.GetTabId()] = true
 			delete(expected, tab.GetTabId())
 		}
+	}
+	return physical, true
+}
+
+// structuralCloseTargetsMatch checks the resulting layout against the reviewed
+// targets. A registered root can collapse in place, and an inverse split can
+// migrate tabs from the surviving sibling when it tombstones the reviewed leaf.
+func structuralCloseTargetsMatch(pre, post *leapmuxv1.UserCrdtState, preRoots, postRoots rootSet, plans []*leapmuxv1.StructuralTabClosePlan) bool {
+	retainedRoots := make(map[string]bool)
+	for _, plan := range plans {
+		switch target := plan.GetTarget().(type) {
+		case *leapmuxv1.StructuralTabClosePlan_FloatingWindowId:
+			windowID := target.FloatingWindowId
+			rootID := pre.GetFloatingWindows()[windowID].GetRootNodeId()
+			if HLCIsZero(post.GetFloatingWindows()[windowID].GetTombstoneAt()) || HLCIsZero(post.GetNodes()[rootID].GetTombstoneAt()) {
+				return false
+			}
+		case *leapmuxv1.StructuralTabClosePlan_NodeId:
+			nodeID := target.NodeId
+			node := post.GetNodes()[nodeID]
+			if _, registered := preRoots.roots[nodeID]; !registered {
+				if HLCIsZero(node.GetTombstoneAt()) {
+					return false
+				}
+				continue
+			}
+			// The node must become an empty leaf under the same root
+			// registration. A leaf-kind write also clears an existing root
+			// leaf in a recursive CLI close.
+			if !HLCIsZero(node.GetTombstoneAt()) || node.GetKind().GetValue() != leapmuxv1.NodeKind_NODE_KIND_LEAF ||
+				HLCCmp(node.GetKind().GetHlc(), pre.GetNodes()[nodeID].GetKind().GetHlc()) <= 0 ||
+				postRoots.workspaceRoots[nodeID] != preRoots.workspaceRoots[nodeID] || postRoots.windowRoots[nodeID] != preRoots.windowRoots[nodeID] {
+				return false
+			}
+			retainedRoots[nodeID] = true
+		default:
+			return false
+		}
+	}
+	if len(retainedRoots) == 0 {
+		return true
+	}
+	for _, node := range post.GetNodes() {
+		if HLCIsZero(node.GetTombstoneAt()) && retainedRoots[node.GetParentId()] {
+			return false
+		}
+	}
+	for _, tab := range post.GetTabs() {
+		if HLCIsZero(tab.GetTombstoneAt()) && retainedRoots[tab.GetTileId().GetValue()] {
+			return false
+		}
+	}
+	return true
+}
+
+func validatePhysicalClose(pre *leapmuxv1.UserCrdtState, physical map[string]bool, closed map[string]string, reviewed map[string]struct{}, children map[string][]*leapmuxv1.TabRecord) bool {
+	if physical == nil {
+		return true
 	}
 
 	expanded := maps.Clone(physical)

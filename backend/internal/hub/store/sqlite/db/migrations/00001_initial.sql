@@ -398,6 +398,7 @@ CREATE TABLE workspace_tab_owned (
     tile_id      TEXT NOT NULL,
     position     TEXT NOT NULL,
     parent_tab_id TEXT NOT NULL DEFAULT '',
+    native_root_agent_id TEXT NOT NULL,
     -- No DEFAULT: SQL that omits it fails instead of storing "not rendered".
     rendered     BOOLEAN NOT NULL,
     PRIMARY KEY (user_id, tab_id),

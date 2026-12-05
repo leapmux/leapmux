@@ -98,7 +98,7 @@ func (s *WorkerConnectorService) CancelTabPublication(ctx context.Context, reque
 		return nil, connect.NewError(connect.CodeInvalidArgument, "tab cancellation requires a valid mode")
 	}
 	outcome, err := publisher.manager.CancelTabPublication(ctx, publisher.workerID, publication, mode)
-	if errors.Is(err, crdt.ErrNotFound) {
+	if errors.Is(err, crdt.ErrNotFound) || errors.Is(err, crdt.ErrTabPublicationConflict) {
 		return nil, wrappedConnectError(connect.CodeFailedPrecondition, err)
 	}
 	if err != nil {

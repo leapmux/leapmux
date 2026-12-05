@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { FilterTab } from '~/components/common/FilterTabBar'
-import type { BackgroundTaskItem, BackgroundTaskKindFilter } from '~/stores/chatBackgroundTasks'
+import type { BackgroundTaskDisplayItem, BackgroundTaskItem, BackgroundTaskKindFilter } from '~/stores/chatBackgroundTasks'
 import { createSignal, createUniqueId } from 'solid-js'
 import { FilterTabBar } from '~/components/common/FilterTabBar'
 import { BackgroundTaskList } from './BackgroundTaskList'
@@ -30,9 +30,10 @@ const LIST_TABS: readonly FilterTab<BackgroundTaskKindFilter>[] = (
 ).map(key => ({ key, label: LIST_TABS_META[key].label }))
 
 export interface BackgroundTaskPanelProps {
-  tasks: BackgroundTaskItem[]
+  tasks: BackgroundTaskDisplayItem[]
   /** The worker could not load the registry. */
   loadFailed?: boolean
+  onOpenChildTab?: (tabId: string) => void
   onOpenSubagent?: (item: BackgroundTaskItem) => void
   /** The host surface controls the panel size. */
   variant: 'sidebar' | 'popover'
@@ -78,6 +79,9 @@ export const BackgroundTaskPanel: Component<BackgroundTaskPanelProps> = (props) 
           emptyMessage={LIST_TABS_META[tab()].empty}
           {...(props.loadFailed !== undefined
             ? { loadFailed: props.loadFailed }
+            : {})}
+          {...(props.onOpenChildTab !== undefined
+            ? { onOpenChildTab: props.onOpenChildTab }
             : {})}
           {...(props.onOpenSubagent !== undefined
             ? { onOpenSubagent: props.onOpenSubagent }

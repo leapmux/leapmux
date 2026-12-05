@@ -642,8 +642,8 @@ func revealTabBestEffort(ctx context.Context, w workerCall, focus bool, tabID st
 }
 
 type agentLaunchMeta struct {
-	verb          string
-	buildRetryCmd func(*cli.Invocation, string) string
+	verb    string
+	receipt agentLaunchReceipt
 }
 
 // finishAgentLaunch completes `agent open` or `agent fork` after the agent tab
@@ -692,8 +692,8 @@ func finishAgentLaunch(
 				RequestID:      flags.requestID,
 				Explicit:       flags.explicitRequestID,
 				CreatedAgentID: agentTarget.ID,
-				QueryCommand:   buildAgentRequestStatusCmd(agentTarget.ID, flags.requestID),
-				RetryCommand:   meta.buildRetryCmd(inv, flags.requestID),
+				QueryCommand:   meta.receipt.routeCommand(buildAgentRequestStatusCmd(agentTarget.ID, flags.requestID)),
+				RetryCommand:   meta.receipt.retryCommand,
 			})
 		}
 		replyRes.RequestID = flags.requestID
@@ -705,9 +705,9 @@ func finishAgentLaunch(
 			_ = inv.Printer.Notice("%s agent %s", verb, cli.ShortID(result.Agent.GetId()))
 		}
 		if outcome == replyWaitSettled {
-			return agentLaunchReplyResult{agentReplyResult: replyRes}, nil
+			return agentLaunchReplyResult{agentReplyResult: replyRes, ParentTabID: tab.ParentTabID}, nil
 		}
-		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, outcome, flags.timeout)
+		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, tab.ParentTabID, outcome, flags.timeout)
 	}
 	if flags.wait {
 		return waitNewAgentSettled(inv, s, agentTarget, flags.timeout, tab)
@@ -737,18 +737,12 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 		opened bool
 	)
 	stage := retryStageBeforeSend
-	retryCommand := func(inv *cli.Invocation, requestID string) string {
-		if !agentLaunchCanReplay(inv) {
-			return ""
-		}
-		return formatAgentOpenRetryCmd(inv, requestID, &launchReplayPlacement{placement: p, dir: dir})
-	}
+	launchReceipt := newAgentLaunchReceipt(s.c)
 	err = withWorkerChannel(callSession.ctx, s.c, p.WorkerID, func(w workerCall) error {
 		resolvedProvider, err := resolveProvider(callSession.ctx, provider, w.Call)
 		if err != nil {
 			return err
 		}
-		stage = retryStageDuringSend
 		result, err = openAgentAndAddTab(callSession.ctx, s.c, w, openAgentArgs{
 			ParentTabID:               p.ParentTabID,
 			WorkspaceID:               p.WorkspaceID,
@@ -765,6 +759,13 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 			GitSetup:                  flags.setup,
 			Position:                  p.Position,
 			RequestID:                 flags.requestID,
+			BeforeSend: func(request *leapmuxv1.OpenAgentRequest) error {
+				if err := launchReceipt.freeze(inv, request, p, flags, ""); err != nil {
+					return err
+				}
+				stage = retryStageDuringSend
+				return nil
+			},
 		})
 		if err != nil {
 			return err
@@ -783,19 +784,19 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 		receipt := retryReceipt{
 			RequestID:    flags.requestID,
 			Explicit:     flags.explicitRequestID,
-			RetryCommand: retryCommand(inv, flags.requestID),
+			RetryCommand: launchReceipt.retryCommand,
 		}
 		if opened {
 			receipt.CreatedAgentID = result.Agent.GetId()
-			receipt.QueryCommand = buildAgentRequestStatusCmd(result.Agent.GetId(), flags.requestID)
+			receipt.QueryCommand = launchReceipt.routeCommand(buildAgentRequestStatusCmd(result.Agent.GetId(), flags.requestID))
 		} else if stage == retryStageDuringSend {
-			receipt.QueryCommand = buildAgentLaunchStatusCmd(requestScopedID(flags.requestID, requestScopeAgentOpen, p.WorkerID), p.WorkerID)
+			receipt.QueryCommand = launchReceipt.routeCommand(buildAgentLaunchStatusCmd(launchReceipt.attemptID, p.WorkerID))
 		}
 		return nil, wrapRetryReceipt(err, stage, receipt)
 	}
 	return finishAgentLaunch(inv, s, p, result, flags, agentLaunchMeta{
-		verb:          "opened",
-		buildRetryCmd: retryCommand,
+		verb:    "opened",
+		receipt: launchReceipt,
 	})
 }
 
@@ -896,6 +897,7 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 			WorkspaceID: p.WorkspaceID,
 			TileID:      result.TileID,
 		}
+		waitSpec.openParentTabID = &p.ParentTabID
 		return waitTerminalForTarget(inv, s, target, waitSpec)
 	}
 	return openedTab{

@@ -348,15 +348,16 @@ type Workspace struct {
 // also reads every row, but through WorkerTabStateRow below, which carries the
 // workspace's archive state as well.
 type WorkspaceTabRow struct {
-	UserID      string
-	WorkspaceID string
-	TabType     leapmuxv1.TabType
-	TabID       string
-	WorkerID    string
-	TileID      string
-	Position    string
-	ParentTabID string
-	Rendered    bool
+	UserID            string
+	WorkspaceID       string
+	TabType           leapmuxv1.TabType
+	TabID             string
+	WorkerID          string
+	TileID            string
+	Position          string
+	ParentTabID       string
+	NativeRootAgentID string
+	Rendered          bool
 }
 
 // WorkerTabStateRow is the owner projection that Worker reconciliation reads.
@@ -1042,15 +1043,16 @@ type SoftDeleteWorkspaceParams struct {
 // a column read back out of the database, and typing it would force a mint at
 // the read boundary on data the process never vouched for.
 type UpsertTabParams struct {
-	UserID      userid.UserID
-	WorkspaceID string
-	TabType     leapmuxv1.TabType
-	TabID       string
-	WorkerID    string
-	TileID      string
-	Position    string
-	ParentTabID string
-	Rendered    bool
+	UserID            userid.UserID
+	WorkspaceID       string
+	TabType           leapmuxv1.TabType
+	TabID             string
+	WorkerID          string
+	TileID            string
+	Position          string
+	ParentTabID       string
+	NativeRootAgentID string
+	Rendered          bool
 }
 
 // ListRenderedTabsByWorkspaceIDsParams scopes the rendered-tab listing to one
@@ -1107,16 +1109,17 @@ type ListOwnedTabsByWorkspaceParams struct {
 	WorkspaceID string
 }
 
-// OwnedTabRef is one tab a workspace holds, as the two facts a teardown needs:
-// which machine hosts it, and how to address it there.
+// OwnedTabRef identifies a tab from the workspace's owned index.
+// NativeRootAgentID is populated for a virtual transcript.
 //
 // Deliberately narrower than WorkspaceTabRow -- the delete path has no use for
 // tile or position, and returning them would invite a caller to act on layout
 // state read from inside a delete transaction.
 type OwnedTabRef struct {
-	WorkerID string
-	TabType  leapmuxv1.TabType
-	TabID    string
+	WorkerID          string
+	TabType           leapmuxv1.TabType
+	TabID             string
+	NativeRootAgentID string
 }
 
 // TabIndexKey identifies a single row in workspace_tab_owned for bulk-delete

@@ -20,6 +20,10 @@ type WorktreeLifecycle struct {
 	admission sync.RWMutex
 	// beforeAdmissionFn controls the point before lock acquisition in tests.
 	beforeAdmissionFn func()
+	// Tests can hold shared admission and observe contenders before they acquire it.
+	beforeCreationAdmissionFn func()
+	afterCreationAdmissionFn  func()
+	beforeRemovalAdmissionFn  func()
 }
 
 func (l *WorktreeLifecycle) directoryLock(dir string) *sync.RWMutex {
@@ -89,11 +93,20 @@ func (l *WorktreeLifecycle) admit(dirs ...string) (func(), error) {
 }
 
 func (l *WorktreeLifecycle) beginCreation() func() {
+	if l.beforeCreationAdmissionFn != nil {
+		l.beforeCreationAdmissionFn()
+	}
 	l.admission.RLock()
+	if l.afterCreationAdmissionFn != nil {
+		l.afterCreationAdmissionFn()
+	}
 	return l.admission.RUnlock
 }
 
 func (l *WorktreeLifecycle) beginReviewedRemoval() func() {
+	if l.beforeRemovalAdmissionFn != nil {
+		l.beforeRemovalAdmissionFn()
+	}
 	l.admission.Lock()
 	return l.admission.Unlock
 }

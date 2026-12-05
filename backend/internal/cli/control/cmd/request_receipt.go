@@ -1,14 +1,22 @@
 package cmd
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/spf13/pflag"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/tabcreation"
+	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
 // retryStage identifies where in a mutating command's lifecycle a failure
@@ -230,14 +238,98 @@ func buildAgentSendRetryCmd(inv *cli.Invocation, agentID, text string, wait bool
 	return strings.Join(parts, " ")
 }
 
+const launchReplayHashFlag = "replay-request-hash"
+
+func addLaunchReplayHashFlag(fs *pflag.FlagSet) {
+	fs.String(launchReplayHashFlag, "", "verify the original launch request before replay")
+	_ = fs.MarkHidden(launchReplayHashFlag)
+}
+
 type launchReplayPlacement struct {
 	placement placement
 	sourceID  string
 	dir       string
+	provider  string
+	hash      string
+}
+
+type agentLaunchReceipt struct {
+	attemptID    string
+	retryCommand string
+	hubURL       string
+	socketURL    string
+}
+
+func newAgentLaunchReceipt(peer control.Peer) agentLaunchReceipt {
+	switch c := peer.(type) {
+	case *control.HubClient:
+		return agentLaunchReceipt{hubURL: c.HubURL}
+	case *control.WorkerIPCClient:
+		return agentLaunchReceipt{socketURL: c.SocketURL}
+	default:
+		return agentLaunchReceipt{}
+	}
+}
+
+// Recovery uses the transport that sent the launch. An IPC command needs the
+// original tab's token in its environment. Never copy the token into a receipt.
+func (r agentLaunchReceipt) routeCommand(command string) string {
+	if r.hubURL != "" {
+		return "leapmux --hub " + shellquote.POSIX.Arg(r.hubURL) + " " + strings.TrimPrefix(command, "leapmux ")
+	}
+	if r.socketURL != "" {
+		return controlenv.SocketVariable + "=" + shellquote.POSIX.Arg(r.socketURL) + " " + command
+	}
+	return command
+}
+
+// freeze checks a rendered replay before the Worker sees any
+// creation RPC. The hash covers the fully resolved launch, including the
+// inherited settings of a fork and the relative anchor's resolved tile.
+func (r *agentLaunchReceipt) freeze(inv *cli.Invocation, request *leapmuxv1.OpenAgentRequest, p placement, flags *agentLaunchFlags, sourceID string) error {
+	creation := request.GetCreation()
+	replay := inv.Changed(launchReplayHashFlag)
+	recoverable := agentLaunchCanReplay(inv)
+	if replay && !recoverable {
+		return cli.Usagef("a launch replay requires the original inline inputs").
+			WithHint("check status: %s", r.routeCommand(buildAgentLaunchStatusCmd(creation.GetTabId(), p.WorkerID)))
+	}
+	if recoverable {
+		hash, err := tabcreation.Fingerprint(request)
+		if err != nil {
+			return err
+		}
+		encodedHash := hex.EncodeToString(hash)
+		if flags.postOpenMsg {
+			inputID := requestScopedID(flags.requestID, requestScopeAgentSend, creation.GetTabId())
+			inputHash, err := tabcreation.Fingerprint(flags.msg.request(creation.GetTabId(), inputID))
+			if err != nil {
+				return err
+			}
+			encodedHash += "." + hex.EncodeToString(inputHash)
+		}
+		if replay && encodedHash != stringFlag(inv, launchReplayHashFlag) {
+			return cli.Newf(cli.CodeConflict, "the launch inputs differ from the original attempt").
+				WithHint("check status: %s", r.routeCommand(buildAgentLaunchStatusCmd(creation.GetTabId(), p.WorkerID)))
+		}
+		p.TileID = creation.GetPlacement().GetTileId()
+		frozen := &launchReplayPlacement{
+			placement: p, sourceID: sourceID, dir: request.GetWorkingDir(),
+			provider: agentlabels.CLIAlias(request.GetAgentProvider()), hash: encodedHash,
+		}
+		if sourceID == "" {
+			r.retryCommand = r.routeCommand(formatAgentOpenRetryCmd(inv, flags.requestID, frozen))
+		} else {
+			r.retryCommand = r.routeCommand(formatAgentForkRetryCmd(inv, flags.requestID, frozen))
+		}
+	}
+	r.attemptID = creation.GetTabId()
+	return nil
 }
 
 func agentLaunchCanReplay(inv *cli.Invocation) bool {
-	return inv != nil && inv.Arg("prompt") != "-" && stringFlag(inv, "message") != "-" && stringFlag(inv, "file") != "-"
+	return inv.Arg("prompt") != "-" && stringFlag(inv, "message") != "-" &&
+		!inv.Changed("file") && len(inv.StringArray("attach")) == 0 && !inv.Changed(outputSchemaFlag)
 }
 
 func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags []string, frozen *launchReplayPlacement) []string {
@@ -247,7 +339,7 @@ func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags
 	for _, flagName := range stringFlags {
 		if frozen != nil {
 			switch flagName {
-			case "workspace", "worker", "tile", "before", "after", "parent", "dir":
+			case "workspace", "worker", "tile", "before", "after", "parent", "dir", "provider":
 				continue
 			}
 		}
@@ -269,9 +361,7 @@ func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags
 		if p.Position.refID != "" {
 			parts = append(parts, flagLabelForPositionKind(p.Position.kind), shellquote.POSIX.Arg("id:"+p.Position.refID))
 		}
-		if frozen.dir != "" {
-			parts = append(parts, "--dir", shellquote.POSIX.Arg(frozen.dir))
-		}
+		parts = append(parts, "--dir", shellquote.POSIX.Arg(frozen.dir), "--"+launchReplayHashFlag, frozen.hash)
 	} else if inv.Command.Flag("top-level") != nil {
 		for _, flag := range []string{"child", "top-level"} {
 			if boolFlag(inv, flag) {
@@ -307,9 +397,6 @@ func appendRetryPositionalPrompt(inv *cli.Invocation, parts []string) []string {
 		return parts
 	}
 	prompt := inv.Arg("prompt")
-	if prompt == "" {
-		return parts
-	}
 	if strings.HasPrefix(prompt, "-") {
 		parts = append(parts, "--")
 	}
@@ -322,6 +409,9 @@ func buildAgentOpenRetryCmd(inv *cli.Invocation, requestID string) string {
 
 func formatAgentOpenRetryCmd(inv *cli.Invocation, requestID string, frozen *launchReplayPlacement) string {
 	parts := []string{"leapmux", "agent", "open"}
+	if frozen != nil && frozen.provider != "" {
+		parts = append(parts, "--provider", shellquote.POSIX.Arg(frozen.provider))
+	}
 	parts = appendSharedOpenRetryFlags(inv, parts, []string{
 		"provider", "model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "title",
 		"message", "file", "resume", "dir", "worktree", "use-worktree",

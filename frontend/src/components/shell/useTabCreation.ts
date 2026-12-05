@@ -61,6 +61,11 @@ export interface PayloadTabCreation extends TabCreationOrigin {
   fileOpenSource?: FileOpenSource
   presentation?: MessageInitShape<typeof TabPresentationSchema>
   tileId?: string
+  explicitFile?: {
+    requestKey: string
+    checkoutRoot: string
+    reuseExisting: () => boolean
+  } | undefined
 }
 
 export interface WorkspaceTabCreation extends Omit<AgentTabCreation, 'workspaceId'> {
@@ -129,6 +134,7 @@ interface PreparedTabCreation {
   send: () => Promise<PublishedTab>
   onCommitted: TabCreationOrigin['onCommitted']
   observers: Set<CreationObserver>
+  fileViews: Map<Accessor<unknown>, unknown>
 }
 
 type CreationContext = Omit<PreparedTabCreation, 'send'>
@@ -412,6 +418,10 @@ export function useTabCreation(options: UseTabCreationOptions) {
         continue
       const attempt = operation.stage.prepared
       const ended = attemptEnded(attempt)
+      for (const [currentView, identity] of attempt.fileViews) {
+        if (currentView() !== identity)
+          attempt.fileViews.delete(currentView)
+      }
       const publishedTab = attempt.publication && options.state()?.userId === attempt.frame.account
         ? options.view.getById(operation.type, attempt.creation.tabId)
         : undefined
@@ -510,10 +520,12 @@ export function useTabCreation(options: UseTabCreationOptions) {
           error = new Error(`${error.message} The current parent could not be checked.`)
         }
       }
-      if (attempt.frame.view && error instanceof ChannelError && error.source === 'transport')
-        error = new Error('The Worker could not confirm the launch. Submit again to check the original request.')
-      for (const observer of observers)
-        observer.resolve(reportCreationError(observer, observer.frame, error))
+      for (const observer of observers) {
+        const givenError = observer.frame.view && error instanceof ChannelError && error.source === 'transport'
+          ? new Error('The Worker could not confirm the launch. Submit again to check the original request.')
+          : error
+        observer.resolve(reportCreationError(observer, observer.frame, givenError))
+      }
       changed()
     })
   }
@@ -522,6 +534,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
     const tileId = attempt.creation.placement?.destination.case === 'tileId'
       ? attempt.creation.placement.destination.value
       : undefined
+    if (attempt.operation.type === TabType.FILE && frame.view)
+      attempt.fileViews.set(frame.view, frame.viewIdentity)
     return new Promise((resolve) => {
       attempt.observers.add({
         workspaceId: origin.workspaceId,
@@ -539,6 +553,37 @@ export function useTabCreation(options: UseTabCreationOptions) {
       changed()
       sendAttempt(attempt)
     })
+  }
+
+  function unresolvedViewAttempt(type: TabType, retryKey: string, viewIdentity: unknown) {
+    revision()
+    if (viewIdentity === undefined || viewIdentity === null)
+      return undefined
+    for (const operation of operations.values()) {
+      if (operation.retryKey === retryKey && operation.type === type && accountIsCurrent(operation.lifetime)
+        && operation.stage.kind === 'tab_pending') {
+        const { prepared } = operation.stage
+        const viewed = type === TabType.FILE
+          ? Array.from(prepared.fileViews.values()).includes(viewIdentity)
+          : prepared.frame.viewIdentity === viewIdentity
+        if (viewed)
+          return prepared
+      }
+    }
+    return undefined
+  }
+
+  function retryFileOpen(input: Pick<TabCreationOrigin, 'viewIdentity' | 'onError' | 'onObserved' | 'onParentInvalid'>): Promise<boolean> {
+    const frame = captureFrame(input)
+    const attempt = frame && unresolvedViewAttempt(TabType.FILE, 'payload-open', frame.viewIdentity)
+    return attempt && frame
+      ? observe(attempt, {
+          ...input,
+          workspaceId: attempt.creation.placement.workspaceId,
+          workerId: attempt.operation.workerId,
+          retryKey: 'payload-open',
+        }, frame)
+      : Promise.resolve(false)
   }
 
   function getOperation(input: {
@@ -567,20 +612,12 @@ export function useTabCreation(options: UseTabCreationOptions) {
         ? toJsonString(TabPresentationSchema, presentation)
         : '',
     ])
+    const unresolved = frame.view && unresolvedViewAttempt(type, origin.retryKey, frame.viewIdentity)
+    if (unresolved)
+      return unresolved.operation
     const previous = operations.get(key)
     if (previous)
       return previous
-    if (frame.view && frame.viewIdentity !== undefined) {
-      const unresolved = [
-        ...operations.values(),
-      ].find(operation =>
-        operation.lifetime.account === frame.account && operation.retryKey === origin.retryKey
-        && operation.type === type && operation.stage.kind === 'tab_pending'
-        && operation.stage.prepared.frame.viewIdentity === frame.viewIdentity,
-      )
-      if (unresolved)
-        return unresolved
-    }
     const controller = new AbortController()
     const stage: CreationStage = target.kind === 'existing'
       ? { kind: 'workspace_ready', workspaceId: target.workspaceId }
@@ -632,6 +669,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         publication: undefined,
         onCommitted: origin.onCommitted,
         observers: new Set(),
+        fileViews: new Map(),
       }
       const attempt: PreparedTabCreation = Object.assign(context, {
         send: prepare(context),
@@ -870,6 +908,9 @@ export function useTabCreation(options: UseTabCreationOptions) {
         throw new Error('The tab payload is invalid.')
       const type = tabPayloadTypeForView(payload)
       const fileOpenSource = input.fileOpenSource
+      const explicitFile = payload.kind === 'file'
+        ? input.explicitFile
+        : undefined
       const presentation = input.presentation
         ? create(TabPresentationSchema, input.presentation)
         : undefined
@@ -879,8 +920,14 @@ export function useTabCreation(options: UseTabCreationOptions) {
         target: { kind: 'existing', workspaceId: input.workspaceId },
         type,
         presentation,
-        requestKey: toJsonString(RegisterTabPayloadRequestSchema, request),
+        requestKey: explicitFile?.requestKey ?? toJsonString(RegisterTabPayloadRequestSchema, request),
       })
+      // An outstanding attempt can already be visible in the layout. Wait for
+      // its receipt before accepting an existing tab as the result.
+      if (operation.stage.kind === 'workspace_ready' && explicitFile?.reuseExisting()) {
+        retireOperation(operation)
+        return Promise.resolve(true)
+      }
       const attempt = prepareAttempt({
         operation,
         origin: input,
@@ -901,7 +948,10 @@ export function useTabCreation(options: UseTabCreationOptions) {
                 ? {}
                 : { fileOpenSource }),
             })
-            seedGit(prepared, request.payload?.workingDir ?? '', true)
+            if (!explicitFile || explicitFile.checkoutRoot === prepared.frame.sourceTab?.gitToplevel)
+              seedGit(prepared, payload.workingDir, true)
+            if (explicitFile)
+              options.metadata.patch(prepared.creation.tabId, { fileCheckoutRoot: explicitFile.checkoutRoot })
           }
           return async () => {
             const response = await workerPrivate.registerTabPayload(prepared.operation.workerId, request, { signal: prepared.signal })
@@ -942,6 +992,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
     openAgent,
     openTerminal,
     registerPayload,
+    retryFileOpen,
+    hasUnresolvedFileOpen: (identity: unknown) => Boolean(unresolvedViewAttempt(TabType.FILE, 'payload-open', identity)),
     openWorkspace,
   }
 }

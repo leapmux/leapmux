@@ -10,7 +10,7 @@ import { createDroppable, useDragDropContext } from '@thisbeyond/solid-dnd'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import FolderGit from 'lucide-solid/icons/folder-git'
 import X from 'lucide-solid/icons/x'
-import { createMemo, createSignal, For, on, onMount, Show, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onMount, Show, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
@@ -21,8 +21,8 @@ import { TabTypeIcon } from '~/components/common/TabTypeIcon'
 import { TerminalProgressBar } from '~/components/common/TerminalProgressBar'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkingTreeIcon, workingTreeKindLabel, WorkingTreeRows } from '~/components/common/WorkingTree'
-import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from '~/components/shell/sectionDragUtils'
-import { SIDEBAR_TAB_PREFIX, useOptionalTabDrag } from '~/components/shell/TabDragContext'
+import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from '~/components/shell/sectionDragUtils'
+import { useOptionalTabDrag } from '~/components/shell/TabDragContext'
 import { PREFIX_TAB_TREE, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
 import { attachDragActivators } from '~/lib/dragActivators'
@@ -104,6 +104,7 @@ const TabLeaf: Component<{
   depth: number
   isActive: boolean
   isEditing: boolean
+  checkoutDetail?: string | undefined
   editingValue: string
   onClick: () => void
   onDblClick: () => void
@@ -173,6 +174,14 @@ const TabLeaf: Component<{
         'padding-left': `${4 + props.depth * 16}px`,
         ...dragRow.style(),
       }}
+      role="group"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault()
+          props.onClick()
+        }
+      }}
       onClick={() => {
         if (!dragRow.isActiveDraggable)
           props.onClick()
@@ -201,7 +210,7 @@ const TabLeaf: Component<{
         : undefined}
       aria-label={becomingParent()
         ? `Make child of ${tabDisplayLabel(props.tab)}`
-        : undefined}
+        : tabDisplayLabel(props.tab)}
     >
       <Show when={props.onToggleChildren} fallback={<div class={shared.chevronPlaceholder} />}>
         {toggle => (
@@ -268,6 +277,9 @@ const TabLeaf: Component<{
             {tabDisplayLabel(props.tab)}
           </span>
         </Tooltip>
+      </Show>
+      <Show when={props.checkoutDetail}>
+        {detail => <Tooltip text={detail()}><span class={css.nestedCheckout}>{detail()}</span></Tooltip>}
       </Show>
       <Show when={props.tab.tabStatus}>
         {status => <TabStatusBadge status={status()} />}
@@ -341,6 +353,7 @@ interface RowSelectionContextValue {
   tabRoots: () => ReadonlyMap<string, TabNode>
   visibleTabsIn: (tabs: readonly Tab[]) => Tab[]
   displayRoot: (tab: Tab) => string
+  checkoutDetail: (tab: Tab) => string | undefined
   revealNested: (tab: Tab) => void
   workspaceId: Accessor<string>
   archived: Accessor<boolean | undefined>
@@ -454,6 +467,7 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
   return (
     <TabLeaf
       tab={props.tab}
+      checkoutDetail={sel.checkoutDetail(props.tab)}
       terminalStatus={terminalDisplayStatus(props.tab, sel.isWorkerStreamOnline)}
       workspaceId={sel.workspaceId()}
       depth={props.depth}
@@ -1181,7 +1195,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     return byKey
   })
   let treeElement: HTMLDivElement | undefined
-  const revealNested = (tab: Tab) => {
+  const revealNested = (tab: Tab, activate = true) => {
     const key = tabKey(tab)
     const locations = displayLocations()
     const root = locations.get(key)?.root ?? key
@@ -1196,11 +1210,23 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       }
     }
     setCollapsedMany(keys, false)
-    props.onTabClick(tab.type, tab.id)
-    queueMicrotask(() => {
-      treeElement?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(tab.id)}"][data-testid="tab-tree-leaf"]`)?.scrollIntoView({ block: 'nearest' })
+    if (activate)
+      props.onTabClick(tab.type, tab.id)
+    requestAnimationFrame(() => {
+      const row = treeElement?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(tab.id)}"][data-testid="tab-tree-leaf"]`)
+      if (row?.getClientRects().length) {
+        row.focus({ preventScroll: true })
+        row.scrollIntoView({ block: 'nearest' })
+      }
     })
   }
+  createEffect(on(() => props.tabItemOps?.sidebarFocusRequest, (request) => {
+    if (request?.workspaceId !== props.workspaceId)
+      return
+    const tab = tabByKey().get(request.tabKey)
+    if (tab)
+      revealNested(tab, false)
+  }))
   const selection: RowSelectionContextValue = {
     tabRoots,
     visibleTabsIn: tabs => liveNodes(tabs.flatMap((tab) => {
@@ -1210,6 +1236,23 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
         : []
     }), key => tabByKey().get(key)),
     displayRoot: tab => displayLocations().get(tabKey(tab))?.root ?? tabKey(tab),
+    checkoutDetail: (tab) => {
+      const parentKey = displayLocations().get(tabKey(tab))?.parent
+      const parent = parentKey
+        ? tabByKey().get(parentKey)
+        : undefined
+      if (!parent)
+        return undefined
+      const worker = tab.workerId && tab.workerId !== parent.workerId
+        ? props.workerInfoFn?.(tab.workerId)?.name || tab.workerId
+        : undefined
+      const directory = tab.gitToplevel !== parent.gitToplevel
+        ? tab.gitToplevel || tab.workingDir
+        : tab.workingDir !== parent.workingDir
+          ? tab.workingDir
+          : undefined
+      return [worker, directory].filter(Boolean).join(' · ') || undefined
+    },
     revealNested,
     workspaceId: () => props.workspaceId,
     archived: () => props.archived,

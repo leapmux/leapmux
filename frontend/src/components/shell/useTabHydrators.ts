@@ -15,6 +15,7 @@ import { migrateErrorHintFromForResolvedRepo, upsertRepoGitFromProtoStatus } fro
 import { keepLiveTerminalStatus, protoToAgentTabFields, tabKey, terminalMetadata, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from '~/stores/tab.helpers'
 import { isPayloadBackedTabType } from '~/stores/tab.types'
 import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
+import { readFileCheckoutRoot } from './fileTabCheckout'
 
 /** No axis is in flight. Shared so the common case allocates nothing. */
 const EMPTY_PENDING_AXES: ReadonlySet<string> = new Set()
@@ -629,6 +630,25 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       if (landed.title(tab.id))
         delete fields.title
       opts.metadata.patch(tab.id, fields)
+    },
+  })
+
+  // Both the payload RPC and the private stream can supply the working
+  // directory. Resolve its checkout after either one, independently of the
+  // repository that contains the file itself.
+  createTabHydration({
+    kind: 'per-tab',
+    predicate: tab => tab.type === TabType.FILE && isHydrated(tab.id)
+      && Boolean(tab.workerId && tab.workingDir)
+      && opts.metadata.get(tab.id)?.fileCheckoutRoot === undefined,
+    fetch: async (tab) => {
+      const { workerId, workingDir } = tab
+      if (!workerId || !workingDir)
+        return
+      const root = await readFileCheckoutRoot(workerId, workingDir)
+      const current = resolveHydratable(tab)
+      if (current?.workerId === workerId && current.workingDir === workingDir)
+        opts.metadata.patch(tab.id, { fileCheckoutRoot: root })
     },
   })
 

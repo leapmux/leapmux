@@ -1848,6 +1848,60 @@ describe('nestSubagentTabs', () => {
     expect(nodes.every(n => n.children.length === 0)).toBe(true)
   })
 
+  it('keeps ordinary and native edges together when their checkouts and Workers differ', () => {
+    const terminal = makeTab({
+      id: 'shell',
+      type: TabType.TERMINAL,
+      workerId: 'local',
+      gitToplevel: '/repo-a',
+      parentTabId: '',
+    })
+    const agent = makeTab({
+      id: 'agent',
+      workerId: 'remote',
+      gitToplevel: '/repo-b',
+      parentTabId: 'shell',
+    })
+    const native = makeTab({
+      id: 'native',
+      workerId: 'remote',
+      gitToplevel: '/repo-b',
+      parentAgentId: 'agent',
+    })
+    const file = makeTab({
+      id: 'file',
+      type: TabType.FILE,
+      workerId: 'local',
+      gitToplevel: '/repo-c',
+      parentTabId: 'agent',
+    })
+    expect(shape(nestSubagentTabs([file, terminal, native, agent]))).toEqual([
+      {
+        id: 'shell',
+        children: [
+          {
+            id: 'agent',
+            children: [
+              { id: 'file', children: [] },
+              { id: 'native', children: [] },
+            ],
+          },
+        ],
+      },
+    ])
+  })
+
+  it('keeps a row reachable when a speculative ordinary edge is missing or forms a cycle', () => {
+    const a = makeTab({ id: 'a', parentTabId: 'b' })
+    const b = makeTab({ id: 'b', parentTabId: 'a' })
+    const orphan = makeTab({ id: 'orphan', type: TabType.FILE, parentTabId: 'missing' })
+    expect(shape(nestSubagentTabs([a, b, orphan]))).toEqual([
+      { id: 'a', children: [] },
+      { id: 'b', children: [] },
+      { id: 'orphan', children: [] },
+    ])
+  })
+
   it('breaks a self-parent link', () => {
     const selfRef = makeTab({ id: 'self', parentAgentId: 'self' })
     expect(shape(nestSubagentTabs([selfRef]))).toEqual([

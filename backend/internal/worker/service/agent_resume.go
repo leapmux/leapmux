@@ -161,17 +161,12 @@ func (r *AgentResumer) Schedule(ctx context.Context, agentIDs []string) {
 	}
 }
 
-// Start restores agent work once, in the background. Later calls do nothing,
-// and so does a call that arrives after Stop.
+// Start runs one boot resume sweep and rechecks recovered queues on each
+// subsequent call. A call after Stop returns immediately.
 //
-// It REFUSES, without latching, when the worker has no owner yet or when the
-// shutdown started. Not latching is the point: the caller fires this from every
-// converged reconciler pass, so a refusal here is retried on the next one rather
-// than losing the sweep for the life of the process. An owner is a hard
-// requirement, not a nicety -- a resumed agent needs a control socket, and
-// remintAgentControlIPC cannot mint one for an unnamed user. bootstrap triggers
-// a fresh reconciler pass the moment the hub delivers that owner, so the retry
-// arrives in seconds rather than at the next hourly tick.
+// Start can retry after the Hub supplies a Worker owner. The reconciler calls
+// it after observing authoritative archive states. Each process and recovered
+// queue still needs positive current hosting before it can run.
 func (r *AgentResumer) Start(ctx context.Context) {
 	if !r.svc.setupStartupReady() {
 		return
@@ -337,7 +332,7 @@ func (r *AgentResumer) sweep(ctx context.Context) {
 		g.Go(func() error {
 			// Claim through the SAME set Schedule uses. The two producers
 			// overlap in production: a pass that unarchives a workspace calls
-			// Schedule for those agents and then reports convergence, which
+			// Schedule for those agents and then reports archive observation, which
 			// starts this sweep, whose query selects the rows that pass just
 			// marked active. Without one shared claim each of those agents got
 			// two goroutines, and the loser parked on the per-agent lifecycle

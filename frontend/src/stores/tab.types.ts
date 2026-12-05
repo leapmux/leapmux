@@ -184,6 +184,8 @@ export interface FileTab extends BaseTab {
   fileViewMode?: FileViewMode | undefined
   fileDiffBase?: FileDiffBase | undefined
   fileOpenSource?: FileOpenSource | undefined
+  initialFileViewMode?: FileViewMode | undefined
+  initialFileDiffBase?: FileDiffBase | undefined
 }
 
 /**
@@ -263,5 +265,6 @@ export interface TabItemOps {
   onDetach?: (tab: Tab) => void
   onOpenChild?: (tab: Tab) => void
   onFork?: (tab: Tab) => void
+  sidebarFocusRequest?: { workspaceId: string, tabKey: string } | undefined
   closingKeys?: Set<string>
 }
