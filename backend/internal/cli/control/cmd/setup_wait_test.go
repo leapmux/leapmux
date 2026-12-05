@@ -23,11 +23,21 @@ import (
 
 type waitingSetupIPC struct {
 	rpc.UnimplementedControlIPCServiceHandler
+	peerDeadline bool
 }
 
-func (waitingSetupIPC) CallInner(ctx context.Context, _ *pb.CallInnerRequest) (*pb.InnerRpcResponse, error) {
+const setupFixturePeerDeadline = defaultInnerRPCTimeout - time.Second
+
+func (s waitingSetupIPC) CallInner(ctx context.Context, _ *pb.CallInnerRequest) (*pb.InnerRpcResponse, error) {
+	delay := 75 * time.Second
+	if s.peerDeadline {
+		delay = setupFixturePeerDeadline
+	}
 	select {
-	case <-time.After(75 * time.Second):
+	case <-time.After(delay):
+		if s.peerDeadline {
+			return nil, connect.NewError(connect.CodeDeadlineExceeded, "the Worker could not read the receipt in time")
+		}
 		return channelwire.NewPayloadResponse(nil), nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -36,13 +46,15 @@ func (waitingSetupIPC) CallInner(ctx context.Context, _ *pb.CallInnerRequest) (*
 
 func TestSetupMutationsWaitWhileWorkerIPCIsConnected(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		method string
-		cancel bool
+		name         string
+		method       string
+		cancel       bool
+		peerDeadline bool
 	}{
 		{name: "waits for Apply", method: rpc.WorkerSystemServiceApplySetupProcedure},
 		{name: "waits for Resume", method: rpc.WorkerSystemServiceResumeSetupProcedure},
 		{name: "limits a receipt read", method: rpc.WorkerSystemServiceGetSetupResultProcedure},
+		{name: "reports a receipt deadline from the peer", method: rpc.WorkerSystemServiceGetSetupResultProcedure, peerDeadline: true},
 		{name: "stops waiting when the caller cancels", method: rpc.WorkerSystemServiceApplySetupProcedure, cancel: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,7 +62,7 @@ func TestSetupMutationsWaitWhileWorkerIPCIsConnected(t *testing.T) {
 				client, err := control.NewLocalClient("unix:///unused-fixture.sock", "test-token")
 				require.NoError(t, err)
 				server := connect.NewServer()
-				rpc.RegisterControlIPCServiceHandler(server, waitingSetupIPC{})
+				rpc.RegisterControlIPCServiceHandler(server, waitingSetupIPC{peerDeadline: tc.peerDeadline})
 				handler := http.NewServeMux()
 				connecthttp.Mount(handler, server)
 				roundTrip := setupRoundTripper(func(req *http.Request) (*http.Response, error) {
@@ -82,8 +94,16 @@ func TestSetupMutationsWaitWhileWorkerIPCIsConnected(t *testing.T) {
 					require.ErrorIs(t, err, context.Canceled)
 					assert.Equal(t, time.Minute, time.Since(started))
 				case tc.method == rpc.WorkerSystemServiceGetSetupResultProcedure:
-					require.ErrorIs(t, err, context.DeadlineExceeded)
-					assert.Equal(t, defaultInnerRPCTimeout, time.Since(started))
+					// The peer's deadline can arrive without the local context error.
+					require.Equal(t, connect.CodeDeadlineExceeded, connect.CodeOf(err))
+					limit := defaultInnerRPCTimeout
+					if tc.peerDeadline {
+						var verdict *connect.Error
+						require.ErrorAs(t, err, &verdict)
+						assert.True(t, verdict.IsRemote())
+						limit = setupFixturePeerDeadline
+					}
+					assert.Equal(t, limit, time.Since(started))
 				default:
 					require.NoError(t, err)
 					assert.Equal(t, 75*time.Second, time.Since(started))
