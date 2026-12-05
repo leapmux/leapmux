@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import type { TabParentOptions } from './TabParentPicker'
 import type { TerminalCreationSubmission } from './useTabCreation'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import { createMemo, Show } from 'solid-js'
@@ -21,8 +22,10 @@ import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { formatErrorMessage } from '~/lib/errors'
 import { randomTerminalTitle } from '~/lib/tabTitles'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
+import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
 
 interface NewTerminalDialogProps {
+  parentOptions?: TabParentOptions | undefined
   defaultWorkerId?: string
   defaultWorkingDir?: string
   /**
@@ -45,6 +48,7 @@ interface NewTerminalDialogProps {
 }
 
 export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
+  const parentDraft = createTabParentDraft(() => props.parentOptions)
   const { submit: { submitting, error, setError, formHandler }, worker, gitMode, pathInfo } = useWorkerDialog({
     submit: { fallback: 'Failed to create terminal' },
     worker: {
@@ -77,6 +81,8 @@ export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
   const blockedReason = createMemo(() => props.blockedReason?.())
 
   const submitDisabled = () => {
+    if (parentDraft.issue())
+      return true
     // Hoisted so the spreads narrow; the state takes no explicit undefined.
     const reason = blockedReason()
     const intent = gitMode.currentIntent()
@@ -97,6 +103,8 @@ export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
 
   const handleSubmit = formHandler(submitDisabled, async () => {
     await props.onCreate({
+      parentTabId: parentDraft.parentTabId(),
+      onParentInvalid: parentDraft.invalidate,
       workerId: worker.workerId(),
       seedGitFromActiveTab: gitMode.gitMode() === GitMode.Current,
       request: {
@@ -130,6 +138,9 @@ export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
         />
       )}
     >
+      <Show when={props.parentOptions}>
+        <TabParentPicker draft={parentDraft} disabled={submitting.loading()} />
+      </Show>
       <DialogTopSection>
         <DialogTopRow>
           <WorkerSelector state={worker} />

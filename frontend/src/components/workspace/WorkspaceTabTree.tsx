@@ -6,10 +6,11 @@ import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
+import { createDroppable, useDragDropContext } from '@thisbeyond/solid-dnd'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import FolderGit from 'lucide-solid/icons/folder-git'
 import X from 'lucide-solid/icons/x'
-import { createMemo, createSignal, on, Show, useContext } from 'solid-js'
+import { createMemo, createSignal, For, on, onMount, Show, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
@@ -20,7 +21,8 @@ import { TabTypeIcon } from '~/components/common/TabTypeIcon'
 import { TerminalProgressBar } from '~/components/common/TerminalProgressBar'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkingTreeIcon, workingTreeKindLabel, WorkingTreeRows } from '~/components/common/WorkingTree'
-import { SIDEBAR_TAB_PREFIX } from '~/components/shell/TabDragContext'
+import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from '~/components/shell/sectionDragUtils'
+import { SIDEBAR_TAB_PREFIX, useOptionalTabDrag } from '~/components/shell/TabDragContext'
 import { PREFIX_TAB_TREE, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
 import { attachDragActivators } from '~/lib/dragActivators'
@@ -29,6 +31,7 @@ import { createKeyedRows, createKeyLookup, createStableKeys, KeyedFor } from '~/
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { diffStatsFromRepo } from '~/stores/repoGit'
 import { canCloseTab, canRenameTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
+import { isAgentTab } from '~/stores/tab.types'
 import { terminalStatusClassList } from '../shell/terminalStatus'
 import { RowLabelWithStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
@@ -48,7 +51,6 @@ import {
   branchGroupKey,
   buildBranchRef,
   buildTree,
-  nestSubagentTabs,
   NO_BRANCH_LABEL,
   tabBuildKey,
   workerProjectionsEqual,
@@ -80,6 +82,20 @@ export const RolledUpNotificationDot: Component<{
   )
 }
 
+function liveNodes(nodes: readonly TabNode[], lookup: (key: string) => Tab | undefined): Tab[] {
+  const queue = [...nodes]
+  const tabs: Tab[] = []
+  for (let index = 0; index < queue.length; index++) {
+    const node = queue[index]!
+    const tab = lookup(tabKey(node.tab))
+    if (tab)
+      tabs.push(tab)
+    for (const child of node.children)
+      queue.push(child)
+  }
+  return tabs
+}
+
 const TabLeaf: Component<{
   tab: Tab
   /** What the row shows for a terminal; undefined for the other kinds. */
@@ -93,6 +109,13 @@ const TabLeaf: Component<{
   onDblClick: () => void
   /** Start the inline rename from the row's context menu. Undefined hides the item. */
   onRename?: () => void
+  onChooseParent?: () => void
+  onDetach?: () => void
+  onOpenChild?: () => void
+  onFork?: () => void
+  childrenOpen?: boolean | undefined
+  hiddenChildNotification?: boolean | undefined
+  onToggleChildren?: (() => void) | undefined
   onClose?: () => void
   isClosing?: boolean
   canClose: boolean
@@ -102,6 +125,14 @@ const TabLeaf: Component<{
 }> = (props) => {
   // The row element, for its right-click / long-press menu.
   const [rowEl, setRowEl] = createContextMenuAnchor()
+  const tabDrag = useOptionalTabDrag()
+  const dragDrop = useDragDropContext()
+  // eslint-disable-next-line solid/reactivity -- the row key identifies the stable tab
+  const parentDropId = `${SIDEBAR_PARENT_PREFIX}${props.workspaceId}:${props.tab.id}`
+  const parentDrop = dragDrop
+    ? createDroppable(parentDropId)
+    : undefined
+  const becomingParent = () => tabDrag?.parentDropId?.() === parentDropId
   /* eslint-disable solid/reactivity -- stable identifier for the draggable row */
   const dragRow = createGuardedDraggableRow(
     `${SIDEBAR_TAB_PREFIX}${props.workspaceId}:${props.tab.type}:${props.tab.id}`,
@@ -135,6 +166,7 @@ const TabLeaf: Component<{
         // Node registration only — activation lives on the guarded body and
         // the grip; the transform arrives through the style prop below.
         dragRow.ref(el)
+        parentDrop?.(el)
       }}
       class={`${shared.node} ${css.leafNode} ${props.isActive ? css.leafActive : ''} ${dragRow.isActiveDraggable ? css.leafDragging : ''}`}
       style={{
@@ -162,9 +194,42 @@ const TabLeaf: Component<{
       // that rather than on the presence of a hashed style class.
       data-active={props.isActive ? 'true' : 'false'}
       data-tab-id={props.tab.id}
+      data-parent-tab-id={props.tab.parentTabId || undefined}
       data-terminal-status={props.terminalStatus}
+      data-parent-drop={becomingParent()
+        ? true
+        : undefined}
+      aria-label={becomingParent()
+        ? `Make child of ${tabDisplayLabel(props.tab)}`
+        : undefined}
     >
-      <div class={shared.chevronPlaceholder} />
+      <Show when={props.onToggleChildren} fallback={<div class={shared.chevronPlaceholder} />}>
+        {toggle => (
+          <button
+            type="button"
+            class={css.childDisclosure}
+            aria-expanded={props.childrenOpen}
+            aria-label={`Child tabs of ${tabDisplayLabel(props.tab)}`}
+            onClick={(event) => {
+              event.stopPropagation()
+              toggle()()
+            }}
+          >
+            <ChevronRight
+              size={14}
+              style={{
+                transform: props.childrenOpen ? 'rotate(90deg)' : undefined,
+              }}
+            />
+          </button>
+        )}
+      </Show>
+      <Show when={becomingParent()}>
+        <span class={css.parentDropHint}>
+          Make child of
+          {tabDisplayLabel(props.tab)}
+        </span>
+      </Show>
       <TabTypeIcon tab={props.tab} class={css.tabIcon} />
       <Show
         when={!props.isEditing}
@@ -207,7 +272,7 @@ const TabLeaf: Component<{
       <Show when={props.tab.tabStatus}>
         {status => <TabStatusBadge status={status()} />}
       </Show>
-      <Show when={props.tab.hasNotification}>
+      <Show when={props.tab.hasNotification || props.hiddenChildNotification}>
         <NotificationDot testId="sidebar-tab-notification" />
       </Show>
       <Show when={terminalProgressVisible(props.tab)}>
@@ -237,6 +302,18 @@ const TabLeaf: Component<{
           renamed, and the menu host collapses to `display: contents`, so it costs
           the row no layout either way. */}
       <TabContextMenu
+        {...(props.onChooseParent
+          ? { onChooseParent: props.onChooseParent }
+          : {})}
+        {...(props.onDetach
+          ? { onDetach: props.onDetach }
+          : {})}
+        {...(props.onOpenChild
+          ? { onOpenChild: props.onOpenChild }
+          : {})}
+        {...(props.onFork
+          ? { onFork: props.onFork }
+          : {})}
         contextMenuFor={rowEl}
         data-testid="tab-tree-leaf-menu"
         {...(props.onRename !== undefined
@@ -261,6 +338,10 @@ const TabLeaf: Component<{
  * without leaning on JSX getter trickery.
  */
 interface RowSelectionContextValue {
+  tabRoots: () => ReadonlyMap<string, TabNode>
+  visibleTabsIn: (tabs: readonly Tab[]) => Tab[]
+  displayRoot: (tab: Tab) => string
+  revealNested: (tab: Tab) => void
   workspaceId: Accessor<string>
   archived: Accessor<boolean | undefined>
   activeTabKey: Accessor<string | null>
@@ -358,7 +439,7 @@ function useBranchActions(): BranchActionsContextValue {
 // Renders one tab leaf row. Pure wrapper around TabLeaf that pulls the
 // per-tab interaction state (editing, closing, active) out of the
 // shared row contexts.
-const TabLeafSlot: Component<{ tab: Tab, depth: number }> = (props) => {
+const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly TabNode[] }> = (props) => {
   const sel = useRowSelection()
   const edit = useRowEditing()
   // Spread-ready `isClosing`, read ONCE: the chain answers undefined while no
@@ -384,6 +465,31 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number }> = (props) => {
       {...(edit.canRename(props.tab)
         ? {
             onRename: () => edit.startEditing(props.tab),
+          }
+        : {})}
+      onToggleChildren={props.childNodes.length > 0
+        ? () => sel.setCollapsedMany([`tab:${tabKey(props.tab)}`], !sel.isCollapsed(`tab:${tabKey(props.tab)}`))
+        : undefined}
+      childrenOpen={!sel.isCollapsed(`tab:${tabKey(props.tab)}`)}
+      hiddenChildNotification={sel.isCollapsed(`tab:${tabKey(props.tab)}`) && anyTabHasNotification(liveNodes(props.childNodes, sel.liveTab))}
+      {...(!sel.archived() && props.tab.parentTabId !== undefined && sel.tabItemOps()?.onChooseParent
+        ? {
+            onChooseParent: () => sel.tabItemOps()?.onChooseParent?.(props.tab),
+          }
+        : {})}
+      {...(!sel.archived() && props.tab.parentTabId && sel.tabItemOps()?.onDetach
+        ? {
+            onDetach: () => sel.tabItemOps()?.onDetach?.(props.tab),
+          }
+        : {})}
+      {...(!sel.archived() && props.tab.parentTabId !== undefined && sel.tabItemOps()?.onOpenChild
+        ? {
+            onOpenChild: () => sel.tabItemOps()?.onOpenChild?.(props.tab),
+          }
+        : {})}
+      {...(!sel.archived() && isAgentTab(props.tab) && props.tab.parentTabId !== undefined && sel.tabItemOps()?.onFork
+        ? {
+            onFork: () => sel.tabItemOps()?.onFork?.(props.tab),
           }
         : {})}
       onClose={() => sel.tabItemOps()?.onClose?.(props.tab)}
@@ -446,8 +552,8 @@ const TabNodeList: Component<{ nodes: readonly TabNode[], depth: number }> = (pr
     <KeyedFor each={keys()} lookup={key => sel.liveTab(key)}>
       {(tab, key) => (
         <>
-          <TabLeafSlot tab={tab()} depth={props.depth} />
-          <Show when={childrenByKey().get(key)}>
+          <TabLeafSlot tab={tab()} depth={props.depth} childNodes={childrenByKey().get(key) ?? []} />
+          <Show when={!sel.isCollapsed(`tab:${key}`) && childrenByKey().get(key)}>
             {children => <TabNodeList nodes={children()} depth={props.depth + 1} />}
           </Show>
         </>
@@ -461,14 +567,27 @@ const TabNodeList: Component<{ nodes: readonly TabNode[], depth: number }> = (pr
  * hands it to TabNodeList, which owns the keying described above.
  */
 const TabLeafList: Component<{ tabs: readonly Tab[], depth: number }> = (props) => {
-  // Nest here rather than in buildTree: BranchGroup.tabs stays the flat set of
-  // tabs ON the branch, which is what the diff-stat roll-up and the branch
-  // dialogs' snapshot want. Only the sidebar draws a hierarchy. The memo's
-  // input is the cached tree's array, so this recomputes only when buildTree
-  // does -- parentAgentId is part of tabBuildKey, so a hydrated subagent link
-  // rebuilds the tree and re-nests here.
-  const nodes = createMemo(() => nestSubagentTabs(props.tabs))
-  return <TabNodeList nodes={nodes()} depth={props.depth} />
+  const sel = useRowSelection()
+  const nodes = createMemo(() => props.tabs.flatMap((tab) => {
+    const node = sel.tabRoots().get(tabKey(tab))
+    return node
+      ? [node]
+      : []
+  }))
+  const nested = createMemo(() => {
+    const keys = new Set(props.tabs.map(tabKey))
+    return props.tabs.filter(tab => !keys.has(sel.displayRoot(tab)))
+  })
+  return (
+    <>
+      <TabNodeList nodes={nodes()} depth={props.depth} />
+      <Show when={nested().length > 0 && props.depth > 1}>
+        <For each={nested()}>
+          {tab => <button type="button" onClick={() => sel.revealNested(tab)}>{`Show ${tabDisplayLabel(tab)}`}</button>}
+        </For>
+      </Show>
+    </>
+  )
 }
 
 // Renders one branch row inside a repo group: the header (chevron +
@@ -573,7 +692,7 @@ const BranchGroupRow: Component<{
         />
         <RolledUpNotificationDot
           folded={() => sel.isCollapsed(collapseKey())}
-          tabs={() => sel.liveTabs(props.branch().tabs)}
+          tabs={() => sel.visibleTabsIn(props.branch().tabs)}
         />
         {/* Hide the whole menu on the synthetic "(no branch)" group:
             branchName=null means the row's git state specifies no branch at
@@ -697,7 +816,7 @@ const RepoGroupRow: Component<{
             this row hides those rows along with their own roll-ups. */}
         <RolledUpNotificationDot
           folded={() => sel.isCollapsed(props.repoKey)}
-          tabs={() => sel.liveTabs(props.group().branches.flatMap(b => b.tabs))}
+          tabs={() => sel.visibleTabsIn(props.group().branches.flatMap(b => b.tabs))}
         />
         {/* Hidden for an ARCHIVED workspace, like the branch row's menu: its
             tab-creation items are mutations, and the read-only remainder is
@@ -832,6 +951,31 @@ export interface WorkspaceTabTreeProps {
    */
   isWorkerStreamOnline: (workerId: string) => boolean
   repoGitStore: ReturnType<typeof createRepoGitStore>
+}
+
+const TopLevelDropZone: Component<{ workspaceId: string }> = (props) => {
+  const drag = useOptionalTabDrag()
+  const context = useDragDropContext()
+  // eslint-disable-next-line solid/reactivity -- the drop target identifies a stable workspace
+  const id = `${SIDEBAR_TOP_LEVEL_PREFIX}${props.workspaceId}`
+  const target = context
+    ? createDroppable(id)
+    : undefined
+  onMount(() => context?.[1].recomputeLayouts())
+  return (
+    <div ref={(el) => { target?.(el) }} class={css.topLevelDrop} data-active={drag?.parentDropId?.() === id} data-testid="tab-top-level-drop">
+      Move to top level
+    </div>
+  )
+}
+
+const TopLevelDrop: Component<{ workspaceId: string }> = (props) => {
+  const drag = useOptionalTabDrag()
+  return (
+    <Show when={drag?.sourceWorkspaceId?.() === props.workspaceId}>
+      <TopLevelDropZone workspaceId={props.workspaceId} />
+    </Show>
+  )
 }
 
 export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
@@ -1014,7 +1158,59 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     })
   }
 
+  const tabRoots = createMemo(() =>
+    new Map(tree().roots.map(root => [
+      tabKey(root.tab),
+      root,
+    ])))
+  const displayLocations = createMemo(() => {
+    const byKey = new Map<string, { root: string, parent?: string }>()
+    for (const root of tree().roots) {
+      const rootKey = tabKey(root.tab)
+      byKey.set(rootKey, { root: rootKey })
+      const queue = [root]
+      for (let index = 0; index < queue.length; index++) {
+        const node = queue[index]!
+        const parent = tabKey(node.tab)
+        for (const child of node.children) {
+          byKey.set(tabKey(child.tab), { root: rootKey, parent })
+          queue.push(child)
+        }
+      }
+    }
+    return byKey
+  })
+  let treeElement: HTMLDivElement | undefined
+  const revealNested = (tab: Tab) => {
+    const key = tabKey(tab)
+    const locations = displayLocations()
+    const root = locations.get(key)?.root ?? key
+    const keys: string[] = []
+    for (let parent = locations.get(key)?.parent; parent; parent = locations.get(parent)?.parent)
+      keys.push(`tab:${parent}`)
+    for (const group of tree().groups) {
+      const branch = group.branches.find(branch => branch.tabs.some(member => tabKey(member) === root))
+      if (branch) {
+        keys.push(group.repoKey, collapseKeyForBranch(group.repoKey, branchGroupKey(branch)))
+        break
+      }
+    }
+    setCollapsedMany(keys, false)
+    props.onTabClick(tab.type, tab.id)
+    queueMicrotask(() => {
+      treeElement?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(tab.id)}"][data-testid="tab-tree-leaf"]`)?.scrollIntoView({ block: 'nearest' })
+    })
+  }
   const selection: RowSelectionContextValue = {
+    tabRoots,
+    visibleTabsIn: tabs => liveNodes(tabs.flatMap((tab) => {
+      const root = tabRoots().get(tabKey(tab))
+      return root
+        ? [root]
+        : []
+    }), key => tabByKey().get(key)),
+    displayRoot: tab => displayLocations().get(tabKey(tab))?.root ?? tabKey(tab),
+    revealNested,
     workspaceId: () => props.workspaceId,
     archived: () => props.archived,
     activeTabKey: () => props.activeTabKey,
@@ -1053,7 +1249,8 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     <RowSelectionContext.Provider value={selection}>
       <RowEditingContext.Provider value={editing}>
         <BranchActionsContext.Provider value={actions}>
-          <div class={css.treeWrapper} data-testid="workspace-tab-tree">
+          <div ref={treeElement} class={css.treeWrapper} data-testid="workspace-tab-tree">
+            <TopLevelDrop workspaceId={props.workspaceId} />
             {/* Rows stay mounted across a WatchEvents push that reruns
                 buildTree and re-emits the map: repoKey is a stable string. */}
             <KeyedFor each={groupKeys()} lookup={repoKey => groupByKey().get(repoKey)}>

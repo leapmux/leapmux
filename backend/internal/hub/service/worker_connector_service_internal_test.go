@@ -721,12 +721,23 @@ func (j *tabSyncJournal) recordPublication(userID string, r crdt.PublicationRece
 	copy := r
 	copy.RequestHash = append([]byte(nil), r.RequestHash...)
 	copy.Response = proto.CloneOf(r.Response)
-	j.publications[userID+"/"+r.WorkerID+"/"+r.TabID] = &copy
+	j.publications[userID+"/"+r.TabID] = &copy
 }
-func (j *tabSyncJournal) LookupTabPublication(_ context.Context, userID, workerID, tabID string) (*crdt.PublicationReceipt, error) {
+func (j *tabSyncJournal) LookupTabPublication(ctx context.Context, userID, workerID, tabID string) (*crdt.PublicationReceipt, error) {
+	receipt, err := j.LookupTabPublicationByTabID(ctx, userID, tabID)
+	if err != nil {
+		return nil, err
+	}
+	if receipt.WorkerID != workerID {
+		return nil, crdt.ErrNotFound
+	}
+	return receipt, nil
+}
+
+func (j *tabSyncJournal) LookupTabPublicationByTabID(_ context.Context, userID, tabID string) (*crdt.PublicationReceipt, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	r := j.publications[userID+"/"+workerID+"/"+tabID]
+	r := j.publications[userID+"/"+tabID]
 	if r == nil {
 		return nil, crdt.ErrNotFound
 	}
@@ -748,7 +759,10 @@ func (j *tabSyncJournal) CommitRejectedTabPublication(_ context.Context, userID 
 func (*tabSyncJournal) LookupHostedTabState(_ context.Context, _, _, tabID string) (*leapmuxv1.WorkerTabState, error) {
 	return &leapmuxv1.WorkerTabState{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: tabID}, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE}, nil
 }
-
 func (*tabSyncJournal) ConfirmArtifactViewerClose(context.Context, string, string, string) error {
 	return crdt.ErrArtifactViewerDenied
+}
+
+func (*tabSyncJournal) LookupOwnedTabWorker(context.Context, string, string) (string, error) {
+	return "", crdt.ErrNotFound
 }

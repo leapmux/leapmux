@@ -7,6 +7,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 // ErrDelegationMinterUnknown is returned when a delegation credential records no
@@ -206,6 +207,15 @@ func ResolveDelegationWorkerScope(ctx context.Context, st store.Store, user *Use
 		// zero value now fails closed (see UnboundedScope).
 		return UnboundedScope(), nil
 	}
+	return ResolveStampedWorkerScope(ctx, st, user.ID, minterID)
+}
+
+// ResolveStampedWorkerScope resolves reach from an authenticated caller origin
+// that the hosting Worker captured before it persisted the request.
+func ResolveStampedWorkerScope(ctx context.Context, st store.Store, owner userid.UserID, minterID string) (DelegationWorkerScope, error) {
+	if owner.IsZero() || minterID == "" {
+		return DenyAllScope(), ErrDelegationMinterUnknown
+	}
 	minter, err := st.Workers().GetByID(ctx, minterID)
 	if err != nil {
 		if isNotFound(err) {
@@ -216,7 +226,7 @@ func ResolveDelegationWorkerScope(ctx context.Context, st store.Store, user *Use
 		}
 		return DenyAllScope(), fmt.Errorf("load minting worker: %w", err)
 	}
-	ownsMinter := user.ID.Matches(minter.RegisteredBy) && minter.Status == leapmuxv1.WorkerStatus_WORKER_STATUS_ACTIVE
+	ownsMinter := owner.Matches(minter.RegisteredBy) && minter.Status == leapmuxv1.WorkerStatus_WORKER_STATUS_ACTIVE
 	return minterReachScope(minterID, ownsMinter), nil
 }
 

@@ -6,6 +6,8 @@ export const SECTION_DRAG_PREFIX = 'sidebar-section:'
 
 /** Prefix for sidebar drop-zone droppable IDs. */
 export const SIDEBAR_ZONE_PREFIX = 'sidebar-zone:'
+export const SIDEBAR_PARENT_PREFIX = 'sidebar-parent:'
+export const SIDEBAR_TOP_LEVEL_PREFIX = 'sidebar-top-level:'
 
 /** Horizontal tolerance so the indicator still activates over the resize handle. */
 export const X_TOLERANCE = 4

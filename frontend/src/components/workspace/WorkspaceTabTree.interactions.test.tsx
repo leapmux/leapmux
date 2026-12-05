@@ -80,6 +80,7 @@ function seedRepo(
 const { draggableData } = vi.hoisted(() => ({ draggableData: [] as { title: string }[] }))
 
 vi.mock('@thisbeyond/solid-dnd', () => ({
+  useDragDropContext: () => null,
   createDraggable: (_id: string, data: { title: string }) => {
     draggableData.push(data)
     // The leaf registers its node through `.ref` and applies the transform
@@ -100,7 +101,8 @@ vi.mock('@thisbeyond/solid-dnd', () => ({
   maybeTransformStyle: () => ({}),
 }))
 
-vi.mock('~/components/shell/TabDragContext', () => ({
+vi.mock('~/components/shell/TabDragContext', async importOriginal => ({
+  ...await importOriginal<typeof import('~/components/shell/TabDragContext')>(),
   SIDEBAR_TAB_PREFIX: 'sidebar-tab:',
 }))
 

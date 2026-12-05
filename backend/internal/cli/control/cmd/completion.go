@@ -170,6 +170,9 @@ func registerScopeCompletions(cmd *cobra.Command) {
 			continue
 		}
 		k := entry.kind
+		if entry.name == "parent" && cmd.Flags().Lookup("child") != nil {
+			k = resolve.KindTab
+		}
 		err := cmd.RegisterFlagCompletionFunc(entry.name, func(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
 			return completeTargetsOfKind(cmd, k, word, true)
 		})

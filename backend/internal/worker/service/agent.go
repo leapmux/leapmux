@@ -4218,6 +4218,11 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	if creationErr != nil {
 		return creationErr
 	}
+	if priority == queuedStart || priority == backgroundStart {
+		if err := svc.requireCurrentHostedAgent(agentID); err != nil {
+			return err
+		}
+	}
 
 	// Serialize this cold-start against any concurrent auto-start or restart for the same
 	// agent. The HasAgent check above and startAgent below otherwise straddle no lock, so two

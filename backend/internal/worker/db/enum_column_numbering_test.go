@@ -58,7 +58,8 @@ func integerEnumColumns() []integerEnumColumn {
 			leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD),
 			"SELECT typeof(markdown_preview_compression), markdown_preview_compression FROM artifact_snapshots",
 			int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
-		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
+		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?1, cancel_mode = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
+		{"tab_creations.cancel_mode", "UPDATE tab_creations SET cancel_mode = ?1, cancel_action = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_mode), cancel_mode FROM tab_creations", 1, 3, nil, true},
 		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, int64(len(leapmuxv1.AgentProvider_name) - 1), nil, false},
 		{"agents.goal_status", "UPDATE agents SET goal_status = ?", "SELECT typeof(goal_status), goal_status FROM agents", 0, 5, nil, false},
 		{"agents.pending_permission_preset", "UPDATE agents SET pending_permission_preset = ?", "SELECT typeof(pending_permission_preset), pending_permission_preset FROM agents", 1, int64(len(leapmuxv1.PermissionPresetKind_name) - 1), nil, true},
@@ -791,6 +792,8 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	assert.Equal(t, int32(5), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
 	assert.Contains(t, declaration, "CHECK (cancel_action BETWEEN 1 AND 2)")
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
+	assert.Contains(t, declaration, "CHECK (cancel_mode BETWEEN 1 AND 3)")
+	assert.Equal(t, int32(3), lastDeclaredOrdinal(t, leapmuxv1.TabPublicationCancellationMode_name))
 }
 
 func TestArtifactSnapshotSizeChecks(t *testing.T) {

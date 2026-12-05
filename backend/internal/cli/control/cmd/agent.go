@@ -529,6 +529,7 @@ A message that another agent sent prints its sender after its source, and
 		cli.SetCommandGroup(newAgentSearchCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentForkCommand(), "Core"),
 		cli.SetCommandGroup(newAgentRequestStatusCommand(), "Transcript & Inspection"),
+		cli.SetCommandGroup(newAgentLaunchStatusLeaf(), "Transcript & Inspection"),
 		cli.SetCommandGroup(withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "providers",
 			Short: "List the providers and their registered permission presets on a worker",

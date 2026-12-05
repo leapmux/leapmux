@@ -72,3 +72,8 @@ func (s *lifecycleOutboxStore) MarkConsumed(ctx context.Context, p store.MarkLif
 func (s *lifecycleOutboxStore) DeleteConsumedBefore(ctx context.Context, before time.Time) (int64, error) {
 	return rowsAffected(s.conn.q.DeleteConsumedLifecycleOutboxBefore(ctx, pgtime.NullOf(before)))
 }
+
+func (s *lifecycleOutboxStore) ListPendingLifecycleOwners(ctx context.Context, afterUserID string, pageLimit int32) ([]string, error) {
+	owners, err := s.conn.q.ListPendingLifecycleOwners(ctx, gendb.ListPendingLifecycleOwnersParams{AfterUserID: afterUserID, PageLimit: pageLimit})
+	return owners, mapErr(err)
+}

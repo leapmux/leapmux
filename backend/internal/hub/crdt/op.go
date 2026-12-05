@@ -162,7 +162,11 @@ func BatchBodyHash(batch *leapmuxv1.OpBatch) ([]byte, error) {
 	// batch_id is NOT part of the body hash — clients may retry the
 	// same semantic batch under a different batch_id, but dedup must
 	// detect it as the same body.
-	body := &leapmuxv1.OpBatch{Ops: bodyOps}
+	body := &leapmuxv1.OpBatch{
+		Ops:                     bodyOps,
+		TabClosePlans:           batch.GetTabClosePlans(),
+		StructuralTabClosePlans: batch.GetStructuralTabClosePlans(),
+	}
 	bytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("marshal batch body: %w", err)

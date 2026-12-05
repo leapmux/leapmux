@@ -699,6 +699,7 @@ func (w txTabIndexWriter) tabParams(rows []crdt.TabIndexRow) []store.UpsertTabPa
 			WorkerID:    row.WorkerID,
 			TileID:      row.TileID,
 			Position:    row.Position,
+			ParentTabID: row.ParentTabID,
 			Rendered:    row.Rendered,
 		}
 	}
@@ -732,9 +733,6 @@ func insertTabPublication(ctx context.Context, st store.Store, owner userid.User
 		return fmt.Errorf("encode tab publication result: %w", err)
 	}
 	params := store.InsertWorkerTabPublicationParams{WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: owner, WorkerID: receipt.WorkerID, TabID: receipt.TabID}, WorkerTabPublication: store.WorkerTabPublication{RequestHash: receipt.RequestHash, ResponsePayload: payload}}
-	if receipt.Replace {
-		return st.WorkerTabPublications().Replace(ctx, params)
-	}
 	return st.WorkerTabPublications().Insert(ctx, params)
 }
 
@@ -744,12 +742,32 @@ func (j *crdtJournal) LookupTabPublication(ctx context.Context, userID, workerID
 		return nil, err
 	}
 	row, err := j.store.WorkerTabPublications().Get(ctx, store.WorkerTabPublicationKey{UserID: owner, WorkerID: workerID, TabID: tabID})
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, crdt.ErrNotFound
+	if err != nil {
+		return nil, publicationLookupError(err)
 	}
+	return decodeTabPublication(workerID, tabID, row)
+}
+
+func (j *crdtJournal) LookupTabPublicationByTabID(ctx context.Context, userID, tabID string) (*crdt.PublicationReceipt, error) {
+	owner, err := mintTenant(userID)
 	if err != nil {
 		return nil, err
 	}
+	row, err := j.store.WorkerTabPublications().GetByTabID(ctx, owner, tabID)
+	if err != nil {
+		return nil, publicationLookupError(err)
+	}
+	return decodeTabPublication(row.WorkerID, tabID, &row.WorkerTabPublication)
+}
+
+func publicationLookupError(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return crdt.ErrNotFound
+	}
+	return err
+}
+
+func decodeTabPublication(workerID, tabID string, row *store.WorkerTabPublication) (*crdt.PublicationReceipt, error) {
 	response := &leapmuxv1.PublishTabResponse{}
 	if err := proto.Unmarshal(row.ResponsePayload, response); err != nil {
 		return nil, fmt.Errorf("decode tab publication result: %w", err)
@@ -758,6 +776,18 @@ func (j *crdtJournal) LookupTabPublication(ctx context.Context, userID, workerID
 		return nil, errors.New("stored tab publication has no result")
 	}
 	return &crdt.PublicationReceipt{WorkerID: workerID, TabID: tabID, RequestHash: row.RequestHash, Response: response}, nil
+}
+
+func (j *crdtJournal) LookupOwnedTabWorker(ctx context.Context, userID, tabID string) (string, error) {
+	owner, err := mintTenant(userID)
+	if err != nil {
+		return "", err
+	}
+	row, err := j.store.WorkspaceTabIndex().GetOwned(ctx, store.GetOwnedTabParams{UserID: owner, TabID: tabID})
+	if err != nil {
+		return "", publicationLookupError(err)
+	}
+	return row.WorkerID, nil
 }
 
 func (j *crdtJournal) CommitRejectedTabPublication(ctx context.Context, userID string, receipt crdt.PublicationReceipt) error {

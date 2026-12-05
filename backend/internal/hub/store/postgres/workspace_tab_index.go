@@ -43,6 +43,7 @@ type upsertParamArrays struct {
 	workerIDs    []string
 	tileIDs      []string
 	positions    []string
+	parentTabIDs []string
 	rendered     []bool
 }
 
@@ -58,6 +59,7 @@ func makeUpsertParamArrays(capacity int) upsertParamArrays {
 		workerIDs:    make([]string, 0, capacity),
 		tileIDs:      make([]string, 0, capacity),
 		positions:    make([]string, 0, capacity),
+		parentTabIDs: make([]string, 0, capacity),
 		rendered:     make([]bool, 0, capacity),
 	}
 }
@@ -70,6 +72,7 @@ func (p *upsertParamArrays) fill(rows []store.UpsertTabParams) {
 	p.workerIDs = p.workerIDs[:0]
 	p.tileIDs = p.tileIDs[:0]
 	p.positions = p.positions[:0]
+	p.parentTabIDs = p.parentTabIDs[:0]
 	p.rendered = p.rendered[:0]
 	for _, r := range rows {
 		p.userIDs = append(p.userIDs, r.UserID.String())
@@ -79,6 +82,7 @@ func (p *upsertParamArrays) fill(rows []store.UpsertTabParams) {
 		p.workerIDs = append(p.workerIDs, r.WorkerID)
 		p.tileIDs = append(p.tileIDs, r.TileID)
 		p.positions = append(p.positions, r.Position)
+		p.parentTabIDs = append(p.parentTabIDs, r.ParentTabID)
 		p.rendered = append(p.rendered, r.Rendered)
 	}
 }
@@ -156,6 +160,7 @@ func (s *workspaceTabIndexStore) UpsertOwned(ctx context.Context, p store.Upsert
 		WorkerID:    p.WorkerID,
 		TileID:      p.TileID,
 		Position:    p.Position,
+		ParentTabID: p.ParentTabID,
 		Rendered:    p.Rendered,
 	}))
 }
@@ -170,6 +175,7 @@ func (s *workspaceTabIndexStore) BulkUpsert(ctx context.Context, rows []store.Up
 			WorkerIds:     p.workerIDs,
 			TileIds:       p.tileIDs,
 			Positions:     p.positions,
+			ParentTabIds:  p.parentTabIDs,
 			RenderedFlags: p.rendered,
 		}))
 	})
@@ -377,6 +383,7 @@ func tabRowFromDB(r gendb.WorkspaceTabOwned) store.WorkspaceTabRow {
 		WorkerID:    r.WorkerID,
 		TileID:      r.TileID,
 		Position:    r.Position,
+		ParentTabID: r.ParentTabID,
 		Rendered:    r.Rendered,
 	}
 }

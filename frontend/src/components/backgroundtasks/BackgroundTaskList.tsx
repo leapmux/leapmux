@@ -1,5 +1,5 @@
 import type { Component, JSX } from 'solid-js'
-import type { BackgroundTaskItem, BackgroundTaskKindFilter } from '~/stores/chatBackgroundTasks'
+import type { BackgroundTaskDisplayItem, BackgroundTaskItem, BackgroundTaskKindFilter } from '~/stores/chatBackgroundTasks'
 import Bot from 'lucide-solid/icons/bot'
 import CircleQuestionMark from 'lucide-solid/icons/circle-question-mark'
 import Terminal from 'lucide-solid/icons/terminal'
@@ -120,6 +120,12 @@ function secondaryTooltip(item: BackgroundTaskItem): string {
 }
 
 /** Select the status color and shape. */
+function childTabState(item: BackgroundTaskDisplayItem): string | undefined {
+  return 'childState' in item
+    ? item.childState
+    : undefined
+}
+
 function statusDotClass(status: BackgroundTaskItem['status']): string {
   switch (status) {
     case BACKGROUND_TASK_STATUS_TOKEN.Succeeded:
@@ -208,13 +214,25 @@ export const BackgroundTaskList: Component<BackgroundTaskListProps> = (props) =>
                 The accessible name, tooltip, and data-status retain the exact state. */}
             <StatusDot
               class={statusDotClass(item.status)}
-              label={backgroundTaskStatusLabel(item.status)}
+              label={childTabState(item) ?? backgroundTaskStatusLabel(item.status)}
               tooltip
               testId="bg-task-status-dot"
             />
           </div>
-          <Show when={activityOnly()}>
-            <span class={styles.taskSecondary} data-testid="bg-task-role">Child activity</span>
+          <Show
+            when={childTabState(item)}
+            fallback={(
+              <Show when={activityOnly()}>
+                <span class={styles.taskSecondary} data-testid="bg-task-role">Child activity</span>
+              </Show>
+            )}
+          >
+            {state => (
+              <span class={styles.taskSecondary} data-testid="bg-task-role">
+                Child tab ·
+                {state()}
+              </span>
+            )}
           </Show>
           {/* ClippedText exposes the complete second line on hover.
               A detail appears below the label and also appears when the label fits.

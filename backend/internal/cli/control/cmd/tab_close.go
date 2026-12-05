@@ -34,6 +34,7 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 		Use:         "close <" + noun + ">...",
 		Aliases:     []string{"rm"},
 		Short:       short,
+		Long:        short + ". Closing a parent also closes all of its child tabs. Use --worktree keep to close a subtree.",
 		Mutates:     true,
 		Destructive: true,
 		Examples: []cli.Example{
@@ -41,7 +42,7 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 			{Comment: "Close the last tab of a worktree and keep the worktree.", Command: "leapmux " + noun + " close 87a19d5f --worktree keep"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String("worktree", "", "what happens to the git worktree when this is its last tab; required in that case")
+			fs.String("worktree", "", "choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs")
 			cli.SetEnum(fs, "worktree", "keep", "push", "discard")
 			cli.SetFlagGroup(fs, "worktree", "Worktree")
 			fs.Bool("allow-busy", false, allowBusyFlagHelp)
@@ -59,7 +60,8 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 }
 
 type tabCloseBatchResult struct {
-	Closed []*tabCloseResult `json:"closed"`
+	Closed    []*tabCloseResult                   `json:"closed"`
+	Checkouts []*leapmuxv1.TabCloseCheckoutReview `json:"checkouts,omitempty"`
 }
 
 func (r tabCloseBatchResult) QuietLines() []string {
@@ -73,6 +75,16 @@ func (r tabCloseBatchResult) QuietLines() []string {
 func (r tabCloseBatchResult) RenderText(w io.Writer) error {
 	for _, c := range r.Closed {
 		if err := c.RenderText(w); err != nil {
+			return err
+		}
+	}
+	for _, checkout := range r.Checkouts {
+		path := termsanitize.SingleLine(checkout.GetCheckoutPath())
+		branch := termsanitize.SingleLine(checkout.GetBranchName())
+		if branch != "" {
+			path += " (" + branch + ")"
+		}
+		if _, err := fmt.Fprintf(w, "Checkout %s\n", path); err != nil {
 			return err
 		}
 	}
@@ -150,7 +162,6 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 		}
 		workspaceIDs = append(workspaceIDs, got.WorkspaceID)
 	}
-
 	cc, err := s.openCRDT(workspaceIDs...)
 	if err != nil {
 		return nil, err
@@ -159,6 +170,14 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 		if err := preflightTab(cc.bs.State, got.WorkspaceID, got.ID, got.Type); err != nil {
 			return nil, err
 		}
+	}
+	seeds := make([]crdt.TabRef, 0, len(resolved))
+	for _, got := range resolved {
+		seeds = append(seeds, crdt.TabRef{TabType: got.Type, TabID: got.ID})
+	}
+	topology := freezeTabClose(cc.bs.State, seeds)
+	if topology.cascade() || (len(resolved) > 1 && (wt == closeWorktreeUnspecified || wt == closeWorktreeKeep)) {
+		return closePlannedTabs(s, cc, topology, wt, allowSelf, allowBusy)
 	}
 
 	// Group resolved targets by Worker in first-seen order so each Worker pays
@@ -286,6 +305,7 @@ type tabCloseResult struct {
 	BusyOverride             bool     `json:"busy_override,omitempty"`
 	InspectHint              string   `json:"inspect_hint,omitempty"`
 	WorkerCloseError         string   `json:"worker_close_error,omitempty"`
+	Teardown                 string   `json:"worker_teardown,omitempty"`
 	WorktreeRemoval          string   `json:"worktree_removal,omitempty"`
 	WorktreePath             string   `json:"worktree_path,omitempty"`
 	WorktreeID               string   `json:"worktree_id,omitempty"`
@@ -305,6 +325,9 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 	line := fmt.Sprintf("closed %s %s", r.Type, cli.ShortID(r.ID))
 	if r.WorktreeRemoval != "" {
 		line += fmt.Sprintf(" (worktree: %s)", r.WorktreeRemoval)
+	}
+	if r.Teardown != "" && r.Teardown != "confirmed" {
+		line += fmt.Sprintf(" (Worker cleanup %s)", r.Teardown)
 	}
 	if r.Status == "partial_failure" {
 		line += " [partial_failure]"
@@ -421,7 +444,13 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	// generated getter on a nil message answers the zero value.
 	inspectHint = inspected.GetErrorHint()
 
-	if err := cc.submitOps(closeBatchOps(cc.bs, tt, got.ID, inspected.GetDescendantAgentIds())); err != nil {
+	batch := crdtNewBatch(closeBatchOps(cc.bs, tt, got.ID, inspected.GetDescendantAgentIds()))
+	frozen := freezeTabClose(cc.bs.State, []crdt.TabRef{{TabType: tt, TabID: got.ID}})
+	batch.TabClosePlans = frozen.plans
+	if err := cc.submitCloseBatch(batch); err != nil {
+		if wt == closeWorktreePush && inspected.GetShouldPrompt() {
+			return nil, cli.FromError(err).WithHint("the requested Git push completed before the layout close was checked")
+		}
 		return nil, err
 	}
 
@@ -469,10 +498,12 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 		WorktreeID:               closeResp.GetWorktreeId(),
 		WorkerCloseFailure:       closeResp.GetFailureMessage(),
 		WorkerCloseFailureDetail: closeResp.GetFailureDetail(),
+		Teardown:                 enumToken(closeResp.GetTeardownState()),
 		ClosedSubagentIDs:        subagents,
 	}
 	if closeErr != nil {
 		out.WorkerCloseError = closeErr.Error()
+		out.Teardown = "pending"
 	}
 	if subagentErr != nil {
 		out.SubagentCloseError = subagentErr.Error()

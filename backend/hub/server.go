@@ -332,14 +332,15 @@ type Server struct {
 	// backgroundLoops holds the stopped-channels of every periodic loop Serve
 	// started, so the shutdown joins a pass in flight before the store
 	// closes. The early SeedCursor failure path starts none.
-	backgroundLoops   []<-chan struct{}
-	authContexts      *auth.AuthContextRegistry
-	workerMgr         *workermgr.Manager
-	workerConnector   *service.WorkerConnectorService
-	authService       *service.AuthService
-	workspaceSvc      *service.WorkspaceService
-	crdtRegistry      *crdt.Registry
-	revocationWatcher runtimeLeaseWatcher
+	backgroundLoops     []<-chan struct{}
+	lifecycleSweepClock quartz.Clock
+	authContexts        *auth.AuthContextRegistry
+	workerMgr           *workermgr.Manager
+	workerConnector     *service.WorkerConnectorService
+	authService         *service.AuthService
+	workspaceSvc        *service.WorkspaceService
+	crdtRegistry        *crdt.Registry
+	revocationWatcher   runtimeLeaseWatcher
 	// workerEffects runs the out-of-database half of a worker's removal, for
 	// the per-user and admin surfaces, the user-deletion cascade and
 	// RetireLocalWorker.
@@ -1606,6 +1607,8 @@ func (s *Server) Serve(ctx context.Context) error {
 	// ceremony state.
 	s.backgroundLoops = append(s.backgroundLoops,
 		cleanup.StartLoop(serveCtx, s.store),
+		periodic.Start(serveCtx, periodic.Schedule{Interval: 30 * time.Second, Clock: s.lifecycleSweepClock},
+			service.NewWorkspaceLifecycleSweep(s.store.LifecycleOutbox(), s.crdtRegistry, 64, slog.Default())),
 		periodic.Start(serveCtx, periodic.Schedule{
 			Interval:     5 * time.Minute,
 			SkipFirstRun: true,

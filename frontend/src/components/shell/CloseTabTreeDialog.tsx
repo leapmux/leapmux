@@ -1,0 +1,229 @@
+import type { Component } from 'solid-js'
+import type { BusyTab } from './tabBusyProbe'
+import type { TabCloseCheckoutReview, TabCloseReviewedPush } from '~/generated/proto/leapmux/v1/git_pb'
+import type { Tab } from '~/stores/tab.types'
+import { createSignal, For, Show } from 'solid-js'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { ConfirmButton } from '~/components/common/ConfirmButton'
+import { Dialog } from '~/components/common/Dialog'
+import { PillGroup } from '~/components/common/PillGroup'
+import { BranchStatusInfo } from '~/components/workspace/BranchStatusInfo'
+import { LastTabCloseTarget, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
+import * as styles from './CloseTabTreeDialog.css'
+import { TabBusyDetails } from './TabBusyDetails'
+
+export interface CloseCheckout {
+  workerId: string
+  review: TabCloseCheckoutReview
+}
+
+export function closeCheckoutKey(row: CloseCheckout): string {
+  return JSON.stringify([row.workerId, row.review.checkoutPath, row.review.branchName])
+}
+
+export interface CloseTabTreeReview {
+  tabs: readonly Tab[]
+  busy: readonly BusyTab[]
+  checkouts: readonly CloseCheckout[]
+  hints: readonly string[]
+}
+
+interface CloseTabTreeDialogProps {
+  review: CloseTabTreeReview
+  onCancel: () => void
+  onMove?: (() => void) | undefined
+  onCloseTabs: (deletions: ReadonlySet<string>) => Promise<string | undefined>
+  onPush: (row: CloseCheckout, push: TabCloseReviewedPush) => Promise<string>
+}
+
+const choices = [
+  { key: 'keep', label: 'Keep worktree' },
+  { key: 'delete', label: 'Delete worktree' },
+] as const
+
+export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) => {
+  const [selected, setSelected] = createSignal(new Map<string, string>())
+  const [pending, setPending] = createSignal(false)
+  const [message, setMessage] = createSignal('')
+  const [pushRow, setPushRow] = createSignal<string>()
+  const selectedRows = () => props.review.checkouts.filter((row) => {
+    const token = row.review.removalSelectionId
+    return token && selected().get(closeCheckoutKey(row)) === token
+  })
+  const actionText = () => {
+    const tabCount = props.review.tabs.length
+    const deleteCount = selectedRows().length
+    return `Close ${tabCount} ${tabCount === 1
+      ? 'tab'
+      : 'tabs'}${deleteCount
+      ? ` and delete ${deleteCount} ${deleteCount === 1
+        ? 'worktree'
+        : 'worktrees'}`
+      : ''}`
+  }
+
+  const submit = async () => {
+    if (pending())
+      return
+    setPending(true)
+    setMessage('')
+    try {
+      const error = await props.onCloseTabs(new Set(selectedRows().map(closeCheckoutKey)))
+      if (error)
+        setMessage(error)
+    }
+    finally {
+      setPending(false)
+    }
+  }
+
+  const push = async (row: CloseCheckout, reviewed: TabCloseReviewedPush) => {
+    setPending(true)
+    setMessage('')
+    try {
+      setMessage(await props.onPush(row, reviewed))
+      setSelected((previous) => {
+        const next = new Map(previous)
+        next.delete(closeCheckoutKey(row))
+        return next
+      })
+      setPushRow(undefined)
+    }
+    finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <Dialog title="Close tabs" busy={pending()} onClose={() => !pending() && props.onCancel()}>
+      <div class={styles.content}>
+        <ul class={styles.tabs}>
+          <For each={props.review.tabs}>
+            {tab => <li>{tab.title || 'Untitled tab'}</li>}
+          </For>
+        </ul>
+        <For each={props.review.busy}>
+          {tab => <TabBusyDetails reason={tab.reason} />}
+        </For>
+        <For each={props.review.hints}>
+          {hint => <p role="status">{hint}</p>}
+        </For>
+        <For each={props.review.checkouts}>
+          {(row) => {
+            const key = () => closeCheckoutKey(row)
+            const reviewed = () => row.review.reviewedPush
+            const worktree = () => row.review.target === LastTabCloseTarget.WORKTREE
+            const inUse = () => row.review.disposition === TabCloseCheckoutDisposition.STILL_IN_USE
+            const blocked = () => row.review.worktreeRemovalBlockedReason || row.review.errorHint || 'Worktree deletion is unavailable for this checkout.'
+            return (
+              <fieldset class={styles.checkout}>
+                <legend>{row.review.branchName || 'Checkout'}</legend>
+                <p class={styles.path}>{row.review.checkoutPath}</p>
+                <Show when={row.review.gitState} keyed>
+                  {state => (
+                    <BranchStatusInfo
+                      branch={{
+                        isWorktree: worktree(),
+                        branchName: row.review.branchName,
+                        directory: row.review.checkoutPath,
+                        homeDir: '',
+                        gitState: state,
+                      }}
+                      affectedTabs={{
+                        agents: 0,
+                        terminals: 0,
+                        files: 0,
+                        images: 0,
+                        willStop: true,
+                      }}
+                    />
+                  )}
+                </Show>
+                <Show when={inUse()}>
+                  <span>Still in use by other tabs</span>
+                </Show>
+                <Show when={worktree() && !inUse()}>
+                  <PillGroup
+                    label={`Worktree action for ${row.review.checkoutPath}`}
+                    options={[
+                      choices[0],
+                      row.review.removalSelectionId
+                        ? choices[1]
+                        : {
+                            ...choices[1],
+                            disabledReason: blocked(),
+                          },
+                    ]}
+                    selectedKey={row.review.removalSelectionId && selected().get(key()) === row.review.removalSelectionId
+                      ? 'delete'
+                      : 'keep'}
+                    disabled={pending()}
+                    onSelect={(choice) => {
+                      const replacement = new Map(selected())
+                      if (choice === 'delete' && row.review.removalSelectionId)
+                        replacement.set(key(), row.review.removalSelectionId)
+                      else
+                        replacement.delete(key())
+                      setSelected(replacement)
+                    }}
+                  />
+                  <p class={styles.note}>
+                    {row.review.removalSelectionId
+                      ? 'Deleting the worktree keeps the branch.'
+                      : blocked()}
+                  </p>
+                </Show>
+                <Show when={reviewed()} keyed>
+                  {selection => (
+                    <Show
+                      when={pushRow() === key()}
+                      fallback={(
+                        <button type="button" disabled={pending()} onClick={() => setPushRow(key())}>Push reviewed commits…</button>
+                      )}
+                    >
+                      <p class={styles.path}>
+                        Push
+                        {' '}
+                        {selection.sourceRef}
+                        {' '}
+                        at
+                        {' '}
+                        {selection.sourceCommit.slice(0, 10)}
+                        {' '}
+                        to
+                        {' '}
+                        {selection.destinationLabel}
+                        {' '}
+                        {selection.destinationRef}
+                      </p>
+                      <button type="button" disabled={pending()} onClick={() => void push(row, selection)}>Push commit</button>
+                    </Show>
+                  )}
+                </Show>
+              </fieldset>
+            )
+          }}
+        </For>
+        <Show when={message()}>
+          <p role="status">{message()}</p>
+        </Show>
+      </div>
+      <footer class={actionsFooter}>
+        <button type="button" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
+        <Show when={props.onMove}>
+          {move => <button type="button" disabled={pending()} onClick={() => move()()}>Move tabs</button>}
+        </Show>
+        <Show
+          when={selectedRows().length > 0}
+          fallback={(
+            <button type="button" disabled={pending()} onClick={() => void submit()}>{actionText()}</button>
+          )}
+        >
+          <ConfirmButton disabled={pending()} confirmLabel={`Confirm ${actionText().toLocaleLowerCase()}`} onClick={() => void submit()}>
+            {actionText()}
+          </ConfirmButton>
+        </Show>
+      </footer>
+    </Dialog>
+  )
+}

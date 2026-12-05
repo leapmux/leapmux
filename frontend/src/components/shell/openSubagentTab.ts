@@ -2,34 +2,20 @@ import type { createLayoutStore } from '~/stores/layout.store'
 import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import { createEffect, createRoot } from 'solid-js'
+import { workerTab } from '~/api/workerRpc'
+import { showWarnToast } from '~/components/common/Toast'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabInsertion } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { parseTabKey, resolveOptimisticGitInfo, tabKey } from '~/stores/tab.helpers'
-import { emitAddTab, emitReviveTab, positionAfterKey } from '~/stores/tabOps'
 
-/**
- * Open (or activate, or revive) a subagent's tab from a Background tasks row.
- *
- * A subagent tab's id == the child agent id. Three outcomes:
- *
- *   1. Already open -> activate it + focus its tile ('activated').
- *   2. Tombstoned (closed before) -> revive it via a revive+re-placement batch
- *      so the tab re-opens ('revived'). Tab tombstones are permanent without a
- *      revive op; see Part 5b.
- *   3. New -> place it adjacent to its parent tab (or the focused tile when the
- *      parent is absent/unplaced) and select it ('opened').
- *
- * Returns 'no-tile' when no projected tile is resolvable. The Hub refuses an
- * operation that uses a local placeholder as its destination.
- *
- * The metadata patch runs BEFORE the emit (the documented order rule): emit*Tab
- * applies to speculativeState synchronously, so the projection renders the tab
- * before this returns; patching afterwards paints an untitled tab for a frame.
- */
+/** Activates a live native transcript or asks its Worker to place it. */
 export interface OpenSubagentTabDeps {
-  view: TabView
-  layoutStore: ReturnType<typeof createLayoutStore>
-  selection: TabSelectionStore
-  metadata: TabMetadataStore
+  view: Pick<TabView, 'getAgentTab'>
+  layoutStore: Pick<ReturnType<typeof createLayoutStore>, 'focusedTileId' | 'hasProjectedTile'>
+  selection: Pick<TabSelectionStore, 'setActiveById' | 'activeKeyForTile'>
+  metadata: Pick<TabMetadataStore, 'patch'>
   /** Revive-capable CRDT bridge accessor; null when unwired (tests). */
   speculativeTabs: () => Record<string, { tombstoneAt?: unknown } | undefined>
   focusTileId?: (tileId: string) => void
@@ -37,10 +23,10 @@ export interface OpenSubagentTabDeps {
 
 export type OpenSubagentTabResult = 'activated' | 'opened' | 'revived' | 'no-tile'
 
-export function openSubagentTab(
+export async function openSubagentTab(
   deps: OpenSubagentTabDeps,
   item: { childAgentId?: string, parentAgentId?: string, title?: string },
-): OpenSubagentTabResult {
+): Promise<OpenSubagentTabResult> {
   const childAgentId = item.childAgentId
   if (!childAgentId)
     return 'no-tile'
@@ -71,7 +57,7 @@ export function openSubagentTab(
     const workerId = parentWorkerId(deps, item) ?? activeWorkerIdForTile(deps, tileId)
     if (!workerId)
       return 'no-tile'
-    return placeChildTab(deps, item, childAgentId, tileId, workerId, emitReviveTab, 'revived')
+    return placeChildTab(deps, item, childAgentId, tileId, workerId, 'revived')
   }
 
   // 3. New -> place next to the parent (or focused tile fallback).
@@ -88,44 +74,69 @@ export function openSubagentTab(
   if (!workerId)
     return 'no-tile'
 
-  return placeChildTab(deps, item, childAgentId, tileId, workerId, emitAddTab, 'opened')
+  return placeChildTab(deps, item, childAgentId, tileId, workerId, 'opened')
 }
 
-/** The tab-object shape both emitAddTab and emitReviveTab accept. */
-type EmitTabFn = (tab: {
-  type: TabType
-  id: string
-  tileId: string
-  position: string
-  workerId: string
-}) => string | null
-
-/**
- * The shared placement tail for the revive and open branches: patch metadata,
- * emit the tab op (add or revive), activate the tab, and focus its tile. The
- * activate branch (outcome 1) does not place, so it bypasses this helper.
- */
-function placeChildTab(
+async function placeChildTab(
   deps: OpenSubagentTabDeps,
   item: { parentAgentId?: string, title?: string },
   childAgentId: string,
   tileId: string,
   workerId: string,
-  emit: EmitTabFn,
   label: 'opened' | 'revived',
-): OpenSubagentTabResult {
+): Promise<OpenSubagentTabResult> {
   const { view, selection, metadata } = deps
-  metadata.patch(childAgentId, buildMetadata(deps, item, workerId))
-  emit({
-    type: TabType.AGENT,
-    id: childAgentId,
-    tileId,
-    position: positionAfterKey(view.forTile(tileId), parentKey(deps, item, tileId)),
-    workerId,
-  })
-  selection.setActiveById(TabType.AGENT, childAgentId)
-  deps.focusTileId?.(tileId)
-  return label
+  const parent = item.parentAgentId
+    ? view.getAgentTab(item.parentAgentId)
+    : undefined
+  const workspaceId = parent?.tileId === tileId
+    ? parent.workspaceId
+    : getCRDTBridge()?.workspaceId()
+  if (!workspaceId)
+    return 'no-tile'
+  const anchor = parentKey(deps, item, tileId)
+  const parentId = anchor
+    ? parseTabKey(anchor)?.id
+    : undefined
+  try {
+    const published = await workerTab.openNativeAgentTab(workerId, {
+      creation: {
+        tabId: childAgentId,
+        placement: {
+          workspaceId,
+          destination: { case: 'tileId', value: tileId },
+          insertion: parentId ? TabInsertion.AFTER : TabInsertion.LAST,
+          relativeTabId: parentId ?? '',
+        },
+      },
+    })
+    if (published.tab?.tabId !== childAgentId || published.tab.tabType !== TabType.AGENT)
+      throw new Error('The Worker did not confirm placement of this transcript.')
+    metadata.patch(childAgentId, buildMetadata(deps, item, workerId))
+    createRoot((dispose) => {
+      const deadline = setTimeout(dispose, 30_000)
+      createEffect(() => {
+        if (getCRDTBridge()?.workspaceId() !== workspaceId) {
+          clearTimeout(deadline)
+          dispose()
+          return
+        }
+        const current = view.getAgentTab(childAgentId)
+        if (!current)
+          return
+        selection.setActiveById(TabType.AGENT, childAgentId)
+        if (current.tileId)
+          deps.focusTileId?.(current.tileId)
+        clearTimeout(deadline)
+        dispose()
+      })
+    })
+    return label
+  }
+  catch (error) {
+    showWarnToast('Could not open the subagent tab', error)
+    return 'no-tile'
+  }
 }
 
 function focusedTile(layoutStore: OpenSubagentTabDeps['layoutStore']): string {

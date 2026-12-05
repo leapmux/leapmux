@@ -1054,8 +1054,9 @@ func TestQuakeCleanupAdmissionAndShutdownJoin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		svc, _, _ := setupTestService(t)
 		const terminalID = "held-quake-cleanup"
+		dir := t.TempDir()
 		_, created := svc.QuakeTerminals.RegisterOrAdopt(QuakeTerminal{
-			ID: terminalID, WorkingDir: t.TempDir(), Cols: 80, Rows: 24,
+			ID: terminalID, WorkingDir: dir, Cols: 80, Rows: 24,
 		})
 		require.True(t, created)
 		entered, release := make(chan struct{}), make(chan struct{})
@@ -1077,10 +1078,11 @@ func TestQuakeCleanupAdmissionAndShutdownJoin(t *testing.T) {
 			t.Fatal("shutdown returned before admitted cleanup finished")
 		default:
 		}
-		assert.True(t, svc.QuakeTerminals.Has(terminalID), "in-memory entry stays until cleanup completes")
+		assert.False(t, svc.QuakeTerminals.Has(terminalID), "a retiring generation cannot be adopted")
+		assert.Contains(t, svc.QuakeTerminals.referencedDirectories(), dir, "the checkout stays in use until cleanup completes")
 		finish()
 		<-done
-		assert.False(t, svc.QuakeTerminals.Has(terminalID))
+		assert.NotContains(t, svc.QuakeTerminals.referencedDirectories(), dir)
 	})
 }
 

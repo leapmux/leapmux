@@ -238,6 +238,65 @@ func (cc *crdtCall) submitOps(ops []*leapmuxv1.CrdtOp) error {
 	return err
 }
 
+// submitCloseBatch retries only the original close and returns after the
+// matching Hub result. The caller still owns the Worker cleanup.
+func (cc *crdtCall) submitCloseBatch(batch *leapmuxv1.OpBatch) error {
+	batch.Epoch = cc.bs.Epoch
+	submit := func() (*leapmuxv1.BatchResult, error) {
+		result, err := crdtSubmitBatch(cc.ctx, cc.c, cc.bs, batch)
+		if err == nil && result.GetBatchId() != batch.GetBatchId() {
+			err = errors.New("the Hub did not acknowledge the submitted batch ID")
+		}
+		return result, err
+	}
+	result, err := submit()
+	if err != nil && cc.ctx.Err() == nil {
+		result, err = submit()
+	}
+	if err != nil {
+		return cc.unknownCloseOutcome(batch, err)
+	}
+	if err := crdtBatchError(result); err != nil {
+		if result.GetRejected().GetReason() == leapmuxv1.BatchRejectionReason_BATCH_REJECTION_STALE_EPOCH {
+			return cc.unknownCloseOutcome(batch, err)
+		}
+		return cli.Wrap(cli.CodeConflict, err, "the tabs changed before the close committed; review the tabs again")
+	}
+	if result.GetCommitted() == nil {
+		return cc.unknownCloseOutcome(batch, errors.New("the Hub did not confirm the layout close"))
+	}
+	return nil
+}
+
+func (cc *crdtCall) unknownCloseOutcome(batch *leapmuxv1.OpBatch, cause error) *cli.Error {
+	failure := cli.Wrap(cli.CodeConflict, cause, "the layout close outcome is unknown. Check current tab ownership before trying again")
+	if cc.ctx.Err() != nil {
+		return failure
+	}
+	current, err := fetchMaterialized(cc.ctx, cc.c, nil)
+	if err != nil || current == nil {
+		return failure
+	}
+	for _, op := range batch.GetOps() {
+		tab := op.GetTombstoneTab().GetTab()
+		if tab == nil {
+			continue
+		}
+		row := current.GetTabs()[tab.GetTabId()]
+		if row == nil || row.GetTabType() != tab.GetTabType() || !crdt.HLCIsZero(row.GetTombstoneAt()) {
+			failure = failure.WithHint("Tab %s is absent from the current layout.", tab.GetTabId())
+			continue
+		}
+		workspace := nodeWorkspaceFromState(current, row.GetTileId().GetValue())
+		if workspace == "" {
+			failure = failure.WithHint("Tab %s is still open.", tab.GetTabId())
+		} else {
+			failure = failure.WithHint("Tab %s is still open in workspace %s.", tab.GetTabId(), workspace)
+		}
+	}
+	return failure
+}
+
 // trySubmitOps is the variant of submitOps that reports the rejection reason.
 // Returns (committed, rejection-reason, err). When committed=true, reason is
 // UNSPECIFIED and err is nil. When committed=false, err is non-nil: batch
@@ -327,5 +386,11 @@ func opSetTabTileID(bs *CRDTBootstrap, tabType leapmuxv1.TabType, tabID, tileID 
 func opSetTabPosition(bs *CRDTBootstrap, tabType leapmuxv1.TabType, tabID, position string) *leapmuxv1.CrdtOp {
 	op, inner := newSetTabRegisterOp(bs, tabType, tabID)
 	inner.Field = &leapmuxv1.SetTabRegisterOp_Position{Position: position}
+	return op
+}
+
+func opSetTabParent(bs *CRDTBootstrap, tabType leapmuxv1.TabType, tabID, parentTabID string) *leapmuxv1.CrdtOp {
+	op, inner := newSetTabRegisterOp(bs, tabType, tabID)
+	inner.Field = &leapmuxv1.SetTabRegisterOp_ParentTabId{ParentTabId: parentTabID}
 	return op
 }

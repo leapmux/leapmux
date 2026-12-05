@@ -64,6 +64,18 @@ func (svc *Service) ResolvePendingTabCreations(ctx context.Context) error {
 		if err := svc.resumeTabCreation(ctx, row); err != nil {
 			return err
 		}
+		if row.State == creationCancelRequested || row.State == creationCanceled {
+			continue
+		}
+		current, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID})
+		if err != nil {
+			return err
+		}
+		if current.State == creationCancelRequested {
+			if _, err := svc.finishPendingCreationCancellation(ctx, current); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -100,6 +112,11 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 		}
 	}
 	caller := channel.NewCaller(owner, scopes)
+	publication := &leapmuxv1.TabPublication{}
+	if err := proto.Unmarshal(row.PublicationPayload, publication); err != nil {
+		return fmt.Errorf("decode pending tab publication: %w", err)
+	}
+	caller.InitiatingWorkerID = publication.GetInitiatingWorkerId()
 	// These are the same resource permissions checked by the dispatcher. Recovery
 	// bypasses transport decoding, so it must check them before entering a handler.
 	var request proto.Message

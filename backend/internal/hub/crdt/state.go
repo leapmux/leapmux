@@ -325,6 +325,10 @@ func applySetTabRegister(state *leapmuxv1.UserCrdtState, op *leapmuxv1.SetTabReg
 		setLWWInt32(&rec.FileViewMode, hlc, field.FileViewMode)
 	case *leapmuxv1.SetTabRegisterOp_FileDiffBase:
 		setLWWString(&rec.FileDiffBase, hlc, field.FileDiffBase)
+	case *leapmuxv1.SetTabRegisterOp_ParentTabId:
+		setLWWString(&rec.ParentTabId, hlc, field.ParentTabId)
+	case *leapmuxv1.SetTabRegisterOp_NativeRootAgentId:
+		setLWWString(&rec.NativeRootAgentId, hlc, field.NativeRootAgentId)
 	}
 }
 
@@ -347,6 +351,10 @@ func applyTombstoneTab(state *leapmuxv1.UserCrdtState, op *leapmuxv1.TombstoneTa
 			TabType:     tabType,
 			TabId:       id,
 			TombstoneAt: HLCClone(hlc),
+		}
+		if rec.GetNativeRootAgentId() != nil {
+			state.Tabs[id].NativeRootAgentId = rec.GetNativeRootAgentId()
+			state.Tabs[id].WorkerId = rec.GetWorkerId()
 		}
 	}
 }

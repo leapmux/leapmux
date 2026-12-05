@@ -1345,5 +1345,6 @@ func (s *channelSession) Caller() Caller {
 	caller := NewCaller(s.UserID, s.Scopes)
 	caller.RelayWorkerID = s.RelayWorkerID
 	caller.ChannelLifetime = s.lifetime
+	caller.InitiatingWorkerID = s.RelayWorkerID
 	return caller
 }

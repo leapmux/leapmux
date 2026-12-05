@@ -63,13 +63,22 @@ service WorkerConnectorService {
   rpc PublishTab(PublishTabRequest) returns (PublishTabResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
-  // Prevent a pending creation from publishing, or remove its published tab.
+  // Fence an exact creation attempt or resolve its retirement admission.
   // Cancellation and publication serialize on the same canonical writer.
-  rpc CancelTabPublication(CancelTabPublicationRequest) returns (google.protobuf.Empty) {
+  rpc CancelTabPublication(CancelTabPublicationRequest) returns (CancelTabPublicationResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
   // Read the immutable receipt and current canonical ownership before startup.
   rpc ResolveTabPublication(ResolveTabPublicationRequest) returns (ResolveTabPublicationResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc CheckTabRetirement(CheckTabRetirementRequest) returns (CheckTabRetirementResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc PlaceNativeAgentTab(PlaceNativeAgentTabRequest) returns (PublishedTab) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc RetireNativeAgentTabs(RetireNativeAgentTabsRequest) returns (google.protobuf.Empty) {
     option (leapmux.v1.access) = { public: {} };
   }
   // Verify a notification destination against the authenticated Worker's owner.
@@ -102,6 +111,45 @@ message PublishTabRequest {
 
 message CancelTabPublicationRequest {
   TabPublication publication = 1;
+  TabPublicationCancellationMode mode = 2;
+}
+
+enum TabPublicationCancellationMode {
+  TAB_PUBLICATION_CANCELLATION_MODE_UNSPECIFIED = 0;
+  TAB_PUBLICATION_CANCELLATION_MODE_UNPUBLISHED_ONLY = 1;
+  TAB_PUBLICATION_CANCELLATION_MODE_RETIRED_BY_LAYOUT = 2;
+  TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE = 3;
+}
+
+enum TabPublicationCancellationOutcome {
+  TAB_PUBLICATION_CANCELLATION_OUTCOME_UNSPECIFIED = 0;
+  TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED = 1;
+  TAB_PUBLICATION_CANCELLATION_OUTCOME_HOSTED = 2;
+}
+
+message CancelTabPublicationResponse {
+  TabPublicationCancellationOutcome outcome = 1;
+}
+
+message CheckTabRetirementRequest {
+  repeated TabIdent tabs = 1;
+}
+
+message CheckTabRetirementResponse {
+  repeated TabIdent retired_tabs = 1;
+}
+
+message PlaceNativeAgentTabRequest {
+  TabCreation creation = 1;
+  string root_agent_id = 2;
+  oneof initiating_authority {
+    google.protobuf.Empty direct_client = 3;
+    string initiating_worker_id = 4;
+  }
+}
+
+message RetireNativeAgentTabsRequest {
+  TabIdent retired_root = 1;
 }
 
 message ResolveTabPublicationRequest {

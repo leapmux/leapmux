@@ -27,6 +27,7 @@ import { COMPACTION_FIELD, GOAL_PROGRESS_FIELD, MODEL_API_RETRY_FIELD, MODEL_API
 import { NOTIFICATION_TYPE } from '~/generated/contracts/worker-vocab'
 import { AgentStatus, ControlResponseState, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { isTabOnScreen } from '~/hooks/watchPlan'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
 import { assignDefined, isObject, pickBoolean, pickCounter, pickNumber, pickString } from '~/lib/jsonPick'
@@ -931,15 +932,16 @@ function badgeOffScreenAgentTab(
 export function handleActivityChanged(
   agentId: string,
   // The proto message supplies an optional numToolUses field.
-  value: { state: AgentActivityState, numToolUses?: number | undefined },
+  value: { state: AgentActivityState, numToolUses?: number | undefined, settleCause?: AgentSettleCause | undefined },
   stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view'> & {
     agentActivityStore: AgentActivityStore
     onAgentSettled?: (agentId: string, numToolUses?: number) => void
+    canNotifyOnCompletion?: ((agentId: string) => boolean) | undefined
   },
 ): void {
   if (!stores.agentActivityStore.apply(agentId, value.state))
     return
-  handleAgentSettled(agentId, value.numToolUses, stores)
+  handleAgentSettled(agentId, value.numToolUses, stores, value.settleCause)
   const detail: AgentSettledEventDetail = {
     agentId,
     state: value.state,
@@ -968,11 +970,21 @@ export function handleAgentSettled(
   numToolUses: number | undefined,
   stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view'> & {
     onAgentSettled?: (agentId: string, numToolUses?: number) => void
+    canNotifyOnCompletion?: ((agentId: string) => boolean) | undefined
   },
+  cause: AgentSettleCause = AgentSettleCause.UNSPECIFIED,
 ): void {
-  if (!stores.view.getAgentTab(agentId))
+  const tab = stores.view.getAgentTab(agentId)
+  if (!tab)
     return
-  badgeOffScreenAgentTab(agentId, stores)
+  const attention = cause === AgentSettleCause.INPUT_REQUIRED || cause === AgentSettleCause.PROCESS_EXIT
+  if (attention)
+    badgeOffScreenAgentTab(agentId, stores)
+  const canNotify = stores.canNotifyOnCompletion?.(agentId) ?? (tab.parentTabId === '')
+  if (!canNotify)
+    return
+  if (!attention && !isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId))
+    stores.metadata.patch(agentId, { hasCompletionNotification: true })
   stores.onAgentSettled?.(agentId, numToolUses)
 }
 

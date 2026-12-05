@@ -56,6 +56,8 @@ export interface BaseTab {
   position?: string | undefined
   tileId?: string | undefined
   workerId?: string | undefined
+  parentTabId?: string | undefined
+  nativeRootAgentId?: string | undefined
   /**
    * Local-only monotonic activation counter. Higher = more recently
    * activated. Stamped by `tabSelection.setActive`, which is the only
@@ -125,6 +127,8 @@ export interface AgentTab extends BaseTab {
   acceptsMessages?: boolean | undefined
   /** Whether this agent's turn can be interrupted from its own tab (the worker's AgentInfo.accepts_interrupt). */
   acceptsInterrupt?: boolean | undefined
+  /** Whether the source provider can fork the agent's conversation history. */
+  supportsFork?: boolean | undefined
   /**
    * How the queue head reaches the agent while its turn runs: Steer, Preempt,
    * or neither. The worker computes it from the live provider, and the client
@@ -255,5 +259,9 @@ export type GitTabFields = Pick<BaseTab, 'gitToplevel'>
 export interface TabItemOps {
   onClose?: (tab: Tab) => void
   onRename?: (tab: Tab, title: string) => void
+  onChooseParent?: (tab: Tab) => void
+  onDetach?: (tab: Tab) => void
+  onOpenChild?: (tab: Tab) => void
+  onFork?: (tab: Tab) => void
   closingKeys?: Set<string>
 }

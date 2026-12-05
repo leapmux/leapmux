@@ -188,8 +188,10 @@ type SubmitInput struct {
 	// layer over.
 	WorkerScope             func(workerID string) bool
 	CanCloseArtifactViewers bool
+	TabAuthorization        *TabSubmitAuthorization
 	Internal                bool
 	publication             *PublicationReceipt
+	nativeTabID             string
 	layoutLifecycle         *LayoutLifecycleCommit
 }
 
@@ -1316,7 +1318,16 @@ func (m *Manager) processBatch(ctx context.Context, in SubmitInput, batch *leapm
 	}
 
 	// 4-10. Validate against working copy.
-	res, working := ValidateBatch(ctx, m.state, batch.GetOps(), in.Internal, in.PrincipalID, scopedAuthChecker(m.auth, in.WorkerScope))
+	admission := tabAdmission{nativeTabID: in.nativeTabID, submitter: in.TabAuthorization}
+	if in.publication != nil {
+		admission.ordinaryTabID = in.publication.TabID
+	}
+	if !in.Internal {
+		admission.lookupReceipt = func(ctx context.Context, tabID string) (*PublicationReceipt, error) {
+			return m.journal.LookupTabPublicationByTabID(ctx, m.owner.String(), tabID)
+		}
+	}
+	res, working := validateBatch(ctx, m.state, batch, in.Internal, in.PrincipalID, scopedAuthChecker(m.auth, in.WorkerScope), admission)
 	if res.Err != nil {
 		// A permission lookup failed transiently (store error), not a genuine
 		// deny: return it so Submit surfaces a retryable error instead of a

@@ -47,10 +47,14 @@ func (s *Suite) testWorkspaceTabIndex(t *testing.T) {
 		// than erroring on the duplicate primary key.
 		rows[0].Position = "a-updated"
 		rows[1].Rendered = true
+		rows[1].ParentTabID = "o1"
 		require.NoError(t, st.WorkspaceTabIndex().BulkUpsert(ctx, rows))
 		row, err := st.WorkspaceTabIndex().GetOwned(ctx, store.GetOwnedTabParams{UserID: owner, TabID: "o1"})
 		require.NoError(t, err)
 		assert.Equal(t, "a-updated", row.Position)
+		child, err := st.WorkspaceTabIndex().GetOwned(ctx, store.GetOwnedTabParams{UserID: owner, TabID: "o2"})
+		require.NoError(t, err)
+		assert.Equal(t, "o1", child.ParentTabID)
 		assert.ElementsMatch(t, []string{"o1", "o2", "o3"}, renderedTabIDs(t, st, owner, wsA, wsB))
 
 		// Bulk delete a subset: only o1 and o3 remain after the call.

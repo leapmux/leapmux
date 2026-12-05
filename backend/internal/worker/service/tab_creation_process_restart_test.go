@@ -61,8 +61,8 @@ func TestCreationRestart_FileProcessHelper(t *testing.T) {
 		ResolveTabPublication: func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
 			return nil, errors.New("the unacknowledged child must not resolve startup")
 		},
-		CancelTabPublication: func(context.Context, *leapmuxv1.TabPublication) error {
-			return errors.New("the crash child must not cancel creation")
+		CancelTabPublication: func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+			return 0, errors.New("the crash child must not cancel creation")
 		},
 	}
 	svc, dispatcher := newRecoveryService(t, cfg)
@@ -90,7 +90,7 @@ func TestCreationRestart_RecoversAFileAfterProcessTermination(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		response, err := hub.manager.PublishTab(r.Context(), hub.workerID, request)
+		response, err := hub.manager.PublishTab(r.Context(), hub.workerID, request, nil)
 		if err != nil || response.GetPublished() == nil {
 			http.Error(w, "publication did not commit", http.StatusInternalServerError)
 			return

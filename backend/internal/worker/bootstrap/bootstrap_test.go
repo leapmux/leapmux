@@ -114,7 +114,7 @@ func TestBuildTabSync_AgentsFromDB(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Close agent-2 to verify closed agents are still included.
+	// A durably closed root is absent from the hosting inventory.
 	_, err = queries.CloseAgent(ctx, "agent-2")
 	require.NoError(t, err)
 
@@ -122,7 +122,7 @@ func TestBuildTabSync_AgentsFromDB(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NotNil(t, sync)
-	assert.Len(t, sync.GetTabs(), 2)
+	assert.Len(t, sync.GetTabs(), 1)
 
 	// Collect tabs into a map for order-independent assertion.
 	tabMap := make(map[string]*leapmuxv1.TabIdent)
@@ -134,9 +134,7 @@ func TestBuildTabSync_AgentsFromDB(t *testing.T) {
 	require.NotNil(t, agent1Tab)
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, agent1Tab.GetTabType())
 
-	agent2Tab := tabMap["agent-2"]
-	require.NotNil(t, agent2Tab)
-	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, agent2Tab.GetTabType())
+	assert.NotContains(t, tabMap, "agent-2")
 }
 
 func TestBuildTabSync_TerminalsFromDB(t *testing.T) {

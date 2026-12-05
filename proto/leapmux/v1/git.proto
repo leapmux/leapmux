@@ -267,6 +267,7 @@ message InspectTabsCloseRequest {
   // when checking whether another open tab remains on the same worktree or
   // branch.
   repeated TabIdent tabs = 1;
+  bool prepare_checkout_actions = 2;
 }
 
 message TabCloseInspection {
@@ -285,6 +286,39 @@ message TabCloseInspection {
 
 message InspectTabsCloseResponse {
   repeated TabCloseInspection items = 1;
+  repeated TabCloseCheckoutReview checkouts = 2;
+}
+
+message TabCloseCheckoutReview {
+  LastTabCloseTarget target = 1;
+  string checkout_path = 2;
+  string repo_root = 3;
+  string worktree_id = 4;
+  string branch_name = 5;
+  BranchGitState git_state = 6;
+  repeated TabIdent tabs = 7;
+  string worktree_removal_blocked_reason = 8;
+  string removal_selection_id = 9;
+  string error_hint = 10;
+  TabCloseCheckoutDisposition disposition = 11;
+  TabCloseReviewedPush reviewed_push = 12;
+}
+
+message TabCloseReviewedPush {
+  string selection_id = 1;
+  string working_dir = 2;
+  string source_ref = 3;
+  string source_commit = 4;
+  string destination_ref = 5;
+  string destination_label = 6;
+}
+
+enum TabCloseCheckoutDisposition {
+  TAB_CLOSE_CHECKOUT_DISPOSITION_UNSPECIFIED = 0;
+  TAB_CLOSE_CHECKOUT_DISPOSITION_STILL_IN_USE = 1;
+  TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_NO_ACTION = 2;
+  TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED = 3;
+  TAB_CLOSE_CHECKOUT_DISPOSITION_UNVERIFIED = 4;
 }
 
 message PushBranchRequest {
@@ -302,9 +336,20 @@ message PushBranchRequest {
   // directory. The original tab's row may disappear if another live tab still
   // supplies that authorization.
   string working_dir = 1;
+  string reviewed_push_selection_id = 2;
 }
 
-message PushBranchResponse {}
+message PushBranchResponse {
+  ReviewedPushOutcome reviewed_outcome = 1;
+  string reviewed_error_hint = 2;
+}
+
+enum ReviewedPushOutcome {
+  REVIEWED_PUSH_OUTCOME_UNSPECIFIED = 0;
+  REVIEWED_PUSH_OUTCOME_CONFIRMED = 1;
+  REVIEWED_PUSH_OUTCOME_REFUSED = 2;
+  REVIEWED_PUSH_OUTCOME_UNKNOWN = 3;
+}
 
 message GetGitFileStatusRequest {
   string path = 1;       // Working directory (worker resolves to repo root)
@@ -420,6 +465,7 @@ message InspectBranchDeletionRequest {
   // saving one round trip per dialog open. The diff/push probes still
   // run against `path` regardless. Pass empty to fall back to a probe.
   string branch_name_hint = 2;
+  bool prepare_worktree_removal = 3;
 }
 
 message InspectBranchDeletionResponse {
@@ -457,6 +503,7 @@ message InspectBranchDeletionResponse {
   // the user cannot tell a removal git accepts from one nobody checked.
   // Mirrors InspectLastTabCloseResponse.error_hint.
   string error_hint = 8;
+  string removal_selection_id = 9;
 }
 
 // InspectWorktreeRemoval asks whether `git worktree remove` can run
@@ -474,6 +521,7 @@ message InspectBranchDeletionResponse {
 // outcome stays a toast that the close raises when it lands.
 message InspectWorktreeRemovalRequest {
   string path = 1;             // working tree to remove (the branch group's toplevel)
+  string removal_selection_id = 2;
 }
 
 message InspectWorktreeRemovalResponse {
@@ -621,6 +669,18 @@ message RemoveGitWorktreeRequest {
   bool force = 2;
   // When true, also delete the local branch that was checked out in the worktree.
   bool delete_branch = 3;
+  string removal_selection_id = 4;
 }
 
-message RemoveGitWorktreeResponse {}
+message RemoveGitWorktreeResponse {
+  ReviewedWorktreeRemovalOutcome reviewed_outcome = 1;
+  string reviewed_error_hint = 2;
+  string cleanup_warning = 3;
+}
+
+enum ReviewedWorktreeRemovalOutcome {
+  REVIEWED_WORKTREE_REMOVAL_OUTCOME_UNSPECIFIED = 0;
+  REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED = 1;
+  REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED = 2;
+  REVIEWED_WORKTREE_REMOVAL_OUTCOME_UNCERTAIN = 3;
+}

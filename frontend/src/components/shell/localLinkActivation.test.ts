@@ -86,6 +86,25 @@ describe('createLocalLinkActivator', () => {
     })
   })
 
+  it('forwards explicit child placement only for a verified file', async () => {
+    const { deps, statFile, openFile, revealDirectory, showWarning } = makeDeps()
+    statFile.mockResolvedValueOnce({
+      info: { path: '/repo/docs/guide.md', isDir: false },
+    })
+    statFile.mockResolvedValueOnce({
+      info: { path: '/repo/docs/subdir', isDir: true },
+    })
+    const activator = createLocalLinkActivator(deps)
+    const source = makeSource({ placement: 'child' })
+
+    await activator.activate('./guide.md', source)
+    await activator.activate('./subdir', source)
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith('/repo/docs/guide.md', { workerId: 'w-1', workingDir: '/repo' }, 'child')
+    expect(revealDirectory).not.toHaveBeenCalled()
+    expect(showWarning).toHaveBeenCalledExactlyOnceWith('Choose a file to open as a child tab. /repo/docs/subdir is a directory.')
+  })
+
   it('falls back across candidates on NotFound and PermissionDenied but stops immediately on transport errors', async () => {
     const { deps, statFile, openFile, showWarning } = makeDeps()
     statFile

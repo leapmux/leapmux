@@ -119,6 +119,9 @@ type Service struct {
 	beforeAgentCloseTeardownFn func(string)
 	// beforeAgentRetirementFn holds a close before the subtree transaction in tests.
 	beforeAgentRetirementFn func(string)
+	// readTabCreationIdentityFn lets resource fixtures provide their Hub-backed
+	// creation identity without launching a process during fixture setup.
+	readTabCreationIdentityFn func(context.Context, db.GetTabCreationParams) (db.TabCreation, error)
 	// beforeWorktreeRemovalFn controls the final removal boundary in tests.
 	beforeWorktreeRemovalFn func()
 	// beforeTabStatusSetFn runs between SetTabStatus's lookup and its store write
@@ -309,8 +312,12 @@ type Service struct {
 	// worktreeRemovalLocks serializes close and link cleanup for each tracked worktree ID.
 	// WorktreeLifecycle separately protects physical directories during tab admission and removal.
 	// Each map retains one lock per distinct key for the life of the Worker.
-	worktreeRemovalLocks sync.Map
-	worktreeLifecycle    WorktreeLifecycle
+	worktreeRemovalLocks      sync.Map
+	worktreeLifecycle         WorktreeLifecycle
+	worktreeRemovalSelections worktreeRemovalSelections
+	reviewedPushSelections    reviewedPushSelections
+	// Tests can pin a loopback server CA independently of source Git config.
+	reviewedPushCAFile string
 	// archiveTabLocks serializes one tab's whole archive lifecycle -- the flag
 	// write AND the process teardown or resume that follows it -- keyed by tab.
 	//
@@ -649,8 +656,11 @@ type Config struct {
 
 	ResolveTabPublication func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error)
 	// PublishTab and CancelTabPublication use this Worker's captured Hub credential.
-	PublishTab           func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error)
-	CancelTabPublication func(context.Context, *leapmuxv1.TabPublication) error
+	PublishTab            func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error)
+	CancelTabPublication  func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error)
+	CheckTabRetirement    func(context.Context, []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error)
+	PlaceNativeAgentTab   func(context.Context, *leapmuxv1.PlaceNativeAgentTabRequest) (*leapmuxv1.PublishedTab, error)
+	RetireNativeAgentTabs func(context.Context, *leapmuxv1.TabIdent) error
 	// CheckNotificationWorkspace verifies a workspace under the Worker's owner.
 	CheckNotificationWorkspace func(context.Context, string) error
 

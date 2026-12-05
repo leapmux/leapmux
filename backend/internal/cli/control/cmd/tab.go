@@ -54,6 +54,7 @@ func newTabCommand() *cobra.Command {
 			Run:      runTabGet,
 		}),
 		newTabCloseLeafFor(resolve.KindTab),
+		newTabSetParentLeaf(),
 		newTabRenameLeafFor(resolve.KindTab),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "move <tab>",
@@ -101,6 +102,7 @@ type tabRow struct {
 	WorkspaceID string `json:"workspace_id" table:"WORKSPACE,short"`
 	TileID      string `json:"tile_id"`
 	Position    string `json:"position"`
+	ParentTabID string `json:"parent_tab_id"`
 }
 
 func tabRowOf(t *leapmuxv1.WorkspaceTab, d tabDetail, workerName string) tabRow {
@@ -115,6 +117,7 @@ func tabRowOf(t *leapmuxv1.WorkspaceTab, d tabDetail, workerName string) tabRow 
 		WorkspaceID: t.GetWorkspaceId(),
 		TileID:      t.GetTileId(),
 		Position:    t.GetPosition(),
+		ParentTabID: t.GetParentTabId(),
 	}
 }
 

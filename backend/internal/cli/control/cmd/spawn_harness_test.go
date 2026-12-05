@@ -281,7 +281,15 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 	case procedure == leapmuxv1connect.UserCRDTGetMaterializedProcedure && h.materialized != nil:
 		return proto.Marshal(&leapmuxv1.GetMaterializedResponse{State: h.materialized})
 	case procedure == leapmuxv1connect.UserCRDTSubmitOpsProcedure && h.onSubmitOps != nil:
-		return h.onSubmitOps(ctx)
+		raw, err := h.onSubmitOps(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var response leapmuxv1.SubmitOpsResponse
+		if err := proto.Unmarshal(raw, &response); err != nil {
+			return nil, err
+		}
+		return marshalBatchFixture(payload, &response)
 	case procedure == leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure && h.getWorkerErr != nil:
 		return nil, h.getWorkerErr
 	case procedure == leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure && h.workers != nil:
@@ -547,4 +555,20 @@ func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatc
 	t.Setenv("LEAPMUX_CONTROL_SOCK", sockURL)
 	t.Setenv("LEAPMUX_CONTROL_TOKEN", rawToken)
 	return spawnedIPC{Server: srv, TabTunnels: tabTunnels, Events: events, StopWorker: stopWorker}
+}
+
+// marshalBatchFixture expands an empty result fixture into the exact receipt
+// for the request. Explicit outcomes keep their own IDs for rejection tests.
+func marshalBatchFixture(payload []byte, response *leapmuxv1.SubmitOpsResponse) ([]byte, error) {
+	var request leapmuxv1.SubmitOpsRequest
+	if err := proto.Unmarshal(payload, &request); err != nil {
+		return nil, err
+	}
+	for i, result := range response.GetResults() {
+		if i < len(request.GetBatches()) && result.GetBatchId() == "" && result.GetOutcome() == nil {
+			result.BatchId = request.GetBatches()[i].GetBatchId()
+			result.Outcome = &leapmuxv1.BatchResult_Committed{Committed: &leapmuxv1.BatchCommitted{Epoch: request.GetBatches()[i].GetEpoch()}}
+		}
+	}
+	return proto.Marshal(response)
 }

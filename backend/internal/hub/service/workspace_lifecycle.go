@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -207,4 +208,31 @@ func (a lifecycleOutboxAdapter) ConsumeLifecycleOutboxWithLayoutFact(ctx context
 		}
 		return tx.LifecycleOutbox().MarkConsumed(ctx, mark)
 	})
+}
+
+// NewWorkspaceLifecycleSweep returns the periodic consumer for workspaces
+// whose post-commit drain could not finish. The loop owns its paging cursor.
+func NewWorkspaceLifecycleSweep(outbox store.LifecycleOutboxStore, registry *crdt.Registry, pageLimit int32, logger *slog.Logger) func(context.Context) {
+	var afterUserID string
+	return func(ctx context.Context) {
+		owners, err := outbox.ListPendingLifecycleOwners(ctx, afterUserID, pageLimit)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Warn("list pending workspace lifecycle owners", "error", err)
+			}
+			return
+		}
+		for _, owner := range owners {
+			if ctx.Err() != nil {
+				return
+			}
+			afterUserID = owner
+			if err := registry.DrainLifecycle(ctx, owner); err != nil && ctx.Err() == nil {
+				logger.Warn("drain pending workspace lifecycle", "user_id", owner, "error", err)
+			}
+		}
+		if len(owners) < int(pageLimit) {
+			afterUserID = ""
+		}
+	}
 }

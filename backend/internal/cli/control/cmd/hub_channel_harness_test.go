@@ -362,7 +362,19 @@ func (h *hubChannelHarness) GetMaterialized(ctx context.Context, req *leapmuxv1.
 }
 
 func (h *hubChannelHarness) SubmitOps(ctx context.Context, req *leapmuxv1.SubmitOpsRequest) (*leapmuxv1.SubmitOpsResponse, error) {
-	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.UserCRDTSubmitOpsProcedure, req, &leapmuxv1.SubmitOpsResponse{})
+	response, err := answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.UserCRDTSubmitOpsProcedure, req, &leapmuxv1.SubmitOpsResponse{})
+	if err != nil {
+		return nil, err
+	}
+	payload, err := proto.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := marshalBatchFixture(payload, response)
+	if err != nil {
+		return nil, err
+	}
+	return response, proto.Unmarshal(raw, response)
 }
 
 func (h *hubChannelHarness) GetWorker(ctx context.Context, req *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error) {

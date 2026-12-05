@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -58,43 +59,15 @@ func (s *Suite) testWorkerTabPublications(t *testing.T) {
 	require.NoError(t, st.RunInTransaction(t.Context(), func(tx store.Store) error { return tx.WorkerTabPublications().Insert(t.Context(), transactional) }))
 	_, err = st.WorkerTabPublications().Get(t.Context(), transactional.WorkerTabPublicationKey)
 	require.NoError(t, err)
-	replacement := input
-	replacement.ResponsePayload = []byte("canceled")
-	require.NoError(t, st.WorkerTabPublications().Replace(t.Context(), replacement))
-	require.NoError(t, st.WorkerTabPublications().Replace(t.Context(), replacement))
-	got, err = st.WorkerTabPublications().Get(t.Context(), key)
+	byTabID, err := st.WorkerTabPublications().GetByTabID(t.Context(), key.UserID, key.TabID)
 	require.NoError(t, err)
-	assert.Equal(t, replacement.WorkerTabPublication, *got)
-	for _, identity := range []struct {
-		label    string
-		key      store.WorkerTabPublicationKey
-		expected error
-	}{
-		{"zero", zero, store.ErrInvalidArgument}, {"foreign", foreign, store.ErrNotFound},
-	} {
-		t.Run("replacement owner "+identity.label, func(t *testing.T) {
-			denied := replacement
-			denied.WorkerTabPublicationKey = identity.key
-			denied.ResponsePayload = []byte("must not replace the receipt")
-			require.ErrorIs(t, st.WorkerTabPublications().Replace(t.Context(), denied), identity.expected)
-			preserved, err := st.WorkerTabPublications().Get(t.Context(), key)
-			require.NoError(t, err)
-			assert.Equal(t, replacement.WorkerTabPublication, *preserved)
-		})
-	}
-	mismatch := replacement
-	mismatch.RequestHash = bytes.Repeat([]byte{2}, 32)
-	require.ErrorIs(t, st.WorkerTabPublications().Replace(t.Context(), mismatch), store.ErrNotFound)
-	err = st.RunInTransaction(t.Context(), func(tx store.Store) error {
-		if err := tx.WorkerTabPublications().Replace(t.Context(), input); err != nil {
-			return err
-		}
-		return rollback
-	})
-	require.ErrorIs(t, err, rollback)
-	got, err = st.WorkerTabPublications().Get(t.Context(), key)
-	require.NoError(t, err)
-	assert.Equal(t, replacement.WorkerTabPublication, *got)
+	assert.Equal(t, key.WorkerID, byTabID.WorkerID)
+	assert.Equal(t, input.WorkerTabPublication, byTabID.WorkerTabPublication)
+	_, err = st.WorkerTabPublications().GetByTabID(t.Context(), foreign.UserID, key.TabID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	collision := input
+	collision.WorkerID = SeedWorker(t, st, other.ID).ID
+	require.Error(t, st.WorkerTabPublications().Insert(t.Context(), collision))
 	var wg sync.WaitGroup
 	results := make(chan error, 2)
 	for range 2 {
@@ -113,4 +86,18 @@ func (s *Suite) testWorkerTabPublications(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, successes, "exactly one concurrent insert owns the result")
+
+	require.NoError(t, st.TestHelper().SetDeletedAt(t.Context(), store.EntityWorkers, worker.ID, time.Now().Add(-2*time.Hour)))
+	deletedWorkers, err := st.Cleanup().HardDeleteWorkersBefore(t.Context(), time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deletedWorkers)
+	afterWorkerRemoval, err := st.WorkerTabPublications().GetByTabID(t.Context(), key.UserID, key.TabID)
+	require.NoError(t, err)
+	assert.Equal(t, byTabID, afterWorkerRemoval)
+	require.NoError(t, st.Users().Delete(t.Context(), owner.ID))
+	deletedOwners, err := st.Cleanup().HardDeleteUsersBefore(t.Context(), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deletedOwners)
+	_, err = st.WorkerTabPublications().GetByTabID(t.Context(), key.UserID, key.TabID)
+	require.ErrorIs(t, err, store.ErrNotFound)
 }

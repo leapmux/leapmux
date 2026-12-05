@@ -24,6 +24,8 @@ const (
 
 // Schedule defines the cadence of a periodic background task.
 type Schedule struct {
+	// Clock supplies the ticker and jitter timer. By default Start uses real time.
+	Clock quartz.Clock
 	// Interval between successive runs after the first.
 	Interval time.Duration
 	// Jitter is the maximum random delay applied before each run. If
@@ -56,7 +58,11 @@ type Schedule struct {
 // ticker that the loop arms). This is a programmer-error check intended to
 // fail at process startup, not at runtime.
 func Start(ctx context.Context, schedule Schedule, task func(context.Context)) <-chan struct{} {
-	return start(ctx, quartz.NewReal(), schedule, task)
+	clock := schedule.Clock
+	if clock == nil {
+		clock = quartz.NewReal()
+	}
+	return start(ctx, clock, schedule, task)
 }
 
 // start is Start with the clock supplied.

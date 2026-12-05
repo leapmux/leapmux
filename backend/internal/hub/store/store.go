@@ -488,6 +488,7 @@ type LifecycleOutboxStore interface {
 	// caps the per-call row count so a wedged outbox cannot OOM the
 	// dispatcher; callers iterate to drain.
 	ListPending(ctx context.Context, p ListPendingLifecycleOutboxParams) ([]LifecycleOutboxRow, error)
+	ListPendingLifecycleOwners(ctx context.Context, afterUserID string, pageLimit int32) ([]string, error)
 	MarkConsumed(ctx context.Context, p MarkLifecycleOutboxConsumedParams) error
 	DeleteConsumedBefore(ctx context.Context, before time.Time) (int64, error)
 }

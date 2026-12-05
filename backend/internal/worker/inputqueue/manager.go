@@ -1727,11 +1727,11 @@ func (r *PlannedRestart) finish(mutate func() (Snapshot, bool, error)) error {
 	return r.err
 }
 
-func (m *Manager) Recover(ctx context.Context) error {
+func (m *Manager) Recover(ctx context.Context, admit func(context.Context, string) (bool, error)) error {
 	if err := m.RecoverState(ctx, nil); err != nil {
 		return err
 	}
-	return m.DrainRecovered(ctx)
+	return m.DrainRecovered(ctx, admit)
 }
 
 // RetireAgent ends the queue's work for an agent that closed. It cancels the
@@ -1811,7 +1811,7 @@ func (m *Manager) RecoverState(ctx context.Context, beforeRecover func(context.C
 
 // DrainRecovered starts each recovered, unpaused queue once bootstrap confirms
 // that the Hub still owns its agent tab and supplies the Worker owner.
-func (m *Manager) DrainRecovered(ctx context.Context) error {
+func (m *Manager) DrainRecovered(ctx context.Context, admit func(context.Context, string) (bool, error)) error {
 	if !m.beginActivity() {
 		return ErrManagerStopped
 	}
@@ -1824,16 +1824,21 @@ func (m *Manager) DrainRecovered(ctx context.Context) error {
 	m.lifecycleMu.Unlock()
 	var drainErr error
 	for _, agentID := range agentIDs {
-		// The hold ends here on every path. AgentResumer.Start calls this once,
-		// so an agent left in the set after a failed read would refuse every
-		// drain for the life of the process.
-		m.lifecycleMu.Lock()
-		delete(m.recovered, agentID)
-		m.lifecycleMu.Unlock()
+		allowed, err := admit(ctx, agentID)
+		if err != nil {
+			drainErr = errors.Join(drainErr, fmt.Errorf("check recovered queue %s: %w", agentID, err))
+			continue
+		}
+		if !allowed {
+			continue
+		}
 		c := m.coordinator(agentID)
 		c.mu.Lock()
 		snapshot, err := m.store.Snapshot(ctx, agentID)
 		if err == nil {
+			m.lifecycleMu.Lock()
+			delete(m.recovered, agentID)
+			m.lifecycleMu.Unlock()
 			m.rearmMaturityLocked(c, snapshot)
 		}
 		c.mu.Unlock()

@@ -1,0 +1,427 @@
+package crdt
+
+import (
+	"context"
+	"errors"
+	"maps"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/util/id"
+)
+
+const (
+	tabParentInvalid  = leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID
+	tabSubtreeChanged = leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_SUBTREE_CHANGED
+)
+
+type tabAdmission struct {
+	ordinaryTabID string
+	nativeTabID   string
+	lookupReceipt func(context.Context, string) (*PublicationReceipt, error)
+	submitter     *TabSubmitAuthorization
+}
+
+// TabSubmitAuthorization carries the credentials used for public tab mutations
+// through to canonical validation. WorkerScope still limits machine reach.
+type TabSubmitAuthorization struct {
+	Scopes        authscope.ScopeSet
+	WorkerRetired func(context.Context, string) (bool, error)
+}
+
+func ordinaryLiveTab(tab *leapmuxv1.TabRecord) bool {
+	return tab != nil && HLCIsZero(tab.GetTombstoneAt()) && tab.GetParentTabId() != nil && tab.GetNativeRootAgentId() == nil
+}
+
+func nativeLiveTab(tab *leapmuxv1.TabRecord) bool {
+	return tab != nil && HLCIsZero(tab.GetTombstoneAt()) && tab.GetNativeRootAgentId().GetValue() != ""
+}
+
+func tabIdentity(tab *leapmuxv1.TabRecord) *leapmuxv1.TabIdent {
+	return &leapmuxv1.TabIdent{TabType: tab.GetTabType(), TabId: tab.GetTabId()}
+}
+
+func sameTabIdentity(tab *leapmuxv1.TabRecord, ident *leapmuxv1.TabIdent) bool {
+	return tab != nil && tab.GetTabType() == ident.GetTabType() && tab.GetTabId() == ident.GetTabId()
+}
+
+func tabWorkspace(state *leapmuxv1.UserCrdtState, roots rootSet, tab *leapmuxv1.TabRecord) string {
+	workspace, live := resolveTileWorkspace(state, tab.GetTileId().GetValue(), roots)
+	if !live {
+		return ""
+	}
+	return workspace
+}
+
+func makeTabTombstone(tab *leapmuxv1.TabRecord) *leapmuxv1.CrdtOp {
+	return &leapmuxv1.CrdtOp{OpId: id.Generate(), Body: &leapmuxv1.CrdtOp_TombstoneTab{
+		TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: tabIdentity(tab)},
+	}}
+}
+
+func setOrdinaryParent(tab *leapmuxv1.TabIdent, parentID string) *leapmuxv1.CrdtOp {
+	return &leapmuxv1.CrdtOp{OpId: id.Generate(), Body: &leapmuxv1.CrdtOp_SetTabRegister{
+		SetTabRegister: &leapmuxv1.SetTabRegisterOp{Tab: tab, Field: &leapmuxv1.SetTabRegisterOp_ParentTabId{ParentTabId: parentID}},
+	}}
+}
+
+func validateTabAdmission(ctx context.Context, pre *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, admission tabAdmission) (leapmuxv1.BatchRejectionReason, string, error) {
+	if admission.lookupReceipt != nil {
+		admission.lookupReceipt = memoizedReceiptLookup(admission.lookupReceipt)
+	}
+	for _, op := range batch.GetOps() {
+		ref := OpTarget(op)
+		if ref.Kind != EntityKindTab {
+			continue
+		}
+		current := pre.GetTabs()[ref.TabID]
+		if set := op.GetSetTabRegister(); set != nil {
+			switch set.GetField().(type) {
+			case *leapmuxv1.SetTabRegisterOp_ParentTabId:
+				if admission.ordinaryTabID != ref.TabID && !ordinaryLiveTab(current) {
+					return tabParentInvalid, op.GetOpId(), nil
+				}
+			case *leapmuxv1.SetTabRegisterOp_NativeRootAgentId:
+				if admission.nativeTabID != ref.TabID {
+					return tabParentInvalid, op.GetOpId(), nil
+				}
+			case *leapmuxv1.SetTabRegisterOp_WorkerId:
+				if (ordinaryLiveTab(current) || nativeLiveTab(current)) && set.GetWorkerId() != current.GetWorkerId().GetValue() {
+					return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, op.GetOpId(), nil
+				}
+			}
+		}
+		registerOrRevive := op.GetSetTabRegister() != nil || op.GetReviveTab() != nil
+		if !registerOrRevive || (op.GetReviveTab() == nil && current != nil && HLCIsZero(current.GetTombstoneAt())) {
+			continue
+		}
+		if ref.TabID == admission.ordinaryTabID || ref.TabID == admission.nativeTabID {
+			continue
+		}
+		if admission.lookupReceipt != nil {
+			_, err := admission.lookupReceipt(ctx, ref.TabID)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return 0, "", err
+			}
+			if err == nil {
+				return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TOMBSTONED_TARGET, op.GetOpId(), nil
+			}
+		}
+		if admission.submitter != nil {
+			return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_HUB_ONLY_OP, op.GetOpId(), nil
+		}
+	}
+	return 0, "", nil
+}
+
+func memoizedReceiptLookup(lookup func(context.Context, string) (*PublicationReceipt, error)) func(context.Context, string) (*PublicationReceipt, error) {
+	type lookupResult struct {
+		receipt *PublicationReceipt
+		err     error
+	}
+	results := map[string]lookupResult{}
+	return func(ctx context.Context, tabID string) (*PublicationReceipt, error) {
+		if cached, ok := results[tabID]; ok {
+			return cached.receipt, cached.err
+		}
+		receipt, err := lookup(ctx, tabID)
+		results[tabID] = lookupResult{receipt: receipt, err: err}
+		return receipt, err
+	}
+}
+
+func validateTabHierarchy(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, admission tabAdmission, principal string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, error) {
+	for _, op := range batch.GetOps() {
+		set := op.GetSetTabRegister()
+		if _, ok := set.GetField().(*leapmuxv1.SetTabRegisterOp_ParentTabId); !ok {
+			continue
+		}
+		childID := set.GetTab().GetTabId()
+		child := post.GetTabs()[childID]
+		if !ordinaryLiveTab(child) {
+			return tabParentInvalid, op.GetOpId(), nil
+		}
+		if childID == admission.ordinaryTabID {
+			// The connector's captured origin supplies parent reach at publication.
+			continue
+		}
+		childAllowed, err := auth.CanUseWorker(ctx, child.GetWorkerId().GetValue(), principal)
+		if err != nil || !childAllowed {
+			return tabParentInvalid, op.GetOpId(), err
+		}
+		if parentID := set.GetParentTabId(); parentID != "" {
+			parent := post.GetTabs()[parentID]
+			if !ordinaryLiveTab(parent) {
+				return tabParentInvalid, op.GetOpId(), nil
+			}
+			parentAllowed, err := auth.CanUseWorker(ctx, parent.GetWorkerId().GetValue(), principal)
+			if err != nil || !parentAllowed {
+				return tabParentInvalid, op.GetOpId(), err
+			}
+		}
+	}
+	reason, opID, err := validateTabClose(ctx, pre, post, batch, admission.submitter, principal, auth)
+	if reason != 0 || err != nil {
+		return reason, opID, err
+	}
+	if topologyCanChange(batch) && !validTabForest(post) {
+		return tabParentInvalid, "", nil
+	}
+	return 0, "", nil
+}
+
+func topologyCanChange(batch *leapmuxv1.OpBatch) bool {
+	if batchHasStructuralOp(batch.GetOps()) {
+		return true
+	}
+	for _, op := range batch.GetOps() {
+		if op.GetTombstoneTab() != nil || op.GetReviveTab() != nil {
+			return true
+		}
+		switch op.GetSetTabRegister().GetField().(type) {
+		case *leapmuxv1.SetTabRegisterOp_ParentTabId, *leapmuxv1.SetTabRegisterOp_TileId:
+			return true
+		}
+	}
+	return false
+}
+
+func validTabForest(state *leapmuxv1.UserCrdtState) bool {
+	roots := registeredRoots(state)
+	workspaces := make(map[string]string)
+	workspace := func(tab *leapmuxv1.TabRecord) string {
+		tile := tab.GetTileId().GetValue()
+		if result, ok := workspaces[tile]; ok {
+			return result
+		}
+		result := tabWorkspace(state, roots, tab)
+		workspaces[tile] = result
+		return result
+	}
+	visited := make(map[string]bool)
+	for _, tab := range state.GetTabs() {
+		if !ordinaryLiveTab(tab) || tab.GetParentTabId().GetValue() == "" || visited[tab.GetTabId()] {
+			continue
+		}
+		chain := make(map[string]struct{})
+		for current := tab; current.GetParentTabId().GetValue() != "" && !visited[current.GetTabId()]; {
+			currentID := current.GetTabId()
+			if _, cycle := chain[currentID]; cycle {
+				return false
+			}
+			chain[currentID] = struct{}{}
+			parent := state.GetTabs()[current.GetParentTabId().GetValue()]
+			if !ordinaryLiveTab(parent) || workspace(current) == "" || workspace(current) != workspace(parent) {
+				return false
+			}
+			current = parent
+		}
+		for tabID := range chain {
+			visited[tabID] = true
+		}
+	}
+	return true
+}
+
+func ordinaryChildren(state *leapmuxv1.UserCrdtState) map[string][]*leapmuxv1.TabRecord {
+	children := make(map[string][]*leapmuxv1.TabRecord)
+	for _, tab := range state.GetTabs() {
+		if parentID := tab.GetParentTabId().GetValue(); parentID != "" && ordinaryLiveTab(tab) {
+			children[parentID] = append(children[parentID], tab)
+		}
+	}
+	return children
+}
+
+// tabSubtree walks iteratively so the number of parent edges does not limit nesting.
+func tabSubtree(children map[string][]*leapmuxv1.TabRecord, root *leapmuxv1.TabRecord) []*leapmuxv1.TabRecord {
+	tabs := []*leapmuxv1.TabRecord{root}
+	for i := 0; i < len(tabs); i++ {
+		tabs = append(tabs, children[tabs[i].GetTabId()]...)
+	}
+	return tabs
+}
+
+func closeTargetMatches(pre *leapmuxv1.UserCrdtState, roots rootSet, tab *leapmuxv1.TabRecord, target *leapmuxv1.TabCloseTarget) bool {
+	parent := tab.GetParentTabId()
+	return ordinaryLiveTab(tab) && sameTabIdentity(tab, target.GetTab()) &&
+		target.GetParentTabId() == parent.GetValue() &&
+		target.GetParentHlc() != nil && HLCCmp(target.GetParentHlc(), parent.GetHlc()) == 0 &&
+		target.GetWorkerId() == tab.GetWorkerId().GetValue() &&
+		target.GetWorkspaceId() == tabWorkspace(pre, roots, tab)
+}
+
+func validateTabClose(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, submitter *TabSubmitAuthorization, principal string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, error) {
+	closed := make(map[string]string)
+	for _, op := range batch.GetOps() {
+		if tombstone := op.GetTombstoneTab(); tombstone != nil {
+			tabID := tombstone.GetTab().GetTabId()
+			current := pre.GetTabs()[tabID]
+			if ordinaryLiveTab(current) || nativeLiveTab(current) {
+				if _, duplicate := closed[tabID]; duplicate || HLCIsZero(post.GetTabs()[tabID].GetTombstoneAt()) {
+					return tabSubtreeChanged, op.GetOpId(), nil
+				}
+				closed[tabID] = op.GetOpId()
+			}
+		}
+	}
+	if len(closed) == 0 && len(batch.GetTabClosePlans()) == 0 && len(batch.GetStructuralTabClosePlans()) == 0 {
+		return 0, "", nil
+	}
+	roots := registeredRoots(pre)
+	children := ordinaryChildren(pre)
+	reviewed := make(map[string]struct{})
+	for _, plan := range batch.GetTabClosePlans() {
+		root := pre.GetTabs()[plan.GetRoot().GetTab().GetTabId()]
+		if !closeTargetMatches(pre, roots, root, plan.GetRoot()) {
+			return tabSubtreeChanged, "", nil
+		}
+		subtree := tabSubtree(children, root)
+		if len(subtree) != len(plan.GetDescendants())+1 {
+			return tabSubtreeChanged, "", nil
+		}
+		targets := make(map[string]*leapmuxv1.TabCloseTarget, len(subtree))
+		targets[root.GetTabId()] = plan.GetRoot()
+		for _, target := range plan.GetDescendants() {
+			targetID := target.GetTab().GetTabId()
+			if _, duplicate := targets[targetID]; duplicate {
+				return tabSubtreeChanged, "", nil
+			}
+			targets[targetID] = target
+		}
+		for _, tab := range subtree {
+			tabID := tab.GetTabId()
+			if _, overlap := reviewed[tabID]; overlap || closed[tabID] == "" || !closeTargetMatches(pre, roots, tab, targets[tabID]) {
+				return tabSubtreeChanged, "", nil
+			}
+			reviewed[tabID] = struct{}{}
+		}
+	}
+
+	for _, op := range batch.GetOps() {
+		tabID := OpTarget(op).TabID
+		if closed[tabID] != "" && (op.GetSetTabRegister() != nil || op.GetReviveTab() != nil) {
+			return tabSubtreeChanged, op.GetOpId(), nil
+		}
+	}
+
+	if !validatePhysicalClose(pre, batch, closed, reviewed, children) {
+		return tabSubtreeChanged, "", nil
+	}
+	lostWorkerCloses := 0
+	for tabID, opID := range closed {
+		tab := pre.GetTabs()[tabID]
+		workerID := tab.GetWorkerId().GetValue()
+		if submitter != nil {
+			if !submitter.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ) || !submitter.Scopes.Allows(authscope.TabCloseScope(tab.GetTabType())) {
+				return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, opID, nil
+			}
+			allowed, err := auth.CanUseWorker(ctx, workerID, principal)
+			if err != nil {
+				return 0, "", err
+			}
+			if !allowed {
+				if submitter.WorkerRetired == nil {
+					return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, opID, nil
+				}
+				retired, err := submitter.WorkerRetired(ctx, workerID)
+				if err != nil {
+					return 0, "", err
+				}
+				if !retired {
+					return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, opID, nil
+				}
+				// The owner can remove a stale tab and detach its children.
+				// The exception cannot authorize any live Worker teardown.
+				lostWorkerCloses++
+				continue
+			}
+		}
+		if ordinaryLiveTab(tab) && len(children[tabID]) != 0 {
+			if _, ok := reviewed[tabID]; !ok {
+				return tabSubtreeChanged, opID, nil
+			}
+		}
+	}
+	if lostWorkerCloses != 0 && (lostWorkerCloses != len(closed) || len(reviewed) != 0 || len(batch.GetStructuralTabClosePlans()) != 0) {
+		return tabSubtreeChanged, "", nil
+	}
+	return 0, "", nil
+}
+
+func validatePhysicalClose(pre *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, closed map[string]string, reviewed map[string]struct{}, children map[string][]*leapmuxv1.TabRecord) bool {
+	if len(batch.GetStructuralTabClosePlans()) == 0 {
+		return true
+	}
+	view := &leapmuxv1.UserMaterialized{Nodes: pre.GetNodes(), Tabs: pre.GetTabs()}
+	visited := make(map[string]struct{})
+	physical := make(map[string]bool)
+	for _, plan := range batch.GetStructuralTabClosePlans() {
+		var rootID string
+		switch target := plan.GetTarget().(type) {
+		case *leapmuxv1.StructuralTabClosePlan_NodeId:
+			rootID = target.NodeId
+		case *leapmuxv1.StructuralTabClosePlan_FloatingWindowId:
+			window := pre.GetFloatingWindows()[target.FloatingWindowId]
+			if window == nil || !HLCIsZero(window.GetTombstoneAt()) {
+				return false
+			}
+			rootID = window.GetRootNodeId()
+		default:
+			return false
+		}
+		if node := pre.GetNodes()[rootID]; node == nil || !HLCIsZero(node.GetTombstoneAt()) {
+			return false
+		}
+		if _, duplicate := visited[rootID]; duplicate {
+			return false
+		}
+		visited[rootID] = struct{}{}
+		tabs := LiveTabsInSubtree(view, rootID)
+		if len(tabs) != len(plan.GetPhysicalTabs()) {
+			return false
+		}
+		expected := make(map[string]leapmuxv1.TabType, len(tabs))
+		for _, tab := range tabs {
+			expected[tab.TabID] = tab.TabType
+		}
+		for _, tab := range plan.GetPhysicalTabs() {
+			tabType, exists := expected[tab.GetTabId()]
+			if !exists || tabType != tab.GetTabType() {
+				return false
+			}
+			physical[tab.GetTabId()] = true
+			delete(expected, tab.GetTabId())
+		}
+	}
+
+	expanded := maps.Clone(physical)
+	for tabID := range physical {
+		if ordinaryLiveTab(pre.GetTabs()[tabID]) {
+			stack := append([]*leapmuxv1.TabRecord(nil), children[tabID]...)
+			for len(stack) != 0 {
+				next := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				descendant := next.GetTabId()
+				if !expanded[descendant] {
+					expanded[descendant] = true
+					stack = append(stack, children[descendant]...)
+				}
+			}
+		}
+	}
+	if len(expanded) != len(closed) {
+		return false
+	}
+	for tabID := range expanded {
+		if closed[tabID] == "" {
+			return false
+		}
+		if ordinaryLiveTab(pre.GetTabs()[tabID]) {
+			if _, ok := reviewed[tabID]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}

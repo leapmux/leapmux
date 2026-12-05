@@ -273,7 +273,7 @@ func (h *opCaptureHub) CallInner(ctx context.Context, uid userid.UserID, procedu
 			h.submitted = append(h.submitted, batch.GetOps())
 		}
 		h.submitMu.Unlock()
-		return proto.Marshal(&leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}})
+		return marshalBatchFixture(payload, &leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}})
 	}
 	return h.recordingHub.CallInner(ctx, uid, procedure, payload)
 }

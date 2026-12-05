@@ -34,7 +34,7 @@ Hidden-file visibility and sort order persist per Worker and working directory. 
 
 ### File and folder context menu
 
-{{< screenshot src="file-context-menu" alt="LeapMux file context menu in the Files sidebar showing file size, modification time, Mention in chat, Copy path, Copy relative path, and Download" caption="Open a file or folder's context menu to inspect metadata, @-mention it in chat, copy its path, or save it." >}}
+{{< screenshot src="file-context-menu" alt="LeapMux file context menu in the Files sidebar showing file metadata and actions including Open as child, Mention in chat, and Copy path" caption="The file context menu lets you open the file as a child tab, mention it in chat, copy its path, or download it." >}}
 
 Open the **`⋯`** menu on any row (or in the file viewer header) for quick actions:
 
@@ -65,6 +65,8 @@ Opening a file from a git filter picks its initial viewer mode automatically:
 - From **All** → plain working-copy view.
 
 ## Viewing files
+
+Use **Open as child…** in a file's context menu to choose its parent tab. Open the same file under a different parent or in a different diff mode when you want a separate tab.
 
 Clicking a file opens it as a tab in the focused tile (or activates the existing tab if already open on that Worker). File tab paths sync across your devices over the encrypted Worker channel; see [Workspaces](/docs/using/workspaces/#live-sync-across-devices).
 

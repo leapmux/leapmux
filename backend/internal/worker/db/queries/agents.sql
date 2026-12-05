@@ -97,6 +97,15 @@ SELECT id FROM agents WHERE closed_at IS NULL;
 -- name: ListAllAgentIDs :many
 SELECT id FROM agents;
 
+-- name: ListHostedAgentIDsForTabSync :many
+WITH RECURSIVE hosted_agents AS (
+    SELECT id FROM agents WHERE parent_agent_id IS NULL AND closed_at IS NULL
+    UNION ALL
+    SELECT agents.id FROM agents JOIN hosted_agents ON agents.parent_agent_id = hosted_agents.id
+    WHERE agents.closed_at IS NULL
+)
+SELECT id FROM hosted_agents;
+
 -- name: CloseAgent :execresult
 -- closed_at IS NULL makes this idempotent, which the retention sweep depends
 -- on. The orphan reconciler re-closes rows it finds absent from the hub's

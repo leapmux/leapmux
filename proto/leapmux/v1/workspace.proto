@@ -241,6 +241,7 @@ message WorkspaceTab {
   string tile_id = 3;
   string worker_id = 4;
   string workspace_id = 5;
+  string parent_tab_id = 6;
 }
 
 message ListTabsRequest {

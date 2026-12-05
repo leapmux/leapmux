@@ -171,7 +171,7 @@ func newPublicationLifecycleFixture(t *testing.T) *publicationLifecycleFixture {
 	f.cancelPublication = func(ctx context.Context, publication *leapmuxv1.TabPublication) error {
 		ctx, cancel := authorizedContext(ctx)
 		defer cancel()
-		_, err := client.CancelTabPublication(ctx, &leapmuxv1.CancelTabPublicationRequest{Publication: publication})
+		_, err := client.CancelTabPublication(ctx, &leapmuxv1.CancelTabPublicationRequest{Publication: publication, Mode: leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_UNPUBLISHED_ONLY})
 		return err
 	}
 	f.resolvePublication = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
@@ -495,10 +495,10 @@ func TestWorkerTabPublication_RPCEnvelopesPreserveReceiptIdentity(t *testing.T) 
 	require.NoError(t, f.cancelPublication(t.Context(), publication))
 	resolved, err = f.resolvePublication(t.Context(), publication)
 	require.NoError(t, err)
-	assert.Equal(t, leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_ABSENT, resolved.GetPresence())
-	require.NotNil(t, resolved.GetReceipt().GetRejected())
+	assert.Equal(t, leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_HOSTED, resolved.GetPresence())
+	require.True(t, proto.Equal(published, resolved.GetReceipt()))
 	replayed, err := f.call(t.Context(), publication)
 	require.NoError(t, err)
 	assert.True(t, proto.Equal(resolved.GetReceipt(), replayed))
-	assert.NotContains(t, f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), publication.GetCreation().GetTabId())
+	assert.Contains(t, f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), publication.GetCreation().GetTabId())
 }

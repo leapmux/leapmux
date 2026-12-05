@@ -59,6 +59,7 @@ export interface SharedMeta {
   // ('', false) clears a stored field.
   title?: string | undefined
   hasNotification?: boolean | undefined
+  hasCompletionNotification?: boolean | undefined
   /**
    * Set after a complete Worker snapshot answers for this tab.
    * AgentInfo and private payload snapshots are complete.
@@ -110,6 +111,7 @@ export interface AgentMeta {
   acceptsMessages?: boolean | undefined
   /** Backend-authoritative: whether the tab can interrupt this agent's turn. */
   acceptsInterrupt?: boolean | undefined
+  supportsFork?: boolean | undefined
   /** How the queue head reaches the agent while its turn runs (see AgentInfo.queue_head_dispatch). */
   queueHeadDispatch?: QueueHeadDispatch | undefined
   /** The root agent that owns this agent's process and notification streams. */

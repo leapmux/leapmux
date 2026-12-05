@@ -380,13 +380,15 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 	}
 	svc := New(Config{
 		ResolveTabPublication: fixtureResolveTabPublication, PublishTab: fixturePublishTab, CancelTabPublication: fixtureCancelTabPublication, WorkerID: "worker-1",
-		DB:        sqlDB,
-		Channels:  chmgr,
-		Send:      func(*leapmuxv1.ConnectRequest) error { return nil },
-		Agents:    agent.NewManager(registry, nil),
-		Terminals: terminal.NewManager(terminalOptions...),
-		HomeDir:   t.TempDir(),
-		DataDir:   t.TempDir(),
+		CheckTabRetirement:    fixtureRetiredTabs,
+		RetireNativeAgentTabs: fixtureRetireNativeTabs,
+		DB:                    sqlDB,
+		Channels:              chmgr,
+		Send:                  func(*leapmuxv1.ConnectRequest) error { return nil },
+		Agents:                agent.NewManager(registry, nil),
+		Terminals:             terminal.NewManager(terminalOptions...),
+		HomeDir:               t.TempDir(),
+		DataDir:               t.TempDir(),
 		// The test channel above is opened as "user-1", so make that the
 		// worker's owner: the owner is the ordinary caller in production,
 		// and the machine-scoped families (file/git/sysinfo/tunnel) admit
@@ -409,6 +411,7 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 	if cfg.rewriteQuery != nil {
 		svc.Queries = db.New(rewritingDBTX{inner: sqlDB, rewrite: cfg.rewriteQuery})
 	}
+	svc.readTabCreationIdentityFn = fixtureTabCreationIdentity(svc)
 
 	// The backstop for a case that spawns an agent and never defers
 	// drainAllInFlight. Registered AFTER the sqlDB.Close cleanup above, so LIFO

@@ -20,7 +20,6 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 // proxyBehavior states what the test proxy does with the Hub's response.
@@ -277,9 +276,9 @@ func (h *publicationConnectorHub) PublishTab(_ context.Context, request *leapmux
 	return &leapmuxv1.PublishTabResponse{}, nil
 }
 
-func (h *publicationConnectorHub) CancelTabPublication(_ context.Context, request *leapmuxv1.CancelTabPublicationRequest) (*emptypb.Empty, error) {
+func (h *publicationConnectorHub) CancelTabPublication(_ context.Context, request *leapmuxv1.CancelTabPublicationRequest) (*leapmuxv1.CancelTabPublicationResponse, error) {
 	h.calls <- publicationWireCall{procedure: "cancel", publication: proto.CloneOf(request.GetPublication())}
-	return &emptypb.Empty{}, nil
+	return &leapmuxv1.CancelTabPublicationResponse{Outcome: leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED}, nil
 }
 
 func (h *publicationConnectorHub) ResolveTabPublication(_ context.Context, request *leapmuxv1.ResolveTabPublicationRequest) (*leapmuxv1.ResolveTabPublicationResponse, error) {
@@ -310,7 +309,9 @@ func TestConnectorPublicationCallsCarryImmutableDescriptor(t *testing.T) {
 				_, err := client.ResolveTabPublication(ctx, "worker-token", publication)
 				require.NoError(t, err)
 			case "cancel":
-				require.NoError(t, client.CancelTabPublication(ctx, "worker-token", publication))
+				outcome, err := client.CancelTabPublication(ctx, "worker-token", publication, leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_UNPUBLISHED_ONLY)
+				require.NoError(t, err)
+				assert.Equal(t, leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, outcome)
 			}
 			call := <-hub.calls
 			assert.Equal(t, procedure, call.procedure)

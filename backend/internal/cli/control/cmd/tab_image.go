@@ -104,7 +104,7 @@ func runTabOpenImage(inv *cli.Invocation) (any, error) {
 	if err := preflightTile(cc.bs.State, p.WorkspaceID, resolvedTileID); err != nil {
 		return nil, err
 	}
-	creation, err := resolveTabCreation(cc.ctx, cc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.Position)
+	creation, err := resolveTabCreation(cc.ctx, cc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.ParentTabID, p.Position)
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +133,7 @@ func runTabOpenImage(inv *cli.Invocation) (any, error) {
 		ID:          creation.GetTabId(),
 		Type:        resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_IMAGE),
 		Title:       title,
+		ParentTabID: p.ParentTabID,
 		WorkspaceID: p.WorkspaceID,
 		WorkerID:    workerID,
 		TileID:      resp.GetPublication().GetTileId(),

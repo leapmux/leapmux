@@ -106,6 +106,7 @@ export interface SectionDefContext {
   fileTreePath: string
   onFileSelect: (path: string) => void
   onFileOpen: ((path: string, openSource?: GitFilterTab) => void) | undefined
+  onFileOpenAsChild?: ((path: string, openSource?: GitFilterTab) => void) | undefined
   allowFileMention: boolean
   onOpenTerminal: ((dirPath: string) => void) | undefined
   gitStatusStore: ReturnType<typeof createRepoGitStore>
@@ -371,6 +372,7 @@ export function buildSectionDef(
             {...(ctx.onFileOpen !== undefined
               ? { onFileOpen: ctx.onFileOpen }
               : {})}
+            onFileOpenAsChild={ctx.onFileOpenAsChild}
             allowMention={ctx.allowFileMention}
             {...(ctx.onOpenTerminal !== undefined
               ? { onOpenTerminal: ctx.onOpenTerminal }
@@ -425,6 +427,7 @@ export function buildSectionDef(
           homeDir: () => ctx.homeDir,
           workerOs: workerId => ctx.workerInfoFn(workerId)?.os,
           getOnActivate: () => ctx.onActivateLocalLink,
+          canOpenChild: () => Boolean(ctx.activeWorkspaceId && !ctx.wsOps.isWorkspaceArchived(ctx.activeWorkspaceId)),
         })
         return (
           <MarkdownLocalLinkProvider value={localLinkContext}>

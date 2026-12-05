@@ -97,6 +97,9 @@ export function makeInspectResp(overrides: Partial<InspectBranchDeletionResponse
     $typeName: 'leapmux.v1.InspectBranchDeletionResponse',
     isWorktree,
     worktreePath: '',
+    removalSelectionId: isWorktree && !rest.worktreeRemovalBlockedReason
+      ? 'reviewed-worktree'
+      : '',
     // Worktree responses thread the DB row id so the dialog can tell a
     // tracked worktree from an untracked one; non-worktree leaves it empty.
     worktreeId: isWorktree ? 'wt-1' : '',

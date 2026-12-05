@@ -27,7 +27,7 @@ import { BatchRejectionReason, WatchUserEventSchema } from '~/generated/proto/le
 import { applyOp, newState } from './apply'
 import { entityKey, entityMapFor, TOMBSTONED_CHUNK_KINDS } from './checkpointChunks'
 import { hlcClone, hlcCmp, hlcIsZero, hlcMax } from './hlc'
-import { opTarget, opTargetKey } from './ops'
+import { guardedClose, opTarget, opTargetKey } from './ops'
 
 /**
  * PendingOpsState captures the local layered view: confirmed (from
@@ -641,6 +641,10 @@ export class PendingOpsManager {
 
   /** Push a fresh local batch and apply it speculatively. */
   submit(batch: OpBatch): void {
+    if (guardedClose(batch)) {
+      this.state.pendingBatches.push(batch)
+      return
+    }
     // Detach every record THIS batch will touch, always — the clone is
     // per-batch, not per-manager. `apply.ts` writes registers in place, and
     // `cloneStateForBatches` deep-clones only the records the batches it was
@@ -1022,6 +1026,11 @@ export class PendingOpsManager {
   private dropPendingByPredicate(pred: (op: CrdtOp) => boolean): boolean {
     let dropped = false
     for (const batch of this.state.pendingBatches) {
+      if (guardedClose(batch) || batch.ops.some(op =>
+        op.body.case === 'setTabRegister' && op.body.value.field.case === 'parentTabId',
+      )) {
+        continue
+      }
       const before = batch.ops.length
       batch.ops = batch.ops.filter(op => !pred(op))
       if (batch.ops.length !== before)
@@ -1087,6 +1096,8 @@ export class PendingOpsManager {
     }
     const cloned = cloneStateForBatches(this.state.confirmedState, this.state.pendingBatches)
     for (const batch of this.state.pendingBatches) {
+      if (guardedClose(batch))
+        continue
       for (const op of batch.ops)
         applySpeculative(cloned, op)
     }

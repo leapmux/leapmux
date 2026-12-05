@@ -4,6 +4,7 @@ import { createStableContext } from '~/lib/createStableContext'
 import { clippedText } from '~/styles/shared.css'
 import { dragPreviewTooltip } from './AppShell.css'
 import { useOptionalSectionDrag } from './SectionDragContext'
+import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from './sectionDragUtils'
 
 /** Prefix used for tab-bar zone droppable IDs. */
 export const TABBAR_ZONE_PREFIX = 'tabbar-zone:'
@@ -13,6 +14,25 @@ export const WORKSPACE_DROP_PREFIX = 'workspace-drop:'
 
 /** Prefix used for draggable sidebar tab tree leaves. Format: `sidebar-tab:{workspaceId}:{tabType}:{tabId}` */
 export const SIDEBAR_TAB_PREFIX = 'sidebar-tab:'
+
+function parentDropTarget(id: string): { workspaceId: string, parentId: string } | null {
+  if (id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)) {
+    return {
+      workspaceId: id.slice(SIDEBAR_TOP_LEVEL_PREFIX.length),
+      parentId: '',
+    }
+  }
+  if (!id.startsWith(SIDEBAR_PARENT_PREFIX))
+    return null
+  const value = id.slice(SIDEBAR_PARENT_PREFIX.length)
+  const separator = value.indexOf(':')
+  return separator > 0
+    ? {
+        workspaceId: value.slice(0, separator),
+        parentId: value.slice(separator + 1),
+      }
+    : null
+}
 
 /**
  * Read back a sidebar tab's draggable id: `sidebar-tab:{workspaceId}:{tabKey}`.
@@ -67,9 +87,15 @@ interface TabDragState {
   dragOverTileId: () => string | null
   /** Key of the tab being dragged. */
   draggedTabKey: () => string | null
+  sourceWorkspaceId?: () => string | null
+  parentDropId?: () => string | null
 }
 
 const TabDragContext = createStableContext<TabDragState>('shell/TabDragContext')
+
+export function useOptionalTabDrag(): TabDragState | undefined {
+  return useContext(TabDragContext)
+}
 
 export function useTabDrag(): TabDragState {
   const ctx = useContext(TabDragContext)
@@ -82,6 +108,8 @@ interface TabDragProviderProps {
   onIntraTileReorder: (tileId: string, fromKey: string, toKey: string) => void
   onCrossTileMove: (fromTileId: string, toTileId: string, tabKey: string, nearTabKey: string | null) => void
   onCrossWorkspaceMove?: (targetWorkspaceId: string, tabKey: string, sourceWorkspaceId?: string, targetTileId?: string) => void
+  onReparent?: (workspaceId: string, tabKey: string, parentId: string) => void
+  canReparent?: (workspaceId: string, tabKey: string, parentId: string) => boolean
   lookupTileIdForTab: (tabKey: string) => string | undefined
   renderDragOverlay: (tabKey: string) => JSX.Element
   children: JSX.Element
@@ -114,6 +142,7 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
   const [draggedTabKey, setDraggedTabKey] = createSignal<string | null>(null)
   /** Source workspace ID when dragging a sidebar tab from a non-active workspace. */
   const [dragSourceWorkspaceId, setDragSourceWorkspaceId] = createSignal<string | null>(null)
+  const [parentDropId, setParentDropId] = createSignal<string | null>(null)
 
   // eslint-disable-next-line solid/reactivity -- sectionDrag is a context value passed once, never changes
   const { addExternalDragHandler, addExternalDragStartHandler, addExternalDragOverHandler, addExternalOverlayRenderer } = props.sectionDrag
@@ -153,9 +182,16 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
       return
     if (!droppable) {
       setDragOverTileId(null)
+      setParentDropId(null)
       return
     }
     const droppableId = String(droppable.id)
+    const parent = parentDropTarget(droppableId)
+    const key = draggedTabKey()
+    setParentDropId(parent && key && parent.workspaceId === dragSourceWorkspaceId()
+      && props.canReparent?.(parent.workspaceId, key, parent.parentId)
+      ? droppableId
+      : null)
     if (droppableId.startsWith(TABBAR_ZONE_PREFIX)) {
       setDragOverTileId(droppableId.slice(TABBAR_ZONE_PREFIX.length))
     }
@@ -185,11 +221,18 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
     setDragSourceTileId(null)
     setDragOverTileId(null)
     setDragSourceWorkspaceId(null)
+    setParentDropId(null)
 
     if (!draggable || !droppable || !tabKeyVal)
       return
 
     const droppableId = String(droppable.id)
+    const parent = parentDropTarget(droppableId)
+    if (parent) {
+      if (sourceWsId === parent.workspaceId && props.canReparent?.(parent.workspaceId, tabKeyVal, parent.parentId))
+        props.onReparent?.(parent.workspaceId, tabKeyVal, parent.parentId)
+      return
+    }
 
     // Cross-workspace drop (sidebar workspace item).
     if (droppableId.startsWith(WORKSPACE_DROP_PREFIX)) {
@@ -278,6 +321,8 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
     dragSourceTileId,
     dragOverTileId,
     draggedTabKey,
+    sourceWorkspaceId: dragSourceWorkspaceId,
+    parentDropId,
   }
 
   return (

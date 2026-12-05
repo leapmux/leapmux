@@ -1541,11 +1541,13 @@ func TestActivity_AChildTurnFlagKeepsTheCountItsTurnEndRecorded(t *testing.T) {
 		"the child's clear must not discard the count its own turn end recorded")
 	assert.Equal(t, int32(4), *unspentToolCount(h, "child-1"))
 
-	// The next turn's rising edge must not discard it either: the child's
-	// registry row settles the run, and that settle is what spends the count.
+	// A new turn supersedes the accepted end of the previous generation.
 	h.setTurnActive("child-1", "root-1", true)
-	require.NotNil(t, unspentToolCount(h, "child-1"))
-	assert.Equal(t, int32(4), *unspentToolCount(h, "child-1"))
+	assert.Nil(t, unspentToolCount(h, "child-1"))
+	activity := h.activityFor("child-1", "root-1")
+	activity.mu.Lock()
+	defer activity.mu.Unlock()
+	assert.False(t, activity.acceptedTurnEnd)
 }
 
 func TestActivity_ARootTurnFlagStillOwnsTheCount(t *testing.T) {

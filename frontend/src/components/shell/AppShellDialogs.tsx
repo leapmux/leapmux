@@ -52,6 +52,8 @@ export interface KeyPinConfirmState {
  * checkout rather than on whatever tab happens to be focused.
  */
 export interface NewTabTarget {
+  parentTabId?: string | undefined
+  workspaceId?: string | undefined
   workerId?: string
   workingDir?: string
 }
@@ -98,6 +100,7 @@ export interface DeleteBranchState extends RepoRef {
    */
   isWorktree: boolean
   tabs: Tab[]
+  affectedTabs?: readonly Tab[]
 }
 
 export interface WorkspaceConfirmPayload {
@@ -176,6 +179,8 @@ export interface SetGoalState {
 }
 
 interface AppShellDialogsProps {
+  parentTabs?: ((workspaceId: string) => readonly Tab[]) | undefined
+  focusedTabId?: (() => string | undefined) | undefined
   creation: TabCreationCoordinator
   dialogs: AppShellDialogStates
   /** Commit an edited session goal. A refusal reaches the dialog's own slot as a throw. */
@@ -251,6 +256,8 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
       <Show when={props.dialogs.newAgent.value()} keyed>
         {(target) => {
           const viewIdentity = createDialogViewIdentity(props.dialogs.newAgent.value)
+          const workspaceAtOpen = target.workspaceId ?? props.activeWorkspace()?.id ?? ''
+          const focusedAtOpen = target.parentTabId ?? props.focusedTabId?.()
           let destination: string | undefined
           return (
             <NewAgentDialog
@@ -259,10 +266,17 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
             // have to fall through to the tab context.
               defaultWorkerId={target.workerId || props.getCurrentTabContext().workerId}
               defaultWorkingDir={target.workingDir || props.getCurrentTabContext().workingDir}
-              blockedReason={newTabBlockedReason}
+              blockedReason={() => newTabBlockedReason(workspaceAtOpen)}
+              parentOptions={props.parentTabs
+                ? {
+                    tabs: () => props.parentTabs?.(workspaceAtOpen) ?? [],
+                    defaultParentId: focusedAtOpen,
+                    initialPlacement: target.parentTabId ? 'child' : 'top-level',
+                  }
+                : undefined}
               repoGitStore={props.repoGitStore}
               onCreate={(input) => {
-                destination ??= props.activeWorkspace()?.id
+                destination ??= workspaceAtOpen
                 return props.creation.openAgent({
                   ...input,
                   workspaceId: destination ?? '',
@@ -288,15 +302,24 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
       <Show when={props.dialogs.newTerminal.value()} keyed>
         {(target) => {
           const viewIdentity = createDialogViewIdentity(props.dialogs.newTerminal.value)
+          const workspaceAtOpen = target.workspaceId ?? props.activeWorkspace()?.id ?? ''
+          const focusedAtOpen = target.parentTabId ?? props.focusedTabId?.()
           let destination: string | undefined
           return (
             <NewTerminalDialog
               defaultWorkerId={target.workerId || props.getCurrentTabContext().workerId}
               defaultWorkingDir={target.workingDir || props.getCurrentTabContext().workingDir}
-              blockedReason={newTabBlockedReason}
+              blockedReason={() => newTabBlockedReason(workspaceAtOpen)}
+              parentOptions={props.parentTabs
+                ? {
+                    tabs: () => props.parentTabs?.(workspaceAtOpen) ?? [],
+                    defaultParentId: focusedAtOpen,
+                    initialPlacement: target.parentTabId ? 'child' : 'top-level',
+                  }
+                : undefined}
               repoGitStore={props.repoGitStore}
               onCreate={(input) => {
-                destination ??= props.activeWorkspace()?.id
+                destination ??= workspaceAtOpen
                 return props.creation.openTerminal({
                   ...input,
                   workspaceId: destination ?? '',
@@ -385,7 +408,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               props.dialogs.confirmDeleteWs.close()
             }}
           >
-            <p>Are you sure you want to delete this workspace? This cannot be undone.</p>
+            <p>Close all tabs the workspace owns when deletion commits. Running work stops. Worktrees stay on disk.</p>
           </ConfirmDialog>
         )}
       </Show>
@@ -576,7 +599,9 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
             branchName={state.branchName}
             isWorktree={state.isWorktree}
             tabs={state.tabs}
-            closeWorktreeTabs={props.tabOps.closeWorktreeTabsAndReport}
+            affectedTabs={state.affectedTabs}
+            closeWorktreeTabsKeeping={props.tabOps.closeWorktreeTabsKeeping}
+            closeReviewedWorktree={props.tabOps.closeReviewedWorktree}
             checkActivity={props.busyProbe.checkMany}
             onBranchChanged={newBranch => props.onBranchChanged?.(state, newBranch)}
             onClose={() => props.dialogs.deleteBranch.close()}

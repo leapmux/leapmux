@@ -52,6 +52,19 @@ func ValidateBatch(
 	principalID string,
 	auth AuthChecker,
 ) (ValidationResult, *leapmuxv1.UserCrdtState) {
+	return validateBatch(ctx, pre, &leapmuxv1.OpBatch{Ops: batch}, internal, principalID, auth, tabAdmission{})
+}
+
+func validateBatch(
+	ctx context.Context,
+	pre *leapmuxv1.UserCrdtState,
+	wireBatch *leapmuxv1.OpBatch,
+	internal bool,
+	principalID string,
+	auth AuthChecker,
+	admission tabAdmission,
+) (ValidationResult, *leapmuxv1.UserCrdtState) {
+	batch := wireBatch.GetOps()
 	result := ValidationResult{
 		AffectedEntities: map[EntityRef]EntityWorkspaceTransition{},
 	}
@@ -84,6 +97,13 @@ func ValidateBatch(
 		if !OpTarget(op).HasIdentity() || selectsNoRegister(op) {
 			result.Reason = leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN
 			result.OffendingOpID = op.GetOpId()
+			return result, nil
+		}
+	}
+	if !internal {
+		reason, opID, err := validateTabAdmission(ctx, pre, wireBatch, admission)
+		if reason != 0 || err != nil {
+			result.Reason, result.OffendingOpID, result.Err = reason, opID, err
 			return result, nil
 		}
 	}
@@ -255,6 +275,13 @@ func ValidateBatch(
 		if reason != leapmuxv1.BatchRejectionReason_BATCH_REJECTION_UNSPECIFIED {
 			result.Reason = reason
 			result.OffendingOpID = opID
+			return result, nil
+		}
+	}
+	if !internal {
+		reason, opID, err := validateTabHierarchy(ctx, pre, working, wireBatch, admission, principalID, auth)
+		if reason != 0 || err != nil {
+			result.Reason, result.OffendingOpID, result.Err = reason, opID, err
 			return result, nil
 		}
 	}

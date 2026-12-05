@@ -44,8 +44,8 @@ func newRouterService(t *testing.T) (*service.Service, *channel.Dispatcher, *con
 		ResolveTabPublication: func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
 			return nil, errors.New("unexpected publication resolution in a local router fixture")
 		},
-		CancelTabPublication: func(context.Context, *leapmuxv1.TabPublication) error {
-			return errors.New("unexpected publication cancellation in a local router fixture")
+		CancelTabPublication: func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+			return 0, errors.New("unexpected publication cancellation in a local router fixture")
 		},
 	})
 	dispatcher := channel.NewDispatcher()

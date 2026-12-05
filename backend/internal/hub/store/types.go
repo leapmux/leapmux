@@ -355,6 +355,7 @@ type WorkspaceTabRow struct {
 	WorkerID    string
 	TileID      string
 	Position    string
+	ParentTabID string
 	Rendered    bool
 }
 
@@ -1048,6 +1049,7 @@ type UpsertTabParams struct {
 	WorkerID    string
 	TileID      string
 	Position    string
+	ParentTabID string
 	Rendered    bool
 }
 

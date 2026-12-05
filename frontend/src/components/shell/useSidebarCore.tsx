@@ -73,6 +73,7 @@ export interface SidebarCommonProps {
   fileTreePath: string
   onFileSelect: (path: string) => void
   onFileOpen?: (path: string, openSource?: GitFilterTab) => void
+  onFileOpenAsChild?: ((path: string, openSource?: GitFilterTab) => void) | undefined
   // Required-with-undefined rather than optional: both arrive through the
   // always-present reactive getters that `buildCommonSidebarProps` mints, whose
   // undefined case (an archived workspace exposes no mention/terminal
@@ -278,6 +279,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get fileTreePath() { return props.fileTreePath },
     onFileSelect: props.onFileSelect,
     get onFileOpen() { return props.onFileOpen },
+    get onFileOpenAsChild() { return props.onFileOpenAsChild },
     get allowFileMention() { return props.allowFileMention },
     get onOpenTerminal() { return props.onOpenTerminal },
     get gitStatusStore() { return props.gitStatusStore },

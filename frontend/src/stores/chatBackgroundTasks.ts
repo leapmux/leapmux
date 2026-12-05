@@ -3,7 +3,7 @@ import type { BackgroundTaskStatusToken } from '~/generated/contracts/worker-voc
 import type { BackgroundTaskItem as ProtoBackgroundTaskItem } from '~/generated/proto/leapmux/v1/agent_pb'
 import { BACKGROUND_TASK_ROLE_CAPABILITIES } from '~/generated/contracts/background-task-roles'
 import { BACKGROUND_TASK_STATUS_TOKEN } from '~/generated/contracts/worker-vocab'
-import { BackgroundTaskKind, BackgroundTaskRole, BackgroundTaskStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentStatus, BackgroundTaskKind, BackgroundTaskRole, BackgroundTaskStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { assignDefined } from '~/lib/jsonPick'
 import { isSubagentTab, rootAgentIdFor } from './tab.helpers'
 
@@ -370,4 +370,42 @@ export function groupBackgroundTasks(items: BackgroundTaskItem[]): GroupedBackgr
     }
   }
   return { ungrouped, groups }
+}
+
+/** The sidebar shows an ordinary child tab alongside provider tasks. */
+export interface ChildTabBackgroundTask extends BackgroundTaskItem {
+  childTabId: string
+  childState: 'Starting' | 'Working' | 'Waiting for input' | 'Idle' | 'Failed'
+}
+
+export type BackgroundTaskDisplayItem = BackgroundTaskItem | ChildTabBackgroundTask
+
+export function childTabBackgroundTask(
+  tab: AgentTab,
+  activity: AgentActivityState,
+): ChildTabBackgroundTask {
+  const childState = tab.startupError
+    ? 'Failed'
+    : tab.agentStatus === AgentStatus.STARTING
+      ? 'Starting'
+      : activity === AgentActivityState.WORKING
+        ? 'Working'
+        : activity === AgentActivityState.WAITING_FOR_USER
+          ? 'Waiting for input'
+          : 'Idle'
+  return {
+    role: BackgroundTaskRole.UNSPECIFIED,
+    rowKey: `tab:${tab.id}`,
+    kind: 'subagent',
+    childAgentId: tab.id,
+    childTabId: tab.id,
+    title: tab.title || 'Agent',
+    activity: childState,
+    childState,
+    status: childState === 'Failed'
+      ? BACKGROUND_TASK_STATUS_TOKEN.Failed
+      : childState === 'Working'
+        ? BACKGROUND_TASK_STATUS_TOKEN.Running
+        : BACKGROUND_TASK_STATUS_TOKEN.Paused,
+  }
 }

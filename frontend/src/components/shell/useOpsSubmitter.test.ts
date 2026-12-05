@@ -729,7 +729,7 @@ describe('createOpsSubmitter (parked-retry supersession)', () => {
       const pending = makeFakePending()
       const submitOps = vi.fn()
         .mockRejectedValueOnce(new Error('network down'))
-        .mockResolvedValue({ results: [] })
+        .mockResolvedValue(committedResponse('b2'))
       const submitter = createOpsSubmitter({
         pending: () => pending as never,
         client: { submitOps } as never,
@@ -761,7 +761,8 @@ describe('createOpsSubmitter (parked-retry supersession)', () => {
       const pending = makeFakePending()
       const submitOps = vi.fn()
         .mockRejectedValueOnce(new Error('network down'))
-        .mockResolvedValue({ results: [] })
+        .mockResolvedValueOnce(committedResponse('b2'))
+        .mockResolvedValueOnce(committedResponse('b1'))
       const submitter = createOpsSubmitter({
         pending: () => pending as never,
         client: { submitOps } as never,

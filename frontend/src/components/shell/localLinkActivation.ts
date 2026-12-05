@@ -8,6 +8,7 @@ const MAX_CANONICAL_ROOT_CACHE_ENTRIES = 64
 
 export interface LocalLinkActivationSource extends LocalLinkResolveOptions {
   workerId: string
+  placement?: 'child'
   /** Bring the originating tile/tab into focus before opening or revealing. */
   activateSource?: () => void
 }
@@ -17,7 +18,7 @@ export interface LocalLinkActivationDeps {
     info?: { path: string, isDir: boolean } | undefined
     canonicalPath?: string | undefined
   }>
-  openFile: (path: string, at: { workerId: string, workingDir: string }) => void
+  openFile: (path: string, at: { workerId: string, workingDir: string }, placement?: 'child') => void
   revealDirectory: (target: { path: string, canonicalPath?: string }) => void
   showWarning: (message: string, cause?: unknown) => void
 }
@@ -182,14 +183,22 @@ export function createLocalLinkActivator(deps: LocalLinkActivationDeps): {
     if (!matched.info.isDir) {
       const filePath = matched.info.path || matched.matchedCandidate
       const workingDir = source.workingDir || parentDirectory(filePath, flavor)
-      deps.openFile(filePath, {
+      const at = {
         workerId: source.workerId,
         workingDir,
-      })
+      }
+      if (source.placement === 'child')
+        deps.openFile(filePath, at, 'child')
+      else
+        deps.openFile(filePath, at)
       return
     }
 
     const logicalPath = matched.info.path || matched.matchedCandidate
+    if (source.placement === 'child') {
+      deps.showWarning(`Choose a file to open as a child tab. ${logicalPath} is a directory.`)
+      return
+    }
     const canonicalPath = matched.canonicalPath
     const treeRoot = source.workingDir || source.homeDir
     if (!treeRoot) {

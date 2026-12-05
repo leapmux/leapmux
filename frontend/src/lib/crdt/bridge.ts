@@ -1,6 +1,6 @@
 import type { HLCClock } from './hlc'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import type { BatchCommitted, OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import type { BatchCommitted, BatchRejection, OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { createSignal } from 'solid-js'
 
 /**
@@ -36,7 +36,14 @@ export interface OpBuilderCtx {
  * Solid's reactivity dispatches the rerender via the `state` accessor
  * subscribing to a version signal.
  */
+export type LayoutBatchOutcome
+  = | { kind: 'committed' }
+    | { kind: 'rejected', rejection: BatchRejection }
+    | { kind: 'unknown' }
+
 export interface CRDTBridge {
+  commit?: (batch: OpBatch) => Promise<LayoutBatchOutcome>
+  confirmedState?: () => UserCrdtState | null
   workspaceId: () => string | null
   /**
    * Enqueue a fresh batch — stages it in the durable outbox, applies it

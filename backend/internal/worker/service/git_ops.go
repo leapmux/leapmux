@@ -377,7 +377,7 @@ func (svc *Service) handleCreateGitWorktree(_ context.Context, _ channel.Caller,
 	})
 }
 
-func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller, r *leapmuxv1.RemoveGitWorktreeRequest, sender channel.ResponseWriter) {
+func (svc *Service) handleRemoveGitWorktree(_ context.Context, caller channel.Caller, r *leapmuxv1.RemoveGitWorktreeRequest, sender channel.ResponseWriter) {
 	dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 	if err != nil {
 		sendPermissionDenied(sender, "access denied")
@@ -386,6 +386,10 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 
 	ctx, cancel := context.WithTimeout(bgCtx(), branchMutationTimeout)
 	defer cancel()
+	if r.GetRemovalSelectionId() != "" {
+		sendProtoResponse(sender, svc.removeReviewedWorktree(ctx, caller, r, dirPath))
+		return
+	}
 
 	info, err := queryGitPathInfo(ctx, dirPath)
 	if err != nil {
@@ -510,26 +514,20 @@ func (svc *Service) countLiveTabsInWorktree(ctx context.Context, canonicalTop st
 	if err != nil {
 		return 0, err
 	}
-	count := 0
+	dirs := make([]string, 0, len(tabs)*2)
 	for _, tab := range tabs {
 		if tab.err != nil {
 			return 0, tab.err
 		}
-		matched := false
-		for _, dir := range []string{tab.workingDir, tab.linkDir} {
-			if dir == "" {
-				continue
-			}
-			canonical, candErr := worktreeDirectoryCandidate(dir, top)
-			if candErr != nil {
-				return 0, candErr
-			}
-			if canonical != "" {
-				matched = true
-				break
-			}
-		}
-		if matched {
+		dirs = append(dirs, tab.workingDir, tab.linkDir)
+	}
+	matches, err := matchPhysicalWorktreeReferences(ctx, top, dirs)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, tab := range tabs {
+		if matches[tab.workingDir] || matches[tab.linkDir] {
 			count++
 		}
 	}

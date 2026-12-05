@@ -55,6 +55,12 @@ Worker's own CLI directly.
 
 ## How a command finds its object <!-- topic: targets -->
 
+Tabs open at the top level. Use `--child` inside a managed tab or `--parent id:<tab>` to choose a parent explicitly.
+Attach an existing tab with `leapmux tab set-parent <tab> <parent>` or detach it with `--top-level`.
+Agent lineage targets follow execution history.
+A cascade close uses `--worktree keep`.
+After uncertain open or fork delivery, query `leapmux agent launch-status id:<attempt> --worker id:<worker>` from the launch receipt.
+
 An argument such as `<agent>`, `<tab>`, `<workspace>`, or `<worker>` takes:
 
 - A full ID, or a unique ID prefix of at least 4 characters (tables print the

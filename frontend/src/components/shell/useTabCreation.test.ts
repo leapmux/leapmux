@@ -1180,6 +1180,25 @@ describe('useTabCreation captured origin', () => {
 })
 
 describe('useTabCreation captured placement', () => {
+  it('replays the original dialog launch when the draft parent changes after a lost response', async () => {
+    const s = setup()
+    s.publisher.publish(TabType.AGENT, 'first', { workerId: 'worker' })
+    s.publisher.publish(TabType.AGENT, 'second', { workerId: 'worker' })
+    const dialog = {}
+    const viewIdentity = () => dialog
+    mockOpenAgent.mockRejectedValueOnce(new ChannelError('transport', 'lost response'))
+    mockOpenAgent.mockRejectedValueOnce(new ChannelError('rpc', 'rejected creation', { code: Code.Aborted }))
+
+    expect(await openKind(s, 'agent', { parentTabId: 'first', viewIdentity })).toBe(false)
+    const original = sentAgent()
+    expect(original.creation?.placement?.parentTabId).toBe('first')
+
+    expect(await openKind(s, 'agent', { parentTabId: 'second', viewIdentity })).toBe(false)
+    expect(mockOpenAgent).toHaveBeenCalledTimes(2)
+    expect(toBinary(OpenAgentRequestSchema, sentAgent(1))).toEqual(toBinary(OpenAgentRequestSchema, original))
+    s.dispose()
+  })
+
   it('captures the selected reference and preserves it across an uncertain retry', async () => {
     const s = setup()
     s.publisher.publish(TabType.AGENT, 'first', { workerId: 'worker', position: 'a' })

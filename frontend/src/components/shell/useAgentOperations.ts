@@ -513,12 +513,13 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   // the caller returns. The worker close RPC and Hub unregister are
   // fire-and-forget; failures are surfaced via toast without blocking
   // the UI or rolling back the local state — the tab is already gone.
-  const handleAgentClose = (agentId: string, worktreeAction: WorktreeAction = WorktreeAction.KEEP): Promise<CloseTabResponse | undefined> => {
-    const workerId = getAgentWorkerId(agentId)
+  const handleAgentClose = (agentId: string, worktreeAction: WorktreeAction = WorktreeAction.KEEP, committedWorkerId?: string): Promise<CloseTabResponse | undefined> => {
+    const workerId = committedWorkerId ?? getAgentWorkerId(agentId)
 
     // Synchronous local cleanup: the tab disappears immediately.
     retireAgentTabLocally(agentId)
-    emitRemoveTab(TabType.AGENT, agentId)
+    if (committedWorkerId === undefined)
+      emitRemoveTab(TabType.AGENT, agentId)
 
     // The TombstoneTab op above is the removal: the tab leaves the projection
     // and therefore every view, and the hub broadcasts it to peer clients via

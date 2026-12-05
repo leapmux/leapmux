@@ -117,7 +117,9 @@ type gitModePlan struct {
 	CheckoutTarget string
 
 	// WorktreePath is the path of the new or selected worktree.
-	WorktreePath string
+	WorktreePath         string
+	WorktreeAncestorPath string
+	WorktreeAncestorID   worktreeDirectoryID
 	// SelectedWorktree identifies the checkout chosen by the existing-worktree mode.
 	SelectedWorktree *selectedWorktreeIdentity
 }
@@ -361,17 +363,24 @@ func (svc *Service) validateCreateWorktree(ctx context.Context, opts createWorkt
 	} else if !os.IsNotExist(err) {
 		return gitModePlan{}, fmt.Errorf(`worktree path "%s": %w`, worktreePath, err)
 	}
+	worktreePath = pathutil.CanonicalizeAbsent(worktreePath)
+	ancestor, ancestorID, err := nearestWorktreeDirectory(filepath.Dir(worktreePath))
+	if err != nil {
+		return gitModePlan{}, err
+	}
 
 	return gitModePlan{
-		Mode:              gitModeCreateWorktree,
-		WorkingDir:        workingDir,
-		PlannedWorkingDir: worktreePath,
-		RepoRoot:          repoRoot,
-		RepoGitDir:        info.CommonDir,
-		BranchName:        branch,
-		BaseBranch:        baseBranch,
-		StartPoint:        startPoint,
-		WorktreePath:      worktreePath,
+		Mode:                 gitModeCreateWorktree,
+		WorkingDir:           workingDir,
+		PlannedWorkingDir:    worktreePath,
+		RepoRoot:             repoRoot,
+		RepoGitDir:           info.CommonDir,
+		BranchName:           branch,
+		BaseBranch:           baseBranch,
+		StartPoint:           startPoint,
+		WorktreePath:         worktreePath,
+		WorktreeAncestorPath: ancestor,
+		WorktreeAncestorID:   ancestorID,
 	}, nil
 }
 
@@ -532,6 +541,11 @@ func (svc *Service) executeGitMode(ctx context.Context, plan gitModePlan) (gitMo
 }
 
 func (svc *Service) executeCreateWorktree(ctx context.Context, plan gitModePlan) (gitModeResult, error) {
+	releaseAdmission := svc.worktreeLifecycle.beginCreation()
+	defer releaseAdmission()
+	if err := plan.verifyWorktreeAncestor(); err != nil {
+		return gitModeResult{}, err
+	}
 	rollback := &rollbackWorktree{
 		WorktreePath: plan.WorktreePath,
 		RepoRoot:     plan.RepoRoot,
@@ -626,6 +640,10 @@ func (svc *Service) executeCreateWorktree(ctx context.Context, plan gitModePlan)
 	// PathInfo fork that would re-derive them.
 	wtID, err := svc.ensureTrackedWorktreeWith(ctx, plan.WorktreePath, plan.RepoRoot, plan.RepoGitDir, plan.BranchName)
 	if err != nil {
+		if errors.Is(err, errTrackedWorktreeRepository) {
+			result.Rollback.CreatedWorktree = nil
+			return result, fmt.Errorf("the worktree was created and kept on disk: %w", err)
+		}
 		return result, fmt.Errorf("failed to track worktree: %w", err)
 	}
 	rollback.WorktreeID = wtID
@@ -897,15 +915,6 @@ func (svc *Service) ensureTrackedWorktree(ctx context.Context, worktreePath stri
 func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath, repoRoot, repoGitDir, branchName string) (string, error) {
 	canonicalPath := pathutil.Canonicalize(worktreePath)
 
-	existing, err := svc.Queries.GetWorktreeByPath(ctx, canonicalPath)
-	if err == nil {
-		ensureWorktreeTmpExcluded(canonicalPath)
-		return existing.ID, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
-
 	if repoRoot == "" || repoGitDir == "" || branchName == "" {
 		info, err := queryGitPathInfo(ctx, canonicalPath)
 		if err != nil {
@@ -920,6 +929,18 @@ func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath,
 		if branchName == "" {
 			branchName = info.BranchName
 		}
+	}
+	existing, err := svc.Queries.GetWorktreeByPath(ctx, canonicalPath)
+	if err == nil {
+		existing, err := svc.verifyTrackedWorktree(ctx, existing, canonicalPath, repoGitDir, branchName)
+		if err != nil {
+			return "", err
+		}
+		ensureWorktreeTmpExcluded(canonicalPath)
+		return existing.ID, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
 	}
 
 	stored, err := svc.storeTrackedWorktree(ctx, canonicalPath, repoRoot, repoGitDir, branchName)
@@ -948,8 +969,32 @@ func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, rep
 	if err != nil {
 		return db.Worktree{}, err
 	}
+	stored, err = svc.verifyTrackedWorktree(ctx, stored, canonicalPath, repoGitDir, branchName)
+	if err != nil {
+		return db.Worktree{}, err
+	}
 	ensureWorktreeTmpExcluded(canonicalPath)
 	return stored, nil
+}
+
+var errTrackedWorktreeRepository = errors.New("the tracking row belongs to a different Git repository")
+
+func (svc *Service) verifyTrackedWorktree(ctx context.Context, row db.Worktree, checkout, commonDir, branch string) (db.Worktree, error) {
+	if !pathutil.SamePath(row.RepoGitDir, commonDir) || !pathutil.SamePath(row.WorktreePath, checkout) {
+		return db.Worktree{}, errTrackedWorktreeRepository
+	}
+	if branch == "" || row.BranchName == branch {
+		return row, nil
+	}
+	info, err := queryGitPathInfo(ctx, checkout)
+	if err != nil || !pathutil.SamePath(info.CommonDir, commonDir) || info.BranchName != branch {
+		return db.Worktree{}, errors.New("the checkout changed before the Worker could verify its branch")
+	}
+	if err := svc.Queries.UpdateWorktreeBranchName(ctx, db.UpdateWorktreeBranchNameParams{ID: row.ID, BranchName: branch}); err != nil {
+		return db.Worktree{}, err
+	}
+	row.BranchName = branch
+	return row, nil
 }
 
 // worktreeRemoveArgs builds the argv for `git worktree remove`. It is the one

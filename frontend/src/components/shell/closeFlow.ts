@@ -23,6 +23,7 @@ export interface ClosePlan {
   tabs: Tab[]
   preserve: () => void
   finalize: () => void
+  reviewedClose?: (() => Promise<void>) | undefined
 }
 
 /**
@@ -114,6 +115,16 @@ export function createCloseFlow<Ctx>(opts: CloseFlowOptions<Ctx>): CloseFlow<Ctx
       if (probing || active())
         return
       const plan = opts.plan(ctx)
+      if (plan.reviewedClose) {
+        probing = true
+        try {
+          await plan.reviewedClose()
+        }
+        finally {
+          probing = false
+        }
+        return
+      }
       // Empty closeable: skip the dialog and finalize directly.
       if (plan.tabs.length === 0) {
         plan.finalize()

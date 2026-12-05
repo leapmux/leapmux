@@ -78,13 +78,13 @@ func (h *recoveryPublicationHub) config(database *sql.DB, directory string) Conf
 	return Config{DB: database, WorkerID: h.workerID, SeedRegisteredBy: h.owner.String(), HomeDir: directory, DataDir: directory,
 		APITimeout: 30 * time.Second, AgentStartupTimeout: 30 * time.Second,
 		PublishTab: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
-			return h.manager.PublishTab(ctx, h.workerID, request)
+			return h.manager.PublishTab(ctx, h.workerID, request, nil)
 		},
 		ResolveTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
 			return h.manager.ResolveTabPublication(ctx, h.workerID, request)
 		},
-		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication) error {
-			return h.manager.CancelTabPublication(ctx, h.workerID, request)
+		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+			return h.manager.CancelTabPublication(ctx, h.workerID, request, mode)
 		},
 	}
 }
@@ -158,7 +158,7 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 			committed := make(chan struct{})
 			var once sync.Once
 			cfg.PublishTab = func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
-				response, err := hub.manager.PublishTab(ctx, hub.workerID, request)
+				response, err := hub.manager.PublishTab(ctx, hub.workerID, request, nil)
 				if err != nil || response.GetPublished() == nil {
 					return response, err
 				}

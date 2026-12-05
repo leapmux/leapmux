@@ -203,3 +203,12 @@ func RunCombinedWithStdin(ctx context.Context, dir string, stdin io.Reader, args
 	runErr, cleanupErr := runGitCommand(cmd)
 	return combinedBuf.Bytes(), finishGitCommand(ctx, runErr, cleanupErr, combinedBuf.Bytes())
 }
+
+// CaptureReviewed runs an isolated Git command through the tracked process
+// runner. Callers decide which output is safe to report.
+func CaptureReviewed(cmd *exec.Cmd) (stdout, stderr []byte, err error) {
+	var out, diagnostic bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &diagnostic
+	runErr, cleanupErr := runGitCommand(cmd)
+	return out.Bytes(), diagnostic.Bytes(), errors.Join(runErr, cleanupErr)
+}

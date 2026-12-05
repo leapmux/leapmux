@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -18,8 +19,9 @@ func TestCreationShutdown_CancelsPublicationStorageBeforeJoining(t *testing.T) {
 	t.Parallel()
 	writeEntered := make(chan struct{})
 	var writeOnce sync.Once
+	var observeCheckpoint atomic.Bool
 	svc, dispatcher, _ := setupTestService(t, withQueryRewrite(func(query string) string {
-		if strings.Contains(query, "-- name: CommitTabCreation") {
+		if observeCheckpoint.Load() && strings.Contains(query, "-- name: GetWorkerTabPayload") {
 			writeOnce.Do(func() { close(writeEntered) })
 		}
 		return query
@@ -54,6 +56,7 @@ func TestCreationShutdown_CancelsPublicationStorageBeforeJoining(t *testing.T) {
 	releaseConnection := func() { closeOnce.Do(func() { assert.NoError(t, held.Close()) }) }
 	defer releaseConnection()
 	before := svc.DB.Stats().WaitCount
+	observeCheckpoint.Store(true)
 	releasePublish()
 	select {
 	case <-writeEntered:

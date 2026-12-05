@@ -64,6 +64,9 @@ type Caller struct {
 	// ChannelLifetime identifies one encrypted session, even when the Hub
 	// later reuses its channel ID.
 	ChannelLifetime *ChannelLifetime
+	// InitiatingWorkerID limits publication reach for relayed and local IPC
+	// calls. An empty ID identifies a direct client.
+	InitiatingWorkerID string
 }
 
 // ChannelLifetime pairs an in-process session identity with its cancellation.

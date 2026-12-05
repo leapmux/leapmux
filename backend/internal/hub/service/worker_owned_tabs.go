@@ -8,8 +8,10 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/tabcreation"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 // ListOwnedTabsForWorker resolves the calling worker via its bearer token (the
@@ -49,7 +51,6 @@ func (s *WorkerConnectorService) ListOwnedTabsForWorker(
 		OwnerUserId: registeredBy.String(),
 	}, nil
 }
-
 // CheckArtifactViewerRevocations returns only positive proofs for the exact
 // Worker and owner identified by the bearer.
 func (s *WorkerConnectorService) CheckArtifactViewerRevocations(
@@ -76,4 +77,63 @@ func (s *WorkerConnectorService) CheckArtifactViewerRevocations(
 	return &leapmuxv1.CheckArtifactViewerRevocationsResponse{
 		OwnerUserId: owner.String(), WorkerId: worker.ID, ConfirmedTabIds: confirmed,
 	}, nil
+}
+
+func (s *WorkerConnectorService) CheckTabRetirement(ctx context.Context, request *leapmuxv1.CheckTabRetirementRequest) (*leapmuxv1.CheckTabRetirementResponse, error) {
+	worker, owner, err := s.authenticateWorkerOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	manager, err := s.workerLayoutManager(ctx, owner.String())
+	if err != nil {
+		return nil, err
+	}
+	retired, err := manager.CheckTabRetirement(ctx, worker.ID, request.GetTabs())
+	if err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	return &leapmuxv1.CheckTabRetirementResponse{RetiredTabs: retired}, nil
+}
+
+func (s *WorkerConnectorService) PlaceNativeAgentTab(ctx context.Context, request *leapmuxv1.PlaceNativeAgentTabRequest) (*leapmuxv1.PublishedTab, error) {
+	worker, owner, err := s.authenticateWorkerOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	manager, err := s.workerLayoutManager(ctx, owner.String())
+	if err != nil {
+		return nil, err
+	}
+	reach := s.publicationReach(owner, request.GetInitiatingWorkerId(), request.GetDirectClient() != nil)
+	placement, err := manager.PlaceNativeAgentTab(ctx, worker.ID, request, reach)
+	if err != nil {
+		return nil, wrappedConnectError(connect.CodeFailedPrecondition, err)
+	}
+	return placement, nil
+}
+
+func (s *WorkerConnectorService) RetireNativeAgentTabs(ctx context.Context, request *leapmuxv1.RetireNativeAgentTabsRequest) (*emptypb.Empty, error) {
+	worker, owner, err := s.authenticateWorkerOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	manager, err := s.workerLayoutManager(ctx, owner.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := manager.RetireNativeAgentTabs(ctx, worker.ID, request.GetRetiredRoot()); err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	return &emptypb.Empty{}, nil
+}
+
+func (s *WorkerConnectorService) workerLayoutManager(ctx context.Context, owner string) (*crdt.Manager, error) {
+	if s.crdtRegistry == nil {
+		return nil, connect.NewError(connect.CodeInternal, "the Worker layout is not configured")
+	}
+	manager, err := s.crdtRegistry.Get(ctx, owner)
+	if err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	return manager, nil
 }

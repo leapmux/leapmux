@@ -1,6 +1,7 @@
 import type { BatchCommitted, BatchRejection, OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { PendingOpsManager } from '~/lib/crdt'
+import type { LayoutBatchOutcome } from '~/lib/crdt/bridge'
 import { clone } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { onCleanup } from 'solid-js'
@@ -9,6 +10,7 @@ import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
 import { showWarnToast } from '~/components/common/Toast'
 import { BatchRejectionReason, OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { coalesceQueuedBatches, supersededParkedBatchIds } from '~/lib/crdt/coalesce'
+import { guardedClose } from '~/lib/crdt/ops'
 import { loadCrdtOutbox, outboxBatchIsStale, storeCrdtOutbox } from '~/lib/crdt/outbox'
 import { createLogger } from '~/lib/logger'
 import { createExponentialBackoff } from '~/lib/retry'
@@ -144,6 +146,23 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   let outboxDurability: Promise<boolean> | null = null
   let outboxGeneration = 0
   const outboxBatches = new Map<string, OpBatch>()
+  const closeWaiters = new Map<string, (outcome: LayoutBatchOutcome) => void>()
+
+  function notifyClose(batchId: string, outcome: LayoutBatchOutcome): boolean {
+    const resolve = closeWaiters.get(batchId)
+    closeWaiters.delete(batchId)
+    resolve?.(outcome)
+    return resolve !== undefined
+  }
+
+  function enqueueAndWait(batch: OpBatch): Promise<LayoutBatchOutcome> {
+    if (!opts.pending())
+      return Promise.resolve({ kind: 'unknown' })
+    return new Promise((resolve) => {
+      closeWaiters.set(batch.batchId, resolve)
+      enqueue(batch)
+    })
+  }
 
   function activateOutbox(account: StorageAccount): void {
     if (outboxAccount === account)
@@ -213,7 +232,12 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         ]
         const stagedBatchIds = new Set(stagedBatches.map(batch => batch.batchId))
         const restoredBatches: OpBatch[] = []
+        const unresolvedCloses: OpBatch[] = []
         for (const batch of stored) {
+          if (guardedClose(batch) && batch.epoch > 0n && batch.epoch < pending.state.currentEpoch - 1n) {
+            unresolvedCloses.push(batch)
+            continue
+          }
           if (outboxBatchIsStale(batch, pending.state.confirmedState, pending.state.currentEpoch))
             continue
           if (stagedBatchIds.has(batch.batchId))
@@ -225,6 +249,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         outboxBatches.clear()
         for (const batch of [
           ...restoredBatches,
+          ...unresolvedCloses,
           ...stagedBatches,
         ])
           outboxBatches.set(batch.batchId, batch)
@@ -233,6 +258,8 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
           ...queue,
         ]
         restoredAccount = account
+        if (unresolvedCloses.length)
+          showWarnToast('Some tab close results could not be confirmed. Review the current workspace tabs.')
         // Rewrite even when every stored batch was valid. An enqueue that raced
         // this initial load lives in `outboxBatches`, and corrupt entries that
         // the codec skipped must not remain on disk.
@@ -409,7 +436,9 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     // can survive the merge anywhere, so the earlier ones are pure wire,
     // storage and fan-out cost. See coalesceQueuedBatches for the two
     // structural rules that keep this behaviour-preserving.
-    const { batches, droppedBatchIds, droppedOps } = coalesceQueuedBatches(queue)
+    const { batches, droppedBatchIds, droppedOps } = queue.some(guardedClose)
+      ? { batches: queue, droppedBatchIds: [], droppedOps: 0 }
+      : coalesceQueuedBatches(queue)
     queue = []
     // A batch that coalesced away entirely is never sent, so no BatchResult
     // will ever arrive to clear its pending entry. Drop it here or the
@@ -461,7 +490,12 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       let anyCommitted = false
       let needsReconnect = false
       const retryableRejections: { batch: OpBatch, needsEpochRefresh: boolean }[] = []
+      const requested = new Map(batches.map(batch => [batch.batchId, batch]))
       for (const result of resp.results) {
+        const original = requested.get(result.batchId)
+        if (!original)
+          continue
+        requested.delete(result.batchId)
         const outcome = result.outcome
         switch (outcome.case) {
           case 'committed': {
@@ -470,10 +504,19 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
             dropTransportRetryCounter(result.batchId)
             dropRejectionRetryCounter(result.batchId)
             finishOutboxBatch(result.batchId, submissionAccount)
+            notifyClose(result.batchId, { kind: 'committed' })
             break
           }
           case 'rejected': {
             const rejection = outcome.value
+            if (guardedClose(original) && rejection.reason === BatchRejectionReason.BATCH_REJECTION_STALE_EPOCH) {
+              pending.revertPendingBatch(result.batchId)
+              dropTransportRetryCounter(result.batchId)
+              if (!notifyClose(result.batchId, { kind: 'unknown' }))
+                showWarnToast('The Hub could not confirm an earlier tab close. Review the current workspace tabs.')
+              needsReconnect = true
+              break
+            }
             // Both rejection classifications come from consumeBatchRejected (the
             // module that owns them): `retryable` is the single source of truth for
             // auto-retry eligibility (pendingOps' fail-safe allowlist), and
@@ -510,11 +553,17 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
               // terminally rejected) and warn the user.
               dropRejectionRetryCounter(result.batchId)
               finishOutboxBatch(result.batchId, submissionAccount)
-              showRejectionToast(rejection)
+              if (!notifyClose(result.batchId, { kind: 'rejected', rejection }))
+                showRejectionToast(rejection)
             }
             break
           }
         }
+      }
+      if (requested.size > 0) {
+        handleTransportFailure(pending, [
+          ...requested.values(),
+        ], new Error('The Hub did not return every batch result'), submissionAccount)
       }
       if (needsReconnect && opts.reconnect)
         await opts.reconnect()
@@ -565,7 +614,9 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         pending.revertPendingBatch(batch.batchId)
         dropTransportRetryCounter(batch.batchId)
         dropRejectionRetryCounter(batch.batchId)
-        finishOutboxBatch(batch.batchId, submissionAccount)
+        if (!guardedClose(batch))
+          finishOutboxBatch(batch.batchId, submissionAccount)
+        notifyClose(batch.batchId, { kind: 'unknown' })
       }
       showWarnToast('Couldn\'t confirm your layout change. Please reconnect before trying again.', err)
     }
@@ -602,7 +653,9 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         // rejection: nothing may treat a transport give-up as the server having
         // refused the change. Surface a toast so the failure isn't silent.
         pending.consumeBatchRejected(batch.batchId, { $typeName: 'leapmux.v1.BatchRejection', reason: 0, offendingOpId: '' })
-        finishOutboxBatch(batch.batchId, submissionAccount)
+        if (!guardedClose(batch))
+          finishOutboxBatch(batch.batchId, submissionAccount)
+        notifyClose(batch.batchId, { kind: 'unknown' })
         showWarnToast(`Connection failed — couldn't reach the server after ${MAX_TRANSPORT_RETRIES} retries.`, err)
         continue
       }
@@ -617,10 +670,14 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     transportBackoff.cancelAll()
     rejectionBackoff.cancelAll()
     parked.clear()
+    for (const resolve of closeWaiters.values())
+      resolve({ kind: 'unknown' })
+    closeWaiters.clear()
   })
 
   return {
     enqueue,
+    enqueueAndWait,
     restoreOutbox,
     submitConfirmed,
     /**
@@ -674,6 +731,8 @@ const rejectionLabels: Record<BatchRejectionReason, string> = {
   [BatchRejectionReason.BATCH_REJECTION_ROOT_IMMUTABLE]: 'root assignment is immutable',
   [BatchRejectionReason.BATCH_REJECTION_TAB_ID_COLLISION_ACROSS_TYPES]: 'tab id reused across tab types',
   [BatchRejectionReason.BATCH_REJECTION_INVALID_WORKER_REF]: 'worker not available',
+  [BatchRejectionReason.BATCH_REJECTION_TAB_PARENT_INVALID]: 'The parent tab is unavailable. Choose another parent or move the tab to the top level.',
+  [BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED]: 'The tabs changed. Review the affected tabs again.',
 }
 
 function rejectionLabel(reason: number): string {

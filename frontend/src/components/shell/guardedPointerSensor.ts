@@ -89,7 +89,7 @@ const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover]`
  * ./SectionDragContext.tsx, and the composer's own, in
  * ~/components/chat/AgentInputQueue.tsx.
  */
-export function GuardedPointerSensor() {
+export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
   const context = useDragDropContext()
   // `DragDropProvider` is always an ancestor at every mount site, but the hook is
   // typed as nullable and a test tree could render this bare.
@@ -151,6 +151,8 @@ export function GuardedPointerSensor() {
     document.addEventListener('pointermove', onPointerMove)
     document.addEventListener('pointerup', onPointerUp)
     document.addEventListener('pointercancel', onPointerCancel)
+    if (props.onCancel)
+      document.addEventListener('keydown', onKeyDown, true)
 
     activationDraggableId = draggableId
     pressTarget = target
@@ -186,6 +188,7 @@ export function GuardedPointerSensor() {
     document.removeEventListener('pointermove', onPointerMove)
     document.removeEventListener('pointerup', onPointerUp)
     document.removeEventListener('pointercancel', onPointerCancel)
+    document.removeEventListener('keydown', onKeyDown, true)
     document.removeEventListener('selectionchange', clearSelection)
   }
 
@@ -301,11 +304,24 @@ export function GuardedPointerSensor() {
     // The browser took the pointer — palm rejection, or the gesture leaving
     // the window. No `pointerup` will follow, so this is the only chance to
     // unwind before the pending activation fires a drag no pointer owns.
+    cancelDrag()
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !isActiveSensor())
+      return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    cancelDrag()
+  }
+
+  function cancelDrag() {
     detach()
-    if (isActiveSensor()) {
-      dragEnd()
-      sensorEnd()
-    }
+    if (!isActiveSensor())
+      return
+    props.onCancel?.()
+    dragEnd()
+    sensorEnd()
   }
 
   function clearSelection() {

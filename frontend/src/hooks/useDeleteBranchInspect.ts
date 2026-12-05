@@ -46,6 +46,7 @@ export function useDeleteBranchInspect(args: UseDeleteBranchInspectArgs): Delete
     fetch: (_args, signal) => workerGit.inspectBranchDeletion(args.workerId, {
       path: args.gitToplevel,
       branchNameHint: args.branchName ?? '',
+      prepareWorktreeRemoval: true,
     }, { signal }),
     applySuccess: resp => setInfo(resp),
     onError: (err) => {

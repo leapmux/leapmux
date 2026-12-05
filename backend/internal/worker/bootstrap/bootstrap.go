@@ -286,8 +286,17 @@ func Wire(p Params) *Wiring {
 		PublishTab: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 			return p.Client.PublishTab(ctx, p.AuthToken, request)
 		},
-		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication) error {
-			return p.Client.CancelTabPublication(ctx, p.AuthToken, request)
+		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+			return p.Client.CancelTabPublication(ctx, p.AuthToken, request, mode)
+		},
+		CheckTabRetirement: func(ctx context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+			return p.Client.CheckTabRetirement(ctx, p.AuthToken, tabs)
+		},
+		PlaceNativeAgentTab: func(ctx context.Context, request *leapmuxv1.PlaceNativeAgentTabRequest) (*leapmuxv1.PublishedTab, error) {
+			return p.Client.PlaceNativeAgentTab(ctx, p.AuthToken, request)
+		},
+		RetireNativeAgentTabs: func(ctx context.Context, root *leapmuxv1.TabIdent) error {
+			return p.Client.RetireNativeAgentTabs(ctx, p.AuthToken, root)
 		},
 		Channels:            channelMgr,
 		Send:                p.Client.Send,
@@ -570,6 +579,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		service.OrphanReconcilerOptions{
 			// Clean dead tab links. Preserve every Git directory and branch.
 			CleanupWorktreeLinks:   svc.CleanupOrphanWorktreeLinks,
+			DrainTabTeardowns:      svc.DrainPendingTabTeardowns,
 			BeginTabReconciliation: svc.BeginTabReconciliation,
 			ListOpenQuakeTerminals: svc.QuakeTerminals.ListOpen,
 
@@ -761,9 +771,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID)
 		var err error
 		switch tabType {
 		case leapmuxv1.TabType_TAB_TYPE_AGENT:
-			// Active and closed alike: a closed row the hub no longer lists is what
-			// the reconciler converges, so omitting it would hide the divergence.
-			ids, err = queries.ListAllAgentIDs(ctx)
+			ids, err = queries.ListHostedAgentIDsForTabSync(ctx)
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			ids, err = queries.ListAllTerminalIDs(ctx)
 		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:

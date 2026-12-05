@@ -33,6 +33,7 @@ A1=$(leapmux agent open \
   --worktree feat/parser-fix \
   --base main \
   --title parser-fix \
+  --child \
   --no-focus \
   --file .leapmux/tmp/brief-parser-fix.md \
   -q)
@@ -44,10 +45,13 @@ A2=$(leapmux agent open \
   --worktree feat/cli-docs \
   --base main \
   --title cli-docs \
+  --child \
   --no-focus \
   --file .leapmux/tmp/brief-cli-docs.md \
   -q)
 ```
+
+From an external shell, replace `--child` with `--parent id:<coordinator>`. Record the exact returned tab IDs for this run.
 
 Every delegated brief must state:
 
@@ -81,4 +85,4 @@ Never trust a delegated summary blindly:
 
 1. Inspect each worktree's status and diff (`leapmux worktree inspect <path>`, `leapmux git status --dir <path>`, `leapmux git diff --dir <path> --base main`).
 2. Cherry-pick, merge, or apply verified commits into the target branch and run the combined test suite yourself.
-3. Once commits are safely landed, close the finished agent tabs and remove their worktrees (`leapmux agent close children --worktree discard`, or `leapmux agent close "$A1" "$A2" --worktree discard` for a subset). Pass `--worktree keep` instead if you want to keep the directories until later, then delete them with `leapmux worktree remove <path>`.
+3. After you integrate the verified commits, close the exact cohort with `leapmux agent close "$A1" "$A2" --worktree keep`. Inspect each checkout you intend to remove. Use `leapmux worktree remove <path>` for each verified checkout.

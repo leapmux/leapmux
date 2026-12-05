@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -167,4 +168,111 @@ func (svc *Service) backfillWorktreeLinks(ctx context.Context, wt db.Worktree) {
 			slog.Warn("cannot link a live tab during worktree tracking", "tab_id", tab.key.tabID, "error", err)
 		}
 	}
+}
+
+// nearestWorktreeDirectory captures the closest existing ancestor of path,
+// while refusing unresolved symlinks and unreadable components.
+func nearestWorktreeDirectory(path string) (string, worktreeDirectoryID, error) {
+	if !filepath.IsAbs(path) {
+		return "", worktreeDirectoryID{}, errors.New("a worktree directory must be absolute")
+	}
+	for candidate := path; ; candidate = filepath.Dir(candidate) {
+		canonical, err := canonicalGitDirectory(candidate)
+		if err == nil {
+			identity, err := worktreeDirectoryIdentity(canonical)
+			if err != nil {
+				return "", worktreeDirectoryID{}, err
+			}
+			if !identity.known() {
+				return "", worktreeDirectoryID{}, errSelectedWorktreeUnproved
+			}
+			return canonical, identity, nil
+		}
+		if _, statErr := os.Lstat(candidate); !os.IsNotExist(err) || !os.IsNotExist(statErr) || filepath.Dir(candidate) == candidate {
+			return "", worktreeDirectoryID{}, err
+		}
+	}
+}
+
+func (p gitModePlan) verifyWorktreeAncestor() error {
+	if !p.WorktreeAncestorID.known() ||
+		!pathutil.SamePath(p.WorktreePath, pathutil.CanonicalizeAbsent(p.WorktreePath)) {
+		return errors.New("the Worker cannot verify the planned worktree directory")
+	}
+	actual, err := worktreeDirectoryIdentity(p.WorktreeAncestorPath)
+	if err != nil || !p.WorktreeAncestorID.matches(actual) {
+		return errors.New("an ancestor of the planned worktree changed before creation")
+	}
+	return nil
+}
+
+// matchPhysicalWorktreeReferences compares directory identities for paths
+// outside the canonical prefix too. A pre-existing mount can expose a
+// checkout directory under an unrelated path on the same Worker.
+func matchPhysicalWorktreeReferences(ctx context.Context, top string, dirs []string) (map[string]bool, error) {
+	matched := make(map[string]bool, len(dirs))
+	aliases := map[string]worktreeDirectoryID{}
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		if _, ok := matched[dir]; ok {
+			continue
+		}
+		ancestor, identity, err := nearestWorktreeDirectory(dir)
+		if err != nil {
+			return nil, err
+		}
+		matched[dir] = pathutil.HasPathPrefix(ancestor, top)
+		if !matched[dir] {
+			aliases[dir] = identity
+		}
+	}
+	if len(aliases) == 0 {
+		return matched, nil
+	}
+	remaining := make(map[worktreeDirectoryID][]string, len(aliases))
+	for dir, identity := range aliases {
+		remaining[identity] = append(remaining[identity], dir)
+	}
+	walkErr := filepath.WalkDir(top, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		if path != top && entry.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		identity, err := worktreeDirectoryIdentity(path)
+		if err != nil || !identity.known() {
+			return fmt.Errorf("cannot verify the checkout directory %s", path)
+		}
+		for _, dir := range remaining[identity] {
+			matched[dir] = true
+		}
+		delete(remaining, identity)
+		if len(remaining) == 0 {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return matched, walkErr
+}
+
+func (svc *Service) checkWorktreeQuakeReferences(ctx context.Context, top string) error {
+	matches, err := matchPhysicalWorktreeReferences(ctx, top, svc.QuakeTerminals.referencedDirectories())
+	if err != nil {
+		return err
+	}
+	for _, found := range matches {
+		if found {
+			return errors.New("a quake terminal still uses the checkout or is stopping")
+		}
+	}
+	return nil
 }

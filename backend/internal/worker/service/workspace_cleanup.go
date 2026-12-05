@@ -23,19 +23,28 @@ func registerCleanupHandlers(d ownerOnlyRegistrar, svc *Service) {
 // apply. That grant already stops these processes within seconds through a layout
 // close, an archive or a delete, so a per-type check here would only delay them.
 func handleCleanupWorkspace(svc *Service) func(_ context.Context, caller channel.Caller, r *leapmuxv1.CleanupWorkspaceRequest, sender channel.ResponseWriter) {
-	return func(_ context.Context, caller channel.Caller, r *leapmuxv1.CleanupWorkspaceRequest, sender channel.ResponseWriter) {
+	return func(ctx context.Context, caller channel.Caller, r *leapmuxv1.CleanupWorkspaceRequest, sender channel.ResponseWriter) {
+		response := &leapmuxv1.CleanupWorkspaceResponse{}
 		for _, tab := range r.GetTabs() {
 			tabID := tab.GetTabId()
 			if tabID == "" {
 				continue
 			}
-			// UNSPECIFIED action and the keep-the-link policy are pinned by
-			// closeTabForDeletedWorkspace, which also owns the per-type dispatch --
-			// so this loop cannot pair a REMOVE with a convergence close, and a new
-			// tab type is handled in one place rather than here as well.
-			svc.closeTabForDeletedWorkspace(tab.GetTabType(), caller.UserID.String(), tabID)
+			if tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT {
+				agent, err := svc.Queries.GetAgentByID(ctx, tabID)
+				if err == nil && agent.ParentAgentID.Valid {
+					continue
+				}
+			}
+			result := svc.closeRetiredTab(ctx, caller.UserID.String(), tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink)
+			switch result.GetTeardownState() {
+			case teardownConfirmed:
+			case teardownFailed:
+				response.FailedTabs = append(response.FailedTabs, tab)
+			default:
+				response.PendingTabs = append(response.PendingTabs, tab)
+			}
 		}
-
-		sendProtoResponse(sender, &leapmuxv1.CleanupWorkspaceResponse{})
+		sendProtoResponse(sender, response)
 	}
 }

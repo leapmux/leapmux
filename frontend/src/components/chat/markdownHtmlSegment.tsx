@@ -8,6 +8,7 @@ import type {
 } from '~/lib/markdownSegments'
 import { createEffect, createMemo, createRenderEffect, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { getOrCreate } from '~/lib/getOrCreate'
 import { applyCachedHtml } from '~/lib/htmlFragmentCache'
 import {
@@ -526,6 +527,7 @@ export interface MarkdownHtmlBehaviors {
   localLinksActive: () => boolean
   handleClick: (event: MouseEvent) => void
   handleKeyDown: (event: KeyboardEvent) => void
+  handleContextMenu: (event: MouseEvent) => void
   onPointerOver: (event: PointerEvent) => void
   onPointerOut: (event: PointerEvent) => void
   onFocusIn: (event: FocusEvent) => void
@@ -683,15 +685,70 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
     },
   })
 
+  const [childMenu, setChildMenu] = createSignal<{ target: HTMLElement, rawHref: string }>()
+  const openChildMenu = (start: EventTarget | null) => {
+    const root = opts.bodyEl()
+    if (!root || !isInteractive() || !localLinks?.canOpenChild)
+      return false
+    const target = findInteractiveLocalTarget(start, root)
+    const rawHref = target && rawHrefForInteractive(target)
+    if (!target || !rawHref || classifyLocalLinkKind(rawHref, localLinks.flavor) === 'directory')
+      return false
+    linkTooltip.dismiss()
+    setChildMenu({ target, rawHref })
+    return true
+  }
+
   return {
     localLinksActive,
     handleClick,
-    handleKeyDown,
+    handleKeyDown: (event) => {
+      if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && openChildMenu(event.target)) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      handleKeyDown(event)
+    },
+    handleContextMenu: (event) => {
+      if (openChildMenu(event.target)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    },
     onPointerOver: linkTooltip.onPointerOver,
     onPointerOut: linkTooltip.onPointerOut,
     onFocusIn: linkTooltip.onFocusIn,
     onFocusOut: linkTooltip.onFocusOut,
-    Popover: linkTooltip.Popover,
+    Popover: () => (
+      <>
+        <linkTooltip.Popover />
+        <Show when={localLinks?.canOpenChild && isInteractive() && hasLocalMarkup()}>
+          <DropdownMenu
+            aria-label="Local file actions"
+            open={() => Boolean(childMenu())}
+            anchorRef={() => childMenu()?.target}
+            onToggle={(open) => {
+              if (!open)
+                setChildMenu(undefined)
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const selected = childMenu()
+                setChildMenu(undefined)
+                if (selected?.target.isConnected)
+                  localLinks?.onActivate(selected.rawHref, 'child')
+              }}
+            >
+              Open as child…
+            </button>
+          </DropdownMenu>
+        </Show>
+      </>
+    ),
   }
 }
 
@@ -753,6 +810,7 @@ export function MarkdownHtmlBody(props: MarkdownHtmlBodyProps): JSX.Element {
           })
         }}
         onClick={behaviors.handleClick}
+        on:contextmenu={behaviors.handleContextMenu}
         on:keydown={behaviors.handleKeyDown}
         onPointerOver={behaviors.onPointerOver}
         onPointerOut={behaviors.onPointerOut}

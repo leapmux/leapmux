@@ -3,6 +3,7 @@ package leapmux.v1;
 
 import "leapmux/v1/access.proto";
 import "leapmux/v1/common.proto";
+import "leapmux/v1/tab_creation.proto";
 
 // WorkerTabService acts on tabs a Worker hosts. Served by the Worker inside an
 // E2EE channel.
@@ -21,6 +22,35 @@ service WorkerTabService {
   rpc CleanupWorkspace(CleanupWorkspaceRequest) returns (CleanupWorkspaceResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
+  rpc OpenNativeAgentTab(OpenNativeAgentTabRequest) returns (PublishedTab) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc GetAgentLaunchStatus(GetAgentLaunchStatusRequest) returns (GetAgentLaunchStatusResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+}
+
+message GetAgentLaunchStatusRequest {
+  string attempted_agent_id = 1;
+}
+
+message GetAgentLaunchStatusResponse {
+  AgentLaunchStatus status = 1;
+  PublishedTab publication = 2;
+  string failure_message = 3;
+}
+
+enum AgentLaunchStatus {
+  AGENT_LAUNCH_STATUS_UNSPECIFIED = 0;
+  AGENT_LAUNCH_STATUS_UNKNOWN = 1;
+  AGENT_LAUNCH_STATUS_PENDING = 2;
+  AGENT_LAUNCH_STATUS_READY = 3;
+  AGENT_LAUNCH_STATUS_REFUSED = 4;
+  AGENT_LAUNCH_STATUS_RETIRED = 5;
+}
+
+message OpenNativeAgentTabRequest {
+  TabCreation creation = 1;
 }
 
 message CloseTabRequest {
@@ -74,6 +104,14 @@ message CloseTabResponse {
   // only the ids it holds a live tab record for; tombstoning an id the CRDT has
   // never seen is rejected, and it takes the whole batch with it.
   repeated string descendant_agent_ids = 6;
+  TabTeardownState teardown_state = 7;
+}
+
+enum TabTeardownState {
+  TAB_TEARDOWN_STATE_UNSPECIFIED = 0;
+  TAB_TEARDOWN_STATE_CONFIRMED = 1;
+  TAB_TEARDOWN_STATE_PENDING = 2;
+  TAB_TEARDOWN_STATE_FAILED = 3;
 }
 
 // CleanupWorkspaceRequest names the tabs a just-deleted workspace held on
@@ -91,9 +129,6 @@ message CleanupWorkspaceRequest {
 }
 
 message CleanupWorkspaceResponse {
-  // Deliberately empty. It carried a repeated WorktreeInfo that no worker ever
-  // populated -- handleCleanupWorkspace returns a zero-value response -- while
-  // the CLI read it and emitted a `worktrees` key that could never appear.
-  // Worktree reclamation happens through the orphan reconciler, which reports
-  // nothing back on this call.
+  repeated TabIdent pending_tabs = 1;
+  repeated TabIdent failed_tabs = 2;
 }

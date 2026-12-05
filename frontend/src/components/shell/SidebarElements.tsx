@@ -47,6 +47,7 @@ export interface SidebarElementsOpts {
   fileTreePath: string
   onFileSelect: (path: string) => void
   onFileOpen: (path: string, openSource?: GitFilterTab) => void
+  onFileOpenAsChild?: ((path: string, openSource?: GitFilterTab) => void) | undefined
   isActiveWorkspaceArchived: boolean
   gitStatusStore: ReturnType<typeof createRepoGitStore>
   /** Always provided via a reactive getter; undefined when no file tab is active. */
