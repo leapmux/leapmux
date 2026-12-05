@@ -47,7 +47,7 @@ func TestNetworkRecordsEachHopOfARealRedirect(t *testing.T) {
 	})
 	var hops []*leapmuxv1.BrowserNetworkEntry
 	eventually(t, "both hops", func() bool {
-		res, err := s.NetworkList("", browser.UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true, UrlContains: srv.URL})
+		res, _, err := s.NetworkList("", browser.UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true, UrlContains: srv.URL})
 		require.NoError(t, err)
 		hops = nil
 		for _, e := range res.GetEntries() {
@@ -64,7 +64,7 @@ func TestNetworkRecordsEachHopOfARealRedirect(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	got, err := s.NetworkGet(ctx, "", browser.UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: hops[0].GetRequestId(), IncludeBodies: true})
+	got, _, err := s.NetworkGet(ctx, "", browser.UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: hops[0].GetRequestId(), IncludeBodies: true})
 	require.NoError(t, err)
 	assert.Equal(t, srv.URL+"/final", got.GetEntry().GetUrl(), "the id reads the last hop")
 	assert.Contains(t, string(got.GetResponseBody()), "arrived")
@@ -103,11 +103,11 @@ func TestScreenshotOfAnElementFarDownARealPage(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	found, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: "Red box"})
+	found, _, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: "Red box"})
 	require.NoError(t, err)
 	require.Len(t, found.GetElements(), 1)
 
-	shot, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{Ref: found.GetElements()[0].GetRef()})
+	shot, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{Ref: found.GetElements()[0].GetRef()})
 	require.NoError(t, err)
 	assert.Equal(t, "image/png", shot.GetMimeType())
 	assert.Equal(t, int32(120), shot.GetWidth())

@@ -110,7 +110,7 @@ func TestScreenshotRefusesAnInvalidQueryBeforeItOpens(t *testing.T) {
 		"a negative maximum width":     {MaxWidth: -1},
 		"an element and the full page": {Ref: "e1", FullPage: true},
 	} {
-		_, err := s.Screenshot(t.Context(), "", q)
+		_, _, err := s.Screenshot(t.Context(), "", q)
 		var argErr *ArgumentError
 		require.ErrorAs(t, err, &argErr, name)
 	}
@@ -141,7 +141,7 @@ func TestScreenshotOfTheViewportScalesToTheMaximumWidth(t *testing.T) {
 	shotImage := encodedPNG(t, 392, 196)
 	shots := hookScreenshotCaptures(f, func(int) []byte { return shotImage })
 
-	res, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{})
+	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{})
 	require.NoError(t, err)
 	assert.Equal(t, "image/png", res.GetMimeType())
 	assert.Equal(t, shotImage, res.GetImage())
@@ -159,15 +159,15 @@ func TestScreenshotOfTheViewportScalesToTheMaximumWidth(t *testing.T) {
 	assert.InDelta(t, 1568.0/2000, shot.Clip.Scale, 1e-9)
 
 	setMetrics(layoutMetricsAnswer(0, 0, 800, 600, 800, 600))
-	_, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{})
+	_, _, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{})
 	require.NoError(t, err)
 	assert.InDelta(t, 1, shots.all()[1].Clip.Scale, 0, "a viewport narrower than the maximum is never scaled up")
 
 	// At a device scale factor of 2, each CSS px is two image px.
-	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 1000, Height: 800, DeviceScaleFactor: 2}}})
+	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 1000, Height: 800, DeviceScaleFactor: 2}}}, ActionOptions{})
 	require.NoError(t, err)
 	setMetrics(layoutMetricsAnswer(0, 0, 1000, 800, 1000, 800))
-	_, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{MaxWidth: 500})
+	_, _, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{MaxWidth: 500})
 	require.NoError(t, err)
 	assert.InDelta(t, 0.25, shots.all()[2].Clip.Scale, 1e-9)
 }
@@ -184,13 +184,13 @@ func TestScreenshotOfJPEGTakesTheDefaultQuality(t *testing.T) {
 	shots := hookScreenshotCaptures(f, func(int) []byte { return shotImage })
 	jpegFormat := leapmuxv1.BrowserImageFormat_BROWSER_IMAGE_FORMAT_JPEG
 
-	res, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Format: jpegFormat})
+	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Format: jpegFormat})
 	require.NoError(t, err)
 	assert.Equal(t, "image/jpeg", res.GetMimeType())
 	assert.Equal(t, int32(64), res.GetWidth())
-	_, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Format: jpegFormat, Quality: 1})
+	_, _, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Format: jpegFormat, Quality: 1})
 	require.NoError(t, err)
-	_, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Format: jpegFormat, Quality: 100})
+	_, _, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Format: jpegFormat, Quality: 100})
 	require.NoError(t, err)
 
 	all := shots.all()
@@ -223,7 +223,7 @@ func TestScreenshotOfTheFullPageShrinksUntilItFits(t *testing.T) {
 		return small
 	})
 
-	res, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true})
+	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true})
 	require.NoError(t, err)
 	assert.Equal(t, int32(12), res.GetWidth(), "the image that fits stands")
 	assert.Equal(t, small, res.GetImage())
@@ -239,7 +239,7 @@ func TestScreenshotOfTheFullPageShrinksUntilItFits(t *testing.T) {
 	assert.InDelta(t, want, second.Scale, 1e-9, "the side shrinks with the square root of the size, with a margin")
 
 	viewport := hookScreenshotCaptures(f, func(int) []byte { return big })
-	res, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{})
+	res, _, err = s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{})
 	require.NoError(t, err)
 	assert.Len(t, viewport.all(), 1, "only a full-page screenshot is taken again")
 	assert.Len(t, res.GetImage(), len(big))
@@ -256,7 +256,7 @@ func TestScreenshotOfTheFullPageStopsAfterItsLastAttempt(t *testing.T) {
 	})
 	big := oversizedPNG(t, 10, 500)
 	shots := hookScreenshotCaptures(f, func(int) []byte { return big })
-	res, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true})
+	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true})
 	assert.ErrorContains(t, err, "8 MiB")
 	assert.Zero(t, len(res.GetImage()))
 	all := shots.all()
@@ -296,7 +296,7 @@ func TestScreenshotOfAnElementClipsToItsBoxInTheDocument(t *testing.T) {
 	shots := hookScreenshotCaptures(f, func(int) []byte { return shotImage })
 	ref := assignRef(t, s, "button", "Save", 41)
 
-	res, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Ref: ref})
+	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Ref: ref})
 	require.NoError(t, err)
 	assert.Equal(t, int32(100), res.GetWidth())
 	require.Len(t, shots.all(), 1)
@@ -346,7 +346,7 @@ func TestScreenshotOfAnElementThatCannotBeCapturedFails(t *testing.T) {
 	shots := hookScreenshotCaptures(f, func(int) []byte { return nil })
 	ref := assignRef(t, s, "button", "Hidden", 42)
 	shoot := func() error {
-		_, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Ref: ref})
+		_, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{Ref: ref})
 		return err
 	}
 
@@ -394,7 +394,7 @@ func TestScreenshotOfAPageThatCannotBeCapturedFails(t *testing.T) {
 		mu.Unlock()
 	}
 	shoot := func(q *leapmuxv1.BrowserScreenshotQuery) error {
-		_, err := s.Screenshot(t.Context(), "", q)
+		_, _, err := s.Screenshot(t.Context(), "", q)
 		return err
 	}
 

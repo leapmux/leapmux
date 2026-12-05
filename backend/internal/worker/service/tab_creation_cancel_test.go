@@ -227,7 +227,7 @@ func TestCreationCancellation_OrdersPayloadRegistrationBeforeRevocation(t *testi
 			svc, dispatcher, _ := setupTestService(t)
 			ctx := creationOutcomeContext(t)
 			events := make(chan *leapmuxv1.WorkerPrivateEvent, 4)
-			svc.PrivateEvents.subscribers["user-1"] = map[string]chan *leapmuxv1.WorkerPrivateEvent{"ordering": events}
+			svc.PrivateEvents.subscribers["user-1"] = map[string]privateEventSubscriber{"ordering": testPrivateEventSubscriber(t, events)}
 			persisted, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			finish := sync.OnceFunc(func() { close(release) })
 			defer func() { finish(); svc.creations.stop(); <-done }()

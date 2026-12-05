@@ -217,7 +217,7 @@ func (f *frameTrustFixture) approvalBeforeRun(done <-chan error) *leapmuxv1.Brow
 // requireRunsAtOnce runs an action that needs no approval.
 func (f *frameTrustFixture) requireRunsAtOnce(req *leapmuxv1.ActOnBrowserRequest, why string) {
 	f.t.Helper()
-	_, err := f.s.Act(f.t.Context(), f.agent, req)
+	_, err := f.s.Act(f.t.Context(), f.agent, req, ActionOptions{})
 	require.NoError(f.t, err, why)
 	assert.Empty(f.t, f.announced, why)
 }
@@ -293,7 +293,7 @@ func TestTrustChecksTheFrameThatReceivesKeysAfterFocus(t *testing.T) {
 			Locator: f.refIn(appFrame, appButtonNode),
 		}},
 	}
-	_, err := f.s.Act(t.Context(), f.agent, req)
+	_, err := f.s.Act(t.Context(), f.agent, req, ActionOptions{})
 	var refused *RefusedError
 	require.ErrorAs(t, err, &refused)
 	assert.Contains(t, refused.Message, "https://pay.test")

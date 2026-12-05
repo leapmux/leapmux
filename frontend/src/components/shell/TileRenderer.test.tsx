@@ -27,6 +27,7 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
+import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred } from '~/test-support/async'
@@ -924,21 +925,13 @@ describe('TileRenderer browser panes', () => {
   // The tab bar's Browser item states what the active tab's Worker reported,
   // before the user clicks it.
   it('disables the tab bar\'s Browser item when the Worker cannot run a browser', () => {
-    const readSpy = vi.spyOn(workerInfoStore, 'workerInfo').mockImplementation(id => id === 'worker-1'
+    const readSpy = vi.spyOn(workerBrowserInfoStore, 'browserInfo').mockImplementation(id => id === 'worker-1'
       ? {
-          name: 'worker-1',
-          os: 'linux',
-          arch: 'x64',
-          homeDir: '/home/me',
-          version: '1.0.0',
-          commitHash: 'abc',
-          buildTime: '',
           browserAvailable: false,
           browserEnabled: true,
           browserReason: 'Chrome for Testing needs libnss3.so.',
-          updatedAt: 1,
         }
-      : null)
+      : undefined)
     setupCleanups.push(() => readSpy.mockRestore())
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!

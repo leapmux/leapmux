@@ -343,16 +343,16 @@ func TestSessionSnapshotAndFindValidateTheirArguments(t *testing.T) {
 	s := f.session("tab-snap", "")
 	f.open(s)
 	var argErr *ArgumentError
-	_, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{MaxChars: maxSnapshotChars + 1})
+	_, _, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{MaxChars: maxSnapshotChars + 1})
 	require.ErrorAs(t, err, &argErr)
-	_, err = s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{Depth: -1})
+	_, _, err = s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{Depth: -1})
 	require.ErrorAs(t, err, &argErr)
-	_, err = s.Find(t.Context(), "", &leapmuxv1.BrowserFindQuery{Text: "  "})
+	_, _, err = s.Find(t.Context(), "", &leapmuxv1.BrowserFindQuery{Text: "  "})
 	require.ErrorAs(t, err, &argErr)
-	_, err = s.Find(t.Context(), "", &leapmuxv1.BrowserFindQuery{Text: "x", Limit: maxFindLimit + 1})
+	_, _, err = s.Find(t.Context(), "", &leapmuxv1.BrowserFindQuery{Text: "x", Limit: maxFindLimit + 1})
 	require.ErrorAs(t, err, &argErr)
 	var notFound *NotFoundError
-	_, err = s.Snapshot(t.Context(), "p9", &leapmuxv1.BrowserSnapshotQuery{})
+	_, _, err = s.Snapshot(t.Context(), "p9", &leapmuxv1.BrowserSnapshotQuery{})
 	require.ErrorAs(t, err, &notFound)
 }
 
@@ -390,7 +390,7 @@ func TestSnapshotRebuildsWhenAFrameNavigatesDuringTheRead(t *testing.T) {
 	f.open(s)
 	// The second read, the check after the first build, sees a new document.
 	axReads := hookNavigatingFrame(f, func(read int) bool { return read == 2 })
-	res, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
+	res, _, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
 	require.NoError(t, err)
 	assert.Equal(t, 2, axReads(), "the outline built again after the frame changed its document")
 	assert.Equal(t, "- page \"Moving\"\n  - button \"Go\" [ref=e2]\n", res.GetText())
@@ -407,7 +407,7 @@ func TestSnapshotStopsRebuildingAPageThatKeepsNavigating(t *testing.T) {
 	s := f.session("tab-restless", "")
 	f.open(s)
 	axReads := hookNavigatingFrame(f, func(int) bool { return true })
-	res, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
+	res, _, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
 	require.NoError(t, err)
 	assert.Equal(t, maxOutlineAttempts, axReads())
 	assert.Contains(t, res.GetText(), `button "Go" [ref=e3]`, "the last build stands")
@@ -741,7 +741,7 @@ func TestSessionSnapshotNarrowsToARefOfItsPage(t *testing.T) {
 		}}, nil
 	})
 	snapshot := func(pageID string, q *leapmuxv1.BrowserSnapshotQuery) (string, error) {
-		res, err := s.Snapshot(t.Context(), pageID, q)
+		res, _, err := s.Snapshot(t.Context(), pageID, q)
 		return res.GetText(), err
 	}
 	full, err := snapshot("", &leapmuxv1.BrowserSnapshotQuery{})
@@ -751,7 +751,7 @@ func TestSessionSnapshotNarrowsToARefOfItsPage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "- dialog \"Confirm\" [ref=e1]\n  - button \"OK\" [ref=e2]\n", sub, "a ref narrows the outline to its subtree")
 
-	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW}}})
+	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW}}}, ActionOptions{})
 	require.NoError(t, err)
 	p2 := pageOf(t, s, "p2")
 	f.server.emit(p2.sessionID, "Page.frameNavigated", map[string]any{"frame": map[string]any{
@@ -771,7 +771,7 @@ func TestSessionSnapshotNarrowsToARefOfItsPage(t *testing.T) {
 	assert.Equal(t, "e2 is no longer in the page's accessibility tree; run `leapmux browser snapshot` again", notFound.Message)
 	_, err = snapshot("p1", &leapmuxv1.BrowserSnapshotQuery{Ref: "e99"})
 	require.ErrorIs(t, err, ErrUnknownRef)
-	_, err = s.Find(t.Context(), "p9", &leapmuxv1.BrowserFindQuery{Text: "Buy"})
+	_, _, err = s.Find(t.Context(), "p9", &leapmuxv1.BrowserFindQuery{Text: "Buy"})
 	require.ErrorAs(t, err, &notFound)
 }
 
@@ -821,7 +821,7 @@ func TestSnapshotRebuildsWhenAFrameDetachesDuringTheRead(t *testing.T) {
 		return map[string]any{"nodes": []any{liveAXNode("1", "", "RootWebArea", "Shop", 1, "2"), liveAXNode("2", "1", "Iframe", "ad", 20)}}, nil
 	})
 
-	res, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
+	res, _, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
 	require.NoError(t, err)
 	assert.Equal(t, "- page \"Shop\"\n  - iframe \"ad\" [ref=e1]\n", res.GetText(), "the second build has no frame for the iframe")
 	mu.Lock()
@@ -851,13 +851,13 @@ func TestSnapshotOfAPageWhoseTreeCannotBeReadFails(t *testing.T) {
 	}
 
 	set(nil, errors.New("Accessibility domain is disabled"))
-	_, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
+	_, _, err := s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
 	require.ErrorContains(t, err, "read the accessibility tree")
 	require.ErrorContains(t, err, "Accessibility domain is disabled")
-	_, err = s.Find(t.Context(), "", &leapmuxv1.BrowserFindQuery{Text: "Buy"})
+	_, _, err = s.Find(t.Context(), "", &leapmuxv1.BrowserFindQuery{Text: "Buy"})
 	require.ErrorContains(t, err, "read the accessibility tree")
 
 	set(map[string]any{"nodes": []any{}}, nil)
-	_, err = s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
+	_, _, err = s.Snapshot(t.Context(), "", &leapmuxv1.BrowserSnapshotQuery{})
 	require.EqualError(t, err, "the page has no accessibility tree")
 }

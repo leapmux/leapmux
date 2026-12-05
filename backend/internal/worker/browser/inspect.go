@@ -58,15 +58,17 @@ func limitOf(limit int32, def, maxLimit int, what string) (int, error) {
 // Console reads a page's console ring for caller, the active page for an
 // empty id. Without include_read it returns only the entries that caller has
 // not read yet, and it moves caller's cursor past what it returns.
-func (s *Session) Console(pageID, caller string, q *leapmuxv1.BrowserConsoleQuery) (*leapmuxv1.BrowserConsoleResult, error) {
+func (s *Session) Console(pageID, caller string, q *leapmuxv1.BrowserConsoleQuery) (*leapmuxv1.BrowserConsoleResult, *leapmuxv1.BrowserTargetInfo, error) {
+	var target *leapmuxv1.BrowserTargetInfo
 	limit, err := limitOf(q.GetLimit(), defaultConsoleLimit, maxConsoleLimit, "the console limit")
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	p, err := s.page(pageID)
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
+	target = s.targetInfo(p)
 	minLevel := q.GetMinLevel()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -77,7 +79,7 @@ func (s *Session) Console(pageID, caller string, q *leapmuxv1.BrowserConsoleQuer
 	for _, e := range entries {
 		out.Entries = append(out.Entries, cloneConsoleEntry(e))
 	}
-	return out, nil
+	return out, target, nil
 }
 
 // consoleSeverity orders the console levels from the least to the most
@@ -124,15 +126,17 @@ func cloneNetworkEntry(e *leapmuxv1.BrowserNetworkEntry) *leapmuxv1.BrowserNetwo
 
 // NetworkList reads a page's network ring for caller, with the same cursor
 // rules as Console.
-func (s *Session) NetworkList(pageID, caller string, q *leapmuxv1.BrowserNetworkListQuery) (*leapmuxv1.BrowserNetworkListResult, error) {
+func (s *Session) NetworkList(pageID, caller string, q *leapmuxv1.BrowserNetworkListQuery) (*leapmuxv1.BrowserNetworkListResult, *leapmuxv1.BrowserTargetInfo, error) {
+	var target *leapmuxv1.BrowserTargetInfo
 	limit, err := limitOf(q.GetLimit(), defaultNetworkLimit, maxNetworkLimit, "the network limit")
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	p, err := s.page(pageID)
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
+	target = s.targetInfo(p)
 	contains := q.GetUrlContains()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -146,7 +150,7 @@ func (s *Session) NetworkList(pageID, caller string, q *leapmuxv1.BrowserNetwork
 	for _, n := range entries {
 		out.Entries = append(out.Entries, cloneNetworkEntry(n.entry))
 	}
-	return out, nil
+	return out, target, nil
 }
 
 // NetworkGet reads one request of a page, with its headers and, when asked,
@@ -154,23 +158,25 @@ func (s *Session) NetworkList(pageID, caller string, q *leapmuxv1.BrowserNetwork
 // For an agent, a request that the page sent while the user controlled the
 // tab, or just after a hand-back, is withheld: no body, and every header
 // value redacted.
-func (s *Session) NetworkGet(ctx context.Context, pageID, caller string, q *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, error) {
+func (s *Session) NetworkGet(ctx context.Context, pageID, caller string, q *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, *leapmuxv1.BrowserTargetInfo, error) {
+	var target *leapmuxv1.BrowserTargetInfo
 	maxBytes, err := limitOf(q.GetMaxBodyBytes(), defaultBodyBytes, maxBodyBytes, "max_body_bytes")
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	if q.GetRequestId() == "" {
-		return nil, &ArgumentError{Message: "request_id is required"}
+		return nil, target, &ArgumentError{Message: "request_id is required"}
 	}
 	p, err := s.page(pageID)
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
+	target = s.targetInfo(p)
 	s.mu.Lock()
 	n := p.requests[network.RequestID(q.GetRequestId())]
 	if n == nil {
 		s.mu.Unlock()
-		return nil, &NotFoundError{Message: fmt.Sprintf("the page has no request %s; list them with `leapmux browser network`", q.GetRequestId())}
+		return nil, target, &NotFoundError{Message: fmt.Sprintf("the page has no request %s; list them with `leapmux browser network`", q.GetRequestId())}
 	}
 	withheld := n.withheld && caller != UserCaller
 	out := &leapmuxv1.BrowserNetworkGetResult{
@@ -182,7 +188,7 @@ func (s *Session) NetworkGet(ctx context.Context, pageID, caller string, q *leap
 	sessionID, hasPostData, finished := n.sessionID, n.hasPostData, n.finished
 	s.mu.Unlock()
 	if withheld || !q.GetIncludeBodies() {
-		return out, nil
+		return out, target, nil
 	}
 	if hasPostData {
 		var post network.GetRequestPostDataResult
@@ -197,7 +203,7 @@ func (s *Session) NetworkGet(ctx context.Context, pageID, caller string, q *leap
 			out.ResponseBody, out.BodyTruncated = capBody(body.Body, maxBytes, out.GetBodyTruncated())
 		}
 	}
-	return out, nil
+	return out, target, nil
 }
 
 // capBody cuts data to maxBytes and reports whether any body was cut.
@@ -262,57 +268,59 @@ type readOutcome struct {
 // Read reads one field of an element, or the page's selected text. An agent
 // never reads the value of a password field, by the VALUE field or by its
 // value attribute.
-func (s *Session) Read(ctx context.Context, actor Actor, pageID string, q *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, error) {
+func (s *Session) Read(ctx context.Context, actor Actor, pageID string, q *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, *leapmuxv1.BrowserTargetInfo, error) {
+	var target *leapmuxv1.BrowserTargetInfo
 	field := q.GetField()
 	if field == leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_UNSPECIFIED {
-		return nil, &ArgumentError{Message: "the field to read is missing"}
+		return nil, target, &ArgumentError{Message: "the field to read is missing"}
 	}
 	if field == leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE && q.GetAttribute() == "" {
-		return nil, &ArgumentError{Message: "the attribute to read is missing"}
+		return nil, target, &ArgumentError{Message: "the attribute to read is missing"}
 	}
 	if field != leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_SELECTION && q.GetRef() == "" {
-		return nil, &ArgumentError{Message: "the read needs the ref of an element"}
+		return nil, target, &ArgumentError{Message: "the read needs the ref of an element"}
 	}
 	if err := s.EnsureOpen(ctx); err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	p, err := s.page(pageID)
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
+	target = s.targetInfo(p)
 	if field == leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_SELECTION {
 		var text string
 		if err := p.isolatedEval(ctx, "String(getSelection())", &text); err != nil {
-			return nil, err
+			return nil, target, err
 		}
-		return &leapmuxv1.BrowserReadResult{Value: text, Present: true}, nil
+		return &leapmuxv1.BrowserReadResult{Value: text, Present: true}, target, nil
 	}
 	e, err := p.resolveRef(ctx, q.GetRef())
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	if field == leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_BOX {
 		box, err := e.box(ctx)
 		if err != nil {
-			return nil, err
+			return nil, target, err
 		}
-		return &leapmuxv1.BrowserReadResult{Present: box != nil, Box: box}, nil
+		return &leapmuxv1.BrowserReadResult{Present: box != nil, Box: box}, target, nil
 	}
 	name := strings.ToLower(strings.TrimPrefix(field.String(), "BROWSER_READ_FIELD_"))
 	var out readOutcome
 	if err := e.callOn(ctx, readFn, &out, jsonArg(name), jsonArg(q.GetAttribute())); err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	switch out.Error {
 	case "":
 	case "no-value":
-		return nil, &ActionError{Message: "the element has no value; read its text instead"}
+		return nil, target, &ActionError{Message: "the element has no value; read its text instead"}
 	default:
-		return nil, &ArgumentError{Message: fmt.Sprintf("the field %s cannot be read", field)}
+		return nil, target, &ArgumentError{Message: fmt.Sprintf("the field %s cannot be read", field)}
 	}
 	if !actor.User && out.Password && (field == leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE ||
 		(field == leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE && strings.EqualFold(q.GetAttribute(), "value"))) {
-		return nil, &RefusedError{Message: msgPasswordWithheld}
+		return nil, target, &RefusedError{Message: msgPasswordWithheld}
 	}
-	return &leapmuxv1.BrowserReadResult{Value: out.Value, Present: out.Present}, nil
+	return &leapmuxv1.BrowserReadResult{Value: out.Value, Present: out.Present}, target, nil
 }

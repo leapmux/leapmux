@@ -53,6 +53,12 @@ const rpc = vi.hoisted(() => ({
     arch: 'x64',
     homeDir: '/h',
   })),
+  getBrowserAvailability: vi.fn(async () => ({
+    available: false,
+    enabled: true,
+    reason: '',
+    installCommand: '',
+  })),
   setBrowserPicker: vi.fn<(workerId: string, request: MessageInitShape<typeof SetBrowserPickerRequestSchema>) => Promise<unknown>>(),
   setBrowserRawCdp: vi.fn(),
   bindBrowserTab: vi.fn(),
@@ -84,6 +90,7 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerSystem: {
     getWorkerSystemInfo: rpc.getWorkerSystemInfo,
+    getBrowserAvailability: rpc.getBrowserAvailability,
   },
 }))
 
@@ -638,25 +645,27 @@ describe('BrowserPane', () => {
   })
 
   it('shows the install command that the Worker reports after Check again', async () => {
-    rpc.getWorkerSystemInfo.mockResolvedValueOnce({
-      name: 'w',
-      os: 'linux',
-      arch: 'x64',
-      homeDir: '/h',
-      browser: {
+    rpc.getBrowserAvailability
+      .mockResolvedValueOnce({
         available: false,
         enabled: true,
-        reason: 'no browser',
+        reason: '',
+        installCommand: '',
+      })
+      .mockResolvedValueOnce({
+        available: false,
+        enabled: true,
+        reason: '',
         installCommand: 'leapmux browser install',
-      },
-    } as Awaited<ReturnType<typeof rpc.getWorkerSystemInfo>>)
+      })
     await openedPane({ status: BrowserSessionStatus.UNAVAILABLE, statusMessage: 'No browser here.' }, { workerId: 'w-install' })
     expect(screen.queryByTestId('browser-install-command')).toBeNull()
+    await waitFor(() => expect(rpc.getBrowserAvailability).toHaveBeenCalledWith('w-install'))
     fireEvent.click(screen.getByTestId('browser-check-again'))
     await waitFor(() => expect(channel.streams).toHaveLength(2))
     channel.last().message(stateEvent({ status: BrowserSessionStatus.UNAVAILABLE, statusMessage: 'No browser here.' }))
     expect(await screen.findByTestId('browser-install-command')).toHaveTextContent('leapmux browser install')
-    expect(rpc.getWorkerSystemInfo).toHaveBeenCalledWith('w-install')
+    expect(rpc.getBrowserAvailability).toHaveBeenCalledTimes(2)
   })
 
   it('disables the page controls while an agent controls, and enables them for the user', async () => {
@@ -1203,12 +1212,12 @@ describe('BrowserPane', () => {
     expect(screen.getByTestId('browser-dialog')).toBeInTheDocument()
   })
 
-  it('reads the Worker\'s system info again and watches again on Check again', async () => {
+  it('probes browser availability and watches again on Check again', async () => {
     await openedPane({ status: BrowserSessionStatus.UNAVAILABLE, statusMessage: 'No browser here.', controller: BrowserController.USER })
     expect(screen.getByTestId('browser-status-unavailable')).toHaveTextContent('No browser here.')
     fireEvent.click(screen.getByTestId('browser-check-again'))
     await waitFor(() => expect(channel.streams).toHaveLength(2))
-    expect(rpc.getWorkerSystemInfo).toHaveBeenCalledWith('w-1')
+    expect(rpc.getBrowserAvailability).toHaveBeenCalledWith('w-1')
   })
 
   it('shows the restart notice once a suspended session is ready again', async () => {

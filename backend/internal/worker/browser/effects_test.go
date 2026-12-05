@@ -93,7 +93,7 @@ func TestActEffectsReportOnlyWhatTheActionCaused(t *testing.T) {
 		f.server.emit(p1.sessionID, "Network.loadingFailed", map[string]any{"requestId": "r-bad", "timestamp": 12.5, "type": "Fetch", "errorText": "net::ERR_CONNECTION_REFUSED", "canceled": false})
 		return map[string]any{"result": map[string]any{"type": "number", "value": 1}}, nil
 	})
-	resp, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: "work()"}}})
+	resp, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: "work()"}}}, ActionOptions{})
 	require.NoError(t, err)
 	effects := resp.GetEffects()
 	var errorsSeen []string

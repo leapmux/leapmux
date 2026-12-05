@@ -471,8 +471,8 @@ func TestCreationOutcome_PublishesRegistrationThroughTheConfiguredPayloadBus(t *
 				t.Cleanup(bus.Stop)
 				registered := make(chan *leapmuxv1.WorkerPrivateEvent, 2)
 				other := make(chan *leapmuxv1.WorkerPrivateEvent, 2)
-				bus.subscribers["user-1"] = map[string]chan *leapmuxv1.WorkerPrivateEvent{"test": registered}
-				svc.PrivateEvents.subscribers["user-1"] = map[string]chan *leapmuxv1.WorkerPrivateEvent{"test": other}
+				bus.subscribers["user-1"] = map[string]privateEventSubscriber{"test": testPrivateEventSubscriber(t, registered)}
+				svc.PrivateEvents.subscribers["user-1"] = map[string]privateEventSubscriber{"test": testPrivateEventSubscriber(t, other)}
 				if enabled {
 					svc.TabPayloads.events = bus
 				} else {
@@ -674,4 +674,11 @@ func TestCreationOutcome_RequiresWorkspaceWriteBeforeAnyMutation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testPrivateEventSubscriber(t *testing.T, events chan *leapmuxv1.WorkerPrivateEvent) privateEventSubscriber {
+	t.Helper()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	t.Cleanup(func() { cancel(nil) })
+	return privateEventSubscriber{ctx: ctx, cancel: cancel, events: events}
 }

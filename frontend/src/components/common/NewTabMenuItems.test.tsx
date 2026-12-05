@@ -1,6 +1,6 @@
 import type { Mock } from 'vitest'
 import type { NewTabMenuItemsProps } from './NewTabMenuItems'
-import type { WorkerBrowserInfo } from '~/lib/workerInfoCache'
+import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'

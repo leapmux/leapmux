@@ -1303,5 +1303,8 @@ func (b *boundSender) BindStream(ctrl StreamController) (release func(), ok bool
 func (s *channelSession) Caller() Caller {
 	caller := NewCaller(s.UserID, s.Scopes)
 	caller.RelayWorkerID = s.RelayWorkerID
+	if s.RelayWorkerID != "" {
+		caller.Origin = CallerOriginRelay
+	}
 	return caller
 }

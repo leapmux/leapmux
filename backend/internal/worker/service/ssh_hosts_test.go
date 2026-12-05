@@ -670,11 +670,11 @@ func TestSshHostService_PrivateEventsBootstrapAndPublishOrdering(t *testing.T) {
 			defer close(subDone)
 			var once sync.Once
 			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
-				func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+				func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					once.Do(func() { close(subReady) })
 					return svc.privateEventsSnapshot(subCtx, u)
 				},
-				func(evt *leapmuxv1.WorkerPrivateEvent) error {
+				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					if sc := evt.GetSshHostsChanged(); sc != nil {
 						eventsMu.Lock()
 						lists = append(lists, sc.GetHosts())
@@ -1465,12 +1465,12 @@ func TestSshHostService_AutoConnectRunsAsyncAndBatchesStartupPublishes(t *testin
 			defer close(subDone)
 			var once sync.Once
 			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
-				func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+				func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					evts := svc.privateEventsSnapshot(subCtx, u)
 					once.Do(func() { close(subReady) })
 					return evts
 				},
-				func(evt *leapmuxv1.WorkerPrivateEvent) error {
+				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					if sc := evt.GetSshHostsChanged(); sc != nil {
 						eventsMu.Lock()
 						lists = append(lists, sc.GetHosts())
@@ -1567,12 +1567,12 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 			defer close(subDone)
 			var once sync.Once
 			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
-				func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+				func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					evts := svc.privateEventsSnapshot(subCtx, u)
 					once.Do(func() { close(subReady) })
 					return evts
 				},
-				func(evt *leapmuxv1.WorkerPrivateEvent) error {
+				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					if evt.GetSshHostsChanged() != nil {
 						received.Add(1)
 					}
@@ -1655,12 +1655,12 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 			defer close(subDone)
 			var once sync.Once
 			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
-				func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+				func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					evts := svc.privateEventsSnapshot(subCtx, u)
 					once.Do(func() { close(subReady) })
 					return evts
 				},
-				func(evt *leapmuxv1.WorkerPrivateEvent) error {
+				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					subEvents <- evt
 					return nil
 				},
@@ -1937,12 +1937,12 @@ func TestSshHostService_ConnectForceReconnect(t *testing.T) {
 		defer close(subDone)
 		var once sync.Once
 		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
-			func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				evts := svc.privateEventsSnapshot(subCtx, u)
 				once.Do(func() { close(subReady) })
 				return evts
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				select {
 				case subEvents <- evt:
 					return nil
@@ -2632,12 +2632,12 @@ func TestHandleUpdateSshHostConnectNowAdoptTestAndSelectiveParkInvalidation(t *t
 		defer close(subDone)
 		var once sync.Once
 		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
-			func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				evts := svc.privateEventsSnapshot(subCtx, u)
 				once.Do(func() { close(subReady) })
 				return evts
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				subEvents <- evt
 				return nil
 			},

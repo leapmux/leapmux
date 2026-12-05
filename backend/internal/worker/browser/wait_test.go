@@ -178,7 +178,7 @@ func TestWaitForTheLoadStateAndTheURL(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-wait-load", "")
 	f.open(s)
-	_, err := s.Act(t.Context(), Actor{User: true}, navigate("https://example.com/done"))
+	_, err := s.Act(t.Context(), Actor{User: true}, navigate("https://example.com/done"), ActionOptions{})
 	require.NoError(t, err)
 	for _, req := range []*leapmuxv1.WaitForBrowserRequest{
 		{Condition: &leapmuxv1.WaitForBrowserRequest_Load{Load: leapmuxv1.BrowserLoadState_BROWSER_LOAD_STATE_DOM_CONTENT_LOADED}},

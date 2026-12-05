@@ -52,7 +52,7 @@ func (svc *Service) updateBrowserPolicy(policy leapmuxv1.WorkerBrowserAgentPolic
 // agentBrowsersOff reports whether the policy OFF refuses actor: an agent,
 // while the user turned off browser use for agents. A user always passes.
 func (svc *Service) agentBrowsersOff(actor browser.Actor) bool {
-	return !actor.User && svc.browserPolicy.Get() == leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_OFF
+	return !actor.UsesAccountTabs() && svc.browserPolicy.Get() == leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_OFF
 }
 
 // refuseAgentBrowsersOff answers an agent's call under the policy OFF, and

@@ -60,14 +60,12 @@ func registerBrowserHandlers(o ownerOnlyRegistrar, svc *Service) {
 	registerBrowserEvidenceHandlers(o, svc)
 }
 
-// browserActor is the caller as the browser's rules see it: the user when
-// its grant allows SCOPE_BROWSER_CONTROL, and an agent, which its
-// SourceTabID identifies, otherwise.
+// browserActor separates account-level tab access from browser control.
 func browserActor(caller channel.Caller) browser.Actor {
 	if callerIsBrowserUser(caller) {
 		return browser.Actor{User: true}
 	}
-	return browser.Actor{AgentTabID: caller.SourceTabID}
+	return browser.Actor{ScopedAccount: caller.IsDirectAccount(), AgentTabID: caller.SourceTabID}
 }
 
 // browserCall is a call that resolved its tab.
@@ -183,7 +181,7 @@ func (svc *Service) resolveBrowserCall(ctx context.Context, caller channel.Calle
 		sendNotFoundError(sender, msgNoDefaultBrowser)
 		return nil, false
 	}
-	if !resolved.actor.User && svc.browserPolicy.Get() == leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK {
+	if !resolved.actor.UsesAccountTabs() && svc.browserPolicy.Get() == leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK {
 		if err := resolved.session.AdmitAgent(resolved.ctx, resolved.actor, call.summary, call.approvalTimeoutMs, call.scope != leapmuxv1.Scope_SCOPE_BROWSER_READ && call.action.GetRecord() == nil); err != nil {
 			if call.action != nil {
 				resolved.session.LogRefusal(resolved.actor, call.action, err)
@@ -212,7 +210,7 @@ func (svc *Service) resolveBrowserCall(ctx context.Context, caller channel.Calle
 func (svc *Service) resolveBrowserTab(ctx context.Context, caller channel.Caller, tabID string, scope leapmuxv1.Scope, sender channel.ResponseWriter) (*browserCall, bool) {
 	actor := browserActor(caller)
 	if tabID == "" {
-		if actor.User {
+		if actor.UsesAccountTabs() {
 			if svc.refuseBrowsersDisabled(sender) {
 				return nil, false
 			}
@@ -249,7 +247,7 @@ func (svc *Service) resolveBrowserTab(ctx context.Context, caller channel.Caller
 		sendNotFoundError(sender, fmt.Sprintf("no browser tab %s; run `leapmux browser open <url>`", tabID))
 		return nil, false
 	}
-	if !actor.User && !row.agentMayUse(actor.AgentTabID) {
+	if !actor.UsesAccountTabs() && !row.agentMayUse(actor.AgentTabID) {
 		sendFailedPrecondition(sender, errForeignBrowserTab+"; ask the user to bind it to you")
 		return nil, false
 	}
@@ -370,48 +368,51 @@ func (svc *Service) handleInspectBrowser(ctx context.Context, caller channel.Cal
 	pageID := req.GetTarget().GetPageId()
 	resp := &leapmuxv1.InspectBrowserResponse{}
 	var err error
+	var target *leapmuxv1.BrowserTargetInfo
 	switch q := req.GetQuery().(type) {
 	case *leapmuxv1.InspectBrowserRequest_Snapshot:
 		var r *leapmuxv1.BrowserSnapshotResult
-		if r, err = openThen(ctx, call.session, func() (*leapmuxv1.BrowserSnapshotResult, error) {
+		if r, target, err = inspectAfterOpen(ctx, call.session, func() (*leapmuxv1.BrowserSnapshotResult, *leapmuxv1.BrowserTargetInfo, error) {
 			return call.session.Snapshot(ctx, pageID, q.Snapshot)
 		}); err == nil {
 			resp.Result = &leapmuxv1.InspectBrowserResponse_Snapshot{Snapshot: r}
 		}
 	case *leapmuxv1.InspectBrowserRequest_Find:
 		var r *leapmuxv1.BrowserFindResult
-		if r, err = openThen(ctx, call.session, func() (*leapmuxv1.BrowserFindResult, error) { return call.session.Find(ctx, pageID, q.Find) }); err == nil {
+		if r, target, err = inspectAfterOpen(ctx, call.session, func() (*leapmuxv1.BrowserFindResult, *leapmuxv1.BrowserTargetInfo, error) {
+			return call.session.Find(ctx, pageID, q.Find)
+		}); err == nil {
 			resp.Result = &leapmuxv1.InspectBrowserResponse_Find{Find: r}
 		}
 	case *leapmuxv1.InspectBrowserRequest_Screenshot:
 		var r *leapmuxv1.BrowserScreenshotResult
-		if r, err = call.session.Screenshot(ctx, pageID, q.Screenshot); err == nil {
+		if r, target, err = call.session.Screenshot(ctx, pageID, q.Screenshot); err == nil {
 			resp.Result = &leapmuxv1.InspectBrowserResponse_Screenshot{Screenshot: r}
 		}
 	case *leapmuxv1.InspectBrowserRequest_Console:
 		var r *leapmuxv1.BrowserConsoleResult
-		if r, err = openThen(ctx, call.session, func() (*leapmuxv1.BrowserConsoleResult, error) {
+		if r, target, err = inspectAfterOpen(ctx, call.session, func() (*leapmuxv1.BrowserConsoleResult, *leapmuxv1.BrowserTargetInfo, error) {
 			return call.session.Console(pageID, call.actor.CallerKey(), q.Console)
 		}); err == nil {
 			resp.Result = &leapmuxv1.InspectBrowserResponse_Console{Console: r}
 		}
 	case *leapmuxv1.InspectBrowserRequest_NetworkList:
 		var r *leapmuxv1.BrowserNetworkListResult
-		if r, err = openThen(ctx, call.session, func() (*leapmuxv1.BrowserNetworkListResult, error) {
+		if r, target, err = inspectAfterOpen(ctx, call.session, func() (*leapmuxv1.BrowserNetworkListResult, *leapmuxv1.BrowserTargetInfo, error) {
 			return call.session.NetworkList(pageID, call.actor.CallerKey(), q.NetworkList)
 		}); err == nil {
 			resp.Result = &leapmuxv1.InspectBrowserResponse_NetworkList{NetworkList: r}
 		}
 	case *leapmuxv1.InspectBrowserRequest_NetworkGet:
 		var r *leapmuxv1.BrowserNetworkGetResult
-		if r, err = openThen(ctx, call.session, func() (*leapmuxv1.BrowserNetworkGetResult, error) {
+		if r, target, err = inspectAfterOpen(ctx, call.session, func() (*leapmuxv1.BrowserNetworkGetResult, *leapmuxv1.BrowserTargetInfo, error) {
 			return call.session.NetworkGet(ctx, pageID, call.actor.CallerKey(), q.NetworkGet)
 		}); err == nil {
 			resp.Result = &leapmuxv1.InspectBrowserResponse_NetworkGet{NetworkGet: r}
 		}
 	case *leapmuxv1.InspectBrowserRequest_Read:
 		var r *leapmuxv1.BrowserReadResult
-		if r, err = call.session.Read(ctx, call.actor, pageID, q.Read); err == nil {
+		if r, target, err = call.session.Read(ctx, call.actor, pageID, q.Read); err == nil {
 			resp.Result = &leapmuxv1.InspectBrowserResponse_Read{Read: r}
 		}
 	case *leapmuxv1.InspectBrowserRequest_Picks:
@@ -439,8 +440,20 @@ func (svc *Service) handleInspectBrowser(ctx context.Context, caller channel.Cal
 		call.sendError(sender, err)
 		return
 	}
-	resp.Target = targetInfo(call.session, pageID)
+	if target == nil {
+		target = targetInfo(call.session, pageID)
+	}
+	resp.Target = target
 	call.respond(sender, resp)
+}
+
+// inspectAfterOpen opens the session before the inspection selects its page.
+func inspectAfterOpen[T any](ctx context.Context, session browserSession, inspect func() (T, *leapmuxv1.BrowserTargetInfo, error)) (T, *leapmuxv1.BrowserTargetInfo, error) {
+	if err := session.EnsureOpen(ctx); err != nil {
+		var zero T
+		return zero, nil, err
+	}
+	return inspect()
 }
 
 // openThen opens the session, then runs a read that needs its pages.
@@ -468,16 +481,26 @@ func (svc *Service) handleActOnBrowser(ctx context.Context, caller channel.Calle
 	ctx = call.ctx
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
+	var options browser.ActionOptions
 	if upload, isUpload := req.GetAction().(*leapmuxv1.ActOnBrowserRequest_Upload); isUpload && !call.actor.User {
-		paths, err := svc.stageAgentUploads(ctx, caller, call.tabID, upload.Upload.GetPaths())
+		batch, err := svc.stageAgentUploads(ctx, caller, call.tabID, upload.Upload.GetPaths())
 		if err != nil {
 			call.session.LogRefusal(call.actor, req, err)
 			call.sendError(sender, err)
 			return
 		}
 		staged := proto.CloneOf(req)
-		staged.GetUpload().Paths = paths
+		staged.GetUpload().Paths = batch.paths
 		req = staged
+		dispatched := false
+		options.BeforeUploadDispatch = func() { dispatched = true }
+		defer func() {
+			if !dispatched && batch.dir != "" {
+				if err := os.RemoveAll(batch.dir); err != nil {
+					slog.Warn("browser: remove an unused upload batch", "dir", batch.dir, "error", err)
+				}
+			}
+		}()
 	}
 	var resp *leapmuxv1.ActOnBrowserResponse
 	var err error
@@ -486,10 +509,10 @@ func (svc *Service) handleActOnBrowser(ctx context.Context, caller channel.Calle
 		if !allowed {
 			return
 		}
-		resp, err = call.session.Act(ctx, call.actor, req)
+		resp, err = call.session.Act(ctx, call.actor, req, options)
 		unlock()
 	} else {
-		resp, err = call.session.Act(ctx, call.actor, req)
+		resp, err = call.session.Act(ctx, call.actor, req, options)
 	}
 	if err != nil {
 		call.sendError(sender, err)
@@ -515,46 +538,51 @@ func (svc *Service) handleWaitForBrowser(ctx context.Context, caller channel.Cal
 	call.respond(sender, resp)
 }
 
+type stagedUpload struct {
+	dir   string
+	paths []string
+}
+
 // stageAgentUploads checks every path before it copies any file. Each path
 // must be absolute and resolve to a regular file inside the caller's working
 // directory. The browser receives the copies from <DataDir>/browser/uploads/
 // <tab_id>/agent/<batch>/<file>/.
-func (svc *Service) stageAgentUploads(ctx context.Context, caller channel.Caller, tabID string, paths []string) ([]string, error) {
+func (svc *Service) stageAgentUploads(ctx context.Context, caller channel.Caller, tabID string, paths []string) (stagedUpload, error) {
 	if caller.RelayWorkerID != "" {
-		return nil, &browser.RefusedError{Message: msgRelayedUpload}
+		return stagedUpload{}, &browser.RefusedError{Message: msgRelayedUpload}
 	}
 	unlock := svc.browserTabs.lock(tabID)
 	defer unlock()
 	row, found, err := svc.readBrowserRow(ctx, caller, tabID)
 	if err != nil {
-		return nil, err
+		return stagedUpload{}, err
 	}
 	if !found {
-		return nil, &browser.NotFoundError{Message: fmt.Sprintf("no browser tab %s", tabID)}
+		return stagedUpload{}, &browser.NotFoundError{Message: fmt.Sprintf("no browser tab %s", tabID)}
 	}
 	if !row.agentMayUse(caller.SourceTabID) {
-		return nil, &browser.RefusedError{Message: errForeignBrowserTab}
+		return stagedUpload{}, &browser.RefusedError{Message: errForeignBrowserTab}
 	}
 	workingDir, err := svc.callerWorkingDir(ctx, caller.SourceTabID)
 	if err != nil {
-		return nil, err
+		return stagedUpload{}, err
 	}
 	root, err := os.OpenRoot(workingDir)
 	if err != nil {
-		return nil, &browser.RefusedError{Message: fmt.Sprintf("the working directory %s cannot be read: %v", workingDir, err)}
+		return stagedUpload{}, &browser.RefusedError{Message: fmt.Sprintf("the working directory %s cannot be read: %v", workingDir, err)}
 	}
 	defer func() { _ = root.Close() }()
 	sources := make([]checkedUpload, 0, len(paths))
 	for _, path := range paths {
 		source, err := checkUploadPath(root, path)
 		if err != nil {
-			return nil, err
+			return stagedUpload{}, err
 		}
 		sources = append(sources, source)
 	}
 	uploads, err := browser.TabDir(svc.DataDir, browser.TabDirUploads, tabID)
 	if err != nil {
-		return nil, err
+		return stagedUpload{}, err
 	}
 	return copyAgentUploadBatch(root, filepath.Join(uploads, "agent"), sources)
 }
@@ -562,17 +590,17 @@ func (svc *Service) stageAgentUploads(ctx context.Context, caller channel.Caller
 // copyAgentUploadBatch gives each file its own directory. The browser uses
 // the basename, so files from different source directories can keep the
 // same name. A failed copy discards all files in the batch.
-func copyAgentUploadBatch(root *os.Root, parent string, sources []checkedUpload) (_ []string, err error) {
+func copyAgentUploadBatch(root *os.Root, parent string, sources []checkedUpload) (_ stagedUpload, err error) {
 	copies := make([]string, 0, len(sources))
 	if len(sources) == 0 {
-		return copies, nil
+		return stagedUpload{paths: copies}, nil
 	}
 	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return nil, err
+		return stagedUpload{}, err
 	}
 	dir, err := os.MkdirTemp(parent, "batch-")
 	if err != nil {
-		return nil, err
+		return stagedUpload{}, err
 	}
 	defer func() {
 		if err != nil {
@@ -582,15 +610,15 @@ func copyAgentUploadBatch(root *os.Root, parent string, sources []checkedUpload)
 	for i, source := range sources {
 		fileDir := filepath.Join(dir, strconv.Itoa(i+1))
 		if err := os.Mkdir(fileDir, 0o700); err != nil {
-			return nil, err
+			return stagedUpload{}, err
 		}
 		target := filepath.Join(fileDir, filepath.Base(source.relativePath))
 		if err := copyUpload(root, source, target); err != nil {
-			return nil, err
+			return stagedUpload{}, err
 		}
 		copies = append(copies, target)
 	}
-	return copies, nil
+	return stagedUpload{dir: dir, paths: copies}, nil
 }
 
 // callerWorkingDir is the working directory of an agent's or terminal's tab,
@@ -754,7 +782,7 @@ func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Cal
 		return true
 	}, func() {
 		svc.browserTabs.cancelUses(caller.UserID, tabID, errBrowserAccessRevoked, func(use *browserUse) bool {
-			return !use.actor.User && use.actor.AgentTabID != row.payload.GetOwnerTabId() && use.actor.AgentTabID != agentID
+			return !use.actor.UsesAccountTabs() && use.actor.AgentTabID != row.payload.GetOwnerTabId() && use.actor.AgentTabID != agentID
 		})
 		if session := svc.registeredBrowserSession(caller.UserID, tabID); session != nil {
 			session.SetBoundAgent(agentID)
@@ -904,7 +932,7 @@ func (svc *Service) handleListBrowserTabs(ctx context.Context, caller channel.Ca
 			continue
 		}
 		stored := browserRow{row: row, payload: payload.GetBrowser()}
-		if !actor.User && !stored.agentMayUse(actor.AgentTabID) {
+		if !actor.UsesAccountTabs() && !stored.agentMayUse(actor.AgentTabID) {
 			continue
 		}
 		if summary := svc.discoverBrowserTab(ctx, caller, actor, stored); summary != nil {
@@ -917,7 +945,7 @@ func (svc *Service) handleListBrowserTabs(ctx context.Context, caller channel.Ca
 // discoverBrowserTab checks an agent's current binding under the tab lock
 // before it reads live page data. The list's row may predate a rebind.
 func (svc *Service) discoverBrowserTab(ctx context.Context, caller channel.Caller, actor browser.Actor, stored browserRow) *leapmuxv1.BrowserTabSummary {
-	if !actor.User {
+	if !actor.UsesAccountTabs() {
 		unlock := svc.browserTabs.lock(stored.row.TabID)
 		defer unlock()
 		current, found, err := svc.readBrowserRow(ctx, caller, stored.row.TabID)
@@ -942,7 +970,7 @@ func (svc *Service) discoverBrowserTab(ctx context.Context, caller channel.Calle
 // browserPageMetadataVisible checks OPEN admission after the caller has
 // passed the tab's ownership and policy checks. It starts no session.
 func (svc *Service) browserPageMetadataVisible(actor browser.Actor, session browserSession) bool {
-	return actor.User || svc.browserPolicy.Get() != leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK ||
+	return actor.UsesAccountTabs() || svc.browserPolicy.Get() != leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK ||
 		(session != nil && session.AgentAdmitted(actor.AgentTabID))
 }
 
@@ -951,7 +979,7 @@ func (svc *Service) browserPageMetadataVisible(actor browser.Actor, session brow
 // tab, so check the current row before sending that event to an agent.
 func (svc *Service) browserPayloadVisible(ctx context.Context, caller channel.Caller, tabID string, payload *leapmuxv1.BrowserTabPayload) bool {
 	actor := browserActor(caller)
-	if payload == nil || actor.User {
+	if payload == nil || actor.UsesAccountTabs() {
 		return true
 	}
 	if !svc.BrowserEnabled || svc.Browsers == nil || !(browserRow{payload: payload}).agentMayUse(actor.AgentTabID) {

@@ -38,25 +38,25 @@ func TestActChecksTheControllerAndTheOwner(t *testing.T) {
 	owner := Actor{AgentTabID: "agent-tab"}
 	user := Actor{User: true}
 
-	_, err := s.Act(t.Context(), user, navigate(AboutBlank))
+	_, err := s.Act(t.Context(), user, navigate(AboutBlank), ActionOptions{})
 	requireActionRefused(t, err, msgTakeControl)
 
-	_, err = s.Act(t.Context(), owner, navigate(AboutBlank))
+	_, err = s.Act(t.Context(), owner, navigate(AboutBlank), ActionOptions{})
 	require.NoError(t, err, "the owner acts while the agents control")
 
 	for _, stranger := range []Actor{{AgentTabID: "other-agent"}, {}} {
-		_, err = s.Act(t.Context(), stranger, navigate(AboutBlank))
+		_, err = s.Act(t.Context(), stranger, navigate(AboutBlank), ActionOptions{})
 		requireActionRefused(t, err, msgOtherAgent)
 	}
 
 	s.SetBoundAgent("bound-agent")
-	_, err = s.Act(t.Context(), Actor{AgentTabID: "bound-agent"}, navigate(AboutBlank))
+	_, err = s.Act(t.Context(), Actor{AgentTabID: "bound-agent"}, navigate(AboutBlank), ActionOptions{})
 	require.NoError(t, err, "the bound agent acts")
 
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	_, err = s.Act(t.Context(), owner, navigate(AboutBlank))
+	_, err = s.Act(t.Context(), owner, navigate(AboutBlank), ActionOptions{})
 	requireActionRefused(t, err, msgUserControls)
-	_, err = s.Act(t.Context(), user, navigate(AboutBlank))
+	_, err = s.Act(t.Context(), user, navigate(AboutBlank), ActionOptions{})
 	require.NoError(t, err, "the user acts while the user controls")
 }
 
@@ -65,7 +65,7 @@ func TestActAnEmptyOwnerMatchesNoAgent(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-user-made", "")
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
-	_, err := s.Act(t.Context(), Actor{}, navigate(AboutBlank))
+	_, err := s.Act(t.Context(), Actor{}, navigate(AboutBlank), ActionOptions{})
 	requireActionRefused(t, err, msgOtherAgent)
 	assert.False(t, s.AgentMayUse(""))
 }
@@ -85,7 +85,7 @@ func TestActTakingControlEndsTheAgentsActionInFlight(t *testing.T) {
 	})
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, navigate("https://example.com/"))
+		_, err := s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, navigate("https://example.com/"), ActionOptions{})
 		done <- err
 	}()
 	<-started
@@ -146,7 +146,7 @@ func TestActRefusesBadArgumentsBeforeAnythingMoves(t *testing.T) {
 		{Action: &leapmuxv1.ActOnBrowserRequest_Upload{Upload: &leapmuxv1.BrowserUploadAction{}}},
 		{},
 	} {
-		_, err := s.Act(t.Context(), user, req)
+		_, err := s.Act(t.Context(), user, req, ActionOptions{})
 		var argErr *ArgumentError
 		require.ErrorAs(t, err, &argErr, "request %v", req)
 	}
@@ -162,16 +162,16 @@ func TestActRefusesAnUnexpectedURLAndAnOpenDialog(t *testing.T) {
 	user := Actor{User: true}
 	req := navigate("https://example.com/")
 	req.ExpectUrlPrefix = "https://example.com/"
-	_, err := s.Act(t.Context(), user, req)
+	_, err := s.Act(t.Context(), user, req, ActionOptions{})
 	requireActionRefused(t, err, "does not start with https://example.com/")
 	assert.Zero(t, f.server.called("Page.navigate"))
 
 	p1 := pageOf(t, s, "p1")
 	f.server.emit(p1.sessionID, "Page.javascriptDialogOpening", map[string]any{"url": "about:blank", "message": "Leave?", "type": "confirm", "hasBrowserHandler": false, "defaultPrompt": ""})
 	eventually(t, "the dialog", func() bool { return p1.Dialog() != nil })
-	_, err = s.Act(t.Context(), user, navigate("https://example.com/"))
+	_, err = s.Act(t.Context(), user, navigate("https://example.com/"), ActionOptions{})
 	requireActionRefused(t, err, `"Leave?"`)
-	_, err = s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{Accept: true}}})
+	_, err = s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{Accept: true}}}, ActionOptions{})
 	require.NoError(t, err, "the dialog answer runs while a dialog is open")
 	assert.Equal(t, 1, f.server.called("Page.handleJavaScriptDialog"))
 }
@@ -195,7 +195,7 @@ func TestActReportsTheNavigationAndTheErrorsItCaused(t *testing.T) {
 		}()
 		return map[string]any{"frameId": "frame-1", "loaderId": "loader-2"}, nil
 	})
-	resp, err := s.Act(t.Context(), Actor{User: true}, navigate("https://example.com/"))
+	resp, err := s.Act(t.Context(), Actor{User: true}, navigate("https://example.com/"), ActionOptions{})
 	require.NoError(t, err)
 	effects := resp.GetEffects()
 	assert.True(t, effects.GetNavigated())
@@ -214,7 +214,7 @@ func TestActPageOperations(t *testing.T) {
 	f.open(s)
 	user := Actor{User: true}
 	op := func(kind leapmuxv1.BrowserPageOperation, pageID string) (*leapmuxv1.ActOnBrowserResponse, error) {
-		return s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: kind, PageId: pageID}}})
+		return s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: kind, PageId: pageID}}}, ActionOptions{})
 	}
 	resp, err := op(leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW, "")
 	require.NoError(t, err)
@@ -250,7 +250,7 @@ func TestActSetsTheViewportOfEveryPage(t *testing.T) {
 	s := f.session("tab-viewport", "")
 	f.open(s)
 	before := f.server.called("Emulation.setDeviceMetricsOverride")
-	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 390, Height: 844}}})
+	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 390, Height: 844}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, before+1, f.server.called("Emulation.setDeviceMetricsOverride"))
 	assert.Equal(t, &leapmuxv1.BrowserViewport{Width: 390, Height: 844, DeviceScaleFactor: 1}, s.State().GetViewport())
@@ -290,7 +290,7 @@ func TestActOnAClosedSessionFails(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-closed", "")
 	f.m.CloseSession(s.key.UserID, "tab-closed")
-	_, err := s.Act(context.Background(), Actor{User: true}, navigate(AboutBlank))
+	_, err := s.Act(context.Background(), Actor{User: true}, navigate(AboutBlank), ActionOptions{})
 	require.ErrorIs(t, err, errSessionClosed)
 }
 
@@ -503,7 +503,7 @@ func actInBackground(ctx context.Context, s *Session, actor Actor, req *leapmuxv
 	var got actOutcome
 	go func() {
 		defer close(finished)
-		got.resp, got.err = s.Act(ctx, actor, req)
+		got.resp, got.err = s.Act(ctx, actor, req, ActionOptions{})
 	}()
 	return finished, func() actOutcome {
 		<-finished
@@ -610,7 +610,7 @@ func TestActClickAtAPointSendsEachPressOfTheCount(t *testing.T) {
 
 	_, err := s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{
 		Locator: pointLocator(30, 40), Button: leapmuxv1.BrowserMouseButton_BROWSER_MOUSE_BUTTON_RIGHT, ClickCount: 2, Modifiers: modifierShift,
-	}}})
+	}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []actionMouseEvent{
 		{Type: "mouseMoved", X: 30, Y: 40, Button: "none", Modifiers: modifierShift},
@@ -624,7 +624,7 @@ func TestActClickAtAPointSendsEachPressOfTheCount(t *testing.T) {
 	from := len(f.server.callLog("Input.dispatchMouseEvent"))
 	_, err = s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{
 		Locator: pointLocator(5, 6), Button: leapmuxv1.BrowserMouseButton_BROWSER_MOUSE_BUTTON_MIDDLE, ClickCount: -3,
-	}}})
+	}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []actionMouseEvent{
 		{Type: "mouseMoved", X: 5, Y: 6, Button: "none"},
@@ -633,11 +633,11 @@ func TestActClickAtAPointSendsEachPressOfTheCount(t *testing.T) {
 	}, actionMouseEvents(t, f.server, from))
 
 	from = len(f.server.callLog("Input.dispatchMouseEvent"))
-	_, err = s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Hover{Hover: &leapmuxv1.BrowserPointerAction{Locator: pointLocator(7, 8)}}})
+	_, err = s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Hover{Hover: &leapmuxv1.BrowserPointerAction{Locator: pointLocator(7, 8)}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []actionMouseEvent{{Type: "mouseMoved", X: 7, Y: 8, Button: "none"}}, actionMouseEvents(t, f.server, from))
 
-	_, err = s.Act(t.Context(), user, clickRequestAt(&leapmuxv1.BrowserLocator{}))
+	_, err = s.Act(t.Context(), user, clickRequestAt(&leapmuxv1.BrowserLocator{}), ActionOptions{})
 	var argErr *ArgumentError
 	require.ErrorAs(t, err, &argErr, "a click needs a ref, a selector, or a point")
 }
@@ -673,7 +673,7 @@ func TestActScrollTurnsTheWheelAtItsTarget(t *testing.T) {
 	scroll := func(loc *leapmuxv1.BrowserLocator, dx, dy float64) (actionMouseEvent, error) {
 		t.Helper()
 		from := len(f.server.callLog("Input.dispatchMouseEvent"))
-		_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Scroll{Scroll: &leapmuxv1.BrowserScrollAction{Locator: loc, DeltaX: dx, DeltaY: dy}}})
+		_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Scroll{Scroll: &leapmuxv1.BrowserScrollAction{Locator: loc, DeltaX: dx, DeltaY: dy}}}, ActionOptions{})
 		events := actionMouseEvents(t, f.server, from)
 		if err != nil {
 			assert.Empty(t, events, "a refused scroll turns no wheel")
@@ -701,7 +701,7 @@ func TestActScrollTurnsTheWheelAtItsTarget(t *testing.T) {
 	require.NoError(t, err)
 	requireWheel(e, 120, 210, 0, -120)
 
-	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 390, Height: 844}}})
+	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 390, Height: 844}}}, ActionOptions{})
 	require.NoError(t, err)
 	e, err = scroll(nil, 0, 10)
 	require.NoError(t, err)
@@ -753,7 +753,7 @@ func TestActDragMovesInStepsAndCarriesAnInterceptedDrag(t *testing.T) {
 			})
 			_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Drag{Drag: &leapmuxv1.BrowserDragAction{
 				From: pointLocator(10, 10), To: pointLocator(60, 110),
-			}}})
+			}}}, ActionOptions{})
 			require.NoError(t, err)
 
 			var intercepts []bool
@@ -812,7 +812,7 @@ func TestActDragRefusesADropTargetWithNoSize(t *testing.T) {
 	scriptActionTarget(f, &actionTarget{quads: [][][]float64{{}}})
 	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Drag{Drag: &leapmuxv1.BrowserDragAction{
 		From: pointLocator(10, 10), To: selectorLocator("#nowhere"),
-	}}})
+	}}}, ActionOptions{})
 	requireActionErrorMessage(t, err, "the drop target has no size")
 	assert.Empty(t, actionMouseEvents(t, f.server, 0), "the drag does not start")
 	assert.Zero(t, f.server.called("Input.setInterceptDrags"))
@@ -840,7 +840,7 @@ func TestActUploadChecksTheFileInput(t *testing.T) {
 			scriptActionTarget(f, &actionTarget{functions: map[string][]any{fileInputFn: {tc.kind}}})
 			_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Upload{Upload: &leapmuxv1.BrowserUploadAction{
 				Locator: selectorLocator("#file"), Paths: tc.paths,
-			}}})
+			}}}, ActionOptions{})
 			given := f.server.callLog("DOM.setFileInputFiles")
 			if tc.err != "" {
 				requireActionErrorMessage(t, err, tc.err)
@@ -886,7 +886,7 @@ func TestActSelectExplainsEachRefusal(t *testing.T) {
 			scriptActionTarget(f, &actionTarget{functions: map[string][]any{selectFn: {tc.outcome}}})
 			_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Select{Select: &leapmuxv1.BrowserSelectAction{
 				Locator: selectorLocator("#color"), Values: []string{"Green", "Teal"},
-			}}})
+			}}}, ActionOptions{})
 			if tc.err != "" {
 				requireActionErrorMessage(t, err, tc.err)
 			} else {
@@ -941,7 +941,7 @@ func TestActCheckClicksOnlyToChangeTheState(t *testing.T) {
 			scriptActionTarget(f, &actionTarget{quads: still, functions: map[string][]any{checkStateFn: tc.states}})
 			_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Check{Check: &leapmuxv1.BrowserCheckAction{
 				Locator: selectorLocator("#agree"), Checked: tc.want,
-			}}})
+			}}}, ActionOptions{})
 			if tc.err != "" {
 				requireActionErrorMessage(t, err, tc.err)
 			} else {
@@ -988,7 +988,7 @@ func TestActFillReplacesTheContentOfTheElement(t *testing.T) {
 	f.open(s)
 	target := scriptActionTarget(f, &actionTarget{functions: map[string][]any{editableFn: {"ok"}}})
 	fill := func(text string) error {
-		_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Fill{Fill: &leapmuxv1.BrowserFillAction{Locator: selectorLocator("#name"), Text: text}}})
+		_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Fill{Fill: &leapmuxv1.BrowserFillAction{Locator: selectorLocator("#name"), Text: text}}}, ActionOptions{})
 		return err
 	}
 	require.NoError(t, fill("Ada"))
@@ -1106,7 +1106,7 @@ func TestActPressFocusesTheElementThenSendsTheChord(t *testing.T) {
 	f.open(s)
 	scriptActionTarget(f, &actionTarget{})
 	press := func(keys string) error {
-		_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Press{Press: &leapmuxv1.BrowserPressAction{Locator: selectorLocator("#name"), Keys: keys}}})
+		_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Press{Press: &leapmuxv1.BrowserPressAction{Locator: selectorLocator("#name"), Keys: keys}}}, ActionOptions{})
 		return err
 	}
 	var argErr *ArgumentError
@@ -1140,7 +1140,7 @@ func TestActEvalTrimsTheExpressionAndBindsTheElement(t *testing.T) {
 		functions: map[string][]any{"async function() { const el = this; return (el.id\n); }": {"save"}},
 	})
 	eval := func(expression string, element *leapmuxv1.BrowserLocator) (string, error) {
-		resp, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: expression, Element: element}}})
+		resp, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: expression, Element: element}}}, ActionOptions{})
 		return resp.GetEvalJson(), err
 	}
 
@@ -1195,7 +1195,7 @@ func TestActHistoryStepsThroughTheNavigationHistory(t *testing.T) {
 	f.open(s)
 	p1 := pageOf(t, s, "p1")
 	history := func(step leapmuxv1.BrowserHistoryStep) (*leapmuxv1.ActOnBrowserResponse, error) {
-		return s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_History{History: step}})
+		return s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_History{History: step}}, ActionOptions{})
 	}
 
 	_, err := history(leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_BACK)
@@ -1335,16 +1335,16 @@ func TestActPageGuardsPassAMatchingPrefixAndNameTheDialog(t *testing.T) {
 	user := Actor{User: true}
 	req := navigate("https://example.com/next")
 	req.ExpectUrlPrefix = "about:"
-	_, err := s.Act(t.Context(), user, req)
+	_, err := s.Act(t.Context(), user, req, ActionOptions{})
 	require.NoError(t, err, "about:blank starts with about:")
 	assert.Equal(t, 1, f.server.called("Page.navigate"))
 
 	p1 := pageOf(t, s, "p1")
 	f.server.emit(p1.sessionID, "Page.javascriptDialogOpening", map[string]any{"url": "https://example.com/next", "message": "Leave site?", "type": "beforeunload", "hasBrowserHandler": false, "defaultPrompt": ""})
 	eventually(t, "the dialog", func() bool { return p1.Dialog() != nil })
-	_, err = s.Act(t.Context(), user, navigate("https://example.com/"))
+	_, err = s.Act(t.Context(), user, navigate("https://example.com/"), ActionOptions{})
 	requireActionRefused(t, err, "a JavaScript leave-page dialog is open on the page")
-	_, err = s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{Accept: false}}})
+	_, err = s.Act(t.Context(), user, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{Accept: false}}}, ActionOptions{})
 	require.NoError(t, err)
 	answers := f.server.callLog("Page.handleJavaScriptDialog")
 	require.Len(t, answers, 1)
@@ -1356,7 +1356,7 @@ func TestActAnswerWithNoDialogOpenFails(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-no-dialog", "")
 	f.open(s)
-	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{Accept: true}}})
+	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{Accept: true}}}, ActionOptions{})
 	requireActionErrorMessage(t, err, "no JavaScript dialog is open on the page")
 	assert.Zero(t, f.server.called("Page.handleJavaScriptDialog"))
 }
@@ -1373,7 +1373,7 @@ func TestActPageNewStopsAtMaxPages(t *testing.T) {
 		require.NoError(t, err)
 	}
 	created := f.server.called("Target.createTarget")
-	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW}}})
+	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW}}}, ActionOptions{})
 	var limit *LimitError
 	require.ErrorAs(t, err, &limit)
 	assert.Equal(t, fmt.Sprintf("a browser tab holds at most %d pages; close one first", MaxPages), limit.Message)
@@ -1399,7 +1399,7 @@ func TestActOnARefOfAnOutOfProcessFrameAddsTheFrameOffset(t *testing.T) {
 	})
 	ref := s.refs.Assign(NodeRef{PageID: "p1", SessionID: "oopif-session", FrameID: "frame-oopif", LoaderID: "loader-oopif", BackendNodeID: 42, Role: "button", Name: "Pay"})
 
-	_, err := s.Act(t.Context(), Actor{User: true}, clickRequestAt(&leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Ref{Ref: ref}}))
+	_, err := s.Act(t.Context(), Actor{User: true}, clickRequestAt(&leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Ref{Ref: ref}}), ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []actionMouseEvent{
 		{Type: "mouseMoved", X: 120, Y: 70, Button: "none"},
@@ -1428,7 +1428,7 @@ func TestActOnARefOfAnotherPageOrAGoneNodeFails(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-ref-page", "")
 	f.open(s)
-	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW}}})
+	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW}}}, ActionOptions{})
 	require.NoError(t, err)
 	p1 := pageOf(t, s, "p1")
 	s.mu.Lock()
@@ -1438,7 +1438,7 @@ func TestActOnARefOfAnotherPageOrAGoneNodeFails(t *testing.T) {
 
 	req := clickRequestAt(&leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Ref{Ref: "@" + ref}})
 	req.Target = &leapmuxv1.BrowserTarget{PageId: "p2"}
-	_, err = s.Act(t.Context(), Actor{User: true}, req)
+	_, err = s.Act(t.Context(), Actor{User: true}, req, ActionOptions{})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound)
 	assert.Equal(t, ref+" is on page p1, not on page p2", notFound.Message)
@@ -1447,7 +1447,7 @@ func TestActOnARefOfAnotherPageOrAGoneNodeFails(t *testing.T) {
 		return nil, errors.New("No node with given id found")
 	})
 	req.Target = &leapmuxv1.BrowserTarget{PageId: "p1"}
-	_, err = s.Act(t.Context(), Actor{User: true}, req)
+	_, err = s.Act(t.Context(), Actor{User: true}, req, ActionOptions{})
 	require.ErrorIs(t, err, ErrStaleRef)
 	assert.True(t, strings.HasPrefix(err.Error(), ref+": "), err.Error())
 	assert.Empty(t, actionMouseEvents(t, f.server, 0))
@@ -1483,12 +1483,12 @@ func TestActOnASelectorThatIsInvalidOrMatchesNothing(t *testing.T) {
 		return map[string]any{"result": map[string]any{"type": "object", "subtype": "null", "value": nil}}, nil
 	})
 
-	_, err := s.Act(t.Context(), Actor{User: true}, clickRequestAt(selectorLocator("##bad")))
+	_, err := s.Act(t.Context(), Actor{User: true}, clickRequestAt(selectorLocator("##bad")), ActionOptions{})
 	var argErr *ArgumentError
 	require.ErrorAs(t, err, &argErr)
 	assert.Equal(t, "the selector ##bad is not valid: SyntaxError: '##bad' is not a valid selector.", argErr.Message)
 
-	_, err = s.Act(t.Context(), Actor{User: true}, clickRequestAt(selectorLocator(`a[title="x"]`)))
+	_, err = s.Act(t.Context(), Actor{User: true}, clickRequestAt(selectorLocator(`a[title="x"]`)), ActionOptions{})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound)
 	assert.Equal(t, `no element of the page matches the selector a[title="x"]`, notFound.Message)
@@ -1510,7 +1510,7 @@ func TestActOnTheElementAtAPoint(t *testing.T) {
 	upload := func(x, y float64) error {
 		_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Upload{Upload: &leapmuxv1.BrowserUploadAction{
 			Locator: pointLocator(x, y), Paths: []string{"/a.txt"},
-		}}})
+		}}}, ActionOptions{})
 		return err
 	}
 	require.NoError(t, upload(12.7, 30.2))

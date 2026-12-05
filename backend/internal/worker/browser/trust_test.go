@@ -65,7 +65,7 @@ func newTrustFixture(t *testing.T, clock quartz.Clock, configure ...func(*Manage
 // approval gates.
 func (f *trustFixture) goTo(url string) {
 	f.t.Helper()
-	_, err := f.s.Act(f.t.Context(), f.agent, navigate(url))
+	_, err := f.s.Act(f.t.Context(), f.agent, navigate(url), ActionOptions{})
 	require.NoError(f.t, err, "an agent's navigation requires no approval")
 	require.Equal(f.t, url, pageOf(f.t, f.s, "").URL())
 }
@@ -81,7 +81,7 @@ func evalRequest(expression string, timeoutMs int32) *leapmuxv1.ActOnBrowserRequ
 func (f *trustFixture) actAsync(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrowserRequest) <-chan error {
 	done := make(chan error, 1)
 	go func() {
-		_, err := f.s.Act(ctx, actor, req)
+		_, err := f.s.Act(ctx, actor, req, ActionOptions{})
 		done <- err
 	}()
 	return done
@@ -217,7 +217,7 @@ func TestTrustAnAgentsWriteOnAnAppOriginRunsAtOnce(t *testing.T) {
 	t.Parallel()
 	f := newTrustFixture(t, nil)
 	f.goTo("http://localhost:5173/")
-	_, err := f.s.Act(t.Context(), f.agent, evalRequest("1+1", 0))
+	_, err := f.s.Act(t.Context(), f.agent, evalRequest("1+1", 0), ActionOptions{})
 	require.NoError(t, err)
 	assert.True(t, f.wasEvaluated("1+1"))
 	assert.Empty(t, f.s.State().GetApprovals())
@@ -258,7 +258,7 @@ func TestTrustEachAnswer(t *testing.T) {
 	f.answer(approval.GetApprovalId(), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ORIGIN)
 	require.NoError(t, f.result(done))
 	assert.True(t, f.wasEvaluated("'site'"))
-	_, err := f.s.Act(t.Context(), f.agent, evalRequest("'allowed'", 0))
+	_, err := f.s.Act(t.Context(), f.agent, evalRequest("'allowed'", 0), ActionOptions{})
 	require.NoError(t, err, "an allowed origin needs no approval")
 	assert.True(t, f.wasEvaluated("'allowed'"))
 
@@ -275,7 +275,7 @@ func TestTrustEachAnswer(t *testing.T) {
 	f.answer(approval.GetApprovalId(), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_DENY)
 	requireActionRefused(t, f.result(done), msgApprovalDenied)
 	f.goTo("https://example.test/again")
-	_, err = f.s.Act(t.Context(), f.agent, evalRequest("'back'", 0))
+	_, err = f.s.Act(t.Context(), f.agent, evalRequest("'back'", 0), ActionOptions{})
 	require.NoError(t, err, "the allowed origin lasts until the tab closes")
 	assert.Empty(t, f.announced)
 }
@@ -323,14 +323,14 @@ func TestTrustApprovalTimeoutLimits(t *testing.T) {
 	f := newTrustFixture(t, nil)
 	f.goTo("https://example.test/")
 	for _, ms := range []int32{-1, 600_001} {
-		_, err := f.s.Act(t.Context(), f.agent, evalRequest("1", ms))
+		_, err := f.s.Act(t.Context(), f.agent, evalRequest("1", ms), ActionOptions{})
 		var argErr *ArgumentError
 		require.ErrorAs(t, err, &argErr, "approval_timeout_ms %d", ms)
 	}
 	assert.Empty(t, f.announced, "an invalid request asks nobody")
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 	for _, ms := range []int32{-1, 600_001} {
-		_, err := f.s.Act(t.Context(), Actor{User: true}, evalRequest("1", ms))
+		_, err := f.s.Act(t.Context(), Actor{User: true}, evalRequest("1", ms), ActionOptions{})
 		var argErr *ArgumentError
 		require.ErrorAs(t, err, &argErr, "a user's request with %d is invalid too", ms)
 	}
@@ -480,7 +480,7 @@ func TestTrustAUsersActionIsNeverGated(t *testing.T) {
 	f := newTrustFixture(t, nil)
 	f.goTo("https://example.test/")
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	_, err := f.s.Act(t.Context(), Actor{User: true}, evalRequest("'user'", 0))
+	_, err := f.s.Act(t.Context(), Actor{User: true}, evalRequest("'user'", 0), ActionOptions{})
 	require.NoError(t, err)
 	assert.True(t, f.wasEvaluated("'user'"))
 	assert.Empty(t, f.announced)
@@ -497,7 +497,7 @@ func TestTrustNavigationAndReadsAreNeverGated(t *testing.T) {
 		{Action: &leapmuxv1.ActOnBrowserRequest_Hover{Hover: &leapmuxv1.BrowserPointerAction{Locator: &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Point{Point: &leapmuxv1.BrowserPoint{X: 5, Y: 5}}}}}},
 		{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 800, Height: 600}}},
 	} {
-		_, err := f.s.Act(t.Context(), f.agent, req)
+		_, err := f.s.Act(t.Context(), f.agent, req, ActionOptions{})
 		require.NoError(t, err, "%v", req.GetAction())
 	}
 	assert.Empty(t, f.announced)
@@ -579,21 +579,21 @@ func TestTrustARefusalOfTheActionAsksNobody(t *testing.T) {
 	f := newTrustFixture(t, nil)
 	f.goTo("https://example.test/")
 
-	_, err := f.s.Act(t.Context(), Actor{AgentTabID: "other-agent"}, evalRequest("1", 0))
+	_, err := f.s.Act(t.Context(), Actor{AgentTabID: "other-agent"}, evalRequest("1", 0), ActionOptions{})
 	requireActionRefused(t, err, msgOtherAgent)
 
 	req := evalRequest("1", 0)
 	req.ExpectUrlPrefix = "https://elsewhere.test/"
-	_, err = f.s.Act(t.Context(), f.agent, req)
+	_, err = f.s.Act(t.Context(), f.agent, req, ActionOptions{})
 	requireActionRefused(t, err, "does not start with")
 
-	_, err = f.s.Act(t.Context(), f.agent, evalRequest("  ", 0))
+	_, err = f.s.Act(t.Context(), f.agent, evalRequest("  ", 0), ActionOptions{})
 	var argErr *ArgumentError
 	require.ErrorAs(t, err, &argErr)
 
 	onAbsentPage := evalRequest("1", 0)
 	onAbsentPage.Target = &leapmuxv1.BrowserTarget{PageId: "p9"}
-	_, err = f.s.Act(t.Context(), f.agent, onAbsentPage)
+	_, err = f.s.Act(t.Context(), f.agent, onAbsentPage, ActionOptions{})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound)
 	assert.Equal(t, "the browser tab has no page p9", notFound.Message)
@@ -601,11 +601,11 @@ func TestTrustARefusalOfTheActionAsksNobody(t *testing.T) {
 	p1 := pageOf(t, f.s, "")
 	f.server.emit(p1.sessionID, "Page.javascriptDialogOpening", map[string]any{"url": "https://example.test/", "message": "Sure?", "type": "confirm", "hasBrowserHandler": false, "defaultPrompt": ""})
 	eventually(t, "the dialog", func() bool { return p1.Dialog() != nil })
-	_, err = f.s.Act(t.Context(), f.agent, evalRequest("1", 0))
+	_, err = f.s.Act(t.Context(), f.agent, evalRequest("1", 0), ActionOptions{})
 	requireActionRefused(t, err, `"Sure?"`)
 
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	_, err = f.s.Act(t.Context(), f.agent, evalRequest("1", 0))
+	_, err = f.s.Act(t.Context(), f.agent, evalRequest("1", 0), ActionOptions{})
 	requireActionRefused(t, err, msgUserControls)
 
 	assert.Empty(t, f.announced, "no refusal asked the user")
@@ -913,7 +913,7 @@ func TestTrustAFailedReadOfThePageAsksNobody(t *testing.T) {
 			f := newTrustFixture(t, nil)
 			f.goTo("https://example.test/")
 			tc.setUp(f)
-			_, err := f.s.Act(t.Context(), f.agent, tc.req)
+			_, err := f.s.Act(t.Context(), f.agent, tc.req, ActionOptions{})
 			require.ErrorContains(t, err, tc.want)
 			assert.Empty(t, f.announced, "nobody was asked")
 			assert.Empty(t, f.s.State().GetApprovals())

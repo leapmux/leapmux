@@ -141,8 +141,8 @@ func tabCloseScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 	return leapmuxv1.Scope_SCOPE_UNSPECIFIED, false
 }
 
-// requestPendingCreationCancellation checks recording protection in the
-// same critical section that admits a Browser cancellation. The journal
+// requestPendingCreationCancellation checks browser close permissions in the
+// same critical section that admits cancellation. The journal
 // does the retirement and cleanup later, after the Hub reaches a decision.
 func (svc *Service) requestPendingCreationCancellation(ctx context.Context, caller channel.Caller, row db.TabCreation, action leapmuxv1.WorktreeAction) error {
 	owner, ownerOK := userid.OwnerFilter(caller.UserID)

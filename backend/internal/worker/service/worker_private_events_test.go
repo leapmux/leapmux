@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -39,10 +40,10 @@ func subscribeReady(
 	go func() {
 		defer close(done)
 		_ = bus.SnapshotAndSubscribe(ctx, userid.MustNew(owner),
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil
-			}, send)
+			}, func(_ context.Context, event *leapmuxv1.WorkerPrivateEvent) error { return send(event) })
 	}()
 	select {
 	case <-registered:
@@ -214,10 +215,10 @@ func TestPrivateEventsBus_StopClosesSubscribers(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		_ = bus.SnapshotAndSubscribe(context.Background(), userid.MustNew("user-1"),
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil
-			}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			}, func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				return nil
 			})
 		close(done)
@@ -276,77 +277,39 @@ func TestPrivateEventsBus_MultipleSubscribersOnSameOwnerAllReceive(t *testing.T)
 	}
 }
 
-// TestPrivateEventsBus_DropsOnSlowConsumer pins the contract that a
-// blocked subscriber doesn't stall the rest of the bus. The
-// production code drops on the non-blocking send path; if a future
-// optimisation turns this into a blocking send (e.g. "fairness for
-// slow tabs"), the bus would deadlock under load.
-func TestPrivateEventsBus_DropsOnSlowConsumer(t *testing.T) {
+func TestPrivateEventsBus_OverflowCancelsTheSnapshot(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		bus := service.NewPrivateEventsBus()
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
 		defer bus.Stop()
-		releaseA := make(chan struct{})
-		release := sync.OnceFunc(func() { close(releaseA) })
-		defer release()
-		gotA := make(chan *leapmuxv1.WorkerPrivateEvent, 64)
-		gotB := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
-		secondB := make(chan struct{})
-		doneA := subscribeReady(t, ctx, bus, "user-1", func(evt *leapmuxv1.WorkerPrivateEvent) error {
-			<-releaseA
-			gotA <- evt
-			return nil
-		})
-		callsB := 0
-		doneB := subscribeReady(t, ctx, bus, "user-1", func(evt *leapmuxv1.WorkerPrivateEvent) error {
-			callsB++
-			if callsB == 2 {
-				close(secondB)
-			}
-			select {
-			case gotB <- evt:
-				return nil
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		})
-		defer func() {
-			release()
-			cancel()
-			bus.Stop()
-			<-doneA
-			// Red-test cleanup also releases an uncancellable callback by draining its
-			// output. The assertions below require completion without that assistance.
-			for {
-				select {
-				case <-doneB:
-					return
-				case <-gotB:
-				}
-			}
+		owner := userid.MustNew("user-1")
+		started := make(chan struct{})
+		ended := make(chan error, 1)
+		go func() {
+			ended <- bus.SnapshotAndSubscribe(t.Context(), owner,
+				func(ctx context.Context, _ userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+					close(started)
+					<-ctx.Done()
+					return nil
+				},
+				func(context.Context, *leapmuxv1.WorkerPrivateEvent) error {
+					t.Error("the retired subscriber received a queued event")
+					return nil
+				},
+			)
 		}()
+		<-started
 		for range 64 {
-			bus.PublishTabRenamed(userid.MustNew("user-1"), "tab-1", leapmuxv1.TabType_TAB_TYPE_AGENT, "T", "origin")
+			bus.PublishTabRenamed(owner, "tab-1", leapmuxv1.TabType_TAB_TYPE_BROWSER, "Latest", "origin")
 		}
-		<-secondB
-		assert.Len(t, gotB, 1, "B receives while A remains blocked")
-		assert.Empty(t, gotA)
-		release()
-		cancel()
-		bus.Stop()
 		synctest.Wait()
 		select {
-		case <-doneA:
+		case err := <-ended:
+			require.ErrorContains(t, err, "fell behind")
 		default:
-			t.Error("A did not finish after release and cancellation")
+			t.Fatal("overflow did not release the blocked snapshot")
 		}
-		select {
-		case <-doneB:
-		default:
-			t.Error("B did not finish on cancellation without an output drain")
-		}
+		assert.False(t, bus.HasSubscribers(owner))
 	})
 }
 
@@ -408,7 +371,7 @@ func TestPrivateEventsBus_StopRacesSubscribeAndPublish(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_ = bus.SnapshotAndSubscribe(ctx, owner, nil, func(*leapmuxv1.WorkerPrivateEvent) error { return nil })
+			_ = bus.SnapshotAndSubscribe(ctx, owner, nil, func(context.Context, *leapmuxv1.WorkerPrivateEvent) error { return nil })
 		}()
 		wg.Add(1)
 		go func() {
@@ -417,9 +380,7 @@ func TestPrivateEventsBus_StopRacesSubscribeAndPublish(t *testing.T) {
 			bus.PublishTabRenamed(owner, "tab-1", leapmuxv1.TabType_TAB_TYPE_AGENT, "T", "c1")
 		}()
 	}
-	// Two Stops, to pin idempotence as well: the CAS this replaced was what
-	// made a second Stop a no-op, and a plain bool under the mutex has to keep
-	// that property or the second close(b.done) panics.
+	// Two Stops pin idempotence under concurrent publication.
 	wg.Add(2)
 	for range 2 {
 		go func() {
@@ -432,11 +393,9 @@ func TestPrivateEventsBus_StopRacesSubscribeAndPublish(t *testing.T) {
 	close(start)
 	wg.Wait()
 
-	// Every subscriber must have been released by Stop rather than left parked:
-	// nothing closes a subscriber channel any more, so `done` is the only
-	// signal that can end those goroutines, and wg.Wait() above returning at
-	// all is the assertion. A post-Stop subscribe must refuse immediately.
-	require.NoError(t, bus.SnapshotAndSubscribe(ctx, owner, nil, func(*leapmuxv1.WorkerPrivateEvent) error {
+	// Wait above requires every subscriber to finish. A subscription after
+	// Stop returns immediately.
+	require.NoError(t, bus.SnapshotAndSubscribe(ctx, owner, nil, func(context.Context, *leapmuxv1.WorkerPrivateEvent) error {
 		t.Error("a subscriber registered after Stop must never receive an event")
 		return nil
 	}))
@@ -458,11 +417,11 @@ func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
 	go func() {
 		defer close(done)
 		_ = bus.SnapshotAndSubscribe(ctx, alice,
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(ready)
 				return nil
 			},
-			func(*leapmuxv1.WorkerPrivateEvent) error { return nil },
+			func(context.Context, *leapmuxv1.WorkerPrivateEvent) error { return nil },
 		)
 	}()
 	<-ready
@@ -482,11 +441,11 @@ func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
 	go func() {
 		defer close(done2)
 		_ = bus.SnapshotAndSubscribe(ctx2, alice,
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(ready2)
 				return nil
 			},
-			func(*leapmuxv1.WorkerPrivateEvent) error { return nil },
+			func(context.Context, *leapmuxv1.WorkerPrivateEvent) error { return nil },
 		)
 	}()
 	<-ready2
@@ -494,4 +453,48 @@ func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
 	bus.Stop()
 	assert.False(t, bus.HasSubscribers(alice), "stopped bus reports false")
 	<-done2
+}
+
+func TestPrivateEventsBus_OverflowRetiresOnlyTheSlowSubscriber(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		bus := service.NewPrivateEventsBus()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		owner := userid.MustNew("user-1")
+		first, release := make(chan struct{}), make(chan struct{})
+		slowResult := make(chan error, 1)
+		staleDelivery := errors.New("the slow subscriber still delivered from the overflowed queue")
+		go func() {
+			slowResult <- bus.SnapshotAndSubscribe(ctx, owner, nil, func(_ context.Context, event *leapmuxv1.WorkerPrivateEvent) error {
+				if event.GetTabRenamed().GetTitle() == "first" {
+					close(first)
+					<-release
+					return nil
+				}
+				return staleDelivery
+			})
+		}()
+		latest := make(chan string, 40)
+		healthy := subscribeReady(t, ctx, bus, owner.String(), func(event *leapmuxv1.WorkerPrivateEvent) error {
+			latest <- event.GetTabRenamed().GetTitle()
+			return nil
+		})
+		synctest.Wait()
+		bus.PublishTabRenamed(owner, "tab-1", leapmuxv1.TabType_TAB_TYPE_BROWSER, "first", "client")
+		<-first
+		for range 33 {
+			bus.PublishTabRenamed(owner, "tab-1", leapmuxv1.TabType_TAB_TYPE_BROWSER, "queued", "client")
+			synctest.Wait()
+		}
+		close(release)
+		require.NotErrorIs(t, <-slowResult, staleDelivery)
+		bus.PublishTabRenamed(owner, "tab-1", leapmuxv1.TabType_TAB_TYPE_BROWSER, "latest", "client")
+		for range 34 {
+			<-latest
+		}
+		assert.Equal(t, "latest", <-latest)
+		cancel()
+		<-healthy
+	})
 }

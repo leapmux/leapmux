@@ -348,11 +348,11 @@ func TestNotify_ReachesOnlyTheCallersSubscribers(t *testing.T) {
 	go func() {
 		defer close(done)
 		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-2"),
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				others <- evt
 				return nil
 			})
@@ -1189,11 +1189,11 @@ func TestTabStatusStore_PublishesTheChangesOfOneTabInTheOrderThatItStoresThem(t 
 	go func() {
 		defer close(done)
 		_ = bus.SnapshotAndSubscribe(ctx, owner,
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				received <- evt
 				return nil
 			})

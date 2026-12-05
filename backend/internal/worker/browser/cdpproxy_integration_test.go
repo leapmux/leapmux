@@ -103,7 +103,7 @@ func TestCdpProxyServesPlaywrightsConnectSequence(t *testing.T) {
 	}
 	assert.JSONEq(t, `"clicked"`, string(evaluateOn(t, client, page, `document.getElementById('out').textContent`)))
 	// The page is the one that the user watches.
-	snapshot, err := s.Snapshot(ctx, "", &leapmuxv1.BrowserSnapshotQuery{})
+	snapshot, _, err := s.Snapshot(ctx, "", &leapmuxv1.BrowserSnapshotQuery{})
 	require.NoError(t, err)
 	assert.Contains(t, snapshot.GetText(), "clicked")
 

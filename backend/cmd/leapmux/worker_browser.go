@@ -240,7 +240,7 @@ executable that has no deb.deps file, such as a distribution's Chromium.`,
 		if err != nil {
 			return nil, err
 		}
-		packages, unresolved, ok := browser.DebianPackages(path)
+		packages, unresolved, ok := browser.DebianPackages(inv.Context, path)
 		if !ok {
 			return browserDepsResult{Packages: []string{}}, nil
 		}
@@ -326,7 +326,7 @@ anywhere else by itself.`,
 				return nil, err
 			}
 		}
-		availability := browser.Probe(browser.LocateConfig{ExplicitPath: explicit, DataDir: cfg.DataDir, AllowDownload: cfg.BrowserDownload})
+		availability := browser.Probe(inv.Context, browser.LocateConfig{ExplicitPath: explicit, DataDir: cfg.DataDir, AllowDownload: cfg.BrowserDownload})
 		if !availability.Available {
 			return nil, cli.Newf(cli.CodeUnavailable, "%s", availability.Reason)
 		}

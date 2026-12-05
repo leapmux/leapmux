@@ -67,7 +67,7 @@ func clickRequest(ref string) *leapmuxv1.ActOnBrowserRequest {
 // when the page has none.
 func findRef(t *testing.T, ctx context.Context, s *browser.Session, role, name string) string {
 	t.Helper()
-	found, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: name, Role: role})
+	found, _, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: name, Role: role})
 	require.NoError(t, err)
 	for _, e := range found.GetElements() {
 		if e.GetName() == name {
@@ -105,7 +105,7 @@ func TestTrustOnARealPage(t *testing.T) {
 	// goTo loads a fresh copy of the page and returns the ref of its button.
 	goTo := func(url string) string {
 		t.Helper()
-		_, err := s.Act(ctx, agent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: url}})
+		_, err := s.Act(ctx, agent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: url}}, browser.ActionOptions{})
 		require.NoError(t, err, "an agent's navigation to %s is never gated", url)
 		var ref string
 		eventually(t, "the button of "+url, func() bool {
@@ -127,7 +127,7 @@ func TestTrustOnARealPage(t *testing.T) {
 	clickAsync := func(ref string) <-chan error {
 		done := make(chan error, 1)
 		go func() {
-			_, err := s.Act(ctx, agent, clickRequest(ref))
+			_, err := s.Act(ctx, agent, clickRequest(ref), browser.ActionOptions{})
 			done <- err
 		}()
 		return done
@@ -149,7 +149,7 @@ func TestTrustOnARealPage(t *testing.T) {
 	})
 	t.Run("a loopback literal and localhost are app origins", func(t *testing.T) {
 		for _, url := range []string{"http://127.0.0.1:" + port + "/", "http://localhost:" + port + "/"} {
-			_, err := s.Act(ctx, agent, clickRequest(goTo(url)))
+			_, err := s.Act(ctx, agent, clickRequest(goTo(url)), browser.ActionOptions{})
 			require.NoError(t, err, url)
 			eventually(t, "the click on "+url, saved)
 		}

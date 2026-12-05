@@ -17,6 +17,10 @@ service WorkerSystemService {
   rpc GetWorkerSystemInfo(GetWorkerSystemInfoRequest) returns (GetWorkerSystemInfoResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
+  // Probes whether the Worker can run a browser without downloading one.
+  rpc GetBrowserAvailability(GetBrowserAvailabilityRequest) returns (GetBrowserAvailabilityResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
   rpc GetWorkerSkills(GetWorkerSkillsRequest) returns (GetWorkerSkillsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
@@ -74,11 +78,11 @@ message GetWorkerSystemInfoResponse {
   bool ssh_hosts_enabled = 6;
   // Whether an OpenSSH client executable was found on PATH at probe time.
   bool ssh_available = 7;
-  // Whether this Worker can run a browser, and with which executable.
-  BrowserAvailability browser = 8;
 }
 
-message BrowserAvailability {
+message GetBrowserAvailabilityRequest {}
+
+message GetBrowserAvailabilityResponse {
   // A browser was found, or this platform can download Chrome for Testing.
   bool available = 1;
   // The executable found at probe time; empty when the Worker would download one.

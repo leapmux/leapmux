@@ -71,7 +71,7 @@ export interface WorkerInfoStore {
   /**
    * Refresh via E2EE; honors {@link FRESH_TTL_MS} and the in-flight cache.
    * `force` skips the freshness check, for a user who asks the Worker again
-   * after changing it (a Browser tab's **Check again**). A forced call never
+   * after changing it. A forced call never
    * takes the answer of a fetch that started before it: it waits for that
    * fetch to settle, then asks again. Forced calls that wait together share
    * the one fetch that starts after them.
@@ -280,15 +280,6 @@ export function createWorkerInfoStore(): WorkerInfoStore {
           buildTime: resp.build?.buildTime ?? '',
           sshHostsEnabled: resp.sshHostsEnabled,
           sshAvailable: resp.sshAvailable,
-          // Absent with the section, so an unknown answer stays unknown.
-          ...(resp.browser
-            ? {
-                browserAvailable: resp.browser.available,
-                browserEnabled: resp.browser.enabled,
-                browserReason: resp.browser.reason,
-                browserInstallCommand: resp.browser.installCommand,
-              }
-            : {}),
           updatedAt: Date.now(),
         }
         setWorkerInfo(workerId, next)

@@ -54,7 +54,7 @@ func TestTrustAFrameOfAnotherSiteOnARealPage(t *testing.T) {
 	// reaches into the frame; it returns the ref of the frame's button.
 	load := func() string {
 		t.Helper()
-		_, err := s.Act(ctx, agent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: appURL}})
+		_, err := s.Act(ctx, agent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: appURL}}, browser.ActionOptions{})
 		require.NoError(t, err)
 		var ref string
 		eventually(t, "the frame's button", func() bool {
@@ -69,7 +69,7 @@ func TestTrustAFrameOfAnotherSiteOnARealPage(t *testing.T) {
 		t.Helper()
 		done := make(chan error, 1)
 		go func() {
-			_, err := s.Act(ctx, agent, req)
+			_, err := s.Act(ctx, agent, req, browser.ActionOptions{})
 			done <- err
 		}()
 		select {
@@ -96,7 +96,7 @@ func TestTrustAFrameOfAnotherSiteOnARealPage(t *testing.T) {
 	payRef := load()
 	saveRef := findRef(t, ctx, s, "button", "Save")
 	require.NotEmpty(t, saveRef)
-	_, err = s.Act(ctx, agent, clickRequest(saveRef))
+	_, err = s.Act(ctx, agent, clickRequest(saveRef), browser.ActionOptions{})
 	require.NoError(t, err, "a click in the app's own document runs at once")
 	eventually(t, "the app's click", func() bool { return findRef(t, ctx, s, "button", "Saved") != "" })
 	assert.Empty(t, announced, "the app's own document asks nobody")
@@ -126,7 +126,7 @@ func TestTrustAFrameOfAnotherSiteOnARealPage(t *testing.T) {
 	cardRef := findRef(t, ctx, s, "textbox", "Card")
 	require.NotEmpty(t, cardRef)
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	_, err = s.Act(ctx, browser.Actor{User: true}, clickRequest(cardRef))
+	_, err = s.Act(ctx, browser.Actor{User: true}, clickRequest(cardRef), browser.ActionOptions{})
 	require.NoError(t, err, "a user's click is never gated")
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 	press := &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Press{Press: &leapmuxv1.BrowserPressAction{Keys: "a"}}}
@@ -169,7 +169,7 @@ func TestTrustASrcdocFrameOnARealPageTakesItsMakersSite(t *testing.T) {
 	// button.
 	load := func(url string) {
 		t.Helper()
-		_, err := s.Act(ctx, agent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: url}})
+		_, err := s.Act(ctx, agent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: url}}, browser.ActionOptions{})
 		require.NoError(t, err)
 		eventually(t, "the srcdoc frame's button", func() bool { return findRef(t, ctx, s, "button", "Inner") != "" })
 	}
@@ -179,7 +179,7 @@ func TestTrustASrcdocFrameOnARealPageTakesItsMakersSite(t *testing.T) {
 		t.Helper()
 		done := make(chan error, 1)
 		go func() {
-			_, err := s.Act(ctx, agent, inner)
+			_, err := s.Act(ctx, agent, inner, browser.ActionOptions{})
 			done <- err
 		}()
 		select {

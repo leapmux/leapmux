@@ -59,13 +59,13 @@ func TestWindowGuardsARealWindow(t *testing.T) {
 	}
 	clicks := func(actor browser.Actor) string {
 		t.Helper()
-		resp, err := s.Act(ctx, actor, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: "window.clicks"}}})
+		resp, err := s.Act(ctx, actor, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: "window.clicks"}}}, browser.ActionOptions{})
 		require.NoError(t, err)
 		return resp.GetEvalJson()
 	}
 	act := func(actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest) {
 		t.Helper()
-		_, err := s.Act(ctx, actor, req)
+		_, err := s.Act(ctx, actor, req, browser.ActionOptions{})
 		require.NoError(t, err)
 	}
 	button := &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Selector{Selector: "#b"}}
@@ -83,7 +83,7 @@ func TestWindowGuardsARealWindow(t *testing.T) {
 	act(agent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Type{Type: &leapmuxv1.BrowserTypeAction{
 		Locator: &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Selector{Selector: "#i"}}, Text: "abc",
 	}}})
-	resp, err := s.Act(ctx, agent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: "document.getElementById('i').value"}}})
+	resp, err := s.Act(ctx, agent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: "document.getElementById('i').value"}}}, browser.ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, `"abc"`, resp.GetEvalJson())
 	assert.True(t, browser.IgnoresInputForTest(s), "the guard holds again after the agent's input")
@@ -157,7 +157,7 @@ func TestWindowPresentsTheFirstStaticFrame(t *testing.T) {
 	cancelFirstFrame()
 	_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{
 		Eval: &leapmuxv1.BrowserEvalAction{Expression: "document.body.style.backgroundColor = 'rgb(235, 220, 193)'"},
-	}})
+	}}, browser.ActionOptions{})
 	require.NoError(t, err)
 	for {
 		if frame := next(ctx); !bytes.Equal(frame.GetJpeg(), first.GetJpeg()) {

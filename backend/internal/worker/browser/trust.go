@@ -429,7 +429,7 @@ func (s *Session) awaitApproval(ctx context.Context, actor Actor, kind leapmuxv1
 		s.mu.Unlock()
 		return err
 	}
-	if !s.agentMayUseLocked(actor.AgentTabID) {
+	if !actor.UsesAccountTabs() && !s.agentMayUseLocked(actor.AgentTabID) {
 		s.mu.Unlock()
 		return &RefusedError{Message: msgOtherAgent}
 	}
@@ -437,7 +437,7 @@ func (s *Session) awaitApproval(ctx context.Context, actor Actor, kind leapmuxv1
 		s.mu.Unlock()
 		return nil
 	}
-	if requireControl && s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
+	if requireControl && !actor.UsesAccountTabs() && s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
 		// A write needs agent control even before it waits for approval.
 		s.mu.Unlock()
 		return &RefusedError{Message: msgUserTookControl}

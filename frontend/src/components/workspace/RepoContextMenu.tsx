@@ -8,7 +8,7 @@ import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger
 import { NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
-import { workerInfoStore } from '~/stores/workerInfo.store'
+import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
 import { RepositoryTargetMenu } from './RepositoryTargetMenu'
 
@@ -82,7 +82,7 @@ const CheckoutActions: Component<{
               onNewTerminalAdvanced={() => actions().onNewTerminalAdvanced()}
               onNewBrowser={() => actions().onNewBrowser()}
               browserInfo={menuOpen()
-                ? workerInfoStore.workerInfo(props.checkout.workerId) ?? undefined
+                ? workerBrowserInfoStore.browserInfo(props.checkout.workerId)
                 : undefined}
             />
             <hr />

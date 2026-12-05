@@ -361,7 +361,7 @@ func TestSessionAdoptsPopupsUpToTheLimit(t *testing.T) {
 	// the entry itself. Each read returns only the entries after the last one.
 	var entries []*leapmuxv1.BrowserConsoleEntry
 	eventually(t, "the extra popup to close with an error", func() bool {
-		console, err := s.Console("p1", UserCaller, &leapmuxv1.BrowserConsoleQuery{})
+		console, _, err := s.Console("p1", UserCaller, &leapmuxv1.BrowserConsoleQuery{})
 		require.NoError(t, err)
 		entries = append(entries, console.GetEntries()...)
 		return len(entries) > 0
@@ -459,7 +459,7 @@ func TestSessionReopensTheLastPageWhenItCrashes(t *testing.T) {
 		}
 		return false
 	})
-	_, err := s.Console("", UserCaller, &leapmuxv1.BrowserConsoleQuery{})
+	_, _, err := s.Console("", UserCaller, &leapmuxv1.BrowserConsoleQuery{})
 	require.NoError(t, err, "a call acts on the reopened page")
 }
 
@@ -511,13 +511,13 @@ func TestSessionDoesNotReopenAPageThatWentAwayBeforeItLoaded(t *testing.T) {
 	require.NoError(t, s.EnsureOpen(t.Context()), "the session is still open")
 
 	// Another action has no page to act on.
-	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: stored}})
+	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: stored}}, ActionOptions{})
 	require.ErrorAs(t, err, &notFound)
 	assert.Equal(t, msgNoPage, notFound.Message)
 
 	// A new page leaves the empty state, and its message.
 	release()
-	resp, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW}}})
+	resp, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "p3", resp.GetTarget().GetPageId())
 	assert.Equal(t, []string{"p3"}, resp.GetEffects().GetOpenedPageIds())
@@ -771,11 +771,11 @@ func TestSessionConsoleQueries(t *testing.T) {
 	f.server.emit(p1.sessionID, "Runtime.exceptionThrown", map[string]any{"timestamp": 2, "exceptionDetails": map[string]any{"exceptionId": 1, "text": "Uncaught", "lineNumber": 4, "columnNumber": 0, "url": "https://example.com/app.js", "exception": map[string]any{"type": "object", "description": "Error: boom"}}})
 	f.server.emit(p1.sessionID, "Log.entryAdded", map[string]any{"entry": map[string]any{"source": "network", "level": "warning", "text": "slow", "timestamp": 3}})
 	eventually(t, "three entries", func() bool {
-		res, err := s.Console("", "probe", &leapmuxv1.BrowserConsoleQuery{IncludeRead: true})
+		res, _, err := s.Console("", "probe", &leapmuxv1.BrowserConsoleQuery{IncludeRead: true})
 		return err == nil && len(res.GetEntries()) == 3
 	})
 
-	user, err := s.Console("", UserCaller, &leapmuxv1.BrowserConsoleQuery{})
+	user, _, err := s.Console("", UserCaller, &leapmuxv1.BrowserConsoleQuery{})
 	require.NoError(t, err)
 	require.Len(t, user.GetEntries(), 3)
 	assert.Equal(t, "hello 42", user.GetEntries()[0].GetText())
@@ -783,26 +783,26 @@ func TestSessionConsoleQueries(t *testing.T) {
 	assert.Equal(t, int32(5), user.GetEntries()[1].GetLine(), "CDP lines are 0-based; the entry's are 1-based")
 	assert.Equal(t, []uint64{1, 2, 3}, []uint64{user.GetEntries()[0].GetSeq(), user.GetEntries()[1].GetSeq(), user.GetEntries()[2].GetSeq()})
 
-	again, err := s.Console("", UserCaller, &leapmuxv1.BrowserConsoleQuery{})
+	again, _, err := s.Console("", UserCaller, &leapmuxv1.BrowserConsoleQuery{})
 	require.NoError(t, err)
 	assert.Empty(t, again.GetEntries(), "the user's cursor moved past what it read")
 
-	errorsOnly, err := s.Console("", "agent-tab", &leapmuxv1.BrowserConsoleQuery{MinLevel: leapmuxv1.BrowserConsoleLevel_BROWSER_CONSOLE_LEVEL_WARNING})
+	errorsOnly, _, err := s.Console("", "agent-tab", &leapmuxv1.BrowserConsoleQuery{MinLevel: leapmuxv1.BrowserConsoleLevel_BROWSER_CONSOLE_LEVEL_WARNING})
 	require.NoError(t, err)
 	require.Len(t, errorsOnly.GetEntries(), 2, "an agent's cursor is its own")
 	assert.Equal(t, "slow", errorsOnly.GetEntries()[1].GetText())
 
-	limited, err := s.Console("", "other-agent", &leapmuxv1.BrowserConsoleQuery{Limit: 1})
+	limited, _, err := s.Console("", "other-agent", &leapmuxv1.BrowserConsoleQuery{Limit: 1})
 	require.NoError(t, err)
 	assert.Len(t, limited.GetEntries(), 1)
 	assert.True(t, limited.GetTruncated())
 
 	for _, limit := range []int32{-1, maxConsoleLimit + 1} {
-		_, err := s.Console("", UserCaller, &leapmuxv1.BrowserConsoleQuery{Limit: limit})
+		_, _, err := s.Console("", UserCaller, &leapmuxv1.BrowserConsoleQuery{Limit: limit})
 		var argErr *ArgumentError
 		require.ErrorAs(t, err, &argErr, "limit %d", limit)
 	}
-	_, err = s.Console("p9", UserCaller, &leapmuxv1.BrowserConsoleQuery{})
+	_, _, err = s.Console("p9", UserCaller, &leapmuxv1.BrowserConsoleQuery{})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound)
 }
@@ -831,11 +831,11 @@ func TestSessionNetworkQueries(t *testing.T) {
 	f.server.emit(p1.sessionID, "Network.requestWillBeSent", requestEvent("r2", "https://example.com/missing", map[string]any{}))
 	f.server.emit(p1.sessionID, "Network.loadingFailed", map[string]any{"requestId": "r2", "timestamp": 11.0, "type": "Fetch", "errorText": "net::ERR_NAME_NOT_RESOLVED", "canceled": false})
 	eventually(t, "both requests to settle", func() bool {
-		res, err := s.NetworkList("", "probe", &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true, FailedOnly: true})
+		res, _, err := s.NetworkList("", "probe", &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true, FailedOnly: true})
 		return err == nil && len(res.GetEntries()) == 1
 	})
 
-	list, err := s.NetworkList("", "agent-tab", &leapmuxv1.BrowserNetworkListQuery{UrlContains: "/api"})
+	list, _, err := s.NetworkList("", "agent-tab", &leapmuxv1.BrowserNetworkListQuery{UrlContains: "/api"})
 	require.NoError(t, err)
 	require.Len(t, list.GetEntries(), 1)
 	entry := list.GetEntries()[0]
@@ -843,7 +843,7 @@ func TestSessionNetworkQueries(t *testing.T) {
 	assert.Equal(t, int64(750), entry.GetDurationMs())
 	assert.Equal(t, int64(10), entry.GetEncodedBytes())
 
-	got, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1", IncludeBodies: true, MaxBodyBytes: 4})
+	got, _, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1", IncludeBodies: true, MaxBodyBytes: 4})
 	require.NoError(t, err)
 	assert.False(t, got.GetWithheld())
 	assert.Equal(t, []*leapmuxv1.BrowserHeader{{Name: "Accept", Value: "application/json"}, {Name: "Cookie", Value: redactedValue}}, got.GetRequestHeaders())
@@ -851,18 +851,18 @@ func TestSessionNetworkQueries(t *testing.T) {
 	assert.Equal(t, []byte("0123"), got.GetResponseBody())
 	assert.True(t, got.GetBodyTruncated())
 
-	failed, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r2", IncludeBodies: true})
+	failed, _, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r2", IncludeBodies: true})
 	require.NoError(t, err)
 	assert.Equal(t, "net::ERR_NAME_NOT_RESOLVED", failed.GetEntry().GetFailure())
 	assert.Empty(t, failed.GetResponseBody(), "a failed request has no body to read")
 
-	_, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "nope"})
+	_, _, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "nope"})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound)
-	_, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{})
+	_, _, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{})
 	var argErr *ArgumentError
 	require.ErrorAs(t, err, &argErr)
-	_, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1", MaxBodyBytes: maxBodyBytes + 1})
+	_, _, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1", MaxBodyBytes: maxBodyBytes + 1})
 	require.ErrorAs(t, err, &argErr)
 }
 
@@ -876,12 +876,12 @@ func TestSessionWithholdsTheUsersRequestsFromAgents(t *testing.T) {
 	send := func(id string) {
 		f.server.emit(p1.sessionID, "Network.requestWillBeSent", requestEvent(id, "https://example.com/"+id, map[string]any{"X-Token": "abc"}))
 		eventually(t, "request "+id, func() bool {
-			_, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: id})
+			_, _, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: id})
 			return err == nil
 		})
 	}
 	withheld := func(id string) bool {
-		got, err := s.NetworkGet(t.Context(), "", "agent-tab", &leapmuxv1.BrowserNetworkGetQuery{RequestId: id, IncludeBodies: true})
+		got, _, err := s.NetworkGet(t.Context(), "", "agent-tab", &leapmuxv1.BrowserNetworkGetQuery{RequestId: id, IncludeBodies: true})
 		require.NoError(t, err)
 		if got.GetWithheld() {
 			assert.Equal(t, redactedValue, got.GetRequestHeaders()[0].GetValue(), "a withheld request redacts every header value")
@@ -896,7 +896,7 @@ func TestSessionWithholdsTheUsersRequestsFromAgents(t *testing.T) {
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 	send("user-1")
 	assert.True(t, withheld("user-1"))
-	user, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "user-1"})
+	user, _, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "user-1"})
 	require.NoError(t, err)
 	assert.False(t, user.GetWithheld(), "the user reads its own requests")
 	assert.Equal(t, "abc", user.GetRequestHeaders()[0].GetValue())
@@ -1424,7 +1424,7 @@ func TestSessionSharesLastPageSlotBetweenExplicitOpenAndPopup(t *testing.T) {
 	require.NoError(t, <-opened)
 	assert.Len(t, s.Pages(), MaxPages)
 	eventually(t, "the excess popup explanation", func() bool {
-		console, err := s.Console(p1.id, UserCaller, &leapmuxv1.BrowserConsoleQuery{})
+		console, _, err := s.Console(p1.id, UserCaller, &leapmuxv1.BrowserConsoleQuery{})
 		return err == nil && len(console.GetEntries()) == 1 && strings.Contains(console.GetEntries()[0].GetText(), "at most 16 pages")
 	})
 	assert.Equal(t, 1, f.server.called("Target.closeTarget"), "the new popup closes while the last slot is reserved")
@@ -1760,14 +1760,14 @@ func TestPopupKeepsItsOriginalSetupWhileTheUserAnswersADialog(t *testing.T) {
 		Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{
 			Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_SELECT, PageId: "p2",
 		}},
-	})
+	}, ActionOptions{})
 	require.NoError(t, err)
 	require.Equal(t, "Keep this popup?", s.State().GetDialog().GetMessage())
 	_, err = s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
 		Action: &leapmuxv1.ActOnBrowserRequest_Window{Window: &leapmuxv1.BrowserWindowAction{
 			Operation: leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW,
 		}},
-	})
+	}, ActionOptions{})
 	require.ErrorIs(t, err, errPagePreparing)
 	assert.True(t, s.popupPreparing("popup-with-confirm"), "raw CDP commands are refused during setup")
 
@@ -1777,7 +1777,7 @@ func TestPopupKeepsItsOriginalSetupWhileTheUserAnswersADialog(t *testing.T) {
 	})
 	_, err = s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
 		Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{Accept: true}},
-	})
+	}, ActionOptions{})
 	require.NoError(t, err)
 	eventually(t, "the answered dialog to clear", func() bool { return s.State().GetDialog() == nil })
 	var refused *RefusedError

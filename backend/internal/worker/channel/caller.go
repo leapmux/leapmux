@@ -9,6 +9,16 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
+// CallerOrigin describes the authenticated route of an inner RPC.
+type CallerOrigin uint8
+
+const (
+	CallerOriginUnknown CallerOrigin = iota
+	CallerOriginDirect
+	CallerOriginLocalIPC
+	CallerOriginRelay
+)
+
 // Caller is WHO made an inner RPC and WHAT they were granted, together.
 //
 // It replaces the bare userid.UserID that every handler used to take, and the
@@ -33,6 +43,8 @@ type Caller struct {
 	// Scopes is what the credential that opened this channel was granted, as
 	// the Hub announced it at the handshake.
 	Scopes authscope.ScopeSet
+	// Origin comes from the channel handshake or the local IPC server.
+	Origin CallerOrigin
 	// SourceTabID is the tab whose process made the call: the agent or
 	// terminal tab that the local IPC control token was minted for, or the tab
 	// that a sibling Worker states for a call that it relays from one of its
@@ -83,9 +95,9 @@ func (c Caller) withSource(source *leapmuxv1.CallSource) (Caller, error) {
 	return c, nil
 }
 
-// NewCaller pairs an identity with a grant.
+// NewCaller pairs a direct account identity with a grant.
 func NewCaller(userID userid.UserID, scopes authscope.ScopeSet) Caller {
-	return Caller{UserID: userID, Scopes: scopes}
+	return Caller{UserID: userID, Scopes: scopes, Origin: CallerOriginDirect}
 }
 
 // LocalAgentCaller builds an unscoped Caller for trusted owner contexts (such
@@ -93,7 +105,7 @@ func NewCaller(userID userid.UserID, scopes authscope.ScopeSet) Caller {
 // IPC from tab and quake-terminal processes uses LocalIPCCaller instead so
 // untrusted agent processes cannot reach SCOPE_WORKER_ADMIN procedures.
 func LocalAgentCaller(userID userid.UserID) Caller {
-	return Caller{UserID: userID, Scopes: authscope.UnscopedGrant()}
+	return NewCaller(userID, authscope.UnscopedGrant())
 }
 
 // LocalIPCCaller builds the Caller for requests arriving over the Worker's
@@ -102,7 +114,11 @@ func LocalAgentCaller(userID userid.UserID) Caller {
 // local IPC consistent with cross-Worker delegation and refusing
 // SCOPE_WORKER_ADMIN procedures (such as mutating SSH host management).
 func LocalIPCCaller(userID userid.UserID) Caller {
-	return Caller{UserID: userID, Scopes: authscope.DelegationCeiling()}
+	return Caller{UserID: userID, Scopes: authscope.DelegationCeiling(), Origin: CallerOriginLocalIPC}
+}
+
+func (c Caller) IsDirectAccount() bool {
+	return c.Origin == CallerOriginDirect
 }
 
 // Allows reports whether this caller's grant reaches one scope.

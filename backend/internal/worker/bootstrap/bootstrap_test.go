@@ -443,7 +443,7 @@ func TestWire_BuildsTheBrowserManagerFromTheBrowserSettings(t *testing.T) {
 		assert.True(t, w.Service.BrowserEnabled)
 		assert.NotNil(t, w.Service.BrowserEgress, "every browser egress path dials through the one dialer")
 		require.NotNil(t, w.Service.Browsers)
-		availability := w.Service.Browsers.Availability()
+		availability := w.Service.Browsers.Availability(t.Context())
 		assert.False(t, availability.Available)
 		assert.Contains(t, availability.Reason, absent, "the manager probes the executable of the settings")
 	})
@@ -460,7 +460,7 @@ func TestWire_BuildsTheBrowserManagerFromTheBrowserSettings(t *testing.T) {
 		})
 
 		require.NotNil(t, w.Service.Browsers)
-		availability := w.Service.Browsers.Availability()
+		availability := w.Service.Browsers.Availability(t.Context())
 		assert.False(t, availability.Available)
 		assert.Contains(t, availability.Reason, "--browser-download=false")
 		assert.Contains(t, availability.Reason, dataDir, "the manager looks for the pinned browser in the Worker's data directory")

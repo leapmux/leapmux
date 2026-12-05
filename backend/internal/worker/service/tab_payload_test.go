@@ -181,11 +181,11 @@ func TestTabPayload_RevokeRemovesAndEmits(t *testing.T) {
 	subscribed := make(chan struct{})
 	go func() {
 		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"),
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(subscribed)
 				return nil
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				got <- evt
 				return nil
 			})
@@ -271,7 +271,7 @@ func TestTabPayload_SnapshotAndSubscribe_RaceFreeBootstrap(t *testing.T) {
 	subscribed := make(chan struct{})
 	go func() {
 		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"),
-			func(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(_ context.Context, owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(subscribed)
 				snap, err := store.SnapshotForOwner(subCtx, owner)
 				if err != nil {
@@ -279,7 +279,7 @@ func TestTabPayload_SnapshotAndSubscribe_RaceFreeBootstrap(t *testing.T) {
 				}
 				return snap
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				got <- evt
 				return nil
 			})

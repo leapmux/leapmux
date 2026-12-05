@@ -546,6 +546,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, func() proto.Message {
 			return &leapmuxv1.GetWorkerSystemInfoRequest{}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, func() proto.Message {
+			return &leapmuxv1.GetBrowserAvailabilityRequest{}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure, leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure, func() proto.Message {
 			return &leapmuxv1.GetWorkerSkillsRequest{Targets: []string{"agents"}}
 		}},

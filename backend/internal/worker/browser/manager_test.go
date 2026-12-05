@@ -646,7 +646,7 @@ func TestManagerRefusesABrowserThatCannotDiscoverTargets(t *testing.T) {
 func TestManagerAvailabilityReportsTheExplicitExecutable(t *testing.T) {
 	t.Parallel()
 	f := newManagerFixture(t, fakeBehavior{}, nil, nil)
-	availability := f.m.Availability()
+	availability := f.m.Availability(t.Context())
 	assert.True(t, availability.Available, availability.Reason)
 	assert.Equal(t, testBinary(t), availability.Executable)
 	assert.Equal(t, "158.0.0.1", availability.Version, "the version comes from --version")
@@ -655,7 +655,7 @@ func TestManagerAvailabilityReportsTheExplicitExecutable(t *testing.T) {
 
 	missing := NewManager(ManagerConfig{Locate: LocateConfig{ExplicitPath: filepath.Join(t.TempDir(), "absent"), DataDir: t.TempDir()}})
 	t.Cleanup(func() { missing.Shutdown(time.Second) })
-	availability = missing.Availability()
+	availability = missing.Availability(t.Context())
 	assert.False(t, availability.Available)
 	assert.Contains(t, availability.Reason, "does not exist")
 }

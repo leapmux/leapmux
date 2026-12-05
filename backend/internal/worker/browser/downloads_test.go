@@ -826,7 +826,7 @@ func TestFileChooserOfAPageThatIsNotActiveWaits(t *testing.T) {
 	chooser := c.s.State().GetFileChooser()
 	pageAction := func(op leapmuxv1.BrowserPageOperation, pageID string) {
 		t.Helper()
-		_, err := c.s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: op, PageId: pageID}}})
+		_, err := c.s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: op, PageId: pageID}}}, ActionOptions{})
 		require.NoError(t, err)
 	}
 	pageAction(leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW, "")

@@ -71,6 +71,7 @@ import { hasGoalSurface } from '~/stores/chatGoal'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitReassignTabsToTile } from '~/stores/tabOps'
+import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { warningText } from '~/styles/shared.css'
 import { createAgentInputQueueOperations } from './agentInputQueueOperations'
@@ -860,7 +861,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activateTile(tileId)
         openBrowser()
       },
-      ...optionalProp('browserInfo', workerInfoStore.workerInfo(workerId) ?? undefined),
+      ...optionalProp('browserInfo', workerBrowserInfoStore.browserInfo(workerId)),
       ...(providers !== undefined
         ? { availableProviders: providers }
         : {}),

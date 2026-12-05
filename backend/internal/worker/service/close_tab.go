@@ -237,7 +237,7 @@ func (svc *Service) closePayloadTabCommon(userID, tabID string, tabType leapmuxv
 
 // closePayloadTabWithLifetimeLock releases the lock after retirement and
 // its effects, before worktree cleanup. The RPC path takes the same lock
-// before it reads the stored kind and checks recording protection.
+// before it reads the stored kind and checks browser close permissions.
 func (svc *Service) closePayloadTabWithLifetimeLock(userID, tabID string, tabType leapmuxv1.TabType, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy, unlock func()) *leapmuxv1.CloseTabResponse {
 	// Read BEFORE the teardown, because the reap below needs the row's
 	// working_dir and the revoke deletes the row on the way out.

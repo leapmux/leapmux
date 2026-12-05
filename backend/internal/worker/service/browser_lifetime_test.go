@@ -43,12 +43,12 @@ func (m browserLifetimeManager) Session(ctx context.Context, key browser.Session
 
 type browserLifetimeSession struct {
 	browserSession
-	act          func(context.Context, browser.Actor, *leapmuxv1.ActOnBrowserRequest) (*leapmuxv1.ActOnBrowserResponse, error)
+	act          func(context.Context, browser.Actor, *leapmuxv1.ActOnBrowserRequest, browser.ActionOptions) (*leapmuxv1.ActOnBrowserResponse, error)
 	provideFiles func(context.Context, *leapmuxv1.ProvideBrowserFilesRequest) error
 }
 
-func (s browserLifetimeSession) Act(ctx context.Context, actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest) (*leapmuxv1.ActOnBrowserResponse, error) {
-	return s.act(ctx, actor, req)
+func (s browserLifetimeSession) Act(ctx context.Context, actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest, options browser.ActionOptions) (*leapmuxv1.ActOnBrowserResponse, error) {
+	return s.act(ctx, actor, req, options)
 }
 
 func (s browserLifetimeSession) ProvideFiles(ctx context.Context, req *leapmuxv1.ProvideBrowserFilesRequest) error {
@@ -166,13 +166,13 @@ func TestBrowserArchiveInvalidatesTheFirstWrite(t *testing.T) {
 	release := sync.OnceFunc(func() { close(resume) })
 	defer release()
 	svc.Browsers = browserLifetimeManager{fakeBrowserManager: fake, wrap: func(session browserSession) browserSession {
-		return browserLifetimeSession{browserSession: session, act: func(ctx context.Context, actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest) (*leapmuxv1.ActOnBrowserResponse, error) {
+		return browserLifetimeSession{browserSession: session, act: func(ctx context.Context, actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest, options browser.ActionOptions) (*leapmuxv1.ActOnBrowserResponse, error) {
 			close(entered)
 			<-resume
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			return session.Act(ctx, actor, req)
+			return session.Act(ctx, actor, req, options)
 		}}
 	}}
 	done := make(chan *testResponseWriter, 1)
@@ -191,7 +191,7 @@ func TestBrowserArchiveInvalidatesTheFirstWrite(t *testing.T) {
 	assert.Empty(t, fake.session(tabID).actions())
 }
 
-func TestBrowserCloseCannotCancelPendingCreationWhileTheUserRecords(t *testing.T) {
+func TestBrowserCloseCancelsPendingCreationAndStopsRecording(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
 	const tabID = "b-creating-recording"
@@ -215,13 +215,13 @@ func TestBrowserCloseCannotCancelPendingCreationWhileTheUserRecords(t *testing.T
 
 	closed := callBrowser(t, d, caller, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 		closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-	requireBrowserCode(t, closed, codes.FailedPrecondition, errUserRecordingBrowserTab)
+	requireNoRejection(t, closed)
 	row, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: tabID})
 	require.NoError(t, err)
-	assert.Equal(t, creationPending, row.State)
-	assert.False(t, row.CancelAction.Valid)
-	assert.True(t, session.UserIsRecording())
-	assert.Same(t, session, fake.session(tabID))
+	assert.Equal(t, creationCanceled, row.State)
+	assert.True(t, row.CancelAction.Valid)
+	assert.False(t, session.UserIsRecording())
+	assert.Nil(t, fake.session(tabID))
 }
 
 func TestBrowserUnbindingEndsAnOPENDelayedRead(t *testing.T) {
@@ -426,11 +426,11 @@ func TestBrowserOwnerCloseWaitsForTheUsersRecordingStart(t *testing.T) {
 	release := sync.OnceFunc(func() { close(resume) })
 	defer release()
 	svc.Browsers = browserLifetimeManager{fakeBrowserManager: fake, wrap: func(session browserSession) browserSession {
-		return browserLifetimeSession{browserSession: session, act: func(ctx context.Context, actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest) (*leapmuxv1.ActOnBrowserResponse, error) {
+		return browserLifetimeSession{browserSession: session, act: func(ctx context.Context, actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest, options browser.ActionOptions) (*leapmuxv1.ActOnBrowserResponse, error) {
 			close(recording)
 			<-resume
 			fake.session(tabID).setUserRecording(true)
-			return session.Act(ctx, actor, req)
+			return session.Act(ctx, actor, req, options)
 		}}
 	}}
 	started := make(chan *testResponseWriter, 1)
@@ -455,10 +455,9 @@ func TestBrowserOwnerCloseWaitsForTheUsersRecordingStart(t *testing.T) {
 	if answer == nil {
 		answer = <-closed
 	}
-	requireBrowserCode(t, answer, codes.FailedPrecondition, errUserRecordingBrowserTab)
-	requireBrowserAllowed(t, recordingResponse, "the owner cannot interrupt the user starting a recording")
-	require.NotNil(t, fake.session(tabID))
-	assert.True(t, fake.session(tabID).UserIsRecording())
+	requireBrowserAllowed(t, answer, "the owner closes the tab after recording starts")
+	requireBrowserAllowed(t, recordingResponse, "the recording started before the close")
+	assert.Nil(t, fake.session(tabID))
 }
 
 func TestBrowserPendingCloseRefusesRecordingBeforeItRetiresTheTab(t *testing.T) {
@@ -524,4 +523,76 @@ func TestBrowserDiscoveryRefusesAnObsoleteBindingRow(t *testing.T) {
 		&leapmuxv1.BindBrowserTabRequest{TabId: tabID}), "the user removes the binding")
 	session.navigate("http://localhost:5173/after-unbind", nil)
 	assert.Nil(t, svc.discoverBrowserTab(t.Context(), caller, browserActor(caller), stored))
+}
+
+type switchingBrowserInspection struct {
+	browserSession
+	switchPage func()
+}
+
+func (s switchingBrowserInspection) Snapshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserSnapshotQuery) (*leapmuxv1.BrowserSnapshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+	result, target, err := s.browserSession.Snapshot(ctx, pageID, q)
+	s.switchPage()
+	return result, target, err
+}
+
+func TestBrowserInspectionReportsThePageItRead(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	const tabID = "b-inspected-page"
+	registerStoredBrowserTab(t, svc, tabID, "")
+	svc.Browsers = browserLifetimeManager{fakeBrowserManager: fake, wrap: func(session browserSession) browserSession {
+		return switchingBrowserInspection{browserSession: session, switchPage: func() {
+			s := fake.session(tabID)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.state.Pages = append(s.state.Pages, &leapmuxv1.BrowserPage{PageId: "p2", Title: "Other page"})
+			s.state.ActivePageId = "p2"
+		}}
+	}}
+	method := leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure
+	w := callBrowser(t, d, browserUserCaller(), method, browserRequest(method, tabID))
+	requireNoRejection(t, w)
+	var resp leapmuxv1.InspectBrowserResponse
+	require.NoError(t, proto.Unmarshal(w.responsesSnapshot()[0].GetPayload(), &resp))
+	require.NotNil(t, resp.GetSnapshot())
+	assert.Equal(t, "p1", resp.GetTarget().GetPageId())
+	assert.Equal(t, "p2", fake.session(tabID).State().GetActivePageId())
+}
+
+func TestBrowserUploadKeepsABatchOnlyIfItMayHaveReachedChromium(t *testing.T) {
+	t.Parallel()
+	for _, dispatched := range []bool{false, true} {
+		t.Run(map[bool]string{false: "refused before dispatch", true: "response canceled after dispatch"}[dispatched], func(t *testing.T) {
+			t.Parallel()
+			svc, d, fake := setupBrowserService(t)
+			svc.DataDir = t.TempDir()
+			wd := seedUploadingAgent(t, svc, "agent-tab")
+			file := writeUploadFile(t, filepath.Join(wd, "sample.txt"), "sample")
+			const tabID = "b-upload-rejected"
+			registerStoredBrowserTab(t, svc, tabID, "agent-tab")
+			var copyPath string
+			svc.Browsers = browserLifetimeManager{fakeBrowserManager: fake, wrap: func(session browserSession) browserSession {
+				return browserLifetimeSession{browserSession: session, act: func(_ context.Context, _ browser.Actor, request *leapmuxv1.ActOnBrowserRequest, options browser.ActionOptions) (*leapmuxv1.ActOnBrowserResponse, error) {
+					copyPath = request.GetUpload().GetPaths()[0]
+					assert.FileExists(t, copyPath)
+					if dispatched {
+						options.BeforeUploadDispatch()
+						return nil, context.Canceled
+					}
+					return nil, &browser.ActionError{Message: "the file input is disabled"}
+				}}
+			}}
+			w := actUpload(t, d, "agent-tab", tabID, file)
+			if dispatched {
+				requireBrowserCode(t, w, codes.Canceled, "context canceled")
+				assert.FileExists(t, copyPath)
+			} else {
+				requireBrowserCode(t, w, codes.Aborted, "the file input is disabled")
+				batches, err := os.ReadDir(filepath.Join(svc.DataDir, "browser", "uploads", tabID, "agent"))
+				require.NoError(t, err)
+				assert.Empty(t, batches)
+			}
+		})
+	}
 }

@@ -1238,17 +1238,17 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 			defer release()
 			defer cancel()
-			_ = svc.PrivateEvents.SnapshotAndSubscribe(
+			err := svc.PrivateEvents.SnapshotAndSubscribe(
 				ctx,
 				caller.UserID,
-				func(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+				func(ctx context.Context, owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					// Use the cancellable stream ctx, not bgCtx: a client cancel
 					// frame during a slow/large snapshot must retire the stream
 					// rather than wait for a SQLite lock, a wait with no
 					// practical limit (`sqlitedb.Open`).
 					return svc.privateEventsSnapshot(ctx, owner)
 				},
-				func(evt *leapmuxv1.WorkerPrivateEvent) error {
+				func(ctx context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					// Per-EVENT-KIND gates, mirroring the partition WatchEvents
 					// applies: this bus multiplexes agent and terminal tab
 					// renames beside the tab-payload events, and a rename's title
@@ -1269,9 +1269,12 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					if err != nil {
 						return err
 					}
-					return sender.SendStream(&leapmuxv1.InnerStreamMessage{Payload: data})
+					return sendStreamWhileActive(ctx, sender, &leapmuxv1.InnerStreamMessage{Payload: data})
 				},
 			)
+			if errors.Is(err, errPrivateEventsOverflow) {
+				_ = sendStreamWhileActive(parent, sender, &leapmuxv1.InnerStreamMessage{End: true})
+			}
 		})
 
 	// RegisterTabPayload writes the (tab_id -> payload) registry row. The

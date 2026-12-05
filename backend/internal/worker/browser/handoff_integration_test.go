@@ -75,12 +75,12 @@ func (l *loginHarness) ref(name string) string {
 }
 
 func (l *loginHarness) act(actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest) error {
-	_, err := l.s.Act(l.ctx, actor, req)
+	_, err := l.s.Act(l.ctx, actor, req, browser.ActionOptions{})
 	return err
 }
 
 func (l *loginHarness) read(actor browser.Actor, ref string, field leapmuxv1.BrowserReadField, attribute string) (string, error) {
-	res, err := l.s.Read(l.ctx, actor, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: field, Attribute: attribute})
+	res, _, err := l.s.Read(l.ctx, actor, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: field, Attribute: attribute})
 	return res.GetValue(), err
 }
 
@@ -200,7 +200,7 @@ func TestPasswordGuardOnARealPage(t *testing.T) {
 		l.asUser(func() {
 			require.NoError(t, l.act(l.user, fillRequest(refLocator(l.ref("New password")), "s3cret")))
 		})
-		snap, err := l.s.Snapshot(l.ctx, "", &leapmuxv1.BrowserSnapshotQuery{})
+		snap, _, err := l.s.Snapshot(l.ctx, "", &leapmuxv1.BrowserSnapshotQuery{})
 		require.NoError(t, err)
 		assert.NotContains(t, snap.GetText(), "s3cret", "a snapshot never shows a password value")
 		for name, password := range map[string]bool{"User": false, "Password": true, "New password": true, "Current": true, "Controlled": true} {
@@ -236,7 +236,7 @@ func TestHandoffOnARealPage(t *testing.T) {
 	// test waits for the request itself.
 	var login *leapmuxv1.BrowserNetworkEntry
 	eventually(t, "the sign-in request", func() bool {
-		list, err := l.s.NetworkList("", browser.UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true, UrlContains: "/login"})
+		list, _, err := l.s.NetworkList("", browser.UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true, UrlContains: "/login"})
 		require.NoError(t, err)
 		for _, entry := range list.GetEntries() {
 			if entry.GetStatus() == 200 {
@@ -251,7 +251,7 @@ func TestHandoffOnARealPage(t *testing.T) {
 
 	agentKey := l.agent.CallerKey()
 	query := &leapmuxv1.BrowserNetworkGetQuery{RequestId: login.GetRequestId(), IncludeBodies: true}
-	got, err := l.s.NetworkGet(l.ctx, "", agentKey, query)
+	got, _, err := l.s.NetworkGet(l.ctx, "", agentKey, query)
 	require.NoError(t, err)
 	assert.True(t, got.GetWithheld(), "the user's sign-in stays the user's")
 	assert.Empty(t, got.GetRequestBody())
@@ -259,7 +259,7 @@ func TestHandoffOnARealPage(t *testing.T) {
 	for _, header := range got.GetRequestHeaders() {
 		assert.Equal(t, "[redacted]", header.GetValue(), header.GetName())
 	}
-	mine, err := l.s.NetworkGet(l.ctx, "", browser.UserCaller, query)
+	mine, _, err := l.s.NetworkGet(l.ctx, "", browser.UserCaller, query)
 	require.NoError(t, err)
 	assert.False(t, mine.GetWithheld())
 	assert.Contains(t, string(mine.GetRequestBody()), "hunter2", "the user reads the body")

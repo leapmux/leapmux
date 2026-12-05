@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { WorkerBrowserInfo } from '~/lib/workerInfoCache'
+import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import Globe from 'lucide-solid/icons/globe'
 import { For, Show } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
@@ -37,8 +37,7 @@ export interface NewTabMenuItemsProps {
    */
   onNewBrowser: () => void
   /**
-   * What the target Worker's system info says about browsers, from
-   * `workerInfoStore`. The Browser item is disabled when it reports that the
+   * The target Worker's browser availability. The Browser item is disabled when it reports that the
    * Worker cannot run one, or that `--browser-enabled` turns them off. Absent
    * while the info has not arrived, which leaves the item enabled: the tab
    * itself then states the Worker's answer.
@@ -65,7 +64,7 @@ export interface NewTabMenuItemsProps {
 
 /**
  * Why a Worker cannot open a Browser tab, or undefined when it can or when its
- * system info has not said.
+ * availability is unknown.
  *
  * `browserEnabled` false wins: the Worker's owner turned Browser tabs off, so
  * whether a browser could run there is moot.

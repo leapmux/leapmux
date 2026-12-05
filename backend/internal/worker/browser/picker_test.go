@@ -158,7 +158,7 @@ func TestPickerCancelsTheAgentsActionInFlight(t *testing.T) {
 	})
 	acted := make(chan error, 1)
 	go func() {
-		_, err := s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, navigate("https://example.com/"))
+		_, err := s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, navigate("https://example.com/"), ActionOptions{})
 		acted <- err
 	}()
 	<-started
@@ -619,7 +619,7 @@ func TestAPickOfAMaximalElementFitsItsShareOfAReply(t *testing.T) {
 	tabID := strings.Repeat("t", tabcreation.MaxTabIDBytes)
 	s := f.session(tabID, "")
 	f.open(s)
-	_, err := s.Act(t.Context(), Actor{User: true}, navigate("http://localhost:3000/?q="+huge))
+	_, err := s.Act(t.Context(), Actor{User: true}, navigate("http://localhost:3000/?q="+huge), ActionOptions{})
 	require.NoError(t, err)
 	p := pageOf(t, s, "")
 	for range consoleRingSize {
@@ -1045,7 +1045,7 @@ func TestPickCropCountsDevicePixels(t *testing.T) {
 	box := &leapmuxv1.BrowserRect{Width: 1000, Height: 1000}
 	require.NotNil(t, p.cropPNG(t.Context(), box))
 
-	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 800, Height: 600, DeviceScaleFactor: 2}}})
+	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 800, Height: 600, DeviceScaleFactor: 2}}}, ActionOptions{})
 	require.NoError(t, err)
 	require.NotNil(t, p.cropPNG(t.Context(), box))
 	scales := captures.taken()
@@ -1258,7 +1258,7 @@ func newSourcePick(t *testing.T, workingDir, pageURL string) *sourcePick {
 	s, err := f.m.Session(t.Context(), SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-source", URL: AboutBlank, WorkingDir: workingDir})
 	require.NoError(t, err)
 	f.open(s)
-	_, err = s.Act(t.Context(), Actor{User: true}, navigate(pageURL))
+	_, err = s.Act(t.Context(), Actor{User: true}, navigate(pageURL), ActionOptions{})
 	require.NoError(t, err)
 	p := pageOf(t, s, "")
 	eventually(t, "the page to commit", func() bool { return p.URL() == pageURL })
@@ -1445,7 +1445,7 @@ func TestPickSourceMapsAReact19StackFrameThroughTheScriptsSourceMap(t *testing.T
 	assert.True(t, proto.Equal(want, sp.pick(t, frame).GetSource()))
 	assert.Equal(t, 1, sp.f.server.called("Debugger.enable"), "the second pick reuses the decoded map")
 
-	_, err := sp.s.Act(t.Context(), Actor{User: true}, navigate("http://localhost:5173/"))
+	_, err := sp.s.Act(t.Context(), Actor{User: true}, navigate("http://localhost:5173/"), ActionOptions{})
 	require.NoError(t, err)
 	eventually(t, "the navigation to drop the maps", func() bool {
 		sp.s.sourceMaps.mu.Lock()

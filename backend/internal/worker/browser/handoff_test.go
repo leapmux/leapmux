@@ -52,7 +52,7 @@ func TestHandoffGivesControlToTheUser(t *testing.T) {
 	req := handoffRequest("  Sign in to the staging dashboard, then hand back.  ")
 	// The Worker sets the agent; a request cannot speak for another one.
 	req.GetHandoff().AgentId = "someone-else"
-	resp, err := f.s.Act(t.Context(), agent, req)
+	resp, err := f.s.Act(t.Context(), agent, req, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "tab-handoff", resp.GetTarget().GetTabId())
 
@@ -72,9 +72,9 @@ func TestHandoffGivesControlToTheUser(t *testing.T) {
 	assert.Zero(t, f.server.called("Target.createBrowserContext"), "a hand-off needs no open browser")
 
 	// Agents wait while the user controls.
-	_, err = f.s.Act(t.Context(), agent, navigate(AboutBlank))
+	_, err = f.s.Act(t.Context(), agent, navigate(AboutBlank), ActionOptions{})
 	requireActionRefused(t, err, msgUserControls)
-	_, err = f.s.Act(t.Context(), agent, handoffRequest("again"))
+	_, err = f.s.Act(t.Context(), agent, handoffRequest("again"), ActionOptions{})
 	requireActionRefused(t, err, msgUserControls)
 
 	// Taking control again keeps the request; the hand-back clears it and
@@ -94,20 +94,20 @@ func TestHandoffRefusals(t *testing.T) {
 	f := newHandoffFixture(t)
 	agent := Actor{AgentTabID: "agent-tab"}
 	for _, message := range []string{"", " \n\t", strings.Repeat("x", maxHandoffMessageBytes+1), "bad \xff byte"} {
-		_, err := f.s.Act(t.Context(), agent, handoffRequest(message))
+		_, err := f.s.Act(t.Context(), agent, handoffRequest(message), ActionOptions{})
 		var argErr *ArgumentError
 		require.ErrorAs(t, err, &argErr, "message %q", message)
 	}
-	_, err := f.s.Act(t.Context(), agent, handoffRequest(strings.Repeat("x", maxHandoffMessageBytes)))
+	_, err := f.s.Act(t.Context(), agent, handoffRequest(strings.Repeat("x", maxHandoffMessageBytes)), ActionOptions{})
 	require.NoError(t, err, "a message of the limit is taken")
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 
-	_, err = f.s.Act(t.Context(), Actor{AgentTabID: "other-agent"}, handoffRequest("Sign in"))
+	_, err = f.s.Act(t.Context(), Actor{AgentTabID: "other-agent"}, handoffRequest("Sign in"), ActionOptions{})
 	requireActionRefused(t, err, msgOtherAgent)
-	_, err = f.s.Act(t.Context(), Actor{User: true}, handoffRequest("Sign in"))
+	_, err = f.s.Act(t.Context(), Actor{User: true}, handoffRequest("Sign in"), ActionOptions{})
 	requireActionRefused(t, err, msgTakeControl)
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	_, err = f.s.Act(t.Context(), Actor{User: true}, handoffRequest("Sign in"))
+	_, err = f.s.Act(t.Context(), Actor{User: true}, handoffRequest("Sign in"), ActionOptions{})
 	var argErr *ArgumentError
 	require.ErrorAs(t, err, &argErr, "a user takes control; a user hands nothing off")
 	assert.Nil(t, f.s.State().GetHandoff())
@@ -119,7 +119,7 @@ func TestHandoffWithdrawsTheWaitingApprovals(t *testing.T) {
 	f.goTo("https://example.test/")
 	done := f.actAsync(t.Context(), f.agent, evalRequest("'waiting'", 0))
 	f.nextApproval()
-	_, err := f.s.Act(t.Context(), f.agent, handoffRequest("Sign in, then hand back."))
+	_, err := f.s.Act(t.Context(), f.agent, handoffRequest("Sign in, then hand back."), ActionOptions{})
 	require.NoError(t, err, "a hand-off does not wait for an approval")
 	requireActionRefused(t, f.result(done), msgUserTookControl)
 	assert.Empty(t, f.s.State().GetApprovals())
@@ -182,7 +182,7 @@ func TestHandoffEveryEndIsReportedOnce(t *testing.T) {
 		}
 	}
 
-	_, err := f.s.Act(t.Context(), agent, handoffRequest("Sign in"))
+	_, err := f.s.Act(t.Context(), agent, handoffRequest("Sign in"), ActionOptions{})
 	require.NoError(t, err)
 	first := <-f.announced
 	require.NotEmpty(t, first.id)
@@ -195,7 +195,7 @@ func TestHandoffEveryEndIsReportedOnce(t *testing.T) {
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 	assert.Empty(t, ended)
 
-	_, err = f.s.Act(t.Context(), agent, handoffRequest("Sign in again"))
+	_, err = f.s.Act(t.Context(), agent, handoffRequest("Sign in again"), ActionOptions{})
 	require.NoError(t, err)
 	second := <-f.announced
 	assert.NotEqual(t, first.id, second.id)
@@ -222,7 +222,7 @@ func TestHandoffAnEndBeforeItsAnnouncementIsReportedAfterIt(t *testing.T) {
 		}
 	})
 	f.s = f.session("tab-handoff", "agent-tab")
-	_, err := f.s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, handoffRequest("Sign in"))
+	_, err := f.s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, handoffRequest("Sign in"), ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"announced", "ended"}, order)
 	assert.Nil(t, f.s.State().GetHandoff())
@@ -234,7 +234,7 @@ func TestHandoffMeasuresTheMessageWithoutItsPadding(t *testing.T) {
 	t.Parallel()
 	f := newHandoffFixture(t)
 	message := strings.Repeat("x", maxHandoffMessageBytes)
-	_, err := f.s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, handoffRequest("\n \t"+message+" \n"))
+	_, err := f.s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, handoffRequest("\n \t"+message+" \n"), ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, message, f.s.State().GetHandoff().GetMessage())
 }
@@ -244,7 +244,7 @@ func TestHandoffOfAnOpenSessionTargetsItsActivePage(t *testing.T) {
 	t.Parallel()
 	f := newHandoffFixture(t)
 	f.open(f.s)
-	resp, err := f.s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, handoffRequest("Sign in"))
+	resp, err := f.s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, handoffRequest("Sign in"), ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "tab-handoff", resp.GetTarget().GetTabId())
 	assert.Equal(t, "p1", resp.GetTarget().GetPageId())
@@ -261,13 +261,13 @@ func TestHandoffThatWasNeverAnnouncedReportsNoEnd(t *testing.T) {
 	})
 	s := f.session("tab-quiet", "agent-tab")
 	agent := Actor{AgentTabID: "agent-tab"}
-	_, err := s.Act(t.Context(), agent, handoffRequest("Sign in"))
+	_, err := s.Act(t.Context(), agent, handoffRequest("Sign in"), ActionOptions{})
 	require.NoError(t, err)
 	require.NotNil(t, s.State().GetHandoff())
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 	assert.Nil(t, s.State().GetHandoff(), "the hand-back clears the hand-off")
 
-	_, err = s.Act(t.Context(), agent, handoffRequest("Sign in again"))
+	_, err = s.Act(t.Context(), agent, handoffRequest("Sign in again"), ActionOptions{})
 	require.NoError(t, err)
 	f.m.CloseSession(userid.MustNew("user-1"), "tab-quiet")
 	assert.Empty(t, ended)

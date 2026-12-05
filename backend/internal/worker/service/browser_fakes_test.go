@@ -91,6 +91,9 @@ func (f *fakeBrowserManager) CloseSession(userID userid.UserID, tabID string) {
 	defer f.mu.Unlock()
 	f.closed = append(f.closed, userID.String()+"/"+tabID)
 	f.rowGone = append(f.rowGone, gone)
+	if session := f.sessions[tabID]; session != nil {
+		session.setUserRecording(false)
+	}
 	delete(f.sessions, tabID)
 }
 
@@ -119,7 +122,7 @@ func (f *fakeBrowserManager) Hold(string) func() {
 	}
 }
 
-func (f *fakeBrowserManager) Availability() browser.Availability {
+func (f *fakeBrowserManager) Availability(context.Context) browser.Availability {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.availability != nil {
@@ -438,7 +441,7 @@ func (s *fakeBrowserSession) boundAgent() string {
 // Act applies Session.Act's controller rule, from which `record` and the
 // user's `window` are exempt; the ownership rule is the handler's, which a
 // test of the handler checks.
-func (s *fakeBrowserSession) Act(_ context.Context, actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest) (*leapmuxv1.ActOnBrowserResponse, error) {
+func (s *fakeBrowserSession) Act(_ context.Context, actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest, options browser.ActionOptions) (*leapmuxv1.ActOnBrowserResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := browser.CheckActionActor(actor, req); err != nil {
@@ -448,10 +451,13 @@ func (s *fakeBrowserSession) Act(_ context.Context, actor browser.Actor, req *le
 	_, window := req.GetAction().(*leapmuxv1.ActOnBrowserRequest_Window)
 	switch {
 	case record, window:
-	case actor.User && s.state.Controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT:
+	case actor.UsesAccountTabs() && s.state.Controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT:
 		return nil, &browser.RefusedError{Message: "take control first"}
-	case !actor.User && s.state.Controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER:
+	case !actor.UsesAccountTabs() && s.state.Controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER:
 		return nil, &browser.RefusedError{Message: "the user controls this browser tab; wait with `leapmux browser wait --agent-control`"}
+	}
+	if req.GetUpload() != nil && options.BeforeUploadDispatch != nil {
+		options.BeforeUploadDispatch()
 	}
 	s.acts = append(s.acts, req)
 	return &leapmuxv1.ActOnBrowserResponse{Target: &leapmuxv1.BrowserTargetInfo{TabId: s.key.TabID, PageId: "p1"}, Effects: &leapmuxv1.BrowserEffects{}}, nil
@@ -467,32 +473,32 @@ func (s *fakeBrowserSession) Wait(context.Context, *leapmuxv1.WaitForBrowserRequ
 	return &leapmuxv1.WaitForBrowserResponse{Met: true, Target: &leapmuxv1.BrowserTargetInfo{TabId: s.key.TabID}}, nil
 }
 
-func (s *fakeBrowserSession) Snapshot(context.Context, string, *leapmuxv1.BrowserSnapshotQuery) (*leapmuxv1.BrowserSnapshotResult, error) {
-	return &leapmuxv1.BrowserSnapshotResult{Text: "- page \"Fake page\"\n"}, nil
+func (s *fakeBrowserSession) Snapshot(_ context.Context, pageID string, _ *leapmuxv1.BrowserSnapshotQuery) (*leapmuxv1.BrowserSnapshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+	return &leapmuxv1.BrowserSnapshotResult{Text: "- page \"Fake page\"\n"}, targetInfo(s, pageID), nil
 }
 
-func (s *fakeBrowserSession) Find(context.Context, string, *leapmuxv1.BrowserFindQuery) (*leapmuxv1.BrowserFindResult, error) {
-	return &leapmuxv1.BrowserFindResult{}, nil
+func (s *fakeBrowserSession) Find(_ context.Context, pageID string, _ *leapmuxv1.BrowserFindQuery) (*leapmuxv1.BrowserFindResult, *leapmuxv1.BrowserTargetInfo, error) {
+	return &leapmuxv1.BrowserFindResult{}, targetInfo(s, pageID), nil
 }
 
-func (s *fakeBrowserSession) Screenshot(context.Context, string, *leapmuxv1.BrowserScreenshotQuery) (*leapmuxv1.BrowserScreenshotResult, error) {
-	return &leapmuxv1.BrowserScreenshotResult{MimeType: "image/png"}, nil
+func (s *fakeBrowserSession) Screenshot(_ context.Context, pageID string, _ *leapmuxv1.BrowserScreenshotQuery) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+	return &leapmuxv1.BrowserScreenshotResult{MimeType: "image/png"}, targetInfo(s, pageID), nil
 }
 
-func (s *fakeBrowserSession) Console(string, string, *leapmuxv1.BrowserConsoleQuery) (*leapmuxv1.BrowserConsoleResult, error) {
-	return &leapmuxv1.BrowserConsoleResult{}, nil
+func (s *fakeBrowserSession) Console(pageID string, _ string, _ *leapmuxv1.BrowserConsoleQuery) (*leapmuxv1.BrowserConsoleResult, *leapmuxv1.BrowserTargetInfo, error) {
+	return &leapmuxv1.BrowserConsoleResult{}, targetInfo(s, pageID), nil
 }
 
-func (s *fakeBrowserSession) NetworkList(string, string, *leapmuxv1.BrowserNetworkListQuery) (*leapmuxv1.BrowserNetworkListResult, error) {
-	return &leapmuxv1.BrowserNetworkListResult{}, nil
+func (s *fakeBrowserSession) NetworkList(pageID string, _ string, _ *leapmuxv1.BrowserNetworkListQuery) (*leapmuxv1.BrowserNetworkListResult, *leapmuxv1.BrowserTargetInfo, error) {
+	return &leapmuxv1.BrowserNetworkListResult{}, targetInfo(s, pageID), nil
 }
 
-func (s *fakeBrowserSession) NetworkGet(context.Context, string, string, *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, error) {
-	return &leapmuxv1.BrowserNetworkGetResult{}, nil
+func (s *fakeBrowserSession) NetworkGet(_ context.Context, pageID string, _ string, _ *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, *leapmuxv1.BrowserTargetInfo, error) {
+	return &leapmuxv1.BrowserNetworkGetResult{}, targetInfo(s, pageID), nil
 }
 
-func (s *fakeBrowserSession) Read(context.Context, browser.Actor, string, *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, error) {
-	return &leapmuxv1.BrowserReadResult{}, nil
+func (s *fakeBrowserSession) Read(_ context.Context, _ browser.Actor, pageID string, _ *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, *leapmuxv1.BrowserTargetInfo, error) {
+	return &leapmuxv1.BrowserReadResult{}, targetInfo(s, pageID), nil
 }
 
 type pickerCall struct {

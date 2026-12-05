@@ -35,7 +35,7 @@ type browserManager interface {
 	CloseSession(userID userid.UserID, tabID string)
 	SuspendSession(tabID string)
 	Hold(tabID string) (release func())
-	Availability() browser.Availability
+	Availability(context.Context) browser.Availability
 	// BrowserPIDs returns the PID of each running browser process: the shared
 	// browser's and each profile's. It is empty when none runs.
 	BrowserPIDs() []int
@@ -65,15 +65,15 @@ type browserSession interface {
 	Controller() leapmuxv1.BrowserController
 	SetController(controller leapmuxv1.BrowserController)
 	SetBoundAgent(agentID string)
-	Act(ctx context.Context, actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest) (*leapmuxv1.ActOnBrowserResponse, error)
+	Act(ctx context.Context, actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest, options browser.ActionOptions) (*leapmuxv1.ActOnBrowserResponse, error)
 	Wait(ctx context.Context, req *leapmuxv1.WaitForBrowserRequest) (*leapmuxv1.WaitForBrowserResponse, error)
-	Snapshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserSnapshotQuery) (*leapmuxv1.BrowserSnapshotResult, error)
-	Find(ctx context.Context, pageID string, q *leapmuxv1.BrowserFindQuery) (*leapmuxv1.BrowserFindResult, error)
-	Screenshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserScreenshotQuery) (*leapmuxv1.BrowserScreenshotResult, error)
-	Console(pageID, caller string, q *leapmuxv1.BrowserConsoleQuery) (*leapmuxv1.BrowserConsoleResult, error)
-	NetworkList(pageID, caller string, q *leapmuxv1.BrowserNetworkListQuery) (*leapmuxv1.BrowserNetworkListResult, error)
-	NetworkGet(ctx context.Context, pageID, caller string, q *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, error)
-	Read(ctx context.Context, actor browser.Actor, pageID string, q *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, error)
+	Snapshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserSnapshotQuery) (*leapmuxv1.BrowserSnapshotResult, *leapmuxv1.BrowserTargetInfo, error)
+	Find(ctx context.Context, pageID string, q *leapmuxv1.BrowserFindQuery) (*leapmuxv1.BrowserFindResult, *leapmuxv1.BrowserTargetInfo, error)
+	Screenshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserScreenshotQuery) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error)
+	Console(pageID, caller string, q *leapmuxv1.BrowserConsoleQuery) (*leapmuxv1.BrowserConsoleResult, *leapmuxv1.BrowserTargetInfo, error)
+	NetworkList(pageID, caller string, q *leapmuxv1.BrowserNetworkListQuery) (*leapmuxv1.BrowserNetworkListResult, *leapmuxv1.BrowserTargetInfo, error)
+	NetworkGet(ctx context.Context, pageID, caller string, q *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, *leapmuxv1.BrowserTargetInfo, error)
+	Read(ctx context.Context, actor browser.Actor, pageID string, q *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, *leapmuxv1.BrowserTargetInfo, error)
 	SetPicker(ctx context.Context, active bool, activationID string) error
 	Picks(caller string, q *leapmuxv1.BrowserPicksQuery) (*leapmuxv1.BrowserPicksResult, error)
 	SubscribePicks() (<-chan *leapmuxv1.BrowserPick, func())
@@ -82,10 +82,9 @@ type browserSession interface {
 	Activity(q *leapmuxv1.BrowserActivityQuery) (*leapmuxv1.BrowserActivityResult, error)
 	LogRefusal(actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest, err error)
 	// Recordings lists the tab's recordings, and ReadRecording reads one of
-	// them; UserIsRecording reports a recording that the user started.
+	// them.
 	Recordings(ctx context.Context) (*leapmuxv1.BrowserRecordingsResult, error)
 	ReadRecording(ctx context.Context, req *leapmuxv1.ReadBrowserRecordingRequest) (*leapmuxv1.ReadBrowserRecordingResponse, error)
-	UserIsRecording() bool
 	// Downloads lists the tab's downloads, and ReadDownload reads one;
 	// ProvideFiles answers the file chooser of the active page.
 	Downloads() *leapmuxv1.BrowserDownloadsResult
@@ -135,13 +134,15 @@ func (a managerAdapter) Registered(tabID string) (browserSession, bool) {
 func (a managerAdapter) CloseSession(userID userid.UserID, tabID string) {
 	a.m.CloseSession(userID, tabID)
 }
-func (a managerAdapter) SuspendSession(tabID string)        { a.m.SuspendSession(tabID) }
-func (a managerAdapter) Hold(tabID string) func()           { return a.m.Hold(tabID) }
-func (a managerAdapter) Availability() browser.Availability { return a.m.Availability() }
-func (a managerAdapter) BrowserPIDs() []int                 { return a.m.BrowserPIDs() }
-func (a managerAdapter) ListProfiles() ([]string, error)    { return a.m.ListProfiles() }
-func (a managerAdapter) CloseCDPEndpoints(reason string)    { a.m.CloseCDPEndpoints(reason) }
-func (a managerAdapter) Shutdown(budget time.Duration)      { a.m.Shutdown(budget) }
+func (a managerAdapter) SuspendSession(tabID string) { a.m.SuspendSession(tabID) }
+func (a managerAdapter) Hold(tabID string) func()    { return a.m.Hold(tabID) }
+func (a managerAdapter) Availability(ctx context.Context) browser.Availability {
+	return a.m.Availability(ctx)
+}
+func (a managerAdapter) BrowserPIDs() []int              { return a.m.BrowserPIDs() }
+func (a managerAdapter) ListProfiles() ([]string, error) { return a.m.ListProfiles() }
+func (a managerAdapter) CloseCDPEndpoints(reason string) { a.m.CloseCDPEndpoints(reason) }
+func (a managerAdapter) Shutdown(budget time.Duration)   { a.m.Shutdown(budget) }
 func (a managerAdapter) DeleteProfile(name string, inUse func() (bool, error)) error {
 	return a.m.DeleteProfile(name, inUse)
 }
@@ -215,12 +216,10 @@ func (svc *Service) browserTabClosed(userID userid.UserID, tabID string) {
 	}
 }
 
-// callerIsBrowserUser reports whether the caller is the user to every browser
-// rule: its grant allows SCOPE_BROWSER_CONTROL, which lies outside the
-// delegation ceiling, so no process in a tab or a quake terminal holds it.
-// Every other caller is an agent, which its SourceTabID identifies.
+// callerIsBrowserUser reports whether a direct account client may exercise
+// browser controls. Delegated grants cannot carry this scope.
 func callerIsBrowserUser(caller channel.Caller) bool {
-	return caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_CONTROL)
+	return caller.IsDirectAccount() && caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_CONTROL)
 }
 
 // agentIsBrowserTab reports whether an agent caller is the tab tabID. The
@@ -233,10 +232,6 @@ func agentIsBrowserTab(caller channel.Caller, tabID string) bool {
 // errForeignBrowserTab is the refusal of an agent's use of a BROWSER tab
 // that it neither owns nor is bound to.
 const errForeignBrowserTab = "this browser tab belongs to another agent"
-
-// errUserRecordingBrowserTab is the refusal of an agent's close of its own
-// BROWSER tab while a recording that the user started runs in it.
-const errUserRecordingBrowserTab = "the user is recording this browser tab"
 
 // browserStatus is the refusal of a browser rule, with the status code that
 // answers it.
@@ -278,7 +273,7 @@ func (svc *Service) authorizeBrowserPayload(caller channel.Caller, payload *leap
 	if browserPayload.GetBoundAgentId() != "" && !callerIsBrowserUser(caller) {
 		return browserRefusal(codes.PermissionDenied, "binding an agent needs the browser:control permission")
 	}
-	if !callerIsBrowserUser(caller) && caller.SourceTabID == "" {
+	if !callerIsBrowserUser(caller) && !caller.IsDirectAccount() && caller.SourceTabID == "" {
 		return browserRefusal(codes.FailedPrecondition, "open a browser tab from an agent or terminal tab, or as the user")
 	}
 	if browserPayload.GetTitle() != "" {
@@ -363,7 +358,7 @@ func (svc *Service) checkBrowserBinding(ctx context.Context, field, agentID stri
 func withBrowserOwner(caller channel.Caller, r *leapmuxv1.RegisterTabPayloadRequest) *leapmuxv1.RegisterTabPayloadRequest {
 	stamped := proto.CloneOf(r)
 	owner := ""
-	if !callerIsBrowserUser(caller) {
+	if !callerIsBrowserUser(caller) && !caller.IsDirectAccount() {
 		owner = caller.SourceTabID
 	}
 	stamped.GetPayload().GetBrowser().OwnerTabId = owner
@@ -383,9 +378,8 @@ func (svc *Service) refuseForeignBrowserClose(ctx context.Context, caller channe
 }
 
 // checkBrowserClose is refuseForeignBrowserClose's rule, for the close
-// inspections, which refuse a whole batch. An agent may close only a BROWSER
-// tab that it owns, and not while a recording that the user started runs in
-// it.
+// inspections, which refuse a whole batch. An agent may close only a browser
+// tab that it owns. Retirement stops the tab’s recording.
 func (svc *Service) checkBrowserClose(ctx context.Context, caller channel.Caller, tabID string) error {
 	owner, ok := userid.OwnerFilter(caller.UserID)
 	if !ok {
@@ -417,11 +411,6 @@ func (svc *Service) checkBrowserClose(ctx context.Context, caller channel.Caller
 	}
 	if !agentIsBrowserTab(caller, browserPayload.GetOwnerTabId()) {
 		return browserRefusal(codes.FailedPrecondition, errForeignBrowserTab)
-	}
-	if svc.Browsers != nil {
-		if session := svc.registeredBrowserSession(caller.UserID, tabID); session != nil && session.UserIsRecording() {
-			return browserRefusal(codes.FailedPrecondition, errUserRecordingBrowserTab)
-		}
 	}
 	return nil
 }

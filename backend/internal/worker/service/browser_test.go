@@ -416,6 +416,37 @@ func summaryIDs(tabs []*leapmuxv1.BrowserTabSummary) []string {
 	return ids
 }
 
+func TestDirectBrowserReadUsesItsScopeWithoutBrowserControl(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupBrowserService(t)
+	registerStoredBrowserTab(t, svc, "b-user", "")
+	caller := channel.NewCaller(userid.MustNew("user-1"), mustScopes("browser:read"))
+	require.Equal(t, []string{"b-user"}, summaryIDs(listBrowserTabs(t, d, caller)))
+	read := callBrowser(t, d, caller, leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure,
+		browserRequest(leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure, "b-user"))
+	requireNoRejection(t, read)
+	control := callBrowser(t, d, caller, leapmuxv1connect.WorkerBrowserServiceSetBrowserControlProcedure,
+		&leapmuxv1.SetBrowserControlRequest{TabId: "b-user"})
+	requireRejection(t, control, codes.PermissionDenied)
+}
+
+func TestDirectBrowserWriteCanDriveThePageWithoutWindowControl(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	const tabID = "b-user"
+	registerStoredBrowserTab(t, svc, tabID, "")
+	caller := channel.NewCaller(userid.MustNew("user-1"), mustScopes("browser:write"))
+	method := leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure
+	w := callBrowser(t, d, caller, method, browserRequest(method, tabID))
+	requireNoRejection(t, w)
+	w = callBrowser(t, d, caller, method, &leapmuxv1.ActOnBrowserRequest{
+		Target: &leapmuxv1.BrowserTarget{TabId: tabID},
+		Action: &leapmuxv1.ActOnBrowserRequest_Window{Window: &leapmuxv1.BrowserWindowAction{}},
+	})
+	requireRejection(t, w, codes.PermissionDenied)
+	assert.Len(t, fake.session(tabID).actions(), 1)
+}
+
 func TestBrowserListTabs(t *testing.T) {
 	t.Parallel()
 	svc, d, _ := setupBrowserService(t)
@@ -1514,16 +1545,16 @@ func TestCopyAgentUploadBatchRemovesItsCopiesOnFailure(t *testing.T) {
 	require.NoError(t, err)
 	other, err := copyAgentUploadBatch(root, staging, []checkedUpload{firstChecked})
 	require.NoError(t, err)
-	require.Len(t, other, 1)
+	require.Len(t, other.paths, 1)
 
 	require.NoError(t, os.Remove(second))
 	paths, err := copyAgentUploadBatch(root, staging, []checkedUpload{firstChecked, secondChecked})
 	require.ErrorContains(t, err, "cannot be read")
-	assert.Empty(t, paths)
+	assert.Empty(t, paths.paths)
 	batches, err := os.ReadDir(staging)
 	require.NoError(t, err)
 	assert.Len(t, batches, 1, "the failed batch leaves no partial copies")
-	assert.FileExists(t, other[0], "the previous batch keeps its copy")
+	assert.FileExists(t, other.paths[0], "the previous batch keeps its copy")
 }
 
 // The limit of one uploaded file is inclusive: a file of exactly

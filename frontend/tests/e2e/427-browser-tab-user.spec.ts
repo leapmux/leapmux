@@ -266,12 +266,15 @@ test.describe('a Browser tab that the user drives', () => {
     await waitForBrowserFrame(page, tabId, 0)
   })
 
-  test('closes, and the Worker drops the Browser tab', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+  test('closes a recording Browser tab and removes it from the Worker', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
     void authenticatedWorkspace
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const tabId = await openPage(page, testPages.url('form.html'))
     const listed = async () => (await browserCLI(cli, ['list']) as BrowserTabList).tabs.map(tab => tab.tab_id)
     expect(await listed()).toContain(tabId)
+    const record = browserPane(page, tabId).getByTestId('browser-record')
+    await record.click()
+    await expect(record).toHaveAttribute('aria-pressed', 'true')
 
     await tabById(page, tabId).getByTestId('tab-close').click()
     await expect(browserPane(page, tabId)).toHaveCount(0)

@@ -144,41 +144,29 @@ func TestBrowserProvideFilesNeedsTheUsersControl(t *testing.T) {
 	fake.mu.Unlock()
 }
 
-// An agent may not close its own tab while a recording that the user started
-// runs in it: through the inspections, and through a direct CloseTab that
-// states any kind, since the refusal reads the stored kind.
-func TestBrowserCloseIsRefusedWhileTheUserRecords(t *testing.T) {
+func TestBrowserCloseStopsAnActiveUserRecording(t *testing.T) {
 	t.Parallel()
-	svc, d, fake := setupBrowserService(t)
-	registerStoredBrowserTab(t, svc, "b-mine", "agent-tab")
-	session := openBrowserSession(t, d, fake, "b-mine")
-	session.setUserRecording(true)
-	agent := browserAgentCaller("agent-tab")
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_FILE} {
+		t.Run(kind.String(), func(t *testing.T) {
+			svc, d, fake := setupBrowserService(t)
+			const tabID = "b-mine"
+			registerStoredBrowserTab(t, svc, tabID, "agent-tab")
+			session := openBrowserSession(t, d, fake, tabID)
+			session.setUserRecording(true)
+			agent := browserAgentCaller("agent-tab")
+			tab := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: tabID}
+			inspect := callBrowser(t, d, agent, leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure, &leapmuxv1.InspectLastTabCloseRequest{Tab: tab})
+			requireNoRejection(t, inspect)
+			inspect = callBrowser(t, d, agent, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, &leapmuxv1.InspectTabsCloseRequest{Tabs: []*leapmuxv1.TabIdent{tab}})
+			requireNoRejection(t, inspect)
+			assert.True(t, session.UserIsRecording(), "inspection leaves recording active")
 
-	w := newTestWriter()
-	dispatchBrowserCaller(d, agent, leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure, &leapmuxv1.InspectLastTabCloseRequest{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: "b-mine"}}, w)
-	assert.Equal(t, errUserRecordingBrowserTab, requireRejection(t, w, codes.FailedPrecondition).message)
-	w = newTestWriter()
-	dispatchBrowserCaller(d, agent, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, &leapmuxv1.InspectTabsCloseRequest{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: "b-mine"}}}, w)
-	assert.Equal(t, errUserRecordingBrowserTab, requireRejection(t, w, codes.FailedPrecondition).message)
-	for _, tabType := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_FILE} {
-		w = newTestWriter()
-		dispatchBrowserCaller(d, agent, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-mine", tabType), w)
-		assert.Equal(t, errUserRecordingBrowserTab, requireRejection(t, w, codes.FailedPrecondition).message, "a close that states %s", tabType)
+			closed := callBrowser(t, d, agent, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tabID, kind))
+			requireNoRejection(t, closed)
+			assert.Nil(t, fake.session(tabID))
+			assert.False(t, session.UserIsRecording())
+			_, err := svc.TabPayloads.Get(t.Context(), "user-1", tabID)
+			require.ErrorIs(t, err, ErrTabPayloadNotFound)
+		})
 	}
-	_, err := svc.TabPayloads.Get(t.Context(), "user-1", "b-mine")
-	require.NoError(t, err, "a refused close keeps the tab")
-	closed, _ := fake.calls()
-	assert.Empty(t, closed)
-
-	// The user's own close is never refused for it.
-	w = newTestWriter()
-	dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure, &leapmuxv1.InspectLastTabCloseRequest{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: "b-mine"}}, w)
-	requireNoRejection(t, w)
-
-	// Once the recording stops, the owner closes its tab.
-	session.setUserRecording(false)
-	w = newTestWriter()
-	dispatchBrowserCaller(d, agent, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-mine", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-	requireNoRejection(t, w)
 }

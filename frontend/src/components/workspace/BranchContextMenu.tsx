@@ -14,7 +14,7 @@ import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { GitMode, gitModeMenuLabel } from '~/hooks/useGitModeState'
 import { escapeMarkdownProse, formatFileMention } from '~/lib/quoteUtils'
-import { workerInfoStore } from '~/stores/workerInfo.store'
+import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
 
@@ -192,7 +192,7 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
         onNewTerminalAdvanced={() => props.actions.onNewTerminalAdvanced()}
         onNewBrowser={() => props.actions.onNewBrowser()}
         browserInfo={menuOpen()
-          ? workerInfoStore.workerInfo(props.workerId) ?? undefined
+          ? workerBrowserInfoStore.browserInfo(props.workerId)
           : undefined}
       />
       {/* Repository commands use the checkout details already available to the menu.

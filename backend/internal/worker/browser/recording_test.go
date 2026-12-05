@@ -222,7 +222,7 @@ func TestRecordingStartStopRules(t *testing.T) {
 	s := f.session("tab-rules", "agent-tab")
 	f.open(s)
 	record := func(actor Actor, op leapmuxv1.BrowserRecordOperation) error {
-		_, err := s.Act(t.Context(), actor, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: op}}})
+		_, err := s.Act(t.Context(), actor, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: op}}}, ActionOptions{})
 		return err
 	}
 	start, stop := leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_START, leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_STOP
@@ -261,7 +261,7 @@ func TestRecordingKeepsTheScreencastAndAppendsItsFrames(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-cast", "")
 	f.open(s)
-	_, err := s.Act(t.Context(), userActor, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_START}}})
+	_, err := s.Act(t.Context(), userActor, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_START}}}, ActionOptions{})
 	require.NoError(t, err)
 	rec := currentRecording(s)
 	require.NotNil(t, rec)
@@ -273,7 +273,7 @@ func TestRecordingKeepsTheScreencastAndAppendsItsFrames(t *testing.T) {
 	}
 	eventuallyBrowser(t, "three recorded frames", func() bool { return frameCount(f.m.recorder, rec) == 3 })
 
-	_, err = s.Act(t.Context(), userActor, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_STOP}}})
+	_, err = s.Act(t.Context(), userActor, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_STOP}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Zero(t, holdCount(f.m), "the stop releases the hold")
 	eventuallyBrowser(t, "the screencast that ran only for the recording stops", func() bool { return f.server.called("Page.stopScreencast") >= 1 })

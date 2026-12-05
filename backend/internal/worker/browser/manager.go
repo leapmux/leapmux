@@ -285,8 +285,8 @@ func (m *Manager) sweep() {
 }
 
 // Availability reports what the Worker can run. It never downloads.
-func (m *Manager) Availability() Availability {
-	return Probe(m.cfg.Locate)
+func (m *Manager) Availability(ctx context.Context) Availability {
+	return Probe(ctx, m.cfg.Locate)
 }
 
 // BrowserPIDs returns the PID of each running browser process, the root of its
@@ -360,9 +360,8 @@ func (m *Manager) lookup(tabID string) *Session {
 	return m.sessions[tabID]
 }
 
-// CloseSession closes a tab's session and its browser context, and forgets
-// it; then it stops the tab's recording and deletes every recording of the
-// tab, whether or not a session was registered for it.
+// CloseSession stops capture and closes the browser context. It also
+// deletes the tab’s recordings, including when its session is already gone.
 func (m *Manager) CloseSession(_ userid.UserID, tabID string) {
 	m.mu.Lock()
 	s := m.sessions[tabID]

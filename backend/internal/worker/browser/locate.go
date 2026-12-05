@@ -87,7 +87,7 @@ func Locate(ctx context.Context, cfg LocateConfig) (Executable, error) {
 		if err != nil {
 			return Executable{}, err
 		}
-		if err := checkLibraries(exe.Path, false); err != nil {
+		if err := checkLibraries(ctx, exe.Path, false); err != nil {
 			return Executable{}, err
 		}
 		return exe, nil
@@ -111,22 +111,23 @@ func Locate(ctx context.Context, cfg LocateConfig) (Executable, error) {
 			return Executable{}, err
 		}
 	}
-	if err := checkLibraries(exe.Path, true); err != nil {
+	if err := checkLibraries(ctx, exe.Path, true); err != nil {
 		return Executable{}, err
 	}
 	return exe, nil
 }
 
 // Probe reports what Locate would use, and never downloads.
-func Probe(cfg LocateConfig) Availability {
+func Probe(ctx context.Context, cfg LocateConfig) Availability {
+	if err := ctx.Err(); err != nil {
+		return unavailable(err)
+	}
 	if cfg.ExplicitPath != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), versionTimeout)
-		defer cancel()
 		exe, err := explicitExecutable(ctx, cfg.ExplicitPath)
 		if err != nil {
 			return unavailable(err)
 		}
-		if err := checkLibraries(exe.Path, false); err != nil {
+		if err := checkLibraries(ctx, exe.Path, false); err != nil {
 			return unavailable(err)
 		}
 		return Availability{Available: true, Executable: exe.Path, Version: exe.Version}
@@ -143,7 +144,7 @@ func Probe(cfg LocateConfig) Availability {
 		// The Worker would download it at the first use.
 		return Availability{Available: true, Version: pin.Version}
 	}
-	if err := checkLibraries(exe.Path, true); err != nil {
+	if err := checkLibraries(ctx, exe.Path, true); err != nil {
 		return unavailable(err)
 	}
 	return Availability{Available: true, Executable: exe.Path, Version: exe.Version}

@@ -19,17 +19,17 @@ import (
 // for the tests.
 type libraryResolver struct {
 	// ldd returns the output of `ldd <exe>`.
-	ldd func(exe string) ([]byte, error)
+	ldd func(ctx context.Context, exe string) ([]byte, error)
 	// aptCachePolicy returns the output of `apt-cache policy <package>`.
-	aptCachePolicy func(pkg string) ([]byte, error)
+	aptCachePolicy func(ctx context.Context, pkg string) ([]byte, error)
 	// hasAptCache reports whether apt-cache exists.
 	hasAptCache func() bool
 }
 
 const libraryCommandTimeout = 10 * time.Second
 
-func runWithTimeout(name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), libraryCommandTimeout)
+func runWithTimeout(ctx context.Context, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, libraryCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(browserEnv(), "LC_ALL=C")
@@ -37,8 +37,10 @@ func runWithTimeout(name string, args ...string) ([]byte, error) {
 }
 
 var systemLibraries = libraryResolver{
-	ldd:            func(exe string) ([]byte, error) { return runWithTimeout("ldd", exe) },
-	aptCachePolicy: func(pkg string) ([]byte, error) { return runWithTimeout("apt-cache", "policy", pkg) },
+	ldd: func(ctx context.Context, exe string) ([]byte, error) { return runWithTimeout(ctx, "ldd", exe) },
+	aptCachePolicy: func(ctx context.Context, pkg string) ([]byte, error) {
+		return runWithTimeout(ctx, "apt-cache", "policy", pkg)
+	},
 	hasAptCache: func() bool {
 		_, err := exec.LookPath("apt-cache")
 		return err == nil
@@ -47,10 +49,12 @@ var systemLibraries = libraryResolver{
 
 // MissingLibraries returns each shared library that `ldd <exe>` reports as
 // "not found", in the order that ldd lists them.
-func MissingLibraries(exe string) []string { return systemLibraries.missing(exe) }
+func MissingLibraries(ctx context.Context, exe string) []string {
+	return systemLibraries.missing(ctx, exe)
+}
 
-func (r libraryResolver) missing(exe string) []string {
-	out, _ := r.ldd(exe)
+func (r libraryResolver) missing(ctx context.Context, exe string) []string {
+	out, _ := r.ldd(ctx, exe)
 	var missing []string
 	seen := map[string]bool{}
 	scanner := bufio.NewScanner(bytes.NewReader(out))
@@ -78,11 +82,11 @@ func CanResolveDebianPackages() bool { return systemLibraries.hasAptCache() }
 // that Ubuntu 24.04 and later use), whose `apt-cache policy` shows a
 // candidate. unresolved lists the entries with no candidate. ok is false when
 // apt-cache is absent or the executable has no deb.deps.
-func DebianPackages(exe string) (packages, unresolved []string, ok bool) {
-	return systemLibraries.debianPackages(exe)
+func DebianPackages(ctx context.Context, exe string) (packages, unresolved []string, ok bool) {
+	return systemLibraries.debianPackages(ctx, exe)
 }
 
-func (r libraryResolver) debianPackages(exe string) (packages, unresolved []string, ok bool) {
+func (r libraryResolver) debianPackages(ctx context.Context, exe string) (packages, unresolved []string, ok bool) {
 	if !r.hasAptCache() {
 		return nil, nil, false
 	}
@@ -107,7 +111,10 @@ func (r libraryResolver) debianPackages(exe string) (packages, unresolved []stri
 				continue
 			}
 			for _, candidate := range []string{name, name + "t64"} {
-				if r.hasCandidate(candidate) {
+				if ctx.Err() != nil {
+					return nil, nil, false
+				}
+				if r.hasCandidate(ctx, candidate) {
 					chosen = candidate
 					break
 				}
@@ -128,8 +135,8 @@ func (r libraryResolver) debianPackages(exe string) (packages, unresolved []stri
 	return packages, unresolved, true
 }
 
-func (r libraryResolver) hasCandidate(pkg string) bool {
-	out, err := r.aptCachePolicy(pkg)
+func (r libraryResolver) hasCandidate(ctx context.Context, pkg string) bool {
+	out, err := r.aptCachePolicy(ctx, pkg)
 	if err != nil {
 		return false
 	}
@@ -147,12 +154,15 @@ func (r libraryResolver) hasCandidate(pkg string) bool {
 // checkLibraries refuses an executable that lacks shared libraries, with a
 // message that lists them. For the managed Chrome for Testing, the message
 // also gives the command that installs them, when apt-cache can resolve it.
-func checkLibraries(exe string, managed bool) error {
-	return systemLibraries.check(exe, managed)
+func checkLibraries(ctx context.Context, exe string, managed bool) error {
+	return systemLibraries.check(ctx, exe, managed)
 }
 
-func (r libraryResolver) check(exe string, managed bool) error {
-	missing := r.missing(exe)
+func (r libraryResolver) check(ctx context.Context, exe string, managed bool) error {
+	missing := r.missing(ctx, exe)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if len(missing) == 0 {
 		return nil
 	}
@@ -170,7 +180,10 @@ func (r libraryResolver) check(exe string, managed bool) error {
 	if !managed {
 		return &UnavailableError{Reason: reason}
 	}
-	packages, unresolved, ok := r.debianPackages(exe)
+	packages, unresolved, ok := r.debianPackages(ctx, exe)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !ok || len(packages) == 0 {
 		return &UnavailableError{Reason: reason + " Install the dependencies of your distribution's Chromium package, or run a -browser image of LeapMux."}
 	}

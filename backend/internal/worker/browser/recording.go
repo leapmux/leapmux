@@ -492,6 +492,15 @@ func (r *recorder) evictLocked(rec *recording) {
 	r.removeLocked(rec)
 }
 
+// stopSession ends capture before the browser session releases its resources.
+func (r *recorder) stopSession(s *Session) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s.recording != nil {
+		r.stopLocked(s.recording, "")
+	}
+}
+
 // forgetTab stops a closed tab's recording and deletes every recording of
 // the tab, whether or not a session was registered for it.
 func (r *recorder) forgetTab(tabID string) {

@@ -154,18 +154,21 @@ func (w browserWatchSender) SendStream(msg *leapmuxv1.InnerStreamMessage) error 
 	if msg.GetEnd() {
 		return w.ResponseWriter.SendStream(msg)
 	}
-	err := w.ctx.Err()
-	if err == nil {
-		if scoped, ok := w.ResponseWriter.(interface {
-			SendStreamContext(context.Context, *leapmuxv1.InnerStreamMessage) error
-		}); ok {
-			err = scoped.SendStreamContext(w.ctx, msg)
-		} else {
-			err = w.ResponseWriter.SendStream(msg)
-		}
-	}
+	err := sendStreamWhileActive(w.ctx, w.ResponseWriter, msg)
 	if err != nil && w.ctx.Err() != nil {
 		_ = w.ResponseWriter.SendStream(&leapmuxv1.InnerStreamMessage{End: true})
 	}
 	return err
+}
+
+func sendStreamWhileActive(ctx context.Context, writer channel.ResponseWriter, msg *leapmuxv1.InnerStreamMessage) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if scoped, ok := writer.(interface {
+		SendStreamContext(context.Context, *leapmuxv1.InnerStreamMessage) error
+	}); ok {
+		return scoped.SendStreamContext(ctx, msg)
+	}
+	return writer.SendStream(msg)
 }

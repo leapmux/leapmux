@@ -142,7 +142,7 @@ func TestActivityRecordsAnAgentsFillThatChangesNoOtherState(t *testing.T) {
 	changes, unsubscribe := s.Subscribe()
 	defer unsubscribe()
 	calledAt := time.Now().UnixMilli()
-	_, err := s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, fillRequest(ref, "ada@example.com"))
+	_, err := s.Act(t.Context(), Actor{AgentTabID: "agent-tab"}, fillRequest(ref, "ada@example.com"), ActionOptions{})
 	require.NoError(t, err)
 
 	after := s.State()
@@ -179,17 +179,17 @@ func TestActivityRecordsEachRefusalAndError(t *testing.T) {
 
 	// The controller refuses the owner.
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	_, err := s.Act(t.Context(), owner, navigate("https://example.com/x"))
+	_, err := s.Act(t.Context(), owner, navigate("https://example.com/x"), ActionOptions{})
 	requireActionRefused(t, err, msgUserControls)
 	// The ownership refuses another agent, which the log names.
-	_, err = s.Act(t.Context(), Actor{AgentTabID: "stranger"}, navigate(AboutBlank))
+	_, err = s.Act(t.Context(), Actor{AgentTabID: "stranger"}, navigate(AboutBlank), ActionOptions{})
 	requireActionRefused(t, err, msgOtherAgent)
 	// An argument error.
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
-	_, err = s.Act(t.Context(), owner, navigate("javascript:alert(1)"))
+	_, err = s.Act(t.Context(), owner, navigate("javascript:alert(1)"), ActionOptions{})
 	require.Error(t, err)
 	// A stale ref: an action that runs and fails.
-	_, err = s.Act(t.Context(), owner, fillRequest("e999", "x"))
+	_, err = s.Act(t.Context(), owner, fillRequest("e999", "x"), ActionOptions{})
 	require.Error(t, err)
 
 	entries := activityEntries(t, s, 0)
@@ -215,7 +215,7 @@ func TestActivityLogsNoUserAction(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-user", "")
 	f.open(s)
-	_, err := s.Act(t.Context(), Actor{User: true}, navigate(AboutBlank))
+	_, err := s.Act(t.Context(), Actor{User: true}, navigate(AboutBlank), ActionOptions{})
 	require.NoError(t, err)
 	s.LogRefusal(Actor{User: true}, navigate(AboutBlank), errors.New("refused"))
 	assert.Empty(t, activityEntries(t, s, 0))
@@ -468,9 +468,9 @@ func TestActivityLogsTheOriginThatAnActionActsAt(t *testing.T) {
 
 	f.open(s)
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	_, err = s.Act(t.Context(), Actor{User: true}, navigate("http://localhost:5173/first"))
+	_, err = s.Act(t.Context(), Actor{User: true}, navigate("http://localhost:5173/first"), ActionOptions{})
 	require.NoError(t, err)
-	_, err = s.Act(t.Context(), Actor{User: true}, newPage("http://localhost:4000/second"))
+	_, err = s.Act(t.Context(), Actor{User: true}, newPage("http://localhost:4000/second"), ActionOptions{})
 	require.NoError(t, err)
 	require.Equal(t, "p2", s.ActivePageID())
 	eventually(t, "both pages to commit", func() bool {

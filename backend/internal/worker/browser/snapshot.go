@@ -581,60 +581,64 @@ func matches(n *snapNode, query, role string) bool {
 }
 
 // Snapshot renders the outline of a page, the active page for an empty id.
-func (s *Session) Snapshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserSnapshotQuery) (*leapmuxv1.BrowserSnapshotResult, error) {
+func (s *Session) Snapshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserSnapshotQuery) (*leapmuxv1.BrowserSnapshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+	var target *leapmuxv1.BrowserTargetInfo
 	maxChars, err := limitOf(q.GetMaxChars(), defaultSnapshotChars, maxSnapshotChars, "max_chars")
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	if q.GetDepth() < 0 {
-		return nil, &ArgumentError{Message: "depth must not be negative"}
+		return nil, target, &ArgumentError{Message: "depth must not be negative"}
 	}
 	p, err := s.page(pageID)
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
+	target = s.targetInfo(p)
 	root, err := p.outline(ctx)
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	if ref := q.GetRef(); ref != "" {
 		node, err := s.refs.Resolve(ref)
 		if err != nil {
-			return nil, err
+			return nil, target, err
 		}
 		if node.PageID != p.id {
-			return nil, &NotFoundError{Message: fmt.Sprintf("%s is on page %s, not on page %s", strings.TrimPrefix(ref, "@"), node.PageID, p.id)}
+			return nil, target, &NotFoundError{Message: fmt.Sprintf("%s is on page %s, not on page %s", strings.TrimPrefix(ref, "@"), node.PageID, p.id)}
 		}
 		subtree := findNode(root, strings.TrimPrefix(ref, "@"))
 		if subtree == nil {
-			return nil, &NotFoundError{Message: fmt.Sprintf("%s is no longer in the page's accessibility tree; run `leapmux browser snapshot` again", strings.TrimPrefix(ref, "@"))}
+			return nil, target, &NotFoundError{Message: fmt.Sprintf("%s is no longer in the page's accessibility tree; run `leapmux browser snapshot` again", strings.TrimPrefix(ref, "@"))}
 		}
 		root = subtree
 	}
 	text, truncated, hint := renderOutline(root, outlineOptions{depth: int(q.GetDepth()), interactiveOnly: q.GetInteractiveOnly(), maxChars: maxChars})
-	return &leapmuxv1.BrowserSnapshotResult{Text: text, Truncated: truncated, Hint: hint}, nil
+	return &leapmuxv1.BrowserSnapshotResult{Text: text, Truncated: truncated, Hint: hint}, target, nil
 }
 
 // Find returns the elements of a page whose accessible name or text holds
 // the query.
-func (s *Session) Find(ctx context.Context, pageID string, q *leapmuxv1.BrowserFindQuery) (*leapmuxv1.BrowserFindResult, error) {
+func (s *Session) Find(ctx context.Context, pageID string, q *leapmuxv1.BrowserFindQuery) (*leapmuxv1.BrowserFindResult, *leapmuxv1.BrowserTargetInfo, error) {
+	var target *leapmuxv1.BrowserTargetInfo
 	if strings.TrimSpace(q.GetText()) == "" {
-		return nil, &ArgumentError{Message: "the text to find is empty"}
+		return nil, target, &ArgumentError{Message: "the text to find is empty"}
 	}
 	limit, err := limitOf(q.GetLimit(), defaultFindLimit, maxFindLimit, "the find limit")
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	p, err := s.page(pageID)
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
+	target = s.targetInfo(p)
 	root, err := p.outline(ctx)
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	elements, truncated := findElements(root, s.refs, q.GetText(), q.GetRole(), limit)
-	return &leapmuxv1.BrowserFindResult{Elements: elements, Truncated: truncated}, nil
+	return &leapmuxv1.BrowserFindResult{Elements: elements, Truncated: truncated}, target, nil
 }
 
 // outline reads the page's accessibility trees and builds its outline.

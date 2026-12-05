@@ -39,7 +39,7 @@ func flushPageEvents(t *testing.T, f *sessionFixture, p *Page) {
 		"type": "log", "args": []any{map[string]any{"type": "string", "value": marker}}, "executionContextId": 1, "timestamp": 1,
 	})
 	eventually(t, "the page's earlier events", func() bool {
-		res, err := p.s.Console(p.id, "flush-probe", &leapmuxv1.BrowserConsoleQuery{IncludeRead: true, Limit: maxConsoleLimit})
+		res, _, err := p.s.Console(p.id, "flush-probe", &leapmuxv1.BrowserConsoleQuery{IncludeRead: true, Limit: maxConsoleLimit})
 		if err != nil {
 			return false
 		}
@@ -507,7 +507,7 @@ func TestPageRecordsEachHopOfARedirect(t *testing.T) {
 	f.server.emit(p1.sessionID, "Network.loadingFinished", map[string]any{"requestId": "r1", "timestamp": 10.25, "encodedDataLength": 512})
 	flushPageEvents(t, f, p1)
 
-	list, err := s.NetworkList("", UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true})
+	list, _, err := s.NetworkList("", UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true})
 	require.NoError(t, err)
 	require.Len(t, list.GetEntries(), 2, "each hop is an entry")
 	first, second := list.GetEntries()[0], list.GetEntries()[1]
@@ -518,7 +518,7 @@ func TestPageRecordsEachHopOfARedirect(t *testing.T) {
 	assert.Equal(t, int64(250), second.GetDurationMs())
 	assert.Equal(t, int64(512), second.GetEncodedBytes())
 
-	got, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1"})
+	got, _, err := s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "r1"})
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com/final#done", got.GetEntry().GetUrl(), "the id reads the newest hop")
 }
@@ -542,13 +542,13 @@ func TestPageRecordsACanceledRequestAndIgnoresAnUnknownOne(t *testing.T) {
 	failed("ghost", "net::ERR_FAILED", false)
 	flushPageEvents(t, f, p1)
 
-	list, err := s.NetworkList("", UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true})
+	list, _, err := s.NetworkList("", UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true})
 	require.NoError(t, err)
 	require.Len(t, list.GetEntries(), 2)
 	assert.Equal(t, "canceled", list.GetEntries()[0].GetFailure(), "a cancel with no error text reads as canceled")
 	assert.Equal(t, int64(1000), list.GetEntries()[0].GetDurationMs())
 	assert.Equal(t, "net::ERR_ABORTED", list.GetEntries()[1].GetFailure(), "the error text wins over the cancel")
-	_, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "ghost"})
+	_, _, err = s.NetworkGet(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkGetQuery{RequestId: "ghost"})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound)
 }
@@ -599,7 +599,7 @@ func TestPagePreparesAChildTargetByItsKind(t *testing.T) {
 	// the page's ring.
 	f.server.emit("frame-child", "Runtime.consoleAPICalled", map[string]any{"type": "warning", "args": []any{map[string]any{"type": "string", "value": "from the frame"}}, "executionContextId": 1, "timestamp": 1})
 	eventually(t, "the frame's console line", func() bool {
-		res, err := s.Console("p1", "frame-probe", &leapmuxv1.BrowserConsoleQuery{IncludeRead: true})
+		res, _, err := s.Console("p1", "frame-probe", &leapmuxv1.BrowserConsoleQuery{IncludeRead: true})
 		require.NoError(t, err)
 		return len(res.GetEntries()) == 1 && res.GetEntries()[0].GetText() == "from the frame"
 	})

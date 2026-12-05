@@ -20,6 +20,7 @@ import { randomUUID } from '~/lib/idGenerator'
 import { createLogger } from '~/lib/logger'
 import { browserStore } from '~/stores/browser.store'
 import { registerBrowserPane } from '~/stores/focusedBrowserPane.store'
+import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { BrowserActivityPanel } from './BrowserActivityPanel'
 import { BrowserApprovalBanner } from './BrowserApprovalBanner'
@@ -937,15 +938,15 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
           statusMessage={state()?.statusMessage ?? ''}
           connection={browserStore.connection(props.tabId)}
           connectionError={browserStore.connectionError(props.tabId)}
-          installCommand={props.workerId
-            ? workerInfoStore.workerInfo(props.workerId)?.browserInstallCommand
+          installCommand={props.workerId && state()?.status === BrowserSessionStatus.UNAVAILABLE
+            ? workerBrowserInfoStore.browserInfo(props.workerId)?.browserInstallCommand
             : undefined}
           restartNotice={browserStore.restartNotice(props.tabId)}
           onScreen={onScreen()}
           persistentProfile={state()?.persistentProfile}
           networkWorkerName={networkWorkerName()}
           onCheckAgain={() => {
-            void workerInfoStore.fetchWorkerInfo(props.workerId, { force: true })
+            void workerBrowserInfoStore.fetchBrowserInfo(props.workerId, { force: true })
             reopenStream()
           }}
           onStartAgain={reopenStream}

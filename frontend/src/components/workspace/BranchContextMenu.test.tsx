@@ -1,4 +1,4 @@
-import type { WorkerInfo } from '~/lib/workerInfoCache'
+import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerTerminal } from '~/api/workerRpc'
@@ -28,20 +28,11 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
-// The system info each Worker reported, by id. Only `workerInfo` is replaced:
-// the rest of the store stays real, because this tree reads it elsewhere.
-const workerInfoById = vi.hoisted(() => new Map<string, WorkerInfo>())
-const readWorkerInfo = vi.hoisted(() => vi.fn((workerId: string) => workerInfoById.get(workerId) ?? null))
-vi.mock('~/stores/workerInfo.store', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('~/stores/workerInfo.store')>()
-  return {
-    ...actual,
-    workerInfoStore: {
-      ...actual.workerInfoStore,
-      workerInfo: readWorkerInfo,
-    },
-  }
-})
+const browserInfoById = vi.hoisted(() => new Map<string, WorkerBrowserInfo>())
+const readBrowserInfo = vi.hoisted(() => vi.fn((workerId: string) => browserInfoById.get(workerId)))
+vi.mock('~/stores/workerBrowserInfo.store', () => ({
+  workerBrowserInfoStore: { browserInfo: readBrowserInfo },
+}))
 
 const listProviders = workerAgent.listAvailableProviders as unknown as ReturnType<typeof vi.fn>
 const listShells = workerTerminal.listAvailableShells as unknown as ReturnType<typeof vi.fn>
@@ -53,23 +44,8 @@ const listShells = workerTerminal.listAvailableShells as unknown as ReturnType<t
 
 beforeEach(() => {
   vi.clearAllMocks()
-  workerInfoById.clear()
+  browserInfoById.clear()
 })
-
-/** A Worker's system info, as the store holds it. */
-function workerInfo(overrides: Partial<WorkerInfo> = {}): WorkerInfo {
-  return {
-    name: 'mac-mini',
-    os: 'darwin',
-    arch: 'arm64',
-    homeDir: '/Users/me',
-    version: '1.0.0',
-    commitHash: 'abc',
-    buildTime: '',
-    updatedAt: 1,
-    ...overrides,
-  }
-}
 
 function renderMenu(disabledReason?: string, isWorktree = false) {
   const actions = stubBranchMenuActions()
@@ -370,8 +346,8 @@ describe('BranchContextMenu', () => {
     // The menu states whether the BRANCH's Worker can run a browser, which is
     // a different machine from the active tab's whenever the row is elsewhere.
     it('disables the item with the reason that the branch Worker reports', async () => {
-      workerInfoById.set('w-1', workerInfo({ browserAvailable: false, browserEnabled: true, browserReason: 'No browser on w-1.' }))
-      workerInfoById.set('w-2', workerInfo({ browserAvailable: true, browserEnabled: true }))
+      browserInfoById.set('w-1', { browserAvailable: false, browserEnabled: true, browserReason: 'No browser on w-1.' })
+      browserInfoById.set('w-2', { browserAvailable: true, browserEnabled: true })
       const { actions, trigger } = renderMenu()
       await openMenu(trigger)
 
@@ -384,7 +360,7 @@ describe('BranchContextMenu', () => {
 
     it('reads no system info until the menu opens', () => {
       renderMenu()
-      expect(readWorkerInfo).not.toHaveBeenCalled()
+      expect(readBrowserInfo).not.toHaveBeenCalled()
     })
   })
 
@@ -430,7 +406,7 @@ describe('BranchContextMenu', () => {
     })
 
     it('disables the Browser item with the same reason', async () => {
-      workerInfoById.set('w-1', workerInfo({ browserAvailable: true, browserEnabled: true }))
+      browserInfoById.set('w-1', { browserAvailable: true, browserEnabled: true })
       const { trigger } = renderMenu(reason)
       await openMenu(trigger)
       const item = screen.getByTestId('menu-new-browser')

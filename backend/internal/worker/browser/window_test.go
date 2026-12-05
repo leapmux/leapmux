@@ -234,13 +234,13 @@ func windowRequest(op leapmuxv1.BrowserWindowOperation) *leapmuxv1.ActOnBrowserR
 
 func showWindow(t *testing.T, s *Session) {
 	t.Helper()
-	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW))
+	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW), ActionOptions{})
 	require.NoError(t, err)
 }
 
 func hideWindow(t *testing.T, s *Session) {
 	t.Helper()
-	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_HIDE))
+	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_HIDE), ActionOptions{})
 	require.NoError(t, err)
 }
 
@@ -414,7 +414,7 @@ func TestWindowHeadlessHasNoWindow(t *testing.T) {
 	s := f.session("tab-headless", "agent-tab")
 	f.open(s)
 	assert.False(t, s.State().GetWindowSupported())
-	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW))
+	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW), ActionOptions{})
 	var refused *RefusedError
 	require.ErrorAs(t, err, &refused)
 	assert.Equal(t, msgNoWindow, refused.Message)
@@ -441,7 +441,7 @@ func TestWindowActionIsTheUsersAlone(t *testing.T) {
 	s := f.session("tab-agent-show", "agent-tab")
 	f.open(s)
 	for _, op := range []leapmuxv1.BrowserWindowOperation{leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW, leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_HIDE} {
-		_, err := s.Act(t.Context(), windowAgent, windowRequest(op))
+		_, err := s.Act(t.Context(), windowAgent, windowRequest(op), ActionOptions{})
 		var forbidden *ForbiddenError
 		require.ErrorAs(t, err, &forbidden, op.String())
 		assert.Equal(t, "only the user can show the browser window", forbidden.Message)
@@ -450,13 +450,13 @@ func TestWindowActionIsTheUsersAlone(t *testing.T) {
 	assert.Len(t, boundsCalls(f.server, windowOf(t, s, "p1")), 1, "only the minimize at the open")
 	assert.Equal(t, []string{"window show: only the user can show the browser window", "window hide: only the user can show the browser window"}, activityVerbs(t, s))
 
-	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_UNSPECIFIED))
+	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_UNSPECIFIED), ActionOptions{})
 	var argument *ArgumentError
 	require.ErrorAs(t, err, &argument)
 	_, err = s.Act(t.Context(), windowUser, &leapmuxv1.ActOnBrowserRequest{
 		Target: &leapmuxv1.BrowserTarget{PageId: "p9"},
 		Action: &leapmuxv1.ActOnBrowserRequest_Window{Window: &leapmuxv1.BrowserWindowAction{Operation: leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW}},
-	})
+	}, ActionOptions{})
 	require.ErrorAs(t, err, &argument)
 	assert.Equal(t, msgWindowActivePage, argument.Message)
 	assert.False(t, s.State().GetWindowShown())
@@ -465,7 +465,7 @@ func TestWindowActionIsTheUsersAlone(t *testing.T) {
 	resp, err := s.Act(t.Context(), windowUser, &leapmuxv1.ActOnBrowserRequest{
 		Target: &leapmuxv1.BrowserTarget{PageId: "p1"},
 		Action: &leapmuxv1.ActOnBrowserRequest_Window{Window: &leapmuxv1.BrowserWindowAction{Operation: leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW}},
-	})
+	}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "p1", resp.GetTarget().GetPageId())
 	assert.True(t, s.State().GetWindowShown())
@@ -481,7 +481,7 @@ func TestWindowShowWhileAnAgentControls(t *testing.T) {
 	s.actionMu.Lock()
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW))
+		_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW), ActionOptions{})
 		done <- err
 	}()
 	select {
@@ -610,7 +610,7 @@ func TestWindowAgentInputLiftsTheGuardForEachEvent(t *testing.T) {
 	answerPointHits(f.server, p1)
 
 	from := len(f.server.callLog())
-	_, err := s.Act(t.Context(), windowAgent, pointClick(10, 20))
+	_, err := s.Act(t.Context(), windowAgent, pointClick(10, 20), ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"lift", "mouseMoved", "set",
@@ -619,12 +619,12 @@ func TestWindowAgentInputLiftsTheGuardForEachEvent(t *testing.T) {
 	}, dispatchCalls(f.server, p1.sessionID, from))
 
 	from = len(f.server.callLog())
-	_, err = s.Act(t.Context(), windowAgent, fillRequest(assignRef(t, s, "textbox", "Email", 7), "ada@example.com"))
+	_, err = s.Act(t.Context(), windowAgent, fillRequest(assignRef(t, s, "textbox", "Email", 7), "ada@example.com"), ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"insertText"}, dispatchCalls(f.server, p1.sessionID, from), "Input.insertText applies while the flag is set")
 
 	from = len(f.server.callLog())
-	_, err = s.Act(t.Context(), windowAgent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Press{Press: &leapmuxv1.BrowserPressAction{Keys: "Enter"}}})
+	_, err = s.Act(t.Context(), windowAgent, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Press{Press: &leapmuxv1.BrowserPressAction{Keys: "Enter"}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"lift", "keyDown", "set", "lift", "keyUp", "set"}, dispatchCalls(f.server, p1.sessionID, from))
 	assert.True(t, IgnoresInputForTest(s))
@@ -639,7 +639,7 @@ func TestWindowUserInputNeedsNoLift(t *testing.T) {
 	openAppPage(t, s)
 	p1 := pageOf(t, s, "p1")
 	from := len(f.server.callLog())
-	_, err := s.Act(t.Context(), windowUser, pointClick(10, 20))
+	_, err := s.Act(t.Context(), windowUser, pointClick(10, 20), ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"mouseMoved", "mousePressed", "mouseReleased"}, dispatchCalls(f.server, p1.sessionID, from))
 }
@@ -754,7 +754,7 @@ func TestWindowHidesTheWindowWhenTheGuardCannotBeSetAgain(t *testing.T) {
 		return nil, nil
 	})
 
-	_, err := s.Act(t.Context(), windowAgent, pointClick(10, 20))
+	_, err := s.Act(t.Context(), windowAgent, pointClick(10, 20), ActionOptions{})
 	require.NoError(t, err, "the click itself ran")
 	assert.False(t, s.State().GetWindowShown())
 	assert.Contains(t, boundsCalls(f.server, window)[shownAt:], minimized)
@@ -806,7 +806,7 @@ func TestWindowFollowsTheActivePage(t *testing.T) {
 	showWindow(t, s)
 	first := windowOf(t, s, "p1")
 	f.server.setWindowBoundsAs(first, map[string]any{"left": float64(5), "top": float64(6), "width": float64(700), "height": float64(500)})
-	_, err := s.Act(t.Context(), windowUser, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW}}})
+	_, err := s.Act(t.Context(), windowUser, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW}}}, ActionOptions{})
 	require.NoError(t, err)
 	second := windowOf(t, s, "p2")
 	eventually(t, "the window to follow p2", func() bool {
@@ -821,7 +821,7 @@ func TestWindowFollowsTheActivePage(t *testing.T) {
 	assert.Equal(t, 1, tabHolds(f.m, "tab-follow"), "one hold for the one shown window")
 
 	// Closing the shown page hides the window; nothing follows.
-	_, err = s.Act(t.Context(), windowUser, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_CLOSE, PageId: "p2"}}})
+	_, err = s.Act(t.Context(), windowUser, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_CLOSE, PageId: "p2"}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.False(t, s.State().GetWindowShown())
 	assert.Zero(t, tabHolds(f.m, "tab-follow"))
@@ -892,7 +892,7 @@ func TestWindowShowOfAPageWithNoKnownWindowFails(t *testing.T) {
 	f.open(s)
 	assert.Empty(t, f.server.callLog("Browser.setWindowBounds"), "no window was minimized")
 
-	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW))
+	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW), ActionOptions{})
 	var actionErr *ActionError
 	require.ErrorAs(t, err, &actionErr)
 	assert.Equal(t, "the browser did not report the window of the page", actionErr.Message)
@@ -911,7 +911,7 @@ func TestWindowShowThatTheBrowserRefusesShowsNothing(t *testing.T) {
 	f.server.hook("Browser.setWindowBounds", func(json.RawMessage) (any, error) {
 		return nil, errors.New("Browser window not found")
 	})
-	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW))
+	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW), ActionOptions{})
 	require.ErrorContains(t, err, "show the window")
 	assert.False(t, s.State().GetWindowShown())
 	assert.Zero(t, tabHolds(f.m, "tab-show-refused"))
@@ -936,7 +936,7 @@ func TestWindowHideThatTheBrowserRefusesKeepsTheWindowShown(t *testing.T) {
 		}
 		return f.server.defaultAnswer("Browser.setWindowBounds", params)
 	})
-	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_HIDE))
+	_, err := s.Act(t.Context(), windowUser, windowRequest(leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_HIDE), ActionOptions{})
 	require.ErrorContains(t, err, "hide the window")
 	assert.True(t, s.State().GetWindowShown())
 	assert.Equal(t, 1, tabHolds(f.m, "tab-hide-refused"), "the shown window still holds the session")
@@ -1133,7 +1133,7 @@ func TestWindowAgentInputFailsWhenTheGuardCannotBeLifted(t *testing.T) {
 	})
 
 	from := len(f.server.callLog())
-	_, err := s.Act(t.Context(), windowAgent, pointClick(10, 20))
+	_, err := s.Act(t.Context(), windowAgent, pointClick(10, 20), ActionOptions{})
 	var actionErr *ActionError
 	require.ErrorAs(t, err, &actionErr)
 	assert.Contains(t, actionErr.Message, "the browser did not take the input")
@@ -1148,7 +1148,7 @@ func TestWindowAgentInputFailsWhenTheGuardCannotBeLifted(t *testing.T) {
 	refuseLift = false
 	mu.Unlock()
 	from = len(f.server.callLog())
-	_, err = s.Act(t.Context(), windowUser, pointClick(10, 20))
+	_, err = s.Act(t.Context(), windowUser, pointClick(10, 20), ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"lift", "mouseMoved", "mousePressed", "mouseReleased"}, dispatchCalls(f.server, p1.sessionID, from))
 	assert.False(t, IgnoresInputForTest(s))
@@ -1170,7 +1170,7 @@ func TestWindowConcurrentShowsAndHidesKeepOneHold(t *testing.T) {
 		}
 		wg.Go(func() {
 			<-start
-			_, err := s.Act(t.Context(), windowUser, windowRequest(op))
+			_, err := s.Act(t.Context(), windowUser, windowRequest(op), ActionOptions{})
 			assert.NoError(t, err, op.String())
 		})
 	}

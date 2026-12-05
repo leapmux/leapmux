@@ -90,20 +90,20 @@ func TestProbeNeverDownloads(t *testing.T) {
 	pin := &Pin{Platform: testPlatform, Version: "158.0.8127.107", URL: "https://example.invalid/a.zip", Size: 1, SHA256: "a"}
 	never := &http.Client{Transport: failingTransport{t}}
 
-	availability := Probe(LocateConfig{DataDir: t.TempDir(), AllowDownload: true, pin: pin, HTTPClient: never})
+	availability := Probe(t.Context(), LocateConfig{DataDir: t.TempDir(), AllowDownload: true, pin: pin, HTTPClient: never})
 	assert.True(t, availability.Available, "a platform with a pin can download at the first use")
 	assert.Empty(t, availability.Executable)
 	assert.Equal(t, "158.0.8127.107", availability.Version)
 
 	emptyDir := t.TempDir()
-	availability = Probe(LocateConfig{DataDir: emptyDir, AllowDownload: false, pin: pin, HTTPClient: never})
+	availability = Probe(t.Context(), LocateConfig{DataDir: emptyDir, AllowDownload: false, pin: pin, HTTPClient: never})
 	assert.False(t, availability.Available)
 	assert.Contains(t, availability.Reason, "--browser-download=false")
 	assert.Contains(t, availability.Reason, "with this Worker's --data-dir ("+emptyDir+")")
 
 	dataDir := t.TempDir()
 	installed := installedVersion(t, ChromeDir(dataDir), "158.0.8127.107")
-	availability = Probe(LocateConfig{DataDir: dataDir, AllowDownload: false, pin: pin, HTTPClient: never})
+	availability = Probe(t.Context(), LocateConfig{DataDir: dataDir, AllowDownload: false, pin: pin, HTTPClient: never})
 	assert.True(t, availability.Available)
 	assert.Equal(t, filepath.Join(installed, "chrome-linux64", "chrome"), availability.Executable)
 }
@@ -188,10 +188,10 @@ func TestLocateReportsAnInstallThatFails(t *testing.T) {
 func TestProbeOfAnExplicitExecutable(t *testing.T) {
 	t.Parallel()
 	explicit := fakeVersionedBrowser(t)
-	availability := Probe(LocateConfig{ExplicitPath: explicit, AllowDownload: false})
+	availability := Probe(t.Context(), LocateConfig{ExplicitPath: explicit, AllowDownload: false})
 	assert.Equal(t, Availability{Available: true, Executable: explicit, Version: "158.0.8127.36"}, availability)
 
-	availability = Probe(LocateConfig{ExplicitPath: filepath.Dir(explicit)})
+	availability = Probe(t.Context(), LocateConfig{ExplicitPath: filepath.Dir(explicit)})
 	assert.False(t, availability.Available)
 	assert.Contains(t, availability.Reason, "is a directory")
 	assert.Empty(t, availability.Executable)

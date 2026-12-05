@@ -104,18 +104,18 @@ func TestSelectPopupFromLeapMuxsWorld(t *testing.T) {
 	f.server.hook("Runtime.callFunctionOn", func(json.RawMessage) (any, error) {
 		return map[string]any{"result": map[string]any{"type": "object", "value": map[string]any{"selected": []any{"b"}}}}, nil
 	})
-	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: "select-1", Values: []string{"Blue"}}}})
+	_, err := s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: "select-1", Values: []string{"Blue"}}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.server.called("Runtime.callFunctionOn"), "the answer runs the select action's path")
 	assert.Nil(t, s.State().GetSelectPopup(), "an answer closes the popup")
-	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: "select-1", Values: []string{"Blue"}}}})
+	_, err = s.Act(t.Context(), Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: "select-1", Values: []string{"Blue"}}}}, ActionOptions{})
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound, "a popup answers once")
 
 	// A navigation closes an open popup.
 	emitSelectReport(f, p1, 7, "select-2")
 	waitStateOf(t, s, func(st *leapmuxv1.BrowserState) bool { return st.GetSelectPopup() != nil })
-	_, err = s.Act(t.Context(), Actor{User: true}, navigate("https://example.com/next"))
+	_, err = s.Act(t.Context(), Actor{User: true}, navigate("https://example.com/next"), ActionOptions{})
 	require.NoError(t, err)
 	assert.Nil(t, s.State().GetSelectPopup())
 
@@ -129,7 +129,7 @@ func TestSelectPopupFromLeapMuxsWorld(t *testing.T) {
 	// in, the report before it was handled.
 	f.server.emit(p1.sessionID, "Runtime.consoleAPICalled", map[string]any{"type": "log", "args": []any{map[string]any{"type": "string", "value": "after the report"}}, "executionContextId": 1, "timestamp": 1})
 	eventually(t, "the marker", func() bool {
-		res, err := s.Console("", "probe", &leapmuxv1.BrowserConsoleQuery{IncludeRead: true})
+		res, _, err := s.Console("", "probe", &leapmuxv1.BrowserConsoleQuery{IncludeRead: true})
 		return err == nil && len(res.GetEntries()) > 0
 	})
 	assert.Nil(t, s.State().GetSelectPopup(), "a report while the agents control opens nothing")

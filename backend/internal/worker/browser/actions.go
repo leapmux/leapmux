@@ -46,19 +46,31 @@ const (
 	dragSteps = 5
 )
 
+// ActionOptions observes the point where Chromium may receive staged paths.
+type ActionOptions struct {
+	BeforeUploadDispatch func()
+}
+
 // Actor is the caller of a session method: the user, or an agent that its
 // tab identifies.
 type Actor struct {
 	User bool
+	// ScopedAccount identifies a direct account client with limited authority.
+	ScopedAccount bool
 	// AgentTabID is the agent's SourceTabID; empty for an agent with no tab,
 	// which owns no browser tab and is bound to none.
 	AgentTabID string
 }
 
+func (a Actor) UsesAccountTabs() bool { return a.User || a.ScopedAccount }
+
 // CallerKey is the actor's read-cursor key in the console and network rings.
 func (a Actor) CallerKey() string {
 	if a.User {
 		return UserCaller
+	}
+	if a.ScopedAccount {
+		return "scoped-account"
 	}
 	return "agent:" + a.AgentTabID
 }
@@ -124,7 +136,7 @@ func (s *Session) agentMayUseLocked(agentTabID string) bool {
 // checkActorLocked applies the ownership and the controller rules. exempt
 // skips the controller rule, for an action that either side may run.
 func (s *Session) checkActorLocked(actor Actor, exempt bool) error {
-	if actor.User {
+	if actor.UsesAccountTabs() {
 		if !exempt && s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT {
 			return &RefusedError{Message: msgTakeControl}
 		}
@@ -157,7 +169,7 @@ func controllerExempt(req *leapmuxv1.ActOnBrowserRequest) bool {
 // The window action is the user's alone, and it changes no page, so it runs
 // under either controller and takes no action lock: showing the window never
 // waits for an agent's action (window.go).
-func (s *Session) Act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrowserRequest) (resp *leapmuxv1.ActOnBrowserResponse, err error) {
+func (s *Session) Act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrowserRequest, options ActionOptions) (resp *leapmuxv1.ActOnBrowserResponse, err error) {
 	activity := s.beginActivity(actor, req)
 	defer func() { s.finishActivity(activity, err) }()
 	if err := CheckActionActor(actor, req); err != nil {
@@ -202,10 +214,10 @@ func (s *Session) Act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 		}()
 	}
 	s.mu.Unlock()
-	return s.act(actx, actor, req, approval, activity)
+	return s.act(actx, actor, req, approval, activity, options)
 }
 
-func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrowserRequest, approval writeApproval, activity *leapmuxv1.BrowserActivityEntry) (*leapmuxv1.ActOnBrowserResponse, error) {
+func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrowserRequest, approval writeApproval, activity *leapmuxv1.BrowserActivityEntry, options ActionOptions) (*leapmuxv1.ActOnBrowserResponse, error) {
 	if record, ok := req.GetAction().(*leapmuxv1.ActOnBrowserRequest_Record); ok {
 		// A recording acts on the session, not on a page: an open dialog or
 		// an expected URL does not stop it.
@@ -243,7 +255,7 @@ func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 		}
 	}
 	mark := p.markEffects()
-	evalJSON, err := s.runAction(ctx, actor, p, req, approval)
+	evalJSON, err := s.runAction(ctx, actor, p, req, approval, options)
 	// errDialogOpen here means that the action opened a dialog, since the
 	// check above refused a page that had one: the action ran, and its
 	// effects report the dialog.
@@ -413,7 +425,7 @@ func validateViewport(v *leapmuxv1.BrowserViewport) error {
 
 // runAction runs the action itself and returns an eval's JSON. The actor
 // and approval determine whether the focused document may receive input.
-func (s *Session) runAction(ctx context.Context, actor Actor, p *Page, req *leapmuxv1.ActOnBrowserRequest, approval writeApproval) (string, error) {
+func (s *Session) runAction(ctx context.Context, actor Actor, p *Page, req *leapmuxv1.ActOnBrowserRequest, approval writeApproval, options ActionOptions) (string, error) {
 	switch a := req.GetAction().(type) {
 	case *leapmuxv1.ActOnBrowserRequest_NavigateUrl:
 		return "", p.navigateAndWait(ctx, a.NavigateUrl, "DOMContentLoaded")
@@ -438,7 +450,7 @@ func (s *Session) runAction(ctx context.Context, actor Actor, p *Page, req *leap
 	case *leapmuxv1.ActOnBrowserRequest_Drag:
 		return "", p.drag(ctx, a.Drag)
 	case *leapmuxv1.ActOnBrowserRequest_Upload:
-		return "", p.upload(ctx, a.Upload)
+		return "", p.upload(ctx, a.Upload, options.BeforeUploadDispatch)
 	case *leapmuxv1.ActOnBrowserRequest_Dialog:
 		return "", p.answerDialog(ctx, a.Dialog)
 	case *leapmuxv1.ActOnBrowserRequest_Eval:
@@ -1297,7 +1309,7 @@ const fileInputFn = `function() {
 }`
 
 // upload gives files to a file input.
-func (p *Page) upload(ctx context.Context, a *leapmuxv1.BrowserUploadAction) error {
+func (p *Page) upload(ctx context.Context, a *leapmuxv1.BrowserUploadAction, beforeDispatch func()) error {
 	e, err := p.resolveElement(ctx, a.GetLocator())
 	if err != nil {
 		return err
@@ -1317,6 +1329,9 @@ func (p *Page) upload(ctx context.Context, a *leapmuxv1.BrowserUploadAction) err
 		return &ActionError{Message: "the file input is disabled"}
 	case len(a.GetPaths()) > 1 && !kind.Multiple:
 		return &ActionError{Message: "the file input takes one file"}
+	}
+	if beforeDispatch != nil {
+		beforeDispatch()
 	}
 	return p.callOn(ctx, e.sessionID, cdpdom.CommandSetFileInputFiles, &cdpdom.SetFileInputFilesParams{Files: a.GetPaths(), ObjectID: e.objectID}, nil)
 }

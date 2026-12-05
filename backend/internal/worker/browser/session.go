@@ -1143,6 +1143,7 @@ func (s *Session) closeAt(deadline time.Time) {
 	endedHandoffID := s.endHandoffLocked()
 	closeCDP := s.detachCDPLocked(cdpReasonTabClosed)
 	s.mu.Unlock()
+	s.m.recorder.stopSession(s)
 	if endedHandoffID != "" {
 		s.reportHandoffEnded(endedHandoffID)
 	}

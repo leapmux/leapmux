@@ -31,7 +31,8 @@ const (
 
 // Screenshot captures the viewport, one element, or the full page, scaled to
 // at most max_width pixels wide.
-func (s *Session) Screenshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserScreenshotQuery) (*leapmuxv1.BrowserScreenshotResult, error) {
+func (s *Session) Screenshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserScreenshotQuery) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+	var target *leapmuxv1.BrowserTargetInfo
 	format, mime := cdppage.CaptureScreenshotFormatPng, "image/png"
 	var quality *int64
 	if q.GetFormat() == leapmuxv1.BrowserImageFormat_BROWSER_IMAGE_FORMAT_JPEG {
@@ -41,32 +42,33 @@ func (s *Session) Screenshot(ctx context.Context, pageID string, q *leapmuxv1.Br
 			value = defaultJPEGQuality
 		}
 		if value < 1 || value > 100 {
-			return nil, &ArgumentError{Message: "quality must be between 1 and 100"}
+			return nil, target, &ArgumentError{Message: "quality must be between 1 and 100"}
 		}
 		quality = &value
 	} else if q.GetQuality() != 0 {
-		return nil, &ArgumentError{Message: "quality applies to a JPEG screenshot only"}
+		return nil, target, &ArgumentError{Message: "quality applies to a JPEG screenshot only"}
 	}
 	maxWidth := float64(q.GetMaxWidth())
 	switch {
 	case maxWidth < 0:
-		return nil, &ArgumentError{Message: "max_width must not be negative"}
+		return nil, target, &ArgumentError{Message: "max_width must not be negative"}
 	case maxWidth == 0:
 		maxWidth = defaultScreenshotWidth
 	}
 	if q.GetRef() != "" && q.GetFullPage() {
-		return nil, &ArgumentError{Message: "a screenshot is of an element or of the full page, not both"}
+		return nil, target, &ArgumentError{Message: "a screenshot is of an element or of the full page, not both"}
 	}
 	if err := s.EnsureOpen(ctx); err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	p, err := s.page(pageID)
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
+	target = s.targetInfo(p)
 	clip, err := p.screenshotClip(ctx, q)
 	if err != nil {
-		return nil, err
+		return nil, target, err
 	}
 	s.mu.Lock()
 	dsf := s.viewport.GetDeviceScaleFactor()
@@ -81,14 +83,14 @@ func (s *Session) Screenshot(ctx context.Context, pageID string, q *leapmuxv1.Br
 		if err := p.call(ctx, cdppage.CommandCaptureScreenshot, &cdppage.CaptureScreenshotParams{
 			Format: format, Quality: quality, Clip: clip, CaptureBeyondViewport: ptr(true),
 		}, &shot); err != nil {
-			return nil, fmt.Errorf("capture the screenshot: %w", err)
+			return nil, target, fmt.Errorf("capture the screenshot: %w", err)
 		}
 		data = shot.Data
 		if !q.GetFullPage() || len(data) <= maxFullPageBytes {
 			break
 		}
 		if attempt == maxScreenshotAttempts {
-			return nil, &ActionError{Message: "the full-page screenshot still exceeds 8 MiB after scaling"}
+			return nil, target, &ActionError{Message: "the full-page screenshot still exceeds 8 MiB after scaling"}
 		}
 		// The size of an image grows with its area, so the side shrinks with
 		// the square root, and a margin makes the next try likely to fit.
@@ -96,9 +98,9 @@ func (s *Session) Screenshot(ctx context.Context, pageID string, q *leapmuxv1.Br
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("read the screenshot's size: %w", err)
+		return nil, target, fmt.Errorf("read the screenshot's size: %w", err)
 	}
-	return &leapmuxv1.BrowserScreenshotResult{Image: data, MimeType: mime, Width: int32(config.Width), Height: int32(config.Height)}, nil
+	return &leapmuxv1.BrowserScreenshotResult{Image: data, MimeType: mime, Width: int32(config.Width), Height: int32(config.Height)}, target, nil
 }
 
 // captureWindowFrame captures the same visible region the user sees, limited

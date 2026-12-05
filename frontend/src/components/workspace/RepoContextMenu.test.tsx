@@ -1,6 +1,6 @@
 import type { RepoCheckout } from './repoCheckouts'
 import type { BranchGroup } from './workspaceTabTree.model'
-import type { WorkerInfo } from '~/lib/workerInfoCache'
+import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerTerminal } from '~/api/workerRpc'
@@ -22,27 +22,18 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
-// The system info each Worker reported, by id. Only `workerInfo` is replaced:
-// the rest of the store stays real, because this tree reads it elsewhere.
-const workerInfoById = vi.hoisted(() => new Map<string, WorkerInfo>())
-const readWorkerInfo = vi.hoisted(() => vi.fn((workerId: string) => workerInfoById.get(workerId) ?? null))
-vi.mock('~/stores/workerInfo.store', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('~/stores/workerInfo.store')>()
-  return {
-    ...actual,
-    workerInfoStore: {
-      ...actual.workerInfoStore,
-      workerInfo: readWorkerInfo,
-    },
-  }
-})
+const browserInfoById = vi.hoisted(() => new Map<string, WorkerBrowserInfo>())
+const readBrowserInfo = vi.hoisted(() => vi.fn((workerId: string) => browserInfoById.get(workerId)))
+vi.mock('~/stores/workerBrowserInfo.store', () => ({
+  workerBrowserInfoStore: { browserInfo: readBrowserInfo },
+}))
 
 const listProviders = workerAgent.listAvailableProviders as unknown as ReturnType<typeof vi.fn>
 const listShells = workerTerminal.listAvailableShells as unknown as ReturnType<typeof vi.fn>
 
 beforeEach(() => {
   vi.clearAllMocks()
-  workerInfoById.clear()
+  browserInfoById.clear()
 })
 
 function branch(overrides: Partial<BranchGroup> = {}): BranchGroup {
@@ -203,9 +194,9 @@ describe('RepoContextMenu', () => {
   // mounts per repository row, and a closed menu shows no Browser item.
   it('reads no system info until the menu opens', () => {
     renderMenu()
-    expect(readWorkerInfo).not.toHaveBeenCalled()
+    expect(readBrowserInfo).not.toHaveBeenCalled()
     openMenu()
-    expect(readWorkerInfo).toHaveBeenCalledWith('w1')
+    expect(readBrowserInfo).toHaveBeenCalledWith('w1')
   })
 
   it('opens a Browser tab through the actions bound to the checkout', () => {
@@ -242,18 +233,10 @@ describe('RepoContextMenu', () => {
   })
 
   it('disables a checkout\'s Browser item with the reason its own Worker reports', () => {
-    workerInfoById.set('w1', {
-      name: 'w1',
-      os: 'linux',
-      arch: 'arm64',
-      homeDir: '/home/me',
-      version: '1.0.0',
-      commitHash: 'abc',
-      buildTime: '',
+    browserInfoById.set('w1', {
       browserAvailable: false,
       browserEnabled: true,
       browserReason: 'No browser on w1.',
-      updatedAt: 1,
     })
     const actions = stubBranchMenuActions()
     renderMenu({

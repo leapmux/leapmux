@@ -6,9 +6,9 @@ import "leapmux/v1/access.proto";
 // WorkerBrowserService drives the Chromium that a Worker runs for its BROWSER
 // tabs. The Worker serves it inside an E2EE channel and on the tab control
 // socket. A BROWSER tab is a session: one Chromium browser context with one or
-// more pages. A caller whose grant allows SCOPE_BROWSER_CONTROL is the user;
-// every other caller is an agent, which its SourceTabID identifies. An agent
-// may use only the tabs that it owns or is bound to.
+// more pages. A direct account client may target the account's tabs within
+// its grant. User controls require SCOPE_BROWSER_CONTROL. A delegated caller
+// may use only the tabs that its source tab owns or is bound to.
 service WorkerBrowserService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
 
