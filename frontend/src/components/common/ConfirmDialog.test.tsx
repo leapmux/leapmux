@@ -226,114 +226,22 @@ describe('ConfirmDialog', () => {
     expect(screen.getByRole('button', { name: 'OK' })).not.toBeDisabled()
   })
 
-  describe('secondary slot', () => {
-    it('renders the secondary button between cancel and primary', () => {
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          confirmLabel="Convert"
-          confirmTestId="my-confirm"
-          cancelTestId="my-cancel"
-          data-testid="my-dialog"
-          onConfirm={() => {}}
-          onCancel={() => {}}
-          secondary={{
-            label: 'Close all',
-            testId: 'my-secondary',
-            onClick: () => {},
-          }}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
-      const footer = screen.getByTestId('my-dialog').querySelector('footer')!
-      const labels = [
-        ...footer.querySelectorAll('button'),
-      ].map(b => b.textContent?.trim())
-      expect(labels).toEqual(['Cancel', 'Close all', 'Convert'])
-      expect(screen.getByTestId('my-secondary')).toBeInTheDocument()
-    })
-
-    it('calls the secondary action on one click outside danger mode', () => {
-      const onSecondary = vi.fn()
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          onConfirm={() => {}}
-          onCancel={() => {}}
-          secondary={{
-            label: 'Close all',
-            testId: 'my-secondary',
-            onClick: onSecondary,
-          }}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
-      fireEvent.click(screen.getByTestId('my-secondary'))
-      expect(onSecondary).toHaveBeenCalledOnce()
-    })
-
-    it('requires two clicks for a secondary action in danger mode', () => {
-      const onSecondary = vi.fn()
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          onConfirm={() => {}}
-          onCancel={() => {}}
-          secondary={{
-            label: 'Close all',
-            testId: 'my-secondary',
-            onClick: onSecondary,
-            danger: true,
-          }}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
-      const btn = screen.getByTestId('my-secondary')
-      expect(btn).toHaveAccessibleName('Close all')
-      fireEvent.click(btn)
-      expect(onSecondary).not.toHaveBeenCalled()
-      expect(btn).toHaveAccessibleName('Confirm?')
-      fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
-      expect(onSecondary).toHaveBeenCalledOnce()
-    })
-
-    it('disables the secondary button while busy', () => {
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          busy
-          onConfirm={() => {}}
-          onCancel={() => {}}
-          secondary={{
-            label: 'Close all',
-            testId: 'my-secondary',
-            onClick: () => {},
-            danger: true,
-          }}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
-      expect(screen.getByTestId('my-secondary')).toBeDisabled()
-    })
-
-    it('omits the secondary button when no secondary prop is provided', () => {
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          data-testid="solo-dialog"
-          onConfirm={() => {}}
-          onCancel={() => {}}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
-      const footer = screen.getByTestId('solo-dialog').querySelector('footer')!
-      expect(footer.querySelectorAll('button')).toHaveLength(2)
-    })
+  it('renders only the cancel and the primary action', () => {
+    render(() => (
+      <ConfirmDialog
+        title="Test"
+        data-testid="solo-dialog"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      >
+        <p>Message</p>
+      </ConfirmDialog>
+    ))
+    const footer = screen.getByTestId('solo-dialog').querySelector('footer')!
+    const labels = [
+      ...footer.querySelectorAll('button'),
+    ].map(b => b.textContent?.trim())
+    expect(labels).toEqual(['Cancel', 'OK'])
   })
 
   // A caller sets `busy` while the request of an action runs. The action that
@@ -416,76 +324,37 @@ describe('ConfirmDialog', () => {
       expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled()
     })
 
-    it('shows the spinner in the secondary action that the user pressed', () => {
-      renderBusyDialog(setBusy => ({
-        secondary: {
-          label: 'Close all',
-          testId: 'secondary',
-          onClick: () => setBusy(true),
-        },
-      }))
-
-      fireEvent.click(screen.getByTestId('secondary'))
-
-      expect(spinnerIn('secondary')).toBeInTheDocument()
-      expect(spinnerIn('primary')).not.toBeInTheDocument()
-    })
-
-    it('shows the spinner in a danger secondary action after the confirming click', () => {
-      renderBusyDialog(setBusy => ({
-        secondary: {
-          label: 'Close all',
-          testId: 'secondary',
-          onClick: () => setBusy(true),
-          danger: true,
-        },
-      }))
-
-      fireEvent.click(screen.getByTestId('secondary'))
-      fireEvent.click(screen.getByTestId('secondary'))
-
-      expect(spinnerIn('secondary')).toBeInTheDocument()
-      expect(spinnerIn('primary')).not.toBeInTheDocument()
-    })
-
     it('moves the spinner to the action that the user pressed last', () => {
       const setBusy = renderBusyDialog(setBusy => ({
         onConfirm: () => setBusy(true),
-        secondary: {
-          label: 'Close all',
-          testId: 'secondary',
-          onClick: () => setBusy(true),
-        },
+        onCancel: () => setBusy(true),
       }))
 
-      fireEvent.click(screen.getByTestId('secondary'))
-      expect(spinnerIn('secondary')).toBeInTheDocument()
-      // The request of the secondary action failed, and the user then takes
+      fireEvent.click(screen.getByTestId('cancel'))
+      expect(spinnerIn('cancel')).toBeInTheDocument()
+      // The request of the cancel action failed, and the user then takes
       // the primary one.
       setBusy(false)
       fireEvent.click(screen.getByTestId('primary'))
 
       expect(spinnerIn('primary')).toBeInTheDocument()
-      expect(spinnerIn('secondary')).not.toBeInTheDocument()
+      expect(spinnerIn('cancel')).not.toBeInTheDocument()
     })
 
     // Enter submits the form, which is a press of the primary action as well.
     it('moves the spinner to the primary action that Enter submits', () => {
       const setBusy = renderBusyDialog(setBusy => ({
         onConfirm: () => setBusy(true),
-        secondary: {
-          label: 'Close all',
-          testId: 'secondary',
-          onClick: () => setBusy(true),
-        },
+        onCancel: () => setBusy(true),
       }))
 
-      fireEvent.click(screen.getByTestId('secondary'))
+      fireEvent.click(screen.getByTestId('cancel'))
+      expect(spinnerIn('cancel')).toBeInTheDocument()
       setBusy(false)
       fireEvent.submit(screen.getByTestId('primary').closest('form')!)
 
       expect(spinnerIn('primary')).toBeInTheDocument()
-      expect(spinnerIn('secondary')).not.toBeInTheDocument()
+      expect(spinnerIn('cancel')).not.toBeInTheDocument()
     })
 
     // A caller's onCancel can start a request too, as the agent startup
@@ -535,21 +404,17 @@ describe('ConfirmDialog', () => {
         <ConfirmDialog
           title="Test"
           confirmTestId="primary"
+          cancelTestId="cancel"
           busy
           onConfirm={() => {}}
           onCancel={() => {}}
-          secondary={{
-            label: 'Close all',
-            testId: 'secondary',
-            onClick: () => {},
-          }}
         >
           <p>Message</p>
         </ConfirmDialog>
       ))
 
       expect(spinnerIn('primary')).toBeInTheDocument()
-      expect(spinnerIn('secondary')).not.toBeInTheDocument()
+      expect(spinnerIn('cancel')).not.toBeInTheDocument()
     })
   })
 })

@@ -61,11 +61,12 @@ type fixedTabReconciliationPass struct {
 	closeTab     func(leapmuxv1.TabType, string, string)
 }
 
-func (p fixedTabReconciliationPass) ReapIf(kind leapmuxv1.TabType, userID, tabID string, due func() bool) bool {
+func (p fixedTabReconciliationPass) ReapIf(kind leapmuxv1.TabType, userID, tabID string, due func() bool) (bool, bool) {
 	if due() {
 		p.closeTab(kind, userID, tabID)
+		return true, true
 	}
-	return true
+	return true, false
 }
 func (fixedTabReconciliationPass) Done() {}
 

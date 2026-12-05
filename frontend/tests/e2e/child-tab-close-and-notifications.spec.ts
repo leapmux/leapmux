@@ -11,7 +11,7 @@ import { expectToastRecorded } from './helpers/toast'
 import { armTurnEndSound, expectDoorbellCount, observeSettledReceipts, sendToolUsingTurn, waitForIdleSoundReceipt } from './helpers/turnEndSound'
 import { branchGroupRow, clickBranchMenuItem, loginViaToken, openWorkspace, tabById, workspaceChildren } from './helpers/ui'
 import { waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
-import { addWorktree, branchExists, createGitRepo, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
+import { addWorktree, branchExists, createGitRepo, git, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
 
 test('keeps child completions quiet and removes only the selected worktree on cascade close', async ({ page, leapmuxServer, modelScript }) => {
   const { dataDir, hubUrl, adminToken, adminUserId, workerId } = leapmuxServer
@@ -344,6 +344,68 @@ test('requires another worktree confirmation when a new independent tab uses the
   await expect(tabById(page, arrival.id)).toHaveCount(0)
   await waitForPathDeleted(checkout)
   expect(branchExists(repository, 'review-refresh')).toBe(true)
+})
+
+test('states an unverified file checkout once and closes without removing a checkout', async ({ page, leapmuxServer }) => {
+  const { dataDir, hubUrl, adminToken, workerId } = leapmuxServer
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const repository = createGitRepo(dataDir, 'unverified-file-repo')
+  const fileRepo = createGitRepo(dataDir, 'unverified-file-source')
+  const working = addWorktree(repository, dataDir, 'unverified-file-working', 'unverified-working')
+  const filePath = join(fileRepo, 'README.md')
+  const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Unverified file checkout')
+  const parent = await runCLI(cli, [
+    'terminal',
+    'open',
+    '--workspace',
+    workspaceId,
+    '--worker',
+    workerId,
+    '--dir',
+    working,
+    '--title',
+    'Unverified checkout shell',
+  ]) as { id: string }
+  const child = await runCLI(cli, [
+    'file',
+    'open',
+    filePath,
+    '--parent',
+    parent.id,
+    '--worker',
+    workerId,
+    '--dir',
+    working,
+  ]) as { id: string }
+  // A hidden tracked file leaves checkout discovery intact. The reviewed status
+  // check refuses the repository that holds the file, and only that repository.
+  git(fileRepo, ['update-index', '--assume-unchanged', 'README.md'])
+
+  await loginViaToken(page, adminToken)
+  await openWorkspace(page, workspaceId)
+  await tabById(page, parent.id).click()
+  await page.keyboard.press(process.platform === 'darwin'
+    ? 'Meta+w'
+    : 'Control+w')
+  const dialog = page.getByRole('dialog', { name: 'Close tabs' })
+  const workingRow = dialog.getByRole('group', { name: 'unverified-working' })
+  const fileRow = dialog.getByRole('group', { name: 'main' })
+  const reason = 'the checkout has hidden tracked files in its Git index'
+  await expect(dialog.getByText(reason)).toHaveCount(1)
+  await expect(fileRow.getByText(reason)).toBeVisible()
+  await expect(fileRow.getByText('1 tab uses this checkout')).toBeVisible()
+  // The refusal of the repository that holds the file leaves the removal
+  // choice of the other checkout intact.
+  await workingRow.getByRole('radio', { name: 'Delete worktree' }).click()
+  await expect(dialog.getByRole('button', { name: 'Close 2 tabs and delete 1 worktree' })).toBeVisible()
+  await workingRow.getByRole('radio', { name: 'Keep worktree' }).click()
+
+  await dialog.getByRole('button', { name: 'Close 2 tabs' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(tabById(page, parent.id)).toHaveCount(0)
+  await expect(tabById(page, child.id)).toHaveCount(0)
+  await waitForPathExists(working)
+  expect(readFileSync(filePath, 'utf8')).toBe('# Test\n')
 })
 
 const crossWorkerTest = test.extend<{ childWorkerId: string }>({

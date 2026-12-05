@@ -6,7 +6,7 @@ import { create } from '@bufbuild/protobuf'
 import { StructuralTabClosePlanSchema, TabClosePlanSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { hlcIsZero } from './hlc'
 import { newBatch, setTabParent, tombstoneTab } from './ops'
-import { isPlacedTile } from './project'
+import { isPlacedTile, ownershipHolds, registeredRoots, resolveTileWorkspace } from './project'
 
 export function ordinaryTabRecord(tab: TabRecord | undefined): tab is TabRecord {
   return Boolean(tab?.parentTabId && !tab.nativeRootAgentId && hlcIsZero(tab.tombstoneAt))
@@ -19,56 +19,91 @@ export function canNotifyOnTabCompletion(state: UserCrdtState | null | undefined
   return ordinaryTabRecord(tab) && tab.parentTabId?.value === '' && isPlacedTile(state, tab.tileId?.value ?? '')
 }
 
-export function tabWorkspaces(state: Pick<UserCrdtState, 'workspaces' | 'floatingWindows' | 'nodes'>): (tileId: string) => string | undefined {
-  const rootWorkspace = new Map<string, string>()
-  for (const ws of Object.values(state.workspaces))
-    rootWorkspace.set(ws.rootNodeId, ws.workspaceId)
-  for (const window of Object.values(state.floatingWindows)) {
-    if (hlcIsZero(window.tombstoneAt) && window.workspaceId?.value)
-      rootWorkspace.set(window.rootNodeId, window.workspaceId.value)
-  }
-  const byTile = new Map<string, string | undefined>()
+/**
+ * The workspace that the live node chain of `tileId` claims, whether or not that workspace still exists. The Hub's
+ * close proof compares this value, so a proof target carries it. An empty string means that the chain is dead.
+ */
+export function tabWorkspaceClaims(state: Pick<UserCrdtState, 'workspaces' | 'floatingWindows' | 'nodes'>): (tileId: string) => string {
+  const fullState = state as UserCrdtState
+  const roots = registeredRoots(fullState)
+  const byTile = new Map<string, string>()
   return (tileId) => {
-    const trail: string[] = []
-    const seen = new Set<string>()
-    let current = tileId
-    while (current && !byTile.has(current) && !rootWorkspace.has(current) && !seen.has(current)) {
-      const node = state.nodes[current]
-      if (!node || !hlcIsZero(node.tombstoneAt))
-        break
-      seen.add(current)
-      trail.push(current)
-      current = node.parentId
+    let claim = byTile.get(tileId)
+    if (claim === undefined) {
+      const { workspaceId, alive } = resolveTileWorkspace(fullState, tileId, roots)
+      claim = alive ? workspaceId : ''
+      byTile.set(tileId, claim)
     }
-    const workspace = rootWorkspace.get(current) ?? byTile.get(current)
-    for (const visited of trail)
-      byTile.set(visited, workspace)
-    return workspace
+    return claim
+  }
+}
+
+/**
+ * The workspace of `tileId` when its node chain is live and that workspace still exists. The projection counts a tab
+ * as placed only under both conditions, so every hierarchy question and every review row uses this answer.
+ */
+export function tabWorkspaces(state: Pick<UserCrdtState, 'workspaces' | 'floatingWindows' | 'nodes'>): (tileId: string) => string | undefined {
+  const fullState = state as UserCrdtState
+  const claimOf = tabWorkspaceClaims(fullState)
+  return (tileId) => {
+    const claimed = claimOf(tileId)
+    return ownershipHolds(fullState, claimed, true)
+      ? claimed
+      : undefined
   }
 }
 
 export function canSetTabParent(state: UserCrdtState, tabId: string, parentId: string): boolean {
+  return tabParentEligibility(state, tabId)(parentId)
+}
+
+export function tabParentEligibility(state: UserCrdtState, tabId: string): (parentId: string) => boolean {
   const child = state.tabs[tabId]
   if (!ordinaryTabRecord(child))
-    return false
-  if (parentId === '')
-    return true
-  const workspaceOf = tabWorkspaces(state)
-  const childWorkspace = workspaceOf(child.tileId?.value ?? '')
-  if (!childWorkspace)
-    return false
-  let ancestor = parentId
-  const seen = new Set([tabId])
-  while (ancestor) {
-    if (seen.has(ancestor))
+    return () => false
+  const results = new Map<string, boolean>([
+    ['', true],
+    [tabId, false],
+  ])
+  let workspaceOf: ReturnType<typeof tabWorkspaces> | undefined
+  let childWorkspace: string | undefined
+  return (parentId: string) => {
+    const known = results.get(parentId)
+    if (known !== undefined)
+      return known
+    workspaceOf ??= tabWorkspaces(state)
+    childWorkspace ??= workspaceOf(child.tileId?.value ?? '')
+    if (!childWorkspace) {
+      results.set(parentId, false)
       return false
-    seen.add(ancestor)
-    const parent = state.tabs[ancestor]
-    if (!ordinaryTabRecord(parent) || workspaceOf(parent.tileId?.value ?? '') !== childWorkspace)
-      return false
-    ancestor = parent.parentTabId?.value ?? ''
+    }
+    const path: string[] = []
+    const seen = new Set([tabId])
+    let ancestor = parentId
+    let allowed = true
+    while (ancestor) {
+      const cached = results.get(ancestor)
+      if (cached !== undefined) {
+        allowed = cached
+        break
+      }
+      if (seen.has(ancestor)) {
+        allowed = false
+        break
+      }
+      seen.add(ancestor)
+      path.push(ancestor)
+      const parent = state.tabs[ancestor]
+      if (!ordinaryTabRecord(parent) || workspaceOf(parent.tileId?.value ?? '') !== childWorkspace) {
+        allowed = false
+        break
+      }
+      ancestor = parent.parentTabId?.value ?? ''
+    }
+    for (const id of path)
+      results.set(id, allowed)
+    return allowed
   }
-  return true
 }
 
 export function clearSeparatedParents(ctx: OpBuilderCtx, state: UserCrdtState, workspaceAfterMove: ReadonlyMap<string, string>) {
@@ -95,7 +130,7 @@ export interface TabCloseTopology {
 }
 
 export function planTabClose(state: UserCrdtState, selectedIds: readonly string[], includeNativeViews: boolean): TabCloseTopology {
-  const workspaceOf = tabWorkspaces(state)
+  const claimOf = tabWorkspaceClaims(state)
   const selected = new Set(selectedIds)
   const groups = new Map<string, TabRecord[]>()
   for (const tab of Object.values(state.tabs)) {
@@ -111,6 +146,31 @@ export function planTabClose(state: UserCrdtState, selectedIds: readonly string[
       groups.set(parent, [tab])
   }
   const covered = new Set<string>()
+  const ancestorBlocked = new Map<string, boolean>()
+  const hasSelectedAncestor = (id: string) => {
+    const path: string[] = []
+    const seen = new Set([id])
+    let current = state.tabs[id]?.parentTabId?.value ?? ''
+    let blocked = false
+    while (current) {
+      const known = ancestorBlocked.get(current)
+      if (known !== undefined) {
+        blocked = known
+        break
+      }
+      if (selected.has(current) || seen.has(current)) {
+        blocked = true
+        break
+      }
+      seen.add(current)
+      path.push(current)
+      current = state.tabs[current]?.parentTabId?.value ?? ''
+    }
+    for (const tabId of path)
+      ancestorBlocked.set(tabId, blocked)
+    ancestorBlocked.set(id, blocked)
+    return blocked
+  }
   const specifiedNative = new Set<string>()
   const ordinary: TabRecord[] = []
   const plans: TabCloseTopology['plans'] = []
@@ -122,13 +182,7 @@ export function planTabClose(state: UserCrdtState, selectedIds: readonly string[
       specifiedNative.add(id)
       continue
     }
-    let ancestor = record.parentTabId?.value ?? ''
-    const seen = new Set([id])
-    while (ancestor && !selected.has(ancestor) && !seen.has(ancestor)) {
-      seen.add(ancestor)
-      ancestor = state.tabs[ancestor]?.parentTabId?.value ?? ''
-    }
-    if (ancestor || covered.has(id))
+    if (hasSelectedAncestor(id) || covered.has(id))
       continue
     const queue = [record]
     const targets: MessageInitShape<typeof TabCloseTargetSchema>[] = []
@@ -143,7 +197,7 @@ export function planTabClose(state: UserCrdtState, selectedIds: readonly string[
         parentTabId: tab.parentTabId?.value ?? '',
         parentHlc: tab.parentTabId?.hlc,
         workerId: tab.workerId?.value ?? '',
-        workspaceId: workspaceOf(tab.tileId?.value ?? '') ?? '',
+        workspaceId: claimOf(tab.tileId?.value ?? ''),
       })
       queue.push(...(groups.get(tab.tabId) ?? []))
     }

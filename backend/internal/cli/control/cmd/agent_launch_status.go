@@ -23,6 +23,9 @@ func newAgentLaunchStatusLeaf() *cobra.Command {
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String(workerFlag, "", "the Worker from the launch receipt")
 		},
+		Examples: []cli.Example{
+			{Command: "leapmux agent launch-status id:019c1234-abcd-7000-8000-0123456789ab --worker id:worker-1234"},
+		},
 		Run: runAgentLaunchStatus,
 	})
 }

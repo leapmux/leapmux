@@ -41,7 +41,8 @@ type AgentResumer struct {
 	mu sync.Mutex
 	// started latches the sweep. Start is called from every converged reconciler
 	// pass -- which repeats hourly -- and only the first may sweep.
-	started bool
+	started    bool
+	retrySweep bool
 	// stopped records that Stop ran, so a later Start refuses and a second Stop
 	// does not close an already-closed channel.
 	stopped bool
@@ -194,8 +195,9 @@ func (r *AgentResumer) Start(ctx context.Context) {
 			return
 		}
 	}
-	first := !r.started
+	runSweep := !r.started || r.retrySweep
 	r.started = true
+	r.retrySweep = false
 	done := make(chan struct{})
 	r.done = done
 	go func() {
@@ -205,7 +207,7 @@ func (r *AgentResumer) Start(ctx context.Context) {
 		if err := r.svc.InputQueue.DrainRecovered(ctx, r.svc.currentHostedAgent); err != nil && !errors.Is(err, inputqueue.ErrManagerStopped) {
 			slog.Warn("drain recovered agent input queues failed", "error", err)
 		}
-		if first {
+		if runSweep {
 			r.sweep(ctx)
 		}
 	}()
@@ -356,6 +358,7 @@ const (
 	outcomeResumed resumeOutcome = iota
 	outcomeSkipped
 	outcomeFailed
+	outcomeRetry
 )
 
 // resumeCounts tallies a sweep's outcomes. Guarded by its own mutex because the
@@ -366,6 +369,7 @@ type resumeCounts struct {
 	resumed int
 	skipped int
 	failed  int
+	retry   int
 }
 
 func (c *resumeCounts) record(o resumeOutcome) {
@@ -377,6 +381,8 @@ func (c *resumeCounts) record(o resumeOutcome) {
 		c.skipped++
 	case outcomeFailed:
 		c.failed++
+	case outcomeRetry:
+		c.retry++
 	}
 	c.mu.Unlock()
 }
@@ -384,13 +390,13 @@ func (c *resumeCounts) record(o resumeOutcome) {
 func (c *resumeCounts) total() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.resumed + c.skipped + c.failed
+	return c.resumed + c.skipped + c.failed + c.retry
 }
 
 func (c *resumeCounts) logArgs() []any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return []any{"resumed", c.resumed, "skipped", c.skipped, "failed", c.failed}
+	return []any{"resumed", c.resumed, "skipped", c.skipped, "failed", c.failed, "retry", c.retry}
 }
 
 // resumeOne restores a single agent, and reports what that candidate cost.
@@ -406,6 +412,17 @@ func (r *AgentResumer) resumeOne(ctx context.Context, agentID string) resumeOutc
 	}
 	if reason := r.skipReason(dbAgent); reason != "" {
 		slog.Debug("agent resume: skipping agent", "agent_id", agentID, "reason", string(reason))
+		return outcomeSkipped
+	}
+	allowed, err := svc.currentHostedAgent(ctx, agentID)
+	if err != nil {
+		r.mu.Lock()
+		r.retrySweep = true
+		r.mu.Unlock()
+		slog.Warn("agent resume: check current hosting", "agent_id", agentID, "error", err)
+		return outcomeRetry
+	}
+	if !allowed {
 		return outcomeSkipped
 	}
 

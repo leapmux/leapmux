@@ -58,13 +58,6 @@ interface DeleteBranchDialogProps {
    */
   gitToplevel: string
   /**
-   * Current branch on the row that opened the dialog. Carried in the
-   * ref purely so the sidebar can pass through what it already knows;
-   * the dialog reads its displayed branch from `inspectBranchDeletion`.
-   * `null` for the sidebar's "(no branch)" group.
-   */
-  branchName: string | null
-  /**
    * True iff `gitToplevel` resolves to a linked worktree, as the row that
    * opened the dialog understands it. It SEEDS the title, the submit label and
    * the status rows so the first paint does not say "branch" about a worktree;
@@ -110,9 +103,10 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // Each one holds the dialog open under the busy overlay for as long as
   // it can still act on what it learns:
   //
-  //   - the worktree path holds for its PREFLIGHT only. Then it hands the
-  //     tab closes off and dismisses. The removal that follows is long,
-  //     and it asks the user nothing.
+  //   - the worktree path holds for the whole reviewed close. The
+  //     coordinator proves the selection, commits the tab closes, waits
+  //     for the Worker cleanup, and removes the checkout. A refusal keeps
+  //     the dialog open.
   //   - the branch path holds for the whole DeleteBranch RPC. It fails
   //     when a dirty working tree stops the checkout, which no preflight
   //     states in advance. Only this dialog can report that failure, and
@@ -132,7 +126,6 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   const inspect = useDeleteBranchInspect({
     workerId: props.workerId,
     gitToplevel: props.gitToplevel,
-    branchName: props.branchName,
     onError: err => setError(formatErrorMessage(err, 'Failed to inspect branch')),
   })
   /* eslint-enable solid/reactivity */
@@ -305,15 +298,6 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
         return
       }
       const path = info.worktreePath || props.gitToplevel
-      const preflight = await workerGit.inspectWorktreeRemoval(props.workerId, {
-        path,
-        removalSelectionId: info.removalSelectionId,
-      })
-      if (preflight.blockedReason) {
-        await inspect.refresh()
-        setError(preflight.blockedReason)
-        return
-      }
       if (await props.closeReviewedWorktree(props.tabs, props.workerId, path, info.removalSelectionId, props.affectedTabs))
         props.onClose()
     })
@@ -355,9 +339,8 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       // stamp, and the sidebar kept the deleted branch's label until a page
       // reload.
       //
-      // handleWorktreeDelete deliberately does NOT follow it: its outcome
-      // toast lands after the close, because the work it reports on outlives
-      // the dialog. That callback therefore reads plain values only.
+      // handleWorktreeDelete also closes last. It awaits the reviewed
+      // close, and that callback shows its own toasts before it returns.
       try {
         props.onBranchChanged?.(resolveStampedBranch(target, i.branches))
       }
@@ -423,10 +406,10 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
             </ConfirmButton>
           </Show>
           {/* The spinner-in-submit pattern of DialogFormFooter, which this
-              custom footer cannot use. The label states what is actually
-              in flight, and the two paths wait for different things: the
-              worktree path checks whether git removes the worktree, the
-              branch path runs the delete itself.
+              custom footer cannot use. The label states what is in flight.
+              The worktree path proves the reviewed checkout, closes its
+              tabs, and removes the checkout. The branch path switches the
+              working directory and deletes the branch.
 
               The blocked reason goes to `blocked`, and never to a `title` or to
               an outer <Tooltip>: ConfirmButton owns its own tooltip, because its
@@ -450,9 +433,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
           >
             <Show when={submitting.loading()} fallback={deleteLabel()}>
               <Spinner />
-              {isWorktree()
-                ? 'Checking...'
-                : 'Deleting...'}
+              Deleting...
             </Show>
           </ConfirmButton>
         </>
@@ -542,13 +523,6 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               <div id={blockedReasonId} class={warningText} data-testid="branch-delete-blocked-reason">
                 {removalBlockedReason()}
               </div>
-            </Show>
-            {/* The worker sets error_hint when a probe it needed did not
-                answer. An empty blocked reason is also what a clean worktree
-                sends, so without this the user cannot tell a removal git
-                accepts from one nobody checked. */}
-            <Show when={i().errorHint}>
-              <div class={warningText}>{i().errorHint}</div>
             </Show>
             {/* A push-then-refresh keeps `info()` non-null but kicks the
                 inspect RPC again. Without this indicator the dialog

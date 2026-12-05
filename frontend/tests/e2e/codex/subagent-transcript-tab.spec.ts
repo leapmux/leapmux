@@ -6,17 +6,20 @@
  */
 import { expect } from '@playwright/test'
 import { extractItem } from '../../../src/components/chat/providers/codex/extractors/item'
+import { WS_CHANNEL_ROUTE } from '../../../src/generated/contracts/wire'
 import { WorkerAgentService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { decompressContentToString } from '../../../src/lib/decompress'
 import { codexTest } from '../codex-fixtures'
-import { getTestChannel } from '../helpers/api'
+import { createWorkspaceViaAPI, getTestChannel } from '../helpers/api'
+import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { boxCenter, mouseDragOnto } from '../helpers/drag'
 import { stepRequest } from '../helpers/mockModelScript'
 import { nativeAgentById, selectedAgentTabId } from '../helpers/nativeScenario'
 import { nativeToolResult } from '../helpers/nativeToolResult'
 import { codexWaitAgentToolCall, spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
-import { expectNoRegistryRows, openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
-import { assistantBubbles, openWorkspace, sendMessage, tabById } from '../helpers/ui'
+import { backgroundTaskRows, expectNoRegistryRows, expectRegistryRow, openChildTabFromRow, registryRowChildAgentId, requireRegistryRow } from '../helpers/subagentRegistry'
+import { assistantBubbles, composerEditor, openWorkspace, queuePauseButton, sendMessage, tabById, workspaceRow } from '../helpers/ui'
 import { expectReadOnlySubagentReason } from '../helpers/unsupportedSubagent'
 import { openProviderAgent } from '../helpers/workspace'
 import { CODEX_AGENT } from './scenarios'
@@ -101,6 +104,152 @@ codexTest.describe('codex subagent lifecycle', () => {
     // 8. The completed child turn is an exact final signal. A generic final
     // status would let a failed child pass this happy-path regression.
     await expect(row).toHaveAttribute('data-status', 'succeeded')
+  })
+
+  codexTest('keeps a new transcript read-only until the Worker answers its placement', async ({ native }) => {
+    const { page, leapmuxServer, modelScript } = native
+    await expectNoRegistryRows(page, leapmuxServer)
+    const parentTabId = await selectedAgentTabId(page)
+    const taskName = 'codex_unhydrated_child'
+    await modelScript.rule({
+      name: 'the child answers before its tab hydrates',
+      when: {
+        body: ['NEW_TASK', taskName],
+      },
+      respond: { text: 'CHILD_DONE' },
+    })
+    const start = await modelScript.queue(
+      {
+        toolCalls: [
+          spawnSubagentToolCall(native.provider, 'spawn-child', {
+            description: taskName.replaceAll('_', ' '),
+            prompt: modelScript.prompt('reply with the child marker'),
+          }),
+        ],
+      },
+      { text: 'ROOT_DONE' },
+    )
+    await sendMessage(page, modelScript.prompt('Spawn one child and report when it finishes.'))
+    await modelScript.waitForSteps(start + 2)
+    const row = await requireRegistryRow(page)
+    const childTabId = await registryRowChildAgentId(row)
+
+    // The Worker answers each call of this page on one channel. While `held` is
+    // set, the test keeps the frames that arrive from the Worker, and sends
+    // them on in order when the check ends.
+    const forwards: Array<() => void> = []
+    let held = false
+    await page.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, (browser) => {
+      const server = browser.connectToServer()
+      server.onMessage((message) => {
+        const forward = () => browser.send(message)
+        if (held)
+          forwards.push(forward)
+        else
+          forward()
+      })
+    })
+    // The page connects its channel when it loads, so the load follows the route.
+    await page.reload()
+    try {
+      await requireRegistryRow(page)
+      held = true
+      await row.click()
+      // The Hub lists the transcript before the Worker answers the placement.
+      // A click on the tab selects it in that interval, without metadata.
+      const transcript = tabById(page, childTabId)
+      await expect(transcript).toBeVisible()
+      await transcript.click()
+      await expect.poll(() => forwards.length, 'the Worker answers on the held channel').toBeGreaterThan(0)
+      await expectReadOnlySubagentReason(page)
+      await expect(composerEditor(page)).toHaveAttribute('contenteditable', 'false')
+      await expect(queuePauseButton(page)).toHaveCount(0)
+    }
+    finally {
+      held = false
+      for (const forward of forwards.splice(0))
+        forward()
+    }
+
+    // The Worker's answer hydrates the transcript. It stays read-only, and it
+    // holds its own answer alone.
+    await expect(assistantBubbles(page).filter({ hasText: /^CHILD_DONE$/ })).toBeVisible()
+    await retryUntilPass(async () => {
+      const child = await nativeAgentById(native, childTabId)
+      expect(child && !child.acceptsMessages
+        ? 'read-only'
+        : null, 'the Worker holds the child as a read-only agent').toBe('read-only')
+    })
+    await expectReadOnlySubagentReason(page)
+    await tabById(page, parentTabId).click()
+    await expect(assistantBubbles(page).filter({ hasText: /^CHILD_DONE$/ })).toHaveCount(0)
+  })
+
+  codexTest('opens an unplaced sibling into the workspace that shows a moved transcript', async ({ native }) => {
+    const { page, leapmuxServer, modelScript, workspaceId } = native
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const destination = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Moved transcript')
+    await expectNoRegistryRows(page, leapmuxServer)
+    const parentTabId = await selectedAgentTabId(page)
+    // Two children of one root. Each rule answers the child that received its
+    // own task name.
+    const taskNames = ['first_sibling', 'second_sibling']
+    for (const taskName of taskNames) {
+      await modelScript.rule({
+        name: `${taskName} answers`,
+        when: {
+          body: ['NEW_TASK', taskName],
+        },
+        respond: { text: 'CHILD_DONE' },
+      })
+    }
+    const start = await modelScript.queue(
+      {
+        toolCalls: taskNames.map(taskName => spawnSubagentToolCall(native.provider, `spawn-${taskName}`, {
+          description: taskName.replaceAll('_', ' '),
+          prompt: modelScript.prompt('reply with the child marker'),
+        })),
+      },
+      { text: 'ROOT_DONE' },
+    )
+    await sendMessage(page, modelScript.prompt('Spawn two children and report when both finish.'))
+    await modelScript.waitForSteps(start + 2)
+    const firstRow = await expectRegistryRow(page, { kind: 'subagent', titleContains: taskNames[0]! })
+    const secondRow = await expectRegistryRow(page, { kind: 'subagent', titleContains: taskNames[1]! })
+    const firstTabId = await openChildTabFromRow(page, firstRow)
+    const secondTabId = await registryRowChildAgentId(secondRow)
+    expect(secondTabId).not.toBe(firstTabId)
+    const tilesOf = async (workspace: string) => {
+      const listed = await runCLI(cli, [
+        'tab',
+        'list',
+        '--workspace',
+        workspace,
+      ]) as { tabs: { id: string, tile_id: string }[] }
+      return Object.fromEntries(listed.tabs.map(tab => [tab.id, tab.tile_id]))
+    }
+
+    // The first transcript moves to another workspace. The root stays in the
+    // first one, so the second transcript has no parent tile to open beside.
+    await mouseDragOnto(page, {
+      from: await boxCenter(tabById(page, firstTabId)),
+      to: await boxCenter(workspaceRow(page, destination)),
+    })
+    await expect.poll(() => tilesOf(destination)).toEqual({
+      [firstTabId]: expect.any(String),
+    })
+    await openWorkspace(page, destination)
+    await expect(tabById(page, firstTabId)).toBeVisible()
+
+    // The view of the moved transcript lists the tasks of its root. The
+    // Worker places the unplaced sibling into the workspace on screen.
+    await backgroundTaskRows(page, { childAgentId: secondTabId }).first().click()
+    await expect(tabById(page, secondTabId)).toHaveAttribute('aria-selected', 'true')
+    const moved = await tilesOf(destination)
+    expect(moved).toEqual({ [firstTabId]: moved[firstTabId], [secondTabId]: moved[firstTabId] })
+    expect(await tilesOf(workspaceId)).toEqual({
+      [parentTabId]: expect.any(String),
+    })
   })
 })
 

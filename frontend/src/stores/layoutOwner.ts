@@ -23,10 +23,9 @@ export interface LayoutOwner {
   /** First leaf id in this owner's tree, or null if the tree is empty. */
   firstLeafId: () => string | null
 
-  // Mutations. Return values are intentionally `void`: callers use the owner
-  // to dispatch the action and re-derive any needed state from the store.
+  // Mutations. Only `replaceGridWithLeaf` returns a value: the caller needs
+  // the new leaf's id to move the grid's tabs onto it.
   splitTile: (tileId: string, direction: SplitOrientation) => void
   makeGrid: (tileId: string, rows: number, cols: number) => void
-  removeGrid: (gridId: string) => void
   replaceGridWithLeaf: (gridId: string) => string | null
 }

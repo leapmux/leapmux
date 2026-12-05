@@ -266,9 +266,8 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		probe, err := preflightGitRepository(ctx, dirPath)
 		if err != nil {
-			if hint, report := gitDiscoveryHint(err); report {
-				resp.ErrorHint = hint
-				sendProtoResponse(sender, resp)
+			if diagnostic := gitInfoDiscoveryDiagnostic(err); diagnostic != nil {
+				sendProtoResponse(sender, diagnostic)
 				return
 			}
 			sendInternalError(sender, err.Error())
@@ -291,8 +290,8 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 		_ = g.Wait()
 		if infoErr != nil {
-			if hint, report := gitDiscoveryHint(infoErr); report {
-				sendProtoResponse(sender, &leapmuxv1.GetGitInfoResponse{ErrorHint: hint})
+			if diagnostic := gitInfoDiscoveryDiagnostic(infoErr); diagnostic != nil {
+				sendProtoResponse(sender, diagnostic)
 				return
 			}
 			sendInternalError(sender, infoErr.Error())
@@ -311,6 +310,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		resp.AttachedBranch = info.BranchName
 		resp.MainWorktreeRoot = info.MainWorktreeRoot
 		resp.CheckoutRoot = info.TopLevel
+		resp.CheckoutDiscovery = leapmuxv1.GitCheckoutDiscovery_GIT_CHECKOUT_DISCOVERY_WORKTREE_FOUND
 		sendProtoResponse(sender, resp)
 	})
 
@@ -632,6 +632,11 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 	})
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, dispatchTracked, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.InspectTabsCloseRequest, sender channel.ResponseWriter) {
+		for _, tab := range r.GetTabs() {
+			if tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_FILE && refuseUngranted(sender, caller, leapmuxv1.Scope_SCOPE_FILE_READ) {
+				return
+			}
+		}
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
 		prepare := r.GetPrepareCheckoutActions() && caller.Allows(leapmuxv1.Scope_SCOPE_GIT_WRITE)
@@ -662,7 +667,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// killed at pushBranchTimeout.
 		ctx, cancel := context.WithTimeout(bgCtx(), pushBranchTimeout)
 		defer cancel()
-		if r.GetReviewedPushSelectionId() != "" {
+		if r.ReviewedPushSelectionId != nil {
 			sendProtoResponse(sender, svc.pushReviewedCommit(ctx, caller, r))
 			return
 		}
@@ -1111,247 +1116,6 @@ type tabTypeIDKey struct {
 	tabID   string
 }
 
-type closeSnapshotKey struct {
-	commitDir string
-	branch    string
-}
-
-type cachedCloseSnapshot struct {
-	snap    branchSnapshot
-	pushErr error
-	err     error
-}
-
-type branchSiblingKey struct {
-	repoGitDir string
-	branch     string
-}
-
-type worktreeSiblingResult struct {
-	hasOther bool
-	err      error
-}
-
-// inspectTabsClose inspects a batch of tabs that are closing together. Every
-// tab in the request is excluded from sibling checks, so closing all tabs on a
-// shared worktree or branch still runs the git snapshot once per canonical
-// checkout and surfaces uncommitted changes, unpushed commits, or an unpushed
-// local branch.
-func (svc *Service) inspectTabsClose(ctx context.Context, tabs []*leapmuxv1.TabIdent, userID string) (*leapmuxv1.InspectTabsCloseResponse, error) {
-	if len(tabs) == 0 {
-		return &leapmuxv1.InspectTabsCloseResponse{}, nil
-	}
-
-	closingWorktreeKeys := make(map[ownedTabKey]struct{}, len(tabs))
-	closingBranchKeys := make(map[tabTypeIDKey]struct{}, len(tabs))
-	for _, tab := range tabs {
-		if tab == nil || tab.GetTabId() == "" || tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
-			continue
-		}
-		closingWorktreeKeys[newOwnedTabKey(tab.GetTabType(), tab.GetTabId(), userID)] = struct{}{}
-		closingBranchKeys[tabTypeIDKey{tabType: tab.GetTabType(), tabID: tab.GetTabId()}] = struct{}{}
-	}
-
-	var (
-		liveWTLoaded bool
-		liveWT       []liveWorktreeTab
-		liveWTErr    error
-
-		branchDirsLoaded bool
-		branchDirs       []string
-		branchDirsErr    error
-
-		pathProbe            = newBranchInfoProbe(branchProbeConcurrency)
-		pathErrCache         = make(map[string]error)
-		snapshotCache        = make(map[closeSnapshotKey]cachedCloseSnapshot)
-		branchSiblingCache   = make(map[branchSiblingKey]bool)
-		worktreeSiblingCache = make(map[string]worktreeSiblingResult)
-	)
-
-	lookupPathInfo := func(dir string) (*gitPathInfo, error) {
-		if cachedErr, failed := pathErrCache[dir]; failed {
-			return nil, cachedErr
-		}
-		info, err := pathProbe.lookup(ctx, dir)
-		if err != nil {
-			pathErrCache[dir] = err
-			return nil, err
-		}
-		return info, nil
-	}
-
-	loadLiveWorktrees := func() ([]liveWorktreeTab, error) {
-		if !liveWTLoaded {
-			liveWT, liveWTErr = svc.liveWorktreeTabs(ctx)
-			liveWTLoaded = true
-		}
-		return liveWT, liveWTErr
-	}
-
-	loadSurvivingBranchDirs := func() ([]string, error) {
-		if !branchDirsLoaded {
-			branchDirsLoaded = true
-			owner, ok := userid.New(userID)
-			if !ok {
-				branchDirsErr = errors.New("branch sibling scan: owner required to scope the payload-backed scan")
-			} else {
-				branchDirs, branchDirsErr = svc.collectTabDirsExcluding(ctx, `
-					SELECT tab_type, tab_id, working_dir
-					FROM tab_locations
-					WHERE working_dir <> '' AND (user_id = '' OR user_id = ?)`,
-					[]any{owner.String()}, closingBranchKeys)
-			}
-		}
-		return branchDirs, branchDirsErr
-	}
-
-	items := make([]*leapmuxv1.TabCloseInspection, 0, len(tabs))
-	for _, tab := range tabs {
-		item := &leapmuxv1.TabCloseInspection{Tab: tab}
-		items = append(items, item)
-
-		if tab == nil || tab.GetTabId() == "" || tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
-			continue
-		}
-
-		workingDir, err := svc.getTabWorkingDir(ctx, tab.GetTabType(), tab.GetTabId(), userID)
-		if err != nil {
-			if errors.Is(err, errNoTabWorkingDir) || errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
-			item.ErrorHint = "working directory could not be resolved" + truncateGitHint(err.Error(), maxDegradedHintDetail)
-			continue
-		}
-		item.WorkingDir = workingDir
-
-		info, err := lookupPathInfo(workingDir)
-		atTopLevel, err := svc.verifyGitCheckoutForClose(ctx, newOwnedTabKey(tab.GetTabType(), tab.GetTabId(), userID), workingDir, info, err)
-		if err != nil {
-			if errors.Is(err, errNotGitRepo) {
-				continue
-			}
-			item.ErrorHint = "working directory is not readable as a git repository; uncommitted or unpushed changes were not verified" +
-				truncateGitHint(err.Error(), maxDegradedHintDetail)
-			continue
-		}
-		item.BranchName = branchOrShortSHA(info)
-
-		if !atTopLevel {
-			continue
-		}
-
-		if info.IsWorktree {
-			item.IsWorktree = true
-			item.WorktreePath = info.TopLevel
-			sibRes, cached := worktreeSiblingCache[info.TopLevel]
-			if !cached {
-				wtTabs, wtErr := loadLiveWorktrees()
-				if wtErr != nil {
-					sibRes = worktreeSiblingResult{err: wtErr}
-				} else {
-					other, checkErr := hasOtherLiveWorktreeTabExcluding(info.TopLevel, wtTabs, closingWorktreeKeys)
-					sibRes = worktreeSiblingResult{hasOther: other, err: checkErr}
-				}
-				worktreeSiblingCache[info.TopLevel] = sibRes
-			}
-			if sibRes.err != nil {
-				item.ErrorHint = "could not check live worktree references" + truncateGitHint(sibRes.err.Error(), maxDegradedHintDetail)
-				continue
-			}
-			if sibRes.hasOther {
-				continue
-			}
-		} else {
-			dirs, dirErr := loadSurvivingBranchDirs()
-			if dirErr != nil {
-				slog.Warn("inspectTabsClose: sibling-count scan failed; falling through to snapshot",
-					"tab_type", tab.GetTabType(), "tab_id", tab.GetTabId(), "repo_root", info.RepoRoot, "branch", info.BranchName, "error", dirErr)
-			} else if len(dirs) > 0 {
-				bkey := branchSiblingKey{repoGitDir: pathutil.Canonicalize(info.CommonDir), branch: info.BranchName}
-				hasOther, cached := branchSiblingCache[bkey]
-				if !cached {
-					hasOther = hasOtherNonWorktreeTabInDirs(ctx, dirs, pathProbe, info.CommonDir, info.BranchName)
-					branchSiblingCache[bkey] = hasOther
-				}
-				if hasOther {
-					continue
-				}
-			}
-		}
-
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			slog.Warn("inspectTabsClose: ctx cancelled before snapshot",
-				"tab_type", tab.GetTabType(), "tab_id", tab.GetTabId(), "error", ctxErr)
-			item.ErrorHint = "close request was cancelled; uncommitted or unpushed changes were not verified"
-			continue
-		}
-
-		commitDir := info.TopLevel
-		if commitDir == "" {
-			commitDir = workingDir
-		}
-		skey := closeSnapshotKey{commitDir: pathutil.Canonicalize(commitDir), branch: info.BranchName}
-		snapRes, cached := snapshotCache[skey]
-		if !cached {
-			snap, pushErr, snapErr := gatherCloseSnapshot(ctx, commitDir, info.BranchName)
-			snapRes = cachedCloseSnapshot{snap: snap, pushErr: pushErr, err: snapErr}
-			snapshotCache[skey] = snapRes
-		}
-		if snapRes.err != nil {
-			slog.Warn("inspectTabsClose: git snapshot failed",
-				"tab_type", tab.GetTabType(), "tab_id", tab.GetTabId(),
-				"commit_dir", commitDir, "branch", info.BranchName, "error", snapRes.err)
-			item.ErrorHint = "git state unavailable; uncommitted or unpushed changes were not verified" +
-				truncateGitHint(snapRes.err.Error(), maxDegradedHintDetail)
-			continue
-		}
-		if snapRes.pushErr != nil {
-			slog.Warn("inspectTabsClose: push-status probe failed; keeping diff-driven snapshot",
-				"tab_type", tab.GetTabType(), "tab_id", tab.GetTabId(),
-				"commit_dir", commitDir, "branch", info.BranchName, "error", snapRes.pushErr)
-		}
-		item.GitState = snapRes.snap.toProto(info.BranchName)
-		if snapRes.snap.needsCloseWarning() {
-			item.ShouldPrompt = true
-		} else if snapRes.pushErr != nil {
-			item.AdvisoryHint = commitComparisonAdvisory(snapRes.pushErr)
-		}
-	}
-
-	return &leapmuxv1.InspectTabsCloseResponse{Items: items}, nil
-}
-
-// hasOtherLiveWorktreeTabExcluding reports whether any live tab outside
-// closing holds target open.
-func hasOtherLiveWorktreeTabExcluding(target string, tabs []liveWorktreeTab, closing map[ownedTabKey]struct{}) (bool, error) {
-	top, err := canonicalGitDirectory(target)
-	if err != nil {
-		return false, err
-	}
-	var dirs []string
-	for _, tab := range tabs {
-		if _, isClosing := closing[tab.key]; isClosing {
-			continue
-		}
-		if tab.err != nil {
-			return false, tab.err
-		}
-		dirs = append(dirs, tab.workingDir, tab.linkDir)
-	}
-	seen := make(map[string]struct{}, len(dirs))
-	for _, dir := range dirs {
-		if _, duplicate := seen[dir]; duplicate {
-			continue
-		}
-		seen[dir] = struct{}{}
-		canonical, err := worktreeDirectoryCandidate(dir, top)
-		if err != nil || canonical != "" {
-			return canonical != "", err
-		}
-	}
-	return false, nil
-}
-
 // hasOtherNonWorktreeTabInDirs reports whether any working directory in dirs
 // belongs to a non-worktree checkout of repoGitDir on branchName.
 func hasOtherNonWorktreeTabInDirs(ctx context.Context, dirs []string, probe *branchInfoProbe, repoGitDir, branchName string) bool {
@@ -1387,20 +1151,30 @@ func hasOtherNonWorktreeTabInDirs(ctx context.Context, dirs []string, probe *bra
 // alongside the snapshot when the dialog will render the non-worktree
 // variant, so the dialog needs only one RPC at open time.
 //
-// `branchNameHint` is the branch label the caller already knows (the row
-// the user opened the dialog from). When non-empty, queryGitPathInfo runs
+// `branchNameHint` is the branch label the caller already holds, such as the
+// branch argument of a CLI command. When non-empty, queryGitPathInfo runs
 // in parallel with the snapshot since the snapshot already has the
 // branch name; when empty, queryGitPathInfo must finish first so we can
 // derive both the branch name and the worktree-aware statsPath before
 // dispatching the snapshot.
 //
-// listGitBranches always runs concurrently with the path probe and the
+// The branch list always runs concurrently with the path probe and the
 // snapshot so the response is correct regardless of the path's worktree
 // disposition. The non-worktree response uses Branches for the dialog's
 // switch-target picker; the worktree response strips Branches because
 // the worktree dialog renders no picker. Both paths are limited by
 // max(probe, snapshot, branches) instead of summing them.
 func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNameHint string) (*leapmuxv1.InspectBranchDeletionResponse, error) {
+	return svc.inspectBranchDeletionWithPathInfo(ctx, dirPath, branchNameHint, nil)
+}
+
+// inspectBranchDeletionWithPathInfo is inspectBranchDeletion for a caller that
+// already discovered the checkout. A nonnil discoveredInfo starts the branch
+// list and the snapshot at once and runs no second discovery. The legacy
+// goroutines assign the local info, so a supplied discovery is only read.
+// A nil discoveredInfo keeps the legacy entry above. A snapshot failure is
+// returned before a branch-list failure, whichever goroutine ends first.
+func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPath, branchNameHint string, discoveredInfo *gitPathInfo) (*leapmuxv1.InspectBranchDeletionResponse, error) {
 	var (
 		info        *gitPathInfo
 		infoErr     error
@@ -1409,10 +1183,13 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 		branches    []*leapmuxv1.GitBranchEntry
 		branchesErr error
 	)
+	if discoveredInfo != nil {
+		info = discoveredInfo
+	}
 
 	// The hint is used only to start the snapshot in parallel with the
 	// path probe — the response branchName is always derived from
-	// queryGitPathInfo. A stale hint (e.g. the sidebar row was cached
+	// queryGitPathInfo. A stale hint (e.g. the caller read its label
 	// while the worktree was on 'feature-A' but an external `git
 	// checkout feature-B` has since switched it) would otherwise make
 	// the snapshot's upstream and comparison fields reflect
@@ -1424,7 +1201,18 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 		// transient for-each-ref failure shouldn't block a dialog whose
 		// rendered shape doesn't need the list. The check below routes
 		// the error only when the response actually needs branches.
-		b, err := listGitBranches(gctx, dirPath)
+		var (
+			b   []*leapmuxv1.GitBranchEntry
+			err error
+		)
+		if discoveredInfo != nil {
+			// The discovery already read the three checkout paths. Listing
+			// from the common directory skips the path-only discovery that
+			// listGitBranches runs.
+			b, err = listRepositoryBranches(gctx, gitutil.Repository{GitDir: discoveredInfo.CommonDir})
+		} else {
+			b, err = listGitBranches(gctx, dirPath)
+		}
 		if err != nil {
 			branchesErr = err
 			return nil
@@ -1433,7 +1221,16 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 		return nil
 	})
 	var hintSnapshotPath string
-	if branchNameHint != "" {
+	switch {
+	case discoveredInfo != nil:
+		// The reviewed route supplies an empty hint, so the re-probe below
+		// never runs and the snapshot is final.
+		g.Go(func() error {
+			var err error
+			snap, err = gatherBranchSnapshot(gctx, snapshotStatsPath(discoveredInfo, dirPath), discoveredInfo.BranchName)
+			return err
+		})
+	case branchNameHint != "":
 		// Fast path: the hint lets the snapshot start without waiting
 		// for queryGitPathInfo. If queryGitPathInfo returns a different
 		// branch name OR a different statsPath we DROP the hint-derived
@@ -1466,7 +1263,7 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 			snap, snapshotErr = gatherBranchSnapshot(gctx, hintSnapshotPath, branchNameHint)
 			return nil
 		})
-	} else {
+	default:
 		// queryGitPathInfo must land before gatherBranchSnapshot — the
 		// branch name and (for worktrees) the statsPath come from it.
 		// Both run inside this single goroutine so the errgroup still
@@ -1505,7 +1302,7 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 
 	// Re-probe the snapshot when the hint disagrees with the
 	// authoritative info — either the branch name has changed since the
-	// sidebar row was cached, or the hint path used dirPath while the
+	// caller read its label, or the hint path used dirPath while the
 	// authoritative statsPath is info.TopLevel (worktree variant).
 	// Either disagreement means the hint-derived snapshot reflects a
 	// different shape than the dialog will render.
@@ -1513,9 +1310,12 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 	// Apply the same canonicalization to both paths before comparing them.
 	// Otherwise a symlinked ancestor or a redundant path component can
 	// discard a usable hint snapshot and trigger another probe.
+	//
+	// A supplied discovery already took its snapshot from the
+	// authoritative branch and path, so the hint cannot improve on it.
 	branchName := info.BranchName
 	statsPath := snapshotStatsPath(info, dirPath)
-	if branchNameHint != "" && (branchNameHint != branchName || statsPath != hintSnapshotPath) {
+	if discoveredInfo == nil && branchNameHint != "" && (branchNameHint != branchName || statsPath != hintSnapshotPath) {
 		snap, snapshotErr = gatherBranchSnapshot(ctx, statsPath, branchName)
 	}
 	if snapshotErr != nil {
@@ -1827,10 +1627,16 @@ func truncateGitHint(detail string, cap int) string {
 	if i := strings.IndexByte(detail, '\n'); i >= 0 {
 		detail = detail[:i]
 	}
-	if len(detail) > cap {
-		detail = detail[:cap-1] + "…"
+	return ": " + truncateGitDiagnostic(detail, cap)
+}
+
+func truncateGitDiagnostic(detail string, limit int) string {
+	text, truncated := sanitizeUTF8TruncatedWithinBudget([]byte(detail), false, int64(limit))
+	if truncated && limit >= len("…") {
+		text, _ = sanitizeUTF8TruncatedWithinBudget([]byte(text), false, int64(limit-len("…")))
+		return text + "…"
 	}
-	return ": " + detail
+	return text
 }
 
 // toProto projects the snapshot onto the shared BranchGitState submessage
@@ -3427,6 +3233,18 @@ func gitDiscoveryHint(err error) (hint string, report bool) {
 		return diagnostic.Error(), true
 	}
 	return "", errors.Is(err, errNotGitRepo)
+}
+
+func gitInfoDiscoveryDiagnostic(err error) *leapmuxv1.GetGitInfoResponse {
+	hint, report := gitDiscoveryHint(err)
+	if !report {
+		return nil
+	}
+	discovery := leapmuxv1.GitCheckoutDiscovery_GIT_CHECKOUT_DISCOVERY_INDETERMINATE
+	if errors.Is(err, errNotGitRepo) {
+		discovery = leapmuxv1.GitCheckoutDiscovery_GIT_CHECKOUT_DISCOVERY_NO_WORKTREE
+	}
+	return &leapmuxv1.GetGitInfoResponse{ErrorHint: hint, CheckoutDiscovery: discovery}
 }
 
 // parseGitStatusCode converts a single character from git status --porcelain

@@ -20,6 +20,7 @@ import { createTabMetadataStore, liveTabIds } from './tabMetadata.store'
 import { emitAddTab } from './tabOps'
 import { createTabStatusStore } from './tabStatus.store'
 import { createTabView } from './tabView'
+import { buildCloseSubtreeOps } from './tileOps'
 
 /**
  * What the join buys, stated as behaviour.
@@ -807,7 +808,9 @@ describe('tabView', () => {
         })
 
         const { gridId } = layoutStore.makeGrid(right, 2, 2)
-        layoutStore.removeGrid(gridId)
+        // The structural close of a grid submits the ops that tombstone the grid and its cells.
+        const bridge = getCRDTBridge()!
+        bridge.enqueue(newBatch(buildCloseSubtreeOps(ctxFromBridge(bridge), bridge.speculativeState()!, gridId, { tombstoneRoot: true })))
 
         expect(view.getById(TabType.AGENT, 'a1'), 'the tab is still alive').toBeDefined()
         const rendered = layoutStore.getAllTileIds().flatMap(id => view.forTile(id).map(t => t.id))

@@ -8,7 +8,6 @@ import { sameKeys } from '~/lib/sameKeys'
 import {
   emitAddFloatingWindow,
   emitFwCloseTile,
-  emitFwRemoveGrid,
   emitFwReplaceGridWithLeaf,
   emitRemoveFloatingWindow,
   emitUpdateGeometry,
@@ -766,14 +765,6 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       return emitMakeGrid(bridge, tileId, rows, cols)
     }, null)
 
-  const removeGrid = (windowId: string, gridId: string): void => {
-    withBridge((bridge) => {
-      if (!findWindow(windowId))
-        return
-      emitFwRemoveGrid(bridge, gridId)
-    }, undefined as void)
-  }
-
   const replaceGridWithLeaf = (windowId: string, gridId: string): string | null =>
     withBridge((bridge) => {
       if (!findWindow(windowId))
@@ -806,7 +797,6 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       },
       splitTile: (tileId, direction) => { splitTile(windowId, tileId, direction) },
       makeGrid: (tileId, rows, cols) => { makeGrid(windowId, tileId, rows, cols) },
-      removeGrid: gridId => removeGrid(windowId, gridId),
       replaceGridWithLeaf: gridId => replaceGridWithLeaf(windowId, gridId),
     }
   }
@@ -1071,8 +1061,6 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
     },
 
     makeGrid,
-
-    removeGrid,
 
     replaceGridWithLeaf,
 

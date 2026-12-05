@@ -983,10 +983,10 @@ const TopLevelDropZone: Component<{ workspaceId: string }> = (props) => {
   )
 }
 
-const TopLevelDrop: Component<{ workspaceId: string }> = (props) => {
+const TopLevelDrop: Component<{ workspaceId: string, archived: boolean }> = (props) => {
   const drag = useOptionalTabDrag()
   return (
-    <Show when={drag?.sourceWorkspaceId?.() === props.workspaceId}>
+    <Show when={!props.archived && drag?.sourceWorkspaceId?.() === props.workspaceId}>
       <TopLevelDropZone workspaceId={props.workspaceId} />
     </Show>
   )
@@ -1293,7 +1293,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       <RowEditingContext.Provider value={editing}>
         <BranchActionsContext.Provider value={actions}>
           <div ref={treeElement} class={css.treeWrapper} data-testid="workspace-tab-tree">
-            <TopLevelDrop workspaceId={props.workspaceId} />
+            <TopLevelDrop workspaceId={props.workspaceId} archived={props.archived ?? false} />
             {/* Rows stay mounted across a WatchEvents push that reruns
                 buildTree and re-emits the map: repoKey is a stable string. */}
             <KeyedFor each={groupKeys()} lookup={repoKey => groupByKey().get(repoKey)}>

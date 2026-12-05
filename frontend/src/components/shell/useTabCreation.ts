@@ -150,6 +150,7 @@ interface CreationOperation {
   readonly key: string
   readonly retryKey: string
   readonly lifetime: AccountLifetime
+  readonly viewIdentity: unknown
   readonly target: CreationTarget
   readonly type: TabType
   readonly workerId: string
@@ -174,6 +175,11 @@ function captureAgentRequest(input: AgentTabCreation['request']): OpenAgentReque
 }
 
 export function isDefinitiveTabCreationError(error: unknown): error is ChannelError {
+  return error instanceof ChannelError && error.source === 'rpc'
+    && (error.code === Code.Aborted || error.code === Code.InvalidArgument || error.code === Code.NotFound)
+}
+
+export function isParentTabCreationError(error: unknown): error is ChannelError {
   return error instanceof ChannelError && error.source === 'rpc' && error.code === Code.Aborted
 }
 
@@ -490,7 +496,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
         return
       const observers = [...attempt.observers]
       attempt.observers.clear()
-      if (isDefinitiveTabCreationError(error)) {
+      const definitive = isDefinitiveTabCreationError(error)
+      if (definitive) {
         if (attempt.operation.target.kind === 'new') {
           attempt.operation.stage = { kind: 'workspace_ready', workspaceId: attempt.creation.placement.workspaceId }
         }
@@ -501,7 +508,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
           options.metadata.remove(attempt.creation.tabId)
       }
       const parentId = attempt.creation.placement.parentTabId
-      if (parentId && isDefinitiveTabCreationError(error)) {
+      if (parentId && isParentTabCreationError(error)) {
         try {
           const snapshot = await userCRDTClient.getMaterialized({
             workspaceIds: [attempt.creation.placement.workspaceId],
@@ -619,9 +626,23 @@ export function useTabCreation(options: UseTabCreationOptions) {
     if (previous)
       return previous
     const controller = new AbortController()
-    const stage: CreationStage = target.kind === 'existing'
-      ? { kind: 'workspace_ready', workspaceId: target.workspaceId }
-      : {
+    let stage: CreationStage
+    if (target.kind === 'existing') {
+      stage = { kind: 'workspace_ready', workspaceId: target.workspaceId }
+    }
+    else {
+      const ready = frame.viewIdentity == null
+        ? undefined
+        : Array.from(operations.values()).find(candidate => candidate.target.kind === 'new'
+          && candidate.target.title === target.title && candidate.stage.kind === 'workspace_ready'
+          && candidate.viewIdentity === frame.viewIdentity && candidate.retryKey === origin.retryKey
+          && operationIsCurrent(candidate))
+      if (ready?.stage.kind === 'workspace_ready') {
+        stage = ready.stage
+        retireOperation(ready)
+      }
+      else {
+        stage = {
           kind: 'workspace_pending',
           result: Promise.resolve().then(async () => {
             const response = await workspaceClient.createWorkspace({ title: target.title }, { signal: controller.signal })
@@ -630,10 +651,13 @@ export function useTabCreation(options: UseTabCreationOptions) {
             return response.workspaceId
           }),
         }
+      }
+    }
     const operation: CreationOperation = {
       key,
       retryKey: origin.retryKey,
       lifetime: { account: frame.account, generation: frame.generation },
+      viewIdentity: frame.viewIdentity,
       target,
       type,
       workerId: origin.workerId,

@@ -125,38 +125,6 @@ describe('createLayoutStore (projection-driven)', () => {
       expect(store.state.root.id).toBe('root-leaf')
     }, { rootTileId: 'root-leaf' })
   })
-
-  // Regression: pre-fix, closing all tabs in a grid (the "finalize"
-  // path that doesn't preserve tabs) called emitRemoveGrid, which
-  // unconditionally tombstoned the grid node. When the grid IS the
-  // workspace root, the hub rejected the batch with `root_node_
-  // protected` and rolled back every op — agent tab was already
-  // closed in a separate batch, but the grid cells stayed alive and
-  // the user couldn't get rid of the empty grid.
-  it('flips the kind of the workspace-root grid to LEAF instead of tombstoning it when removeGrid runs', () => {
-    withTestBridge((harness) => {
-      const store = createTestLayoutStore()
-      store.makeGrid('root-leaf', 1, 2)
-
-      store.removeGrid('root-leaf')
-
-      const lastBatch = harness.pending.state.pendingBatches.at(-1)!
-      const opCases = lastBatch.ops.map((op) => {
-        if (op.body.case === 'tombstoneNode')
-          return `tombstoneNode:${op.body.value.nodeId}`
-        if (op.body.case === 'setNodeRegister' && op.body.value.field?.case === 'kind')
-          return `setNodeKind:${op.body.value.nodeId}`
-        return op.body.case
-      })
-      // The cells get tombstoned but the workspace root does not — its
-      // kind register flips to LEAF instead.
-      expect(opCases).not.toContain('tombstoneNode:root-leaf')
-      expect(opCases).toContain('setNodeKind:root-leaf')
-      // After the batch settles the projected root is a bare LEAF.
-      expect(store.state.root.type).toBe('leaf')
-      expect(store.state.root.id).toBe('root-leaf')
-    }, { rootTileId: 'root-leaf' })
-  })
 })
 
 /**

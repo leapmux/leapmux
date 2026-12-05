@@ -515,8 +515,11 @@ type deleteGuardDispatcher struct {
 	dirtyWorktree     bool
 	sharedPath        string
 	inspectCloseCalls int
-	cleanup           *leapmuxv1.CleanupWorkspaceResponse
-	cleanupRequests   []*leapmuxv1.CleanupWorkspaceRequest
+	// The tab IDs of every activity check and of every checkout inspection, in request order.
+	activityProbes  [][]string
+	inspectedTabs   [][]string
+	cleanup         *leapmuxv1.CleanupWorkspaceResponse
+	cleanupRequests []*leapmuxv1.CleanupWorkspaceRequest
 }
 
 func (d *deleteGuardDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -526,6 +529,7 @@ func (d *deleteGuardDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		var in leapmuxv1.ListAgentsRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
+		d.activityProbes = append(d.activityProbes, in.GetTabIds())
 		state := leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE
 		if d.workingAgent {
 			state = leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING
@@ -543,6 +547,11 @@ func (d *deleteGuardDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 		}
 		var in leapmuxv1.InspectTabsCloseRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
+		inspected := make([]string, 0, len(in.GetTabs()))
+		for _, tab := range in.GetTabs() {
+			inspected = append(inspected, tab.GetTabId())
+		}
+		d.inspectedTabs = append(d.inspectedTabs, inspected)
 		items := make([]*leapmuxv1.TabCloseInspection, 0, len(in.GetTabs()))
 		for _, tab := range in.GetTabs() {
 			item := &leapmuxv1.TabCloseInspection{Tab: tab, AdvisoryHint: d.inspectAdvisory, WorkingDir: d.sharedPath}
@@ -646,6 +655,19 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 		assert.Contains(t, f.Message, "dubious ownership")
 		assert.Equal(t, 1, disp.inspectCloseCalls)
 		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
+	})
+
+	t.Run("does not inspect a workspace containing only a native transcript", func(t *testing.T) {
+		state := buildState()
+		state.Tabs[tabID].NativeRootAgentId = &leapmuxv1.LWWString{Value: fullTestID("native-root-elsewhere")}
+		disp := &deleteGuardDispatcher{inspectErrorHint: "native transcript has no checkout"}
+		hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+		startSpawnIPC(t, hub, disp)
+
+		// This fixture denies the final owner-only deletion, after the preflight.
+		failure := runControl(t, "workspace", "delete", "ws-1").requireFailure(t, cli.CodePermissionDenied)
+		assert.Contains(t, failure.Message, leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
+		assert.Zero(t, disp.inspectCloseCalls)
 	})
 
 	t.Run("busy tab takes priority over dirty worktree", func(t *testing.T) {
@@ -754,4 +776,65 @@ func TestWorkspaceDelete_ReportsPendingLifecycleAndUsesAuthoritativeLateTabs(t *
 			assert.True(t, proto.Equal(lateTab, worker.cleanupRequests[0].GetTabs()[0]))
 		})
 	}
+}
+
+// The Worker cannot resolve a checkout for a native transcript, and the Hub
+// keeps such a view out of the Worker teardown. The delete preflight therefore
+// selects ordinary tabs only, so a workspace that holds only views deletes.
+func TestWorkspaceDeleteSkipsNativeTranscriptPreflight(t *testing.T) {
+	targetRoot, otherRoot := fullTestID("target-root"), fullTestID("other-root")
+	ordinaryRoot, view := fullTestID("native-root"), fullTestID("native-view")
+	const checkoutError = "The Worker could not resolve the tab's checkout references"
+
+	t.Run("a workspace that holds only a native view", func(t *testing.T) {
+		state := newStateBuilder().
+			workspace("ws-1", targetRoot).leafNode(targetRoot, "", "a0").
+			workspace("ws-2", otherRoot).leafNode(otherRoot, "", "a0").
+			tabOnWorker(ordinaryRoot, otherRoot, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+			nativeTabOnWorker(view, ordinaryRoot, targetRoot, "worker-A").st
+		hub := &recordingHub{materialized: state, workers: workerRows("worker-A")}
+		hub.deleteWorkspace = func(request *leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error) {
+			assert.Equal(t, "ws-1", request.GetWorkspaceId())
+			return &leapmuxv1.DeleteWorkspaceResponse{}, nil
+		}
+		worker := &deleteGuardDispatcher{inspectErrorHint: checkoutError}
+		harness := startHubChannelHarness(t, hub, worker)
+
+		out := runControl(t, "workspace", "delete", "id:ws-1", "--hub", harness.url).Data(t)
+
+		assert.Equal(t, "ok", out["status"])
+		deletes := 0
+		for _, procedure := range hub.called() {
+			if procedure == leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure {
+				deletes++
+			}
+		}
+		assert.Equal(t, 1, deletes)
+		worker.mu.Lock()
+		defer worker.mu.Unlock()
+		assert.Empty(t, worker.activityProbes, "no tab of this workspace needs an activity check")
+		assert.Zero(t, worker.inspectCloseCalls, "the view has no checkout to inspect")
+		assert.Empty(t, worker.cleanupRequests, "the Hub names no tab for the Worker to clean up")
+	})
+
+	t.Run("a busy ordinary agent next to the view", func(t *testing.T) {
+		busy := fullTestID("busy-agent")
+		state := newStateBuilder().
+			workspace("ws-1", targetRoot).leafNode(targetRoot, "", "a0").
+			workspace("ws-2", otherRoot).leafNode(otherRoot, "", "a0").
+			tabOnWorker(ordinaryRoot, otherRoot, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+			tabOnWorker(busy, targetRoot, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+			nativeTabOnWorker(view, ordinaryRoot, targetRoot, "worker-A").st
+		hub := &recordingHub{materialized: state, workers: workerRows("worker-A")}
+		worker := &deleteGuardDispatcher{workingAgent: true, inspectErrorHint: checkoutError}
+		harness := startHubChannelHarness(t, hub, worker)
+
+		runControl(t, "workspace", "delete", "id:ws-1", "--hub", harness.url).requireFailure(t, cli.CodeTabBusyRefused)
+
+		worker.mu.Lock()
+		defer worker.mu.Unlock()
+		assert.Equal(t, [][]string{{busy}}, worker.activityProbes, "only the ordinary tab gets an activity check")
+		assert.Equal(t, [][]string{{busy}}, worker.inspectedTabs, "only the ordinary tab gets a checkout inspection")
+		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
+	})
 }

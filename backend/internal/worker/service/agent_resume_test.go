@@ -645,6 +645,28 @@ func TestAgentResume_AFailedResumeStaysRetryable(t *testing.T) {
 		"the sweep must leave the row retryable, the way ensureAgentRunning's own failure path does")
 }
 
+func TestAgentResumeRetriesAnIndeterminateHostingProof(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	rec := newStartRecorder()
+	rec.install(svc)
+	seedOpenAgent(t, svc, "agent-1", true)
+	original := svc.ResolveTabPublication
+	var calls atomic.Int32
+	svc.ResolveTabPublication = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
+		if calls.Add(1) == 1 {
+			return nil, errors.New("Hub temporarily unavailable")
+		}
+		return original(ctx, publication)
+	}
+
+	r := runSweep(t, svc)
+	assert.Empty(t, rec.ids())
+	r.Start(t.Context())
+	r.WaitForSweepForTest()
+	assert.Equal(t, []string{"agent-1"}, rec.ids())
+}
+
 // TestAgentResume_ACloseCancelsAnInFlightResume pins the whole reason resumeOne
 // registers with AgentStartup.
 //
@@ -655,7 +677,7 @@ func TestAgentResume_AFailedResumeStaysRetryable(t *testing.T) {
 func TestAgentResume_ACloseCancelsAnInFlightResume(t *testing.T) {
 	t.Parallel()
 
-	svc, _, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t)
 	rec := newStartRecorder()
 	rec.block = make(chan struct{})
 	rec.install(svc)
@@ -666,7 +688,14 @@ func TestAgentResume_ACloseCancelsAnInFlightResume(t *testing.T) {
 	require.Eventually(t, func() bool { return rec.inFlight.Load() == 1 }, 5*time.Second, 5*time.Millisecond,
 		"the resume never reached its start")
 
-	svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", "agent-1")
+	// The real CloseTab RPC joins the resume that it cancels. It runs on its own
+	// goroutine because that resume is still blocked.
+	closeWriter := newTestWriter()
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		dispatchCloseTab(dispatcher, &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-1"}, closeWriter)
+	}()
 
 	assert.Eventually(t, func() bool {
 		c := rec.ctxFor("agent-1")
@@ -676,6 +705,13 @@ func TestAgentResume_ACloseCancelsAnInFlightResume(t *testing.T) {
 
 	close(rec.block)
 	r.WaitForSweepForTest()
+	select {
+	case <-closeDone:
+	case <-testutil.DeadlineContext(t).Done():
+		t.Fatal("the close did not finish after the resume ended")
+	}
+	result := readCloseTab(t, closeWriter)
+	assert.Equal(t, teardownConfirmed, result.GetTeardownState())
 }
 
 // TestEnsureAgentRunning_ReadsTheRowThroughTheFetchSeam pins that the cold-start

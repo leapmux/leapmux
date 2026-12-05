@@ -14,7 +14,7 @@ import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
 import { createServerOutput } from './helpers/serverOutput'
 import { quotePosixShellArgument } from './helpers/shellArguments'
-import { getRecordedToasts } from './helpers/toast'
+import { expectToastRecorded, getRecordedToasts } from './helpers/toast'
 import { RELEASE_POLL_MS, waitForFileSignal } from './helpers/toolOutputControl'
 import {
   agentTabs,
@@ -40,7 +40,7 @@ import {
 } from './helpers/ui'
 import { listAgentsViaAPI, waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
-import { branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, git } from './helpers/worktree'
+import { branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, git, waitForPathDeleted } from './helpers/worktree'
 
 /**
  * ConfirmButton arms on the first click and fires on the second.
@@ -608,7 +608,7 @@ test.describe('Branch context menu', () => {
     await dialog.getByRole('button', { name: 'Cancel' }).click()
   })
 
-  test('delete branch (worktree variant) removes the checkout and retains its branch', async ({
+  test('removes the worktree checkout and retains its branch', async ({
     page,
     leapmuxServer,
   }) => {
@@ -645,6 +645,60 @@ test.describe('Branch context menu', () => {
       expect(existsSync(worktreeDir)).toBe(false)
       expect(branchExists(repoDir, 'delete-branch')).toBe(true)
     }).toPass()
+  })
+
+  test('requires another confirmation when the worktree gains a commit before the confirmation', async ({
+    page,
+    leapmuxServer,
+  }) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const repoDir = createGitRepo(dataDir, 'branch-delete-changed-repo')
+    const branch = 'changed-worktree'
+
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
+      hubUrl,
+      adminToken,
+      workerId,
+      'Branch Delete Changed WS',
+      repoDir,
+      branch,
+    )
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete worktree...')
+    const dialog = page.getByRole('dialog', { name: 'Delete worktree' })
+    const deleteButton = dialog.getByRole('button', { name: 'Delete worktree' })
+    const confirm = dialog.getByRole('button', { name: 'Confirm?' })
+    // The Worker prepared its review of the commit that the checkout holds now.
+    await expect(deleteButton).toBeEnabled()
+
+    // A clean commit lands in the checkout after that review.
+    const reviewed = git(worktreeDir, ['rev-parse', 'HEAD']).trim()
+    commitFile(worktreeDir, 'later.txt', 'later\n', 'later commit')
+    const later = git(worktreeDir, ['rev-parse', 'HEAD']).trim()
+    expect(later).not.toBe(reviewed)
+
+    await deleteButton.click()
+    await confirm.click()
+    await expectToastRecorded(page, 'the selected checkout changed. Review it again')
+    // The refusal keeps the tab, the checkout and the branch. The dialog shows
+    // the review of the new commit, so Delete needs a second confirmation.
+    await expect(agentTabs(page)).toHaveCount(1)
+    expect(await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).toHaveLength(1)
+    expect(existsSync(worktreeDir)).toBe(true)
+    expect(branchExists(repoDir, branch)).toBe(true)
+    await expect(dialog.getByRole('heading', { name: 'Delete worktree' })).toBeVisible()
+    await expect(deleteButton).toBeEnabled()
+
+    await deleteButton.click()
+    await confirm.click()
+    await expect(dialog).toBeHidden()
+    await expect(agentTabs(page)).toHaveCount(0)
+    await waitForPathDeleted(worktreeDir)
+    expect(branchExists(repoDir, branch)).toBe(true)
+    expect(git(repoDir, ['rev-parse', `refs/heads/${branch}`]).trim()).toBe(later)
   })
 
   for (const { worktree, squash, expectedCommitStatus } of [

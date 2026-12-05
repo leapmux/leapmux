@@ -220,8 +220,9 @@ func (l *resumeLaunches) ids() []string {
 
 // openRefusedNativeResume opens an agent from a native session whose resume
 // the provider refuses. The open copies the Worker transcript of a closed
-// source agent first, and the copied rows are what it returns.
-func openRefusedNativeResume(t *testing.T) (*Service, string, []db.Message, *resumeLaunches) {
+// source agent first, and the copied rows are what it returns. The dispatcher
+// is the one that serves the returned Service.
+func openRefusedNativeResume(t *testing.T) (*Service, testRPCDispatcher, string, []db.Message, *resumeLaunches) {
 	t.Helper()
 	svc, dispatcher := transcriptResumeService(t)
 	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI
@@ -258,7 +259,7 @@ func openRefusedNativeResume(t *testing.T) (*Service, string, []db.Message, *res
 	copied, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: agentID})
 	require.NoError(t, err)
 	require.Len(t, copied, 2, "fixture check: the open copied the source transcript")
-	return svc, agentID, copied, launches
+	return svc, dispatcher, agentID, copied, launches
 }
 
 // enqueueAndSettle queues one input and waits until the queue accepted it or
@@ -329,7 +330,7 @@ func requireMessageIDs(t *testing.T, svc *Service, agentID string, want []db.Mes
 func TestClearRecoversAnAgentWhoseNativeResumeWasRefused(t *testing.T) {
 	t.Parallel()
 
-	svc, agentID, copied, launches := openRefusedNativeResume(t)
+	svc, _, agentID, copied, launches := openRefusedNativeResume(t)
 	launches.answerWith(startWith(svc.Agents, claudetest.StartEcho))
 	t.Cleanup(func() { svc.Agents.StopAgent(agentID) })
 
@@ -361,7 +362,7 @@ func TestClearRecoversAnAgentWhoseNativeResumeWasRefused(t *testing.T) {
 func TestAutomaticPathsStillRefuseAnAgentWhoseNativeResumeWasRefused(t *testing.T) {
 	t.Parallel()
 
-	svc, agentID, copied, launches := openRefusedNativeResume(t)
+	svc, _, agentID, copied, launches := openRefusedNativeResume(t)
 	launches.answerWith(startWith(svc.Agents, claudetest.StartEcho))
 	t.Cleanup(func() { svc.Agents.StopAgent(agentID) })
 
@@ -389,7 +390,7 @@ func TestAutomaticPathsStillRefuseAnAgentWhoseNativeResumeWasRefused(t *testing.
 func TestARecoveringClearIsAStartupThatACloseCancels(t *testing.T) {
 	t.Parallel()
 
-	svc, agentID, _, launches := openRefusedNativeResume(t)
+	svc, dispatcher, agentID, _, launches := openRefusedNativeResume(t)
 	ctx := testutil.DeadlineContext(t)
 	launched := make(chan context.Context, 1)
 	launches.answerWith(func(launchCtx context.Context, _ agent.Options, _ agent.ProviderServices) (map[string]string, error) {
@@ -415,7 +416,7 @@ func TestARecoveringClearIsAStartupThatACloseCancels(t *testing.T) {
 	assert.Empty(t, startupError)
 	assert.Equal(t, agentStartupLabel("Restarting", leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI), startupMessage)
 
-	svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", agentID)
+	closeTabThroughRPC(t, dispatcher, &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agentID})
 	assert.ErrorIs(t, launchCtx.Err(), context.Canceled, "the close did not reach the launch of the recovering clear")
 	drainAllInFlight(svc)
 
@@ -440,7 +441,7 @@ func TestARecoveringClearIsAStartupThatACloseCancels(t *testing.T) {
 func TestARecoveringClearIsNoStartupFailureWhenAnArchiveCancelsIt(t *testing.T) {
 	t.Parallel()
 
-	svc, agentID, _, launches := openRefusedNativeResume(t)
+	svc, _, agentID, _, launches := openRefusedNativeResume(t)
 	launched := make(chan context.Context, 1)
 	launches.answerWith(func(launchCtx context.Context, _ agent.Options, _ agent.ProviderServices) (map[string]string, error) {
 		launched <- launchCtx
@@ -477,7 +478,7 @@ func TestARecoveringClearIsNoStartupFailureWhenAnArchiveCancelsIt(t *testing.T) 
 func TestAFailedClearKeepsTheAgentFailed(t *testing.T) {
 	t.Parallel()
 
-	svc, agentID, copied, launches := openRefusedNativeResume(t)
+	svc, _, agentID, copied, launches := openRefusedNativeResume(t)
 	const quota = "gemini: quota exceeded"
 	launches.answerWith(func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
 		return nil, errors.New(quota)

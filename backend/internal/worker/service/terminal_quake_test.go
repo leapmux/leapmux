@@ -415,9 +415,9 @@ func TestCloseTerminalTab_ClosesTheQuakeTerminalOfTheLastTabInTheDirectory(t *te
 	assert.False(t, svc.QuakeTerminals.Has(quakeID), "the last reference is gone, so the shell goes")
 }
 
-// The convergence path, which is what a reconciler reap and a deleted workspace
-// both take. Putting the reap in the RPC handler instead would have left these
-// weaker than the online close.
+// The reconciliation pass, which is what a reconciler reap takes. The teardown
+// of a deleted workspace runs the same shared teardown. Putting the reap in the
+// RPC handler instead would have left these weaker than the online close.
 func TestCloseAgentForConvergence_ClosesTheQuakeTerminal(t *testing.T) {
 	t.Parallel()
 
@@ -428,7 +428,13 @@ func TestCloseAgentForConvergence_ClosesTheQuakeTerminal(t *testing.T) {
 	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
 
-	svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", "agent-1")
+	// The pass that a reconciler reap takes. The Hub confirmed the tab, so the
+	// grace period is over.
+	pass := svc.BeginTabReconciliation()
+	defer pass.Done()
+	finished, closed := pass.ReapIf(leapmuxv1.TabType_TAB_TYPE_AGENT, "user-1", "agent-1", func() bool { return true })
+	assert.True(t, finished, "a confirmed tab must not leave the reap pending for a later pass")
+	assert.True(t, closed, "the pass must report a completed close")
 
 	assert.False(t, svc.QuakeTerminals.Has(terminalID), "an offline close must reap the shell too")
 }

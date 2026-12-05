@@ -529,6 +529,9 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 			return nil, err
 		}
 		wsTabs := liveTabsOfWorkspace(cc.bs.State, target.ID)
+		wsTabs = slices.DeleteFunc(wsTabs, func(tab crdt.TabRef) bool {
+			return !ordinaryTabRecord(cc.bs.State.GetTabs()[tab.TabID])
+		})
 		if _, err := guardBulkCloseTabs(inv.Printer, cc, wsTabs, false, false); err != nil {
 			return nil, err
 		}

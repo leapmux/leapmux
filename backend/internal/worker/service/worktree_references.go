@@ -306,11 +306,6 @@ func observeWorktreeContainment(ctx context.Context, top string, dirs, protected
 	return observation, err
 }
 
-func matchPhysicalWorktreeReferences(ctx context.Context, top string, dirs []string) (map[string]bool, error) {
-	observation, err := observeWorktreeContainment(ctx, top, dirs, nil)
-	return observation.matched, errors.Join(err, observation.blocked)
-}
-
 func (svc *Service) inspectWorktreeLiveTabs(ctx context.Context, owner userid.UserID, path string) ([]*leapmuxv1.TabIdent, error) {
 	info, err := queryGitPathInfo(ctx, path)
 	if err != nil {
@@ -333,13 +328,13 @@ func (svc *Service) inspectWorktreeLiveTabs(ctx context.Context, owner userid.Us
 	if err != nil {
 		return nil, err
 	}
-	matches, err := matchPhysicalWorktreeReferences(ctx, info.TopLevel, dirs)
-	if err != nil {
+	observation, err := observeWorktreeContainment(ctx, info.TopLevel, dirs, nil)
+	if err := errors.Join(err, observation.blocked); err != nil {
 		return nil, err
 	}
 	var tabs []*leapmuxv1.TabIdent
 	for _, tab := range owned {
-		if matches[tab.workingDir] || matches[tab.linkDir] {
+		if observation.matched[tab.workingDir] || observation.matched[tab.linkDir] {
 			tabs = append(tabs, &leapmuxv1.TabIdent{TabId: tab.key.tabID, TabType: tab.key.tabType})
 		}
 	}

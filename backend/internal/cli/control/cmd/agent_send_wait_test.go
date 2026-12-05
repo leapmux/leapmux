@@ -987,6 +987,57 @@ func TestAgentReplyEnded_UsesStatusRequestIDWhenPresent(t *testing.T) {
 	assert.Contains(t, errOut.String(), "check status: leapmux agent request-status a-1 req-1:schema-retry:1")
 }
 
+// TestAgentLaunchReplyEnded_OfATemporaryHubNamesNoCommand prints the partial
+// result of a launch whose Hub closes with the command. The result keeps the
+// confirmed agent, its parent and the request ID of the wait, and names no
+// recovery command. The notice still says why the wait ended.
+func TestAgentLaunchReplyEnded_OfATemporaryHubNamesNoCommand(t *testing.T) {
+	for name, tc := range map[string]struct {
+		outcome replyWaitOutcome
+		disp    string
+		notice  string
+	}{
+		"waiting":     {replyWaitWaiting, dispositionInProgress, "agent a-1 waits for an answer to a permission prompt\n"},
+		"interrupted": {replyWaitInterrupted, "interrupted", "the turn for input retry-input-1 was interrupted\n"},
+		"failed":      {replyWaitFailed, "failed", "the turn for input retry-input-1 failed\n"},
+		"unproved":    {replyWaitUnproved, dispositionOutcomeUnknown, "the Worker could not prove the outcome of the turn for input retry-input-1\n"},
+		"timed out":   {replyWaitTimedOut, dispositionInProgress, "the wait ended after 1m0s. Agent a-1 received the message and the CLI did not observe it settle\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			p := &cli.Printer{Out: &out, Err: &errOut, Format: cli.FormatJSON}
+			res := agentReplyResult{
+				ID: "a-1", InputID: "retry-input-1", RequestID: "req-1", statusRequestID: "req-1:schema-retry:1",
+				Message: messageDelivered, State: "waiting_for_user", Replies: []string{},
+			}
+			temporary := agentLaunchReceipt{ephemeral: true, hubURL: "unix:/tmp/expired.sock"}
+
+			var status *cli.ExitStatus
+			require.ErrorAs(t, agentLaunchReplyEnded(p, res, "open-parent", tc.outcome, time.Minute, temporary), &status)
+			assert.Equal(t, cli.ExitWaitEnded, status.Code)
+			assert.Contains(t, out.String(), `"id":"a-1"`)
+			assert.Contains(t, out.String(), `"parent_tab_id":"open-parent"`)
+			assert.Contains(t, out.String(), `"receipt":{"request_id":"req-1:schema-retry:1","disposition":"`+tc.disp+`"}`)
+			assert.Equal(t, tc.notice+"disposition: "+tc.disp+" (request_id: req-1:schema-retry:1)\n"+launchRouteEnded+"\n", errOut.String())
+			assert.NotContains(t, out.String()+errOut.String(), "leapmux")
+		})
+	}
+
+	t.Run("a persistent Hub keeps its routed commands", func(t *testing.T) {
+		var out, errOut bytes.Buffer
+		p := &cli.Printer{Out: &out, Err: &errOut, Format: cli.FormatJSON}
+		res := agentReplyResult{ID: "a-1", InputID: "retry-input-1", RequestID: "req-1", Message: messageDelivered, State: "waiting_for_user", Replies: []string{}}
+		persistent := agentLaunchReceipt{hubURL: "https://hub.example.test"}
+
+		var status *cli.ExitStatus
+		require.ErrorAs(t, agentLaunchReplyEnded(p, res, "open-parent", replyWaitWaiting, time.Minute, persistent), &status)
+		assert.Contains(t, out.String(), `"query_command":"leapmux --hub https://hub.example.test agent request-status a-1 req-1"`)
+		assert.Equal(t, "agent a-1 waits for an answer to a permission prompt; list it with \"leapmux --hub https://hub.example.test agent requests a-1\"\n"+
+			"disposition: in_progress (request_id: req-1)\n"+
+			"check status: leapmux --hub https://hub.example.test agent request-status a-1 req-1\n", errOut.String())
+	})
+}
+
 func TestPersistentWorkerChannel_ReusesSingleChannelAndReconnectsOnDrop(t *testing.T) {
 	id := fullTestID("ag-2")
 	w := newQueueWorker(queuedInput(inputAlpha, "Run tests", 1))
@@ -1124,7 +1175,7 @@ func TestAgentReplyResult_QuietLines(t *testing.T) {
 			State:     "waiting_for_user",
 			Replies:   []string{},
 		}
-		err := agentLaunchReplyEnded(p, res, "open-parent", replyWaitWaiting, time.Minute)
+		err := agentLaunchReplyEnded(p, res, "open-parent", replyWaitWaiting, time.Minute, agentLaunchReceipt{})
 		var status *cli.ExitStatus
 		require.ErrorAs(t, err, &status)
 		assert.Equal(t, cli.ExitWaitEnded, status.Code)

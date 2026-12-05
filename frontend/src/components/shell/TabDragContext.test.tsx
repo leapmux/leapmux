@@ -1,9 +1,11 @@
 import { render } from '@solidjs/testing-library'
+import { createRoot, createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { clippedText } from '~/styles/shared.css'
 import { classSelector } from '~/test-support/composedClass'
 import { dragPreviewTooltip } from './AppShell.css'
-import { renderSidebarTabOverlay } from './TabDragContext'
+import { SIDEBAR_PARENT_PREFIX } from './sectionDragUtils'
+import { createEligibleParentDropId, renderSidebarTabOverlay } from './TabDragContext'
 
 const LONG_TITLE = 'a-terminal-tab-title-far-wider-than-the-drag-preview-can-show'
 
@@ -35,5 +37,24 @@ describe('renderSidebarTabOverlay', () => {
     const label = container.querySelector(classSelector(clippedText))!
     expect(label.tagName).toBe('SPAN')
     expect(label.textContent).toBe(LONG_TITLE)
+  })
+})
+
+describe('createEligibleParentDropId', () => {
+  it('withdraws a hovered target when a new state revision refuses it', () => {
+    createRoot((dispose) => {
+      const [allowed, setAllowed] = createSignal(true)
+      const raw = () => `${SIDEBAR_PARENT_PREFIX}workspace:parent`
+      const target = createEligibleParentDropId(
+        raw,
+        () => 'workspace',
+        () => () => allowed(),
+      )
+
+      expect(target()).toBe(raw())
+      setAllowed(false)
+      expect(target()).toBeNull()
+      dispose()
+    })
   })
 })

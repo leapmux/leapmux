@@ -213,13 +213,13 @@ type recordingTeardown struct {
 	fileTabs  []string
 }
 
-// closeTab stands in for (*Service).CloseTabForReconcile, which this harness has
-// no Service to call. It records which ids it was handed AND performs the real
-// storage effect, so a test can assert both the delegation (the reconciler's own
-// job: spot staleness and hand off) and the result.
+// closeTab stands in for the proved tab close of (*Service), which this harness
+// has no Service to call. It records which ids it was handed AND performs the
+// real storage effect, so a test can assert both the delegation (the
+// reconciler's own job: spot staleness and hand off) and the result.
 //
-// It is faithful to what CloseTabForReconcile does under dropWorktreeLink for a
-// payload-backed tab -- delete the worker_tab_payloads row -- and it drives the real
+// It is faithful to what that close does for a payload-backed tab -- delete the
+// worker_tab_payloads row -- and it drives the real
 // TabPayloadStore, so the tests still assert against real storage rather than
 // against what a mock was told to return.
 //

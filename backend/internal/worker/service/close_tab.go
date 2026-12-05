@@ -60,7 +60,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 			return
 		}
 		if err == nil && agent.ParentAgentID.Valid {
-			sendProtoResponse(sender, svc.closeAgentTabCommon(caller.UserID.String(), tabID, r.GetWorktreeAction(), dropWorktreeLink, nil))
+			sendProtoResponse(sender, svc.closeAgentTabCommon(caller.UserID.String(), tabID, r.GetWorktreeAction(), nil))
 			return
 		}
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
@@ -115,7 +115,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 		// The scope check rejects an unspecified tab type.
 	}
-	sendProtoResponse(sender, svc.closeRetiredTab(ctx, caller.UserID.String(), r.GetTab(), r.GetWorktreeAction(), dropWorktreeLink))
+	sendProtoResponse(sender, svc.closeRetiredTab(ctx, caller.UserID.String(), r.GetTab(), r.GetWorktreeAction()))
 }
 
 // requireCloseScopes answers PermissionDenied unless the caller's grant holds
@@ -140,23 +140,6 @@ func requireCloseScopes(sender channel.ResponseWriter, caller channel.Caller, cl
 	}
 	return true
 }
-
-// worktreeLinkPolicy decides what a non-REMOVE close does with the tab's
-// worktree_tabs row. The zero value is dropWorktreeLink, the historical
-// behaviour -- but Go has no default arguments, so every call site states the
-// policy explicitly and none can inherit it by omission.
-type worktreeLinkPolicy int
-
-const (
-	// dropWorktreeLink unregisters the tab, which is right for a KEEP close of
-	// a single tab: the user asked to keep the worktree, and a zero-link
-	// worktree is deliberately excluded from orphan GC, so the directory
-	// survives until they remove it themselves.
-	dropWorktreeLink worktreeLinkPolicy = iota
-	// keepWorktreeLinkForReconciler leaves a dead link for database cleanup.
-	// Workspace deletion uses this policy. It grants no permission to delete Git artifacts.
-	keepWorktreeLinkForReconciler
-)
 
 // closeWorktreeDisposition is what a close decided about a worktree the tab's
 // startup created, in the one case the close itself cannot act on it: the
@@ -183,46 +166,28 @@ const (
 	// shown the dirty/unpushed counts first. The close could not honour it
 	// itself because the link did not exist yet.
 	removeWorktreeOnClose
-	// strandWorktreeOnClose writes a dead link after workspace deletion interrupts startup.
-	// The reconciler later removes the link and preserves the worktree and branch.
-	strandWorktreeOnClose
 )
 
-// closeWorktreeDispositionFor derives the disposition from the two things a
-// close already states. Kept next to both enums so the mapping cannot drift
-// from what dropWorktreeLink / keepWorktreeLinkForReconciler mean.
-func closeWorktreeDispositionFor(action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy) closeWorktreeDisposition {
-	// Checked first: closeTabForConvergence pins the action to UNSPECIFIED, so
-	// the policy is the only thing that distinguishes a deleted workspace from
-	// a reconciler reap of a single tab.
-	if linkPolicy == keepWorktreeLinkForReconciler {
-		return strandWorktreeOnClose
-	}
+// closeWorktreeDispositionFor derives the disposition from the worktree action
+// of the close that interrupted the startup. Kept next to the enum so the
+// mapping cannot drift from what each disposition means.
+func closeWorktreeDispositionFor(action leapmuxv1.WorktreeAction) closeWorktreeDisposition {
 	if action == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE {
 		return removeWorktreeOnClose
 	}
 	return keepWorktreeOnClose
 }
 
-// closePayloadTabCommon drives the shared closeTabCommon flow for a
-// payload-backed tab (FILE or IMAGE). It exists so their close path uses the
-// same worktree-tab link drop and conditional `git worktree remove` machinery
-// as an agent or terminal close — the only payload-specific work is dropping
-// the worker_tab_payloads row (which doubles as the TabPayloadRevoked emit).
-// stopProcess is a noop because such tabs own no process on the worker.
+// closePayloadTabCommon closes a File or Image tab through the shared
+// teardown. It retires the owner-scoped payload and its typed worktree link,
+// and reaps the directory's quake terminal when no other tab uses that
+// directory. The only payload-specific work is dropping the
+// worker_tab_payloads row, which doubles as the TabPayloadRevoked emit. Such
+// a tab owns no process, so its stop step runs only that reap.
 //
 // tabType is the tab's OWN kind, not a constant: the worktree_tabs link row
 // carries it, so closing an IMAGE tab as FILE would leave the link standing.
-//
-// Three entry points call it, and each states its own link policy: the CloseTab
-// RPC (dropWorktreeLink), CloseTabForReconcile (dropWorktreeLink), and
-// closeTabForDeletedWorkspace (keepWorktreeLinkForReconciler). The last two
-// arrive through closeTabForConvergence.
-//
-// The reconciler used to hand-roll its own teardown here to avoid the
-// worktree-removal branch. An UNSPECIFIED action never enters that branch
-// anyway, so the shared flow is correct for it.
-func (svc *Service) closePayloadTabCommon(userID, tabID string, tabType leapmuxv1.TabType, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy) *leapmuxv1.CloseTabResponse {
+func (svc *Service) closePayloadTabCommon(userID, tabID string, tabType leapmuxv1.TabType, action leapmuxv1.WorktreeAction) *leapmuxv1.CloseTabResponse {
 	// Read BEFORE the teardown, because the reap below needs the row's
 	// working_dir and the revoke deletes the row on the way out.
 	//
@@ -237,8 +202,7 @@ func (svc *Service) closePayloadTabCommon(userID, tabID string, tabType leapmuxv
 		tabID,
 		userID,
 		action,
-		linkPolicy,
-		func() { svc.stopPayloadTabForClose(userID, tabID, tabType, payloadWorkingDir, linkPolicy) },
+		func() { svc.stopPayloadTabForClose(userID, tabID, tabType, payloadWorkingDir) },
 		func() (bool, error) {
 			retirement, err := svc.retireTabResource(bgCtx(), svc.Queries, newOwnedTabKey(tabType, tabID, userID))
 			return retirement.RetiredLiveRow, errors.Join(err, svc.applyTabCloseEffects(bgCtx(), newOwnedTabKey(tabType, tabID, userID), retirement))
@@ -281,10 +245,10 @@ func (svc *Service) payloadTabWorkingDir(userID, tabID string) string {
 // BEFORE the dispatched goroutine launches — the Cleanup wait in Shutdown
 // can't slip past an in-flight close. closeTabCommon itself stays free of
 // Cleanup.Add to avoid the inside-goroutine-Add race the
-// dispatcher-level tracking was introduced to fix. The orphan
-// reconciler routes through here too, by way of closeTabForConvergence; it
-// always passes WORKTREE_ACTION_UNSPECIFIED, so it never takes the
-// worktree-removal branch below.
+// dispatcher-level tracking was introduced to fix. Workspace cleanup and
+// proof-aware reconciliation route through here too; both pass
+// WORKTREE_ACTION_KEEP, so they never take the worktree-removal branch
+// below.
 //
 // On WorktreeAction_REMOVE, the worktree is resolved BEFORE the
 // tab→worktree association is dropped — otherwise we'd lose the link
@@ -304,12 +268,11 @@ func (svc *Service) closeTabCommon(
 	tabID string,
 	userID string,
 	action leapmuxv1.WorktreeAction,
-	linkPolicy worktreeLinkPolicy,
 	stopProcess func(),
 	closeDB func() (retiredLiveRow bool, err error),
 	waitForProcess func() error,
 ) *leapmuxv1.CloseTabResponse {
-	snapshot := svc.prepareTabClose(bgCtx(), tabType, tabID, userID, action, linkPolicy, stopProcess)
+	snapshot := svc.prepareTabClose(bgCtx(), tabType, tabID, userID, action, stopProcess)
 	defer releaseRemovalIdentityBestEffort(snapshot.RemovalIdentity)
 	result := snapshot.Result
 
@@ -356,7 +319,7 @@ func (svc *Service) closeTabCommon(
 	return continued
 }
 
-func (svc *Service) prepareTabClose(ctx context.Context, tabType leapmuxv1.TabType, tabID, userID string, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy, stopProcess func()) *tabCloseSnapshot {
+func (svc *Service) prepareTabClose(ctx context.Context, tabType leapmuxv1.TabType, tabID, userID string, action leapmuxv1.WorktreeAction, stopProcess func()) *tabCloseSnapshot {
 	// Capture the actual directory before payload revocation removes it.
 	var workingDir string
 	var rootEligible bool
@@ -373,7 +336,7 @@ func (svc *Service) prepareTabClose(ctx context.Context, tabType leapmuxv1.TabTy
 
 	result := &leapmuxv1.CloseTabResponse{}
 	snapshot := &tabCloseSnapshot{
-		TabType: tabType, TabID: tabID, UserID: userID, Action: action, LinkPolicy: linkPolicy,
+		TabType: tabType, TabID: tabID, UserID: userID, Action: action,
 		WorkingDir: workingDir, RootEligible: rootEligible, RemovalInfo: removalInfo, Result: result,
 	}
 	const selectionRefusalMessage = "The Worker kept the worktree because it could not verify the selected checkout"
@@ -462,28 +425,28 @@ func (svc *Service) prepareTabClose(ctx context.Context, tabType leapmuxv1.TabTy
 	return snapshot
 }
 
+// continueTabClose finishes a close after its row is retired.
+//
+// When we resolved a worktree for REMOVE, guard the association
+// delete by worktree_id via removeTabFromWorktreeContext. Otherwise (KEEP,
+// or REMOVE that degraded to no-worktree) fall through to the cheap
+// single-query unregisterTab.
+//
+// Unregistering the tab is how a KEEP close is expressed: the user asked to
+// keep the worktree, and a zero-link worktree is excluded from orphan GC, so
+// the directory and its branch survive until the user removes them.
 func (svc *Service) continueTabClose(ctx context.Context, snapshot *tabCloseSnapshot, retiredLiveRow bool, journal worktreeRemovalJournal) (*leapmuxv1.CloseTabResponse, error) {
 	tabType, tabID, userID := snapshot.TabType, snapshot.TabID, snapshot.UserID
-	action, linkPolicy := snapshot.Action, snapshot.LinkPolicy
+	action := snapshot.Action
 	workingDir, rootEligible, removalInfo := snapshot.WorkingDir, snapshot.RootEligible, snapshot.RemovalInfo
 	wtForRemoval, worktreeLookupFailed, result := snapshot.Worktree, snapshot.LookupFailed, snapshot.Result
 
-	// When we resolved a worktree for REMOVE, guard the association
-	// delete by worktree_id via removeTabFromWorktreeContext. Otherwise (KEEP,
-	// or REMOVE that degraded to no-worktree) fall through to the cheap
-	// single-query unregisterTab.
 	if worktreeLookupFailed {
 		// The lookup failure only prevents Git removal. Unlink the exact
 		// retired tab so a failed Git lookup cannot leave teardown incomplete.
-		if linkPolicy == keepWorktreeLinkForReconciler {
-			return result, nil
-		}
 		return result, svc.unregisterTabContext(ctx, tabType, tabID, userID)
 	}
 	if wtForRemoval == nil {
-		if linkPolicy == keepWorktreeLinkForReconciler {
-			return result, nil
-		}
 		if err := svc.unregisterTabContext(ctx, tabType, tabID, userID); err != nil {
 			return result, err
 		}
@@ -742,7 +705,7 @@ func dbCloseFailureMessage(tabType leapmuxv1.TabType) string {
 //
 // A child close reads its own list early: it runs no teardown at all. That
 // close is UI-only, but the child's own subagents still go with it.
-func (svc *Service) closeAgentTabCommon(userID, agentID string, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy, waitForProcess func() error) *leapmuxv1.CloseTabResponse {
+func (svc *Service) closeAgentTabCommon(userID, agentID string, action leapmuxv1.WorktreeAction, waitForProcess func() error) *leapmuxv1.CloseTabResponse {
 	// Assigned by rootClose below for a root, and by the child branch for a
 	// child. Read in the return statement, which runs after closeTabCommon.
 	var descendants []string
@@ -783,12 +746,12 @@ func (svc *Service) closeAgentTabCommon(userID, agentID string, action leapmuxv1
 	releaseCloseAdmission := svc.AgentStartup.holdCloseAdmission(agentID)
 	defer releaseCloseAdmission()
 	effectiveAction := svc.startupCloseAction(action, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, userID), dbAgent.WorkingDir, &svc.AgentStartup.startupCore)
-	svc.AgentStartup.cancelAndClear(agentID, closeWorktreeDispositionFor(effectiveAction, linkPolicy))
+	svc.AgentStartup.cancelAndClear(agentID, closeWorktreeDispositionFor(effectiveAction))
 	if svc.beforeAgentCloseTeardownFn != nil {
 		svc.beforeAgentCloseTeardownFn(agentID)
 	}
 
-	rootTeardown := func() { svc.stopRootAgentTabForClose(bgCtx(), userID, agentID, dbAgent, action, linkPolicy) }
+	rootTeardown := func() { svc.stopRootAgentTabForClose(bgCtx(), userID, agentID, dbAgent, action) }
 	rootClose := func() (bool, error) {
 		if svc.beforeAgentRetirementFn != nil {
 			svc.beforeAgentRetirementFn(agentID)
@@ -805,7 +768,6 @@ func (svc *Service) closeAgentTabCommon(userID, agentID string, action leapmuxv1
 		agentID,
 		userID,
 		action,
-		linkPolicy,
 		rootTeardown,
 		rootClose,
 		waitForProcess,
@@ -818,7 +780,7 @@ func (svc *Service) closeAgentTabCommon(userID, agentID string, action leapmuxv1
 // uses RemoveTerminal, not StopTerminal: the latter signals the process but
 // leaves the manager's terminals/meta/exitDone entries behind, which the
 // reconciler used to do and which leaked one entry per reaped terminal.
-func (svc *Service) closeTerminalTabCommon(userID, terminalID string, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy, waitForProcess func() error) *leapmuxv1.CloseTabResponse {
+func (svc *Service) closeTerminalTabCommon(userID, terminalID string, action leapmuxv1.WorktreeAction, waitForProcess func() error) *leapmuxv1.CloseTabResponse {
 	releaseCloseAdmission := svc.TerminalStartup.holdCloseAdmission(terminalID)
 	defer releaseCloseAdmission()
 	if svc.QuakeTerminals.Has(terminalID) {
@@ -838,9 +800,8 @@ func (svc *Service) closeTerminalTabCommon(userID, terminalID string, action lea
 		terminalID,
 		userID,
 		action,
-		linkPolicy,
 		func() {
-			svc.stopTerminalTabForClose(userID, terminalID, workingDir, termErr == nil, action, linkPolicy)
+			svc.stopTerminalTabForClose(userID, terminalID, workingDir, termErr == nil, action)
 		},
 		func() (bool, error) {
 			key := newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, userID)
@@ -886,82 +847,30 @@ func (svc *Service) closeQuakeTerminal(terminalID string) *leapmuxv1.CloseTabRes
 	return &leapmuxv1.CloseTabResponse{}
 }
 
-// closeTabForConvergence is the single entry point for a close nobody is waiting
-// on: the orphan reconciler's reap, and the teardown of a deleted workspace's
-// tabs. It owns the per-type dispatch and pins the worktree action to UNSPECIFIED,
-// so a convergence close cannot ask for a worktree removal -- the Hub's "this tab
-// is gone" says nothing about whether the directory should go, and the
-// worktree-removal branch is reserved for a user who was shown a dialog.
-//
-// Pinning it here is what makes the illegal pairing unrepresentable rather than
-// merely absent: REMOVE + keep-link silently ignored the policy, and every caller
-// used to restate both arguments by hand at five sites.
-//
-// linkPolicy is the one axis that genuinely varies, and the two callers below name
-// which they are, so no third caller has to work it out.
-func (svc *Service) closeTabForConvergence(
-	tabType leapmuxv1.TabType,
-	userID, tabID string,
-	linkPolicy worktreeLinkPolicy,
-) {
-	const action = leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED
-	switch tabType {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
-		// The descendant ids go unused: a convergence close has no client to
-		// report them to, and the CRDT tab records are already gone -- that IS
-		// what drove this close.
-		svc.closeAgentTabCommon(userID, tabID, action, linkPolicy, nil)
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-		svc.closeTerminalTabCommon(userID, tabID, action, linkPolicy, nil)
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
-		// A payload-backed tab owns no process, so this reduces to dropping its
-		// row.
-		svc.closePayloadTabCommon(userID, tabID, tabType, action, linkPolicy)
-	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
-		// Inventory and workspace cleanup provide no artifact close proof.
-		return
-	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
-		slog.Warn("convergence close: unsupported tab type", "tab_id", tabID, "tab_type", tabType)
-	}
-}
-
-// CloseTabForReconcile completes a verified layout retirement.
-func (svc *Service) CloseTabForReconcile(tabType leapmuxv1.TabType, userID, tabID string) {
-	if userID == "" {
-		userID = svc.RegisteredBy().String()
-	}
-	tab := &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID}
-	if tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL && svc.QuakeTerminals.Has(tabID) {
-		svc.closeQuakeTerminal(tabID)
-		return
-	}
-	svc.closeRetiredTab(bgCtx(), userID, tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink)
-}
-
-func (svc *Service) stopPayloadTabForClose(userID, tabID string, tabType leapmuxv1.TabType, payloadWorkingDir string, linkPolicy worktreeLinkPolicy) {
+func (svc *Service) stopPayloadTabForClose(userID, tabID string, tabType leapmuxv1.TabType, payloadWorkingDir string) {
 	// An empty directory means "no row, or no owner to read it with",
 	// which closeQuakeTerminalIfUnused treats as nothing to reap. The
 	// orphan reconciler picks that case up on its next pass.
-	svc.closeQuakeTerminalIfUnused(userID, payloadWorkingDir, tabType, tabID, linkPolicy)
+	svc.closeQuakeTerminalIfUnused(userID, payloadWorkingDir, tabType, tabID)
 }
 
-func (svc *Service) stopRootAgentTabForClose(ctx context.Context, userID, agentID string, dbAgent db.Agent, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy) {
+func (svc *Service) stopRootAgentTabForClose(ctx context.Context, userID, agentID string, dbAgent db.Agent, action leapmuxv1.WorktreeAction) {
 	// The QUAKE terminal of this agent's directory goes with it, but only
 	// once this agent was the LAST tab working there -- the shell belongs
 	// to the directory, not to any one tab, so another agent or terminal
 	// tab in the same directory keeps it. Here rather than in the
 	// CloseTab handler because rootTeardown is the one funnel every close
-	// passes through -- the online RPC, closeTabForConvergence (the orphan
-	// reap and the deleted-workspace sweep), and the workspace cleanup. In
-	// the handler the offline paths would be a weaker subset, which is the
-	// defect this function's doc says it exists to prevent, and the reaped
-	// agent would leave a shell running until the worker process exited.
+	// passes through -- the online RPC, proof-aware orphan reconciliation, and
+	// workspace cleanup. A teardown written in the handler would be a weaker
+	// subset for the reconciliation and cleanup paths, which is the defect
+	// this function's doc says it exists to prevent, and the reaped agent
+	// would leave a shell running until the worker process exited.
 	//
 	// dbAgent is the row read above, so this costs no second query. A read
 	// that failed leaves WorkingDir empty, which
 	// closeQuakeTerminalIfUnused treats as "no directory to reap" and the
 	// orphan reconciler picks up on its next pass.
-	svc.closeQuakeTerminalIfUnused(userID, dbAgent.WorkingDir, leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, linkPolicy)
+	svc.closeQuakeTerminalIfUnused(userID, dbAgent.WorkingDir, leapmuxv1.TabType_TAB_TYPE_AGENT, agentID)
 	// Close the root AND every virtual descendant in one tree. Closing only
 	// the root row would orphan child rows (they have no worktree_tabs link
 	// and are invisible to the reconciler). Free each child's span
@@ -983,12 +892,12 @@ func (svc *Service) stopRootAgentTabForClose(ctx context.Context, userID, agentI
 	svc.Output.MarkAgentBackgroundTasksExited(agentID, true)
 }
 
-func (svc *Service) stopTerminalTabForClose(userID, terminalID, workingDir string, known bool, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy) {
+func (svc *Service) stopTerminalTabForClose(userID, terminalID, workingDir string, known bool, action leapmuxv1.WorktreeAction) {
 	if known {
-		svc.closeQuakeTerminalIfUnused(userID, workingDir, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, linkPolicy)
+		svc.closeQuakeTerminalIfUnused(userID, workingDir, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID)
 	}
 	effectiveAction := svc.startupCloseAction(action, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, userID), workingDir, &svc.TerminalStartup.startupCore)
-	svc.TerminalStartup.cancelAndClear(terminalID, closeWorktreeDispositionFor(effectiveAction, linkPolicy))
+	svc.TerminalStartup.cancelAndClear(terminalID, closeWorktreeDispositionFor(effectiveAction))
 	svc.Terminals.RemoveTerminal(terminalID)
 	svc.clearTerminalBellCoalesce(terminalID)
 	svc.terminalCleanups.closeTab(terminalID)

@@ -830,6 +830,42 @@ func TestRunTabClose_HubClientTombstonesTheTabOfAnUnreachableWorker(t *testing.T
 	assert.Zero(t, harness.channelOpens())
 }
 
+// The layout batch carries every native view of a closed ordinary tab, also
+// when the Worker is unreachable and no teardown can run.
+func TestRunTabClose_HubClientTombstonesNativeCompanionsOfAnUnreachableWorker(t *testing.T) {
+	const root = "agent-2"
+	native := fullTestID("open-native-view")
+	hub := tabCloseHub()
+	hub.materialized = newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(root, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		nativeTabOnWorker(native, root, "root-1", "worker-A").st
+	hub.materialized.Tabs[root].ParentTabId = &leapmuxv1.LWWString{}
+	var submitted []*leapmuxv1.OpBatch
+	hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+		submitted = append(submitted, batch)
+		return &leapmuxv1.BatchResult{}, nil
+	}
+	hub.refuseChannelOpen = connect.NewError(connect.CodeUnavailable, "worker is offline")
+	harness := startHubChannelHarness(t, hub, &closeDispatcher{})
+
+	data := runControl(t, append(tabCloseArgs(harness.url), "--worktree", "keep", "--allow-busy")...).Data(t)
+
+	// The layout close succeeded and the teardown did not run.
+	assert.Equal(t, "partial_failure", data["status"])
+	assert.Equal(t, true, data["tombstoned"])
+	assert.Equal(t, "pending", data["worker_teardown"])
+	assert.Equal(t, []any{native}, data["closed_subagent_ids"])
+	require.Len(t, submitted, 1)
+	var closed []string
+	for _, op := range submitted[0].GetOps() {
+		if id := op.GetTombstoneTab().GetTab().GetTabId(); id != "" {
+			closed = append(closed, id)
+		}
+	}
+	assert.ElementsMatch(t, []string{root, native}, closed)
+	assert.Zero(t, harness.channelOpens())
+}
+
 func TestRunTabClose_RequiresAnOverrideWhenTheWorkerIsUnreachable(t *testing.T) {
 	hub := tabCloseHub()
 	hub.refuseChannelOpen = connect.NewError(connect.CodeUnavailable, "worker is offline")
@@ -1147,27 +1183,6 @@ func TestCloseBatchOps_DropsAnUnopenedSubagentWithoutLosingTheTab(t *testing.T) 
 		cases = append(cases, opCase(op))
 	}
 	assert.Equal(t, []string{"tombstoneTab:child-1", "tombstoneTab:root-1"}, cases)
-}
-
-// The second batch carries only what the first did not.
-//
-// A close learns the subtree twice: from the inspect, before the parent's
-// tombstone, and from CloseTab, after the teardown. The second answer is a
-// superset. Re-tombstoning an id the first batch retired would fail the WHOLE
-// second batch, because the hub cannot resolve a workspace for a record whose
-// tile id the first tombstone stripped.
-func TestExceptAlreadySubmitted_KeepsOnlyWhatTheFirstBatchMissed(t *testing.T) {
-	// `late` is a child the provider spawned while it drained, which the inspect
-	// (taken before any teardown) could not have seen.
-	assert.Equal(t,
-		[]string{"late"},
-		exceptAlreadySubmitted([]string{"child-1", "child-2", "late"}, []string{"child-1", "child-2"}))
-}
-
-// Nothing submitted yet means everything is still to submit -- the
-// worker-unreachable path, where the inspect reported no ids at all.
-func TestExceptAlreadySubmitted_KeepsEverythingWhenNothingWentFirst(t *testing.T) {
-	assert.Equal(t, []string{"child-1"}, exceptAlreadySubmitted([]string{"child-1"}, nil))
 }
 
 // No subagents means no batch at all -- submitting an empty one would spend a

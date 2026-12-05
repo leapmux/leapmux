@@ -68,6 +68,20 @@ func newTestHubClient(t *testing.T, url string) *hub.Client {
 	return hub.New(endpoint)
 }
 
+func TestFactoryLeavesDelegationUnsetWhenPinStoreCannotOpen(t *testing.T) {
+	t.Parallel()
+	dataDir := filepath.Join(t.TempDir(), "unavailable-directory")
+	require.NoError(t, os.WriteFile(dataDir, nil, 0o600))
+	_, handle := setupTestDBWithHandle(t)
+	factory := newControlIPCFactory(Params{
+		Ctx: t.Context(), Client: newTestHubClient(t, "http://127.0.0.1:0"), DB: handle,
+		WorkerID: "worker-1", DataDir: dataDir,
+	}, &service.Service{}, nil, t.Context(), nil)
+	t.Cleanup(func() { require.NoError(t, factory.Close()) })
+	assert.NotPanics(t, func() { factory.HoldDelegation(userid.MustNew("owner"))() })
+	assert.True(t, factory.Delegation == nil, "failed pin setup must leave a nil interface")
+}
+
 // testChannelGrant is the grant a channel-open fixture announces.
 //
 // The Hub sends the opening credential's scopes on the wire, and a worker that

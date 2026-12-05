@@ -575,6 +575,119 @@ func TestStructuralTabCloseRejectsOverlappingEmptyTargets(t *testing.T) {
 	}
 }
 
+// A structural plan proves the tabs that its own target holds. Two plans in
+// one batch cannot satisfy each other's proof, and exact proofs commit in
+// either order.
+func TestStructuralTabCloseBindsEachProofToItsWindow(t *testing.T) {
+	t.Parallel()
+	windows := []struct{ window, tile, tab string }{
+		{"window-a", "tile-a", "tab-a"},
+		{"window-b", "tile-b", "tab-b"},
+	}
+	const unrelated = "unrelated-tab"
+	for _, tc := range []struct {
+		name      string
+		exchanged bool
+		reverse   bool
+	}{
+		{"exchanged proofs", true, false},
+		{"exact proofs with the first window first", false, false},
+		{"exact proofs with the second window first", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, journal, _ := runManager(t, "user-1", allowAll{}, 1000)
+			seedRootInternal(t, manager, "ws", "root")
+			worker := &leapmuxv1.LWWString{Value: "worker"}
+			topLevel := &leapmuxv1.LWWString{Hlc: &leapmuxv1.HLC{Physical: 1, ClientId: "hub"}}
+			manager.SeedStateForTest(func(state *leapmuxv1.UserCrdtState) {
+				for _, w := range windows {
+					state.Nodes[w.tile] = &leapmuxv1.NodeRecord{NodeId: w.tile, Kind: &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF}}
+					state.FloatingWindows[w.window] = &leapmuxv1.FloatingWindowRecord{
+						WindowId: w.window, RootNodeId: w.tile, WorkspaceId: &leapmuxv1.LWWString{Value: "ws"},
+					}
+					state.Tabs[w.tab] = &leapmuxv1.TabRecord{
+						TabId: w.tab, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT,
+						TileId: &leapmuxv1.LWWString{Value: w.tile}, WorkerId: worker, Position: &leapmuxv1.LWWString{Value: "a"},
+						ParentTabId: topLevel,
+					}
+				}
+				state.Tabs[unrelated] = &leapmuxv1.TabRecord{
+					TabId: unrelated, TabType: leapmuxv1.TabType_TAB_TYPE_FILE,
+					TileId: &leapmuxv1.LWWString{Value: "root"}, WorkerId: worker, Position: &leapmuxv1.LWWString{Value: "a"},
+					ParentTabId: topLevel,
+				}
+			})
+			pre := manager.Materialized(crdt.SubscriberFilter{})
+			_, before, err := journal.LoadState(t.Context(), "user-1")
+			require.NoError(t, err)
+
+			// Each ordinary member also carries its ordinary close proof.
+			ordinaryProof := func(w struct{ window, tile, tab string }) *leapmuxv1.TabClosePlan {
+				row := pre.GetTabs()[w.tab]
+				return &leapmuxv1.TabClosePlan{Root: &leapmuxv1.TabCloseTarget{
+					Tab: &leapmuxv1.TabIdent{TabType: row.GetTabType(), TabId: w.tab}, WorkspaceId: "ws",
+					WorkerId: row.GetWorkerId().GetValue(), ParentTabId: row.GetParentTabId().GetValue(), ParentHlc: row.GetParentTabId().GetHlc(),
+				}}
+			}
+			proofs := make([]*leapmuxv1.TabIdent, len(windows))
+			for i, w := range windows {
+				proofs[i] = &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: w.tab}
+			}
+			if tc.exchanged {
+				proofs[0], proofs[1] = proofs[1], proofs[0]
+			}
+			var plans []*leapmuxv1.StructuralTabClosePlan
+			var ops []*leapmuxv1.CrdtOp
+			for i, w := range windows {
+				// The tombstones and the ordinary proofs stay exact. Only the structural proof moves between the plans.
+				ops = append(ops, &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{
+					Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: w.tab},
+				}}})
+				ops = append(ops,
+					&leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_TombstoneNode{TombstoneNode: &leapmuxv1.TombstoneNodeOp{NodeId: w.tile}}},
+					&leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_TombstoneFloatingWindow{TombstoneFloatingWindow: &leapmuxv1.TombstoneFloatingWindowOp{WindowId: w.window}}},
+				)
+				plans = append(plans, &leapmuxv1.StructuralTabClosePlan{
+					Target:       &leapmuxv1.StructuralTabClosePlan_FloatingWindowId{FloatingWindowId: w.window},
+					PhysicalTabs: []*leapmuxv1.TabIdent{proofs[i]},
+				})
+			}
+			if tc.reverse {
+				slices.Reverse(plans)
+				slices.Reverse(ops)
+			}
+			results, err := manager.Submit(t.Context(), crdt.SubmitInput{
+				PrincipalID: "user-1", OriginClient: "browser",
+				Batches: []*leapmuxv1.OpBatch{{
+					BatchId: "two-windows", Epoch: pre.GetCurrentEpoch(), StructuralTabClosePlans: plans, Ops: ops,
+					TabClosePlans: []*leapmuxv1.TabClosePlan{ordinaryProof(windows[0]), ordinaryProof(windows[1])},
+				}},
+			})
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+
+			after := manager.Materialized(crdt.SubscriberFilter{})
+			if tc.exchanged {
+				require.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_SUBTREE_CHANGED, results[0].GetRejected().GetReason())
+				assert.True(t, proto.Equal(pre, after))
+				_, entries, err := journal.LoadState(t.Context(), "user-1")
+				require.NoError(t, err)
+				assert.Len(t, entries, len(before))
+				return
+			}
+			require.NotNil(t, results[0].GetCommitted(), results[0])
+			for _, w := range windows {
+				assert.NotContains(t, after.GetTabs(), w.tab)
+				// The projection drops a closed window and its root, or keeps them as tombstones.
+				window, node := after.GetFloatingWindows()[w.window], after.GetNodes()[w.tile]
+				assert.False(t, window != nil && crdt.HLCIsZero(window.GetTombstoneAt()), "window %s stays live", w.window)
+				assert.False(t, node != nil && crdt.HLCIsZero(node.GetTombstoneAt()), "root %s stays live", w.tile)
+			}
+			assert.Contains(t, after.GetTabs(), unrelated)
+		})
+	}
+}
+
 func TestNativeTabPlacementPreservesLineageThroughCompaction(t *testing.T) {
 	t.Parallel()
 	for _, otherWorker := range []bool{false, true} {

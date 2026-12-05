@@ -278,7 +278,9 @@ func sendAndWaitWithSchema(s *session, req sendAndWaitRequest) (agentReplyResult
 			if attempt > 0 && (stage == retryStageBeforeSend || classifyRetryDisposition(err, stage) == dispositionNotSent) {
 				stage = retryStageDuringWait
 			}
-			if attempt > 0 && curRequestID != "" {
+			// A session whose temporary Hub closes when the command exits has
+			// no status that a later command could read.
+			if attempt > 0 && curRequestID != "" && !s.ephemeral {
 				err = cli.FromError(err).WithHint("check active schema retry status: %s", buildAgentRequestStatusCmd(req.target.ID, curRequestID))
 			}
 			return res, outcome, stage, err
@@ -310,10 +312,14 @@ func sendAndWaitWithSchema(s *session, req sendAndWaitRequest) (agentReplyResult
 		curInputID = requestScopedID(curRequestID, requestScopeAgentSend, req.target.ID)
 		curDelivery = sendDeliveryNormal
 	}
-	return lastResult, 0, retryStageDuringWait, cli.Newf(
+	mismatch := cli.Newf(
 		cli.CodeConflict,
 		"agent %s did not return output matching --%s after %d attempt(s): %v",
 		cli.ShortID(req.target.ID), outputSchemaFlag, spec.maxRetries+1, lastValidationErr,
-	).WithHint("inspect the transcript with `leapmux agent messages %s` or increase --%s", cli.ShortID(req.target.ID), schemaRetriesFlag).
-		WithExitCode(cli.ExitWaitEnded)
+	).WithExitCode(cli.ExitWaitEnded)
+	if s.ephemeral {
+		// The transcript of the agent leaves with the temporary Hub.
+		return lastResult, 0, retryStageDuringWait, mismatch.WithHint("increase --%s", schemaRetriesFlag)
+	}
+	return lastResult, 0, retryStageDuringWait, mismatch.WithHint("inspect the transcript with `leapmux agent messages %s` or increase --%s", cli.ShortID(req.target.ID), schemaRetriesFlag)
 }

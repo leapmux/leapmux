@@ -9,7 +9,8 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './helpers/drag'
-import { expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, tabById, workspaceRow } from './helpers/ui'
+import { tabIdSelector } from './helpers/tabSelectors'
+import { archiveWorkspaceViaUI, clickWorkspaceMenuItem, expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, sidebarSectionHeader, tabById, workspaceRow } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
 const moveTest = test.extend<{
@@ -55,7 +56,7 @@ const moveTest = test.extend<{
 })
 
 function row(page: Page, workspace: string, tabId: string) {
-  return sidebarLeaves(page, workspace).and(page.locator(`[data-tab-id="${tabId}"]`)).first()
+  return sidebarLeaves(page, workspace).and(page.locator(tabIdSelector(tabId))).first()
 }
 
 function isParentWrite(batch: OpBatch, tabId: string, parentId: string): boolean {
@@ -174,4 +175,62 @@ moveTest('reports no success when a repeated speculative reparent is refused', a
   finally {
     move.release()
   }
+})
+
+moveTest('refuses sidebar reparent while the workspace is archived', async ({ page, leapmuxServer, tabs }) => {
+  const { workspace, parent, firstChild, secondChild } = tabs
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const canonicalParents = async () => {
+    const { tabs } = await runCLI(cli, [
+      'tab',
+      'list',
+      '--workspace',
+      workspace,
+    ]) as {
+      tabs: { id: string, parent_tab_id: string }[]
+    }
+    return tabs.map(tab => [tab.id, tab.parent_tab_id]).sort()
+  }
+  const original = await canonicalParents()
+  expect(original).toEqual(expect.arrayContaining([
+    [firstChild, parent],
+    [secondChild, parent],
+  ]))
+  const moved = row(page, workspace, firstChild)
+  const sibling = row(page, workspace, secondChild)
+  const topLevelZone = page.getByTestId('tab-top-level-drop')
+  const dragOntoSibling = async (whileHeld: () => Promise<void>) => {
+    await moved.scrollIntoViewIfNeeded()
+    await sibling.scrollIntoViewIfNeeded()
+    await expect(moved).toBeInViewport()
+    await expect(sibling).toBeInViewport()
+    await dragSidebarLeafTo(moved, sibling, false, whileHeld)
+  }
+
+  // An archived workspace lists its tabs, and its rows offer no destination to a drag.
+  await archiveWorkspaceViaUI(page, workspace)
+  await expect(sidebarSectionHeader(page, 'workspaces_archived').getByTestId(`workspace-item-${workspace}`)).toBeVisible()
+  await expandWorkspaceRow(page, workspace)
+  await expect(moved).toHaveAttribute('data-parent-tab-id', parent)
+  await dragOntoSibling(async () => {
+    await expect(topLevelZone).toHaveCount(0)
+    await expect(sibling).not.toHaveAttribute('data-parent-drop', /./)
+  })
+  await expect(moved).toHaveAttribute('data-parent-tab-id', parent)
+  expect(await canonicalParents()).toEqual(original)
+
+  // The same drop moves the tab once the workspace is mutable again.
+  await clickWorkspaceMenuItem(page, workspace, 'Unarchive')
+  await expect(sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId(`workspace-item-${workspace}`)).toBeVisible()
+  await expandWorkspaceRow(page, workspace)
+  await dragOntoSibling(async () => {
+    await expect(topLevelZone).toHaveCount(1)
+    await expect(sibling).toHaveAttribute('data-parent-drop', 'true')
+  })
+  await expect(page.getByRole('status').filter({ hasText: 'First linked shell moved under Second linked shell.' })).toBeVisible()
+  await expect(moved).toHaveAttribute('data-parent-tab-id', secondChild)
+  expect(await canonicalParents()).toEqual([
+    ...original.filter(([id]) => id !== firstChild),
+    [firstChild, secondChild],
+  ].sort())
 })

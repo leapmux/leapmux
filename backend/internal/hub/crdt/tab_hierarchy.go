@@ -382,7 +382,6 @@ func validateLostWorkerEdgeClears(batch *leapmuxv1.OpBatch, closed map[string]st
 // physicalCloseTabs verifies that the reviewed physical membership still
 // matches the committed layout. It does not expand ordinary descendants.
 func physicalCloseTabs(pre *leapmuxv1.UserCrdtState, plans []*leapmuxv1.StructuralTabClosePlan) (map[string]bool, bool) {
-	view := &leapmuxv1.UserMaterialized{Nodes: pre.GetNodes(), Tabs: pre.GetTabs()}
 	plansByRoot := make(map[string]*leapmuxv1.StructuralTabClosePlan, len(plans))
 	for _, plan := range plans {
 		var rootID string
@@ -406,6 +405,28 @@ func physicalCloseTabs(pre *leapmuxv1.UserCrdtState, plans []*leapmuxv1.Structur
 		}
 		plansByRoot[rootID] = plan
 	}
+	children := BuildLiveChildrenIndex(pre)
+	nodeRoot := make(map[string]string)
+	for rootID := range plansByRoot {
+		for _, nodeID := range subtreePostOrder(children, rootID) {
+			if _, overlap := nodeRoot[nodeID]; overlap {
+				return nil, false
+			}
+			nodeRoot[nodeID] = rootID
+		}
+	}
+	physicalByRoot := make(map[string]map[string]leapmuxv1.TabType, len(plansByRoot))
+	for rootID := range plansByRoot {
+		physicalByRoot[rootID] = make(map[string]leapmuxv1.TabType)
+	}
+	for tabID, tab := range pre.GetTabs() {
+		if tab == nil || !HLCIsZero(tab.GetTombstoneAt()) {
+			continue
+		}
+		if rootID := nodeRoot[tab.GetTileId().GetValue()]; rootID != "" {
+			physicalByRoot[rootID][tabID] = tab.GetTabType()
+		}
+	}
 	physical := make(map[string]bool)
 	for rootID, plan := range plansByRoot {
 		// Distinct roots can review the same subtree even when it has no tabs.
@@ -423,13 +444,9 @@ func physicalCloseTabs(pre *leapmuxv1.UserCrdtState, plans []*leapmuxv1.Structur
 			}
 			parentID = parent.GetParentId()
 		}
-		tabs := LiveTabsInSubtree(view, rootID)
-		if len(tabs) != len(plan.GetPhysicalTabs()) {
+		expected := physicalByRoot[rootID]
+		if len(expected) != len(plan.GetPhysicalTabs()) {
 			return nil, false
-		}
-		expected := make(map[string]leapmuxv1.TabType, len(tabs))
-		for _, tab := range tabs {
-			expected[tab.TabID] = tab.TabType
 		}
 		for _, tab := range plan.GetPhysicalTabs() {
 			tabType, exists := expected[tab.GetTabId()]

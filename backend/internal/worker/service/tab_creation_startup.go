@@ -491,9 +491,15 @@ func (svc *Service) checkpointCreationOutcome(op *creationOperation, outcome cre
 // finishClosedResource records loss and lets recovery join the startup after
 // its claim exits. The startup goroutine never waits for its own cleanup.
 func (op *creationOperation) finishClosedResource() error {
+	validatedOwner, ownerOK := userid.OwnerFilter(op.caller.UserID)
+	if !ownerOK {
+		return errCreationOwnerMissing
+	}
 	c := op.coordinator
 	unlock := c.lock(op.key())
-	row, err := c.svc.Queries.GetTabCreation(c.ctx, op.dbKey())
+	key := op.dbKey()
+	key.UserID = validatedOwner
+	row, err := c.svc.Queries.GetTabCreation(c.ctx, key)
 	if err == nil {
 		err = op.markLostResourceLocked(c.ctx, row)
 	}
@@ -517,6 +523,11 @@ func (op *creationOperation) markLostResourceLocked(ctx context.Context, row db.
 }
 
 func (op *creationOperation) resourcePresent(ctx context.Context, q *db.Queries) (bool, error) {
+	ownerID, ownerOK := userid.New(op.key().owner)
+	if !ownerOK {
+		return false, errCreationOwnerMissing
+	}
+	validatedOwner := ownerID.String()
 	switch op.publication.GetTabType() {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT:
 		row, err := q.GetAgentByID(ctx, op.key().tabID)
@@ -531,7 +542,7 @@ func (op *creationOperation) resourcePresent(ctx context.Context, q *db.Queries)
 		}
 		return err == nil && !row.ClosedAt.Valid, err
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
-		row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: op.key().owner, TabID: op.key().tabID})
+		row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: validatedOwner, TabID: op.key().tabID})
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}

@@ -89,6 +89,8 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
   }
 
   const push = async (row: CloseCheckout, reviewed: TabCloseReviewedPush) => {
+    if (!reviewed.selectionId)
+      return
     setPending(true)
     setMessage('')
     try {
@@ -127,10 +129,31 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
         <For each={props.review.checkouts}>
           {(row) => {
             const key = () => closeCheckoutKey(row)
-            const reviewed = () => row.review.reviewedPush
+            const reviewed = () => {
+              const selection = row.review.reviewedPush
+              return selection?.selectionId ? selection : undefined
+            }
+            const pushUnavailableReason = () => {
+              const reason = row.review.reviewedPushUnavailableReason
+              if (reason)
+                return reason
+              // A selection without a token names no reviewed commit.
+              return row.review.reviewedPush?.selectionId === ''
+                ? 'Review the commit and Push destination again before pushing.'
+                : undefined
+            }
             const worktree = () => row.review.target === LastTabCloseTarget.WORKTREE
             const inUse = () => row.review.disposition === TabCloseCheckoutDisposition.STILL_IN_USE
             const blocked = () => row.review.worktreeRemovalBlockedReason || row.review.errorHint || 'Worktree deletion is unavailable for this checkout.'
+            const removalNote = () => {
+              if (row.review.removalSelectionId)
+                return 'Deleting the worktree keeps the branch.'
+              const reason = blocked()
+              // An unverified row states its verification error above already.
+              return row.review.disposition === TabCloseCheckoutDisposition.UNVERIFIED && reason === row.review.errorHint
+                ? undefined
+                : reason
+            }
             return (
               <fieldset class={styles.checkout}>
                 <legend>{checkoutLabel(row)}</legend>
@@ -164,6 +187,9 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
                     />
                   )}
                 </Show>
+                <Show when={row.review.disposition === TabCloseCheckoutDisposition.UNVERIFIED && row.review.errorHint}>
+                  {reason => <p class={styles.note}>{reason()}</p>}
+                </Show>
                 <Show when={inUse()}>
                   <span>Still in use by other tabs</span>
                 </Show>
@@ -192,16 +218,14 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
                       setSelected(replacement)
                     }}
                   />
-                  <p class={styles.note}>
-                    {row.review.removalSelectionId
-                      ? 'Deleting the worktree keeps the branch.'
-                      : blocked()}
-                  </p>
+                  <Show when={removalNote()}>
+                    {note => <p class={styles.note}>{note()}</p>}
+                  </Show>
                 </Show>
                 <Show when={row.review.target === LastTabCloseTarget.BRANCH && !inUse() && (row.review.disposition === TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED || reviewed())}>
                   <p>Keep files</p>
                 </Show>
-                <Show when={!reviewed() && row.review.reviewedPushUnavailableReason}>
+                <Show when={!reviewed() && pushUnavailableReason()}>
                   {reason => <p class={styles.note}>{reason()}</p>}
                 </Show>
                 <Show when={reviewed()} keyed>

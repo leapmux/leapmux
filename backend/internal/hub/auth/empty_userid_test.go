@@ -38,6 +38,7 @@ var zeroUserIDDenyFuncs = []string{
 	"CreateSession",
 	"CreateSessionAt",
 	"ResolveDelegationWorkerScope",
+	"ResolveStampedWorkerScope",
 	"CheckDelegationWorkerScope",
 	"(*DelegationScopeCache).Resolve",
 	"RevokeAllUserCredentials",
@@ -202,7 +203,7 @@ func TestZeroUserIDDenies(t *testing.T) {
 				// that matches no row of theirs.
 				_, _, err = auth.RevokeUserCredentialsExceptAPIToken(ctx, st, ownerID, "keep")
 				require.NoError(t, err, "control: a real user's credentials revoke")
-			case "ResolveDelegationWorkerScope":
+			case "ResolveDelegationWorkerScope", "ResolveStampedWorkerScope":
 				// `user.ID.Matches(minter.RegisteredBy)` decides whether a
 				// delegation token gets its minter's OWNER reach (every worker
 				// that user has) or minter-only reach. A zero principal must get
@@ -216,7 +217,13 @@ func TestZeroUserIDDenies(t *testing.T) {
 				zeroPrincipal := &auth.UserInfo{
 					Credential: auth.DelegationCredential("d-zero", strangerWorker.ID),
 				}
-				scope, err := auth.ResolveDelegationWorkerScope(ctx, st, zeroPrincipal)
+				var scope auth.DelegationWorkerScope
+				var err error
+				if name == "ResolveStampedWorkerScope" {
+					scope, err = auth.ResolveStampedWorkerScope(ctx, st, zero, strangerWorker.ID)
+				} else {
+					scope, err = auth.ResolveDelegationWorkerScope(ctx, st, zeroPrincipal)
+				}
 				require.NoError(t, err)
 				assert.True(t, scope.Allows(strangerWorker.ID),
 					"a token always reaches the worker that minted it")
@@ -230,7 +237,12 @@ func TestZeroUserIDDenies(t *testing.T) {
 					ID:         ownerID,
 					Credential: auth.DelegationCredential("d-owner", worker.ID),
 				}
-				ownerScope, err := auth.ResolveDelegationWorkerScope(ctx, st, ownerPrincipal)
+				var ownerScope auth.DelegationWorkerScope
+				if name == "ResolveStampedWorkerScope" {
+					ownerScope, err = auth.ResolveStampedWorkerScope(ctx, st, ownerID, worker.ID)
+				} else {
+					ownerScope, err = auth.ResolveDelegationWorkerScope(ctx, st, ownerPrincipal)
+				}
 				require.NoError(t, err)
 				assert.True(t, ownerScope.Allows(ownerWorker2.ID),
 					"control: the minter's real owner reaches their other workers")

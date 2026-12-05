@@ -688,13 +688,13 @@ func finishAgentLaunch(
 			schema:    flags.schemaSpec,
 		})
 		if wErr != nil {
-			return nil, wrapRetryReceipt(wErr, msgStage, retryReceipt{
+			return nil, meta.receipt.finishError(wrapRetryReceipt(wErr, msgStage, retryReceipt{
 				RequestID:      flags.requestID,
 				Explicit:       flags.explicitRequestID,
 				CreatedAgentID: agentTarget.ID,
 				QueryCommand:   meta.receipt.routeCommand(buildAgentRequestStatusCmd(agentTarget.ID, flags.requestID)),
 				RetryCommand:   meta.receipt.retryCommand,
-			})
+			}), true)
 		}
 		replyRes.RequestID = flags.requestID
 		if inv != nil && inv.Printer != nil && inv.Printer.Format == cli.FormatText {
@@ -707,7 +707,7 @@ func finishAgentLaunch(
 		if outcome == replyWaitSettled {
 			return agentLaunchReplyResult{agentReplyResult: replyRes, ParentTabID: tab.ParentTabID}, nil
 		}
-		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, tab.ParentTabID, outcome, flags.timeout)
+		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, tab.ParentTabID, outcome, flags.timeout, meta.receipt)
 	}
 	if flags.wait {
 		return waitNewAgentSettled(inv, s, agentTarget, flags.timeout, tab)
@@ -731,19 +731,32 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 
+	result, receipt, err := launchAgent(inv, s, callSession, p, dir, flags)
+	if err != nil {
+		return nil, err
+	}
+	return finishAgentLaunch(inv, s, p, result, flags, agentLaunchMeta{verb: "opened", receipt: receipt})
+}
+
+// launchAgent asks the Worker of session s to open an agent with the inputs of
+// `agent open`, and queues a first message that does not wait for its reply.
+// call limits the calls of the launch. It returns the agent that the Worker
+// confirmed and the receipt of the launch. A failed launch returns its error
+// with that receipt.
+func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string, flags *agentLaunchFlags) (*openAgentResult, agentLaunchReceipt, error) {
 	provider := defaultProviderInput(inv)
 	var (
 		result *openAgentResult
 		opened bool
 	)
 	stage := retryStageBeforeSend
-	launchReceipt := newAgentLaunchReceipt(s.c)
-	err = withWorkerChannel(callSession.ctx, s.c, p.WorkerID, func(w workerCall) error {
-		resolvedProvider, err := resolveProvider(callSession.ctx, provider, w.Call)
+	receipt := newAgentLaunchReceipt(s)
+	err := withWorkerChannel(call.ctx, s.c, p.WorkerID, func(w workerCall) error {
+		resolvedProvider, err := resolveProvider(call.ctx, provider, w.Call)
 		if err != nil {
 			return err
 		}
-		result, err = openAgentAndAddTab(callSession.ctx, s.c, w, openAgentArgs{
+		result, err = openAgentAndAddTab(call.ctx, s.c, w, openAgentArgs{
 			ParentTabID:               p.ParentTabID,
 			WorkspaceID:               p.WorkspaceID,
 			WorkerID:                  p.WorkerID,
@@ -760,7 +773,7 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 			Position:                  p.Position,
 			RequestID:                 flags.requestID,
 			BeforeSend: func(request *leapmuxv1.OpenAgentRequest) error {
-				if err := launchReceipt.freeze(inv, request, p, flags, ""); err != nil {
+				if err := receipt.freeze(inv, request, p, flags, ""); err != nil {
 					return err
 				}
 				stage = retryStageDuringSend
@@ -771,33 +784,19 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 			return err
 		}
 		opened = true
-		revealTabBestEffort(callSession.ctx, w, flags.focus, result.Agent.GetId())
+		revealTabBestEffort(call.ctx, w, flags.focus, result.Agent.GetId())
 		if flags.postOpenMsg && !flags.wait {
 			inputID := requestScopedID(flags.requestID, requestScopeAgentSend, result.Agent.GetId())
-			if err := w.Call(callSession.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, flags.msg.request(result.Agent.GetId(), inputID), nil); err != nil {
+			if err := w.Call(call.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, flags.msg.request(result.Agent.GetId(), inputID), nil); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		receipt := retryReceipt{
-			RequestID:    flags.requestID,
-			Explicit:     flags.explicitRequestID,
-			RetryCommand: launchReceipt.retryCommand,
-		}
-		if opened {
-			receipt.CreatedAgentID = result.Agent.GetId()
-			receipt.QueryCommand = launchReceipt.routeCommand(buildAgentRequestStatusCmd(result.Agent.GetId(), flags.requestID))
-		} else if stage == retryStageDuringSend {
-			receipt.QueryCommand = launchReceipt.routeCommand(buildAgentLaunchStatusCmd(launchReceipt.attemptID, p.WorkerID))
-		}
-		return nil, wrapRetryReceipt(err, stage, receipt)
+		return nil, receipt, receipt.finishLaunchError(err, stage, opened, flags)
 	}
-	return finishAgentLaunch(inv, s, p, result, flags, agentLaunchMeta{
-		verb:    "opened",
-		receipt: launchReceipt,
-	})
+	return result, receipt, nil
 }
 
 func waitNewAgentSettled(inv *cli.Invocation, s *session, agentTarget tabTarget, timeout time.Duration, tab openedTab) (any, error) {

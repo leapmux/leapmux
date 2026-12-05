@@ -115,7 +115,7 @@ func (j *creationCancelJournal) prepare(ctx context.Context, row db.TabCreation)
 	if err != nil {
 		return err
 	}
-	snapshot := j.svc.prepareTabClose(ctx, leapmuxv1.TabType(row.TabType), row.TabID, row.UserID, action, dropWorktreeLink, stop)
+	snapshot := j.svc.prepareTabClose(ctx, leapmuxv1.TabType(row.TabType), row.TabID, row.UserID, action, stop)
 	if snapshot.LookupFailed {
 		return fmt.Errorf("capture cancellation worktree: %s", snapshot.Result.GetFailureDetail())
 	}
@@ -216,7 +216,7 @@ func (svc *Service) cancellationStopAction(ctx context.Context, row db.TabCreati
 		if resource.ParentAgentID.Valid {
 			return nil, errors.New("a creation cancellation cannot retire a virtual child")
 		}
-		return func() { svc.stopRootAgentTabForClose(ctx, row.UserID, row.TabID, resource, action, dropWorktreeLink) }, nil
+		return func() { svc.stopRootAgentTabForClose(ctx, row.UserID, row.TabID, resource, action) }, nil
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		workingDir, err := svc.Queries.GetTerminalWorkingDir(ctx, row.TabID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -224,14 +224,14 @@ func (svc *Service) cancellationStopAction(ctx context.Context, row db.TabCreati
 		}
 		known := err == nil
 		return func() {
-			svc.stopTerminalTabForClose(row.UserID, row.TabID, workingDir, known, action, dropWorktreeLink)
+			svc.stopTerminalTabForClose(row.UserID, row.TabID, workingDir, known, action)
 		}, nil
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		resource, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID.String(), TabID: row.TabID})
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
-		return func() { svc.stopPayloadTabForClose(row.UserID, row.TabID, kind, resource.WorkingDir, dropWorktreeLink) }, nil
+		return func() { svc.stopPayloadTabForClose(row.UserID, row.TabID, kind, resource.WorkingDir) }, nil
 	default:
 		return nil, errors.New("the creation has no closeable resource type")
 	}

@@ -224,7 +224,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 
 	var result *openAgentResult
 	var opened bool
-	launchReceipt := newAgentLaunchReceipt(s.c)
+	launchReceipt := newAgentLaunchReceipt(s)
 	err = withWorkerChannel(timed.ctx, s.c, p.WorkerID, func(w workerCall) error {
 		if srcInfo == nil {
 			var infoErr error
@@ -286,16 +286,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		if launchReceipt.attemptID == "" {
 			return nil, err
 		}
-		receipt := retryReceipt{
-			RequestID: flags.requestID, Explicit: flags.explicitRequestID, RetryCommand: launchReceipt.retryCommand,
-		}
-		if opened {
-			receipt.CreatedAgentID = result.Agent.GetId()
-			receipt.QueryCommand = launchReceipt.routeCommand(buildAgentRequestStatusCmd(result.Agent.GetId(), flags.requestID))
-		} else {
-			receipt.QueryCommand = launchReceipt.routeCommand(buildAgentLaunchStatusCmd(launchReceipt.attemptID, p.WorkerID))
-		}
-		return nil, wrapRetryReceipt(err, retryStageDuringSend, receipt)
+		return nil, launchReceipt.finishLaunchError(err, retryStageDuringSend, opened, flags)
 	}
 
 	return finishAgentLaunch(inv, s, p, result, flags, agentLaunchMeta{

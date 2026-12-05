@@ -594,7 +594,7 @@ func buildCloseTileOpsWithHeir(bs *CRDTBootstrap, tileID, heirID string) []*leap
 // workspace-root case needs (`root_node_id` is set-once, so callers
 // flip the root's kind to LEAF instead of tombstoning it). Mirrors
 // the frontend's `tileOps.ts:buildCloseSubtreeOps` so cascade closes
-// converge with the UI's removeGrid / floating-window-disposal flows.
+// converge with the UI's grid and floating-window close plans.
 func buildCloseSubtreeOps(bs *CRDTBootstrap, tileID, migrateTo string, keepRoot bool) []*leapmuxv1.CrdtOp {
 	state := bs.State
 	descendants := crdt.DescendantsLeavesFirst(state, tileID)

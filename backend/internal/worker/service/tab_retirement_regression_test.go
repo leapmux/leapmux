@@ -41,6 +41,34 @@ func readCleanupWorkspace(t *testing.T, writer *testResponseWriter) *leapmuxv1.C
 	return response
 }
 
+// readCloseTab decodes the reply of the real CloseTab RPC. Call it on the test
+// goroutine after the handler returned, so no handler still writes to writer.
+func readCloseTab(t *testing.T, writer *testResponseWriter) *leapmuxv1.CloseTabResponse {
+	t.Helper()
+	require.Empty(t, writer.rejections())
+	require.Len(t, writer.responsesSnapshot(), 1)
+	response := &leapmuxv1.CloseTabResponse{}
+	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), response))
+	return response
+}
+
+// dispatchCloseTab sends the real CloseTab RPC with a KEEP action. Call it on
+// its own goroutine when the handler joins a startup that the test still holds.
+func dispatchCloseTab(dispatcher testRPCDispatcher, tab *leapmuxv1.TabIdent, writer *testResponseWriter) {
+	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
+	}, writer)
+}
+
+// closeTabThroughRPC closes one tab the way a client does: through the real
+// CloseTab RPC. It returns the decoded reply.
+func closeTabThroughRPC(t *testing.T, dispatcher testRPCDispatcher, tab *leapmuxv1.TabIdent) *leapmuxv1.CloseTabResponse {
+	t.Helper()
+	writer := newTestWriter()
+	dispatchCloseTab(dispatcher, tab, writer)
+	return readCloseTab(t, writer)
+}
+
 func TestTabRetirementCancellationRetriesTheExactFence(t *testing.T) {
 	t.Parallel()
 	hub := newRecoveryPublicationHub(t)
@@ -148,6 +176,7 @@ func TestTabRetirementRetriesProofAndNativeSweep(t *testing.T) {
 	const id = "orphan-retirement"
 	seedAgent(t, svc, id)
 	root := &leapmuxv1.TabIdent{TabId: id, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}
+	logs := &reconcilerLog{}
 	proofReads := 0
 	svc.CheckTabRetirement = func(_ context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
 		proofReads++
@@ -177,13 +206,22 @@ func TestTabRetirementRetriesProofAndNativeSweep(t *testing.T) {
 	reconciler := NewOrphanReconciler(svc.Queries, list, OrphanReconcilerOptions{
 		TabGrace: -1, BeginTabReconciliation: svc.BeginTabReconciliation,
 		ResumeAgents: func([]string) {}, DrainTabTeardowns: svc.DrainPendingTabTeardowns,
+		Logger: logs.logger(),
 	})
 	assert.True(t, reconciler.reconcileOnce(t.Context()))
 	row, err := svc.Queries.GetAgentByID(t.Context(), id)
 	require.NoError(t, err)
 	assert.False(t, row.ClosedAt.Valid)
+	assert.Empty(t, logs.recorded(), "a proof that omits the tab leaves it open, so the pass reports no closure")
+
 	assert.False(t, reconciler.reconcileOnce(t.Context()), "a transient proof failure requires a prompt retry")
+	row, err = svc.Queries.GetAgentByID(t.Context(), id)
+	require.NoError(t, err)
+	assert.False(t, row.ClosedAt.Valid, "a failed proof closes nothing")
+	assert.Empty(t, logs.recorded(), "a failed proof leaves the tab open, so the pass reports no closure")
+
 	assert.False(t, reconciler.reconcileOnce(t.Context()), "a newly admitted native sweep remains pending")
+	assert.Empty(t, logs.recorded(), "a close whose native sweep is still pending has not completed, so the pass reports no closure")
 	row, err = svc.Queries.GetAgentByID(t.Context(), id)
 	require.NoError(t, err)
 	assert.True(t, row.ClosedAt.Valid)

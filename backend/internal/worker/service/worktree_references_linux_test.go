@@ -27,9 +27,10 @@ func TestWorktreeContainmentRejectsAnExternalBindMountAndMatchesItsOwnAliases(t 
 		t.Cleanup(func() { require.NoError(t, unix.Unmount(target, unix.MNT_DETACH)) })
 	}
 	mount(top, alias)
-	matched, err := matchPhysicalWorktreeReferences(t.Context(), top, []string{alias})
+	matched, err := observeWorktreeContainment(t.Context(), top, []string{alias}, nil)
 	require.NoError(t, err)
-	require.True(t, matched[alias])
+	require.NoError(t, matched.blocked)
+	require.True(t, matched.matched[alias])
 
 	mount(external, mountPoint)
 	observation, err := observeWorktreeContainment(t.Context(), top, nil, []string{})

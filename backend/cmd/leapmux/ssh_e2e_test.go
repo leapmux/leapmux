@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/solo"
@@ -44,6 +45,11 @@ while IFS= read -r line; do
     *'"type":"control_request"'*)
       req_id=$(printf '%s\n' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"mode":"default"}}}\n' "$req_id"
+      ;;
+    *'"type":"user"'*"NEVER_REPLY"*)
+      # Start the session, then leave this turn open, so a wait for its reply ends by its timeout.
+      printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$sid"
+      sleep 20
       ;;
     *'"type":"user"'*)
       uuid=$(printf '%s\n' "$line" | sed -n 's/.*"uuid":"\([^"]*\)".*/\1/p')
@@ -376,7 +382,13 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	require.NotEmpty(t, persistentStateBefore)
 
 	// 9. Standalone Ephemeral --ssh with NO Hub configured or running!
-	ephemCfgDir := filepath.Join(root, "ephem-cli-cfg")
+	// A command without a configured Hub probes the parent of its config
+	// directory for a solo, dev, or standalone Hub socket. The persistent Solo
+	// Hub above listens at <root>/solo/hub/hub.sock, so the standalone config
+	// directory sits one level deeper than <root>. A sibling of the solo
+	// directory would discover the persistent Hub, and no command below would
+	// start a temporary Hub.
+	ephemCfgDir := filepath.Join(root, "ephem", "cli-cfg")
 	require.NoError(t, os.MkdirAll(ephemCfgDir, 0o700))
 	ephemEnv := []string{
 		"LEAPMUX_CONTROL_CONFIG_DIR=" + ephemCfgDir,
@@ -411,6 +423,69 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 		"--wait", "hello ephemeral agent",
 	}, ephemEnv...)
 	assert.Contains(t, fmt.Sprint(ephemAgent), "SSH_AGENT_E2E_REPLY_OK")
+
+	// A standalone command closes its temporary Hub when it exits, so no later
+	// command reaches its agent. Each failed wait below keeps its receipt and
+	// names no recovery command. The stub does not answer a prompt that holds
+	// NEVER_REPLY, so the first wait ends by its timeout.
+	const ephemeralHubEnded = "this command started a temporary Hub and closes it when it exits, so no later command can check or replay this launch"
+	type standaloneReceipt struct {
+		RequestID    string `json:"request_id"`
+		Disposition  string `json:"disposition"`
+		QueryCommand string `json:"query_command"`
+		RetryCommand string `json:"retry_command"`
+	}
+	type standaloneEnvelope struct {
+		Data struct {
+			Receipt standaloneReceipt `json:"receipt"`
+		} `json:"data"`
+		Error struct {
+			Code    string             `json:"code"`
+			Hints   []string           `json:"hints"`
+			Receipt *standaloneReceipt `json:"receipt"`
+		} `json:"error"`
+	}
+	decode := func(t *testing.T, name, stdout string) standaloneEnvelope {
+		t.Helper()
+		var env standaloneEnvelope
+		require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(stdout)), &env), "%s: invalid JSON from the standalone command:\n%s", name, stdout)
+		return env
+	}
+
+	timedOutCode, timedOutOut, timedOutErr := runMain(t, []string{
+		"agent", "open",
+		"--ssh", alias,
+		"--provider", "claude",
+		"--wait", "--timeout", "3s", "--json",
+		"NEVER_REPLY to this prompt",
+	}, ephemEnv...)
+	require.Equal(t, cli.ExitWaitEnded, timedOutCode, "stdout:\n%s\nstderr:\n%s", timedOutOut, timedOutErr)
+	timedOut := decode(t, "timed out", timedOutOut)
+	assert.Equal(t, standaloneReceipt{RequestID: timedOut.Data.Receipt.RequestID, Disposition: "in_progress"}, timedOut.Data.Receipt,
+		"a partial result keeps its request ID and disposition, and names no command")
+	assert.NotEmpty(t, timedOut.Data.Receipt.RequestID)
+	assert.Contains(t, timedOutErr, "disposition: in_progress (request_id: "+timedOut.Data.Receipt.RequestID+")")
+	assert.Contains(t, timedOutErr, ephemeralHubEnded)
+	assert.NotContains(t, timedOutOut+timedOutErr, "leapmux agent")
+
+	mismatchCode, mismatchOut, mismatchErr := runMain(t, []string{
+		"agent", "open",
+		"--ssh", alias,
+		"--provider", "claude",
+		"--wait", "--output-schema", `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`,
+		"--schema-retries", "0", "--json",
+		"hello ephemeral agent",
+	}, ephemEnv...)
+	require.Equal(t, cli.ExitWaitEnded, mismatchCode, "stdout:\n%s\nstderr:\n%s", mismatchOut, mismatchErr)
+	mismatch := decode(t, "schema mismatch", mismatchOut)
+	assert.Equal(t, "conflict", mismatch.Error.Code)
+	require.NotNil(t, mismatch.Error.Receipt, "stdout:\n%s", mismatchOut)
+	assert.Equal(t, "in_progress", mismatch.Error.Receipt.Disposition)
+	assert.Empty(t, mismatch.Error.Receipt.QueryCommand)
+	assert.Empty(t, mismatch.Error.Receipt.RetryCommand)
+	assert.Contains(t, mismatch.Error.Hints, "increase --schema-retries")
+	assert.Contains(t, mismatch.Error.Hints, ephemeralHubEnded)
+	assert.NotContains(t, mismatchOut+mismatchErr, "leapmux agent")
 
 	// Persistent state.json must be completely untouched, standalone ssh-hosts.json
 	// must stay isolated from LEAPMUX_CONTROL_CONFIG_DIR, and remote ephemeral/<run-id> cleaned up.

@@ -504,8 +504,7 @@ func TestPendingSelectedWorktreeCloseRefusesForeignTracking(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the Worker did not reach publication")
 	}
-	snapshot := svc.prepareTabClose(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, "user-1",
-		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, func() {})
+	snapshot := svc.prepareTabClose(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, "user-1", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, func() {})
 	assert.False(t, snapshot.LookupFailed, "a different tracked checkout is a definitive refusal")
 	assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, snapshot.Action)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, snapshot.Result.GetWorktreeRemoval())

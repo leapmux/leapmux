@@ -162,14 +162,19 @@ func teardownResult(state leapmuxv1.TabTeardownState, message string) *leapmuxv1
 }
 
 func (svc *Service) readTabCreationIdentity(ctx context.Context, key db.GetTabCreationParams) (db.TabCreation, error) {
+	ownerID, ownerOK := userid.New(key.UserID)
+	if !ownerOK {
+		return db.TabCreation{}, errCreationOwnerMissing
+	}
+	key.UserID = ownerID.String()
 	if svc.readTabCreationIdentityFn != nil {
 		return svc.readTabCreationIdentityFn(ctx, key)
 	}
 	return svc.Queries.GetTabCreation(ctx, key)
 }
 
-func (svc *Service) closeRetiredTab(ctx context.Context, userID string, tab *leapmuxv1.TabIdent, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy) *leapmuxv1.CloseTabResponse {
-	result, _ := svc.closeRetiredTabIf(ctx, userID, tab, action, linkPolicy, nil, requireHubRetirement)
+func (svc *Service) closeRetiredTab(ctx context.Context, userID string, tab *leapmuxv1.TabIdent, action leapmuxv1.WorktreeAction) *leapmuxv1.CloseTabResponse {
+	result, _ := svc.closeRetiredTabIf(ctx, userID, tab, action, nil, requireHubRetirement)
 	return result
 }
 
@@ -191,11 +196,13 @@ const (
 
 // closeRetiredTabIf admits teardown under the same key lock as creation. It
 // joins startup and process effects after releasing the lock for finalizers.
-func (svc *Service) closeRetiredTabIf(ctx context.Context, userID string, tab *leapmuxv1.TabIdent, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy, stillCurrent func() bool, proofKind retirementProof) (*leapmuxv1.CloseTabResponse, retirementDisposition) {
+func (svc *Service) closeRetiredTabIf(ctx context.Context, userID string, tab *leapmuxv1.TabIdent, action leapmuxv1.WorktreeAction, stillCurrent func() bool, proofKind retirementProof) (*leapmuxv1.CloseTabResponse, retirementDisposition) {
 	owner := svc.RegisteredBy()
-	if !owner.Matches(userID) {
+	validatedOwner, ownerOK := userid.OwnerFilter(owner)
+	if !ownerOK || validatedOwner != userID {
 		return teardownResult(teardownPending, "The Worker could not verify tab retirement"), retirementExcluded
 	}
+	userID = validatedOwner
 	if proofKind == requireHubRetirement && svc.CheckTabRetirement == nil {
 		return teardownResult(teardownPending, "The Worker could not verify tab retirement"), retirementRetry
 	}
@@ -291,11 +298,11 @@ func (svc *Service) closeRetiredTabIf(ctx context.Context, userID string, tab *l
 	var result *leapmuxv1.CloseTabResponse
 	switch tabType {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT:
-		result = svc.closeAgentTabCommon(userID, tabID, action, linkPolicy, waitForProcess)
+		result = svc.closeAgentTabCommon(userID, tabID, action, waitForProcess)
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-		result = svc.closeTerminalTabCommon(userID, tabID, action, linkPolicy, waitForProcess)
+		result = svc.closeTerminalTabCommon(userID, tabID, action, waitForProcess)
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
-		result = svc.closePayloadTabCommon(userID, tabID, tabType, action, linkPolicy)
+		result = svc.closePayloadTabCommon(userID, tabID, tabType, action)
 	default:
 		return teardownResult(teardownFailed, "The tab type cannot retire a resource"), retirementExcluded
 	}
@@ -327,6 +334,11 @@ func (svc *Service) closeRetiredTabIf(ctx context.Context, userID string, tab *l
 // reserveOrdinaryTabTeardown prevents a proved retirement from racing a second
 // creation cancellation, including after the local close result is lost.
 func (svc *Service) reserveOrdinaryTabTeardown(ctx context.Context, params db.SetTabTeardownPendingParams, row db.TabCreation) error {
+	ownerID, ownerOK := userid.New(params.UserID)
+	if !ownerOK {
+		return errCreationOwnerMissing
+	}
+	params.UserID = ownerID.String()
 	if row.TeardownPending {
 		return nil
 	}
@@ -367,7 +379,7 @@ func (svc *Service) reserveOrdinaryTabTeardown(ctx context.Context, params db.Se
 
 func (svc *Service) drainRejectedTabCreation(ctx context.Context, row db.TabCreation) error {
 	tab := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType(row.TabType), TabId: row.TabID}
-	result, _ := svc.closeRetiredTabIf(ctx, row.UserID, tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink, nil, requirePublicationRejection)
+	result, _ := svc.closeRetiredTabIf(ctx, row.UserID, tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, nil, requirePublicationRejection)
 	if result.GetTeardownState() != teardownConfirmed {
 		return fmt.Errorf("cleanup for rejected tab %s is pending: %s", row.TabID, result.GetFailureMessage())
 	}
@@ -426,7 +438,7 @@ func (svc *Service) DrainPendingTabTeardowns(ctx context.Context) error {
 			continue
 		}
 		tab := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType(row.TabType), TabId: row.TabID}
-		result := svc.closeRetiredTab(ctx, owner, tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink)
+		result := svc.closeRetiredTab(ctx, owner, tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
 		if result.GetTeardownState() != teardownConfirmed {
 			pending = errors.Join(pending, fmt.Errorf("cleanup for tab %s is pending: %s", row.TabID, result.GetFailureMessage()))
 		}
