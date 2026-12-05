@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -31,7 +32,16 @@ func completeSshTargetArg(cmd *cobra.Command, _ cli.ArgSpec, toComplete string) 
 func completeSshTargets(cmd *cobra.Command, toComplete string, includeConfigHosts bool) ([]string, cobra.ShellCompDirective) {
 	ctx, cancel := completionContext(cmd)
 	defer cancel()
+	return completeSshTargetsWithin(ctx, cmd, toComplete, includeConfigHosts, workerProbeTimeout(sshCompletionProbeTimeout))
+}
 
+func completeSshTargetsWithin(
+	ctx context.Context,
+	cmd *cobra.Command,
+	toComplete string,
+	includeConfigHosts bool,
+	contextForWorker func(context.Context, string) (context.Context, context.CancelFunc),
+) ([]string, cobra.ShellCompDirective) {
 	seen := map[string]struct{}{}
 	var out []string
 	add := func(value, desc string) {
@@ -56,7 +66,7 @@ func completeSshTargets(cmd *cobra.Command, toComplete string, includeConfigHost
 			entries, _, _, _ = listManagedSshHosts(ctx, c, viaRef, true)
 		} else if disc, dErr := discoverSshGatewaysWithOptions(ctx, c, true, sshCompletionMaxProbedWorkers, workerProbeOptions{
 			limit:            sshCompletionMaxProbedWorkers,
-			contextForWorker: workerProbeTimeout(sshCompletionProbeTimeout),
+			contextForWorker: contextForWorker,
 		}); dErr == nil {
 			if len(disc.Gateways) > 0 {
 				entries = disc.Hosts

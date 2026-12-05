@@ -2100,9 +2100,45 @@ func TestCompleteSshTargets_LimitsProbesAndPrioritizesAutoRegistered(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, root.PersistentFlags().Set("hub", h.url))
 
-	cands, _ := completeSshTargets(cmd, "", false)
-	assert.Contains(t, strings.Join(cands, "\n"), "auto-box")
-	assert.LessOrEqual(t, h.opens.Load(), int32(4), "interactive completion must cap probed Workers instead of dialing all 11")
+	const slowWorkerID = "wrk-a-00"
+	var probedMu sync.Mutex
+	var probedWorkerIDs []string
+	slowProbeStarted := make(chan struct{})
+	h.mu.Lock()
+	h.onBeforeGetWorkerHandshake = func(_ context.Context, workerID string) {
+		probedMu.Lock()
+		probedWorkerIDs = append(probedWorkerIDs, workerID)
+		probedMu.Unlock()
+	}
+	h.onSysInfo = func(ctx context.Context, workerID string) {
+		if workerID == slowWorkerID {
+			close(slowProbeStarted)
+			<-ctx.Done()
+		}
+	}
+	h.mu.Unlock()
+
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	candidates := make(chan []string, 1)
+	go func() {
+		result, _ := completeSshTargetsWithin(ctx, cmd, "", false, func(ctx context.Context, workerID string) (context.Context, context.CancelFunc) {
+			if workerID == slowWorkerID {
+				return withClockTimeout(ctx, clock, sshCompletionProbeTimeout, "ssh.completion.probe")
+			}
+			return context.WithCancel(ctx)
+		})
+		candidates <- result
+	}()
+
+	testutil.Receive(t, slowProbeStarted, "the slow Worker to receive its system info request")
+	clock.Advance(sshCompletionProbeTimeout).MustWait(ctx)
+	assert.ElementsMatch(t, []string{"Auto Box\tauto-box (connected)", "auto-box\tconnected"},
+		testutil.Receive(t, candidates, "SSH completion candidates"))
+	probedMu.Lock()
+	defer probedMu.Unlock()
+	assert.ElementsMatch(t, []string{gwAuto.worker.GetId(), slowWorkerID, "wrk-a-01", "wrk-a-02"}, probedWorkerIDs)
+	assert.Equal(t, int32(4), h.opens.Load())
 }
 
 func TestCanPromptSshInteractive_HonorsFormatStdinAndNoPrompt(t *testing.T) {
