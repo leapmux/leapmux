@@ -249,7 +249,7 @@ func (s *Session) showWindowLocked(ctx context.Context, p *Page) error {
 	previous := s.shownPage
 	windowID := p.windowID
 	bounds := p.windowBounds
-	pages := s.sortedPagesLocked()
+	pages := s.windowGuardPagesLocked()
 	s.mu.Unlock()
 	if windowID == 0 {
 		return &ActionError{Message: "the browser did not report the window of the page"}
@@ -587,11 +587,30 @@ func (s *Session) applyKeepAliveLocked() {
 // ---- The input guard -----------------------------------------------------------
 
 // guardWantedLocked reports whether p must ignore input now: it runs in a
-// windowed browser, an agent controls the session, and no agent input is on
-// its way to the page (withAgentInput). The caller holds mu.
+// windowed browser and is either still preparing or controlled by an agent
+// that is between inputs. The caller holds mu.
 func (s *Session) guardWantedLocked(p *Page) bool {
-	return p.proc.windowed && !p.stopped && p.inputLifts == 0 &&
-		s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
+	if !p.proc.windowed || p.stopped {
+		return false
+	}
+	for opening := range s.pageOpenings {
+		if opening.popupPage == p {
+			return true
+		}
+	}
+	return p.inputLifts == 0 && s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
+}
+
+// windowGuardPagesLocked includes initializing popups because a Chromium
+// window can contain a ready page and a popup that is still setting up.
+func (s *Session) windowGuardPagesLocked() []*Page {
+	pages := s.sortedPagesLocked()
+	for opening := range s.pageOpenings {
+		if opening.popupPage != nil && !opening.ended {
+			pages = append(pages, opening.popupPage)
+		}
+	}
+	return pages
 }
 
 // errGuardNotSet is the cause of a guard that the session could not set
@@ -604,7 +623,7 @@ var errGuardNotSet = errors.New("the page's input guard could not be set")
 // drives (Item 52).
 func (s *Session) syncInputGuard() {
 	s.mu.Lock()
-	pages := s.sortedPagesLocked()
+	pages := s.windowGuardPagesLocked()
 	s.mu.Unlock()
 	for _, p := range pages {
 		_ = s.syncPageGuard(p)

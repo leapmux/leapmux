@@ -196,6 +196,27 @@ test.describe('a Browser tab that the user drives', () => {
     await waitForBrowserFrame(page, tabId, shownSeq)
   })
 
+  test('answers the selected popup without closing it', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('popup.html?confirm'))
+    await clickPageElement(page, cli, tabId, 'css=#open')
+
+    const pane = browserPane(page, tabId)
+    const openerFrame = browserFrameSeq(await pane.getByTestId('browser-viewport').getAttribute('data-frame-seq'))
+    await pane.getByTestId('browser-page-menu-trigger').click()
+    await pane.getByTestId('browser-page-p2').click()
+    await expect(pane.getByTestId('browser-url')).toHaveValue(testPages.url('dialogs.html'))
+    await waitForBrowserFrame(page, tabId, openerFrame)
+    await clickPageElement(page, cli, tabId, 'css=#confirm')
+    const dialog = pane.getByTestId('browser-dialog')
+    await expect(dialog.getByTestId('browser-dialog-message')).toHaveText('Discard the unsaved changes?')
+    await dialog.getByTestId('browser-dialog-ok').click()
+    await expect(dialog).toBeHidden()
+    await expect(pane.getByTestId('browser-page-menu-trigger')).toContainText('p2')
+    await expect.poll(() => browserElementText(cli, tabId, 'region', 'Dialog result')).toBe('confirmed')
+  })
+
   test('goes back, forward, and reloads, and emulates a phone viewport', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
     void authenticatedWorkspace
     const cli = await mintCLITokenForAdmin(leapmuxServer)

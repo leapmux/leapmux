@@ -224,7 +224,7 @@ func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 	if opened, ok, err := s.openFirstPage(ctx, req); ok {
 		return opened, err
 	}
-	p, err := s.page(req.GetTarget().GetPageId())
+	p, err := s.pageForAction(req)
 	if err != nil {
 		return nil, err
 	}
@@ -252,6 +252,26 @@ func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 	}
 	effects := s.settleEffects(ctx, p, mark)
 	return &leapmuxv1.ActOnBrowserResponse{Target: s.targetInfo(p), Effects: effects, EvalJson: evalJSON}, nil
+}
+
+// pageForAction lets the user select an initializing popup and answer its
+// dialog. Other actions need a page whose setup is complete.
+func (s *Session) pageForAction(req *leapmuxv1.ActOnBrowserRequest) (*Page, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.resolvePageLocked(req.GetTarget().GetPageId())
+	if err != nil || s.pages[p.id] == p {
+		return p, err
+	}
+	switch action := req.GetAction().(type) {
+	case *leapmuxv1.ActOnBrowserRequest_Dialog:
+		return p, nil
+	case *leapmuxv1.ActOnBrowserRequest_Page:
+		if action.Page.GetOperation() == leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_SELECT {
+			return p, nil
+		}
+	}
+	return nil, errPagePreparing
 }
 
 // openFirstPage runs `page new` on an open session that has no page, which a
@@ -1556,7 +1576,7 @@ func (s *Session) openPage(ctx context.Context, url string, activate bool) (*Pag
 // selectPage makes a page the session's active page.
 func (s *Session) selectPage(pageID string) error {
 	s.mu.Lock()
-	if s.pages[pageID] == nil {
+	if s.selectablePageLocked(pageID) == nil {
 		s.mu.Unlock()
 		return &NotFoundError{Message: fmt.Sprintf("the browser tab has no page %s", pageID)}
 	}

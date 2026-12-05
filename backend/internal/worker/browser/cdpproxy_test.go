@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/target"
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1306,18 +1307,11 @@ func TestCdpProxyRelaysOnlyTheDetachOfTheClientsOwnTopLevelSession(t *testing.T)
 	require.Nil(t, client.Call("child-1", "Runtime.evaluate", map[string]any{"expression": "1"}).Error, "the child stays the client's")
 }
 
-// pageOfClientSession walks a session's parents to the page of its top-level
-// session, and finds no page for a session that the client does not own, for a
-// top-level session of a target that is not a page of the session, and for a
-// chain that a bug made circular.
-func TestCdpProxyPageOfClientSession(t *testing.T) {
+func TestCdpProxyTargetOfClientSession(t *testing.T) {
 	t.Parallel()
-	f := newSessionFixture(t, nil)
-	s := f.session("tab-page-of", "agent-tab")
-	f.open(s)
-	p1 := pageOf(t, s, "p1")
-	c := &cdpClient{s: s, sessions: map[string]cdpClientSession{
-		"root":       {targetID: p1.targetID},
+	const pageTarget target.ID = "page-1"
+	c := &cdpClient{sessions: map[string]cdpClientSession{
+		"root":       {targetID: pageTarget},
 		"child":      {targetID: "iframe-1", parent: "root"},
 		"grandchild": {targetID: "worker-1", parent: "child"},
 		"orphan":     {targetID: "iframe-2", parent: "detached-root"},
@@ -1326,10 +1320,11 @@ func TestCdpProxyPageOfClientSession(t *testing.T) {
 		"loop-b":     {targetID: "b", parent: "loop-a"},
 	}}
 	for _, id := range []string{"root", "child", "grandchild"} {
-		assert.Same(t, p1, c.pageOfClientSession(id), id)
+		assert.Equal(t, pageTarget, c.targetOfClientSession(id), id)
 	}
-	for _, id := range []string{"orphan", "worker", "loop-a", "unknown"} {
-		assert.Nil(t, c.pageOfClientSession(id), id)
+	assert.Equal(t, target.ID("service-worker-1"), c.targetOfClientSession("worker"))
+	for _, id := range []string{"orphan", "loop-a", "unknown"} {
+		assert.Empty(t, c.targetOfClientSession(id), id)
 	}
 }
 

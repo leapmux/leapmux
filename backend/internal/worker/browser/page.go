@@ -209,6 +209,12 @@ func (p *Page) callOn(ctx context.Context, sessionID, method string, params, res
 // loop: the page's events, its child targets' events, the focus emulation
 // that lets input work in a page that no viewer shows, and the viewport.
 func (p *Page) start(ctx context.Context, viewport *leapmuxv1.BrowserViewport) error {
+	return p.startWithCalls(ctx, viewport, p.call)
+}
+
+type pageCall func(context.Context, string, any, any) error
+
+func (p *Page) startWithCalls(ctx context.Context, viewport *leapmuxv1.BrowserViewport, call pageCall) error {
 	// Reserve the initial history read before the event loop can schedule a
 	// newer one. Navigation events can request another read in the meantime.
 	p.historyReads.mu.Lock()
@@ -216,9 +222,14 @@ func (p *Page) start(ctx context.Context, viewport *leapmuxv1.BrowserViewport) e
 	p.historyReads.mu.Unlock()
 	defer p.continueHistoryRefresh()
 	p.s.mu.Lock()
-	p.events = p.proc.conn.Subscribe(p.sessionID)
+	if p.stopped {
+		p.s.mu.Unlock()
+		return context.Canceled
+	}
+	events := p.proc.conn.Subscribe(p.sessionID)
+	p.events = events
 	p.s.mu.Unlock()
-	go p.loop(p.events)
+	go p.loop(events)
 	for _, step := range []cdpStep{
 		{cdppage.CommandEnable, nil},
 		{cdppage.CommandSetLifecycleEventsEnabled, &cdppage.SetLifecycleEventsEnabledParams{Enabled: true}},
@@ -233,23 +244,23 @@ func (p *Page) start(ctx context.Context, viewport *leapmuxv1.BrowserViewport) e
 		{emulation.CommandSetDeviceMetricsOverride, deviceMetrics(viewport)},
 		{target.CommandSetAutoAttach, &target.SetAutoAttachParams{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: ptr(true)}},
 	} {
-		if err := p.call(ctx, step.method, step.params, nil); err != nil {
+		if err := call(ctx, step.method, step.params, nil); err != nil {
 			return fmt.Errorf("prepare a page (%s): %w", step.method, err)
 		}
 	}
-	if err := p.readFrameTree(ctx); err != nil {
+	if err := p.readFrameTree(ctx, call); err != nil {
 		return err
 	}
-	return p.refreshHistory(ctx)
+	return p.readHistory(ctx, call)
 }
 
 // readFrameTree records the main frame and the frames that exist when the
 // page starts. A page that something else opened, such as a popup, may have
 // committed its document before its events were enabled, and no
 // Page.frameNavigated reports that commit.
-func (p *Page) readFrameTree(ctx context.Context) error {
+func (p *Page) readFrameTree(ctx context.Context, call pageCall) error {
 	var tree cdppage.GetFrameTreeResult
-	if err := p.call(ctx, cdppage.CommandGetFrameTree, nil, &tree); err != nil {
+	if err := call(ctx, cdppage.CommandGetFrameTree, nil, &tree); err != nil {
 		return fmt.Errorf("prepare a page (%s): %w", cdppage.CommandGetFrameTree, err)
 	}
 	if tree.FrameTree == nil || tree.FrameTree.Frame == nil {
@@ -547,13 +558,14 @@ func (p *Page) navigatedWithinDocument(event cdppage.EventNavigatedWithinDocumen
 // remembers the active page's last allowed location for its next open.
 func (p *Page) recordCommittedURLLocked(url string) {
 	p.url = url
+	active := p.s.active == p.id && p.s.pages[p.id] == p
 	if URLAllowed(url) == nil {
 		p.committedURL = url
-		if p.s.active == p.id {
+		if active {
 			p.s.url = url
 		}
 	}
-	if p.s.active == p.id && p.s.reopened == nil {
+	if active && p.s.reopened == nil {
 		p.s.clearReopenStatusLocked()
 	}
 }
@@ -758,8 +770,12 @@ func (p *Page) runHistoryRefresh() {
 
 // refreshHistory reads whether the page can go back and forward.
 func (p *Page) refreshHistory(ctx context.Context) error {
+	return p.readHistory(ctx, p.call)
+}
+
+func (p *Page) readHistory(ctx context.Context, call pageCall) error {
 	var history cdppage.GetNavigationHistoryResult
-	if err := p.call(ctx, cdppage.CommandGetNavigationHistory, nil, &history); err != nil {
+	if err := call(ctx, cdppage.CommandGetNavigationHistory, nil, &history); err != nil {
 		return err
 	}
 	p.s.mu.Lock()

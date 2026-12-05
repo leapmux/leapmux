@@ -859,9 +859,14 @@ func (c *cdpClient) handleSessionMessage(id int64, msg cdpIncoming) {
 		c.fail(id, msg.SessionID, refusal)
 		return
 	}
+	targetID := c.targetOfClientSession(msg.SessionID)
+	if c.s.popupPreparing(targetID) {
+		c.fail(id, msg.SessionID, errPagePreparing)
+		return
+	}
 	forward := func() error { return c.forward(id, msg) }
 	if guardedInputMethods[msg.Method] {
-		if p := c.pageOfClientSession(msg.SessionID); p != nil {
+		if p := c.s.pageByTarget(targetID); p != nil {
 			// The input event passes the page's input guard as an agent's
 			// does (window.go). The forward only writes the event, and the
 			// guard is set again after it; the browser handles one session's
@@ -877,10 +882,8 @@ func (c *cdpClient) handleSessionMessage(id int64, msg cdpIncoming) {
 	}
 }
 
-// pageOfClientSession is the session's page that one of the client's
-// sessions belongs to: the page of its top-level session. It is nil when no
-// page of the session is, such as for a worker's session.
-func (c *cdpClient) pageOfClientSession(sessionID string) *Page {
+// targetOfClientSession finds the target of the client's top-level session.
+func (c *cdpClient) targetOfClientSession(sessionID string) target.ID {
 	c.mu.Lock()
 	var targetID target.ID
 	// A session's parents end at a top-level session. The walk takes at most
@@ -897,10 +900,7 @@ func (c *cdpClient) pageOfClientSession(sessionID string) *Page {
 		sessionID = session.parent
 	}
 	c.mu.Unlock()
-	if targetID == "" {
-		return nil
-	}
-	return c.s.pageByTarget(targetID)
+	return targetID
 }
 
 // pageMethodRefusal refuses a method on a page session that reaches beyond

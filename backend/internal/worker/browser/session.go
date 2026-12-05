@@ -376,16 +376,12 @@ func (s *Session) State() *leapmuxv1.BrowserState {
 		Viewport:          cloneViewport(s.viewport),
 		PersistentProfile: s.key.Profile != "",
 	}
-	for _, p := range s.sortedPagesLocked() {
-		state.Pages = append(state.Pages, p.infoLocked())
+	state.Pages = s.pageInfosLocked()
+	if active := s.selectablePageLocked(s.active); active != nil && active.dialog != nil {
+		state.Dialog = cloneDialog(active.dialog)
 	}
-	if active := s.pages[s.active]; active != nil {
-		if active.dialog != nil {
-			state.Dialog = cloneDialog(active.dialog)
-		}
-		if active.chooser != nil {
-			state.FileChooser = active.chooser.state()
-		}
+	if active := s.pages[s.active]; active != nil && active.chooser != nil {
+		state.FileChooser = active.chooser.state()
 	}
 	if s.picker != nil {
 		state.PickerActive = true
@@ -428,11 +424,48 @@ func cloneDialog(d *leapmuxv1.BrowserDialog) *leapmuxv1.BrowserDialog {
 func (s *Session) Pages() []*leapmuxv1.BrowserPage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []*leapmuxv1.BrowserPage
-	for _, p := range s.sortedPagesLocked() {
-		out = append(out, p.infoLocked())
+	return s.pageInfosLocked()
+}
+
+func (s *Session) pageInfosLocked() []*leapmuxv1.BrowserPage {
+	pages := s.sortedPagesLocked()
+	for opening := range s.pageOpenings {
+		if popup := s.selectablePopupPageLocked(opening); popup != nil {
+			pages = append(pages, popup)
+		}
 	}
-	return out
+	sort.Slice(pages, func(i, j int) bool { return pages[i].number < pages[j].number })
+	var infos []*leapmuxv1.BrowserPage
+	for _, page := range pages {
+		info := page.infoLocked()
+		if s.pages[page.id] == nil {
+			info.Loading = true
+		}
+		infos = append(infos, info)
+	}
+	return infos
+}
+
+// selectablePopupPageLocked exposes an opening popup once it needs an answer.
+// A selected popup stays visible until its setup completes or the page ends.
+func (s *Session) selectablePopupPageLocked(opening *pageOpening) *Page {
+	popup := opening.popupPage
+	if popup == nil || opening.ended || (popup.dialog == nil && s.active != popup.id) {
+		return nil
+	}
+	return popup
+}
+
+func (s *Session) selectablePageLocked(pageID string) *Page {
+	if p := s.pages[pageID]; p != nil {
+		return p
+	}
+	for opening := range s.pageOpenings {
+		if p := s.selectablePopupPageLocked(opening); p != nil && p.id == pageID {
+			return p
+		}
+	}
+	return nil
 }
 
 // ActivePageID is the page that the session shows and that a command with no
@@ -456,10 +489,20 @@ func (s *Session) sortedPagesLocked() []*Page {
 func (s *Session) page(pageID string) (*Page, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	p, err := s.resolvePageLocked(pageID)
+	if err == nil && s.pages[p.id] != p {
+		return nil, errPagePreparing
+	}
+	return p, err
+}
+
+var errPagePreparing = &RefusedError{Message: "the browser page is still getting ready"}
+
+func (s *Session) resolvePageLocked(pageID string) (*Page, error) {
 	if pageID == "" {
 		pageID = s.active
 	}
-	p := s.pages[pageID]
+	p := s.selectablePageLocked(pageID)
 	if p == nil {
 		if pageID == "" {
 			return nil, &NotFoundError{Message: msgNoPage}
@@ -789,6 +832,8 @@ type pageOpening struct {
 	cleanupPending   bool
 	// waitingFor owns a popup until its initial session open publishes.
 	waitingFor *sessionOpen
+	// popupPage owns the attached page until setup and its window guard finish.
+	popupPage *Page
 	// A target can end before Chromium replies to Target.createTarget.
 	// The opening keeps those events only until the reply identifies its target.
 	earlyEnds map[target.ID]pageEnd
@@ -841,6 +886,9 @@ func (s *Session) publishPageLocked(opening *pageOpening, p *Page) error {
 	p.metadataRevision = opening.metadataRevision
 	delete(s.pageOpenings, opening)
 	s.pages[p.id] = p
+	if s.active == p.id && p.committedURL != "" {
+		s.url = p.committedURL
+	}
 	return nil
 }
 
@@ -1004,16 +1052,13 @@ func (s *Session) createPage(ctx context.Context, opening *pageOpening, contextI
 // attachPage attaches to a page target, enables what the session reads from
 // it, and starts its event loop. The page gets the next page id.
 func (s *Session) attachPage(ctx context.Context, proc *browserProcess, targetID target.ID) (*Page, error) {
-	var attached target.AttachToTargetResult
-	if err := proc.conn.Call(ctx, "", target.CommandAttachToTarget, &target.AttachToTargetParams{TargetID: targetID, Flatten: ptr(true)}, &attached); err != nil {
-		return nil, fmt.Errorf("attach to a page: %w", err)
+	p, err := s.attachPageTarget(ctx, proc, targetID)
+	if err != nil {
+		return nil, err
 	}
 	s.mu.Lock()
-	s.nextPage++
-	number := s.nextPage
 	viewport := cloneViewport(s.viewport)
 	s.mu.Unlock()
-	p := newPage(s, proc, number, targetID, string(attached.SessionID))
 	if err := p.start(ctx, viewport); err != nil {
 		p.stop()
 		return nil, err
@@ -1022,6 +1067,18 @@ func (s *Session) attachPage(ctx context.Context, proc *browserProcess, targetID
 		s.hideNewWindow(ctx, p)
 	}
 	return p, nil
+}
+
+func (s *Session) attachPageTarget(ctx context.Context, proc *browserProcess, targetID target.ID) (*Page, error) {
+	var attached target.AttachToTargetResult
+	if err := proc.conn.Call(ctx, "", target.CommandAttachToTarget, &target.AttachToTargetParams{TargetID: targetID, Flatten: ptr(true)}, &attached); err != nil {
+		return nil, fmt.Errorf("attach to a page: %w", err)
+	}
+	s.mu.Lock()
+	s.nextPage++
+	number := s.nextPage
+	s.mu.Unlock()
+	return newPage(s, proc, number, targetID, string(attached.SessionID)), nil
 }
 
 // ptr returns a pointer to v, for the optional fields of cdproto's params.
@@ -1125,6 +1182,11 @@ func (s *Session) detachLocked() openResources {
 	held := openResources{m: s.m, proc: s.proc, contextID: s.contextID, profile: s.profile, proxy: s.proxy, route: s.route, windowHold: s.windowHold}
 	for _, page := range s.sortedPagesLocked() {
 		held.stopPages = append(held.stopPages, page.retireLocked())
+	}
+	for opening := range s.pageOpenings {
+		if opening.popupPage != nil {
+			held.stopPages = append(held.stopPages, opening.popupPage.retireLocked())
+		}
 	}
 	s.popup = nil
 	s.clearPickerLocked()
@@ -1250,34 +1312,27 @@ func (s *Session) onTargetCreated(proc *browserProcess, info *target.Info) {
 
 func (s *Session) adoptPopup(opening *pageOpening) {
 	defer s.releasePageSlot(opening)
-	s.mu.Lock()
-	err := s.pageOpeningErrorLocked(opening)
-	s.mu.Unlock()
+	p, err := s.preparePopup(opening)
 	if err != nil {
-		s.discardPage(opening, nil)
-		return
-	}
-	ctx, cancel := context.WithTimeout(s.m.ctx, pageCallTimeout)
-	defer cancel()
-	p, err := s.attachPage(ctx, opening.proc, opening.target)
-	if err == nil {
 		s.mu.Lock()
-		if p.committedURL == "" && p.url == AboutBlank {
-			p.committedURL = AboutBlank
-		}
-		err = s.publishPageLocked(opening, p)
-		if err == nil && s.active == "" {
-			s.setActivePageLocked(p.id)
+		visible := s.selectablePopupPageLocked(opening) != nil
+		opening.popupPage = nil
+		var reopen *reopenPlan
+		if p != nil {
+			reopen = s.endInitializingPopupLocked(p, pageClosed)
 		}
 		s.mu.Unlock()
-	}
-	if err != nil {
+		if reopen != nil {
+			go s.reopenLastPage(reopen)
+		}
+		if visible {
+			s.changed()
+		}
 		s.discardPage(opening, p)
 		slog.Debug("browser: adopt a popup", "tab_id", s.tabID, "error", err)
 		return
 	}
-	s.syncInputGuard()
-	// A title or URL change during attachment could not find the page.
+	_ = s.syncPageGuard(p)
 	go p.refreshTitle()
 	s.changed()
 }
@@ -1312,6 +1367,7 @@ func (e pageEnd) endText(windowed bool) string {
 // opens it again (reopenLastPage).
 func (s *Session) onTargetDestroyed(proc *browserProcess, targetID target.ID, end pageEnd) {
 	s.mu.Lock()
+	var closedPopup *Page
 	for opening := range s.pageOpenings {
 		if opening.proc != proc {
 			continue
@@ -1319,6 +1375,9 @@ func (s *Session) onTargetDestroyed(proc *browserProcess, targetID target.ID, en
 		switch opening.target {
 		case targetID:
 			opening.ended, opening.end = true, end
+			if opening.popupPage != nil {
+				closedPopup = opening.popupPage
+			}
 		case "":
 			if opening.earlyEnds == nil {
 				opening.earlyEnds = make(map[target.ID]pageEnd)
@@ -1334,7 +1393,18 @@ func (s *Session) onTargetDestroyed(proc *browserProcess, targetID target.ID, en
 		}
 	}
 	if gone == nil {
+		var reopen *reopenPlan
+		if closedPopup != nil {
+			reopen = s.endInitializingPopupLocked(closedPopup, end)
+		}
 		s.mu.Unlock()
+		if closedPopup != nil {
+			closedPopup.stop()
+			if reopen != nil {
+				go s.reopenLastPage(reopen)
+			}
+			s.changed()
+		}
 		return
 	}
 	releaseHold, publish := s.removePageLocked(gone)
@@ -1360,13 +1430,7 @@ func (s *Session) onTargetDestroyed(proc *browserProcess, targetID target.ID, en
 func (s *Session) removePageLocked(p *Page) (func(), func()) {
 	finishRetirement := p.retireLocked()
 	delete(s.pages, p.id)
-	if s.active == p.id {
-		next := ""
-		if pages := s.sortedPagesLocked(); len(pages) > 0 {
-			next = pages[0].id
-		}
-		s.setActivePageLocked(next)
-	}
+	s.selectAfterPageEndsLocked(p)
 	if s.picker != nil && s.picker.page == p {
 		s.clearPickerLocked()
 	}
@@ -1379,6 +1443,37 @@ func (s *Session) removePageLocked(p *Page) (func(), func()) {
 		return releaseHold, s.returnPickerControlLocked(picker)
 	}
 	return releaseHold, s.changed
+}
+
+func (s *Session) selectAfterPageEndsLocked(p *Page) {
+	if s.active != p.id {
+		return
+	}
+	if pages := s.sortedPagesLocked(); len(pages) > 0 {
+		s.setActivePageLocked(pages[0].id)
+		return
+	}
+	var next *Page
+	for opening := range s.pageOpenings {
+		if popup := s.selectablePopupPageLocked(opening); popup != nil && (next == nil || popup.number < next.number) {
+			next = popup
+		}
+	}
+	if next != nil {
+		s.setActivePageLocked(next.id)
+	} else {
+		s.setActivePageLocked("")
+	}
+}
+
+// endInitializingPopupLocked gives the active slot back and reopens a page
+// if the popup was the last one the session could show.
+func (s *Session) endInitializingPopupLocked(p *Page, end pageEnd) *reopenPlan {
+	if s.active != p.id {
+		return nil
+	}
+	s.selectAfterPageEndsLocked(p)
+	return s.planReopenLocked(p, end)
 }
 
 type pageLoss struct {
@@ -1420,7 +1515,7 @@ func (s *Session) planReopenLocked(gone *Page, end pageEnd) *reopenPlan {
 	if reopenedBeforeLoad {
 		s.reopened = nil
 	}
-	if len(s.pages) > 0 || s.closed || s.proc == nil || s.opening != nil {
+	if len(s.pages) > 0 || s.selectablePageLocked(s.active) != nil || s.closed || s.proc == nil || s.opening != nil {
 		return nil
 	}
 	reason := end.endText(gone.proc.windowed)

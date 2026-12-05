@@ -11,15 +11,16 @@
 </head>
 <body>
   <!--
-    The popup page of the browser specs. Open a popup calls window.open for form.html, which adds a page to the
-    Browser tab. The Popup result region states whether the browser opened it.
+    Open a popup adds a page to the Browser tab. It opens form.html by default and dialogs.html with the confirm
+    query parameter. The Popup result region states whether the browser opened it.
   -->
   <h1>Test popup</h1>
   <button type="button" id="open">Open a popup</button>
   <section id="result" aria-label="Popup result" aria-live="polite">No popup yet</section>
   <script>
     document.getElementById('open').addEventListener('click', () => {
-      const popup = window.open('form.html', '_blank')
+      const asksForConfirmation = new URLSearchParams(location.search).has('confirm')
+      const popup = window.open(asksForConfirmation ? 'dialogs.html' : 'form.html', '_blank')
       document.getElementById('result').textContent = popup
         ? 'Opened a popup'
         : 'The browser blocked the popup'

@@ -1726,3 +1726,145 @@ func TestSessionKeepsAPopupOpenedDuringInitialNavigation(t *testing.T) {
 	eventually(t, "the reserved popup to attach", func() bool { return len(s.Pages()) == 2 })
 	assert.Equal(t, target.ID("early-popup"), pageOf(t, s, "p2").targetID)
 }
+
+func TestPopupKeepsItsOriginalSetupWhileTheUserAnswersADialog(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-popup-dialog", "")
+	f.open(s)
+	opener := pageOf(t, s, "p1")
+	setupStarted, setupReply := make(chan struct{}, 1), make(chan struct{})
+	releaseSetup := sync.OnceFunc(func() { close(setupReply) })
+	defer releaseSetup()
+	f.server.hook("Page.getFrameTree", func(json.RawMessage) (any, error) {
+		select {
+		case setupStarted <- struct{}{}:
+		default:
+		}
+		<-setupReply
+		return map[string]any{}, nil
+	})
+	f.server.emit("", "Target.targetCreated", popupInfo(s, opener, "popup-with-confirm"))
+	testutil.Receive(t, setupStarted, "the popup to request its frame tree")
+	calls := f.server.callLog("Page.getFrameTree")
+	popupSession := calls[len(calls)-1].sessionID
+	f.server.emit(popupSession, "Page.javascriptDialogOpening", map[string]any{
+		"type": "confirm", "message": "Keep this popup?", "url": "https://example.test/popup",
+	})
+	eventually(t, "the popup to become selectable or be discarded", func() bool {
+		return len(s.State().GetPages()) == 2 || f.server.called("Target.closeTarget") != 0
+	})
+	require.Len(t, s.State().GetPages(), 2, "the user can select the popup while its dialog blocks setup")
+	ctx := testutil.DeadlineContext(t)
+	_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+		Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{
+			Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_SELECT, PageId: "p2",
+		}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "Keep this popup?", s.State().GetDialog().GetMessage())
+	_, err = s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+		Action: &leapmuxv1.ActOnBrowserRequest_Window{Window: &leapmuxv1.BrowserWindowAction{
+			Operation: leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW,
+		}},
+	})
+	require.ErrorIs(t, err, errPagePreparing)
+	assert.True(t, s.popupPreparing("popup-with-confirm"), "raw CDP commands are refused during setup")
+
+	f.server.hook("Page.handleJavaScriptDialog", func(json.RawMessage) (any, error) {
+		f.server.emit(popupSession, "Page.javascriptDialogClosed", map[string]any{"result": true})
+		return nil, nil
+	})
+	_, err = s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+		Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{Accept: true}},
+	})
+	require.NoError(t, err)
+	eventually(t, "the answered dialog to clear", func() bool { return s.State().GetDialog() == nil })
+	var refused *RefusedError
+	require.ErrorAs(t, s.Navigate(ctx, "p2", "https://example.test/next"), &refused)
+	assert.Empty(t, navigatedURLs(f.server), "navigation waits for setup after the prompt closes")
+
+	releaseSetup()
+	eventually(t, "the popup to finish setup", func() bool {
+		_, err := s.page("p2")
+		return err == nil
+	})
+	assert.Equal(t, target.ID("popup-with-confirm"), pageOf(t, s, "p2").targetID)
+	assert.False(t, s.popupPreparing("popup-with-confirm"))
+	assert.Equal(t, "p2", s.ActivePageID())
+	assert.Equal(t, 2, f.server.called("Page.getFrameTree"), "the opener and popup each request their frame tree once")
+	assert.Zero(t, f.server.called("Target.closeTarget"))
+	require.NoError(t, s.Navigate(ctx, "p2", "https://example.test/next"))
+	assert.Equal(t, []string{"https://example.test/next"}, navigatedURLs(f.server))
+}
+
+func TestPopupSetupPausesItsDeadlineForTheDialog(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := &Manager{ctx: t.Context(), clock: quartz.NewReal()}
+		s := newSession(m, SessionKey{TabID: "tab-popup-setup-deadline"})
+		p := newPage(s, nil, 2, "popup-target", "popup-session")
+		setupCtx, cancel := context.WithCancelCause(p.ctx)
+		defer cancel(nil)
+		go p.limitPopupSetup(setupCtx, cancel)
+		synctest.Wait()
+		p.setDialog(&leapmuxv1.BrowserDialog{Kind: leapmuxv1.BrowserDialogKind_BROWSER_DIALOG_KIND_CONFIRM})
+		synctest.Wait()
+		// Advance past the original setup deadline in virtual time.
+		<-time.After(2 * pageCallTimeout)
+		require.NoError(t, context.Cause(setupCtx))
+		p.setDialog(nil)
+		synctest.Wait()
+		require.NoError(t, context.Cause(setupCtx), "the setup gets time to finish after the answer")
+		<-setupCtx.Done()
+		assert.ErrorIs(t, context.Cause(setupCtx), context.DeadlineExceeded)
+	})
+}
+
+func TestPopupDestructionCancelsSetupAndRestoresTheOpener(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-popup-destroyed", "")
+	f.open(s)
+	p1 := pageOf(t, s, "p1")
+	p2 := newPage(s, p1.proc, 2, "popup-target", "popup-session")
+	s.mu.Lock()
+	opening := s.reservePageLocked(p2.proc)
+	opening.target, opening.popupPage = p2.targetID, p2
+	s.mu.Unlock()
+	p2.setDialog(&leapmuxv1.BrowserDialog{Kind: leapmuxv1.BrowserDialogKind_BROWSER_DIALOG_KIND_CONFIRM})
+	require.NoError(t, s.selectPage(p2.id))
+	s.onTargetDestroyed(p2.proc, p2.targetID, pageClosed)
+	assert.ErrorIs(t, context.Cause(p2.ctx), context.Canceled)
+	assert.Equal(t, p1.id, s.ActivePageID())
+	assert.Equal(t, []string{p1.id}, pageIDs(s))
+	assert.Nil(t, s.State().GetDialog())
+}
+
+func TestOpenerCanCloseWhileItsPopupNeedsAnAnswer(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-opener-closed", "")
+	f.open(s)
+	p1 := pageOf(t, s, "p1")
+	p2 := newPage(s, p1.proc, 2, "popup-target", "popup-session")
+	s.mu.Lock()
+	s.nextPage = p2.number
+	opening := s.reservePageLocked(p2.proc)
+	opening.target, opening.popupPage = p2.targetID, p2
+	s.mu.Unlock()
+	p2.setDialog(&leapmuxv1.BrowserDialog{Kind: leapmuxv1.BrowserDialogKind_BROWSER_DIALOG_KIND_CONFIRM, Message: "Keep this popup?"})
+
+	s.onTargetDestroyed(p1.proc, p1.targetID, pageClosed)
+	state := s.State()
+	assert.Equal(t, []string{p2.id}, pageIDs(s))
+	assert.Equal(t, p2.id, state.GetActivePageId())
+	assert.Equal(t, "Keep this popup?", state.GetDialog().GetMessage())
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, state.GetStatus())
+
+	s.onTargetDestroyed(p2.proc, p2.targetID, pageClosed)
+	eventually(t, "a replacement page after the last popup closes", func() bool {
+		return len(s.State().GetPages()) == 1 && s.ActivePageID() != p2.id
+	})
+	assert.Equal(t, 2, f.server.called("Target.createTarget"), "one replacement opens after both targets close")
+}
