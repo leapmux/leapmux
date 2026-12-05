@@ -52,7 +52,7 @@ type rekeyController struct {
 	// on the in-flight rekey's outcome. Multiple callers can wait concurrently
 	// because rekeyMu is released across the Ack RTT. Guarded by ch.mu.
 	rekeyWaiters []chan rekeyOutcome
-	// rekeyMaterial holds the fresh X25519 seed and post-quantum offer produced
+	// rekeyMaterial holds the fresh P-521 scalar and post-quantum offer produced
 	// when a RekeyRequest is sent, consumed when the matching RekeyAck arrives.
 	// nil outside an in-flight rekey. Guarded by ch.mu.
 	rekeyMaterial *rekeySecrets
@@ -83,12 +83,8 @@ type rekeyController struct {
 	// whole timeout later -- an inference that costs one full watchdog window
 	// of wall clock per run and can only ever observe a leak after the fact.
 	watchdogLive atomic.Int64
-	// workerMlkemPub is the worker's static ML-KEM-1024 encapsulation key,
-	// retained from GetWorkerHandshakeParams so an in-band rekey can encapsulate
-	// a fresh PQ ciphertext without a second round trip. nil on classical-mode
-	// channels; its presence is the single source of truth for "is this a PQ
-	// channel" (OfferRekeyPQ returns an empty offer for len==0). Immutable after
-	// OpenChannel.
+	// The proven handshake mode and the static ML-KEM key are immutable.
+	mode           leapmuxv1.EncryptionMode
 	workerMlkemPub []byte
 }
 
@@ -108,11 +104,11 @@ type rekeyOutcome struct {
 	err error
 }
 
-// rekeySecrets holds the initiator's owned X25519 seed and post-quantum offer
+// rekeySecrets holds the initiator's owned P-521 scalar and post-quantum offer
 // for one in-flight rekey. The responder's public values arrive on the Ack.
 type rekeySecrets struct {
-	ephemeralSeed []byte
-	pq            *noiseutil.RekeyPQOffer
+	ephemeralScalar []byte
+	pq              *noiseutil.RekeyPQOffer
 }
 
 // zero wipes both halves of the in-flight rekey material. Called by every
@@ -122,23 +118,19 @@ func (rm *rekeySecrets) zero() {
 	if rm == nil {
 		return
 	}
-	noiseutil.Zero(rm.ephemeralSeed)
+	noiseutil.Zero(rm.ephemeralScalar)
 	rm.pq.Zero()
 }
 
 // request prepares the public message before the attempt owns the secrets.
-func (rm *rekeySecrets) request() (*leapmuxv1.InnerMessage, error) {
-	dhPub, err := noiseutil.X25519PublicFromSeed(rm.ephemeralSeed)
-	if err != nil {
-		return nil, fmt.Errorf("rekey ephemeral public key: %w", err)
-	}
+func (rm *rekeySecrets) request(dhPub []byte) *leapmuxv1.InnerMessage {
 	return &leapmuxv1.InnerMessage{
 		Kind: &leapmuxv1.InnerMessage_RekeyRequest{RekeyRequest: &leapmuxv1.RekeyRequest{
 			DhPub:             dhPub,
 			MlkemStaticCt:     slices.Clone(rm.pq.StaticCiphertext),
 			MlkemEphemeralPub: slices.Clone(rm.pq.EphemeralPublicKey),
 		}},
-	}, nil
+	}
 }
 
 // ensureRekeyed starts or joins an attempt when age or nonce policy requires
@@ -215,27 +207,23 @@ func (ch *Channel) startRekeyLocked(ctx context.Context) (wait chan rekeyOutcome
 	}
 	ch.mu.Unlock()
 
-	// Generate the initiator's fresh ephemeral (as a raw seed the caller owns,
-	// so it can be genuinely zeroed — see GenerateEphemeralX25519Seed) and (for
-	// PQ channels) encapsulate a fresh ML-KEM shared secret under the worker's
-	// static key. Done OUTSIDE ch.mu so concurrent RPC delivery on this channel
-	// is not stalled behind the keygen/encapsulate.
-	ephemeralSeed, gerr := noiseutil.GenerateEphemeralX25519Seed()
-	if gerr != nil {
-		return nil, nil, nil, fmt.Errorf("rekey ephemeral: %w", gerr)
+	if rk.mode != leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM {
+		ch.cancel()
+		return nil, nil, nil, fmt.Errorf("rekey: unsupported encryption mode %d", rk.mode)
 	}
-	offer, perr := noiseutil.OfferRekeyPQ(rk.workerMlkemPub)
-	if perr != nil {
-		noiseutil.Zero(ephemeralSeed)
-		return nil, nil, nil, fmt.Errorf("rekey ML-KEM offer: %w", perr)
+	// Generate the key and offer before the attempt owns the scalar. These
+	// operations run outside ch.mu so they do not stall reply delivery.
+	ephemeralKey, err := noiseutil.GenerateEphemeralP521Key()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("rekey ephemeral: %w", err)
+	}
+	offer, err := noiseutil.OfferRekeyPQ(rk.workerMlkemPub)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("rekey ML-KEM offer: %w", err)
 	}
 
-	material := &rekeySecrets{ephemeralSeed: ephemeralSeed, pq: offer}
-	req, err := material.request()
-	if err != nil {
-		material.zero()
-		return nil, nil, nil, err
-	}
+	material := &rekeySecrets{ephemeralScalar: ephemeralKey.Bytes(), pq: offer}
+	req := material.request(ephemeralKey.PublicKey().Bytes())
 
 	// The request owns its wire buffers. Once the attempt is published, only
 	// its resolver may read or wipe the separate key-agreement material.
@@ -438,7 +426,7 @@ func (ch *Channel) awaitRekeyOutcome(wait chan rekeyOutcome, attempt <-chan stru
 		return ch.rekeyOutcomeError(outcome)
 	case <-ch.ctx.Done():
 		// Channel closed while waiting. Resolve the in-flight rekey via the
-		// single funnel so the fresh ephemeral seed + ML-KEM shared secret are
+		// single funnel so the fresh scalar + ML-KEM shared secret are
 		// zeroed and any joiner is woken — covers the narrow window where
 		// Close() fires after the Request was sent but before runRekeyTimer was
 		// scheduled (otherwise no goroutine watches rekeyDone, and this arm
@@ -492,9 +480,9 @@ func (ch *Channel) rekeyOutcomeError(outcome rekeyOutcome) error {
 	return nil
 }
 
-// handleRekeyAck rotates both CipherStates with the fresh X25519 + ML-KEM
+// handleRekeyAck rotates both CipherStates with the fresh P-521 + ML-KEM
 // entropy and resolves the in-flight rekey (waking every waiter). The Ack
-// supplies the responder's X25519 public key and ephemeral ML-KEM ciphertext.
+// supplies the responder's P-521 public point and ephemeral ML-KEM ciphertext.
 // Rotation runs under rekeyMu so it
 // is serialized against the Encrypt callback in sendInnerRaw; the previous
 // receive key is retained for the grace window so worker data frames still in
@@ -507,10 +495,10 @@ func (ch *Channel) handleRekeyAck(correlationID uint64, ack *leapmuxv1.RekeyAck)
 	// not just snapshotting it. runRekeyTimer (separate goroutine) and the
 	// awaitRekeyOutcome ctx.Done arm both resolve the rekey, and every
 	// resolution re-reads the SAME *rekeySecrets pointer and zeroes
-	// rm.ephemeralSeed / rm.pq outside any lock (see
+	// rm.ephemeralScalar / rm.pq outside any lock (see
 	// claimRekeyResolution). If we left the slot populated, an Ack landing at
 	// ~the sessionVerifyTimeout boundary would race our DeriveRekeySecrets read
-	// of rm.ephemeralSeed against that rm.zero() write of it — a torn X25519
+	// of rm.ephemeralScalar against that rm.zero() write of it — a torn P-521
 	// scalar read that derives a key the responder did not, desyncing the
 	// channel. With the slot nilled, the claim finds rekeyMaterial==nil and
 	// skips the zero; we own the wipe here once derivation is done.
@@ -530,7 +518,7 @@ func (ch *Channel) handleRekeyAck(correlationID uint64, ack *leapmuxv1.RekeyAck)
 	// We claimed rm by nilling the slot, so the resolution on every exit below
 	// finds rekeyMaterial==nil and will NOT zero it — wiping rm is ours.
 	// A defer guarantees it on every path (bad-responder-pub, derivation
-	// failure, success), so the fresh ephemeral seed and post-quantum offer
+	// failure, success), so the fresh scalar and post-quantum offer
 	// never linger past the Ack they were generated for.
 	defer rm.zero()
 	if !inFlight {
@@ -538,15 +526,19 @@ func (ch *Channel) handleRekeyAck(correlationID uint64, ack *leapmuxv1.RekeyAck)
 			"channel_id", ch.channelID, "ack_correlation_id", correlationID, "in_flight_correlation_id", staleFor)
 		return
 	}
-	if rm == nil || len(ack.GetDhPub()) != noiseutil.EphemeralPublicKeySize {
-		// No local material to combine, or the responder's ephemeral is bad:
-		// the channel cannot be advanced safely. Fail closed.
-		slog.Error("rekey ack missing local material or valid responder ephemeral; closing channel",
-			"channel_id", ch.channelID,
-			"responder_pub_len", len(ack.GetDhPub()),
-		)
-		ch.cancelAndResolveRekeyTerminal(attempt,
-			errors.New("rekey ack missing local material or valid responder ephemeral"))
+	if rm == nil {
+		ch.cancelAndResolveRekeyTerminal(attempt, errors.New("rekey ack has no local material"))
+		return
+	}
+	peer, err := noiseutil.ParseP521PublicKey(ack.GetDhPub())
+	if err != nil {
+		ch.cancelAndResolveRekeyTerminal(attempt, fmt.Errorf("invalid rekey Ack public point: %w", err))
+		return
+	}
+	local, err := noiseutil.ParseP521PrivateKey(rm.ephemeralScalar)
+	noiseutil.Zero(rm.ephemeralScalar)
+	if err != nil {
+		ch.cancelAndResolveRekeyTerminal(attempt, fmt.Errorf("invalid rekey scalar: %w", err))
 		return
 	}
 
@@ -561,8 +553,8 @@ func (ch *Channel) handleRekeyAck(correlationID uint64, ack *leapmuxv1.RekeyAck)
 	}
 	defer noiseutil.Zero(pqSecret)
 	dhSecret, pq, err := noiseutil.DeriveRekeySecrets(noiseutil.RekeyMaterial{
-		LocalEphemeralPriv: rm.ephemeralSeed,
-		PeerEphemeralPub:   ack.GetDhPub(),
+		LocalEphemeralPriv: local,
+		PeerEphemeralPub:   peer,
 		PQSharedSecret:     pqSecret,
 	})
 	if err != nil {

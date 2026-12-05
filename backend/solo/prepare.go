@@ -7,7 +7,9 @@ import (
 
 	"github.com/spf13/pflag"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
+	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -17,7 +19,8 @@ import (
 // component -- so a caller can inspect what a launch would use before
 // it commits anything.
 type PreparedConfig struct {
-	hubCfg *hubconfig.Config
+	hubCfg         *hubconfig.Config
+	encryptionMode leapmuxv1.EncryptionMode
 	// role is the containing mode this launch runs as.
 	role lifecycle.Role
 	// dataDir is the canonical containing data root.
@@ -62,6 +65,16 @@ func PrepareParsed(cfg Config, flags *hubconfig.Flags, fs *pflag.FlagSet) (*Prep
 	return prepared(cfg, hubCfg)
 }
 
+// SelectParsedDataDirectory resolves an instance selector without preparing its
+// Worker for launch.
+func SelectParsedDataDirectory(flags *hubconfig.Flags, fs *pflag.FlagSet) (string, error) {
+	hubCfg, err := flags.Load(fs)
+	if err != nil {
+		return "", fmt.Errorf("load hub config: %w", err)
+	}
+	return hubCfg.DataDir, nil
+}
+
 func soloRole(devMode bool) lifecycle.Role {
 	if devMode {
 		return lifecycle.RoleDev
@@ -71,11 +84,15 @@ func soloRole(devMode bool) lifecycle.Role {
 
 func prepared(cfg Config, hubCfg *hubconfig.Config) (*PreparedConfig, error) {
 	hubCfg.DevMode = cfg.DevMode
+	mode, err := workerconfig.ParseEncryptionMode(hubCfg.ExtraString("encryption_mode", ""))
+	if err != nil {
+		return nil, err
+	}
 	canonical, err := lifecycle.CanonicalDir(hubCfg.DataDir)
 	if err != nil {
 		return nil, err
 	}
-	return &PreparedConfig{hubCfg: hubCfg, role: soloRole(cfg.DevMode), dataDir: canonical, config: cfg}, nil
+	return &PreparedConfig{hubCfg: hubCfg, encryptionMode: mode, role: soloRole(cfg.DevMode), dataDir: canonical, config: cfg}, nil
 }
 
 // Start launches a Hub and Worker in-process, as one combined instance

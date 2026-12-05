@@ -26,11 +26,11 @@ describe('keyPinStore', () => {
     await clearAllKeyPins()
   })
 
-  it('first-use resolve returns a commit that writes the pin', async () => {
-    const store = new KeyPinStore({
-      confirmKeyPin: async () => 'reject',
-    })
+  it('automatically accepts first contact and leaves the pin absent until commit', async () => {
+    const confirmKeyPin = vi.fn(async () => 'reject' as const)
+    const store = new KeyPinStore({ confirmKeyPin })
     const commit = await store.resolve('w1', bundle(1))
+    expect(confirmKeyPin).not.toHaveBeenCalled()
     expect((await readKeyPinState()).pins).toEqual({})
     await commit.commit()
     const state = await readKeyPinState()

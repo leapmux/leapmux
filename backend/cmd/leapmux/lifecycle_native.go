@@ -126,6 +126,13 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
+	launch, err := servicelaunch.LaunchSpecFromService(spec)
+	if err != nil {
+		return lifecycleActionResult{}, err
+	}
+	if err := validateNativeEncryptionMode(launch); err != nil {
+		return lifecycleActionResult{}, err
+	}
 	held, err := lifecycle.ProbeRuntimeLock(lifecycle.PathsOf(configuration.dataDirectory))
 	if err != nil {
 		return lifecycleActionResult{}, err
@@ -307,12 +314,15 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
+	launch, err := servicelaunch.LaunchSpecFromService(spec)
+	if err != nil {
+		return lifecycleActionResult{}, err
+	}
+	if err := validateNativeEncryptionMode(launch); err != nil {
+		return lifecycleActionResult{}, err
+	}
 	needsConfiguration := selection.saved == nil || !selection.saved.Equal(spec)
 	if !needsConfiguration {
-		launch, convertErr := servicelaunch.LaunchSpecFromService(spec)
-		if convertErr != nil {
-			return lifecycleActionResult{}, convertErr
-		}
 		native, inspectErr := controller.Manager.Inspect(ctx, launch)
 		if inspectErr != nil {
 			return lifecycleActionResult{}, inspectErr
@@ -376,10 +386,6 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 		if err := controller.Apply(context.WithoutCancel(ctx), spec); err != nil {
 			return lifecycleActionResult{}, err
 		}
-	}
-	launch, err := servicelaunch.LaunchSpecFromService(spec)
-	if err != nil {
-		return lifecycleActionResult{}, err
 	}
 	if _, err := launch.LoadEnvironment(); err != nil {
 		return lifecycleActionResult{}, err

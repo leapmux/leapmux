@@ -659,6 +659,24 @@ func TestNativeRestartRejectsBrokenEnvironmentBeforeStopping(t *testing.T) {
 	}
 }
 
+func TestNativeRestartRejectsUnsupportedSavedEncryptionMode(t *testing.T) {
+	spec := managedTestSpec(t)
+	registered := writeRegisteredStateAgainst(t, "http://127.0.0.1:1")
+	spec.DataDirectory = mustCanonicalDir(t, registered.DataDir)
+	spec.Mode = lifecycle.RoleWorker
+	spec.InstanceID = lifecycle.NewInstanceID(spec.AccountID, spec.Mode, spec.DataDirectory).String()
+	spec.RuntimeArguments = []string{"--encryption-mode", "classic"}
+	saveManagedTestSpec(t, spec)
+	manager := &nativeStartRecorder{t: t, installed: true}
+
+	err := runLifecycleWithController("worker", "restart", nativeRecorderController(manager),
+		"--data-dir", spec.DataDirectory, "--yes", "--timeout=1s")
+
+	assert.ErrorContains(t, err, "encryption mode")
+	assert.Empty(t, manager.installs)
+	assert.Empty(t, manager.starts)
+}
+
 // desiredSpec derives the specification an enable or start proposes:
 // this executable, this configuration, this account, and the chosen
 // startup kind.
@@ -1226,4 +1244,39 @@ func TestStatusReportWritesToProvidedStdoutWriter(t *testing.T) {
 	assert.Empty(t, rawStdout, "status report must not write directly to os.Stdout")
 	assert.Contains(t, stdout.String(), "Hub: Stopped")
 	assert.Contains(t, stdout.String(), "Commands for this instance:")
+}
+
+func TestNativeModePreflightUsesTheCandidateEnvironment(t *testing.T) {
+	for _, role := range []lifecycle.Role{lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev} {
+		t.Run(role.String(), func(t *testing.T) {
+			spec := managedTestSpec(t)
+			spec.Mode = role
+			spec.InstanceID = lifecycle.NewInstanceID(spec.AccountID, role, spec.DataDirectory).String()
+			spec.RuntimeArguments = nil
+			prefix := "LEAPMUX_HUB_"
+			if role == lifecycle.RoleWorker {
+				prefix = "LEAPMUX_WORKER_"
+			}
+			t.Setenv(prefix+"encryption_mode", "classic")
+			require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("encryption_mode: post-quantum\n"), 0o600))
+			validate := func() error {
+				launch, err := servicelaunch.LaunchSpecFromService(spec)
+				require.NoError(t, err)
+				return validateNativeEncryptionMode(launch)
+			}
+
+			require.NoError(t, validate(), "the inherited mode alias must be ignored when the managed source is absent")
+			envFile := filepath.Join(t.TempDir(), "runtime.yaml")
+			require.NoError(t, os.WriteFile(envFile, []byte(prefix+"encryption_MODE: classic\n"), 0o600))
+			spec.EnvironmentFile = &envFile
+			require.ErrorContains(t, validate(), "encryption mode")
+
+			spec.RuntimeEnvironment = map[string]string{prefix + "ENCRYPTION_MODE": "post_quantum"}
+			require.NoError(t, validate(), "the saved override wins across aliases")
+			spec.RuntimeEnvironment[prefix+"ENCRYPTION_MODE"] = "post-quantm"
+			require.ErrorContains(t, validate(), "encryption mode")
+			spec.RuntimeArguments = []string{"--encryption-mode", "pq"}
+			require.NoError(t, validate(), "explicit flags win over the resolved managed environment")
+		})
+	}
 }

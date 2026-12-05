@@ -245,6 +245,7 @@ func TestDoctor_AdminNetworkCallsGetListenStatusAndReportsBindErrors(t *testing.
 }
 
 func TestDoctor_OnlineWorkerZeroMetricsEmittedInJSONAndText(t *testing.T) {
+	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
 	hub := &recordingHub{
 		systemBuild: version.BuildInfoProto(),
 		workers: []*leapmuxv1.Worker{
@@ -328,6 +329,7 @@ func (d *doctorWorkerDispatcher) DispatchWith(_ context.Context, _ channel.Calle
 }
 
 func TestDoctor_OnlineWorkerProbeErrorPaths(t *testing.T) {
+	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
 	t.Run("provider and shell errors keep worker ok and omit optional metrics", func(t *testing.T) {
 		hub := &recordingHub{
 			systemBuild: version.BuildInfoProto(),

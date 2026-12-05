@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hub"
+	internalconfig "github.com/leapmux/leapmux/internal/config"
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/revocationwatcher"
 	"github.com/leapmux/leapmux/internal/hub/settings"
@@ -236,7 +237,8 @@ type Config struct {
 	// parses its own flags registers Flags(cfg) and calls PrepareParsed.
 	Args []string
 	// CLIFlags restricts which flags are registered (nil = all hub flags).
-	CLIFlags []string
+	CLIFlags    []string
+	Environment *internalconfig.EnvironmentInput
 	// ExtraFlags registers additional koanf-backed flags; nil uses the
 	// desktop-oriented default (encryption-mode, use-login-shell).
 	ExtraFlags []hubconfig.ExtraFlagDef
@@ -797,6 +799,7 @@ func soloLoadOptions(cfg Config) (hubconfig.LoadOptions, string) {
 		CLIFlags:          cliFlags,
 		ExtraFlags:        extraFlags,
 		SoloMode:          !cfg.DevMode,
+		Environment:       cfg.Environment,
 	}, modeName
 }
 
@@ -1034,6 +1037,7 @@ func start(ctx context.Context, cfg Config, d deps, prepared *PreparedConfig, ro
 			server:             server,
 			workerLease:        workerLease,
 			hubCfg:             hubCfg,
+			encryptionMode:     prepared.encryptionMode,
 			listenURL:          listenURL,
 			controlCLI:         cfg.ControlCLI,
 			sshAuthBroker:      cfg.SshAuthBroker,
@@ -1201,9 +1205,10 @@ type workerBringUp struct {
 	// TRANSFERS it into worker.Run when the worker goroutine launches;
 	// until then the Instance retains it, and the combined shutdown
 	// closes it. Paths derive from lease.Path().
-	workerLease *lifecycle.DirectoryLease
-	hubCfg      *hubconfig.Config
-	listenURL   string
+	workerLease    *lifecycle.DirectoryLease
+	hubCfg         *hubconfig.Config
+	encryptionMode leapmuxv1.EncryptionMode
+	listenURL      string
 	// controlCLI is Config.ControlCLI, which worker.Run receives unchanged.
 	controlCLI         string
 	sshAuthBroker      sshworker.InteractiveAuthBroker
@@ -1305,7 +1310,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			// 0 (the default) lets the worker resolve the concurrency from this
 			// machine's core count.
 			AgentStartupConcurrency: p.hubCfg.ExtraInt("agent_startup_concurrency", 0),
-			EncryptionMode:          workerconfig.ParseEncryptionMode(p.hubCfg.ExtraString("encryption_mode", "")),
+			EncryptionMode:          p.encryptionMode,
 			UseLoginShell:           p.hubCfg.ExtraBool("use_login_shell", true),
 			SshEnabled:              true,
 			SshAuthBroker:           p.sshAuthBroker,
@@ -1673,7 +1678,7 @@ func shouldWarnNonLoopback(cfg Config, exposed bool) bool {
 // it as a hub flag -- it would be dead there.
 func defaultExtraFlags() []hubconfig.ExtraFlagDef {
 	return []hubconfig.ExtraFlagDef{
-		hubconfig.StringExtraFlag("encryption-mode", "encryption_mode", "", "encryption mode (classic, post-quantum)", "post-quantum"),
+		hubconfig.StringExtraFlag("encryption-mode", "encryption_mode", "", "encryption mode (post-quantum)", workerconfig.DefaultEncryptionMode),
 		hubconfig.BoolExtraFlag("use-login-shell", "use_login_shell", "", "wrap each agent invocation in the user's login shell", true),
 		hubconfig.IntExtraFlag("max-incomplete-chunked", "max_incomplete_chunked", "Timeout and limit options", fmt.Sprintf("maximum in-flight chunked sequences per channel for the embedded worker (0 = %d)", contracts.DefaultMaxIncompleteChunked), 0),
 		hubconfig.IntExtraFlag("agent-startup-concurrency", "agent_startup_concurrency", "Timeout and limit options", fmt.Sprintf("how many agents the embedded worker brings back at once after a restart (0 = %d, or the CPU count when that is lower)", workerconfig.DefaultMaxStartupConcurrency), 0),

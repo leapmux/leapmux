@@ -36,8 +36,8 @@ import { isDefinitiveTabCreationError } from './useTabCreation'
 
 export interface KeyPinConfirmState {
   workerId: string
-  expectedFingerprint: string
-  actualFingerprint: string
+  expectedPublicKeyHex: string
+  actualPublicKeyHex: string
   resolve: (decision: KeyPinDecision) => void
 }
 
@@ -523,8 +523,8 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
         {state => (
           <KeyPinMismatchDialog
             workerId={state.workerId}
-            expectedFingerprint={state.expectedFingerprint}
-            actualFingerprint={state.actualFingerprint}
+            expectedPublicKeyHex={state.expectedPublicKeyHex}
+            actualPublicKeyHex={state.actualPublicKeyHex}
             resolve={state.resolve}
           />
         )}

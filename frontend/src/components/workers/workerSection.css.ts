@@ -116,8 +116,7 @@ export const tunnelIcon = style({
 })
 
 /**
- * The detail block under a stopped tunnel row: why it stopped, both key
- * fingerprints, and the two ways out. It sits in the row's own indent so it
+ * The detail block under a stopped tunnel row. It sits in the row's indent so it
  * reads as part of that tunnel rather than as a sibling row.
  */
 export const tunnelStopped = style({
@@ -130,12 +129,6 @@ export const tunnelStopped = style({
 
 export const tunnelStoppedReason = style({
   color: 'var(--danger)',
-})
-
-export const tunnelFingerprints = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-1)',
 })
 
 export const tunnelStoppedActions = style({

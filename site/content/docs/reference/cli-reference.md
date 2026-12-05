@@ -142,7 +142,7 @@ See [Configuration Reference](/docs/admin/configuration-reference/) for complete
 | `--data-dir` / `--config` | `~/.config/leapmux/solo` (`solo.yaml`) or `/dev` (`dev.yaml`) | Data dir (`hub/` and `worker/` subdirs) and config file. |
 | `--dev-frontend` / `--log-level` | empty / `info` | Dev frontend proxy URL; log level (`debug`, `info`, `warn`, `error`). |
 | `--storage-sqlite-max-conns` / `-cache-size` / `-mmap-size` | `4` / `0` / `0` | SQLite pool, page cache (`+` pages / `-` KiB), mmap bytes. |
-| `--encryption-mode` / `--use-login-shell` | `post-quantum` / `true` | Bundled Worker E2EE (`post-quantum`/`classic`) and login-shell wrap. |
+| `--encryption-mode` / `--use-login-shell` | `post-quantum` / `true` | Bundled Worker E2EE mode and login-shell wrap. |
 | `--max-incomplete-chunked` | `0` (`4`) | Max in-flight chunked sequences per channel on bundled Worker. |
 | `--agent-startup-concurrency` | `0` (`min(4, CPUs)`) | Concurrent agent restarts on bundled Worker. |
 
@@ -232,6 +232,7 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 | `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` | Hub `encryption_key_path` (no CLI flag) | `/etc/leapmux/encryption.key` |
 | `LEAPMUX_WORKER_NAME` | Worker `name` | `build-box-1` |
 | `LEAPMUX_WORKER_DATA_DIR` | Worker `data_dir` | `/var/lib/leapmux/worker` |
+| `LEAPMUX_HUB_ENCRYPTION_MODE` | Bundled Worker `encryption_mode` in solo or dev | `post-quantum` |
 | `LEAPMUX_WORKER_ENCRYPTION_MODE` | Worker `encryption_mode` | `post-quantum` |
 | `LEAPMUX_WORKER_SSH_ENABLED` | Worker `ssh_enabled` | `true` |
 | `LEAPMUX_WORKER_LOG_LEVEL` | Worker `log_level` | `info` |

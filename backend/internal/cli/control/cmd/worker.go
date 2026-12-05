@@ -695,7 +695,7 @@ func runWorkerKeyEmail(inv *cli.Invocation) (any, error) {
 // pinRow is one pinned worker key.
 type pinRow struct {
 	WorkerID        string `json:"worker_id" table:"WORKER,short"`
-	X25519PublicKey string `json:"x25519_public_key"`
+	P521PublicKey   string `json:"p521_public_key"`
 	MlkemPublicKey  string `json:"mlkem_public_key"`
 	SlhdsaPublicKey string `json:"slhdsa_public_key"`
 	FirstSeenAt     string `json:"first_seen_at,omitempty" table:"FIRST SEEN,dim"`
@@ -707,7 +707,7 @@ func (p pinRow) QuietLines() []string { return []string{p.WorkerID} }
 func pinRowOf(p control.PinListEntry) pinRow {
 	return pinRow{
 		WorkerID:        p.WorkerID,
-		X25519PublicKey: p.Entry.X25519PublicKey,
+		P521PublicKey:   p.Entry.P521PublicKey,
 		MlkemPublicKey:  p.Entry.MlkemPublicKey,
 		SlhdsaPublicKey: p.Entry.SlhdsaPublicKey,
 		FirstSeenAt:     formatWallTime(p.Entry.FirstSeenAt),

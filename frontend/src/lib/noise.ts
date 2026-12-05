@@ -1,21 +1,25 @@
 import type { WorkerKeyBundle } from './workerKeyBundle'
+import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js'
-/**
- * Classic channel Noise implementation for the Frontend initiator.
- *
- * The handshake combines ephemeral X25519 exchanges with an encapsulation to
- * the Worker's static ML-KEM-1024 key. It has no SLH-DSA signature and no
- * post-quantum forward secrecy.
- */
-import { x25519 } from '@noble/curves/ed25519.js'
+import { p521 } from '@noble/curves/nist.js'
 import { blake2b } from '@noble/hashes/blake2.js'
 import { hmac } from '@noble/hashes/hmac.js'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { randomBytes } from '@noble/post-quantum/utils.js'
-import { AEAD_TAG_SIZE, HARD_NONCE_LIMIT, MAX_CHUNK_SIZE, NOISE_CLASSIC_PROTOCOL_NAME, NOISE_HANDSHAKE_CONTEXT_LABEL, SOFT_NONCE_LIMIT, X25519_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
+import {
+  HANDSHAKE_MODE_SIZE,
+  HARD_NONCE_LIMIT,
+  MAX_CHUNK_SIZE,
+  NOISE_HANDSHAKE_CONTEXT_LABEL,
+  P521_PRIVATE_KEY_SIZE,
+  P521_SHARED_SECRET_SIZE,
+  SOFT_NONCE_LIMIT,
+} from '~/generated/contracts/wire'
 import { concatBytes } from './bytes'
-
+import { protocolNameForMode } from './channelEncryptionMode'
 import { monotonicNow } from './monotonicNow'
+
+import { requireP521Encoding } from './workerKeyBundle'
 
 /**
  * Noise spec transport message size limit minus auth tag -- the same
@@ -23,33 +27,48 @@ import { monotonicNow } from './monotonicNow'
  * retuning the ciphertext cap or the AEAD tag size moves this limit with it.
  */
 const MAX_PLAINTEXT_SIZE = MAX_CHUNK_SIZE
-const CLASSIC_MESSAGE_2_SIZE = X25519_PUBLIC_KEY_SIZE + AEAD_TAG_SIZE
 
 // ---- Low-level crypto primitives ----
 
 /** Fresh randomness for one handshake or rekey offer. */
 export interface NoiseEntropy {
-  x25519Seed: () => Uint8Array
+  p521Scalar: () => Uint8Array
   mlkemKeygenSeed: () => Uint8Array
   mlkemEncapsulationSeed: () => Uint8Array
 }
 
 export const systemEntropy: NoiseEntropy = {
-  x25519Seed: () => x25519.utils.randomSecretKey(),
+  p521Scalar: () => p521.utils.randomSecretKey(),
   mlkemKeygenSeed: () => randomBytes(64),
   mlkemEncapsulationSeed: () => randomBytes(32),
 }
 
-/** The versioned label and Worker id that both peers hash before message 1. */
-export function handshakePrologue(workerId: string): Uint8Array {
+export function modePrefix(mode: EncryptionMode): Uint8Array {
+  const prefix = new Uint8Array(HANDSHAKE_MODE_SIZE)
+  new DataView(prefix.buffer).setUint32(0, mode)
+  return prefix
+}
+
+export function checkHandshakeMode(message: Uint8Array, expected: EncryptionMode): void {
+  if (message.length < HANDSHAKE_MODE_SIZE)
+    throw new Error('noise: missing handshake encryption mode')
+  const mode = new DataView(message.buffer, message.byteOffset, HANDSHAKE_MODE_SIZE).getUint32(0)
+  protocolNameForMode(mode)
+  if (mode !== expected)
+    throw new Error(`noise: handshake encryption mode ${mode} does not match ${expected}`)
+}
+
+/** The versioned label, selected mode and Worker ID in the transcript. */
+export function handshakePrologue(workerId: string, mode: EncryptionMode): Uint8Array {
   if (workerId.length === 0)
     throw new Error('noise: Worker id is required for the channel handshake')
-  return concatBytes(new TextEncoder().encode(NOISE_HANDSHAKE_CONTEXT_LABEL), new Uint8Array([0]), new TextEncoder().encode(workerId))
+  const encoder = new TextEncoder()
+  return concatBytes(encoder.encode(NOISE_HANDSHAKE_CONTEXT_LABEL), Uint8Array.of(0), modePrefix(mode), encoder.encode(workerId))
 }
 
 /** Hash the Worker's complete pinned key set in the pre-message order. */
 export function mixStaticKeys(ss: SymmetricState, keys: WorkerKeyBundle): void {
-  ss.mixHash(keys.x25519PublicKey)
+  ss.mixHash(keys.p521PublicKey)
   ss.mixHash(keys.mlkemPublicKey)
   ss.mixHash(keys.slhdsaPublicKey)
 }
@@ -252,8 +271,8 @@ export class CipherState {
    *
    * Derivation (two HKDF stages over the transport key):
    *
-   *   ck1 = HKDF(k, dhSecret)      // fresh X25519 ECDH(e_i, e_r)
-   *   k'  = HKDF(ck1, pqSecret)    // static || ephemeral ML-KEM secret (null in classic)
+   *   ck1 = HKDF(k, dhSecret)      // fresh P-521 ECDH(e_i, e_r)
+   *   k'  = HKDF(ck1, pqSecret)    // static || ephemeral ML-KEM secret
    *
    * When retainPrev is true (the receive direction) the previous key is moved
    * into prev and marked live for the grace window. When false (the send
@@ -261,31 +280,25 @@ export class CipherState {
    * dropped instead — structurally, not via a follow-up clearPrev the caller
    * must remember.
    *
-   * Forward secrecy: because k' mixes fresh DH entropy, and ML-KEM entropy on
-   * post-quantum channels, compromise of the current epoch key does NOT let an
-   * attacker derive the next. The rekey frames ride inside the AEAD-encrypted
-   * channel, so the ephemeral pubkeys / ML-KEM ciphertext need no signature. See
-   * issue #321.
+   * Fresh entropy prevents passive observation of the rekey and disclosure of
+   * the current key from sufficing to derive the next key. The old traffic key
+   * authenticates rekey frames. Active compromise of that key compromises
+   * that authentication.
    *
    * Resetting n diverges from Noise §11.3 because LeapMux's transport AEAD
    * nonce is a uint32 in bytes 4–7. Matching the Go implementation.
    */
-  rekeyWithSecret(dhSecret: Uint8Array, pqSecret: Uint8Array | null, retainPrev: boolean): void {
+  rekeyWithSecret(dhSecret: Uint8Array, pqSecret: Uint8Array, retainPrev: boolean): void {
     if (this.destroyed) {
       // Every exit zeroes the fresh secrets, as the success path below does: a
       // caller hands them over and keeps no copy to clear.
       dhSecret.fill(0)
-      pqSecret?.fill(0)
+      pqSecret.fill(0)
       throw new Error('noise: cipher state destroyed')
     }
     const [ck1, unusedFirst] = hkdf(this.k, dhSecret)
     unusedFirst.fill(0)
-    // pqSecret is null on a classical channel; hkdf still runs a second
-    // (degenerate, IKM-less) stage keyed only off ck1 — NOT skipped — so the
-    // derivation stays a uniform two-stage ratchet on both channel kinds and
-    // matches Go's rekeyWithSecret. pqSecret ?? empty is equivalent to null
-    // here because hmac of empty bytes == hmac of nothing.
-    const [newK, unusedSecond] = hkdf(ck1, pqSecret ?? new Uint8Array(0))
+    const [newK, unusedSecond] = hkdf(ck1, pqSecret)
     unusedSecond.fill(0)
     this.clearPrev()
     if (retainPrev) {
@@ -352,7 +365,7 @@ export interface CipherStateLike {
   encrypt: (ad: Uint8Array, plaintext: Uint8Array) => Uint8Array
   decrypt: (ad: Uint8Array, ciphertext: Uint8Array) => Uint8Array
   needsRekey: () => boolean
-  rekeyWithSecret: (dhSecret: Uint8Array, pqSecret: Uint8Array | null, retainPrev: boolean) => void
+  rekeyWithSecret: (dhSecret: Uint8Array, pqSecret: Uint8Array, retainPrev: boolean) => void
   clearPrev: () => void
   nonce: () => number
   destroy: () => void
@@ -367,6 +380,7 @@ export interface Session {
 /** HandshakeState holds intermediate state between handshake messages. */
 export interface HandshakeState {
   ss: SymmetricState
+  mode: EncryptionMode
   e: { privateKey: Uint8Array, publicKey: Uint8Array }
 }
 
@@ -381,8 +395,45 @@ export function encapsulateMlkem(entropy: NoiseEntropy, publicKey: Uint8Array): 
   }
 }
 
-export function mixX25519(ss: SymmetricState, privateKey: Uint8Array, peerKey: Uint8Array): void {
-  const sharedSecret = x25519.getSharedSecret(privateKey, peerKey)
+/** Validate the exact SEC 1 encoding before treating a point as part of a pin. */
+export function parseP521PublicKey(encoded: Uint8Array): void {
+  requireP521Encoding(encoded)
+  const point = p521.Point.fromBytes(encoded)
+  if (point.is0())
+    throw new Error('P-521 public key is the point at infinity')
+}
+
+/** The caller owns and clears the returned private scalar. */
+export function generateP521Ephemeral(entropy: NoiseEntropy = systemEntropy): HandshakeState['e'] {
+  const privateKey = entropy.p521Scalar()
+  try {
+    if (privateKey.length !== P521_PRIVATE_KEY_SIZE)
+      throw new Error(`P-521 private key is ${privateKey.length} bytes, want ${P521_PRIVATE_KEY_SIZE}`)
+    const publicKey = p521.getPublicKey(privateKey, false)
+    return { privateKey, publicKey }
+  }
+  catch (err) {
+    privateKey.fill(0)
+    throw err
+  }
+}
+
+/** Compute the raw big-endian shared x-coordinate, including leading zeroes. */
+export function p521SharedSecret(privateKey: Uint8Array, peerKey: Uint8Array): Uint8Array {
+  requireP521Encoding(peerKey)
+  if (privateKey.length !== P521_PRIVATE_KEY_SIZE)
+    throw new Error(`P-521 private key is ${privateKey.length} bytes, want ${P521_PRIVATE_KEY_SIZE}`)
+  const sharedPoint = p521.getSharedSecret(privateKey, peerKey, true)
+  try {
+    return sharedPoint.slice(1, 1 + P521_SHARED_SECRET_SIZE)
+  }
+  finally {
+    sharedPoint.fill(0)
+  }
+}
+
+export function mixP521(ss: SymmetricState, privateKey: Uint8Array, peerKey: Uint8Array): void {
+  const sharedSecret = p521SharedSecret(privateKey, peerKey)
   try {
     ss.mixKey(sharedSecret)
   }
@@ -391,30 +442,26 @@ export function mixX25519(ss: SymmetricState, privateKey: Uint8Array, peerKey: U
   }
 }
 
-/** Set up the prologue and first X25519 exchange common to both modes. */
+/** Set up the versioned prologue and the first P-521 exchange. */
 export function prepareInitiatorHandshake(
   entropy: NoiseEntropy,
   workerId: string,
+  mode: EncryptionMode,
   keys: WorkerKeyBundle,
-  protocolName: string,
 ): HandshakeState {
-  const ss = new SymmetricState(protocolName)
-  let privateKey: Uint8Array | null = null
+  const ss = new SymmetricState(protocolNameForMode(mode))
+  let ephemeral: HandshakeState['e'] | undefined
   try {
-    ss.mixHash(handshakePrologue(workerId))
+    ss.mixHash(handshakePrologue(workerId, mode))
     mixStaticKeys(ss, keys)
-    privateKey = entropy.x25519Seed()
-    const publicKey = x25519.getPublicKey(privateKey)
-    ss.mixHash(publicKey)
-    mixX25519(ss, privateKey, keys.x25519PublicKey)
-    return {
-      ss,
-      e: { privateKey, publicKey },
-    }
+    ephemeral = generateP521Ephemeral(entropy)
+    ss.mixHash(ephemeral.publicKey)
+    mixP521(ss, ephemeral.privateKey, keys.p521PublicKey)
+    return { ss, e: ephemeral, mode }
   }
   catch (err) {
     ss.clear()
-    privateKey?.fill(0)
+    ephemeral?.privateKey.fill(0)
     throw err
   }
 }
@@ -432,76 +479,8 @@ export function encryptStaticMlkem(ss: SymmetricState, entropy: NoiseEntropy, pu
   }
 }
 
-/** Build classic message 1 with production randomness. */
-export function initiatorHandshake1(workerId: string, keys: WorkerKeyBundle): {
-  handshakeState: HandshakeState
-  message1: Uint8Array
-} {
-  return initiatorHandshake1WithEntropy(systemEntropy, workerId, keys)
-}
-
-export function initiatorHandshake1WithEntropy(entropy: NoiseEntropy, workerId: string, keys: WorkerKeyBundle): {
-  handshakeState: HandshakeState
-  message1: Uint8Array
-} {
-  const handshakeState = prepareInitiatorHandshake(entropy, workerId, keys, NOISE_CLASSIC_PROTOCOL_NAME)
-  const { ss, e } = handshakeState
-  try {
-    const encryptedCiphertext = encryptStaticMlkem(ss, entropy, keys.mlkemPublicKey)
-    const payload = ss.encryptAndHash(new Uint8Array(0))
-    return {
-      handshakeState,
-      message1: concatBytes(e.publicKey, encryptedCiphertext, payload),
-    }
-  }
-  catch (err) {
-    clearClassicalHandshakeState(handshakeState)
-    throw err
-  }
-}
-
-/**
- * Zero all sensitive fields in a classical HandshakeState.
- * The public ephemeral key needs no zeroing.
- */
-export function clearClassicalHandshakeState(state: HandshakeState): void {
+/** Clear the symmetric state and the owned P-521 scalar. */
+export function clearHandshakeSecrets(state: HandshakeState): void {
   state.ss.clear()
   state.e.privateKey.fill(0)
-}
-
-/**
- * initiatorHandshake2 completes the initiator side by processing the
- * responder's handshake response message.
- *
- * Returns the established encrypted Session.
- */
-export function initiatorHandshake2(state: HandshakeState, message2: Uint8Array): Session {
-  const { ss, e } = state
-  try {
-    // A classic message 2 is exactly one X25519 key and one empty-payload tag.
-    if (message2.length !== CLASSIC_MESSAGE_2_SIZE) {
-      throw new Error(`noise: message2 wrong size (${message2.length} !== ${CLASSIC_MESSAGE_2_SIZE})`)
-    }
-    const re = message2.slice(0, X25519_PUBLIC_KEY_SIZE)
-    ss.mixHash(re)
-
-    // ee: DH(e, re)
-    mixX25519(ss, e.privateKey, re)
-
-    // Decrypt payload (should be empty).
-    const payload = message2.slice(X25519_PUBLIC_KEY_SIZE)
-    ss.decryptAndHash(payload)
-
-    // Split into send/receive cipher states.
-    // The Noise split returns (cs1, cs2). The flynn/noise Go library convention:
-    //   Responder: send=cs1, receive=cs2
-    //   Initiator: send=cs2, receive=cs1
-    const [c1, c2] = ss.split()
-    return { send: c2, receive: c1 }
-  }
-  finally {
-    // Zero sensitive handshake material on every exit: a short or forged
-    // message 2 must not leave the ephemeral key and the chaining key in the heap.
-    clearClassicalHandshakeState(state)
-  }
 }

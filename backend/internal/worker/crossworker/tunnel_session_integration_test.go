@@ -35,14 +35,16 @@ func (noBearer) DropBearer(context.Context, userid.UserID, string) error { retur
 // soloTunnelFixture is a cross-worker Client on the local socket of a solo
 // instance, with the user and the Worker of that instance.
 type soloTunnelFixture struct {
-	client   *crossworker.Client
-	user     userid.UserID
-	workerID string
+	client        *crossworker.Client
+	user          userid.UserID
+	workerID      string
+	workerDataDir string
+	pinPath       string
 }
 
 // startSoloTunnelFixture starts a solo Hub and Worker. The test skips in short
 // mode, as the tests of backend/tunnel/channel_integration_test.go do.
-func startSoloTunnelFixture(t *testing.T) soloTunnelFixture {
+func startSoloTunnelFixture(t testing.TB) soloTunnelFixture {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
@@ -51,15 +53,15 @@ func startSoloTunnelFixture(t *testing.T) soloTunnelFixture {
 	endpoint, err := hubtransport.New(instance.LocalListenURL)
 	require.NoError(t, err)
 	t.Cleanup(endpoint.CloseIdleConnections)
+	pinPath := filepath.Join(t.TempDir(), "pins.json")
 	pins, err := tofupins.Open(tofupins.Options{
-		Path:     filepath.Join(t.TempDir(), "pins.json"),
-		DirMode:  0o700,
+		Path:     pinPath,
 		FileMode: 0o600,
 	})
 	require.NoError(t, err)
 	client := crossworker.New(context.Background(), endpoint, pins, noBearer{})
 	t.Cleanup(client.Close)
-	return soloTunnelFixture{client: client, user: userid.MustNew(instance.UserID), workerID: instance.WorkerID}
+	return soloTunnelFixture{client: client, user: userid.MustNew(instance.UserID), workerID: instance.WorkerID, workerDataDir: instance.WorkerDataDirectory, pinPath: pinPath}
 }
 
 // openSession opens a tunnel session to the solo Worker and closes it with the
@@ -170,4 +172,53 @@ func TestTunnelSession_DialReportsARefusedTarget(t *testing.T) {
 
 	// The session survives a refused dial.
 	requireEcho(t, dialEcho(t, session), []byte("next"))
+}
+
+func BenchmarkPooledSiblingChannelAcquisition(b *testing.B) {
+	f := startSoloTunnelFixture(b)
+	first, err := f.client.AcquireChannelForTest(b.Context(), f.workerID, f.user)
+	require.NoError(b, err)
+	b.ReportAllocs()
+	for b.Loop() {
+		next, err := f.client.AcquireChannelForTest(b.Context(), f.workerID, f.user)
+		require.NoError(b, err)
+		require.Same(b, first, next)
+	}
+}
+
+func BenchmarkColdSignedSiblingOpen(b *testing.B) {
+	f := startSoloTunnelFixture(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		channel, err := f.client.AcquireChannelForTest(b.Context(), f.workerID, f.user)
+		require.NoError(b, err)
+		channel.Close()
+	}
+}
+
+func BenchmarkConcurrentSignedSiblingOpen(b *testing.B) {
+	f := startSoloTunnelFixture(b)
+	type result struct {
+		channel *tunnel.Channel
+		err     error
+	}
+	const callers = 4
+	b.ReportAllocs()
+	for b.Loop() {
+		results := make(chan result, callers)
+		for range callers {
+			go func() {
+				channel, err := f.client.AcquireChannelForTest(b.Context(), f.workerID, f.user)
+				results <- result{channel: channel, err: err}
+			}()
+		}
+		first := <-results
+		require.NoError(b, first.err)
+		for range callers - 1 {
+			sibling := <-results
+			require.NoError(b, sibling.err)
+			require.Same(b, first.channel, sibling.channel)
+		}
+		first.channel.Close()
+	}
 }

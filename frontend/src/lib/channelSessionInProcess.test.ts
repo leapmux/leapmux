@@ -6,7 +6,7 @@ import { createInProcessSessionHost } from './channelSessionInProcess'
 import { yieldToEventLoop } from './workSlices'
 
 const keys = {
-  x25519PublicKey: new Uint8Array(32),
+  p521PublicKey: new Uint8Array(32),
   mlkemPublicKey: new Uint8Array(1568),
   slhdsaPublicKey: new Uint8Array(64),
 }

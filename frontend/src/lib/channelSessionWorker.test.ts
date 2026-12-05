@@ -1,5 +1,5 @@
 import type { SessionCommand, SessionEvent } from './channelSessionProtocol'
-import { x25519 } from '@noble/curves/ed25519.js'
+import { p521 } from '@noble/curves/nist.js'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
@@ -39,9 +39,9 @@ describe('channelSessionWorker', () => {
       type: 'beginHandshake',
       workerId: 'worker-1',
       requestId: 3,
-      mode: EncryptionMode.CLASSIC,
+      mode: EncryptionMode.POST_QUANTUM,
       keys: {
-        x25519PublicKey: x25519.getPublicKey(x25519.utils.randomSecretKey()),
+        p521PublicKey: p521.getPublicKey(p521.utils.randomSecretKey(), false),
         mlkemPublicKey: ml_kem1024.keygen().publicKey,
         slhdsaPublicKey: new Uint8Array(64),
       },

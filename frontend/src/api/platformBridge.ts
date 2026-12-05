@@ -266,14 +266,13 @@ export function decodeProxyResponse(bytes: ArrayBuffer | Uint8Array): ProxyHttpR
 
 /**
  * The Worker keys the Hub announced differ from the expectation the caller
- * pinned. The two fingerprints are the human-comparison form of the key sets
- * (the same four-word fingerprint the Worker logs); the Worker's log is the
- * comparison source. Mirrors TunnelWorkerKeyMismatch in
+ * pinned. Carry both complete public key bundles for display.
+ * Mirrors TunnelWorkerKeyMismatch in
  * proto/leapmux/desktop/v1/frame.proto.
  */
 export interface TunnelKeyMismatch {
-  expectedFingerprint: string
-  presentedFingerprint: string
+  expectedPublicKeyHex: string
+  presentedPublicKeyHex: string
 }
 
 /** Editable fields for a new tunnel. The bridge supplies trust and the native epoch. */

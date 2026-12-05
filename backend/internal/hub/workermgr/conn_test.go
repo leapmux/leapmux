@@ -30,7 +30,7 @@ import (
 func testHello() *leapmuxv1.WorkerHello {
 	return &leapmuxv1.WorkerHello{
 		Keys:           workerkeystest.Keys(workerkeystest.SeededWorkerFill),
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}
 }
 
@@ -294,7 +294,7 @@ func TestConnFlushWaitsForEveryQueuedFrame(t *testing.T) {
 func TestConnHandshakeIsAnImmutableSnapshot(t *testing.T) {
 	hello := &leapmuxv1.WorkerHello{
 		Keys: &leapmuxv1.WorkerPublicKeys{
-			X25519: bytes.Repeat([]byte{0x01}, 32),
+			P521:   bytes.Repeat([]byte{0x01}, 32),
 			Mlkem:  bytes.Repeat([]byte{0x02}, 1568),
 			Slhdsa: bytes.Repeat([]byte{0x03}, 64),
 		},
@@ -306,23 +306,23 @@ func TestConnHandshakeIsAnImmutableSnapshot(t *testing.T) {
 	t.Cleanup(conn.Fence)
 
 	// Change the caller's hello after construction.
-	hello.EncryptionMode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC
-	hello.Keys.X25519[0] = 0xff
+	hello.EncryptionMode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
+	hello.Keys.P521[0] = 0xff
 	hello.Keys.Mlkem = nil
 
 	first := conn.Handshake()
 	assert.Equal(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, first.GetEncryptionMode())
-	assert.Equal(t, bytes.Repeat([]byte{0x01}, 32), first.GetKeys().GetX25519())
+	assert.Equal(t, bytes.Repeat([]byte{0x01}, 32), first.GetKeys().GetP521())
 	assert.Len(t, first.GetKeys().GetMlkem(), 1568)
 
 	// Change a returned response.
-	first.EncryptionMode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC
-	first.Keys.X25519[0] = 0xee
+	first.EncryptionMode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
+	first.Keys.P521[0] = 0xee
 	first.Keys.Slhdsa = nil
 
 	second := conn.Handshake()
 	assert.Equal(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, second.GetEncryptionMode())
-	assert.Equal(t, bytes.Repeat([]byte{0x01}, 32), second.GetKeys().GetX25519())
+	assert.Equal(t, bytes.Repeat([]byte{0x01}, 32), second.GetKeys().GetP521())
 	assert.Len(t, second.GetKeys().GetSlhdsa(), 64)
 }
 
@@ -337,13 +337,13 @@ func TestNewConnRequiresAHello(t *testing.T) {
 // rather than an empty key message, so a caller sees the same absence the
 // worker sent.
 func TestConnHandshakeKeepsAnAbsentKeyMessageAbsent(t *testing.T) {
-	hello := &leapmuxv1.WorkerHello{EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC}
+	hello := &leapmuxv1.WorkerHello{EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM}
 	conn, _ := NewConn(context.Background(), func() {}, "w1", "u1", sendq.NewMaxBytesPoolForTest(),
 		func(context.Context, *leapmuxv1.ConnectResponse) error { return nil }, nil, hello)
 	t.Cleanup(conn.Fence)
 
 	handshake := conn.Handshake()
-	assert.Equal(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, handshake.GetEncryptionMode())
+	assert.Equal(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, handshake.GetEncryptionMode())
 	assert.Nil(t, handshake.GetKeys())
 }
 
@@ -359,11 +359,11 @@ func TestConnHandshakeIsSafeForConcurrentUse(t *testing.T) {
 		wg.Go(func() {
 			handshake := conn.Handshake()
 			// Writing the answer must not reach the Conn or another caller.
-			handshake.Keys.X25519[0] = 0xff
+			handshake.Keys.P521[0] = 0xff
 		})
 	}
 	wg.Wait()
-	assert.Equal(t, testHello().GetKeys().GetX25519(), conn.Handshake().GetKeys().GetX25519())
+	assert.Equal(t, testHello().GetKeys().GetP521(), conn.Handshake().GetKeys().GetP521())
 }
 
 func TestSendPumpDrain_WritePanicDoesNotEscape(t *testing.T) {

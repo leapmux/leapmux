@@ -47,9 +47,9 @@ func pairedSendChannelWithClient(t *testing.T, httpClient *http.Client) (ch *Cha
 
 	slhdsaPub, err := key.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	hs, msg1, err := noiseutil.ClassicalInitiatorHandshake1("worker-test", key.X25519Public, key.MlkemPublicKeyBytes(), slhdsaPub)
+	hs, msg1, err := noiseutil.InitiatorHandshake1("worker-test", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, key.P521Public, key.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
-	msg2, peerSession, err := noiseutil.ClassicalResponderHandshake(key, "worker-test", msg1)
+	msg2, peerSession, err := noiseutil.ResponderHandshake(key, "worker-test", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, msg1)
 	require.NoError(t, err)
 	initiatorSession, err := hs.Finish(msg2)
 	require.NoError(t, err)

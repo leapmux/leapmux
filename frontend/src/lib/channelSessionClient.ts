@@ -193,6 +193,16 @@ export class ChannelSessionClient {
     }
   }
 
+  /** Validate a public point without creating pending handshake state. */
+  async validateWorkerPoint(point: Uint8Array): Promise<void> {
+    const worker = this.liveWorker()
+    await this.request(worker, {
+      type: 'validateWorkerPoint',
+      requestId: this.nextRequestId++,
+      point,
+    }, 'requestDone')
+  }
+
   /** Build handshake message 1 in the session worker. */
   async beginHandshake(workerId: string, mode: EncryptionMode, keys: WorkerKeyBundle): Promise<SessionHandshake> {
     const worker = this.liveWorker()

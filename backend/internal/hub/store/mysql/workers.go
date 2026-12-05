@@ -26,7 +26,7 @@ func (s *workerStore) Create(ctx context.Context, p store.CreateWorkerParams) er
 			AuthTokenHash:         p.AuthTokenHash,
 			RegisteredBy:          p.RegisteredBy.String(),
 			AutoRegistered:        p.AutoRegistered,
-			X25519PublicKey:       p.PublicKeys.X25519,
+			P521PublicKey:         p.PublicKeys.P521,
 			MlkemPublicKey:        p.PublicKeys.Mlkem,
 			SlhdsaPublicKey:       p.PublicKeys.Slhdsa,
 			RegistrationAttemptID: stringToNull(p.RegistrationAttemptID),
@@ -284,7 +284,7 @@ func fromDBWorker(w gendb.Worker) *store.Worker {
 		AuthTokenHash: w.AuthTokenHash,
 		RegisteredBy:  w.RegisteredBy,
 		PublicKeys: store.WorkerPublicKeys{
-			X25519: w.X25519PublicKey,
+			P521:   w.P521PublicKey,
 			Mlkem:  w.MlkemPublicKey,
 			Slhdsa: w.SlhdsaPublicKey,
 		},

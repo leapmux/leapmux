@@ -1001,8 +1001,8 @@ func tunnelInfoToProto(info *TunnelInfo) *desktoppb.TunnelInfo {
 // shapes from drifting.
 func tunnelKeyMismatchToProto(m *TunnelKeyMismatch) *desktoppb.TunnelWorkerKeyMismatch {
 	return &desktoppb.TunnelWorkerKeyMismatch{
-		ExpectedFingerprint:  m.ExpectedFingerprint,
-		PresentedFingerprint: m.PresentedFingerprint,
+		ExpectedPublicKeyHex:  m.ExpectedPublicKeyHex,
+		PresentedPublicKeyHex: m.PresentedPublicKeyHex,
 	}
 }
 

@@ -2,7 +2,6 @@ package tunnel
 
 import (
 	"context"
-	"crypto/mlkem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -42,18 +41,13 @@ const (
 
 // rekeyChannelOption customizes the Channel pairedRekeyChannel builds.
 type rekeyChannelOption struct {
-	postQuantum bool
-	apply       func(*Channel)
+	apply func(*Channel)
 }
 
 // withRekeyWatchdog shortens the in-flight-rekey watchdog so a test can watch
 // it fire (or prove it retired) without parking on the real clock.
 func withRekeyWatchdog(d time.Duration) rekeyChannelOption {
 	return rekeyChannelOption{apply: func(ch *Channel) { ch.rekey.watchdogTimeout = d }}
-}
-
-func withPostQuantumRekey() rekeyChannelOption {
-	return rekeyChannelOption{postQuantum: true}
 }
 
 // withCancelGate parks ch.cancel so a test can inspect what a resolution has --
@@ -87,29 +81,14 @@ func withCancelGate(entered chan<- struct{}, release <-chan struct{}) rekeyChann
 func pairedRekeyChannel(t *testing.T, opts ...rekeyChannelOption) (ch *Channel, peerSession *noiseutil.Session, peerWS *websocket.Conn, workerKey *noiseutil.CompositeKeypair) {
 	t.Helper()
 
-	postQuantum := false
-	for _, opt := range opts {
-		postQuantum = postQuantum || opt.postQuantum
-	}
 	key, err := noiseutil.GenerateCompositeKeypair()
 	require.NoError(t, err)
 	slhdsaPub, err := key.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	var hs *noiseutil.HandshakeState
-	var msg1 []byte
-	if postQuantum {
-		hs, msg1, err = noiseutil.InitiatorHandshake1("worker-test", key.X25519Public, key.MlkemPublicKeyBytes(), slhdsaPub)
-	} else {
-		hs, msg1, err = noiseutil.ClassicalInitiatorHandshake1("worker-test", key.X25519Public, key.MlkemPublicKeyBytes(), slhdsaPub)
-	}
+	const mode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
+	hs, msg1, err := noiseutil.InitiatorHandshake1("worker-test", mode, key.P521Public, key.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
-	var msg2 []byte
-	var peerSess *noiseutil.Session
-	if postQuantum {
-		msg2, peerSess, err = noiseutil.ResponderHandshake(key, "worker-test", msg1)
-	} else {
-		msg2, peerSess, err = noiseutil.ClassicalResponderHandshake(key, "worker-test", msg1)
-	}
+	msg2, peerSess, err := noiseutil.ResponderHandshake(key, "worker-test", mode, msg1)
 	require.NoError(t, err)
 	initiatorSession, err := hs.Finish(msg2)
 	require.NoError(t, err)
@@ -152,10 +131,6 @@ func pairedRekeyChannel(t *testing.T, opts ...rekeyChannelOption) (ch *Channel, 
 	require.NotNil(t, peerWS)
 	peerWS.SetReadLimit(channelwire.WSReadLimit)
 
-	var workerMlkemPub []byte
-	if postQuantum {
-		workerMlkemPub = key.MlkemPublicKeyBytes()
-	}
 	ch = &Channel{
 		channelID:      "rekey-test",
 		userID:         "user-1",
@@ -169,7 +144,8 @@ func pairedRekeyChannel(t *testing.T, opts ...rekeyChannelOption) (ch *Channel, 
 		reassembly:     make(map[uint64]*channelwire.ChunkBuffer),
 		rekey: rekeyController{
 			lastRekeyAt:    time.Now(),
-			workerMlkemPub: workerMlkemPub,
+			workerMlkemPub: key.MlkemPublicKeyBytes(),
+			mode:           mode,
 		},
 	}
 	for _, opt := range opts {
@@ -229,21 +205,18 @@ func sendRekeyOutcomeWithKey(t *testing.T, peer *noiseutil.Session, peerWS *webs
 	t.Helper()
 	var envelope *leapmuxv1.InnerMessage
 	if accept {
-		require.Len(t, request.GetDhPub(), noiseutil.EphemeralPublicKeySize)
-		seed, err := noiseutil.GenerateEphemeralX25519Seed()
+		require.Len(t, request.GetDhPub(), contracts.P521PublicKeySize)
+		require.NotNil(t, workerKey)
+		local, err := noiseutil.GenerateEphemeralP521Key()
 		require.NoError(t, err)
-		defer noiseutil.Zero(seed)
-		responderPub, err := noiseutil.X25519PublicFromSeed(seed)
+		responderPub := local.PublicKey().Bytes()
+		peerKey, err := noiseutil.ParseP521PublicKey(request.GetDhPub())
 		require.NoError(t, err)
-		var decapsulationKey = (*mlkem.DecapsulationKey1024)(nil)
-		if workerKey != nil {
-			decapsulationKey = workerKey.MlkemDecapsulationKey
-		}
-		pqSecret, ephemeralCiphertext, err := noiseutil.AnswerRekeyPQ(decapsulationKey, request.GetMlkemStaticCt(), request.GetMlkemEphemeralPub())
+		pqSecret, ephemeralCiphertext, err := noiseutil.AnswerRekeyPQ(workerKey.MlkemDecapsulationKey, request.GetMlkemStaticCt(), request.GetMlkemEphemeralPub())
 		require.NoError(t, err)
 		dh, pq, err := noiseutil.DeriveRekeySecrets(noiseutil.RekeyMaterial{
-			LocalEphemeralPriv: seed,
-			PeerEphemeralPub:   request.GetDhPub(),
+			LocalEphemeralPriv: local,
+			PeerEphemeralPub:   peerKey,
 			PQSharedSecret:     pqSecret,
 		})
 		require.NoError(t, err)
@@ -276,7 +249,7 @@ func sealChannelPlaintextForTunnel(t *testing.T, session *noiseutil.Session, cor
 }
 
 func TestChannelRekeyAcceptSurvivesLiveConn(t *testing.T) {
-	ch, peer, peerWS, _ := pairedRekeyChannel(t)
+	ch, peer, peerWS, workerKey := pairedRekeyChannel(t)
 	tc := newOpenedConn(ch, "conn-rekey", "example.test", 443)
 	t.Cleanup(func() { _ = tc.Close() })
 
@@ -288,7 +261,7 @@ func TestChannelRekeyAcceptSurvivesLiveConn(t *testing.T) {
 	}()
 
 	corr, request := awaitRekeyRequest(t, peer, peerWS)
-	sendRekeyOutcome(t, peer, peerWS, corr, request, true)
+	sendRekeyOutcomeWithKey(t, peer, peerWS, workerKey, corr, request, true, 0)
 
 	select {
 	case err := <-done:
@@ -328,7 +301,7 @@ func TestChannelRekeyAcceptSurvivesLiveConn(t *testing.T) {
 // races a shortened window against the Ack round trip -- a race a loaded CI
 // box would eventually lose.
 func TestChannelRekeyAcceptSurvivesWatchdog(t *testing.T) {
-	ch, peer, peerWS, _ := pairedRekeyChannel(t)
+	ch, peer, peerWS, workerKey := pairedRekeyChannel(t)
 	defer func() { _ = peerWS.CloseNow() }()
 
 	ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
@@ -344,7 +317,7 @@ func TestChannelRekeyAcceptSurvivesWatchdog(t *testing.T) {
 	// schedules the new goroutine first.
 	require.Eventually(t, func() bool { return ch.rekey.watchdogLive.Load() > 0 },
 		2*time.Second, time.Millisecond, "the starter must have armed a watchdog")
-	sendRekeyOutcome(t, peer, peerWS, corr, request, true)
+	sendRekeyOutcomeWithKey(t, peer, peerWS, workerKey, corr, request, true, 0)
 	require.NoError(t, <-done)
 	require.False(t, ch.Closed(), "channel open right after Ack")
 
@@ -367,7 +340,7 @@ func TestChannelRekeyAcceptSurvivesWatchdog(t *testing.T) {
 // Ack. This is the core of the non-blocking rekey: rekeyMu is released across
 // the RTT, so a second sender arriving mid-rekey must not start a second one.
 func TestChannelRekeyConcurrentCallersShareOneRequest(t *testing.T) {
-	ch, peer, peerWS, _ := pairedRekeyChannel(t)
+	ch, peer, peerWS, workerKey := pairedRekeyChannel(t)
 	ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
 
 	// Two concurrent callers. Both should block on the in-flight rekey.
@@ -377,7 +350,7 @@ func TestChannelRekeyConcurrentCallersShareOneRequest(t *testing.T) {
 
 	// Exactly one RekeyRequest must reach the wire (the joiner must not send).
 	corr, request := awaitRekeyRequest(t, peer, peerWS)
-	sendRekeyOutcome(t, peer, peerWS, corr, request, true)
+	sendRekeyOutcomeWithKey(t, peer, peerWS, workerKey, corr, request, true, 0)
 
 	// Both callers must resolve on the single Ack.
 	for i := 0; i < 2; i++ {
@@ -514,14 +487,14 @@ func TestPreparedRekeyRequestOwnsWireBytes(t *testing.T) {
 	require.NoError(t, err)
 	offer, err := noiseutil.OfferRekeyPQ(worker.MlkemPublicKeyBytes())
 	require.NoError(t, err)
-	seed, err := noiseutil.GenerateEphemeralX25519Seed()
+	key, err := noiseutil.GenerateEphemeralP521Key()
 	require.NoError(t, err)
-	material := rekeySecrets{ephemeralSeed: seed, pq: offer}
+	seed := key.Bytes()
+	material := rekeySecrets{ephemeralScalar: seed, pq: offer}
 	defer material.zero()
 	wantCiphertext := slices.Clone(offer.StaticCiphertext)
 	wantPublicKey := slices.Clone(offer.EphemeralPublicKey)
-	envelope, err := material.request()
-	require.NoError(t, err)
+	envelope := material.request(key.PublicKey().Bytes())
 
 	material.zero()
 
@@ -754,7 +727,7 @@ func TestChannelRekeyCallerCtxCancelKeepsChannelOpen(t *testing.T) {
 	// tear down the shared channel (that would RST every multiplexed Conn). The
 	// Ack wait is bound to ch.ctx + sessionVerifyTimeout; once Ack arrives,
 	// ensureRekeyed succeeds and the caller sees its cancel on the subsequent send.
-	ch, peer, peerWS, _ := pairedRekeyChannel(t)
+	ch, peer, peerWS, workerKey := pairedRekeyChannel(t)
 	ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -765,7 +738,7 @@ func TestChannelRekeyCallerCtxCancelKeepsChannelOpen(t *testing.T) {
 
 	corr, request := awaitRekeyRequest(t, peer, peerWS)
 	cancel()
-	sendRekeyOutcome(t, peer, peerWS, corr, request, true)
+	sendRekeyOutcomeWithKey(t, peer, peerWS, workerKey, corr, request, true, 0)
 
 	select {
 	case err := <-done:
@@ -777,7 +750,7 @@ func TestChannelRekeyCallerCtxCancelKeepsChannelOpen(t *testing.T) {
 }
 
 func TestChannelRekeyDuplicateAckDoesNotDoubleRotate(t *testing.T) {
-	ch, peer, peerWS, _ := pairedRekeyChannel(t)
+	ch, peer, peerWS, workerKey := pairedRekeyChannel(t)
 	ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
 
 	done := make(chan error, 1)
@@ -786,7 +759,7 @@ func TestChannelRekeyDuplicateAckDoesNotDoubleRotate(t *testing.T) {
 	}()
 
 	corr, request := awaitRekeyRequest(t, peer, peerWS)
-	sendRekeyOutcome(t, peer, peerWS, corr, request, true)
+	sendRekeyOutcomeWithKey(t, peer, peerWS, workerKey, corr, request, true, 0)
 
 	select {
 	case err := <-done:
@@ -816,7 +789,7 @@ func TestChannelRekeyDuplicateAckDoesNotDoubleRotate(t *testing.T) {
 
 // TestChannelRekeyAckWithBadResponderEphemeralCancels proves the fresh-DH
 // agreement is fail-closed: a RekeyAck whose dh_pub is not a valid 32-byte
-// X25519 point must not rotate keys onto an attacker-controllable derivation.
+// P521 point must not rotate keys onto an attacker-controllable derivation.
 // The channel cancels and the waiting sender observes a terminal error rather
 // than a retryable Reject.
 func TestChannelRekeyAckWithBadResponderEphemeralCancels(t *testing.T) {
@@ -831,7 +804,7 @@ func TestChannelRekeyAckWithBadResponderEphemeralCancels(t *testing.T) {
 	corr, _ := awaitRekeyRequest(t, peer, peerWS)
 
 	// Ack with a too-short dh_pub: handleRekeyAck must reject it and close.
-	badPub := make([]byte, noiseutil.EphemeralPublicKeySize-1)
+	badPub := make([]byte, contracts.P521PublicKeySize-1)
 	pt, err := proto.Marshal(&leapmuxv1.InnerMessage{
 		Kind: &leapmuxv1.InnerMessage_RekeyAck{RekeyAck: &leapmuxv1.RekeyAck{
 			DhPub: badPub,
@@ -852,18 +825,18 @@ func TestChannelRekeyAckWithBadResponderEphemeralCancels(t *testing.T) {
 
 // TestChannelRekeyAckClaimsMaterial pins the SCAN-1 data-race fix:
 // handleRekeyAck must CLAIM the in-flight rekeyMaterial (nil the slot under
-// ch.mu) before reading rm.ephemeralSeed outside the lock. runRekeyTimer (a
+// ch.mu) before reading rm.ephemeralScalar outside the lock. runRekeyTimer (a
 // separate goroutine) and the awaitRekeyOutcome ctx.Done arm both call
 // resolveRekey, which re-reads the SAME *rekeySecrets pointer and zeroes
-// rm.ephemeralSeed. If the slot were left populated, an Ack landing at ~the
+// rm.ephemeralScalar. If the slot were left populated, an Ack landing at ~the
 // sessionVerifyTimeout boundary would race the DeriveRekeySecrets read against
-// resolveRekey's zeroBytes write — a torn X25519 scalar read (`go test -race`
+// resolveRekey's zeroBytes write — a torn P521 scalar read (`go test -race`
 // flags it). With the slot nilled, resolveRekey finds rekeyMaterial==nil and
 // skips the zero; handleRekeyAck owns the wipe. This test asserts the claimed
 // (nil) state after a successful Ack so a regression that re-introduces the
 // snapshot-without-claim shape fails here (and -race catches the rest).
 func TestChannelRekeyAckClaimsMaterial(t *testing.T) {
-	ch, peer, peerWS, _ := pairedRekeyChannel(t)
+	ch, peer, peerWS, workerKey := pairedRekeyChannel(t)
 	ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
 
 	done := make(chan error, 1)
@@ -872,7 +845,7 @@ func TestChannelRekeyAckClaimsMaterial(t *testing.T) {
 	}()
 
 	corr, request := awaitRekeyRequest(t, peer, peerWS)
-	sendRekeyOutcome(t, peer, peerWS, corr, request, true)
+	sendRekeyOutcomeWithKey(t, peer, peerWS, workerKey, corr, request, true, 0)
 
 	select {
 	case err := <-done:
@@ -964,7 +937,7 @@ func TestChannelRekeyPastHardCeilingCancels(t *testing.T) {
 // does across a whole multi-chunk message), ensure cannot put a RekeyRequest
 // on the wire between chunks.
 func TestChannelRekeyMuSerializesEnsureAndSend(t *testing.T) {
-	ch, peer, peerWS, _ := pairedRekeyChannel(t)
+	ch, peer, peerWS, workerKey := pairedRekeyChannel(t)
 	ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
 
 	ch.rekey.rekeyMu.Lock() // simulate sendInnerContext mid multi-chunk send
@@ -984,7 +957,7 @@ func TestChannelRekeyMuSerializesEnsureAndSend(t *testing.T) {
 	ch.rekey.rekeyMu.Unlock()
 
 	corr, request := awaitRekeyRequest(t, peer, peerWS)
-	sendRekeyOutcome(t, peer, peerWS, corr, request, true)
+	sendRekeyOutcomeWithKey(t, peer, peerWS, workerKey, corr, request, true, 0)
 
 	select {
 	case err := <-done:
@@ -1024,7 +997,7 @@ func TestChannelRekeyRejectPastHardCeilingCancels(t *testing.T) {
 }
 
 func TestChannelRekeySoftNonceBypassesRejectBackoff(t *testing.T) {
-	ch, peer, peerWS, _ := pairedRekeyChannel(t)
+	ch, peer, peerWS, workerKey := pairedRekeyChannel(t)
 	ch.rekey.lastRekeyAt = time.Now()
 	ch.rekey.rekeyNotBefore = time.Now().Add(contracts.MinRekeyInterval)
 	ch.session.Send.SetNonceForTest(contracts.SoftNonceLimit + 1)
@@ -1036,7 +1009,7 @@ func TestChannelRekeySoftNonceBypassesRejectBackoff(t *testing.T) {
 	}()
 
 	corr, request := awaitRekeyRequest(t, peer, peerWS)
-	sendRekeyOutcome(t, peer, peerWS, corr, request, true)
+	sendRekeyOutcomeWithKey(t, peer, peerWS, workerKey, corr, request, true, 0)
 
 	select {
 	case err := <-done:
@@ -1064,11 +1037,12 @@ func TestChannelRekeyIgnoresAStaleAck(t *testing.T) {
 	ch, _, _, _ := pairedRekeyChannel(t)
 
 	waiter := make(chan rekeyOutcome, 1)
-	seed, err := noiseutil.GenerateEphemeralX25519Seed()
+	key, err := noiseutil.GenerateEphemeralP521Key()
 	require.NoError(t, err)
-	offer, err := noiseutil.OfferRekeyPQ(nil)
+	seed := key.Bytes()
+	offer, err := noiseutil.OfferRekeyPQ(ch.rekey.workerMlkemPub)
 	require.NoError(t, err)
-	material := &rekeySecrets{ephemeralSeed: seed, pq: offer}
+	material := &rekeySecrets{ephemeralScalar: seed, pq: offer}
 	ch.mu.Lock()
 	ch.rekey.rekeyWaiters = []chan rekeyOutcome{waiter}
 	ch.rekey.rekeyMaterial = material
@@ -1077,7 +1051,7 @@ func TestChannelRekeyIgnoresAStaleAck(t *testing.T) {
 
 	// An Ack naming the PREVIOUS request id, carrying a well-formed ephemeral so
 	// the only thing that can reject it is the correlation check.
-	ch.handleRekeyAck(41, &leapmuxv1.RekeyAck{DhPub: make([]byte, noiseutil.EphemeralPublicKeySize)})
+	ch.handleRekeyAck(41, &leapmuxv1.RekeyAck{DhPub: make([]byte, contracts.P521PublicKeySize)})
 
 	assert.Empty(t, waiter, "a stale Ack must not resolve the in-flight rekey")
 	ch.mu.Lock()
@@ -1155,7 +1129,7 @@ func TestRekeyWatchdogTimeout_ZeroMeansTheProductionBudget(t *testing.T) {
 }
 
 func TestChannelRekeyPostQuantumRoundTrip(t *testing.T) {
-	ch, peer, peerWS, workerKey := pairedRekeyChannel(t, withPostQuantumRekey())
+	ch, peer, peerWS, workerKey := pairedRekeyChannel(t)
 	conn := newOpenedConn(ch, "conn-pq-rekey", "example.test", 443)
 	t.Cleanup(func() { _ = conn.Close() })
 	ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
@@ -1200,15 +1174,16 @@ func TestChannelRekeyPostQuantumRoundTrip(t *testing.T) {
 }
 
 func TestChannelRekeyPostQuantumAckWithoutCiphertextCancels(t *testing.T) {
-	ch, peer, peerWS, _ := pairedRekeyChannel(t, withPostQuantumRekey())
+	ch, peer, peerWS, _ := pairedRekeyChannel(t)
 	ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
 	done := make(chan error, 1)
 	go func() { done <- ch.ensureRekeyed(context.Background()) }()
 	correlationID, _ := awaitRekeyRequest(t, peer, peerWS)
-	seed, err := noiseutil.GenerateEphemeralX25519Seed()
+	key, err := noiseutil.GenerateEphemeralP521Key()
 	require.NoError(t, err)
+	seed := key.Bytes()
 	defer noiseutil.Zero(seed)
-	responderPub, err := noiseutil.X25519PublicFromSeed(seed)
+	responderPub, err := noiseutil.P521PublicFromScalar(seed)
 	require.NoError(t, err)
 	plaintext, err := proto.Marshal(&leapmuxv1.InnerMessage{Kind: &leapmuxv1.InnerMessage_RekeyAck{
 		RekeyAck: &leapmuxv1.RekeyAck{DhPub: responderPub},
@@ -1225,16 +1200,17 @@ func TestChannelRekeyPostQuantumAckWithoutCiphertextCancels(t *testing.T) {
 	assert.True(t, ch.Closed())
 }
 
-func TestChannelRekeyClassicAckWithCiphertextCancels(t *testing.T) {
+func TestChannelRekeyAckWithTruncatedCiphertextCancels(t *testing.T) {
 	ch, peer, peerWS, _ := pairedRekeyChannel(t)
 	ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
 	done := make(chan error, 1)
 	go func() { done <- ch.ensureRekeyed(context.Background()) }()
 	correlationID, _ := awaitRekeyRequest(t, peer, peerWS)
-	seed, err := noiseutil.GenerateEphemeralX25519Seed()
+	key, err := noiseutil.GenerateEphemeralP521Key()
 	require.NoError(t, err)
+	seed := key.Bytes()
 	defer noiseutil.Zero(seed)
-	responderPub, err := noiseutil.X25519PublicFromSeed(seed)
+	responderPub, err := noiseutil.P521PublicFromScalar(seed)
 	require.NoError(t, err)
 	plaintext, err := proto.Marshal(&leapmuxv1.InnerMessage{Kind: &leapmuxv1.InnerMessage_RekeyAck{
 		RekeyAck: &leapmuxv1.RekeyAck{DhPub: responderPub, MlkemEphemeralCt: []byte{1}},
@@ -1246,7 +1222,7 @@ func TestChannelRekeyClassicAckWithCiphertextCancels(t *testing.T) {
 	case err := <-done:
 		require.Error(t, err)
 	case <-time.After(eventWaitLimit):
-		t.Fatal("the classic Ack with ML-KEM material did not resolve the rekey")
+		t.Fatal("the Ack with truncated ML-KEM material did not resolve the rekey")
 	}
 	assert.True(t, ch.Closed())
 }

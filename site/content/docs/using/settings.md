@@ -116,7 +116,7 @@ Device-local settings for external editors, downloads, and the directory picker:
 - **Keyboard Shortcuts** — account-synced keybinding editor supporting single shortcuts and two-step chords with conflict detection (up to 200 custom bindings). See [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/).
 - **Advanced:**
   - **Debug logging** (dual-tier, default off) — enables verbose client diagnostics in the browser console.
-  - **Trusted worker keys** — lists pinned Worker public keys trusted by this browser (trust on first use) so you can remove individual pins or clear all pins.
+  - **Trusted worker keys** lists this account’s Worker pins. Unused pins expire after a year. Compare a changed key and its SHA-256 digest with the Worker console before accepting.
   - **Reset all browser overrides** — clears every **This device** override at once (restoring account or built-in defaults) without removing trusted Worker keys.
 
 ## Related chapters

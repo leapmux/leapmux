@@ -1,6 +1,6 @@
 -- name: CreateWorker :exec
 INSERT INTO workers (id, auth_token_hash, registered_by, auto_registered,
-                     x25519_public_key, mlkem_public_key, slhdsa_public_key,
+                     p521_public_key, mlkem_public_key, slhdsa_public_key,
                      registration_attempt_id, registration_key_hash)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 

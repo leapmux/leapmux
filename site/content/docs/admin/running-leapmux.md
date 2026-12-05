@@ -66,7 +66,7 @@ Common flags:
 | `--listen` | `127.0.0.1:4327` plus a local socket | Listen address, repeatable: TCP address or local IPC (`unix:`, `npipe:`) |
 | `--data-dir` | `.` (resolves to `~/.config/leapmux/solo`) | Data directory |
 | `--log-level` | `info` | `debug`, `info`, `warn`, `error` |
-| `--encryption-mode` | `post-quantum` | `classic` or `post-quantum` for the bundled Worker |
+| `--encryption-mode` | `post-quantum` | `post-quantum` for the bundled Worker |
 | `--config` | `~/.config/leapmux/solo/solo.yaml` | Config file path |
 
 For all supported flags and runtime settings, see [Configuration Reference](/docs/admin/configuration-reference/). The desktop app runs solo mode without opening a network port by default; see [Installation](/docs/getting-started/installation/).
@@ -122,7 +122,7 @@ Common Worker flags:
 | --- | --- | --- |
 | `--name` | hostname | Worker display name |
 | `--data-dir` | `.` (resolves to `~/.config/leapmux/worker`) | Data directory |
-| `--encryption-mode` | `post-quantum` | `classic` or `post-quantum` |
+| `--encryption-mode` | `post-quantum` | `post-quantum` |
 | `--use-login-shell` | `true` | Wrap agent invocation in your login shell |
 | `--log-level` | `info` | Log level |
 | `--config` | `~/.config/leapmux/worker/worker.yaml` | Config file path |
@@ -146,7 +146,7 @@ Common dev flags:
 | `--listen` | `:4327` plus a local socket | Listen address, repeatable: TCP or local IPC (`unix:`, `npipe:`) |
 | `--data-dir` | `.` (resolves to `~/.config/leapmux/dev`) | Data directory |
 | `--log-level` | `info` | Log level |
-| `--encryption-mode` | `post-quantum` | `classic` or `post-quantum` for the bundled Worker |
+| `--encryption-mode` | `post-quantum` | `post-quantum` for the bundled Worker |
 | `--config` | `~/.config/leapmux/dev/dev.yaml` | Config file path |
 
 Like `solo`, `dev` also accepts `--dev-frontend` and the three SQLite tuning flags (`--storage-sqlite-max-conns`, `--storage-sqlite-cache-size`, and `--storage-sqlite-mmap-size`) on the CLI. Configure `storage.type`, `storage.sqlite.path`, or an external database DSN in `dev.yaml` (or `solo.yaml`); see [Configuration Reference](/docs/admin/configuration-reference/).

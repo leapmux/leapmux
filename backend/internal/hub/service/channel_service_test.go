@@ -127,12 +127,12 @@ func setupChannelTestServer(t *testing.T) *channelTestEnv {
 	}
 }
 
-// classicHello is a valid classic-mode WorkerHello whose X25519 key is filled
+// classicHello is a valid classic-mode WorkerHello whose P521 key is filled
 // with fill, so two connections' keys are told apart.
 func classicHello(fill byte) *leapmuxv1.WorkerHello {
 	return &leapmuxv1.WorkerHello{
 		Keys:           workerkeystest.Keys(fill),
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}
 }
 
@@ -326,7 +326,7 @@ func TestGetWorkerHandshakeParamsIgnoresARefusedReplacement(t *testing.T) {
 
 	// A malformed hello: refused before the pin is even compared.
 	bad := classicHello(0xc3)
-	bad.Keys.X25519 = bad.Keys.X25519[:16]
+	bad.Keys.P521 = bad.Keys.P521[:16]
 	streamC := dialWorker(t, ctx, server, authToken)
 	require.NoError(t, streamC.Send(helloRequest(bad)))
 	_, err := streamC.Receive()
@@ -351,7 +351,7 @@ func TestConnectRefusesAnUnusableFirstMessage(t *testing.T) {
 	env, ctx, token, workerID, authToken, server := workerStreams(t)
 
 	short := classicHello(0x01)
-	short.Keys.X25519 = short.Keys.X25519[:31]
+	short.Keys.P521 = short.Keys.P521[:31]
 	unspecified := classicHello(0x02)
 	unspecified.EncryptionMode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED
 	pqNoMlkem := postQuantumHello(0x03)
@@ -368,9 +368,9 @@ func TestConnectRefusesAnUnusableFirstMessage(t *testing.T) {
 
 	for name, first := range map[string]*leapmuxv1.ConnectRequest{
 		"a tab inventory":                               {Payload: &leapmuxv1.ConnectRequest_WorkerTabInventory{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Complete: true}}},
-		"a hello with no keys":                          helloRequest(&leapmuxv1.WorkerHello{EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC}),
+		"a hello with no keys":                          helloRequest(&leapmuxv1.WorkerHello{EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM}),
 		"an unspecified mode":                           helloRequest(unspecified),
-		"a short x25519 key":                            helloRequest(short),
+		"a short p521 key":                              helloRequest(short),
 		"a post-quantum hello with no mlkem":            helloRequest(pqNoMlkem),
 		"a post-quantum hello with no slhdsa":           helloRequest(pqNoSlhdsa),
 		"a classic hello with a short mlkem":            helloRequest(classicBadMlkem),

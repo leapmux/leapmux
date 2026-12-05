@@ -250,7 +250,7 @@ The Worker prepends its linked `leapmux`/`lmx` directory onto `PATH`, and newer 
 
 Each Worker dials out to your Hub over WebSocket and establishes end-to-end encrypted channels; the CLI and browser verify each Worker's identity using trust-on-first-use (TOFU) key pinning.
 
-- **Managing CLI key pins:** Use `leapmux worker pins list`, `get <worker>`, and `remove <worker>` (stored alongside your Hub credentials). A key mismatch aborts the connection immediately; verify the presented fingerprint against the Worker's startup log over an independent channel before removing a pin.
+- **Managing CLI key pins.** Use `leapmux worker pins list`, `get <worker>`, and `remove <worker>`. The CLI refuses a changed key. Check the Worker console before removing an old pin. The next proved open records the key.
 - **Desktop app tunnels:** In **LeapMux Desktop**, right-click any online Worker you own in the left sidebar and choose **Add tunnel...** (or **Delete all desktop tunnels...**) to open a loopback **Port forwarding** rule (maps a local loopback port to a target host/port reachable from the Worker) or a local **SOCKS5** proxy (default `127.0.0.1:1080`, dialing destinations through the Worker). Desktop tunnels share the browser's trusted Worker key pin and stop immediately if the key changes.
 - **CLI tunnels (distinct from an SSH bridge):** `leapmux tunnel` forwards your own TCP ports or pipes stdio through an already connected Worker's encrypted channel (whereas `leapmux ssh bridge` carries a remote Worker's Hub connection over OpenSSH). You can even use `leapmux tunnel connect` as an OpenSSH `ProxyCommand` to reach an SSH server on a Worker behind NAT:
 
@@ -286,5 +286,5 @@ Worker procedures require an explicit `--worker` flag, streaming procedures are 
 - [Control Command Reference](/docs/reference/commands/) — complete flag and subcommand reference by topic.
 - [SSH Hosts](/docs/using/ssh-hosts/) — connect remote machines over SSH without pre-installing a Worker.
 - [Agent Skills](/docs/using/agent-skills/) — curated multi-agent `SKILL.md` playbooks.
-- [Managing Workers](/docs/admin/managing-workers/) — registering Workers and verifying fingerprints.
+- [Managing Workers](/docs/admin/managing-workers/) — registering Workers and comparing public keys.
 - [Security & Authentication](/docs/admin/security-and-auth/) — encryption, OAuth scopes, and TOFU trust model.

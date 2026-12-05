@@ -95,7 +95,7 @@ func TestSaveState_RoundTripsEveryField(t *testing.T) {
 		HubURL: "https://hub.example", HubAuthorityID: "5fe56316-a5a6-4655-94af-5b80ae8e9e27",
 		WorkerID: "w1", AuthToken: "tok",
 		KeyMaterial: KeyMaterial{
-			X25519PrivateKey: "sk", MlkemPrivateKey: "msk", SlhdsaPrivateKey: "ssk",
+			P521PrivateKey: "sk", MlkemPrivateKey: "msk", SlhdsaPrivateKey: "ssk",
 		},
 	}
 
@@ -108,7 +108,7 @@ func TestSaveState_RoundTripsEveryField(t *testing.T) {
 
 // The saved file holds exactly the private halves, one top-level key each: the
 // public halves used to ride along as a second copy, and a bare `public_key`
-// beside a prefixed `x25519_private_key` would be that drift again.
+// beside a prefixed `p521_private_key` would be that drift again.
 func TestSaveState_PersistsOnlyThePrivateHalves(t *testing.T) {
 	cfg := &Config{DataDir: t.TempDir()}
 	// Generated without a token, as runWorker does before it registers, then
@@ -129,7 +129,7 @@ func TestSaveState_PersistsOnlyThePrivateHalves(t *testing.T) {
 		keys = append(keys, k)
 	}
 	assert.ElementsMatch(t,
-		[]string{"hub_url", "hub_authority_id", "worker_id", "auth_token", "x25519_private_key", "mlkem_private_key", "slhdsa_private_key"},
+		[]string{"hub_url", "hub_authority_id", "worker_id", "auth_token", "p521_private_key", "mlkem_private_key", "slhdsa_private_key"},
 		keys)
 }
 
@@ -165,7 +165,7 @@ func TestState_EnsureCompositeKeypair(t *testing.T) {
 
 	t.Run("regenerates a broken keypair when unregistered", func(t *testing.T) {
 		state := &State{KeyMaterial: KeyMaterial{
-			X25519PrivateKey: "not!valid!base64",
+			P521PrivateKey:   "not!valid!base64",
 			MlkemPrivateKey:  "also-not-base64",
 			SlhdsaPrivateKey: "nope",
 		}}
@@ -173,7 +173,7 @@ func TestState_EnsureCompositeKeypair(t *testing.T) {
 		require.NoError(t, err, "nothing is pinned yet, so a broken keypair is replaced")
 		assert.True(t, generated)
 		require.NotNil(t, ck)
-		assert.NotEqual(t, "not!valid!base64", state.X25519PrivateKey)
+		assert.NotEqual(t, "not!valid!base64", state.P521PrivateKey)
 	})
 
 	t.Run("refuses a token with no keypair", func(t *testing.T) {
@@ -218,13 +218,13 @@ func TestState_EnsureCompositeKeypair(t *testing.T) {
 		assert.True(t, generated)
 		require.NotNil(t, ck)
 		assert.True(t, state.HasKeypair(), "all three halves are written")
-		assert.NotEqual(t, material.X25519PrivateKey, state.X25519PrivateKey,
+		assert.NotEqual(t, material.P521PrivateKey, state.P521PrivateKey,
 			"the halves that were present are replaced too, so the set stays one keypair")
 	})
 
 	t.Run("refuses a token with a broken keypair", func(t *testing.T) {
 		state := &State{KeyMaterial: KeyMaterial{
-			X25519PrivateKey: "not!valid!base64",
+			P521PrivateKey:   "not!valid!base64",
 			MlkemPrivateKey:  "also-not-base64",
 			SlhdsaPrivateKey: "nope",
 		}, AuthToken: "tok"}
@@ -232,7 +232,7 @@ func TestState_EnsureCompositeKeypair(t *testing.T) {
 		require.ErrorIs(t, err, ErrUnusableRegisteredKeypair)
 		assert.Nil(t, ck)
 		assert.False(t, generated)
-		assert.Equal(t, "not!valid!base64", state.X25519PrivateKey, "the refusal leaves the fields unchanged")
+		assert.Equal(t, "not!valid!base64", state.P521PrivateKey, "the refusal leaves the fields unchanged")
 	})
 }
 
@@ -246,7 +246,7 @@ func TestDecode64StatesTheFieldThatFailed(t *testing.T) {
 
 // A mangled base64 field must fail the restore, not decode to nothing. The
 // worker would otherwise connect with an intact public key (derived from the
-// bytes it can still decode) and an EMPTY X25519 private key, so every channel
+// bytes it can still decode) and an EMPTY P521 private key, so every channel
 // handshake fails at the first DH -- a worker that looks online and serves
 // nothing.
 func TestState_CompositeKeypairRefusesAnUndecodableKey(t *testing.T) {
@@ -256,12 +256,12 @@ func TestState_CompositeKeypairRefusesAnUndecodableKey(t *testing.T) {
 	_, err = state.CompositeKeypair()
 	require.NoError(t, err, "the generated keypair must restore before the field is mangled")
 
-	state.X25519PrivateKey = "not!valid!base64"
+	state.P521PrivateKey = "not!valid!base64"
 
 	ck, err := state.CompositeKeypair()
 	require.Error(t, err, "an undecodable private key must not restore as an empty one")
 	assert.Nil(t, ck)
-	assert.Contains(t, err.Error(), "x25519_private_key", "the error states the field")
+	assert.Contains(t, err.Error(), "p521_private_key", "the error states the field")
 }
 
 // KeyMaterial round-trips through its base64 fields.

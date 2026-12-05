@@ -95,9 +95,9 @@ func (f *fakeRegistrar) RetireLocalWorker(ctx context.Context, workerID string) 
 
 // workerKeyMaterial builds key material from three base64 fields, for the cases
 // that need a broken or arbitrary one.
-func workerKeyMaterial(x25519, mlkem, slhdsa string) config.KeyMaterial {
+func workerKeyMaterial(p521, mlkem, slhdsa string) config.KeyMaterial {
 	return config.KeyMaterial{
-		X25519PrivateKey: x25519,
+		P521PrivateKey:   p521,
 		MlkemPrivateKey:  mlkem,
 		SlhdsaPrivateKey: slhdsa,
 	}

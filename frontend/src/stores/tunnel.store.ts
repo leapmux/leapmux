@@ -39,8 +39,8 @@ export function createTunnelStore(getScope: () => WorkerTrustScope): TunnelStore
     keyOf: tunnel => tunnel.id,
     equals: ({ keyMismatch: previousMismatch, ...previous }, { keyMismatch, ...current }) =>
       shallowEqual(previous, current)
-      && previousMismatch?.expectedFingerprint === keyMismatch?.expectedFingerprint
-      && previousMismatch?.presentedFingerprint === keyMismatch?.presentedFingerprint,
+      && previousMismatch?.expectedPublicKeyHex === keyMismatch?.expectedPublicKeyHex
+      && previousMismatch?.presentedPublicKeyHex === keyMismatch?.presentedPublicKeyHex,
   })
 
   function isCurrent(scope: WorkerTrustScope): boolean {

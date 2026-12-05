@@ -290,11 +290,11 @@ func (s *Suite) testWorkers(t *testing.T) {
 		user := SeedUser(t, st, "incomplete-keys-owner")
 		complete := WorkerKeys(0x31)
 		short := complete
-		short.X25519 = short.X25519[:31]
+		short.P521 = short.P521[:len(short.P521)-1]
 
 		for name, keys := range map[string]store.WorkerPublicKeys{
-			"an absent set":      {},
-			"a short x25519 key": short,
+			"an absent set":     {},
+			"a short P-521 key": short,
 		} {
 			t.Run("refuses "+name, func(t *testing.T) {
 				workerID := id.Generate()

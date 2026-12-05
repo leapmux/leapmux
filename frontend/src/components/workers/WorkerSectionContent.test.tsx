@@ -30,6 +30,7 @@ import { clippedText } from '~/styles/shared.css'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting } from '~/test-support/clipStub'
 import { classSelector } from '~/test-support/composedClass'
+import { testKeyPinHex } from '~/test-support/keyPins'
 import { makeTabTunnel } from '~/test-support/tabTunnels'
 import { testTunnelKeyApproval as approve } from '~/test-support/workerTrust'
 import { WorkerKeyPinMissingError } from './verifyWorkerKey'
@@ -497,8 +498,8 @@ function stoppedTunnel(): TunnelInfo {
   return {
     ...portForward(),
     keyMismatch: {
-      expectedFingerprint: 'deep-idea-obey-tack',
-      presentedFingerprint: 'calm-lion-fern-arch',
+      expectedPublicKeyHex: testKeyPinHex('10'),
+      presentedPublicKeyHex: testKeyPinHex('11'),
     },
   }
 }
@@ -509,7 +510,7 @@ describe('WorkerSectionContent stopped tunnel rows', () => {
     verifyWorkerKey.mockImplementation(async (_id, scope) => approve(scope))
   })
 
-  it('shows the reason and both fingerprints on a stopped row', () => {
+  it('shows the reason and review action on a stopped row', () => {
     renderSection({
       tunnels: [
         stoppedTunnel(),
@@ -517,8 +518,7 @@ describe('WorkerSectionContent stopped tunnel rows', () => {
     })
     expect(screen.getByTestId('tunnel-stopped')).toBeInTheDocument()
     expect(screen.getByTestId('tunnel-stopped-reason')).toHaveTextContent(/The Hub reported a different Worker key/)
-    expect(screen.getByTestId('tunnel-expected-fingerprint')).toHaveTextContent('deep-idea-obey-tack')
-    expect(screen.getByTestId('tunnel-presented-fingerprint')).toHaveTextContent('calm-lion-fern-arch')
+    expect(screen.getByTestId('tunnel-verify-key')).toBeVisible()
   })
 
   it('keeps the row label so the tunnel is still identified', () => {

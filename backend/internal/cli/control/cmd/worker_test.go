@@ -27,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -36,7 +37,7 @@ func TestRunWorkerPinsRemoveUpdatesAnExistingHandle(t *testing.T) {
 	pins, err := control.NewPinStore(hub)
 	require.NoError(t, err)
 	for _, workerID := range []string{"worker-to-remove", "worker-to-keep"} {
-		commit, err := pins.Resolve(t.Context(), workerID, []byte{1}, []byte{2}, []byte{3})
+		commit, err := pins.Resolve(t.Context(), workerID, workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
@@ -44,12 +45,12 @@ func TestRunWorkerPinsRemoveUpdatesAnExistingHandle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, before, 2)
 	require.Equal(t, "worker-to-keep", before[0].WorkerID)
-	waitingCommit, err := pins.Resolve(t.Context(), "worker-to-remove", []byte{1}, []byte{2}, []byte{3})
+	waitingCommit, err := pins.Resolve(t.Context(), "worker-to-remove", workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
 	require.NoError(t, err)
 
 	reply := runControl(t, "worker", "pins", "remove", "worker-to-remove", "--hub", hub).Data(t)
 	assert.Equal(t, map[string]any{"worker_id": "worker-to-remove", "removed": true}, reply)
-	require.ErrorContains(t, waitingCommit(t.Context()), "removal revision changed")
+	require.ErrorContains(t, waitingCommit(t.Context()), "pin removal revision changed")
 	after, err := pins.List(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, before[:1], after)
@@ -739,7 +740,7 @@ func TestFindPin_SupportsExactAndPrefixMatchingWithIDQualifier(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, wid := range []string{"worker-alpha-1234", "w1"} {
-		commit, err := pins.Resolve(t.Context(), wid, []byte{1}, []byte{2}, []byte{3})
+		commit, err := pins.Resolve(t.Context(), wid, workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
@@ -772,7 +773,7 @@ func TestFindPin_SupportsExactAndPrefixMatchingWithIDQualifier(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
 
-	commit2, err := pins.Resolve(t.Context(), "worker-alpha-5678", []byte{4}, []byte{5}, []byte{6})
+	commit2, err := pins.Resolve(t.Context(), "worker-alpha-5678", workerkeystest.Keys(2).P521, workerkeystest.Keys(2).Mlkem, workerkeystest.Keys(2).Slhdsa)
 	require.NoError(t, err)
 	require.NoError(t, commit2(t.Context()))
 

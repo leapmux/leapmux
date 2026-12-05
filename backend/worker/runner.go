@@ -5,6 +5,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -232,8 +233,12 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	if cfg.WorkerID == "" {
 		return errors.New("worker: RunConfig.WorkerID is required: the channel handshake hashes the Worker id")
 	}
-	if cfg.EncryptionMode == leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED {
-		return errors.New("worker: RunConfig.EncryptionMode is required: the Hub refuses a Worker hello with no encryption mode")
+	if _, err := noiseutil.ProtocolNameForMode(cfg.EncryptionMode); err != nil {
+		return fmt.Errorf("worker: invalid RunConfig.EncryptionMode: %w", err)
+	}
+	publicKeyBundle, err := workerkeys.Encode(publicKeys)
+	if err != nil {
+		return fmt.Errorf("worker: encode the public key bundle: %w", err)
 	}
 	if err := channelwire.ValidateConfiguredMaxMessageSize(cfg.MaxMessageSize); err != nil {
 		return fmt.Errorf("worker: validate runtime configuration: %w", err)
@@ -282,7 +287,8 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	slog.Info("worker initialized",
 		"worker_id", cfg.WorkerID,
 		"hub", hubEndpoint.URL(),
-		"key_fingerprint", workerkeys.Fingerprint(publicKeys),
+		"public_key_hex", hex.EncodeToString(publicKeyBundle),
+		"key_sha256", noiseutil.KeyFingerprint(publicKeyBundle),
 		"encryption_mode", cfg.EncryptionMode,
 	)
 	client := hub.New(hubEndpoint)

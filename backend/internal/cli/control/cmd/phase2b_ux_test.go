@@ -158,6 +158,7 @@ func TestWhoami_EnrichesInsideTabContext(t *testing.T) {
 }
 
 func TestDoctor_ReportsHealthyIPCAndWorkers(t *testing.T) {
+	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
 	hub := &recordingHub{
 		systemBuild: &leapmuxv1.BuildInfo{Version: "dev"},
 		workers:     []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},

@@ -15,7 +15,7 @@ import (
 )
 
 // compositeHexOf returns the exact composite hex encoding of a generated key
-// set: x25519 || mlkem || slhdsa, hex-encoded -- the encoding
+// set: p521 || mlkem || slhdsa, hex-encoded -- the encoding
 // NewExpectedWorkerKeyPin decodes.
 func compositeHexOf(t *testing.T) (string, *noiseutil.CompositeKeypair) {
 	t.Helper()
@@ -23,7 +23,7 @@ func compositeHexOf(t *testing.T) (string, *noiseutil.CompositeKeypair) {
 	require.NoError(t, err)
 	keys, err := workerkeys.Of(ck)
 	require.NoError(t, err)
-	composite := append(append(append([]byte{}, keys.GetX25519()...), keys.GetMlkem()...), keys.GetSlhdsa()...)
+	composite := append(append(append([]byte{}, keys.GetP521()...), keys.GetMlkem()...), keys.GetSlhdsa()...)
 	return hex.EncodeToString(composite), ck
 }
 
@@ -43,10 +43,10 @@ func TestNewExpectedWorkerKeyPinRefusesMalformedExpectations(t *testing.T) {
 	validBytes, err := hex.DecodeString(validHex)
 	require.NoError(t, err)
 
-	// An all-zero X25519 key is sized correctly but every handshake refuses it.
-	lowOrder := append([]byte{}, validBytes...)
-	for i := 0; i < contracts.X25519PublicKeySize; i++ {
-		lowOrder[i] = 0
+	// An all-zero P-521 point has the correct width and an invalid prefix.
+	invalidPoint := append([]byte{}, validBytes...)
+	for i := 0; i < contracts.P521PublicKeySize; i++ {
+		invalidPoint[i] = 0
 	}
 
 	tests := []struct {
@@ -55,9 +55,9 @@ func TestNewExpectedWorkerKeyPinRefusesMalformedExpectations(t *testing.T) {
 		errIs string
 	}{
 		{"empty", "", "want"},
-		{"not hex", "zz", "decode the expected worker keys"},
+		{"not hex", "zz" + validHex[2:], "lowercase hexadecimal"},
 		{"truncated set", validHex[:len(validHex)-2], "want"},
-		{"low-order x25519 point", hex.EncodeToString(lowOrder), "unusable"},
+		{"invalid P-521 point", hex.EncodeToString(invalidPoint), "unusable"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,7 +77,7 @@ func TestExpectedWorkerKeyPinResolvesOnlyTheExpectedSet(t *testing.T) {
 	expected, err := workerkeys.Of(ck)
 	require.NoError(t, err)
 	commit, err := pin.Resolve(context.Background(), "worker-a",
-		expected.GetX25519(), expected.GetMlkem(), expected.GetSlhdsa())
+		expected.GetP521(), expected.GetMlkem(), expected.GetSlhdsa())
 	require.NoError(t, err)
 	assert.Nil(t, commit, "an immutable expectation records nothing")
 }
@@ -93,7 +93,7 @@ func TestExpectedWorkerKeyPinRefusesADifferentSet(t *testing.T) {
 	require.NoError(t, err)
 
 	commit, err := pin.Resolve(context.Background(), "worker-a",
-		presented.GetX25519(), presented.GetMlkem(), presented.GetSlhdsa())
+		presented.GetP521(), presented.GetMlkem(), presented.GetSlhdsa())
 	require.Error(t, err)
 	assert.Nil(t, commit)
 
@@ -130,10 +130,10 @@ func TestExpectedWorkerKeyPinMismatchSurvivesWrapping(t *testing.T) {
 // splitComposite splits the composite encoding at the generated key sizes.
 func splitComposite(t *testing.T, raw []byte) (x, m, s []byte) {
 	t.Helper()
-	require.Len(t, raw, contracts.X25519PublicKeySize+contracts.MlkemPublicKeySize+contracts.SlhdsaPublicKeySize)
-	return raw[:contracts.X25519PublicKeySize],
-		raw[contracts.X25519PublicKeySize : contracts.X25519PublicKeySize+contracts.MlkemPublicKeySize],
-		raw[contracts.X25519PublicKeySize+contracts.MlkemPublicKeySize:]
+	require.Len(t, raw, contracts.P521PublicKeySize+contracts.MlkemPublicKeySize+contracts.SlhdsaPublicKeySize)
+	return raw[:contracts.P521PublicKeySize],
+		raw[contracts.P521PublicKeySize : contracts.P521PublicKeySize+contracts.MlkemPublicKeySize],
+		raw[contracts.P521PublicKeySize+contracts.MlkemPublicKeySize:]
 }
 
 func mustResolveErr(t *testing.T, pin *ExpectedWorkerKeyPin, x, m, s []byte) error {

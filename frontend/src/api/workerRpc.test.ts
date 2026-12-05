@@ -4,7 +4,7 @@ import type { ChannelManagerOpts, ChannelTransport } from '~/lib/channel'
 import { create, getOption } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MLKEM_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE, X25519_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
+import { MLKEM_PUBLIC_KEY_SIZE, P521_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
 import { host, ServiceHost } from '~/generated/proto/leapmux/v1/access_pb'
 import { WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { EncryptionMode, GetWorkerHandshakeParamsResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
@@ -19,6 +19,7 @@ import { WorkerTabService } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { deferred } from '~/test-support/async'
+import { testWorkerKeyBundle } from '~/test-support/keyPins'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
 // The retry lives inside `callWorker`, which is private — so these drive it
@@ -534,7 +535,7 @@ describe('the browser channel transport', () => {
   /** A key set of the sizes the handshake takes, each key filled with one byte value. */
   function validKeys() {
     return {
-      x25519: new Uint8Array(X25519_PUBLIC_KEY_SIZE).fill(1),
+      p521: testWorkerKeyBundle(1).p521PublicKey,
       mlkem: new Uint8Array(MLKEM_PUBLIC_KEY_SIZE).fill(2),
       slhdsa: new Uint8Array(SLHDSA_PUBLIC_KEY_SIZE).fill(3),
     }
@@ -551,7 +552,7 @@ describe('the browser channel transport', () => {
 
     await expect(transport.getWorkerHandshakeParams('w-1')).resolves.toEqual({
       keys: {
-        x25519PublicKey: keys.x25519,
+        p521PublicKey: keys.p521,
         mlkemPublicKey: keys.mlkem,
         slhdsaPublicKey: keys.slhdsa,
       },
@@ -561,24 +562,20 @@ describe('the browser channel transport', () => {
     expect(seams.unary.mock.calls[0]?.[4]).toMatchObject({ workerId: 'w-1' })
   })
 
-  // Every mode takes all three keys: the hub refuses a hello without them, and
-  // the pin covers all three.
-  it('reads the keys in classic mode too', async () => {
+  it.each([0, 100])('refuses unsupported encryption mode %i with valid public keys', async (encryptionMode) => {
     const transport = await channelTransport()
     seams.unary.mockResolvedValueOnce(handshakeReply({
       keys: validKeys(),
-      encryptionMode: EncryptionMode.CLASSIC,
+      encryptionMode: encryptionMode as EncryptionMode,
     }))
 
-    await expect(transport.getWorkerHandshakeParams('w-1')).resolves.toMatchObject({
-      encryptionMode: EncryptionMode.CLASSIC,
-    })
+    await expect(transport.getWorkerHandshakeParams('w-1')).rejects.toThrow(/encryption mode/i)
   })
 
   // An absent key set used to become three empty keys. The pin store then
   // compared an empty fingerprint with the pin, and a pinned worker showed a
   // "key differs" prompt with a zero-byte fingerprint; accepting it started a
-  // handshake with an empty X25519 key.
+  // handshake with an empty P-521 key.
   it('refuses a reply that carries no key message, before any pin decision', async () => {
     const transport = await channelTransport()
     seams.unary.mockResolvedValueOnce(handshakeReply({
@@ -593,7 +590,7 @@ describe('the browser channel transport', () => {
   })
 
   for (const [name, key, size] of [
-    ['X25519', 'x25519', X25519_PUBLIC_KEY_SIZE],
+    ['P-521', 'p521', P521_PUBLIC_KEY_SIZE],
     ['ML-KEM', 'mlkem', MLKEM_PUBLIC_KEY_SIZE],
     ['SLH-DSA', 'slhdsa', SLHDSA_PUBLIC_KEY_SIZE],
   ] as const) {
@@ -650,7 +647,7 @@ describe('BrowserChannelTransport createWebSocket', () => {
 describe('resolveTunnelTrust', () => {
   const workerId = 'worker'
   const savedPin = {
-    pin: { publicKeyHex: 'committed', firstSeen: 1000 },
+    pin: { publicKeyHex: 'committed', firstSeen: 1000, pinId: '000000000000000000000000000003e8' },
     removalRevision: 0,
   }
 
@@ -714,14 +711,14 @@ describe('resolveTunnelTrust', () => {
     },
     {
       snapshot: {
-        pin: { publicKeyHex: 'committed', firstSeen: 3000 },
+        pin: { publicKeyHex: 'committed', firstSeen: 3000, pinId: '00000000000000000000000000000bb8' },
         removalRevision: 1,
       },
       message: 'Verify the Worker key again',
     },
     {
       snapshot: {
-        pin: { publicKeyHex: 'replacement', firstSeen: 1000 },
+        pin: { publicKeyHex: 'replacement', firstSeen: 1000, pinId: '000000000000000000000000000003e8' },
         removalRevision: 0,
       },
       message: 'Verify the Worker key again',
@@ -758,7 +755,7 @@ describe('establishWorkerTrustForTunnel', () => {
     const scope = trustScope('account', 3)
     const dispose = setExpectedUserId(() => scope)
     const pinSnapshot = {
-      pin: { publicKeyHex: 'committed', firstSeen: 1000 },
+      pin: { publicKeyHex: 'committed', firstSeen: 1000, pinId: '000000000000000000000000000003e8' },
       removalRevision: 4,
     }
     seams.firstContactOpen.mockResolvedValueOnce({ publicKeyHex: 'committed', scope, pinSnapshot })

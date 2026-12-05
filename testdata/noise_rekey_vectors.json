@@ -1,22 +1,35 @@
 {
-  "_readme": "Cross-language fixed vectors for the Noise rekey ratchet, read by backend/internal/noise/noise_test.go and frontend/src/lib/noise.test.ts. The ratchet mixes fresh X25519 and optional post-quantum secrets into the current key: ck1 = HKDF(k, dhSecret); k' = HKDF(ck1, pqSecret)[0:32]. A missing pqSecretHex selects the classic empty second input. One warmup encryption advances the nonce, which the rekey resets. The plaintext encrypted under the derived key must produce expectedCiphertextHex on both sides.",
+  "_readme": "Cross-language fixed vectors for the Noise rekey ratchet. It mixes the fixed-width P-521 shared x-coordinate and both ML-KEM secrets into the current direction-specific key using two HKDF applications. Warmup advances the nonce before the rekey resets it.",
   "vectors": [
     {
-      "name": "fresh-dh-rekey",
+      "name": "leading-zero-rekey",
       "keyHex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
-      "dhSecretHex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "dhSecretHex": "00c6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5bd66",
+      "initiator_scalar_hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+      "initiator_point_hex": "0400c6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5bd66011839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd16650",
+      "responder_scalar_hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+      "responder_point_hex": "0400c6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5bd66011839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd16650",
+      "static_secret_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "ephemeral_secret_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "oldFrameHex": "09bb60037fedae60405017af2da6fe363393d76764be0a090b96668bcd1d7fa72fed1f7a0ec0",
       "warmupPlaintext": "x",
       "plaintext": "hello-rekey",
-      "expectedCiphertextHex": "2c0f3a3f9a452bfe1bdfec4bf4fcfc412c28dc17be6865a3048d46"
+      "expectedCiphertextHex": "111fd164f535a6d921e9536e33f0151f81580d005cdbb3647869d7"
     },
     {
-      "name": "fresh-dh-and-pq-rekey",
+      "name": "signed-hybrid-rekey",
       "keyHex": "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
-      "dhSecretHex": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-      "pqSecretHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "dhSecretHex": "00c5912320655526e26d717077a5381d0b80391680a7f87c29066f06c794a8466b1f3b42cb3b4323e2e08c0e2167f0999669cffd7fc2529de0715cb14c8a8b27da26",
+      "initiator_scalar_hex": "00030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243",
+      "initiator_point_hex": "0401a085985a036eff749dd98403b43cb2da1ce2ea5c88f3c46f9f5177a009b0322523f636a0ab13b28e85482dba907b4ba0e7105a7fb76ae06eb613bf063a85136b1d002889060b04dcacade5c0493be697b2b4bd8641878c9154f98e5d5a324f859020b02c5264a2312d947eede97dbcdf8fbfda85b06a63bd07a06b1733d19d8da40410",
+      "responder_scalar_hex": "000d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d",
+      "responder_point_hex": "0400dec5da200147993a9b6f9122f180c1ce6f383c5417008c90ca96f322c88318d7a0f0a13962796380e94e1574cea62bc8e7ddd5d2876ff39189159ee77be5c80c100124267a60f7d30872644295693be2f6cf579c0128e4f5bf6c493b3cf5ef9fdb85dacaa44a8d89f67ce7c617dbfe259bc51297676559f1703f36f7273fede7a9ee3d",
+      "static_secret_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "ephemeral_secret_hex": "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+      "oldFrameHex": "23bc7f432c2d5eb14dda9ac3ec257f9cf50640493b86fede2a4326f28b1568a24220864c45f5",
       "warmupPlaintext": "y",
       "plaintext": "hello-pq-rekey",
-      "expectedCiphertextHex": "387dee2bc61c284ec4d0ae4531e6aee55b8a177a19b1fd8637e5b6861dfb"
+      "expectedCiphertextHex": "c4439b50be2724ad1f65bcebca7e7d56e750c10d8c201fbed3f14594ba87"
     }
   ]
 }

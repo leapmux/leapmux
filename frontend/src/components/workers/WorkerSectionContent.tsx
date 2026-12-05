@@ -612,54 +612,39 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           />
                           {/* A stopped row keeps its place in the list so the
                               mismatch that stopped it stays recoverable: the
-                              reason, both fingerprints, and the two ways out. */}
+                              reason and the available actions. */}
                           <Show when={t.keyMismatch}>
-                            {mismatch => (
-                              <div class={styles.tunnelStopped} data-testid="tunnel-stopped">
-                                <div class={styles.tunnelStoppedReason} data-testid="tunnel-stopped-reason">
-                                  Stopped. The Hub reported a different Worker key.
-                                </div>
-                                <div class={styles.tunnelFingerprints}>
-                                  <div>
-                                    <strong>Expected</strong>
-                                    {' '}
-                                    <code data-testid="tunnel-expected-fingerprint">{mismatch().expectedFingerprint}</code>
-                                  </div>
-                                  <div>
-                                    <strong>Presented</strong>
-                                    {' '}
-                                    <code data-testid="tunnel-presented-fingerprint">{mismatch().presentedFingerprint}</code>
-                                  </div>
-                                </div>
-                                <Show when={verifyError()?.id === t.id && verifyError()?.message}>
-                                  {message => (
-                                    <div class={errorText} role="alert" data-testid="tunnel-verify-error">{message()}</div>
-                                  )}
-                                </Show>
-                                <div>Compare the presented fingerprint with the one the Worker logs when it starts.</div>
-                                <div class={styles.tunnelStoppedActions}>
-                                  <button
-                                    type="button"
-                                    class="outline"
-                                    disabled={review() !== null}
-                                    onClick={() => void verify(worker, t)}
-                                    data-testid="tunnel-verify-key"
-                                  >
-                                    <Show when={review()?.id === t.id}><Spinner /></Show>
-                                    Verify Worker key
-                                  </button>
-                                  <button
-                                    type="button"
-                                    class="outline"
-                                    data-variant="danger"
-                                    onClick={() => deletion.open({ kind: 'one', tunnel: t })}
-                                    data-testid="tunnel-remove"
-                                  >
-                                    Remove
-                                  </button>
-                                </div>
+                            <div class={styles.tunnelStopped} data-testid="tunnel-stopped">
+                              <div class={styles.tunnelStoppedReason} data-testid="tunnel-stopped-reason">
+                                Stopped. The Hub reported a different Worker key.
                               </div>
-                            )}
+                              <Show when={verifyError()?.id === t.id && verifyError()?.message}>
+                                {message => (
+                                  <div class={errorText} role="alert" data-testid="tunnel-verify-error">{message()}</div>
+                                )}
+                              </Show>
+                              <div class={styles.tunnelStoppedActions}>
+                                <button
+                                  type="button"
+                                  class="outline"
+                                  disabled={review() !== null}
+                                  onClick={() => void verify(worker, t)}
+                                  data-testid="tunnel-verify-key"
+                                >
+                                  <Show when={review()?.id === t.id}><Spinner /></Show>
+                                  Verify Worker key
+                                </button>
+                                <button
+                                  type="button"
+                                  class="outline"
+                                  data-variant="danger"
+                                  onClick={() => deletion.open({ kind: 'one', tunnel: t })}
+                                  data-testid="tunnel-remove"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
                           </Show>
                         </>
                       )}

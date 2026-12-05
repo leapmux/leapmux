@@ -72,8 +72,9 @@ type errorSend struct {
 
 // channelSession tracks an active encrypted channel.
 type channelSession struct {
-	ChannelID string
-	UserID    userid.UserID
+	encryptionMode leapmuxv1.EncryptionMode
+	ChannelID      string
+	UserID         userid.UserID
 	// Scopes is what the credential that opened this channel was GRANTED, as
 	// the Hub announced it at the handshake. It is fixed for the life of the
 	// session: the Hub cannot renegotiate a channel it cannot read, so a
@@ -143,7 +144,7 @@ type Manager struct {
 	mu                   sync.RWMutex
 	sessions             map[string]*channelSession // channelID -> session
 	workerID             string
-	compositeKey         *noiseutil.CompositeKeypair // Worker's composite keypair (X25519 + ML-KEM + SLH-DSA)
+	compositeKey         *noiseutil.CompositeKeypair // Worker's composite keypair.
 	encryptionMode       leapmuxv1.EncryptionMode    // Encryption mode
 	sendFn               SendFunc                    // Function to send messages to Hub
 	trySendFn            TrySendFunc                 // Non-blocking send for the receive goroutine
@@ -360,23 +361,12 @@ func (m *Manager) HandleOpen(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.Chann
 		}
 	}
 
-	var handshakeResp []byte
-	var session *noiseutil.Session
-
-	switch m.encryptionMode {
-	case leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC:
-		handshakeResp, session, err = noiseutil.ClassicalResponderHandshake(
-			m.compositeKey,
-			m.workerID,
-			req.GetHandshakePayload(),
-		)
-	default:
-		handshakeResp, session, err = noiseutil.ResponderHandshake(
-			m.compositeKey,
-			m.workerID,
-			req.GetHandshakePayload(),
-		)
-	}
+	handshakeResp, session, err := noiseutil.ResponderHandshake(
+		m.compositeKey,
+		m.workerID,
+		m.encryptionMode,
+		req.GetHandshakePayload(),
+	)
 
 	if err != nil {
 		slog.Error("channel handshake failed",
@@ -388,11 +378,6 @@ func (m *Manager) HandleOpen(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.Chann
 			fmt.Sprintf("handshake failed: %v", err),
 			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED,
 		)
-	}
-
-	var rekeyKey *mlkem.DecapsulationKey1024
-	if m.encryptionMode != leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC {
-		rekeyKey = m.compositeKey.MlkemDecapsulationKey
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -443,7 +428,8 @@ func (m *Manager) HandleOpen(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.Chann
 		stopSends:             stopSends,
 		reassembly:            newReassembler(reassembledMax, m.maxIncompleteChunked),
 		lastRekeyAt:           time.Now(),
-		rekeyDecapsulationKey: rekeyKey,
+		encryptionMode:        m.encryptionMode,
+		rekeyDecapsulationKey: m.compositeKey.MlkemDecapsulationKey,
 	}
 	sess.sender.streams = &sess.streams
 	m.sessions[req.GetChannelId()] = sess
@@ -631,12 +617,15 @@ func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
 // request can be rejected by rate policy. An accepted request rotates receive
 // before the Ack and rotates send under the same frame permit as the Ack.
 func (sess *channelSession) handleRekeyRequest(requestID uint64, req *leapmuxv1.RekeyRequest) bool {
-	initiatorPub := req.GetDhPub()
-	if len(initiatorPub) != noiseutil.EphemeralPublicKeySize {
-		slog.Error("rekey request missing valid ephemeral key, closing channel",
+	if sess.encryptionMode != leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM {
+		return false
+	}
+	initiatorPub, err := noiseutil.ParseP521PublicKey(req.GetDhPub())
+	if err != nil {
+		slog.Error("invalid rekey public point",
 			"channel_id", sess.ChannelID,
 			"correlation_id", requestID,
-			"dh_pub_len", len(initiatorPub),
+			"error", err,
 		)
 		return false
 	}
@@ -681,7 +670,7 @@ func (sess *channelSession) handleRekeyRequest(requestID uint64, req *leapmuxv1.
 	defer noiseutil.Zero(pqSecret)
 
 	// Generate the responder's fresh ephemeral and complete the DH agreement.
-	ephemeralSeed, err := noiseutil.GenerateEphemeralX25519Seed()
+	ephemeralKey, err := noiseutil.GenerateEphemeralP521Key()
 	if err != nil {
 		slog.Error("rekey ephemeral generation failed; closing channel",
 			"channel_id", sess.ChannelID,
@@ -690,27 +679,13 @@ func (sess *channelSession) handleRekeyRequest(requestID uint64, req *leapmuxv1.
 		)
 		return false
 	}
-	responderPub, pubErr := noiseutil.X25519PublicFromSeed(ephemeralSeed)
-	if pubErr != nil {
-		slog.Error("rekey ephemeral pubkey derivation failed; closing channel",
-			"channel_id", sess.ChannelID,
-			"correlation_id", requestID,
-			"error", pubErr,
-		)
-		noiseutil.Zero(ephemeralSeed)
-		return false
-	}
+	responderPub := ephemeralKey.PublicKey().Bytes()
 
 	dhSecret, pq, dhErr := noiseutil.DeriveRekeySecrets(noiseutil.RekeyMaterial{
-		LocalEphemeralPriv: ephemeralSeed,
+		LocalEphemeralPriv: ephemeralKey,
 		PeerEphemeralPub:   initiatorPub,
 		PQSharedSecret:     pqSecret,
 	})
-	// DeriveRekeySecrets has consumed the ephemeral seed into the DH; wipe it
-	// now so the fresh secret does not linger in memory past the agreement.
-	// This is a real wipe: the seed is a caller-owned []byte, not an opaque
-	// *ecdh.PrivateKey whose internal copy crypto/ecdh gives no way to zero.
-	noiseutil.Zero(ephemeralSeed)
 	if dhErr != nil {
 		slog.Error("rekey DH derivation failed; closing channel",
 			"channel_id", sess.ChannelID,

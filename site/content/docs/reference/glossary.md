@@ -115,7 +115,7 @@ A per-agent setting that controls when the agent asks for approval before acting
 
 ### Post-quantum encryption
 
-The default E2EE mode (`post-quantum`), which uses a hybrid handshake combining classical and post-quantum cryptography so channels remain protected even if one family is later broken. The alternative `classic` mode omits post-quantum forward secrecy while still verifying the Worker's registered identity. Configure the mode on a Worker with `--encryption-mode`. See [Cryptography & Key Architecture](/docs/admin/cryptography/).
+The E2EE mode `post-quantum` uses signed hybrid Noise with P-521, ML-KEM-1024, and SLH-DSA-SHAKE-256f. Configure the mode on a Worker with `--encryption-mode`. See [Cryptography & Key Architecture](/docs/admin/cryptography/).
 
 ### Presence
 
@@ -198,7 +198,7 @@ A rectangular pane in a workspace's recursive tiling layout. A **leaf** tile sho
 
 The key-pinning model used in two separate layers of LeapMux:
 
-- **Worker `Noise_NK` TOFU:** On first encrypted connection to a Worker, each client stores that Worker's static public key and rejects any later handshake presenting a different key (**"Worker public key changed"** with 4-word fingerprints in the browser; hard abort in the CLI and Desktop tunnels).
+- **Worker `Noise_NK` pinning.** A client automatically stores the full public bundle after its first successful proof. Compare a changed key and its SHA-256 digest with the Worker console.
 - **OpenSSH host-key TOFU (SSH hosts):** On first SSH contact, the gateway Worker prompts **Verify SSH host key** with the remote server's `SHA256:` fingerprint before recording it in `known_hosts`, and refuses changed keys (**"SSH host key changed"**) until you verify out of band and clear the old entry on the gateway with `ssh-keygen -R`.
 
 See [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning) and [Security & Authentication](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).

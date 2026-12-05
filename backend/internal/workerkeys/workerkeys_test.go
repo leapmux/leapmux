@@ -1,6 +1,9 @@
 package workerkeys_test
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,10 +28,10 @@ func TestOf(t *testing.T) {
 
 	slhdsa, err := ck.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	assert.Equal(t, ck.X25519Public, keys.GetX25519())
+	assert.Equal(t, ck.P521Public, keys.GetP521())
 	assert.Equal(t, ck.MlkemPublicKeyBytes(), keys.GetMlkem())
 	assert.Equal(t, slhdsa, keys.GetSlhdsa())
-	assert.Len(t, keys.GetX25519(), contracts.X25519PublicKeySize)
+	assert.Len(t, keys.GetP521(), contracts.P521PublicKeySize)
 	assert.Len(t, keys.GetMlkem(), contracts.MlkemPublicKeySize)
 	assert.Len(t, keys.GetSlhdsa(), contracts.SlhdsaPublicKeySize)
 }
@@ -91,7 +94,7 @@ func TestValidate(t *testing.T) {
 		keys *leapmuxv1.WorkerPublicKeys
 		want string
 	}{
-		"a short x25519 key": {clone(func(k *leapmuxv1.WorkerPublicKeys) { k.X25519 = k.X25519[:31] }), "x25519"},
+		"a short p521 key":   {clone(func(k *leapmuxv1.WorkerPublicKeys) { k.P521 = k.P521[:len(k.P521)-1] }), "P-521"},
 		"a short mlkem key":  {clone(func(k *leapmuxv1.WorkerPublicKeys) { k.Mlkem = k.Mlkem[:1567] }), "mlkem"},
 		"a short slhdsa key": {clone(func(k *leapmuxv1.WorkerPublicKeys) { k.Slhdsa = k.Slhdsa[:63] }), "slhdsa"},
 	} {
@@ -115,7 +118,7 @@ func TestEqual(t *testing.T) {
 	assert.True(t, workerkeys.Equal(nil, nil),
 		"the comparison is field-by-field on getters, so two empty sets are equal; Validate is what refuses an empty set")
 	assert.False(t, workerkeys.Equal(a, &leapmuxv1.WorkerPublicKeys{
-		X25519: a.GetX25519(), Mlkem: a.GetMlkem(), Slhdsa: a.GetSlhdsa()[:63],
+		P521: a.GetP521(), Mlkem: a.GetMlkem(), Slhdsa: a.GetSlhdsa()[:63],
 	}), "a truncated slhdsa key is not equal")
 
 	// The key set is the three keys; an unknown field is not part of it.
@@ -130,8 +133,11 @@ func TestFingerprint(t *testing.T) {
 	t.Parallel()
 
 	keys := workerkeystest.Keys(workerkeystest.SeededWorkerFill)
+	bundle := bytes.Join([][]byte{keys.GetP521(), keys.GetMlkem(), keys.GetSlhdsa()}, nil)
+	digest := sha256.Sum256(bundle)
+	assert.Equal(t, hex.EncodeToString(digest[:]), workerkeys.Fingerprint(keys))
 	assert.Equal(t,
-		noise.CompositeKeyFingerprint(keys.GetX25519(), keys.GetMlkem(), keys.GetSlhdsa()),
+		noise.CompositeKeyFingerprint(keys.GetP521(), keys.GetMlkem(), keys.GetSlhdsa()),
 		workerkeys.Fingerprint(keys))
 	assert.Equal(t, workerkeys.Fingerprint(keys), workerkeys.Fingerprint(workerkeystest.Keys(workerkeystest.SeededWorkerFill)))
 	assert.NotEqual(t, workerkeys.Fingerprint(keys), workerkeys.Fingerprint(workerkeystest.Keys(0x43)))

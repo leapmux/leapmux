@@ -51,12 +51,12 @@ Traffic analysis (message timing, sizes, and active Worker mappings) remains vis
 
 Each Worker generates a persistent composite static keypair at registration, and the Hub pins the public keys permanently to that Worker ID. Clients also verify Worker identity with **trust on first use (TOFU)** pinning:
 
-- **First contact:** after the channel opens and answers an encrypted liveness ping, the client records the Worker's public key. Compare its 4-word fingerprint out of band with `key_fingerprint` in the Worker's startup log when possible.
-- **Mismatch:** browsers halt and display **Worker public key changed** (with **Expected** and **Actual** 4-word fingerprints); non-browser clients (`leapmux` CLI and cross-worker channels) abort immediately. Desktop tunnels reuse the account's browser pin and stop before dialing on mismatch.
+- **First contact.** The client pins the Worker automatically after the signature and encrypted Ping succeed.
+- **Mismatch.** The browser shows the expected and announced full keys and SHA-256 digests. Compare the announced values with the Worker console before approving the change. Desktop tunnels keep the key admitted at Create and stop if the announcement changes.
 
-{{< screenshot src="worker-key-mismatch" alt="LeapMux Worker public key changed dialog showing the Worker ID, Expected and Actual four-word fingerprints, and Reject and Accept buttons" caption="Clients compare the Expected pinned fingerprint against the Actual presented fingerprint before allowing a channel to open." >}}
+{{< screenshot src="worker-key-mismatch" alt="Worker public key changed dialog showing the expected and announced full public keys and SHA-256 digests" caption="Compare the announced key and digest with the Worker console before accepting." >}}
 
-A Worker never changes keys on the same Worker ID — always reject an unexpected mismatch and verify out of band. For pin stores, fingerprint verification, and tunnel key trust, see [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning) and [Cryptography & Key Architecture](/docs/admin/cryptography/#pinning-verification-and-audit).
+See [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning) for host-local export and the verification steps.
 
 ## SSH hosts and gateways
 
@@ -64,7 +64,7 @@ When you attach a remote machine over SSH, an online SSH-capable **gateway Worke
 
 ### Two independent TOFU checks
 
-Every SSH-hosted Worker passes two separate trust-on-first-use checks with different verifiers, fingerprint formats, and trust stores:
+Every SSH-hosted Worker passes two independent identity checks with separate verifiers and trust stores:
 
 ```mermaid
 sequenceDiagram
@@ -85,7 +85,7 @@ sequenceDiagram
   end
   GW->>RW: Probe, provision binary, start SSH bridge and remote Worker
   RW->>H: Register static keys through SSH bridge
-  Note over FE,RW: Layer 2 - Worker Noise_NK TOFU (4-word fingerprint)
+  Note over FE,RW: Layer 2 - Worker TOFU pinning
   FE<<->>RW: Hybrid post-quantum Noise_NK handshake (pin on first contact)
 ```
 
@@ -93,9 +93,9 @@ sequenceDiagram
 | --- | --- | --- |
 | **Protects** | Gateway Worker ↔ remote `sshd` server identity | Browser / CLI ↔ remote Worker identity across the Hub |
 | **Verifier** | OpenSSH on the gateway Worker (or local CLI) | Browser, Desktop, CLI, or sibling Worker |
-| **Fingerprint format** | `SHA256:<base64>` | Four-word fingerprint (for example `amber-cedar-falcon-ridge`) |
+| **Fingerprint format** | `SHA256:<base64>` | Full public key and lowercase hexadecimal SHA-256 digest |
 | **Trust store** | OpenSSH `known_hosts` on the gateway (or `LEAPMUX_SSH_KNOWN_HOSTS`) | Browser IndexedDB `leapmux-trust`, CLI `pins.json`, or `cross_worker_pins.json` |
-| **First contact** | Explicit prompt (**Verify SSH host key**); pins the exact displayed fingerprint | Pinned automatically on first verified `Noise_NK` handshake |
+| **First contact** | Explicit prompt (**Verify SSH host key**); pins the exact displayed fingerprint | The client automatically pins the proved bundle |
 | **Changed key** | Refused (**SSH host key changed**, no bypass); remove on the gateway with `ssh-keygen -R` (`-f <file>` for custom `known_hosts`) after out-of-band verification | Halts (**Worker public key changed** in browser; hard abort in CLI) |
 
 The Layer 1 column describes OpenSSH's default `StrictHostKeyChecking` policy. A gateway `~/.ssh/config` that sets `accept-new`, `no`, or `off` for a host relaxes these checks for that host, as [Host-key verification and security](/docs/using/ssh-hosts/#host-key-verification-and-security) describes.
@@ -251,7 +251,7 @@ Offline revocations written by `leapmux recover` propagate on the Hub's next rev
 1. **Protect the Hub host and terminate TLS in front of it** — block `/metrics` at the proxy and configure `public_url`, `secure_cookies`, and `trusted_proxy_ranges` ([Reverse Proxy](/docs/admin/reverse-proxy/)).
 2. **Back up `encryption.key` and the database together as an encrypted pair** — see [Encryption & Data](/docs/admin/encryption-and-data/#backup-and-restore).
 3. **Treat Worker registration keys and `state.json` as secrets** — registration keys activate a Worker immediately; close the dialog when done.
-4. **Train users to verify 4-word fingerprints** and reject unexpected Worker key changes.
+4. **Train users to compare Worker public keys and SHA-256 digests** against the Worker console.
 5. **Revoke compromised credentials promptly** via `leapmux admin session`, `api-token`, `delegation-token`, and `worker deregister`.
 
 {{< callout type="info" >}}

@@ -666,6 +666,9 @@ func IntExtraFlag(name, koanfKey, category, usage string, def int) ExtraFlagDef 
 }
 
 // LoadOptions parameterizes differences between hub and solo/dev mode config loading.
+// EnvironmentPrefix selects Hub settings from the process environment.
+const EnvironmentPrefix = "LEAPMUX_HUB_"
+
 type LoadOptions struct {
 	DefaultListen     string         // default TCP listen address (hub: ":4327", solo: "127.0.0.1:4327")
 	DefaultConfigDir  string         // for data_dir resolution (e.g. "~/.config/leapmux/solo")
@@ -673,6 +676,7 @@ type LoadOptions struct {
 	CLIFlags          []string       // if non-nil, only register these flags (solo exposes a subset)
 	ExtraFlags        []ExtraFlagDef // additional flags not in the hub's allFlags list
 	SoloMode          bool           // set on resulting Config
+	Environment       *internalconfig.EnvironmentInput
 }
 
 // Load parses hub configuration from defaults, config file, env vars, and CLI flags.
@@ -856,7 +860,7 @@ func (f *Flags) Load(fs *pflag.FlagSet) (*Config, error) {
 	// LEAPMUX_HUB_LISTEN is the comma-delimited form of the repeatable flag.
 	envListKeys := map[string]bool{"listen": true}
 
-	if err := internalconfig.Load(k, f.defaults, configPath, "LEAPMUX_HUB_", envListKeys, fp); err != nil {
+	if err := internalconfig.Load(k, f.defaults, configPath, EnvironmentPrefix, envListKeys, fp, opts.Environment); err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 

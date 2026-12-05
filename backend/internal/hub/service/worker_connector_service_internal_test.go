@@ -336,7 +336,7 @@ func TestValidateWorkerHello(t *testing.T) {
 			EncryptionMode: mode,
 		}}}
 	}
-	classic := leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC
+	classic := leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
 	pq := leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
 
 	for name, msg := range map[string]*leapmuxv1.ConnectRequest{
@@ -383,11 +383,11 @@ func TestValidateWorkerHello(t *testing.T) {
 		"classic with slhdsa but no mlkem": {
 			msg: hello(classic, func(k *leapmuxv1.WorkerPublicKeys) { k.Mlkem = nil }), key: "mlkem",
 		},
-		"a short x25519": {
-			msg: hello(classic, func(k *leapmuxv1.WorkerPublicKeys) { k.X25519 = k.X25519[:31] }), key: "x25519",
+		"a short p521": {
+			msg: hello(classic, func(k *leapmuxv1.WorkerPublicKeys) { k.P521 = k.P521[:len(k.P521)-1] }), key: "P-521",
 		},
-		"a long x25519": {
-			msg: hello(classic, func(k *leapmuxv1.WorkerPublicKeys) { k.X25519 = append(k.X25519, 0) }), key: "x25519",
+		"a long p521": {
+			msg: hello(classic, func(k *leapmuxv1.WorkerPublicKeys) { k.P521 = append(k.P521, 0) }), key: "P-521",
 		},
 		"a short mlkem": {
 			msg: hello(pq, func(k *leapmuxv1.WorkerPublicKeys) { k.Mlkem = k.Mlkem[:100] }), key: "mlkem",

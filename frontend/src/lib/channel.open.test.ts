@@ -1,8 +1,7 @@
-import type { ChannelSocket, ChannelTransport, WorkerKeyBundle } from './channel'
+import type { ChannelTransport } from './channel'
 import type { KeyPinDecision } from './keyPinStore'
-import type { HandshakeState, Session } from './noise'
 import type { HybridHandshakeState } from './noise-hybrid'
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { fromBinary } from '@bufbuild/protobuf'
 import { IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -12,15 +11,13 @@ import {
   MAX_CONFIGURABLE_MESSAGE_SIZE,
 } from '~/generated/contracts/wire'
 import {
-  ChannelMessageFlags,
   EncryptionMode,
   InnerMessageSchema,
-  InnerRpcResponseSchema,
 } from '~/generated/proto/leapmux/v1/channel_pb'
 import { WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
 import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { deferred, settle } from '~/test-support/async'
-import { blankClassicHandshakeState, blankHybridHandshakeState, createTestSession } from '~/test-support/channelSessionDoubles'
+import { blankHybridHandshakeState } from '~/test-support/channelSessionDoubles'
 import { seedKeyPin, testKeyPinHex, testWorkerKeyBundle } from '~/test-support/keyPins'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import * as browserStorage from './browserStorage'
@@ -35,7 +32,6 @@ import {
   clearAllKeyPins,
   createMockTransport,
   decodeWireMessage,
-  encodeWireMessage,
   makeCountingTransport,
   makeIdentityCipherManager,
   mockHandshake1,
@@ -50,7 +46,6 @@ import {
   waitForPendingChannel,
 } from './channel.test-support'
 import { frameAssociatedData } from './channelFraming'
-import { keyFingerprintHex } from './fingerprint'
 import { KeyPinMissingReviewError, KeyPinPresentFirstContactError, KeyPinRejectedError, KeyPinStore } from './keyPinStore'
 import { maxReassembledMessageSize } from './reassembler'
 import { procedureOf } from './rpcProcedure'
@@ -69,6 +64,35 @@ describe('ChannelManager openChannel', () => {
     expect(channelId).toBeTruthy()
     expect(h.mgr.isOpen(channelId)).toBe(true)
     expect(channelInternals(h.mgr, channelId).workerId).toBe('w1')
+  })
+
+  it.each([0, 100])('refuses unsupported encryption mode %i before resolving trust', async (mode) => {
+    const workerId = 'unsupported-mode'
+    const params = await h.transport.getWorkerHandshakeParams(workerId)
+    vi.spyOn(h.transport, 'getWorkerHandshakeParams').mockResolvedValue({
+      ...params,
+      encryptionMode: mode as EncryptionMode,
+    })
+    const pins = acceptingKeyPins()
+    const resolve = vi.spyOn(pins, 'resolve')
+    const handshake1 = vi.fn(() => {
+      throw new Error('handshake must not start')
+    })
+    const open = vi.spyOn(h.transport, 'openChannel')
+    const manager = newTestChannelManager(h.transport, {
+      keyPins: pins,
+      session: { handshake1, handshake2: mockHandshake2 },
+    })
+
+    try {
+      await expect(manager.openChannel(workerId)).rejects.toThrow(/encryption mode/i)
+      expect(resolve).not.toHaveBeenCalled()
+      expect(handshake1).not.toHaveBeenCalled()
+      expect(open).not.toHaveBeenCalled()
+    }
+    finally {
+      manager.closeAll()
+    }
   })
 
   it('reports an early open failure while the fixture waits for a socket', async () => {
@@ -294,7 +318,7 @@ describe('ChannelManager openChannel', () => {
       }
       expect(manager.isOpen(frame.channelId)).toBe(false)
       expect(manager.hasOpenChannel(workerId)).toBe(false)
-      expect(close).toHaveBeenCalledExactlyOnceWith(frame.channelId)
+      await vi.waitFor(() => expect(close).toHaveBeenCalledExactlyOnceWith(frame.channelId))
       expect(invalidation).not.toHaveBeenCalled()
       expect(await readKeyPinState({ accountId: ownerAccount })).toEqual(before)
       expect(await readKeyPinState({ accountId: successorAccount })).toEqual({ pins: {}, removalRevision: 0 })
@@ -843,99 +867,6 @@ describe('ChannelManager openChannel', () => {
   })
 })
 
-describe('ChannelManager encryption modes', () => {
-  const h = new ChannelManagerTestHarness()
-
-  it('should open a channel with classic encryption (X25519 and static ML-KEM)', async () => {
-    // Create a transport that returns CLASSIC mode.
-    const classicWs = new MockWebSocket()
-    const classicSessions = new Map<string, { initiator: Session, responder: Session }>()
-
-    const classicTransport: ChannelTransport = {
-      async getWorkerHandshakeParams(_workerId: string): Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }> {
-        return {
-          keys: testWorkerKeyBundle(),
-          encryptionMode: EncryptionMode.CLASSIC,
-        }
-      },
-      async openChannel(_workerId: string, _handshakePayload: Uint8Array) {
-        const channelId = `ch-classic-${Math.random().toString(36).slice(2, 8)}`
-        const pair = createTestSession()
-        classicSessions.set(channelId, pair)
-        return {
-          channelId,
-          handshakePayload: new Uint8Array(48),
-          userId: 'hub-authenticated-user',
-          maxMessageSize: DEFAULT_MAX_MESSAGE_SIZE,
-        }
-      },
-      async closeChannel(_channelId: string) {},
-      createWebSocket(): ChannelSocket {
-        return classicWs
-      },
-    }
-
-    // Mock classic handshake functions.
-    function mockClassicHS1(_workerId: string, _keys: unknown) {
-      return {
-        handshakeState: blankClassicHandshakeState(),
-        message1: new Uint8Array(1632),
-      }
-    }
-
-    function mockClassicHS2(_state: HandshakeState, _message2: Uint8Array) {
-      const entries = [
-        ...classicSessions.entries(),
-      ]
-      const lastEntry = entries.at(-1)
-      if (!lastEntry)
-        throw new Error('No session registered')
-      return lastEntry[1].initiator
-    }
-
-    const classicMgr = newTestChannelManager(classicTransport, {
-      session: {
-        classicHandshake1: mockClassicHS1,
-        classicHandshake2: mockClassicHS2,
-      },
-      keyPins: acceptingKeyPins(),
-    })
-
-    const openPromise = classicMgr.openChannel('w-classic')
-    await h.settle()
-    await classicWs.waitForOpenListener()
-    classicWs.simulateOpen()
-    await h.settle()
-    await h.simulatePingAccept(classicWs, classicSessions)
-
-    const channelId = await openPromise
-    const pair = classicSessions.get(channelId)!
-    expect(classicMgr.isOpen(channelId)).toBe(true)
-
-    // Verify a call works through the encrypted channel.
-    const callPromise = classicMgr.call(channelId, 'TestMethod', new Uint8Array([1, 2]))
-
-    const resp = create(InnerRpcResponseSchema, {
-      result: {
-        case: 'payload',
-        value: new Uint8Array([3, 4]),
-      },
-    })
-    const respEnv = create(InnerMessageSchema, {
-      kind: { case: 'response', value: resp },
-    })
-    const respPt = toBinary(InnerMessageSchema, respEnv)
-    const respCt = pair.responder.send.encrypt(frameAssociatedData(channelId, 2n, ChannelMessageFlags.UNSPECIFIED), respPt)
-    // The open's session-verifying Ping consumed correlation id 1.
-    classicWs.simulateMessage(encodeWireMessage(channelId, respCt, { id: 2 }))
-
-    const result = await callPromise
-    expect(result).toEqual(new Uint8Array([3, 4]))
-
-    classicMgr.closeAll()
-  })
-})
-
 function makeOpenTransport(userId?: () => string) {
   const socket = deferred<AutoOpenMockWebSocket>()
   const transport = makeCountingTransport(() => {
@@ -1247,7 +1178,7 @@ describe('ChannelManager key pinning across concurrent opens', () => {
     const transport = makeCountingTransport(onCreateWs)
     transport.getWorkerHandshakeParams = vi.fn().mockImplementation(async (workerId: string) => ({
       keys: testWorkerKeyBundle(keyByWorker.get(workerId)!),
-      encryptionMode: EncryptionMode.CLASSIC,
+      encryptionMode: EncryptionMode.POST_QUANTUM,
     }))
     return transport
   }
@@ -1381,7 +1312,7 @@ describe('ChannelManager openChannelForKeyReview', () => {
     })
     const params = (byte: number) => ({
       keys: testWorkerKeyBundle(byte),
-      encryptionMode: EncryptionMode.CLASSIC,
+      encryptionMode: EncryptionMode.POST_QUANTUM,
     })
     return {
       cm,
@@ -1438,8 +1369,8 @@ describe('ChannelManager openChannelForKeyReview', () => {
       expect(h.confirmKeyPin).toHaveBeenNthCalledWith(
         2,
         'worker',
-        keyFingerprintHex(oldKey),
-        keyFingerprintHex(verified),
+        oldKey,
+        verified,
         expect.any(AbortSignal),
       )
       expect((await readKeyPinState()).pins.worker?.publicKeyHex).toBe(verified)

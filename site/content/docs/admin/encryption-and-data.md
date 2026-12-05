@@ -33,7 +33,7 @@ An observing Hub cannot read agent transcripts, tool calls, terminal output, or 
 
 - On startup, the browser runs best-effort cleanup removing cached entries last used at least 7 days earlier (no guaranteed deletion deadline).
 - The rendered-message cache is not scoped to one account and is not cleared on sign-out — clear browser site data on shared devices when immediate removal is required.
-- Separately, the browser keeps per-account Worker trust pins in its own IndexedDB store (`leapmux-trust`), retained for 1 year and refreshed on use. See [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning).
+- Separately, the browser keeps per-account Worker trust pins in its own IndexedDB store (`leapmux-trust`), retained until explicitly removed. See [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning).
 
 ## The encryption key file (`encryption.key`)
 
