@@ -144,7 +144,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [alloc-no-stdlib 3.0.0 (BSD-3-Clause)](#alloc-no-stdlib-300-bsd-3-clause)
 - [alloc-stdlib 0.3.0 (BSD-3-Clause)](#alloc-stdlib-030-bsd-3-clause)
 - [android_system_properties 0.1.6 (MIT OR Apache-2.0)](#android_system_properties-016-mit-or-apache-20)
-- [anyhow 1.0.104 (MIT OR Apache-2.0)](#anyhow-10104-mit-or-apache-20)
+- [anyhow 1.0.105 (MIT OR Apache-2.0)](#anyhow-10105-mit-or-apache-20)
 - [arboard 3.7.0 (MIT OR Apache-2.0)](#arboard-370-mit-or-apache-20)
 - [async-broadcast 0.7.2 (MIT OR Apache-2.0)](#async-broadcast-072-mit-or-apache-20)
 - [async-channel 2.5.0 (Apache-2.0 OR MIT)](#async-channel-250-apache-20-or-mit)
@@ -187,7 +187,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [cargo_metadata 0.19.2 (MIT)](#cargo_metadata-0192-mit)
 - [cargo_toml 1.0.1 (Apache-2.0 OR MIT)](#cargo_toml-101-apache-20-or-mit)
 - [cargo-platform 0.1.9 (MIT OR Apache-2.0)](#cargo-platform-019-mit-or-apache-20)
-- [cc 1.11.2 (MIT OR Apache-2.0)](#cc-1112-mit-or-apache-20)
+- [cc 1.12.0 (MIT OR Apache-2.0)](#cc-1120-mit-or-apache-20)
 - [cesu8 1.1.0 (Apache-2.0/MIT)](#cesu8-110-apache-20mit)
 - [cfb 0.14.0 (MIT)](#cfb-0140-mit)
 - [cfg_aliases 0.2.2 (MIT)](#cfg_aliases-022-mit)
@@ -199,14 +199,14 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [combine 4.6.9 (MIT)](#combine-469-mit)
 - [concurrent-queue 2.5.0 (Apache-2.0 OR MIT)](#concurrent-queue-250-apache-20-or-mit)
 - [const-oid 0.10.3 (Apache-2.0 OR MIT)](#const-oid-0103-apache-20-or-mit)
-- [cookie 0.18.2 (MIT OR Apache-2.0)](#cookie-0182-mit-or-apache-20)
+- [cookie 0.18.3 (MIT OR Apache-2.0)](#cookie-0183-mit-or-apache-20)
 - [core-foundation 0.10.1 (MIT OR Apache-2.0)](#core-foundation-0101-mit-or-apache-20)
 - [core-foundation-sys 0.8.7 (MIT OR Apache-2.0)](#core-foundation-sys-087-mit-or-apache-20)
 - [core-graphics 0.25.0 (MIT OR Apache-2.0)](#core-graphics-0250-mit-or-apache-20)
 - [core-graphics-types 0.2.0 (MIT OR Apache-2.0)](#core-graphics-types-020-mit-or-apache-20)
 - [cpufeatures 0.2.17 (MIT OR Apache-2.0)](#cpufeatures-0217-mit-or-apache-20)
 - [cpufeatures 0.3.1 (MIT OR Apache-2.0)](#cpufeatures-031-mit-or-apache-20)
-- [crc32fast 1.5.5 (MIT OR Apache-2.0)](#crc32fast-155-mit-or-apache-20)
+- [crc32fast 1.5.6 (MIT OR Apache-2.0)](#crc32fast-156-mit-or-apache-20)
 - [crossbeam-channel 0.5.17 (MIT OR Apache-2.0)](#crossbeam-channel-0517-mit-or-apache-20)
 - [crossbeam-utils 0.8.23 (MIT OR Apache-2.0)](#crossbeam-utils-0823-mit-or-apache-20)
 - [crunchy 0.2.4 (MIT)](#crunchy-024-mit)
@@ -233,7 +233,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [dlopen2 0.8.2 (MIT)](#dlopen2-082-mit)
 - [dlopen2_derive 0.4.3 (MIT)](#dlopen2_derive-043-mit)
 - [dom_query 0.28.0 (MIT)](#dom_query-0280-mit)
-- [dom_query 0.29.0 (MIT)](#dom_query-0290-mit)
+- [dom_query 0.30.0 (MIT)](#dom_query-0300-mit)
 - [downcast-rs 1.2.1 (MIT/Apache-2.0)](#downcast-rs-121-mitapache-20)
 - [dpi 0.1.2 (Apache-2.0 AND MIT)](#dpi-012-apache-20-and-mit)
 - [dtoa 1.0.11 (MIT OR Apache-2.0)](#dtoa-1011-mit-or-apache-20)
@@ -256,7 +256,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [fax 0.2.7 (MIT)](#fax-027-mit)
 - [fdeflate 0.3.7 (MIT OR Apache-2.0)](#fdeflate-037-mit-or-apache-20)
 - [field-offset 0.3.6 (MIT OR Apache-2.0)](#field-offset-036-mit-or-apache-20)
-- [find-msvc-tools 0.1.15 (MIT OR Apache-2.0)](#find-msvc-tools-0115-mit-or-apache-20)
+- [find-msvc-tools 0.1.16 (MIT OR Apache-2.0)](#find-msvc-tools-0116-mit-or-apache-20)
 - [fixedbitset 0.5.9 (MIT OR Apache-2.0)](#fixedbitset-059-mit-or-apache-20)
 - [flate2 1.1.11 (MIT OR Apache-2.0)](#flate2-1111-mit-or-apache-20)
 - [fnv 1.0.7 (Apache-2.0 / MIT)](#fnv-107-apache-20--mit)
@@ -265,7 +265,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [foreign-types 0.5.0 (MIT/Apache-2.0)](#foreign-types-050-mitapache-20)
 - [foreign-types-macros 0.2.4 (MIT/Apache-2.0)](#foreign-types-macros-024-mitapache-20)
 - [foreign-types-shared 0.3.1 (MIT/Apache-2.0)](#foreign-types-shared-031-mitapache-20)
-- [form_urlencoded 1.2.2 (MIT OR Apache-2.0)](#form_urlencoded-122-mit-or-apache-20)
+- [form_urlencoded 1.2.3 (MIT OR Apache-2.0)](#form_urlencoded-123-mit-or-apache-20)
 - [futures-channel 0.3.34 (MIT OR Apache-2.0)](#futures-channel-0334-mit-or-apache-20)
 - [futures-core 0.3.34 (MIT OR Apache-2.0)](#futures-core-0334-mit-or-apache-20)
 - [futures-executor 0.3.34 (MIT OR Apache-2.0)](#futures-executor-0334-mit-or-apache-20)
@@ -299,7 +299,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [half 2.7.1 (MIT OR Apache-2.0)](#half-271-mit-or-apache-20)
 - [hashbrown 0.12.3 (MIT OR Apache-2.0)](#hashbrown-0123-mit-or-apache-20)
 - [hashbrown 0.15.5 (MIT OR Apache-2.0)](#hashbrown-0155-mit-or-apache-20)
-- [hashbrown 0.17.1 (MIT OR Apache-2.0)](#hashbrown-0171-mit-or-apache-20)
+- [hashbrown 0.17.2 (MIT OR Apache-2.0)](#hashbrown-0172-mit-or-apache-20)
 - [heck 0.4.1 (MIT OR Apache-2.0)](#heck-041-mit-or-apache-20)
 - [heck 0.5.0 (MIT OR Apache-2.0)](#heck-050-mit-or-apache-20)
 - [hermit-abi 0.5.3 (MIT OR Apache-2.0)](#hermit-abi-053-mit-or-apache-20)
@@ -311,7 +311,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [http-body-util 0.1.5 (MIT)](#http-body-util-015-mit)
 - [httparse 1.10.1 (MIT OR Apache-2.0)](#httparse-1101-mit-or-apache-20)
 - [hybrid-array 0.4.15 (MIT OR Apache-2.0)](#hybrid-array-0415-mit-or-apache-20)
-- [hyper 1.12.0 (MIT)](#hyper-1120-mit)
+- [hyper 1.13.0 (MIT)](#hyper-1130-mit)
 - [hyper-util 0.1.21 (MIT)](#hyper-util-0121-mit)
 - [iana-time-zone 0.1.65 (MIT OR Apache-2.0)](#iana-time-zone-0165-mit-or-apache-20)
 - [iana-time-zone-haiku 0.1.2 (MIT OR Apache-2.0)](#iana-time-zone-haiku-012-mit-or-apache-20)
@@ -502,7 +502,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [simd-adler32 0.3.10 (MIT)](#simd-adler32-0310-mit)
 - [siphasher 1.0.4 (MIT OR Apache-2.0)](#siphasher-104-mit-or-apache-20)
 - [slab 0.4.12 (MIT)](#slab-0412-mit)
-- [smallvec 1.16.5 (MIT OR Apache-2.0)](#smallvec-1165-mit-or-apache-20)
+- [smallvec 1.16.6 (MIT OR Apache-2.0)](#smallvec-1166-mit-or-apache-20)
 - [smappservice-rs 0.1.3 (MIT)](#smappservice-rs-013-mit)
 - [socket2 0.6.5 (MIT OR Apache-2.0)](#socket2-065-mit-or-apache-20)
 - [softbuffer 0.4.8 (MIT OR Apache-2.0)](#softbuffer-048-mit-or-apache-20)
@@ -522,14 +522,14 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [sync_wrapper 1.0.2 (Apache-2.0)](#sync_wrapper-102-apache-20)
 - [synstructure 0.14.0 (MIT)](#synstructure-0140-mit)
 - [system-deps 6.2.2 (MIT OR Apache-2.0)](#system-deps-622-mit-or-apache-20)
-- [tao 0.37.2 (Apache-2.0)](#tao-0372-apache-20)
+- [tao 0.37.3 (Apache-2.0)](#tao-0373-apache-20)
 - [tao-macros 0.1.4 (MIT OR Apache-2.0)](#tao-macros-014-mit-or-apache-20)
 - [target-lexicon 0.12.16 (Apache-2.0 WITH LLVM-exception)](#target-lexicon-01216-apache-20-with-llvm-exception)
 - [tauri 2.12.7 (Apache-2.0 OR MIT)](#tauri-2127-apache-20-or-mit)
 - [tauri-build 2.7.6 (Apache-2.0 OR MIT)](#tauri-build-276-apache-20-or-mit)
 - [tauri-codegen 2.7.6 (Apache-2.0 OR MIT)](#tauri-codegen-276-apache-20-or-mit)
 - [tauri-macros 2.7.6 (Apache-2.0 OR MIT)](#tauri-macros-276-apache-20-or-mit)
-- [tauri-plugin 2.7.2 (Apache-2.0 OR MIT)](#tauri-plugin-272-apache-20-or-mit)
+- [tauri-plugin 2.7.4 (Apache-2.0 OR MIT)](#tauri-plugin-274-apache-20-or-mit)
 - [tauri-plugin-autostart 2.7.0 (Apache-2.0 OR MIT)](#tauri-plugin-autostart-270-apache-20-or-mit)
 - [tauri-plugin-clipboard-manager 2.5.0 (Apache-2.0 OR MIT)](#tauri-plugin-clipboard-manager-250-apache-20-or-mit)
 - [tauri-plugin-dialog 2.8.4 (Apache-2.0 OR MIT)](#tauri-plugin-dialog-284-apache-20-or-mit)
@@ -558,13 +558,13 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [tokio-macros 2.7.2 (MIT)](#tokio-macros-272-mit)
 - [tokio-util 0.7.20 (MIT)](#tokio-util-0720-mit)
 - [toml 0.8.2 (MIT OR Apache-2.0)](#toml-082-mit-or-apache-20)
-- [toml 1.2.1+spec-1.1.0 (MIT OR Apache-2.0)](#toml-121spec-110-mit-or-apache-20)
+- [toml 1.2.3+spec-1.1.0 (MIT OR Apache-2.0)](#toml-123spec-110-mit-or-apache-20)
 - [toml_datetime 0.6.3 (MIT OR Apache-2.0)](#toml_datetime-063-mit-or-apache-20)
 - [toml_datetime 1.1.3+spec-1.1.0 (MIT OR Apache-2.0)](#toml_datetime-113spec-110-mit-or-apache-20)
 - [toml_edit 0.19.15 (MIT OR Apache-2.0)](#toml_edit-01915-mit-or-apache-20)
 - [toml_edit 0.20.2 (MIT OR Apache-2.0)](#toml_edit-0202-mit-or-apache-20)
-- [toml_edit 0.25.19+spec-1.1.0 (MIT OR Apache-2.0)](#toml_edit-02519spec-110-mit-or-apache-20)
-- [toml_parser 1.1.5+spec-1.1.0 (MIT OR Apache-2.0)](#toml_parser-115spec-110-mit-or-apache-20)
+- [toml_edit 0.25.21+spec-1.1.0 (MIT OR Apache-2.0)](#toml_edit-02521spec-110-mit-or-apache-20)
+- [toml_parser 1.1.7+spec-1.1.0 (MIT OR Apache-2.0)](#toml_parser-117spec-110-mit-or-apache-20)
 - [toml_writer 1.2.0+spec-1.1.0 (MIT OR Apache-2.0)](#toml_writer-120spec-110-mit-or-apache-20)
 - [tower 0.5.3 (MIT)](#tower-053-mit)
 - [tower-http 0.6.11 (MIT)](#tower-http-0611-mit)
@@ -581,7 +581,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [uds_windows 1.2.1 (MIT)](#uds_windows-121-mit)
 - [unicode-ident 1.0.27 ((MIT OR Apache-2.0) AND Unicode-3.0)](#unicode-ident-1027-mit-or-apache-20-and-unicode-30)
 - [unicode-segmentation 1.13.3 (MIT OR Apache-2.0)](#unicode-segmentation-1133-mit-or-apache-20)
-- [url 2.5.8 (MIT OR Apache-2.0)](#url-258-mit-or-apache-20)
+- [url 2.5.9 (MIT OR Apache-2.0)](#url-259-mit-or-apache-20)
 - [urlpattern 0.6.0 (MIT)](#urlpattern-060-mit)
 - [utf_types 1.0.0 (Apache-2.0 OR MIT)](#utf_types-100-apache-20-or-mit)
 - [utf8_iter 1.1.0 (Apache-2.0 OR MIT)](#utf8_iter-110-apache-20-or-mit)
@@ -590,7 +590,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [version-compare 0.2.1 (MIT)](#version-compare-021-mit)
 - [vswhom 0.1.0 (MIT)](#vswhom-010-mit)
 - [vswhom-sys 0.1.3 (MIT)](#vswhom-sys-013-mit)
-- [walkdir 2.5.0 (Unlicense/MIT)](#walkdir-250-unlicensemit)
+- [walkdir 2.5.1 (Unlicense/MIT)](#walkdir-251-unlicensemit)
 - [want 0.3.2 (MIT)](#want-032-mit)
 - [wasi 0.11.1+wasi-snapshot-preview1 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)](#wasi-0111wasi-snapshot-preview1-apache-20-with-llvm-exception-or-apache-20-or-mit)
 - [wasip2 1.0.4+wasi-0.2.12 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)](#wasip2-104wasi-0212-apache-20-with-llvm-exception-or-apache-20-or-mit)
@@ -650,7 +650,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [wit-bindgen 0.57.1 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)](#wit-bindgen-0571-apache-20-with-llvm-exception-or-apache-20-or-mit)
 - [wl-clipboard-rs 0.9.5 (MIT OR Apache-2.0)](#wl-clipboard-rs-095-mit-or-apache-20)
 - [writeable 0.6.4 (Unicode-3.0)](#writeable-064-unicode-30)
-- [wry 0.57.2 (Apache-2.0 OR MIT)](#wry-0572-apache-20-or-mit)
+- [wry 0.57.4 (Apache-2.0 OR MIT)](#wry-0574-apache-20-or-mit)
 - [x11 2.21.0 (MIT)](#x11-2210-mit)
 - [x11-dl 2.21.0 (MIT)](#x11-dl-2210-mit)
 - [x11rb 0.13.2 (MIT OR Apache-2.0)](#x11rb-0132-mit-or-apache-20)
@@ -663,17 +663,17 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [zbus_macros 6.3.0 (MIT)](#zbus_macros-630-mit)
 - [zbus_names 4.3.5 (MIT)](#zbus_names-435-mit)
 - [zbus_utils 6.1.0 (MIT)](#zbus_utils-610-mit)
-- [zcheapstr 1.2.0 (MIT)](#zcheapstr-120-mit)
-- [zerocopy 0.8.63 (BSD-2-Clause OR Apache-2.0 OR MIT)](#zerocopy-0863-bsd-2-clause-or-apache-20-or-mit)
-- [zerocopy-derive 0.8.63 (BSD-2-Clause OR Apache-2.0 OR MIT)](#zerocopy-derive-0863-bsd-2-clause-or-apache-20-or-mit)
+- [zcheapstr 1.4.0 (MIT)](#zcheapstr-140-mit)
+- [zerocopy 0.8.66 (BSD-2-Clause OR Apache-2.0 OR MIT)](#zerocopy-0866-bsd-2-clause-or-apache-20-or-mit)
+- [zerocopy-derive 0.8.66 (BSD-2-Clause OR Apache-2.0 OR MIT)](#zerocopy-derive-0866-bsd-2-clause-or-apache-20-or-mit)
 - [zerofrom 0.1.8 (Unicode-3.0)](#zerofrom-018-unicode-30)
 - [zerofrom-derive 0.1.8 (Unicode-3.0)](#zerofrom-derive-018-unicode-30)
 - [zerotrie 0.2.5 (Unicode-3.0)](#zerotrie-025-unicode-30)
 - [zerovec 0.11.9 (Unicode-3.0)](#zerovec-0119-unicode-30)
 - [zerovec-derive 0.11.7 (Unicode-3.0)](#zerovec-derive-0117-unicode-30)
-- [zlib-rs 0.6.8 (Zlib)](#zlib-rs-068-zlib)
+- [zlib-rs 0.6.9 (Zlib)](#zlib-rs-069-zlib)
 - [zmij 1.0.23 (MIT)](#zmij-1023-mit)
-- [zruntime 0.2.3 (MIT)](#zruntime-023-mit)
+- [zruntime 0.2.4 (MIT)](#zruntime-024-mit)
 - [zune-core 0.5.3 (MIT OR Apache-2.0 OR Zlib)](#zune-core-053-mit-or-apache-20-or-zlib)
 - [zune-jpeg 0.5.15 (MIT OR Apache-2.0 OR Zlib)](#zune-jpeg-0515-mit-or-apache-20-or-zlib)
 - [zvariant 5.15.1 (MIT)](#zvariant-5151-mit)
@@ -715,13 +715,13 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [@xterm/addon-serialize 0.15.0-beta.333 (MIT)](#xtermaddon-serialize-0150-beta333-mit)
 - [@xterm/addon-webgl 0.20.0-beta.332 (MIT)](#xtermaddon-webgl-0200-beta332-mit)
 - [@xterm/xterm 6.1.0-beta.339 (MIT)](#xtermxterm-610-beta339-mit)
-- [altcha 3.6.0 (MIT)](#altcha-360-mit)
+- [altcha 3.7.0 (MIT)](#altcha-370-mit)
 - [dexie 4.4.7 (Apache-2.0)](#dexie-447-apache-20)
 - [diff 9.0.0 (BSD-3-Clause)](#diff-900-bsd-3-clause)
 - [fracturedjsonjs 5.1.0 (MIT)](#fracturedjsonjs-510-mit)
 - [fzstd 0.1.1 (MIT)](#fzstd-011-mit)
 - [lightningcss 1.33.0 (MPL-2.0)](#lightningcss-1330-mpl-20)
-- [lucide-solid 1.73.0 (ISC)](#lucide-solid-1730-isc)
+- [lucide-solid 1.82.0 (ISC)](#lucide-solid-1820-isc)
 - [pele 1.13.0 (MIT)](#pele-1130-mit)
 - [random-word-slugs 0.1.7 (MIT)](#random-word-slugs-017-mit)
 - [rehype-stringify 10.0.1 (MIT)](#rehype-stringify-1001-mit)
@@ -729,8 +729,8 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [remark-parse 11.0.0 (MIT)](#remark-parse-1100-mit)
 - [remark-rehype 11.1.2 (MIT)](#remark-rehype-1112-mit)
 - [seroval 1.8.2 (MIT)](#seroval-182-mit)
-- [solid-js 1.9.19 (MIT)](#solid-js-1919-mit)
-- [source-map-js 1.2.2 (BSD-3-Clause)](#source-map-js-122-bsd-3-clause)
+- [solid-js 1.9.20 (MIT)](#solid-js-1920-mit)
+- [source-map-js 1.2.4 (BSD-3-Clause)](#source-map-js-124-bsd-3-clause)
 - [tinykeys 4.0.1 (MIT)](#tinykeys-401-mit)
 - [unified 11.0.5 (MIT)](#unified-1105-mit)
 
@@ -12892,7 +12892,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### anyhow 1.0.104 (MIT OR Apache-2.0)
+### anyhow 1.0.105 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -20258,7 +20258,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### cc 1.11.2 (MIT OR Apache-2.0)
+### cc 1.12.0 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -22205,7 +22205,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### cookie 0.18.2 (MIT OR Apache-2.0)
+### cookie 0.18.3 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -23845,7 +23845,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### crc32fast 1.5.5 (MIT OR Apache-2.0)
+### crc32fast 1.5.6 (MIT OR Apache-2.0)
 
 ```
                                  Apache License
@@ -29186,7 +29186,7 @@ derived from the "nipper" project (https://github.com/importcjj/nipper),
 developed by Chen Jiaju, licensed under the MIT License and the Apache License 2.0 (dual licensed).
 ```
 
-### dom_query 0.29.0 (MIT)
+### dom_query 0.30.0 (MIT)
 
 ```
 MIT License
@@ -33175,7 +33175,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### find-msvc-tools 0.1.15 (MIT OR Apache-2.0)
+### find-msvc-tools 0.1.16 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -34843,7 +34843,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### form_urlencoded 1.2.2 (MIT OR Apache-2.0)
+### form_urlencoded 1.2.3 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -39204,7 +39204,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### hashbrown 0.17.1 (MIT OR Apache-2.0)
+### hashbrown 0.17.2 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -41591,7 +41591,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### hyper 1.12.0 (MIT)
+### hyper 1.13.0 (MIT)
 
 ```
 Copyright (c) 2014-2026 Sean McArthur
@@ -73076,7 +73076,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### smallvec 1.16.5 (MIT OR Apache-2.0)
+### smallvec 1.16.6 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -76443,7 +76443,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### tao 0.37.2 (Apache-2.0)
+### tao 0.37.3 (Apache-2.0)
 
 ```
 Apache License
@@ -77965,7 +77965,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### tauri-plugin 2.7.2 (Apache-2.0 OR MIT)
+### tauri-plugin 2.7.4 (Apache-2.0 OR MIT)
 
 ```
                               Apache License
@@ -83160,7 +83160,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### toml 1.2.1+spec-1.1.0 (MIT OR Apache-2.0)
+### toml 1.2.3+spec-1.1.0 (MIT OR Apache-2.0)
 
 ```
                                  Apache License
@@ -84306,7 +84306,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### toml_edit 0.25.19+spec-1.1.0 (MIT OR Apache-2.0)
+### toml_edit 0.25.21+spec-1.1.0 (MIT OR Apache-2.0)
 
 ```
                                  Apache License
@@ -84534,7 +84534,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### toml_parser 1.1.5+spec-1.1.0 (MIT OR Apache-2.0)
+### toml_parser 1.1.7+spec-1.1.0 (MIT OR Apache-2.0)
 
 ```
                                  Apache License
@@ -86453,7 +86453,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### url 2.5.8 (MIT OR Apache-2.0)
+### url 2.5.9 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -87720,7 +87720,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### walkdir 2.5.0 (Unlicense/MIT)
+### walkdir 2.5.1 (Unlicense/MIT)
 
 ```
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -98575,7 +98575,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### wry 0.57.2 (Apache-2.0 OR MIT)
+### wry 0.57.4 (Apache-2.0 OR MIT)
 
 ```
                               Apache License
@@ -99634,7 +99634,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### zcheapstr 1.2.0 (MIT)
+### zcheapstr 1.4.0 (MIT)
 
 ```
 Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
@@ -99664,7 +99664,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### zerocopy 0.8.63 (BSD-2-Clause OR Apache-2.0 OR MIT)
+### zerocopy 0.8.66 (BSD-2-Clause OR Apache-2.0 OR MIT)
 
 ```
                                  Apache License
@@ -99925,7 +99925,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### zerocopy-derive 0.8.63 (BSD-2-Clause OR Apache-2.0 OR MIT)
+### zerocopy-derive 0.8.66 (BSD-2-Clause OR Apache-2.0 OR MIT)
 
 ```
                                  Apache License
@@ -100441,7 +100441,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### zlib-rs 0.6.8 (Zlib)
+### zlib-rs 0.6.9 (Zlib)
 
 ```
 (C) 2024 Trifecta Tech Foundation 
@@ -100493,7 +100493,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### zruntime 0.2.3 (MIT)
+### zruntime 0.2.4 (MIT)
 
 ```
 Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
@@ -103187,7 +103187,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### altcha 3.6.0 (MIT)
+### altcha 3.7.0 (MIT)
 
 ```
 MIT License
@@ -103901,7 +103901,7 @@ This Source Code Form is "Incompatible With Secondary Licenses", as
 defined by the Mozilla Public License, v. 2.0.
 ```
 
-### lucide-solid 1.73.0 (ISC)
+### lucide-solid 1.82.0 (ISC)
 
 ```
 ISC License
@@ -104138,7 +104138,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### solid-js 1.9.19 (MIT)
+### solid-js 1.9.20 (MIT)
 
 ```
 MIT License
@@ -104164,7 +104164,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### source-map-js 1.2.2 (BSD-3-Clause)
+### source-map-js 1.2.4 (BSD-3-Clause)
 
 ```
 Copyright (c) 2009-2011, Mozilla Foundation and contributors

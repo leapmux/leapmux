@@ -1,14 +1,14 @@
 import type { Component } from 'solid-js'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
+import ArrowsFromAxisDashedHorizontal from 'lucide-solid/icons/arrows-from-axis-dashed-horizontal'
+import ArrowsToAxisDashedHorizontal from 'lucide-solid/icons/arrows-to-axis-dashed-horizontal'
 import Braces from 'lucide-solid/icons/braces'
 import Check from 'lucide-solid/icons/check'
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste'
 import Columns2 from 'lucide-solid/icons/columns-2'
 import Copy from 'lucide-solid/icons/copy'
-import FoldVertical from 'lucide-solid/icons/fold-vertical'
 import Quote from 'lucide-solid/icons/quote'
 import Rows2 from 'lucide-solid/icons/rows-2'
-import UnfoldVertical from 'lucide-solid/icons/unfold-vertical'
 import { selectionActionTitle } from '~/components/common/selectionDestination'
 
 /**
@@ -187,7 +187,7 @@ export function buildMessageActions(
       label: layout.expanded
         ? 'Collapse'
         : (layout.expandLabel || 'Expand'),
-      icon: layout.expanded ? FoldVertical : UnfoldVertical,
+      icon: layout.expanded ? ArrowsToAxisDashedHorizontal : ArrowsFromAxisDashedHorizontal,
       stopPropagation: true,
       run: layout.onToggleExpand,
     })

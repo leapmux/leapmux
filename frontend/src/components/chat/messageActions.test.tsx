@@ -1,4 +1,6 @@
 import type { ToolHeaderActionsCallerProps, ToolHeaderActionsLayoutProps } from './messageActions'
+import ArrowsFromAxisDashedHorizontal from 'lucide-solid/icons/arrows-from-axis-dashed-horizontal'
+import ArrowsToAxisDashedHorizontal from 'lucide-solid/icons/arrows-to-axis-dashed-horizontal'
 import { describe, expect, it, vi } from 'vitest'
 import { buildMessageActions, leadingActions, trailingActions } from './messageActions'
 
@@ -95,7 +97,7 @@ describe('buildMessageActions', () => {
     expect(actions.map(a => a.label)).toEqual(['Copied', 'Copied'])
   })
 
-  it('names the toggles by what they will do, not by the current state', () => {
+  it('uses the label and icon for the action each toggle performs', () => {
     const unified = buildMessageActions({}, {
       hasDiff: true,
       diffView: 'unified',
@@ -104,6 +106,7 @@ describe('buildMessageActions', () => {
       onToggleExpand: () => {},
     })
     expect(unified.map(a => a.label)).toEqual(['Switch to split view', 'Expand'])
+    expect(unified.find(a => a.id === 'expand')?.icon).toBe(ArrowsFromAxisDashedHorizontal)
 
     const split = buildMessageActions({}, {
       hasDiff: true,
@@ -113,6 +116,7 @@ describe('buildMessageActions', () => {
       onToggleExpand: () => {},
     })
     expect(split.map(a => a.label)).toEqual(['Switch to unified view', 'Collapse'])
+    expect(split.find(a => a.id === 'expand')?.icon).toBe(ArrowsToAxisDashedHorizontal)
   })
 
   it('uses the renderer expand label when the row supplies one', () => {
