@@ -1,6 +1,5 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [Parameter(Mandatory)][string]$Checkout,
     [Parameter(Mandatory)][string]$SkillPath,
     [Parameter(Mandatory)][string]$ChoicesPath
 )
@@ -11,38 +10,27 @@ if ($session -eq 0 -or -not [Environment]::UserInteractive) {
     exit 0
 }
 
-$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-$listener.Start()
-$port = $listener.LocalEndpoint.Port
-$listener.Stop()
-$previousArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+. (Join-Path $PSScriptRoot 'native_setup_uia.ps1')
+$choices = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($ChoicesPath))
+if (!$choices.Count) { throw 'The window driver needs at least one reviewed choice.' }
+$path = (Get-Item -LiteralPath $Executable).FullName
+$app = Start-Process -FilePath $path -PassThru
 try {
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
-    $app = Start-Process -FilePath $Executable -PassThru
-}
-finally {
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousArguments
-}
-try {
-    $deadline = [DateTime]::UtcNow.AddSeconds(60)
-    while (-not $app.HasExited -and [DateTime]::UtcNow -lt $deadline) {
-        $app.Refresh()
-        if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
-            Write-Output "Windows session $session displayed the packaged Desktop window for PID $($app.Id), handle $($app.MainWindowHandle)."
-            & node (Join-Path $PSScriptRoot 'native_setup_webview.mjs') $Checkout $port $SkillPath $ChoicesPath
-            if ($LASTEXITCODE -ne 0) { throw "Packaged WebView setup did not complete." }
-            $null = $app.CloseMainWindow()
-            $null = $app.WaitForExit(10000)
-            return
-        }
-        Start-Sleep -Milliseconds 100
+    # Keep the process handle for the whole drive, including cleanup.
+    $null = $app.Handle
+    if ($app.SessionId -ne $session -or $app.MainModule.FileName -ne $path) {
+        throw "The launched process does not match the packaged executable and session: $path, $session."
     }
-    throw "LeapMux Desktop did not open a window in interactive session $session"
+    Invoke-PackagedSkillSetup $app $SkillPath $choices
+    Write-Output "PACKAGED_GUI_APPLIED: PID $($app.Id), HWND $($app.MainWindowHandle), session $session installed the reviewed skill."
+    $null = $app.CloseMainWindow()
+    $null = $app.WaitForExit(10000)
 }
 finally {
-    if (-not $app.HasExited) {
-        $app.Kill($true)
-        if (-not $app.WaitForExit(10000)) { throw "The packaged Desktop process did not exit after the window check" }
+    if (!$app.HasExited) {
+        # The Go fixture owns this process tree through its Windows job.
+        $app.Kill()
+        if (!$app.WaitForExit(10000)) { throw 'The packaged window process did not exit.' }
     }
     $app.Dispose()
 }

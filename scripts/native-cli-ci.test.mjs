@@ -79,8 +79,17 @@ describe('runHostedSetup', () => {
     const commands = task.cmds.map(step => typeof step === 'string'
       ? step
       : step.cmd ?? '')
-    for (const testName of ['HostedDeveloperToolsSetup', 'NativeSetupBrowserSignIn', 'native_setup_page.test.mjs'])
+    for (const testName of ['HostedDeveloperToolsSetup', 'NativeSetupBrowserSignIn'])
       expect(commands.findIndex(command => command.includes(testName))).toBeGreaterThan(install)
+  })
+})
+
+describe('Windows packaged setup', () => {
+  it('keeps remote debugging out of the packaged window fixture', () => {
+    for (const file of ['native_setup_window.ps1', 'native_setup_uia.ps1']) {
+      const driver = readFileSync(new URL(`../desktop/go/testdata/${file}`, import.meta.url), 'utf8')
+      expect(driver).not.toMatch(/WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS|remote-debugging|connectOverCDP/u)
+    }
   })
 })
 

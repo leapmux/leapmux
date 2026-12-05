@@ -51,6 +51,16 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("Production package CLI %s, sidecar %s, OS account %s, home %s", cli, sidecar, account.Username, home)
 	if runtime.GOOS == "windows" {
+		t.Run("Windows accessibility control", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-MTA", "-File", filepath.Join("testdata", "native_setup_control.ps1"), t.TempDir())
+			trace := string(nativeWindowOutput(t, cmd))
+			if strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
+				t.Skip(strings.TrimSpace(trace))
+			}
+			require.Contains(t, trace, "CONTROL_WINDOW_APPLIED")
+		})
 		t.Run("standard account profile", func(t *testing.T) {
 			out := nativeOutput(t, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_standard_account.ps1"), "-Cli", cli)
 			t.Log(strings.TrimSpace(string(out)))
@@ -818,6 +828,9 @@ func inspectPackagedSidecar(t *testing.T, executable string) *pb.InspectSetupRes
 			t.Fatal("Solo did not verify its Worker identity")
 		}
 	}
+	unbound := call(&desktop.Request{RequestId: uuid.NewString(), Method: &desktop.Request_InspectSetup{InspectSetup: &pb.InspectSetupRequest{}}})
+	require.Equal(t, errDesktopSessionChanged.Error(), unbound.Error)
+	require.Nil(t, unbound.GetInspectSetup())
 	stop := call(&desktop.Request{Method: &desktop.Request_Shutdown{Shutdown: &desktop.ShutdownRequest{}}})
 	require.Empty(t, stop.Error)
 	require.NoError(t, in.Close())

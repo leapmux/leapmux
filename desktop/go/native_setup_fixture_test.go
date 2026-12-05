@@ -88,7 +88,7 @@ func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string)
 		command.Stdin = strings.NewReader(solotest.LoginPassword)
 	} else {
 		app := filepath.Join(filepath.Dir(sidecar), "LeapMuxDesktop.exe")
-		command = exec.CommandContext(ctx, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, checkout, skill, choicesPath)
+		command = exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, skill, choicesPath)
 		// Solo's embedded Worker stores its skill policy below the Hub data directory.
 		command.Env = append(command.Environ(), "LEAPMUX_HUB_DATA_DIR="+t.TempDir())
 	}
@@ -100,9 +100,7 @@ func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string)
 		return false
 	}
 	require.Contains(t, trace, "PACKAGED_GUI_APPLIED")
-	content, err := os.ReadFile(skill)
-	require.NoError(t, err)
-	require.Contains(t, string(content), "name: leapmux-review")
+	require.Equal(t, nativeDigest(t, filepath.Join(checkout, "skills", "leapmux-review", "SKILL.md")), nativeDigest(t, skill), "the reviewed file must match the bundled skill")
 	entries, err := os.ReadDir(skillRoot)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "only the explicitly selected skill can be written")

@@ -1293,8 +1293,6 @@ tasks:
     cmds:
       - cmd: cd frontend && bun run playwright install --only-shell chromium
         platforms: [darwin]
-      - cmd: node --test desktop/go/testdata/native_setup_page.test.mjs
-        platforms: [darwin]
       # gotestsum reports Go's completed benchmark event as an unfinished test.
       - cmd: >-
           cd backend && go test -v -vet=off -count=1 -timeout=10m
