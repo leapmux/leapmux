@@ -2474,6 +2474,7 @@ export const DESKTOP_RS_EVENT_NAMES = {
   browserAuthResult: 'EVENT_BROWSER_AUTH_RESULT',
   menuShowAbout: 'EVENT_MENU_SHOW_ABOUT',
   menuShowPreferences: 'EVENT_MENU_SHOW_PREFERENCES',
+  menuShowDeveloperTools: 'EVENT_MENU_SHOW_DEVELOPER_TOOLS',
   tunnelsChanged: 'EVENT_TUNNELS_CHANGED',
   localWorkerStatusChanged: 'EVENT_LOCAL_WORKER_STATUS_CHANGED',
   appConfirmQuit: 'EVENT_APP_CONFIRM_QUIT',
@@ -2491,13 +2492,14 @@ export const DESKTOP_GO_SESSION_COOKIE_NAMES = {
 // #[cfg(target_os = "macos")] code (the native app menu; Linux and Windows
 // render the menu in the webview). Their consts carry a non-macOS
 // dead_code allow so `cargo clippy -D warnings` stays green off macOS.
-export const DESKTOP_RS_MACOS_ONLY_EVENTS = new Set(['menuShowAbout', 'menuShowPreferences'])
+export const DESKTOP_RS_MACOS_ONLY_EVENTS = new Set(['menuShowAbout', 'menuShowPreferences', 'menuShowDeveloperTools'])
 
 export const DESKTOP_TS_EVENT_NAMES = {
   sidecarLog: 'TAURI_EVENT_SIDECAR_LOG',
   browserAuthResult: 'TAURI_EVENT_BROWSER_AUTH_RESULT',
   menuShowAbout: 'TAURI_EVENT_MENU_SHOW_ABOUT',
   menuShowPreferences: 'TAURI_EVENT_MENU_SHOW_PREFERENCES',
+  menuShowDeveloperTools: 'TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS',
   tunnelsChanged: 'TAURI_EVENT_TUNNELS_CHANGED',
   localWorkerStatusChanged: 'TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED',
   appConfirmQuit: 'TAURI_EVENT_APP_CONFIRM_QUIT',
@@ -2512,6 +2514,7 @@ export const DESKTOP_RS_IPC_HEADER_NAMES = {
   headers: 'IPC_HEADER_HEADERS',
   relayId: 'IPC_HEADER_RELAY_ID',
   requestId: 'IPC_HEADER_REQUEST_ID',
+  sessionBinding: 'IPC_HEADER_SESSION_BINDING',
 }
 
 export const DESKTOP_TS_IPC_HEADER_NAMES = {
@@ -2520,6 +2523,7 @@ export const DESKTOP_TS_IPC_HEADER_NAMES = {
   headers: 'TAURI_IPC_HEADER_HEADERS',
   relayId: 'TAURI_IPC_HEADER_RELAY_ID',
   requestId: 'TAURI_IPC_HEADER_REQUEST_ID',
+  sessionBinding: 'TAURI_IPC_HEADER_SESSION_BINDING',
 }
 
 // The Desktop account settings' enum tokens, in the three languages that spell

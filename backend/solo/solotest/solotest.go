@@ -23,6 +23,9 @@ import (
 	"github.com/leapmux/leapmux/solo"
 )
 
+// LoginPassword signs in to the temporary loopback Hub that Start creates.
+const LoginPassword = "correct-horse-battery-staple"
+
 // soloStopBudget is the ceiling on solo teardown.
 //
 // A healthy stop measures ~1.1s, and almost none of that is our work: it is
@@ -118,7 +121,7 @@ func Start(t *testing.T) Instance {
 	rpc := connect.NewClient(connecthttp.NewTransport(apiClient, hubURL, connecthttp.WithReadMaxBytes(0)))
 	authClient := leapmuxv1connect.NewAuthServiceClient(rpc)
 	ctx, info := connect.NewClientContext(ctx)
-	_, err = authClient.SetInitialSoloPassword(ctx, &leapmuxv1.SetInitialSoloPasswordRequest{Password: "correct-horse-battery-staple"})
+	_, err = authClient.SetInitialSoloPassword(ctx, &leapmuxv1.SetInitialSoloPasswordRequest{Password: LoginPassword})
 	require.NoError(t, err)
 	require.NotEmpty(t, info.ResponseHeader().Get("Set-Cookie"))
 

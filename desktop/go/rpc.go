@@ -8,10 +8,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/developertools"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 
 	"github.com/leapmux/leapmux/util/drain"
@@ -20,53 +22,56 @@ import (
 )
 
 type RPCSession struct {
-	app             *App
-	reader          *bufio.Reader
-	writer          io.Writer
-	writeClose      io.Closer
-	mu              sync.Mutex
-	closeOnce       sync.Once
-	handlerDrain    rpcHandlerDrain
-	shutdownCleanup *drain.Counter
-	peerDone        chan struct{}
-	onShutdown      func()
-	proxyRequests   proxyRequestRegistry
+	app                 *App
+	reader              *bufio.Reader
+	writer              io.Writer
+	writeClose          io.Closer
+	mu                  sync.Mutex
+	closeOnce           sync.Once
+	handlerDrain        rpcHandlerDrain
+	shutdownCleanup     *drain.Counter
+	peerDone            chan struct{}
+	onShutdown          func()
+	cancellableRequests requestRegistry
 }
 
-const proxyPrecancelCapacity = 1024
+const precancelCapacity = 1024
 
-type proxyRequestEntry struct {
+type requestEntry struct {
 	cancel context.CancelFunc
 }
 
-type proxyRequestRegistry struct {
+type requestRegistry struct {
 	mu             sync.Mutex
-	active         map[string]*proxyRequestEntry
+	active         map[string]*requestEntry
 	precancelled   map[string]struct{}
 	precancelOrder []string
 }
 
-func validProxyRequestID(requestID string) bool {
+func validRequestID(requestID string) bool {
 	return requestID != "" && len(requestID) <= 128
 }
 
-func (r *proxyRequestRegistry) begin(parent context.Context, requestID string) (context.Context, func(), error) {
-	if !validProxyRequestID(requestID) {
-		return nil, nil, fmt.Errorf("proxy request id is invalid")
+func (r *requestRegistry) begin(parent context.Context, requestID string) (context.Context, func(), error) {
+	if !validRequestID(requestID) {
+		return nil, nil, fmt.Errorf("request id is invalid")
 	}
 	ctx, cancel := context.WithCancel(parent)
-	entry := &proxyRequestEntry{cancel: cancel}
+	entry := &requestEntry{cancel: cancel}
 	r.mu.Lock()
 	if r.active == nil {
-		r.active = make(map[string]*proxyRequestEntry)
+		r.active = make(map[string]*requestEntry)
 	}
 	if _, exists := r.active[requestID]; exists {
 		r.mu.Unlock()
 		cancel()
-		return nil, nil, fmt.Errorf("proxy request %q is already active", requestID)
+		return nil, nil, fmt.Errorf("request %q is already active", requestID)
 	}
 	if _, cancelled := r.precancelled[requestID]; cancelled {
 		delete(r.precancelled, requestID)
+		if i := slices.Index(r.precancelOrder, requestID); i >= 0 {
+			r.precancelOrder = slices.Delete(r.precancelOrder, i, i+1)
+		}
 		cancel()
 	}
 	r.active[requestID] = entry
@@ -81,9 +86,9 @@ func (r *proxyRequestRegistry) begin(parent context.Context, requestID string) (
 	}, nil
 }
 
-func (r *proxyRequestRegistry) cancel(requestID string) error {
-	if !validProxyRequestID(requestID) {
-		return fmt.Errorf("proxy request id is invalid")
+func (r *requestRegistry) cancel(requestID string) error {
+	if !validRequestID(requestID) {
+		return fmt.Errorf("request id is invalid")
 	}
 	r.mu.Lock()
 	if entry := r.active[requestID]; entry != nil {
@@ -99,7 +104,7 @@ func (r *proxyRequestRegistry) cancel(requestID string) error {
 		r.precancelled[requestID] = struct{}{}
 		r.precancelOrder = append(r.precancelOrder, requestID)
 	}
-	for len(r.precancelled) > proxyPrecancelCapacity && len(r.precancelOrder) > 0 {
+	for len(r.precancelled) > precancelCapacity && len(r.precancelOrder) > 0 {
 		expired := r.precancelOrder[0]
 		r.precancelOrder = r.precancelOrder[1:]
 		delete(r.precancelled, expired)
@@ -433,6 +438,17 @@ func (s *RPCSession) writeSidecarInfo(id uint64) {
 func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, cleanupDone func()) {
 	id := req.Id
 
+	switch req.Method.(type) {
+	case *desktoppb.Request_ProxyHttp, *desktoppb.Request_InspectSetup, *desktoppb.Request_PreviewSetup, *desktoppb.Request_GetSetupResult, *desktoppb.Request_ListSetupResults:
+		readCtx, finish, err := s.cancellableRequests.begin(ctx, req.RequestId)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		defer finish()
+		ctx = readCtx
+	}
+
 	switch m := req.Method.(type) {
 	case *desktoppb.Request_GetConfig:
 		s.writeResponse(&desktoppb.Response{
@@ -507,13 +523,7 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 		s.writeSidecarInfo(id)
 
 	case *desktoppb.Request_ProxyHttp:
-		requestCtx, finish, err := s.proxyRequests.begin(ctx, m.ProxyHttp.GetRequestId())
-		if err != nil {
-			s.writeError(id, err)
-			return
-		}
-		defer finish()
-		resp, body, err := s.app.ProxyHTTP(requestCtx, m.ProxyHttp.Method, m.ProxyHttp.Path, m.ProxyHttp.Headers, m.ProxyHttp.Body)
+		resp, body, err := s.app.ProxyHTTP(ctx, m.ProxyHttp.Method, m.ProxyHttp.Path, m.ProxyHttp.Headers, m.ProxyHttp.Body)
 		if err != nil {
 			s.writeError(id, err)
 			return
@@ -522,9 +532,10 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			Id: id,
 			Result: &desktoppb.Response_ProxyHttp{
 				ProxyHttp: &desktoppb.ProxyHttpResponse{
-					Status:  int32(resp.Status),
-					Headers: headerValuesToProto(resp.Headers),
-					Body:    body,
+					Status:         int32(resp.Status),
+					SessionBinding: resp.SessionBinding,
+					Headers:        headerValuesToProto(resp.Headers),
+					Body:           body,
 				},
 			},
 		})
@@ -681,22 +692,89 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			go s.onShutdown()
 		}
 
-	case *desktoppb.Request_CliPathStatus:
-		s.writeResponse(&desktoppb.Response{
-			Id:     id,
-			Result: &desktoppb.Response_CliPathStatus{CliPathStatus: s.app.CliPathStatus()},
-		})
-
-	case *desktoppb.Request_CliInstallSymlink:
-		result, err := s.app.CliInstallSymlink(m.CliInstallSymlink.Force)
+	case *desktoppb.Request_InspectSetup:
+		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.InspectSetup, (*developertools.Host).Inspect)
 		if err != nil {
 			s.writeError(id, err)
 			return
 		}
-		s.writeResponse(&desktoppb.Response{
-			Id:     id,
-			Result: &desktoppb.Response_CliInstallSymlink{CliInstallSymlink: result},
-		})
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_InspectSetup{InspectSetup: result}})
+
+	case *desktoppb.Request_PreviewSetup:
+		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.PreviewSetup, (*developertools.Host).Preview)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_PreviewSetup{PreviewSetup: result}})
+
+	case *desktoppb.Request_ApplySetup:
+		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.ApplySetup, (*developertools.Host).Apply)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_ApplySetup{ApplySetup: result}})
+
+	case *desktoppb.Request_GetSetupResult:
+		result, err := nativeSetupRequest(ctx, s.app, req.ExpectedSessionBinding, m.GetSetupResult.GetRecoveryScopeId() != "", m.GetSetupResult, (*developertools.Host).Result)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_GetSetupResult{GetSetupResult: result}})
+
+	case *desktoppb.Request_ListSetupResults:
+		result, err := nativeSetupRequest(ctx, s.app, req.ExpectedSessionBinding, m.ListSetupResults.GetRecoveryScopeId() != "", m.ListSetupResults, (*developertools.Host).ListResults)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_ListSetupResults{ListSetupResults: result}})
+
+	case *desktoppb.Request_ResumeSetup:
+		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.ResumeSetup, (*developertools.Host).Resume)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_ResumeSetup{ResumeSetup: result}})
+
+	case *desktoppb.Request_RetireSetup:
+		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.RetireSetup, (*developertools.Host).Retire)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_RetireSetup{RetireSetup: result}})
+
+	case *desktoppb.Request_VerifySetup:
+		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.VerifySetup, (*developertools.Host).Verify)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_VerifySetup{VerifySetup: result}})
+
+	case *desktoppb.Request_EndDesktopSession:
+		if req.ExpectedSessionBinding != m.EndDesktopSession.GetExpectedSessionBinding() {
+			s.writeError(id, errDesktopSessionChanged)
+			return
+		}
+		result, err := s.app.EndDesktopSession(ctx, req.ExpectedSessionBinding)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_EndDesktopSession{EndDesktopSession: result}})
+
+	case *desktoppb.Request_ClaimSetupSuggestion:
+		result, err := s.app.claimSetupSuggestion(ctx, req.ExpectedSessionBinding, req.RequestId, m.ClaimSetupSuggestion)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_ClaimSetupSuggestion{ClaimSetupSuggestion: result}})
 
 	case *desktoppb.Request_StartBrowserAuth:
 		ceremonyID, authorizeURL, err := s.app.StartBrowserAuth(m.StartBrowserAuth.GetKind())
@@ -716,8 +794,8 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 		s.app.CancelBrowserAuth(m.CancelBrowserAuth.GetCeremonyId())
 		s.writeOK(id)
 
-	case *desktoppb.Request_CancelProxyHttp:
-		s.writeErrOrOK(id, s.proxyRequests.cancel(m.CancelProxyHttp.GetRequestId()))
+	case *desktoppb.Request_CancelRequest:
+		s.writeErrOrOK(id, s.cancellableRequests.cancel(m.CancelRequest.GetRequestId()))
 
 	case *desktoppb.Request_InspectLocalBusyWork:
 		busy, err := s.app.InspectLocalBusyWork(ctx)

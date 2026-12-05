@@ -22,6 +22,8 @@ export type ChannelErrorSource = 'transport' | 'stream' | 'rpc' | 'client'
  * two before it.
  */
 export interface ChannelErrorOpts {
+  /** A submitted unary request lost its reply. */
+  replyLost?: boolean
   /** See ChannelError.code. */
   code?: number
   /** See ChannelError.fatal. */
@@ -31,6 +33,7 @@ export interface ChannelErrorOpts {
 }
 
 export class ChannelError extends Error {
+  readonly replyLost: boolean
   readonly source: ChannelErrorSource
   /** The peer's own error code, when the peer supplied one. Zero otherwise. */
   readonly code: number
@@ -64,6 +67,7 @@ export class ChannelError extends Error {
   constructor(source: ChannelErrorSource, message: string, opts: ChannelErrorOpts = {}) {
     super(message)
     this.name = 'ChannelError'
+    this.replyLost = opts.replyLost ?? false
     this.source = source
     this.code = opts.code ?? 0
     this.fatal = opts.fatal ?? false

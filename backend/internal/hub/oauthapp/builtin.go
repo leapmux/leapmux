@@ -45,7 +45,7 @@ const DesktopScopes = ""
 // others drifts silently -- the store test pins the seeded rows to these
 // constants so it cannot.
 const ControlCLIScopes = "account:read account:write workspace:read workspace:write " +
-	"worker:read worker:admin agent:read agent:write terminal:read terminal:write " +
+	"worker:read worker:admin worker:setup agent:read agent:write terminal:read terminal:write " +
 	"file:read git:read git:write tunnel:open admin:read admin:users admin:settings admin:workers admin:apps"
 
 // ControlCLIGrantTypes is the flow set the CLI's seeded registration runs.

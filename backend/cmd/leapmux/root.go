@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"io"
 	"strings"
 
@@ -37,13 +38,17 @@ Drive workspaces, agents, terminals, files, and layouts directly with
 		newDownCommand(runners.modes),
 		newRecoverCommand(),
 		newCommandsCommand(root),
-		newCompletionCommand(root),
 	}
 	for _, c := range localCmds {
 		cli.DisallowInheritedFlags(c, "hub", "ssh", "via-worker")
 		cli.MarkLocalOnly(c)
 	}
 	root.AddCommand(localCmds...)
+	completion := newCompletionCommand(root)
+	cli.DisallowInheritedFlagsHere(completion, "hub", "ssh", "via-worker")
+	cmdcontrol.AddCompletionManagement(completion)
+	cli.MarkLocalUnlessSubcommandFlags(completion, "worker", "all-destinations", "ssh")
+	root.AddCommand(completion)
 	root.AddCommand(newSshBridgeCommand())
 	assignRootCommandGroups(root)
 	for _, child := range root.Commands() {
@@ -55,9 +60,8 @@ Drive workspaces, agents, terminals, files, and layouts directly with
 	return root
 }
 
-// assignRootCommandGroups assigns task-grouped help sections to top-level
-// commands so `leapmux --help` reads cleanly by workflow rather than one flat
-// list of 28 commands.
+// assignRootCommandGroups organizes top-level commands by workflow in
+// `leapmux --help`.
 func assignRootCommandGroups(root *cobra.Command) {
 	root.InitDefaultHelpCmd()
 	groups := map[string]string{
@@ -84,6 +88,7 @@ func assignRootCommandGroups(root *cobra.Command) {
 		"context":      "Fleet & Auth",
 		"settings":     "Fleet & Auth",
 		"doctor":       "Fleet & Auth",
+		"setup":        "Fleet & Auth",
 		"up":           "Local Daemon",
 		"down":         "Local Daemon",
 		"daemon":       "Local Daemon",
@@ -168,9 +173,9 @@ func newCompletionCommand(root *cobra.Command) *cobra.Command {
 			"It completes commands, flags, and the IDs of your tabs, agents, workspaces, and Workers.",
 		Examples: []cli.Example{
 			{Comment: "Load completion into the current zsh.", Command: "source <(leapmux completion zsh)"},
-			{Comment: "Install it for every new bash.", Command: "leapmux completion bash > ~/.local/share/bash-completion/completions/leapmux"},
+			{Comment: "Install Bash completion for both leapmux and lmx.", Command: "leapmux completion install bash"},
 			{Comment: "Load completion into the current Elvish shell.", Command: "eval (leapmux completion elvish | slurp)"},
-			{Comment: "Save the Nushell module, then add use leapmux-completion.nu * to config.nu.", Command: "leapmux completion nushell | save ($nu.default-config-dir | path join leapmux-completion.nu)"},
+			{Comment: "Preview the script and startup-file changes for Nushell.", Command: "leapmux completion install nushell --dry-run"},
 		},
 		Complete: func(_ *cobra.Command, _ cli.ArgSpec, toComplete string) ([]string, cobra.ShellCompDirective) {
 			var out []string
@@ -187,14 +192,15 @@ func newCompletionCommand(root *cobra.Command) *cobra.Command {
 			if err := writeCompletion(root, shell, &buf); err != nil {
 				return nil, err
 			}
-			return completionScript{Shell: shell, Script: buf.String()}, nil
+			return completionScript{Shell: shell, Script: buf.String(), BuildIdentity: root.Version}, nil
 		},
 	})
 }
 
 type completionScript struct {
-	Shell  string `json:"shell"`
-	Script string `json:"script"`
+	Shell         string `json:"shell"`
+	Script        string `json:"script"`
+	BuildIdentity string `json:"build_identity"`
 }
 
 func (c completionScript) RenderText(w io.Writer) error {
@@ -211,10 +217,17 @@ func writeCompletion(root *cobra.Command, shell string, w io.Writer) error {
 		_, err := io.WriteString(w, "\nif [[ $(type -t compopt) = \"builtin\" ]]; then\n    complete -o default -F __start_leapmux lmx\nelse\n    complete -o default -o nospace -F __start_leapmux lmx\nfi\n")
 		return err
 	case "zsh":
-		if err := root.GenZshCompletion(w); err != nil {
+		var script bytes.Buffer
+		if err := root.GenZshCompletion(&script); err != nil {
 			return err
 		}
-		_, err := io.WriteString(w, "\ncompdef _leapmux lmx\n")
+		// compinit scans only the first line of an autoload file. The second
+		// line registers the same commands when a user sources stdout directly.
+		body, ok := strings.CutPrefix(script.String(), "#compdef leapmux\ncompdef _leapmux leapmux\n")
+		if !ok {
+			return errors.New("the generated zsh script has an unrecognized completion declaration")
+		}
+		_, err := io.WriteString(w, "#compdef leapmux lmx\ncompdef _leapmux leapmux lmx\n"+body)
 		return err
 	case "fish":
 		if err := root.GenFishCompletion(w, true); err != nil {

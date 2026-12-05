@@ -34,6 +34,20 @@ describe('CLI E2E command coverage', () => {
     ])
   })
 
+  it('counts only the argument array passed to the developer tools fixture runner', () => {
+    const commands = new Set(['setup status', 'setup result', 'setup retire'])
+    const source = `
+      const resultArgs = ['setup', 'result', operation]
+      await runDeveloperToolsCLI(home, resultArgs)
+      await runDeveloperToolsCLI(home, ['setup', 'status', '--json'], env)
+      await unrelatedHelper(home, ['setup', 'retire', operation])
+    `
+    expect([
+      ...extractCoveredCommandsFromSource(source, 'fixture.spec.ts', commands),
+    ].sort())
+      .toEqual(['setup result', 'setup status'])
+  })
+
   it('exercises every runnable leaf command of the leapmux binary in Playwright E2E specs', () => {
     const { leafCommands, uncovered } = auditE2ECLICoverage(REPO_ROOT, E2E_DIR)
     expect(leafCommands.length).toBeGreaterThan(250)

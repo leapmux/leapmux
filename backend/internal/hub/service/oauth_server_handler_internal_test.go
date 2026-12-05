@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/hub/store"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 )
 
@@ -98,4 +100,26 @@ func TestConsentRouteMatchesEscapedPathSegments(t *testing.T) {
 		})
 	}
 	assert.False(t, isConsentRoute("/oauth/%6zuthorize"))
+}
+
+func TestSetupScopeRespectsAppRegistration(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		ceiling, requested, want string
+		refused                  bool
+	}{
+		{"worker:setup", "", "worker:read", false},
+		{"worker:setup", "worker:setup", "worker:read worker:setup", false},
+		{"worker:read", "worker:setup", "", true},
+		{"", "", "", false},
+	} {
+		grant, refusal := resolveRequestedScopes(tt.requested, &store.OAuthClient{Scopes: tt.ceiling}, nil)
+		if tt.refused {
+			require.NotNil(t, refusal)
+			assert.True(t, grant.IsEmpty())
+		} else {
+			require.Nil(t, refusal)
+			assert.Equal(t, tt.want, grant.String())
+		}
+	}
 }

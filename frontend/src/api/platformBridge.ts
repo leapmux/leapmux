@@ -1,8 +1,10 @@
+import type { DescMessage, MessageInitShape } from '@bufbuild/protobuf'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { BuildInfo } from '~/lib/buildEnv'
 import type { TrailingDebounced } from '~/lib/debounce'
-import { fromBinary } from '@bufbuild/protobuf'
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { createSignal } from 'solid-js'
+import { adoptDesktopSessionBinding, currentDesktopSessionBinding, isRetiredDesktopSessionBinding, resetDesktopSessionBindingsForTests, retireDesktopSessionBinding } from '~/api/desktopSessionBinding'
 import { showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import {
   LAUNCH_VISIBILITY_HIDDEN,
@@ -47,21 +49,26 @@ import {
   TAURI_IPC_HEADER_PATH,
   TAURI_IPC_HEADER_RELAY_ID,
   TAURI_IPC_HEADER_REQUEST_ID,
+  TAURI_IPC_HEADER_SESSION_BINDING,
   WINDOW_MODE_FULLSCREEN,
   WINDOW_MODE_MAXIMIZED,
   WINDOW_MODE_NORMAL,
 } from '~/generated/contracts/desktop'
 import {
+  ClaimSetupSuggestionRequestSchema,
+  ClaimSetupSuggestionResponseSchema,
+  EndDesktopSessionRequestSchema,
+  EndDesktopSessionResponseSchema,
   BrowserAuthKind as ProtoBrowserAuthKind,
   ProxyHttpResponseSchema,
   RelayReadResponseSchema,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
+import * as setup from '~/generated/proto/leapmux/v1/setup_pb'
 import { arrayBufferToBase64 } from '~/lib/base64'
 import { formatHlcWire } from '~/lib/crdt/hlc'
 import { trailingDebounce } from '~/lib/debounce'
 import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
-import { isMac } from '~/lib/shortcuts/platform'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 
 export type PlatformMode = 'web' | 'tauri-desktop-solo' | 'tauri-desktop-distributed' | 'tauri-mobile-distributed'
@@ -231,6 +238,7 @@ export interface BrowserAuthStart {
  * One proxied HTTP round trip decoded from the generated protobuf response.
  */
 export interface ProxyHttpResponse {
+  sessionBinding?: string
   status: number
   headers: Record<string, string[]>
   body: Uint8Array<ArrayBuffer>
@@ -246,6 +254,7 @@ export function decodeProxyResponse(bytes: ArrayBuffer | Uint8Array): ProxyHttpR
   )
   return {
     status: decoded.status,
+    ...(decoded.sessionBinding && { sessionBinding: decoded.sessionBinding }),
     headers: Object.fromEntries(
       Object.entries(decoded.headers).map(([name, values]) => [name, values.values]),
     ),
@@ -627,92 +636,60 @@ export function parseSwitchModeStartResult(raw: unknown): SwitchModeStartResult 
   return { kind: 'blocked' }
 }
 
-// Tagged unions the UI consumes. Mirror CliPathStatusResponse and
-// CliInstallSymlinkResponse in proto/leapmux/desktop/v1/frame.proto.
-export type CliPathTargetKind = 'absent' | 'symlink' | 'regular_file' | 'unknown'
+// Only desktopFetch sets this private header, from the sidecar envelope.
+export const DESKTOP_SESSION_HEADER = 'x-leapmux-desktop-session-binding'
 
-export type CliPathStatus
-  = | { state: 'ok', bundled: string }
-    | { state: 'missing', bundled: string, target: string, targetKind: CliPathTargetKind }
-    | { state: 'mismatch', bundled: string, resolved: string, targetKind: CliPathTargetKind }
-    | { state: 'unavailable' }
+type NativeRequestTracking = 'cancellable' | 'replayable'
 
-export type CliInstallResult
-  = | { result: 'ok' }
-    | { result: 'needs_sudo', command: string }
-    | { result: 'already_exists_real_file', path: string }
-    | { result: 'parent_missing', path: string, command: string }
-    | { result: 'io_error', message: string }
-
-interface CliPathStatusPayload {
-  state: number
-  bundled: string
-  resolved: string
-  target: string
-  targetKind: number
-}
-
-interface CliInstallSymlinkPayload {
-  result: number
-  command: string
-  path: string
-  message: string
-}
-
-// Numeric codes mirror the proto enums in frame.proto. The Tauri commands
-// return raw i32 (prost-generated enums aren't serde-Serialize), so we
-// translate here once at the boundary.
-const PathState = { OK: 1, MISSING: 2, MISMATCH: 3 } as const
-const TargetKind = { ABSENT: 1, SYMLINK: 2, REGULAR_FILE: 3 } as const
-const InstallResultCode = {
-  OK: 1,
-  NEEDS_SUDO: 2,
-  ALREADY_EXISTS_REAL_FILE: 3,
-  PARENT_MISSING: 4,
-  IO_ERROR: 5,
-} as const
-
-function decodeTargetKind(n: number): CliPathTargetKind {
-  switch (n) {
-    case TargetKind.ABSENT: return 'absent'
-    case TargetKind.SYMLINK: return 'symlink'
-    case TargetKind.REGULAR_FILE: return 'regular_file'
-    // UNSPECIFIED (0) or any unknown value collapses to 'unknown' so the
-    // dialog defaults to the safer two-click danger button — a permission
-    // error reading the target shouldn't silently downgrade.
-    default: return 'unknown'
+function binaryCommand<I extends DescMessage, O extends DescMessage>(command: string, input: I, output: O, tracking?: NativeRequestTracking) {
+  return async (request: MessageInitShape<I>, binding: string, options?: { signal?: AbortSignal }) => {
+    options?.signal?.throwIfAborted()
+    const bytes = toBinary(input, create(input, request))
+    const send = (id?: string) => tauriInvoke<unknown>(command, bytes, {
+      headers: {
+        [TAURI_IPC_HEADER_SESSION_BINDING]: binding,
+        ...(id && { [TAURI_IPC_HEADER_REQUEST_ID]: id }),
+      },
+    })
+    const raw = tracking === 'cancellable'
+      ? await cancellableNativeRequest(send, options?.signal)
+      : await send(tracking === 'replayable'
+          ? crypto.randomUUID()
+          : undefined)
+    const response = ipcBytes(raw)
+    if (!response)
+      throw new Error(`Native command ${command} returned no protobuf response`)
+    options?.signal?.throwIfAborted()
+    return fromBinary(output, new Uint8Array(response))
   }
 }
 
-function decodeCliPathStatus(p: CliPathStatusPayload): CliPathStatus {
-  switch (p.state) {
-    case PathState.OK: return { state: 'ok', bundled: p.bundled }
-    case PathState.MISSING: return {
-      state: 'missing',
-      bundled: p.bundled,
-      target: p.target,
-      targetKind: decodeTargetKind(p.targetKind),
-    }
-    case PathState.MISMATCH: return {
-      state: 'mismatch',
-      bundled: p.bundled,
-      resolved: p.resolved,
-      targetKind: decodeTargetKind(p.targetKind),
-    }
-    default: return { state: 'unavailable' }
+function setupCommand<I extends DescMessage, O extends DescMessage>(command: string, input: I, output: O, tracking?: NativeRequestTracking) {
+  const invoke = binaryCommand(command, input, output, tracking)
+  return async (request: MessageInitShape<I>, options?: { signal?: AbortSignal }) => {
+    const binding = currentDesktopSessionBinding()
+    if (!binding || isRetiredDesktopSessionBinding(binding))
+      throw new Error('Sign in again to use developer tools')
+    const response = await invoke(request, binding, options)
+    if (binding !== currentDesktopSessionBinding() || isRetiredDesktopSessionBinding(binding))
+      throw new DOMException('The Desktop session changed', 'AbortError')
+    return response
   }
 }
 
-function decodeCliInstallResult(p: CliInstallSymlinkPayload): CliInstallResult {
-  switch (p.result) {
-    case InstallResultCode.OK: return { result: 'ok' }
-    case InstallResultCode.NEEDS_SUDO: return { result: 'needs_sudo', command: p.command }
-    case InstallResultCode.ALREADY_EXISTS_REAL_FILE: return { result: 'already_exists_real_file', path: p.path }
-    case InstallResultCode.PARENT_MISSING: return { result: 'parent_missing', path: p.path, command: p.command }
-    case InstallResultCode.IO_ERROR: return { result: 'io_error', message: p.message }
-    default: return { result: 'io_error', message: p.message || 'unknown sidecar response' }
-  }
+export const desktopSetup = {
+  inspectSetup: setupCommand('inspect_setup', setup.InspectSetupRequestSchema, setup.InspectSetupResponseSchema, 'cancellable'),
+  previewSetup: setupCommand('preview_setup', setup.PreviewSetupRequestSchema, setup.PreviewSetupResponseSchema, 'cancellable'),
+  applySetup: setupCommand('apply_setup', setup.ApplySetupRequestSchema, setup.ApplySetupResponseSchema),
+  getSetupResult: setupCommand('get_setup_result', setup.GetSetupResultRequestSchema, setup.GetSetupResultResponseSchema, 'cancellable'),
+  listSetupResults: setupCommand('list_setup_results', setup.ListSetupResultsRequestSchema, setup.ListSetupResultsResponseSchema, 'cancellable'),
+  verifySetup: setupCommand('verify_setup', setup.VerifySetupRequestSchema, setup.VerifySetupResponseSchema),
+  resumeSetup: setupCommand('resume_setup', setup.ResumeSetupRequestSchema, setup.ResumeSetupResponseSchema),
+  retireSetup: setupCommand('retire_setup', setup.RetireSetupRequestSchema, setup.RetireSetupResponseSchema),
 }
+
+const claimSuggestion = setupCommand('claim_setup_suggestion', ClaimSetupSuggestionRequestSchema, ClaimSetupSuggestionResponseSchema, 'replayable')
+const endNativeSession = binaryCommand('end_desktop_session', EndDesktopSessionRequestSchema, EndDesktopSessionResponseSchema)
 
 declare global {
   interface Window {
@@ -2057,6 +2034,7 @@ export async function refreshRuntimeState(): Promise<DesktopRuntimeState> {
 }
 
 export function resetDesktopBridgeStateForTests(): void {
+  resetDesktopSessionBindingsForTests()
   tunnelSession.resetForTests()
   localWorkerSession.resetForTests()
   sidecarLogListenerGen++
@@ -2137,21 +2115,17 @@ export const platformBridge = {
       throw new Error('native HTTP proxy returned no byte response')
     return responseBytes
   },
-  async cancelProxyHttp(requestId: string): Promise<void> {
-    await tauriInvoke('cancel_proxy_http', { requestId })
+  async cancelRequest(requestId: string): Promise<void> {
+    await tauriInvoke('cancel_request', { requestId })
   },
-  // Returns null off-Tauri or off-macOS so callers can skip the IPC.
-  async cliPathStatus(): Promise<CliPathStatus | null> {
-    if (!isTauriApp() || !isMac())
-      return null
-    const payload = await tauriInvoke<CliPathStatusPayload>('cli_path_status')
-    return decodeCliPathStatus(payload)
-  },
-  // `force=true` overwrites a regular (non-symlink) file at the install
-  // destination. Symlinks are always replaced regardless of `force`.
-  async cliInstallSymlink(force = false): Promise<CliInstallResult> {
-    const payload = await tauriInvoke<CliInstallSymlinkPayload>('cli_install_symlink', { force })
-    return decodeCliInstallResult(payload)
+  claimSetupSuggestion: () => claimSuggestion({}),
+  adoptSetupSession: adoptDesktopSessionBinding,
+  async endDesktopSession(expectedSessionBinding: string) {
+    if (currentDesktopSessionBinding() === expectedSessionBinding)
+      retireDesktopSessionBinding(expectedSessionBinding)
+    if (!expectedSessionBinding)
+      throw new Error('The native session could not be identified')
+    return endNativeSession({ expectedSessionBinding }, expectedSessionBinding)
   },
   // The sidecar checks the id before acting on a close. It runs open and
   // close requests on separate goroutines, so a stale close can arrive late.
@@ -2541,6 +2515,30 @@ export function parseRelayClosePayload(payload: unknown): RelayClosePayload {
   }
 }
 
+async function cancellableNativeRequest<T>(start: (id: string) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted()
+  const requestId = crypto.randomUUID()
+  let onAbort: (() => void) | undefined
+  let pending = start(requestId)
+  if (signal) {
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => {
+        void platformBridge.cancelRequest(requestId).catch(err => log.warn('native request cancellation failed', err))
+        reject(new DOMException('The operation was aborted.', 'AbortError'))
+      }
+      signal.addEventListener('abort', onAbort)
+    })
+    pending = Promise.race([pending, aborted])
+  }
+  try {
+    return await pending
+  }
+  finally {
+    if (onAbort)
+      signal?.removeEventListener('abort', onAbort)
+  }
+}
+
 /**
  * desktopFetch is the unary-only ConnectRPC transport for the desktop
  * sidecar. The user-event subscription is not an RPC — it lives on the
@@ -2567,31 +2565,17 @@ export const desktopFetch: typeof globalThis.fetch = async (input, init) => {
   const signal = init?.signal ?? undefined
   if (signal?.aborted)
     throw new DOMException('The operation was aborted.', 'AbortError')
-  const requestId = crypto.randomUUID()
-  let onAbort: (() => void) | undefined
-  let proxied = platformBridge.proxyHttp(requestId, method, path, headers, body)
-  if (signal) {
-    const aborted = new Promise<never>((_, reject) => {
-      onAbort = () => {
-        void platformBridge.cancelProxyHttp(requestId).catch(err => log.warn('native HTTP proxy cancellation failed', err))
-        reject(new DOMException('The operation was aborted.', 'AbortError'))
-      }
-      signal.addEventListener('abort', onAbort)
-    })
-    proxied = Promise.race([proxied, aborted])
-  }
-  let envelope: ArrayBuffer
-  try {
-    envelope = await proxied
-  }
-  finally {
-    if (onAbort)
-      signal?.removeEventListener('abort', onAbort)
-  }
+  const envelope = await cancellableNativeRequest(id => platformBridge.proxyHttp(id, method, path, headers, body), signal)
   const resp = decodeProxyResponse(envelope)
-  const responseHeaders = Object.entries(resp.headers).flatMap(([name, values]) =>
-    values.map(value => [name, value] as [string, string]),
-  )
+  const responseHeaders = new Headers()
+  for (const [name, values] of Object.entries(resp.headers)) {
+    if (name.toLowerCase() !== DESKTOP_SESSION_HEADER) {
+      for (const value of values)
+        responseHeaders.append(name, value)
+    }
+  }
+  if (resp.sessionBinding)
+    responseHeaders.set(DESKTOP_SESSION_HEADER, resp.sessionBinding)
   const responseBody = resp.status === 204 || resp.status === 205 || resp.status === 304
     ? null
     : resp.body

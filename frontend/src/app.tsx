@@ -14,10 +14,10 @@ import { SshAuthDialogHost } from '~/components/desktop/SshAuthDialogHost'
 import { AboutDialog } from '~/components/shell/AboutDialog'
 import { DesktopMinimalChrome, DesktopRouteChrome } from '~/components/shell/DesktopChrome'
 import { UserMenuDialogs } from '~/components/shell/UserMenu'
-import { openPreferences, PreferencesAddress, setShowAboutDialog, showAboutDialog } from '~/components/shell/UserMenuState'
+import { openDeveloperToolsFromNativeMenu, openPreferences, PreferencesAddress, setShowAboutDialog, showAboutDialog } from '~/components/shell/UserMenuState'
 import { AuthProvider } from '~/context/AuthContext'
 import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
-import { TAURI_EVENT_MENU_SHOW_ABOUT, TAURI_EVENT_MENU_SHOW_PREFERENCES } from '~/generated/contracts/desktop'
+import { TAURI_EVENT_MENU_SHOW_ABOUT, TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS, TAURI_EVENT_MENU_SHOW_PREFERENCES } from '~/generated/contracts/desktop'
 import { useCoreShortcuts } from '~/hooks/useCoreShortcuts'
 import { useDesktopLocalWorker } from '~/hooks/useDesktopLocalWorker'
 import { useDesktopWindowBehavior } from '~/hooks/useDesktopWindowBehavior'
@@ -230,6 +230,7 @@ export default function App() {
           .catch(err => log.warn(`onEvent(${event}) failed`, err))
       }
       registerListener(TAURI_EVENT_MENU_SHOW_ABOUT, () => setShowAboutDialog(true))
+      registerListener(TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS, openDeveloperToolsFromNativeMenu)
       registerListener(TAURI_EVENT_MENU_SHOW_PREFERENCES, () => openPreferences())
 
       getRuntimeState()

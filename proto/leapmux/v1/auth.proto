@@ -222,6 +222,8 @@ message GetCurrentUserResponse {
   // makes the cooldown derivable at every render instead of surviving
   // exactly one navigation.
   SessionReport session_report = 1;
+  // The Hub database's durable identity, also reported to its Workers.
+  string hub_authority_id = 2;
 }
 
 message SignUpRequest {

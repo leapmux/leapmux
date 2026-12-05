@@ -227,7 +227,10 @@ describe('native CI validation', () => {
   it('keeps native Go tests, Rust tests and Rust lint without repeated portable validation', () => {
     const tasks = readYaml('Taskfile.yaml').tasks
     const native = commands(tasks, 'test-native')
-    expect(native.some(cmd => cmd.includes('cd backend && node ../scripts/run-go-tool.mjs gotestsum'))).toBe(true)
+    const backendTests = native.filter(cmd => cmd.includes('cd backend && node ../scripts/run-go-tool.mjs gotestsum'))
+    expect(backendTests).toHaveLength(1)
+    const backendTask = tasks['test-native'].cmds.find(cmd => cmd.task === 'test-backend-no-docker-run')
+    expect(backendTask.vars.NATIVE_TEST_TIMEOUT).toBe('{{if eq OS "windows"}}35m{{end}}')
     expect(native.some(cmd => cmd.includes('cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum'))).toBe(true)
     expect(native).toContain('cd desktop/rust && cargo test --locked')
     expect(native).toContain('cd desktop/rust && cargo clippy --locked --all-targets -- -D warnings')
@@ -240,8 +243,7 @@ describe('native CI validation', () => {
     expect(native.filter(cmd => cmd !== MONITOR_TEST && cmd !== TAR_READER_BUILD && cmd !== CI_RESULTS_TEST && cmd !== CACHE_NATIVE_TEST).join('\n')).not.toMatch(/golangci-lint|GOOS=|run-bun-tests|bun run (?:lint|typecheck)|bun test|renovate/)
     expect(native.filter(cmd => cmd.includes('bun run test'))).toEqual(['cd frontend && bun run test scripts/ tests/e2e/helpers/'])
     // The no-Docker run tests every package. The container tests skip themselves.
-    const backend = native.find(cmd => cmd.includes('cd backend && node ../scripts/run-go-tool.mjs gotestsum'))
-    expect(backend).toEndWith('-- -vet=off ./...')
+    expect(backendTests[0]).toEndWith('-- -vet=off {{with .NATIVE_TEST_TIMEOUT}}-timeout={{.}} {{end}}./...')
     expect(native.some(cmd => cmd.includes('build-sidecar.mjs') || cmd.includes('go build'))).toBe(true)
   })
 

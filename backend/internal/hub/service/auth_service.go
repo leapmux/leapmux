@@ -56,14 +56,15 @@ func (disabledCaptcha) AltchaChallengeJSON(context.Context) (string, error) {
 // the constructor readable as dependencies accumulate, and Captcha is an
 // interface with a disabled default so callers omit it without nil checks.
 type AuthServiceDeps struct {
-	SessionHasher auth.SecretHasher
-	Store         store.Store
-	Config        *config.Config
-	Settings      *settings.Manager
-	Lifecycle     *auth.CredentialLifecycleEffects
-	Mail          mail.Sender
-	Renderer      mail.Renderer
-	Captcha       CaptchaService // nil reports captcha as disabled
+	SessionHasher  auth.SecretHasher
+	HubAuthorityID string
+	Store          store.Store
+	Config         *config.Config
+	Settings       *settings.Manager
+	Lifecycle      *auth.CredentialLifecycleEffects
+	Mail           mail.Sender
+	Renderer       mail.Renderer
+	Captcha        CaptchaService // nil reports captcha as disabled
 	// Listen reports the hub's live listeners: the address a browser reaches
 	// it at, and whether any of them is reachable from another machine.
 	//
@@ -86,6 +87,7 @@ type AuthServiceDeps struct {
 // AuthService implements the leapmux.v1.AuthService ConnectRPC handler.
 type AuthService struct {
 	sessionHasher    auth.SecretHasher
+	hubAuthorityID   string
 	store            store.Store
 	cfg              *config.Config
 	set              *settings.Manager
@@ -138,6 +140,7 @@ func NewAuthService(deps AuthServiceDeps) *AuthService {
 	}
 	return &AuthService{
 		sessionHasher:    deps.SessionHasher,
+		hubAuthorityID:   deps.HubAuthorityID,
 		store:            deps.Store,
 		cfg:              deps.Config,
 		set:              deps.Settings,
@@ -427,6 +430,7 @@ func (s *AuthService) GetCurrentUser(ctx context.Context, req *leapmuxv1.GetCurr
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	return &leapmuxv1.GetCurrentUserResponse{
+		HubAuthorityId: s.hubAuthorityID,
 		SessionReport: &leapmuxv1.SessionReport{
 			User: userProto,
 			// Reported, never sent: this runs on every page load.

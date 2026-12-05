@@ -28,12 +28,13 @@ export const UserMenuItems: Component = () => {
   const handleLogout = () => {
     if (logoutInFlight)
       return logoutInFlight
+    const scope = auth.workerTrustScope()
     const pending = (async () => {
       const confirmed = await requestLogoutConfirm()
-      if (!confirmed)
+      if (!confirmed || scope.signal.aborted || auth.workerTrustScope() !== scope)
         return
-      await auth.logout()
-      navigate('/login', { replace: true })
+      if (await auth.logout() === 'signed-out' && !auth.user())
+        navigate('/login', { replace: true })
     })().finally(() => {
       logoutInFlight = null
     })
@@ -48,6 +49,7 @@ export const UserMenuItems: Component = () => {
   return (
     <>
       <AppAboutMenuItem />
+      <button role="menuitem" onClick={() => openPreferences('developer-tools')}>Developer tools...</button>
       <button role="menuitem" onClick={() => openPreferences()}>
         <DropdownMenuItemContent
           label="Preferences..."

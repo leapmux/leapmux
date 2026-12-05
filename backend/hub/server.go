@@ -282,6 +282,7 @@ type runtimeLeaseWatcher interface {
 
 // Server is a reusable Hub server instance.
 type Server struct {
+	hubAuthorityID   string
 	hasher           auth.SecretHasher
 	cfg              *config.Config
 	store            store.Store
@@ -788,7 +789,12 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// torn down by any of the four is told to stop, loses its memoized
 	// delegation scope, and leaves its owner's client informed.
 	workerEffects := service.NewWorkerDeregisterEffects(scopeCache, notifierSvc, crdtRegistry.BroadcastWorkersChanged)
+	hubAuthorityID, err := settings.EnsureHubAuthority(context.Background(), st.Settings())
+	if err != nil {
+		return nil, acquired.close(err)
+	}
 	connectorSvc := service.NewWorkerConnectorService(service.WorkerConnectorServiceDeps{
+		HubAuthorityID:    hubAuthorityID,
 		Hasher:            hasher,
 		Store:             st,
 		WorkerManager:     wMgr,
@@ -871,8 +877,9 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	leapmuxv1connect.RegisterChannelServiceHandler(connectServer, channelSvc)
 
 	authSvc := service.NewAuthService(service.AuthServiceDeps{
-		SessionHasher: hasher,
-		Store:         st, Config: cfg, Settings: setMgr, Lifecycle: lifecycle,
+		SessionHasher:  hasher,
+		HubAuthorityID: hubAuthorityID,
+		Store:          st, Config: cfg, Settings: setMgr, Lifecycle: lifecycle,
 		Mail: mailSender, Renderer: mailRenderer, Captcha: captchaMgr,
 		Listen: listenReports, SoloGate: authContexts.SoloGate(),
 		PendingOAuthSignups: pendingSignups, WebAuthnSessions: webauthnSessions,
@@ -1245,6 +1252,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	}
 
 	hubServer := &Server{
+		hubAuthorityID:    hubAuthorityID,
 		hasher:            hasher,
 		cfg:               cfg,
 		store:             st,
@@ -1365,8 +1373,9 @@ func (s *Server) HasNonLoopbackAddress() bool {
 
 // WorkerCredentials holds the credentials for a registered worker.
 type WorkerCredentials struct {
-	WorkerID  string
-	AuthToken string
+	WorkerID       string
+	AuthToken      string
+	HubAuthorityID string
 }
 
 // RegisterWorker creates a worker record directly in the database,
@@ -1409,8 +1418,7 @@ func (s *Server) RegisterWorker(ctx context.Context, registeredBy string, keys *
 	}
 
 	return &WorkerCredentials{
-		WorkerID:  workerID,
-		AuthToken: authToken,
+		WorkerID: workerID, AuthToken: authToken, HubAuthorityID: s.hubAuthorityID,
 	}, nil
 }
 
@@ -1423,6 +1431,7 @@ func (s *Server) RegisterWorker(ctx context.Context, registeredBy string, keys *
 // pinned row reported.
 type WorkerRegistration struct {
 	AuthTokenAccepted bool
+	HubAuthorityID    string
 	Owner             string
 	Status            leapmuxv1.WorkerStatus
 	PublicKeys        *leapmuxv1.WorkerPublicKeys
@@ -1454,6 +1463,7 @@ func (s *Server) GetWorkerRegistration(ctx context.Context, workerID, authToken 
 	accepted := err == nil && matched.ID == workerID
 	return WorkerRegistration{
 		AuthTokenAccepted: accepted,
+		HubAuthorityID:    s.hubAuthorityID,
 		Owner:             w.RegisteredBy,
 		Status:            w.Status,
 		PublicKeys:        w.PublicKeys.Proto(),

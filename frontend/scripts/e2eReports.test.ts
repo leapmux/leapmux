@@ -132,6 +132,32 @@ describe('discoveredTestCoverage files', () => {
       .toEqual(['b.spec.ts', 'file with spaces.spec.ts'])
   })
 
+  it('collects the fixture requirement from selected cases even when a spec moves', () => {
+    const tagged = playwrightSpec('tagged case')
+    tagged.file = 'renamed-setup.spec.ts'
+    Object.assign(tagged.tests[0]!, {
+      annotations: [
+        { type: 'requires-setup-fixture' },
+      ],
+    })
+    const ordinary = playwrightSpec('ordinary case')
+    ordinary.file = '428-developer-tools-cli.spec.ts'
+    expect(discoveredTestCoverage(playwrightReport([tagged, ordinary])))
+      .toHaveProperty('setupFixtureFiles', ['renamed-setup.spec.ts'])
+  })
+
+  it.each([
+    null,
+    {},
+    [
+      { description: 'missing annotation type' },
+    ],
+  ])('rejects malformed selected case annotations: %j', (annotations) => {
+    const spec = playwrightSpec('selected case')
+    Object.assign(spec.tests[0]!, { annotations })
+    expect(() => discoveredTestCoverage(playwrightReport([spec]))).toThrow('annotation')
+  })
+
   it('accepts an explicitly empty Playwright discovery result', () => {
     expect(discoveredTestCoverage(report([])).files).toEqual([])
   })

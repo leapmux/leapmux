@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -190,6 +191,14 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 			report.Healthy = false
 		}
 		report.Checks = append(report.Checks, chk)
+	}
+
+	for _, spelling := range []string{"leapmux", "lmx"} {
+		detail := "No command found on this process PATH."
+		if file, err := exec.LookPath(spelling); err == nil {
+			detail = file
+		}
+		addCheck(doctorCheck{Name: "developer_tools_" + spelling, Status: "info", Detail: detail})
 	}
 
 	// 1. Start OpenSSH detection concurrently so it overlaps local daemon

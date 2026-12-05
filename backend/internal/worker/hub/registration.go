@@ -22,8 +22,9 @@ import (
 
 // RegistrationResult contains the credentials obtained after registration.
 type RegistrationResult struct {
-	WorkerID  string
-	AuthToken string
+	WorkerID       string
+	AuthToken      string
+	HubAuthorityID string
 }
 
 // ErrRegistrationRefused reports a permanent application refusal: the
@@ -293,7 +294,7 @@ func registrationCredentials(response *leapmuxv1.RegisterResponse) (*Registratio
 		return nil, fmt.Errorf("%w: the hub answered success with incomplete credentials (worker_id %q)",
 			ErrRegistrationRefused, response.GetWorkerId())
 	}
-	return &RegistrationResult{WorkerID: response.GetWorkerId(), AuthToken: response.GetAuthToken()}, nil
+	return &RegistrationResult{WorkerID: response.GetWorkerId(), AuthToken: response.GetAuthToken(), HubAuthorityID: response.GetHubAuthorityId()}, nil
 }
 
 // isPermanentRefusal reports a recovery refusal that retrying cannot

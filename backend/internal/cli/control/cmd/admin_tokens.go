@@ -211,7 +211,7 @@ func newAdminAPITokenIssue() *cobra.Command {
 			fs.Int64Var(&ttlSeconds, "ttl", 0,
 				"fixed lifetime in seconds, with no refresh token (0 = the renewing credential: 1h access + refresh)")
 			fs.StringVar(&scopeFlag, "scope", "",
-				"space- or comma-separated permissions, e.g. \"file:read git:read\" (empty = everything except admin:*)")
+				"space- or comma-separated permissions, e.g. \"file:read git:read\" (omitting this flag excludes admin:* and worker:setup)")
 		},
 		Complete: completeAdminUsers,
 		Run: func(inv *cli.Invocation) (any, error) {

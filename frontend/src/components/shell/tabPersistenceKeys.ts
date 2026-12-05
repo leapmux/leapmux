@@ -4,8 +4,7 @@
 // `leapmux:…:${id}` template. Routing every call
 // through these helpers makes the template literally a function — typo
 // means build-time error. The prefix constants themselves and the
-// non-templated singletons (`KEY_CLI_PATH_CHECKED`,
-// `KEY_EXPANDED_WORKSPACES`) live in `~/lib/browserStorage` next to the
+// non-templated singletons such as `KEY_EXPANDED_WORKSPACES` live in `~/lib/browserStorage` next to the
 // TTL registry that grants them persistence.
 //
 // Every key here is a per-workspace sessionStorage key. "Which workspace is

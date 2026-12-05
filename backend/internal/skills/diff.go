@@ -22,9 +22,10 @@ const (
 // SkillFileDiff describes the difference between the on-disk copy and the
 // bundled catalog for one file inside a skill directory.
 type SkillFileDiff struct {
-	RelPath string `json:"rel_path"`
-	Status  string `json:"status"`
-	Diff    string `json:"diff,omitempty"`
+	RelPath   string `json:"rel_path"`
+	Status    string `json:"status"`
+	Diff      string `json:"diff,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
 
 // SkillDiff describes the on-disk state and per-file unified diffs of one
@@ -42,6 +43,7 @@ type DiffOptions struct {
 	// SkipNotInstalled omits skills whose on-disk state is StateNotInstalled
 	// from the returned slice without generating synthetic /dev/null diffs.
 	SkipNotInstalled bool
+	ReviewPreview    bool
 }
 
 // DiffOne inspects one bundled skill in targetDir under *os.Root confinement
@@ -62,6 +64,19 @@ func DiffOne(targetDir, name string) (SkillDiff, error) {
 // DiffAll computes diffs for the requested bundled skills in targetDir. When
 // names is empty, every bundled skill in Catalog() is diffed.
 func DiffAll(targetDir string, names []string, opts DiffOptions) ([]SkillDiff, error) {
+	root, err := os.OpenRoot(targetDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("open skills directory %s: %w", targetDir, err)
+	}
+	if root != nil {
+		defer func() { _ = root.Close() }()
+	}
+	return DiffAtRoot(root, targetDir, names, opts)
+}
+
+// DiffAtRoot reads through a directory the caller has already verified and
+// pinned. A nil root represents an absent skill directory.
+func DiffAtRoot(targetRoot *os.Root, targetDir string, names []string, opts DiffOptions) ([]SkillDiff, error) {
 	var selected []Skill
 	if len(names) == 0 {
 		selected = Catalog()
@@ -72,26 +87,20 @@ func DiffAll(targetDir string, names []string, opts DiffOptions) ([]SkillDiff, e
 			return nil, err
 		}
 	}
-
-	targetRoot, openErr := os.OpenRoot(targetDir)
-	if openErr != nil {
-		if errors.Is(openErr, os.ErrNotExist) {
-			if opts.SkipNotInstalled {
-				return nil, nil
-			}
-			out := make([]SkillDiff, len(selected))
-			for i, s := range selected {
-				out[i] = diffNotInstalled(targetDir, s)
-			}
-			return out, nil
+	if targetRoot == nil {
+		if opts.SkipNotInstalled {
+			return nil, nil
 		}
-		return nil, fmt.Errorf("open skills directory %s: %w", targetDir, openErr)
+		out := make([]SkillDiff, len(selected))
+		for i, s := range selected {
+			out[i] = diffNotInstalled(targetDir, s, opts)
+		}
+		return out, nil
 	}
-	defer func() { _ = targetRoot.Close() }()
 
 	out := make([]SkillDiff, 0, len(selected))
 	for _, s := range selected {
-		d, include, err := diffOneInTargetRoot(targetRoot, targetDir, s, opts.SkipNotInstalled)
+		d, include, err := diffOneInTargetRoot(targetRoot, targetDir, s, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -102,14 +111,10 @@ func DiffAll(targetDir string, names []string, opts DiffOptions) ([]SkillDiff, e
 	return out, nil
 }
 
-func diffNotInstalled(targetDir string, s Skill) SkillDiff {
+func diffNotInstalled(targetDir string, s Skill, opts DiffOptions) SkillDiff {
 	files := make([]SkillFileDiff, 0, len(s.Files))
 	for _, f := range s.Files {
-		files = append(files, SkillFileDiff{
-			RelPath: f.RelPath,
-			Status:  FileDiffAdded,
-			Diff:    unifiedDiff("/dev/null", "b/"+f.RelPath, "", f.Content),
-		})
+		files = append(files, opts.fileDiff(f.RelPath, FileDiffAdded, "/dev/null", "b/"+f.RelPath, "", f.Content))
 	}
 	return SkillDiff{
 		Name:  s.Name,
@@ -123,16 +128,16 @@ func diffTooLargeSummary(fromName, toName string) string {
 	return fmt.Sprintf("--- %s\n+++ %s\n(file exceeds %d-byte diff limit; unified diff omitted)\n", fromName, toName, maxManagedFileBytes)
 }
 
-func diffOneInTargetRoot(targetRoot *os.Root, targetDir string, s Skill, skipNotInstalled bool) (SkillDiff, bool, error) {
+func diffOneInTargetRoot(targetRoot *os.Root, targetDir string, s Skill, opts DiffOptions) (SkillDiff, bool, error) {
 	skillRoot, exists, openErr := openSkillRoot(targetRoot, s.Name)
 	if openErr != nil {
 		return SkillDiff{}, false, openErr
 	}
 	if !exists {
-		if skipNotInstalled {
+		if opts.SkipNotInstalled {
 			return SkillDiff{}, false, nil
 		}
-		return diffNotInstalled(targetDir, s), true, nil
+		return diffNotInstalled(targetDir, s, opts), true, nil
 	}
 	defer func() { _ = skillRoot.Close() }()
 
@@ -151,10 +156,10 @@ func diffOneInTargetRoot(targetRoot *os.Root, targetDir string, s Skill, skipNot
 	insp := inspectSkillRootDetailed(skillRoot, s, defaultSkillStatus(targetDir, s), true)
 	st := insp.status
 	if st.State == StateNotInstalled {
-		if skipNotInstalled {
+		if opts.SkipNotInstalled {
 			return SkillDiff{}, false, nil
 		}
-		return diffNotInstalled(targetDir, s), true, nil
+		return diffNotInstalled(targetDir, s, opts), true, nil
 	}
 
 	// Fast path: every bundled file already matched its catalog hash during
@@ -219,11 +224,7 @@ func diffOneInTargetRoot(targetRoot *os.Root, targetDir string, s Skill, skipNot
 					return SkillDiff{}, false, readErr
 				}
 				if errors.Is(readErr, os.ErrNotExist) {
-					fileDiffs = append(fileDiffs, SkillFileDiff{
-						RelPath: rel,
-						Status:  FileDiffAdded,
-						Diff:    unifiedDiff("/dev/null", "b/"+rel, "", bundled.Content),
-					})
+					fileDiffs = append(fileDiffs, opts.fileDiff(rel, FileDiffAdded, "/dev/null", "b/"+rel, "", bundled.Content))
 					continue
 				}
 				if errors.Is(readErr, ErrManagedFileTooLarge) {
@@ -239,11 +240,7 @@ func diffOneInTargetRoot(targetRoot *os.Root, targetDir string, s Skill, skipNot
 			if bytes.Equal(diskBytes, []byte(bundled.Content)) {
 				continue
 			}
-			fileDiffs = append(fileDiffs, SkillFileDiff{
-				RelPath: rel,
-				Status:  FileDiffModified,
-				Diff:    unifiedDiff("a/"+rel, "b/"+rel, string(diskBytes), bundled.Content),
-			})
+			fileDiffs = append(fileDiffs, opts.fileDiff(rel, FileDiffModified, "a/"+rel, "b/"+rel, string(diskBytes), bundled.Content))
 			continue
 		}
 
@@ -266,11 +263,7 @@ func diffOneInTargetRoot(targetRoot *os.Root, targetDir string, s Skill, skipNot
 				}
 				return SkillDiff{}, false, readErr
 			}
-			fileDiffs = append(fileDiffs, SkillFileDiff{
-				RelPath: rel,
-				Status:  FileDiffRemoved,
-				Diff:    unifiedDiff("a/"+rel, "/dev/null", string(diskBytes), ""),
-			})
+			fileDiffs = append(fileDiffs, opts.fileDiff(rel, FileDiffRemoved, "a/"+rel, "/dev/null", string(diskBytes), ""))
 			continue
 		}
 
@@ -325,4 +318,14 @@ func collectSkillDiskFiles(skillRoot *os.Root) (map[string]struct{}, error) {
 		return nil, err
 	}
 	return files, nil
+}
+
+func (opts DiffOptions) fileDiff(path, status, from, to, oldText, newText string) SkillFileDiff {
+	file := SkillFileDiff{RelPath: path, Status: status}
+	if opts.ReviewPreview {
+		file.Diff, file.Truncated = ReviewUnifiedDiff(from, to, oldText, newText)
+	} else {
+		file.Diff = UnifiedDiff(from, to, oldText, newText)
+	}
+	return file
 }

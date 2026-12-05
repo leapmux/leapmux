@@ -1,11 +1,11 @@
 ---
 title: "CLI Reference"
-description: "Quick-lookup reference for the leapmux (lmx) CLI: command trees, daemon modes and flags, Hub resolution order, offline recovery, shell completions, and environment variables."
+description: "Quick-lookup reference for the leapmux (lmx) CLI: command trees, daemon modes and flags, Hub resolution order, offline recovery, developer tools setup, and environment variables."
 type: docs
 weight: 1
 ---
 
-Quick-lookup reference for `leapmux` (short alias `lmx`): command trees, daemon lifecycle (`up`, `down`, `daemon <solo|hub|worker|dev>`), Hub resolution order, `version`, `recover`, `commands`, `completion`, environment variables, and file locations.
+Quick-lookup reference for `leapmux` (short alias `lmx`): command trees, daemon lifecycle (`up`, `down`, `daemon <solo|hub|worker|dev>`), Hub resolution order, `version`, `recover`, `commands`, developer tools, environment variables, and file locations.
 
 For task guides, see [Running LeapMux](/docs/admin/running-leapmux/), [Starting and Stopping](/docs/admin/starting-and-stopping/), [Configuration Reference](/docs/admin/configuration-reference/), [Recovery](/docs/admin/recover/), and [CLI Guide](/docs/using/cli-guide/).
 
@@ -52,7 +52,8 @@ Run `leapmux --help` or `leapmux help <command>` for live usage. Unambiguous com
 | Layout & Windows | `tile`, `window`, `layout` | [Layout & Windows](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel` | [Auth & Session](/docs/reference/commands/auth-and-session/), [Workers & Events](/docs/reference/commands/workers-and-events/) |
 | Admin & Recovery | `admin`, `rpc`, `recover` | [Admin](/docs/reference/commands/admin/), [Recovery](/docs/admin/recover/) |
-| Meta | `guide`, `skill`, `version`, `commands`, `completion`, `help` | [CLI Guide](/docs/using/cli-guide/) |
+| Developer tools | `setup`, `completion`, `skill` | [Developer tools commands](/docs/reference/commands/developer-tools/) |
+| Meta | `guide`, `version`, `commands`, `help` | [CLI Guide](/docs/using/cli-guide/) |
 | Local Daemon | `daemon`, `up` (`daemon solo start`), `down` (`daemon solo stop`) | [Mode commands](#mode-commands) |
 
 **Global flags** (control commands; see [CLI Guide](/docs/using/cli-guide/) for output schemas):
@@ -189,7 +190,7 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 - **`daemon worker deregister [--timeout 30s] [--data-dir] [--config]`** — deletes Worker on Hub and removes `state.json` (keeps `worker.db`). Stop Worker first; credentials remain if deletion cannot be confirmed.
 - **`daemon worker cross-worker-pins <list|get <id>|remove <id>> [--data-dir] [--config]`** — local-only sibling-Worker TOFU pins (no running Worker). `get`/`remove` exit `4` (`not_found`) when absent; `--json` emits `{"data": {"pins": [...]}}` or `{"data": {"removed": "<id>"}}`.
 
-## `version`, `recover`, `commands`, and `completion`
+## `version`, `recover`, and `commands`
 
 - **`version`:** Top-level `-v`/`--version` prints build info offline (`0.0.1-dev · <commit> · <branch> · <timestamp>`). `leapmux version` also prints connected Hub and host Worker versions.
 - **`recover <command> [args] [--data-dir] [--config]`:** Offline Hub repair while **stopped** (opens `<data-dir>/hub.db` directly; pass `--config` for Postgres/MySQL). See [Recovery](/docs/admin/recover/):
@@ -202,7 +203,20 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | `db` | `path`, `migrate`, `version` |
 
 - **`commands [prefix...] [--depth <n>] [--compact] [--json]`:** Print command tree or JSON schema (`--depth 0` = unlimited; `--compact` omits flags, arg help, and examples in JSON).
-- **`completion <shell>`:** Generate completion scripts for `leapmux`/`lmx` (`bash`, `zsh`, `fish`, `powershell`, `elvish`, `nushell`), e.g. `leapmux completion zsh > "${fpath[1]}/_leapmux"`.
+
+## Developer tools
+
+| Task | Command |
+|---|---|
+| Inspect this computer or a Worker | `leapmux setup status` |
+| Preview an install | `leapmux setup --dry-run` with the desired tools and destinations |
+| Install or remove shell completion | `leapmux completion install <shell>` or `leapmux completion uninstall <shell>` |
+| Compare a skill with the bundled version | `leapmux skill diff <skill>` |
+| Look up an earlier change | `leapmux setup history`, then `leapmux setup result <operation-id>` for that destination |
+| Continue interrupted work | `leapmux setup resume <operation-id>` when offered by the receipt |
+| Resolve a request after losing contact | `leapmux setup retire <operation-id>` from the originating CLI returns an existing receipt or prevents an unstarted request from running |
+
+Repeat `--worker` to select multiple Workers. Add `--this-computer` to include the local account. A protected file requires its own single-destination review. To print a raw script for the current shell, use `leapmux completion <shell>`. [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Complete command reference](/docs/reference/commands/developer-tools/)
 
 ## Environment variables
 

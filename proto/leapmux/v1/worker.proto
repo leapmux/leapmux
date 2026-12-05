@@ -218,6 +218,7 @@ message RegisterRequest {
 message RegisterResponse {
   string worker_id = 1;
   string auth_token = 2;
+  string hub_authority_id = 3;
 }
 
 // GetRegistrationChallengeRequest identifies the committed registration
@@ -466,6 +467,8 @@ message WorkerIdentity {
   // The owner's username, which `leapmux control whoami` reports. Display only:
   // nothing authorizes on it. Empty when the Hub could not read the account.
   string registered_by_username = 2;
+  // Stable identity of the registering Hub, independent of its address.
+  string hub_authority_id = 3;
 }
 
 // --- Notification messages (used in bidi stream) ---

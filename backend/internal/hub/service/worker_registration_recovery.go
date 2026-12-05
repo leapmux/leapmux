@@ -236,7 +236,6 @@ func (s *WorkerConnectorService) RecoverRegistration(
 		return nil, connect.NewError(connect.CodeAborted, "the worker token changed; request a fresh recovery challenge")
 	}
 	return &leapmuxv1.RegisterResponse{
-		WorkerId:  fresh.ID,
-		AuthToken: token,
+		WorkerId: fresh.ID, AuthToken: token, HubAuthorityId: s.hubAuthorityID,
 	}, nil
 }

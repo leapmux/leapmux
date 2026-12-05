@@ -92,6 +92,7 @@ interface MobileLayoutProps {
   onCloseSheet: () => void
   leftSidebarElement: JSX.Element
   rightSidebarElement: JSX.Element
+  setupInvitation?: JSX.Element
   tabBarElement: JSX.Element
   /**
    * Whether to drop the bar from the layout entirely. Owned by the caller,
@@ -152,6 +153,7 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
       >
         {props.tabBarElement}
       </div>
+      {props.setupInvitation}
 
       {/* The testid marks the band the gesture is armed ON. `armSwipe` runs as
           this element's ref, so its presence IS the armed state -- and an E2E

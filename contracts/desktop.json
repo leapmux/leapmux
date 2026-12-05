@@ -18,6 +18,7 @@
     "browserAuthResult": "browser-auth:result",
     "menuShowAbout": "menu:show-about",
     "menuShowPreferences": "menu:show-preferences",
+    "menuShowDeveloperTools": "menu:show-developer-tools",
     "tunnelsChanged": "tunnel:changed",
     "localWorkerStatusChanged": "local-worker:status-changed",
     "appConfirmQuit": "app:confirm-quit",
@@ -30,7 +31,8 @@
     "path": "path",
     "headers": "headers-b64",
     "relayId": "relay-id",
-    "requestId": "request-id"
+    "requestId": "request-id",
+    "sessionBinding": "session-binding"
   },
   "windowBehavior": {
     "trayOnClose": { "tray": "tray", "quit": "quit" },

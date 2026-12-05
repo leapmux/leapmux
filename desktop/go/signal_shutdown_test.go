@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/worker/busywork"
 	"github.com/stretchr/testify/require"
 )
@@ -172,3 +173,7 @@ func TestRunStdioSessionCleanCloseIgnoresCleanupWarning(t *testing.T) {
 	require.NoError(t, err, "a clean close must not surface a cleanup warning as a session error")
 	require.ErrorIs(t, app.ctx.Err(), context.Canceled, "the app must still shut down")
 }
+
+func (failingSoloInstance) SetupAssociation() *developertools.SetupAssociation { return nil }
+
+func (blockingSoloInstance) SetupAssociation() *developertools.SetupAssociation { return nil }

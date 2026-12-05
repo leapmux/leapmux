@@ -756,6 +756,13 @@ tasks:
       - cd frontend && LEAPMUX_VERSION={{.VERSION | shellQuote}} LEAPMUX_COMMIT_HASH={{.COMMIT_HASH | shellQuote}} LEAPMUX_COMMIT_TIME={{.COMMIT_TIME | shellQuote}} LEAPMUX_BUILD_TIME={{.EFFECTIVE_BUILD_TIME | shellQuote}} LEAPMUX_BRANCH={{.BRANCH | shellQuote}} bun run build
       - *record_artifacts
 
+  build-setup-e2e:
+    desc: Build the setup acceptance CLI for a disposable E2E run
+    requires:
+      vars: [SETUP_E2E_BINARY]
+    cmds:
+      - cd backend && go build -tags setup_e2e -ldflags {{.VERSION_LDFLAGS | shellQuote}} -o {{.SETUP_E2E_BINARY | shellQuote}} ./cmd/leapmux
+
   build-backend:
     desc: Build backend
     deps: [prepare-backend]
@@ -1274,6 +1281,42 @@ tasks:
     cmds:
       - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off ./internal/servicelaunch/... {{.CLI_ARGS}}
 
+  test-native-setup:
+    desc: Verify developer tools through the shipped Desktop package and CLI on a disposable native runner
+    platforms: [darwin, windows]
+    preconditions:
+      - sh: node scripts/native-cli-ci.mjs --assert-hosted
+        msg: Native setup acceptance writes the disposable runner's actual command directory and shell profiles.
+    deps: [build-desktop]
+    env:
+      LEAPMUX_NATIVE_SETUP_CHECKOUT: '{{.ROOT_DIR}}'
+    cmds:
+      - cmd: cd frontend && bun run playwright install --only-shell chromium
+        platforms: [darwin]
+      # gotestsum reports Go's completed benchmark event as an unfinished test.
+      - cmd: >-
+          cd backend && go test -v -vet=off -count=1 -timeout=10m
+          -run '^TestWindows(InPlaceRecoveryAfterProcessExit|NewFileRecoveryAfterProcessExit|CheckpointReadsTheSourceBeforeWritingLiveBytes)$'
+          -bench '^BenchmarkWindowsInPlaceCLIWrite$' -benchtime=1x ./developertools
+        platforms: [windows]
+      - cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -vet=off -count=1 -timeout=10m -run '^Test(HostedDeveloperToolsSetup|NativeSetupBrowserSignIn)$' .
+      - cmd: cd backend && node ../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -vet=off -tags=setup_e2e -count=1 -run '^Test(MainChecksInterruptedSetupBeforePrintingVersion|WireRecoversInterruptedSetupBeforeRestoringAgents)$' ./cmd/leapmux ./internal/worker/bootstrap
+        platforms: [windows]
+      - cmd: cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -vet=off -tags=setup_e2e -count=1 -run '^TestMainReportsSetupRecoveryFailureOnStderr$' .
+        platforms: [windows]
+      - task: test-desktop-setup-fixtures
+
+  test-desktop-setup-fixtures:
+    desc: Test Desktop setup and live Worker transitions with a disposable OS account
+    platforms: [darwin, linux]
+    deps: [prepare-backend]
+    env:
+      LEAPMUX_NATIVE_SETUP_FIXTURE_BINARY: '{{.ROOT_DIR}}/.tmp/setup-fixture-leapmux'
+    cmds:
+      - mkdir -p .tmp
+      - cd backend && go build -tags setup_e2e -o ../.tmp/setup-fixture-leapmux ./cmd/leapmux
+      - cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -tags setup_e2e -count=1 -run '^Test(LiveDesktopSetupStopsAfterWorkerChanges|NativeSetupInvitationSharesTheCLIAccount)$' .
+
   assert-service-account-file:
     internal: true
     desc: Verify the private native-account fixture is an absolute existing path
@@ -1304,7 +1347,7 @@ tasks:
       # storetest.SQLContainer skips each test that starts a container.
       LEAPMUX_TEST_SKIP_DOCKER: '1'
     cmds:
-      - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off ./...
+      - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{with .NATIVE_TEST_TIMEOUT}}-timeout={{.}} {{end}}./...
 
   test-desktop:
     desc: Run desktop tests
@@ -1331,6 +1374,8 @@ tasks:
       - task: test-ci-monitor
       - task: test-ci-results
       - task: test-backend-no-docker-run
+        # The Windows Worker and Developer tools suites can exceed Go's ten-minute package timeout.
+        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}35m{{end}}' }
       - task: test-desktop-run
       - task: test-cache-native
       # Linux cannot analyze Rust code behind macOS and Windows cfg attributes.

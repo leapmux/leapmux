@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -10,12 +11,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -25,7 +29,7 @@ import (
 )
 
 func TestSkillCLI_LocalLifecycleAndDriftGuard(t *testing.T) {
-	targetDir := filepath.Join(t.TempDir(), "custom-skills")
+	targetDir := filepath.Join(setupTestDir(t), "custom-skills")
 	targetFlag := "dir:" + targetDir
 
 	// List shows all bundled skills as not_installed and reports custom scope for dir:<path>.
@@ -129,7 +133,7 @@ func TestSkillCLI_ShowValidationAndHubGuard(t *testing.T) {
 }
 
 func TestSkillCLI_LocalTextRenderingAndColumnHiding(t *testing.T) {
-	targetDir := filepath.Join(t.TempDir(), "skills")
+	targetDir := filepath.Join(setupTestDir(t), "skills")
 	targetFlag := "dir:" + targetDir
 
 	// Local list prints only the table (no summary header), hides ENABLED and INSTALLED, and tones STATE.
@@ -159,7 +163,7 @@ func TestSkillCLI_LocalTextRenderingAndColumnHiding(t *testing.T) {
 	assert.Contains(t, lines[1], "installed")
 
 	// Multi-target local install shows TARGET column and deduplicates -q quiet lines.
-	targetDir2 := filepath.Join(t.TempDir(), "skills-2")
+	targetDir2 := filepath.Join(setupTestDir(t), "skills-2")
 	targetFlag2 := "dir:" + targetDir2
 	o = runControlText(t, "skill", "install", "leapmux", "leapmux-review", "--target", targetFlag, "--target", targetFlag2)
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
@@ -219,7 +223,7 @@ func TestSkillStateClassifier_MapsSkillStates(t *testing.T) {
 }
 
 func TestSkillCLI_LocalTargetValidationDedupAndErrorMapping(t *testing.T) {
-	fakeHome := t.TempDir()
+	fakeHome := setupTestDir(t)
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("USERPROFILE", fakeHome)
 
@@ -243,15 +247,15 @@ func TestSkillCLI_LocalTargetValidationDedupAndErrorMapping(t *testing.T) {
 	assert.Equal(t, "agents", mutEnv.Data.Results[0].Target)
 
 	// I/O failure (targetDir blocked by regular file) maps to CodeInternal, not CodeConflict.
-	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	blocker := filepath.Join(setupTestDir(t), "not-a-dir")
 	require.NoError(t, os.WriteFile(blocker, []byte("blocker"), 0o644))
 	o = runControl(t, "skill", "install", "leapmux", "--target", "dir:"+blocker)
 	o.requireFailure(t, cli.CodeInternal)
 
 	// Unsafe symlink returns CodeConflict without a --force hint.
 	if runtime.GOOS != "windows" {
-		symTargetDir := filepath.Join(t.TempDir(), "sym-skills")
-		outside := t.TempDir()
+		symTargetDir := filepath.Join(setupTestDir(t), "sym-skills")
+		outside := setupTestDir(t)
 		require.NoError(t, os.MkdirAll(symTargetDir, 0o755))
 		require.NoError(t, os.Symlink(outside, filepath.Join(symTargetDir, "leapmux")))
 
@@ -261,7 +265,7 @@ func TestSkillCLI_LocalTargetValidationDedupAndErrorMapping(t *testing.T) {
 	}
 
 	// Uninstall conflict on modified skill suggests --force to remove.
-	modDir := filepath.Join(t.TempDir(), "mod-skills")
+	modDir := filepath.Join(setupTestDir(t), "mod-skills")
 	o = runControl(t, "skill", "install", "leapmux", "--target", "dir:"+modDir)
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
 	require.NoError(t, os.WriteFile(filepath.Join(modDir, "leapmux", "SKILL.md"), []byte("# edited\n"), 0o644))
@@ -301,7 +305,7 @@ func TestSkillCLI_LocalFlagGuards(t *testing.T) {
 	}
 
 	// Explicit --scope combined with dir:<path> fails with CodeUsage across all local subcommands.
-	customTarget := "dir:" + filepath.Join(t.TempDir(), "custom-guard")
+	customTarget := "dir:" + filepath.Join(setupTestDir(t), "custom-guard")
 	for _, args := range [][]string{
 		{"skill", "list", "--scope", "project", "--target", customTarget},
 		{"skill", "list", "--scope", "user", "--target", customTarget},
@@ -320,7 +324,6 @@ func TestSkillCLI_LocalFlagGuards(t *testing.T) {
 	// Remote --worker flag guards (invalid target, auto target, --all + args, empty skill name, --scope).
 	for _, args := range [][]string{
 		{"skill", "install", "leapmux", "--worker", "worker-A", "--target", customTarget},
-		{"skill", "install", "leapmux", "--worker", "worker-A", "--target", "auto"},
 		{"skill", "install", "--all", "leapmux", "--worker", "worker-A"},
 		{"skill", "install", "   ", "--worker", "worker-A"},
 		{"skill", "install", "leapmux", "--worker", "worker-A", "--scope", "project"},
@@ -340,7 +343,7 @@ func TestSkillCLI_LocalFlagGuards(t *testing.T) {
 
 	// LEAPMUX_CONTROL_WORKER_ID must not silently route `skill list` to a remote Worker.
 	t.Setenv(controlenv.WorkerIDVariable, "worker-env-should-be-ignored")
-	o = runControl(t, "skill", "list", "--target", "dir:"+filepath.Join(t.TempDir(), "local"))
+	o = runControl(t, "skill", "list", "--target", "dir:"+filepath.Join(setupTestDir(t), "local"))
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
 	var listEnv struct {
 		Data skillListResult `json:"data"`
@@ -357,9 +360,11 @@ type fakeWorkerSkill struct {
 }
 
 type skillWorkerDispatcher struct {
-	mu      sync.Mutex
-	methods []string
-	updates []*leapmuxv1.UpdateWorkerSkillsRequest
+	nextResult  *leapmuxv1.UpdateWorkerSkillsResponse
+	mu          sync.Mutex
+	methods     []string
+	updates     []*leapmuxv1.UpdateWorkerSkillsRequest
+	inspections []*leapmuxv1.GetWorkerSkillsRequest
 
 	autoSync       bool
 	targets        []string
@@ -367,6 +372,7 @@ type skillWorkerDispatcher struct {
 	catalog        []fakeWorkerSkill
 	targetOverride map[string]map[string]string // skill -> target -> state
 
+	diffDir     string
 	nextErrCode codes.Code
 	nextErrMsg  string
 }
@@ -454,10 +460,12 @@ func (d *skillWorkerDispatcher) stateLocked() *leapmuxv1.GetWorkerSkillsResponse
 		})
 	}
 	return &leapmuxv1.GetWorkerSkillsResponse{
-		AutoSync:         d.autoSync,
-		Targets:          append([]string(nil), d.targets...),
-		PrimarySkillsDir: "/home/dev/.agents/skills",
-		Skills:           rows,
+		AutoSync:             d.autoSync,
+		Targets:              append([]string(nil), d.targets...),
+		ConfiguredTargets:    append([]string(nil), d.targets...),
+		StartupUpdatesActive: d.autoSync,
+		PrimarySkillsDir:     "/home/dev/.agents/skills",
+		Skills:               rows,
 	}
 }
 
@@ -466,7 +474,33 @@ func (d *skillWorkerDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 	defer d.mu.Unlock()
 	d.methods = append(d.methods, req.GetMethod())
 	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerSystemServiceDiffWorkerSkillsProcedure:
+		var query leapmuxv1.DiffWorkerSkillsRequest
+		if err := proto.Unmarshal(req.Payload, &query); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		diffs, err := skills.DiffAll(d.diffDir, query.SkillNames, skills.DiffOptions{SkipNotInstalled: !query.IncludeMissing})
+		if err != nil {
+			_ = w.SendError(int32(codes.Internal), err.Error())
+			return
+		}
+		reply := &leapmuxv1.DiffWorkerSkillsResponse{}
+		for _, diff := range diffs {
+			row := &leapmuxv1.SetupSkillDiff{Target: "agents", Name: diff.Name, Path: diff.Path, State: string(diff.State)}
+			for _, f := range diff.Files {
+				row.Files = append(row.Files, &leapmuxv1.SetupSkillFileDiff{RelativeFile: f.RelPath, UnifiedDiff: f.Diff, Truncated: f.Truncated})
+			}
+			reply.Results = append(reply.Results, row)
+		}
+		writeProtoResponse(w, reply)
 	case leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure:
+		var query leapmuxv1.GetWorkerSkillsRequest
+		if err := proto.Unmarshal(req.Payload, &query); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		d.inspections = append(d.inspections, &query)
 		writeProtoResponse(w, d.stateLocked())
 	case leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:
 		var in leapmuxv1.UpdateWorkerSkillsRequest
@@ -480,6 +514,11 @@ func (d *skillWorkerDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 			d.nextErrCode = codes.OK
 			d.nextErrMsg = ""
 			_ = w.SendError(int32(code), msg)
+			return
+		}
+		if d.nextResult != nil {
+			writeProtoResponse(w, d.nextResult)
+			d.nextResult = nil
 			return
 		}
 		if in.AutoSync != nil {
@@ -890,11 +929,11 @@ func TestSkillCLI_FlagHelpAndWorkerEnvDefault(t *testing.T) {
 		contains string
 		hasWork  bool
 	}{
-		{[]string{"skill", "list"}, "local target directory: auto", true},
-		{[]string{"skill", "status"}, "local target directory: auto", true},
-		{[]string{"skill", "diff"}, "local target directory: auto", false},
-		{[]string{"skill", "install"}, "target directory: auto", true},
-		{[]string{"skill", "uninstall"}, "target directory: auto", true},
+		{[]string{"skill", "list"}, "auto to discover installed roots", true},
+		{[]string{"skill", "status"}, "auto to discover installed roots", true},
+		{[]string{"skill", "diff"}, "auto to discover installed roots", true},
+		{[]string{"skill", "install"}, "auto to discover installed roots", true},
+		{[]string{"skill", "uninstall"}, "auto to discover installed roots", true},
 	} {
 		cmd, _, err := root.Find(tc.path)
 		require.NoError(t, err)
@@ -915,7 +954,7 @@ func TestSkillCLI_FlagHelpAndWorkerEnvDefault(t *testing.T) {
 
 func TestSkillCLI_AutoTargetDetectionAndMultiTargetStatus(t *testing.T) {
 	t.Run("clean home defaults to agents only", func(t *testing.T) {
-		fakeHome := t.TempDir()
+		fakeHome := setupTestDir(t)
 		t.Setenv("HOME", fakeHome)
 		t.Setenv("USERPROFILE", fakeHome)
 
@@ -939,7 +978,7 @@ func TestSkillCLI_AutoTargetDetectionAndMultiTargetStatus(t *testing.T) {
 	})
 
 	t.Run("home with .claude and .codex/skills auto-detects and surfaces per-target drift", func(t *testing.T) {
-		fakeHome := t.TempDir()
+		fakeHome := setupTestDir(t)
 		t.Setenv("HOME", fakeHome)
 		t.Setenv("USERPROFILE", fakeHome)
 		require.NoError(t, os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0o755))
@@ -992,8 +1031,8 @@ func TestSkillCLI_AutoTargetDetectionAndMultiTargetStatus(t *testing.T) {
 }
 
 func TestSkillCLI_CrossTargetAtomicPreflight(t *testing.T) {
-	dir1 := filepath.Join(t.TempDir(), "target-1")
-	dir2 := filepath.Join(t.TempDir(), "target-2")
+	dir1 := filepath.Join(setupTestDir(t), "target-1")
+	dir2 := filepath.Join(setupTestDir(t), "target-2")
 	t1 := "dir:" + dir1
 	t2 := "dir:" + dir2
 
@@ -1018,7 +1057,7 @@ func TestSkillCLI_CrossTargetAtomicPreflight(t *testing.T) {
 }
 
 func TestSkillCLI_Diff(t *testing.T) {
-	targetDir := filepath.Join(t.TempDir(), "diff-skills")
+	targetDir := filepath.Join(setupTestDir(t), "diff-skills")
 	targetFlag := "dir:" + targetDir
 
 	// Install one skill cleanly; default diff reports clean even when other bundled skills are uninstalled.
@@ -1076,7 +1115,7 @@ func TestSkillCLI_Diff(t *testing.T) {
 	o.requireFailure(t, cli.CodeNotFound)
 
 	// Auto-detected multi-target diff reports only the target that drifted.
-	fakeHome := t.TempDir()
+	fakeHome := setupTestDir(t)
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("USERPROFILE", fakeHome)
 	require.NoError(t, os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0o755))
@@ -1092,8 +1131,8 @@ func TestSkillCLI_Diff(t *testing.T) {
 
 	// Unsafe symlink fails with CodeConflict and no --force hint.
 	if runtime.GOOS != "windows" {
-		symDir := filepath.Join(t.TempDir(), "sym-diff")
-		outside := t.TempDir()
+		symDir := filepath.Join(setupTestDir(t), "sym-diff")
+		outside := setupTestDir(t)
 		require.NoError(t, os.MkdirAll(symDir, 0o755))
 		require.NoError(t, os.Symlink(outside, filepath.Join(symDir, "leapmux")))
 
@@ -1104,7 +1143,7 @@ func TestSkillCLI_Diff(t *testing.T) {
 }
 
 func TestSkillCLI_DiffSanitizesTerminalEscapes(t *testing.T) {
-	targetDir := filepath.Join(t.TempDir(), "escape-diff")
+	targetDir := filepath.Join(setupTestDir(t), "escape-diff")
 	targetFlag := "dir:" + targetDir
 
 	o := runControl(t, "skill", "install", "leapmux", "--target", targetFlag)
@@ -1125,10 +1164,221 @@ func TestSkillCLI_DiffSanitizesTerminalEscapes(t *testing.T) {
 }
 
 func TestSkillCLI_DiffWhenNoSkillsInstalledPrintsInstallHint(t *testing.T) {
-	emptyDir := filepath.Join(t.TempDir(), "empty-skills")
+	emptyDir := filepath.Join(setupTestDir(t), "empty-skills")
 	o := runControlText(t, "skill", "diff", "--target", "dir:"+emptyDir)
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
 	assert.Contains(t, o.Stdout, "No LeapMux skills are installed in the selected targets")
 	assert.Contains(t, o.Stdout, "leapmux skill install --all")
 	assert.NotContains(t, o.Stdout, "All installed skills match")
+}
+
+func TestSkillCLIRemoteDiffReadsSelectedWorker(t *testing.T) {
+	home, remote := setupTestDir(t), setupTestDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	local := filepath.Join(home, ".agents", "skills")
+	for dir, content := range map[string]string{local: "# local only", remote: "# worker only"} {
+		_, err := skills.InstallTargets([]string{dir}, []string{"leapmux"}, skills.Options{})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "leapmux", "SKILL.md"), []byte(content+"\n"), 0600))
+	}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, &skillWorkerDispatcher{diffDir: remote})
+	out := runControlText(t, "skill", "diff", "leapmux", "--worker", "worker-A", "--target", "agents")
+	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+	assert.Contains(t, out.Stdout, "-# worker only")
+	assert.Contains(t, out.Stdout, "+name: leapmux")
+	assert.NotContains(t, out.Stdout, "# local only")
+	for dir, content := range map[string]string{local: "# local only", remote: "# worker only"} {
+		raw, err := os.ReadFile(filepath.Join(dir, "leapmux", "SKILL.md"))
+		require.NoError(t, err)
+		assert.Equal(t, content+"\n", string(raw))
+	}
+}
+
+func TestSkillCLIWorkerReceivesTargetFiltersAndDryRun(t *testing.T) {
+	disp := &skillWorkerDispatcher{targets: []string{"agents"}, enabled: []string{"leapmux"}}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	for _, args := range [][]string{
+		{"skill", "status", "--target", "auto", "--target", "claude", "--target", "claude"},
+		{"skill", "install", "leapmux-review", "--target", "auto", "--dry-run"},
+		{"skill", "uninstall", "leapmux", "--dry-run"},
+	} {
+		out := runControl(t, append(args, "--worker", "worker-A")...)
+		require.Equal(t, cli.ExitOK, out.Code, out.Stdout+out.Stderr)
+	}
+	disp.mu.Lock()
+	defer disp.mu.Unlock()
+	require.Len(t, disp.inspections, 1)
+	assert.Equal(t, []string{"auto", "claude"}, disp.inspections[0].Targets)
+	require.Len(t, disp.updates, 2)
+	assert.True(t, disp.updates[0].DryRun)
+	assert.Equal(t, []string{"auto"}, disp.updates[0].AddTargets)
+	assert.True(t, disp.updates[1].DryRun)
+	assert.Equal(t, []string{"leapmux"}, disp.updates[1].RemoveSkills)
+}
+
+func TestSkillStatusShowsConfiguredRootsAndSuspendedUpdates(t *testing.T) {
+	result := skillStatusResult{skillListResult: skillListResultFromProto("worker-A", &leapmuxv1.GetWorkerSkillsResponse{
+		AutoSync: true, Targets: []string{"claude"}, ConfiguredTargets: []string{"agents"},
+		StartupUpdatesReason: "Review pinned skill roots.",
+	})}
+	raw, err := json.Marshal(result)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"configured_targets":["agents"]`)
+	assert.Contains(t, string(raw), `"startup_updates_active":false`)
+	var out bytes.Buffer
+	require.NoError(t, result.RenderTextWithOptions(&out, cli.TableOptions{}))
+	assert.Contains(t, out.String(), "Targets: claude\n")
+	assert.Contains(t, out.String(), "Configured targets: agents\n")
+	assert.Contains(t, out.String(), "Startup updates inactive: Review pinned skill roots.\n")
+}
+
+func TestSkillInstallHelpListsAntigravityAsAnExplicitTarget(t *testing.T) {
+	out := runControlText(t, "skill", "install", "--help")
+	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+	assert.Contains(t, out.Stdout, "|antigravity|")
+}
+
+func TestSkillCLILocalDryRunKeepsInstalledFiles(t *testing.T) {
+	root := setupTestDir(t)
+	dir := filepath.Join(root, "skills")
+	t.Chdir(root)
+	args := []string{"leapmux", "--target", "dir:./skills"}
+	before := runControl(t, "skill", "diff", "leapmux", "--target", "dir:./skills")
+	require.Equal(t, cli.ExitOK, before.Code, before.Stdout+before.Stderr)
+	for _, verb := range []string{"install", "uninstall"} {
+		preview := runControl(t, append(append([]string{"skill", verb}, args...), "--dry-run")...)
+		require.Equal(t, cli.ExitOK, preview.Code, preview.Stdout+preview.Stderr)
+		path := filepath.Join(dir, "leapmux", "SKILL.md")
+		if verb == "install" {
+			assert.NoFileExists(t, path)
+			applied := runControl(t, append([]string{"skill", "install"}, args...)...)
+			require.Equal(t, 0, applied.Code, applied.Stdout)
+		} else {
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Contains(t, string(raw), "name: leapmux")
+		}
+	}
+	uninstalled := runControl(t, append([]string{"skill", "uninstall"}, args...)...)
+	require.Equal(t, cli.ExitOK, uninstalled.Code, uninstalled.Stdout+uninstalled.Stderr)
+	assert.NoFileExists(t, filepath.Join(dir, "leapmux", "SKILL.md"))
+}
+
+func TestSkillCLILocalPartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
+	home := setupTestDir(t)
+	first, second := filepath.Join(home, "first"), filepath.Join(home, "second")
+	name := "leapmux-review"
+	success := filepath.Join(first, name, "SKILL.md")
+	failure := filepath.Join(second, name, "SKILL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(success), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Dir(failure), 0o700))
+	require.NoError(t, os.WriteFile(success, []byte("local edit"), 0o600))
+	host := developertools.New(developertools.Config{
+		Account: func(context.Context) (developertools.Account, error) {
+			return developertools.Account{ID: "fixture", Home: home, LocalData: home, InstallationID: "partial"}, nil
+		},
+		Now: func() time.Time {
+			require.NoError(t, os.WriteFile(failure, []byte("concurrent local file"), 0o600))
+			return time.Now()
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	ctx := cli.WithLocalSetupHost(t.Context(), host)
+	code := cli.Execute(ctx, leapmuxRoot(NewCommand()), []string{"skill", "install", name, "--target", "dir:" + first, "--target", "dir:" + second, "--force", "--json"}, strings.NewReader(""), &stdout, &stderr)
+	require.Equal(t, cli.ExitFailure, code, stderr.String())
+	assert.Empty(t, stderr.String())
+	var result struct {
+		Data skillMutationResult `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &result), stdout.String())
+	assert.NotEmpty(t, result.Data.Failure)
+	require.Len(t, result.Data.Results, 2)
+	assert.Equal(t, success, result.Data.Results[0].Path)
+	assert.Equal(t, "updated", result.Data.Results[0].Action)
+	assert.FileExists(t, result.Data.Results[0].BackupPath)
+	assert.Equal(t, failure, result.Data.Results[1].Path)
+	assert.Equal(t, "failed", result.Data.Results[1].Action)
+	var reported struct {
+		Data struct{ Receipt json.RawMessage }
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &reported))
+	require.NotEmpty(t, reported.Data.Receipt)
+	receipt := new(leapmuxv1.SetupReceipt)
+	require.NoError(t, protojson.Unmarshal(reported.Data.Receipt, receipt))
+	require.True(t, validSetupOperation(receipt.OperationId))
+	found, err := host.Result(t.Context(), &leapmuxv1.GetSetupResultRequest{
+		DestinationId: receipt.DestinationId, OperationId: receipt.OperationId, RecoveryScopeId: receipt.RecoveryScopeId,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, receipt.OperationId, found.GetReceipt().GetOperationId())
+	assert.True(t, slices.ContainsFunc(found.GetReceipt().GetItems(), func(step *leapmuxv1.SetupResultItem) bool {
+		return step.GetBackupPath() == result.Data.Results[0].BackupPath && slices.Contains(step.GetPaths(), success)
+	}))
+
+}
+
+func TestSkillCLIRendersPartialFailureOnOneLine(t *testing.T) {
+	dispatcher := &skillWorkerDispatcher{nextResult: &leapmuxv1.UpdateWorkerSkillsResponse{
+		Failure: "first failure\nsecond fragment",
+		Receipt: &leapmuxv1.SetupReceipt{
+			OperationId: "a306901c-dcd3-4b96-94a6-a4dfdbe79c76", DestinationId: "selected-worker",
+			Items: []*leapmuxv1.SetupResultItem{{UnitId: "held-unit", NextAction: leapmuxv1.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN}},
+		},
+		Outcomes: []*leapmuxv1.WorkerSkillOutcome{{
+			Name: "leapmux-review", Target: "agents", Action: "updated",
+			Steps: []*leapmuxv1.SetupResultItem{{
+				Paths: []string{"/first\nchanged", "/second\rfile"}, BackupPath: "/backup\nlast",
+				Outcome: leapmuxv1.SetupOutcome_SETUP_OUTCOME_APPLIED,
+			}},
+		}},
+	}}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
+	out := runControlText(t, "skill", "install", "leapmux-review", "--worker", "worker-A")
+	require.Equal(t, cli.ExitFailure, out.Code, out.Stdout+out.Stderr)
+	assert.Equal(t, 1, strings.Count(out.Stdout, "first failure second fragment\n"))
+	assert.Contains(t, out.Stdout, "Setup operation a306901c-dcd3-4b96-94a6-a4dfdbe79c76 on selected-worker.")
+	assert.Contains(t, out.Stdout, "held-unit · review again")
+	assert.Equal(t, 1, strings.Count(out.Stdout, "/first changed, /second file was backed up to /backup last\n"))
+}
+
+func TestSkillCLIRemotePartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
+	partial := &leapmuxv1.UpdateWorkerSkillsResponse{
+		Failure: "Could not write the second root.",
+		Outcomes: []*leapmuxv1.WorkerSkillOutcome{
+			{Name: "leapmux-review", Target: "agents", Action: "updated", Path: "/first/SKILL.md", BackupPath: "/backups/first", Steps: []*leapmuxv1.SetupResultItem{
+				{Paths: []string{"/first/SKILL.md"}, Outcome: leapmuxv1.SetupOutcome_SETUP_OUTCOME_APPLIED, BackupPath: "/backups/first"},
+				{Paths: []string{"/first/other"}, Outcome: leapmuxv1.SetupOutcome_SETUP_OUTCOME_APPLIED, BackupPath: "/backups/other"},
+			}},
+			{Name: "leapmux-review", Target: "claude", Action: "failed", Path: "/second/SKILL.md", Steps: []*leapmuxv1.SetupResultItem{
+				{Paths: []string{"/second/SKILL.md"}, Outcome: leapmuxv1.SetupOutcome_SETUP_OUTCOME_FAILED, Detail: "Destination changed."},
+			}},
+		},
+	}
+	dispatcher := &skillWorkerDispatcher{nextResult: partial}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
+	output := runControl(t, "skill", "install", "leapmux-review", "--worker", "worker-A")
+	require.Equal(t, cli.ExitFailure, output.Code, output.Stderr)
+	assert.Empty(t, output.Stderr)
+	var envelope struct {
+		Data skillMutationResult `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(output.Stdout), &envelope), output.Stdout)
+	assert.Equal(t, "worker-A", envelope.Data.WorkerID)
+	assert.Equal(t, "Could not write the second root.", envelope.Data.Failure)
+	require.Len(t, envelope.Data.Results, 2)
+	require.Len(t, envelope.Data.Results[0].Steps, 2)
+	assert.Equal(t, "/backups/other", envelope.Data.Results[0].Steps[1].BackupPath)
+	require.Len(t, envelope.Data.Results[1].Steps, 1)
+	assert.Equal(t, "failed", envelope.Data.Results[1].Steps[0].Outcome)
+	assert.Equal(t, "Destination changed.", envelope.Data.Results[1].Steps[0].Detail)
+
+	dispatcher.mu.Lock()
+	dispatcher.nextResult = partial
+	dispatcher.mu.Unlock()
+	quiet := runControlText(t, "skill", "install", "leapmux-review", "--worker", "worker-A", "--quiet")
+	require.Equal(t, cli.ExitFailure, quiet.Code, quiet.Stdout+quiet.Stderr)
+	assert.Equal(t, "leapmux-review\n", quiet.Stdout)
+	assert.Equal(t, "Could not write the second root.\n", quiet.Stderr)
+
 }

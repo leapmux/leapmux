@@ -17,18 +17,22 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/developertools"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/sessioncookie"
 	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/worker"
 	"github.com/leapmux/leapmux/worker/busywork"
 )
 
 type fakeManagedWorker struct {
+	association *developertools.SetupAssociation
 	workerID    string
 	busy        busywork.Snapshot
 	waitCh      chan struct{}
@@ -93,6 +97,7 @@ type fakeLocalWorkerHubHandler struct {
 	leapmuxv1connect.UnimplementedAuthServiceHandler
 	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
 	mu                     sync.Mutex
+	hubAuthorityID         string
 	cookieToUser           map[string]string
 	getCurrentUserCalls    int
 	createKeyCookies       []string
@@ -116,6 +121,7 @@ func (h *fakeLocalWorkerHubHandler) GetCurrentUser(ctx context.Context, _ *leapm
 	h.getCurrentUserCalls++
 	hook := h.onGetCurrentUser
 	uid := h.userForCookieLocked(cookie)
+	authority := h.hubAuthorityID
 	h.mu.Unlock()
 
 	if hook != nil {
@@ -127,6 +133,7 @@ func (h *fakeLocalWorkerHubHandler) GetCurrentUser(ctx context.Context, _ *leapm
 		return nil, connect.NewError(connect.CodeUnauthenticated, "not signed in")
 	}
 	return &leapmuxv1.GetCurrentUserResponse{
+		HubAuthorityId: authority,
 		SessionReport: &leapmuxv1.SessionReport{
 			User: &leapmuxv1.User{Id: uid, Username: uid},
 		},
@@ -163,7 +170,7 @@ func (h *fakeLocalWorkerHubHandler) RevokeRegistrationKey(ctx context.Context, r
 
 func (h *fakeLocalWorkerHubHandler) userForCookieLocked(cookieHeader string) string {
 	for tok, uid := range h.cookieToUser {
-		if strings.Contains(cookieHeader, "lmx_session="+tok) {
+		if strings.Contains(cookieHeader, sessioncookie.Name+"="+tok) {
 			return uid
 		}
 	}
@@ -177,7 +184,8 @@ type fakeLocalWorkerHub struct {
 
 func newFakeLocalWorkerHubHandler(userID, cookieToken string) (*fakeLocalWorkerHubHandler, http.Handler) {
 	h := &fakeLocalWorkerHubHandler{
-		cookieToUser: map[string]string{cookieToken: userID},
+		cookieToUser:   map[string]string{cookieToken: userID},
+		hubAuthorityID: uuid.NewString(),
 	}
 	rpcServer := connect.NewServer()
 	leapmuxv1connect.RegisterAuthServiceHandler(rpcServer, h)
@@ -247,7 +255,7 @@ func newTestDistributedProxy(t *testing.T, app *App, rawURL, cookieToken string)
 	if cookieToken != "" {
 		u, err := url.Parse(rawURL)
 		require.NoError(t, err)
-		proxy.jar.SetCookies(u, []*http.Cookie{{Name: "lmx_session", Value: cookieToken, Path: "/"}})
+		proxy.jar.SetCookies(u, []*http.Cookie{{Name: sessioncookie.Name, Value: cookieToken, Path: "/"}})
 	}
 	app.localWorker.SetDistributedProxy(proxy)
 	installTestConnection(app, proxy, nil, rawURL)
@@ -413,7 +421,7 @@ func TestDesktopLocalWorker_SessionVerificationTOCTOUCookieIsolationAndRevoke(t 
 	hubSrv.handler.onGetCurrentUser = func(_ context.Context, _ string) error {
 		// Swap live proxy.jar to Bob's cookie mid-flight!
 		u, _ := url.Parse(hubSrv.URL)
-		proxy.jar.SetCookies(u, []*http.Cookie{{Name: "lmx_session", Value: "tok-bob", Path: "/"}})
+		proxy.jar.SetCookies(u, []*http.Cookie{{Name: sessioncookie.Name, Value: "tok-bob", Path: "/"}})
 		return nil
 	}
 	hubSrv.handler.mu.Unlock()
@@ -450,7 +458,7 @@ func TestDesktopLocalWorker_SessionVerificationTOCTOUCookieIsolationAndRevoke(t 
 	require.Len(t, connectorCookies, 1)
 	assert.Empty(t, connectorCookies[0], "worker.StartManaged HubEndpoint must never carry session cookies")
 	require.Len(t, createCookies, 1)
-	assert.Contains(t, createCookies[0], "lmx_session=tok-alice")
+	assert.Contains(t, createCookies[0], sessioncookie.Name+"=tok-alice")
 	require.Len(t, revoked, 1)
 	assert.Contains(t, revoked[0], "usr-alice")
 }
@@ -2428,3 +2436,5 @@ func TestDesktopLocalWorker_ResetEpochProxyActionsAndValidation(t *testing.T) {
 	assert.Equal(t, uint64(7), epoch)
 	assert.Nil(t, proxy)
 }
+
+func (w *fakeManagedWorker) SetupAssociation() *developertools.SetupAssociation { return w.association }

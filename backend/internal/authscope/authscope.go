@@ -436,18 +436,13 @@ func AdminScopes() []leapmuxv1.Scope {
 	return append([]leapmuxv1.Scope(nil), adminScopes...)
 }
 
-// NonAdminGrant is every grantable scope EXCEPT hub administration.
-//
-// It is the default an administrator's `api-token issue` mints with no --scope
-// stated. The consent stage reaches the same set by subtracting the admin
-// family
-// from the APP's registered ceiling rather than from every grantable scope --
-// a third-party app's default must stay inside what it registered -- so the
-// two surfaces agree on the rule (an admin permission is never granted by
-// default; it must be named) while starting from different ceilings.
-//
-// That property is the one the deleted api_tokens.admin_scope column defended,
-// and this is where it now lives.
+// DefaultGrant returns the permissions a credential receives when its request omits scopes.
+// Changing shell startup files and administering the Hub both require explicit consent.
+func DefaultGrant(ceiling ScopeSet) ScopeSet {
+	return NonAdminGrant().Without(leapmuxv1.Scope_SCOPE_WORKER_SETUP).NarrowTo(ceiling)
+}
+
+// NonAdminGrant contains every grantable permission except Hub administration.
 func NonAdminGrant() ScopeSet {
 	return EveryGrantableScope().Without(adminScopes...)
 }

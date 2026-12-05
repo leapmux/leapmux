@@ -39,6 +39,8 @@ export type ScreenshotGroup
     | 'markdown'
     | 'split-diff'
     | 'dialogs'
+    | 'developer-tools'
+    | 'preferences'
     | 'mobile'
     | 'login'
     | 'input-queue'
@@ -73,6 +75,7 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
   'split-diff': [
     'file-browser-split-diff',
   ],
+  'developer-tools': ['preferences-developer-tools', 'developer-tools-review'],
   'dialogs': [
     'workspace-context-menu',
     'branch-context-menu',
@@ -89,6 +92,8 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'delete-branch-dialog',
     'close-last-tab-dialog',
     'register-worker-dialog',
+  ],
+  'preferences': [
     'preferences-dialog',
     'preferences-account',
     'preferences-apps',
@@ -145,6 +150,8 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'markdown': true,
   'split-diff': true,
   'dialogs': true,
+  'developer-tools': false,
+  'preferences': false,
   'mobile': false,
   'login': false,
   'input-queue': true,

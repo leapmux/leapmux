@@ -178,7 +178,7 @@ RUN ln -s /usr/local/bin/leapmux /usr/local/bin/lmx
 COPY --chmod=0755 docker/rootfs/usr/local/bin/leapmux-start /usr/local/bin/leapmux-start
 
 # Create data directory
-RUN mkdir -p /data
+RUN mkdir -p /data /etc/leapmux && touch /etc/leapmux/container-installation
 
 EXPOSE 4327
 VOLUME /data

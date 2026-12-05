@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import { useNavigate, useSearchParams } from '@solidjs/router'
 import { createSignal, onCleanup } from 'solid-js'
+import { showWarnToast } from '~/components/common/Toast'
 import { DEFAULT_NAV_GROUP_ID } from '~/components/settings/navGroups'
 
 /**
@@ -141,6 +142,13 @@ export function openPreferences(category: string = DEFAULT_NAV_GROUP_ID): void {
   here.write(category, alreadyOpen)
   if (!alreadyOpen)
     openedByPush = true
+}
+
+export function openDeveloperToolsFromNativeMenu(): void {
+  if (address())
+    openPreferences('developer-tools')
+  else
+    showWarnToast('Open a connected workspace to use developer tools')
 }
 
 /** Close the Preferences dialog. */

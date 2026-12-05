@@ -13,15 +13,16 @@ type CommandInfo struct {
 	Path    string `json:"path" table:"COMMAND"`
 	Summary string `json:"summary" table:"SUMMARY"`
 	// Description is the long help of the command, when it has one.
-	Description      string     `json:"description,omitempty"`
-	Usage            string     `json:"usage"`
-	Group            bool       `json:"group,omitempty"`
-	Mutates          bool       `json:"mutates,omitempty"`
-	QuietUnsupported bool       `json:"quiet_unsupported,omitempty"`
-	Aliases          []string   `json:"aliases,omitempty"`
-	Args             []ArgSpec  `json:"args,omitempty"`
-	Flags            []FlagInfo `json:"flags,omitempty"`
-	Examples         []Example  `json:"examples,omitempty"`
+	Description           string     `json:"description,omitempty"`
+	Usage                 string     `json:"usage"`
+	RunsWithoutSubcommand bool       `json:"runs_without_subcommand,omitempty"`
+	Group                 bool       `json:"group,omitempty"`
+	Mutates               bool       `json:"mutates,omitempty"`
+	QuietUnsupported      bool       `json:"quiet_unsupported,omitempty"`
+	Aliases               []string   `json:"aliases,omitempty"`
+	Args                  []ArgSpec  `json:"args,omitempty"`
+	Flags                 []FlagInfo `json:"flags,omitempty"`
+	Examples              []Example  `json:"examples,omitempty"`
 }
 
 // FlagInfo describes one flag of a command.
@@ -137,7 +138,8 @@ func describeOne(cmd *cobra.Command) CommandInfo {
 		QuietUnsupported: IsQuietUnsupported(cmd),
 		Aliases:          cmd.Aliases,
 	}
-	if !info.Group {
+	info.RunsWithoutSubcommand = info.Group && readCommandMeta(cmd, func(m *commandMeta) bool { return m.leaf })
+	if !info.Group || info.RunsWithoutSubcommand {
 		info.Args = ArgsOf(cmd)
 	}
 	info.Examples = ExamplesOf(cmd)

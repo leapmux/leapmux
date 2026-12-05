@@ -9,12 +9,34 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/developertools/developertoolstest"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/worker"
 )
+
+func TestInstanceShutdownStopsWaitingForAdmittedSetupAtDeadline(t *testing.T) {
+	association, assertJournal := developertoolstest.HoldVerificationLock(t)
+	deadline := drain.NewDeadline(testutil.NewQuartzMock(t), 0)
+	inst := &Instance{shutdownDeadline: deadline}
+	inst.association.Store(association)
+
+	shutdown := make(chan struct{})
+	go func() {
+		inst.shutdown()
+		close(shutdown)
+	}()
+	select {
+	case <-shutdown:
+	case <-testutil.DeadlineContext(t).Done():
+		t.Fatal("the admitted verification held Solo shutdown past its deadline")
+	}
+	_, online := association.Current()
+	require.False(t, online)
+	assertJournal()
+}
 
 // The combined shutdown starts the one deadline that the Hub and the Worker
 // share, before it cancels either of them.
@@ -142,4 +164,37 @@ func TestSoloStart_SharesOneShutdownDeadlineBetweenTheHubAndTheWorker(t *testing
 	left := inst.shutdownDeadline.Cap(time.Hour)
 	assert.Positive(t, left, "an ordinary shutdown must finish well before the deadline")
 	assert.LessOrEqual(t, left, lifecycle.ShutdownDrainTimeout, "Stop must start the shared deadline")
+}
+
+func TestInstanceShutdownCancelsTheWorkerBeforeAnAdmittedSetupDrains(t *testing.T) {
+	association, assertJournal := developertoolstest.HoldVerificationLock(t)
+	clock := testutil.NewQuartzMock(t)
+	cancelled := make(chan struct{})
+	hubCancelled := make(chan struct{})
+	inst := &Instance{
+		shutdownDeadline: drain.NewDeadline(clock, time.Minute),
+		cancelWorker:     func() { close(cancelled) },
+		cancelHub:        func() { close(hubCancelled) },
+	}
+	inst.workerDrained.Add()
+	inst.association.Store(association)
+	go inst.shutdown()
+	ctx := testutil.DeadlineContext(t)
+	select {
+	case <-cancelled:
+	case <-ctx.Done():
+		t.Fatal("Solo waited for setup before cancelling the Worker")
+	}
+	select {
+	case <-hubCancelled:
+		t.Fatal("Solo stopped the Hub before the Worker drained")
+	default:
+	}
+	inst.workerDrained.Done()
+	select {
+	case <-hubCancelled:
+	case <-ctx.Done():
+		t.Fatal("Solo did not stop the Hub after the Worker drained")
+	}
+	assertJournal()
 }

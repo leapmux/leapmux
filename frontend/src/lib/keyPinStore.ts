@@ -31,6 +31,7 @@ import {
   updateKeyPinState,
 } from './browserStorage'
 import { concatBytes } from './bytes'
+import { waitWithAbort } from './waitWithAbort'
 
 export type KeyPinDecision = 'accept' | 'reject'
 
@@ -155,28 +156,6 @@ function createConfirmation(confirm: KeyPinConfirmFn) {
   }
 }
 
-/** Observe cancellation even when a callback holds a promise indefinitely. */
-function waitForConfirmation<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason)
-    signal.addEventListener('abort', abort, { once: true })
-    void pending.then(
-      (value) => {
-        signal.removeEventListener('abort', abort)
-        resolve(value)
-      },
-      (err: unknown) => {
-        signal.removeEventListener('abort', abort)
-        reject(err)
-      },
-    )
-    if (signal.aborted) {
-      signal.removeEventListener('abort', abort)
-      abort()
-    }
-  })
-}
-
 /** The browser's durable TOFU policy and its in-memory mismatch prompt queue. */
 export class KeyPinStore {
   private confirmation: ReturnType<typeof createConfirmation>
@@ -292,12 +271,12 @@ export class KeyPinStore {
     if (!review && rejectedWorkers.has(workerId))
       throw new KeyPinRejectedError()
 
-    const { keyFingerprintHex } = await waitForConfirmation(import('./fingerprint'), promptSignal)
+    const { keyFingerprintHex } = await waitWithAbort(import('./fingerprint'), promptSignal)
     await this.enqueueConfirm(promptSignal, async () => {
       assertCurrent?.()
       if (!review && rejectedWorkers.has(workerId))
         throw new KeyPinRejectedError()
-      const decision = await waitForConfirmation(
+      const decision = await waitWithAbort(
         registration.confirm(workerId, keyFingerprintHex(pin.publicKeyHex), keyFingerprintHex(publicKeyHex), promptSignal),
         promptSignal,
       )
@@ -320,6 +299,6 @@ export class KeyPinStore {
     })
     this.confirmChain = run.then(() => undefined, () => undefined)
     // Settle this caller even while an earlier prompt still owns the queue.
-    return waitForConfirmation(run, signal)
+    return waitWithAbort(run, signal)
   }
 }

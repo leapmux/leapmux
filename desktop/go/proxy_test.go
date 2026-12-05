@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/sessioncookie"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -724,4 +727,69 @@ func TestPinRedirectsToOriginNormalizesTrailingDotAndIPv6(t *testing.T) {
 
 	emptyHostCheck := pinRedirectsToOrigin("https://.")
 	assert.ErrorContains(t, emptyHostCheck(req, nil), "leaves the origin")
+}
+
+func TestGetCurrentUserKeepsTheResponseAfterAnAuxiliaryCookieWrite(t *testing.T) {
+	for _, replaceSession := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replace_session=%t", replaceSession), func(t *testing.T) {
+			p := mustNewProxy(t, "https://hub.example.test")
+			p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "original", Path: "/"}})
+			binding := nativeBinding(p.jar)
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(unblock)
+			p.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				header := make(http.Header)
+				if req.URL.Path == leapmuxv1connect.AuthServiceGetCurrentUserProcedure {
+					close(entered)
+					select {
+					case <-release:
+					case <-req.Context().Done():
+						return nil, req.Context().Err()
+					}
+					header.Add("Set-Cookie", sessioncookie.Name+"=original; Path=/")
+					header.Add("Set-Cookie", "auxiliary=stale; Path=/")
+				} else {
+					header.Add("Set-Cookie", "auxiliary=newer; Path=/")
+					if replaceSession {
+						header.Add("Set-Cookie", sessioncookie.Name+"=successor; Path=/")
+					}
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader("account")), Request: req}, nil
+			})
+			type result struct {
+				response *ProxyResponse
+				body     []byte
+				err      error
+			}
+			done := make(chan result, 1)
+			go func() {
+				res, body, err := p.Do(t.Context(), http.MethodPost, leapmuxv1connect.AuthServiceGetCurrentUserProcedure, nil, nil)
+				done <- result{response: res, body: body, err: err}
+			}()
+			select {
+			case <-entered:
+			case <-t.Context().Done():
+				t.Fatal("account request did not reach the fixture")
+			}
+			_, _, err := p.Do(t.Context(), http.MethodGet, "/auxiliary", nil, nil)
+			require.NoError(t, err)
+			unblock()
+			got := <-done
+			if replaceSession {
+				require.ErrorIs(t, got.err, errDesktopSessionChanged)
+			} else {
+				require.NoError(t, got.err)
+				assert.Equal(t, binding, got.response.SessionBinding)
+				assert.Equal(t, "account", string(got.body))
+			}
+			for _, cookie := range p.jar.Cookies(p.base) {
+				if cookie.Name == "auxiliary" {
+					assert.Equal(t, "newer", cookie.Value)
+					return
+				}
+			}
+			t.Fatal("newer auxiliary cookie is missing")
+		})
+	}
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http/httptrace"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -13,8 +15,10 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/setupreply"
 	"github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/version"
 )
@@ -30,7 +34,13 @@ func callInnerRPC(ctx context.Context, c control.Peer, workerID, method string, 
 	if err != nil {
 		return &codedRPCError{Code: stageMarshalFailed, Cause: err}
 	}
-	return withWorkerChannel(ctx, c, workerID, func(w workerCall) error {
+	openCtx := ctx
+	if setupreply.WaitsWhileConnected(method) {
+		var cancelOpen context.CancelFunc
+		openCtx, cancelOpen = rpcDeadline(ctx)
+		defer cancelOpen()
+	}
+	return withWorkerChannel(openCtx, c, workerID, func(w workerCall) error {
 		return w.callPayloadWithVersion(ctx, method, payload, out)
 	})
 }
@@ -323,7 +333,19 @@ func withWorkerChannelMode(ctx context.Context, p control.Peer, workerID string,
 // Calls to another worker use a DELEGATION bearer token, which that worker validates.
 // Local calls require no additional token because the caller already holds the agent's socket.
 func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, workerID, method string, payload []byte, out proto.Message) error {
-	ipc, err := c.ControlIPCService()
+	ipcService := c.ControlIPCService
+	setupMutation := setupreply.WaitsWhileConnected(method)
+	var requestWritten atomic.Bool
+	if setupMutation {
+		ipcService = c.ControlIPCStreamService
+		ctx = hubtransport.WithLocalDialTimeout(ctx, defaultInnerRPCTimeout)
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				requestWritten.Store(true)
+			}
+		}})
+	}
+	ipc, err := ipcService()
 	if err != nil {
 		return &codedRPCError{Code: stageInvalidRequest, Cause: err}
 	}
@@ -333,10 +355,15 @@ func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, work
 		TargetWorkerId: workerID,
 	})
 	if err != nil {
-		// These connection or authorization codes mean that the call could not reach the target.
-		// Match the hub transport's channel_open_failed code so isWorkerUnreachable permits the CRDT-only fallback on both transports.
-		// controlipc.relayError must preserve the original code. Replacing it with CodeInternal prevents this fallback.
-		if classifyConnectCode(err) {
+		// A local EOF can follow a completed send. A relay also preserves
+		// its original code when it reports that the sibling reply was lost.
+		if requestWritten.Load() {
+			err = setupreply.AfterSend(method, err)
+		}
+		setupLoss := setupMutation && (setupreply.IsLost(err) || setupreply.IsRelayedLoss(err))
+		// Match channel_open_failed on both transports so callers can
+		// recognize the connection and authorization codes.
+		if classifyConnectCode(err) && !setupLoss {
 			return &codedRPCError{Code: stageChannelOpenFailed, Cause: err}
 		}
 		return &codedRPCError{Code: stageRPCFailed, Cause: err}

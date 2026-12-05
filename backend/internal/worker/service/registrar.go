@@ -253,7 +253,7 @@ func decodeInto[T any, PT decodedRequest[T]](
 	return func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
 		var msg T
 		decoded := PT(&msg)
-		if err := unmarshalRequest(req, decoded); err != nil {
+		if err := unmarshalRequest(req, decoded, sender); err != nil {
 			sendInvalidArgument(sender, "invalid request")
 			return
 		}

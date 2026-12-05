@@ -21,6 +21,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -54,6 +55,17 @@ type SendFunc func(msg *leapmuxv1.ConnectRequest) error
 // worker-side RPC handler. Its methods ARE the handlers; RegisterAll wires
 // them into the inner-RPC dispatcher.
 type Service struct {
+	setupAssociation      developertools.SetupAssociation
+	setupLifecycle        sync.Mutex
+	setupRefresh          drain.Counter
+	setupWork             *setupIdentityWork
+	setupRefreshCompleted map[string]bool
+	setupStartupDone      chan struct{}
+	setupStartupOnce      sync.Once
+	refreshSetupSkills    func(context.Context, *developertools.Host) error
+	setupContext          context.Context
+	cancelSetup           context.CancelFunc
+
 	// ---- Injected wiring: assigned during construction and bootstrap
 	// (New, then the worker entry points cmd/leapmux/worker.go and
 	// worker/runner.go; test setup additionally substitutes the function
@@ -617,6 +629,11 @@ func (svc *Service) agentAPITimeout() time.Duration {
 // grown past what positional arguments can keep readable. Service embeds
 // it, so every field below is readable as svc.<Field>.
 type Config struct {
+	EphemeralSetup     bool
+	SetupAccount       func(context.Context) (developertools.Account, error)
+	SetupAuthority     string
+	SetupCommandSource string
+
 	ResolveTabPublication func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error)
 	// PublishTab and CancelTabPublication use this Worker's captured Hub credential.
 	PublishTab           func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error)
@@ -742,7 +759,8 @@ func New(cfg Config) *Service {
 	output := NewOutputHandler(cfg.DB, queries, watchers, cfg.Agents, cfg.WakeLock, cfg.Clock)
 	output.DataDir = cfg.DataDir
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
-	svc := &Service{
+	setupContext, cancelSetup := context.WithCancel(context.Background())
+	svc := &Service{setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}), setupRefreshCompleted: map[string]bool{},
 		Config:               cfg,
 		Queries:              queries,
 		Watchers:             watchers,
@@ -1265,6 +1283,11 @@ func (svc *Service) Shutdown() {
 }
 
 func (svc *Service) shutdown() {
+	svc.setupLifecycle.Lock()
+	setupDone := svc.setupAssociation.Stop()
+	svc.setupLifecycle.Unlock()
+	svc.cancelSetup()
+
 	// Set the Output-level shutdown latch too: a shutdown-driven StopAll below
 	// must leave background-task rows ACTIVE so the NEXT boot's RestoreState
 	// sweep labels them 'interrupted' (a truthful "worker restart" label)
@@ -1291,6 +1314,8 @@ func (svc *Service) shutdown() {
 	// what the screen bytes happen to end with. See broadcastTerminalsDisconnected.
 	notified := make(map[string]struct{})
 	svc.broadcastTerminalsDisconnected(notified)
+	svc.ShutdownDeadline.Wait(setupDone, "developer tools writes did not finish before Worker shutdown")
+	svc.ShutdownDeadline.Wait(svc.setupRefresh.DoneChan(), "skill refresh did not finish before Worker shutdown")
 	// Cancel startups waiting on interactive user confirmation prompts before
 	// stopping creations, background loops, or waiting on inputQueueIdle so
 	// graceful shutdown never stalls behind an open modal dialog.
@@ -1653,7 +1678,22 @@ func (svc *Service) saveTerminalExit(tid string, snapshot terminalExitSnapshot) 
 // through accessRefusal (registrar.go), which refuses every caller but the
 // owner.
 type ownerOnlyRegistrar struct {
-	r registrar
+	r                       registrar
+	metadataOnlyPayloadLogs bool
+}
+
+// withMetadataOnlyPayloadLogs keeps structured payload contents out of the
+// logs for methods registered through the returned registrar.
+func (o ownerOnlyRegistrar) withMetadataOnlyPayloadLogs() ownerOnlyRegistrar {
+	o.metadataOnlyPayloadLogs = true
+	return o
+}
+
+// metadataOnlyPayloadWriter carries the registration's logging policy through
+// request decoding and response serialization. It forwards transport calls,
+// including detailed diagnostic errors, to the original writer.
+type metadataOnlyPayloadWriter struct {
+	channel.ResponseWriter
 }
 
 // Register registers a plain owner-only handler.
@@ -1665,6 +1705,12 @@ func (o ownerOnlyRegistrar) Register(procedure string, handler channel.HandlerFu
 // a helper restricted to the owner can take the mode as a parameter instead of
 // existing twice. dispatchTracked makes Shutdown wait for the in-flight calls.
 func (o ownerOnlyRegistrar) RegisterMode(procedure string, mode dispatchMode, handler channel.HandlerFunc) {
+	if o.metadataOnlyPayloadLogs {
+		handle := handler
+		handler = func(ctx context.Context, caller channel.Caller, request *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
+			handle(ctx, caller, request, metadataOnlyPayloadWriter{ResponseWriter: sender})
+		}
+	}
 	o.r.register(procedure, guardOwnerOnly, mode, handler)
 }
 
@@ -1770,6 +1816,9 @@ func (svc *Service) ApplyWorkerIdentity(identity *leapmuxv1.WorkerIdentity) Iden
 			slog.Warn("hub reported a different worker owner",
 				"previous", prev.id, "current", uid)
 		}
+	}
+	if outcome == IdentityNewOwner {
+		svc.setupAssociation.Disconnect()
 	}
 	svc.owner.Store(next)
 	svc.ownerChangeMu.Unlock()
@@ -2004,7 +2053,9 @@ func lazyProtoJSON(msg proto.Message) protoJSONValue {
 
 // sendProtoResponse is a helper that serializes a proto response and sends it.
 func sendProtoResponse(sender channel.ResponseWriter, msg proto.Message) {
-	slog.Debug("response payload", "payload", lazyProtoJSON(msg))
+	if _, metadataOnly := sender.(metadataOnlyPayloadWriter); !metadataOnly {
+		slog.Debug("response payload", "payload", lazyProtoJSON(msg))
+	}
 	data, err := proto.Marshal(msg)
 	if err != nil {
 		slog.Error("failed to marshal response", "error", err)
@@ -2038,9 +2089,13 @@ func sendInnerResponse(sender channel.ResponseWriter, response *leapmuxv1.InnerR
 }
 
 // unmarshalRequest is a helper that deserializes an InnerRpcRequest payload.
-func unmarshalRequest(req *leapmuxv1.InnerRpcRequest, msg proto.Message) error {
+func unmarshalRequest(req *leapmuxv1.InnerRpcRequest, msg proto.Message, sender channel.ResponseWriter) error {
 	if err := proto.Unmarshal(req.GetPayload(), msg); err != nil {
 		return err
+	}
+	if _, metadataOnly := sender.(metadataOnlyPayloadWriter); metadataOnly {
+		slog.Debug("request payload metadata", "method", req.GetMethod(), "bytes", len(req.GetPayload()))
+		return nil
 	}
 	slog.Debug("request payload",
 		"method", req.GetMethod(),

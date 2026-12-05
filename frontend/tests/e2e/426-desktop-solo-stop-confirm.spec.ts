@@ -5,22 +5,24 @@ import type {
   SshAuthDiagnostics,
   SshAuthSettings,
 } from '../../src/api/platformBridge'
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import {
   TAURI_EVENT_APP_CONFIRM_QUIT,
   TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED,
   TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
+  TAURI_IPC_HEADER_SESSION_BINDING,
 } from '../../src/generated/contracts/desktop'
-import { CliPathStatusResponse_State } from '../../src/generated/proto/leapmux/desktop/v1/frame_pb'
+import { EndDesktopSessionRequestSchema, EndDesktopSessionResponseSchema } from '../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI, deregisterWorkerViaAPI, freshAdminSessionViaAPI, openAgentViaAPI } from './helpers/api'
+import { createWorkspaceViaAPI, deregisterWorkerViaAPI, freshAdminSessionViaAPI, hubRequest, logoutViaAPI, openAgentViaAPI } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
 import { createServerOutput } from './helpers/serverOutput'
-import { loginViaToken, openAppAs, openWorkspace, PLATFORM_MOD, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { loginViaToken, openWorkspace, PLATFORM_MOD, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
 
@@ -83,9 +85,9 @@ const DEFAULT_SSH_AUTH_DIAGNOSTICS: SshAuthDiagnostics = {
  * Installs a mock Tauri Solo-mode bridge before page load so the desktop shell
  * UI, quit-confirmation host, and switch-mode menu item run under Playwright.
  */
-async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBusyWork, cliPathError?: string) {
-  await installDesktopBridgeMock(page)
-  await page.addInitScript(({ quitEvent, sshAuthStateEvent, initialBusyWork, defaultSshAuthDiagnostics, cliPathError, cliPathUnavailable }) => {
+async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBusyWork, invitationError?: string) {
+  await installDesktopBridgeMock(page, { sessionBinding: 'solo-test-session' })
+  await page.addInitScript(({ quitEvent, sshAuthStateEvent, initialBusyWork, defaultSshAuthDiagnostics, invitationError }) => {
     const win = window as any
     let connected = true
     let shellMode: 'solo' | 'launcher' = 'solo'
@@ -185,10 +187,10 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
           })
         case 'check_full_disk_access':
           return Promise.resolve(true)
-        case 'cli_path_status':
-          return cliPathError === undefined
-            ? Promise.resolve({ state: cliPathUnavailable })
-            : Promise.reject(cliPathError)
+        case 'claim_setup_suggestion':
+          return invitationError === undefined
+            ? Promise.resolve(new Uint8Array().buffer)
+            : Promise.reject(invitationError)
         case 'inspect_local_busy_work':
           return Promise.resolve(harness.busyWork)
         case 'begin_switch_mode': {
@@ -241,24 +243,26 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
     sshAuthStateEvent: TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
     initialBusyWork,
     defaultSshAuthDiagnostics: DEFAULT_SSH_AUTH_DIAGNOSTICS,
-    cliPathError,
-    cliPathUnavailable: CliPathStatusResponse_State.UNAVAILABLE,
+    invitationError,
   })
 }
 
-test('handles a rejected CLI PATH probe in the macOS Solo shell', async ({ page, leapmuxServer }) => {
-  const cliPathError = 'injected desktop sidecar disconnect during CLI PATH probe'
+test('keeps the macOS Solo workspace usable when the developer tools invitation fails', async ({ page, leapmuxServer }) => {
+  const workspace = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Setup invitation unavailable')
+  const invitationError = 'The sidecar disconnected during the setup invitation check'
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' })
   })
-  await addSoloDesktopMockInitScript(page, EMPTY_BUSY_WORK, cliPathError)
+  await addSoloDesktopMockInitScript(page, EMPTY_BUSY_WORK, invitationError)
 
+  await loginViaToken(page, leapmuxServer.adminToken)
   const [warning] = await Promise.all([
-    page.waitForEvent('console', message => message.type() === 'warning' && message.text().includes(cliPathError)),
-    openAppAs(page, leapmuxServer.adminToken),
+    page.waitForEvent('console', message => message.type() === 'warning' && message.text().includes(invitationError)),
+    openWorkspace(page, workspace),
   ])
 
-  expect(warning.text()).toContain('[shell]')
+  expect(warning.text()).toContain('[developerToolsInvitation]')
+  await expect(page.getByRole('complementary', { name: 'Developer tools invitation' })).toHaveCount(0)
 })
 
 async function readHarnessState(page: Page) {
@@ -536,6 +540,7 @@ interface DistributedLocalWorkerHarness {
 }
 
 interface DistributedDesktopMockOptions {
+  endSession?: () => Promise<void>
   initialStatus?: LocalWorkerStatus
   initialBusyWork?: LocalBusyWork
   fdaGranted?: boolean
@@ -551,7 +556,18 @@ async function addDistributedDesktopMockInitScript(
   page: Page,
   options: DistributedDesktopMockOptions = {},
 ) {
-  await installDesktopBridgeMock(page)
+  const binding = 'distributed-session-fixture'
+  await installDesktopBridgeMock(page, { sessionBinding: binding })
+  if (options.endSession) {
+    const endSession = options.endSession
+    await page.exposeFunction('endDistributedFixtureSession', async (body: number[], header?: string) => {
+      const request = fromBinary(EndDesktopSessionRequestSchema, Uint8Array.from(body))
+      if (header !== binding || request.expectedSessionBinding !== binding)
+        throw new Error('The Desktop session binding changed.')
+      await endSession()
+      return Array.from(toBinary(EndDesktopSessionResponseSchema, create(EndDesktopSessionResponseSchema, { hubLogoutConfirmed: true })))
+    })
+  }
   const initialStatus: LocalWorkerStatus = options.initialStatus ?? {
     enabled: false,
     state: 'disabled',
@@ -571,6 +587,7 @@ async function addDistributedDesktopMockInitScript(
     fdaGranted,
     failFirstLocalWorkerReset,
     defaultSshAuthDiagnostics,
+    sessionHeader,
   }) => {
     const win = window as any
     let pendingResetFailure: string | null = failFirstLocalWorkerReset
@@ -602,8 +619,10 @@ async function addDistributedDesktopMockInitScript(
     }
     win.__distributedHarness = harness
 
-    win.__TAURI_INVOKE__ = (cmd: string, args?: any) => {
+    win.__TAURI_INVOKE__ = (cmd: string, args?: any, options?: { headers?: Record<string, string> }) => {
       switch (cmd) {
+        case 'end_desktop_session': return win.endDistributedFixtureSession(Array.from(args), options?.headers?.[sessionHeader])
+          .then((bytes: number[]) => Uint8Array.from(bytes).buffer)
         case 'get_runtime_state':
           return Promise.resolve({
             shellMode: 'distributed',
@@ -752,6 +771,7 @@ async function addDistributedDesktopMockInitScript(
     fdaGranted,
     failFirstLocalWorkerReset,
     defaultSshAuthDiagnostics: DEFAULT_SSH_AUTH_DIAGNOSTICS,
+    sessionHeader: TAURI_IPC_HEADER_SESSION_BINDING,
   })
 }
 
@@ -904,7 +924,10 @@ test.describe('desktop Distributed local worker', () => {
     // Use an isolated admin session so signing out never revokes the suite's shared adminToken.
     const isolatedToken = await freshAdminSessionViaAPI(leapmuxServer.hubUrl)
     await loginViaToken(page, isolatedToken)
+    const currentSession = () => hubRequest(leapmuxServer.hubUrl, 'AuthService/GetCurrentUser', {}, { cookie: isolatedToken })
+    expect((await currentSession()).status).toBe(200)
     await addDistributedDesktopMockInitScript(page, {
+      endSession: () => logoutViaAPI(leapmuxServer.hubUrl, isolatedToken),
       initialStatus: {
         enabled: true,
         state: 'connected',
@@ -950,6 +973,7 @@ test.describe('desktop Distributed local worker', () => {
     await confirmBtn.click()
 
     await expect(page).toHaveURL(/\/login/)
+    expect((await currentSession()).status).toBe(401)
     const recovery = page.getByTestId('desktop-reset-recovery')
     await expect(recovery).toBeVisible()
     await expect(recovery).toContainText('Retry desktop cleanup to finish stopping the local Worker.')

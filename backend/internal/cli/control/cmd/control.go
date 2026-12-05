@@ -93,6 +93,7 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newRPCCommand(),
 		newGuideCommand(),
 		newSkillCommand(),
+		newSetupCommand(),
 		newVersionCommandWithOverride(versionOverride),
 	}
 	root.AddCommand(controlCmds...)
@@ -669,6 +670,7 @@ type temporarySshPolicy uint8
 const (
 	temporarySshUnset temporarySshPolicy = iota
 	temporarySshAllow
+	temporarySshDryRun
 	temporarySshRequireWait
 )
 
@@ -954,6 +956,8 @@ func commandAllowsTemporarySsh(inv *cli.Invocation) (allowed bool, waitHint bool
 		case temporarySshUnset:
 		case temporarySshAllow:
 			return true, false
+		case temporarySshDryRun:
+			return boolFlag(inv, "dry-run"), false
 		case temporarySshRequireWait:
 			if flag := inv.Command.Flags().Lookup("wait"); flag != nil && flag.Value.String() == "true" {
 				return true, false
@@ -1257,11 +1261,17 @@ func openSessionWith(inv *cli.Invocation, limit func(context.Context) (context.C
 	if err != nil {
 		return nil, err
 	}
+	return openSessionForIntent(inv, intent, limit, true)
+}
+func openSessionForIntent(inv *cli.Invocation, intent workerTargetIntent, limit func(context.Context) (context.Context, context.CancelFunc), allowEphemeral bool) (*session, error) {
 	needSsh := intent.isSSH() && (intent.isExplicit() || commandUsesAmbientWorker(inv.Command))
 
 	c, clientErr := newClient(inv)
 	if clientErr != nil {
 		if needSsh && canFallbackToEphemeralHub(inv, clientErr) {
+			if !allowEphemeral {
+				return nil, cli.Usagef("select a persistent Worker before writing developer tools so the receipt remains accessible")
+			}
 			return openEphemeralSshSession(inv, intent, limit)
 		}
 		return nil, clientErr

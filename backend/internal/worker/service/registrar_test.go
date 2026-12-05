@@ -13,6 +13,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -41,6 +42,7 @@ var testProcedures = map[string]rpcaccess.Method{
 	"Dup":                testWorkerMethod("Dup", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
 	"ProbeInvalid":       testWorkerMethod("ProbeInvalid", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
 	"ProbeInvalidStream": testWorkerMethod("ProbeInvalidStream", leapmuxv1.Scope_SCOPE_WORKER_READ, true),
+	"PayloadLogProbe":    testWorkerMethod("PayloadLogProbe", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
 }
 
 func testLookup(procedure string) (rpcaccess.Method, bool) {
@@ -456,6 +458,55 @@ func TestRegisterOwnerGuarded_InvalidPayloadAnswersInvalidArgument(t *testing.T)
 	assert.Equal(t, "invalid request", w.errors[0].message)
 	assert.False(t, called, "the handler must never see a request that failed to decode")
 	assert.Empty(t, w.responses, "and no response may be sent")
+}
+
+func TestRegisterOwnerGuarded_AppliesOnePolicyToBothPayloads(t *testing.T) {
+	const method = "PayloadLogProbe"
+	const requestText = "fixture-request-field"
+	const responseText = "fixture-response-field"
+	for _, tc := range []struct {
+		name         string
+		metadataOnly bool
+	}{
+		{name: "ordinary"},
+		{name: "metadata only", metadataOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, _ := setupTestService(t)
+			logs := testutil.CaptureDefaultLogger(t)
+			d := channel.NewDispatcher()
+			o := newTestRegistrar(d, svc).ownerOnly()
+			if tc.metadataOnly {
+				o = o.withMetadataOnlyPayloadLogs()
+			}
+			registerOwnerGuarded(o, method, dispatchPlain,
+				func(_ context.Context, _ channel.Caller, request *leapmuxv1.GetSetupResultRequest, sender channel.ResponseWriter) {
+					assert.Equal(t, requestText, request.GetDestinationId())
+					sendProtoResponse(sender, &leapmuxv1.InspectSetupResponse{Home: responseText})
+				})
+
+			payload, err := proto.Marshal(&leapmuxv1.GetSetupResultRequest{DestinationId: requestText})
+			require.NoError(t, err)
+			writer := newTestWriter()
+			d.DispatchWith(t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")),
+				&leapmuxv1.InnerRpcRequest{Method: method, Payload: payload}, writer)
+			require.Empty(t, writer.errors)
+			require.Len(t, writer.responses, 1)
+			var response leapmuxv1.InspectSetupResponse
+			require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), &response))
+			assert.Equal(t, responseText, response.GetHome())
+
+			logged := logs.String()
+			if tc.metadataOnly {
+				assert.Contains(t, logged, "request payload metadata")
+				assert.NotContains(t, logged, requestText)
+				assert.NotContains(t, logged, responseText)
+			} else {
+				assert.Contains(t, logged, requestText)
+				assert.Contains(t, logged, responseText)
+			}
+		})
+	}
 }
 
 // TestRegisterOwnerGuardedStream_InvalidPayloadAnswersStreamError is the streaming

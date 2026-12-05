@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"io"
+	"log/slog"
 	"os"
+	"runtime"
 
 	"github.com/spf13/cobra"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/leapmux/leapmux/util/version"
 	"github.com/leapmux/leapmux/worker"
@@ -33,6 +37,9 @@ func defaultCLIRunners() cliRunners {
 }
 
 func main() {
+	if code, handled := developertools.RunShellVerificationHelper(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	if code, handled := runConsoleHelper(os.Args[1:], os.Stdin, [2]io.Writer{os.Stdout, os.Stderr}); handled {
 		os.Exit(code)
 	}
@@ -70,7 +77,13 @@ func main() {
 		os.Exit(code)
 	}
 	logging.Setup()
-	code := cli.Execute(context.Background(), getRoot(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	ctx := context.Background()
+	if runtime.GOOS == "windows" && os.Getenv(sshworker.EphemeralSetupEnv) != "1" {
+		if err := cli.LocalSetupHost(ctx).RecoverInterruptedFiles(ctx); err != nil {
+			slog.Warn("interrupted developer tools recovery failed", "error", err)
+		}
+	}
+	code := cli.Execute(ctx, getRoot(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	// A command can return while one of its goroutines still rotates the
 	// CLI's token, as a tunnel command's refresh loop does. Wait for it, so
 	// the exit does not cut the rotation off before it saved the credential.

@@ -1,6 +1,7 @@
 package sshtest
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -131,18 +132,18 @@ func TestServerPacingAndDisconnectAll(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = rawConn.Close() })
 
-	// Wait until acceptLoop has registered the connection before disconnecting.
-	require.Eventually(t, func() bool {
-		srv.mu.RLock()
-		defer srv.mu.RUnlock()
-		return len(srv.conns) > 0
-	}, 5*time.Second, 10*time.Millisecond)
+	// The server registers this socket before it sends the SSH greeting.
+	// An earlier SSH command can still have a connection in the registry.
+	require.NoError(t, rawConn.SetReadDeadline(time.Now().Add(30*time.Second)))
+	reader := bufio.NewReader(rawConn)
+	greeting, err := reader.ReadString('\n')
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(greeting, "SSH-2.0-"), "unexpected SSH greeting: %q", greeting)
 
 	srv.DisconnectAll()
 
-	// Drain any SSH banner already buffered on the socket and confirm EOF before the deadline.
-	_ = rawConn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	_, readErr := io.Copy(io.Discard, rawConn)
+	// DisconnectAll closes the registered socket while the listener stays open.
+	_, readErr := io.Copy(io.Discard, reader)
 	require.NoError(t, readErr)
 
 	// Listener still accepts fresh SSH execs after DisconnectAll.

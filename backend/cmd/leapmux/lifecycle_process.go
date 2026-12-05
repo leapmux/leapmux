@@ -122,10 +122,11 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 			}
 			runtime.SetConnection(lifecycle.ConnectionStatus{State: kind, LastError: lastErr})
 		},
-		AuthToken:    state.AuthToken,
-		CompositeKey: compositeKey,
-		WorkerID:     state.WorkerID,
-		Name:         cfg.Name,
+		AuthToken:      state.AuthToken,
+		HubAuthorityID: state.HubAuthorityID,
+		CompositeKey:   compositeKey,
+		WorkerID:       state.WorkerID,
+		Name:           cfg.Name,
 
 		DBMaxConns:              cfg.DBMaxConns,
 		DBCacheSize:             cfg.DBCacheSize,

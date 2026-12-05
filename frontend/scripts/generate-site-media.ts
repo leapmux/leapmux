@@ -67,6 +67,35 @@ const BINARY_PATH = resolve(ROOT, process.platform === 'win32'
   ? 'leapmux.exe'
   : 'leapmux')
 
+async function captureDeveloperToolsViews(recorded: Record<string, ClipRect>) {
+  const { startDeveloperToolsMedia } = await import('./siteDeveloperToolsServer')
+  const fixture = await startDeveloperToolsMedia()
+  try {
+    const browser = await chromium.launch()
+    try {
+      const page = await browser.newPage({
+        viewport: { width: 760, height: 960 },
+        deviceScaleFactor: 2,
+      })
+      for (const theme of ['light', 'dark'] as const) {
+        await page.goto(`${fixture.url}?theme=${theme}`)
+        await page.getByRole('checkbox', { name: 'Select all available' }).check()
+        await snap(page, 'preferences-developer-tools', theme, await requireBox(page.locator('main'), 'developer tools status'), recorded)
+        await page.getByRole('button', { name: 'Review setup' }).click()
+        await page.getByRole('button', { name: 'Review changes' }).click()
+        await page.getByRole('heading', { name: 'Review changes', exact: true }).and(page.locator(':focus')).waitFor()
+        await snap(page, 'developer-tools-review', theme, await requireBox(page.locator('main'), 'multi-machine review'), recorded)
+      }
+    }
+    finally {
+      await browser.close()
+    }
+  }
+  finally {
+    await fixture.close()
+  }
+}
+
 async function startSecondWorker(
   runDir: string,
   hubUrl: string,
@@ -741,8 +770,10 @@ async function captureDialogsAndMenus(
   await snap(page, 'register-worker-dialog', theme, padClip(await requireBox(regDialog, 'register worker dialog'), 48, 36), recorded)
   await regDialog.getByRole('button', { name: 'Close', exact: true }).click()
   await regDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+}
 
-  // 14. Preferences dialog (Appearance, Account, Apps, Agent Skills, Keyboard Shortcuts, Administration).
+async function capturePreferences(page: Page, theme: 'light' | 'dark', recorded: Record<string, ClipRect>) {
+  await waitForTheme(page, theme)
   await page.getByTestId('app-menu-trigger').first().click()
   await page.getByRole('menuitem', { name: 'Preferences' }).click()
   const prefsDialog = page.getByRole('dialog', { name: 'Preferences' })
@@ -767,12 +798,10 @@ async function captureDialogsAndMenus(
   await page.waitForTimeout(200)
   await snap(page, 'preferences-apps', theme, prefsClip, recorded)
 
-  // 14d. Chat & Composer -> Agent skills.
+  // Reveal the row before accessing its lazy custom editor.
   await prefsDialog.getByTestId('preferences-nav-chat').click()
-  const skillsControl = prefsDialog.getByTestId('agent-skills-control')
-  await skillsControl.waitFor({ state: 'visible', timeout: 15_000 })
-  await skillsControl.scrollIntoViewIfNeeded()
-  await page.waitForTimeout(350)
+  await prefsDialog.locator('[data-setting-id="chat.agentSkills"]').scrollIntoViewIfNeeded()
+  await prefsDialog.getByRole('button', { name: 'Open Developer tools' }).scrollIntoViewIfNeeded()
   await snap(page, 'preferences-agent-skills', theme, prefsClip, recorded)
 
   // 14e. Keyboard Shortcuts.
@@ -788,6 +817,28 @@ async function captureDialogsAndMenus(
 
   await page.keyboard.press('Escape')
   await prefsDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+}
+
+async function captureAccountPreferences(hubUrl: string, adminToken: string, recorded: Record<string, ClipRect>) {
+  const browser = await chromium.launch()
+  try {
+    const context = await browser.newContext({ baseURL: hubUrl, viewport: VIEWPORT, deviceScaleFactor: 2 })
+    await hideSiteMediaTooltips(context)
+    await context.addCookies([
+      {
+        ...parseSessionCookie(adminToken),
+        url: hubUrl,
+        httpOnly: true,
+      },
+    ])
+    const page = await context.newPage()
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
+    for (const theme of ['light', 'dark'] as const)
+      await capturePreferences(page, theme, recorded)
+  }
+  finally {
+    await browser.close()
+  }
 }
 
 async function captureInputQueueAndQuestionViews(
@@ -1919,6 +1970,11 @@ async function main(): Promise<void> {
   const recordedClips: Record<string, ClipRect> = {}
 
   try {
+    if (plan.groups.has('developer-tools')) {
+      await captureDeveloperToolsViews(recordedClips)
+      if (plan.groups.size === 1 && !plan.clips.length)
+        return
+    }
     console.log(`Creating deterministic fixture repos in ${runDir} ...`)
     const repos = createFixtureRepos(runDir)
 
@@ -1952,6 +2008,11 @@ async function main(): Promise<void> {
     hubUrlForCleanup = state.hubUrl
     mockModelUrl = state.mockModelUrl
 
+    if (plan.groups.has('preferences')) {
+      await captureAccountPreferences(state.hubUrl, state.adminToken, recordedClips)
+      if (!plan.clips.length && [...plan.groups].every(group => group === 'preferences' || group === 'developer-tools'))
+        return
+    }
     if (plan.needsSshFixture) {
       console.log('Starting in-process OpenSSH test daemon (sshtestd) ...')
       sshDaemon = await startSshTestDaemon({
@@ -2635,9 +2696,9 @@ async function main(): Promise<void> {
       }
 
       if (plan.groups.has('dialogs')) {
-        console.log('Capturing light mode dialogs, menus, popovers & Preferences ...')
+        console.log('Capturing light mode dialogs, menus and popovers ...')
         await captureDialogsAndMenus(page, 'light', wsMain, recordedClips)
-        console.log('Capturing dark mode dialogs, menus, popovers & Preferences ...')
+        console.log('Capturing dark mode dialogs, menus and popovers ...')
         await captureDialogsAndMenus(page, 'dark', wsMain, recordedClips)
       }
 

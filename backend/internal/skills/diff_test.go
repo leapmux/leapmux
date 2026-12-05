@@ -124,7 +124,7 @@ func TestDiffOne_States(t *testing.T) {
 		// Update marker hashes to match disk so state is outdated (not modified).
 		rawMarker, err := os.ReadFile(filepath.Join(skillDir, MarkerFileName))
 		require.NoError(t, err)
-		var m skillMarker
+		var m Marker
 		require.NoError(t, json.Unmarshal(rawMarker, &m))
 		m.Files["SKILL.md"] = sha256Hex(oldMD)
 		m.Files["legacy/old.md"] = sha256Hex(retiredContent)
@@ -216,7 +216,7 @@ func TestDiffOne_States(t *testing.T) {
 		skillDir := filepath.Join(dir, review.Name)
 		rawMarker, err := os.ReadFile(filepath.Join(skillDir, MarkerFileName))
 		require.NoError(t, err)
-		var m skillMarker
+		var m Marker
 		require.NoError(t, json.Unmarshal(rawMarker, &m))
 		m.Files["legacy/already-deleted.md"] = sha256Hex([]byte("# deleted earlier\n"))
 		updatedMarker, err := json.Marshal(m)
@@ -351,16 +351,16 @@ func TestUnifiedDiff_EdgeCases(t *testing.T) {
 	t.Parallel()
 
 	// Identical texts yield empty string.
-	assert.Empty(t, unifiedDiff("a/x", "b/x", "hello\n", "hello\n"))
+	assert.Empty(t, UnifiedDiff("a/x", "b/x", "hello\n", "hello\n"))
 
 	// Trailing newline change is detected and annotated.
-	d := unifiedDiff("a/x", "b/x", "line1\nline2", "line1\nline2\n")
+	d := UnifiedDiff("a/x", "b/x", "line1\nline2", "line1\nline2\n")
 	assert.Contains(t, d, "-line2\n\\ No newline at end of file\n+line2\n")
 
 	// Multi-hunk file splits distant edits into two hunks.
 	oldLines := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
 	newLines := []string{"1-edit", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12-edit"}
-	multi := unifiedDiff("a/f", "b/f", strings.Join(oldLines, "\n")+"\n", strings.Join(newLines, "\n")+"\n")
+	multi := UnifiedDiff("a/f", "b/f", strings.Join(oldLines, "\n")+"\n", strings.Join(newLines, "\n")+"\n")
 	assert.Equal(t, 2, strings.Count(multi, "@@ -"), "distant edits should emit two separate hunks:\n%s", multi)
 	assert.Contains(t, multi, "-1\n+1-edit\n")
 	assert.Contains(t, multi, "-12\n+12-edit\n")
@@ -421,7 +421,7 @@ func TestUnifiedDiff_LargeDivergedFileUsesCappedFallbackFast(t *testing.T) {
 	newBuf.WriteString("common-footer\n")
 
 	start := time.Now()
-	got := unifiedDiff("a/big.md", "b/big.md", oldBuf.String(), newBuf.String())
+	got := UnifiedDiff("a/big.md", "b/big.md", oldBuf.String(), newBuf.String())
 	elapsed := time.Since(start)
 
 	assert.Less(t, elapsed, 5*time.Second, "large diverged diff must complete quickly via fallback")
@@ -430,4 +430,19 @@ func TestUnifiedDiff_LargeDivergedFileUsesCappedFallbackFast(t *testing.T) {
 	assert.Contains(t, got, "-old-line-0\n")
 	assert.Contains(t, got, "+new-line-0\n")
 	assert.Contains(t, got, " common-footer\n")
+}
+
+func TestReviewUnifiedDiffLimitsWorkAndDisplay(t *testing.T) {
+	old := strings.Repeat("older local instructions with no common lines\n", 2000)
+	current := strings.Repeat("bundled instructions\n", 54)
+	diff, truncated := ReviewUnifiedDiff("old", "new", old, current)
+	assert.True(t, truncated)
+	assert.LessOrEqual(t, len(diff), maxReviewDiffBytes)
+	assert.Contains(t, diff, "-older local instructions")
+	result := testing.Benchmark(func(b *testing.B) {
+		for b.Loop() {
+			ReviewUnifiedDiff("old", "new", old, current)
+		}
+	})
+	assert.Less(t, result.AllocedBytesPerOp(), int64(5<<20))
 }

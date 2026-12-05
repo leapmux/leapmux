@@ -23,7 +23,12 @@ import (
 
 func startCallbackErrorHub(t *testing.T, notification bool) string {
 	t.Helper()
-	return fakehubtest.Start(t, func(ctx context.Context, stream *fakehubtest.Stream) {
+	return startCallbackErrorHubWithAuthority(t, notification, "")
+}
+
+func startCallbackErrorHubWithAuthority(t *testing.T, notification bool, authority string) string {
+	t.Helper()
+	return fakehubtest.StartWithAuthority(t, authority, func(ctx context.Context, stream *fakehubtest.Stream) {
 		if !notification {
 			_ = stream.Refuse(websocket.StatusPolicyViolation, channelwire.WorkerCloseReasonDeleted)
 			return

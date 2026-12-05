@@ -376,11 +376,12 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
         </>
       )
     }
-    const note = scope === 'account'
-      ? 'Account'
-      : scope === 'hub'
-        ? 'Hub'
-        : 'This device'
+    const note = {
+      account: 'Account',
+      browser: 'This device',
+      hub: 'Hub',
+      destination: 'Per destination',
+    }[scope]
     return <span class={styles.scopePlain}>{note}</span>
   }
 

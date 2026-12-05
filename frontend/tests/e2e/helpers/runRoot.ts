@@ -13,9 +13,11 @@ export const RUN_ROOT_PREFIX = 'leapmux-e2e-'
 export const RUN_ROOT_ENV = 'LEAPMUX_E2E_RUN_ROOT'
 
 /** Whether `path` is `directory` or lies below it, by the text of both paths. */
-function isWithin(path: string, directory: string): boolean {
+function isWithin(path: string, directory: string, allowEqual: boolean): boolean {
   const rest = relative(directory, path)
-  return rest === '' || (rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest))
+  return rest === ''
+    ? allowEqual
+    : rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest)
 }
 
 /** Resolve an existing path, or resolve the nearest existing ancestor of a missing path. */
@@ -39,11 +41,11 @@ function canonicalPath(path: string): string {
  * Resolve symbolic links before comparing the paths. A missing path uses its nearest existing ancestor.
  * A broken link or an unreadable path matches nothing. Both paths must be absolute and must contain no NUL.
  */
-export function isInsideDirectory(path: string, directory: string): boolean {
+export function isInsideDirectory(path: string, directory: string, { allowEqual = true } = {}): boolean {
   if (!isAbsolute(path) || !isAbsolute(directory) || path.includes('\0') || directory.includes('\0'))
     return false
   try {
-    return isWithin(canonicalPath(path), canonicalPath(directory))
+    return isWithin(canonicalPath(path), canonicalPath(directory), allowEqual)
   }
   catch {
     return false

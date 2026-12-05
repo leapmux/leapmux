@@ -8,6 +8,8 @@ mod frame;
 // `leapmux.desktop.v1` to the shared build message as
 // `super::super::v1::BuildInfo`.
 pub(crate) mod leapmux {
+    // The shared schema also defines Worker and on-disk journal messages.
+    #[allow(dead_code)]
     pub(crate) mod v1 {
         include!(concat!(env!("OUT_DIR"), "/leapmux.v1.rs"));
     }
@@ -236,6 +238,8 @@ const APP_SUBMENU_ID: &str = "leapmux-app-menu";
 const SHOW_ABOUT_MENU_ID: &str = "show-about";
 #[cfg(target_os = "macos")]
 const SHOW_PREFERENCES_MENU_ID: &str = "show-preferences";
+#[cfg(target_os = "macos")]
+const SHOW_DEVELOPER_TOOLS_MENU_ID: &str = "show-developer-tools";
 #[cfg(target_os = "macos")]
 const QUIT_APP_MENU_ID: &str = "quit-app";
 #[cfg(target_os = "macos")]
@@ -916,6 +920,15 @@ async fn send_sidecar_request(
     sidecar: &SidecarProcess,
     method: proto::request::Method,
 ) -> Result<proto::Response, String> {
+    send_session_request(sidecar, method, String::new(), String::new()).await
+}
+
+async fn send_session_request(
+    sidecar: &SidecarProcess,
+    method: proto::request::Method,
+    expected_session_binding: String,
+    request_id: String,
+) -> Result<proto::Response, String> {
     struct PendingRequestGuard<'a> {
         pending: &'a PendingMap,
         id: u64,
@@ -931,19 +944,25 @@ async fn send_sidecar_request(
     }
 
     let id = sidecar.next_id.fetch_add(1, Ordering::Relaxed);
+    let frame = proto::Frame {
+        message: Some(proto::frame::Message::Request(proto::Request {
+            id,
+            expected_session_binding,
+            request_id,
+            method: Some(method),
+        })),
+    };
+    if frame.encoded_len() > MAX_FRAME_SIZE_BYTES as usize {
+        return Err(format!(
+            "request frame exceeds the {MAX_FRAME_SIZE_BYTES}-byte limit"
+        ));
+    }
     let (tx, rx) = oneshot::channel();
     recover(&sidecar.pending).insert(id, tx);
     let mut pending_guard = PendingRequestGuard {
         pending: &sidecar.pending,
         id,
         armed: true,
-    };
-
-    let frame = proto::Frame {
-        message: Some(proto::frame::Message::Request(proto::Request {
-            id,
-            method: Some(method),
-        })),
     };
     if sidecar.writer_tx.send(frame).is_err() {
         return Err("desktop sidecar writer disconnected".to_string());
@@ -1246,20 +1265,41 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
 }
 
 fn resolve_sidecar_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
+    select_sidecar_path(
+        cfg!(debug_assertions),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+        || std::env::current_exe().map_err(|err| format!("resolve current exe: {err}")),
+        || {
+            app_handle
+                .path()
+                .resource_dir()
+                .map_err(|err| format!("resolve resource dir: {err}"))
+        },
+    )
+}
+
+fn select_sidecar_path(
+    debug_build: bool,
+    manifest_dir: &std::path::Path,
+    executable_path: impl FnOnce() -> Result<PathBuf, String>,
+    bundled_resources: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
     let sidecar_name = sidecar_binary_name();
 
-    // Dev mode: sidecar built into the Go source tree at desktop/go/bin/.
-    if let Some(parent) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
-        let dev_path = parent.join("go").join("bin").join(&sidecar_name);
-        if dev_path.exists() {
-            return Ok(dev_path);
+    // Only development builds can run the sidecar from the checkout.
+    if debug_build {
+        let checkout = manifest_dir
+            .parent()
+            .map(|parent| parent.join("go").join("bin").join(&sidecar_name));
+        if let Some(path) = checkout.filter(|path| path.exists()) {
+            return Ok(path);
         }
     }
 
     // Next to the main executable. Covers macOS bundled apps (where the
     // sidecar is placed in Contents/MacOS/) and Linux unbundled runs where
     // the sidecar has been copied beside leapmux-desktop.
-    let exe = std::env::current_exe().map_err(|err| format!("resolve current exe: {err}"))?;
+    let exe = executable_path()?;
     if let Some(dir) = exe.parent() {
         let path = dir.join(&sidecar_name);
         if path.exists() {
@@ -1267,12 +1307,7 @@ fn resolve_sidecar_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
         }
     }
 
-    // Bundled resource directory.
-    let resource_dir = app_handle
-        .path()
-        .resource_dir()
-        .map_err(|err| format!("resolve resource dir: {err}"))?;
-
+    let resource_dir = bundled_resources()?;
     #[cfg(target_os = "windows")]
     {
         Ok(resource_dir
@@ -1430,7 +1465,10 @@ async fn connect_distributed(
 
 fn read_raw_invoke_body(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, String> {
     match request.body() {
-        tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        tauri::ipc::InvokeBody::Raw(bytes) if bytes.len() <= MAX_FRAME_SIZE_BYTES as usize => {
+            Ok(bytes.clone())
+        }
+        tauri::ipc::InvokeBody::Raw(_) => Err("raw invoke exceeds the sidecar frame limit".into()),
         tauri::ipc::InvokeBody::Json(serde_json::Value::Array(values)) => json_bytes(values),
         _ => Err("expected raw bytes body".to_string()),
     }
@@ -1502,15 +1540,18 @@ async fn proxy_http(
 
     let result = async {
         let resp = check_response(
-            shell
-                .send_request_async(proto::request::Method::ProxyHttp(proto::ProxyHttpRequest {
+            send_session_request(
+                &shell.session.sidecar,
+                proto::request::Method::ProxyHttp(proto::ProxyHttpRequest {
                     method,
                     path,
                     headers,
                     body,
-                    request_id: request_id.clone(),
-                }))
-                .await?,
+                }),
+                String::new(),
+                request_id.clone(),
+            )
+            .await?,
         )?;
         match resp.result {
             Some(proto::response::Result::ProxyHttp(r)) => Ok(r.encode_to_vec()),
@@ -1523,87 +1564,130 @@ async fn proxy_http(
 }
 
 #[tauri::command]
-async fn cancel_proxy_http(
+async fn cancel_request(
     shell: State<'_, Arc<DesktopShell>>,
     request_id: String,
 ) -> Result<(), String> {
     check_response(
         shell
-            .send_request_async(proto::request::Method::CancelProxyHttp(
-                proto::CancelProxyHttpRequest { request_id },
+            .send_request_async(proto::request::Method::CancelRequest(
+                proto::CancelRequest { request_id },
             ))
             .await?,
     )?;
     Ok(())
 }
 
-// --- CLI PATH integration (macOS only at the sidecar level) ---
-
-#[derive(Serialize)]
-struct CliPathStatusPayload {
-    state: i32,
-    bundled: String,
-    resolved: String,
-    target: String,
-    #[serde(rename = "targetKind")]
-    target_kind: i32,
-}
-
-#[tauri::command]
-async fn cli_path_status(
-    shell: State<'_, Arc<DesktopShell>>,
-) -> Result<CliPathStatusPayload, String> {
-    let resp = check_response(
-        shell
-            .send_request_async(proto::request::Method::CliPathStatus(
-                proto::CliPathStatusRequest {},
-            ))
-            .await?,
-    )?;
-
-    match resp.result {
-        Some(proto::response::Result::CliPathStatus(r)) => Ok(CliPathStatusPayload {
-            state: r.state,
-            bundled: r.bundled,
-            resolved: r.resolved,
-            target: r.target,
-            target_kind: r.target_kind,
-        }),
-        _ => Err("unexpected response for cli_path_status".to_string()),
+fn require_setup_workspace(window: &WebviewWindow, state: &RuntimeState) -> Result<(), String> {
+    let url = window.url().map_err(|err| err.to_string())?;
+    let app_origin = window
+        .convert_file_src("", Some("tauri"))
+        .ok()
+        .and_then(|u| Url::parse(&u).ok());
+    let dev_url = tauri::is_dev()
+        .then(|| window.config().build.dev_url.clone())
+        .flatten();
+    if !is_setup_workspace(
+        window.label(),
+        &url,
+        app_origin.as_ref(),
+        dev_url.as_ref(),
+        state,
+    ) {
+        return Err("Open a connected workspace to use developer tools".into());
     }
+    Ok(())
 }
 
-#[derive(Serialize)]
-struct CliInstallSymlinkPayload {
-    result: i32,
-    command: String,
-    path: String,
-    message: String,
+fn is_setup_workspace(
+    label: &str,
+    url: &Url,
+    origin: Option<&Url>,
+    dev: Option<&Url>,
+    state: &RuntimeState,
+) -> bool {
+    label == MAIN_WINDOW_LABEL
+        && state.connected
+        && state.shell_mode != ShellMode::Launcher
+        && url.scheme() != "about"
+        && navigation::is_app_url(url, origin, dev)
 }
 
-#[tauri::command]
-async fn cli_install_symlink(
-    shell: State<'_, Arc<DesktopShell>>,
-    force: bool,
-) -> Result<CliInstallSymlinkPayload, String> {
-    let resp = check_response(
-        shell
-            .send_request_async(proto::request::Method::CliInstallSymlink(
-                proto::CliInstallSymlinkRequest { force },
-            ))
-            .await?,
-    )?;
-
-    match resp.result {
-        Some(proto::response::Result::CliInstallSymlink(r)) => Ok(CliInstallSymlinkPayload {
-            result: r.result,
-            command: r.command,
-            path: r.path,
-            message: r.message,
-        }),
-        _ => Err("unexpected response for cli_install_symlink".to_string()),
-    }
+// Each command decodes its own generated request and accepts only its paired
+// response. Both Tauri IPC implementations can carry these protobuf bytes.
+macro_rules! setup_command {
+    ($command:ident, $request:ty, $variant:ident) => {
+        #[tauri::command]
+        async fn $command(
+            window: WebviewWindow,
+            shell: State<'_, Arc<DesktopShell>>,
+            request: tauri::ipc::Request<'_>,
+        ) -> Result<tauri::ipc::Response, String> {
+            require_setup_workspace(&window, &shell.runtime_state())?;
+            let bytes = read_raw_invoke_body(&request)?;
+            let payload = <$request>::decode(bytes.as_slice()).map_err(|err| err.to_string())?;
+            let response = check_response(
+                send_session_request(
+                    &shell.session.sidecar,
+                    proto::request::Method::$variant(payload),
+                    read_header_str(&request, contracts_generated::IPC_HEADER_SESSION_BINDING)?
+                        .to_owned(),
+                    request
+                        .headers()
+                        .get(IPC_HEADER_REQUEST_ID)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or_default()
+                        .to_owned(),
+                )
+                .await?,
+            )?;
+            match response.result {
+                Some(proto::response::Result::$variant(result)) => {
+                    Ok(raw_response(result.encode_to_vec()))
+                }
+                _ => Err(format!(
+                    "unexpected sidecar response for {}",
+                    stringify!($command)
+                )),
+            }
+        }
+    };
 }
+
+setup_command!(
+    inspect_setup,
+    leapmux::v1::InspectSetupRequest,
+    InspectSetup
+);
+setup_command!(
+    preview_setup,
+    leapmux::v1::PreviewSetupRequest,
+    PreviewSetup
+);
+setup_command!(apply_setup, leapmux::v1::ApplySetupRequest, ApplySetup);
+setup_command!(
+    get_setup_result,
+    leapmux::v1::GetSetupResultRequest,
+    GetSetupResult
+);
+setup_command!(
+    list_setup_results,
+    leapmux::v1::ListSetupResultsRequest,
+    ListSetupResults
+);
+setup_command!(verify_setup, leapmux::v1::VerifySetupRequest, VerifySetup);
+setup_command!(resume_setup, leapmux::v1::ResumeSetupRequest, ResumeSetup);
+setup_command!(retire_setup, leapmux::v1::RetireSetupRequest, RetireSetup);
+setup_command!(
+    claim_setup_suggestion,
+    proto::ClaimSetupSuggestionRequest,
+    ClaimSetupSuggestion
+);
+setup_command!(
+    end_desktop_session,
+    proto::EndDesktopSessionRequest,
+    EndDesktopSession
+);
 
 const NOTICE_WINDOW_LABEL: &str = "notice";
 
@@ -3085,6 +3169,14 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         None::<&str>,
     )?;
 
+    let show_developer_tools = MenuItem::with_id(
+        app,
+        SHOW_DEVELOPER_TOOLS_MENU_ID,
+        "Developer tools…",
+        true,
+        None::<&str>,
+    )?;
+
     let open_web_inspector = MenuItem::with_id(
         app,
         OPEN_WEB_INSPECTOR_MENU_ID,
@@ -3109,6 +3201,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &show_about,
             &show_preferences,
+            &show_developer_tools,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, None)?,
             &PredefinedMenuItem::separator(app)?,
@@ -3230,6 +3323,8 @@ fn main() {
             #[cfg(target_os = "macos")]
             if event.id() == SHOW_ABOUT_MENU_ID {
                 let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_ABOUT, ());
+            } else if event.id() == SHOW_DEVELOPER_TOOLS_MENU_ID {
+                let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_DEVELOPER_TOOLS, ());
             } else if event.id() == SHOW_PREFERENCES_MENU_ID {
                 let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_PREFERENCES, ());
             } else if event.id() == QUIT_APP_MENU_ID {
@@ -3464,9 +3559,17 @@ fn main() {
             connect_solo,
             connect_distributed,
             proxy_http,
-            cancel_proxy_http,
-            cli_path_status,
-            cli_install_symlink,
+            cancel_request,
+            inspect_setup,
+            preview_setup,
+            apply_setup,
+            get_setup_result,
+            list_setup_results,
+            verify_setup,
+            resume_setup,
+            retire_setup,
+            claim_setup_suggestion,
+            end_desktop_session,
             open_notice_window,
             open_channel_relay,
             read_channel_relay,
@@ -3599,6 +3702,50 @@ mod tests {
 
     static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+    #[test]
+    fn sidecar_selection_uses_the_package_in_release_and_the_checkout_in_debug() {
+        let fixture = SweepTestDir::new();
+        let desktop = fixture.path().join("checkout").join("desktop");
+        let manifest = desktop.join("rust");
+        let checkout_bin = desktop.join("go").join("bin");
+        let package_bin = fixture.path().join("package");
+        std::fs::create_dir_all(&checkout_bin).expect("create checkout bin");
+        std::fs::create_dir_all(&package_bin).expect("create package bin");
+        let name = sidecar_binary_name();
+        let checkout_sidecar = checkout_bin.join(&name);
+        let packaged_sidecar = package_bin.join(&name);
+        std::fs::write(&checkout_sidecar, b"checkout").expect("write checkout sidecar");
+        std::fs::write(&packaged_sidecar, b"packaged").expect("write packaged sidecar");
+
+        let resources = fixture.path().join("resources");
+        #[cfg(target_os = "windows")]
+        let resource_bin = resources.join("_up_").join("go").join("bin");
+        #[cfg(not(target_os = "windows"))]
+        let resource_bin = resources.clone();
+        std::fs::create_dir_all(&resource_bin).expect("create bundled resource directory");
+        let bundled_sidecar = resource_bin.join(&name);
+        std::fs::write(&bundled_sidecar, b"resource").expect("write bundled sidecar");
+
+        let select = |debug_build| {
+            select_sidecar_path(
+                debug_build,
+                &manifest,
+                || Ok(package_bin.join("desktop")),
+                || Ok(resources.clone()),
+            )
+            .expect("select the sidecar")
+        };
+        assert_eq!(select(false), packaged_sidecar);
+        assert_eq!(select(true), checkout_sidecar);
+
+        std::fs::remove_file(&packaged_sidecar).expect("remove the packaged sibling");
+        assert_eq!(select(false), bundled_sidecar);
+        assert_eq!(select(true), checkout_sidecar);
+
+        std::fs::remove_file(&checkout_sidecar).expect("remove the checkout sidecar");
+        assert_eq!(select(true), bundled_sidecar);
+    }
+
     // The exit claim must admit exactly one route: a second route that
     // arrives while the first drains must read the latched Exiting state and
     // bow out, or a quit and a Dock-hide race would run two sidecar shutdowns.
@@ -3627,6 +3774,7 @@ mod tests {
                     values: vec!["one".to_string(), "two".to_string()],
                 },
             )]),
+            session_binding: "native binding".into(),
             body: prost::bytes::Bytes::from_static(b"payload"),
         };
         let wire = response.encode_to_vec();
@@ -3641,6 +3789,42 @@ mod tests {
                 assert_eq!(decoded.body.as_ref(), b"payload");
             }
             tauri::ipc::InvokeResponseBody::Json(_) => panic!("expected a raw response body"),
+        }
+    }
+
+    #[test]
+    fn developer_tools_require_the_connected_main_app_window() {
+        let shell = fresh_state().into_inner().expect("shell state");
+        let mut state = RuntimeState {
+            shell_mode: ShellMode::Launcher,
+            connected: false,
+            hub_url: String::new(),
+            local_worker_running: false,
+            local_worker_id: String::new(),
+            capabilities: capabilities_for(&shell),
+        };
+        let origin = Url::parse("tauri://localhost").unwrap();
+        let workspace = Url::parse("tauri://localhost/o/team").unwrap();
+        let check = |label: &str, url: &Url, state: &RuntimeState| {
+            is_setup_workspace(label, url, Some(&origin), None, state)
+        };
+        assert!(!check(MAIN_WINDOW_LABEL, &workspace, &state));
+        state.connected = true;
+        assert!(!check(MAIN_WINDOW_LABEL, &workspace, &state));
+        for mode in [ShellMode::Solo, ShellMode::Distributed] {
+            state.shell_mode = mode;
+            assert!(check(MAIN_WINDOW_LABEL, &workspace, &state));
+            assert!(!check(NOTICE_WINDOW_LABEL, &workspace, &state));
+            assert!(!check(
+                MAIN_WINDOW_LABEL,
+                &Url::parse("about:blank").unwrap(),
+                &state
+            ));
+            assert!(!check(
+                MAIN_WINDOW_LABEL,
+                &Url::parse("https://hub.example/test").unwrap(),
+                &state
+            ));
         }
     }
 
@@ -4503,6 +4687,154 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn rejects_an_oversized_request_without_affecting_an_admitted_response() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        fn request_with_frame_size(id: u64, size: usize) -> proto::request::Method {
+            let method = proto::request::Method::ProxyHttp(proto::ProxyHttpRequest {
+                method: "POST".to_owned(),
+                path: "/fixture".to_owned(),
+                body: vec![0; size],
+                ..Default::default()
+            });
+            let mut frame = proto::Frame {
+                message: Some(proto::frame::Message::Request(proto::Request {
+                    id,
+                    expected_session_binding: "fixture-binding".to_owned(),
+                    request_id: "fixture-request".to_owned(),
+                    method: Some(method),
+                })),
+            };
+            loop {
+                let length = frame.encoded_len();
+                let Some(proto::frame::Message::Request(request)) = &mut frame.message else {
+                    panic!("expected request");
+                };
+                let Some(proto::request::Method::ProxyHttp(proxy)) = &mut request.method else {
+                    panic!("expected proxy request");
+                };
+                if length == size {
+                    return request.method.take().expect("sized method");
+                }
+                proxy.body.resize(proxy.body.len() + size - length, 0);
+            }
+        }
+
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (writer_tx, mut receiver) = mpsc::unbounded_channel();
+        let sidecar = SidecarProcess {
+            _child: None,
+            writer_tx,
+            pending: pending.clone(),
+            next_id: AtomicU64::new(1),
+        };
+        let max = MAX_FRAME_SIZE_BYTES as usize;
+        let send = |id, size| {
+            send_session_request(
+                &sidecar,
+                request_with_frame_size(id, size),
+                "fixture-binding".to_owned(),
+                "fixture-request".to_owned(),
+            )
+        };
+        let mut context = Context::from_waker(Waker::noop());
+        let mut accepted = std::pin::pin!(send(1, max));
+        assert!(accepted.as_mut().poll(&mut context).is_pending());
+        assert_eq!(
+            receiver.try_recv().expect("accepted frame").encoded_len(),
+            max
+        );
+
+        let mut oversized = std::pin::pin!(send(2, max + 1));
+        let Poll::Ready(Err(error)) = oversized.as_mut().poll(&mut context) else {
+            panic!("oversized request entered the sidecar queue");
+        };
+        assert!(error.contains("frame"));
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(pending.lock().unwrap().len(), 1);
+        pending
+            .lock()
+            .unwrap()
+            .remove(&1)
+            .unwrap()
+            .send(Ok(proto::Response {
+                id: 1,
+                ..Default::default()
+            }))
+            .unwrap();
+        let Poll::Ready(Ok(response)) = accepted.as_mut().poll(&mut context) else {
+            panic!("the legal request lost its response");
+        };
+        assert_eq!(response.id, 1);
+    }
+
+    fn assert_setup_request_round_trip(binding: String) {
+        const REQUEST_ID: u64 = 1;
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (writer_tx, mut receiver) = mpsc::unbounded_channel();
+        let sidecar = SidecarProcess {
+            _child: None,
+            writer_tx,
+            pending: pending.clone(),
+            next_id: AtomicU64::new(REQUEST_ID),
+        };
+        let peer = thread::spawn(move || {
+            let frame = receiver.blocking_recv().expect("setup frame");
+            let response = proto::Response {
+                id: REQUEST_ID,
+                ..Default::default()
+            };
+            pending
+                .lock()
+                .unwrap()
+                .remove(&REQUEST_ID)
+                .expect("fixture response slot")
+                .send(Ok(response))
+                .unwrap();
+            frame
+        });
+        let request = leapmux::v1::RetireSetupRequest {
+            destination_id: "machine".into(),
+            operation_id: "approved-operation".into(),
+            recovery_scope_id: "approved-scope".into(),
+        };
+        let response = tauri::async_runtime::block_on(send_session_request(
+            &sidecar,
+            proto::request::Method::RetireSetup(request),
+            binding,
+            String::new(),
+        ))
+        .expect("sidecar response");
+        assert_eq!(response.id, REQUEST_ID);
+        let frame = peer.join().expect("peer");
+        let Some(proto::frame::Message::Request(request)) = frame.message else {
+            panic!("expected request");
+        };
+        assert_eq!(request.id, REQUEST_ID);
+        assert_eq!(
+            request.expected_session_binding, "initiating-session",
+            "setup request lost the initiating session"
+        );
+        let Some(proto::request::Method::RetireSetup(retire)) = request.method else {
+            panic!("expected retire");
+        };
+        assert_eq!(retire.operation_id, "approved-operation");
+        assert_eq!(retire.recovery_scope_id, "approved-scope");
+    }
+
+    #[test]
+    fn setup_request_keeps_the_initiating_session_through_the_sidecar_frame() {
+        assert_setup_request_round_trip("initiating-session".into());
+    }
+
+    #[test]
+    #[should_panic(expected = "setup request lost the initiating session")]
+    fn setup_request_reports_a_missing_binding_without_hanging() {
+        assert_setup_request_round_trip(String::new());
     }
 
     #[test]
@@ -5442,6 +5774,8 @@ mod tests {
             .send(proto::Frame {
                 message: Some(proto::frame::Message::Request(proto::Request {
                     id: 1,
+                    expected_session_binding: String::new(),
+                    request_id: String::new(),
                     method: Some(proto::request::Method::Shutdown(proto::ShutdownRequest {})),
                 })),
             })

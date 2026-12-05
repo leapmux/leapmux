@@ -8,10 +8,6 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 )
 
-// cliBinaryName is the basename of the leapmux CLI that the desktop app
-// ships, and of the CLI on PATH.
-var cliBinaryName = cliBinaryNameFor(runtime.GOOS)
-
 func cliBinaryNameFor(goos string) string {
 	if goos == "windows" {
 		return "leapmux.exe"
@@ -21,8 +17,7 @@ func cliBinaryNameFor(goos string) string {
 
 // bundledCliPath returns the leapmux CLI that this desktop install ships, or
 // "" when it ships none. The Worker that the sidecar runs links it into the
-// PATH of each agent and terminal (solo.Config.ControlCLI), and the macOS
-// install button links it into /usr/local/bin.
+// PATH of each agent and terminal (solo.Config.ControlCLI), and developer tools offers it as a source for reviewed command links.
 func bundledCliPath() string {
 	exe, err := os.Executable()
 	if err != nil {

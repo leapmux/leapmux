@@ -28,9 +28,11 @@ import { stopProcess } from './process'
 import { trackProcess } from './processRegistry'
 import { QODER_BOOTSTRAP_HOSTS } from './qoderSurface'
 import { hubDataDir, hubSpawnEnv, waitForHubStart } from './server'
+import { setupFixtureEnvironment, verifyFixtureRoots } from './setupFixture'
 import { startTlsProxy } from './tlsProxy'
 
 export interface SuiteServerState {
+  setupEnv?: Record<string, string>
   hubUrl: string
   /** The resolved primary bind address that the hub publishes as its default URL. */
   boundHubUrl: string
@@ -66,6 +68,7 @@ export interface StartedSuiteServer {
 }
 
 interface SuiteServerOptions {
+  setupAccount?: string
   binaryPath: string
   tmpDir: string
   /** The run root of the launcher (./runRoot.ts), which the model server's instruction-file check reads. */
@@ -160,6 +163,15 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
         modelTLS: { url: modelTLS.url, certificatePath: modelTLS.certificatePath },
       },
     )
+    const setupEnv = options.setupAccount
+      ? setupFixtureEnvironment(options.runRoot, mockAgent.env.HOME!, options.setupAccount, dataDir, mockAgent.env)
+      : undefined
+    if (setupEnv) {
+      await verifyFixtureRoots(options.binaryPath, options.runRoot, hubSpawnEnv({
+        ...mockAgent.env,
+        ...setupEnv,
+      }))
+    }
     const log = openSync(serverLogPath, 'a')
     try {
       // The hub's local socket binds at a short path: macOS `sun_path` caps a
@@ -185,6 +197,7 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
         env: hubSpawnEnv({
           ...agentDefaultsEnv(),
           ...mockAgent.env,
+          ...setupEnv,
           LEAPMUX_WORKER_NAME: 'Local',
           ...options.env,
         }),
@@ -221,7 +234,13 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
         serverLogPath,
         mockModelUrl: mockModel.url,
         piAgentDir: mockAgent.piAgentDir,
-        agentEnv: mockAgent.env,
+        agentEnv: {
+          ...mockAgent.env,
+          ...setupEnv,
+        },
+        ...(setupEnv
+          ? { setupEnv }
+          : {}),
         baselineHubSettings,
       },
       stop,

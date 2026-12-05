@@ -1,5 +1,6 @@
 import { cutLineLength, DEFAULT_COLLAPSED_CONTEXT_THRESHOLD, DIFFS_TAG_NAME } from '@pierre/diffs'
 import { describe, expect, it } from 'vitest'
+import { stripAnsiPrefix } from './ansiControls'
 import {
   canUsePierreWorkerPool,
   cutPierrePlainLine,
@@ -9,7 +10,6 @@ import {
   PIERRE_TOKENIZE_MAX_LINE_LENGTH,
   sanitizePierreLine,
 } from './pierreConstants'
-import { stripAnsiPrefix } from './renderAnsi'
 
 describe('pierreConstants', () => {
   it('matches @pierre/diffs DIFFS_TAG_NAME, collapsed-context threshold, and strips embedded line breaks', () => {

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/worker/busywork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -117,3 +118,5 @@ func TestStopSolo_SilencesTheWatcherBeforeStopping(t *testing.T) {
 		t.Fatal("stopSolo must close stopping so the watcher knows the teardown was requested")
 	}
 }
+
+func (waitingSoloInstance) SetupAssociation() *developertools.SetupAssociation { return nil }

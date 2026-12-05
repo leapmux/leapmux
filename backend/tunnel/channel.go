@@ -24,6 +24,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/setupreply"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/util/ctxutil"
 )
@@ -85,6 +86,7 @@ type Channel struct {
 	closed     atomic.Bool
 	closeErrMu sync.Mutex
 	closeErr   error
+	peerClose  atomic.Bool // The relay sent a channel CLOSE without an error reason.
 
 	// The first Close caller signals closeFinished. The receiver also has
 	// to return, since a WebSocket read can initiate transport close itself.
@@ -785,7 +787,8 @@ func (ch *Channel) CloseDone() <-chan struct{} {
 // plus the response wait below, because SendRPCNoWait may block on
 // ensureRekeyed before the wait starts. CallRequest preserves an explicit
 // caller deadline (including budgets longer than 30s, such as SSH bootstrap)
-// and applies defaultCallRPCTimeout (30s) only when ctx has no deadline. A
+// and applies defaultCallRPCTimeout (30s) to ordinary calls with no deadline.
+// Setup Apply and Resume wait until the caller or channel ends. A
 // cancelled ctx no longer tears down the shared channel mid-rekey (the Ack wait
 // relies on the channel lifetime and Ack timer).
 func (ch *Channel) CallRPC(ctx context.Context, method string, payload []byte) (*leapmuxv1.InnerRpcResponse, error) {
@@ -808,8 +811,12 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 	defer func() {
 		ch.UnregisterPending(reqID)
 	}()
+	return ch.waitForRPCResponse(ctx, req.GetMethod(), respCh)
+}
+
+func (ch *Channel) waitForRPCResponse(ctx context.Context, method string, respCh <-chan *leapmuxv1.InnerRpcResponse) (*leapmuxv1.InnerRpcResponse, error) {
 	var fallbackCh <-chan time.Time
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && !setupreply.WaitsWhileConnected(method) {
 		fallbackTimer := ch.callTimeoutClock().NewTimer(defaultCallRPCTimeout, callRequestTimeoutTag)
 		defer fallbackTimer.Stop(callRequestTimeoutTag)
 		fallbackCh = fallbackTimer.C
@@ -820,17 +827,47 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 		// (see Close). A close-time wake-up arrives on ch.ctx.Done() below instead --
 		// an arm here claiming otherwise would tell the next reader that a bare
 		// receive is safe, which is the one thing that would hang forever.
-		if err := channelwire.ErrorOf(resp.GetError()); err != nil {
-			return nil, err
-		}
-		return resp, nil
+		return completeRPCResponse(ctx, method, resp)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-fallbackCh:
 		return nil, fmt.Errorf("rpc timeout: %w", context.DeadlineExceeded)
 	case <-ch.ctx.Done():
+		return ch.rpcResponseOnClose(ctx, method, respCh)
+	}
+}
+
+func completeRPCResponse(ctx context.Context, method string, resp *leapmuxv1.InnerRpcResponse) (*leapmuxv1.InnerRpcResponse, error) {
+	if setupreply.WaitsWhileConnected(method) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if err := channelwire.ErrorOf(resp.GetError()); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+func (ch *Channel) rpcResponseOnClose(ctx context.Context, method string, replies <-chan *leapmuxv1.InnerRpcResponse) (*leapmuxv1.InnerRpcResponse, error) {
+	if !setupreply.WaitsWhileConnected(method) {
 		return nil, ch.closedErr()
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// The receiver can deliver the Worker's verdict before it processes CLOSE.
+	// A later close must not turn that verdict into a lost reply.
+	select {
+	case resp := <-replies:
+		return completeRPCResponse(ctx, method, resp)
+	default:
+	}
+	err := ch.closedErr()
+	if err == context.Canceled && ch.peerClose.Load() {
+		err = fmt.Errorf("the peer closed the channel: %w", net.ErrClosed)
+	}
+	return nil, setupreply.AfterSend(method, err)
 }
 
 // SendRPCNoWait sends an inner RPC after atomically installing all handlers.
@@ -1384,6 +1421,7 @@ func (ch *Channel) recvLoop() {
 			return
 		}
 		if channelwire.IsCloseNotification(chMsg) {
+			ch.peerClose.Store(true)
 			slog.Debug("tunnel channel received close frame", "channel_id", ch.channelID)
 			return
 		}

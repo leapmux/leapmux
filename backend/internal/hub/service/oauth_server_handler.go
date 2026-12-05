@@ -748,23 +748,13 @@ func appScopeCeiling(app *store.OAuthClient) authscope.ScopeSet {
 //     then fail on the first admin verb.
 //
 // An empty or whitespace-only request uses the app's closed scope ceiling
-// with the admin scopes removed. RFC 6749 section 3.3 permits this default.
-// An app must explicitly request an admin scope.
+// with the default exclusions from authscope.DefaultGrant. RFC 6749 section 3.3 permits this default.
 func resolveRequestedScopes(raw string, app *store.OAuthClient, user *auth.UserInfo) (authscope.ScopeSet, *oauthErrorResponse) {
 	// Closed, so the ceiling states every IMPLIED permission of the ones the
 	// registration lists: a row that lists git:write carries git:read, and an
 	// ask checked against the unclosed string could be closed PAST the check.
 	ceiling := appScopeCeiling(app).Close()
-	// RFC 6749 section 3.3 lets the server pick a default for an omitted
-	// scope, and the default is NOT the ceiling.
-	//
-	// The ceiling is what the registration ALLOWS the app to ask for. Reading
-	// silence as "all of it" made an omitted form field the widest possible
-	// ask: a consent form that lost its scope input asked an administrator to
-	// grant hub administration, and the page said so in a list nobody expects
-	// to read. So an admin permission must be NAMED, and an app that wants one
-	// asks for it.
-	requested := ceiling.Without(adminScopeList...)
+	requested := authscope.DefaultGrant(ceiling)
 	if strings.TrimSpace(raw) != "" {
 		parsed, err := authscope.Parse(raw)
 		if err != nil {

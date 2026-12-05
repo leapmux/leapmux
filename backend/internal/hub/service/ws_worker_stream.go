@@ -42,6 +42,7 @@ func (h *WorkerStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	if worker != nil {
 		subject = workerSubject(worker.ID)
 	}
+	w.Header().Set(channelwire.WorkerHubAuthorityHeader, h.connector.hubAuthorityID)
 	conn, ok := acceptWebSocket(w, r, endpointWorker, channelwire.WSSubprotocolWorkerStream, channelwire.WorkerStreamReadLimit, subject)
 	if !ok {
 		return

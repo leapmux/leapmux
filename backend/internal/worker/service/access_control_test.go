@@ -347,6 +347,9 @@ type ownerGuardedProbe struct {
 // terminalHandlerCases; the residue is hand-written.
 var ownerGuardedProbes = func() []ownerGuardedProbe {
 	var probes []ownerGuardedProbe
+	for _, tc := range setupProcedureRequests() {
+		probes = append(probes, ownerGuardedProbe{tc.method, tc.method, func() proto.Message { return tc.request }})
+	}
 	for _, tc := range agentHandlerCases {
 		probes = append(probes, ownerGuardedProbe{
 			name:   tc.method,
@@ -544,7 +547,10 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 			return &leapmuxv1.GetWorkerSystemInfoRequest{}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure, leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure, func() proto.Message {
-			return &leapmuxv1.GetWorkerSkillsRequest{}
+			return &leapmuxv1.GetWorkerSkillsRequest{Targets: []string{"agents"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceDiffWorkerSkillsProcedure, leapmuxv1connect.WorkerSystemServiceDiffWorkerSkillsProcedure, func() proto.Message {
+			return &leapmuxv1.DiffWorkerSkillsRequest{Targets: []string{"agents"}, SkillNames: []string{"leapmux"}}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure, leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure, func() proto.Message {
 			return &leapmuxv1.UpdateWorkerSkillsRequest{SyncNow: true}
@@ -1085,7 +1091,6 @@ func TestAUnaryMethodDeniesWithAUnaryError(t *testing.T) {
 // whatever payload arrives, so it has no decode refusal to check.
 var ownerOnlyMethodsThatReadNoRequest = map[string]string{
 	leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure: "its request has no fields, and its handler reports the worker's own facts without reading the payload",
-	leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure:     "its request has no fields, and its handler reports the worker's installed skill state without reading the payload",
 }
 
 // TestEveryOwnerOnlyMethodRefusesAnUndecodablePayloadInItsShape pins the decode
@@ -1497,14 +1502,8 @@ func registrationMethodAndHandler(call *ast.CallExpr) (constName, handler string
 	return constName, handler, lit, constName != ""
 }
 
-// TestEveryRegisteredMethodIsWithinTheDelegationGrant partitions every
-// registered Worker method into delegation-allowed methods vs
-// SCOPE_WORKER_ADMIN methods:
-//   - Every non-SCOPE_WORKER_ADMIN Worker method must be allowed by
-//     authscope.DelegationCeiling(), so cross-worker and local-IPC calls from
-//     spawned agents keep working.
-//   - Every SCOPE_WORKER_ADMIN Worker method (such as mutating/probing SSH
-//     host management) must be refused by authscope.DelegationCeiling().
+// A tab credential may call ordinary Worker methods. Host administration and
+// developer tools setup require separate grants.
 func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 	t.Parallel()
 
@@ -1516,7 +1515,10 @@ func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 
 	methods := d.Methods()
 	require.NotEmpty(t, methods)
-	workerAdminCount := 0
+	excluded := map[leapmuxv1.Scope]int{
+		leapmuxv1.Scope_SCOPE_WORKER_ADMIN: 0,
+		leapmuxv1.Scope_SCOPE_WORKER_SETUP: 0,
+	}
 	for _, method := range methods {
 		_, gated := gates[method]
 		require.Truef(t, gated, "%s is wired without a recorded gate", method)
@@ -1524,16 +1526,18 @@ func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 		require.Truef(t, ok, "%s is wired but not declared", method)
 		scope := declared.Access.GetScope()
 		token, _ := authscope.Token(scope)
-		if scope == leapmuxv1.Scope_SCOPE_WORKER_ADMIN {
-			workerAdminCount++
+		if _, restricted := excluded[scope]; restricted {
+			excluded[scope]++
 			assert.Falsef(t, grant.Allows(scope),
-				"%s requires SCOPE_WORKER_ADMIN, which the delegation ceiling must refuse", method)
+				"%s requires %s, which a delegated credential cannot receive", method, token)
 			continue
 		}
 		assert.Truef(t, grant.Allows(scope),
 			"%s requires %s, which the delegation ceiling does not carry: a sibling-worker or local-IPC call answers PermissionDenied", method, token)
 	}
-	assert.Positive(t, workerAdminCount, "expected SCOPE_WORKER_ADMIN methods (SshHostService mutations) to be partitioned")
+	for scope, count := range excluded {
+		assert.Positivef(t, count, "expected registered methods requiring %s", scope)
+	}
 }
 
 // TestAccessControl_WorktreeRemoveNeedsGitWrite pins the action-level gate on

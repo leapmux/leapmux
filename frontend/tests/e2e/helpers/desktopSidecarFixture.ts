@@ -74,7 +74,7 @@ import {
 } from '../../../src/generated/contracts/desktop'
 import {
   BeginSshSignInRequestSchema,
-  CancelProxyHttpRequestSchema,
+  CancelRequestSchema,
   CancelSshSignInRequestSchema,
   CloseChannelRelayRequestSchema,
   CloseUserEventsRelayRequestSchema,
@@ -476,7 +476,7 @@ export async function startDesktopSidecarFixture(
     clearRelayMap(userEventsRelays)
   }
 
-  function sendRequest(method: DesktopRequest['method']): Promise<DesktopResponse> {
+  function sendRequest(method: DesktopRequest['method'], requestId = ''): Promise<DesktopResponse> {
     if (
       !sidecarProc?.stdin
       || sidecarProc.exitCode !== null
@@ -490,7 +490,7 @@ export async function startDesktopSidecarFixture(
     const frame = create(FrameSchema, {
       message: {
         case: 'request',
-        value: create(RequestSchema, { id, method }),
+        value: create(RequestSchema, { id, method, requestId }),
       },
     })
     const payload = toBinary(FrameSchema, frame)
@@ -604,7 +604,7 @@ export async function startDesktopSidecarFixture(
       stopping
       && (cmd === 'close_channel_relay'
         || cmd === 'close_userevents_relay'
-        || cmd === 'cancel_proxy_http'
+        || cmd === 'cancel_request'
         || cmd === 'cancel_ssh_sign_in')
     ) {
       return
@@ -664,19 +664,18 @@ export async function startDesktopSidecarFixture(
             path,
             headers,
             body,
-            requestId,
           }),
-        })
+        }, requestId)
         if (resp.error)
           throw new Error(resp.error)
         if (resp.result.case !== 'proxyHttp')
           throw new Error(`unexpected proxy_http sidecar response: ${resp.result.case ?? 'empty'}`)
         return Array.from(toBinary(ProxyHttpResponseSchema, resp.result.value))
       }
-      case 'cancel_proxy_http': {
+      case 'cancel_request': {
         const resp = await sendRequest({
-          case: 'cancelProxyHttp',
-          value: create(CancelProxyHttpRequestSchema, {
+          case: 'cancelRequest',
+          value: create(CancelRequestSchema, {
             requestId: String(args?.requestId ?? ''),
           }),
         })

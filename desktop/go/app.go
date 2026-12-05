@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/coder/websocket"
+	"github.com/leapmux/leapmux/developertools"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/sshworker/sshauth"
@@ -28,7 +29,7 @@ import (
 // operationDrainTimeout bounds Shutdown's wait for admitted operations after
 // a.ctx is cancelled. Network/lifecycle operations honor a.ctx and unwind
 // promptly; the filesystem/exec operations (OpenInExternalApp, ListExternalApps,
-// OpenFullDiskAccessSettings, CliInstallSymlink) ignore it, so an unbounded
+// OpenFullDiskAccessSettings) ignore it, so an unbounded
 // wait would let one stuck launch hang shutdown -- and the process -- forever.
 // Mirrors the bounded RPCSession.drainHandlers and drainRelay drains. A
 // var so tests can shorten it.
@@ -60,6 +61,7 @@ type App struct {
 	sshAuthSweepStop       func()
 	afterSshAuthConfigSave func()
 	externalApps           *ExternalAppRegistry
+	setup                  *developertools.Host
 	// startSolo launches the in-process Hub+Worker. A function field (mirroring
 	// TunnelManager.openCh/dial) so tests can block startup and assert
 	// lifecycleMu is released across it rather than held for the whole boot.
@@ -72,6 +74,7 @@ type App struct {
 	browserAuthClock quartz.Clock
 	// sessionFiles orders browser sign-in writes with reconnects to the same Hub.
 	sessionFiles sessionFileAccess
+	setupClaims  setupClaimReplay
 	// events is the event pub-sub: a generic sink and a relay-aware variant
 	// behind one RWMutex. Extracted into its own type so App's mutex surface is
 	// just the lifecycle/config locks. See event_sink.go and #295.
@@ -96,7 +99,9 @@ const protocolVersion = "1"
 
 func NewApp(binaryHash string) *App {
 	ctx, cancel := context.WithCancel(context.Background())
+	cli := bundledCliPath()
 	app := &App{
+		setup:            developertools.New(developertools.Config{Generator: cli, CommandSource: cli}),
 		ctx:              ctx,
 		cancel:           cancel,
 		tunnels:          NewTunnelManager(),
@@ -104,7 +109,7 @@ func NewApp(binaryHash string) *App {
 		binaryHash:       binaryHash,
 		browserAuthClock: quartz.NewReal(),
 	}
-	app.localWorker = NewDesktopLocalWorkerManager(bundledCliPath(), app.sshAuthBrokerForWorker, app.lockSshCredentials)
+	app.localWorker = NewDesktopLocalWorkerManager(cli, app.sshAuthBrokerForWorker, app.lockSshCredentials)
 	// A mismatch transition stops a tunnel inside the manager; the hint that
 	// tells the webview to re-read the tunnel list rides the app's event sink.
 	app.tunnels.onChanged = app.emitTunnelsChanged
@@ -1251,25 +1256,4 @@ func (a *App) OpenInExternalApp(appID, path string) error {
 	}
 	defer done()
 	return a.externalApps.Open(appID, path)
-}
-
-// CliPathStatus reports whether the bundled `leapmux` CLI is discoverable on
-// the current user's PATH. macOS only — other platforms always report
-// STATE_UNAVAILABLE because PATH integration is handled by the installer.
-func (a *App) CliPathStatus() *desktoppb.CliPathStatusResponse {
-	return cliPathStatusFromSidecar()
-}
-
-// CliInstallSymlink attempts to create the on-PATH symlink pointing at the
-// bundled `leapmux`. macOS only. `force` lets the caller overwrite a real
-// (non-symlink) file at the destination — the UI sets it on the user's
-// "Replace" confirmation after a prior call reported
-// RESULT_ALREADY_EXISTS_REAL_FILE.
-func (a *App) CliInstallSymlink(force bool) (*desktoppb.CliInstallSymlinkResponse, error) {
-	done, err := a.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	return cliInstallSymlinkFromSidecar(force), nil
 }

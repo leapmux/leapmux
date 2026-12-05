@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js'
 import type { CustomEditorComponent, CustomEditorId } from '../types'
+import { openPreferences } from '~/components/shell/UserMenuState'
 import { AccountConnectedApps } from '../account/AccountConnectedApps'
 import { AccountEmail } from '../account/AccountEmail'
 import { AccountLinkedProviders } from '../account/AccountLinkedProviders'
@@ -9,7 +10,7 @@ import { AccountProfile } from '../account/AccountProfile'
 import { AppRegistrations } from '../account/AppRegistrations'
 import { LocalWorkerSettingRow } from '../desktop/LocalWorkerSettingRow'
 import { SshAuthSettingRow } from '../desktop/SshAuthSettingRow'
-import { AgentSkillsControl } from './AgentSkillsControl'
+import { DeveloperToolsControl } from '../developerTools/DeveloperToolsControl'
 import { KeybindingsControl } from './KeybindingsControl'
 import { KeyPinsControl } from './KeyPinsControl'
 import { NetworkAccessControl } from './NetworkAccessControl'
@@ -106,7 +107,8 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   /** Highlighted code. Separate from the terminal: different surface, different habits. */
   syntaxTheme: SyntaxThemeControl,
   /** Curated LeapMux Agent Skills installed and auto-synced on connected Workers. */
-  agentSkills: AgentSkillsControl,
+  agentSkills: () => <button type="button" class="outline" onClick={() => openPreferences('developer-tools')}>Open Developer tools</button>,
+  developerTools: DeveloperToolsControl,
   /** Opt-in local Worker toggle and status row for Desktop Distributed mode. */
   desktopLocalWorker: LocalWorkerSettingRow,
   /** Device-local interactive SSH authentication settings and diagnostics. */

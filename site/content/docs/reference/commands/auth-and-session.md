@@ -1,6 +1,6 @@
 ---
 title: "Auth & Session"
-description: "Reference for leapmux auth, context, settings, whoami, doctor, skill, guide, version, and rpc commands."
+description: "Reference for leapmux auth, context, settings, whoami, doctor, guide, version, and rpc commands."
 type: docs
 weight: 7
 ---
@@ -10,15 +10,6 @@ weight: 7
      in backend/. -->
 
 Online commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `--scope string` | local install scope: user (home directory) or project (current working directory) (one of: user, project; default: user) |
-| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |
 
 ## `leapmux auth`
 
@@ -38,7 +29,7 @@ leapmux auth login [flags]
 |---|---|
 | `--device-name string` | a label for this credential; the account's list of connected apps shows it (default: &lt;user&gt;@&lt;host&gt; of this machine) |
 | `--device-code` | sign in with a code that you enter on any device with a browser (for SSH and containers) |
-| `--scope string` | permissions to ask for, separated by spaces or commas, such as "file:read git:read" (default: everything except admin:*) |
+| `--scope string` | permissions to ask for, separated by spaces or commas, such as "file:read git:read" (omitting this flag excludes admin:* and worker:setup) |
 
 ```sh
 leapmux auth login --hub https://hub.example.com
@@ -294,187 +285,6 @@ leapmux doctor
 
 # Inspect diagnostics as JSON.
 leapmux doctor --json
-```
-
-## `leapmux skill`
-
-Inspect and install LeapMux agent skills locally or on a Worker.
-
-Aliases: `skills`.
-
-### `leapmux skill list`
-
-List bundled LeapMux agent skills and their install state.
-
-_Aliases: `ls`._
-
-```text
-leapmux skill list [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--target string` | local target directory: auto (default; local only, rejected with `--worker`), agents, claude, codex, cursor, gemini, or dir:&lt;path&gt;; repeat for multiple (repeatable) |
-
-_Common: `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux skill list
-
-# Check installed skill state on a remote Worker.
-leapmux skill list --worker name:build-box
-
-# Inspect project-scoped skills in the current repository.
-leapmux skill list --scope project
-```
-
-### `leapmux skill show`
-
-Print SKILL.md or companion reference documents for a bundled skill.
-
-```text
-leapmux skill show <skill> [flags]
-```
-
-| Argument | Description |
-|---|---|
-| `<skill>` | bundled skill name (see `leapmux skill list`) |
-
-| Flag | Description |
-|---|---|
-| `--references` | list companion reference names bundled with this skill |
-| `--reference string` | print one companion reference document instead of SKILL.md |
-
-```sh
-leapmux skill show leapmux
-leapmux skill show leapmux-review
-
-# List companion reference documents for a skill.
-leapmux skill show leapmux-review --references
-
-# Print one companion reference document.
-leapmux skill show leapmux-review --reference review-schemas
-```
-
-### `leapmux skill status`
-
-Show installed vs. bundled skill state and Worker auto-sync status.
-
-```text
-leapmux skill status [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--target string` | local target directory: auto (default; local only, rejected with `--worker`), agents, claude, codex, cursor, gemini, or dir:&lt;path&gt;; repeat for multiple (repeatable) |
-
-_Common: `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux skill status
-leapmux skill status --worker name:build-box --json
-```
-
-### `leapmux skill diff`
-
-Show unified diffs between installed skills and the bundled catalog.
-
-```text
-leapmux skill diff [skill]... [flags]
-```
-
-| Argument | Description |
-|---|---|
-| `[skill]...` | bundled skill names to diff (omit to diff installed skills) |
-
-| Flag | Description |
-|---|---|
-| `--target string` | local target directory: auto (default; detects installed targets: agents, plus claude, codex, cursor, gemini when present), agents, claude, codex, cursor, gemini, or dir:&lt;path&gt;; repeat for multiple (repeatable) |
-| `--all` | include every bundled skill, including uninstalled skills |
-
-_Common: `--scope` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-# Show local edits or outdated files for installed skills.
-leapmux skill diff
-
-# Diff one bundled skill across auto-detected targets.
-leapmux skill diff leapmux
-
-# Diff every bundled skill in the current repository.
-leapmux skill diff --all --scope project
-```
-
-### `leapmux skill install`
-
-Install bundled LeapMux SKILL.md playbooks (plus companion references and Codex metadata) into standard coding-agent skill directories so agents (Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, Cursor, and others) can invoke them directly.
-
-By default, local installs use `--target` auto, which targets ~/.agents/skills (universal user scope discovered by Codex, OpenCode, Gemini CLI, Antigravity, and Cursor) plus ~/.claude/skills when ~/.claude exists and any existing tool-specific skills directories (codex, cursor, gemini). Pass `--target` auto|agents|claude|codex|cursor|gemini|dir:&lt;path&gt; or `--scope` project to target another location (auto and dir:&lt;path&gt; apply to local installation only). Pass `--worker` &lt;worker&gt; to enable and sync skills on a remote Worker over E2EE (with optional `--auto-sync` to keep them updated on Worker startup).
-
-Installing via the leapmux CLI always matches the installed binary offline; installing via "npx skills add leapmux/leapmux" tracks the main branch.
-
-Locally edited or unmanaged skill files are never overwritten unless `--force` is passed.
-
-_Aliases: `add` · Mutates state._
-
-```text
-leapmux skill install [skill]... [flags]
-```
-
-| Argument | Description |
-|---|---|
-| `[skill]...` | bundled skill names to install (or pass `--all`) |
-
-| Flag | Description |
-|---|---|
-| `--target string` | target directory: auto (default locally; detects installed targets: agents, plus claude, codex, cursor, gemini when present), agents, claude, codex, cursor, gemini, or dir:&lt;path&gt; (local only); repeat for multiple (repeatable) |
-| `--all` | select every bundled skill |
-| `--force` | overwrite locally modified or unmanaged skill files |
-| `--auto-sync` | with `--worker`, keep enabled skills refreshed automatically on Worker startup |
-| `--no-auto-sync` | with `--worker`, disable automatic skill refresh on Worker startup |
-
-_Common: `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-# Install all bundled skills into auto-detected targets.
-leapmux skill install --all
-
-# Install specific skills into the current repo.
-leapmux skill install leapmux leapmux-review --scope project
-
-# Enable and auto-sync all skills on a remote Worker.
-leapmux skill install --all --worker name:build-box --auto-sync
-```
-
-### `leapmux skill uninstall`
-
-Remove LeapMux-managed agent skills locally or from a Worker.
-
-_Aliases: `rm`, `remove` · Mutates state._
-
-```text
-leapmux skill uninstall [skill]... [flags]
-```
-
-| Argument | Description |
-|---|---|
-| `[skill]...` | bundled skill names to remove (or pass `--all`) |
-
-| Flag | Description |
-|---|---|
-| `--target string` | target directory: auto (default locally; detects installed targets: agents, plus claude, codex, cursor, gemini when present), agents, claude, codex, cursor, gemini, or dir:&lt;path&gt; (local only); repeat for multiple (repeatable) |
-| `--all` | select every bundled skill |
-| `--force` | also remove locally modified or unmanaged skill files |
-| `--no-auto-sync` | with `--worker`, disable automatic skill refresh on Worker startup |
-
-_Common: `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux skill uninstall leapmux-council
-leapmux skill uninstall --all --worker name:build-box
-
-# Remove a target directory from a remote Worker.
-leapmux skill uninstall --worker name:build-box --target claude
 ```
 
 ## `leapmux guide`

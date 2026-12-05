@@ -3,10 +3,15 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createMemoryHistory, MemoryRouter, Route } from '@solidjs/router'
 import { cleanup, render, waitFor } from '@solidjs/testing-library'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { showWarnToast } from '~/components/common/Toast'
 import { DEFAULT_NAV_GROUP_ID } from '~/components/settings/navGroups'
 import { collectFiles, frontendRoot, posixRelative } from '~/test-support/sourceTree'
-import { closePreferences, openPreferences, PreferencesAddress, showPreferencesDialog } from './UserMenuState'
+import { closePreferences, openDeveloperToolsFromNativeMenu, openPreferences, PreferencesAddress, showPreferencesDialog } from './UserMenuState'
+
+vi.mock('~/components/common/Toast', () => ({
+  showWarnToast: vi.fn(),
+}))
 
 /**
  * A memory history that RECORDS what the router writes to it.
@@ -40,6 +45,21 @@ describe('preferences address', () => {
 
   // The deep link. Preferences is reachable by address, so a pasted or
   // bookmarked link opens the dialog on the section it specifies.
+  it('guides the native menu to a workspace when Preferences is unavailable', async () => {
+    vi.mocked(showWarnToast).mockClear()
+    openDeveloperToolsFromNativeMenu()
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Open a connected workspace to use developer tools')
+
+    const address = mountAddress()
+    openDeveloperToolsFromNativeMenu()
+    await waitFor(() => expect(showPreferencesDialog()).toBe('developer-tools'))
+    expect(showWarnToast).toHaveBeenCalledTimes(1)
+    address.unmount()
+
+    openDeveloperToolsFromNativeMenu()
+    expect(showWarnToast).toHaveBeenCalledTimes(2)
+  })
+
   it('opens on the category the address specifies', () => {
     mountAddress('/?prefs=admin-email')
     expect(showPreferencesDialog()).toBe('admin-email')

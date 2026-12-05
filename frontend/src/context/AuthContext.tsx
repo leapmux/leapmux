@@ -10,9 +10,11 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createMemo, createSignal, onCleanup, onMount, untrack, useContext } from 'solid-js'
 import { authClient } from '~/api/clients'
-import { platformBridge } from '~/api/platformBridge'
+import { isRetiredDesktopSessionBinding, retireDesktopSessionBinding } from '~/api/desktopSessionBinding'
+import { DESKTOP_SESSION_HEADER, isTauriApp, platformBridge } from '~/api/platformBridge'
 import { advanceAuthSessionEpoch, loadTimeouts, setElevationAdoptionOpener, setOnAuthError } from '~/api/transport'
 import { channelManager } from '~/api/workerRpc'
+import { showWarnToast } from '~/components/common/Toast'
 import { LoginRequestSchema } from '~/generated/proto/leapmux/v1/auth_pb'
 import { setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { prepareStorageAccount, setStorageAccount, storageAccountFor, storageAccountUserId } from '~/lib/browserStorage'
@@ -26,6 +28,12 @@ import { authenticateForChallenge, passkeyErrorMessage } from '~/lib/webauthn'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 
 const log = createLogger('auth')
+
+function desktopBindingFrom(headers: Headers): string {
+  return isTauriApp()
+    ? headers.get(DESKTOP_SESSION_HEADER) ?? ''
+    : ''
+}
 
 /**
  * What a successful sign-in RPC led to.
@@ -215,7 +223,7 @@ export interface AuthState {
    * read starts sign-in recovery.
    */
   adoptBrowserSignIn: (opts?: SignInOptions) => Promise<AuthLoginResult>
-  logout: () => Promise<void>
+  logout: () => Promise<'signed-out' | 'unchanged'>
   /**
    * Adopt the session a sign-up, the OAuth completion or the first solo
    * password established, from its `SessionReport`.
@@ -302,6 +310,12 @@ export const AuthProvider: ParentComponent = (props) => {
    * slide report from an unrelated request moves it, and must not cancel an
    * operation.
    */
+  let desktopSessionBinding = ''
+  const adoptDesktopBinding = (binding: string) => {
+    desktopSessionBinding = binding
+    if (isTauriApp())
+      platformBridge.adoptSetupSession(binding)
+  }
   let authOperation = 0
   const beginOperation = () => ++authOperation
   const isCurrent = (op: number) => op === authOperation
@@ -394,10 +408,9 @@ export const AuthProvider: ParentComponent = (props) => {
   /**
    * The identity-lifetime scope: a distinct counter from `authGeneration`,
    * which is a write fence over the ACCOUNT STATE. This one marks IDENTITY
-   * LIFETIMES only -- see {@link WorkerTrustScope}. `setUser` is the single
-   * writer: it retires the previous scope before the storage namespace moves
-   * or the identity signal publishes, and installs the successor in the same
-   * synchronous step.
+   * LIFETIMES only -- see {@link WorkerTrustScope}. Logout retires its scope
+   * before contacting the sidecar or Hub. Only `setUser` installs a successor,
+   * in the same step that moves the namespace and publishes the identity.
    */
   let trustGeneration = 0
   let trustController = new AbortController()
@@ -476,7 +489,10 @@ export const AuthProvider: ParentComponent = (props) => {
    * of a User the app cannot key anything by, and it routes to `/login` -- with
    * the fault recorded, because a hub that answers this way has a real bug.
    */
-  const setUser = async (next: User | null, opts: { identityTransition?: boolean } = {}): Promise<boolean> => {
+  const setUser = async (next: User | null, opts: { identityTransition?: boolean, desktopBinding?: string, isCurrent?: () => boolean, advanceHttpEpoch?: boolean } = {}): Promise<boolean> => {
+    const incomingBinding = opts.desktopBinding ?? ''
+    if (next && isRetiredDesktopSessionBinding(incomingBinding))
+      return false
     const generation = ++authGeneration
     const outgoingAccount = identity()?.storageAccount ?? null
     if (next && !next.id) {
@@ -499,11 +515,13 @@ export const AuthProvider: ParentComponent = (props) => {
       // owns the mirror now, so publishing this one would point the namespace
       // at an account the mirror no longer holds -- which `setStorageAccount`
       // would refuse anyway, loudly, in the middle of a sign-in.
-      if (generation !== authGeneration)
+      if (generation !== authGeneration || opts.isCurrent?.() === false || isRetiredDesktopSessionBinding(incomingBinding))
         return false
       if (!prepared.commit())
         return false
     }
+    if (next && opts.advanceHttpEpoch)
+      advanceAuthSessionEpoch()
     // The scope retires BEFORE the namespace moves or the identity publishes,
     // so a decision captured under it sees the cancellation rather than the
     // successor's namespace.
@@ -536,6 +554,11 @@ export const AuthProvider: ParentComponent = (props) => {
           log.error('authenticated account cleanup failed', { err })
         }
       }
+    }
+    if (!next || opts.desktopBinding !== undefined) {
+      adoptDesktopBinding(next
+        ? opts.desktopBinding ?? ''
+        : '')
     }
     if (advanceScope)
       installWorkerTrustScope(nextId, account)
@@ -584,7 +607,7 @@ export const AuthProvider: ParentComponent = (props) => {
    * moved `authGeneration`, and the recovery read discards one once a newer
    * operation started.
    */
-  const adoptCurrentUser = async (resp: GetCurrentUserResponse): Promise<boolean> => {
+  const adoptCurrentUser = async (resp: GetCurrentUserResponse, binding: string, isCurrent?: () => boolean): Promise<boolean> => {
     const report = resp.sessionReport
     // EVERY write below belongs to `resp`, so none of them may run once a newer
     // identity has taken over. `setUser` is asynchronous now -- it reads the
@@ -593,8 +616,17 @@ export const AuthProvider: ParentComponent = (props) => {
     // elevation window then mirrors a dead session's deadline onto the live one,
     // which is what makes `/elevate` redirect a visitor it should have prompted.
     // The guard in `readCurrentUser` runs BEFORE the await and cannot see this.
-    if (!await setUser(report?.user ?? null))
+    const changed = !!desktopSessionBinding && desktopSessionBinding !== binding
+    if (!await setUser(report?.user ?? null, {
+      identityTransition: changed,
+      desktopBinding: binding,
+      advanceHttpEpoch: changed,
+      ...(isCurrent
+        ? { isCurrent }
+        : {}),
+    })) {
       return false
+    }
     setElevationExpiresAt(report?.elevationExpiresAt)
     // The only response the /verify-email page's own bootstrap reads. Seeding
     // the cooldown from it is what lets a hard reload of that page resume the
@@ -630,11 +662,14 @@ export const AuthProvider: ParentComponent = (props) => {
    *   that an unrelated write discarded leaves the gate waiting with no read
    *   in flight. See `readForRecovery`.
    */
-  const readCurrentUser = async (isSuperseded: () => boolean): Promise<AccountReadResult> => {
-    const resp = await authClient.getCurrentUser({})
+  const readCurrentUser = async (isSuperseded: () => boolean, isCurrent?: () => boolean): Promise<AccountReadResult> => {
+    let binding = ''
+    const resp = await authClient.getCurrentUser({}, {
+      onHeader: (headers) => { binding = desktopBindingFrom(headers) },
+    })
     if (isSuperseded())
       return { outcome: 'superseded' }
-    if (await adoptCurrentUser(resp)) {
+    if (await adoptCurrentUser(resp, binding, isCurrent)) {
       return {
         outcome: 'adopted',
         verificationRequired: resp.sessionReport?.emailVerification?.verificationRequired,
@@ -685,14 +720,19 @@ export const AuthProvider: ParentComponent = (props) => {
    * belongs to nobody in this document, redirects without prompting, and the
    * hub's consent gate then answers with a page that has no way forward.
    */
-  const adoptSignedInUser = async (u: User): Promise<boolean> => {
+  const adoptSignedInUser = async (u: User, binding: string, op: number): Promise<boolean> => {
     // See `adoptCurrentUser`: nothing below may run for an identity a newer one
     // superseded during the hydration await. A sign-in is an identity
     // transition even when the user id is the one already adopted -- a
     // bookmarked `/login` over a live session starts a NEW lifetime -- so the
     // scope advances and the previous one retires.
-    if (!await setUser(u, { identityTransition: true }))
+    if (!await setUser(u, {
+      identityTransition: true,
+      desktopBinding: binding,
+      isCurrent: () => isCurrent(op),
+    })) {
       return false
+    }
     setElevationExpiresAt(undefined)
     enterShell()
     return true
@@ -725,7 +765,7 @@ export const AuthProvider: ParentComponent = (props) => {
    */
   const readForRecovery = async (op: number) => {
     try {
-      const result = await readCurrentUser(() => !isCurrent(op))
+      const result = await readCurrentUser(() => !isCurrent(op), () => isCurrent(op))
       // The operation check also covers an adopted account: a newer
       // operation that started while the account's rows loaded owns the
       // state, and writes the rest of it.
@@ -775,12 +815,14 @@ export const AuthProvider: ParentComponent = (props) => {
    * `SignInRecoveryGate` replaces every route while the account read runs, and
    * recovery owns the navigation that follows.
    */
-  const adoptSignInReport = async (report: SessionReport | undefined, op: number, opts: SignInOptions): Promise<SignInOutcome> => {
+  const adoptSignInReport = async (report: SessionReport | undefined, op: number, opts: SignInOptions, binding: string): Promise<SignInOutcome> => {
     if (!isCurrent(op))
+      return 'superseded'
+    if (isRetiredDesktopSessionBinding(binding))
       return 'superseded'
     const verification = report?.emailVerification
     if (report?.user) {
-      const adopted = await adoptSignedInUser(report.user)
+      const adopted = await adoptSignedInUser(report.user, binding, op)
       if (!isCurrent(op))
         return 'superseded'
       if (adopted) {
@@ -1039,20 +1081,24 @@ export const AuthProvider: ParentComponent = (props) => {
     opts: SignInOptions,
     // Proto responses carry their optional fields as explicitly-undefined
     // keys, so the attempt result allows undefined alongside absence.
-    attempt: () => Promise<{ sessionReport?: SessionReport | undefined }>,
+    attempt: (options: { onHeader: (headers: Headers) => void }) => Promise<{ sessionReport?: SessionReport | undefined, nativeBinding?: string }>,
   ): Promise<AuthLoginResult> => {
     const op = beginOperation()
     setError(null)
     setLoading(true)
     try {
-      const resp = await attempt()
-      advanceAuthSessionEpoch()
+      let binding = ''
+      const resp = await attempt({
+        onHeader: (headers) => { binding = desktopBindingFrom(headers) },
+      })
+      if (isCurrent(op))
+        advanceAuthSessionEpoch()
       // Through adoptSignInReport: setUser eagerly releases the previous
       // user's pooled channels rather than leaving them to the per-request check
       // (which evicts one channel per request while the shared WebSocket
       // stays held for the old user) -- and it clears the elevation the
       // previous identity held.
-      const outcome = await adoptSignInReport(resp.sessionReport, op, opts)
+      const outcome = await adoptSignInReport(resp.sessionReport, op, opts, resp.nativeBinding ?? binding)
       return {
         outcome,
         verificationRequired: resp.sessionReport?.emailVerification?.verificationRequired ?? false,
@@ -1073,64 +1119,121 @@ export const AuthProvider: ParentComponent = (props) => {
   }
 
   const login = (username: string, password: string, captcha?: CaptchaRequestFields, opts: SignInOptions = {}): Promise<AuthLoginResult> =>
-    runSignIn('Login failed', opts, () => authClient.login(create(LoginRequestSchema, {
+    runSignIn('Login failed', opts, options => authClient.login(create(LoginRequestSchema, {
       username,
       password,
       // The form sends the honeypot on every attempt; the payload is empty until
       // the widget verifies (the hub ignores it while captcha is
       // disabled — see createCaptchaForm's requirement gate).
       captcha: captcha?.captcha ?? { payload: '', honeypot: '' },
-    })))
+    }), options))
 
   const loginWithPasskey = (username: string, captcha?: CaptchaRequestFields, opts: SignInOptions = {}): Promise<AuthLoginResult> =>
-    runSignIn('Passkey login failed', opts, async () => {
+    runSignIn('Passkey login failed', opts, async (options) => {
       const begin = await authClient.beginPasskeyLogin({
         username,
         captcha: captcha?.captcha ?? { payload: '', honeypot: '' },
       })
       return await authClient.finishPasskeyLogin({
         credential: await authenticateForChallenge(begin.challenge),
+      }, options)
+    })
+
+  async function readDesktopSignIn() {
+    let binding = ''
+    try {
+      const response = await authClient.getCurrentUser({}, {
+        onHeader: (headers) => { binding = desktopBindingFrom(headers) },
       })
-    })
+      return { sessionReport: response.sessionReport, nativeBinding: binding }
+    }
+    catch {
+      // A confirmed browser handoff without an account read enters recovery.
+      return { nativeBinding: '' }
+    }
+  }
 
-  const adoptBrowserSignIn = (opts: SignInOptions = {}): Promise<AuthLoginResult> =>
-    runSignIn('Sign-in failed', opts, async () => {
-      try {
-        return await authClient.getCurrentUser({})
-      }
-      catch {
-        // The handoff succeeded; a failed account read starts sign-in
-        // recovery through adoptSignInReport with no session report.
-        return {}
-      }
-    })
+  const adoptBrowserSignIn = async (opts: SignInOptions = {}): Promise<AuthLoginResult> => {
+    if (isRetiredDesktopSessionBinding(desktopSessionBinding)) {
+      // A delayed handoff can still read the outgoing session. Keep logout in
+      // charge of its acknowledgment until this read proves a successor exists.
+      const observedOp = authOperation
+      const candidate = await readDesktopSignIn()
+      if (!isCurrent(observedOp) || !candidate.nativeBinding || isRetiredDesktopSessionBinding(candidate.nativeBinding))
+        return { outcome: 'superseded', verificationRequired: false }
+      return runSignIn('Sign-in failed', opts, async () => candidate)
+    }
+    return runSignIn('Sign-in failed', opts, readDesktopSignIn)
+  }
 
-  const logout = async () => {
+  const logout = async (): Promise<'signed-out' | 'unchanged'> => {
     // A credential-free connection has no session to end; every other one,
     // solo or not, signs out normally.
     if (isAutoAuthenticated())
-      return
+      return 'unchanged'
     // A sign-out supersedes every operation in flight, so none of them can
     // adopt an account into the signed-out document.
-    beginOperation()
-    try {
-      await authClient.logout({})
+    const op = beginOperation()
+    const lifetime = trustScope()
+    const binding = desktopSessionBinding
+    const ownsLifetime = () => lifetime === trustScope() && binding === desktopSessionBinding
+    const ownsLogout = () => isCurrent(op) && ownsLifetime()
+    // Stop queued Worker requests before sign-out starts. Keep the captured
+    // account and its native reset epoch until this operation finishes.
+    retireDesktopSessionBinding(binding)
+    retireWorkerTrustScope()
+    if (isTauriApp()) {
+      try {
+        let result
+        try {
+          result = await platformBridge.endDesktopSession(binding)
+        }
+        catch {
+          // Repeat only this binding. The sidecar retains its acknowledgment.
+          if (ownsLogout())
+            result = await platformBridge.endDesktopSession(binding)
+        }
+        if (ownsLogout() && result && !result.hubLogoutConfirmed)
+          showWarnToast('Signed out on this computer. The Hub could not confirm sign-out.')
+      }
+      catch {
+        if (ownsLogout()) {
+          showWarnToast('Desktop sign-out could not be confirmed. Checking the session again.')
+          // A restarted sidecar has a new binding even for the same account.
+          // Restore only a verified successor. The original stays retired.
+          let current = ''
+          try {
+            const resp = await authClient.getCurrentUser({}, {
+              onHeader: (headers) => { current = desktopBindingFrom(headers) },
+            })
+            if (ownsLogout() && current && current !== binding)
+              await adoptCurrentUser(resp, current, ownsLogout)
+          }
+          catch { /* The old setup lifetime stays retired. */ }
+        }
+      }
     }
-    catch {
-      // Ignore logout errors.
+    else {
+      try {
+        await authClient.logout({})
+      }
+      catch { /* End the local account when the Hub is unavailable. */ }
     }
-    finally {
-      clearAuthUser()
-    }
+    if (!ownsLifetime())
+      return 'unchanged'
+    clearAuthUser()
+    return 'signed-out'
   }
 
   const setAuth = async (report: SessionReport | undefined, opts: SignInOptions = {}): Promise<SignInOutcome> => {
     // The same identity transition runSignIn makes: the sign-ups, the OAuth
     // completion and the first solo password all land a NEW identity in a
     // document that may still hold the previous one's elevation.
+    if (isTauriApp())
+      return (await adoptBrowserSignIn(opts)).outcome
     const op = beginOperation()
     advanceAuthSessionEpoch()
-    const outcome = await adoptSignInReport(report, op, opts)
+    const outcome = await adoptSignInReport(report, op, opts, '')
     if (isCurrent(op))
       setLoading(false)
     return outcome

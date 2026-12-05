@@ -151,7 +151,11 @@ func newLifecycleLeaf(use, short, mode, verb string, examples []cli.Example, dep
 		},
 		Run: func(inv *cli.Invocation) (any, error) {
 			line := lifecycleCommandLine{flags: flags, set: inv.Command.Flags()}
-			return runLifecycleVerb(inv.Context, inv.Printer, inv.Stdin, line, deps)
+			result, err := runLifecycleVerb(inv.Context, inv.Printer, inv.Stdin, line, deps)
+			if err == nil && use == "up" {
+				cli.SuggestSetup(inv)
+			}
+			return result, err
 		},
 	})
 }

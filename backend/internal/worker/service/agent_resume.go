@@ -136,6 +136,9 @@ func (r *AgentResumer) releaseClaim(agentID string) {
 // backpressure at the loop -- so it keeps its own errgroup and shares only the
 // claim.
 func (r *AgentResumer) Schedule(ctx context.Context, agentIDs []string) {
+	if !r.svc.setupStartupReady() {
+		return
+	}
 	for _, agentID := range agentIDs {
 		if !r.claim(agentID, &r.scheduledJobs) {
 			continue
@@ -170,6 +173,9 @@ func (r *AgentResumer) Schedule(ctx context.Context, agentIDs []string) {
 // a fresh reconciler pass the moment the hub delivers that owner, so the retry
 // arrives in seconds rather than at the next hourly tick.
 func (r *AgentResumer) Start(ctx context.Context) {
+	if !r.svc.setupStartupReady() {
+		return
+	}
 	if r.svc.RegisteredBy().IsZero() {
 		slog.Debug("agent resume: no worker owner yet; the sweep waits for the hub to deliver one")
 		return

@@ -447,7 +447,8 @@ func (c *WorkerIPCClient) ControlIPCService() (leapmuxv1connect.ControlIPCServic
 	return c.controlIPCService(c.HTTPClient)
 }
 
-// ControlIPCStreamService is ControlIPCService for a SERVER STREAM.
+// ControlIPCStreamService is ControlIPCService for calls whose context owns
+// the response wait, including streams and long setup mutations.
 //
 // StreamInner's body ends only when the stream does, and an http.Client
 // timeout covers the body read — so the timed client severed `layout watch`

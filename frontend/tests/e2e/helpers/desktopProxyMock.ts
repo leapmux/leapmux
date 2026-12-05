@@ -14,9 +14,11 @@ export function encodeDesktopProxyResponse(response: {
   status: number
   headers: Record<string, string[]>
   body: ArrayBuffer | Uint8Array
+  sessionBinding?: string
 }): ArrayBuffer {
   const bytes = toBinary(ProxyHttpResponseSchema, create(ProxyHttpResponseSchema, {
     status: response.status,
+    sessionBinding: response.sessionBinding ?? '',
     headers: Object.fromEntries(
       Object.entries(response.headers).map(([name, values]) => [
         name,
@@ -55,6 +57,8 @@ export interface InstallDesktopBridgeMockOptions {
    * a real `desktop/go` sidecar process).
    */
   delegateSharedCommands?: boolean
+  /** The session binding returned by an emulated successful sign-in or session check. */
+  sessionBinding?: string
 }
 
 /**
@@ -77,6 +81,7 @@ export async function installDesktopBridgeMock(
       status: number
       headers: Record<string, string[]>
       body: number[]
+      sessionBinding?: string
     }) => Array.from(new Uint8Array(encodeDesktopProxyResponse({
       ...response,
       body: Uint8Array.from(response.body),
@@ -91,7 +96,7 @@ export async function installDesktopBridgeMock(
     ))))
   }
 
-  await page.addInitScript(({ encoderBinding, relayEncoderBinding, delegateSharedCommands }) => {
+  await page.addInitScript(({ encoderBinding, relayEncoderBinding, delegateSharedCommands, sessionBinding }) => {
     const win = window as any
 
     interface RelaySocket {
@@ -204,6 +209,9 @@ export async function installDesktopBridgeMock(
             })
             return win[encoderBinding]({
               status: response.status,
+              sessionBinding: response.ok && /\/(?:GetCurrentUser|Login)$/.test(path)
+                ? sessionBinding
+                : '',
               headers: responseHeaders,
               body: Array.from(new Uint8Array(await response.arrayBuffer())),
             })
@@ -344,5 +352,6 @@ export async function installDesktopBridgeMock(
     encoderBinding,
     relayEncoderBinding,
     delegateSharedCommands,
+    sessionBinding: options.sessionBinding ?? '',
   })
 }

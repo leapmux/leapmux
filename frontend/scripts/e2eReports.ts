@@ -1,6 +1,7 @@
 import { constants, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { isObject } from '../src/lib/jsonPick'
+import { SETUP_FIXTURE_ANNOTATION } from '../tests/e2e/helpers/fixtureRequirements'
 import { readOptionalStateFile } from './e2eStateFiles'
 
 /**
@@ -100,6 +101,24 @@ export interface E2ETestCoverage {
   cases: E2ECaseIdentity[]
 }
 
+export interface E2EDiscoveredTestCoverage extends E2ETestCoverage {
+  setupFixtureFiles: string[]
+}
+
+function needsSetupFixture(test: Record<string, unknown>): boolean {
+  if (test.annotations === undefined)
+    return false
+  if (!Array.isArray(test.annotations))
+    throw new TypeError('The Playwright report contains invalid test annotations.')
+  let needed = false
+  for (const annotation of test.annotations) {
+    if (!isObject(annotation) || typeof annotation.type !== 'string')
+      throw new TypeError('The Playwright report contains an invalid test annotation.')
+    needed ||= annotation.type === SETUP_FIXTURE_ANNOTATION
+  }
+  return needed
+}
+
 function stringIdentity(value: unknown, field: string): string {
   if (typeof value !== 'string')
     throw new TypeError(`The Playwright report contains an invalid ${field} identity.`)
@@ -113,8 +132,9 @@ function sourcePosition(value: unknown, field: string): number {
 }
 
 /** Read each selected specification, project, and repeat from the Playwright JSON report. */
-export function discoveredTestCoverage(report: unknown): E2ETestCoverage {
+export function discoveredTestCoverage(report: unknown): E2EDiscoveredTestCoverage {
   const files = new Set<string>()
+  const setupFixtureFiles = new Set<string>()
   const cases: E2ECaseIdentity[] = []
   const repeats = new Map<string, number>()
   visitReportSpecs(report, (spec) => {
@@ -128,6 +148,8 @@ export function discoveredTestCoverage(report: unknown): E2ETestCoverage {
     for (const test of spec.tests) {
       if (!isObject(test))
         throw new Error('The Playwright report contains an incomplete test identity.')
+      if (needsSetupFixture(test))
+        setupFixtureFiles.add(spec.file)
       const projectName = stringIdentity(test.projectName, 'project name')
       // Playwright's blob merge drops __projectId and keeps the project name.
       // Preserve a present ID. Exact coverage rejects ambiguous merged project names.
@@ -160,10 +182,11 @@ export function discoveredTestCoverage(report: unknown): E2ETestCoverage {
   return {
     files: [...files].sort(),
     cases,
+    setupFixtureFiles: [...setupFixtureFiles].sort(),
   }
 }
 
-export function readDiscoveredTestCoverage(path: string): E2ETestCoverage {
+export function readDiscoveredTestCoverage(path: string): E2EDiscoveredTestCoverage {
   return discoveredTestCoverage(JSON.parse(readFileSync(path, 'utf8')))
 }
 

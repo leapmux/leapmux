@@ -70,9 +70,7 @@ func TestIssueAPIToken_CannotMintACredentialWiderThanItself(t *testing.T) {
 	require.Error(t, err, "a credential must not mint one carrying a permission it does not hold")
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 
-	// The DEFAULT ask is "everything except admin:*", which a narrow issuer
-	// also does not hold -- so an omitted --scope is refused too rather than
-	// quietly issuing the whole vocabulary.
+	// The default grant includes permissions this issuer lacks.
 	assert.Error(t, issue(narrow, nil))
 
 	// What it DOES hold, it may issue.
@@ -84,4 +82,22 @@ func TestIssueAPIToken_CannotMintACredentialWiderThanItself(t *testing.T) {
 	// the account alone.
 	wide := mint(authscope.NonAdminGrant().String() + " admin:read admin:users")
 	require.NoError(t, issue(wide, []string{"tunnel:open", "git:write"}))
+}
+
+func TestIssueAPIToken_WorkerSetupRequiresExplicitConsent(t *testing.T) {
+	t.Parallel()
+	env := setupAdminUserTest(t)
+	ctx := context.Background()
+	for _, scopes := range [][]string{nil, {"worker:setup"}} {
+		issued, err := env.client.IssueAPIToken(authedReq(ctx, &leapmuxv1.IssueAPITokenRequest{
+			User: service.SelectUserByID(env.adminID), InstallationName: "setup test", Scopes: scopes,
+		}, env.token))
+		require.NoError(t, err)
+		row, err := env.st.APITokens().GetByID(ctx, issued.GetTokenId())
+		require.NoError(t, err)
+		granted, err := authscope.Parse(row.GrantedScopes)
+		require.NoError(t, err)
+		assert.Equal(t, len(scopes) > 0, granted.Allows(leapmuxv1.Scope_SCOPE_WORKER_SETUP))
+		assert.True(t, granted.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ))
+	}
 }

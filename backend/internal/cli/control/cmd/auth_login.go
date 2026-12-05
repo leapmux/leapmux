@@ -118,6 +118,7 @@ func runAuthLogin(inv *cli.Invocation) (any, error) {
 		_ = inv.Printer.Notice("warning: %s", msg)
 		result.Warning = joinWarnings(result.Warning, msg)
 	}
+	cli.SuggestSetup(inv)
 	return result, nil
 }
 

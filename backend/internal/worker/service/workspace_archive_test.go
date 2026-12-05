@@ -814,6 +814,10 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		declared, ok := rpcaccess.Lookup(method)
 		require.Truef(t, ok, "%s is wired but not declared", method)
 		scope := declared.Access.GetScope()
+		if scope == leapmuxv1.Scope_SCOPE_WORKER_SETUP {
+			assert.Equal(t, guardOwnerOnly, gates[method], "%s must authorize the Worker owner independently of the workspace", method)
+			continue
+		}
 		if scope != leapmuxv1.Scope_SCOPE_AGENT_WRITE && scope != leapmuxv1.Scope_SCOPE_TERMINAL_WRITE {
 			continue
 		}

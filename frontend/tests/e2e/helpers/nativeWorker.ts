@@ -11,9 +11,11 @@ import { isAlive } from './processTree'
 import { createTestDirectory } from './runDirectory'
 import { getGlobalState, hubSpawnEnv } from './server'
 import { createServerOutput } from './serverOutput'
+import { setupWorkerFixtureEnvironment, verifyFixtureRoots } from './setupFixture'
 
 /** The command line, the environment, and the output capture of one Worker process. */
 export interface WorkerProcessOptions {
+  binaryPath?: string
   /** The Hub endpoint saved by registration. Runtime takes no endpoint flag. */
   hubUrl: string
   /** The Worker name. The Worker reads it from `LEAPMUX_WORKER_NAME`, and the output capture uses it as the label. */
@@ -37,10 +39,30 @@ export interface WorkerProcessOptions {
  * Spawn one Worker process and capture its output.
  * The Worker uses the registration that its data directory holds. Runtime arguments cannot include a registration key.
  */
-export function spawnWorkerProcess(options: WorkerProcessOptions): ChildProcess {
+export async function spawnWorkerProcess(options: WorkerProcessOptions): Promise<ChildProcess> {
+  const { binaryPath, env } = await prepareWorkerLaunch(options)
+  return launchWorkerProcess({ ...options, binaryPath, env })
+}
+
+async function prepareWorkerLaunch(options: Pick<WorkerProcessOptions, 'binaryPath' | 'dataDir' | 'env'>, signal?: AbortSignal) {
+  const state = getGlobalState()
+  const binaryPath = options.binaryPath ?? state.binaryPath
+  if (!state.setupEnv || binaryPath !== state.binaryPath)
+    return { binaryPath, env: options.env }
+
+  const fixture = setupWorkerFixtureEnvironment(state.runRoot, options.dataDir, hubSpawnEnv(options.env))
+  const env = {
+    ...options.env,
+    ...fixture,
+  }
+  await verifyFixtureRoots(binaryPath, state.runRoot, hubSpawnEnv(env), signal)
+  return { binaryPath, env, fixture }
+}
+
+function launchWorkerProcess(options: Omit<WorkerProcessOptions, 'binaryPath' | 'env'> & { binaryPath: string, env: NodeJS.ProcessEnv | undefined }): ChildProcess {
   // Runtime execution: the saved registration in the data directory is
   // the only credential source, so this process RUNS the worker.
-  const proc = spawnTestProcess(getGlobalState().binaryPath, [
+  const proc = spawnTestProcess(options.binaryPath, [
     'daemon',
     'worker',
     'run',
@@ -78,6 +100,7 @@ export interface RegisteredWorkerOptions extends Omit<WorkerProcessOptions, 'hub
 export interface RegisteredWorker {
   proc: ChildProcess
   workerId: string
+  setupEnv?: Record<string, string>
 }
 
 /**
@@ -94,13 +117,15 @@ export async function spawnRegisteredWorker(hub: WorkerHub, options: RegisteredW
   // The registration process is tracked with the worker so a suite
   // cleanup stops both.
   options.signal?.throwIfAborted()
+  const { binaryPath, env, fixture } = await prepareWorkerLaunch(options, options.signal)
+  options.signal?.throwIfAborted()
   const registrationKey = await mintRegistrationKeyViaAPI(hub.hubUrl, hub.adminToken)
   const previousWorkers = new Set(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken))
   options.signal?.throwIfAborted()
   const cancellation = watchCancellation(options.signal)
   try {
     const { onSpawn, onRegistrationSpawn, signal, extraArgs = [], ...processOptions } = options
-    const registerProc = spawnTestProcess(getGlobalState().binaryPath, [
+    const registerProc = spawnTestProcess(binaryPath, [
       'daemon',
       'worker',
       'register',
@@ -112,7 +137,7 @@ export async function spawnRegisteredWorker(hub: WorkerHub, options: RegisteredW
       options.dataDir,
     ], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: hubSpawnEnv(options.env),
+      env: hubSpawnEnv(env),
     })
     const registrationExit = watchProcessExit(registerProc, `The registration of Worker ${options.name}`)
     try {
@@ -129,8 +154,10 @@ export async function spawnRegisteredWorker(hub: WorkerHub, options: RegisteredW
     }
 
     signal?.throwIfAborted()
-    const proc = spawnWorkerProcess({
+    const proc = launchWorkerProcess({
       ...processOptions,
+      binaryPath,
+      env,
       hubUrl: hub.hubUrl,
       extraArgs,
     })
@@ -149,7 +176,13 @@ export async function spawnRegisteredWorker(hub: WorkerHub, options: RegisteredW
           cancellation.failure,
         ])
         requireRunning(proc, subject)
-        return { proc, workerId }
+        return {
+          proc,
+          workerId,
+          ...(fixture
+            ? { setupEnv: fixture }
+            : {}),
+        }
       }
       finally {
         exit.dispose()
@@ -303,7 +336,14 @@ export async function withNativeWorker<Server extends NativeWorkerServer>(
       try {
         await Promise.race([
           use({
-            server: { ...server, workerId: registered.workerId, agentEnv },
+            server: {
+              ...server,
+              workerId: registered.workerId,
+              agentEnv: {
+                ...agentEnv,
+                ...registered.setupEnv,
+              },
+            },
             workerId: registered.workerId,
             dataDir,
             output,

@@ -34,9 +34,10 @@ const browserAuthTokenTimeoutFailure = "the Hub did not answer in time"
 // browserAuthCeremony is one browser ceremony, from its start to its result
 // event. Its lifetime is a child of the connection that started it.
 type browserAuthCeremony struct {
-	id   string
-	kind desktoppb.BrowserAuthKind
-	flow *loopbackauth.Flow
+	binding string
+	id      string
+	kind    desktoppb.BrowserAuthKind
+	flow    *loopbackauth.Flow
 	// proxy is the connection's proxy, snapshotted at the start: the token
 	// request must ride the jar and the redirect pin of the connection that
 	// began the ceremony, never one installed later.
@@ -83,10 +84,14 @@ func (a *App) startBrowserAuth(kind desktoppb.BrowserAuthKind, start func(loopba
 		return "", "", errors.New("browser ceremonies require a distributed connection")
 	}
 	proxy := connection.proxy
+	if proxy == nil || proxy.jar == nil {
+		return "", "", errors.New("the Hub has no session cookie store")
+	}
+	session := proxy.jar.requestJar(proxy.base)
 
 	var stepUp string
 	if kind == desktoppb.BrowserAuthKind_BROWSER_AUTH_KIND_STEP_UP {
-		stepUp, err = loopbackauth.StepUpForSessionCookieHeader(proxy.cookieHeader().Get("Cookie"))
+		stepUp, err = loopbackauth.StepUpForSessionCookieHeader(cookieHeaderFor(session, proxy.base).Get("Cookie"))
 		if err != nil {
 			slog.Warn("browser ceremony: no session to step up", "error", err)
 			return "", "", errors.New("sign in first")
@@ -106,6 +111,7 @@ func (a *App) startBrowserAuth(kind desktoppb.BrowserAuthKind, start func(loopba
 	ceremonyCtx, ceremonyCancel := context.WithCancel(connection.ctx)
 	c := &browserAuthCeremony{
 		id:         uuid.NewString(),
+		binding:    session.binding,
 		kind:       kind,
 		flow:       flow,
 		proxy:      proxy,
@@ -247,7 +253,9 @@ func (a *App) completeBrowserAuth(c *browserAuthCeremony) (bool, string) {
 		return false, ""
 	}
 	if outcome.cookies != nil {
-		outcome.cookies.commit()
+		if !outcome.cookies.commit() {
+			return false, "the Desktop session changed before browser authentication completed"
+		}
 		if releaseSessionFile != nil {
 			releaseSessionFile()
 			releaseSessionFile = nil
@@ -374,6 +382,7 @@ type browserAuthCookieJar struct {
 	view           http.CookieJar
 	pending        []*http.Cookie
 	initialSession string
+	binding        string
 }
 
 func (j *browserAuthCookieJar) Cookies(u *url.URL) []*http.Cookie {
@@ -396,12 +405,18 @@ func (j *browserAuthCookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	j.pending = append(j.pending, staged...)
 }
 
-func (j *browserAuthCookieJar) commit() {
+func (j *browserAuthCookieJar) commit() bool {
+	j.live.mu.Lock()
+	defer j.live.mu.Unlock()
+	if j.binding == "" || j.live.bindingLocked() != j.binding {
+		return false
+	}
 	if len(j.pending) != 0 {
 		// The redirect pin kept every response on the same origin. The
 		// cookies already carry their effective paths and absolute expiry.
-		j.live.SetCookies(j.live.base, j.pending)
+		j.live.setCookiesLocked(j.live.base, j.pending)
 	}
+	return true
 }
 
 // postBrowserAuthToken uses a copy of the proxy's HTTP client to keep its
@@ -412,7 +427,13 @@ func postBrowserAuthToken(ctx context.Context, c *browserAuthCeremony, code stri
 	if live == nil {
 		return browserAuthOutcome{failure: "the Hub has no session cookie store"}
 	}
-	view := live.snapshot(c.proxy.base)
+	live.mu.Lock()
+	binding := live.bindingLocked()
+	view := live.snapshotLocked(c.proxy.base)
+	live.mu.Unlock()
+	if binding == "" || binding != c.binding {
+		return browserAuthOutcome{failure: "the Desktop session changed during browser authentication"}
+	}
 	initialSession, _ := loopbackauth.StepUpForSessionCookieHeader(
 		cookieHeaderFor(view, c.proxy.base).Get("Cookie"),
 	)
@@ -420,6 +441,7 @@ func postBrowserAuthToken(ctx context.Context, c *browserAuthCeremony, code stri
 		live:           live,
 		view:           view,
 		initialSession: initialSession,
+		binding:        binding,
 	}
 	client.Jar = jar
 	resp, err := loopbackauth.PostForm(ctx, &client,

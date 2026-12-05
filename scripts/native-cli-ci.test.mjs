@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
-import { assertHostedRunner, nativeCLISelection, withFixtureCleanup } from './native-cli-ci.mjs'
+import { assertHostedRunner, nativeCLISelection, runHostedSetup, withFixtureCleanup } from './native-cli-ci.mjs'
 
 const hosted = {
   GITHUB_ACTIONS: 'true',
@@ -48,6 +48,48 @@ describe('nativeCLISelection', () => {
   it('selects boot cases from both native suites on headless Linux', () => {
     // Go applies each slash-separated expression to its test-name segment.
     expect(nativeCLISelection('linux', false)).toBe('^TestNativeService(Lifecycle|CLIConfiguration)$/[^/]+/boot$')
+  })
+})
+
+describe('runHostedSetup', () => {
+  it('runs the shipped macOS and Windows packages after the service suite', () => {
+    const runs = []
+    for (const os of ['darwin', 'win32', 'linux'])
+      runHostedSetup(os, 'checkout', (...args) => runs.push(args))
+    expect(runs).toEqual([
+      [
+        'task',
+        ['test-native-setup'],
+        { cwd: 'checkout' },
+      ],
+      [
+        'task.exe',
+        ['test-native-setup'],
+        { cwd: 'checkout' },
+      ],
+    ])
+    const { tasks } = Bun.YAML.parse(readFileSync(new URL('../Taskfile.yaml', import.meta.url), 'utf8'))
+    const task = tasks['test-native-setup']
+    expect(task.preconditions[0].sh).toBe('node scripts/native-cli-ci.mjs --assert-hosted')
+    expect(task.env.LEAPMUX_NATIVE_SETUP_CHECKOUT).toBe('{{.ROOT_DIR}}')
+    expect(task.deps).toContain('build-desktop')
+    const install = task.cmds.findIndex(step => step.cmd === 'cd frontend && bun run playwright install --only-shell chromium')
+    expect(install).toBeGreaterThanOrEqual(0)
+    expect(task.cmds[install].platforms).toEqual(['darwin'])
+    const commands = task.cmds.map(step => typeof step === 'string'
+      ? step
+      : step.cmd ?? '')
+    for (const testName of ['HostedDeveloperToolsSetup', 'NativeSetupBrowserSignIn'])
+      expect(commands.findIndex(command => command.includes(testName))).toBeGreaterThan(install)
+  })
+})
+
+describe('Windows packaged setup', () => {
+  it('keeps remote debugging out of the packaged window fixture', () => {
+    for (const file of ['native_setup_window.ps1', 'native_setup_uia.ps1']) {
+      const driver = readFileSync(new URL(`../desktop/go/testdata/${file}`, import.meta.url), 'utf8')
+      expect(driver).not.toMatch(/WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS|remote-debugging|connectOverCDP/u)
+    }
   })
 })
 

@@ -59,8 +59,20 @@ function checked(program, args, options) {
   }
 }
 
+export function runHostedSetup(platform, root, run) {
+  if (platform === 'darwin' || platform === 'win32') {
+    console.log(`Native developer tools acceptance on ${platform}`)
+    const task = platform === 'win32'
+      ? 'task.exe'
+      : 'task'
+    run(task, ['test-native-setup'], { cwd: root })
+  }
+}
+
 export function main() {
   assertHostedRunner(process.env)
+  if (process.argv[2] === '--assert-hosted')
+    return
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   const runHelper = args => checked('go', ['run', './internal/servicelaunch/servicefixture/cmd/native-ci-fixture', ...args], {
     cwd: path.join(root, 'backend'),
@@ -92,6 +104,7 @@ export function main() {
     () => runHelper(['cleanup']),
     () => rmSync(directory, { recursive: true, force: true }),
   )
+  runHostedSetup(process.platform, root, checked)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
@@ -444,7 +445,12 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(hubEndpoint.CloseIdleConnections)
 
+	setupAccount := developertools.Account{ID: "local-account", Home: t.TempDir(), InstallationID: "installation"}
 	cfg := Config{
+		EphemeralSetup:             true,
+		SetupAccount:               func(context.Context) (developertools.Account, error) { return setupAccount, nil },
+		SetupAuthority:             "https://hub.example.test",
+		SetupCommandSource:         "/opt/leapmux/bin/leapmux",
 		Channels:                   channel.NewManager("worker-test", nil, 0, nil, nil, 0, 0),
 		Send:                       func(*leapmuxv1.ConnectRequest) error { return nil },
 		DB:                         sqlDB,
@@ -498,6 +504,13 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	assert.Equal(t, "worker-1", svc.WorkerID)
 	assert.Equal(t, "display-name", svc.Name)
 	assert.Equal(t, "/usr/local/bin/leapmux", svc.ControlCLI)
+	assert.True(t, svc.EphemeralSetup)
+	require.NotNil(t, svc.SetupAccount)
+	actualAccount, err := svc.SetupAccount(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, setupAccount, actualAccount)
+	assert.Equal(t, "https://hub.example.test", svc.SetupAuthority)
+	assert.Equal(t, "/opt/leapmux/bin/leapmux", svc.SetupCommandSource)
 	assert.Same(t, hubEndpoint, svc.HubEndpoint)
 	assert.Equal(t, "classic", svc.EncryptionMode)
 	assert.True(t, svc.SshEnabled)

@@ -1056,10 +1056,8 @@ func (s *AdminUserService) IssueAPIToken(ctx context.Context, req *leapmuxv1.Iss
 		return nil, connect.Errorf(connect.CodeInvalidArgument,
 			"ttl_seconds must be between 0 and %d (got %d)", MaxAPITokenTTLSeconds, secs)
 	}
-	// The grant. EMPTY means "everything except the admin scopes", which
-	// is what a headless service account needs and what the control CLI's own
-	// default grant is -- so the two surfaces that mint a credential agree on
-	// what "unspecified" means.
+	// A service token uses the same default exclusions as a CLI login.
+	// Worker setup and Hub administration require explicit scope requests.
 	granted, err := resolveIssuedScopes(msg.GetScopes(), user, actor)
 	if err != nil {
 		return nil, err
@@ -1206,18 +1204,14 @@ func (s *AdminUserService) RevokeDelegationToken(ctx context.Context, req *leapm
 // resolveIssuedScopes decides the grant an administrator's out-of-band
 // credential carries.
 //
-// An EMPTY request means every scope EXCEPT the admin family. That is the
-// same default the control CLI's own login takes, so the two surfaces that mint
-// a credential agree on what "unspecified" means -- and it preserves the
-// property the deleted admin_scope column defended: an ordinary credential can
-// do everything its owner can do except administer the hub.
+// An empty request uses the same default exclusions as a CLI login.
 //
 // An admin scope needs an administrator OWNER. Granting one to somebody else
 // would mint a credential whose grant says one thing and whose every admin call
 // is refused for another, which is the failure the refusal exists to prevent:
 // the operator learns now rather than at the first admin verb.
 func resolveIssuedScopes(tokens []string, owner *store.User, actor *auth.UserInfo) (authscope.ScopeSet, error) {
-	requested := authscope.NonAdminGrant()
+	requested := authscope.DefaultGrant(authscope.EveryGrantableScope())
 	if len(tokens) > 0 {
 		parsed, err := authscope.Parse(strings.Join(tokens, " "))
 		if err != nil {

@@ -17,6 +17,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/leapmux/leapmux/developertools"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -47,6 +48,7 @@ type localWorkerPreference struct {
 type managedWorkerHandle interface {
 	WorkerID() string
 	InspectBusyWork(ctx context.Context) busywork.Snapshot
+	SetupAssociation() *developertools.SetupAssociation
 	Stop() error
 	Wait() error
 }

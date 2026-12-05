@@ -14,6 +14,8 @@ import {
 } from '~/generated/proto/leapmux/v1/channel_pb'
 import { StatFileRequestSchema, StatFileResponseSchema, WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
 import { WatchEventsRequestSchema, WatchEventsResponseSchema, WatchMode, WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
+import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import {
@@ -337,6 +339,29 @@ describe('ChannelManager callWorker', () => {
     expect(err).toBeInstanceOf(ChannelError)
     expect((err as ChannelError).message).toBe('RPC call \'/leapmux.v1.WorkerFileService/StatFile\' aborted')
     expect(h.mockWs.sent).toHaveLength(0)
+  })
+
+  it('cancels only the setup caller while a shared Worker handshake is pending', async () => {
+    const owner = h.mgr.getOrOpenChannel('w1')
+    await h.mockWs.waitForOpenListener()
+    const controller = new AbortController()
+    const rejected = vi.fn()
+    const mutation = h.mgr.callWorker('w1', WorkerSystemService.method.applySetup, {}, {
+      signal: controller.signal,
+      waitWhileConnected: true,
+    }).catch(rejected)
+    const reason = new Error('Closed setup')
+    controller.abort(reason)
+    await settle()
+    const beforeHandshake = rejected.mock.calls.slice()
+    h.mockWs.simulateOpen()
+    await h.simulatePingAccept()
+    await expect(owner).resolves.toBeTruthy()
+    await mutation
+    expect(beforeHandshake).toEqual([
+      [reason],
+    ])
+    expect(h.mockWs.sent).toHaveLength(1)
   })
 
   it('rejects with the worker\'s in-band error', async () => {

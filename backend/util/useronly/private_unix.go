@@ -78,3 +78,15 @@ func regularFile(file *os.File, path string) (os.FileInfo, error) {
 	}
 	return info, nil
 }
+
+// VerifyOpen checks the owner and permissions on the file or directory already open.
+func VerifyOpen(file *os.File) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is neither a directory nor a regular file", file.Name())
+	}
+	return verifyUnixOwner(info, file.Name())
+}

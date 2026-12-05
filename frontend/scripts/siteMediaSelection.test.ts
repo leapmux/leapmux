@@ -34,6 +34,13 @@ describe('parseMediaSelection', () => {
     expect(plan.needsVideoBrowser).toBe(true)
   })
 
+  it('captures Preferences without a terminal or an agent transcript', () => {
+    const plan = parseMediaSelection(['preferences-agent-skills', 'preferences-admin', 'preferences-dialog'])
+    expect(plan.mode).toBe('run')
+    if (plan.mode === 'run')
+      expect(plan.needsMainWorkspace).toBe(false)
+  })
+
   it('supports --list and --help flags', () => {
     expect(parseMediaSelection(['--list'])).toEqual({ mode: 'list' })
     expect(parseMediaSelection(['-l'])).toEqual({ mode: 'list' })

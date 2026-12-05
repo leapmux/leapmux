@@ -225,6 +225,8 @@ func TestAggregateState_SeverityOrdering(t *testing.T) {
 	assert.Equal(t, StateOutdated, AggregateState([]State{StateUpToDate, StateNotInstalled, StateOutdated}))
 	assert.Equal(t, StateModified, AggregateState([]State{StateOutdated, StateModified, StateNotInstalled}))
 	assert.Equal(t, StateUnmanaged, AggregateState([]State{StateModified, StateUnmanaged, StateUpToDate}))
+	assert.Equal(t, StateNeedsReview, AggregateState([]State{StateUnmanaged, StateNeedsReview}))
+	assert.Equal(t, StateNeedsReview, AggregateState([]State{StateNeedsReview, StateUnmanaged}))
 }
 
 func TestInstallStatusDriftAndUninstall(t *testing.T) {
@@ -489,57 +491,57 @@ func TestApplyWorkerStateUpdate_ValidationAndSkipProtected(t *testing.T) {
 	dataDir := t.TempDir()
 	homeDir := t.TempDir()
 
-	_, _, err := ApplyWorkerStateUpdate("   ", homeDir, WorkerStateUpdate{})
+	_, _, err := applyWorkerStateFilesForTest("   ", homeDir, WorkerStateUpdate{})
 	require.Error(t, err)
-	_, _, err = ApplyWorkerStateUpdate(dataDir, "  ", WorkerStateUpdate{})
+	_, _, err = applyWorkerStateFilesForTest(dataDir, "  ", WorkerStateUpdate{})
 	require.Error(t, err)
 
-	_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+	_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 		UpdateEnabledSkills: true,
 		EnabledSkills:       []string{"no-such-skill"},
 	})
 	require.ErrorIs(t, err, ErrInvalidWorkerStateUpdate)
 	require.ErrorIs(t, err, ErrUnknownSkill)
 
-	_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+	_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 		Targets: []Target{""},
 	})
 	require.ErrorIs(t, err, ErrInvalidWorkerStateUpdate)
 	require.ErrorIs(t, err, ErrInvalidTarget)
 
 	// Reject combining replacement and delta fields.
-	_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+	_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 		UpdateEnabledSkills: true,
 		AddSkills:           []string{"leapmux"},
 	})
 	require.ErrorIs(t, err, ErrInvalidWorkerStateUpdate)
 
-	_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+	_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 		AddAllSkills:    true,
 		RemoveAllSkills: true,
 	})
 	require.ErrorIs(t, err, ErrInvalidWorkerStateUpdate)
 
-	_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+	_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 		AddAllSkills: true,
 		RemoveSkills: []string{"leapmux"},
 	})
 	require.ErrorIs(t, err, ErrInvalidWorkerStateUpdate)
 
-	_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+	_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 		RemoveAllSkills: true,
 		AddSkills:       []string{"leapmux"},
 	})
 	require.ErrorIs(t, err, ErrInvalidWorkerStateUpdate)
 
-	_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+	_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 		Targets:    []Target{TargetAgents},
 		AddTargets: []Target{TargetClaude},
 	})
 	require.ErrorIs(t, err, ErrInvalidWorkerStateUpdate)
 
 	autoSync := true
-	st, outcomes, err := ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+	st, outcomes, err := applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 		AutoSync:            &autoSync,
 		Targets:             []Target{TargetAgents},
 		UpdateEnabledSkills: true,
@@ -556,7 +558,7 @@ func TestApplyWorkerStateUpdate_ValidationAndSkipProtected(t *testing.T) {
 	require.NoError(t, os.WriteFile(modifiedPath, []byte("# user edit\n"), 0o644))
 
 	// Disabling both removes clean leapmux and skips modified leapmux-review.
-	st, outcomes, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+	st, outcomes, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 		UpdateEnabledSkills: true,
 		EnabledSkills:       []string{},
 	})
@@ -577,7 +579,7 @@ func TestApplyWorkerStateUpdate_AtomicDeltasAndStrictConflicts(t *testing.T) {
 		homeDir := t.TempDir()
 
 		// Install leapmux and modify it locally.
-		st, outcomes, err := ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		st, outcomes, err := applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			AddSkills:       []string{"leapmux"},
 			SyncNow:         true,
 			StrictConflicts: true,
@@ -596,7 +598,7 @@ func TestApplyWorkerStateUpdate_AtomicDeltasAndStrictConflicts(t *testing.T) {
 		require.NoError(t, os.WriteFile(leapmuxMD, []byte("# user edit\n"), 0o644))
 
 		// Adding leapmux-review with StrictConflicts succeeds without touching modified leapmux.
-		st, outcomes, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		st, outcomes, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			AddSkills:       []string{"leapmux-review"},
 			SyncNow:         true,
 			StrictConflicts: true,
@@ -611,7 +613,7 @@ func TestApplyWorkerStateUpdate_AtomicDeltasAndStrictConflicts(t *testing.T) {
 		assert.Equal(t, "# user edit\n", string(raw))
 
 		// Adding leapmux again with StrictConflicts fails because leapmux itself is modified.
-		_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			AddSkills:       []string{"leapmux"},
 			SyncNow:         true,
 			StrictConflicts: true,
@@ -622,7 +624,7 @@ func TestApplyWorkerStateUpdate_AtomicDeltasAndStrictConflicts(t *testing.T) {
 		unmanagedDir := filepath.Join(homeDir, ".agents", "skills", "leapmux-help")
 		require.NoError(t, os.MkdirAll(unmanagedDir, 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(unmanagedDir, "SKILL.md"), []byte("# unmanaged\n"), 0o644))
-		_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			AddSkills:       []string{"leapmux-help"},
 			SyncNow:         true,
 			StrictConflicts: true,
@@ -644,7 +646,7 @@ func TestApplyWorkerStateUpdate_AtomicDeltasAndStrictConflicts(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(agentsDir, "leapmux-help", "SKILL.md"), []byte("# edited\n"), 0o644))
 
 		// StrictConflicts without Force refuses to remove the modified skill.
-		_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			RemoveSkills:    []string{"leapmux-help"},
 			StrictConflicts: true,
 		})
@@ -652,7 +654,7 @@ func TestApplyWorkerStateUpdate_AtomicDeltasAndStrictConflicts(t *testing.T) {
 		assert.FileExists(t, filepath.Join(agentsDir, "leapmux-help", "SKILL.md"))
 
 		// Force removes it even though it was never in WorkerState.Enabled.
-		st, outcomes, err := ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		st, outcomes, err := applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			RemoveSkills:    []string{"leapmux-help"},
 			Force:           true,
 			StrictConflicts: true,
@@ -668,7 +670,7 @@ func TestApplyWorkerStateUpdate_AtomicDeltasAndStrictConflicts(t *testing.T) {
 		dataDir := t.TempDir()
 		homeDir := t.TempDir()
 
-		st, outcomes, err := ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		st, outcomes, err := applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			AddAllSkills:    true,
 			AddTargets:      []Target{TargetClaude},
 			SyncNow:         true,
@@ -680,29 +682,29 @@ func TestApplyWorkerStateUpdate_AtomicDeltasAndStrictConflicts(t *testing.T) {
 		assert.Len(t, outcomes, len(Names())*2)
 
 		// Removing one target succeeds.
-		st, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		st, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			RemoveTargets: []Target{TargetAgents},
 		})
 		require.NoError(t, err)
 		assert.Equal(t, []Target{TargetClaude}, st.Targets)
 
-		// Removing the last remaining target fails with ErrInvalidWorkerStateUpdate.
-		_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		// Removing the last target keeps the selected skills and removes its copies.
+		st, outcomes, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			RemoveTargets: []Target{TargetClaude},
 		})
-		require.ErrorIs(t, err, ErrInvalidWorkerStateUpdate)
-
-		// RemoveAllSkills removes every bundled skill from configured targets.
-		st, outcomes, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
-			RemoveAllSkills: true,
-			StrictConflicts: true,
-		})
 		require.NoError(t, err)
-		assert.Empty(t, st.Enabled)
+		assert.NotNil(t, st.Targets)
+		assert.Empty(t, st.Targets)
+		assert.Equal(t, Names(), st.Enabled)
 		assert.Len(t, outcomes, len(Names()))
 		for _, o := range outcomes {
 			assert.Equal(t, ActionRemoved, o.Action)
 		}
+
+		st, outcomes, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{RemoveAllSkills: true, StrictConflicts: true})
+		require.NoError(t, err)
+		assert.Empty(t, st.Enabled)
+		assert.Empty(t, outcomes)
 	})
 
 	t.Run("multi-target strict conflict fails before mutating any target or state", func(t *testing.T) {
@@ -714,7 +716,7 @@ func TestApplyWorkerStateUpdate_AtomicDeltasAndStrictConflicts(t *testing.T) {
 		require.NoError(t, os.MkdirAll(claudeSkillDir, 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(claudeSkillDir, "SKILL.md"), []byte("# unmanaged\n"), 0o644))
 
-		_, _, err := ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err := applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			AddSkills:       []string{"leapmux"},
 			AddTargets:      []Target{TargetClaude},
 			SyncNow:         true,
@@ -752,7 +754,7 @@ func TestInspectOne_MarkerlessForeignAndInvalidMarkersAreUnmanaged(t *testing.T)
 		dir := t.TempDir()
 		_, err := Install(dir, []string{s.Name}, Options{})
 		require.NoError(t, err)
-		foreign, err := json.Marshal(skillMarker{
+		foreign, err := json.Marshal(Marker{
 			Name:      s.Name,
 			ManagedBy: "other-tool",
 			Version:   "1.0.0",
@@ -775,7 +777,7 @@ func TestInspectOne_MarkerlessForeignAndInvalidMarkersAreUnmanaged(t *testing.T)
 		dir := t.TempDir()
 		_, err := Install(dir, []string{s.Name}, Options{})
 		require.NoError(t, err)
-		wrongName, err := json.Marshal(skillMarker{
+		wrongName, err := json.Marshal(Marker{
 			Name:      "leapmux-review",
 			ManagedBy: "leapmux",
 			Version:   "1.0.0",
@@ -792,7 +794,7 @@ func TestInspectOne_MarkerlessForeignAndInvalidMarkersAreUnmanaged(t *testing.T)
 		require.NoError(t, os.MkdirAll(skillDir, 0o755))
 		oldMD := []byte("---\nname: leapmux\ndescription: old\n---\n# old\n")
 		require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), oldMD, 0o644))
-		emptyFiles, err := json.Marshal(skillMarker{
+		emptyFiles, err := json.Marshal(Marker{
 			Name:        s.Name,
 			ManagedBy:   "leapmux",
 			Version:     "0.1.0",
@@ -807,7 +809,7 @@ func TestInspectOne_MarkerlessForeignAndInvalidMarkersAreUnmanaged(t *testing.T)
 		dir := t.TempDir()
 		_, err := Install(dir, []string{s.Name}, Options{})
 		require.NoError(t, err)
-		badKey, err := json.Marshal(skillMarker{
+		badKey, err := json.Marshal(Marker{
 			Name:      s.Name,
 			ManagedBy: "leapmux",
 			Version:   "1.0.0",
@@ -833,7 +835,7 @@ func TestInspectOne_NewBundledFileCollisionReturnsModified(t *testing.T) {
 	skillDir := filepath.Join(dir, review.Name)
 	rawMarker, err := os.ReadFile(filepath.Join(skillDir, MarkerFileName))
 	require.NoError(t, err)
-	var m skillMarker
+	var m Marker
 	require.NoError(t, json.Unmarshal(rawMarker, &m))
 	delete(m.Files, "references/review-schemas.md")
 	updatedMarker, err := json.Marshal(m)
@@ -883,7 +885,7 @@ func TestInspectOne_LateUnsafeSymlinkAndNonRegularFileNotMasked(t *testing.T) {
 func TestLoadWorkerState_RejectsJSONNull(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, workerStateFileName), []byte("null\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, WorkerStateFileName), []byte("null\n"), 0o600))
 	_, err := LoadWorkerState(dataDir)
 	require.Error(t, err)
 }
@@ -899,7 +901,7 @@ func TestWriteSkillFiles_NonCanonicalKeyAndSkipsUnchangedFiles(t *testing.T) {
 	skillDir := filepath.Join(dir, review.Name)
 	rawMarker, err := os.ReadFile(filepath.Join(skillDir, MarkerFileName))
 	require.NoError(t, err)
-	var m skillMarker
+	var m Marker
 	require.NoError(t, json.Unmarshal(rawMarker, &m))
 	// Store SKILL.md under a non-canonical "./SKILL.md" key with the current hash.
 	skillHash := m.Files["SKILL.md"]
@@ -1016,7 +1018,7 @@ func TestTargets_NormalizeAndResolveHelpers(t *testing.T) {
 
 	// StandardTargets returns an immutable copy.
 	targets := StandardTargets()
-	require.Equal(t, []Target{TargetAgents, TargetClaude, TargetCodex, TargetCursor, TargetGemini}, targets)
+	require.Equal(t, []Target{TargetAgents, TargetClaude, TargetCodex, TargetCursor, TargetGemini, TargetAntigravity}, targets)
 	targets[0] = "mutated"
 	assert.Equal(t, TargetAgents, StandardTargets()[0])
 
@@ -1073,11 +1075,13 @@ func TestResolveLocalTargetDir_RelativeAndTilde(t *testing.T) {
 	assert.Equal(t, filepath.Clean(home), gotHome)
 	assert.Equal(t, "dir:"+filepath.Clean(home), homeLabel)
 
-	// Relative dir:<rel> stays CWD-relative and is NOT joined with baseDir.
+	// Custom paths are resolved against the current working directory.
 	gotRel, relLabel, err := ResolveLocalTargetDir(projectDir, "dir:./custom/skills")
 	require.NoError(t, err)
 	wantRel := filepath.Join("custom", "skills")
-	assert.Equal(t, wantRel, gotRel)
+	wantAbs, err := filepath.Abs(wantRel)
+	require.NoError(t, err)
+	assert.Equal(t, wantAbs, gotRel)
 	assert.Equal(t, "dir:"+wantRel, relLabel)
 }
 
@@ -1163,7 +1167,7 @@ func TestApplyWorkerStateUpdate_PureUninstallAndCanonicalNamesAndPrevalidation(t
 		dataDir := t.TempDir()
 		homeDir := t.TempDir()
 
-		_, _, err := ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err := applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			Targets:             []Target{TargetAgents},
 			UpdateEnabledSkills: true,
 			EnabledSkills:       []string{" leapmux ", "leapmux-review"},
@@ -1180,7 +1184,7 @@ func TestApplyWorkerStateUpdate_PureUninstallAndCanonicalNamesAndPrevalidation(t
 		require.NoError(t, os.WriteFile(modifiedPath, []byte("# user custom\n"), 0o644))
 
 		// Force-disable leapmux only; SyncNow is false so leapmux-review must NOT be overwritten.
-		_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			UpdateEnabledSkills: true,
 			EnabledSkills:       []string{"leapmux-review"},
 			Force:               true,
@@ -1196,7 +1200,7 @@ func TestApplyWorkerStateUpdate_PureUninstallAndCanonicalNamesAndPrevalidation(t
 		dataDir := t.TempDir()
 		homeDir := t.TempDir()
 
-		_, _, err := ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err := applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			Targets:             []Target{TargetAgents},
 			UpdateEnabledSkills: true,
 			EnabledSkills:       []string{"leapmux"},
@@ -1208,7 +1212,7 @@ func TestApplyWorkerStateUpdate_PureUninstallAndCanonicalNamesAndPrevalidation(t
 		require.NoError(t, os.MkdirAll(filepath.Join(homeDir, ".claude"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(homeDir, ".claude", "skills"), []byte("blocker"), 0o644))
 
-		_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			Targets:             []Target{TargetAgents, TargetClaude},
 			UpdateEnabledSkills: true,
 			EnabledSkills:       []string{"leapmux-review"},
@@ -1221,7 +1225,7 @@ func TestApplyWorkerStateUpdate_PureUninstallAndCanonicalNamesAndPrevalidation(t
 		dataDir := t.TempDir()
 		homeDir := t.TempDir()
 
-		_, _, err := ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err := applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			Targets:             []Target{TargetAgents},
 			UpdateEnabledSkills: true,
 			EnabledSkills:       []string{"leapmux"},
@@ -1233,7 +1237,7 @@ func TestApplyWorkerStateUpdate_PureUninstallAndCanonicalNamesAndPrevalidation(t
 		agentsSkill := filepath.Join(homeDir, ".agents", "skills", "leapmux", "SKILL.md")
 		require.NoError(t, os.WriteFile(agentsSkill, []byte("# kept local edit\n"), 0o644))
 
-		_, _, err = ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err = applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			Targets: []Target{TargetAgents, TargetClaude},
 			Force:   true,
 		})
@@ -1282,7 +1286,7 @@ func TestApplyWorkerStateUpdate_DeltaBoundariesAndNarrowAddNewTarget(t *testing.
 			},
 		}
 		for _, tc := range cases {
-			_, _, err := ApplyWorkerStateUpdate(dataDir, homeDir, tc.req)
+			_, _, err := applyWorkerStateFilesForTest(dataDir, homeDir, tc.req)
 			require.ErrorIs(t, err, ErrInvalidWorkerStateUpdate, tc.name)
 		}
 	})
@@ -1292,7 +1296,7 @@ func TestApplyWorkerStateUpdate_DeltaBoundariesAndNarrowAddNewTarget(t *testing.
 		homeDir := t.TempDir()
 
 		// Enable leapmux on agents first.
-		_, _, err := ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		_, _, err := applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			AddSkills: []string{"leapmux"},
 			SyncNow:   true,
 		})
@@ -1305,7 +1309,7 @@ func TestApplyWorkerStateUpdate_DeltaBoundariesAndNarrowAddNewTarget(t *testing.
 
 		// Installing leapmux-review while adding claude with StrictConflicts: true
 		// must install leapmux-review into both targets and skip unrelated unmanaged leapmux in claude.
-		st, outcomes, err := ApplyWorkerStateUpdate(dataDir, homeDir, WorkerStateUpdate{
+		st, outcomes, err := applyWorkerStateFilesForTest(dataDir, homeDir, WorkerStateUpdate{
 			AddSkills:       []string{"leapmux-review"},
 			AddTargets:      []Target{TargetClaude},
 			SyncNow:         true,
@@ -1464,4 +1468,19 @@ func TestInstallTargetsAndUninstallTargets_CrossTargetAtomicPreflight(t *testing
 		require.NoError(t, err)
 		assert.Nil(t, res)
 	})
+}
+
+func TestDiscoverConfiguredClaudeAndAntigravityRoots(t *testing.T) {
+	home := t.TempDir()
+	claude := filepath.Join(home, "custom claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", claude)
+	require.NoError(t, os.MkdirAll(claude, 0o700))
+	agy := filepath.Join(home, ".gemini", "config", "skills")
+	require.NoError(t, os.MkdirAll(agy, 0o700))
+	available := DetectInstalledTargets(home)
+	assert.Contains(t, available, TargetClaude)
+	assert.Contains(t, available, Target("antigravity"))
+	resolved, err := ResolveStandardTargetDir(home, TargetClaude)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(claude, "skills"), resolved)
 }

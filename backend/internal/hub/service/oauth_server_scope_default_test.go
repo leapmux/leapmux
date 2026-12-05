@@ -17,19 +17,8 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
-// An OMITTED scope is the app's registered ceiling MINUS the admin family, on
-// every leg that binds one.
-//
-// RFC 6749 section 3.3 lets the server choose this default, and the choice is
-// load-bearing. Reading silence as the whole ceiling made a missing form field
-// the widest possible ask: the consent page then offered an administrator hub
-// administration for an app that never requested it, buried in a permission
-// list of eighteen lines. An admin permission must be named.
-//
-// Both legs are covered because they resolve the ask separately -- the consent
-// POST binds it into the authorization code, the device approval binds it into
-// the grant row -- and a fix to one would leave the other open.
-func TestOmittedScopeDefaultsBelowTheAdminFamily(t *testing.T) {
+// Both OAuth flows require explicit consent to configure a Worker or administer the Hub.
+func TestOAuthScopeRequiresExplicitConsent(t *testing.T) {
 	t.Parallel()
 
 	adminTokens := func() []string {
@@ -41,69 +30,83 @@ func TestOmittedScopeDefaultsBelowTheAdminFamily(t *testing.T) {
 		}
 		return out
 	}()
-	// The CLI's registration reaches admin:*, so the default is a real
-	// subtraction here rather than a set that never held them.
 	require.NotEmpty(t, adminTokens)
 
-	assertNoAdminScope := func(t *testing.T, granted string) {
-		t.Helper()
-		require.NotEmpty(t, granted, "the default must still grant the app's ordinary permissions")
-		for _, token := range adminTokens {
-			assert.NotContainsf(t, strings.Fields(granted), token,
-				"an omitted scope must not grant %s", token)
+	for _, requested := range []string{"", "worker:setup"} {
+		assertGrant := func(t *testing.T, raw string) {
+			t.Helper()
+			granted := strings.Fields(raw)
+			require.Contains(t, granted, "worker:read")
+			if requested == "" {
+				assert.NotContains(t, granted, "worker:setup")
+				assert.Contains(t, granted, "workspace:read")
+			} else {
+				assert.ElementsMatch(t, []string{"worker:setup", "worker:read"}, granted)
+			}
+			for _, token := range adminTokens {
+				assert.NotContains(t, granted, token)
+			}
 		}
-	}
+		t.Run("consent "+requested, func(t *testing.T) {
+			t.Parallel()
+			env := setupAPIAuth(t)
+			verifier, challenge := pkceVerifierAndChallenge()
 
-	t.Run("the consent POST", func(t *testing.T) {
-		t.Parallel()
-		env := setupAPIAuth(t)
-		verifier, challenge := pkceVerifierAndChallenge()
+			form := url.Values{
+				"client_id":             {oauthapp.ControlCLIClientID},
+				"response_type":         {"code"},
+				"code_challenge_method": {"S256"},
+				"redirect_uri":          {"http://127.0.0.1:54321/callback"},
+				"state":                 {"state-1"},
+				"code_challenge":        {challenge},
+				"decision":              {"allow"},
+				"installation_name":     {"laptop"},
+			}
+			if requested != "" {
+				form.Set("scope", requested)
+			}
+			resp := postConsentForm(t, env.server.URL+"/oauth/consent", form, env.elevatedAdminCookie(t))
+			require.Equal(t, http.StatusFound, resp.StatusCode)
+			loc, err := url.Parse(resp.Header.Get("Location"))
+			require.NoError(t, err)
 
-		resp := postConsentForm(t, env.server.URL+"/oauth/consent", url.Values{
-			"client_id":             {oauthapp.ControlCLIClientID},
-			"response_type":         {"code"},
-			"code_challenge_method": {"S256"},
-			"redirect_uri":          {"http://127.0.0.1:54321/callback"},
-			"state":                 {"state-1"},
-			"code_challenge":        {challenge},
-			"decision":              {"allow"},
-			"installation_name":     {"laptop"},
-		}, env.elevatedAdminCookie(t))
-		require.Equal(t, http.StatusFound, resp.StatusCode)
-		loc, err := url.Parse(resp.Header.Get("Location"))
-		require.NoError(t, err)
-
-		token, err := http.PostForm(env.server.URL+"/oauth/token", url.Values{
-			"grant_type":    {"authorization_code"},
-			"client_id":     {oauthapp.ControlCLIClientID},
-			"redirect_uri":  {"http://127.0.0.1:54321/callback"},
-			"code":          {loc.Query().Get("code")},
-			"code_verifier": {verifier},
+			token, err := http.PostForm(env.server.URL+"/oauth/token", url.Values{
+				"grant_type":    {"authorization_code"},
+				"client_id":     {oauthapp.ControlCLIClientID},
+				"redirect_uri":  {"http://127.0.0.1:54321/callback"},
+				"code":          {loc.Query().Get("code")},
+				"code_verifier": {verifier},
+			})
+			require.NoError(t, err)
+			defer func() { _ = token.Body.Close() }()
+			require.Equal(t, http.StatusOK, token.StatusCode)
+			body := decodeJSONBody(t, token)
+			granted, _ := body["scope"].(string)
+			assertGrant(t, granted)
 		})
-		require.NoError(t, err)
-		defer func() { _ = token.Body.Close() }()
-		require.Equal(t, http.StatusOK, token.StatusCode)
-		body := decodeJSONBody(t, token)
-		granted, _ := body["scope"].(string)
-		assertNoAdminScope(t, granted)
-	})
 
-	t.Run("the device approval", func(t *testing.T) {
-		t.Parallel()
-		env := setupAPIAuth(t)
-		cookie := env.elevatedAdminCookie(t)
+		t.Run("device "+requested, func(t *testing.T) {
+			t.Parallel()
+			env := setupAPIAuth(t)
+			cookie := env.elevatedAdminCookie(t)
 
-		deviceCode, userCode := startDeviceAuthorization(t, env, nil)
-		approve, err := postForm(env.server.URL+"/oauth/device",
-			url.Values{"user_code": {userCode}, "decision": {"allow"}}, cookie)
-		require.NoError(t, err)
-		defer func() { _ = approve.Body.Close() }()
-		require.Equal(t, http.StatusOK, approve.StatusCode)
+			form := url.Values{}
+			if requested != "" {
+				form.Set("scope", requested)
+			}
+			deviceCode, userCode := startDeviceAuthorization(t, env, form)
+			approve, err := postForm(env.server.URL+"/oauth/device",
+				url.Values{"user_code": {userCode}, "decision": {"allow"}}, cookie)
+			require.NoError(t, err)
+			defer func() { _ = approve.Body.Close() }()
+			require.Equal(t, http.StatusOK, approve.StatusCode)
 
-		row, ok := env.deviceAuths.Get(hubtestutil.TestSecretHasher().Hash(deviceCode))
-		require.True(t, ok)
-		assertNoAdminScope(t, row.GrantedScopes)
-	})
+			row, ok := env.deviceAuths.Get(hubtestutil.TestSecretHasher().Hash(deviceCode))
+			require.True(t, ok)
+			assertGrant(t, row.GrantedScopes)
+		})
+
+	}
 
 	// An app that ASKS still gets it, so the default is a default and not a
 	// ceiling nobody can reach.

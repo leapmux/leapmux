@@ -55,6 +55,7 @@ Every control command takes these output flags, and every online command takes `
   {{< card link="/docs/reference/commands/layout-and-windows/" title="Layout & Windows" icon="view-grid" subtitle="Split tiles, arrange layouts, and manage floating windows." >}}
   {{< card link="/docs/reference/commands/git-and-files/" title="Git & Files" icon="code" subtitle="Inspect git state, manage worktrees, and browse or search files on a Worker." >}}
   {{< card link="/docs/reference/commands/workers-and-events/" title="Workers & Events" icon="chip" subtitle="Manage Workers, SSH hosts, TCP/stdio tunnels, live event streams, and notifications." >}}
-  {{< card link="/docs/reference/commands/auth-and-session/" title="Auth & Session" icon="key" subtitle="Sign in, set CLI context and preferences, run diagnostics, inspect skills, and call RPCs." >}}
+  {{< card link="/docs/reference/commands/auth-and-session/" title="Auth & Session" icon="key" subtitle="Sign in, set CLI context and preferences, run diagnostics, and call RPCs." >}}
+  {{< card link="/docs/reference/commands/developer-tools/" title="Developer tools" icon="code" subtitle="Install CLI commands, shell completion, and Agent Skills. Inspect or repair an earlier setup." >}}
   {{< card link="/docs/reference/commands/admin/" title="Admin" icon="shield-check" subtitle="Administer Hub users, sessions, settings, OAuth apps, and Workers." >}}
 {{< /cards >}}

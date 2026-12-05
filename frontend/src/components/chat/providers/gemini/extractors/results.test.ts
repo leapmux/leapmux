@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { geminiResultContent, geminiResultImages, geminiResultText, geminiShellResult, geminiUntrustedText } from './results'
+
+// Playwright loads this extractor in Node during discovery. Only Vite resolves
+// the browser highlighter's WebAssembly URL.
+vi.mock('~/lib/renderAnsi', () => {
+  throw new Error('Gemini extraction loaded the browser highlighter.')
+})
 
 function shellRecord(output: string, report: string, display: unknown = output): Record<string, unknown> {
   return {

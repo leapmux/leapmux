@@ -833,11 +833,11 @@ func TestRPCSessionBurstDoesNotHidePeerDisconnect(t *testing.T) {
 	for i := 0; i < burst; i++ {
 		require.NoError(t, WriteFrame(clientConn, &desktoppb.Frame{
 			Message: &desktoppb.Frame_Request{Request: &desktoppb.Request{
-				Id: uint64(i + 1),
+				RequestId: fmt.Sprintf("burst-%d", i),
+				Id:        uint64(i + 1),
 				Method: &desktoppb.Request_ProxyHttp{ProxyHttp: &desktoppb.ProxyHttpRequest{
-					Method:    http.MethodGet,
-					Path:      "/blocked",
-					RequestId: fmt.Sprintf("burst-%d", i),
+					Method: http.MethodGet,
+					Path:   "/blocked",
 				}},
 			}},
 		}))
@@ -875,11 +875,11 @@ func TestRPCSessionShutdownProceedsWithInFlightProxyHandlers(t *testing.T) {
 	for i := 0; i < inFlight; i++ {
 		require.NoError(t, WriteFrame(clientConn, &desktoppb.Frame{
 			Message: &desktoppb.Frame_Request{Request: &desktoppb.Request{
-				Id: uint64(i + 1),
+				RequestId: fmt.Sprintf("shutdown-%d", i),
+				Id:        uint64(i + 1),
 				Method: &desktoppb.Request_ProxyHttp{ProxyHttp: &desktoppb.ProxyHttpRequest{
-					Method:    http.MethodGet,
-					Path:      "/blocked",
-					RequestId: fmt.Sprintf("shutdown-%d", i),
+					Method: http.MethodGet,
+					Path:   "/blocked",
 				}},
 			}},
 		}))
@@ -958,11 +958,11 @@ func TestRPCSessionDisconnectCancelsBlockedProxyHandler(t *testing.T) {
 
 	require.NoError(t, WriteFrame(clientConn, &desktoppb.Frame{
 		Message: &desktoppb.Frame_Request{Request: &desktoppb.Request{
-			Id: 1,
+			RequestId: "disconnect-blocked",
+			Id:        1,
 			Method: &desktoppb.Request_ProxyHttp{ProxyHttp: &desktoppb.ProxyHttpRequest{
-				Method:    http.MethodGet,
-				Path:      "/blocked",
-				RequestId: "disconnect-blocked",
+				Method: http.MethodGet,
+				Path:   "/blocked",
 			}},
 		}},
 	}))
@@ -980,8 +980,8 @@ func TestRPCSessionDisconnectCancelsBlockedProxyHandler(t *testing.T) {
 	require.NoError(t, app.Shutdown())
 }
 
-func TestProxyRequestRegistryHandlesCancellationBeforeAndAfterAdmission(t *testing.T) {
-	var registry proxyRequestRegistry
+func TestRequestRegistryHandlesCancellationBeforeAndAfterAdmission(t *testing.T) {
+	var registry requestRegistry
 	require.NoError(t, registry.cancel("before"))
 	beforeCtx, beforeDone, err := registry.begin(t.Context(), "before")
 	require.NoError(t, err)
@@ -1003,7 +1003,21 @@ func TestProxyRequestRegistryHandlesCancellationBeforeAndAfterAdmission(t *testi
 	}
 }
 
-func TestRPCSessionCancelProxyHTTPCancelsTheHubRequest(t *testing.T) {
+func TestRequestRegistryReleasesConsumedEarlyCancellations(t *testing.T) {
+	var registry requestRegistry
+	for n := range precancelCapacity + 1 {
+		id := fmt.Sprint(n)
+		require.NoError(t, registry.cancel(id))
+		ctx, finish, err := registry.begin(t.Context(), id)
+		require.NoError(t, err)
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+		finish()
+	}
+	assert.Empty(t, registry.precancelled)
+	assert.Empty(t, registry.precancelOrder)
+}
+
+func TestRPCSessionCancelRequestCancelsTheHubRequest(t *testing.T) {
 	deadline, cancelDeadline := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancelDeadline)
 	entered := make(chan struct{})
@@ -1036,9 +1050,10 @@ func TestRPCSessionCancelProxyHTTPCancelsTheHubRequest(t *testing.T) {
 
 	require.NoError(t, WriteFrame(clientConn, &desktoppb.Frame{
 		Message: &desktoppb.Frame_Request{Request: &desktoppb.Request{
-			Id: 1,
+			RequestId: "request-1",
+			Id:        1,
 			Method: &desktoppb.Request_ProxyHttp{ProxyHttp: &desktoppb.ProxyHttpRequest{
-				Method: http.MethodGet, Path: "/blocked", RequestId: "request-1",
+				Method: http.MethodGet, Path: "/blocked",
 			}},
 		}},
 	}))
@@ -1046,7 +1061,7 @@ func TestRPCSessionCancelProxyHTTPCancelsTheHubRequest(t *testing.T) {
 	require.NoError(t, WriteFrame(clientConn, &desktoppb.Frame{
 		Message: &desktoppb.Frame_Request{Request: &desktoppb.Request{
 			Id: 2,
-			Method: &desktoppb.Request_CancelProxyHttp{CancelProxyHttp: &desktoppb.CancelProxyHttpRequest{
+			Method: &desktoppb.Request_CancelRequest{CancelRequest: &desktoppb.CancelRequest{
 				RequestId: "request-1",
 			}},
 		}},
@@ -1210,9 +1225,10 @@ func TestRPCSessionAdmitsEveryRequestWithoutExhaustion(t *testing.T) {
 	for i := 0; i < burst; i++ {
 		require.NoError(t, WriteFrame(clientConn, &desktoppb.Frame{
 			Message: &desktoppb.Frame_Request{Request: &desktoppb.Request{
-				Id: uint64(i + 1),
+				RequestId: fmt.Sprintf("admit-%d", i),
+				Id:        uint64(i + 1),
 				Method: &desktoppb.Request_ProxyHttp{ProxyHttp: &desktoppb.ProxyHttpRequest{
-					Method: http.MethodGet, Path: "/ok", RequestId: fmt.Sprintf("admit-%d", i),
+					Method: http.MethodGet, Path: "/ok",
 				}},
 			}},
 		}))

@@ -135,6 +135,20 @@ func doctorCheckByName(t *testing.T, data map[string]any, name string) map[strin
 	return nil
 }
 
+func TestDoctorDeveloperToolsAreInformational(t *testing.T) {
+	isolateCLIEnv(t)
+	hub := startDoctorHubServer(t, &doctorTestHub{})
+	liveCredentialFor(t, hub.URL)
+	t.Setenv("PATH", t.TempDir())
+	out := runControl(t, "doctor", "--hub", hub.URL)
+	data := out.Data(t)
+	assert.Equal(t, true, data["healthy"])
+	for _, n := range []string{"leapmux", "lmx"} {
+		chk := doctorCheckByName(t, data, "developer_tools_"+n)
+		assert.Equal(t, "info", chk["status"])
+		assert.Contains(t, chk["detail"], "No command")
+	}
+}
 func TestDoctor_AdminNetworkCallsGetListenStatusAndReportsBindErrors(t *testing.T) {
 	t.Run("all listeners bound reports ok", func(t *testing.T) {
 		isolateCLIEnv(t)
@@ -527,7 +541,7 @@ func TestDoctor_PostAuthChecksGetFreshDeadlinesAndRunConcurrently(t *testing.T) 
 	for _, raw := range checks {
 		names = append(names, raw.(map[string]any)["name"].(string))
 	}
-	assert.Equal(t, []string{"local-daemons", "openssh", "connection", "auth", "admin-network", "hub", "worker-pins", "workers"}, names)
+	assert.Equal(t, []string{"developer_tools_leapmux", "developer_tools_lmx", "local-daemons", "openssh", "connection", "auth", "admin-network", "hub", "worker-pins", "workers"}, names)
 	assert.Equal(t, "0 pinned workers", doctorCheckByName(t, data, "worker-pins")["detail"])
 
 	mu.Lock()

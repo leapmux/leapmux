@@ -679,7 +679,12 @@ export async function setHubSetting(cfg: CLIConfigDir, key: string, value: strin
  * hub).
  */
 function scrubLeapMuxEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...env }
+  const out: NodeJS.ProcessEnv = {
+    ...env,
+    ...(process.env.E2E_STATE_PATH
+      ? getGlobalState().setupEnv
+      : undefined),
+  }
   for (const k of Object.keys(out)) {
     if (k.startsWith('LEAPMUX_CONTROL_') && k !== 'LEAPMUX_CONTROL_CONFIG_DIR')
       delete out[k]

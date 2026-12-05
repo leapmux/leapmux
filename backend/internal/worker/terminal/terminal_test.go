@@ -1617,12 +1617,6 @@ func TestListAvailableShells_Cached(t *testing.T) {
 	assert.Equal(t, default1, default2, "cached default shell should be identical")
 }
 
-func TestDetectDefaultShell(t *testing.T) {
-	shell := detectDefaultShell()
-	assert.NotEmpty(t, shell, "detectDefaultShell should return a non-empty string")
-	assert.True(t, filepath.IsAbs(shell), "detectDefaultShell should return an absolute path, got %q", shell)
-}
-
 func TestResolveDefaultShell_LeapMuxEnvInvalidBareName(t *testing.T) {
 	t.Setenv("LEAPMUX_DEFAULT_SHELL", "nonexistent-shell-xyz")
 	t.Setenv("SHELL", "/bin/fallback-shell")
@@ -1638,16 +1632,6 @@ func TestResolveDefaultShell_FallsBackWhenEnvUnset(t *testing.T) {
 	shell := ResolveDefaultShell()
 	assert.NotEmpty(t, shell, "ResolveDefaultShell should return a shell even without $SHELL")
 	assert.True(t, filepath.IsAbs(shell), "ResolveDefaultShell should return an absolute path, got %q", shell)
-}
-
-func TestResolveShellEnv_Empty(t *testing.T) {
-	t.Setenv("TEST_SHELL_ENV", "")
-	assert.Equal(t, "", resolveShellEnv("TEST_SHELL_ENV"))
-}
-
-func TestResolveShellEnv_BareNameNotFound(t *testing.T) {
-	t.Setenv("TEST_SHELL_ENV", "nonexistent-shell-xyz")
-	assert.Equal(t, "", resolveShellEnv("TEST_SHELL_ENV"))
 }
 
 // TestRestart_PreservesScreenBufferOffset exercises the live-exit path:

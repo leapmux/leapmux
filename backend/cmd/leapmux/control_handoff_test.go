@@ -419,7 +419,6 @@ func TestLocalOnlyCommandsExistInRootTree(t *testing.T) {
 		"guide":       true,
 		"version":     true,
 		"commands":    true,
-		"completion":  true,
 		"help":        true,
 	}
 	seenLocal := map[string]bool{}
@@ -435,7 +434,7 @@ func TestLocalOnlyCommandsExistInRootTree(t *testing.T) {
 	skillCmd, _, err := root.Find([]string{"skill"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"worker", "ssh"}, cli.LocalUnlessFlags(skillCmd))
-	for _, subName := range []string{"show", "diff"} {
+	for _, subName := range []string{"show"} {
 		sub, _, findErr := root.Find([]string{"skill", subName})
 		require.NoError(t, findErr)
 		assert.True(t, cli.IsLocalOnly(sub), "skill %s must be marked local-only", subName)
@@ -549,6 +548,11 @@ func TestControlHandoffOptOutAndSubcommandAwareLocalOnly(t *testing.T) {
 			{"gu"},
 			{"help", "guide"},
 			{"skill"},
+			{"setup", "status"},
+			{"setup", "reconcile-local", "--ssh", "gpu"},
+			{"completion", "bash"},
+			{"completion", "bash", "--ssh", "gpu-box"},
+			{"completion", "--ssh", "gpu-box", "bash"},
 			{"skill", "list"},
 			{"skill", "ls"},
 			{"skill", "status"},
@@ -559,20 +563,16 @@ func TestControlHandoffOptOutAndSubcommandAwareLocalOnly(t *testing.T) {
 			{"skill", "show", "leapmux", "--worker", "self"},
 			{"skill", "--worker", "self", "show", "leapmux"},
 			{"skill", "diff"},
-			{"skill", "diff", "--worker", "self"},
-			{"skill", "--target", "agents", "diff", "--worker", "self"},
 			{"skill", "--scope", "project", "show", "leapmux", "--worker", "self"},
 			{"skill", "--target", "--worker", "list"},
 			{"skill", "s", "--worker", "self"},
 			{"skill", "sh", "--worker", "self"},
-			{"skill", "d", "--worker", "self"},
 			{"skill", "install", "--", "--worker", "self"},
 			{"skill", "install", "--target", "--worker"},
 			{"help", "skill"},
 			{"help", "skill", "install"},
 			{"help", "skill", "install", "--worker", "self"},
 			{"--ssh", "gpu-box", "skill", "show", "leapmux"},
-			{"--ssh", "gpu-box", "skill", "diff"},
 			{"help", "skill", "list", "--ssh", "gpu-box"},
 			{"auth", "list"},
 			{"auth", "ls"},
@@ -603,6 +603,12 @@ func TestControlHandoffOptOutAndSubcommandAwareLocalOnly(t *testing.T) {
 	t.Run("remote skill --worker and hub-backed auth subcommands hand off", func(t *testing.T) {
 		t.Parallel()
 		for _, args := range [][]string{
+			{"skill", "diff", "--worker", "self"},
+			{"skill", "--target", "agents", "diff", "--worker", "self"},
+			{"skill", "d", "--worker", "self"},
+			{"--ssh", "gpu-box", "skill", "diff"},
+			{"setup", "status", "--worker", "self"},
+			{"completion", "status", "--worker", "self"},
 			{"skill", "install", "--all", "--worker", "self"},
 			{"skill", "--worker", "self", "install", "--all"},
 			{"skill", "install", "--all", "--worker=name:build-box"},

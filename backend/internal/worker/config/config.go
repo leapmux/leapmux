@@ -222,9 +222,10 @@ func decode64(field, s string) ([]byte, error) {
 // persisted copy would be a second source of truth for the fact every
 // machine-scoped gate keys on.
 type State struct {
-	HubURL    string `json:"hub_url"`
-	WorkerID  string `json:"worker_id"`
-	AuthToken string `json:"auth_token"`
+	HubURL         string `json:"hub_url"`
+	WorkerID       string `json:"worker_id"`
+	AuthToken      string `json:"auth_token"`
+	HubAuthorityID string `json:"hub_authority_id"`
 	KeyMaterial
 }
 

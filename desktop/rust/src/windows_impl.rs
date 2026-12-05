@@ -10,16 +10,13 @@
 
 use tokio::net::windows::named_pipe::NamedPipeClient;
 
-use crate::frame::{read_frame_async, write_frame_async};
+use crate::frame::{read_frame_async, sidecar_info_frame, write_frame_async};
 use crate::proto;
 use crate::sidecar_ipc::{
     connect_sidecar_endpoint_async, pipe_runtime, SidecarReader, SidecarWriter, SyncPipeReader,
     SyncPipeWriter,
 };
-use crate::{
-    check_response, get_sidecar_info_request, sidecar_info_from_response,
-    DEV_SIDECAR_HANDSHAKE_TIMEOUT,
-};
+use crate::{check_response, sidecar_info_from_response, DEV_SIDECAR_HANDSHAKE_TIMEOUT};
 
 /// The Windows twin of the unix `connect_and_handshake_dev_sidecar`. Runs the
 /// handshake inside the named-pipe runtime so `tokio::time::timeout` can register
@@ -68,12 +65,7 @@ async fn windows_handshake_async(
         Some(c) => c,
         None => return Ok(None),
     };
-    let request = proto::Frame {
-        message: Some(proto::frame::Message::Request(proto::Request {
-            id: 1,
-            method: Some(get_sidecar_info_request()),
-        })),
-    };
+    let request = sidecar_info_frame(1);
     write_frame_async(&mut client, &request)
         .await
         .map_err(|err| format!("request sidecar info: {err}"))?;
@@ -91,9 +83,7 @@ async fn windows_handshake_async(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::{
-        get_sidecar_info_request, read_frame, read_frame_async, write_frame, write_frame_async,
-    };
+    use crate::frame::{read_frame, read_frame_async, write_frame, write_frame_async};
     use crate::sidecar::write_sidecar_metadata;
     use crate::sidecar_ipc::{
         connect_sidecar_endpoint, dev_sidecar_endpoint, dev_sidecar_metadata_path_in,
@@ -274,12 +264,7 @@ mod tests {
         });
         thread::sleep(Duration::from_millis(100));
 
-        let request = proto::Frame {
-            message: Some(proto::frame::Message::Request(proto::Request {
-                id: 42,
-                method: Some(get_sidecar_info_request()),
-            })),
-        };
+        let request = sidecar_info_frame(42);
         write_frame(&mut writer, &request).expect("client write");
 
         let response = rx

@@ -506,7 +506,6 @@ describe('storageCleanup', () => {
       expect(ttl('expandedWorkspaces')).toBe(30 * DAY_MS)
       expect(ttl('client-id')).toBe(30 * DAY_MS)
       expect(ttl('tab-mru')).toBe(30 * DAY_MS)
-      expect(ttl('cli-path-checked')).toBe(1 * DAY_MS)
       expect(ttl('fileScroll:abc')).toBe(1 * DAY_MS)
       expect(ttl('activeTab:abc')).toBe(30 * DAY_MS)
       expect(ttl('tileActiveTabs:abc')).toBe(30 * DAY_MS)
