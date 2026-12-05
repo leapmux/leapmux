@@ -1,3 +1,4 @@
+import type { Accessor } from 'solid-js'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { equals } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from 'solid-js'
@@ -14,6 +15,8 @@ import { resetOnlinePrefetch, shouldPrefetchOnline, workerInfoStore } from '~/st
 export interface WorkerDialogContextOptions {
   preselectedWorkerId?: string
   defaultWorkingDir?: string
+  /** A fixed Worker for one dialog mode. The ordinary selection stays available in other modes. */
+  fixedWorkerId?: Accessor<string | undefined>
   /**
    * When set, the dialog is locked to this worker — `listWorkers` is
    * skipped (no fleet round-trip, no per-worker system-info fan-out) and
@@ -89,7 +92,8 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
   // worker render against it from the first paint — no flash of empty
   // state while listWorkers would have been resolving.
   const initialWorkerId = options.singleWorkerId ?? ''
-  const [workerId, setRawWorkerId] = createSignal(initialWorkerId)
+  const [selectedWorkerId, setRawWorkerId] = createSignal(initialWorkerId)
+  const workerId = () => options.fixedWorkerId?.() ?? selectedWorkerId()
   // Wrap the setter so dialogs constructed with singleWorkerId really
   // are locked: a stray setWorkerId('other') would otherwise fire the
   // workerInfo createEffect for an unintended worker and desync any
@@ -107,7 +111,14 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
         setRawWorkerId(id)
       }
     : setRawWorkerId
-  const [workingDir, setWorkingDir] = createSignal(options.defaultWorkingDir ?? '')
+  const [selectedWorkingDir, setSelectedWorkingDir] = createSignal(options.defaultWorkingDir ?? '')
+  const [fixedWorkingDir, setFixedWorkingDir] = createSignal(options.defaultWorkingDir ?? '')
+  const workingDir = () => options.fixedWorkerId?.()
+    ? fixedWorkingDir()
+    : selectedWorkingDir()
+  const setWorkingDir = (path: string) => options.fixedWorkerId?.()
+    ? setFixedWorkingDir(path)
+    : setSelectedWorkingDir(path)
   const [workersRefreshing, setWorkersRefreshing] = createSignal(false)
 
   // Owner-scoped disposal guard. A dialog dismissed before listWorkers
@@ -124,7 +135,7 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
   }
 
   function applyAutoSelect(online: readonly Worker[]): void {
-    if (online.length === 0 || untrack(workerId))
+    if (online.length === 0 || untrack(selectedWorkerId))
       return
     // Prefer the caller's preselected worker when it's online; fall
     // back to the first online worker otherwise.
@@ -141,7 +152,7 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
     // and the worse case is that it EXISTS there and is the wrong tree.
     // Clearing it makes the dialog ask, which is the honest question.
     if (options.preselectedWorkerId && !preferred && options.defaultWorkingDir)
-      setWorkingDir('')
+      setSelectedWorkingDir('')
   }
 
   if (useRegistry) {

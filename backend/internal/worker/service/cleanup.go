@@ -9,6 +9,7 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/periodic"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -92,11 +93,11 @@ func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manage
 	cutoff := sqltime.SQLiteNullTimeOf(now.Add(-cleanupRetention))
 	queries := db.New(database)
 
-	cleanupStep(ctx, "agents", func() (sql.Result, error) { return queries.DeleteClosedAgentsBefore(ctx, cutoff) })
+	cleanupStep(ctx, "agents", func() (sql.Result, error) { return deleteClosedAgentsBefore(ctx, queries, cutoff) })
 	cleanupStep(ctx, "artifact families", func() (sql.Result, error) {
 		return removeExpiredArtifacts(ctx, database, queries, sqltime.NewSQLiteTime(cutoff.Time))
 	})
-	cleanupStep(ctx, "terminals", func() (sql.Result, error) { return queries.DeleteClosedTerminalsBefore(ctx, cutoff) })
+	cleanupStep(ctx, "terminals", func() (sql.Result, error) { return deleteClosedTerminalsBefore(ctx, queries, cutoff) })
 	cleanupStep(ctx, "worktrees", func() (sql.Result, error) { return queries.HardDeleteWorktreesBefore(ctx, cutoff) })
 	// The queue computes its own cutoff, from the clock that stamped each
 	// removal, with its own retention.
@@ -125,6 +126,17 @@ func removeExpiredArtifacts(ctx context.Context, database *sql.DB, queries *db.Q
 	return result, nil
 }
 
+func deleteClosedAgentsBefore(ctx context.Context, queries *db.Queries, cutoff sqltime.SQLiteNullTime) (sql.Result, error) {
+	return queries.DeleteClosedAgentsBefore(ctx, db.DeleteClosedAgentsBeforeParams{
+		Cutoff: cutoff, TabType: int64(leapmuxv1.TabType_TAB_TYPE_AGENT), CancelRequestedState: creationCancelRequested,
+	})
+}
+
+func deleteClosedTerminalsBefore(ctx context.Context, queries *db.Queries, cutoff sqltime.SQLiteNullTime) (sql.Result, error) {
+	return queries.DeleteClosedTerminalsBefore(ctx, db.DeleteClosedTerminalsBeforeParams{
+		Cutoff: cutoff, TabType: int64(leapmuxv1.TabType_TAB_TYPE_TERMINAL), CancelRequestedState: creationCancelRequested,
+	})
+}
 func cleanupStep(ctx context.Context, name string, fn func() (sql.Result, error)) {
 	var total int64
 

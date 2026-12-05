@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
@@ -810,6 +811,9 @@ func TestTileCloseAndRemoveGrid_DirtyWorktreeGuard(t *testing.T) {
 
 		data := runControl(t, "tile", "close", "leaf-a", "--with-tabs", "close", "--allow-busy").Data(t)
 		assert.Equal(t, float64(1), data["tabs_closed"])
+		assert.Equal(t, true, data["busy_override"])
+		require.Len(t, data["checkouts"], 1)
+		assert.Equal(t, "/repo/wt-tile", data["checkouts"].([]any)[0].(map[string]any)["checkout_path"])
 		assert.Len(t, hub.submitted, 1)
 	})
 
@@ -836,16 +840,18 @@ func TestTileCloseAndRemoveGrid_DirtyWorktreeGuard(t *testing.T) {
 	})
 }
 
-func TestDirtyCloseReasonsFromInspection_DeduplicatesAndFormatsEdgeCases(t *testing.T) {
+func TestDirtyCloseReasonsFromReview_FormatsCheckoutAndTabFailures(t *testing.T) {
 	items := []*leapmuxv1.TabCloseInspection{
 		nil,
 		{
 			Tab:          &leapmuxv1.TabIdent{TabId: "clean-1"},
+			WorkingDir:   "/repo/used",
 			ShouldPrompt: false,
 			GitState:     &leapmuxv1.BranchGitState{HasUncommittedChanges: true},
 		},
 		{
 			Tab:          &leapmuxv1.TabIdent{TabId: "empty-state"},
+			WorkingDir:   "/repo/clean",
 			ShouldPrompt: true,
 			GitState:     &leapmuxv1.BranchGitState{},
 		},
@@ -875,7 +881,7 @@ func TestDirtyCloseReasonsFromInspection_DeduplicatesAndFormatsEdgeCases(t *test
 		},
 	}
 
-	dirty, probeErr := dirtyCloseReasonsFromInspection(items)
+	dirty, probeErr := dirtyCloseReasonsFromReview(closeCheckoutFixture(items))
 	require.Len(t, dirty, 2)
 	assert.Equal(t, "dirty-dup-1", dirty[0].tabID)
 	assert.Equal(t, "branch feat/a at /repo/wt-a has uncommitted changes and missing upstream ref and 2 commits absent from fetched origin refs", dirty[0].detail)
@@ -886,4 +892,213 @@ func TestDirtyCloseReasonsFromInspection_DeduplicatesAndFormatsEdgeCases(t *test
 	assert.Equal(t, cli.CodeUnavailable, cli.FromError(probeErr).Code)
 	assert.Contains(t, probeErr.Error(), "broken-git")
 	assert.Contains(t, probeErr.Error(), "git status timed out")
+}
+
+func TestStructuralClose_ReviewsExternalChildAndPinsPhysicalMembership(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		args           []string
+		grid, floating bool
+	}{
+		{name: "tile", args: []string{"tile", "close", "within", "--with-tabs", "close"}},
+		{name: "main grid", args: []string{"tile", "remove-grid", "grid", "--with-tabs", "close"}, grid: true},
+		{name: "floating grid", args: []string{"tile", "remove-grid", "grid", "--with-tabs", "close"}, grid: true, floating: true},
+		{name: "floating window", args: []string{"window", "close", "win-1234"}, floating: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			parent, child := fullTestID("physical-parent"), fullTestID("external-child")
+			stateBuild := newStateBuilder().workspace("ws-1", "root").splitNode("root", "", "m").
+				leafNode("outside", "root", "a")
+			container := "root"
+			if test.floating {
+				stateBuild.leafNode("main-right", "root", "b")
+				container = ""
+			}
+			if test.grid {
+				stateBuild.gridNode("grid", container, "b").leafNode("within", "grid", "0,0")
+			} else {
+				stateBuild.leafNode("within", container, "b")
+			}
+			state := stateBuild.tabOnWorker(parent, "within", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
+				tabOnWorker(child, "outside", "worker-B", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+			state.Tabs[parent].ParentTabId = &leapmuxv1.LWWString{}
+			state.Tabs[child].ParentTabId = &leapmuxv1.LWWString{Value: parent}
+			if test.floating {
+				windowRoot := "within"
+				if test.grid {
+					windowRoot = "grid"
+				}
+				state.FloatingWindows = map[string]*leapmuxv1.FloatingWindowRecord{
+					"win-1234": {WindowId: "win-1234", RootNodeId: windowRoot, WorkspaceId: &leapmuxv1.LWWString{Value: "ws-1"}},
+				}
+			}
+			worker := &childCloseWorker{
+				agents: []*leapmuxv1.AgentInfo{{Id: child, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING}},
+			}
+			hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A", "worker-B")}
+			var submitMu sync.Mutex
+			var submitted []*leapmuxv1.OpBatch
+			hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+				submitMu.Lock()
+				defer submitMu.Unlock()
+				assert.Empty(t, worker.closed(), "all teardown must follow the exact acknowledgement")
+				submitted = append(submitted, batch)
+				if !assert.Len(t, batch.GetStructuralTabClosePlans(), 1) {
+					return nil, assert.AnError
+				}
+				plan := batch.GetStructuralTabClosePlans()[0]
+				physicalRoot := plan.GetNodeId()
+				if window := plan.GetFloatingWindowId(); window != "" {
+					physicalRoot = state.GetFloatingWindows()[window].GetRootNodeId()
+				}
+				canonical := proto.CloneOf(state)
+				if len(submitted) == 1 {
+					// A move in another client wins before the first submission.
+					canonical.Tabs[parent].TileId.Value = "outside"
+				}
+				actualPhysical := tabIdentities(crdt.LiveTabsInSubtree(canonical, physicalRoot))
+				if len(actualPhysical) != len(plan.GetPhysicalTabs()) {
+					return &leapmuxv1.BatchResult{Outcome: &leapmuxv1.BatchResult_Rejected{
+						Rejected: &leapmuxv1.BatchRejection{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID},
+					}}, nil
+				}
+				assert.True(t, proto.Equal(plan.GetPhysicalTabs()[0], actualPhysical[0]))
+				if len(submitted) == 2 {
+					// The second submission has the right members. The Hub
+					// refuses authorization on the external child.
+					return &leapmuxv1.BatchResult{Outcome: &leapmuxv1.BatchResult_Rejected{
+						Rejected: &leapmuxv1.BatchRejection{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_FORBIDDEN_WORKSPACE},
+					}}, nil
+				}
+				return &leapmuxv1.BatchResult{}, nil
+			}
+			harness := startHubChannelHarness(t, hub, worker)
+			args := append(slices.Clone(test.args), testHubArgs(harness.url)...)
+			runControl(t, slices.Clone(args)...).requireFailure(t, cli.CodeTabBusyRefused)
+			assert.Empty(t, worker.closed())
+			assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+
+			withOverride := append(slices.Clone(args), "--allow-busy")
+			refused := runControl(t, slices.Clone(withOverride)...)
+			refused.requireFailure(t, cli.CodeConflict)
+			assert.Contains(t, refused.Stderr, "--allow-busy overrides the close review")
+			assert.Empty(t, worker.closed())
+
+			runControl(t, slices.Clone(withOverride)...).requireFailure(t, cli.CodeConflict)
+			assert.Empty(t, worker.closed(), "an authorization refusal must not dispatch cleanup")
+
+			data := runControl(t, withOverride...).Data(t)
+			assert.Equal(t, true, data["busy_override"])
+			require.Len(t, data["worker_cleanup"], 2)
+			reviews := worker.reviewedTabs()
+			require.Len(t, reviews, 8, "each attempt reviews one close set per Worker")
+			var reviewed []string
+			for _, set := range reviews {
+				require.Len(t, set, 1)
+				reviewed = append(reviewed, set[0].GetTabId())
+			}
+			assert.ElementsMatch(t, []string{parent, child, parent, child, parent, child, parent, child}, reviewed)
+			for _, close := range worker.recordedCloseReqs() {
+				assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, close.GetWorktreeAction())
+			}
+			assert.ElementsMatch(t, []string{parent, child}, worker.closed())
+
+			submitMu.Lock()
+			defer submitMu.Unlock()
+			require.Len(t, submitted, 3, "one batch per submitted close")
+			for _, batch := range submitted {
+				require.Len(t, batch.GetStructuralTabClosePlans(), 1)
+				physical := batch.GetStructuralTabClosePlans()[0].GetPhysicalTabs()
+				require.Len(t, physical, 1)
+				assert.Equal(t, parent, physical[0].GetTabId())
+				logical := batch.GetTabClosePlans()
+				require.Len(t, logical, 1)
+				assert.Equal(t, parent, logical[0].GetRoot().GetTab().GetTabId())
+				require.Len(t, logical[0].GetDescendants(), 1)
+				assert.Equal(t, child, logical[0].GetDescendants()[0].GetTab().GetTabId())
+				assert.Equal(t, "worker-B", logical[0].GetDescendants()[0].GetWorkerId())
+			}
+			next := validateOpsAgainstMaterialized(t, state, submitted[2].GetOps())
+			assert.False(t, crdt.HLCIsZero(next.GetTabs()[parent].GetTombstoneAt()))
+			assert.False(t, crdt.HLCIsZero(next.GetTabs()[child].GetTombstoneAt()))
+		})
+	}
+}
+
+func TestStructuralClose_RejectsLateArrivalsAndSeparatesNativeTeardown(t *testing.T) {
+	for _, kind := range []struct {
+		name   string
+		native bool
+	}{
+		{"ordinary", false},
+		{"native", true},
+	} {
+		t.Run(kind.name, func(t *testing.T) {
+			root, arrived := fullTestID("outside-root"), fullTestID("arrived-tab")
+			state := newStateBuilder().workspace("ws-1", "root").splitNode("root", "", "m").
+				leafNode("outside", "root", "a").leafNode("within", "root", "b").
+				tabOnWorker(root, "outside", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+			state.Tabs[root].ParentTabId = &leapmuxv1.LWWString{}
+			worker := &childCloseWorker{}
+			hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+			arrival := &leapmuxv1.TabRecord{
+				TabId: arrived, TabType: leapmuxv1.TabType_TAB_TYPE_FILE,
+				WorkerId: &leapmuxv1.LWWString{Value: "worker-A"}, TileId: &leapmuxv1.LWWString{Value: "within"}, Position: &leapmuxv1.LWWString{Value: "m"},
+			}
+			if kind.native {
+				arrival.TabType = leapmuxv1.TabType_TAB_TYPE_AGENT
+				arrival.NativeRootAgentId = &leapmuxv1.LWWString{Value: root}
+			} else {
+				arrival.ParentTabId = &leapmuxv1.LWWString{}
+			}
+			var submitMu sync.Mutex
+			var attempts int
+			hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+				submitMu.Lock()
+				defer submitMu.Unlock()
+				attempts++
+				if !assert.Len(t, batch.GetStructuralTabClosePlans(), 1) {
+					return nil, assert.AnError
+				}
+				plan := batch.GetStructuralTabClosePlans()[0]
+				assert.Equal(t, "within", plan.GetNodeId())
+				assert.Empty(t, worker.closed())
+				if attempts == 1 {
+					assert.Empty(t, plan.GetPhysicalTabs())
+					assert.Empty(t, batch.GetTabClosePlans())
+					state.Tabs[arrived] = arrival
+					assert.Len(t, crdt.LiveTabsInSubtree(state, plan.GetNodeId()), 1)
+					return &leapmuxv1.BatchResult{Outcome: &leapmuxv1.BatchResult_Rejected{
+						Rejected: &leapmuxv1.BatchRejection{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID},
+					}}, nil
+				}
+				if !assert.Len(t, plan.GetPhysicalTabs(), 1) {
+					return nil, assert.AnError
+				}
+				assert.Equal(t, arrived, plan.GetPhysicalTabs()[0].GetTabId())
+				assert.Equal(t, arrived, batch.GetOps()[0].GetTombstoneTab().GetTab().GetTabId())
+				if kind.native {
+					assert.Empty(t, batch.GetTabClosePlans())
+				} else if assert.Len(t, batch.GetTabClosePlans(), 1) {
+					assert.Equal(t, arrived, batch.GetTabClosePlans()[0].GetRoot().GetTab().GetTabId())
+				}
+				return &leapmuxv1.BatchResult{}, nil
+			}
+			harness := startHubChannelHarness(t, hub, worker)
+			args := []string{"tile", "close", "within", "--with-tabs", "close", "--hub", harness.url}
+			runControl(t, slices.Clone(args)...).requireFailure(t, cli.CodeConflict)
+			assert.Empty(t, worker.reviewedTabs())
+			assert.Empty(t, worker.closed())
+
+			data := runControl(t, args...).Data(t)
+			assert.Equal(t, float64(1), data["tabs_closed"])
+			if kind.native {
+				assert.Empty(t, worker.reviewedTabs())
+				assert.Empty(t, worker.closed())
+			} else {
+				require.Len(t, worker.reviewedTabs(), 1)
+				assert.Equal(t, []string{arrived}, worker.closed())
+			}
+		})
+	}
 }

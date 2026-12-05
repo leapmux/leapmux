@@ -1,9 +1,10 @@
-import type { AgentTab } from './tab.types'
+import type { AgentTab, Tab } from './tab.types'
 import type { BackgroundTaskStatusToken } from '~/generated/contracts/worker-vocab'
 import type { BackgroundTaskItem as ProtoBackgroundTaskItem } from '~/generated/proto/leapmux/v1/agent_pb'
 import { BACKGROUND_TASK_ROLE_CAPABILITIES } from '~/generated/contracts/background-task-roles'
 import { BACKGROUND_TASK_STATUS_TOKEN } from '~/generated/contracts/worker-vocab'
 import { AgentActivityState, AgentStatus, BackgroundTaskKind, BackgroundTaskRole, BackgroundTaskStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { assignDefined } from '~/lib/jsonPick'
 import { isSubagentTab, rootAgentIdFor } from './tab.helpers'
 
@@ -20,6 +21,7 @@ import { isSubagentTab, rootAgentIdFor } from './tab.helpers'
 // ---------------------------------------------------------------------------
 
 export interface BackgroundTaskItem {
+  displayType?: never
   role: BackgroundTaskRole
   /** The wire ordinal when this client does not know the role. */
   rawRole?: number
@@ -49,15 +51,15 @@ export interface BackgroundTaskItem {
   endedAt?: string
 }
 
-export interface BackgroundTaskGroup {
+export interface BackgroundTaskGroup<T extends BackgroundTaskDisplayItem = BackgroundTaskItem> {
   key: string
   label: string
-  items: BackgroundTaskItem[]
+  items: T[]
 }
 
-export interface GroupedBackgroundTasks {
-  ungrouped: BackgroundTaskItem[]
-  groups: BackgroundTaskGroup[]
+export interface GroupedBackgroundTasks<T extends BackgroundTaskDisplayItem = BackgroundTaskItem> {
+  ungrouped: T[]
+  groups: BackgroundTaskGroup<T>[]
 }
 
 // protoBackgroundTaskToStore converts a wire item to the store shape, collapsing
@@ -150,7 +152,7 @@ export function isOpenBackgroundTaskStatus(s: BackgroundTaskItem['status']): boo
  * other rules and can be tested without mounting AppShell.
  */
 export function shouldShowBackgroundTasksSection(
-  tasks: BackgroundTaskItem[],
+  tasks: BackgroundTaskDisplayItem[],
   loadFailed: boolean,
 ): boolean {
   return tasks.length > 0 || loadFailed
@@ -167,10 +169,10 @@ export type BackgroundTaskKindFilter = 'all' | 'subagent' | 'shell' | 'workflow'
 // filterBackgroundTasksByKind returns the rows the given tab shows. `all`
 // returns the input array itself, so the identity a memo upstream established
 // survives the filter.
-export function filterBackgroundTasksByKind(
-  items: BackgroundTaskItem[],
+export function filterBackgroundTasksByKind<T extends BackgroundTaskDisplayItem>(
+  items: T[],
   filter: BackgroundTaskKindFilter,
-): BackgroundTaskItem[] {
+): T[] {
   return filter === 'all'
     ? items
     : items.filter(it => it.kind === filter)
@@ -178,10 +180,10 @@ export function filterBackgroundTasksByKind(
 
 // countActiveBackgroundTasks counts pending/running tasks for the rail and tab chips.
 // Activity-only child rows remain visible without counting another task.
-export function countActiveBackgroundTasks(items: BackgroundTaskItem[]): number {
+export function countActiveBackgroundTasks(items: BackgroundTaskDisplayItem[]): number {
   let n = 0
   for (const it of items) {
-    if (BACKGROUND_TASK_ROLE_CAPABILITIES[it.role]?.countsAsTask && isActiveBackgroundTaskStatus(it.status))
+    if (it.displayType !== 'child-tab' && BACKGROUND_TASK_ROLE_CAPABILITIES[it.role]?.countsAsTask && isActiveBackgroundTaskStatus(it.status))
       n++
   }
   return n
@@ -302,9 +304,9 @@ export function backgroundTaskEndTooltip(s: BackgroundTaskItem['status']): strin
 
 // sortBackgroundTasks returns a new array ordered running, pending, paused,
 // then finished. It preserves input order within each status group.
-export function sortBackgroundTasks(items: BackgroundTaskItem[]): BackgroundTaskItem[] {
-  const open: BackgroundTaskItem[] = []
-  const finished: BackgroundTaskItem[] = []
+export function sortBackgroundTasks<T extends BackgroundTaskDisplayItem>(items: T[]): T[] {
+  const open: T[] = []
+  const finished: T[] = []
   for (const it of items) {
     if (isOpenBackgroundTaskStatus(it.status))
       open.push(it)
@@ -340,12 +342,12 @@ export function sortBackgroundTasks(items: BackgroundTaskItem[]): BackgroundTask
 // row sorts first. A group whose rows state none heads itself "Workflow" when
 // it holds a workflow row, else its key: a provider that leaves the label blank
 // must not show an internal key where a word fits.
-export function groupBackgroundTasks(items: BackgroundTaskItem[]): GroupedBackgroundTasks {
-  const ungrouped: BackgroundTaskItem[] = []
-  const groups: BackgroundTaskGroup[] = []
+export function groupBackgroundTasks<T extends BackgroundTaskDisplayItem>(items: T[]): GroupedBackgroundTasks<T> {
+  const ungrouped: T[] = []
+  const groups: BackgroundTaskGroup<T>[] = []
   const indexByKey = new Map<string, number>()
   for (const it of items) {
-    if (!it.groupKey) {
+    if (it.displayType === 'child-tab' || !it.groupKey) {
       ungrouped.push(it)
       continue
     }
@@ -373,7 +375,9 @@ export function groupBackgroundTasks(items: BackgroundTaskItem[]): GroupedBackgr
 }
 
 /** The sidebar shows an ordinary child tab alongside provider tasks. */
-export interface ChildTabBackgroundTask extends BackgroundTaskItem {
+export interface ChildTabBackgroundTask extends Pick<BackgroundTaskItem, 'rowKey' | 'title' | 'status'> {
+  displayType: 'child-tab'
+  kind: 'subagent'
   childTabId: string
   childState: 'Starting' | 'Working' | 'Waiting for input' | 'Idle' | 'Failed'
 }
@@ -384,7 +388,7 @@ export function childTabBackgroundTask(
   tab: AgentTab,
   activity: AgentActivityState,
 ): ChildTabBackgroundTask {
-  const childState = tab.startupError
+  const childState = tab.agentStatus === AgentStatus.STARTUP_FAILED || tab.startupError
     ? 'Failed'
     : tab.agentStatus === AgentStatus.STARTING
       ? 'Starting'
@@ -394,13 +398,11 @@ export function childTabBackgroundTask(
           ? 'Waiting for input'
           : 'Idle'
   return {
-    role: BackgroundTaskRole.UNSPECIFIED,
+    displayType: 'child-tab',
     rowKey: `tab:${tab.id}`,
     kind: 'subagent',
-    childAgentId: tab.id,
     childTabId: tab.id,
     title: tab.title || 'Agent',
-    activity: childState,
     childState,
     status: childState === 'Failed'
       ? BACKGROUND_TASK_STATUS_TOKEN.Failed
@@ -408,4 +410,17 @@ export function childTabBackgroundTask(
         ? BACKGROUND_TASK_STATUS_TOKEN.Running
         : BACKGROUND_TASK_STATUS_TOKEN.Paused,
   }
+}
+
+export function childTabBackgroundTasks(
+  parentTabId: string,
+  tabs: readonly Tab[],
+  activityFor: (tabId: string) => AgentActivityState,
+): ChildTabBackgroundTask[] {
+  const tasks: ChildTabBackgroundTask[] = []
+  for (const tab of tabs) {
+    if (tab.type === TabType.AGENT && tab.parentTabId === parentTabId)
+      tasks.push(childTabBackgroundTask(tab, activityFor(tab.id)))
+  }
+  return tasks
 }

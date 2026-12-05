@@ -2,8 +2,8 @@
 -- The update branch must set rendered too, or a flip of the flag alone is lost.
 -- The composite workspace key is checked on the update branch as well, so a
 -- row cannot move into a workspace its user does not own.
-INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, rendered)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, native_root_agent_id, rendered)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (user_id, tab_id) DO UPDATE SET
     workspace_id = excluded.workspace_id,
     tab_type     = excluded.tab_type,
@@ -11,6 +11,7 @@ ON CONFLICT (user_id, tab_id) DO UPDATE SET
     tile_id      = excluded.tile_id,
     position     = excluded.position,
     parent_tab_id = excluded.parent_tab_id,
+    native_root_agent_id = excluded.native_root_agent_id,
     rendered     = excluded.rendered;
 
 -- BulkUpsertTabs runs the above upsert against N rows in one statement. sqlc
@@ -19,12 +20,12 @@ ON CONFLICT (user_id, tab_id) DO UPDATE SET
 -- runtime:
 --
 --   INSERT INTO workspace_tab_owned
---     (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, rendered)
---   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?, ?), ...
+--     (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, native_root_agent_id, rendered)
+--   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?, ?, ?), ...
 --   ON CONFLICT (user_id, tab_id) DO UPDATE SET ... (same as UpsertOwnedTab)
 --
 -- The adapter chunks the input to stay under SQLITE_MAX_VARIABLE_NUMBER
--- (999 by default; 9 params per row -> 111 rows per chunk).
+-- (999 on older builds, so 10 parameters per row allow 99 rows per chunk).
 
 -- BulkDeleteTabs deletes N (user_id, tab_id) pairs in one statement.
 -- Adapter-built SQL (see the BulkUpsertTabs note above):
@@ -66,16 +67,16 @@ ORDER BY wto.workspace_id, wto.position;
 -- own the workspace see nothing, and it keeps the read owner-scoped by its
 -- own WHERE clause.
 --
--- Returns the tab ROWS, not just the distinct worker ids. The caller needs
--- both: the worker set to fan out to, and the (tab_type, tab_id) list each
--- worker must tear down. Reading them here -- inside the delete transaction --
+-- Returns every owned tab and its native root identity when present.
+-- Workspace deletion uses this identity to exclude virtual transcripts from
+-- Worker cleanup while it deletes the whole layout. Reading them here -- inside the delete transaction --
 -- is what makes the two atomic. When each caller resolved its own list
 -- beforehand, a tab a peer opened in between was missed, a failed read
 -- degraded silently to "close nothing", and both callers read only the
 -- rendered rows, a strict SUBSET of this table, so a projection-hidden tab was
 -- structurally unreachable rather than merely late.
 -- name: ListOwnedTabsByWorkspace :many
-SELECT worker_id, tab_type, tab_id FROM workspace_tab_owned
+SELECT worker_id, tab_type, tab_id, native_root_agent_id FROM workspace_tab_owned
 WHERE user_id = ? AND workspace_id = ?
 ORDER BY worker_id, tab_id;
 

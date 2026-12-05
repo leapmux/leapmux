@@ -25,14 +25,14 @@ export interface UseCrossWorkspaceMoveArgs {
   layoutStore: ReturnType<typeof createLayoutStore>
   floatingWindowStore: FloatingWindowStoreType
   focusTile: (tileId: string, workspaceId?: string) => void
+  announceDetachedLinks: (count: number) => void
 }
 
 /**
  * Cross-workspace tab move.
  *
- * The whole move is ONE CRDT batch: `SetTabRegister(tile_id)` +
- * `SetTabRegister(position)` — never tombstone-then-re-add, which the hub's
- * remove-wins rule would silently drop.
+ * One CRDT batch updates the tile, position, and any parent links that
+ * cross workspace boundaries after the move.
  *
  * NO WORKER RPC, which is what makes the move work with the worker offline.
  * There used to be one, and the CRDT batch had to wait for it so the worker's
@@ -60,6 +60,7 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     layoutStore,
     floatingWindowStore,
     focusTile,
+    announceDetachedLinks,
   } = args
 
   /**
@@ -116,7 +117,7 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     // tab's worker is reachable.
     const tileTabs = view.forTile(resolvedTargetTileId)
     const resolvedTargetPosition = positionAtInsertIdx(tileTabs.map(tabPositionView), tileTabs.length)
-    emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, resolvedTargetPosition)
+    emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, resolvedTargetPosition, announceDetachedLinks)
 
     // Focus the destination tile in the DESTINATION workspace's slot. The
     // user may still be looking at the source workspace (dropping a tab onto

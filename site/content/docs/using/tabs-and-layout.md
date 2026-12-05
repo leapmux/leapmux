@@ -67,7 +67,7 @@ Closing a tab can prompt for confirmation in two situations (only one dialog eve
 
 {{< screenshot src="busy-tab-close-dialog" alt="LeapMux Close tab confirmation dialog warning that the Retry jitter agent is still working and offering Cancel and Close anyway buttons" caption="Closing a tab with a running agent turn or foreground terminal command prompts for confirmation before stopping it." >}}
 
-If the tab's Worker is offline, LeapMux skips confirmation dialogs and closes the tab immediately. For an agent or terminal, the Worker stops the underlying process when it reconnects.
+If a single tab has no descendants and its Worker is offline, LeapMux closes the tab without a Worker activity check. The Worker stops the process when it reconnects. A parent close still shows the subtree confirmation and reports any unavailable checkout reviews.
 
 Closing an artifact tab releases that view's reference after the close is confirmed. A retained chat message or another view can still keep the revision available. An artifact tab has no worktree reference. See [Saved artifacts and HTML](/docs/admin/security-and-auth/#saved-artifacts-and-html).
 

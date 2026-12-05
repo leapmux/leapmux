@@ -8,6 +8,8 @@ export const SECTION_DRAG_PREFIX = 'sidebar-section:'
 export const SIDEBAR_ZONE_PREFIX = 'sidebar-zone:'
 export const SIDEBAR_PARENT_PREFIX = 'sidebar-parent:'
 export const SIDEBAR_TOP_LEVEL_PREFIX = 'sidebar-top-level:'
+export const SIDEBAR_TAB_PREFIX = 'sidebar-tab:'
+export const TABBAR_ZONE_PREFIX = 'tabbar-zone:'
 
 /** Horizontal tolerance so the indicator still activates over the resize handle. */
 export const X_TOLERANCE = 4

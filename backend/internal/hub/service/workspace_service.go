@@ -205,7 +205,7 @@ func (s *WorkspaceService) CreateWorkspace(
 	wsID := id.Generate()
 	rootID := id.Generate()
 
-	if err := s.runLifecycleMutation(ctx, lifecycleMutation{
+	if _, err := s.runLifecycleMutation(ctx, lifecycleMutation{
 		OpType: crdt.LifecycleOpCreate,
 		Fn: func(tx store.Store) (string, crdt.LifecyclePayload, []*leapmuxv1.CrdtOp, error) {
 			if err := tx.Workspaces().Create(ctx, store.CreateWorkspaceParams{
@@ -288,7 +288,7 @@ func (s *WorkspaceService) RenameWorkspace(
 		return nil, wrappedConnectError(connect.CodeInvalidArgument, fmt.Errorf("title: %w", err))
 	}
 
-	if err := s.runLifecycleMutation(ctx, lifecycleMutation{
+	if _, err := s.runLifecycleMutation(ctx, lifecycleMutation{
 		OpType: crdt.LifecycleOpRename,
 		Fn: func(tx store.Store) (string, crdt.LifecyclePayload, []*leapmuxv1.CrdtOp, error) {
 			ws, err := loadOwnedWorkspaceOr403(ctx, tx, req.GetWorkspaceId(), user.ID, "only workspace owner can modify workspace state")
@@ -516,7 +516,7 @@ func (s *WorkspaceService) DeleteWorkspace(
 
 	var workerTabs []*leapmuxv1.WorkerTabs
 	var revokedViewers []store.ArtifactViewerLifetime
-	if err := s.runLifecycleMutation(ctx, lifecycleMutation{
+	lifecyclePending, err := s.runLifecycleMutation(ctx, lifecycleMutation{
 		OpType: crdt.LifecycleOpDelete,
 		Fn: func(tx store.Store) (string, crdt.LifecyclePayload, []*leapmuxv1.CrdtOp, error) {
 			ws, err := tx.Workspaces().LockForArtifactViewer(ctx, workspaceID)
@@ -549,7 +549,7 @@ func (s *WorkspaceService) DeleteWorkspace(
 			if err != nil {
 				return "", crdt.LifecyclePayload{}, nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("list workspace tabs: %w", err))
 			}
-			workerTabs = groupTabsByWorker(tabs)
+			workerTabs = groupWorkspaceCleanupTabs(tabs)
 			rows, err := tx.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{
 				ID:          workspaceID,
 				OwnerUserID: user.ID,
@@ -580,7 +580,8 @@ func (s *WorkspaceService) DeleteWorkspace(
 				WorkspaceID: workspaceID,
 			}, nil, nil
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 	if s.reconcileNudger != nil {
@@ -593,7 +594,8 @@ func (s *WorkspaceService) DeleteWorkspace(
 		}
 	}
 	return &leapmuxv1.DeleteWorkspaceResponse{
-		WorkerTabs: workerTabs,
+		WorkerTabs:       workerTabs,
+		LifecyclePending: lifecyclePending,
 	}, nil
 }
 
@@ -635,19 +637,15 @@ func appendPositionAfter(last, workspaceID string) string {
 	return lexorank.After(last) + string(suffix[:])
 }
 
-// groupTabsByWorker turns the flat (worker_id, tab_type, tab_id) read into the
-// per-worker fan-out shape the response carries. Rows arrive ordered by
-// worker_id, so grouping is a single pass and the output order is stable --
-// which keeps the response, and the tests asserting on it, deterministic.
-//
-// Rows with an empty worker_id are dropped: a tab no machine hosts has nothing
-// to tear down, and binding it to a blank worker would send one caller's
-// cleanup to nobody.
-func groupTabsByWorker(tabs []store.OwnedTabRef) []*leapmuxv1.WorkerTabs {
+// groupWorkspaceCleanupTabs groups ordinary tabs by their host Worker.
+// The owned index already orders the rows by Worker and tab ID.
+// Virtual transcripts share their root agent's runtime and have no separate
+// teardown. Tabs with no host also have no Worker cleanup.
+func groupWorkspaceCleanupTabs(tabs []store.OwnedTabRef) []*leapmuxv1.WorkerTabs {
 	var out []*leapmuxv1.WorkerTabs
 	byWorker := make(map[string]*leapmuxv1.WorkerTabs, len(tabs))
 	for _, t := range tabs {
-		if t.WorkerID == "" {
+		if t.WorkerID == "" || t.NativeRootAgentID != "" {
 			continue
 		}
 		wt, ok := byWorker[t.WorkerID]

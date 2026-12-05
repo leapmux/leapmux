@@ -101,11 +101,6 @@ vi.mock('@thisbeyond/solid-dnd', () => ({
   maybeTransformStyle: () => ({}),
 }))
 
-vi.mock('~/components/shell/TabDragContext', async importOriginal => ({
-  ...await importOriginal<typeof import('~/components/shell/TabDragContext')>(),
-  SIDEBAR_TAB_PREFIX: 'sidebar-tab:',
-}))
-
 // Stubbed rather than rendered: the real brand-mark SVGs say nothing a test can
 // read without pinning path data. The stub still reports which provider it was
 // asked for, so the icon's REACTIVITY is assertable -- an agent tab that reached

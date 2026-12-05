@@ -5,7 +5,7 @@ import type { SectionNamePayload } from './SectionNameDialog'
 import type { TabBusyProbe } from './tabBusyProbe'
 import type { TabContext } from './tabContext'
 import type { TabCreationCoordinator } from './useTabCreation'
-import type { useTabOperations } from './useTabOperations'
+import type { useTabOperations, WorktreeTabReview } from './useTabOperations'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { DialogState, UpdatableDialogState } from '~/hooks/createDialogState'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
@@ -100,7 +100,7 @@ export interface DeleteBranchState extends RepoRef {
    */
   isWorktree: boolean
   tabs: Tab[]
-  affectedTabs?: readonly Tab[]
+  worktreeTabReview?: WorktreeTabReview | undefined
 }
 
 export interface WorkspaceConfirmPayload {
@@ -592,21 +592,30 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
       </Show>
 
       <Show when={props.dialogs.deleteBranch.value()} keyed>
-        {state => (
-          <DeleteBranchDialog
-            workerId={state.workerId}
-            gitToplevel={state.gitToplevel}
-            branchName={state.branchName}
-            isWorktree={state.isWorktree}
-            tabs={state.tabs}
-            affectedTabs={state.affectedTabs}
-            closeWorktreeTabsKeeping={props.tabOps.closeWorktreeTabsKeeping}
-            closeReviewedWorktree={props.tabOps.closeReviewedWorktree}
-            checkActivity={props.busyProbe.checkMany}
-            onBranchChanged={newBranch => props.onBranchChanged?.(state, newBranch)}
-            onClose={() => props.dialogs.deleteBranch.close()}
-          />
-        )}
+        {(state) => {
+          const refresh = (worktreeTabReview: WorktreeTabReview) => {
+            if (props.dialogs.deleteBranch.value() === state)
+              props.dialogs.deleteBranch.open({ ...state, worktreeTabReview })
+          }
+          return (
+            <DeleteBranchDialog
+              workerId={state.workerId}
+              gitToplevel={state.gitToplevel}
+              branchName={state.branchName}
+              isWorktree={state.isWorktree}
+              tabs={state.tabs}
+              affectedTabs={state.worktreeTabReview?.tabs}
+              closeWorktreeTabsKeeping={() => props.tabOps.closeWorktreeTabsKeeping(state.workerId, state.gitToplevel, state.worktreeTabReview, refresh)}
+              closeReviewedWorktree={(_tabs, workerId, path, selectionId) => props.tabOps.closeReviewedWorktree(workerId, path, selectionId, state.worktreeTabReview, refresh)}
+              checkActivity={props.busyProbe.checkMany}
+              onBranchChanged={newBranch => props.onBranchChanged?.(state, newBranch)}
+              onClose={() => {
+                if (props.dialogs.deleteBranch.value() === state)
+                  props.dialogs.deleteBranch.close()
+              }}
+            />
+          )
+        }}
       </Show>
     </>
   )

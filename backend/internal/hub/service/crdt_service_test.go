@@ -738,8 +738,8 @@ func (*memJournal) ConfirmArtifactViewerClose(context.Context, string, string, s
 	return crdt.ErrArtifactViewerDenied
 }
 
-func (*memJournal) LookupOwnedTabWorker(context.Context, string, string) (string, error) {
-	return "", crdt.ErrNotFound
+func (*memJournal) LookupOwnedTabIdentity(context.Context, string, string) (crdt.TabRef, string, error) {
+	return crdt.TabRef{}, "", crdt.ErrNotFound
 }
 
 func seedCRDTServiceTab(t *testing.T, manager *crdt.Manager, tabID string) {

@@ -122,6 +122,8 @@ export async function dragSidebarLeafTo(leaf: Locator, target: ViewportPoint | L
 
   let destination = origin
   try {
+    if (!('x' in target))
+      await settleFrames(page)
     destination = 'x' in target
       ? target
       : await boxCenter(target)

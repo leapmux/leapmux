@@ -1733,6 +1733,87 @@ func TestActivity_APromptAnsweredAtOnceStillReachesTheClient(t *testing.T) {
 		"the prompt reached the client even though the answer followed at once")
 }
 
+func TestActivity_PersistedTurnEndSettlesWithItsCause(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		body      string
+		exits     bool
+		wantCount *int32
+	}{
+		{name: "settles with a known zero", body: `{"type":"result","num_tool_uses":0}`, wantCount: new(int32)},
+		{name: "settles on process exit with an omitted count", body: `{"type":"result","subtype":"success"}`, exits: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const rootID = "accepted-turn-end"
+			svc, sink := setupRootSink(t, rootID)
+			held := holdSettles(t, svc.Output)
+			var alive atomic.Bool
+			alive.Store(true)
+			svc.Output.processRunning = func(string) bool { return alive.Load() }
+			svc.Output.NoteAgentProcessStarted(rootID)
+			svc.Output.WaitActivityRefreshes()
+			rec := watchActivity(t, svc, rootID)
+
+			sink.SetTurnState(agent.TurnState{Active: true}, 1)
+			require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{Completion: agent.MessageCompletionComplete, Original: []byte(tc.body)}, agent.SpanInfo{}))
+			sink.SetTurnState(agent.TurnState{Active: false}, 2)
+			require.Equal(t, []bool{true}, rec.busyStates(), "the settle is still held")
+			if tc.exits {
+				alive.Store(false)
+				svc.Output.NoteAgentProcessExited(rootID, sink)
+				svc.Output.WaitActivityRefreshes()
+				assert.Equal(t, 0, held.close(), "exit cancels the held publication")
+			} else {
+				require.Equal(t, 1, held.close())
+			}
+			require.Equal(t, []bool{true, false}, rec.busyStates())
+			assert.Equal(t, leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_TURN_ENDED, rec.last().GetSettleCause())
+			assert.Equal(t, tc.wantCount, rec.last().NumToolUses)
+		})
+	}
+}
+
+func TestActivity_ProcessExitSettlesOnlyItsOwnGeneration(t *testing.T) {
+	t.Parallel()
+
+	const rootID = "process-exit-generation"
+	svc, predecessor := setupRootSink(t, rootID)
+	held := holdSettles(t, svc.Output)
+	var alive atomic.Bool
+	alive.Store(true)
+	svc.Output.processRunning = func(string) bool { return alive.Load() }
+	svc.Output.NoteAgentProcessStarted(rootID)
+	svc.Output.WaitActivityRefreshes()
+	rec := watchActivity(t, svc, rootID)
+
+	predecessor.SetTurnState(agent.TurnState{Active: true}, 1)
+	require.NoError(t, predecessor.PersistTurnEnd(agent.MessageContent{Completion: agent.MessageCompletionComplete, Original: []byte(`{"type":"result","subtype":"success"}`)}, agent.SpanInfo{}))
+	predecessor.SetTurnState(agent.TurnState{Active: false}, 2)
+	require.Equal(t, []bool{true}, rec.busyStates())
+
+	successor := newTestRootOutputSink(t, svc.Output, rootID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	svc.Output.NoteAgentProcessStarted(rootID)
+	svc.Output.WaitActivityRefreshes()
+	require.Equal(t, []bool{true, false}, rec.busyStates())
+	assert.Equal(t, leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_UNSPECIFIED, rec.last().GetSettleCause())
+
+	successor.SetTurnState(agent.TurnState{Active: true}, 1)
+	svc.Output.NoteAgentProcessExited(rootID, predecessor)
+	svc.Output.WaitActivityRefreshes()
+	require.Equal(t, []bool{true, false, true}, rec.busyStates(), "an earlier exit leaves the successor working")
+
+	alive.Store(false)
+	svc.Output.NoteAgentProcessExited(rootID, successor)
+	svc.Output.WaitActivityRefreshes()
+	assert.Equal(t, 0, held.close())
+	require.Equal(t, []bool{true, false, true, false}, rec.busyStates())
+	assert.Equal(t, leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_PROCESS_EXIT, rec.last().GetSettleCause())
+	assert.Nil(t, rec.last().NumToolUses)
+}
+
 func TestActivity_AProcessExitPublishesTheTreeWithoutWaiting(t *testing.T) {
 	t.Parallel()
 

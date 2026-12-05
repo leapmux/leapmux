@@ -39,3 +39,15 @@ func worktreeDirectoryIdentity(path string) (worktreeDirectoryID, error) {
 	}
 	return id, nil
 }
+
+// Bind mounts can share a device and inode with their original directory.
+func worktreeMountID(path string, _ worktreeDirectoryID) (uint64, error) {
+	var stat unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_MNT_ID, &stat); err != nil {
+		return 0, err
+	}
+	if stat.Mask&unix.STATX_MNT_ID == 0 {
+		return 0, errSelectedWorktreeUnproved
+	}
+	return stat.Mnt_id, nil
+}

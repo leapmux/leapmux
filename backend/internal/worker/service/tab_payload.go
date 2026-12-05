@@ -283,6 +283,12 @@ func (s *TabPayloadStore) linkTabToWorktreeUsing(ctx context.Context, q *db.Quer
 		}
 		return
 	}
+	wt, err = verifyTrackedWorktree(ctx, q, wt, info.TopLevel, info.CommonDir, info.BranchName)
+	if err != nil {
+		slog.Warn("link tab to worktree: checkout association could not be verified",
+			"tab_id", tabID, "worktree_path", info.TopLevel, "error", err)
+		return
+	}
 	if err := q.AddWorktreeTab(ctx, db.AddWorktreeTabParams{
 		WorktreeID: wt.ID,
 		TabType:    tabType,

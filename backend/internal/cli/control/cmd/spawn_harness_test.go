@@ -103,7 +103,8 @@ type recordingHub struct {
 
 	// onSubmitOps, when non-nil, answers SubmitOps. A test that needs the
 	// CRDT write to fail in a particular way, or to block, supplies it.
-	onSubmitOps func(ctx context.Context) ([]byte, error)
+	onSubmitOps   func(ctx context.Context) ([]byte, error)
+	onSubmitBatch func(*leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error)
 
 	// onGetMaterialized, when non-nil, answers GetMaterialized instead of the
 	// materialized snapshot. A test that needs the CRDT bootstrap to fail, or to
@@ -129,6 +130,10 @@ type recordingHub struct {
 	// answers with: a tab that moved after the first lookup. A command that
 	// looks the tab up once never reads it.
 	relocatedTab *leapmuxv1.WorkspaceTab
+
+	// canonicalPlacement makes fixture lookups read their exact IDs from the state.
+	canonicalPlacement bool
+	deleteWorkspace    func(*leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error)
 
 	mu sync.Mutex
 	// procedures records the procedure path of each call, in order.
@@ -245,6 +250,48 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 	// the resolver's existence check and tab lookup, then the CRDT bootstrap.
 	// All three answer only when a test supplies a snapshot, so a test that
 	// wants the denial keeps getting it.
+	case procedure == leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure && h.deleteWorkspace != nil:
+		var req leapmuxv1.DeleteWorkspaceRequest
+		if err := proto.Unmarshal(payload, &req); err != nil {
+			return nil, err
+		}
+		response, err := h.deleteWorkspace(&req)
+		if err != nil {
+			return nil, err
+		}
+		return proto.Marshal(response)
+	case procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure && h.canonicalPlacement:
+		var req leapmuxv1.GetWorkspaceRequest
+		if err := proto.Unmarshal(payload, &req); err != nil {
+			return nil, err
+		}
+		if h.materialized.GetWorkspaces()[req.GetWorkspaceId()] != nil {
+			return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{Workspace: &leapmuxv1.Workspace{Id: req.GetWorkspaceId()}})
+		}
+		return nil, connect.NewError(connect.CodeNotFound, "workspace not found")
+	case procedure == leapmuxv1connect.WorkspaceServiceLocateTabProcedure && h.canonicalPlacement:
+		var req leapmuxv1.LocateTabRequest
+		if err := proto.Unmarshal(payload, &req); err != nil {
+			return nil, err
+		}
+		row := h.materialized.GetTabs()[req.GetTabId()]
+		if row != nil && crdt.HLCIsZero(row.GetTombstoneAt()) {
+			tileID := row.GetTileId().GetValue()
+			return proto.Marshal(&leapmuxv1.LocateTabResponse{Tab: &leapmuxv1.WorkspaceTab{
+				Tab: identForTab(refForTab(row)), WorkerId: row.GetWorkerId().GetValue(), TileId: tileID,
+				WorkspaceId: nodeWorkspaceFromState(h.materialized, tileID), ParentTabId: row.GetParentTabId().GetValue(),
+			}})
+		}
+		return nil, connect.NewError(connect.CodeNotFound, "tab not found")
+	case procedure == leapmuxv1connect.WorkspaceServiceLocateTileProcedure && h.canonicalPlacement:
+		var req leapmuxv1.LocateTileRequest
+		if err := proto.Unmarshal(payload, &req); err != nil {
+			return nil, err
+		}
+		if wsID := nodeWorkspaceFromState(h.materialized, req.GetTileId()); wsID != "" {
+			return proto.Marshal(&leapmuxv1.LocateTileResponse{WorkspaceId: wsID})
+		}
+		return nil, connect.NewError(connect.CodeNotFound, "tile not found")
 	case procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure && h.materialized != nil:
 		return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
 			Workspace: &leapmuxv1.Workspace{Id: "ws-1", CreatedBy: "u-spawn", Title: "First"},
@@ -280,6 +327,24 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 		return h.onGetMaterialized(ctx)
 	case procedure == leapmuxv1connect.UserCRDTGetMaterializedProcedure && h.materialized != nil:
 		return proto.Marshal(&leapmuxv1.GetMaterializedResponse{State: h.materialized})
+	case procedure == leapmuxv1connect.UserCRDTSubmitOpsProcedure && h.onSubmitBatch != nil:
+		var request leapmuxv1.SubmitOpsRequest
+		if err := proto.Unmarshal(payload, &request); err != nil {
+			return nil, err
+		}
+		results := make([]*leapmuxv1.BatchResult, 0, len(request.GetBatches()))
+		for _, batch := range request.GetBatches() {
+			result, err := h.onSubmitBatch(batch)
+			if err != nil {
+				return nil, err
+			}
+			result.BatchId = batch.GetBatchId()
+			if result.GetOutcome() == nil {
+				result.Outcome = &leapmuxv1.BatchResult_Committed{Committed: &leapmuxv1.BatchCommitted{Epoch: batch.GetEpoch()}}
+			}
+			results = append(results, result)
+		}
+		return proto.Marshal(&leapmuxv1.SubmitOpsResponse{Results: results})
 	case procedure == leapmuxv1connect.UserCRDTSubmitOpsProcedure && h.onSubmitOps != nil:
 		raw, err := h.onSubmitOps(ctx)
 		if err != nil {

@@ -74,14 +74,20 @@ func (m *Manager) PublishTab(ctx context.Context, workerID string, request *leap
 }
 
 func (m *Manager) publishTab(ctx context.Context, workerID string, request *leapmuxv1.TabPublication, hash []byte, reach PublicationReach) (*leapmuxv1.PublishTabResponse, error) {
+	const duplicateIDMessage = "A tab with this ID already exists."
 	tabID := request.GetCreation().GetTabId()
+	if m.state.GetTabs()[tabID].GetNativeRootAgentId().GetValue() != "" {
+		// Native lineage survives a layout close. It permanently prevents an
+		// ordinary publication with this ID, even after the view is tombstoned.
+		return tabPublicationRejection(leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, duplicateIDMessage), nil
+	}
 	previous, err := m.journal.LookupTabPublicationByTabID(ctx, m.owner.String(), tabID)
 	if err == nil {
 		if previous == nil {
 			return nil, errors.New("tab publication lookup returned no result")
 		}
 		if previous.WorkerID != workerID {
-			return tabPublicationRejection(leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, "A tab with this ID already exists."), nil
+			return tabPublicationRejection(leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, duplicateIDMessage), nil
 		}
 		if !bytes.Equal(hash, previous.RequestHash) {
 			return nil, errors.New("the tab ID was already used by a different creation request")
@@ -100,7 +106,7 @@ func (m *Manager) publishTab(ctx context.Context, workerID string, request *leap
 		return receipt.Response, nil
 	}
 	if _, exists := m.state.GetTabs()[tabID]; exists {
-		return reject(leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, "A tab with this ID already exists.")
+		return reject(leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, duplicateIDMessage)
 	}
 	placement := request.GetCreation().GetPlacement()
 	parentID := placement.GetParentTabId()
@@ -347,6 +353,10 @@ func (m *Manager) CancelTabPublication(ctx context.Context, workerID string, req
 	return outcome, operationErr
 }
 
+// ErrTabPublicationConflict reports that the exact creation cannot be canceled
+// because a different tab identity or request already owns the ID.
+var ErrTabPublicationConflict = errors.New("the tab ID belongs to a different creation")
+
 const (
 	cancelAdmitted = leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED
 	cancelHosted   = leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_HOSTED
@@ -368,7 +378,7 @@ func (m *Manager) cancelTabPublication(ctx context.Context, workerID string, req
 			return 0, ErrNotFound
 		}
 		if _, occupied := m.state.GetTabs()[tabID]; occupied {
-			return 0, errors.New("a tab with this ID already exists")
+			return 0, ErrTabPublicationConflict
 		}
 		receipt := PublicationReceipt{
 			WorkerID: workerID, TabID: tabID, RequestHash: hash,
@@ -382,8 +392,11 @@ func (m *Manager) cancelTabPublication(ctx context.Context, workerID string, req
 	if err != nil {
 		return 0, err
 	}
-	if previous == nil || previous.WorkerID != workerID || !bytes.Equal(previous.RequestHash, hash) {
-		return 0, errors.New("the tab ID was already used by a different creation request")
+	if previous == nil {
+		return 0, errors.New("the publication lookup returned no receipt")
+	}
+	if previous.WorkerID != workerID || !bytes.Equal(previous.RequestHash, hash) {
+		return 0, ErrTabPublicationConflict
 	}
 	if previous.Response.GetRejected() != nil {
 		if mode == leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_RETIRED_BY_LAYOUT {
@@ -465,13 +478,14 @@ func (m *Manager) confirmTabRetirement(ctx context.Context, workerID string, tab
 		return false, nil
 	}
 	current := m.state.GetTabs()[tab.GetTabId()]
-	indexedWorker, err := m.journal.LookupOwnedTabWorker(ctx, m.owner.String(), tab.GetTabId())
+	indexedTab, indexedWorker, err := m.journal.LookupOwnedTabIdentity(ctx, m.owner.String(), tab.GetTabId())
 	indexed := err == nil
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return false, err
 	}
 	if current != nil && HLCIsZero(current.GetTombstoneAt()) {
-		if !indexed || current.GetWorkerId().GetValue() != indexedWorker {
+		if !indexed || current.GetWorkerId().GetValue() != indexedWorker ||
+			current.GetTabId() != indexedTab.TabID || current.GetTabType() != indexedTab.TabType {
 			return false, errors.New("the hosted tab index disagrees with canonical state")
 		}
 		return false, nil

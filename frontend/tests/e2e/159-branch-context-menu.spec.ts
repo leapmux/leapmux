@@ -608,7 +608,7 @@ test.describe('Branch context menu', () => {
     await dialog.getByRole('button', { name: 'Cancel' }).click()
   })
 
-  test('delete branch (worktree variant) removes worktree and branch', async ({
+  test('delete branch (worktree variant) removes the checkout and retains its branch', async ({
     page,
     leapmuxServer,
   }) => {
@@ -623,12 +623,7 @@ test.describe('Branch context menu', () => {
       repoDir,
       'delete-branch',
     )
-    // `createWorkspaceWithWorktreeViaAPI` waits only for the worktree
-    // DIRECTORY. The worker writes the `worktree_tabs` row later, on the same
-    // async startup goroutine, and the REMOVE below reclaims the worktree only
-    // when the last row that references it goes. `waitForAgentStartupViaAPI`
-    // is what that helper's own comment prescribes for a test that closes a
-    // tab and expects a worktree effect.
+    // Wait for the Worker to finish registering the process and checkout.
     await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
 
     await loginViaToken(page, adminToken)
@@ -643,18 +638,12 @@ test.describe('Branch context menu', () => {
 
     await confirmDelete(page, 'worktree')
 
-    // The dialog holds open for its removal PREFLIGHT only. Then it hands
-    // the coupled tab closes off and dismisses. It does not wait for the
-    // removal, because that stops the agent and deletes the directory, which
-    // takes seconds and asks the user nothing.
+    // The reviewed close retires the tabs before requesting Git removal.
     await expect(page.getByRole('heading', { name: 'Delete worktree' })).not.toBeVisible()
 
-    // Removal is coupled to the tab closes (WorktreeAction.REMOVE), so the
-    // worker tears down the worktree dir + branch in the background once
-    // the last referencing tab closes; failures surface via toast.
     await expect(async () => {
       expect(existsSync(worktreeDir)).toBe(false)
-      expect(branchExists(repoDir, 'delete-branch')).toBe(false)
+      expect(branchExists(repoDir, 'delete-branch')).toBe(true)
     }).toPass()
   })
 

@@ -6,6 +6,7 @@ import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { PillGroup } from '~/components/common/PillGroup'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './TabParentPicker.css'
 
 type Placement = 'top-level' | 'child'
@@ -32,11 +33,44 @@ function tabName(tab: Tab): string {
   return tab.title || tabTypes[tab.type]
 }
 
-function tabDetails(tab: Tab): string {
-  const directory = tab.gitToplevel || tab.workingDir
-  return directory
-    ? `${tabTypes[tab.type]} · ${directory}`
-    : tabTypes[tab.type]
+function parentDetails(tabs: readonly Tab[]) {
+  const tileNumbers = new Map<string, number>()
+  for (const tab of tabs) {
+    if (tab.tileId && !tileNumbers.has(tab.tileId))
+      tileNumbers.set(tab.tileId, tileNumbers.size + 1)
+  }
+  const details = new Map<string, string>()
+  const groups = new Map<string, Tab[]>()
+  for (const tab of tabs) {
+    const worker = tab.workerId
+      ? workerInfoStore.workerInfo(tab.workerId)?.name || tab.workerId
+      : ''
+    const detail = [
+      tabTypes[tab.type],
+      tab.workingDir || tab.gitToplevel,
+      worker,
+      tab.tileId
+        ? `Tile ${tileNumbers.get(tab.tileId)}`
+        : '',
+    ].filter(Boolean).join(' · ')
+    details.set(tab.id, detail)
+    const key = JSON.stringify([
+      tabName(tab),
+      detail,
+    ])
+    const group = groups.get(key)
+    if (group)
+      group.push(tab)
+    else
+      groups.set(key, [tab])
+  }
+  for (const group of groups.values()) {
+    if (group.length > 1) {
+      for (const tab of group)
+        details.set(tab.id, `${details.get(tab.id)} · ${tab.id}`)
+    }
+  }
+  return details
 }
 
 export function createTabParentDraft(options: Accessor<TabParentOptions | undefined>) {
@@ -90,10 +124,11 @@ export const TabParentPicker: Component<{
   const [query, setQuery] = createSignal('')
   let panel: HTMLElement | undefined
   let search: HTMLInputElement | undefined
+  const details = createMemo(() => parentDetails(props.draft.parents()))
   const matches = createMemo(() => {
     const term = query().trim().toLocaleLowerCase()
     return props.draft.parents().filter(tab =>
-      `${tabName(tab)} ${tabDetails(tab)}`.toLocaleLowerCase().includes(term),
+      `${tabName(tab)} ${details().get(tab.id)} ${tab.id}`.toLocaleLowerCase().includes(term),
     )
   })
 
@@ -162,7 +197,7 @@ export const TabParentPicker: Component<{
                 <DropdownMenuCheckableItem
                   kind="radio"
                   label={tabName(tab)}
-                  detail={() => tabDetails(tab)}
+                  detail={() => details().get(tab.id) ?? ''}
                   checked={props.draft.selected() === tab.id}
                   onSelect={() => {
                     props.draft.choose(tab.id)

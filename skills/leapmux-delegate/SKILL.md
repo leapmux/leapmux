@@ -26,7 +26,7 @@ Write each assignment under `.leapmux/tmp/` and pass it with `--file`. Before la
 ```sh
 mkdir -p .leapmux/tmp
 
-A1=$(leapmux agent open \
+OPEN1=$(leapmux agent open \
   --worker "$WORKER" \
   --provider "$PROVIDER" \
   --prefer-permissions smart \
@@ -36,9 +36,9 @@ A1=$(leapmux agent open \
   --child \
   --no-focus \
   --file .leapmux/tmp/brief-parser-fix.md \
-  -q)
+  --json)
 
-A2=$(leapmux agent open \
+OPEN2=$(leapmux agent open \
   --worker "$WORKER" \
   --provider "$PROVIDER" \
   --prefer-permissions smart \
@@ -48,10 +48,15 @@ A2=$(leapmux agent open \
   --child \
   --no-focus \
   --file .leapmux/tmp/brief-cli-docs.md \
-  -q)
+  --json)
+
+A1=$(jq -er '.data.id' <<< "$OPEN1")
+W1=$(jq -er '.data.worker_id' <<< "$OPEN1")
+A2=$(jq -er '.data.id' <<< "$OPEN2")
+W2=$(jq -er '.data.worker_id' <<< "$OPEN2")
 ```
 
-From an external shell, replace `--child` with `--parent id:<coordinator>`. Record the exact returned tab IDs for this run.
+From an external shell, replace `--child` with `--parent id:<coordinator>`. Record each returned tab ID and Worker ID for this run. Run `leapmux agent get "id:$A1" --json` for the first agent and repeat for each other agent. Record its `working_dir` as the absolute checkout path on its Worker.
 
 Every delegated brief must state:
 
@@ -83,6 +88,17 @@ leapmux agent requests children
 
 Never trust a delegated summary blindly:
 
-1. Inspect each worktree's status and diff (`leapmux worktree inspect <path>`, `leapmux git status --dir <path>`, `leapmux git diff --dir <path> --base main`).
+1. For each checkout, use its recorded Worker ID and absolute path. In this example, `$W1` is the Worker ID returned for `$A1`, and `$CHECKOUT1` is that agent's absolute checkout path.
+
+   ```sh
+   leapmux worktree inspect "$CHECKOUT1" --worker "id:$W1"
+   leapmux git status --dir "$CHECKOUT1" --worker "id:$W1"
+   leapmux git diff --dir "$CHECKOUT1" --base main --worker "id:$W1"
+   ```
 2. Cherry-pick, merge, or apply verified commits into the target branch and run the combined test suite yourself.
-3. After you integrate the verified commits, close the exact cohort with `leapmux agent close "$A1" "$A2" --worktree keep`. Inspect each checkout you intend to remove. Use `leapmux worktree remove <path>` for each verified checkout.
+3. After you integrate the verified commits, close the exact cohort with `leapmux agent close "$A1" "$A2" --worktree keep`. Inspect each checkout again before removal. Use the same recorded Worker ID and verified absolute path for both commands.
+
+   ```sh
+   leapmux worktree inspect "$CHECKOUT1" --worker "id:$W1"
+   leapmux worktree remove "$CHECKOUT1" --worker "id:$W1"
+   ```

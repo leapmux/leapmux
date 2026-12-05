@@ -1093,7 +1093,7 @@ func TestAgentReplyResult_QuietLines(t *testing.T) {
 		assert.Equal(t, []string{"ag-1"}, res.QuietLines())
 	})
 
-	t.Run("agentLaunchReplyResult returns created agent id in quiet mode and keeps JSON identical", func(t *testing.T) {
+	t.Run("agentLaunchReplyResult returns the created agent id in quiet mode and the parent in JSON", func(t *testing.T) {
 		base := agentReplyResult{
 			ID:        "ag-created",
 			InputID:   "in-1",
@@ -1102,14 +1102,15 @@ func TestAgentReplyResult_QuietLines(t *testing.T) {
 			State:     "idle",
 			Replies:   []string{"done"},
 		}
-		wrapped := agentLaunchReplyResult{agentReplyResult: base}
+		wrapped := agentLaunchReplyResult{agentReplyResult: base, ParentTabID: "open-parent"}
 		assert.Equal(t, []string{"ag-created"}, wrapped.QuietLines())
 
-		baseJSON, err := json.Marshal(base)
-		require.NoError(t, err)
 		wrappedJSON, err := json.Marshal(wrapped)
 		require.NoError(t, err)
-		assert.JSONEq(t, string(baseJSON), string(wrappedJSON))
+		var decoded agentLaunchReplyResult
+		require.NoError(t, json.Unmarshal(wrappedJSON, &decoded))
+		assert.Equal(t, base, decoded.agentReplyResult)
+		assert.Equal(t, "open-parent", decoded.ParentTabID)
 	})
 
 	t.Run("agentLaunchReplyEnded prints created agent id in quiet mode", func(t *testing.T) {
@@ -1123,7 +1124,7 @@ func TestAgentReplyResult_QuietLines(t *testing.T) {
 			State:     "waiting_for_user",
 			Replies:   []string{},
 		}
-		err := agentLaunchReplyEnded(p, res, replyWaitWaiting, time.Minute)
+		err := agentLaunchReplyEnded(p, res, "open-parent", replyWaitWaiting, time.Minute)
 		var status *cli.ExitStatus
 		require.ErrorAs(t, err, &status)
 		assert.Equal(t, cli.ExitWaitEnded, status.Code)

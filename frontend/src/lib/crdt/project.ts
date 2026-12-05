@@ -1028,6 +1028,14 @@ function ownershipHolds(state: UserCrdtState, workspaceId: string, chainAlive: b
   return workspaceId !== '' && chainAlive && state.workspaces[workspaceId] !== undefined
 }
 
+/** Determine whether one tile is a live leaf in an existing workspace. */
+export function isPlacedTile(state: UserCrdtState, tileId: string): boolean {
+  if (!tileIsLeaf(state, tileId))
+    return false
+  const { workspaceId, alive } = resolveTileWorkspace(state, tileId, registeredRoots(state))
+  return ownershipHolds(state, workspaceId, alive)
+}
+
 /**
  * Stable ascending string compare, by UTF-16 code unit, which is the order of
  * JavaScript's `<` on strings. For the ASCII ids it sorts, that order is the

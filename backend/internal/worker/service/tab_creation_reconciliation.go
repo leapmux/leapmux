@@ -74,17 +74,17 @@ func (p *tabReconciliationPass) ReapIf(kind leapmuxv1.TabType, owner, tabID stri
 	if errors.Is(err, sql.ErrNoRows) {
 		return true
 	}
-	if err != nil || row.State == creationPending || row.State == creationCancelRequested {
+	if err != nil || (row.State == creationPending && !row.TeardownPending) || row.State == creationCancelRequested {
 		return false
 	}
 	tab := &leapmuxv1.TabIdent{TabType: kind, TabId: tabID}
-	result := svc.closeRetiredTabIf(c.ctx, ownerID.String(), tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink, func() bool {
+	_, disposition := svc.closeRetiredTabIf(c.ctx, ownerID.String(), tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink, func() bool {
 		c.mu.Lock()
 		newer := c.versions[newOwnedTabKey(kind, tabID, owner)] > p.generation
 		c.mu.Unlock()
 		return !newer && due()
-	})
-	return result.GetTeardownState() != teardownFailed
+	}, requireHubRetirement)
+	return disposition != retirementRetry
 }
 
 func (p *tabReconciliationPass) ApplyArchiveState(ctx context.Context, state leapmuxv1.WorkspaceArchiveState, owner userid.UserID, tabs []*leapmuxv1.TabIdent) ([]string, error) {

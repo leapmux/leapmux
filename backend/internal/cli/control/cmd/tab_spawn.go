@@ -46,6 +46,8 @@ type openAgentArgs struct {
 	RequestID string
 	// RequestScope scopes RequestID derivation; empty defaults to requestScopeAgentOpen.
 	RequestScope string
+	// BeforeSend checks the resolved request before the Worker can receive it.
+	BeforeSend func(*leapmuxv1.OpenAgentRequest) error
 }
 
 // spawnOptions builds the OpenAgent initial option map from the CLI's --model / --effort /
@@ -172,6 +174,11 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 	if args.InitialMessage != nil && strings.TrimSpace(args.RequestID) != "" {
 		initMsgID := requestScopedID(args.RequestID, requestScopeAgentSend, creation.GetTabId())
 		request.InitialMessageId = &initMsgID
+	}
+	if args.BeforeSend != nil {
+		if err := args.BeforeSend(request); err != nil {
+			return nil, err
+		}
 	}
 	var response leapmuxv1.OpenAgentResponse
 	if err := w.Call(ctx, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, request, &response); err != nil {

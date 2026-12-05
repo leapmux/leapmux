@@ -692,15 +692,16 @@ func (w txTabIndexWriter) tabParams(rows []crdt.TabIndexRow) []store.UpsertTabPa
 	params := make([]store.UpsertTabParams, len(rows))
 	for i, row := range rows {
 		params[i] = store.UpsertTabParams{
-			UserID:      w.owner,
-			WorkspaceID: row.WorkspaceID,
-			TabType:     row.TabType,
-			TabID:       row.TabID,
-			WorkerID:    row.WorkerID,
-			TileID:      row.TileID,
-			Position:    row.Position,
-			ParentTabID: row.ParentTabID,
-			Rendered:    row.Rendered,
+			UserID:            w.owner,
+			WorkspaceID:       row.WorkspaceID,
+			TabType:           row.TabType,
+			TabID:             row.TabID,
+			WorkerID:          row.WorkerID,
+			TileID:            row.TileID,
+			Position:          row.Position,
+			ParentTabID:       row.ParentTabID,
+			NativeRootAgentID: row.NativeRootAgentID,
+			Rendered:          row.Rendered,
 		}
 	}
 	return params
@@ -778,16 +779,16 @@ func decodeTabPublication(workerID, tabID string, row *store.WorkerTabPublicatio
 	return &crdt.PublicationReceipt{WorkerID: workerID, TabID: tabID, RequestHash: row.RequestHash, Response: response}, nil
 }
 
-func (j *crdtJournal) LookupOwnedTabWorker(ctx context.Context, userID, tabID string) (string, error) {
+func (j *crdtJournal) LookupOwnedTabIdentity(ctx context.Context, userID, tabID string) (crdt.TabRef, string, error) {
 	owner, err := mintTenant(userID)
 	if err != nil {
-		return "", err
+		return crdt.TabRef{}, "", err
 	}
 	row, err := j.store.WorkspaceTabIndex().GetOwned(ctx, store.GetOwnedTabParams{UserID: owner, TabID: tabID})
 	if err != nil {
-		return "", publicationLookupError(err)
+		return crdt.TabRef{}, "", publicationLookupError(err)
 	}
-	return row.WorkerID, nil
+	return crdt.TabRef{TabID: row.TabID, TabType: row.TabType}, row.WorkerID, nil
 }
 
 func (j *crdtJournal) CommitRejectedTabPublication(ctx context.Context, userID string, receipt crdt.PublicationReceipt) error {

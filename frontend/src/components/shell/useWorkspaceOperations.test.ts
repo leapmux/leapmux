@@ -14,7 +14,8 @@ import {
 } from '~/components/workspace/workspaceListState'
 import { TabType, WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
-import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { CleanupWorkspaceResponseSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import { DeleteWorkspaceResponseSchema, WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { localStorageClearForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { createSectionStore } from '~/stores/section.store'
 
@@ -27,7 +28,7 @@ interface MoveWorkspaceRequestLike {
   expectedArchiveState: WorkspaceArchiveState
 }
 
-const mockDeleteWorkspace = vi.fn<(req: { workspaceId: string }) => Promise<{ workerTabs: WorkerTabsLike[] }>>()
+const mockDeleteWorkspace = vi.fn<(req: { workspaceId: string }) => Promise<{ workerTabs: WorkerTabsLike[], lifecyclePending?: boolean }>>()
 const mockRenameWorkspace = vi.fn<(req: { workspaceId: string, title: string }) => Promise<unknown>>()
 const mockCleanupWorkspace = vi.fn<(workerId: string, req: { tabs: TabRefLike[] }) => Promise<unknown>>()
 const mockMoveWorkspace = vi.fn<(req: MoveWorkspaceRequestLike) => Promise<unknown>>()
@@ -36,7 +37,7 @@ const mockShowStickyWarnToast = vi.fn()
 
 vi.mock('~/api/clients', () => ({
   workspaceClient: {
-    deleteWorkspace: (...args: unknown[]) => mockDeleteWorkspace(...args as [{ workspaceId: string }]),
+    deleteWorkspace: async (req: { workspaceId: string }) => create(DeleteWorkspaceResponseSchema, await mockDeleteWorkspace(req)),
     renameWorkspace: (...args: unknown[]) => mockRenameWorkspace(...args as [{ workspaceId: string, title: string }]),
     // Stubbed, and its ABSENCE used to hide a bug: `moveWorkspace` threw on
     // `undefined.moveWorkspace`, the hook's own catch swallowed it into a
@@ -106,7 +107,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
   beforeEach(() => {
     mockDeleteWorkspace.mockReset()
     mockCleanupWorkspace.mockReset()
-    mockCleanupWorkspace.mockResolvedValue({})
+    mockCleanupWorkspace.mockResolvedValue(create(CleanupWorkspaceResponseSchema))
     mockShowWarnToast.mockReset()
   })
 
@@ -137,6 +138,8 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
       // Tab ids are unique per user, not per worker, so a leaked id is a live
       // tab on the wrong machine that CleanupWorkspace would close.
       expect(calls.get('w2')).toEqual(['FILE:f-2'])
+      expect(mockDeleteWorkspace).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws-1' })
+      expect(mockShowWarnToast).not.toHaveBeenCalled()
     }
     finally {
       h.dispose()
@@ -214,6 +217,49 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
     }
   })
 
+  it('reports pending Hub lifecycle work even when the workspace had no Workers', async () => {
+    mockDeleteWorkspace.mockResolvedValue({ workerTabs: [], lifecyclePending: true })
+    const onDeleteWorkspace = vi.fn()
+    const h = harness({ onDeleteWorkspace })
+    try {
+      await h.ops.deleteWorkspace('ws-1')
+
+      expect(mockDeleteWorkspace).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws-1' })
+      expect(mockCleanupWorkspace).not.toHaveBeenCalled()
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', null)
+      expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Workspace deleted. Worker cleanup is pending.')
+    }
+    finally {
+      h.dispose()
+    }
+  })
+
+  it.each(['pendingTabs', 'failedTabs'] as const)('reports pending cleanup when a Worker returns %s', async (field) => {
+    const target = { tabType: TabType.FILE, tabId: 'file-1' }
+    mockDeleteWorkspace.mockResolvedValue({
+      workerTabs: [
+        {
+          workerId: 'w1',
+          tabs: [target],
+        },
+      ],
+    })
+    mockCleanupWorkspace.mockResolvedValue(create(CleanupWorkspaceResponseSchema, {
+      [field]: [target],
+    }))
+    const onDeleteWorkspace = vi.fn()
+    const h = harness({ onDeleteWorkspace })
+    try {
+      await h.ops.deleteWorkspace('ws-1')
+
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', null)
+      expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Workspace deleted. Worker cleanup is pending.')
+    }
+    finally {
+      h.dispose()
+    }
+  })
+
   /**
    * The per-worker cleanup is best effort by design: an offline worker's RPC
    * rejects, and the delete has already committed on the hub. Surfacing that as
@@ -237,8 +283,8 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
     try {
       await h.ops.deleteWorkspace('ws-1')
 
-      expect(onDeleteWorkspace).toHaveBeenCalledWith('ws-1', null)
-      expect(mockShowWarnToast).not.toHaveBeenCalled()
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', null)
+      expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Workspace deleted. Worker cleanup is pending.')
     }
     finally {
       h.dispose()

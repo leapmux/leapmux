@@ -374,3 +374,47 @@ func TestRegisterQuakeTerminal_ExhaustsAttemptsAcrossDeadWinners(t *testing.T) {
 		requireStartupsReleased(t, &svc.TerminalStartup.startupCore)
 	})
 }
+
+func TestOpenTerminalAcquiresOneAdmissionForQuakeRegistration(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t, withRemoteIPC(&fakeRemoteIPC{}))
+	defer drainAllInFlight(svc)
+	dir := t.TempDir()
+	createAgentForPath(t, svc, "quake-admission-owner", dir)
+	acquisitions := 0
+	svc.worktreeLifecycle.beforeAdmissionFn = func() {
+		acquisitions++
+	}
+	var protected bool
+	svc.QuakeTerminals.afterRegister = func(string) {
+		if svc.worktreeLifecycle.admission.TryLock() {
+			svc.worktreeLifecycle.admission.Unlock()
+		} else {
+			protected = true
+		}
+	}
+	id, _ := openQuakeTerminal(t, svc, dispatcher, dir)
+	require.True(t, protected, "exclusive removal cannot begin during active registry publication")
+	require.Equal(t, 1, acquisitions)
+	require.True(t, svc.worktreeLifecycle.admission.TryLock(), "asynchronous shell startup does not hold admission")
+	svc.worktreeLifecycle.admission.Unlock()
+	require.NotEmpty(t, id)
+}
+
+func TestQuakeAdoptionRefusesAnObservedGenerationThatRetired(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	id := "retired-quake-generation"
+	dir := t.TempDir()
+	_, startup := svc.beginTerminalStartup(id, testutil.TestShell())
+	require.NotNil(t, startup)
+	t.Cleanup(func() { svc.TerminalStartup.abandon(startup) })
+	observed, created := svc.QuakeTerminals.RegisterOrAdopt(QuakeTerminal{ID: id, WorkingDir: dir})
+	require.True(t, created)
+	require.True(t, svc.QuakeTerminals.beginRetirement(id))
+	require.True(t, svc.quakeShellIsLive(id), "retirement can precede cancellation of the live startup")
+	writer := newTestWriter()
+	require.False(t, svc.adoptQuakeGeneration(writer, observed))
+	require.Empty(t, writer.responses)
+	require.Contains(t, svc.QuakeTerminals.removalReferenceDirs(false), dir)
+}

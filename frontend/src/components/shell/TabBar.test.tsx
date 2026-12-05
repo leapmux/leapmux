@@ -62,7 +62,6 @@ vi.mock('@thisbeyond/solid-dnd', async () => {
 
 // Mock TabDragContext
 vi.mock('~/components/shell/TabDragContext', () => ({
-  TABBAR_ZONE_PREFIX: 'tabbar:',
   useTabDrag: () => {
     throw new Error('not in provider')
   },

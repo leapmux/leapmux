@@ -1,17 +1,21 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { BusyTabConfirmState } from './BusyTabCloseDialog'
+import type { FileOpenObserver } from './ChildTabDialogs'
 import type { CloseCheckout, CloseTabTreeReview } from './CloseTabTreeDialog'
 import type { TabBusyProbe, TabBusyReason } from './tabBusyProbe'
 import type { TabContext } from './tabContext'
 import type { useAgentOperations } from './useAgentOperations'
-import type { TabCreationCoordinator } from './useTabCreation'
+import type { PayloadTabCreation, TabCreationCoordinator } from './useTabCreation'
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { LastTabCloseChoice, LastTabConfirmState } from '~/components/shell/LastTabCloseDialog'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { InspectLastTabCloseResponse, TabCloseReviewedPush } from '~/generated/proto/leapmux/v1/git_pb'
 import type { TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import type { TabRecord, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import type { OpBuilderCtx } from '~/lib/crdt/bridge'
+import type { TabCloseTopology } from '~/lib/crdt/tabHierarchy'
 import type { createChatStore } from '~/stores/chat.store'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
@@ -20,8 +24,10 @@ import type { ArtifactViewMode, FileOpenSource, FileTab, Tab } from '~/stores/ta
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import { create, toJsonString } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { batch, createSignal } from 'solid-js'
-import { userCRDTClient } from '~/api/clients'
+import { userCRDTClient, workerClient } from '~/api/clients'
 import { isWorkerUnreachable } from '~/api/workerErrors'
 import { workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
@@ -29,12 +35,17 @@ import { summarizeWorktreeCloses, warnWorktreeUnreachable, worktreeRemovalToast 
 import { closeTabOnWorker } from '~/components/shell/closeTabOnWorker'
 import { getTerminalInstance } from '~/components/terminal/TerminalView'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
-import { ReviewedPushOutcome, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
+import { ReviewedPushOutcome, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition, TabCloseCheckoutReviewSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { HLCSchema, UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { BatchRejectionReason, TabClosePlanSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { ctxFromBridge, getCRDTBridge } from '~/lib/crdt/bridge'
-import { guardedTabCloseBatch, planTabClose } from '~/lib/crdt/tabHierarchy'
-import { isAbsolute } from '~/lib/paths'
+import { newBatch, setTabParent, tombstoneTab } from '~/lib/crdt/ops'
+import { isPlacedTile } from '~/lib/crdt/project'
+import { directOrdinaryChildren, guardedTabCloseBatch, ordinaryTabRecord, planTabClose, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
+import { formatErrorMessage } from '~/lib/errors'
+import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
 import { artifactTabPayload, fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
@@ -42,7 +53,57 @@ import { isPayloadBackedTabType } from '~/stores/tab.types'
 import { emitRemoveTab, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { encodeFileViewMode } from '~/stores/tabPresentation'
 import { closeCheckoutKey } from './CloseTabTreeDialog'
+import { readFileCheckoutRoot } from './fileTabCheckout'
 import { focusTile, removeEmptyFloatingWindow } from './tileLifecycle'
+import { rejectionLabel } from './useOpsSubmitter'
+
+export interface StructuralClosePlan {
+  target: { case: 'nodeId' | 'floatingWindowId', value: string }
+  ops: CrdtOp[]
+  onCommitted?: (() => void) | undefined
+}
+
+export interface StructuralClose {
+  workspaceId: string
+  build: (context: OpBuilderCtx, state: UserCrdtState) => StructuralClosePlan | undefined
+  onMove?: (() => void) | undefined
+}
+
+export interface WorktreeTabReview {
+  topology: TabCloseTopology
+  tabs: Tab[]
+  directTabIds: readonly string[]
+}
+
+function closeCheckoutFingerprint(row: CloseCheckout): string {
+  const { review } = row
+  const checkout = toJsonString(TabCloseCheckoutReviewSchema, {
+    ...review,
+    removalSelectionId: review.removalSelectionId ? 'available' : '',
+    reviewedPush: review.reviewedPush && { ...review.reviewedPush, selectionId: '' },
+    tabs: [...review.tabs].sort((a, b) => a.tabId.localeCompare(b.tabId)),
+  })
+  return JSON.stringify([row.workerId, checkout])
+}
+
+function sameCheckoutReview(previous: CloseTabTreeReview, next: CloseTabTreeReview): boolean {
+  const fingerprint = (review: CloseTabTreeReview) => JSON.stringify([
+    review.checkouts.map(closeCheckoutFingerprint).sort(),
+    [...review.hints].sort(),
+    review.busy.map(tab => JSON.stringify([tab.tab.id, tab.reason])).sort(),
+  ])
+  return fingerprint(previous) === fingerprint(next)
+}
+
+function closeTopologyFingerprint(topology: TabCloseTopology): string {
+  return JSON.stringify([
+    topology.native.map(tab => [tab.tabId, tab.tileId?.value, tab.workerId?.value]).sort(),
+    topology.plans.map(plan => toJsonString(TabClosePlanSchema, {
+      ...plan,
+      descendants: [...plan.descendants].sort((a, b) => (a.tab?.tabId ?? '').localeCompare(b.tab?.tabId ?? '')),
+    })).sort(),
+  ])
+}
 
 interface UseTabOperationsOpts {
   creation: TabCreationCoordinator
@@ -82,7 +143,7 @@ interface UseTabOperationsOpts {
    */
   workerOnlineState: (workerId: string) => boolean | undefined
   /** Answers "would closing this tab interrupt running work". */
-  busyProbe: Pick<TabBusyProbe, 'probe' | 'probeMany'>
+  busyProbe: Pick<TabBusyProbe, 'probe' | 'checkMany'>
 }
 
 export function useTabOperations(opts: UseTabOperationsOpts) {
@@ -421,12 +482,6 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    * FILE-only worktree close goes through the same `git worktree
    * remove` pipeline as an AGENT- or TERMINAL-only one.
    */
-  interface StructuralClose {
-    target: { case: 'nodeId' | 'floatingWindowId', value: string }
-    ops: CrdtOp[]
-    onMove?: (() => void) | undefined
-  }
-
   interface ActiveCloseTree {
     review: CloseTabTreeReview
     confirm: (selected: ReadonlySet<string>) => Promise<string | undefined>
@@ -438,23 +493,70 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   const [closeTree, setCloseTree] = createSignal<ActiveCloseTree | null>(null)
   let closeTreeInFlight = false
 
-  function topologyTabs(topology: ReturnType<typeof planTabClose>) {
+  function closeState() {
+    const bridge = getCRDTBridge()
+    return bridge?.confirmedState?.() ?? bridge?.speculativeState()
+  }
+
+  async function refreshCloseState(workspaceIds: readonly string[]) {
+    try {
+      const currentUser = closeState()?.userId
+      const { state } = await userCRDTClient.getMaterialized({
+        workspaceIds: [...workspaceIds],
+      })
+      if (!state || state.userId !== currentUser || closeState()?.userId !== currentUser)
+        return undefined
+      const { userId, tabs, nodes, workspaces, floatingWindows } = state
+      return create(UserCrdtStateSchema, {
+        userId,
+        tabs,
+        nodes,
+        workspaces,
+        floatingWindows,
+      })
+    }
+    catch {
+      return undefined
+    }
+  }
+
+  function topologyTabs(topology: TabCloseTopology, state: UserCrdtState): Tab[] {
+    const workspaceOf = tabWorkspaces(state)
     return [
       ...topology.ordinary,
       ...topology.native,
     ].flatMap((record) => {
-      const tab = view.getById(record.tabType, record.tabId)
-      return tab
-        ? [tab]
-        : []
+      const type = record.tabType
+      const tileId = record.tileId?.value
+      const workspaceId = workspaceOf(tileId ?? '')
+      if (!workspaceId || type === TabType.UNSPECIFIED)
+        return []
+      const local = view.getById(type, record.tabId)
+      return [
+        {
+          ...local,
+          type,
+          id: record.tabId,
+          workspaceId,
+          tileId,
+          workerId: record.workerId?.value,
+          parentTabId: record.parentTabId?.value,
+          nativeRootAgentId: record.nativeRootAgentId?.value,
+        },
+      ]
     })
   }
 
-  function affectedWorktreeTabs(seeds: readonly Tab[]): Tab[] {
-    const state = getCRDTBridge()?.confirmedState?.()
-    return state
-      ? topologyTabs(planTabClose(state, seeds.map(tab => tab.id), true))
-      : [...seeds]
+  function captureWorktreeTabReview(seeds: readonly Tab[], state = closeState()): WorktreeTabReview | undefined {
+    if (!state)
+      return undefined
+    const directTabIds = seeds.map(tab => tab.id).sort()
+    const topology = planTabClose(state, directTabIds, true)
+    return {
+      topology,
+      tabs: topologyTabs(topology, state),
+      directTabIds,
+    }
   }
 
   async function inspectCheckoutSet(tabs: readonly Tab[], prepareCheckoutActions: boolean) {
@@ -490,126 +592,226 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     }))
     return {
       checkouts: results.flat(),
-      hints,
+      hints: hints.sort(),
     }
   }
 
   async function commitTabTopology(
-    topology: ReturnType<typeof planTabClose>,
+    topology: TabCloseTopology,
     tabs: readonly Tab[],
-    structure?: StructuralClose,
+    structure?: StructuralClosePlan,
     action: WorktreeAction = WorktreeAction.KEEP,
-    physical: readonly Tab[] = tabs,
   ) {
     const bridge = getCRDTBridge()
     if (!bridge?.commit)
       return { status: 'unavailable' as const, error: 'The workspace is not ready to close these tabs.' }
-    const batch = guardedTabCloseBatch(
-      ctxFromBridge(bridge),
-      topology,
-      structure?.ops ?? [],
-      structure
-        ? [
-            {
-              target: structure.target,
-              physicalTabs: physical.map(tab => ({ tabType: tab.type, tabId: tab.id })),
-            },
-          ]
-        : [],
-    )
+    const batch = guardedTabCloseBatch(ctxFromBridge(bridge), topology, structure?.ops ?? [], structure
+      ? [
+          {
+            target: structure.target,
+            physicalTabs: structure.ops.flatMap(op => op.body.case === 'tombstoneTab' && op.body.value.tab
+              ? [op.body.value.tab]
+              : []),
+          },
+        ]
+      : [])
+    if (!batch.ops.length) {
+      return {
+        status: 'committed' as const,
+        results: new Map<string, Promise<CloseTabResponse | undefined>>(),
+        isCurrent: () => getCRDTBridge() === bridge,
+      }
+    }
+    const topologyAccount = closeState()?.userId
     const response = await bridge.commit(batch)
     if (response.kind !== 'committed') {
+      const stale = response.kind === 'rejected' && (
+        response.rejection.reason === BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED
+        || response.rejection.reason === BatchRejectionReason.BATCH_REJECTION_TOMBSTONED_TARGET
+      )
       return {
-        status: response.kind,
+        status: stale ? 'stale' as const : response.kind,
         error: response.kind === 'rejected'
-          ? 'The tab set or layout changed. Review the tabs again.'
+          ? `The Hub refused to close these tabs. ${rejectionLabel(response.rejection.reason)}`
           : 'The Hub could not confirm this close. Check the current workspace tabs.',
       }
     }
+    if (getCRDTBridge() !== bridge || closeState()?.userId !== topologyAccount)
+      return { status: 'unknown' as const, error: 'The account changed before the close result arrived.' }
+    structure?.onCommitted?.()
     const ordinary = new Set(topology.ordinary.map(tab => tab.tabId))
-    const results = await Promise.all(tabs.map(async (tab) => {
-      if (!ordinary.has(tab.id)) {
-        if (tab.type === TabType.AGENT)
-          agentOps.retireAgentTabLocally(tab.id)
-        return [tab.id, undefined] as const
-      }
-      try {
-        return [tab.id, await closeTabWithAction(tab, action, true)] as const
-      }
-      catch {
-        return [tab.id, undefined] as const
-      }
-    }))
+    const results = new Map(tabs.map(tab => [
+      tab.id,
+      (async () => {
+        if (!ordinary.has(tab.id)) {
+          if (tab.type === TabType.AGENT)
+            agentOps.retireAgentTabLocally(tab.id)
+          return undefined
+        }
+        try {
+          return await closeTabWithAction(tab, action, true)
+        }
+        catch {
+          return undefined
+        }
+      })(),
+    ] as const))
     return {
       status: 'committed' as const,
-      results: new Map(results),
+      results,
+      isCurrent: () => getCRDTBridge() === bridge && closeState()?.userId === topologyAccount,
     }
   }
 
-  async function closeTabTree(seeds: readonly Tab[], structure?: StructuralClose, forceReview = false): Promise<boolean> {
+  async function removeReviewedWorktree(row: CloseCheckout, results: ReadonlyMap<string, Promise<CloseTabResponse | undefined>>, isCurrent: () => boolean) {
+    const path = row.review.checkoutPath
+    const dependencies = await Promise.all(row.review.tabs.map(tab => results.get(tab.tabId)))
+    if (!isCurrent())
+      return
+    const failures = dependencies.map(reply => reply?.teardownState)
+    if (!dependencies.length || failures.some(state => state !== TabTeardownState.CONFIRMED)) {
+      const reason = failures.includes(TabTeardownState.FAILED)
+        ? 'Worker cleanup failed.'
+        : !dependencies.length || failures.some(state => state === undefined || state === TabTeardownState.UNSPECIFIED)
+            ? 'Worker cleanup could not be confirmed.'
+            : 'Worker cleanup is pending.'
+      showWarnToast(`${path} was kept on disk. ${reason}`)
+      return
+    }
+    await removeCheckout(row.workerId, path, row.review.removalSelectionId)
+  }
+
+  async function removeCheckout(workerId: string, path: string, removalSelectionId: string) {
+    try {
+      const result = await workerGit.removeGitWorktree(workerId, {
+        path,
+        removalSelectionId,
+        force: false,
+        deleteBranch: false,
+      })
+      if (result.reviewedOutcome === ReviewedWorktreeRemovalOutcome.CONFIRMED)
+        showInfoToast(`Deleted worktree ${path}. The branch is available.`)
+      else if (result.reviewedOutcome === ReviewedWorktreeRemovalOutcome.REFUSED)
+        showWarnToast(`The Worker refused to remove ${path}. ${result.reviewedErrorHint}`.trim())
+      else
+        showWarnToast(`The Worker could not confirm removal of ${path}. ${result.reviewedErrorHint}`.trim())
+      if (result.cleanupWarning)
+        showWarnToast(result.cleanupWarning)
+    }
+    catch {
+      showWarnToast(`The Worker could not confirm removal of ${path}.`)
+    }
+  }
+
+  async function closeTabTree(seeds: readonly Tab[], structure?: StructuralClose, forceReview = false, state = closeState()): Promise<boolean> {
     if (closeTreeInFlight)
       return false
     closeTreeInFlight = true
     try {
-      return await reviewTabTreeClose(seeds, structure, forceReview)
+      return await reviewTabTreeClose(seeds, structure, forceReview, state)
     }
     finally {
       closeTreeInFlight = false
     }
   }
 
-  async function reviewTabTreeClose(seeds: readonly Tab[], structure: StructuralClose | undefined, forceReview: boolean): Promise<boolean> {
-    const state = getCRDTBridge()?.confirmedState?.() ?? getCRDTBridge()?.speculativeState()
-    if (!state)
+  async function reviewTabTreeClose(seeds: readonly Tab[], structure: StructuralClose | undefined, forceReview: boolean, state: UserCrdtState | null | undefined): Promise<boolean> {
+    const bridge = getCRDTBridge()
+    if (!state || !bridge)
       return false
-    const seedIDs = seeds.map(tab => tab.id)
-    let topology = planTabClose(state, seedIDs, !structure)
-    let tabs = topologyTabs(topology)
-    let ordinary = tabs.filter(tab => tab.parentTabId !== undefined)
-    if (!forceReview && tabs.length === 0 && structure) {
-      const result = await commitTabTopology(topology, tabs, structure, WorktreeAction.KEEP, seeds)
-      if (result.error)
-        showWarnToast(result.error)
-      return result.error === undefined
+    const affectedWorkspaces = [
+      ...new Set(structure
+        ? [structure.workspaceId]
+        : seeds.map(tab => tab.workspaceId)),
+    ]
+    const isCurrent = () => getCRDTBridge() === bridge && closeState()?.userId === state.userId
+    const capture = (state: UserCrdtState) => {
+      const plan = structure?.build(ctxFromBridge(bridge), state)
+      if (structure && !plan)
+        return undefined
+      const selectedIds = plan
+        ? plan.ops.flatMap(op => op.body.case === 'tombstoneTab' && op.body.value.tab
+            ? [op.body.value.tab.tabId]
+            : [])
+        : seeds.map(tab => tab.id)
+      const topology = planTabClose(state, selectedIds, !structure)
+      const tabs = topologyTabs(topology, state)
+      if (!structure && !tabs.length)
+        return undefined
+      return {
+        plan,
+        topology,
+        tabs,
+        ordinary: tabs.filter(tab => tab.parentTabId !== undefined),
+      }
     }
-    const buildReview = async () => {
-      const [busy, checkoutSet] = await Promise.all([
-        opts.busyProbe.probeMany(ordinary),
+    const buildReview = async ({ tabs, ordinary }: NonNullable<ReturnType<typeof capture>>) => {
+      const [{ busyTabs, errors }, checkoutSet] = await Promise.all([
+        opts.busyProbe.checkMany(ordinary),
         inspectCheckoutSet(ordinary, true),
       ])
-      return { tabs, busy, ...checkoutSet }
+      return {
+        tabs,
+        busy: busyTabs,
+        checkouts: checkoutSet.checkouts,
+        hints: [
+          ...checkoutSet.hints,
+          ...errors.map(error => formatErrorMessage(error, 'The Worker could not check tab activity.')),
+        ],
+      }
     }
-    const initialReview = await buildReview()
-    const fingerprint = (row: CloseCheckout) => JSON.stringify([
-      closeCheckoutKey(row),
-      row.review.worktreeId,
-      row.review.branchName,
-      row.review.gitState,
-      row.review.disposition,
-      row.review.tabs.map(tab => tab.tabId).sort(),
-    ])
+    let captured = capture(state)
+    if (!captured)
+      return false
+    if (!forceReview && captured.tabs.length === 0) {
+      const result = await commitTabTopology(captured.topology, captured.tabs, captured.plan)
+      if (result.status !== 'stale') {
+        if (result.error)
+          showWarnToast(result.error)
+        return result.error === undefined
+      }
+      const fresh = await refreshCloseState(affectedWorkspaces)
+      captured = fresh && capture(fresh)
+      if (!captured) {
+        showWarnToast('The layout changed. Reopen the close action to review its current contents.')
+        return false
+      }
+    }
+    let current = captured
+    let refreshRequired = false
+    const initialReview = await buildReview(current)
+    if (!isCurrent())
+      return false
     return await new Promise<boolean>((resolve) => {
-      const updateReview = (next: Awaited<ReturnType<typeof inspectCheckoutSet>>) => {
-        setCloseTree(current => current && ({
-          ...current,
-          review: {
-            ...current.review,
-            ...next,
-          },
-        }))
+      const finish = (closed: boolean) => {
+        setCloseTree(null)
+        resolve(closed)
+      }
+      const updateReview = (review: CloseTabTreeReview) => setCloseTree(previous => previous && ({ ...previous, review }))
+      const refreshReview = async () => {
+        refreshRequired = true
+        const fresh = await refreshCloseState(affectedWorkspaces)
+        if (!fresh)
+          return 'The Hub could not check the current tab set. Try again to refresh the review.'
+        const replacement = capture(fresh)
+        if (!replacement) {
+          finish(false)
+          showWarnToast('The original close target is no longer available.')
+          return undefined
+        }
+        current = replacement
+        updateReview(await buildReview(current))
+        refreshRequired = false
+        return 'The tabs or layout changed. Confirm the new review.'
       }
       setCloseTree({
         review: initialReview,
-        cancel: () => {
-          setCloseTree(null)
-          resolve(false)
-        },
+        cancel: () => finish(false),
         ...(structure?.onMove
           ? {
               move: () => {
-                setCloseTree(null)
+                finish(false)
                 structure.onMove?.()
-                resolve(false)
               },
             }
           : {}),
@@ -620,105 +822,91 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
               workingDir: selection.workingDir,
               reviewedPushSelectionId: selection.selectionId,
             })
-            message = result.reviewedOutcome === ReviewedPushOutcome.CONFIRMED
-              ? 'Pushed the reviewed commit.'
-              : result.reviewedErrorHint || 'The remote update could not be confirmed. Review it before retrying.'
+            switch (result.reviewedOutcome) {
+              case ReviewedPushOutcome.CONFIRMED:
+                message = 'Pushed the reviewed commit.'
+                break
+              case ReviewedPushOutcome.REFUSED:
+                message = `The Worker refused the reviewed push. ${result.reviewedErrorHint}`.trim()
+                break
+              default:
+                message = `The remote update could not be confirmed. ${result.reviewedErrorHint}`.trim()
+            }
           }
           catch {
             message = 'The remote update could not be confirmed. Review it before retrying.'
           }
-          const refreshed = await inspectCheckoutSet(ordinary, true)
-          const replacement = refreshed.checkouts.find(candidate => closeCheckoutKey(candidate) === closeCheckoutKey(row))
-          setCloseTree(current => current && ({
-            ...current,
-            review: {
-              ...current.review,
-              checkouts: current.review.checkouts.flatMap((candidate) => {
-                if (candidate !== row)
-                  return [candidate]
-                return replacement
-                  ? [replacement]
-                  : []
-              }),
-              hints: refreshed.hints,
-            },
+          const refreshed = await buildReview(current)
+          const previous = closeTree()?.review.checkouts ?? []
+          const checkouts = await Promise.all(refreshed.checkouts.map(async (next) => {
+            const matching = previous.find(prior => prior !== row && closeCheckoutFingerprint(prior) === closeCheckoutFingerprint(next))
+            if (!matching?.review.removalSelectionId)
+              return next
+            try {
+              const proof = await workerGit.inspectWorktreeRemoval(matching.workerId, {
+                path: matching.review.checkoutPath,
+                removalSelectionId: matching.review.removalSelectionId,
+              })
+              return proof.blockedReason ? next : matching
+            }
+            catch {
+              return next
+            }
           }))
+          updateReview({ ...refreshed, checkouts })
           return message
         },
         confirm: async (selected) => {
+          if (!isCurrent()) {
+            finish(false)
+            return undefined
+          }
+          if (refreshRequired)
+            return refreshReview()
           const review = closeTree()?.review
           if (!review)
             return 'The close confirmation is no longer available.'
-          const removals = review.checkouts.filter(row => selected.has(closeCheckoutKey(row)))
-          const current = await inspectCheckoutSet(ordinary, false)
-          if (removals.some(row => !current.checkouts.some(next => fingerprint(next) === fingerprint(row)))) {
-            updateReview(await inspectCheckoutSet(ordinary, true))
+          const refreshed = await buildReview(current)
+          if (!sameCheckoutReview(review, refreshed)) {
+            updateReview(refreshed)
             return 'The checkout review changed. Confirm the new checkout choices.'
           }
-          for (const row of removals) {
+          const removals = review.checkouts.filter(row => selected.has(closeCheckoutKey(row)))
+          const proofs = await Promise.all(removals.map(async (row) => {
             try {
               const result = await workerGit.inspectWorktreeRemoval(row.workerId, {
                 path: row.review.checkoutPath,
                 removalSelectionId: row.review.removalSelectionId,
               })
-              if (result.blockedReason) {
-                updateReview(await inspectCheckoutSet(ordinary, true))
-                return result.blockedReason
-              }
+              return result.blockedReason
             }
             catch {
               return `The Worker could not verify ${row.review.checkoutPath}. Review it again or keep it on disk.`
             }
+          }))
+          const blocked = proofs.find(Boolean)
+          if (blocked) {
+            updateReview(await buildReview(current))
+            return blocked
           }
-          const outcome = await commitTabTopology(topology, tabs, structure, WorktreeAction.KEEP, seeds)
-          if (outcome.status === 'rejected' && !structure) {
-            const fresh = getCRDTBridge()?.confirmedState?.()
-            if (fresh) {
-              topology = planTabClose(fresh, seedIDs, true)
-              tabs = topologyTabs(topology)
-              ordinary = tabs.filter(tab => tab.parentTabId !== undefined)
-              if (tabs.length === 0) {
-                setCloseTree(null)
-                showWarnToast(outcome.error)
-                resolve(false)
-                return undefined
-              }
-              const updatedReview = await buildReview()
-              setCloseTree(current => current && ({ ...current, review: updatedReview }))
-            }
-            return outcome.error
+          if (!isCurrent()) {
+            finish(false)
+            return undefined
           }
+          const outcome = await commitTabTopology(current.topology, current.tabs, current.plan)
+          if (outcome.status === 'stale')
+            return refreshReview()
           if (outcome.error) {
-            setCloseTree(null)
+            finish(false)
             showWarnToast(outcome.error)
-            resolve(false)
             return undefined
           }
           setCloseTree(null)
-          for (const row of removals) {
-            if (!row.review.tabs.length || row.review.tabs.some(tab =>
-              outcome.results?.get(tab.tabId)?.teardownState !== TabTeardownState.CONFIRMED,
-            )) {
-              showWarnToast(`Tabs closed. Worker cleanup is pending for ${row.review.checkoutPath}.`)
-              continue
-            }
-            try {
-              const result = await workerGit.removeGitWorktree(row.workerId, {
-                path: row.review.checkoutPath,
-                removalSelectionId: row.review.removalSelectionId,
-                force: false,
-                deleteBranch: false,
-              })
-              if (result.reviewedOutcome === ReviewedWorktreeRemovalOutcome.CONFIRMED)
-                showInfoToast(`Deleted worktree ${row.review.checkoutPath}. The branch is available.`)
-              else
-                showWarnToast(`${row.review.checkoutPath} · ${result.reviewedErrorHint || 'Worktree removal could not be confirmed.'}`)
-              if (result.cleanupWarning)
-                showWarnToast(result.cleanupWarning)
-            }
-            catch {
-              showWarnToast(`Tabs closed. Worktree removal could not be confirmed for ${row.review.checkoutPath}.`)
-            }
+          if (removals.length) {
+            showInfoToast(`Closed ${current.tabs.length} ${current.tabs.length === 1
+              ? 'tab'
+              : 'tabs'}.`)
+            await Promise.all(removals.map(row => removeReviewedWorktree(row, outcome.results!, outcome.isCurrent!)))
           }
           resolve(true)
           return undefined
@@ -727,80 +915,240 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     })
   }
 
-  function reviewedWorktreeTabs(seeds: readonly Tab[], reviewed?: readonly Tab[]) {
-    const state = getCRDTBridge()?.confirmedState?.() ?? getCRDTBridge()?.speculativeState()
-    if (!state)
-      return undefined
-    const topology = planTabClose(state, seeds.map(tab => tab.id), true)
-    const closing = topologyTabs(topology)
-    if (reviewed) {
-      const reviewedKeys = new Set(reviewed.map(tabKey))
-      if (closing.length !== reviewedKeys.size || closing.some(tab => !reviewedKeys.has(tabKey(tab)))) {
-        showWarnToast('The tabs affected by this checkout changed. Reopen the dialog to review them.')
-        return undefined
-      }
-    }
-    return { topology, closing }
-  }
+  type RefreshWorktreeReview = (review: WorktreeTabReview) => void
 
-  const closeWorktreeTabsKeeping = async (seeds: readonly Tab[], reviewed?: readonly Tab[]): Promise<boolean> => {
-    const plan = reviewedWorktreeTabs(seeds, reviewed)
-    if (!plan)
-      return false
-    const outcome = await commitTabTopology(plan.topology, plan.closing)
-    if (outcome.error) {
-      showWarnToast(outcome.error)
-      return false
-    }
-    showInfoToast('Tabs closed. Worktree kept on disk.')
-    return true
-  }
-
-  const closeReviewedWorktree = async (tabs: readonly Tab[], workerId: string, path: string, selectionId: string, reviewedTabs?: readonly Tab[]): Promise<boolean> => {
-    const plan = reviewedWorktreeTabs(tabs, reviewedTabs)
-    if (!plan)
-      return false
-    const { topology, closing } = plan
-    if (topology.ordinary.length > 0) {
-      const review = await inspectCheckoutSet(closing.filter(tab => tab.parentTabId !== undefined), false)
-      const checkout = review.checkouts.find(row => row.workerId === workerId && row.review.checkoutPath === path)
-      if (!checkout || checkout.review.disposition === TabCloseCheckoutDisposition.STILL_IN_USE
-        || checkout.review.disposition === TabCloseCheckoutDisposition.UNVERIFIED) {
-        showWarnToast('The Worker could not confirm the checkout and all of its tabs.')
-        return false
-      }
-      const outcome = await commitTabTopology(topology, closing)
-      if (outcome.error) {
-        showWarnToast(outcome.error)
-        return false
-      }
-      if (!checkout.review.tabs.length || checkout.review.tabs.some(tab =>
-        outcome.results?.get(tab.tabId)?.teardownState !== TabTeardownState.CONFIRMED,
-      )) {
-        showWarnToast(`Tabs closed. Worker cleanup is pending for ${path}.`)
-        return true
-      }
-    }
-    if (topology.ordinary.length === 0 && closing.length > 0) {
-      const outcome = await commitTabTopology(topology, closing)
-      if (outcome.error) {
-        showWarnToast(outcome.error)
-        return false
-      }
-    }
+  async function readWorktreeReview(workerId: string, path: string): Promise<WorktreeTabReview | undefined> {
+    const bridge = getCRDTBridge()
+    const account = closeState()?.userId
+    let liveTabs
     try {
-      const result = await workerGit.removeGitWorktree(workerId, { path, removalSelectionId: selectionId })
-      if (result.reviewedOutcome === ReviewedWorktreeRemovalOutcome.CONFIRMED)
-        showInfoToast(`Deleted worktree ${path}. The branch is available.`)
-      else
-        showWarnToast(`${path} · ${result.reviewedErrorHint || 'Worktree removal could not be confirmed.'}`)
-      if (result.cleanupWarning)
-        showWarnToast(result.cleanupWarning)
+      const response = await workerGit.inspectWorktreeRemoval(workerId, { path, includeLiveTabs: true })
+      liveTabs = response.liveTabs
     }
     catch {
-      showWarnToast(`Worktree removal could not be confirmed for ${path}.`)
+      showWarnToast('The Worker could not check the tabs for this checkout.')
+      return undefined
+    }
+    if (!bridge || getCRDTBridge() !== bridge || closeState()?.userId !== account)
+      return undefined
+    const fresh = await refreshCloseState([])
+    if (!fresh || getCRDTBridge() !== bridge || closeState()?.userId !== account) {
+      showWarnToast('The Hub could not check the tabs for this checkout.')
+      return undefined
+    }
+    const directTabIds: string[] = []
+    for (const tab of liveTabs) {
+      const record = fresh.tabs[tab.tabId]
+      if (!ordinaryTabRecord(record) || record.tabType !== tab.tabType || record.workerId?.value !== workerId
+        || !isPlacedTile(fresh, record.tileId?.value ?? '')) {
+        showWarnToast('The Hub could not match all Worker tabs for this checkout.')
+        return undefined
+      }
+      directTabIds.push(record.tabId)
+    }
+    directTabIds.sort()
+    const topology = planTabClose(fresh, directTabIds, true)
+    return {
+      topology,
+      tabs: topologyTabs(topology, fresh),
+      directTabIds,
+    }
+  }
+
+  async function refreshWorktreeReview(workerId: string, path: string, onRefresh?: RefreshWorktreeReview, previous?: WorktreeTabReview) {
+    const replacement = await readWorktreeReview(workerId, path) ?? previous
+    if (replacement)
+      onRefresh?.(replacement)
+  }
+
+  async function checkedWorktreeReview(workerId: string, path: string, reviewed: WorktreeTabReview | undefined, onRefresh?: RefreshWorktreeReview) {
+    if (!reviewed)
+      return undefined
+    const current = await readWorktreeReview(workerId, path)
+    if (!current)
+      return undefined
+    if (closeTopologyFingerprint(reviewed.topology) !== closeTopologyFingerprint(current.topology)
+      || JSON.stringify(reviewed.directTabIds) !== JSON.stringify(current.directTabIds)) {
+      onRefresh?.(current)
+      showWarnToast('The tabs affected by this checkout changed. Confirm the new review.')
+      return undefined
+    }
+    return current
+  }
+
+  const closeWorktreeTabsKeeping = async (workerId: string, path: string, reviewed?: WorktreeTabReview, onRefresh?: RefreshWorktreeReview): Promise<boolean> => {
+    const plan = await checkedWorktreeReview(workerId, path, reviewed, onRefresh)
+    if (!plan)
+      return false
+    const outcome = await commitTabTopology(plan.topology, plan.tabs)
+    if (outcome.status === 'stale')
+      await refreshWorktreeReview(workerId, path, onRefresh)
+    else if (outcome.error)
+      showWarnToast(outcome.error)
+    else
+      showInfoToast('Tabs closed. Worktree kept on disk.')
+    return outcome.status === 'committed'
+  }
+
+  const closeReviewedWorktree = async (workerId: string, path: string, selectionId: string, reviewed?: WorktreeTabReview, onRefresh?: RefreshWorktreeReview): Promise<boolean> => {
+    const bridge = getCRDTBridge()
+    const account = closeState()?.userId
+    const plan = await checkedWorktreeReview(workerId, path, reviewed, onRefresh)
+    if (!plan)
+      return false
+    const ordinaryIds = new Set(plan.topology.ordinary.map(tab => tab.tabId))
+    const checkoutSet = await inspectCheckoutSet(plan.tabs.filter(tab => ordinaryIds.has(tab.id)), false)
+    const checkout = checkoutSet.checkouts.find(row => row.workerId === workerId && row.review.checkoutPath === path)
+    if (checkout?.review.disposition === TabCloseCheckoutDisposition.STILL_IN_USE) {
+      await refreshWorktreeReview(workerId, path, onRefresh)
+      showWarnToast('The tabs affected by this checkout changed. Confirm the new review.')
+      return false
+    }
+    if (checkout?.review.disposition === TabCloseCheckoutDisposition.UNVERIFIED
+      || (!checkout && plan.directTabIds.length > 0)) {
+      showWarnToast('The Worker could not confirm the checkout and all of its tabs.')
+      return false
+    }
+    let blockedReason
+    try {
+      const proof = await workerGit.inspectWorktreeRemoval(workerId, { path, removalSelectionId: selectionId })
+      blockedReason = proof.blockedReason
+    }
+    catch {
+      showWarnToast('The Worker could not verify the reviewed checkout.')
+      return false
+    }
+    if (blockedReason) {
+      await refreshWorktreeReview(workerId, path, onRefresh, plan)
+      showWarnToast(blockedReason)
+      return false
+    }
+    if (getCRDTBridge() !== bridge || closeState()?.userId !== account)
+      return false
+    const outcome = await commitTabTopology(plan.topology, plan.tabs)
+    if (outcome.status === 'stale')
+      await refreshWorktreeReview(workerId, path, onRefresh)
+    else if (outcome.error)
+      showWarnToast(outcome.error)
+    if (outcome.status !== 'committed')
+      return false
+    if (plan.tabs.length) {
+      showInfoToast(`Closed ${plan.tabs.length} ${plan.tabs.length === 1
+        ? 'tab'
+        : 'tabs'}.`)
+    }
+    if (checkout) {
+      await removeReviewedWorktree({
+        ...checkout,
+        review: { ...checkout.review, removalSelectionId: selectionId },
+      }, outcome.results!, outcome.isCurrent!)
+    }
+    else if (outcome.isCurrent?.()) {
+      await removeCheckout(workerId, path, selectionId)
     }
     return true
+  }
+
+  async function workerMissing(workerId: string): Promise<boolean> {
+    try {
+      await workerClient.getWorker({ workerId })
+      return false
+    }
+    catch (error) {
+      return error instanceof ConnectError && error.code === Code.NotFound
+    }
+  }
+
+  function staleTabRecovery(state: UserCrdtState, tab: Tab) {
+    const record = state.tabs[tab.id]
+    if (!ordinaryTabRecord(record) || record.workerId?.value !== tab.workerId
+      || tabWorkspaces(state)(record.tileId?.value ?? '') !== tab.workspaceId) {
+      return undefined
+    }
+    return {
+      record,
+      children: directOrdinaryChildren(state, tab.id),
+    }
+  }
+
+  async function reviewLostWorkerTab(tab: Tab): Promise<boolean> {
+    if (closeTreeInFlight)
+      return false
+    closeTreeInFlight = true
+    try {
+      const initial = await refreshCloseState([tab.workspaceId])
+      const first = initial && staleTabRecovery(initial, tab)
+      if (!first || !initial)
+        return false
+      let reviewed = first
+      const edgeSignature = (records: TabRecord[]) => records.map(record => JSON.stringify([
+        record.tabId,
+        record.tabType,
+        record.parentTabId?.value,
+        record.parentTabId?.hlc && toJsonString(HLCSchema, record.parentTabId.hlc),
+      ])).sort().join('\n')
+      const reviewOf = (state: UserCrdtState, recovery: typeof first): CloseTabTreeReview => ({
+        tabs: [tab],
+        busy: [],
+        checkouts: [],
+        isLostWorkerRecovery: true,
+        hints: [
+          'The tab’s Worker is unavailable. Remove this tab from the workspace layout.',
+          ...topologyTabs({ ordinary: recovery.children, native: [], plans: [] }, state)
+            .map(child => `${tabDisplayLabel(child)} will move to the top level.`),
+        ],
+      })
+      return await new Promise<boolean>((resolve) => {
+        const finish = (removed: boolean) => {
+          setCloseTree(null)
+          resolve(removed)
+        }
+        setCloseTree({
+          review: reviewOf(initial, reviewed),
+          cancel: () => finish(false),
+          push: async () => 'This recovery has no checkout actions.',
+          confirm: async () => {
+            const bridge = getCRDTBridge()
+            const state = await refreshCloseState([tab.workspaceId])
+            const current = state && staleTabRecovery(state, tab)
+            if (!bridge?.commit || !state || !current || getCRDTBridge() !== bridge)
+              return 'The Hub could not confirm the stale tab and its direct children.'
+            if (edgeSignature([reviewed.record, ...reviewed.children]) !== edgeSignature([current.record, ...current.children])) {
+              reviewed = current
+              setCloseTree(previous => previous && ({
+                ...previous,
+                review: reviewOf(state, current),
+              }))
+              return 'The tab or its direct children changed. Confirm the new review.'
+            }
+            const ctx = ctxFromBridge(bridge)
+            const batch = newBatch([
+              ...current.children.map(child => setTabParent(ctx, child.tabType, child.tabId, '')),
+              tombstoneTab(ctx, current.record.tabType, current.record.tabId),
+            ])
+            const result = await bridge.commit(batch)
+            if (getCRDTBridge() !== bridge || closeState()?.userId !== state.userId) {
+              finish(false)
+              return undefined
+            }
+            if (result.kind !== 'committed') {
+              return result.kind === 'rejected'
+                ? `The Hub refused this layout recovery. ${rejectionLabel(result.rejection.reason)}`
+                : 'The Hub could not confirm the layout recovery. Check the current workspace tabs.'
+            }
+            if (tab.type === TabType.AGENT)
+              agentOps.retireAgentTabLocally(tab.id)
+            if (tab.tileId)
+              removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tab.tileId, tab.workspaceId)
+            finish(true)
+            return undefined
+          },
+        })
+      })
+    }
+    finally {
+      closeTreeInFlight = false
+    }
   }
 
   const handleTabClose = async (tab: Tab, closeOpts?: { skipBusyConfirm?: boolean }): Promise<boolean> => {
@@ -811,8 +1159,10 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     const topology = state
       ? planTabClose(state, [tab.id], true)
       : undefined
+    if (topology?.ordinary.length && tab.workerId && opts.workerOnlineState(tab.workerId) !== true && await workerMissing(tab.workerId))
+      return reviewLostWorkerTab(tab)
     if (topology && topology.ordinary.length > 1)
-      return await closeTabTree([tab])
+      return closeTabTree([tab])
     const key = tabKey(tab)
     if (closingTabKeys().has(key))
       return false
@@ -934,6 +1284,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       // same way, get caught, and just toast. The CRDT tombstone still runs
       // and removes the row; the worker's orphan reconciler stops the process
       // when it next learns the tab is gone.
+      if (topology?.ordinary.length && tab.workerId && opts.workerOnlineState(tab.workerId) === true && await workerMissing(tab.workerId))
+        return reviewLostWorkerTab(tab)
       showInfoToast('Worker is unreachable; removing the tab without closing it.')
       // A REMOVE cannot be honoured with nothing to run `git worktree remove`,
       // so report the downgrade and pin KEEP. Both statements are guards: the
@@ -959,12 +1311,20 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
           : []
       })
       const outcome = await commitTabTopology(topology, [tab, ...accompanying], undefined, worktreeAction)
+      if (outcome.status === 'stale') {
+        const fresh = await refreshCloseState([tab.workspaceId])
+        if (!fresh) {
+          showWarnToast('The Hub could not check the current tab set. Try closing the tab again.')
+          return false
+        }
+        return closeTabTree([tab], undefined, true, fresh)
+      }
       if (outcome.error) {
         showWarnToast(outcome.error)
       }
       else if (worktreeAction === WorktreeAction.REMOVE) {
         const message = worktreeRemovalToast(summarizeWorktreeCloses([
-          outcome.results?.get(tab.id),
+          await outcome.results?.get(tab.id),
         ]), trackedAtInspect)
         if (message)
           showInfoToast(message)
@@ -1017,10 +1377,39 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     label: string
     artifactViewMode?: ArtifactViewMode | undefined
     fileOpenSource?: FileOpenSource
+    explicitFile?: PayloadTabCreation['explicitFile']
+    observer?: FileOpenObserver | undefined
     presentation?: MessageInitShape<typeof TabPresentationSchema>
     origin?: { workspaceId: string, tileId: string }
   }) => {
     const workspaceId = open.origin?.workspaceId ?? open.workspaceId ?? getActiveWorkspaceId() ?? ''
+    const attemptState = { artifactViewMode: open.artifactViewMode }
+    const register = () => opts.creation.registerPayload({
+      workspaceId,
+      workerId: open.workerId,
+      parentTabId: open.parentTabId,
+      retryKey: 'payload-open',
+      request: { payload: open.payload },
+      ...(open.origin
+        ? { tileId: open.origin.tileId }
+        : {}),
+      ...(open.fileOpenSource === undefined
+        ? {}
+        : { fileOpenSource: open.fileOpenSource }),
+      ...(open.presentation === undefined
+        ? {}
+        : { presentation: open.presentation }),
+      explicitFile: open.explicitFile,
+      onError: error => showWarnToast(open.label, error),
+      onCommitted: (publication, isCurrent) => {
+        if (isCurrent() && publication.tab?.tabId && attemptState.artifactViewMode !== undefined)
+          opts.metadata.patch(publication.tab.tabId, { artifactViewMode: attemptState.artifactViewMode })
+      },
+      ...open.observer,
+    })
+    if (open.explicitFile)
+      return register()
+
     const key = JSON.stringify([
       workspaceId,
       open.workerId,
@@ -1036,30 +1425,15 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         pending.attempt.artifactViewMode = open.artifactViewMode
       return pending.completion
     }
-    const attempt = { artifactViewMode: open.artifactViewMode }
-    const completion = opts.creation.registerPayload({
-      workspaceId,
-      workerId: open.workerId,
-      parentTabId: open.parentTabId,
-      retryKey: 'payload-open',
-      request: { payload: open.payload },
-      ...(open.origin
-        ? { tileId: open.origin.tileId }
-        : {}),
-      ...(open.fileOpenSource === undefined
-        ? {}
-        : { fileOpenSource: open.fileOpenSource }),
-      ...(open.presentation === undefined
-        ? {}
-        : { presentation: open.presentation }),
-      onError: error => showWarnToast(open.label, error),
-      onCommitted: (publication, isCurrent) => {
-        if (isCurrent() && publication.tab?.tabId && attempt.artifactViewMode !== undefined)
-          opts.metadata.patch(publication.tab.tabId, { artifactViewMode: attempt.artifactViewMode })
-      },
-    }).finally(() => pendingPayloadOpens.delete(key))
-    pendingPayloadOpens.set(key, { attempt, completion })
-    return completion
+    const entry = {
+      attempt: attemptState,
+      completion: register().finally(() => {
+        if (pendingPayloadOpens.get(key) === entry)
+          pendingPayloadOpens.delete(key)
+      }),
+    }
+    pendingPayloadOpens.set(key, entry)
+    return entry.completion
   }
 
   const findArtifactViewer = (address: ArtifactAddress, workerId: string, workspaceId: string) => {
@@ -1096,6 +1470,23 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     })
   }
 
+  const normalizedFilePath = (path: string) => {
+    const flavor = detectFlavor(path)
+    const cleaned = cleanPath(path, flavor)
+    return flavor === 'win32'
+      ? cleaned.toLowerCase()
+      : cleaned
+  }
+  function selectOpenFile(tab: FileTab, observer?: FileOpenObserver) {
+    selection.setActive(tab)
+    // Focus its tile as well as selecting the tab so file navigation follows
+    // the same route as a new File publication.
+    if (tab.tileId)
+      focusTile(layoutStore, floatingWindowStore, tab.tileId, tab.workspaceId)
+    observer?.onObserved?.()
+    return true
+  }
+
   const handleFileOpen = (
     path: string,
     openSource?: FileOpenSource,
@@ -1105,10 +1496,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
      * the agent's own, because the file it names lives on that agent's machine.
      */
     at?: { workerId: string, workingDir: string, parentTabId?: string | undefined, workspaceId?: string | undefined },
+    observer?: FileOpenObserver,
   ) => {
     const ctx = at ?? getCurrentTabContext()
     if (!ctx.workerId)
-      return
+      return Promise.resolve(false)
 
     // Determine initial view mode based on open source.
     let fileViewMode: FileTab['fileViewMode'] = 'working'
@@ -1122,29 +1514,13 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       fileDiffBase = 'head-vs-working'
     }
 
-    const existingTab = view.forWorkspace(at?.workspaceId ?? getActiveWorkspaceId() ?? '').find(
-      t => t.type === TabType.FILE && t.filePath === path && t.workerId === ctx.workerId
-        && (!at?.parentTabId || (t.parentTabId === at.parentTabId && t.workingDir === ctx.workingDir
-          && t.fileViewMode === fileViewMode && t.fileDiffBase === fileDiffBase)),
-    )
-    if (existingTab) {
-      selection.setActive(existingTab)
-      // Focus follows, for the same reason `handleTabSelect` does it: without
-      // it, the editor pane, `getCurrentTabContext` and the git-status gate all
-      // keep answering for the FOCUSED tile's tab while the file the user just
-      // clicked merely fronts in some other tile's strip. It also makes the two
-      // branches of this function agree. Creation completion also selects the
-      // canonical tab and focuses its tile.
-      if (existingTab.tileId)
-        focusTile(layoutStore, floatingWindowStore, existingTab.tileId, existingTab.workspaceId)
-      return
-    }
-
-    persistPayloadTab({
+    const workspaceId = at?.workspaceId ?? getActiveWorkspaceId() ?? ''
+    const parentTabId = at?.parentTabId
+    const open = {
       key: path,
       workerId: ctx.workerId,
-      parentTabId: at?.parentTabId,
-      workspaceId: at?.workspaceId,
+      parentTabId,
+      workspaceId,
       payload: fileTabPayload(path, ctx.workingDir),
       label: 'Cannot open the file',
       ...(openSource === undefined
@@ -1156,7 +1532,85 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
           ? {}
           : { fileDiffBase }),
       },
-    })
+      observer,
+    }
+
+    if (!observer && parentTabId === undefined) {
+      const existingTab = view.forWorkspace(workspaceId).find(
+        (tab): tab is FileTab => tab.type === TabType.FILE && tab.filePath === path && tab.workerId === ctx.workerId,
+      )
+      return existingTab
+        ? Promise.resolve(selectOpenFile(existingTab))
+        : persistPayloadTab(open)
+    }
+
+    const initialView = observer?.viewIdentity?.()
+    const account = getCRDTBridge()?.speculativeState()?.userId
+    const isCurrent = () => account === getCRDTBridge()?.speculativeState()?.userId
+      && observer?.viewIdentity?.() === initialView
+    const filePath = normalizedFilePath(path)
+    const workingDir = normalizedFilePath(ctx.workingDir)
+    const matchesFile = (tab: Tab): tab is FileTab => tab.type === TabType.FILE
+      && tab.workerId === ctx.workerId && (tab.parentTabId ?? '') === (parentTabId ?? '')
+      && (tab.initialFileViewMode ?? 'working') === fileViewMode
+      && tab.initialFileDiffBase === fileDiffBase
+      && Boolean(tab.filePath) && normalizedFilePath(tab.filePath ?? '') === filePath
+
+    const openExplicitFile = async () => {
+      try {
+        const checkoutRoot = await readFileCheckoutRoot(ctx.workerId, ctx.workingDir)
+        if (!isCurrent())
+          return false
+        const checkoutKey = normalizedFilePath(checkoutRoot || ctx.workingDir)
+        const existing = view.forWorkspace(workspaceId).filter(matchesFile)
+        const unresolved = new Map<string, Promise<string>>()
+        for (const tab of existing) {
+          const directory = tab.workingDir ?? ''
+          const key = normalizedFilePath(directory)
+          if (!directory || key === workingDir || opts.metadata.get(tab.id)?.fileCheckoutRoot !== undefined || unresolved.has(key))
+            continue
+          unresolved.set(key, readFileCheckoutRoot(ctx.workerId, directory))
+        }
+        const roots = new Map(await Promise.all(
+          Array.from(unresolved, async ([path, result]) => [path, await result] as const),
+        ))
+        if (!isCurrent())
+          return false
+        return persistPayloadTab({
+          ...open,
+          explicitFile: {
+            checkoutRoot,
+            requestKey: JSON.stringify([checkoutKey, filePath]),
+            reuseExisting: () => {
+              const existingTab = view.forWorkspace(workspaceId).find((tab): tab is FileTab => {
+                if (!matchesFile(tab) || !tab.workingDir)
+                  return false
+                const directory = normalizedFilePath(tab.workingDir)
+                const root = directory === workingDir
+                  ? checkoutRoot
+                  : opts.metadata.get(tab.id)?.fileCheckoutRoot ?? roots.get(directory)
+                if (root === undefined)
+                  return false
+                return normalizedFilePath(root || tab.workingDir) === checkoutKey
+              })
+              return existingTab
+                ? selectOpenFile(existingTab, observer)
+                : false
+            },
+          },
+        })
+      }
+      catch (error) {
+        if (isCurrent()) {
+          if (observer)
+            observer.onError(error)
+          else
+            showWarnToast(open.label, error)
+        }
+        return false
+      }
+    }
+    return openExplicitFile()
   }
 
   /**
@@ -1200,7 +1654,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       return
     }
 
-    persistPayloadTab({
+    void persistPayloadTab({
       key: JSON.stringify([
         image.agentId,
         String(image.seq),
@@ -1252,7 +1706,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     // flashed and vanished with no message. The transcript's own copy is the
     // better answer there: a smaller picture beats no picture.
     if (image.filePath && isAbsolute(image.filePath)) {
-      handleFileOpen(image.filePath, undefined, at)
+      void handleFileOpen(image.filePath, undefined, at)
       return
     }
     handleImageOpen({
@@ -1270,7 +1724,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     closeTree,
     closeTabTree,
     closeReviewedWorktree,
-    affectedWorktreeTabs,
+    captureWorktreeTabReview,
     handleTabSelect,
     handleTabClose,
     closeTabWithAction,

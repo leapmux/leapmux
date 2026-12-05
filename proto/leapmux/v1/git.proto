@@ -124,6 +124,7 @@ message GetGitInfoResponse {
   string error_hint = 9;
   string attached_branch = 10; // Actual attached local branch; empty when detached.
   string main_worktree_root = 11; // Empty when no main checkout is verified.
+  string checkout_root = 12; // Top level of the checkout that contains the queried path.
 }
 
 // GetGitWorkingTreeState reads the working tree of path with git status
@@ -302,6 +303,7 @@ message TabCloseCheckoutReview {
   string error_hint = 10;
   TabCloseCheckoutDisposition disposition = 11;
   TabCloseReviewedPush reviewed_push = 12;
+  string reviewed_push_unavailable_reason = 13;
 }
 
 message TabCloseReviewedPush {
@@ -506,40 +508,22 @@ message InspectBranchDeletionResponse {
   string removal_selection_id = 9;
 }
 
-// InspectWorktreeRemoval asks whether `git worktree remove` can run
-// against a working tree, BEFORE the caller closes the tabs that hold
-// it.
-//
-// DeleteBranchDialog hands the removal off and closes at once. The
-// removal stops each agent subprocess and deletes the whole directory,
-// which takes seconds, and the dialog has nothing left to decide. That
-// trade needs this probe, because a dialog that closed first has no
-// surface left to report a refusal.
-//
-// So this reports ONLY the refusals that the close cannot change: a
-// lock, a main working tree, or a path git no longer lists. Every other
-// outcome stays a toast that the close raises when it lands.
+// InspectWorktreeRemoval checks a checkout before tabs close. With a removal
+// selection it revalidates the reviewed checkout. The live-tab inventory
+// request returns the references needed to build the canonical close set.
 message InspectWorktreeRemovalRequest {
   string path = 1;             // working tree to remove (the branch group's toplevel)
   string removal_selection_id = 2;
+  // Read only the typed live references to this checkout. Omit the removal selection.
+  bool include_live_tabs = 3;
 }
 
 message InspectWorktreeRemovalResponse {
-  // The user-facing sentence that states why `git worktree remove` is
-  // refused, or empty when nothing refuses it. ONE field, not a bool
-  // plus a string: two fields can disagree, and the caller reads exactly
-  // this one both to decide and to render.
-  //
-  // Empty does NOT promise that the removal succeeds. It states that no
-  // KNOWN refusal applies. A git failure the probe cannot predict (a
-  // permission error, a file another process holds open) still surfaces
-  // through the close's own outcome report.
-  //
-  // An RPC ERROR is not a refusal either. The worker fails the call when
-  // its probe cannot answer, and every caller must fail open on that:
-  // a block the worker cannot confirm refuses a removal the user can
-  // have.
+  // Why the Worker refuses removal, or empty if it found no reason to refuse.
+  // The final removal checks the checkout and its live references again.
   string blocked_reason = 1;
+  // Direct references on this Worker. Resolve canonical placement and descendants separately.
+  repeated TabIdent live_tabs = 2;
 }
 
 // InspectBranchChange bundles path info and branches for ChangeBranchDialog.

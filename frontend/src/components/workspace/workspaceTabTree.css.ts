@@ -50,6 +50,15 @@ export const tabLabel = style([
   },
 ])
 
+export const nestedCheckout = style([
+  clippedText,
+  {
+    flex: '0 1 auto',
+    color: 'var(--muted-foreground)',
+    fontSize: 'var(--text-8)',
+  },
+])
+
 export const leafActions = style({
   minWidth: 0,
 })

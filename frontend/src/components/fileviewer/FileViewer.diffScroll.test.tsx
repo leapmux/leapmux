@@ -74,6 +74,32 @@ function diffTypeOf(scroller: HTMLElement): string | null {
 }
 
 describe('FileViewer diff mode', () => {
+  it('keeps the selected staged diff while the file has no status entry', async () => {
+    const onFileViewModeChange = vi.fn()
+    const bytes = new TextEncoder().encode('unchanged content')
+    readGitFileImpl.mockResolvedValue({
+      exists: true,
+      content: bytes,
+      totalSize: BigInt(bytes.length),
+    })
+    render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/clean.txt"
+        fileViewMode="unified-diff"
+        fileDiffBase="head-vs-staged"
+        onFileViewModeChange={onFileViewModeChange}
+      />
+    ))
+
+    await waitFor(() => expect(readGitFileImpl.mock.calls.map(([, request]) => request.ref)).toEqual([
+      GitFileRef.HEAD,
+      GitFileRef.STAGED,
+    ]))
+    expect(screen.getByRole('button', { name: 'Unified' })).toBeVisible()
+    expect(onFileViewModeChange).not.toHaveBeenCalled()
+  })
+
   it('keeps the scroll position when the diff of another consumer arrives', async () => {
     const hold = holdWorkerReplies('components/chat/diff/diffWorker.ts')
     const posted = recordWorkerRequests('components/chat/diff/diffWorker.ts')

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/leapmux/leapmux/internal/util/userid"
 
@@ -153,17 +152,6 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 		return
 	}
 
-	releaseWorktree, admissionErr := svc.worktreeLifecycle.admit(plan.PlannedWorkingDir)
-	if admissionErr != nil {
-		if op == nil {
-			svc.TerminalStartup.abandon(startupHandle)
-		}
-		sendFailedPrecondition(sender, admissionErr.Error())
-		return
-	}
-	releaseWorktree = sync.OnceFunc(releaseWorktree)
-	defer releaseWorktree()
-
 	// Persist the initial terminal record using the planned working
 	// dir, so tab sync and post-refresh reads see the eventual path
 	// even before git-mode execution creates the worktree.
@@ -210,6 +198,15 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 			return
 		}
 	} else {
+		releaseWorktree, admissionErr := svc.worktreeLifecycle.admit(plan.PlannedWorkingDir)
+		if admissionErr != nil {
+			if op == nil {
+				svc.TerminalStartup.abandon(startupHandle)
+			}
+			sendFailedPrecondition(sender, admissionErr.Error())
+			return
+		}
+
 		params := db.UpsertTerminalParams{
 			ID:            terminalID,
 			WorkingDir:    plan.PlannedWorkingDir,
@@ -226,6 +223,7 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 		} else {
 			intent, intentErr := svc.prepareCreationStartup(ctx, plan)
 			if intentErr != nil {
+				releaseWorktree()
 				sendFailedPrecondition(sender, intentErr.Error())
 				return
 			}
@@ -234,6 +232,7 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 				return q.CreateTerminal(ctx, db.CreateTerminalParams(params))
 			})
 		}
+		releaseWorktree()
 		if persistErr != nil {
 			if op == nil {
 				svc.TerminalStartup.abandon(startupHandle)
@@ -255,7 +254,6 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 	// isn't known yet; phase 1 re-broadcasts with the real value.
 	svc.announceTerminalStarting(terminalID, shell)
 
-	releaseWorktree()
 	svc.finishTerminalCreation(op, caller, sender, runtime, startupCtx, startupHandle, isQuake)
 }
 
@@ -504,15 +502,9 @@ func (svc *Service) registerQuakeTerminal(
 			return startupCtx, startupHandle, true
 		}
 		svc.TerminalStartup.abandon(startupHandle)
-		if svc.quakeShellIsLive(existing.ID) {
-			sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{
-				TerminalId: existing.ID,
-				Title:      existing.Title,
-				Adopted:    true,
-			})
+		if svc.adoptQuakeGeneration(sender, existing) {
 			return nil, nil, false
 		}
-		svc.closeQuakeTerminal(existing.ID)
 	}
 	if svc.adoptExistingQuakeTerminal(sender, candidate.WorkingDir) {
 		return nil, nil, false

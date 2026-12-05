@@ -16,7 +16,7 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { TodoItem } from '~/models/todo'
-import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
+import type { BackgroundTaskDisplayItem, BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { GoalSurface } from '~/stores/chatGoal'
 import type { createRepoGitStore, GitFilterTab } from '~/stores/repoGit.store'
 import type { createSectionStore } from '~/stores/section.store'
@@ -131,9 +131,10 @@ export interface SectionDefContext {
 
   // Background tasks section
   showBackgroundTasks: boolean
-  activeBackgroundTasks: BackgroundTaskItem[]
+  activeBackgroundTasks: BackgroundTaskDisplayItem[]
   /** The worker could not answer for this root's registry. */
   activeBackgroundTasksFailed: boolean
+  onOpenChildTab?: ((tabId: string) => void) | undefined
   onOpenBackgroundTask: ((item: BackgroundTaskItem) => void) | undefined
 
   // Workers section
@@ -474,6 +475,9 @@ export function buildSectionDef(
           variant="sidebar"
           tasks={ctx.activeBackgroundTasks}
           loadFailed={ctx.activeBackgroundTasksFailed}
+          {...(ctx.onOpenChildTab !== undefined
+            ? { onOpenChildTab: ctx.onOpenChildTab }
+            : {})}
           {...(ctx.onOpenBackgroundTask !== undefined
             ? { onOpenSubagent: ctx.onOpenBackgroundTask }
             : {})}

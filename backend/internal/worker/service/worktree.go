@@ -680,6 +680,10 @@ func (svc *Service) executeUseWorktree(ctx context.Context, plan gitModePlan) (g
 		if tracked.DeletedAt.Valid || !pathutil.SamePath(tracked.WorktreePath, plan.WorktreePath) || !pathutil.SamePath(tracked.RepoGitDir, plan.RepoGitDir) {
 			return errSelectedWorktreeChanged
 		}
+		tracked, err = verifyTrackedWorktree(ctx, svc.Queries, tracked, info.TopLevel, info.CommonDir, info.BranchName)
+		if err != nil {
+			return err
+		}
 		result = gitModeResult{WorkingDir: plan.WorktreePath, WorktreeID: tracked.ID, RepoRoot: tracked.RepoRoot, RepoGitDir: tracked.RepoGitDir}
 		return nil
 	})
@@ -848,6 +852,10 @@ func (svc *Service) attachWorktreeIfPresent(ctx context.Context, result *gitMode
 		if err != nil {
 			return err
 		}
+		wt, err = verifyTrackedWorktree(ctx, svc.Queries, wt, info.TopLevel, info.CommonDir, info.BranchName)
+		if err != nil {
+			return err
+		}
 		result.WorktreeID = wt.ID
 		return nil
 	}
@@ -932,7 +940,7 @@ func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath,
 	}
 	existing, err := svc.Queries.GetWorktreeByPath(ctx, canonicalPath)
 	if err == nil {
-		existing, err := svc.verifyTrackedWorktree(ctx, existing, canonicalPath, repoGitDir, branchName)
+		existing, err := verifyTrackedWorktree(ctx, svc.Queries, existing, canonicalPath, repoGitDir, branchName)
 		if err != nil {
 			return "", err
 		}
@@ -969,7 +977,7 @@ func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, rep
 	if err != nil {
 		return db.Worktree{}, err
 	}
-	stored, err = svc.verifyTrackedWorktree(ctx, stored, canonicalPath, repoGitDir, branchName)
+	stored, err = verifyTrackedWorktree(ctx, svc.Queries, stored, canonicalPath, repoGitDir, branchName)
 	if err != nil {
 		return db.Worktree{}, err
 	}
@@ -979,7 +987,7 @@ func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, rep
 
 var errTrackedWorktreeRepository = errors.New("the tracking row belongs to a different Git repository")
 
-func (svc *Service) verifyTrackedWorktree(ctx context.Context, row db.Worktree, checkout, commonDir, branch string) (db.Worktree, error) {
+func verifyTrackedWorktree(ctx context.Context, q *db.Queries, row db.Worktree, checkout, commonDir, branch string) (db.Worktree, error) {
 	if !pathutil.SamePath(row.RepoGitDir, commonDir) || !pathutil.SamePath(row.WorktreePath, checkout) {
 		return db.Worktree{}, errTrackedWorktreeRepository
 	}
@@ -990,7 +998,7 @@ func (svc *Service) verifyTrackedWorktree(ctx context.Context, row db.Worktree, 
 	if err != nil || !pathutil.SamePath(info.CommonDir, commonDir) || info.BranchName != branch {
 		return db.Worktree{}, errors.New("the checkout changed before the Worker could verify its branch")
 	}
-	if err := svc.Queries.UpdateWorktreeBranchName(ctx, db.UpdateWorktreeBranchNameParams{ID: row.ID, BranchName: branch}); err != nil {
+	if err := q.UpdateWorktreeBranchName(ctx, db.UpdateWorktreeBranchNameParams{ID: row.ID, BranchName: branch}); err != nil {
 		return db.Worktree{}, err
 	}
 	row.BranchName = branch

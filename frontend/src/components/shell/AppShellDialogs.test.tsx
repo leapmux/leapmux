@@ -175,6 +175,8 @@ function renderDialogs(
     acceptsEarlyMetadata: () => false,
     openAgent: vi.fn(async () => true),
     openTerminal: vi.fn(async () => true),
+    retryFileOpen: vi.fn(async () => true),
+    hasUnresolvedFileOpen: () => false,
     registerPayload: vi.fn(async () => true),
     openWorkspace: vi.fn(async () => true),
   }
@@ -407,8 +409,7 @@ describe('AppShellDialogs branch dialogs', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 
-    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledWith(tabs, 'w1', '/wt', 'reviewed-worktree', undefined))
-    expect(closeReviewedWorktree.mock.calls[0]?.[0]).toBe(tabs)
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledWith('w1', '/wt', 'reviewed-worktree', undefined, expect.any(Function)))
     // The worktree path removes the tabs outright. There is no branch to
     // stamp, so the dialog must not tell the parent that a branch changed.
     await waitFor(() => expect(dialogs.deleteBranch.value()).toBeNull())

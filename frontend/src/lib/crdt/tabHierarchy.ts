@@ -6,9 +6,17 @@ import { create } from '@bufbuild/protobuf'
 import { StructuralTabClosePlanSchema, TabClosePlanSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { hlcIsZero } from './hlc'
 import { newBatch, setTabParent, tombstoneTab } from './ops'
+import { isPlacedTile } from './project'
 
 export function ordinaryTabRecord(tab: TabRecord | undefined): tab is TabRecord {
   return Boolean(tab?.parentTabId && !tab.nativeRootAgentId && hlcIsZero(tab.tombstoneAt))
+}
+
+export function canNotifyOnTabCompletion(state: UserCrdtState | null | undefined, agentId: string): boolean {
+  if (!state)
+    return false
+  const tab = state.tabs[agentId]
+  return ordinaryTabRecord(tab) && tab.parentTabId?.value === '' && isPlacedTile(state, tab.tileId?.value ?? '')
 }
 
 export function tabWorkspaces(state: Pick<UserCrdtState, 'workspaces' | 'floatingWindows' | 'nodes'>): (tileId: string) => string | undefined {
@@ -156,11 +164,19 @@ export function guardedTabCloseBatch(
   layoutOps: ReturnType<typeof tombstoneTab>[],
   structures: MessageInitShape<typeof StructuralTabClosePlanSchema>[] = [],
 ) {
-  const ops = [
+  const closedTabs = [
     ...topology.ordinary,
     ...topology.native,
-  ].map(tab => tombstoneTab(ctx, tab.tabType, tab.tabId))
-  ops.push(...layoutOps.filter(op => op.body.case !== 'tombstoneTab'))
+  ]
+  const closedIds = new Set(closedTabs.map(tab => tab.tabId))
+  const ops = closedTabs.map(tab => tombstoneTab(ctx, tab.tabType, tab.tabId))
+  // Inverse splits migrate the sibling tile's tabs. The expanded close set
+  // can include some of those tabs, and only surviving tabs need new placement.
+  ops.push(...layoutOps.filter(({ body }) => {
+    if (body.case === 'tombstoneTab')
+      return false
+    return body.case !== 'setTabRegister' || !closedIds.has(body.value.tab?.tabId ?? '')
+  }))
   const batch = newBatch(ops)
   batch.tabClosePlans = topology.plans
   batch.structuralTabClosePlans = structures.map(structure => create(StructuralTabClosePlanSchema, structure))

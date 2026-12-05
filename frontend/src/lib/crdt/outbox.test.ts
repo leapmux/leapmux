@@ -1,8 +1,9 @@
 import { create } from '@bufbuild/protobuf'
 import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { HLCSchema, UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { CrdtOpSchema, OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { flushStorageWrites, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { loadCrdtOutbox, outboxBatchIsStale, storeCrdtOutbox } from './outbox'
 
@@ -65,6 +66,75 @@ describe('CRDT outbox', () => {
     expect(outboxBatchIsStale(xBatch(10n), state, 7n)).toBe(true)
     expect(outboxBatchIsStale(xBatch(12n), state, 7n)).toBe(false)
   })
+
+  it.each([
+    { parent: 'parent', move: false },
+    { parent: '', move: true },
+  ])(
+    'restores a parent write with optional move $move and drops it as a unit when superseded',
+    async ({ parent, move }) => {
+      const batch = create(OpBatchSchema, {
+        batchId: 'offline-parenting',
+        epoch: 7n,
+        ops: [
+          {
+            opId: 'set-parent',
+            clientHlc: hlc(10n),
+            body: {
+              case: 'setTabRegister',
+              value: {
+                tab: { tabId: 'child', tabType: TabType.AGENT },
+                field: { case: 'parentTabId', value: parent },
+              },
+            },
+          },
+        ],
+      })
+      if (move) {
+        batch.ops.push(create(CrdtOpSchema, {
+          opId: 'move-child',
+          clientHlc: hlc(10n),
+          body: {
+            case: 'setTabRegister',
+            value: {
+              tab: { tabId: 'child', tabType: TabType.AGENT },
+              field: { case: 'tileId', value: 'destination' },
+            },
+          },
+        }))
+      }
+      const state = create(UserCrdtStateSchema, {
+        currentEpoch: 8n,
+        tabs: {
+          child: {
+            tabId: 'child',
+            tabType: TabType.AGENT,
+            tileId: {
+              value: 'source',
+              hlc: hlc(8n),
+            },
+            parentTabId: {
+              value: 'earlier-parent',
+              hlc: hlc(9n),
+            },
+          },
+        },
+      })
+      expect(await storeCrdtOutbox([batch]).durable).toBe(true)
+      const retained = await loadCrdtOutbox()
+      expect(retained.filter(candidate => !outboxBatchIsStale(candidate, state, 8n))).toEqual([batch])
+
+      const child = state.tabs.child!
+      child.parentTabId = {
+        ...child.parentTabId!,
+        value: 'newer-parent',
+        hlc: create(HLCSchema, hlc(11n)),
+      }
+      const superseded = await loadCrdtOutbox()
+      expect(superseded.filter(candidate => !outboxBatchIsStale(candidate, state, 8n))).toEqual([])
+      expect(superseded).toEqual([batch])
+    },
+  )
 
   it('accepts the previous epoch and drops an older server epoch', () => {
     const state = create(UserCrdtStateSchema)

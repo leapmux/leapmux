@@ -69,16 +69,32 @@ func (s *reviewedPushSelections) read(selectionID string, owner userid.UserID, d
 }
 
 func (svc *Service) prepareReviewedPush(ctx context.Context, owner userid.UserID, workingDir string, info *gitPathInfo) (*leapmuxv1.TabCloseReviewedPush, error) {
-	selection, err := svc.reviewPushTarget(ctx, owner, workingDir, info)
+	actual, err := queryGitPathInfo(ctx, workingDir)
+	if err != nil || !pathutil.SamePath(actual.TopLevel, info.TopLevel) ||
+		!pathutil.SamePath(actual.CommonDir, info.CommonDir) || actual.BranchName != info.BranchName || actual.HeadSHA != info.HeadSHA {
+		return nil, errors.New("the live tab no longer uses the reviewed checkout")
+	}
+	selection, err := svc.reviewPushTarget(ctx, owner, workingDir, actual)
 	if err != nil {
 		return nil, err
+	}
+	runPath, _, _, err := svc.prepareVerifiedPushTransport(ctx, selection)
+	if runPath != "" {
+		defer func() { _ = os.RemoveAll(runPath) }()
+	}
+	if err != nil {
+		return nil, err
+	}
+	endpoint, err := url.Parse(selection.remote)
+	if err != nil {
+		return nil, errors.New("the Worker could not verify the destination label")
 	}
 	now := svc.Clock.Now()
 	selection.expiresAt = now.Add(checkoutSelectionLifetime)
 	token := svc.reviewedPushSelections.put(selection, now)
 	return &leapmuxv1.TabCloseReviewedPush{
 		SelectionId: token, WorkingDir: workingDir, SourceRef: selection.sourceRef,
-		SourceCommit: selection.commit, DestinationRef: selection.destRef, DestinationLabel: selection.remote,
+		SourceCommit: selection.commit, DestinationRef: selection.destRef, DestinationLabel: "origin (" + endpoint.Host + ")",
 	}, nil
 }
 
@@ -89,7 +105,7 @@ func (svc *Service) reviewPushTarget(ctx context.Context, owner userid.UserID, w
 	if err := reviewedPushHookAbsent(ctx, info.TopLevel); err != nil {
 		return reviewedPushSelection{}, err
 	}
-	routing, err := readGitConfigRegexp(ctx, info.TopLevel, "(^http\\..*\\.(proxy|curloptresolve|sslcainfo|sslcapath|sslverify)$|^http\\.(proxy|curloptresolve|sslcainfo|sslcapath|sslverify)$|^remote\\.origin\\.proxy$)")
+	routing, err := readGitConfigRegexp(ctx, info.TopLevel, `^(http\.|remote\.origin\.proxy)`)
 	if err != nil || len(routing) != 0 {
 		return reviewedPushSelection{}, errors.New("reviewed push requires standard HTTPS routing and trust")
 	}
@@ -97,10 +113,9 @@ func (svc *Service) reviewPushTarget(ctx context.Context, owner userid.UserID, w
 	if err != nil {
 		return reviewedPushSelection{}, err
 	}
-	destination := inspectGitPublication(ctx, info.TopLevel, info.BranchName).GetDestinationRef()
-	if !strings.HasPrefix(destination, "refs/heads/") ||
-		gitutil.Run(ctx, info.TopLevel, "check-ref-format", destination) != nil {
-		return reviewedPushSelection{}, errors.New("the Worker could not resolve a single destination branch")
+	destination, err := reviewedOriginDestination(ctx, info)
+	if err != nil {
+		return reviewedPushSelection{}, err
 	}
 	commonID, err := worktreeDirectoryIdentity(info.CommonDir)
 	if err != nil || !commonID.known() {
@@ -115,6 +130,50 @@ func (svc *Service) reviewPushTarget(ctx context.Context, owner userid.UserID, w
 		checkout: info.TopLevel, checkoutID: checkoutID, sourceRef: "refs/heads/" + info.BranchName,
 		commit: info.HeadSHA, remote: remote, destRef: destination,
 	}, nil
+}
+
+// Git's push atom reports the first applicable mapping. Verify the full
+// configured set before accepting the destination reported by Git.
+func reviewedOriginDestination(ctx context.Context, info *gitPathInfo) (string, error) {
+	refusal := errors.New("the Worker could not resolve a single destination branch")
+	config, err := readGitConfigValues(ctx, info.TopLevel, `^remote\.origin\.push$`)
+	if err != nil {
+		return "", refusal
+	}
+	source := "refs/heads/" + info.BranchName
+	nativeDestination := inspectGitPublication(ctx, info.TopLevel, info.BranchName).GetDestinationRef()
+	if !strings.HasPrefix(nativeDestination, "refs/heads/") ||
+		gitutil.Run(ctx, info.TopLevel, "check-ref-format", nativeDestination) != nil {
+		return "", refusal
+	}
+	for _, mapping := range config["remote.origin.push"] {
+		from, to, _ := strings.Cut(strings.TrimPrefix(mapping, "+"), ":")
+		if from == "" {
+			// The matching-branches refspec maps each branch to its own ref.
+			if to == "" && nativeDestination != source {
+				return "", refusal
+			}
+			continue
+		}
+		if !strings.HasPrefix(from, "refs/") {
+			resolved, err := gitutil.Output(ctx, info.TopLevel, "rev-parse", "--symbolic-full-name", "--verify", "--end-of-options", from)
+			if err != nil || strings.TrimSpace(resolved) == "" {
+				return "", refusal
+			}
+			from = strings.TrimSpace(resolved)
+		}
+		wildcard, match := matchFetchSource(source, from)
+		if !match {
+			continue
+		}
+		if to == "" {
+			to = source
+		}
+		if strings.Replace(to, "*", wildcard, 1) != nativeDestination {
+			return "", refusal
+		}
+	}
+	return nativeDestination, nil
 }
 
 func reviewedPushHookAbsent(ctx context.Context, checkout string) error {
@@ -184,11 +243,7 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 			current.remote != selection.remote || current.destRef != selection.destRef {
 			return errors.New("the checkout, commit, or push destination changed. Review it again")
 		}
-		runPath, args, err = svc.prepareReviewedPushTransport(ctx, selection)
-		if err != nil {
-			return err
-		}
-		credentialEnv, err = svc.prepareReviewedAskPass(ctx, runPath, selection)
+		runPath, args, credentialEnv, err = svc.prepareVerifiedPushTransport(ctx, selection)
 		if err != nil {
 			return err
 		}
@@ -200,6 +255,9 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 	}
 	if err != nil {
 		return result(refused, err.Error())
+	}
+	if svc.beforeReviewedPushLaunch != nil {
+		svc.beforeReviewedPushLaunch()
 	}
 	command := gitutil.NewReviewedGitCmd(ctx, runPath, args...)
 	command.Env = append(command.Env, credentialEnv...)
@@ -221,6 +279,29 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 		}
 	}
 	return result(unknown, "The Worker could not confirm the remote update. Review the branch before retrying")
+}
+
+// A dry run asks the actual receive-pack endpoint to verify transport,
+// trust and credentials without updating the destination ref.
+func (svc *Service) prepareVerifiedPushTransport(ctx context.Context, selection reviewedPushSelection) (string, []string, []string, error) {
+	path, args, err := svc.prepareReviewedPushTransport(ctx, selection)
+	if err != nil {
+		return path, nil, nil, err
+	}
+	credentials, credentialErr := svc.prepareReviewedAskPass(ctx, path, selection)
+	probeArgs := make([]string, 0, len(args)+1)
+	probeArgs = append(probeArgs, args[:len(args)-2]...)
+	probeArgs = append(probeArgs, "--dry-run")
+	probeArgs = append(probeArgs, args[len(args)-2:]...)
+	probe := gitutil.NewReviewedGitCmd(ctx, path, probeArgs...)
+	probe.Env = append(probe.Env, credentials...)
+	if _, _, err := gitutil.CaptureReviewed(probe); err != nil {
+		if credentialErr != nil {
+			return path, nil, nil, errors.New("the Worker could not authenticate to the reviewed HTTPS destination")
+		}
+		return path, nil, nil, errors.New("the Worker could not verify Push access to the reviewed HTTPS destination")
+	}
+	return path, args, credentials, nil
 }
 
 func (svc *Service) prepareReviewedPushTransport(ctx context.Context, selection reviewedPushSelection) (string, []string, error) {
@@ -275,8 +356,7 @@ func (svc *Service) prepareReviewedAskPass(ctx context.Context, path string, sel
 	lookup.Stdin = strings.NewReader(fmt.Sprintf("protocol=https\nhost=%s\npath=%s\n\n", remote.Host, strings.TrimPrefix(remote.Path, "/")))
 	credentials, _, err := gitutil.CaptureReviewed(lookup)
 	if err != nil {
-		// Try the public route without an AskPass program. Git cannot prompt.
-		return nil, nil
+		return nil, errors.New("the local credential helper could not provide HTTPS credentials")
 	}
 	var username, password string
 	for _, line := range strings.Split(string(credentials), "\n") {
@@ -287,8 +367,8 @@ func (svc *Service) prepareReviewedAskPass(ctx context.Context, path string, sel
 			password = value
 		}
 	}
-	if username == "" || password == "" {
-		return nil, nil
+	if username == "" || password == "" || strings.ContainsAny(username+password, "\r\n\x00") {
+		return nil, errors.New("the local credential helper returned incomplete HTTPS credentials")
 	}
 	// Only the isolated Git process and its AskPass program receive these values.
 	const script = `#!/bin/sh

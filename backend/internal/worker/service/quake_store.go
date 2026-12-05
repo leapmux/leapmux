@@ -22,18 +22,20 @@ type QuakeTerminal struct {
 	Rows          int64
 	StartupError  string
 	CreatedAt     time.Time
+	generation    uint64
 }
 
 // QuakeTerminalStore tracks open quake terminals in memory, enforcing at most
 // one active quake terminal per working directory. It also remembers recently
 // closed quake IDs so late RestartTerminal RPCs still return FailedPrecondition.
 type QuakeTerminalStore struct {
-	mu          sync.Mutex
-	byID        map[string]*QuakeTerminal
-	byDir       map[string]*QuakeTerminal
-	retiring    map[string]*QuakeTerminal
-	closedIDs   map[string]struct{}
-	closedOrder []string
+	mu             sync.Mutex
+	byID           map[string]*QuakeTerminal
+	byDir          map[string]*QuakeTerminal
+	retiring       map[string]*QuakeTerminal
+	closedIDs      map[string]struct{}
+	closedOrder    []string
+	lastGeneration uint64
 
 	// Package-internal test hooks for deterministic concurrent-open tests.
 	afterRegister  func(id string)
@@ -63,6 +65,8 @@ func (s *QuakeTerminalStore) RegisterOrAdopt(q QuakeTerminal) (QuakeTerminal, bo
 	if q.CreatedAt.IsZero() {
 		q.CreatedAt = nowMillis()
 	}
+	s.lastGeneration++
+	q.generation = s.lastGeneration
 	stored := new(QuakeTerminal)
 	*stored = q
 	delete(s.closedIDs, q.ID)
@@ -103,6 +107,18 @@ func (s *QuakeTerminalStore) GetByWorkingDir(dir string) (QuakeTerminal, bool) {
 	copied := *q
 	s.mu.Unlock()
 	return copied, true
+}
+
+// currentGeneration accepts a liveness observation only while that exact
+// generation is still available for adoption.
+func (s *QuakeTerminalStore) currentGeneration(observed QuakeTerminal) (QuakeTerminal, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := s.byDir[observed.WorkingDir]
+	if current == nil || current.generation != observed.generation {
+		return QuakeTerminal{}, false
+	}
+	return *current, true
 }
 
 // Has reports whether id is an active quake terminal.
@@ -212,12 +228,14 @@ func (s *QuakeTerminalStore) finishRetirement(id string) {
 	delete(s.retiring, id)
 }
 
-func (s *QuakeTerminalStore) referencedDirectories() []string {
+func (s *QuakeTerminalStore) removalReferenceDirs(includeActive bool) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dirs := make([]string, 0, len(s.byID)+len(s.retiring))
-	for _, q := range s.byID {
-		dirs = append(dirs, q.WorkingDir)
+	if includeActive {
+		for _, q := range s.byID {
+			dirs = append(dirs, q.WorkingDir)
+		}
 	}
 	for _, q := range s.retiring {
 		dirs = append(dirs, q.WorkingDir)

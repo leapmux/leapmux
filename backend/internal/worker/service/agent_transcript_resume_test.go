@@ -394,7 +394,7 @@ func TestCopiedWorkerRowsKeepOrderMetadataAndHighWater(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), seq, "the next message follows the copied tail")
 
-	_, err = svc.Queries.DeleteClosedAgentsBefore(t.Context(), sqltime.SQLiteNullTimeOf(time.Now().Add(time.Hour)))
+	_, err = deleteClosedAgentsBefore(t.Context(), svc.Queries, sqltime.SQLiteNullTimeOf(time.Now().Add(time.Hour)))
 	require.NoError(t, err)
 	_, err = svc.Queries.GetAgentByID(t.Context(), "source-agent")
 	assert.ErrorIs(t, err, sql.ErrNoRows)
@@ -417,7 +417,7 @@ func TestResumeAfterWorkerRetentionStillOpens(t *testing.T) {
 		CreatedAt:                      sqltime.NewSQLiteTime(time.Now()),
 	})
 	require.NoError(t, err)
-	_, err = svc.Queries.DeleteClosedAgentsBefore(t.Context(), sqltime.SQLiteNullTimeOf(time.Now().Add(time.Hour)))
+	_, err = deleteClosedAgentsBefore(t.Context(), svc.Queries, sqltime.SQLiteNullTimeOf(time.Now().Add(time.Hour)))
 	require.NoError(t, err)
 	_, err = svc.Queries.GetAgentByID(t.Context(), "source-agent")
 	require.ErrorIs(t, err, sql.ErrNoRows)

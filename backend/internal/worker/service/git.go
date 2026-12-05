@@ -310,6 +310,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		resp.CurrentBranch = branchOrShortSHA(info)
 		resp.AttachedBranch = info.BranchName
 		resp.MainWorktreeRoot = info.MainWorktreeRoot
+		resp.CheckoutRoot = info.TopLevel
 		sendProtoResponse(sender, resp)
 	})
 
@@ -634,13 +635,13 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
 		prepare := r.GetPrepareCheckoutActions() && caller.Allows(leapmuxv1.Scope_SCOPE_GIT_WRITE)
-		checkouts, err := svc.inspectCloseCheckouts(ctx, r.GetTabs(), caller.UserID, prepare)
+		response, err := svc.inspectCloseCheckouts(ctx, r.GetTabs(), caller.UserID, prepare)
 		if err != nil {
 			slog.Error("inspect tabs close failed", "tab_count", len(r.GetTabs()), "error", err)
 			sendInternalError(sender, err.Error())
 			return
 		}
-		sendProtoResponse(sender, svc.closeCheckoutInspections(ctx, caller.UserID.String(), r.GetTabs(), checkouts))
+		sendProtoResponse(sender, response)
 	})
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServicePushBranchProcedure, dispatchTracked, func(_ context.Context, caller channel.Caller, r *leapmuxv1.PushBranchRequest, sender channel.ResponseWriter) {
@@ -726,6 +727,29 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// InspectBranchDeletion above.
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
+		if r.GetIncludeLiveTabs() {
+			if r.GetRemovalSelectionId() != "" {
+				sendInvalidArgument(sender, "inspect live checkout tabs without a removal selection")
+				return
+			}
+			// The caller needs a complete checkout review. Check every tab read
+			// grant before the lookup so a refusal reveals no checkout membership.
+			for _, scope := range []leapmuxv1.Scope{
+				leapmuxv1.Scope_SCOPE_WORKSPACE_READ, leapmuxv1.Scope_SCOPE_AGENT_READ,
+				leapmuxv1.Scope_SCOPE_TERMINAL_READ, leapmuxv1.Scope_SCOPE_FILE_READ,
+			} {
+				if refuseUngranted(sender, caller, scope) {
+					return
+				}
+			}
+			tabs, err := svc.inspectWorktreeLiveTabs(ctx, caller.UserID, dirPath)
+			if err != nil {
+				sendInternalError(sender, err.Error())
+				return
+			}
+			sendProtoResponse(sender, &leapmuxv1.InspectWorktreeRemovalResponse{LiveTabs: tabs})
+			return
+		}
 		if selectionID := r.GetRemovalSelectionId(); selectionID != "" {
 			if refuseUngranted(sender, caller, leapmuxv1.Scope_SCOPE_GIT_WRITE) {
 				return
@@ -735,8 +759,14 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 				var info *gitPathInfo
 				info, err = selection.verify(ctx)
 				if err == nil {
-					err = svc.reviewRemovalEligibility(ctx, info)
+					err = svc.verifyReviewedRemovalEligibility(ctx, info, false)
+					if err == nil {
+						_, err = selection.verify(ctx)
+					}
 				}
+			}
+			if err == nil {
+				_, err = svc.worktreeRemovalSelections.read(selectionID, caller.UserID, pathutil.CanonicalizeAbsent(dirPath), svc.Clock.Now(), false)
 			}
 			resp := &leapmuxv1.InspectWorktreeRemovalResponse{}
 			if err != nil {

@@ -36,9 +36,9 @@ Worker's own CLI directly.
 - `agent send`, `agent open`, `agent fork`, and `terminal run` automatically
   generate a `--request-id` ID when omitted. On transport or wait errors,
   inspect the reported `request_id` and disposition (`not_sent`, `in_progress`,
-  or `outcome_unknown`), retry safely with `--request-id <key>`, and (for
-  `agent send` or an initial message of `agent open`/`agent fork`) query
-  `leapmux agent request-status <agent> <request-id>`.
+  or `outcome_unknown`). For an input sent to a known agent, query
+  `leapmux agent request-status <agent> <request-id>`. Use the launch status
+  command below when the agent's creation is uncertain.
 - Pass `--output-schema <file|json>` (with `--wait` and optional
   `--schema-retries <n>`) on `agent send`, `agent open`, or `agent fork` when
   you need a JSON Schema-validated reply with automatic corrective retries.
@@ -55,11 +55,28 @@ Worker's own CLI directly.
 
 ## How a command finds its object <!-- topic: targets -->
 
-Tabs open at the top level. Use `--child` inside a managed tab or `--parent id:<tab>` to choose a parent explicitly.
+Tabs open at the top level. Use `--child` inside a managed tab to attach to the calling tab, or `--parent id:<tab>` to choose a parent explicitly. The parent supplies the default workspace. LeapMux uses the calling or fork source tile in that workspace when available, then the parent's tile. `--top-level` excludes both child flags.
 Attach an existing tab with `leapmux tab set-parent <tab> <parent>` or detach it with `--top-level`.
 Agent lineage targets follow execution history.
-A cascade close uses `--worktree keep`.
-After uncertain open or fork delivery, query `leapmux agent launch-status id:<attempt> --worker id:<worker>` from the launch receipt.
+A cascade close checks every affected tab across Workers and requires
+`--worktree keep`. A committed close can still have pending Worker teardown.
+From a shell connected to the local solo Hub socket, use
+`leapmux tab close id:<tab> --layout-only` after the Hub confirms that the
+tab's Worker is deregistered. On a shared Hub, use an owner browser session
+for this recovery. A registered Worker can be offline and still requires
+the ordinary close. Layout-only recovery removes the tab from the layout and
+detaches its direct children. It leaves their descendants and checkouts alone.
+Workspace deletion retires every tab it owns at deletion time, including late
+arrivals, and reports pending lifecycle work.
+
+After uncertain open or fork delivery, run the receipt's
+`leapmux agent launch-status id:<attempt> --worker id:<worker>` command first.
+`unknown` means the original request can still arrive. Only replay an unknown
+attempt when the receipt includes a retry command. The command uses the
+original Hub, request ID, destination, and parent, and verifies the original
+inputs before sending. If the receipt uses the tab socket, run the command in
+the same tab so it can use that tab's control token. If the receipt contains only a status command, retain
+the attempt ID and check that attempt again.
 
 An argument such as `<agent>`, `<tab>`, `<workspace>`, or `<worker>` takes:
 

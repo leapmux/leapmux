@@ -333,6 +333,16 @@ export function tombstoneFloatingWindow(ctx: OpBuilderCtx, windowId: string): Cr
   })
 }
 
+export function guardedClose(batch: OpBatch): boolean {
+  return batch.tabClosePlans.length > 0 || batch.structuralTabClosePlans.length > 0
+}
+
+export function writesTabParent(batch: OpBatch): boolean {
+  return batch.ops.some(({ body }) =>
+    body.case === 'setTabRegister' && body.value.field.case === 'parentTabId',
+  )
+}
+
 /**
  * Bundle a list of ops into a fresh OpBatch.
  *
@@ -344,10 +354,6 @@ export function tombstoneFloatingWindow(ctx: OpBuilderCtx, windowId: string): Cr
  * merge: the hub rejects a replayed batch_id whose body differs with
  * BATCH_REJECTION_OP_ID_COLLISION rather than dropping the ops.
  */
-export function guardedClose(batch: OpBatch): boolean {
-  return batch.tabClosePlans.length > 0 || batch.structuralTabClosePlans.length > 0
-}
-
 export function newBatch(ops: CrdtOp[], batchId?: string): OpBatch {
   return create(OpBatchSchema, { batchId: batchId ?? generateId(), ops })
 }

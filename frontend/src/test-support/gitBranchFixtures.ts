@@ -1,6 +1,6 @@
 import type { BranchGitState, GitBranchEntry, InspectBranchDeletionResponse, InspectWorktreeRemovalResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import { create } from '@bufbuild/protobuf'
-import { BranchGitStateSchema, GitCommitComparisonBasis, GitCommitComparisonSchema, GitPublicationSchema, GitPublicationState } from '~/generated/proto/leapmux/v1/git_pb'
+import { BranchGitStateSchema, GitCommitComparisonBasis, GitCommitComparisonSchema, GitPublicationSchema, GitPublicationState, InspectWorktreeRemovalResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 
 /**
  * Fixtures for the git inspect responses the branch dialogs drive.
@@ -19,7 +19,7 @@ import { BranchGitStateSchema, GitCommitComparisonBasis, GitCommitComparisonSche
  * case that did not ask for it.
  */
 export function makeWorktreeRemovalResp(blockedReason = ''): InspectWorktreeRemovalResponse {
-  return { $typeName: 'leapmux.v1.InspectWorktreeRemovalResponse', blockedReason }
+  return create(InspectWorktreeRemovalResponseSchema, { blockedReason })
 }
 
 export function makeBranches(names: string[]): GitBranchEntry[] {

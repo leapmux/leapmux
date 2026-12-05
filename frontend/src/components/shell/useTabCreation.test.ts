@@ -29,6 +29,7 @@ const mockOpenAgent = vi.fn()
 const mockOpenTerminal = vi.fn()
 const mockRegisterPayload = vi.fn()
 const mockCreateWorkspace = vi.fn()
+const mockGetMaterialized = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
     openAgent: (...args: unknown[]) => mockOpenAgent(...args),
@@ -41,6 +42,9 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 vi.mock('~/api/clients', () => ({
+  userCRDTClient: {
+    getMaterialized: (...args: unknown[]) => mockGetMaterialized(...args),
+  },
   workspaceClient: {
     createWorkspace: (...args: unknown[]) => mockCreateWorkspace(...args),
   },
@@ -52,6 +56,7 @@ beforeEach(() => {
   mockOpenTerminal.mockReset()
   mockRegisterPayload.mockReset()
   mockCreateWorkspace.mockReset()
+  mockGetMaterialized.mockReset()
 })
 afterEach(() => {
   for (const dispose of disposers.splice(0))
@@ -1197,6 +1202,34 @@ describe('useTabCreation captured placement', () => {
     expect(mockOpenAgent).toHaveBeenCalledTimes(2)
     expect(toBinary(OpenAgentRequestSchema, sentAgent(1))).toEqual(toBinary(OpenAgentRequestSchema, original))
     s.dispose()
+  })
+
+  it.each([false, true])('rechecks a refused parent against the canonical workspace (refresh fails %s)', async (refreshFails) => {
+    const s = setup()
+    s.publisher.publish(TabType.AGENT, 'parent', { workerId: 'worker' })
+    const local = getCRDTBridge()!.speculativeState()!
+    const snapshot = { ...local, tabs: {} }
+    const refused = new ChannelError('rpc', 'The Worker refused this tab placement.', { code: Code.Aborted })
+    mockOpenAgent.mockRejectedValueOnce(refused)
+    if (refreshFails)
+      mockGetMaterialized.mockRejectedValueOnce(new Error('network unavailable'))
+    else
+      mockGetMaterialized.mockResolvedValueOnce({ state: snapshot })
+    const onParentInvalid = vi.fn()
+    expect(await openKind(s, 'agent', { parentTabId: 'parent', onParentInvalid })).toBe(false)
+    expect(mockGetMaterialized).toHaveBeenCalledOnce()
+    expect(mockGetMaterialized).toHaveBeenCalledWith({
+      workspaceIds: ['ws'],
+    })
+    expect(local.tabs.parent).toBeDefined()
+    if (refreshFails) {
+      expect(onParentInvalid).not.toHaveBeenCalled()
+      expect(s.onError).toHaveBeenCalledWith(new Error(`${refused.message} The current parent could not be checked.`))
+    }
+    else {
+      expect(onParentInvalid).toHaveBeenCalledExactlyOnceWith('parent')
+      expect(s.onError).toHaveBeenCalledExactlyOnceWith(refused)
+    }
   })
 
   it('captures the selected reference and preserves it across an uncertain retry', async () => {

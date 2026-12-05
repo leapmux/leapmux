@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/leapmux/leapmux/internal/util/userid"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -67,7 +69,7 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		sendPermissionDenied(sender, "artifact viewer cancellation requires its exact tab kind and direct owner access")
 		return true
 	}
-	if row.State == creationCommitted || row.State == creationRejected || (row.State == creationCanceled && !row.CancelAction.Valid) {
+	if row.TeardownPending || row.State == creationCommitted || row.State == creationRejected || (row.State == creationCanceled && !row.CancelAction.Valid) {
 		unlock()
 		return false
 	}
@@ -155,10 +157,18 @@ func (svc *Service) admitPendingCreationClose(ctx context.Context, row db.TabCre
 		defer c.workers.Done()
 		saved, err := func() (db.TabCreation, error) {
 			defer unlock()
-			if err := svc.confirmCancellation(c.ctx, row, mode); err != nil {
-				return row, err
+			for {
+				err := svc.confirmCancellation(c.ctx, row, mode)
+				if err == nil {
+					return setCreationCancel(c.ctx, svc.Queries, row, action, mode, true)
+				}
+				if errors.Is(err, errCancellationRefused) {
+					return row, err
+				}
+				if err := c.waitRetry(); err != nil {
+					return row, err
+				}
 			}
-			return setCreationCancel(c.ctx, svc.Queries, row, action, mode)
 		}()
 		if err != nil {
 			done <- closeOutcome{err: err}
@@ -191,34 +201,42 @@ const (
 	cancelLost        = leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE
 )
 
+var errCancellationRefused = errors.New("tab cancellation refused")
+
 func (svc *Service) confirmCancellation(ctx context.Context, row db.TabCreation, mode leapmuxv1.TabPublicationCancellationMode) error {
 	publication := &leapmuxv1.TabPublication{}
 	if err := proto.Unmarshal(row.PublicationPayload, publication); err != nil {
-		return fmt.Errorf("decode pending cancellation: %w", err)
+		return fmt.Errorf("%w: decode pending cancellation: %w", errCancellationRefused, err)
 	}
 	if publication.GetCreation().GetTabId() != row.TabID || int64(publication.GetTabType()) != row.TabType || row.WorkerID != svc.WorkerID {
-		return errors.New("the canceled publication has a different identity")
+		return fmt.Errorf("%w: the canceled publication has a different identity", errCancellationRefused)
 	}
 	attempt, cancel := context.WithTimeout(ctx, svc.creationAttemptTimeout())
 	defer cancel()
 	outcome, err := svc.CancelTabPublication(attempt, publication, mode)
 	if err != nil {
-		return err
+		switch connect.CodeOf(err) {
+		case connect.CodeInvalidArgument, connect.CodeNotFound, connect.CodeAlreadyExists, connect.CodePermissionDenied,
+			connect.CodeUnauthenticated, connect.CodeFailedPrecondition, connect.CodeUnimplemented:
+			return fmt.Errorf("%w: %w", errCancellationRefused, err)
+		default:
+			return err
+		}
 	}
 	switch outcome {
 	case leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED:
 		return nil
 	case leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_HOSTED:
-		return errors.New("the tab is hosted. Close it in the workspace before stopping startup")
+		return fmt.Errorf("%w: the tab is hosted. Close it in the workspace before stopping startup", errCancellationRefused)
 	default:
 		return errors.New("the Hub did not confirm tab cancellation")
 	}
 }
 
-func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, action leapmuxv1.WorktreeAction, mode leapmuxv1.TabPublicationCancellationMode) (db.TabCreation, error) {
+func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, action leapmuxv1.WorktreeAction, mode leapmuxv1.TabPublicationCancellationMode, admitted bool) (db.TabCreation, error) {
 	actionValue, modeValue := sql.NullInt64{Int64: int64(action), Valid: true}, sql.NullInt64{Int64: int64(mode), Valid: true}
 	changed, err := q.RequestTabCreationCancel(ctx, db.RequestTabCreationCancelParams{
-		State: creationCancelRequested, CancelAction: actionValue, CancelMode: modeValue,
+		State: creationCancelRequested, CancelAction: actionValue, CancelMode: modeValue, CancelAdmitted: admitted,
 		UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: row.State,
 	})
 	if err != nil {
@@ -227,7 +245,7 @@ func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, a
 	if changed != 1 {
 		return row, errors.New("tab creation changed before cancellation was saved")
 	}
-	row.State, row.CancelAction, row.CancelMode = creationCancelRequested, actionValue, modeValue
+	row.State, row.CancelAction, row.CancelMode, row.CancelAdmitted = creationCancelRequested, actionValue, modeValue, admitted
 	return row, nil
 }
 
@@ -252,6 +270,19 @@ func recordedCreationCloseResponse(row db.TabCreation) (*leapmuxv1.CloseTabRespo
 }
 
 func (svc *Service) finishPendingCreationCancellation(ctx context.Context, row db.TabCreation) (*leapmuxv1.CloseTabResponse, error) {
+	flight, err := svc.startCreationCancellation(row)
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-flight.done:
+		return proto.CloneOf(flight.result), flight.err
+	}
+}
+
+func (svc *Service) startCreationCancellation(row db.TabCreation) (*creationCancellationFlight, error) {
 	ownerID, ownerOK := userid.New(row.UserID)
 	if !ownerOK {
 		return nil, errCreationOwnerMissing
@@ -282,7 +313,7 @@ func (svc *Service) finishPendingCreationCancellation(ctx context.Context, row d
 			}()
 			for {
 				flight.result, flight.err = svc.runCreationCancellation(c.ctx, row)
-				if flight.err == nil {
+				if flight.err == nil || errors.Is(flight.err, errCancellationRefused) {
 					return
 				}
 				if err := c.waitRetry(); err != nil {
@@ -293,12 +324,41 @@ func (svc *Service) finishPendingCreationCancellation(ctx context.Context, row d
 		}()
 	}
 	c.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-flight.done:
-		return proto.CloneOf(flight.result), flight.err
+	return flight, nil
+}
+
+// admitCreationCancellation records the exact Hub fence before any local
+// teardown. A lost-resource intent alone cannot exclude a tab from inventory.
+func (svc *Service) admitCreationCancellation(ctx context.Context, row db.TabCreation) error {
+	if row.WorkerID != svc.WorkerID || !svc.RegisteredBy().Matches(row.UserID) {
+		return errors.New("tab cancellation has no matching Worker registration")
 	}
+	if !row.CancelMode.Valid {
+		return errors.New("tab cancellation has no mode")
+	}
+	if row.CancelAdmitted {
+		return nil
+	}
+	if err := svc.confirmCancellation(ctx, row, leapmuxv1.TabPublicationCancellationMode(row.CancelMode.Int64)); err != nil {
+		return err
+	}
+	// Another continuation may already have recorded the same fence.
+	changed, err := svc.Queries.ConfirmTabCreationCancel(ctx, db.ConfirmTabCreationCancelParams{
+		UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State: creationCancelRequested,
+	})
+	if err != nil || changed == 1 {
+		return err
+	}
+	current, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{
+		UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID,
+	})
+	if err != nil {
+		return err
+	}
+	if current.State == creationCanceled && current.CancelAdmitted {
+		return nil
+	}
+	return errors.New("the creation changed before the Worker recorded its cancellation fence")
 }
 
 func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreation) (*leapmuxv1.CloseTabResponse, error) {
@@ -327,7 +387,7 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	if _, err := normalizedCreationCloseAction(action); err != nil {
 		return nil, err
 	}
-	if err := svc.confirmCancellation(ctx, current, leapmuxv1.TabPublicationCancellationMode(current.CancelMode.Int64)); err != nil {
+	if err := svc.admitCreationCancellation(ctx, current); err != nil {
 		return nil, err
 	}
 	var registry *startupCore
@@ -342,7 +402,7 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 		release := registry.holdCloseAdmission(row.TabID)
 		defer release()
 		entry := registry.cancelStartup(row.TabID, false, func(entry *startupEntry) { entry.closeRaced = true; entry.closeDisposition = keepWorktreeOnClose })
-		if err := registry.waitForFinishedContext(ctx, entry); err != nil {
+		if err := registry.waitForRetirement(ctx, entry); err != nil {
 			return nil, err
 		}
 	}
@@ -374,7 +434,9 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	}
 	snapshot := journal.progress.Snapshot
 	retirement := *journal.progress.Retirement
-	svc.applyTabCloseEffects(ctx, newOwnedTabKey(snapshot.TabType, snapshot.TabID, snapshot.UserID), retirement)
+	if err := svc.applyTabCloseEffects(ctx, newOwnedTabKey(snapshot.TabType, snapshot.TabID, snapshot.UserID), retirement); err != nil {
+		return nil, err
+	}
 	unlock()
 	unlock = nil
 	ident := &leapmuxv1.TabIdent{TabType: snapshot.TabType, TabId: snapshot.TabID}

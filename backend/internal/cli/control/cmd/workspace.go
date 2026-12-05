@@ -120,9 +120,11 @@ func newWorkspaceCommand() *cobra.Command {
 			Run:      runWorkspaceMove,
 		}),
 		cli.NewLeaf(cli.Leaf{
-			Use:         "delete <workspace>",
-			Aliases:     []string{"rm"},
-			Short:       "Delete a workspace and close every tab in it",
+			Use:     "delete <workspace>",
+			Aliases: []string{"rm"},
+			Short:   "Delete a workspace and close every tab it owns at deletion time",
+			Long: "Delete the workspace and retire every tab it owns at deletion time, including tabs that arrive after the safety checks. " +
+				"Hub retirement and Worker teardown may still be pending after the workspace is deleted.",
 			Mutates:     true,
 			Destructive: true,
 			Examples: []cli.Example{
@@ -484,11 +486,11 @@ func runWorkspaceMove(inv *cli.Invocation) (any, error) {
 // workspaceDeleteResult is the result of `workspace delete`.
 type workspaceDeleteResult struct {
 	ID string `json:"id"`
-	// Status is "ok" when every Worker cleaned up, and "partial" when at
-	// least one failed.
-	Status    string          `json:"status"`
-	WorkerIDs []string        `json:"worker_ids"`
-	Cleanup   []workerCleanup `json:"cleanup"`
+	// Status is "partial" when a Worker reports pending or failed cleanup.
+	Status           string          `json:"status"`
+	LifecyclePending bool            `json:"lifecycle_pending"`
+	WorkerIDs        []string        `json:"worker_ids"`
+	Cleanup          []workerCleanup `json:"cleanup"`
 }
 
 // workerCleanup is the outcome of one Worker's cleanup.
@@ -527,7 +529,7 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 			return nil, err
 		}
 		wsTabs := liveTabsOfWorkspace(cc.bs.State, target.ID)
-		if err := guardBulkCloseTabs(inv.Printer, cc, wsTabs, false); err != nil {
+		if _, err := guardBulkCloseTabs(inv.Printer, cc, wsTabs, false, false); err != nil {
 			return nil, err
 		}
 	}
@@ -552,7 +554,10 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 	for _, wt := range resp.GetWorkerTabs() {
 		workerIDs = append(workerIDs, wt.GetWorkerId())
 	}
-	return workspaceDeleteResult{ID: target.ID, Status: status, WorkerIDs: workerIDs, Cleanup: entries}, nil
+	if resp.GetLifecyclePending() && status == "ok" {
+		status = "pending"
+	}
+	return workspaceDeleteResult{ID: target.ID, Status: status, LifecyclePending: resp.GetLifecyclePending(), WorkerIDs: workerIDs, Cleanup: entries}, nil
 }
 
 // cleanupCaller is the seam workspace-delete uses to fan out a

@@ -100,11 +100,22 @@ func validateBatch(
 			return result, nil
 		}
 	}
+	var physicalTabs map[string]bool
 	if !internal {
 		reason, opID, err := validateTabAdmission(ctx, pre, wireBatch, admission)
 		if reason != 0 || err != nil {
 			result.Reason, result.OffendingOpID, result.Err = reason, opID, err
 			return result, nil
+		}
+		// Check the reviewed physical set before applying layout operations.
+		// A late arrival would otherwise appear stranded by the proposed close.
+		if plans := wireBatch.GetStructuralTabClosePlans(); len(plans) > 0 {
+			var exact bool
+			physicalTabs, exact = physicalCloseTabs(pre, plans)
+			if !exact {
+				result.Reason = tabSubtreeChanged
+				return result, nil
+			}
 		}
 	}
 
@@ -164,6 +175,11 @@ func validateBatch(
 	// lookups, so each downstream loop sees ref+workspace data inline.
 	preRoots := registeredRoots(pre)
 	postRoots := registeredRoots(working)
+	if plans := wireBatch.GetStructuralTabClosePlans(); !internal && len(plans) != 0 &&
+		!structuralCloseTargetsMatch(pre, working, preRoots, postRoots, plans) {
+		result.Reason = tabSubtreeChanged
+		return result, nil
+	}
 	resolved := make([]resolvedOp, len(batch))
 	preWSCache := map[EntityRef]string{}
 	postWSCache := map[EntityRef]string{}
@@ -279,7 +295,7 @@ func validateBatch(
 		}
 	}
 	if !internal {
-		reason, opID, err := validateTabHierarchy(ctx, pre, working, wireBatch, admission, principalID, auth)
+		reason, opID, err := validateTabHierarchy(ctx, pre, working, wireBatch, physicalTabs, admission, principalID, auth)
 		if reason != 0 || err != nil {
 			result.Reason, result.OffendingOpID, result.Err = reason, opID, err
 			return result, nil

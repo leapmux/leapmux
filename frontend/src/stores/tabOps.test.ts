@@ -1,8 +1,9 @@
 /// <reference types="vitest/globals" />
 import type { Tab } from './tab.types'
+import type { LayoutBatchOutcome } from '~/lib/crdt/bridge'
 import type { installTestBridge } from '~/test-support/crdtBridge'
 import { create } from '@bufbuild/protobuf'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   HLCSchema,
@@ -10,7 +11,11 @@ import {
   LWWStringSchema,
   NodeKind,
   NodeRecordSchema,
+  TabRecordSchema,
 } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { BatchRejectionReason, BatchRejectionSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { deferred } from '~/test-support/async'
 import { withTestBridge } from '~/test-support/crdtBridge'
 import { tabKey } from './tab.helpers'
 import {
@@ -26,6 +31,7 @@ import {
   hasLiveTabRecord,
   positionAfterKey,
   positionAtEnd,
+  setTabParent,
 } from './tabOps'
 
 /**
@@ -569,6 +575,49 @@ describe('tabOps', () => {
       ]
       const pos = positionAfterKey(tabs, 'ghost')
       expect(pos > 'B').toBe(true)
+    })
+  })
+})
+
+describe('setTabParent', () => {
+  it('waits for acknowledgment when the same parent change is already speculative', async () => {
+    await withTestBridge(async (harness) => {
+      const pending = harness.pending
+      for (const tabId of ['child', 'parent']) {
+        pending.state.confirmedState.tabs[tabId] = create(TabRecordSchema, {
+          tabId,
+          tabType: TabType.AGENT,
+          tileId: { value: harness.rootTileId },
+          parentTabId: { value: '' },
+        })
+      }
+      pending.recomputeSpeculative()
+      const reply = deferred<LayoutBatchOutcome>()
+      const bridge = getCRDTBridge()!
+      bridge.commit = vi.fn(async (batch) => {
+        pending.submit(batch)
+        const outcome = await reply.promise
+        if (outcome.kind === 'rejected')
+          pending.consumeBatchRejected(batch.batchId, outcome.rejection)
+        return outcome
+      })
+
+      const tab = { type: TabType.AGENT, id: 'child' } as Tab
+      const attempted = setTabParent(tab, 'parent')
+      expect(pending.state.speculativeState.tabs.child?.parentTabId?.value).toBe('parent')
+      const reported = vi.fn()
+      const repeated = setTabParent(tab, 'parent').then(reported)
+      await Promise.resolve()
+      expect(reported).not.toHaveBeenCalled()
+
+      reply.resolve({
+        kind: 'rejected',
+        rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_FORBIDDEN_WORKSPACE }),
+      })
+      await expect(attempted).resolves.toBe(false)
+      await repeated
+      expect(reported).toHaveBeenCalledExactlyOnceWith(false)
+      expect(pending.state.speculativeState.tabs.child?.parentTabId?.value).toBe('')
     })
   })
 })

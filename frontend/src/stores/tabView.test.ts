@@ -1,5 +1,6 @@
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { Projection } from '~/lib/crdt'
 import type { createTestLayoutStore } from '~/test-support/tabStores'
 
@@ -10,8 +11,8 @@ import { describe, expect, it } from 'vitest'
 import { AgentProvider, AgentStatus, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { EntityRemovedSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { ctxFromBridge, getCRDTBridge, hlcIsZero, newBatch, setNodeKind, setNodeParentId, setNodePosition, setTabTileId, setTabWorkerId, tombstoneNode, tombstoneTab } from '~/lib/crdt'
+import { CrdtOpSchema, EntityRemovedSchema, SetTabRegisterOpSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { ctxFromBridge, getCRDTBridge, hlcIsZero, newBatch, setNodeKind, setNodeParentId, setNodePosition, setTabParent, setTabTileId, setTabWorkerId, tombstoneNode, tombstoneTab } from '~/lib/crdt'
 import { installTestBridge, seedWorkspace, withTestBridge } from '~/test-support/crdtBridge'
 import { createTestTabStores, projectionMemo } from '~/test-support/tabStores'
 import { tabKey } from './tab.helpers'
@@ -1328,6 +1329,58 @@ describe('tabView', () => {
             setTabWorkerId(ctxFromBridge(bridge), TabType.AGENT, 'a1', 'wkr-2'),
           ]))
           expect(view.getById(TabType.AGENT, 'a1')?.workerId).toBe('wkr-2')
+          dispose()
+        })
+      })
+    })
+
+    it('updates both lineage registers on held rows and preserves their identity on unrelated writes', () => {
+      withTestBridge((harness) => {
+        createRoot((dispose) => {
+          const { view } = mountView()
+          const bridge = getCRDTBridge()!
+          const context = ctxFromBridge(bridge)
+          const consumeCanonical = (ops: CrdtOp[]) => {
+            for (const op of ops)
+              op.canonicalHlc = op.clientHlc
+            harness.pending.consumeRemote(newBatch(ops))
+          }
+          consumeCanonical(['parent', 'child', 'native'].map(id =>
+            setTabTileId(context, TabType.AGENT, id, harness.rootTileId),
+          ))
+          const nativeRoot = (value: string) => create(CrdtOpSchema, {
+            ...setTabParent(context, TabType.AGENT, 'native', value),
+            body: {
+              case: 'setTabRegister',
+              value: create(SetTabRegisterOpSchema, {
+                tab: { tabType: TabType.AGENT, tabId: 'native' },
+                field: { case: 'nativeRootAgentId', value },
+              }),
+            },
+          })
+          consumeCanonical([
+            setTabParent(context, TabType.AGENT, 'child', 'parent'),
+            nativeRoot('parent'),
+          ])
+          expect(view.getAgentTab('child')?.parentTabId).toBe('parent')
+          expect(view.getAgentTab('native')?.nativeRootAgentId).toBe('parent')
+
+          // The Hub can supply the tab's registers before this view has its destination tile.
+          consumeCanonical([
+            setTabTileId(context, TabType.AGENT, 'child', 'not-yet'),
+            setTabTileId(context, TabType.AGENT, 'native', 'not-yet'),
+            setTabParent(context, TabType.AGENT, 'child', ''),
+            nativeRoot('next-native-root'),
+          ])
+          const heldChild = view.getAgentTab('child')
+          const heldNative = view.getAgentTab('native')
+          expect(heldChild).toMatchObject({ parentTabId: '', tileId: harness.rootTileId })
+          expect(heldNative).toMatchObject({ nativeRootAgentId: 'next-native-root', tileId: harness.rootTileId })
+          consumeCanonical([
+            setTabWorkerId(context, TabType.AGENT, 'parent', 'wkr-2'),
+          ])
+          expect(view.getAgentTab('child')).toBe(heldChild)
+          expect(view.getAgentTab('native')).toBe(heldNative)
           dispose()
         })
       })

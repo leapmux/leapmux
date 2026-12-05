@@ -66,8 +66,15 @@ func (s *Suite) testWorkerTabPublications(t *testing.T) {
 	_, err = st.WorkerTabPublications().GetByTabID(t.Context(), foreign.UserID, key.TabID)
 	require.ErrorIs(t, err, store.ErrNotFound)
 	collision := input
-	collision.WorkerID = SeedWorker(t, st, other.ID).ID
-	require.Error(t, st.WorkerTabPublications().Insert(t.Context(), collision))
+	collision.WorkerID = SeedWorker(t, st, owner.ID).ID
+	collision.RequestHash = bytes.Repeat([]byte{2}, 32)
+	collision.ResponsePayload = []byte("a different creation")
+	require.ErrorIs(t, st.WorkerTabPublications().Insert(t.Context(), collision), store.ErrConflict)
+	_, err = st.WorkerTabPublications().Get(t.Context(), collision.WorkerTabPublicationKey)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	afterCollision, err := st.WorkerTabPublications().GetByTabID(t.Context(), key.UserID, key.TabID)
+	require.NoError(t, err)
+	assert.Equal(t, byTabID, afterCollision)
 	var wg sync.WaitGroup
 	results := make(chan error, 2)
 	for range 2 {
@@ -94,6 +101,10 @@ func (s *Suite) testWorkerTabPublications(t *testing.T) {
 	afterWorkerRemoval, err := st.WorkerTabPublications().GetByTabID(t.Context(), key.UserID, key.TabID)
 	require.NoError(t, err)
 	assert.Equal(t, byTabID, afterWorkerRemoval)
+	require.NoError(t, st.TestHelper().SetDeletedAt(t.Context(), store.EntityWorkers, collision.WorkerID, time.Now().Add(-2*time.Hour)))
+	deletedWorkers, err = st.Cleanup().HardDeleteWorkersBefore(t.Context(), time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deletedWorkers)
 	require.NoError(t, st.Users().Delete(t.Context(), owner.ID))
 	deletedOwners, err := st.Cleanup().HardDeleteUsersBefore(t.Context(), time.Now().Add(time.Hour))
 	require.NoError(t, err)

@@ -62,9 +62,10 @@ type agentReplyResult struct {
 
 // agentLaunchReplyResult wraps agentReplyResult for `agent open --wait` and
 // `agent fork --wait` so `-q` prints the created agent ID instead of the
-// initial message input ID while keeping the JSON and text shapes identical.
+// initial message input ID. Its JSON also includes the confirmed parent.
 type agentLaunchReplyResult struct {
 	agentReplyResult
+	ParentTabID string `json:"parent_tab_id"`
 }
 
 func (r agentLaunchReplyResult) QuietLines() []string {
@@ -1093,10 +1094,10 @@ func agentReplyEnded(p *cli.Printer, result agentReplyResult, outcome replyWaitO
 
 // agentLaunchReplyEnded is agentReplyEnded for `agent open/fork --wait`,
 // wrapping the printed result in agentLaunchReplyResult so `-q` outputs the
-// created agent ID while JSON and text stay identical.
-func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, outcome replyWaitOutcome, timeout time.Duration) error {
+// created agent ID and JSON includes the confirmed parent.
+func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, parentTabID string, outcome replyWaitOutcome, timeout time.Duration) error {
 	return renderAgentReplyEnded(p, result, outcome, timeout, func(r agentReplyResult) any {
-		return agentLaunchReplyResult{agentReplyResult: r}
+		return agentLaunchReplyResult{agentReplyResult: r, ParentTabID: parentTabID}
 	})
 }
 

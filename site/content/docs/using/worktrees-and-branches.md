@@ -139,6 +139,10 @@ Branch deletion runs `git branch -D`. Unmerged, unpushed commits on that branch 
 
 A parent close checks the full subtree across Workers. The confirmation groups the tabs by their actual checkouts and shows one choice per affected last checkout. **Keep worktree** is selected by default. Reviewed pushes send the displayed commit to the displayed destination. LeapMux reports the result of each selected Git operation separately from the tab close.
 
+A removal can fail after the tabs close. If the Worker loses contact after
+starting a Git action, LeapMux can report its outcome as unknown. Check the
+checkout or remote branch before you try the action again.
+
 {{< screenshot src="close-last-tab-dialog" alt="LeapMux Close last tab dialog showing dirty worktree branch status, diff stats, and Cancel, Commit and Push, Delete worktree, and Close anyway buttons" caption="Closing the last tab tied to a worktree or dirty branch opens the Close last tab dialog so you can push, remove the worktree, or keep files on disk." >}}
 
 Whenever you close the **last tab** pointing at a linked worktree — or the last non-worktree tab on a branch with uncommitted changes, unpushed commits, or no remote branch — LeapMux opens the **Close last tab** dialog.
@@ -151,7 +155,7 @@ Whenever you close the **last tab** pointing at a linked worktree — or the las
 | **Close anyway** | Always | Closes the tab and leaves the worktree and any local git changes on disk (requires confirmation). |
 
 {{< callout type="info" >}}
-If the tab's Worker is offline, LeapMux cannot inspect git state and closes the tab immediately without this dialog. When the Worker reconnects, its housekeeping pass reclaims unreferenced worktrees only if they hold no uncommitted changes or unpushed commits.
+If the tab's Worker is offline, LeapMux cannot inspect git state and closes the tab immediately without this dialog. When the Worker reconnects, it finishes retiring the tab and clears its worktree links. The checkout and its branch stay on disk.
 {{< /callout >}}
 
 ## Where git commands run

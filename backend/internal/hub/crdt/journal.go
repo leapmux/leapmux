@@ -100,7 +100,7 @@ type Journal interface {
 	LookupTabPublication(context.Context, string, string, string) (*PublicationReceipt, error)
 	LookupTabPublicationByTabID(context.Context, string, string) (*PublicationReceipt, error)
 	LookupHostedTabState(context.Context, string, string, string) (*leapmuxv1.WorkerTabState, error)
-	LookupOwnedTabWorker(context.Context, string, string) (string, error)
+	LookupOwnedTabIdentity(context.Context, string, string) (TabRef, string, error)
 	CommitRejectedTabPublication(context.Context, string, PublicationReceipt) error
 	ConfirmArtifactViewerClose(ctx context.Context, userID, workerID, tabID string) error
 

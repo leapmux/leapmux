@@ -411,9 +411,8 @@ type WorkspaceTabIndexStore interface {
 	// narrower scope read as a wider absence. A zero UserID returns nil.
 	ListOwnedByWorker(ctx context.Context, p ListOwnedTabsByWorkerParams) ([]WorkerTabStateRow, error)
 	// ListOwnedTabsByWorkspace returns every tab p.UserID holds in
-	// p.WorkspaceID, as (worker_id, tab_type, tab_id). A zero UserID returns
-	// nil. Owner-scoped because the caller cannot filter a foreign owner's rows
-	// back out of the result.
+	// p.WorkspaceID, including each native transcript's root agent ID. A zero
+	// UserID returns nil. The filter excludes rows of other owners.
 	//
 	// Called INSIDE the workspace-delete transaction, which is the point: the
 	// worker fan-out and the per-worker tab list come from one atomic read of

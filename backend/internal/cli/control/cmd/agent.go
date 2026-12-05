@@ -126,6 +126,7 @@ request id and other arguments fails with conflict.`,
 				fs.StringArray("attach", nil, "attach this file to the first message; repeat it for more than one")
 				fs.String("resume", "", `resume this earlier session of the provider; "agent sessions" lists them`)
 				addRequestIDFlag(fs)
+				addLaunchReplayHashFlag(fs)
 				for _, name := range []string{"message", "file", "attach", "resume", "request-id"} {
 					cli.SetFlagGroup(fs, name, "Session & Input")
 				}

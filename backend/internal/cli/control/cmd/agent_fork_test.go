@@ -451,7 +451,7 @@ func TestAgentFork_PostOpenEnqueueFailureReportsInProgressWithCreatedAgentHint(t
 	assert.Equal(t, dispositionInProgress, env.Error.Receipt.Disposition, "must not report not_sent after the tab was already created")
 	assert.Equal(t, "fork-req-1", env.Error.Receipt.RequestID)
 	assert.Contains(t, env.Error.Receipt.QueryCommand, openedID)
-	assert.Contains(t, env.Error.Receipt.RetryCommand, "--request-id fork-req-1")
+	assert.Empty(t, env.Error.Receipt.RetryCommand, "the original attachment bytes may have changed")
 	assert.Contains(t, env.Error.Hints, "agent "+openedID+" was already created")
 	assert.Equal(t, []string{
 		leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,

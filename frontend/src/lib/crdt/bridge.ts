@@ -41,8 +41,12 @@ export type LayoutBatchOutcome
     | { kind: 'rejected', rejection: BatchRejection }
     | { kind: 'unknown' }
 
+export interface LayoutCommitOptions {
+  reportRejection?: boolean
+}
+
 export interface CRDTBridge {
-  commit?: (batch: OpBatch) => Promise<LayoutBatchOutcome>
+  commit?: (batch: OpBatch, options?: LayoutCommitOptions) => Promise<LayoutBatchOutcome>
   confirmedState?: () => UserCrdtState | null
   workspaceId: () => string | null
   /**

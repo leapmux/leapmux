@@ -1745,7 +1745,16 @@ func (svc *Service) adoptExistingQuakeTerminal(sender channel.ResponseWriter, wo
 	if !ok {
 		return false
 	}
-	if !svc.quakeShellIsLive(existing.ID) {
+	return svc.adoptQuakeGeneration(sender, existing)
+}
+
+func (svc *Service) adoptQuakeGeneration(sender channel.ResponseWriter, observed QuakeTerminal) bool {
+	live := svc.quakeShellIsLive(observed.ID)
+	existing, active := svc.QuakeTerminals.currentGeneration(observed)
+	if !active {
+		return false
+	}
+	if !live {
 		svc.closeQuakeTerminal(existing.ID)
 		return false
 	}

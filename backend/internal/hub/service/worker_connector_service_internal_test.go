@@ -763,6 +763,6 @@ func (*tabSyncJournal) ConfirmArtifactViewerClose(context.Context, string, strin
 	return crdt.ErrArtifactViewerDenied
 }
 
-func (*tabSyncJournal) LookupOwnedTabWorker(context.Context, string, string) (string, error) {
-	return "", crdt.ErrNotFound
+func (*tabSyncJournal) LookupOwnedTabIdentity(context.Context, string, string) (crdt.TabRef, string, error) {
+	return crdt.TabRef{}, "", crdt.ErrNotFound
 }

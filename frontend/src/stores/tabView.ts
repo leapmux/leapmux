@@ -307,6 +307,8 @@ export function createTabView(opts: CreateTabViewOpts) {
       const displayMode = rec.displayMode?.value ?? previous.displayMode
       const fileViewMode = rec.fileViewMode?.value ?? previous.fileViewMode
       const fileDiffBase = rec.fileDiffBase?.value ?? previous.fileDiffBase
+      const parentTabId = rec.parentTabId?.value
+      const nativeRootAgentId = rec.nativeRootAgentId?.value
       // Keep the row we handed out last time when nothing on it moved, and store
       // every held row back into `lastResolved` so the next tick can do the
       // same. `assembled` maps over this array with `mapArray`, which keys each
@@ -315,7 +317,8 @@ export function createTabView(opts: CreateTabViewOpts) {
       // it stays held, dropping an in-flight drag or a focused rename input.
       const row = workerId === previous.workerId && position === previous.position
         && displayMode === previous.displayMode && fileViewMode === previous.fileViewMode
-        && fileDiffBase === previous.fileDiffBase
+        && fileDiffBase === previous.fileDiffBase && parentTabId === previous.parentTabId
+        && nativeRootAgentId === previous.nativeRootAgentId
         ? previous
         : {
             ...previous,
@@ -324,6 +327,8 @@ export function createTabView(opts: CreateTabViewOpts) {
             displayMode,
             fileViewMode,
             fileDiffBase,
+            parentTabId,
+            nativeRootAgentId,
           }
       lastResolved.set(rec.tabId, row)
       held.push(row)
@@ -462,18 +467,24 @@ export function createTabView(opts: CreateTabViewOpts) {
           workingDir: undefined,
           gitToplevel: undefined,
         } satisfies Complete<ArtifactTab>
-      default:
+      default: {
+        const initialFileViewMode = decodeFileViewMode(r.fileViewMode)
+        const initialFileDiffBase = decodeFileDiffBase(r.fileDiffBase)
         return {
           ...base,
           type: TabType.FILE,
+          gitToplevel: m.fileCheckoutRoot ?? base.gitToplevel,
           filePath: m.filePath,
           // Canonical creation preferences supply the initial view. Later
           // viewer controls write this client's overrides to metadata.
           displayMode: m.displayMode ?? decodeDisplayMode(r.displayMode),
-          fileViewMode: m.fileViewMode ?? decodeFileViewMode(r.fileViewMode),
-          fileDiffBase: m.fileDiffBase ?? decodeFileDiffBase(r.fileDiffBase),
+          fileViewMode: m.fileViewMode ?? initialFileViewMode,
+          fileDiffBase: m.fileDiffBase ?? initialFileDiffBase,
+          initialFileViewMode,
+          initialFileDiffBase,
           fileOpenSource: m.fileOpenSource,
         } satisfies Complete<FileTab>
+      }
     }
   }
 

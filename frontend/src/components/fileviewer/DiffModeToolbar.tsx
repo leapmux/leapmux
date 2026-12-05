@@ -8,12 +8,8 @@ export interface DiffModeToolbarProps {
   diffBase?: FileDiffBase
   hasStagedAndUnstaged?: boolean
   /**
-   * Whether a diff is available for this file. When false, the
-   * Unified / Split buttons and the head-vs-working / head-vs-staged
-   * sub-toggle are hidden — a file with no git-status entry has no
-   * diff to render, so offering the modes would only mislead. HEAD /
-   * Working buttons stay since they navigate between revisions
-   * independently of diff state.
+   * Whether the viewer can start a diff or has one selected. HEAD and
+   * Working stay visible so they can navigate between revisions.
    */
   diffAvailable?: boolean
   onModeChange: (mode: FileViewMode) => void

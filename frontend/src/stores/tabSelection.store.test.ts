@@ -462,6 +462,17 @@ describe('tabSelection', () => {
         expect(metadata.get('b')?.hasNotification, 'other tabs keep their badge').toBe(true)
       })
     })
+
+    it('clears a completion-only dot on the tab it activates', () => {
+      withStores(({ selection, metadata, rootTileId }) => {
+        add('a', rootTileId)
+        metadata.patch('a', { hasCompletionNotification: true })
+
+        selection.setActiveById(TabType.AGENT, 'a')
+
+        expect(metadata.get('a')?.hasCompletionNotification).toBe(false)
+      })
+    })
   })
 })
 

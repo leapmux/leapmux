@@ -3,36 +3,53 @@ import type { AgentCreationSubmission } from './useTabCreation'
 import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { AgentTab, Tab } from '~/stores/tab.types'
-import { createMemo, createSignal, onMount } from 'solid-js'
+import { createEffect, createMemo, createSignal, on } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
 import { PillGroup } from '~/components/common/PillGroup'
 import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
+import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { NewAgentDialog } from './NewAgentDialog'
 
 export const ForkAgentDialog: Component<{
   source: AgentTab
+  sourceActivity: AgentActivityState | undefined
   tabs: () => readonly Tab[]
   focusedTabId?: string | undefined
   repoGitStore: ReturnType<typeof createRepoGitStore>
   onCreate: (input: AgentCreationSubmission) => Promise<boolean>
   onCancel: () => void
 }> = (props) => {
-  const [info, setInfo] = createSignal<AgentInfo | null>(null)
-  const load = createGuardedFetch<AgentTab, AgentInfo | null>({
-    fetch: async (source, signal) => {
-      const response = await workerAgent.listAgents(source.workerId ?? '', {
-        tabIds: [source.id],
+  const sourceProbe = createMemo(() => ({
+    id: props.source.id,
+    workerId: props.source.workerId,
+    status: props.source.agentStatus,
+    resumeHandle: props.source.resumeHandle,
+    publishedActivity: props.sourceActivity,
+  }))
+  type SourceProbe = ReturnType<typeof sourceProbe>
+  const [snapshot, setSnapshot] = createSignal<{ probe: SourceProbe, info: AgentInfo | null }>()
+  const info = () => {
+    const latest = snapshot()
+    const source = sourceProbe()
+    return latest?.probe.id === source.id && latest.probe.workerId === source.workerId
+      ? latest.info
+      : null
+  }
+  const load = createGuardedFetch<SourceProbe, AgentInfo | null>({
+    fetch: async ({ id, workerId }, signal) => {
+      if (!workerId)
+        return null
+      const response = await workerAgent.listAgents(workerId, {
+        tabIds: [id],
       }, { signal })
-      return response.agents.find(agent => agent.id === source.id) ?? null
+      return response.agents.find(agent => agent.id === id && agent.workerId === workerId) ?? null
     },
-    applySuccess: setInfo,
-    onError: () => setInfo(null),
+    applySuccess: (info, probe) => setSnapshot({ probe, info }),
+    onError: (_error, probe) => setSnapshot({ probe, info: null }),
   })
-  onMount(() => {
-    void load.run(props.source)
-  })
+  createEffect(on(sourceProbe, probe => void load.run(probe)))
   const [copy, setCopy] = createSignal<'history' | 'settings'>('history')
   const initialOptions = createMemo(() => {
     const source = info()
@@ -42,18 +59,26 @@ export const ForkAgentDialog: Component<{
           .map(group => [group.id, group.currentValue]))
       : props.source.optionValues
   })
-  const historyBlocked = () => {
-    if (load.loading())
-      return 'Checking whether the source supports history forks.'
-    const agent = info()
-    if (!agent)
+  const historyBlocked = createMemo(() => {
+    const probe = sourceProbe()
+    if (!probe.workerId)
       return 'The source agent is unavailable.'
-    if (!agent.supportsFork)
-      return 'This agent does not support conversation-history forks.'
-    if (agent.status === AgentStatus.STARTING || agent.activityState === AgentActivityState.WORKING || agent.activityState === AgentActivityState.WAITING_FOR_USER)
+    if (probe.status === AgentStatus.STARTING)
       return 'Wait for the source agent to finish its work before copying history.'
+    const latest = snapshot()
+    if (latest?.probe !== probe || load.loading())
+      return 'Checking the source agent’s current activity.'
+    const source = latest.info
+    if (!source)
+      return 'The source agent is unavailable.'
+    if (!source.supportsFork)
+      return 'This agent does not support conversation-history forks.'
+    if (source.status === AgentStatus.STARTING || activityInterruptsWork(source.activityState))
+      return 'Wait for the source agent to finish its work before copying history.'
+    if (source.activityState !== AgentActivityState.IDLE)
+      return 'The source agent’s current activity is unavailable.'
     return undefined
-  }
+  })
   const blockedReason = () => copy() === 'history'
     ? historyBlocked()
     : (!info()
@@ -67,7 +92,9 @@ export const ForkAgentDialog: Component<{
       initialOptions={initialOptions()}
       repoGitStore={props.repoGitStore}
       blockedReason={blockedReason}
-      hideWorkerSelector={copy() === 'history'}
+      fixedWorkerId={() => copy() === 'history'
+        ? props.source.workerId
+        : undefined}
       parentOptions={{ tabs: props.tabs, defaultParentId: props.focusedTabId }}
       forkHeader={(
         <section>
@@ -96,17 +123,15 @@ export const ForkAgentDialog: Component<{
       )}
       onCreate={(input) => {
         const source = info()
-        if (!source)
+        if (blockedReason())
           return Promise.resolve(false)
-        if (copy() === 'history' && props.source.workerId !== input.workerId) {
-          input.onError(new Error('Copy conversation history on the source Worker. Choose Settings only to use another Worker.'))
-          return Promise.resolve(false)
-        }
         return props.onCreate({
           ...input,
           request: {
             ...input.request,
-            agentProvider: source.agentProvider,
+            ...(source
+              ? { agentProvider: source.agentProvider }
+              : {}),
             sessionSource: copy() === 'history'
               ? {
                   case: 'forkSource',

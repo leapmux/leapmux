@@ -1,15 +1,19 @@
 import type { TabBusyReason } from '~/components/shell/tabBusyProbe'
+import type { RegisterTabPayloadRequest } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import { create } from '@bufbuild/protobuf'
+import { create, toBinary } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCRDTClient } from '~/api/clients'
 import { useTabOperations } from '~/components/shell/useTabOperations'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
-import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
+import { InspectTabsCloseResponseSchema, LastTabCloseTarget, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { BatchCommittedSchema, CloseArtifactViewerResponseSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { BatchCommittedSchema, BatchRejectionReason, BatchRejectionSchema, CloseArtifactViewerResponseSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { RegisterTabPayloadRequestSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { CloseTabResponseSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { ChannelError } from '~/lib/channelError'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
@@ -29,6 +33,38 @@ import { createTestFloatingWindowStore, createTestTabStores } from '~/test-suppo
 // `mock.calls[0]` and narrow `req` with a per-call `as { ... }` cast.
 let publisher: ReturnType<typeof createCanonicalTabPublisher>
 
+function makeReviewedCheckout(tabId: string) {
+  return create(InspectTabsCloseResponseSchema, {
+    checkouts: [
+      {
+        checkoutPath: '/reviewed',
+        disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
+        tabs: [
+          { tabType: TabType.AGENT, tabId },
+        ],
+      },
+    ],
+  })
+}
+
+const mockGetGitInfo = vi.fn()
+const mockInspectTabsClose = vi.fn()
+const mockInspectWorktreeRemoval = vi.fn()
+const mockRemoveGitWorktree = vi.fn()
+const mockGetWorker = vi.fn()
+const mockGetMaterialized = vi.fn(() => Promise.resolve({
+  state: getCRDTBridge()?.speculativeState(),
+}))
+
+vi.mock('~/api/clients', () => ({
+  userCRDTClient: {
+    getMaterialized: () => mockGetMaterialized(),
+  },
+  workerClient: {
+    getWorker: (...args: unknown[]) => mockGetWorker(...args),
+  },
+}))
+
 const mockInspectLastTabClose = vi.fn((..._args: unknown[]) => Promise.resolve({ shouldPrompt: false } as unknown))
 const mockPushBranch = vi.fn((..._args: unknown[]) => {})
 const mockRegisterTabPayload = vi.fn((..._args: unknown[]) => Promise.resolve({}))
@@ -38,6 +74,10 @@ const mockShowInfoToast = vi.fn()
 
 vi.mock('~/api/workerRpc', () => ({
   workerGit: {
+    getGitInfo: (...args: unknown[]) => mockGetGitInfo(...args),
+    inspectTabsClose: (...args: unknown[]) => mockInspectTabsClose(...args),
+    inspectWorktreeRemoval: (...args: unknown[]) => mockInspectWorktreeRemoval(...args),
+    removeGitWorktree: (...args: unknown[]) => mockRemoveGitWorktree(...args),
     inspectLastTabClose: (...args: unknown[]) => mockInspectLastTabClose(...args),
     pushBranch: (...args: unknown[]) => mockPushBranch(...args),
   },
@@ -156,6 +196,7 @@ function setup(
   // this is the seam that records which subagents went, and in what order.
   const retireAgentTabLocally = vi.fn()
 
+  const creation = createTestTabCreation(stores)
   const ops = useTabOperations({
     view,
     metadata,
@@ -181,14 +222,15 @@ function setup(
     getActiveWorkspaceId: opts.getActiveWorkspaceId ?? (() => 'ws-test'),
     busyProbe: {
       probe: async () => opts.busyReason ?? null,
-      probeMany: async () => [],
+      checkMany: async () => ({ busyTabs: [], errors: [] }),
     },
     workerOnlineState,
-    creation: createTestTabCreation(stores),
+    creation,
   })
 
   return {
     ...stores,
+    creation,
     chatStore,
     ops,
     tileId,
@@ -224,6 +266,8 @@ describe('useTabOperations', () => {
     mockInspectLastTabClose.mockReset()
     mockInspectLastTabClose.mockImplementation(() => Promise.resolve({ shouldPrompt: false } as unknown))
     mockPushBranch.mockReset()
+    mockGetGitInfo.mockReset()
+    mockGetGitInfo.mockResolvedValue({ isGitRepo: false })
     mockRegisterTabPayload.mockReset()
     mockCloseTab.mockReset()
     mockRegisterTabPayload.mockImplementation(() => Promise.resolve({}))
@@ -727,6 +771,162 @@ describe('useTabOperations', () => {
     // Opening a file from a git filter tab starts it in the diff that tab shows.
     // The mode is what puts the diff-mode toolbar on screen at all, so losing it
     // silently downgrades the open to a plain read of the working copy.
+    it('deduplicates a file diff by checkout, parent and mode', async () => {
+      await createRoot(async (dispose) => {
+        const { ops, view, metadata } = setup()
+        publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+        publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1' })
+        const path = '/shared/file.go'
+        mockGetGitInfo.mockImplementation(async (_workerId, { path }: { path: string }) => ({
+          isGitRepo: true,
+          repoRoot: '/repo-main',
+          checkoutRoot: path.startsWith('/other/')
+            ? '/other'
+            : '/repo',
+        }))
+        const first = {
+          workerId: 'w-1',
+          workingDir: '/repo/src',
+          parentTabId: 'agent-a',
+        }
+        const second = { ...first, workingDir: '/repo/other' }
+        const otherCheckout = { ...first, workingDir: '/other/src' }
+        const held = deferred<Record<string, never>>()
+        mockRegisterTabPayload.mockReturnValueOnce(held.promise)
+        const pending = ops.handleFileOpen(path, 'staged', first)
+        const duplicate = ops.handleFileOpen(path, 'staged', second)
+        const independent = ops.handleFileOpen(path, 'staged', otherCheckout)
+        await settle()
+
+        expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
+        held.resolve({})
+        await Promise.all([pending, duplicate, independent])
+        const firstTab = view.forWorkspace('ws-test').find(tab => tab.type === TabType.FILE && tab.workingDir === first.workingDir)!
+        expect(firstTab.gitToplevel).toBe('/repo')
+        // Changing the view does not change the original open's identity.
+        metadata.patch(firstTab.id, { fileViewMode: 'working', fileDiffBase: 'head-vs-working' })
+        await ops.handleFileOpen(path, 'staged', second)
+        await ops.handleFileOpen(path, 'changed', first)
+        await ops.handleFileOpen(path, 'staged', { ...first, parentTabId: 'agent-b' })
+        await ops.handleFileOpen(path, 'all')
+        expect(mockRegisterTabPayload).toHaveBeenCalledTimes(4)
+        expect(view.forWorkspace('ws-test').filter(tab => tab.type === TabType.FILE)).toHaveLength(4)
+        dispose()
+      })
+    })
+
+    it('reuses a hydrated file in the same linked checkout even from another subdirectory', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, selection, metadata } = setup()
+          publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+          publisher.publish(TabType.FILE, 'hydrated', { workerId: 'w-1', parentTabId: 'agent-a' })
+          metadata.patch('hydrated', { workingDir: '/linked/src', filePath: '/other-repo/file.go' })
+          mockGetGitInfo.mockResolvedValue({ isGitRepo: true, repoRoot: '/main', checkoutRoot: '/linked' })
+
+          const result = await ops.handleFileOpen('/other-repo/file.go', 'all', {
+            workerId: 'w-1',
+            workingDir: '/linked/tests',
+            parentTabId: 'agent-a',
+          })
+
+          expect(result).toBe(true)
+          expect(selection.activeTabForWorkspace('ws-test')?.id).toBe('hydrated')
+          expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('uses the working directory for verified non-Git opens and reports a failed checkout probe', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, view } = setup()
+          publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+          mockGetGitInfo.mockResolvedValue({ isGitRepo: false })
+          const parent = { workerId: 'w-1', parentTabId: 'agent-a' }
+          const file = '/shared/file.go'
+          await expect(ops.handleFileOpen(file, 'all', { ...parent, workingDir: '/plain' })).resolves.toBe(true)
+          await expect(ops.handleFileOpen('/shared/./file.go', 'all', { ...parent, workingDir: '/plain/./' })).resolves.toBe(true)
+          await expect(ops.handleFileOpen(file, 'all', { ...parent, workingDir: '/other' })).resolves.toBe(true)
+          expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
+
+          const error = new Error('The Worker could not read the working directory.')
+          mockGetGitInfo.mockRejectedValueOnce(error)
+          const onError = vi.fn()
+          await expect(ops.handleFileOpen(file, 'all', { ...parent, workingDir: '/unknown' }, { onError })).resolves.toBe(false)
+          expect(onError).toHaveBeenCalledExactlyOnceWith(error)
+          expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
+          expect(view.forWorkspace('ws-test').filter(tab => tab.type === TabType.FILE)).toHaveLength(2)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('keeps one frozen file request across observers and exposes it to a replacement dialog after a lost reply', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, creation, view } = setup()
+          publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+          mockGetGitInfo.mockResolvedValue({ isGitRepo: true, repoRoot: '/main', checkoutRoot: '/linked' })
+          const firstReply = deferred<Record<string, never>>()
+          mockRegisterTabPayload.mockReturnValueOnce(firstReply.promise)
+
+          const firstView = {}
+          const concurrentView = {}
+          const firstError = vi.fn()
+          const concurrentError = vi.fn()
+          const open = (workingDir: string, viewIdentity: () => object, onError: (error: unknown) => void) =>
+            ops.handleFileOpen('/other-repo/file.go', 'staged', {
+              workerId: 'w-1',
+              workingDir,
+              parentTabId: 'agent-a',
+            }, { viewIdentity, onError })
+          const first = open('/linked/src', () => firstView, firstError)
+          const concurrent = open('/linked/tests', () => concurrentView, concurrentError)
+          await settle()
+          firstReply.reject(new ChannelError('transport', 'first reply lost'))
+          await expect(Promise.all([first, concurrent])).resolves.toEqual([false, false])
+          expect(firstError).toHaveBeenCalledOnce()
+          expect(concurrentError).toHaveBeenCalledOnce()
+          expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
+
+          const replacementView = {}
+          const replacementError = vi.fn()
+          mockRegisterTabPayload.mockRejectedValueOnce(new ChannelError('transport', 'replacement reply lost'))
+          await expect(open('/linked/docs', () => replacementView, replacementError)).resolves.toBe(false)
+          expect(replacementError).toHaveBeenCalledOnce()
+          expect(creation.hasUnresolvedFileOpen(replacementView)).toBe(true)
+
+          const observed = vi.fn()
+          await expect(creation.retryFileOpen({
+            viewIdentity: () => replacementView,
+            onError: replacementError,
+            onObserved: observed,
+          })).resolves.toBe(true)
+          expect(observed).toHaveBeenCalledOnce()
+          expect(creation.hasUnresolvedFileOpen(replacementView)).toBe(false)
+
+          const requests = mockRegisterTabPayload.mock.calls.map(([, request]) =>
+            toBinary(RegisterTabPayloadRequestSchema, request as RegisterTabPayloadRequest),
+          )
+          expect(requests).toHaveLength(3)
+          expect(requests[1]).toEqual(requests[0])
+          expect(requests[2]).toEqual(requests[0])
+          const files = view.forWorkspace('ws-test').filter(tab => tab.type === TabType.FILE)
+          expect(files).toHaveLength(1)
+          expect(files[0]).toMatchObject({ workingDir: '/linked/src', gitToplevel: '/linked', parentTabId: 'agent-a' })
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
     it('opens a file from a git filter tab in the diff view that tab names', async () => {
       await createRoot(async (dispose) => {
         try {
@@ -1603,7 +1803,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
       getActiveWorkspaceId: () => 'ws-active',
       busyProbe: {
         probe: async () => null,
-        probeMany: async () => [],
+        checkMany: async () => ({ busyTabs: [], errors: [] }),
       },
       workerOnlineState: () => true,
       creation: createTestTabCreation(stores),
@@ -1754,7 +1954,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
         getActiveWorkspaceId: () => 'ws-test',
         busyProbe: {
           probe: async () => null,
-          probeMany: async () => [],
+          checkMany: async () => ({ busyTabs: [], errors: [] }),
         },
         workerOnlineState: () => true,
         creation: createTestTabCreation(stores),
@@ -1819,7 +2019,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
         getActiveWorkspaceId: () => 'ws-test',
         busyProbe: {
           probe: async () => null,
-          probeMany: async () => [],
+          checkMany: async () => ({ busyTabs: [], errors: [] }),
         },
         workerOnlineState: () => true,
         creation: createTestTabCreation(stores),
@@ -1876,7 +2076,7 @@ function setupWithFloatingWindow() {
     getActiveWorkspaceId: () => 'ws-test',
     busyProbe: {
       probe: async () => null,
-      probeMany: async () => [],
+      checkMany: async () => ({ busyTabs: [], errors: [] }),
     },
     workerOnlineState: () => true,
     creation: createTestTabCreation(stores),
@@ -2278,6 +2478,235 @@ describe('useTabOperations.closeTabWithAction', () => {
     })
   })
 
+  it('requires a new confirmation when a kept checkout changes and closes independent worktrees separately', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { view, ops, handleAgentClose } = setup()
+        publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+        publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
+        const root = view.getById(TabType.AGENT, 'agent-a')!
+        const child = view.getById(TabType.AGENT, 'agent-b')!
+        const checkout = (tabId: string, path: string, token: string, dirty = false) => ({
+          checkoutPath: path,
+          target: LastTabCloseTarget.WORKTREE,
+          disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
+          tabs: [
+            { tabId, tabType: TabType.AGENT },
+          ],
+          removalSelectionId: token,
+          gitState: { hasUncommittedChanges: dirty },
+        })
+        const initial = create(InspectTabsCloseResponseSchema, {
+          checkouts: [
+            checkout(root.id, '/slow', 'slow'),
+            checkout(child.id, '/independent', 'independent'),
+          ],
+        })
+        const changed = create(InspectTabsCloseResponseSchema, {
+          checkouts: [
+            checkout(root.id, '/slow', '', true),
+            checkout(child.id, '/independent', 'independent'),
+          ],
+        })
+        mockInspectTabsClose.mockResolvedValueOnce(initial).mockResolvedValueOnce(changed).mockResolvedValue(initial)
+        mockInspectWorktreeRemoval.mockResolvedValue({ blockedReason: '' })
+        mockRemoveGitWorktree.mockResolvedValue({ reviewedOutcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
+        const commit = vi.fn(async () => ({ kind: 'committed' } as const))
+        getCRDTBridge()!.commit = commit
+        const flow = ops.closeTabTree([root])
+        await settle()
+        await expect(ops.closeTree()!.confirm(new Set())).resolves.toContain('checkout review changed')
+        expect(commit).not.toHaveBeenCalled()
+        await expect(ops.closeTree()!.confirm(new Set())).resolves.toContain('checkout review changed')
+        const held = deferred<import('~/generated/proto/leapmux/v1/worker_tab_pb').CloseTabResponse>()
+        handleAgentClose.mockReturnValueOnce(held.promise).mockResolvedValueOnce(create(CloseTabResponseSchema, { teardownState: TabTeardownState.CONFIRMED }))
+        const keys = ops.closeTree()!.review.checkouts.map(row => JSON.stringify([row.workerId, row.review.checkoutPath, row.review.branchName]))
+        const confirmation = ops.closeTree()!.confirm(new Set(keys))
+        await settle()
+        expect(mockRemoveGitWorktree).toHaveBeenCalledExactlyOnceWith('w-1', expect.objectContaining({ path: '/independent', removalSelectionId: 'independent' }))
+        held.resolve(create(CloseTabResponseSchema, { teardownState: TabTeardownState.FAILED }))
+        await expect(confirmation).resolves.toBeUndefined()
+        await expect(flow).resolves.toBe(true)
+        expect(mockShowWarnToast).toHaveBeenCalledWith('/slow was kept on disk. Worker cleanup failed.')
+      }
+      finally {
+        mockInspectTabsClose.mockReset()
+        mockInspectWorktreeRemoval.mockReset()
+        mockRemoveGitWorktree.mockReset()
+        dispose()
+      }
+    })
+  })
+
+  it('offers layout-only recovery for a missing Worker and keeps live grandchildren attached', async () => {
+    await createRoot(async (dispose) => {
+      const { view, ops, handleAgentClose, handleTerminalClose } = setup(DEFAULT_SCROLL_STATE, () => undefined)
+      publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'missing' })
+      publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'live', parentTabId: 'agent-a' })
+      publisher.publish(TabType.TERMINAL, 'grandchild', { workerId: 'live', parentTabId: 'agent-b' })
+      mockGetWorker.mockRejectedValueOnce(new ConnectError('worker not found', Code.NotFound))
+      const commit = vi.fn(async () => ({ kind: 'committed' } as const))
+      getCRDTBridge()!.commit = commit
+      const flow = ops.handleTabClose(view.getAgentTab('agent-a')!)
+      await settle()
+      expect(ops.closeTree()!.review.isLostWorkerRecovery).toBe(true)
+      expect(ops.closeTree()!.review.hints.at(-1)).toContain('will move to the top level')
+      expect(commit).not.toHaveBeenCalled()
+      await expect(ops.closeTree()!.confirm(new Set())).resolves.toBeUndefined()
+      await expect(flow).resolves.toBe(true)
+      const request = (commit.mock.calls as unknown[][])[0]?.[0]
+      expect(request).toMatchObject({
+        tabClosePlans: [],
+        structuralTabClosePlans: [],
+        ops: [
+          {
+            body: {
+              case: 'setTabRegister',
+              value: {
+                tab: { tabId: 'agent-b' },
+                field: { case: 'parentTabId', value: '' },
+              },
+            },
+          },
+          {
+            body: {
+              case: 'tombstoneTab',
+              value: {
+                tab: { tabId: 'agent-a' },
+              },
+            },
+          },
+        ],
+      })
+      expect(handleAgentClose).not.toHaveBeenCalled()
+      expect(handleTerminalClose).not.toHaveBeenCalled()
+      dispose()
+    })
+  })
+
+  it('refreshes a stale leaf from the Hub and reviews a newly observed child before submitting again', async () => {
+    await createRoot(async (dispose) => {
+      const { view, ops, handleAgentClose } = setup()
+      publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+      const root = view.getAgentTab('agent-a')!
+      const commit = vi.fn().mockImplementationOnce(async () => {
+        publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: root.id })
+        return {
+          kind: 'rejected',
+          rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED }),
+        }
+      }).mockResolvedValue({ kind: 'committed' })
+      getCRDTBridge()!.commit = commit
+      mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema))
+      const flow = ops.handleTabClose(root)
+      await settle()
+      expect(ops.closeTree()!.review.tabs.map(tab => tab.id)).toEqual(['agent-a', 'agent-b'])
+      expect(commit).toHaveBeenCalledOnce()
+      expect(handleAgentClose).not.toHaveBeenCalled()
+      await expect(ops.closeTree()!.confirm(new Set())).resolves.toBeUndefined()
+      await expect(flow).resolves.toBe(true)
+      expect(commit).toHaveBeenCalledTimes(2)
+      mockInspectTabsClose.mockReset()
+      dispose()
+    })
+  })
+
+  it.each(['refused', 'disconnected'])('keeps reviewed tabs open when the final selection check is %s', async (failure) => {
+    await createRoot(async (dispose) => {
+      const { view, ops, handleAgentClose } = setup()
+      publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+      const root = view.getAgentTab('agent-a')!
+      const reviewed = ops.captureWorktreeTabReview([root])
+      const dependencies = deferred<ReturnType<typeof makeReviewedCheckout>>()
+      const refresh = vi.fn()
+      const commit = vi.fn(async () => ({ kind: 'committed' } as const))
+      getCRDTBridge()!.commit = commit
+      mockInspectTabsClose.mockImplementationOnce(() => dependencies.promise)
+      mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean }) => {
+        if (request.includeLiveTabs) {
+          return Promise.resolve({
+            liveTabs: [
+              { tabType: TabType.AGENT, tabId: root.id },
+            ],
+          })
+        }
+        if (failure === 'disconnected')
+          return Promise.reject(new Error('Worker disconnected'))
+        return Promise.resolve({ blockedReason: 'The reviewed checkout selection expired.' })
+      })
+      try {
+        const result = ops.closeReviewedWorktree('w-1', '/reviewed', 'original-selection', reviewed, refresh)
+        await settle()
+        expect(mockInspectTabsClose).toHaveBeenCalledOnce()
+        expect(mockInspectWorktreeRemoval).not.toHaveBeenCalledWith('w-1', expect.objectContaining({ removalSelectionId: 'original-selection' }))
+        expect(commit).not.toHaveBeenCalled()
+        dependencies.resolve(makeReviewedCheckout(root.id))
+        await expect(result).resolves.toBe(false)
+        expect(mockInspectWorktreeRemoval).toHaveBeenCalledWith('w-1', {
+          path: '/reviewed',
+          removalSelectionId: 'original-selection',
+        })
+        expect(commit).not.toHaveBeenCalled()
+        expect(handleAgentClose).not.toHaveBeenCalled()
+        expect(mockRemoveGitWorktree).not.toHaveBeenCalled()
+        if (failure === 'refused') {
+          expect(refresh).toHaveBeenCalledOnce()
+          expect(mockShowWarnToast).toHaveBeenCalledWith('The reviewed checkout selection expired.')
+        }
+        else {
+          expect(refresh).not.toHaveBeenCalled()
+          expect(mockShowWarnToast).toHaveBeenCalledWith('The Worker could not verify the reviewed checkout.')
+        }
+      }
+      finally {
+        mockInspectTabsClose.mockReset()
+        mockInspectWorktreeRemoval.mockReset()
+        mockRemoveGitWorktree.mockReset()
+        dispose()
+      }
+    })
+  })
+
+  it('includes a new independent root and its descendants in the refreshed worktree review', async () => {
+    await createRoot(async (dispose) => {
+      const { view, ops, handleAgentClose } = setup()
+      publisher.publish(TabType.AGENT, 'initial-root', { workerId: 'w-1' })
+      const initial = view.getAgentTab('initial-root')!
+      const reviewed = ops.captureWorktreeTabReview([initial])
+      publisher.publish(TabType.AGENT, 'new-root', { workerId: 'w-1' })
+      publisher.publish(TabType.AGENT, 'new-child', { workerId: 'another-worker', parentTabId: 'new-root' })
+      const commit = vi.fn(async () => ({ kind: 'committed' } as const))
+      getCRDTBridge()!.commit = commit
+      const refresh = vi.fn<NonNullable<Parameters<typeof ops.closeReviewedWorktree>[4]>>()
+      mockInspectWorktreeRemoval.mockResolvedValue({
+        liveTabs: [
+          { tabType: TabType.AGENT, tabId: initial.id },
+          { tabType: TabType.AGENT, tabId: 'new-root' },
+        ],
+      })
+      try {
+        const result = await ops.closeReviewedWorktree('w-1', '/reviewed', 'selection', reviewed, refresh)
+        expect(result).toBe(false)
+        expect(commit).not.toHaveBeenCalled()
+        expect(handleAgentClose).not.toHaveBeenCalled()
+        expect(refresh).toHaveBeenCalledOnce()
+        const replacement = refresh.mock.calls[0]![0]
+        expect(replacement.tabs.map(tab => tab.id)).toEqual([initial.id, 'new-root', 'new-child'])
+        await expect(ops.closeWorktreeTabsKeeping('w-1', '/reviewed', replacement)).resolves.toBe(true)
+        expect(handleAgentClose.mock.calls).toEqual([
+          [initial.id, WorktreeAction.KEEP, 'w-1'],
+          ['new-root', WorktreeAction.KEEP, 'w-1'],
+          ['new-child', WorktreeAction.KEEP, 'another-worker'],
+        ])
+        expect(mockRemoveGitWorktree).not.toHaveBeenCalled()
+      }
+      finally {
+        mockInspectWorktreeRemoval.mockReset()
+        dispose()
+      }
+    })
+  })
+
   it('waits for the Hub to commit the reviewed subtree before keeping the worktree', async () => {
     await createRoot(async (dispose) => {
       const { view, ops, handleAgentClose } = setup()
@@ -2289,7 +2718,13 @@ describe('useTabOperations.closeTabWithAction', () => {
       const commit = vi.fn(() => ack.promise)
       getCRDTBridge()!.commit = commit
 
-      const result = ops.closeWorktreeTabsKeeping([root], [root, child])
+      mockInspectWorktreeRemoval.mockResolvedValueOnce({
+        liveTabs: [
+          { tabType: TabType.AGENT, tabId: root.id },
+        ],
+      })
+      const result = ops.closeWorktreeTabsKeeping('w-1', '/reviewed', ops.captureWorktreeTabReview([root]))
+      await settle()
       expect(commit).toHaveBeenCalledWith(expect.objectContaining({
         tabClosePlans: [
           expect.objectContaining({
@@ -2321,10 +2756,39 @@ describe('useTabOperations.closeTabWithAction', () => {
       const root = view.getById(TabType.AGENT, 'agent-a')!
       getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'unknown' } as const))
 
-      await expect(ops.closeWorktreeTabsKeeping([root], [root])).resolves.toBe(false)
+      mockInspectWorktreeRemoval.mockResolvedValueOnce({
+        liveTabs: [
+          { tabType: TabType.AGENT, tabId: root.id },
+        ],
+      })
+      await expect(ops.closeWorktreeTabsKeeping('w-1', '/reviewed', ops.captureWorktreeTabReview([root]))).resolves.toBe(false)
       expect(handleAgentClose).not.toHaveBeenCalled()
       expect(mockShowInfoToast).not.toHaveBeenCalled()
       expect(mockShowWarnToast).toHaveBeenCalledWith('The Hub could not confirm this close. Check the current workspace tabs.')
+      dispose()
+    })
+  })
+
+  it('requires another worktree review after an attach and detach change the edge clock', async () => {
+    await createRoot(async (dispose) => {
+      const { view, ops, handleAgentClose } = setup()
+      publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+      publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
+      const root = view.getById(TabType.AGENT, 'agent-a')!
+      const reviewed = ops.captureWorktreeTabReview([root])
+      publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: '' })
+      publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
+      const commit = vi.fn(async () => ({ kind: 'committed' } as const))
+      getCRDTBridge()!.commit = commit
+
+      mockInspectWorktreeRemoval.mockResolvedValueOnce({
+        liveTabs: [
+          { tabType: TabType.AGENT, tabId: root.id },
+        ],
+      })
+      await expect(ops.closeWorktreeTabsKeeping('w-1', '/reviewed', reviewed)).resolves.toBe(false)
+      expect(commit).not.toHaveBeenCalled()
+      expect(handleAgentClose).not.toHaveBeenCalled()
       dispose()
     })
   })
@@ -2334,12 +2798,17 @@ describe('useTabOperations.closeTabWithAction', () => {
       const { view, ops, handleAgentClose } = setup()
       publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
       const root = view.getById(TabType.AGENT, 'agent-a')!
-      const reviewed = ops.affectedWorktreeTabs([root])
+      const reviewed = ops.captureWorktreeTabReview([root])
       publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: root.id })
       const commit = vi.fn(async () => ({ kind: 'committed' } as const))
       getCRDTBridge()!.commit = commit
 
-      await expect(ops.closeWorktreeTabsKeeping([root], reviewed)).resolves.toBe(false)
+      mockInspectWorktreeRemoval.mockResolvedValueOnce({
+        liveTabs: [
+          { tabType: TabType.AGENT, tabId: root.id },
+        ],
+      })
+      await expect(ops.closeWorktreeTabsKeeping('w-1', '/reviewed', reviewed)).resolves.toBe(false)
       expect(commit).not.toHaveBeenCalled()
       expect(handleAgentClose).not.toHaveBeenCalled()
       dispose()
@@ -2395,7 +2864,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       getActiveWorkspaceId: () => 'ws-active',
       busyProbe: {
         probe: async () => null,
-        probeMany: async () => [],
+        checkMany: async () => ({ busyTabs: [], errors: [] }),
       },
       workerOnlineState: () => true,
       creation: createTestTabCreation(stores),
@@ -2502,7 +2971,7 @@ function setupForFocusMigration() {
     getActiveWorkspaceId: () => 'ws-test',
     busyProbe: {
       probe: async () => null,
-      probeMany: async () => [],
+      checkMany: async () => ({ busyTabs: [], errors: [] }),
     },
     workerOnlineState: () => true,
     creation: createTestTabCreation(stores),

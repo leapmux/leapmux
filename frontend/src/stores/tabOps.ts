@@ -271,20 +271,33 @@ export function emitMoveTabToWorkspace(
   id: string,
   tileId: string,
   position: string,
+  onDetachedLinks?: (count: number) => void,
 ): string | null {
-  const state = getCRDTBridge()?.speculativeState()
+  const bridge = getCRDTBridge()
+  if (!bridge)
+    return null
+  const state = bridge.speculativeState()
   const workspace = state
     ? tabWorkspaces(state)(tileId)
     : undefined
-  return emitOps(ctx => [
+  const ctx = ctxFromBridge(bridge)
+  const parentClears = state && workspace
+    ? clearSeparatedParents(ctx, state, new Map([
+        [id, workspace],
+      ]))
+    : []
+  const batch = newBatch([
     setTabTileId(ctx, type, id, tileId),
     setTabPosition(ctx, type, id, position),
-    ...(state && workspace
-      ? clearSeparatedParents(ctx, state, new Map([
-          [id, workspace],
-        ]))
-      : []),
+    ...parentClears,
   ])
+  if (!onDetachedLinks || parentClears.length === 0 || !bridge.commit)
+    return bridge.enqueue(batch)
+  void bridge.commit(batch, { reportRejection: true }).then((result) => {
+    if (result.kind === 'committed' && getCRDTBridge() === bridge)
+      onDetachedLinks(parentClears.length)
+  })
+  return batch.batchId
 }
 
 export async function setTabParent(tab: Tab, parentId: string): Promise<boolean> {
@@ -292,8 +305,6 @@ export async function setTabParent(tab: Tab, parentId: string): Promise<boolean>
   const state = bridge?.speculativeState()
   if (!bridge?.commit || !state || !canSetTabParent(state, tab.id, parentId))
     return false
-  if (state.tabs[tab.id]?.parentTabId?.value === parentId)
-    return true
   const result = await bridge.commit(newBatch([
     buildSetTabParent(ctxFromBridge(bridge), tab.type, tab.id, parentId),
   ]))

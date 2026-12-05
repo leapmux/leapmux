@@ -3649,3 +3649,35 @@ func TestAllFourWritersAtomicSpanInvariant(t *testing.T) {
 		}
 	}
 }
+
+func TestQueuedClearRechecksHostingBeforeReplacingContext(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	ctx := t.Context()
+	const agentID = "retired-queued-clear"
+	seedAgent(t, svc, agentID)
+	const session = "original-session"
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: agentID, AgentSessionID: session}))
+	hosted, err := svc.currentHostedAgent(ctx, agentID)
+	require.NoError(t, err)
+	require.True(t, hosted, "the recovered queue could admit this agent before retirement")
+
+	svc.ResolveTabPublication = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
+		receipt, err := fixturePublishTab(ctx, publication)
+		return &leapmuxv1.ResolveTabPublicationResponse{
+			Receipt: receipt, Presence: leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_ABSENT,
+		}, err
+	}
+	var starts int
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		starts++
+		return nil, errors.New("the retired agent reached provider startup")
+	}
+	adapter := &agentInputQueueAdapter{svc: svc}
+	_, err = adapter.Dispatch(inputqueue.DispatchItem{
+		AgentID: agentID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT,
+	})
+	require.ErrorContains(t, err, "unavailable on the current Worker registration")
+	assert.Zero(t, starts)
+	assert.Equal(t, session, requireAgentRow(t, svc, agentID).AgentSessionID)
+}

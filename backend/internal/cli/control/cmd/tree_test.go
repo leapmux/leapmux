@@ -458,3 +458,16 @@ func TestAssembleTreeTabs_KeepsSelfTabWhenFinishedUnopened(t *testing.T) {
 	assert.Equal(t, agCrossWS, ws2Tabs[0].ID)
 	assert.Equal(t, "succeeded", ws2Tabs[0].State)
 }
+
+func TestWorkspaceTreeSummarySeparatesChildTabsFromNativeSubagents(t *testing.T) {
+	parent := treeTab{
+		ID: "parent", Type: "agent", Children: []treeTab{
+			{ID: "file", Type: "file", ParentTabID: "parent"},
+			{ID: "terminal", Type: "terminal", ParentTabID: "parent"},
+			{ID: "native", Type: "subagent"},
+		},
+	}
+	line := formatTreeTabLine(parent)
+	assert.Contains(t, line, "(2 child tabs)")
+	assert.Contains(t, line, "(1 subagent)")
+}

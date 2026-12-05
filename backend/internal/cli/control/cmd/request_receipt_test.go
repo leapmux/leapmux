@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -13,12 +16,16 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
 func TestAgentRequestStatusResult_RenderTextFormatting(t *testing.T) {
@@ -412,7 +419,8 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			name: "agent open",
 			leaf: func() *cobra.Command { return findSubcommand(t, newAgentCommand(), "open") },
 			excluded: map[string]string{
-				requestIDFlag: "emitted from the requestID parameter rather than the flag value",
+				requestIDFlag:        "emitted from the requestID parameter rather than the flag value",
+				launchReplayHashFlag: "calculated from the resolved request before dispatch",
 			},
 			build: func(inv *cli.Invocation) string {
 				return buildAgentOpenRetryCmd(inv, "req-open")
@@ -423,7 +431,8 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			leaf:           func() *cobra.Command { return findSubcommand(t, newAgentCommand(), "fork") },
 			positionalArgs: []string{"ag-src"},
 			excluded: map[string]string{
-				requestIDFlag: "emitted from the requestID parameter rather than the flag value",
+				requestIDFlag:        "emitted from the requestID parameter rather than the flag value",
+				launchReplayHashFlag: "calculated from the resolved request before dispatch",
 			},
 			build: func(inv *cli.Invocation) string {
 				return buildAgentForkRetryCmd(inv, "req-fork")
@@ -863,4 +872,224 @@ func TestAgentRequestStatus_NotFoundFailedAndCompletedEmptyReplies(t *testing.T)
 		f := runControl(t, "agent", "request-status", fullTestID("ag-rs-ws"), "   ", "--hub", "https://stub.invalid").requireFailure(t, cli.CodeUsage)
 		assert.Contains(t, f.Message, "request-id is empty")
 	})
+}
+
+func TestAgentOpenReceiptFreezesResolvedPlacementAndProvider(t *testing.T) {
+	anchor := fullTestID("anchor")
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(anchor, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+	hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+	worker := &creationPublicationDispatcher{failOpen: true}
+	startSpawnIPC(t, hub, worker)
+	t.Setenv(controlenv.AgentProviderVariable, "claude")
+
+	args := []string{"agent", "open", "--workspace", "id:ws-1", "--worker", "id:worker-A", "--before", "id:" + anchor, "--dir", "/repo"}
+	failed := runControl(t, args...).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failed.Receipt)
+	assert.Contains(t, failed.Receipt.RetryCommand, "--provider claude")
+	assert.Contains(t, failed.Receipt.RetryCommand, "--tile id:root-1")
+	assert.Contains(t, failed.Receipt.RetryCommand, "--before id:"+anchor)
+	assert.Contains(t, failed.Receipt.QueryCommand, "--worker id:worker-A")
+	socket := controlenv.SocketVariable + "=" + shellquote.POSIX.Arg(os.Getenv(controlenv.SocketVariable))
+	assert.True(t, strings.HasPrefix(failed.Receipt.QueryCommand, socket+" leapmux agent launch-status "))
+	assert.True(t, strings.HasPrefix(failed.Receipt.RetryCommand, socket+" leapmux agent open "))
+	assert.NotContains(t, failed.Receipt.QueryCommand, os.Getenv(controlenv.TokenVariable))
+	assert.NotContains(t, failed.Receipt.RetryCommand, os.Getenv(controlenv.TokenVariable))
+
+	promptFile := filepath.Join(t.TempDir(), "prompt.txt")
+	require.NoError(t, os.WriteFile(promptFile, []byte("original input"), 0600))
+	failed = runControl(t, append(args, "--file", promptFile)...).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failed.Receipt)
+	assert.Empty(t, failed.Receipt.RetryCommand)
+	assert.NotEmpty(t, failed.Receipt.QueryCommand)
+}
+
+type launchRecoveryWorker struct {
+	mu      sync.Mutex
+	sources []*leapmuxv1.AgentInfo
+	opens   []*leapmuxv1.OpenAgentRequest
+	queries []string
+	admit   bool
+}
+
+func (w *launchRecoveryWorker) DispatchWith(_ context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
+	if caller.UserID.String() != hubChannelUser {
+		_ = sender.SendError(int32(codes.PermissionDenied), "unexpected caller")
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
+		writeProtoResponse(sender, &leapmuxv1.ListAgentsResponse{Agents: w.sources})
+	case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
+		var open leapmuxv1.OpenAgentRequest
+		if err := proto.Unmarshal(req.GetPayload(), &open); err != nil {
+			_ = sender.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		w.opens = append(w.opens, &open)
+		if len(w.opens) == 1 {
+			_ = sender.SendError(int32(codes.Unavailable), "the launch reply was lost")
+			return
+		}
+		writeProtoResponse(sender, &leapmuxv1.OpenAgentResponse{
+			Agent:       &leapmuxv1.AgentInfo{Id: open.GetCreation().GetTabId(), WorkerId: "worker-A"},
+			Publication: launchRecoveryPublication(&open),
+		})
+	case leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure:
+		var status leapmuxv1.GetAgentLaunchStatusRequest
+		if err := proto.Unmarshal(req.GetPayload(), &status); err != nil {
+			_ = sender.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		w.queries = append(w.queries, status.GetAttemptedAgentId())
+		response := &leapmuxv1.GetAgentLaunchStatusResponse{Status: leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_UNKNOWN}
+		if len(w.opens) > 0 && (w.admit || len(w.opens) > 1) && status.GetAttemptedAgentId() == w.opens[0].GetCreation().GetTabId() {
+			response.Status = leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_READY
+			response.Publication = launchRecoveryPublication(w.opens[0])
+		}
+		writeProtoResponse(sender, response)
+	default:
+		_ = sender.SendError(int32(codes.Unimplemented), req.GetMethod())
+	}
+}
+
+func (w *launchRecoveryWorker) recorded() ([]*leapmuxv1.OpenAgentRequest, []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.opens), slices.Clone(w.queries)
+}
+
+func launchRecoveryPublication(open *leapmuxv1.OpenAgentRequest) *leapmuxv1.PublishedTab {
+	creation := open.GetCreation()
+	placement := creation.GetPlacement()
+	return &leapmuxv1.PublishedTab{
+		Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: creation.GetTabId()},
+		WorkspaceId: placement.GetWorkspaceId(), TileId: placement.GetTileId(), ParentTabId: placement.GetParentTabId(), Position: "m",
+	}
+}
+
+func TestLaunchReceipt_UsesTheSameAttemptAcrossAmbientAndSourceChanges(t *testing.T) {
+	for _, verb := range []string{"open", "fork"} {
+		for _, test := range []struct {
+			name  string
+			admit bool
+		}{
+			{"before admission", false},
+			{"after admission", true},
+		} {
+			t.Run(verb+"/"+test.name, func(t *testing.T) {
+				source, parent := fullTestID("receipt-source"), fullTestID("receipt-parent")
+				state := newStateBuilder().workspace("ws-1", "root-1").splitNode("root-1", "", "m").
+					leafNode("source-tile", "root-1", "a").leafNode("parent-tile", "root-1", "b").
+					tabOnWorker(source, "source-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+					tabOnWorker(parent, "parent-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+				state.Tabs[source].ParentTabId = &leapmuxv1.LWWString{}
+				state.Tabs[parent].ParentTabId = &leapmuxv1.LWWString{}
+				rows := []*leapmuxv1.WorkspaceTab{
+					{Tab: identForTab(refForTab(state.Tabs[source])), WorkspaceId: "ws-1", TileId: "source-tile", WorkerId: "worker-A"},
+					{Tab: identForTab(refForTab(state.Tabs[parent])), WorkspaceId: "ws-1", TileId: "parent-tile", WorkerId: "worker-A"},
+				}
+				hub := &recordingHub{materialized: state, tabs: rows, workers: workerRows("worker-A"), canonicalPlacement: true}
+				worker := &launchRecoveryWorker{admit: test.admit, sources: []*leapmuxv1.AgentInfo{
+					{Id: source, Title: "review", WorkerId: "worker-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+					{Id: parent, Title: "review", WorkerId: "worker-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+				}}
+				otherWorker := &launchRecoveryWorker{sources: []*leapmuxv1.AgentInfo{
+					proto.CloneOf(worker.sources[0]), proto.CloneOf(worker.sources[1]),
+				}}
+				otherHub := startHubChannelHarness(t, &recordingHub{
+					materialized: proto.CloneOf(state), tabs: rows, workers: workerRows("worker-A"), canonicalPlacement: true,
+				}, otherWorker)
+				harness := startHubChannelHarness(t, hub, worker)
+				require.NoError(t, control.SaveCredentials(otherHub.url, control.CredentialFile{
+					HubURL: otherHub.url, AccessToken: "lmx_test_secret", UserID: hubChannelUser,
+				}))
+				t.Setenv("LEAPMUX_HUB", otherHub.url)
+				run := func(args ...string) cliOutcome {
+					return runControl(t, append(args, testHubArgs(harness.url)...)...)
+				}
+				run("agent", "open", "--provider", "claude", "--parent", "title:review", "--worker", "worker-A").
+					requireFailure(t, cli.CodeAmbiguousTarget)
+				opens, _ := worker.recorded()
+				require.Empty(t, opens)
+				args := []string{"agent", verb}
+				if verb == "fork" {
+					args = append(args, "id:"+source)
+				}
+				t.Setenv(controlenv.AgentProviderVariable, "claude")
+				args = append(args, "--workspace", "id:ws-1", "--worker", "id:worker-A",
+					"--parent", "id:"+parent, "--before", "id:"+parent, "--dir", "/repo", "--request-id", "original-attempt")
+				receipt := run(args...).requireFailure(t, cli.CodeUnavailable).Receipt
+				require.NotNil(t, receipt)
+				opens, _ = worker.recorded()
+				require.Len(t, opens, 1)
+				original := opens[0]
+				assert.Equal(t, parent, original.GetCreation().GetPlacement().GetParentTabId())
+				assert.Equal(t, "parent-tile", original.GetCreation().GetPlacement().GetTileId())
+				if verb == "fork" {
+					assert.Equal(t, source, original.GetForkSource().GetSourceAgentId())
+				}
+				statusArgs := strings.Fields(receipt.QueryCommand)
+				require.NotEmpty(t, statusArgs)
+				require.Equal(t, "leapmux", statusArgs[0])
+				status := runControl(t, statusArgs[1:]...).Data(t)
+				if test.admit {
+					assert.Equal(t, "ready", status["status"])
+				} else {
+					assert.Equal(t, "unknown", status["status"])
+					t.Setenv(controlenv.TabIDVariable, source)
+					t.Setenv(controlenv.AgentProviderVariable, "codex")
+					retryArgs := strings.Fields(receipt.RetryCommand)
+					require.NotEmpty(t, retryArgs)
+					require.Equal(t, "leapmux", retryArgs[0])
+					if verb == "fork" {
+						worker.mu.Lock()
+						worker.sources[0].Title = "changed"
+						worker.mu.Unlock()
+						runControl(t, slices.Clone(retryArgs[1:])...).requireFailure(t, cli.CodeConflict)
+						opens, _ = worker.recorded()
+						require.Len(t, opens, 1, "changed source settings must not reach creation")
+						worker.mu.Lock()
+						worker.sources[0].Title = "review"
+						worker.mu.Unlock()
+					}
+					created := runControl(t, slices.Clone(retryArgs[1:])...).Data(t)
+					assert.Equal(t, original.GetCreation().GetTabId(), created["id"])
+					opens, _ = worker.recorded()
+					require.Len(t, opens, 2)
+					assert.True(t, proto.Equal(original, opens[1]), "replayed Worker request differs")
+				}
+				state.Tabs[parent].TileId.Value = "source-tile"
+				state.Tabs[source].TombstoneAt = &leapmuxv1.HLC{Physical: 1}
+				status = runControl(t, statusArgs[1:]...).Data(t)
+				require.Equal(t, "ready", status["status"])
+				assert.Equal(t, original.GetCreation().GetTabId(), status["attempt_id"])
+				assert.Equal(t, parent, status["publication"].(map[string]any)["parent_tab_id"])
+				_, queries := worker.recorded()
+				assert.Equal(t, []string{original.GetCreation().GetTabId(), original.GetCreation().GetTabId()}, queries)
+				otherOpens, otherQueries := otherWorker.recorded()
+				assert.Empty(t, otherOpens)
+				assert.Empty(t, otherQueries)
+			})
+		}
+	}
+}
+
+func TestLaunchReceipt_RefusesChangedWaitedPromptBeforeOpening(t *testing.T) {
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+	hub := &recordingHub{materialized: state, workers: workerRows("worker-A"), canonicalPlacement: true}
+	worker := &launchRecoveryWorker{}
+	harness := startHubChannelHarness(t, hub, worker)
+	failure := runControl(t, "agent", "open", "--workspace", "id:ws-1", "--tile", "id:root-1",
+		"--provider", "claude", "--worker", "id:worker-A", "--dir", "/repo",
+		"--message", "original", "--wait", "--hub", harness.url).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failure.Receipt)
+	args := strings.Fields(failure.Receipt.RetryCommand)
+	require.NotEmpty(t, args)
+	runControl(t, append(args[1:], "--message", "changed")...).
+		requireFailure(t, cli.CodeConflict)
+	opens, _ := worker.recorded()
+	require.Len(t, opens, 1)
 }
