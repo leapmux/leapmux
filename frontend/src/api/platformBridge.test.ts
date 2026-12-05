@@ -1,4 +1,4 @@
-import type { LocalWorkerStatus, TunnelConfig } from './platformBridge'
+import type { LocalWorkerStatus, RelayReceiver, TunnelConfig } from './platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -1477,7 +1477,7 @@ describe('channel relay bridge', () => {
 
   // Only the channel relay carries channels. A shed on the user-events relay is
   // a protocol error, and closes that relay like any other.
-  it('closes a relay with no channels that reports a shed channel', async () => {
+  it.each([false, true])('rejects overflow on the user-events relay with overflow callback present %s', async (hasCallback) => {
     mockIPC((cmd) => {
       if (cmd === 'open_userevents_relay')
         return null
@@ -1487,17 +1487,23 @@ describe('channel relay bridge', () => {
     })
 
     const closed = deferred<{ code: number, reason: string }>()
-    await platformBridge.openUserEventsRelay(8, {
+    const onChannelOverflow = vi.fn()
+    const receiver = {
       isAbandoned: () => false,
       onMessage: (message) => {
         if (!(message instanceof ArrayBuffer))
           closed.resolve(message)
       },
-    })
+      ...(hasCallback
+        ? { onChannelOverflow }
+        : {}),
+    } satisfies RelayReceiver
+    await platformBridge.openUserEventsRelay(8, receiver)
 
     const close = await closed.promise
     expect(close.code).toBe(1006)
     expect(close.reason).toMatch(/carries none/)
+    expect(onChannelOverflow).not.toHaveBeenCalled()
   })
 
   it('skips IPC when the attempt ends before the Tauri import settles', async () => {

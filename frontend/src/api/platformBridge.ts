@@ -2162,7 +2162,7 @@ export const platformBridge = {
   // The sidecar checks the id before acting on a close. It runs open and
   // close requests on separate goroutines, so a stale close can arrive late.
   async openChannelRelay(relayId: number, receiver: ChannelRelayReceiver): Promise<boolean> {
-    return openRelay('open_channel_relay', { relayId }, receiver)
+    return openRelay({ kind: 'channel', receiver }, relayId)
   },
   async sendChannelMessage(relayId: number, data: ArrayBuffer | Uint8Array): Promise<void> {
     await tauriInvoke('send_channel_message', data, {
@@ -2185,8 +2185,7 @@ export const platformBridge = {
     workspaceIds: string[] = [],
     resume?: { hlc: { physical: bigint, logical: bigint, clientId: string }, epoch: bigint } | null,
   ): Promise<boolean> {
-    return openRelay('open_userevents_relay', {
-      relayId,
+    return openRelay({ kind: 'userEvents', receiver }, relayId, {
       workspaceIds,
       resumeHlc: resume
         ? formatHlcWire(resume.hlc)
@@ -2194,7 +2193,7 @@ export const platformBridge = {
       resumeEpoch: resume
         ? resume.epoch.toString()
         : null,
-    }, receiver)
+    })
   },
   async closeUserEventsRelay(relayId: number): Promise<void> {
     await tauriInvoke('close_userevents_relay', { relayId })
@@ -2488,30 +2487,36 @@ export interface ChannelRelayReceiver extends RelayReceiver {
   onChannelOverflow: (channelId: string) => void
 }
 
+type NativeRelay
+  = | { kind: 'channel', receiver: ChannelRelayReceiver }
+    | { kind: 'userEvents', receiver: RelayReceiver }
+
 async function openRelay(
-  command: 'open_channel_relay' | 'open_userevents_relay',
-  args: Record<string, unknown>,
-  receiver: RelayReceiver | ChannelRelayReceiver,
+  relay: NativeRelay,
+  relayId: number,
+  args?: Record<string, unknown>,
 ): Promise<boolean> {
   const { invoke } = await loadTauriCore()
-  if (receiver.isAbandoned())
+  if (relay.receiver.isAbandoned())
     return false
 
-  await invoke(command, args)
-  const relayId = args.relayId as number
-  const readCommand = command === 'open_channel_relay'
-    ? 'read_channel_relay'
-    : 'read_userevents_relay'
-  void pumpRelay(readCommand, relayId, receiver, invoke)
+  const command = relay.kind === 'channel'
+    ? 'open_channel_relay'
+    : 'open_userevents_relay'
+  await invoke(command, { ...args, relayId })
+  void pumpRelay(relay, relayId, invoke)
   return true
 }
 
 async function pumpRelay(
-  command: 'read_channel_relay' | 'read_userevents_relay',
+  relay: NativeRelay,
   relayId: number,
-  receiver: RelayReceiver | ChannelRelayReceiver,
   invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>,
 ): Promise<void> {
+  const { receiver } = relay
+  const command = relay.kind === 'channel'
+    ? 'read_channel_relay'
+    : 'read_userevents_relay'
   let cursor = 0n
   try {
     while (!receiver.isAbandoned()) {
@@ -2534,9 +2539,9 @@ async function pumpRelay(
       if (delivery.item.case === 'channelOverflow') {
         // Only the channel relay carries channels. A shed on any other relay
         // is a protocol error, which closes it like any other.
-        if (!('onChannelOverflow' in receiver))
+        if (relay.kind !== 'channel')
           throw new Error('native relay shed a channel on a relay that carries none')
-        receiver.onChannelOverflow(delivery.item.value)
+        relay.receiver.onChannelOverflow(delivery.item.value)
         continue
       }
       if (delivery.item.case === 'close') {

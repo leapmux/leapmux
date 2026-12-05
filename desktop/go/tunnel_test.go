@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -876,6 +877,165 @@ func TestTunnelManager_BindPortZeroBindsAFreePort(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTunnelManager_LocalhostPortForwardOwnsBothLoopbackListeners(t *testing.T) {
+	m := NewTunnelManager()
+	t.Cleanup(m.CloseAll)
+	m.pool.openCh = func(context.Context, string, string, *tunnelpkg.OpenChannelOptions) (*managedChannel, error) {
+		ch, _ := newTestManagedChannel()
+		return ch, nil
+	}
+	var binds []string
+	var listeners []net.Listener
+	m.listen = func(network, address string) (net.Listener, error) {
+		binds = append(binds, network+" "+address)
+		// Each test listener can accept independently of the host's IPv6
+		// configuration. The requested addresses are asserted below.
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err == nil {
+			listeners = append(listeners, listener)
+			t.Cleanup(func() { _ = listener.Close() })
+		}
+		return listener, err
+	}
+	dials := make(chan string, 2)
+	m.dial = func(_ context.Context, _ *managedChannel, host string, port uint32) (net.Conn, error) {
+		dials <- net.JoinHostPort(host, strconv.Itoa(int(port)))
+		return nil, errors.New("the test recorded the target")
+	}
+	cfg := withTestExpectation(TunnelConfig{
+		WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "localhost", TargetPort: 5173, BindAddr: "localhost",
+	})
+	cfg.ChannelEpoch = m.currentEpoch()
+
+	info, err := m.CreateTunnel(t.Context(), t.Context(), cfg)
+	require.NoError(t, err)
+	require.Len(t, listeners, 2)
+	port := listeners[0].Addr().(*net.TCPAddr).Port
+	assert.Equal(t, []string{"tcp4 127.0.0.1:0", "tcp6 [::1]:" + strconv.Itoa(port)}, binds)
+	assert.Equal(t, "localhost", info.BindAddr)
+	assert.Equal(t, port, info.BindPort)
+	require.Len(t, listTunnelRows(t, m, testTunnelOwner), 1)
+
+	for _, listener := range listeners {
+		conn, err := net.Dial("tcp", listener.Addr().String())
+		require.NoError(t, err)
+		_ = conn.Close()
+		select {
+		case dial := <-dials:
+			assert.Equal(t, "localhost:5173", dial)
+		case <-time.After(30 * time.Second):
+			t.Fatal("a loopback listener did not start a target dial")
+		}
+	}
+
+	require.NoError(t, m.DeleteTunnel(info.ID, cfg.ChannelEpoch, testTunnelOwner))
+	assert.Empty(t, listTunnelRows(t, m, testTunnelOwner))
+	for _, listener := range listeners {
+		_ = listener.(*net.TCPListener).SetDeadline(time.Now().Add(30 * time.Second))
+		_, err := listener.Accept()
+		assert.ErrorIs(t, err, net.ErrClosed)
+	}
+}
+
+func TestTunnelManager_LocalhostPortForwardClosesPartialBindOnCollision(t *testing.T) {
+	m := NewTunnelManager()
+	t.Cleanup(m.CloseAll)
+	m.pool.openCh = func(context.Context, string, string, *tunnelpkg.OpenChannelOptions) (*managedChannel, error) {
+		ch, _ := newTestManagedChannel()
+		return ch, nil
+	}
+	first, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = first.Close() })
+	port := first.Addr().(*net.TCPAddr).Port
+	m.listen = func(network, address string) (net.Listener, error) {
+		switch network {
+		case "tcp4":
+			assert.Equal(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), address)
+			return first, nil
+		case "tcp6":
+			assert.Equal(t, net.JoinHostPort("::1", strconv.Itoa(port)), address)
+			return nil, syscall.EADDRINUSE
+		default:
+			return nil, errors.New("unexpected listen network")
+		}
+	}
+	cfg := withTestExpectation(TunnelConfig{
+		WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "localhost", TargetPort: 5173, BindAddr: "localhost", BindPort: port,
+	})
+	cfg.ChannelEpoch = m.currentEpoch()
+
+	info, err := m.CreateTunnel(t.Context(), t.Context(), cfg)
+	require.ErrorIs(t, err, syscall.EADDRINUSE)
+	assert.Nil(t, info)
+	assert.Empty(t, listTunnelRows(t, m, testTunnelOwner))
+	_ = first.(*net.TCPListener).SetDeadline(time.Now().Add(30 * time.Second))
+	_, err = first.Accept()
+	assert.ErrorIs(t, err, net.ErrClosed)
+}
+
+func TestTunnelManager_LocalhostPortForwardUsesTheAvailableFamily(t *testing.T) {
+	for _, unavailable := range []string{"tcp4", "tcp6"} {
+		t.Run(unavailable, func(t *testing.T) {
+			m := NewTunnelManager()
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = listener.Close() })
+			var networks []string
+			m.listen = func(network, _ string) (net.Listener, error) {
+				networks = append(networks, network)
+				if network == unavailable {
+					return nil, &net.OpError{Op: "listen", Net: network, Err: syscall.EAFNOSUPPORT}
+				}
+				return listener, nil
+			}
+
+			primary, additional, err := m.listenForTunnel(TunnelConfig{Type: tunnelTypePortForward, BindAddr: "localhost"})
+			require.NoError(t, err)
+			assert.Same(t, listener, primary)
+			assert.Nil(t, additional)
+			assert.Equal(t, []string{"tcp4", "tcp6"}, networks)
+		})
+	}
+}
+
+func TestTunnelManager_LocalhostPortForwardRetriesAnEphemeralCollision(t *testing.T) {
+	m := NewTunnelManager()
+	var ipv4 []net.Listener
+	var ipv6Ports []string
+	second, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = second.Close() })
+	m.listen = func(network, address string) (net.Listener, error) {
+		if network == "tcp6" {
+			ipv6Ports = append(ipv6Ports, address)
+			if len(ipv6Ports) == 1 {
+				return nil, syscall.EADDRINUSE
+			}
+			return second, nil
+		}
+		l, err := net.Listen(network, address)
+		if err == nil {
+			ipv4 = append(ipv4, l)
+			t.Cleanup(func() { _ = l.Close() })
+		}
+		return l, err
+	}
+
+	primary, additional, err := m.listenForTunnel(TunnelConfig{Type: tunnelTypePortForward, BindAddr: "localhost"})
+	require.NoError(t, err)
+	require.Len(t, ipv4, 2)
+	assert.Same(t, ipv4[1], primary)
+	assert.Same(t, second, additional)
+	assert.Equal(t, []string{
+		net.JoinHostPort("::1", strconv.Itoa(ipv4[0].Addr().(*net.TCPAddr).Port)),
+		net.JoinHostPort("::1", strconv.Itoa(ipv4[1].Addr().(*net.TCPAddr).Port)),
+	}, ipv6Ports)
+	_ = ipv4[0].(*net.TCPListener).SetDeadline(time.Now().Add(30 * time.Second))
+	_, err = ipv4[0].Accept()
+	assert.ErrorIs(t, err, net.ErrClosed)
 }
 
 func TestTunnelManager_DefaultBindAddr(t *testing.T) {

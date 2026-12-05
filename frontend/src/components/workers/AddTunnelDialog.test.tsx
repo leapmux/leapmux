@@ -380,12 +380,38 @@ describe('AddTunnelDialog bind address validation', () => {
     expect(screen.getByText(/loopback/i)).toBeInTheDocument()
   })
 
-  it('rejects a bind address that is not an IP address at all', () => {
+  it('rejects a bind address on a non-loopback hostname', () => {
     renderDialog()
+    fireEvent.input(screen.getByTestId('bind-addr'), {
+      target: { value: 'example.test' },
+    })
+    expect(screen.getByText(/loopback/i)).toBeInTheDocument()
+  })
+
+  it('submits localhost for a port forward', async () => {
+    const { store } = renderDialog()
+    fillPortForward()
+    fireEvent.input(screen.getByTestId('bind-addr'), {
+      target: { value: 'localhost' },
+    })
+    submit()
+
+    await vi.waitFor(() => {
+      expect(store.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        type: 'port_forward',
+        bindAddr: 'localhost',
+      }), authState.scope!(), undefined)
+    })
+  })
+
+  it('requires a numeric loopback bind address for SOCKS5', () => {
+    renderDialog()
+    fireEvent.click(screen.getByDisplayValue('socks5'))
     fireEvent.input(screen.getByTestId('bind-addr'), {
       target: { value: 'localhost' },
     })
     expect(screen.getByText(/loopback/i)).toBeInTheDocument()
+    expect(screen.getByTestId('tunnel-create')).toBeDisabled()
   })
 
   it('accepts a loopback bind address', () => {

@@ -86,7 +86,7 @@ async function pageTitle(cli: CLIConfigDir, tabId: string): Promise<unknown> {
 }
 
 test.describe('a Browser tab that reaches another Worker\'s network', () => {
-  test('loads through the network Worker, names it when it goes offline, and refuses a link-local address', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+  test('loads through the network Worker, reports it offline, and refuses a link-local address', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
     const { hubUrl, adminToken, workerId } = leapmuxServer
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const output = createServerOutput()
@@ -134,7 +134,7 @@ test.describe('a Browser tab that reaches another Worker\'s network', () => {
       ])
       await expect.poll(() => pageTitle(cli, routedTab), 'the same route loads the form again').toBe('Test form')
 
-      // Without the network Worker, the routed tab cannot load, and its pane names that Worker.
+      // Without the network Worker, the routed tab cannot load, and its pane identifies that Worker.
       const beforeReload = await browserCLI(cli, ['network', '--tab', routedTab]) as NetworkList
       const previousRequestIds = new Set(beforeReload.requests.map(request => request.request_id))
       await stopProcess(networkProc!)

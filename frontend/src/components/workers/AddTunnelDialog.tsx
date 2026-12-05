@@ -121,6 +121,8 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
     const v = normalizeBindAddr(bindAddr())
     if (!v)
       return 'Required'
+    if (tunnelType() === 'port_forward' && v === 'localhost')
+      return null
     if (!isLoopbackAddress(v))
       return 'Must be a loopback address (127.0.0.1 or ::1) — the tunnel listener is unauthenticated'
     return null

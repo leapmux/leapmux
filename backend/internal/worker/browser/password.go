@@ -17,9 +17,8 @@ import (
 // controlled input's value attribute in step with its value, so the attribute
 // holds the password too. A user is never refused.
 //
-// The rule has two spellings: passwordFieldJS for the code that runs in the
-// page, and isPasswordAttributes for the attributes that DOM.describeNode
-// reports. TestPasswordRuleAgreesInGoAndInThePage holds them to one result.
+// The page and DOM.describeNode use a case-insensitive input name and the
+// HTML ASCII whitespace rule for autocomplete tokens.
 
 const (
 	passwordHandoffHint = "; ask the user with `leapmux browser handoff`"
@@ -31,8 +30,8 @@ const (
 // rule. It is a function declaration, for the body of another function.
 const passwordFieldJS = `function isPasswordField(e) {
 	if (!e || e.nodeType !== 1) return false;
-	if (e.tagName === 'INPUT' && (e.getAttribute('type') || '').toLowerCase() === 'password') return true;
-	const tokens = (e.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+	if (e.tagName.toLowerCase() === 'input' && (e.getAttribute('type') || '').toLowerCase() === 'password') return true;
+	const tokens = (e.getAttribute('autocomplete') || '').toLowerCase().split(/[ \t\n\f\r]+/);
 	return tokens.includes('current-password') || tokens.includes('new-password');
 }`
 
@@ -48,7 +47,9 @@ func isPasswordAttributes(nodeName string, attributes []string) bool {
 				return true
 			}
 		case "autocomplete":
-			for _, token := range strings.Fields(value) {
+			for _, token := range strings.FieldsFunc(value, func(r rune) bool {
+				return strings.ContainsRune(" \t\n\f\r", r)
+			}) {
 				if token == "current-password" || token == "new-password" {
 					return true
 				}
@@ -70,7 +71,8 @@ const focusedElementJS = `(() => {
 // owns a frame, whose own document then holds the focus.
 const keyTargetFn = `function() {
 	` + passwordFieldJS + `
-	return {password: isPasswordField(this), frame: this.tagName === 'IFRAME' || this.tagName === 'FRAME'};
+	const tag = this.tagName.toLowerCase();
+	return {password: isPasswordField(this), frame: tag === 'iframe' || tag === 'frame'};
 }`
 
 // refuseKeysIntoPassword refuses an agent's text or keys when the element

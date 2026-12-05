@@ -666,7 +666,15 @@ func TestDialTunnelStatesBrowserEgressOnlyWhenAsked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
-			ch := &scriptedOpenChannel{ctx: ctx, frames: []*leapmuxv1.InnerStreamMessage{openedFrame(t)}, sent: make(chan string, 8)}
+			frame := openedFrame(t)
+			if tc.opts.BrowserEgress {
+				frame = tunnelEventFrame(t, &leapmuxv1.TunnelConnEvent{
+					Event: &leapmuxv1.TunnelConnEvent_Opened{Opened: &leapmuxv1.TunnelConnOpened{
+						AddressClass: leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_PUBLIC,
+					}},
+				})
+			}
+			ch := &scriptedOpenChannel{ctx: ctx, frames: []*leapmuxv1.InnerStreamMessage{frame}, sent: make(chan string, 8)}
 			conn, err := dialTunnelContext(ctx, ch, "example.test", 443, tc.opts)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = conn.Close() })
@@ -674,6 +682,33 @@ func TestDialTunnelStatesBrowserEgressOnlyWhenAsked(t *testing.T) {
 			assert.Equal(t, tc.want, req.GetBrowserEgress())
 			assert.Equal(t, "example.test", req.GetTargetAddr())
 			assert.Equal(t, uint32(443), req.GetTargetPort())
+		})
+	}
+}
+
+func TestBrowserEgressDialRejectsAnUnknownAddressClass(t *testing.T) {
+	for _, class := range []leapmuxv1.TunnelAddressClass{
+		leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED,
+		99,
+	} {
+		t.Run(class.String(), func(t *testing.T) {
+			frame := tunnelEventFrame(t, &leapmuxv1.TunnelConnEvent{
+				Event: &leapmuxv1.TunnelConnEvent_Opened{Opened: &leapmuxv1.TunnelConnOpened{AddressClass: class}},
+			})
+			ch := &scriptedOpenChannel{ctx: t.Context(), frames: []*leapmuxv1.InnerStreamMessage{frame}, sent: make(chan string, 8)}
+
+			conn, err := dialTunnelContext(t.Context(), ch, "example.test", 443, DialOptions{BrowserEgress: true})
+			if conn != nil {
+				t.Cleanup(func() { _ = conn.Close() })
+			}
+			require.ErrorContains(t, err, "unknown address class")
+			require.Nil(t, conn)
+			select {
+			case sent := <-ch.sent:
+				assert.Equal(t, leapmuxv1connect.WorkerTunnelServiceCloseTunnelConnProcedure, sent)
+			case <-time.After(30 * time.Second):
+				t.Fatal("the rejected open left the remote socket open")
+			}
 		})
 	}
 }

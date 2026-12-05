@@ -89,6 +89,27 @@ test.describe('Open in system browser', () => {
     expect(await desktopTunnelCreates(page), 'the running tunnel carries the page again').toHaveLength(1)
   })
 
+  test('tunnels a fully qualified localhost page from a remote Worker', async ({ page, workspace, leapmuxServer, testPages }) => {
+    await openDesktopWorkspace(page, leapmuxServer, workspace.workspaceId)
+    const url = new URL(testPages.url(PAGE_PATH))
+    url.hostname = 'localhost.'
+    const port = portOf(url.href)
+    const tabId = await openBrowserTabViaUI(page, url.href)
+
+    await openInSystemBrowser(page, tabId)
+
+    await expect.poll(() => desktopOpenedUrls(page)).toEqual([url.href])
+    expect(await desktopTunnelCreates(page)).toEqual([
+      expect.objectContaining({
+        workerId: leapmuxServer.workerId,
+        targetAddr: 'localhost',
+        targetPort: port,
+        bindAddr: 'localhost',
+        bindPort: port,
+      }),
+    ])
+  })
+
   test('opens a remote Worker\'s page at a port that the OS chooses when the page\'s own port does not bind', async ({ page, workspace, leapmuxServer, testPages }) => {
     await openDesktopWorkspace(page, leapmuxServer, workspace.workspaceId)
     const url = testPages.url(PAGE_PATH)
@@ -103,7 +124,7 @@ test.describe('Open in system browser', () => {
     await expect.poll(() => desktopOpenedUrls(page), 'the opener receives the page\'s URL at the bound port').toEqual([moved.href])
     expect((await desktopTunnelCreates(page)).map(create => create.bindPort), 'the second add asks the OS for a port').toEqual([port, 0])
     expect((await desktopTunnels(page)).map(tunnel => tunnel.bindPort)).toEqual([MOCK_EPHEMERAL_PORT_BASE])
-    await expectToastRecorded(page, `Port ${port} is in use on this computer, so the page opens at port ${MOCK_EPHEMERAL_PORT_BASE}.`)
+    await expectToastRecorded(page, `The tunnel opens this page at port ${MOCK_EPHEMERAL_PORT_BASE} on this computer.`)
   })
 
   test('opens nothing and explains a Worker key mismatch', async ({ page, workspace, leapmuxServer, testPages }) => {

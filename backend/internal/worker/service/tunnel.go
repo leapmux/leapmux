@@ -1031,8 +1031,8 @@ func (tc *tunnelConn) writeData(ctx context.Context, seq uint64, data []byte, cl
 		// the client's read-EOF to the target. The write gate (writeSeqGate.waitTurn)
 		// already serialized this turn behind every lower-seq data frame, and
 		// the data write above runs first within the turn, so the half-close
-		// observes the same ordering as the byte stream it ends. The target is
-		// always a *net.TCPConn (dialed "tcp"), which supports it.
+		// observes the same ordering as the byte stream it ends. Plain TCP
+		// and the browser's CONNECT wrapper both support this half-close.
 		if cw, ok := tc.conn.(interface{ CloseWrite() error }); ok {
 			return cw.CloseWrite()
 		}

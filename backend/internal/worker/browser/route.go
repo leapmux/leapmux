@@ -64,6 +64,8 @@ type sessionRoute struct {
 	s               *Session
 	networkWorkerID string
 	open            func(ctx context.Context) (Route, error)
+	ctx             context.Context
+	cancel          context.CancelFunc
 
 	mu      sync.Mutex
 	current Route
@@ -81,9 +83,12 @@ type routeFlight struct {
 }
 
 func newSessionRoute(s *Session, userID userid.UserID, networkWorkerID string, open OpenRouteFunc) *sessionRoute {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &sessionRoute{
 		s:               s,
 		networkWorkerID: networkWorkerID,
+		ctx:             ctx,
+		cancel:          cancel,
 		open: func(ctx context.Context) (Route, error) {
 			return open(ctx, userID, networkWorkerID)
 		},
@@ -110,6 +115,10 @@ func (r *sessionRoute) ensure(ctx context.Context) (Route, error) {
 		r.mu.Unlock()
 		return nil, errRouteClosed
 	}
+	if err := ctx.Err(); err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
 	if r.current != nil && !ended(r.current.Done()) {
 		route := r.current
 		r.mu.Unlock()
@@ -122,17 +131,22 @@ func (r *sessionRoute) ensure(ctx context.Context) (Route, error) {
 		stale := r.current
 		r.current = nil
 		r.mu.Unlock()
-		if stale != nil {
-			stale.Close()
-		}
-		r.runOpen(ctx, flight)
+		go r.runOpen(flight, stale)
 	} else {
 		r.mu.Unlock()
 	}
 	select {
 	case <-flight.done:
+	case <-r.ctx.Done():
+		return nil, errRouteClosed
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+	if r.ctx.Err() != nil {
+		return nil, errRouteClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if flight.err != nil {
 		return nil, flight.err
@@ -142,8 +156,11 @@ func (r *sessionRoute) ensure(ctx context.Context) (Route, error) {
 
 // runOpen opens the route for flight, publishes the outcome, and reports it in
 // the session's status message.
-func (r *sessionRoute) runOpen(ctx context.Context, flight *routeFlight) {
-	route, err := r.open(ctx)
+func (r *sessionRoute) runOpen(flight *routeFlight, stale Route) {
+	if stale != nil {
+		stale.Close()
+	}
+	route, err := r.open(r.ctx)
 	var failure *RouteError
 	if err != nil {
 		failure = &RouteError{NetworkWorkerID: r.networkWorkerID, Cause: err}
@@ -180,6 +197,7 @@ func (r *sessionRoute) close() {
 		return
 	}
 	r.closed = true
+	r.cancel()
 	route := r.current
 	r.current = nil
 	r.mu.Unlock()
@@ -213,11 +231,15 @@ func (s *Session) openRoute(ctx context.Context, flight *sessionOpen) (*sessionR
 	if s.m.cfg.OpenRoute == nil {
 		return nil, &UnavailableError{Reason: MsgNoRoutes}
 	}
-	r := newSessionRoute(s, userID, networkWorkerID, s.m.cfg.OpenRoute)
-	if _, err := r.ensure(ctx); err != nil {
-		r.close()
-		return nil, err
+	// Initial setup owns this route until it publishes the browser context.
+	// Wait for the open here so setup can close a late success before it returns.
+	open := s.m.cfg.OpenRoute
+	initial, err := open(ctx, userID, networkWorkerID)
+	if err != nil {
+		return nil, &RouteError{NetworkWorkerID: networkWorkerID, Cause: err}
 	}
+	r := newSessionRoute(s, userID, networkWorkerID, open)
+	r.current = initial
 	if err := s.checkOpening(ctx, flight, nil); err != nil {
 		r.close()
 		return nil, err
@@ -232,7 +254,7 @@ func (s *Session) openRoute(ctx context.Context, flight *sessionOpen) (*sessionR
 func (s *Session) setRouteStatus(r *sessionRoute, failure *RouteError) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.route != r {
+	if s.closed || s.route != r || r.ctx.Err() != nil {
 		return false
 	}
 	before := s.statusMessage

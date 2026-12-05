@@ -120,6 +120,23 @@ func TestEgressDialSkipsTheProxyForNoProxyHosts(t *testing.T) {
 	assert.NotEmpty(t, n.dialed())
 }
 
+func TestEgressDialUsesAnHTTPOnlyProxy(t *testing.T) {
+	t.Parallel()
+	fake := newFakeConnectProxy(t, http.StatusOK)
+	n := &fakeNet{}
+	dialer := newTestDialer(n)
+	dialer.DialContext = (&net.Dialer{}).DialContext
+	dialer.ProxyFunc = (&httpproxy.Config{HTTPProxy: "http://" + fake.listener.Addr().String()}).ProxyFunc()
+
+	conn, class, err := dialer.Dial(t.Context(), "example.test", 80)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	assert.Equal(t, ClassPublic, class)
+	requests, _ := fake.seen()
+	assert.Equal(t, []string{"CONNECT example.test:80"}, requests)
+	assert.Empty(t, n.lookups)
+}
+
 func TestEgressDialRefusesBeforeTheProxySeesAnything(t *testing.T) {
 	t.Parallel()
 	fake := newFakeConnectProxy(t, http.StatusOK)
@@ -411,4 +428,50 @@ func TestDialConnectKeepsTheBytesThatArriveWithTheAnswer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "first-bytes|later", string(got))
 	require.NoError(t, <-proxyDone)
+}
+
+type connectHalfCloseProbe struct {
+	net.Conn
+	closeWrites int
+}
+
+func (p *connectHalfCloseProbe) CloseWrite() error {
+	p.closeWrites++
+	return nil
+}
+
+func TestDialConnectPreservesBufferedStreamAndHalfClose(t *testing.T) {
+	t.Parallel()
+	for _, headers := range []string{"", "Content-Length: 1\r\n"} {
+		t.Run(fmt.Sprintf("framing header present %t", headers != ""), func(t *testing.T) {
+			const greeting = "hello"
+			client, server := net.Pipe()
+			t.Cleanup(func() { _ = client.Close() })
+			t.Cleanup(func() { _ = server.Close() })
+			proxy := &connectHalfCloseProbe{Conn: client}
+			proxyDone := make(chan error, 1)
+			go func() {
+				defer func() { _ = server.Close() }()
+				if _, err := http.ReadRequest(bufio.NewReader(server)); err != nil {
+					proxyDone <- err
+					return
+				}
+				_, err := io.WriteString(server, "HTTP/1.1 200 Connection established\r\n"+headers+"\r\n"+greeting)
+				proxyDone <- err
+			}()
+			proxyURL, err := url.Parse("http://proxy.example")
+			require.NoError(t, err)
+			conn, err := dialConnect(t.Context(), func(context.Context, string) (net.Conn, error) { return proxy, nil }, proxyURL, "example.test", 443)
+			require.NoError(t, err)
+			got, err := io.ReadAll(conn)
+			require.NoError(t, err)
+			assert.Equal(t, greeting, string(got))
+			require.NoError(t, <-proxyDone)
+
+			closer, ok := conn.(interface{ CloseWrite() error })
+			require.True(t, ok, "the buffered connection preserves the socket's write half-close")
+			require.NoError(t, closer.CloseWrite())
+			assert.Equal(t, 1, proxy.closeWrites)
+		})
+	}
 }

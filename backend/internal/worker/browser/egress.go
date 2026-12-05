@@ -232,17 +232,15 @@ func isLocalhostName(host string) bool {
 // address that it reached.
 type DialFunc func(ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error)
 
-// EgressDialer is the one dial of every browser egress path: the SOCKS5 proxy
-// of each session, and a network Worker's dial for a routed session. It checks
-// every destination against the policy, resolves names itself, and dials the
-// address that it checked.
+// EgressDialer dials for each session's SOCKS5 proxy and for a routed session's
+// network Worker. Direct dials use an address the dialer checked. For a
+// destination resolved by an HTTP proxy, the proxy owns address checks.
 type EgressDialer struct {
 	// Policy refuses destinations. Nil selects DefaultEgressPolicy.
 	Policy EgressPolicy
-	// ProxyFunc picks the HTTP proxy of a destination, as
-	// http.ProxyFromEnvironment does, or nil for a direct dial. Bootstrap
-	// builds it once from the environment (httpproxy.FromEnvironment); a test
-	// injects its own. Nil dials every destination directly.
+	// ProxyFunc picks the HTTP proxy of a destination. Browser egress carries
+	// TCP and has no request scheme. It tries the HTTPS proxy first, then
+	// the HTTP proxy. Nil dials every destination directly.
 	ProxyFunc func(*url.URL) (*url.URL, error)
 	// Classify returns the class of an address. Nil selects ClassifyAddress.
 	Classify func(netip.Addr) AddressClass
@@ -297,13 +295,14 @@ func (d *EgressDialer) dialTCP(ctx context.Context, address string) (net.Conn, e
 //
 //   - It refuses a host name or a literal address that the policy refuses,
 //     before it resolves or connects anything.
-//   - When the proxy function names an HTTP proxy for the destination, it
+//   - When the proxy function specifies an HTTP proxy for the destination, it
 //     tunnels through that proxy with CONNECT. The proxy resolves the name, so
 //     the class is PUBLIC.
 //   - Otherwise it resolves the name (localhost and *.localhost to loopback,
 //     by name), checks every address, and dials the first address that passes.
 func (d *EgressDialer) Dial(ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error) {
-	host = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"), ".")
+	dnsHost := strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	host = strings.TrimSuffix(dnsHost, ".")
 	if host == "" || port == 0 {
 		return nil, ClassUnknown, &EgressRefusedError{Host: host, Reason: "an empty destination"}
 	}
@@ -320,11 +319,18 @@ func (d *EgressDialer) Dial(ctx context.Context, host string, port uint16) (net.
 	if !isLocalhostName(host) && d.ProxyFunc != nil {
 		target := &url.URL{Scheme: "https", Host: net.JoinHostPort(host, strconv.Itoa(int(port)))}
 		proxyURL, err := d.ProxyFunc(target)
+		if err == nil && proxyURL == nil {
+			proxyURL, err = d.ProxyFunc(&url.URL{Scheme: "http", Host: target.Host})
+		}
 		if err != nil {
 			return nil, ClassUnknown, fmt.Errorf("pick the proxy of %s: %w", target.Host, err)
 		}
 		if proxyURL != nil {
-			conn, err := dialConnect(ctx, d.dialTCP, proxyURL, host, port)
+			connectHost := dnsHost
+			if isLiteral {
+				connectHost = host
+			}
+			conn, err := dialConnect(ctx, d.dialTCP, proxyURL, connectHost, port)
 			if err != nil {
 				return nil, ClassUnknown, err
 			}
@@ -339,7 +345,7 @@ func (d *EgressDialer) Dial(ctx context.Context, host string, port uint16) (net.
 	case isLocalhostName(host):
 		addrs = []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}
 	default:
-		resolved, err := d.lookup(ctx, host)
+		resolved, err := d.lookup(ctx, dnsHost)
 		if err != nil {
 			return nil, ClassUnknown, fmt.Errorf("resolve %s: %w", host, err)
 		}
@@ -446,6 +452,10 @@ func (p *EgressProxy) Observe(fn func(host string, port uint16)) {
 // Listen binds the proxy to an ephemeral loopback port and serves it. It
 // returns the URL that Chromium takes as a proxy server.
 func (p *EgressProxy) Listen() (string, error) {
+	return p.listenWith(net.Listen)
+}
+
+func (p *EgressProxy) listenWith(listen func(string, string) (net.Listener, error)) (string, error) {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -456,7 +466,7 @@ func (p *EgressProxy) Listen() (string, error) {
 		return "", errors.New("the egress proxy is already listening")
 	}
 	p.mu.Unlock()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", fmt.Errorf("listen for the browser's egress: %w", err)
 	}
@@ -466,6 +476,11 @@ func (p *EgressProxy) Listen() (string, error) {
 		_ = listener.Close()
 		return "", errors.New("the egress proxy is closed")
 	}
+	if p.listener != nil {
+		p.mu.Unlock()
+		_ = listener.Close()
+		return "", errors.New("the egress proxy is already listening")
+	}
 	p.listener = listener
 	p.mu.Unlock()
 	go p.serve(listener)
@@ -473,11 +488,31 @@ func (p *EgressProxy) Listen() (string, error) {
 }
 
 func (p *EgressProxy) serve(listener net.Listener) {
+	const (
+		initialAcceptDelay = 5 * time.Millisecond
+		maxAcceptDelay     = time.Second
+	)
+	retryDelay := initialAcceptDelay
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			return
+			if errors.Is(err, net.ErrClosed) || p.ctx.Err() != nil {
+				return
+			}
+			if retryDelay == initialAcceptDelay {
+				slog.Warn("browser egress: accept failed, retrying", "error", err)
+			}
+			timer := time.NewTimer(retryDelay)
+			select {
+			case <-p.ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			retryDelay = min(retryDelay*2, maxAcceptDelay)
+			continue
 		}
+		retryDelay = initialAcceptDelay
 		p.mu.Lock()
 		if p.closed {
 			p.mu.Unlock()
@@ -543,8 +578,29 @@ func (p *EgressProxy) dialForSOCKS(_ context.Context, _, address string) (net.Co
 	if err != nil || port == 0 {
 		return nil, fmt.Errorf("parse the port of %q", address)
 	}
-	return p.Dial(p.ctx, host, uint16(port))
+	conn, err := p.Dial(p.ctx, host, uint16(port))
+	if err != nil {
+		return nil, err
+	}
+	// The SOCKS relay may still be reading the target after the browser
+	// half-closes its side. Proxy shutdown must close that target too.
+	closeSocket := sync.OnceValue(conn.Close)
+	stopWatch := context.AfterFunc(p.ctx, func() { _ = closeSocket() })
+	return &egressTargetConn{Conn: conn, closeSocket: closeSocket, stopWatch: stopWatch}, nil
 }
+
+type egressTargetConn struct {
+	net.Conn
+	closeSocket func() error
+	stopWatch   func() bool
+}
+
+func (c *egressTargetConn) Close() error {
+	c.stopWatch()
+	return c.closeSocket()
+}
+
+func (c *egressTargetConn) CloseWrite() error { return closeEgressWrite(c.Conn) }
 
 // Dial reaches host:port through the proxy's dial function and applies the
 // session's pins: the first dial of a host records its class, and a later dial

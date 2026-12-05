@@ -77,8 +77,8 @@ func (svc *Service) notifyBrowserUser(tabID, sourceTabID, noticeID, title, body 
 	})
 }
 
-// browserSourceName names the tab that called a browser method, as the
-// subject of a notification's title: an agent tab by its provider, such as
+// browserSourceName identifies the tab that called a browser method for the
+// notification title: an agent tab by its provider, such as
 // "Claude Code"; a terminal tab as "A terminal"; and any other source as
 // "An agent".
 func (svc *Service) browserSourceName(ctx context.Context, sourceTabID string) string {

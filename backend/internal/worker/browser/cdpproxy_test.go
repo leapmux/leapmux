@@ -957,6 +957,41 @@ func TestCdpProxyDiscoversTheTargetsOfItsContextOnly(t *testing.T) {
 	assert.Contains(t, activityVerbs(t, s), "raw CDP Target.setDiscoverTargets: ok")
 }
 
+func TestCdpProxyDiscoveryDoesNotAnnounceADestroyedTargetFromTheInitialList(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s, url := openCDPSession(t, f, "tab-discover-stale")
+	fakeContextTargets(f, s)
+	client, _, err := DialCDPForTest(t, url)
+	require.NoError(t, err)
+	root := attachClientToPage(t, client, s, "p1")
+	targetID := string(pageOf(t, s, "p1").targetID)
+	contextID := contextOf(s)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	finishList := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(finishList)
+	f.server.hook("Target.getTargets", func(json.RawMessage) (any, error) {
+		started <- struct{}{}
+		<-release
+		return map[string]any{"targetInfos": []any{
+			targetInfoOf(targetID, "page", contextID)["targetInfo"],
+			targetInfoOf("old-worker", "service_worker", contextID)["targetInfo"],
+		}}, nil
+	})
+
+	id := client.Send("", "Target.setDiscoverTargets", map[string]any{"discover": true})
+	<-started
+	f.server.emit("", "Target.targetDestroyed", map[string]any{"targetId": "old-worker"})
+	f.server.emit(root, "Runtime.executionContextsCleared", map[string]any{})
+	client.WaitEvent("Runtime.executionContextsCleared", nil)
+	finishList()
+
+	answer, _ := client.Answer(id)
+	require.Nil(t, answer.Error)
+	assert.Equal(t, []string{targetID}, eventTargetIDs(t, client, "Target.targetCreated"))
+}
+
 // The browser-level auto-attach attaches each page of the context once, and
 // nothing else: a later page, but not a worker, a page of another context, or
 // a page that it already attached; and nothing after it is turned off.
@@ -1047,6 +1082,32 @@ func TestCdpProxyCreateTargetSucceedsWhenItsAutoAttachFails(t *testing.T) {
 	defer mu.Unlock()
 	assert.Contains(t, attaches, string(pageOf(t, s, "p2").targetID))
 	assert.Equal(t, 2, attaches[string(pageOf(t, s, "p2").targetID)], "the client's attach of the new page was tried")
+}
+
+func TestCdpProxyAutoAttachRecoversFromATransientFailure(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s, url := openCDPSession(t, f, "tab-attach-recovers")
+	fakeContextTargets(f, s)
+	client, _, err := DialCDPForTest(t, url)
+	require.NoError(t, err)
+	var attempts atomic.Int32
+	f.server.hook("Target.attachToTarget", func(params json.RawMessage) (any, error) {
+		if attempts.Add(1) == 1 {
+			return nil, errors.New("Target attach failed")
+		}
+		return f.server.defaultAnswer("Target.attachToTarget", params)
+	})
+
+	enable := map[string]any{"autoAttach": true, "flatten": true}
+	require.Nil(t, client.Call("", "Target.setAutoAttach", enable).Error)
+	initial, _ := client.Events("Target.attachedToTarget")
+	require.Empty(t, initial)
+	require.Nil(t, client.Call("", "Target.setAutoAttach", enable).Error)
+
+	attached, _ := client.Events("Target.attachedToTarget")
+	assert.Len(t, attached, 1, "the second request attaches the page")
+	assert.Equal(t, int32(2), attempts.Load())
 }
 
 func TestCdpProxyGetTargetInfoOfAPageOfTheContext(t *testing.T) {

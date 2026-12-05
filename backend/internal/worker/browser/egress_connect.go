@@ -89,11 +89,12 @@ func dialConnect(ctx context.Context, dialTCP func(context.Context, string) (net
 		_ = conn.Close()
 		return nil, contextOr(ctx, fmt.Errorf("read the proxy %s's answer to CONNECT %s: %w", proxyURL.Redacted(), target, err))
 	}
-	_ = resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_ = conn.Close()
 		return nil, fmt.Errorf("the proxy %s answered CONNECT %s with %q; many proxies allow CONNECT to port 443 only", proxyURL.Redacted(), target, resp.Status)
 	}
+	// A successful CONNECT hands ownership of every byte after the headers
+	// to the tunnel. Closing the HTTP body can consume those bytes.
 	if !stop() {
 		// ctx ended after the answer arrived, and the callback closed conn.
 		return nil, ctx.Err()
@@ -120,3 +121,15 @@ type bufferedConn struct {
 }
 
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+// CloseWrite forwards the socket's write half-close when it supports one.
+func (c *bufferedConn) CloseWrite() error {
+	return closeEgressWrite(c.Conn)
+}
+
+func closeEgressWrite(conn net.Conn) error {
+	if writer, ok := conn.(interface{ CloseWrite() error }); ok {
+		return writer.CloseWrite()
+	}
+	return nil
+}

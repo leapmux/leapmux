@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +22,7 @@ import (
 const (
 	tunnelTypePortForward = "port_forward"
 	tunnelTypeSocks5      = "socks5"
+	dualLoopbackAddress   = "localhost"
 
 	// dialTunnelOpenTimeout bounds a single OpenTunnelConn round-trip. The
 	// per-connection dial context is otherwise only the tunnel lifetime (no
@@ -102,8 +104,10 @@ func (cfg *TunnelConfig) validateAndNormalize() error {
 	if cfg.BindAddr == "" {
 		cfg.BindAddr = defaultTunnelBindAddr
 	}
-	if err := tunnelpkg.RequireLoopbackBindAddr(cfg.BindAddr); err != nil {
-		return err
+	if cfg.Type != tunnelTypePortForward || cfg.BindAddr != dualLoopbackAddress {
+		if err := tunnelpkg.RequireLoopbackBindAddr(cfg.BindAddr); err != nil {
+			return err
+		}
 	}
 	if cfg.BindPort < 0 || cfg.BindPort > 65535 {
 		return fmt.Errorf("bindPort must be 0-65535; 0 asks the OS for a free port")
@@ -176,13 +180,14 @@ const (
 // tunnel holds the listener, owned sockets, and immutable admission identity
 // for one tunnel. The manager lock protects state and info.KeyMismatch.
 type tunnel struct {
-	info          TunnelInfo
-	state         tunnelState
-	hubURL        string
-	listener      net.Listener
-	cancel        context.CancelFunc
-	expect        channelExpectation
-	admittedEpoch string
+	info               TunnelInfo
+	state              tunnelState
+	hubURL             string
+	listener           net.Listener
+	additionalListener net.Listener
+	cancel             context.CancelFunc
+	expect             channelExpectation
+	admittedEpoch      string
 
 	// mu serializes handoff admission, connection ownership, and retirement.
 	mu          sync.Mutex
@@ -399,7 +404,7 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 		m.mu.Unlock()
 		return nil, err
 	}
-	listener, err := m.listen("tcp", bindAddr)
+	listener, additionalListener, err := m.listenForTunnel(cfg)
 	if err != nil {
 		m.mu.Unlock()
 		slog.Error("failed to bind tunnel listener", "bind_addr", bindAddr, "error", err)
@@ -409,17 +414,24 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 		// Cancellation can race the numeric bind. Close the unregistered
 		// listener before allowing reset or another create to proceed.
 		_ = listener.Close()
+		if additionalListener != nil {
+			_ = additionalListener.Close()
+		}
 		m.mu.Unlock()
 		return nil, err
 	}
 
 	actualAddr := listener.Addr().(*net.TCPAddr)
+	reportedAddr := actualAddr.IP.String()
+	if cfg.BindAddr == dualLoopbackAddress {
+		reportedAddr = cfg.BindAddr
+	}
 	tunnelID := uuid.New().String()
 	info := TunnelInfo{
 		ID:         tunnelID,
 		WorkerID:   cfg.WorkerID,
 		Type:       cfg.Type,
-		BindAddr:   actualAddr.IP.String(),
+		BindAddr:   reportedAddr,
 		BindPort:   actualAddr.Port,
 		TargetAddr: cfg.TargetAddr,
 		TargetPort: cfg.TargetPort,
@@ -427,12 +439,13 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 
 	ctx, cancel := context.WithCancel(lifetimeCtx)
 	t := &tunnel{
-		info:          info,
-		hubURL:        cfg.HubURL,
-		listener:      listener,
-		cancel:        cancel,
-		expect:        expect,
-		admittedEpoch: admittedEpoch,
+		info:               info,
+		hubURL:             cfg.HubURL,
+		listener:           listener,
+		additionalListener: additionalListener,
+		cancel:             cancel,
+		expect:             expect,
+		admittedEpoch:      admittedEpoch,
 	}
 	m.tunnels[tunnelID] = t
 	m.mu.Unlock()
@@ -452,6 +465,66 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 		m.onChanged()
 	}
 	return &info, nil
+}
+
+// Windows socket operations report Winsock error numbers. Go's portable
+// syscall errors cover the same cases on Unix.
+const (
+	winsockFamilyUnsupported  = syscall.Errno(10047)
+	winsockAddressInUse       = syscall.Errno(10048)
+	winsockAddressUnavailable = syscall.Errno(10049)
+)
+
+func loopbackFamilyUnavailable(err error) bool {
+	return errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EADDRNOTAVAIL) ||
+		errors.Is(err, winsockFamilyUnsupported) || errors.Is(err, winsockAddressUnavailable)
+}
+
+func (m *TunnelManager) listenForTunnel(cfg TunnelConfig) (net.Listener, net.Listener, error) {
+	if cfg.BindAddr != dualLoopbackAddress {
+		listener, err := m.listen("tcp", net.JoinHostPort(cfg.BindAddr, strconv.Itoa(cfg.BindPort)))
+		return listener, nil, err
+	}
+	// An ephemeral port selected for one family may already be in use on
+	// the other. Ask the OS for another port after that collision.
+	const maxAttempts = 8
+	var lastErr error
+	for range maxAttempts {
+		listener, additional, err := m.listenOnLoopback(cfg.BindPort)
+		if err == nil || cfg.BindPort != 0 ||
+			(!errors.Is(err, syscall.EADDRINUSE) && !errors.Is(err, winsockAddressInUse)) {
+			return listener, additional, err
+		}
+		lastErr = err
+	}
+	return nil, nil, lastErr
+}
+
+// listenOnLoopback binds explicit loopback literals on one port. A missing
+// address family leaves the other listener available. Any other failure
+// closes the partial bind so the caller can try a different port.
+func (m *TunnelManager) listenOnLoopback(port int) (net.Listener, net.Listener, error) {
+	ipv4, err := m.listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil && !loopbackFamilyUnavailable(err) {
+		return nil, nil, err
+	}
+	if ipv4 != nil {
+		port = ipv4.Addr().(*net.TCPAddr).Port
+	}
+	ipv6, err := m.listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
+	if err == nil {
+		if ipv4 == nil {
+			return ipv6, nil, nil
+		}
+		return ipv4, ipv6, nil
+	}
+	if ipv4 != nil {
+		if loopbackFamilyUnavailable(err) {
+			return ipv4, nil, nil
+		}
+		_ = ipv4.Close()
+	}
+	return nil, nil, err
 }
 
 // awaitAdmission waits for any older epoch to finish cleanup. The lock
@@ -759,7 +832,14 @@ func (m *TunnelManager) stopWithKeyMismatch(t *tunnel, mismatch *TunnelKeyMismat
 
 // acceptPortForward accepts TCP connections and forwards them to a fixed target.
 func (m *TunnelManager) acceptPortForward(ctx context.Context, t *tunnel, ch *managedChannel) {
-	listener := tunnelListener{Listener: t.listener, tunnel: t, ctx: ctx}
+	if t.additionalListener != nil {
+		go m.acceptPortForwardConnections(ctx, t, ch, t.additionalListener)
+	}
+	m.acceptPortForwardConnections(ctx, t, ch, t.listener)
+}
+
+func (m *TunnelManager) acceptPortForwardConnections(ctx context.Context, t *tunnel, ch *managedChannel, source net.Listener) {
+	listener := tunnelListener{Listener: source, tunnel: t, ctx: ctx}
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -951,6 +1031,9 @@ func (t *tunnel) close() {
 	}
 	if t.listener != nil {
 		_ = t.listener.Close()
+	}
+	if t.additionalListener != nil {
+		_ = t.additionalListener.Close()
 	}
 	for _, conn := range connections {
 		_ = conn.Close()

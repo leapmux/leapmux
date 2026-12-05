@@ -128,7 +128,7 @@ type cdpCallError struct {
 
 func (e *cdpCallError) Error() string { return e.message }
 
-// errCDPNoTarget answers a target id that names no target of the session's
+// errCDPNoTarget answers a target ID that identifies no target of the session's
 // browser context, whether or not the target exists elsewhere.
 var errCDPNoTarget = &cdpCallError{code: cdpCodeInvalidParams, message: "No target with given id found"}
 
@@ -344,7 +344,7 @@ type cdpEndpoint struct {
 
 // cdpToken is one URL that OpenCDPEndpoint returned: when it stops
 // admitting a client, and the caller that asked for it, whom the activity
-// log names for the client.
+// log identifies as the client.
 type cdpToken struct {
 	expires time.Time
 	opener  Actor
@@ -424,7 +424,7 @@ func (ep *cdpEndpoint) takeClientsLocked() []*cdpClient {
 	return clients
 }
 
-// loopbackHost reports whether a request's Host header names a loopback
+// loopbackHost reports whether a request's Host header specifies a loopback
 // address or localhost. A page that a DNS rebinding points at 127.0.0.1
 // sends its own host name, which this refuses.
 func loopbackHost(hostport string) bool {
@@ -467,8 +467,8 @@ func (ep *cdpEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	// The default options check the Origin header: a page in a browser cannot
-	// connect, and a client such as Playwright sends none.
+	// The default Origin check rejects a WebSocket request from a different
+	// origin. Clients such as Playwright send no Origin header.
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		release()
@@ -573,15 +573,20 @@ type cdpClient struct {
 	// the browser level, and the children that Chromium auto-attached to
 	// them.
 	sessions   map[string]cdpClientSession
-	discover   bool
 	autoAttach bool
-	// announced are the targets that Target.targetCreated named to the
-	// client while it discovers targets.
-	announced map[target.ID]struct{}
 	// attaching holds, for each target that the browser-level auto-attach
 	// took, a channel that closes when its attach ended, so the proxy
 	// auto-attaches a target once.
 	attaching map[target.ID]chan struct{}
+
+	// Serialize discovery state with publication to the client. The initial
+	// list and the live target events arrive on different goroutines.
+	discoveryMu sync.Mutex
+	discover    bool
+	announced   map[target.ID]struct{}
+	// destroyedWhileListing records target destruction during the initial
+	// list. Nil means the list has finished.
+	destroyedWhileListing map[target.ID]struct{}
 }
 
 // cdpClientSession is a session that the client owns. parent is the session
@@ -917,7 +922,7 @@ func (c *cdpClient) targetOfClientSession(sessionID string) target.ID {
 //     session: PWA (PWA.getOsAppState crashed the browser), Extensions,
 //     Tracing, Cast, Memory, and Tethering (Probe results → Raw CDP)
 //   - Page.setDownloadBehavior
-//   - every Storage method that names a browserContextId
+//   - every Storage method that specifies a browserContextId
 //   - a Page.navigate to a URL that URLAllowed refuses, such as file:// or
 //     chrome://, which a page's own script cannot load either
 //   - Input.setIgnoreInputEvents: the Worker owns the page's input guard
@@ -935,7 +940,7 @@ func pageMethodRefusal(method string, params json.RawMessage) error {
 		method == "Page.setDownloadBehavior",
 		method == input.CommandSetIgnoreInputEvents:
 		return cdpRefusal(method, where)
-	case strings.HasPrefix(method, "Storage.") && namesBrowserContext(params):
+	case strings.HasPrefix(method, "Storage.") && hasBrowserContextParam(params):
 		return cdpRefusal(method, where)
 	}
 	return nil
@@ -969,10 +974,9 @@ func navigateRefusal(params json.RawMessage) error {
 	return nil
 }
 
-// namesBrowserContext reports whether a call's params state a
-// browserContextId. Params that are not a JSON object count as naming one:
-// what the proxy cannot read, it does not forward.
-func namesBrowserContext(params json.RawMessage) bool {
+// hasBrowserContextParam reports whether a call specifies a browserContextId
+// or presents malformed parameters that the proxy must refuse.
+func hasBrowserContextParam(params json.RawMessage) bool {
 	if len(params) == 0 {
 		return false
 	}
@@ -980,8 +984,8 @@ func namesBrowserContext(params json.RawMessage) bool {
 	if err := json.Unmarshal(params, &fields); err != nil {
 		return true
 	}
-	_, named := fields["browserContextId"]
-	return named
+	_, present := fields["browserContextId"]
+	return present
 }
 
 // forward writes a message of the client to the browser on its session. The
@@ -1138,7 +1142,7 @@ func (c *cdpClient) browserVersion(ctx context.Context) (json.RawMessage, error)
 	return version, nil
 }
 
-// setDownloadBehavior answers a call that names no browser context, or the
+// setDownloadBehavior answers a call that specifies no browser context, or the
 // session's own, with success and changes nothing: the session's downloads
 // stay where LeapMux puts them (downloads.go). Playwright's connectOverCDP
 // sends it while it connects.
@@ -1219,11 +1223,14 @@ func (c *cdpClient) contextTarget(ctx context.Context, targetID target.ID) (*tar
 		return nil, nil, err
 	}
 	var info target.Info
-	if cdpconn.DecodeEvent(cdpconn.Event{Params: result.TargetInfo}, &info) != nil ||
-		info.BrowserContextID != c.contextID || !cdpPageTarget(&info) {
+	if cdpconn.DecodeEvent(cdpconn.Event{Params: result.TargetInfo}, &info) != nil || !c.ownsTarget(&info) {
 		return nil, nil, errCDPNoTarget
 	}
 	return &info, result.TargetInfo, nil
+}
+
+func (c *cdpClient) ownsTarget(info *target.Info) bool {
+	return cdpPageTarget(info) && info.BrowserContextID == c.contextID
 }
 
 // contextTargetInfo is a target of the session's browser context, decoded
@@ -1249,8 +1256,7 @@ func (c *cdpClient) listContextTargets(ctx context.Context, filter json.RawMessa
 	var out []contextTargetInfo
 	for _, raw := range result.TargetInfos {
 		var info target.Info
-		if cdpconn.DecodeEvent(cdpconn.Event{Params: raw}, &info) != nil ||
-			info.BrowserContextID != c.contextID || !cdpPageTarget(&info) {
+		if cdpconn.DecodeEvent(cdpconn.Event{Params: raw}, &info) != nil || !c.ownsTarget(&info) {
 			continue
 		}
 		out = append(out, contextTargetInfo{info: info, raw: raw})
@@ -1277,7 +1283,7 @@ func (c *cdpClient) getTargets(ctx context.Context, params json.RawMessage) (any
 }
 
 // setDiscoverTargets turns the client's discovery on or off. Turning it on
-// names every target of the context with Target.targetCreated before the
+// announces every target of the context with Target.targetCreated before the
 // answer, as Chromium does; the pump then relays the context's target
 // events.
 func (c *cdpClient) setDiscoverTargets(ctx context.Context, params json.RawMessage) error {
@@ -1287,40 +1293,47 @@ func (c *cdpClient) setDiscoverTargets(ctx context.Context, params json.RawMessa
 	if err := decodeParams(params, &p); err != nil {
 		return err
 	}
-	c.mu.Lock()
+	c.discoveryMu.Lock()
 	c.discover = p.Discover
 	if !p.Discover {
-		c.announced = map[target.ID]struct{}{}
-	}
-	c.mu.Unlock()
-	if !p.Discover {
+		clear(c.announced)
+		c.discoveryMu.Unlock()
 		return nil
 	}
-	// The flag is set before the list, so a target created meanwhile is in
-	// the list or reaches the pump with the flag on; announce names it once.
+	c.destroyedWhileListing = make(map[target.ID]struct{})
+	c.discoveryMu.Unlock()
+	defer func() {
+		c.discoveryMu.Lock()
+		c.destroyedWhileListing = nil
+		c.discoveryMu.Unlock()
+	}()
+	// Live events reach the client while the list is in progress.
 	targets, err := c.listContextTargets(ctx, nil)
 	if err != nil {
 		return err
 	}
 	for _, t := range targets {
-		c.announce(t.info.TargetID, t.raw)
+		params, err := json.Marshal(map[string]json.RawMessage{"targetInfo": t.raw})
+		if err != nil {
+			return fmt.Errorf("encode the initial target information: %w", err)
+		}
+		c.discoveryMu.Lock()
+		c.announceLocked(t.info.TargetID, params)
+		c.discoveryMu.Unlock()
 	}
 	return nil
 }
 
-// announce names a target to a discovering client with Target.targetCreated,
-// once.
-func (c *cdpClient) announce(targetID target.ID, raw json.RawMessage) {
-	c.mu.Lock()
-	_, done := c.announced[targetID]
-	if c.discover && !done {
-		c.announced[targetID] = struct{}{}
+// announceLocked publishes one Target.targetCreated under discoveryMu.
+func (c *cdpClient) announceLocked(targetID target.ID, params json.RawMessage) {
+	if _, destroyed := c.destroyedWhileListing[targetID]; destroyed {
+		return
 	}
-	send := c.discover && !done
-	c.mu.Unlock()
-	if send {
-		c.emit("", "Target.targetCreated", map[string]json.RawMessage{"targetInfo": raw})
+	if _, announced := c.announced[targetID]; announced {
+		return
 	}
+	c.announced[targetID] = struct{}{}
+	c.write(cdpOutEvent{Method: "Target.targetCreated", Params: params})
 }
 
 // setAutoAttach implements the browser-level auto-attach for the session's
@@ -1361,7 +1374,7 @@ func (c *cdpClient) setAutoAttach(ctx context.Context, params json.RawMessage) e
 }
 
 // autoAttachTarget attaches the client to a page for the browser-level
-// auto-attach and names the session with Target.attachedToTarget, once per
+// auto-attach and announces the session with Target.attachedToTarget, once per
 // target. A caller that finds the target taken waits until that attach
 // ended, so whatever it sends next follows the event.
 func (c *cdpClient) autoAttachTarget(targetID target.ID) {
@@ -1382,6 +1395,11 @@ func (c *cdpClient) autoAttachTarget(targetID target.ID) {
 	defer cancel()
 	sessionID, raw, _, err := c.attachTarget(ctx, targetID)
 	if err != nil {
+		c.mu.Lock()
+		if c.attaching[targetID] == done {
+			delete(c.attaching, targetID)
+		}
+		c.mu.Unlock()
 		slog.Debug("browser: auto-attach a raw CDP client to a page", "tab_id", c.s.tabID, "target_id", targetID, "error", err)
 		return
 	}
@@ -1403,10 +1421,9 @@ func (c *cdpClient) attachTarget(ctx context.Context, targetID target.ID) (strin
 	// The stream follows the session before the client learns of it, and the
 	// browser sends a new session nothing until the client enables a domain,
 	// so the client misses no event.
-	c.mu.Lock()
-	c.sessions[sessionID] = cdpClientSession{targetID: targetID}
-	c.mu.Unlock()
-	c.events.Follow(sessionID)
+	if !c.registerSession(sessionID, cdpClientSession{targetID: targetID}) {
+		return "", nil, nil, errors.New("the browser returned no usable CDP session")
+	}
 	return sessionID, raw, info, nil
 }
 
@@ -1425,7 +1442,7 @@ func (c *cdpClient) attachToTarget(ctx context.Context, params json.RawMessage) 
 	if err != nil {
 		return nil, "", err
 	}
-	// Chromium names a new session with this event before its answer;
+	// Chromium announces a new session with this event before its answer;
 	// clients such as Puppeteer rely on that order.
 	c.emit("", "Target.attachedToTarget", attachedToTargetParams{SessionID: sessionID, TargetInfo: raw})
 	return map[string]string{"sessionId": sessionID}, urlOrigin(info.URL), nil
@@ -1530,31 +1547,26 @@ func (c *cdpClient) relayResponse(event cdpconn.Event) {
 // while the client discovers targets, and the detach of one of the client's
 // sessions. A new page of the context also reaches the browser-level
 // auto-attach. Every other event of the browser's session stays with the
-// proxy: it can name other tabs' targets.
+// proxy: it can identify other tabs' targets.
 func (c *cdpClient) relayBrowserEvent(event cdpconn.Event) {
 	switch event.Method {
 	case "Target.targetCreated", "Target.targetInfoChanged":
 		var ev target.EventTargetCreated
-		if cdpconn.DecodeEvent(event, &ev) != nil ||
-			!cdpPageTarget(ev.TargetInfo) || ev.TargetInfo.BrowserContextID != c.contextID {
+		if cdpconn.DecodeEvent(event, &ev) != nil || !c.ownsTarget(ev.TargetInfo) {
 			return
 		}
+		c.discoveryMu.Lock()
+		if c.discover {
+			if _, announced := c.announced[ev.TargetInfo.TargetID]; announced && event.Method == "Target.targetInfoChanged" {
+				c.write(cdpOutEvent{Method: event.Method, Params: event.Params})
+			} else {
+				c.announceLocked(ev.TargetInfo.TargetID, event.Params)
+			}
+		}
+		c.discoveryMu.Unlock()
 		c.mu.Lock()
-		_, announced := c.announced[ev.TargetInfo.TargetID]
-		discover, autoAttach := c.discover, c.autoAttach
+		autoAttach := c.autoAttach
 		c.mu.Unlock()
-		var params struct {
-			TargetInfo json.RawMessage `json:"targetInfo"`
-		}
-		if json.Unmarshal(event.Params, &params) != nil {
-			return
-		}
-		switch {
-		case discover && announced && event.Method == "Target.targetInfoChanged":
-			c.write(cdpOutEvent{Method: event.Method, Params: event.Params})
-		case discover:
-			c.announce(ev.TargetInfo.TargetID, params.TargetInfo)
-		}
 		if event.Method == "Target.targetCreated" && autoAttach && ev.TargetInfo.Type == "page" {
 			c.autoAttachTarget(ev.TargetInfo.TargetID)
 		}
@@ -1566,14 +1578,18 @@ func (c *cdpClient) relayBrowserEvent(event cdpconn.Event) {
 			return
 		}
 		c.mu.Lock()
+		delete(c.attaching, ev.TargetID)
+		c.mu.Unlock()
+		c.discoveryMu.Lock()
 		_, announced := c.announced[ev.TargetID]
 		delete(c.announced, ev.TargetID)
-		delete(c.attaching, ev.TargetID)
-		discover := c.discover
-		c.mu.Unlock()
-		if discover && announced {
+		if c.destroyedWhileListing != nil && event.Method == "Target.targetDestroyed" {
+			c.destroyedWhileListing[ev.TargetID] = struct{}{}
+		}
+		if c.discover && announced {
 			c.write(cdpOutEvent{Method: event.Method, Params: event.Params})
 		}
+		c.discoveryMu.Unlock()
 	case "Target.detachedFromTarget":
 		var ev struct {
 			SessionID string `json:"sessionId"`
@@ -1581,13 +1597,9 @@ func (c *cdpClient) relayBrowserEvent(event cdpconn.Event) {
 		if json.Unmarshal(event.Params, &ev) != nil {
 			return
 		}
-		c.mu.Lock()
-		session, owned := c.sessions[ev.SessionID]
-		c.mu.Unlock()
-		if !owned || session.parent != "" {
+		if !c.forgetSession("", ev.SessionID) {
 			return
 		}
-		c.forgetSession(ev.SessionID)
 		c.write(cdpOutEvent{Method: event.Method, Params: event.Params})
 	}
 }
@@ -1615,16 +1627,15 @@ func (c *cdpClient) relaySessionEvent(event cdpconn.Event) {
 			go c.dropChild(event.SessionID, childSessionID)
 			return
 		}
-		c.mu.Lock()
-		c.sessions[childSessionID] = cdpClientSession{targetID: ev.TargetInfo.TargetID, parent: event.SessionID}
-		c.mu.Unlock()
-		c.events.Follow(childSessionID)
+		if !c.registerSession(childSessionID, cdpClientSession{targetID: ev.TargetInfo.TargetID, parent: event.SessionID}) {
+			return
+		}
 	case "Target.detachedFromTarget":
 		var ev struct {
 			SessionID string `json:"sessionId"`
 		}
-		if json.Unmarshal(event.Params, &ev) == nil {
-			c.forgetSession(ev.SessionID)
+		if json.Unmarshal(event.Params, &ev) != nil || !c.forgetSession(event.SessionID, ev.SessionID) {
+			return
 		}
 	}
 	c.write(cdpOutEvent{Method: event.Method, Params: event.Params, SessionID: event.SessionID})
@@ -1639,29 +1650,42 @@ func (c *cdpClient) dropChild(parent, child string) {
 	_ = c.proc.conn.Call(ctx, parent, target.CommandDetachFromTarget, &target.DetachFromTargetParams{SessionID: target.SessionID(child)}, nil)
 }
 
-// forgetSession drops a session of the client and its descendants, and stops
-// their events.
-func (c *cdpClient) forgetSession(sessionID string) {
+// registerSession stores session ownership and subscribes to its events.
+func (c *cdpClient) registerSession(sessionID string, session cdpClientSession) bool {
 	c.mu.Lock()
-	gone := c.forgetSessionLocked(sessionID)
-	c.mu.Unlock()
-	for _, id := range gone {
-		c.events.Unfollow(id)
+	defer c.mu.Unlock()
+	if _, exists := c.sessions[sessionID]; sessionID == "" || exists {
+		return false
 	}
+	if _, parentExists := c.sessions[session.parent]; session.parent != "" && !parentExists {
+		return false
+	}
+	c.sessions[sessionID] = session
+	c.events.Follow(sessionID)
+	return true
 }
 
-func (c *cdpClient) forgetSessionLocked(sessionID string) []string {
-	if _, ok := c.sessions[sessionID]; !ok {
-		return nil
+// forgetSession removes a session owned by parent and stops its subtree's events.
+func (c *cdpClient) forgetSession(parent, sessionID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	session, ok := c.sessions[sessionID]
+	if !ok || session.parent != parent {
+		return false
 	}
-	delete(c.sessions, sessionID)
-	gone := []string{sessionID}
+
+	children := make(map[string][]string)
 	for id, session := range c.sessions {
-		if session.parent == sessionID {
-			gone = append(gone, c.forgetSessionLocked(id)...)
-		}
+		children[session.parent] = append(children[session.parent], id)
 	}
-	return gone
+	gone := []string{sessionID}
+	for i := 0; i < len(gone); i++ {
+		id := gone[i]
+		gone = append(gone, children[id]...)
+		delete(c.sessions, id)
+		c.events.Unfollow(id)
+	}
+	return true
 }
 
 // detachSessions resumes every session of the client, in case one waits for

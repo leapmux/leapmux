@@ -141,6 +141,7 @@ func TestPasswordRuleInGo(t *testing.T) {
 		{"TEXTAREA", []string{"type", "password"}, false},
 		{"INPUT", []string{"type", "text", "autocomplete", "new-password"}, true},
 		{"INPUT", []string{"autocomplete", "section-login  Current-Password"}, true},
+		{"INPUT", []string{"autocomplete", "section-login\u00a0current-password"}, false},
 		{"TEXTAREA", []string{"autocomplete", "new-password"}, true},
 		{"INPUT", []string{"autocomplete", "username"}, false},
 		{"INPUT", []string{"autocomplete", "new-password-hint"}, false},

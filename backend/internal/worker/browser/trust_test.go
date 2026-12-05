@@ -66,7 +66,7 @@ func newTrustFixture(t *testing.T, clock quartz.Clock, configure ...func(*Manage
 func (f *trustFixture) goTo(url string) {
 	f.t.Helper()
 	_, err := f.s.Act(f.t.Context(), f.agent, navigate(url))
-	require.NoError(f.t, err, "an agent's navigation is never gated")
+	require.NoError(f.t, err, "an agent's navigation requires no approval")
 	require.Equal(f.t, url, pageOf(f.t, f.s, "").URL())
 }
 
@@ -711,9 +711,9 @@ func TestTrustSummaryNamesTheVerbAndTheElement(t *testing.T) {
 		{&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Upload{Upload: &leapmuxv1.BrowserUploadAction{Locator: at, Paths: []string{"/x"}}}}, `upload button "Sign in"`},
 		{&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: "el.click()", Element: at}}}, `eval "el.click()" on button "Sign in"`},
 	} {
-		verb, gated := writeVerb(tc.req)
-		require.True(t, gated, tc.want)
-		summary, err := p.actionSummary(t.Context(), verb, tc.req)
+		intent := writeIntentOf(tc.req)
+		require.NotEmpty(t, intent.verb, tc.want)
+		summary, err := p.actionSummary(t.Context(), intent)
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, summary)
 	}
@@ -723,10 +723,10 @@ func TestTrustSummaryNamesTheVerbAndTheElement(t *testing.T) {
 	// expression loses its surrounding space first.
 	long := strings.Repeat("a", 4096)
 	cut := strings.Repeat("a", maxSummaryLabelBytes-len("…")) + "…"
-	summary, err := p.actionSummary(t.Context(), "press", &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Press{Press: &leapmuxv1.BrowserPressAction{Keys: long}}})
+	summary, err := p.actionSummary(t.Context(), writeIntentOf(&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Press{Press: &leapmuxv1.BrowserPressAction{Keys: long}}}))
 	require.NoError(t, err)
 	assert.Equal(t, `press "`+cut+`" on the focused element`, summary)
-	summary, err = p.actionSummary(t.Context(), "eval", evalRequest("  \n"+long+"\t ", 0))
+	summary, err = p.actionSummary(t.Context(), writeIntentOf(evalRequest("  \n"+long+"\t ", 0)))
 	require.NoError(t, err)
 	assert.Equal(t, `eval "`+cut+`"`, summary)
 	f.server.hook("Accessibility.getPartialAXTree", func(json.RawMessage) (any, error) {
@@ -736,7 +736,7 @@ func TestTrustSummaryNamesTheVerbAndTheElement(t *testing.T) {
 			"name": map[string]any{"type": "computedString", "value": long},
 		}}}, nil
 	})
-	summary, err = p.actionSummary(t.Context(), "click", &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{Locator: at}}})
+	summary, err = p.actionSummary(t.Context(), writeIntentOf(&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{Locator: at}}}))
 	require.NoError(t, err)
 	assert.Equal(t, `click button "`+cut+`"`, summary)
 
@@ -747,8 +747,8 @@ func TestTrustSummaryNamesTheVerbAndTheElement(t *testing.T) {
 		{Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{}}},
 		{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{}}},
 	} {
-		_, gated := writeVerb(req)
-		assert.False(t, gated, "%v is not gated", req.GetAction())
+		intent := writeIntentOf(req)
+		assert.Empty(t, intent.verb, "%v requires no approval", req.GetAction())
 	}
 }
 
@@ -769,7 +769,7 @@ func TestTrustRefusalOfAMovedFrameStatesItsSite(t *testing.T) {
 	}
 }
 
-// writeTargets decides which elements an agent's write reaches, and so which
+// writeIntentOf specifies which elements an agent's write reaches, and so which
 // frames' sites the trust zones check.
 func TestTrustWriteTargetsOfEachAction(t *testing.T) {
 	t.Parallel()
@@ -800,7 +800,8 @@ func TestTrustWriteTargetsOfEachAction(t *testing.T) {
 		{"click with no locator", &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{}}}, []*leapmuxv1.BrowserLocator{nil}, false},
 		{"a navigation", navigate("https://example.test/"), nil, false},
 	} {
-		locators, focus := writeTargets(tc.action)
+		intent := writeIntentOf(tc.action)
+		locators, focus := intent.locators, intent.focus
 		assert.Equal(t, tc.locators, locators, tc.name)
 		assert.Equal(t, tc.focus, focus, tc.name)
 	}
@@ -1028,12 +1029,27 @@ func TestTrustConcurrentAnswersEndAnApprovalOnce(t *testing.T) {
 	}
 }
 
+func TestTrustApprovalsOfSeparateSessionsHaveDistinctIDs(t *testing.T) {
+	t.Parallel()
+	approval := func() string {
+		f := newTrustFixture(t, nil)
+		f.goTo("https://example.test/")
+		done := f.actAsync(t.Context(), f.agent, evalRequest("1", 0))
+		id := f.nextApproval().GetApprovalId()
+		f.answer(id, leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_DENY)
+		requireActionRefused(t, f.result(done), msgApprovalDenied)
+		return id
+	}
+
+	assert.NotEqual(t, approval(), approval(), "recreating the same tab must issue a new approval ID")
+}
+
 // The trust state ends each approval once: an approval that no longer waits
 // takes no second outcome, which would block on its buffer of one.
 func TestTrustStateEndsEachApprovalOnce(t *testing.T) {
 	t.Parallel()
 	pending := func(id string) *pendingApproval {
-		return &pendingApproval{approval: &leapmuxv1.BrowserApproval{ApprovalId: id, Summary: "click"}, outcome: make(chan approvalOutcome, 1)}
+		return &pendingApproval{approval: &leapmuxv1.BrowserApproval{ApprovalId: id, Summary: "click"}, outcome: make(chan approvalOutcome, 2)}
 	}
 	first, second := pending("approval-1"), pending("approval-2")
 	f := newTrustFixture(t, nil)
@@ -1044,23 +1060,12 @@ func TestTrustStateEndsEachApprovalOnce(t *testing.T) {
 	s.mu.Unlock()
 	assert.Nil(t, (&trustState{}).approvalsLocked(), "no approval waits")
 
-	resolved := make(chan struct{})
-	go func() {
-		defer close(resolved)
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.resolveApprovalLocked(first, approvalOutcome{decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE})
-		s.resolveApprovalLocked(first, approvalOutcome{decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_DENY})
-	}()
-	select {
-	case <-resolved:
-	case <-time.After(30 * time.Second):
-		t.Fatal("a second outcome blocked on the approval's buffer")
-	}
-	assert.Equal(t, leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE, (<-first.outcome).decision, "the first outcome wins")
-	assert.Empty(t, first.outcome)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	assert.True(t, s.resolveApprovalLocked(first, approvalOutcome{decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE}))
+	assert.False(t, s.resolveApprovalLocked(first, approvalOutcome{decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_DENY}))
+	require.Len(t, first.outcome, 1)
+	assert.Equal(t, leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE, (<-first.outcome).decision, "the first outcome wins")
 	assert.Equal(t, uint64(1), s.activity.lastSeq(), "the second answer appends nothing")
 	assert.False(t, state.removeLocked(first), "an ended approval no longer waits")
 	assert.Nil(t, state.find("approval-1"))
@@ -1138,7 +1143,7 @@ func TestTrustSummaryOfAnElementWithNoAccessibleName(t *testing.T) {
 	} {
 		f.server.hook("Accessibility.getPartialAXTree", tc.ax)
 		describe(tc.describe, nil)
-		summary, err := p.actionSummary(t.Context(), "click", click)
+		summary, err := p.actionSummary(t.Context(), writeIntentOf(click))
 		require.NoError(t, err, tc.name)
 		assert.Equal(t, tc.want, summary, tc.name)
 	}
@@ -1166,7 +1171,7 @@ func TestTrustSummaryOfAnElementThatDoesNotResolveFails(t *testing.T) {
 		{"the element of an eval", "eval", &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: "1", Element: gone}}}},
 		{"the element of a click", "click", &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{Locator: gone}}}},
 	} {
-		summary, err := p.actionSummary(t.Context(), tc.verb, tc.req)
+		summary, err := p.actionSummary(t.Context(), writeIntentOf(tc.req))
 		require.Error(t, err, tc.name)
 		assert.Empty(t, summary, tc.name)
 	}

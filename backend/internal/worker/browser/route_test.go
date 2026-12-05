@@ -537,6 +537,10 @@ func TestRoutedSessionRouteOpenThatEndsAfterItsCloseClosesItsRoute(t *testing.T)
 			router.route(t, 0).end()
 			router.setFail(fail)
 			release := router.block(t)
+			open := r.open
+			r.open = func(ctx context.Context) (Route, error) {
+				return open(context.WithoutCancel(ctx))
+			}
 
 			done := make(chan error, 1)
 			go func() {
@@ -544,16 +548,20 @@ func TestRoutedSessionRouteOpenThatEndsAfterItsCloseClosesItsRoute(t *testing.T)
 				done <- err
 			}()
 			<-router.started
+			r.mu.Lock()
+			flight := r.flight
+			r.mu.Unlock()
+			require.NotNil(t, flight)
 			f.m.SuspendSession("tab-route-race")
+			require.ErrorIs(t, <-done, errRouteClosed)
 			release()
-			err := <-done
+			<-flight.done
 			if fail == nil {
-				require.ErrorIs(t, err, errRouteClosed)
 				assert.True(t, router.route(t, 1).closed(), "the route that the open made after the close is closed")
 				assert.Empty(t, router.route(t, 1).hosts(), "nothing was dialed through it")
 			} else {
 				var routeErr *RouteError
-				require.ErrorAs(t, err, &routeErr)
+				require.ErrorAs(t, flight.err, &routeErr)
 			}
 			state := s.State()
 			assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, state.GetStatus())
@@ -596,6 +604,46 @@ func TestRoutedSessionDialStopsWaitingForASharedOpenWithItsContext(t *testing.T)
 	require.NoError(t, <-opener)
 	assert.Equal(t, 2, router.openCount(), "the dial that stopped waiting started no open of its own")
 	assert.Equal(t, []string{"app.test"}, router.route(t, 1).hosts())
+}
+
+func TestRouteOpenOutlivesTheCallerThatStartedIt(t *testing.T) {
+	t.Parallel()
+	s := newSessionFixture(t, nil).session("route-opener-cancelled", "")
+	started := make(chan context.Context, 2)
+	release := make(chan struct{})
+	finishOpen := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(finishOpen)
+	want := &fakeRoute{done: make(chan struct{})}
+	var opens atomic.Int32
+	r := newSessionRoute(s, userid.MustNew("user-1"), routeTestWorker, func(ctx context.Context, _ userid.UserID, _ string) (Route, error) {
+		opens.Add(1)
+		started <- ctx
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-release:
+			return want, nil
+		}
+	})
+	t.Cleanup(r.close)
+	caller, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := r.ensure(caller)
+		result <- err
+	}()
+
+	openContext := <-started
+	cancel()
+	require.ErrorIs(t, <-result, context.Canceled)
+	assert.NoError(t, openContext.Err(), "the shared operation remains live")
+	finishOpen()
+
+	got, err := r.ensure(t.Context())
+	require.NoError(t, err)
+	assert.Same(t, want, got)
+	assert.Equal(t, int32(1), opens.Load(), "the next caller uses the same open")
 }
 
 type heldRouteFailure struct {

@@ -15,6 +15,7 @@ import (
 	cdpdom "github.com/chromedp/cdproto/dom"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/id"
 )
 
 // The trust zones (Design → Trust and evidence). An origin whose host is
@@ -54,7 +55,6 @@ type trustState struct {
 	// admitted holds the agents that the user allowed to use the session
 	// under the agent policy ASK (an OPEN approval).
 	admitted map[string]bool
-	issued   int
 }
 
 // pendingApproval is one approval that an agent's call waits for.
@@ -100,7 +100,7 @@ func (f reachedFrame) movedRefusal() error {
 	return &RefusedError{Message: fmt.Sprintf("%s moved to %s; the action did not run", where, siteText(f.origin))}
 }
 
-// siteText is an origin as a message names it.
+// siteText is an origin for use in a message.
 func siteText(origin string) string {
 	if origin == "" {
 		return "a document whose site is unknown"
@@ -108,37 +108,64 @@ func siteText(origin string) string {
 	return origin
 }
 
-// writeVerb returns the CLI verb of an action that the trust zones gate:
-// every action that can submit something to a page. Navigation, the read
-// verbs, hover, and scroll are never gated.
-func writeVerb(req *leapmuxv1.ActOnBrowserRequest) (string, bool) {
+// writeIntent describes the action that requires approval and how its
+// destinations appear in the prompt. A zero value requires no approval.
+type writeIntent struct {
+	verb     string
+	locators []*leapmuxv1.BrowserLocator
+	focus    bool
+	argument string
+}
+
+func elementWrite(verb string, locator *leapmuxv1.BrowserLocator) writeIntent {
+	return writeIntent{verb: verb, locators: []*leapmuxv1.BrowserLocator{locator}}
+}
+
+func keyWrite(verb string, locator *leapmuxv1.BrowserLocator) writeIntent {
+	if locator.GetLocator() == nil {
+		return writeIntent{verb: verb, focus: true}
+	}
+	return elementWrite(verb, locator)
+}
+
+// writeIntentOf selects the actions that can submit to a page. Navigation,
+// reads, hover and scroll require no approval.
+func writeIntentOf(req *leapmuxv1.ActOnBrowserRequest) writeIntent {
 	switch a := req.GetAction().(type) {
 	case *leapmuxv1.ActOnBrowserRequest_Click:
+		verb := "click"
 		if a.Click.GetClickCount() == 2 {
-			return "dblclick", true
+			verb = "dblclick"
 		}
-		return "click", true
+		return elementWrite(verb, a.Click.GetLocator())
 	case *leapmuxv1.ActOnBrowserRequest_Fill:
-		return "fill", true
+		return elementWrite("fill", a.Fill.GetLocator())
 	case *leapmuxv1.ActOnBrowserRequest_Type:
-		return "type", true
+		return keyWrite("type", a.Type.GetLocator())
 	case *leapmuxv1.ActOnBrowserRequest_Press:
-		return "press", true
+		intent := keyWrite("press", a.Press.GetLocator())
+		intent.argument = strconv.Quote(capUTF8(a.Press.GetKeys(), maxSummaryLabelBytes))
+		return intent
 	case *leapmuxv1.ActOnBrowserRequest_Select:
-		return "select", true
+		return elementWrite("select", a.Select.GetLocator())
 	case *leapmuxv1.ActOnBrowserRequest_Check:
+		verb := "check"
 		if !a.Check.GetChecked() {
-			return "uncheck", true
+			verb = "uncheck"
 		}
-		return "check", true
+		return elementWrite(verb, a.Check.GetLocator())
 	case *leapmuxv1.ActOnBrowserRequest_Drag:
-		return "drag", true
+		return writeIntent{verb: "drag", locators: []*leapmuxv1.BrowserLocator{a.Drag.GetFrom(), a.Drag.GetTo()}}
 	case *leapmuxv1.ActOnBrowserRequest_Upload:
-		return "upload", true
+		return elementWrite("upload", a.Upload.GetLocator())
 	case *leapmuxv1.ActOnBrowserRequest_Eval:
-		return "eval", true
+		intent := writeIntent{verb: "eval", argument: strconv.Quote(capUTF8(strings.TrimSpace(a.Eval.GetExpression()), maxSummaryLabelBytes))}
+		if locator := a.Eval.GetElement(); locator.GetLocator() != nil {
+			intent.locators = []*leapmuxv1.BrowserLocator{locator}
+		}
+		return intent
 	default:
-		return "", false
+		return writeIntent{}
 	}
 }
 
@@ -203,47 +230,7 @@ func (s *Session) needsApproval(origin, host string) bool {
 	return !s.trust.allowed[origin]
 }
 
-// writeTargets returns the locators of the elements that a gated action
-// writes to, and whether it writes to the element that has the focus: type
-// and press with no locator send their keys there. An eval with no element
-// runs in the page's main frame, and returns neither. A missing locator of an
-// action that needs one stays in the list, so its resolution fails as the
-// action's own would.
-func writeTargets(req *leapmuxv1.ActOnBrowserRequest) (locators []*leapmuxv1.BrowserLocator, focus bool) {
-	switch a := req.GetAction().(type) {
-	case *leapmuxv1.ActOnBrowserRequest_Click:
-		return []*leapmuxv1.BrowserLocator{a.Click.GetLocator()}, false
-	case *leapmuxv1.ActOnBrowserRequest_Fill:
-		return []*leapmuxv1.BrowserLocator{a.Fill.GetLocator()}, false
-	case *leapmuxv1.ActOnBrowserRequest_Type:
-		if a.Type.GetLocator().GetLocator() == nil {
-			return nil, true
-		}
-		return []*leapmuxv1.BrowserLocator{a.Type.GetLocator()}, false
-	case *leapmuxv1.ActOnBrowserRequest_Press:
-		if a.Press.GetLocator().GetLocator() == nil {
-			return nil, true
-		}
-		return []*leapmuxv1.BrowserLocator{a.Press.GetLocator()}, false
-	case *leapmuxv1.ActOnBrowserRequest_Select:
-		return []*leapmuxv1.BrowserLocator{a.Select.GetLocator()}, false
-	case *leapmuxv1.ActOnBrowserRequest_Check:
-		return []*leapmuxv1.BrowserLocator{a.Check.GetLocator()}, false
-	case *leapmuxv1.ActOnBrowserRequest_Drag:
-		return []*leapmuxv1.BrowserLocator{a.Drag.GetFrom(), a.Drag.GetTo()}, false
-	case *leapmuxv1.ActOnBrowserRequest_Upload:
-		return []*leapmuxv1.BrowserLocator{a.Upload.GetLocator()}, false
-	case *leapmuxv1.ActOnBrowserRequest_Eval:
-		if a.Eval.GetElement().GetLocator() == nil {
-			return nil, false
-		}
-		return []*leapmuxv1.BrowserLocator{a.Eval.GetElement()}, false
-	default:
-		return nil, false
-	}
-}
-
-// writeFrames lists the frames that a gated action's input reaches, read
+// writeFrames lists the frames reached by input from an action that requires approval, read
 // from the browser at the call:
 //   - the frame whose document holds each target element;
 //   - for a target element that owns a frame, such as an <iframe>, that frame
@@ -251,7 +238,7 @@ func writeTargets(req *leapmuxv1.ActOnBrowserRequest) (locators []*leapmuxv1.Bro
 //     after its focus, lands in whatever the frame shows;
 //   - for keys with no target element, the frame where the focus ends;
 //   - for an eval with no element, the page's main frame.
-func (p *Page) writeFrames(ctx context.Context, req *leapmuxv1.ActOnBrowserRequest) ([]reachedFrame, error) {
+func (p *Page) writeFrames(ctx context.Context, intent writeIntent) ([]reachedFrame, error) {
 	frames, err := p.readFrames(ctx)
 	if err != nil {
 		return nil, err
@@ -266,8 +253,7 @@ func (p *Page) writeFrames(ctx context.Context, req *leapmuxv1.ActOnBrowserReque
 		}
 		return f
 	}
-	locators, focus := writeTargets(req)
-	if focus {
+	if intent.focus {
 		target, err := p.followFocus(ctx)
 		if err != nil {
 			return nil, err
@@ -276,11 +262,11 @@ func (p *Page) writeFrames(ctx context.Context, req *leapmuxv1.ActOnBrowserReque
 		// unknown.
 		return []reachedFrame{reached(target.frameID)}, nil
 	}
-	if len(locators) == 0 {
+	if len(intent.locators) == 0 {
 		return []reachedFrame{reached(frames.main)}, nil
 	}
 	var out []reachedFrame
-	for _, loc := range locators {
+	for _, loc := range intent.locators {
 		e, err := p.resolveElement(ctx, loc)
 		if err != nil {
 			return nil, err
@@ -303,10 +289,12 @@ func (p *Page) writeFrames(ctx context.Context, req *leapmuxv1.ActOnBrowserReque
 // that need an approval.
 func (s *Session) unapprovedOrigins(reached []reachedFrame) []reachedFrame {
 	var out []reachedFrame
+	seen := make(map[string]struct{}, len(reached))
 	for _, f := range reached {
-		if slices.ContainsFunc(out, func(o reachedFrame) bool { return o.origin == f.origin }) || !s.needsApproval(f.origin, f.host) {
+		if _, exists := seen[f.origin]; exists || !s.needsApproval(f.origin, f.host) {
 			continue
 		}
+		seen[f.origin] = struct{}{}
 		out = append(out, f)
 	}
 	return out
@@ -322,8 +310,8 @@ func (s *Session) unapprovedOrigins(reached []reachedFrame) []reachedFrame {
 // controller, an open dialog) comes first, so no approval asks the user about
 // an action that cannot run.
 func (s *Session) approveWrite(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrowserRequest) (writeApproval, error) {
-	verb, gated := writeVerb(req)
-	if actor.User || !gated {
+	intent := writeIntentOf(req)
+	if actor.User || intent.verb == "" {
 		return writeApproval{}, nil
 	}
 	if err := validateAction(req); err != nil {
@@ -345,7 +333,7 @@ func (s *Session) approveWrite(ctx context.Context, actor Actor, req *leapmuxv1.
 	if err := checkPageGuards(p, req); err != nil {
 		return writeApproval{}, err
 	}
-	reached, err := p.writeFrames(ctx, req)
+	reached, err := p.writeFrames(ctx, intent)
 	if err != nil {
 		return writeApproval{}, err
 	}
@@ -354,7 +342,7 @@ func (s *Session) approveWrite(ctx context.Context, actor Actor, req *leapmuxv1.
 	if len(needed) == 0 {
 		return approval, nil
 	}
-	summary, err := p.actionSummary(ctx, verb, req)
+	summary, err := p.actionSummary(ctx, intent)
 	if err != nil {
 		return approval, err
 	}
@@ -379,7 +367,7 @@ func (s *Session) recheckWrite(ctx context.Context, w writeApproval, p *Page, re
 	if w.initialFrames == nil {
 		return nil, nil
 	}
-	reached, err := p.writeFrames(ctx, req)
+	reached, err := p.writeFrames(ctx, writeIntentOf(req))
 	if err != nil {
 		return nil, err
 	}
@@ -433,10 +421,9 @@ func (s *Session) awaitApproval(ctx context.Context, actor Actor, kind leapmuxv1
 		s.mu.Unlock()
 		return nil
 	}
-	s.trust.issued++
 	pending := &pendingApproval{
 		approval: &leapmuxv1.BrowserApproval{
-			ApprovalId: "approval-" + strconv.Itoa(s.trust.issued),
+			ApprovalId: "approval-" + id.Generate(),
 			Kind:       kind,
 			AgentId:    actor.AgentTabID,
 			Origin:     origin,
@@ -579,11 +566,17 @@ func (s *Session) AnswerApproval(approvalID string, decision leapmuxv1.BrowserAp
 	outcome := approvalOutcome{decision: decision}
 	s.resolveApprovalLocked(pending, outcome)
 	if matches != nil {
-		for _, other := range slices.Clone(s.trust.waiting) {
+		waiting := s.trust.waiting
+		remaining := waiting[:0]
+		for _, other := range waiting {
 			if matches(other.approval) {
-				s.resolveApprovalLocked(other, outcome)
+				s.completeApprovalLocked(other, outcome)
+			} else {
+				remaining = append(remaining, other)
 			}
 		}
+		clear(waiting[len(remaining):])
+		s.trust.waiting = remaining
 	}
 	s.mu.Unlock()
 	s.changed()
@@ -605,7 +598,7 @@ func (t *trustState) find(approvalID string) *pendingApproval {
 func (t *trustState) removeLocked(pending *pendingApproval) bool {
 	for i, p := range t.waiting {
 		if p == pending {
-			t.waiting = append(t.waiting[:i], t.waiting[i+1:]...)
+			t.waiting = slices.Delete(t.waiting, i, i+1)
 			return true
 		}
 	}
@@ -618,15 +611,22 @@ func (s *Session) resolveApprovalLocked(pending *pendingApproval, outcome approv
 	if !s.trust.removeLocked(pending) {
 		return false
 	}
+	s.completeApprovalLocked(pending, outcome)
+	return true
+}
+
+func (s *Session) completeApprovalLocked(pending *pendingApproval, outcome approvalOutcome) {
 	s.logApprovalLocked(pending.approval, outcome)
 	pending.outcome <- outcome
-	return true
 }
 
 // withdrawAllApprovalsLocked ends every waiting approval with err.
 func (s *Session) withdrawAllApprovalsLocked(err error) {
-	for len(s.trust.waiting) > 0 {
-		s.resolveApprovalLocked(s.trust.waiting[0], approvalOutcome{err: err})
+	waiting := s.trust.waiting
+	s.trust.waiting = nil
+	outcome := approvalOutcome{err: err}
+	for _, pending := range waiting {
+		s.completeApprovalLocked(pending, outcome)
 	}
 }
 
@@ -655,55 +655,29 @@ func cloneApproval(a *leapmuxv1.BrowserApproval) *leapmuxv1.BrowserApproval {
 
 // actionSummary says what an approval lets run: the verb and the element's
 // role and name, such as `click button "Sign in"`.
-func (p *Page) actionSummary(ctx context.Context, verb string, req *leapmuxv1.ActOnBrowserRequest) (string, error) {
-	switch a := req.GetAction().(type) {
-	case *leapmuxv1.ActOnBrowserRequest_Drag:
-		from, err := p.locatorLabel(ctx, a.Drag.GetFrom())
-		if err != nil {
-			return "", err
-		}
-		to, err := p.locatorLabel(ctx, a.Drag.GetTo())
-		if err != nil {
-			return "", err
-		}
-		return verb + " " + from + " to " + to, nil
-	case *leapmuxv1.ActOnBrowserRequest_Press:
-		target, err := p.locatorLabel(ctx, a.Press.GetLocator())
-		if err != nil {
-			return "", err
-		}
-		return verb + " " + strconv.Quote(capUTF8(a.Press.GetKeys(), maxSummaryLabelBytes)) + " on " + target, nil
-	case *leapmuxv1.ActOnBrowserRequest_Eval:
-		expression := strconv.Quote(capUTF8(strings.TrimSpace(a.Eval.GetExpression()), maxSummaryLabelBytes))
-		if a.Eval.GetElement().GetLocator() == nil {
-			return verb + " " + expression, nil
-		}
-		target, err := p.locatorLabel(ctx, a.Eval.GetElement())
-		if err != nil {
-			return "", err
-		}
-		return verb + " " + expression + " on " + target, nil
+func (p *Page) actionSummary(ctx context.Context, intent writeIntent) (string, error) {
+	summary := intent.verb
+	if intent.argument != "" {
+		summary += " " + intent.argument
 	}
-	var loc *leapmuxv1.BrowserLocator
-	switch a := req.GetAction().(type) {
-	case *leapmuxv1.ActOnBrowserRequest_Click:
-		loc = a.Click.GetLocator()
-	case *leapmuxv1.ActOnBrowserRequest_Fill:
-		loc = a.Fill.GetLocator()
-	case *leapmuxv1.ActOnBrowserRequest_Type:
-		loc = a.Type.GetLocator()
-	case *leapmuxv1.ActOnBrowserRequest_Select:
-		loc = a.Select.GetLocator()
-	case *leapmuxv1.ActOnBrowserRequest_Check:
-		loc = a.Check.GetLocator()
-	case *leapmuxv1.ActOnBrowserRequest_Upload:
-		loc = a.Upload.GetLocator()
+	var targets []string
+	if intent.focus {
+		targets = append(targets, "the focused element")
 	}
-	target, err := p.locatorLabel(ctx, loc)
-	if err != nil {
-		return "", err
+	for _, locator := range intent.locators {
+		label, err := p.locatorLabel(ctx, locator)
+		if err != nil {
+			return "", err
+		}
+		targets = append(targets, label)
 	}
-	return verb + " " + target, nil
+	if len(targets) == 0 {
+		return summary, nil
+	}
+	if intent.argument != "" {
+		summary += " on"
+	}
+	return summary + " " + strings.Join(targets, " to "), nil
 }
 
 // locatorLabel is the role and name of the element that a locator gives, or

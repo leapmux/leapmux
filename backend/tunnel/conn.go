@@ -279,6 +279,14 @@ func dialTunnelContext(ctx context.Context, ch tunnelRPCChannel, targetAddr stri
 			tc.cancelRemoteOpen()
 			return nil, err
 		}
+		if opts.BrowserEgress {
+			class := tc.addressClass
+			if _, known := leapmuxv1.TunnelAddressClass_name[int32(class)]; !known ||
+				class == leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED {
+				tc.cancelRemoteOpen()
+				return nil, fmt.Errorf("tunnel protocol error: browser egress reported unknown address class %d", class)
+			}
+		}
 		// The conn is now the caller's; its background loops live until Close.
 		opened = true
 		return tc, nil

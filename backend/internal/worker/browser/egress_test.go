@@ -13,7 +13,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -337,31 +339,56 @@ func TestEgressProxyServesSOCKS5(t *testing.T) {
 
 func TestEgressProxyCloseEndsOpenConnections(t *testing.T) {
 	t.Parallel()
-	upstream, err := net.Listen("tcp", "127.0.0.1:0")
+	upstream, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = upstream.Close() })
-	go func() {
-		for {
-			conn, err := upstream.Accept()
-			if err != nil {
-				return
-			}
-			go func() { _, _ = io.Copy(io.Discard, conn) }()
-		}
-	}()
 	p := NewEgressProxy((&EgressDialer{}).Dial)
+	t.Cleanup(func() { _ = p.Close() })
 	proxyURL, err := p.Listen()
 	require.NoError(t, err)
 	conn, err := socksClient(t, proxyURL).DialContext(t.Context(), "tcp", upstream.Addr().String())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, upstream.SetDeadline(time.Now().Add(egressTestWait)))
+	peer, err := upstream.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = peer.Close() })
 	require.NoError(t, p.Close())
-	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(egressTestWait)))
 	_, err = conn.Read(make([]byte, 1))
 	require.Error(t, err)
-	assert.False(t, errors.Is(err, os.ErrDeadlineExceeded), "Close must end the connection, not the read deadline")
+	assert.False(t, errors.Is(err, os.ErrDeadlineExceeded), "Close must end the connection before the read deadline")
 	_, err = p.Listen()
 	assert.Error(t, err, "a closed proxy cannot listen again")
+}
+
+func TestEgressProxyCloseEndsAnUpstreamRead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		local, remote := net.Pipe()
+		defer func() { _ = remote.Close() }()
+		p := NewEgressProxy(func(context.Context, string, uint16) (net.Conn, AddressClass, error) {
+			return local, ClassLocal, nil
+		})
+		conn, err := p.dialForSOCKS(t.Context(), "tcp", "localhost:5173")
+		require.NoError(t, err)
+		defer func() { _ = conn.Close() }()
+		upstreamRead := make(chan error, 1)
+		go func() {
+			_, err := conn.Read(make([]byte, 1))
+			upstreamRead <- err
+		}()
+		synctest.Wait()
+
+		require.NoError(t, p.Close())
+		synctest.Wait()
+		select {
+		case err := <-upstreamRead:
+			assert.Error(t, err)
+		default:
+			t.Fatal("the proxy closed while the upstream connection was still open")
+		}
+	})
 }
 
 func TestAddressClassString(t *testing.T) {
@@ -476,7 +503,7 @@ func TestEgressDialRefusesAnEmptyDestination(t *testing.T) {
 func TestEgressDialNormalizesTheHost(t *testing.T) {
 	t.Parallel()
 	n := &fakeNet{}
-	n.setAnswer("example.com", "93.184.216.34")
+	n.setAnswer("example.com.", "93.184.216.34")
 	dialer := newTestDialer(n)
 	for _, tc := range []struct {
 		host   string
@@ -495,7 +522,7 @@ func TestEgressDialNormalizesTheHost(t *testing.T) {
 		assert.Equal(t, tc.class, class, tc.host)
 		assert.Equal(t, []string{tc.dialed}, n.dialed()[before:], tc.host)
 	}
-	assert.Equal(t, []string{"example.com"}, n.lookups, "the trailing dot is gone before the lookup, and localhost never reaches DNS")
+	assert.Equal(t, []string{"example.com."}, n.lookups, "DNS keeps the trailing dot and localhost never reaches DNS")
 }
 
 func TestEgressDialRefusesANameWithNoAddress(t *testing.T) {
@@ -636,6 +663,68 @@ func TestEgressProxyListensOnce(t *testing.T) {
 	require.NoError(t, never.Close(), "a proxy that never listened closes")
 	_, err = never.Listen()
 	require.EqualError(t, err, "the egress proxy is closed")
+}
+
+func TestEgressProxyPublishesOnlyOneConcurrentListener(t *testing.T) {
+	t.Parallel()
+	p := NewEgressProxy((&EgressDialer{}).Dial)
+	t.Cleanup(func() { _ = p.Close() })
+	slowListener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = slowListener.Close() })
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finishBind := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(finishBind)
+	slowResult := make(chan error, 1)
+	go func() {
+		_, err := p.listenWith(func(string, string) (net.Listener, error) {
+			close(started)
+			<-release
+			return slowListener, nil
+		})
+		slowResult <- err
+	}()
+
+	<-started
+	url, err := p.Listen()
+	require.NoError(t, err)
+	finishBind()
+	require.EqualError(t, <-slowResult, "the egress proxy is already listening")
+	requirePortRefuses(t, "socks5://"+slowListener.Addr().String())
+	require.NoError(t, p.Close())
+	requirePortRefuses(t, url)
+}
+
+type temporaryAcceptListener struct {
+	net.Listener
+	retried chan struct{}
+	calls   int
+}
+
+func (l *temporaryAcceptListener) Accept() (net.Conn, error) {
+	l.calls++
+	if l.calls == 1 {
+		return nil, syscall.EMFILE
+	}
+	close(l.retried)
+	return nil, net.ErrClosed
+}
+
+func TestEgressProxyRecoversFromATemporaryAcceptFailure(t *testing.T) {
+	t.Parallel()
+	p := NewEgressProxy((&EgressDialer{}).Dial)
+	t.Cleanup(func() { _ = p.Close() })
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	retried := make(chan struct{})
+	p.serve(&temporaryAcceptListener{Listener: listener, retried: retried})
+	select {
+	case <-retried:
+	default:
+		t.Fatal("the server stopped before trying accept again")
+	}
 }
 
 // The SOCKS5 server's destination reaches the dial only when it has a host and
