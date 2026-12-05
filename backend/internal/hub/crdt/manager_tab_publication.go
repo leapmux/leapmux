@@ -316,14 +316,18 @@ func (m *Manager) cancelTabPublication(ctx context.Context, workerID string, req
 			return errors.New("the stored publication does not match its creation")
 		}
 		receipt.Replace = true
+		artifact := request.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT
 		tab := m.state.GetTabs()[tabID]
 		if tab != nil && HLCIsZero(tab.GetTombstoneAt()) {
 			if tab.GetWorkerId().GetValue() != workerID || tab.GetTabType() != request.GetTabType() {
+				if artifact {
+					return ErrArtifactViewerDenied
+				}
 				// This receipt still owns the old creation, but not the reassigned tab.
 				return m.journal.CommitRejectedTabPublication(ctx, m.owner.String(), receipt)
 			}
 			batch := &leapmuxv1.OpBatch{BatchId: id.Generate(), Epoch: m.state.GetCurrentEpoch(), Ops: []*leapmuxv1.CrdtOp{{OpId: id.Generate(), Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: proto.CloneOf(published.GetTab())}}}}}
-			response := m.processSubmit(ctx, submitJob{input: SubmitInput{Internal: true, PrincipalID: m.owner.String(), OriginClient: m.hubClientID, Batches: []*leapmuxv1.OpBatch{batch}, publication: &receipt}})
+			response := m.processSubmit(ctx, submitJob{input: SubmitInput{Internal: true, CanCloseArtifactViewers: artifact, PrincipalID: m.owner.String(), OriginClient: m.hubClientID, Batches: []*leapmuxv1.OpBatch{batch}, publication: &receipt}})
 			if response.err != nil {
 				return response.err
 			}
@@ -331,6 +335,11 @@ func (m *Manager) cancelTabPublication(ctx context.Context, workerID string, req
 				return errors.New("tab cancellation did not commit")
 			}
 			return nil
+		}
+		if artifact {
+			if err := m.journal.ConfirmArtifactViewerClose(ctx, m.owner.String(), workerID, tabID); err != nil {
+				return err
+			}
 		}
 	}
 	return m.journal.CommitRejectedTabPublication(ctx, m.owner.String(), receipt)

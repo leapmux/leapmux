@@ -11,6 +11,9 @@ Use only read-only checks unless the user explicitly approves a mutating fix.
 | Coding agent provider missing or unavailable | `leapmux agent providers` | Which providers the target Worker detected under its service `PATH` |
 | Agent stuck or waiting unexpectedly | `leapmux agent list` (or `leapmux agent get <agent>`), `leapmux agent requests <agent>`, `leapmux agent messages <agent> --limit 5 --markdown` | `waiting_for_user` permission/question prompt vs. active turn |
 | Skills missing or drifted on a Worker | `leapmux skill status`, `leapmux skill diff`, or `leapmux skill status --worker <worker>` | Target directory (`~/.agents/skills`, `~/.claude/skills`, etc.) and `modified`/`outdated` state |
+| Artifact publication is unavailable | Read `LEAPMUX_ARTIFACTS` in the affected agent, then run `leapmux artifact --help`. | The agent uses the current launch's CLI and scoped socket. Check the tool result for a permission refusal. |
+| Report validation fails | `leapmux artifact report-schema` | Check the reported field and its ID, column, or block relationship. |
+| Invalid CSV or TSV, unavailable revision, or static HTML preview | Read the viewer's diagnostic and open [artifact troubleshooting](https://leapmux.dev/docs/reference/troubleshooting/artifacts/index.md). | Match the displayed error to the input format, the saved version and its source, or the preview profile. |
 | Version skew between CLI and Hub/Worker | `leapmux version` | Compare against Hub/Worker build version |
 
 ## Redacted Issue Report Template

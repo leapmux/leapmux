@@ -365,6 +365,26 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		})
 	}
 	probes = append(probes,
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, func() proto.Message {
+			return &leapmuxv1.PublishArtifactRequest{RequestId: "unauthorized", Source: []byte("source")}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure, func() proto.Message {
+			return &leapmuxv1.DiscoverArtifactsRequest{Input: &leapmuxv1.DiscoverArtifactsRequest_Batch{
+				Batch: &leapmuxv1.ArtifactDiscoveryBatch{MessageId: "message-1"},
+			}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceStageArtifactDiscoveryProcedure, leapmuxv1connect.WorkerArtifactServiceStageArtifactDiscoveryProcedure, func() proto.Message {
+			return &leapmuxv1.StageArtifactDiscoveryRequest{Action: &leapmuxv1.StageArtifactDiscoveryRequest_CancelTransferId{CancelTransferId: "transfer-1"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, func() proto.Message {
+			return &leapmuxv1.GetArtifactRequest{Address: &leapmuxv1.ArtifactAddress{Ref: &leapmuxv1.ArtifactRef{ArtifactId: "artifact-1", RevisionId: "rev-1"}}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure, func() proto.Message {
+			return &leapmuxv1.ListArtifactRevisionsRequest{Address: &leapmuxv1.ArtifactAddress{Ref: &leapmuxv1.ArtifactRef{ArtifactId: "artifact-1", RevisionId: "rev-1"}}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure, leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure, func() proto.Message {
+			return &leapmuxv1.LinkArtifactRevisionRequest{CandidateMessageId: "message-1"}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentInputServiceListAgentInputRecoveriesProcedure, leapmuxv1connect.WorkerAgentInputServiceListAgentInputRecoveriesProcedure, func() proto.Message {
 			return &leapmuxv1.ListAgentInputRecoveriesRequest{AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
 		}},

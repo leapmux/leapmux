@@ -1,0 +1,136 @@
+import type { AllowedDeclaration, PreviewDiagnostic, PreviewResponse, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle } from './artifactHtmlProtocol'
+import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
+import { isObject } from '~/lib/jsonPick'
+import {
+  allowProjectionAttribute,
+  allowProjectionDeclaration,
+  allowProjectionPatch,
+  allowProjectionSelector,
+  HTML_PREVIEW_LIMITS,
+  identityToken,
+  isProjectionNodeID,
+  isProjectionTag,
+  isSvgProjectionTag,
+} from './artifactHtmlProtocol'
+
+function readDeclarations(value: unknown): value is AllowedDeclaration[] {
+  return Array.isArray(value) && value.length <= HTML_PREVIEW_LIMITS.declarations
+    && value.every(rule => isObject(rule) && typeof rule.property === 'string' && typeof rule.value === 'string'
+      && allowProjectionDeclaration(rule.property, rule.value))
+}
+
+function readStyles(value: unknown): value is ProjectionStyle[] {
+  return Array.isArray(value) && value.length <= HTML_PREVIEW_LIMITS.styleRules
+    && value.every(rule => isObject(rule) && typeof rule.selector === 'string' && allowProjectionSelector(rule.selector) && readDeclarations(rule.declarations))
+}
+
+function readKeyframes(value: unknown): value is ProjectionKeyframes[] {
+  return Array.isArray(value) && value.length <= HTML_PREVIEW_LIMITS.styleRules
+    && value.every(rule => isObject(rule) && typeof rule.name === 'string' && identityToken.test(rule.name)
+      && Array.isArray(rule.steps) && rule.steps.length <= 12 && rule.steps.every(step => isObject(step)
+        && typeof step.percent === 'number' && Number.isInteger(step.percent) && step.percent >= 0 && step.percent <= 100
+        && readDeclarations(step.declarations)))
+}
+
+function readNodes(value: unknown): value is ProjectionNode[] {
+  if (!Array.isArray(value) || value.length > HTML_PREVIEW_LIMITS.nodes)
+    return false
+  const tags = new Map<string, ProjectionNode['tag']>()
+  const depths = new Map<string, number>()
+  let length = 0
+  for (const node of value) {
+    if (!isObject(node) || !isProjectionNodeID(node.id) || tags.has(node.id) || typeof node.tag !== 'string' || !isProjectionTag(node.tag)
+      || (node.parentId !== null && (!isProjectionNodeID(node.parentId) || !tags.has(node.parentId)))
+      || !Array.isArray(node.attributes) || node.attributes.length > 24 || !readDeclarations(node.declarations)) {
+      return false
+    }
+    if (node.tag === '#text'
+      ? typeof node.text !== 'string' || node.text.length > HTML_PREVIEW_LIMITS.stringLength
+      : node.text !== undefined) {
+      return false
+    }
+    const parent = node.parentId === null
+      ? undefined
+      : tags.get(node.parentId)
+    if (parent === '#text' || (node.tag !== '#text' && (isSvgProjectionTag(parent ?? '')
+      ? !isSvgProjectionTag(node.tag)
+      : isSvgProjectionTag(node.tag) && node.tag !== 'svg'))) {
+      return false
+    }
+    const depth = node.parentId === null
+      ? 0
+      : (depths.get(node.parentId) ?? 0) + 1
+    if (depth > HTML_PREVIEW_LIMITS.nodeDepth)
+      return false
+    if (typeof node.text === 'string')
+      length += node.text.length
+    const names = new Set<string>()
+    for (const attribute of node.attributes) {
+      if (!isObject(attribute) || typeof attribute.name !== 'string' || names.has(attribute.name)
+        || (typeof attribute.value !== 'string' && typeof attribute.value !== 'boolean')
+        || !allowProjectionAttribute(node.tag, attribute.name, attribute.value)) {
+        return false
+      }
+      names.add(attribute.name)
+      length += String(attribute.value).length
+    }
+    if (length > MAX_ARTIFACT_MARKUP_BYTES * 2)
+      return false
+    tags.set(node.id, node.tag)
+    depths.set(node.id, depth)
+  }
+  return true
+}
+
+export function readPreviewTree(value: Record<string, unknown>): Pick<Extract<PreviewResponse, { type: 'tree' }>, 'nodes' | 'style' | 'keyframes' | 'scripts' | 'diagnostic'> | undefined {
+  const { nodes, style, keyframes, scripts } = value
+  if (!readNodes(nodes) || !readStyles(style) || !readKeyframes(keyframes) || style.length + keyframes.length > HTML_PREVIEW_LIMITS.styleRules
+    || typeof scripts !== 'boolean') {
+    return undefined
+  }
+  const diagnostic = value.diagnostic === undefined
+    ? undefined
+    : readPreviewDiagnostic(value.diagnostic)
+  if (value.diagnostic !== undefined && diagnostic === undefined)
+    return undefined
+  return {
+    nodes,
+    style,
+    keyframes,
+    scripts,
+    diagnostic,
+  }
+}
+
+export function readPreviewDiagnostic(value: unknown): PreviewDiagnostic | undefined {
+  if (!isObject(value) || typeof value.reason !== 'string' || value.reason.length === 0 || value.reason.length > 240
+    || (value.line !== undefined && (typeof value.line !== 'number' || !Number.isSafeInteger(value.line) || value.line < 1 || value.line > MAX_ARTIFACT_MARKUP_BYTES))) {
+    return undefined
+  }
+  return { line: value.line, reason: value.reason }
+}
+
+export function readProjectionPatches(value: unknown, elements: ReadonlyMap<string, ProjectionNode['tag']>): ProjectionPatch[] | undefined {
+  if (!Array.isArray(value) || value.length > HTML_PREVIEW_LIMITS.maxPatches)
+    return undefined
+  const patches: ProjectionPatch[] = []
+  for (const patch of value) {
+    if (!isObject(patch) || !isProjectionNodeID(patch.nodeId))
+      return undefined
+    const tag = elements.get(patch.nodeId)
+    if (tag === undefined || tag === '#text')
+      return undefined
+    if (typeof patch.text === 'string' && patch.text.length <= HTML_PREVIEW_LIMITS.stringLength && patch.attribute === undefined) {
+      patches.push({ nodeId: patch.nodeId, text: patch.text })
+      continue
+    }
+    const attribute = patch.attribute
+    const attributeValue = patch.value
+    if (typeof attribute !== 'string' || (attributeValue !== null && typeof attributeValue !== 'string' && typeof attributeValue !== 'boolean' && typeof attributeValue !== 'number')
+      || (typeof attributeValue === 'number' && !Number.isFinite(attributeValue)) || !allowProjectionPatch(tag, attribute, attributeValue)) {
+      return undefined
+    }
+    patches.push({ nodeId: patch.nodeId, attribute, value: attributeValue })
+  }
+  return patches
+}

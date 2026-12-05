@@ -20,6 +20,7 @@ import { TauriRelayWebSocket } from '~/api/tauriRelaySocket'
 import { apiLoadingTimeoutMs, transport } from '~/api/transport'
 import { WS_CHANNEL_ROUTE, WS_SUBPROTOCOL_CHANNEL_RELAY } from '~/generated/contracts/wire'
 import { WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
+import { WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ChannelService } from '~/generated/proto/leapmux/v1/channel_pb'
 import { WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
 import { WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
@@ -420,6 +421,8 @@ function createWorkerServiceClient<S extends DescService>(service: S): WorkerSer
  *   one supersede an earlier.
  */
 export const workerAgent = createWorkerServiceClient(WorkerAgentService)
+
+export const workerArtifact = createWorkerServiceClient(WorkerArtifactService)
 
 /** The input queue of an agent. */
 export const workerAgentInput = createWorkerServiceClient(WorkerAgentInputService)

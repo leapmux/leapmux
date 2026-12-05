@@ -82,8 +82,13 @@ const REQUIRED_LLMS_FULL_HEADINGS = [
   '# Configuration Guide',
   '# Configuration Reference',
   '# Security & Authentication',
+  '# Interactive Artifacts',
   '# Troubleshooting',
 ]
+
+const ARTIFACT_GUIDE = 'docs/using/interactive-artifacts/index.md'
+const ARTIFACT_COMMANDS = 'docs/reference/commands/artifacts/index.md'
+const ARTIFACT_SKILL_REFERENCE = 'skills/leapmux/references/artifact-authoring.md'
 
 const REQUIRED_CONFIG_SECTIONS = [
   'hub-configuration',
@@ -617,14 +622,26 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
     errors.push('llms.txt: missing /docs/reference/commands/index.md overview entry')
   if (!llmsTxt.includes('/changelog/index.md'))
     errors.push('llms.txt: missing /changelog/index.md entry')
+  for (const page of [ARTIFACT_GUIDE, ARTIFACT_COMMANDS]) {
+    if (!llmsTxt.includes(`/${page}`))
+      errors.push(`llms.txt: missing /${page} entry`)
+  }
   if (/&amp;|&#39;|&#43;/.test(llmsTxt))
     errors.push('llms.txt: contains HTML-escaped entities')
 
   const llmsSmallPath = resolve(publicDir, 'llms-small.txt')
   if (existsSync(llmsSmallPath)) {
     const llmsSmall = readFileSync(llmsSmallPath, 'utf8')
+    if (!llmsSmall.includes(`/${ARTIFACT_GUIDE}`))
+      errors.push(`llms-small.txt: missing /${ARTIFACT_GUIDE} entry`)
     if (/&amp;|&#39;|&#43;/.test(llmsSmall))
       errors.push('llms-small.txt: contains HTML-escaped entities')
+  }
+
+  for (const path of [ARTIFACT_GUIDE, ARTIFACT_COMMANDS, ARTIFACT_SKILL_REFERENCE]) {
+    const file = resolve(publicDir, path)
+    if (!existsSync(file) || !readFileSync(file, 'utf8').includes('leapmux artifact report-schema'))
+      errors.push(`${path}: missing artifact report schema command`)
   }
 
   const llmsFullPath = resolve(publicDir, 'llms-full.txt')

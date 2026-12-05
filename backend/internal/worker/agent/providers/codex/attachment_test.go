@@ -151,8 +151,11 @@ func TestCodexAudioDispatchAndSteerKeepTheRunningModel(t *testing.T) {
 	a.availableModels = []*agent.ModelInfo{{Id: "audio-model", SupportsAudioInput: true}, {Id: "text-model"}}
 	attachments := []*leapmuxv1.Attachment{{Filename: "sample.wav", MimeType: "audio/wav", Data: []byte{0, 1}}}
 	require.NoError(t, agenttest.SendInput(a, "Listen.", attachments))
-	assert.Equal(t, "audio-model", a.mainTurn.model)
+	a.Mu.Lock()
+	runningModel := a.mainTurn.model
 	a.model = "text-model"
+	a.Mu.Unlock()
+	assert.Equal(t, "audio-model", runningModel)
 	require.NoError(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "Listen again.", Attachments: attachments}))
 	recorded := requests()
 	require.Len(t, recorded, 2)

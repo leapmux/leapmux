@@ -1,8 +1,11 @@
 import type { JSX } from 'solid-js'
 import type { ImageRenderActions } from '../renderContext'
 import type { RenderReadiness } from '../renderReadiness'
+import type { ArtifactInlineContext } from '~/components/artifacts/artifactInlineContext'
 import type { ImageResultSource, ImageSkipReason } from '~/lib/imageBlocks'
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js'
+import { embeddedImageArtifactLocator } from '~/components/artifacts/artifactDiscovery'
+import { ArtifactOccurrence } from '~/components/artifacts/ArtifactOccurrence'
 import { imageRenderInfo, imageSkipPlaceholder } from '~/lib/imageBlocks'
 import { sniffImageDimensionsFromDataUrl } from '~/lib/imageDimensions'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
@@ -453,24 +456,32 @@ export function ImageResultList(props: {
   holdDisplay?: () => boolean
   /** See {@link ImageResultView}'s own `readiness`. */
   readiness?: RenderReadiness | undefined
+  artifact?: ArtifactInlineContext | undefined
+  premeasure?: boolean | undefined
 }): JSX.Element {
   return (
     <For each={props.sources}>
       {(source, index) => (
-        <ImageResultView
-          source={source}
-          index={(props.indexOffset ?? 0) + index()}
-          {...(props.title !== undefined
-            ? { title: props.title }
-            : {})}
-          {...(props.actions !== undefined
-            ? { actions: props.actions }
-            : {})}
-          {...(props.holdDisplay !== undefined
-            ? { holdDisplay: props.holdDisplay }
-            : {})}
-          readiness={props.readiness}
-        />
+        <ArtifactOccurrence
+          context={props.artifact}
+          locator={embeddedImageArtifactLocator(source, (props.indexOffset ?? 0) + index())}
+          measure={props.premeasure}
+        >
+          <ImageResultView
+            source={source}
+            index={(props.indexOffset ?? 0) + index()}
+            {...(props.title !== undefined
+              ? { title: props.title }
+              : {})}
+            {...(props.actions !== undefined
+              ? { actions: props.actions }
+              : {})}
+            {...(props.holdDisplay !== undefined
+              ? { holdDisplay: props.holdDisplay }
+              : {})}
+            readiness={props.readiness}
+          />
+        </ArtifactOccurrence>
       )}
     </For>
   )

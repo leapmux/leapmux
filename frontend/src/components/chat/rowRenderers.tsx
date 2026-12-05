@@ -5,6 +5,7 @@ import type { RowRenderContext } from './renderContext'
 import type { ChatRowExtraction } from './rowExtraction'
 import CircleExclamationPoint from 'lucide-solid/icons/circle-exclamation-point'
 import { createMemo, For } from 'solid-js'
+import { ArtifactInline } from '~/components/artifacts/ArtifactInline'
 import { assertNever } from '~/lib/assertNever'
 import { completionMarker } from './assembledMessage'
 import { MarkdownText } from './MarkdownText'
@@ -30,6 +31,12 @@ import { MarkdownPlanLayout } from './widgets/MarkdownPlanLayout'
 
 /** Draw one assistant text that its provider split into segments. */
 function AssistantSegments(props: { segments: readonly AssistantTextSegment[], context?: RowRenderContext }) {
+  const parts = createMemo(() => {
+    let nextPart = 0
+    return props.segments.map(segment => segment.kind === 'text'
+      ? nextPart++
+      : undefined)
+  })
   return (
     <For each={props.segments}>
       {(segment, index) => {
@@ -40,9 +47,12 @@ function AssistantSegments(props: { segments: readonly AssistantTextSegment[], c
           // text into segments preserves stored Mermaid/Carousel UI state for the prefix.
           const segmentContext = createMemo(() => {
             const idx = index()
-            return idx === 0
+            return overlayRenderContext(idx === 0
               ? props.context
-              : withBlockKeyScope(props.context, `seg:${idx}:`)
+              : withBlockKeyScope(props.context, `seg:${idx}:`), {
+              artifactBlocks: props.context?.artifact !== undefined,
+              artifactPart: parts()[idx] ?? 0,
+            })
           })
           return (
             <MarkdownText
@@ -86,6 +96,8 @@ export function renderRowContent(
       return renderNotificationBlocks(flattenNotificationEntries(row.thread.entries), context)
     case 'divider':
       return <ResultDivider model={row.divider} />
+    case 'artifactPublication':
+      return <ArtifactInline publication={row} context={context?.artifact} measure={context?.premeasureMode} />
     case 'assistant-text':
       if (row.segments !== undefined) {
         return (
@@ -101,7 +113,9 @@ export function renderRowContent(
         <MarkdownText
           text={row.text}
           {...(context !== undefined
-            ? { context }
+            ? {
+                context: overlayRenderContext(context, { artifactBlocks: context.artifact !== undefined, artifactPart: 0 }),
+              }
             : {})}
         />
       )

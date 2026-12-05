@@ -17,6 +17,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -60,6 +61,7 @@ const errorSendQueueSize = 16
 // errorSend is one queued error response from the receive loop (see
 // channelSender.errorSends).
 type errorSend struct {
+	method    string
 	requestID uint64
 	code      int32
 	message   string
@@ -93,8 +95,9 @@ type channelSession struct {
 	// (and CloseAll) so handlers that pass ctx to subprocesses /
 	// `exec.CommandContext` see the cancellation as soon as the
 	// channel goes away — no waiting for a 30s read timeout to bite.
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx      context.Context
+	cancel   context.CancelFunc
+	lifetime *ChannelLifetime
 	// stopSends ends sender.lifetime, a child of ctx. close calls it before it
 	// does anything else, so the session sends nothing once its close begins.
 	stopSends  context.CancelFunc
@@ -495,6 +498,7 @@ func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt O
 		},
 		ctx:                   ctx,
 		cancel:                cancel,
+		lifetime:              NewChannelLifetime(ctx),
 		stopSends:             stopSends,
 		reassembly:            newReassembler(reassembledMax, m.maxIncompleteChunked),
 		lastRekeyAt:           time.Now(),
@@ -647,7 +651,7 @@ func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
 			// queue so this receive-goroutine send can neither block the loop
 			// under backpressure nor spawn a goroutine per frame (see
 			// channelSender.errorSends).
-			sess.sender.queueError(errorSend{requestID: requestID, code: int32(codes.Unimplemented), message: "no dispatcher configured"})
+			sess.sender.queueError(errorSend{requestID: requestID, method: bs.method, code: int32(codes.Unimplemented), message: "no dispatcher configured"})
 		}
 
 	case *leapmuxv1.InnerMessage_RekeyRequest:
@@ -997,6 +1001,8 @@ func (s *channelSender) queueError(response errorSend) {
 		slog.Debug("dropping error response: error-send queue is full",
 			"channel_id", s.channelID,
 			"correlation_id", response.requestID,
+			"method", response.method,
+			"status", response.code,
 		)
 	}
 }
@@ -1033,8 +1039,11 @@ func (s *channelSender) drainErrorSends() {
 				// than dropped: a marshal or encrypt failure here is a real
 				// fault, and silence made it indistinguishable from the
 				// disconnect that legitimately eats a queued error response.
-				slog.Log(context.Background(), sendFailureLevel(err), "failed to send queued inner RPC error",
-					"channel_id", s.channelID, "correlation_id", es.requestID, "error", err)
+				attrs := []any{"channel_id", s.channelID, "correlation_id", es.requestID, "method", es.method, "status", es.code}
+				if !rpcaccess.MetadataOnlyLogging(es.method) {
+					attrs = append(attrs, "error", err)
+				}
+				slog.Log(context.Background(), sendFailureLevel(err), "failed to send queued inner RPC error", attrs...)
 			}
 		}
 	}
@@ -1224,25 +1233,31 @@ func IsTransportTeardown(err error) bool {
 // rather than triplicated so the attribute set cannot drift between the three
 // send methods.
 func (b *boundSender) logSendFailure(what string, err error) error {
-	slog.Log(context.Background(), sendFailureLevel(err), "failed to send "+what,
+	attrs := []any{
 		"channel_id", b.sender.channelID,
 		"correlation_id", b.requestID,
 		"method", b.method,
-		"error", err,
-	)
+	}
+	if !rpcaccess.MetadataOnlyLogging(b.method) {
+		attrs = append(attrs, "error", err)
+	}
+	slog.Log(context.Background(), sendFailureLevel(err), "failed to send "+what, attrs...)
 	return err
 }
 
 func (b *boundSender) SendResponse(resp *leapmuxv1.InnerRpcResponse) error {
-	slog.Debug("sending inner RPC response",
+	attrs := []any{
 		"channel_id", b.sender.channelID,
 		"correlation_id", b.requestID,
 		"method", b.method,
 		"is_error", resp.GetError() != nil,
 		"error_code", resp.GetError().GetCode(),
-		"error_message", resp.GetError().GetMessage(),
 		"payload_len", len(resp.GetPayload()),
-	)
+	}
+	if !rpcaccess.MetadataOnlyLogging(b.method) {
+		attrs = append(attrs, "error_message", resp.GetError().GetMessage())
+	}
+	slog.Debug("sending inner RPC response", attrs...)
 	if err := b.sender.sendResponse(b.requestID, resp); err != nil {
 		return b.logSendFailure("inner RPC response", err)
 	}
@@ -1250,13 +1265,16 @@ func (b *boundSender) SendResponse(resp *leapmuxv1.InnerRpcResponse) error {
 }
 
 func (b *boundSender) SendError(code int32, message string) error {
-	slog.Debug("sending inner RPC error",
+	attrs := []any{
 		"channel_id", b.sender.channelID,
 		"correlation_id", b.requestID,
 		"method", b.method,
 		"code", code,
-		"message", message,
-	)
+	}
+	if !rpcaccess.MetadataOnlyLogging(b.method) {
+		attrs = append(attrs, "message", message)
+	}
+	slog.Debug("sending inner RPC error", attrs...)
 	if err := b.sender.sendError(b.requestID, code, message); err != nil {
 		return b.logSendFailure("inner RPC error", err)
 	}
@@ -1266,14 +1284,14 @@ func (b *boundSender) SendError(code int32, message string) error {
 // QueueError hands a unary error to the session's error-send drainer without
 // blocking. Implements errorQueuer for DispatchAsync's own refusals.
 func (b *boundSender) QueueError(code int32, message string) {
-	b.sender.queueError(errorSend{requestID: b.requestID, code: code, message: message})
+	b.sender.queueError(errorSend{requestID: b.requestID, method: b.method, code: code, message: message})
 }
 
 // QueueStreamError hands a stream error frame to the session's error-send
 // drainer without blocking. Implements errorQueuer for DispatchAsync's own
 // refusals.
 func (b *boundSender) QueueStreamError(code int32, message string) {
-	b.sender.queueError(errorSend{requestID: b.requestID, code: code, message: message, stream: true})
+	b.sender.queueError(errorSend{requestID: b.requestID, method: b.method, code: code, message: message, stream: true})
 }
 
 func (b *boundSender) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
@@ -1326,5 +1344,6 @@ func (b *boundSender) BindStream(ctrl StreamController) (release func(), ok bool
 func (s *channelSession) Caller() Caller {
 	caller := NewCaller(s.UserID, s.Scopes)
 	caller.RelayWorkerID = s.RelayWorkerID
+	caller.ChannelLifetime = s.lifetime
 	return caller
 }

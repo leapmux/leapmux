@@ -100,6 +100,7 @@ type Journal interface {
 	LookupTabPublication(context.Context, string, string, string) (*PublicationReceipt, error)
 	LookupHostedTabState(context.Context, string, string, string) (*leapmuxv1.WorkerTabState, error)
 	CommitRejectedTabPublication(context.Context, string, PublicationReceipt) error
+	ConfirmArtifactViewerClose(ctx context.Context, userID, workerID, tabID string) error
 
 	// CompactBatch upserts user_state.state_payload with whatever header the
 	// compaction pass built -- the watermarks, current_epoch,
@@ -146,6 +147,8 @@ type CommitBatch struct {
 	Publication     *PublicationReceipt
 	LayoutFacts     []*leapmuxv1.LayoutEventFact
 	LayoutLifecycle *LayoutLifecycleCommit
+	ArtifactCloses  map[string]string // Tab ID to its authorized Worker.
+	NewTabIDs       []string
 }
 
 type LayoutLifecycleCommit struct {

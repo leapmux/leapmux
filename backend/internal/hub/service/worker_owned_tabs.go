@@ -6,8 +6,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 )
 
 // ListOwnedTabsForWorker resolves the calling worker via its bearer token (the
@@ -45,5 +47,33 @@ func (s *WorkerConnectorService) ListOwnedTabsForWorker(
 	return &leapmuxv1.ListOwnedTabsForWorkerResponse{
 		TabStates:   out,
 		OwnerUserId: registeredBy.String(),
+	}, nil
+}
+
+// CheckArtifactViewerRevocations returns only positive proofs for the exact
+// Worker and owner identified by the bearer.
+func (s *WorkerConnectorService) CheckArtifactViewerRevocations(
+	ctx context.Context,
+	req *leapmuxv1.CheckArtifactViewerRevocationsRequest,
+) (*leapmuxv1.CheckArtifactViewerRevocationsResponse, error) {
+	worker, owner, err := s.authenticateWorkerOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := req.GetTabIds()
+	if len(ids) > contracts.MaxArtifactBatch {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "too many artifact viewer IDs")
+	}
+	for _, tabID := range ids {
+		if tabID == "" || len(tabID) > tabcreation.MaxTabIDBytes {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "invalid artifact viewer ID")
+		}
+	}
+	confirmed, err := s.store.ArtifactViewerLifetimes().ListRevoked(ctx, owner, worker.ID, ids)
+	if err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	return &leapmuxv1.CheckArtifactViewerRevocationsResponse{
+		OwnerUserId: owner.String(), WorkerId: worker.ID, ConfirmedTabIds: confirmed,
 	}, nil
 }

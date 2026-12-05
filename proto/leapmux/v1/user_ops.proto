@@ -36,7 +36,17 @@ service UserCRDT {
   rpc GetMaterialized(GetMaterializedRequest) returns (GetMaterializedResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
+  rpc CloseArtifactViewer(CloseArtifactViewerRequest) returns (CloseArtifactViewerResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
+  }
 }
+
+message CloseArtifactViewerRequest {
+  string worker_id = 1;
+  string tab_id = 2;
+}
+
+message CloseArtifactViewerResponse {}
 
 // CrdtOp is the wire envelope for a single CRDT op. Each body is a
 // single LWW register write or a tombstone — every op type

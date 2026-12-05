@@ -113,7 +113,7 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 			return errors.New("pending terminal creation has no creation grant")
 		}
 		request = &leapmuxv1.OpenTerminalRequest{}
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		if !callerReadsTabType(caller, leapmuxv1.TabType(row.TabType)) {
 			return errors.New("pending payload creation has no creation grant")
 		}

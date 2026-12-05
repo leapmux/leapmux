@@ -15,6 +15,7 @@ import type { AgentTab } from '~/stores/tab.types'
 import type { LiveWrite, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
 import { classifyAgentMessage } from '~/components/chat/messageClassifier'
 import { controlPayloadIsObject } from '~/components/chat/model/controlPrompt'
 import { controlEditorRoleFromWire, controlPayloadFaultFromWire, controlPromptFromWire } from '~/components/chat/model/controlPromptWire'
@@ -654,6 +655,10 @@ export function handleAgentMessage(
     applyNotificationMetadata(agentId, msg, parsed, stores, catchUpPhase, replayId)
 
   chatStore.addMessage(agentId, msg, replayCoveredThrough)
+  const artifactTab = view.getAgentTab(agentId)
+  if (artifactTab?.workerId && artifactTab.workspaceId)
+    workspaceArtifactDiscovery(artifactTab.workspaceId).offer(artifactTab.workerId, msg)
+
   // A tool's result row means that the tool stopped. Clear its live progress and badge.
   if (applyCurrentState && catchUpPhase === 'live')
     dropFinishedToolProgress(agentId, msg, parsed, chatStore)

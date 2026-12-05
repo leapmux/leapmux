@@ -19,6 +19,15 @@ export const content = style({
   minHeight: 0,
 })
 
+export const htmlControls = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-3)',
+  marginRight: floatingToolbarClearance,
+})
+
 // Marker class applied to `content` when an outer floating toolbar is visible.
 export const hasFloatingToolbar = style({})
 

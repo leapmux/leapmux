@@ -574,10 +574,13 @@ func (r *OrphanReconciler) reconcileTabPayloads(ctx context.Context, hubByKey ma
 		return false
 	}
 	for _, row := range rows {
-		// The row's OWN kind, not a constant: one table now holds both FILE and
-		// IMAGE rows, and keying an IMAGE row as FILE would miss the hub's entry
-		// for it and reap a live tab.
+		// Use the row's kind so inventory lookup sees the matching tab type.
+		// Artifact viewers require a positive close proof. An inventory
+		// omission cannot release the reference that protects their bytes.
 		tabType := leapmuxv1.TabType(row.TabType)
+		if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+			continue
+		}
 		k := newOwnedTabKey(tabType, row.TabID, row.UserID)
 		if _, ok := hubByKey[k]; !ok {
 			// INVARIANT: absence is only evidence of an orphan for the owner

@@ -4,6 +4,7 @@ import type { ChatRowItem } from './chatRowItem'
 import type { MessageBubbleHost } from './MessageBubble'
 import type { MessageContextResolver } from './messageContextResolver'
 import type { MessageUiKey } from './messageUiKeys'
+import type { ChatRow } from './model/row'
 import type { RenderReadiness } from './renderReadiness'
 import type { StepTarget } from './timeline/chatNavigator'
 import type { ChatTimelineSource } from './timeline/createChatTimeline'
@@ -13,6 +14,7 @@ import type { ChatLoadedRows, ChatScrollState, PaginationCallbacks, UseChatScrol
 import type { ChatVirtualizerRange } from './useChatVirtualizer'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TodoItem } from '~/models/todo'
 import type { LiveModelAPIRetry } from '~/stores/agentSession.store'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
@@ -22,6 +24,8 @@ import type { LandingRefillPages, ViewportHistoryIntent } from '~/stores/chatTyp
 
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
+import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
+import { resolveArtifactQuoteContext } from '~/components/artifacts/artifactQuoteContext'
 import { Icon } from '~/components/common/Icon'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { Spinner } from '~/components/common/Spinner'
@@ -144,6 +148,7 @@ export interface ChatScrollApi {
   toggleOutline: () => void
   isOutlineOpen: () => boolean
   navigateBack: () => void
+  jumpToMessage?: (seq: bigint) => Promise<boolean>
   noteReaderInput: () => void
 }
 
@@ -232,6 +237,9 @@ export interface ChatTimelineProps extends ChatTimelineSource {
 }
 
 interface ChatViewProps {
+  artifactWorkspaceId?: string | undefined
+  artifactWorkerId?: string | undefined
+  onOpenArtifact?: ((address: ArtifactAddress) => void) | undefined
   /**
    * Stable agent id. Forwarded to ThinkingIndicator so the random
    * spinner verb persists across re-mounts caused by layout-tree
@@ -336,6 +344,17 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   })
   const visibleEntries = entries.visibleEntries
   const hasVisibleEntries = entries.hasVisibleEntries
+  createEffect(() => {
+    const workspaceId = props.artifactWorkspaceId
+    const workerId = props.artifactWorkerId
+    if (!workspaceId || !workerId)
+      return
+    const queue = workspaceArtifactDiscovery(workspaceId)
+    for (const entry of visibleEntries()) {
+      if (!entry.pending)
+        queue.offer(workerId, entry.message, entry)
+    }
+  })
   // Whether the transcript draws the REQUEST of a span as its own row, also for a request
   // outside the loaded window (see createRequestRowPresence). A row of the span reads it
   // as `visibleRows.request`, and the height key of a tool row holds it (see
@@ -849,6 +868,25 @@ export const ChatView: Component<ChatViewProps> = (props) => {
    */
   const buildMessageHost = (entry: ClassifiedEntry): MessageBubbleHost => ({
     ...hostLookups(),
+    get artifact() {
+      const workspaceId = props.artifactWorkspaceId
+      const workerId = props.artifactWorkerId
+      if (!workspaceId || !workerId)
+        return undefined
+      const queue = workspaceArtifactDiscovery(workspaceId)
+      return {
+        workerId,
+        workspaceId,
+        messageId: entry.message.id,
+        messageSeq: entry.message.seq,
+        lookup: (locator: string) => queue.state(workerId, entry.message)?.blocks.get(locator),
+        failed: () => queue.state(workerId, entry.message)?.status === 'failed',
+        retry: () => queue.offer(workerId, entry.message, entry, { retry: true }),
+        observeToolRow: (row: ChatRow, retry?: boolean) => queue.offer(workerId, entry.message, entry, { toolRow: row, retry: retry === true }),
+        open: props.onOpenArtifact,
+        visible: () => (props.tabActive ?? true) && isRowNearViewport(entry.rowId),
+      }
+    },
     // A GETTER, for the reason `renderCache` below is one, and with a second effect
     // that matters more: `diffViewOverrides` is ONE signal holding a map for every
     // row, cloned on write, so an eager read here subscribed every consumer of
@@ -1372,6 +1410,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         noteNavigationInput()
         timeline.navigator.back()
       },
+      jumpToMessage: seq => timeline.navigator.jumpTo(seq, { landing: 'at-or-after' }),
       noteReaderInput: () => {
         readPosition.noteInput()
       },
@@ -1505,6 +1544,13 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               <SelectionQuotePopover
                 class={styles.messageListSelectionRoot}
                 destination={props.selectionDestination}
+                resolveQuoteContext={(ranges) => {
+                  const context = resolveArtifactQuoteContext(ranges)
+                  return context && {
+                    ...context,
+                    isCurrent: () => props.tabActive !== false && context.isCurrent(),
+                  }
+                }}
                 onSelectionActiveChange={setTextSelectionActive}
               >
                 <div class={styles.messageListContent}>

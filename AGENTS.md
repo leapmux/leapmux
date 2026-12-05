@@ -113,11 +113,15 @@ the wrong line. Use `--` and ASCII punctuation, never `—` or smart quotes.
 
 ### Selective local lint
 
-Run the lint and type-check targets for the affected components. Use
+Run the lint and type-check targets for affected components. Use
 `task lint-backend`, `task lint-frontend`, or `task lint-desktop` as
-appropriate. Run the full `task lint` only when the user, a skill, or the
-build tool explicitly requires it. When a delivery workflow requires full
-lint before a push or publication, run it at that step.
+appropriate. Use file or package selectors where available and reuse
+checks that cover the same source state. Let build and test targets
+run any lint checks they require.
+
+Run full `task lint` before pushing or publishing. At other points,
+run it only when the user, an invoked skill, or the build tool
+explicitly requires it.
 
 Lint Rust/desktop with `task lint-desktop`, never `cargo clippy` directly: the
 task first builds the Go sidecar that Tauri's bundle resources point at
@@ -127,8 +131,9 @@ It also runs `cargo fmt --check`, because nothing else checks the Rust format.
 
 ### Selective local tests
 
-Run only the unit, integration, and E2E tests affected by the change. Start
-with the regression and each new or changed test. Select existing tests
+Run only the unit, integration, and E2E tests affected by the change. Apply
+this scope during development, wrap-up, plan verification, rebases, and
+reviews. Start with the regression and each new or changed test. Select existing tests
 that exercise the changed behavior and its callers. For a shared helper,
 fixture, or contract, trace its consumers across packages and test runners
 and add the tests that exercise those paths.
@@ -141,8 +146,14 @@ and select the tests with the runner.
 
 - Select Go packages and test names with
   `task test-backend -- -run '^TestName$' ./path/to/package`.
+  Use `task test-backend-race` with the same selectors for race checks.
 - Select Vitest files with `task test-frontend -- src/path/to/file.test.ts`.
+  Use `-t` for a specific test name when appropriate.
 - Select Playwright specs with `task test-e2e -- tests/e2e/path/to/file.spec.ts`.
+  Use `--grep` for specific scenarios.
+- Select script tests with `task test-scripts -- <test-files>`.
+
+Report the packages, files, or cases you ran and their results.
 
 ## Coding conventions
 
@@ -347,6 +358,7 @@ provider's reader to layer 1's extraction: the Worker's provider packages and
 
 ### Tests
 
+
 - Backend: `testify/assert`, `testify/require`. Frontend: `vitest`.
 - **Titles.** A `describe` spells its symbol exactly, whatever the case —
   `describe('DirectoryTree')`, `describe('MESSAGE_UI_DEFAULTS')`,
@@ -367,8 +379,8 @@ provider's reader to layer 1's extraction: the Worker's provider packages and
   (`src/test-support/noMirroredUnitTests.test.ts`). Shared helpers live in
   `src/test-support/` (`~/test-support/…`).
 - **The extension picks the runner**, everywhere: `.spec.ts` is Playwright,
-  `.test.ts` is vitest, so a `.test.ts` in `tests/e2e/helpers/` runs in
-  `task test-frontend` and never in E2E. `vitest.config.ts` excludes
+  `.test.ts` is Vitest, so select a `.test.ts` in `tests/e2e/helpers/` with
+  `task test-frontend -- <file>`. `vitest.config.ts` excludes
   `tests/e2e/**/*.spec.ts` by name; `playwright.config.ts` pins
   `testMatch: '**/*.spec.ts'`, because Playwright's default `testMatch` also
   takes `*.test.ts` and would run it in a browser worker without vitest's API.
@@ -401,12 +413,11 @@ provider's reader to layer 1's extraction: the Worker's provider packages and
   under `.git/`, racing `t.TempDir` cleanup
   (`TempDir RemoveAll cleanup: ... directory not empty`, blamed on the test).
   `testutil.NewGitRepo` does this; a new helper must too.
-- **Postgres/MySQL store suites need Docker:**
-  `task test-backend -- -run '^Test(PostgresStore|MySQLStore)$' ./internal/hub/store/postgres ./internal/hub/store/mysql`
-  (MySQL takes about 85s). Under `LEAPMUX_TEST_SKIP_DOCKER=1` they skip, so
-  `go test ./internal/hub/store/...` covers **sqlite alone**, missing the MySQL
-  lock / REPEATABLE-READ and Postgres null-time divergences that the shared
-  `store/storetest/` suite exists to catch.
+- **Postgres and MySQL store tests need Docker.** Select the affected
+  subtests with `task test-backend -- -run '^Test(PostgresStore|MySQLStore)$/^<subtest>$' ./internal/hub/store/postgres ./internal/hub/store/mysql`.
+  `LEAPMUX_TEST_SKIP_DOCKER=1` skips them. SQLite tests alone miss MySQL
+  locking and REPEATABLE-READ behavior and Postgres null-time behavior
+  that the shared `store/storetest/` suite exercises.
 - **Start every container through `storetest.SQLContainer`.** `task test-no-docker`
   and the native CI jobs set `LEAPMUX_TEST_SKIP_DOCKER=1`, and `SQLContainer`
   then skips each test that starts a container. depguard rejects

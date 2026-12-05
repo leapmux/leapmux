@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,7 @@ type tabCloseRetirement struct {
 	ClosedAgentIDs  []string
 	RetiredAgentIDs []string
 	PayloadRevoked  bool
+	PayloadKind     leapmuxv1.TabType
 }
 
 func (svc *Service) retireAgentTree(ctx context.Context, key ownedTabKey) (tabCloseRetirement, error) {
@@ -75,10 +77,11 @@ func (svc *Service) retireTabResource(ctx context.Context, q *db.Queries, key ow
 		retired, err := rowsAffected(q.CloseTerminal(ctx, key.tabID))
 		retirement.RetiredLiveRow = retired
 		return retirement, err
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
-		retired, err := revokeTabPayloadRow(ctx, q, key.userID, key.tabID)
-		retirement.RetiredLiveRow = retired
-		retirement.PayloadRevoked = retired
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		kind, err := revokeTabPayloadRow(ctx, q, key.userID, key.tabID, key.tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+		retirement.PayloadKind = kind
+		retirement.RetiredLiveRow = kind != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED
+		retirement.PayloadRevoked = retirement.RetiredLiveRow
 		return retirement, err
 	default:
 		return retirement, errors.New("the tab type cannot retire a resource")
@@ -115,22 +118,32 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 		svc.retireTerminalEventHistory(key.tabID)
 	}
 	if retirement.PayloadRevoked {
-		svc.TabPayloads.publishRevoked(key.userID, key.tabID)
+		kind := retirement.PayloadKind
+		if kind == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
+			kind = key.tabType
+		}
+		svc.TabPayloads.publishRevoked(key.userID, key.tabID, kind)
 	}
 }
 
-func revokeTabPayloadRow(ctx context.Context, q *db.Queries, userID, tabID string) (bool, error) {
+func revokeTabPayloadRow(ctx context.Context, q *db.Queries, userID, tabID string, allowArtifact bool) (leapmuxv1.TabType, error) {
+	const unspecified = leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED
 	owner, ok := userid.New(userID)
 	if !ok || tabID == "" {
-		return false, errors.New("revoke tab payload: required field empty")
+		return unspecified, errors.New("revoke tab payload: required field empty")
 	}
-	result, err := q.DeleteWorkerTabPayload(ctx, db.DeleteWorkerTabPayloadParams{UserID: owner.String(), TabID: tabID})
+	var artifactAllowed int64
+	if allowArtifact {
+		artifactAllowed = 1
+	}
+	kind, err := q.DeleteWorkerTabPayloadForClose(ctx, db.DeleteWorkerTabPayloadForCloseParams{
+		UserID: owner.String(), TabID: tabID, AllowArtifact: artifactAllowed, ArtifactTabType: int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return unspecified, nil
+	}
 	if err != nil {
-		return false, fmt.Errorf("delete worker_tab_payload: %w", err)
+		return unspecified, fmt.Errorf("delete worker tab payload: %w", err)
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("delete worker_tab_payload: %w", err)
-	}
-	return affected != 0, nil
+	return leapmuxv1.TabType(kind), nil
 }

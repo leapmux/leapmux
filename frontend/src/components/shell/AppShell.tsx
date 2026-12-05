@@ -4,6 +4,7 @@ import type { SectionNamePayload } from './SectionNameDialog'
 import type { SectionActions } from './sectionUtils'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
+import type { ArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
@@ -17,11 +18,12 @@ import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
-import { useLocation, useSearchParams } from '@solidjs/router'
-import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
+import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { isTauriApp, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
-import { workerFile } from '~/api/workerRpc'
+import { workerArtifact, workerFile } from '~/api/workerRpc'
+import { artifactLinkAddress, clearArtifactContinuation, isArtifactLinkHash, parseArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
@@ -58,6 +60,7 @@ import { KEY_ACTIVE_WORKSPACE, localStorageGet, onStorageAccountChange } from '~
 import { getCRDTBridge } from '~/lib/crdt'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
+import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createLogger } from '~/lib/logger'
 import { setDashboardTitle, setWorkspaceTitle } from '~/lib/pageTitle'
@@ -145,6 +148,7 @@ export const AppShell: Component = () => {
   const preferences = usePreferences()
   const [searchParams, setSearchParams] = useSearchParams()
   const location = useLocation()
+  const navigate = useNavigate()
 
   printConsoleBanner()
 
@@ -1390,6 +1394,70 @@ export const AppShell: Component = () => {
       handleSelectWorkspace(tab.workspaceId)
   }
 
+  createEffect(() => {
+    const userId = hubUserId()
+    const hash = location.hash
+    if (!userId || !workspaceStore.state.loaded || !workerSection.workersLoaded() || !crdtState())
+      return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+
+    const fromHash = isArtifactLinkHash(hash)
+    const direct = fromHash
+      ? parseArtifactLinkHash(hash)
+      : undefined
+    let targetTile: string | undefined
+    const authorize = async (link: ArtifactLink) => {
+      const placement = untrack(() => {
+        const destination = workspaceStore.state.workspaces.find(item => item.id === link.workspaceId && item.createdBy === userId)
+        const worker = workerSection.workers().find(item => item.id === link.workerId && item.registeredBy === userId)
+        if (!destination || !worker || isWorkspaceArchived(link.workspaceId))
+          return undefined
+        return layoutStore.focusedLeafIdFor(link.workspaceId) ?? layoutStore.firstLeafIdFor(link.workspaceId) ?? undefined
+      })
+      if (!placement)
+        return false
+      await workerArtifact.listArtifactRevisions(link.workerId, {
+        address: artifactLinkAddress(link),
+        limit: 1,
+      }, { signal: controller.signal })
+      controller.signal.throwIfAborted()
+      targetTile = placement
+      return true
+    }
+
+    void (async () => {
+      try {
+        if (fromHash)
+          clearArtifactContinuation()
+        const link = fromHash
+          ? direct && await authorize(direct)
+            ? direct
+            : undefined
+          : await takeArtifactContinuation(hubOrigin(), authorize)
+        if (controller.signal.aborted || hubUserId() !== userId)
+          return
+        if (fromHash)
+          navigate(location.pathname + location.search, { replace: true })
+        if (!link || !targetTile) {
+          if (fromHash)
+            showWarnToast('The artifact link is unavailable.')
+          return
+        }
+        handleSelectWorkspace(link.workspaceId)
+        tabOps.handleArtifactOpen(artifactLinkAddress(link), {
+          workerId: link.workerId,
+          workspaceId: link.workspaceId,
+          tileId: targetTile,
+        })
+      }
+      catch (error) {
+        if (!controller.signal.aborted)
+          showWarnToast('Cannot open the artifact link', error)
+      }
+    })()
+  })
+
   /**
    * Run a new-tab action on a branch's checkout.
    *
@@ -1646,6 +1714,8 @@ export const AppShell: Component = () => {
     onOpenBackgroundTask,
     onGoalAction: runGoalAction,
     onOpenChatImage: tabOps.handleChatImageOpen,
+    onOpenArtifact: tabOps.handleArtifactOpen,
+    onRevealArtifactOrigin: revealTab,
     onActivateLocalLink: handleActivateLocalLink,
     branch: {
       actions: branchActions,

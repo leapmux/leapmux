@@ -225,6 +225,8 @@ Use `--text` or `--regex` (RE2, anchored with `^`/`$` to avoid matching echoed c
 
 ## Inside a managed tab
 
+To publish a report or file during an agent turn, use the scoped `leapmux artifact publish` command. Check `LEAPMUX_ARTIFACTS=1` in that launch. The [artifact guide](/docs/using/interactive-artifacts/#publish-from-the-agents-shell) shows a report and explains how to retry it. See the [artifact command reference](/docs/reference/commands/artifacts/) for flags and exact revision downloads.
+
 Whenever remote control is enabled on a Worker, every spawned agent and terminal automatically receives these `LEAPMUX_CONTROL_*` environment variables (parent variables are stripped first so child tabs always target themselves):
 
 | Variable | When present | Meaning |

@@ -54,6 +54,15 @@ export const chartCanvas = style({
   overflow: 'visible',
 })
 
+export const linkedChart = style({
+  cursor: 'pointer',
+})
+
+export const selectedChartCategory = style({
+  fill: 'var(--primary)',
+  fillOpacity: 0.15,
+})
+
 export const chartAxisLine = style({
   stroke: 'var(--border)',
   strokeWidth: 1,

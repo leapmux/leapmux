@@ -804,10 +804,14 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	// methods register through registerOwnerGuarded for that reason, not through
 	// the agent/terminal guards.
 	unguarded := map[string]string{
-		leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:           "creates a tab, so it addresses no archived one",
-		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:     "creates a tab, so it addresses no archived one",
-		leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:     "addresses the workspace, not one tab",
-		leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure: "configures Worker-wide agent skills, not a tab or workspace",
+		leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:                 "creates a tab, so it addresses no archived one",
+		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:           "creates a tab, so it addresses no archived one",
+		leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:           "addresses the workspace, not one tab",
+		leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:       "configures Worker-wide agent skills, not a tab or workspace",
+		leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure:        "TestArtifactPublicationRefusesAnArchivedTurn checks the scoped IPC caller at commit",
+		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure:      "derives snapshots from saved history while leaving the archived transcript intact",
+		leapmuxv1connect.WorkerArtifactServiceStageArtifactDiscoveryProcedure: "buffers a discovery request in memory",
+		leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure:   "TestArtifactLinkRefusesArchivedCandidate checks the source occurrence in the write transaction",
 	}
 	gates := registerAllWithGuards(channel.NewDispatcher(), svc)
 	for method := range gates {

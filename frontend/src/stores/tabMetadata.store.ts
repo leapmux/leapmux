@@ -1,5 +1,6 @@
 import type { FileDiffBase, FileOpenSource, FileViewMode } from './tab.types'
 import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { HLC, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
@@ -8,6 +9,7 @@ import { equals, isMessage } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, getOwner, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { AgentStartupPromptSchema, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { KEY_TAB_MRU, onStorageAccountChange, sessionStorageGet, sessionStorageSet, storageAccountId, storageAccountUserId } from '~/lib/browserStorage'
 import { hlcIsZero } from '~/lib/crdt/hlc'
 import { assignDefined } from '~/lib/jsonPick'
@@ -209,7 +211,9 @@ export interface ImageMeta {
  * `patch` accepts, so a caller may still write any field -- see `SharedMeta`
  * for why that laxity is deliberate rather than an oversight.
  */
-export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta
+export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & {
+  artifactAddress?: ArtifactAddress | undefined
+}
 
 /** Narrowing helpers for callers that only hold a `FileViewMode`-ish value. */
 export type { FileDiffBase, FileViewMode }
@@ -229,6 +233,8 @@ export type { FileDiffBase, FileViewMode }
  */
 export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
   const shared: TabMetadata = { hydrated: true }
+  if (payload.kind === 'artifact')
+    return { ...shared, artifactAddress: payload.address }
   assignDefined(shared, 'workingDir', payload.workingDir || undefined)
   if (payload.kind === 'file') {
     assignDefined(shared, 'filePath', payload.filePath || undefined)
@@ -352,6 +358,8 @@ function sameStoredValue(prev: unknown, next: unknown): boolean {
     return shallowEqualArrays(prev, next) || samePermissionPresets(prev, next)
   if (isMessage(prev, AgentStartupPromptSchema) && isMessage(next, AgentStartupPromptSchema))
     return equals(AgentStartupPromptSchema, prev, next)
+  if (isMessage(prev, ArtifactAddressSchema) && isMessage(next, ArtifactAddressSchema))
+    return equals(ArtifactAddressSchema, prev, next)
   return shallowEqual(prev, next)
 }
 

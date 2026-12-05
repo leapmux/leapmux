@@ -113,12 +113,18 @@ func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, 
 func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []crdt.TabRef) (*leapmuxv1.InspectTabsCloseResponse, error) {
 	idents := make([]*leapmuxv1.TabIdent, 0, len(refs))
 	for _, ref := range refs {
+		if ref.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+			continue
+		}
 		idents = append(idents, &leapmuxv1.TabIdent{
 			TabType: ref.TabType,
 			TabId:   ref.TabID,
 		})
 	}
 	resp := &leapmuxv1.InspectTabsCloseResponse{}
+	if len(idents) == 0 {
+		return resp, nil
+	}
 	if err := w.Call(ctx, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, &leapmuxv1.InspectTabsCloseRequest{
 		Tabs: idents,
 	}, resp); err != nil {

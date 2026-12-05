@@ -515,12 +515,23 @@ func (s *WorkspaceService) DeleteWorkspace(
 	workspaceID := req.GetWorkspaceId()
 
 	var workerTabs []*leapmuxv1.WorkerTabs
+	var revokedViewers []store.ArtifactViewerLifetime
 	if err := s.runLifecycleMutation(ctx, lifecycleMutation{
 		OpType: crdt.LifecycleOpDelete,
 		Fn: func(tx store.Store) (string, crdt.LifecyclePayload, []*leapmuxv1.CrdtOp, error) {
-			ws, err := loadOwnedWorkspaceOr403(ctx, tx, workspaceID, user.ID, "only workspace owner can modify workspace state")
+			ws, err := tx.Workspaces().LockForArtifactViewer(ctx, workspaceID)
+			if errors.Is(err, store.ErrNotFound) || err == nil && !liveArtifactWorkspace(ws) {
+				return "", crdt.LifecyclePayload{}, nil, connect.Errorf(connect.CodeNotFound, "workspace not found")
+			}
 			if err != nil {
-				return "", crdt.LifecyclePayload{}, nil, err
+				return "", crdt.LifecyclePayload{}, nil, wrappedConnectError(connect.CodeInternal, err)
+			}
+			if !auth.IsOwner(ws, user.ID) {
+				return "", crdt.LifecyclePayload{}, nil, connect.Errorf(connect.CodePermissionDenied, "only workspace owner can modify workspace state")
+			}
+			revokedViewers, err = tx.ArtifactViewerLifetimes().RevokeWorkspace(ctx, user.ID, workspaceID)
+			if err != nil {
+				return "", crdt.LifecyclePayload{}, nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("revoke workspace artifact viewers: %w", err))
 			}
 			// The fan-out is scoped to the deleting owner. The composite
 			// workspace key already makes every row of this workspace the
@@ -577,6 +588,15 @@ func (s *WorkspaceService) DeleteWorkspace(
 		},
 	}); err != nil {
 		return nil, err
+	}
+	if s.reconcileNudger != nil {
+		nudged := make(map[string]bool)
+		for _, viewer := range revokedViewers {
+			if !nudged[viewer.WorkerID] {
+				nudged[viewer.WorkerID] = true
+				s.reconcileNudger.NudgeReconcile(viewer.WorkerID)
+			}
+		}
 	}
 	return &leapmuxv1.DeleteWorkspaceResponse{
 		WorkerTabs: workerTabs,

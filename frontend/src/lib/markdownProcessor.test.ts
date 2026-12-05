@@ -967,3 +967,51 @@ describe('rich blocks (mermaid and carousel)', () => {
     }
   })
 })
+
+describe('reviewable Markdown blocks', () => {
+  it('keeps exact UTF-8 offsets and creates independent slots for identical tables', () => {
+    const table = '| Name | Time |\r\n| --- | --- |\r\n| A | 2 |'
+    const text = `🙂\r\n\r\n${table}\r\n\r\n${table}`
+    const doc = renderPlainOrSource(text, true).document
+    expect(doc.kind).toBe('rich')
+    if (doc.kind !== 'rich')
+      return
+    const tables = doc.segments.filter(segment => segment.kind === 'table')
+    expect(tables).toHaveLength(2)
+    const bytes = new TextEncoder().encode(text)
+    for (const segment of tables) {
+      const { startByte, endByte, source } = segment.artifact
+      expect(new TextDecoder().decode(bytes.slice(startByte, endByte))).toBe(table)
+      expect(source).toBe(table)
+      expect(segment.sourceHtml).toContain('<table>')
+    }
+    expect(tables[0]?.artifact.startByte).not.toBe(tables[1]?.artifact.startByte)
+    expect(renderPlainOrSource(text).document.kind).toBe('html')
+  })
+
+  it('uses parsed fence content in a quote and leaves incomplete fences in code view', () => {
+    const text = [
+      '> ```csv',
+      '> name,value',
+      '> A,3',
+      '> ```',
+      '',
+      '```tsv',
+      'name\tvalue',
+    ].join('\n')
+    const doc = renderPlainOrSource(text, true).document
+    expect(doc.kind).toBe('rich')
+    if (doc.kind !== 'rich')
+      return
+    const slots = doc.segments.flatMap(segment => segment.kind === 'html'
+      ? Object.values(segment.nestedSlots ?? {})
+      : [])
+    expect(slots).toMatchObject([
+      {
+        kind: 'table',
+        artifact: { kind: 'csv', source: 'name,value\nA,3' },
+      },
+    ])
+    expect(doc.segments.some(segment => segment.kind === 'table')).toBe(false)
+  })
+})

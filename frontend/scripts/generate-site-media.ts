@@ -55,6 +55,7 @@ import { touchSwipe } from '../tests/e2e/helpers/touch'
 import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
+import { captureInteractiveArtifacts, interactiveArtifactsRule } from './site-media/interactive-artifacts'
 import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip } from './siteClips'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
 import { fleetRules, MOBILE_DIFF_TURN, mobileDiffRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
@@ -2042,6 +2043,7 @@ async function main(): Promise<void> {
         ...mobileDiffRules(repos),
         ...workspaceTabRules(),
         ...transcriptNavRules(repos),
+        interactiveArtifactsRule,
         {
           // Codex consolidates its memories after a turn, in requests of its own. The shared
           // housekeeping rule matches another wording of that request. Without this rule each
@@ -2237,6 +2239,9 @@ async function main(): Promise<void> {
         if (plan.groups.has('transcript-nav-views') && browser) {
           console.log('Capturing transcript navigation screenshots (light & dark) ...')
           await captureTranscriptNavigationViews(browser, server, repos, recordedClips)
+        }
+        if (plan.groups.has('interactive-artifacts') && browser) {
+          await captureInteractiveArtifacts(browser, server, repos.wtRetryJitter, recordedClips)
         }
         if (plan.groups.has('ssh-hosts') && browser && sshDaemon) {
           console.log('Capturing SSH host screenshots (light & dark) ...')
@@ -2744,6 +2749,9 @@ async function main(): Promise<void> {
       if (plan.groups.has('transcript-nav-views')) {
         console.log('Capturing transcript navigation screenshots (light & dark) ...')
         await captureTranscriptNavigationViews(browser, server, repos, recordedClips)
+      }
+      if (plan.groups.has('interactive-artifacts')) {
+        await captureInteractiveArtifacts(browser, server, repos.wtRetryJitter, recordedClips)
       }
       if (videoBrowser && hasClip('navigation')) {
         console.log('Capturing transcript navigation workflow clips (light & dark) ...')

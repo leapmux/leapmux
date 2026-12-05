@@ -13,11 +13,17 @@ import { describe, expect, it } from 'bun:test'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRIPTS_DIR = resolve(ROOT, 'frontend/scripts')
+const CAPTURE_DIR = join(SCRIPTS_DIR, 'site-media')
 // The entry and every module that it splits its captures into. A test file holds no capture.
-const GENERATOR_FILES = readdirSync(SCRIPTS_DIR)
-  .filter(name => name === 'generate-site-media.ts' || (/^site[A-Z]\w*\.ts$/.test(name) && !name.endsWith('.test.ts')))
-  .toSorted()
-const GENERATOR = GENERATOR_FILES.map(name => readFileSync(join(SCRIPTS_DIR, name), 'utf8')).join('\n')
+const GENERATOR_FILES = [
+  ...readdirSync(SCRIPTS_DIR)
+    .filter(name => name === 'generate-site-media.ts' || (/^site[A-Z]\w*\.ts$/.test(name) && !name.endsWith('.test.ts')))
+    .map(name => join(SCRIPTS_DIR, name)),
+  ...readdirSync(CAPTURE_DIR)
+    .filter(name => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+    .map(name => join(CAPTURE_DIR, name)),
+].toSorted()
+const GENERATOR = GENERATOR_FILES.map(path => readFileSync(path, 'utf8')).join('\n')
 const IMAGES_DIR = resolve(ROOT, 'site/static/images/docs')
 const VIDEOS_DIR = resolve(ROOT, 'site/static/videos/docs')
 const THEMES = ['light', 'dark']

@@ -2831,6 +2831,8 @@ func (h *OutputHandler) prepareMessageWithSpanLines(
 		LandmarkKind:                   agent.EffectiveLandmarkKind(landmarkKind, completion),
 		AssembledKind:                  assembledKind,
 		Completion:                     completion,
+		ArtifactDiscoveryFingerprint: artifactMessageFingerprint(compressed, supplemental, source,
+			assembledKind, completion, compressionType, supplementalCompression),
 	}
 	return messageWrite{params: params, message: message, owner: owner}
 }

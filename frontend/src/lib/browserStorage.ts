@@ -162,8 +162,11 @@ export const PREFIX_FOCUSED_TILE = 'focusedTile:'
 export const PREFIX_SIDEBAR = 'sidebar:'
 export const PREFIX_TAB_TREE = 'tabTree:'
 export const PREFIX_DIRECTORY_TREE = 'directoryTree:'
-/** Singleton sessionStorage keys (exact-match in the key registry). */
 export const PREFIX_SETUP_BATCH = 'setup-batch:'
+
+/** Singleton sessionStorage keys (exact-match in the key registry). */
+/** A private revision link waiting for the current browser tab to sign in. */
+export const KEY_ARTIFACT_CONTINUATION = 'artifact-continuation'
 
 /**
  * The address a user typed into the account email field but has not sent yet.
@@ -520,11 +523,13 @@ export const LOCAL_KEY_SPECS = {
  * "the first workspace". 30 days lets a user return after a long break and
  * still land on their last tab.
  *
- * Every entry is `account`. A tab outlives a sign-out, so a second account
- * signing in to the same tab would otherwise inherit the first account's tab
- * pointers, sidebar layout and CRDT client identity.
+ * Authenticated UI state is account-scoped. A tab outlives a sign-out, so a
+ * second account must not inherit its tab pointers, layout or CRDT identity.
+ * A revision link starts before the account is known. The app verifies
+ * authority before using that private continuation.
  */
 export const SESSION_KEY_SPECS = {
+  [KEY_ARTIFACT_CONTINUATION]: { match: 'exact', scope: 'device', ttlMs: 10 * MINUTE_MS },
   // The set of expanded workspaces in the sidebar tree. Matches the 30-day
   // lifetime of the per-workspace UI snapshot. Its sibling "which workspace is
   // active" is deliberately NOT here: that one has to survive a tab close, so

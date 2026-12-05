@@ -306,7 +306,7 @@ func archiveTabIDs(owner userid.UserID, tabs []*leapmuxv1.TabIdent) (archiveTabS
 				terminalSeen[tab.GetTabId()] = struct{}{}
 				set.terminals = append(set.terminals, tab.GetTabId())
 			}
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 			// Payload-backed tabs own no process, so they take no teardown --
 			// but they DO take the flag, because they are references for the
 			// quake reference count and an archived tab is not a live one.
@@ -341,7 +341,8 @@ func archivableTabType(tabType leapmuxv1.TabType) bool {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT,
 		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
 		leapmuxv1.TabType_TAB_TYPE_FILE,
-		leapmuxv1.TabType_TAB_TYPE_IMAGE:
+		leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		return true
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 		return false

@@ -5,6 +5,7 @@ import { batch, createEffect, createRoot, createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { KEY_TAB_MRU, sessionStorageGet, sessionStorageSet, setStorageAccountForTests, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { TEST_USER_ID } from '~/test-support/crdtBridge'
@@ -80,6 +81,30 @@ describe('tabMetadata', () => {
       })
 
       expect(unwrap(m.get('a1')!).optionGroups, 'element identity is what consumers key on').toBe(stored)
+    })
+
+    it('preserves an artifact address across equal private payloads and accepts a changed source', () => {
+      const store = createTabMetadataStore()
+      const address = (tabId: string) => create(ArtifactAddressSchema, {
+        ref: { artifactId: 'a1', revisionId: 'r2' },
+        source: {
+          reference: { case: 'tabId', value: tabId },
+        },
+      })
+
+      store.patch('viewer', {
+        artifactAddress: address('viewer'),
+      })
+      const storedAddress = store.get('viewer')?.artifactAddress
+      store.patch('viewer', {
+        artifactAddress: address('viewer'),
+      })
+      expect(store.get('viewer')?.artifactAddress).toBe(storedAddress)
+
+      store.patch('viewer', {
+        artifactAddress: address('replacement'),
+      })
+      expect(store.get('viewer')?.artifactAddress?.source?.reference.value).toBe('replacement')
     })
 
     it('writes an option-group array whose groups changed', () => {

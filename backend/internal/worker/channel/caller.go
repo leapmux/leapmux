@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -54,7 +55,25 @@ type Caller struct {
 	// other caller. Only such a caller may state a CallSource (see
 	// withSource).
 	RelayWorkerID string
+	// LocalControl marks same-Worker control IPC, including calls from
+	// terminals and the quake shell. A relay cannot supply this field.
+	LocalControl bool
+	// ControlLaunchID identifies the Worker-owned IPC resource for one agent
+	// launch. Terminal and channel callers never receive it.
+	ControlLaunchID string
+	// ChannelLifetime identifies one encrypted session, even when the Hub
+	// later reuses its channel ID.
+	ChannelLifetime *ChannelLifetime
 }
+
+// ChannelLifetime pairs an in-process session identity with its cancellation.
+type ChannelLifetime struct{ ctx context.Context }
+
+func NewChannelLifetime(ctx context.Context) *ChannelLifetime {
+	return &ChannelLifetime{ctx: ctx}
+}
+
+func (l *ChannelLifetime) Context() context.Context { return l.ctx }
 
 // withSource returns the caller of a request that states source, the tab of
 // a sibling Worker that made a relayed call. A request with no source keeps
@@ -102,7 +121,7 @@ func LocalAgentCaller(userID userid.UserID) Caller {
 // local IPC consistent with cross-Worker delegation and refusing
 // SCOPE_WORKER_ADMIN procedures (such as mutating SSH host management).
 func LocalIPCCaller(userID userid.UserID) Caller {
-	return Caller{UserID: userID, Scopes: authscope.DelegationCeiling()}
+	return Caller{UserID: userID, Scopes: authscope.DelegationCeiling(), LocalControl: true}
 }
 
 // Allows reports whether this caller's grant reaches one scope.

@@ -12,6 +12,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -473,8 +474,15 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 		sendProtoResponse(sender, &leapmuxv1.OpenAgentResponse{Agent: svc.agentToProto(&row, svc.agentLivenessOf(&row), nil), Publication: publication})
 		return
 	}
-	remoteEnvs, _, ipcErr := svc.spawnControlIPC(string(tabKindAgent), row.ID, "", svc.agentCleanups.register, func() ([]string, func(), error) {
-		return svc.ControlIPC.AgentSpawning(AgentSpawnInfo{UserID: op.caller.UserID, WorkerID: svc.WorkerID, TabID: row.ID, WorkingDir: runtime.Startup.Plan.PlannedWorkingDir, AgentProvider: agentlabels.CLIAlias(row.AgentProvider)})
+	launchID := id.Generate()
+	remoteEnvs, _, ipcErr := svc.spawnControlIPC(string(tabKindAgent), row.ID, "", func(tabID string, cleanup func()) bool {
+		return svc.agentCleanups.registerResource(tabID, controlIPCResource{cleanup: cleanup, launchID: launchID})
+	}, func() ([]string, func(), error) {
+		return svc.ControlIPC.AgentSpawning(AgentSpawnInfo{
+			UserID: op.caller.UserID, WorkerID: svc.WorkerID, TabID: row.ID,
+			WorkingDir: runtime.Startup.Plan.PlannedWorkingDir, AgentProvider: agentlabels.CLIAlias(row.AgentProvider),
+			ControlLaunchID: launchID,
+		})
 	})
 	if ipcErr != nil {
 		svc.failAgentStartup(&row, gitModeResult{}, ipcErr, nil, handle)

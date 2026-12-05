@@ -35,6 +35,8 @@ export default defineConfig({
   // chunks legitimately exceed the 500 kB default. The one-route SPA has no
   // route boundaries to split along, so the default limit only reports noise.
   build: { sourcemap: true, chunkSizeWarningLimit: 4096 },
+  // The preview Worker loads QuickJS only after Run, via a separate ESM chunk.
+  worker: { format: 'es' },
   plugins: [
     vanillaExtractPlugin({ identifiers: 'debug' }),
     solidStart({ ssr: false }),

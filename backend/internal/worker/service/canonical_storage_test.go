@@ -200,6 +200,22 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		WorkingDir: "",
 	}))
 
+	// Snapshot families and revisions bind the Worker clock as canonical UTC.
+	require.NoError(t, queries.CreateArtifactFamily(ctx, gendb.CreateArtifactFamilyParams{
+		ID: "family-1", OwnerUserID: "user-1", AuthorAgentID: "agent-1", CreatedAt: sqltime.NewSQLiteTime(now),
+	}))
+	require.NoError(t, queries.CreateArtifactSnapshot(ctx, gendb.CreateArtifactSnapshotParams{
+		ID: "snapshot-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
+		SchemaVersion: 1, MediaType: "application/octet-stream",
+		Source: []byte{4}, UncompressedSize: 1, Sha256: make([]byte, 32),
+		ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+	}))
+	_, err = queries.AppendArtifactRevision(ctx, gendb.AppendArtifactRevisionParams{
+		ID: "revision-1", ArtifactID: "family-1", SnapshotID: "snapshot-1",
+		Title: "Result", CreatedAt: sqltime.NewSQLiteTime(now),
+	})
+	require.NoError(t, err)
+
 	// tab_creations.created_at uses the table default during atomic creation.
 	require.NoError(t, queries.InsertTabCreation(ctx, gendb.InsertTabCreationParams{
 		UserID: "user-1", WorkerID: "worker-1", TabID: "creation-1",

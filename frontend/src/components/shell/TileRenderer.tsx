@@ -15,6 +15,7 @@ import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
 import type { AgentInputProcessRecovery, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ImperativeRef } from '~/lib/imperativeRef'
@@ -32,7 +33,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactTab, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -40,6 +41,7 @@ import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createEffect, createMemo, createSignal, For, mapArray, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { workerAgent } from '~/api/workerRpc'
+import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
 import { queueHeadAction } from '~/components/chat/agentInputQueuePolicy'
 import { AgentInputRecoveryDialog } from '~/components/chat/AgentInputRecoveryDialog'
@@ -196,6 +198,8 @@ interface TileRendererOpts {
    * belongs to plus the message identity the bubble stamped; the shell resolves
    * it to either a FILE tab (when the provider named a file) or an IMAGE tab.
    */
+  onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }) => void
+  onRevealArtifactOrigin?: (tab: AgentTab) => void
   onOpenChatImage?: (image: {
     agentId: string
     seq: bigint
@@ -306,7 +310,20 @@ export function createTileRenderer(opts: TileRendererOpts) {
     isOutlineOpen: () => boolean
     navigateBack: () => void
     noteReaderInput: () => void
+    jumpToMessage?: ((seq: bigint) => Promise<boolean>) | undefined
   }>()
+  const [artifactOriginSeek, setArtifactOriginSeek] = createSignal<{ id: string, seq: bigint }>()
+  const backToArtifactMessage = async (workerId: string, agentId: string, seq: bigint) => {
+    const agent = view.getAgentTab(agentId)
+    if (!agent || agent.workerId !== workerId || !opts.onRevealArtifactOrigin)
+      return false
+    opts.onRevealArtifactOrigin(agent)
+    const ready = chatHandlers.get(agentId)?.jumpToMessage
+    if (ready)
+      return ready(seq)
+    setArtifactOriginSeek({ id: agentId, seq })
+    return true
+  }
   const visibleAgentIds = createMemo(() => {
     const tileIds = isMobileLayout()
       ? [
@@ -974,6 +991,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const agent: AgentTab[] = []
       const file: FileTab[] = []
       const image: ImageTab[] = []
+      const artifact: ArtifactTab[] = []
       const terminal: TerminalTab[] = []
       for (const t of view.forTile(tileId)) {
         if (t.type === TabType.AGENT)
@@ -982,10 +1000,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
           file.push(t)
         else if (t.type === TabType.IMAGE)
           image.push(t)
+        else if (t.type === TabType.ARTIFACT)
+          artifact.push(t)
         else if (t.type === TabType.TERMINAL)
           terminal.push(t)
       }
-      return { agent, file, image, terminal }
+      return {
+        agent,
+        file,
+        image,
+        artifact,
+        terminal,
+      }
     })
     // The panes below key their `<For>`s on TAB IDs, not on the `Tab` objects.
     //
@@ -1006,6 +1032,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const tileAgentTabIds = createStableKeys(() => tabsByType().agent, t => t.id)
     const tileFileTabIds = createStableKeys(() => tabsByType().file, t => t.id)
     const tileImageTabIds = createStableKeys(() => tabsByType().image, t => t.id)
+    const tileArtifactTabIds = createStableKeys(() => tabsByType().artifact, t => t.id)
     const tileTerminals = () => tabsByType().terminal
     const agentScrollStates = new Map<string, () => SavedViewportScroll | undefined>()
     const agentScrollToBottoms = new Map<string, () => void>()
@@ -1235,6 +1262,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   <MarkdownLocalLinkProvider value={agentLocalLinkContext}>
                     <ChatView
                       agentId={agentId}
+                      artifactWorkerId={agent()?.workerId}
+                      artifactWorkspaceId={agent()?.workspaceId}
+                      onOpenArtifact={(address) => {
+                        const origin = agent()
+                        if (origin?.workerId)
+                          opts.onOpenArtifact?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId })
+                      }}
                       isChildTranscript={isSubagentTab(agent())}
                       messages={chatStore.getMessages(agentId)}
                       messageVersion={chatStore.getMessageVersion(agentId)}
@@ -1279,7 +1313,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           isOutlineOpen: api.isOutlineOpen,
                           navigateBack: api.navigateBack,
                           noteReaderInput: api.noteReaderInput,
+                          jumpToMessage: api.jumpToMessage,
                         })
+                        const seek = artifactOriginSeek()
+                        if (seek?.id === agentId) {
+                          setArtifactOriginSeek(undefined)
+                          void api.jumpToMessage?.(seek.seq)
+                        }
                         if (agentTab()?.id === agentId) {
                           getScrollStateRef.set(api.getScrollState)
                           forceScrollToBottomRef.set(api.forceScrollToBottom)
@@ -1360,6 +1400,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   <FileViewer
                     workerId={ft()?.workerId ?? ''}
                     filePath={filePath()}
+                    visible={fileTab()?.id === fileTabId}
                     rootPath={fileRootPath()}
                     homeDir={fileHomeDir()}
                     {...optionalProp('displayMode', ft()?.displayMode)}
@@ -1406,6 +1447,50 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     {...optionalProp('title', it()?.title)}
                     messages={messageContext(it()?.workerId ?? '', it()?.imageAgentId ?? '')}
                   />
+                </Show>
+              </div>
+            )
+          }}
+        </For>
+
+        <For each={tileArtifactTabIds()}>
+          {(artifactTabId) => {
+            const artifact = () => view.getArtifactTab(artifactTabId)
+            const visible = () => tab()?.type === TabType.ARTIFACT && tab()?.id === artifactTabId
+            return (
+              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                <Show
+                  when={artifact()?.artifactAddress}
+                  keyed
+                  fallback={(
+                    <div class={styles.placeholder}>
+                      {metadata.get(artifactTabId)?.hydrated
+                        ? 'The saved artifact reference is unavailable.'
+                        : 'Loading revision…'}
+                    </div>
+                  )}
+                >
+                  {address => (
+                    <ArtifactTabView
+                      workerId={artifact()?.workerId ?? ''}
+                      workspaceId={artifact()?.workspaceId ?? ''}
+                      address={address}
+                      visible={visible()}
+                      onTitle={title => metadata.patch(artifactTabId, { title })}
+                      onRevision={(next) => {
+                        const origin = artifact()
+                        if (origin?.workerId)
+                          opts.onOpenArtifact?.(next, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId })
+                      }}
+                      backToMessage={backToArtifactMessage}
+                      selectionDestination={(agentId) => {
+                        const source = artifact()
+                        return source?.workerId
+                          ? resolveSelectionDestination({ workerId: source.workerId, agentId })
+                          : undefined
+                      }}
+                    />
+                  )}
                 </Show>
               </div>
             )

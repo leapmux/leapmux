@@ -1,6 +1,6 @@
 ---
 name: leapmux-help
-description: Answer questions about installing, configuring, using, or troubleshooting LeapMux (Hub, Workers, E2EE, tunnels, agent providers, workspaces, CLI, and settings) by consulting live LeapMux Markdown docs (`https://leapmux.dev/llms.txt`) and running minimal read-only diagnostics. Do not activate when the user asks you to drive LeapMux tabs or spawn agents (use `leapmux`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`, or `leapmux-handoff`).
+description: Answer questions about installing, configuring, using, or troubleshooting LeapMux (Hub, Workers, E2EE, tunnels, agent providers, workspaces, CLI, and settings) by consulting live LeapMux Markdown docs (`https://leapmux.dev/llms.txt`) and running minimal read-only diagnostics. Do not activate when the user asks you to drive LeapMux tabs or spawn agents (use `leapmux`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`, or `leapmux-handoff`). Use this skill to diagnose LeapMux artifact publication, revision access, and HTML previews.
 user-invocable: true
 argument-hint: "<question, setup goal, or troubleshooting issue>"
 ---
@@ -10,6 +10,8 @@ argument-hint: "<question, setup goal, or troubleshooting issue>"
 Help the user understand, configure, or troubleshoot LeapMux using authoritative live documentation and read-only diagnostics.
 
 Load [references/diagnostics-checklist.md](references/diagnostics-checklist.md) (or run `leapmux skill show leapmux-help --reference diagnostics-checklist`) for the symptom-to-command matrix and bug-report template.
+
+For artifact questions, use the [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md), the [artifact command reference](https://leapmux.dev/docs/reference/commands/artifacts/index.md), and [artifact troubleshooting](https://leapmux.dev/docs/reference/troubleshooting/artifacts/index.md). In the affected agent, inspect `LEAPMUX_ARTIFACTS` and `leapmux artifact --help`. Keep the checks read-only.
 
 ## 1. Ground Answers in Live Docs First
 

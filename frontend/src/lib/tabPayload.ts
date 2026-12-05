@@ -1,6 +1,5 @@
-// The client half of `leapmux.v1.TabPayload`: what a FILE or IMAGE tab needs to
-// resolve WHAT IT SHOWS, kept on the worker behind the E2EE channel because the
-// hub must never see it.
+// The client half of `leapmux.v1.TabPayload` describes what a FILE, IMAGE, or
+// ARTIFACT tab displays. The Worker sends it over the private E2EE channel.
 //
 // The proto's oneof is awkward to read at a call site (`payload.kind.case`,
 // `payload.kind.value`), and every consumer wants the same flat, discriminated
@@ -8,7 +7,9 @@
 // directions, so a new tab kind is one file to edit rather than a search.
 
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TabPayload, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 
 /** A decoded payload, discriminated by tab kind. */
 export type TabPayloadView
@@ -25,6 +26,17 @@ export type TabPayloadView
       /** Display name for the tab strip. */
       title: string
     }
+    | { kind: 'artifact', workingDir: '', address: ArtifactAddress }
+
+const tabPayloadTypes = {
+  file: TabType.FILE,
+  image: TabType.IMAGE,
+  artifact: TabType.ARTIFACT,
+} satisfies Record<TabPayloadView['kind'], TabType>
+
+export function tabPayloadTypeForView(payload: TabPayloadView): TabType {
+  return tabPayloadTypes[payload.kind]
+}
 
 /**
  * Decode a wire payload. Returns null for an absent payload and for one whose
@@ -48,7 +60,16 @@ export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView 
       title: kind.value.title,
     }
   }
+  if (kind.case === 'artifact' && kind.value.ref?.artifactId && kind.value.ref.revisionId && kind.value.source?.reference.value) {
+    return { kind: 'artifact', workingDir: '', address: kind.value }
+  }
   return null
+}
+
+export function artifactTabPayload(address: ArtifactAddress): MessageInitShape<typeof TabPayloadSchema> {
+  return {
+    kind: { case: 'artifact', value: address },
+  }
 }
 
 /** Build the FILE case for `registerTabPayload`. */

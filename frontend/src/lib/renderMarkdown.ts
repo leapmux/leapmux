@@ -177,8 +177,8 @@ export function _getMarkdownCacheChars(): number {
  * the version bump. A miss there would dispatch the body again, and again after
  * each reply.
  */
-function cacheMarkdownDocument(text: string, doc: RenderedMarkdown): void {
-  markdownCache.set(text, doc)
+function markdownRenderKey(text: string, artifactBlocks: boolean): string {
+  return `${artifactBlocks ? 'a' : 'm'}${text}`
 }
 
 /**
@@ -186,8 +186,8 @@ function cacheMarkdownDocument(text: string, doc: RenderedMarkdown): void {
  * worker-completion invalidations or dispatching a render. Selection-preserving
  * chat renders use this to keep already-displayed DOM stable.
  */
-export function getCachedMarkdownDocument(text: string): RenderedMarkdown | undefined {
-  return markdownCache.get(text) // hit re-fronts to MRU end
+export function getCachedMarkdownDocument(text: string, artifactBlocks = false): RenderedMarkdown | undefined {
+  return markdownCache.get(markdownRenderKey(text, artifactBlocks)) // hit re-fronts to MRU end
 }
 
 /**
@@ -196,12 +196,13 @@ export function getCachedMarkdownDocument(text: string): RenderedMarkdown | unde
  *
  * The caller has checked the cache.
  */
-function ensureRender(text: string): WorkerDemand {
-  const existing = inFlight.get(text)
+function ensureRender(text: string, artifactBlocks: boolean): WorkerDemand {
+  const key = markdownRenderKey(text, artifactBlocks)
+  const existing = inFlight.get(key)
   if (existing !== undefined)
     return existing
   const render = createWorkerDemand()
-  inFlight.set(text, render)
+  inFlight.set(key, render)
   // The theme this dispatch belongs to, captured once. The reply may land
   // after the user changed it, and a body highlighted under the abandoned
   // theme must neither be cached nor persisted under the new one -- the
@@ -209,7 +210,8 @@ function ensureRender(text: string): WorkerDemand {
   // exactly what the clear removed and no later read would re-dispatch,
   // because a cache hit never does.
   const dispatchPair = syntaxThemePair()
-  const dispatchNs = markdownArtifactNs()
+  const suffix = artifactBlocks ? 'reviewable-blocks' : undefined
+  const dispatchNs = markdownArtifactNs(suffix)
   const complete = (result: MarkdownRenderResult | null): void => {
     // Inject the reply's shared token-style rules FIRST, whatever becomes of its
     // HTML: the worker minted the class names but has no document (see
@@ -224,9 +226,9 @@ function ensureRender(text: string): WorkerDemand {
     // a reset abandons the render (see `inFlight`), and a later request may then
     // have started a newer render of the same body. An abandoned render therefore
     // leaves the entry, the retry count and the cache alone.
-    if (inFlight.get(text) !== render)
+    if (inFlight.get(key) !== render)
       return
-    inFlight.delete(text)
+    inFlight.delete(key)
     // A render that still owned its entry ran under the current theme, because
     // every theme change abandons the renders in flight. The check stays because
     // tokenized output must pass it before every write (see themeStillCurrent).
@@ -237,7 +239,7 @@ function ensureRender(text: string): WorkerDemand {
     // is plain, but a retry may recover it, so DON'T cache it. Bump the version
     // so a re-render re-dispatches -- limited, so a persistent failure still
     // caches its degraded render eventually instead of re-dispatching forever.
-    if (result?.retryable && (retryCount.get(text) ?? 0) < MAX_MARKDOWN_RENDER_RETRIES) {
+    if (result?.retryable && (retryCount.get(key) ?? 0) < MAX_MARKDOWN_RENDER_RETRIES) {
       // `lruSet` moves this actively-retrying text to the most-recently-used end
       // before enforcing the cap. A bare set() on an existing key keeps its
       // original insertion position and could evict the entry still bouncing
@@ -245,18 +247,18 @@ function ensureRender(text: string): WorkerDemand {
       // budget. Capping the map also stops a degraded text whose consumer later
       // unmounts from leaking forever; evicting the oldest idle entry at worst
       // grants it the full retry budget again on a later re-render.
-      const next = (retryCount.get(text) ?? 0) + 1
-      lruSet(retryCount, text, next, CACHE_MAX_SIZE)
+      const next = (retryCount.get(key) ?? 0) + 1
+      lruSet(retryCount, key, next, CACHE_MAX_SIZE)
       markdownVersion.bump()
       return
     }
-    retryCount.delete(text)
+    retryCount.delete(key)
     // A null result means no worker could render: it crashed, could not start (also
     // where no Worker exists), rejected, or ran past the render's time budget. Show
     // the escaped source rather than parse on the main thread, and cache it, so the
     // body does not re-dispatch to a broken worker, or tie up a fresh one again,
     // forever.
-    cacheMarkdownDocument(text, result?.document ?? plainRenderedMarkdown(markdownSourceFallbackHtml(text)))
+    markdownCache.set(key, result?.document ?? plainRenderedMarkdown(markdownSourceFallbackHtml(text)))
     markdownVersion.bump()
   }
   // Persist only a CLEAN highlighted render for the reload warm-start: a retryable
@@ -281,7 +283,7 @@ function ensureRender(text: string): WorkerDemand {
   // `persist` runs after `complete`, which injected the reply's own rules: the
   // dictionary that it stores needs them.
   const dispatchToWorker = (): void => {
-    void new Promise<MarkdownRenderResult | null>(resolve => resolve(renderMarkdownInWorker(text, dispatchPair, render.isLow)))
+    void new Promise<MarkdownRenderResult | null>(resolve => resolve(renderMarkdownInWorker(text, dispatchPair, render.isLow, artifactBlocks)))
       .then((result) => {
         complete(result)
         persist(result)
@@ -291,7 +293,7 @@ function ensureRender(text: string): WorkerDemand {
   // Reload warm-start: serve the persisted highlighted render when one exists,
   // else dispatch. Without a store this is a SYNCHRONOUS undefined, so the
   // dispatch keeps its same-frame timing.
-  const persisted = markdownArtifact.read(text)
+  const persisted = markdownArtifact.read(text, suffix)
   if (persisted === undefined) {
     dispatchToWorker()
     return render
@@ -330,7 +332,7 @@ function ensureRender(text: string): WorkerDemand {
  * band pass it so viewport rows render first (see createWorkerPriorityGate). A
  * caller that passes none raises the body to full priority.
  */
-export function requestMarkdownDocument(text: string, isLowPriority?: () => boolean): RenderedMarkdown | undefined {
+export function requestMarkdownDocument(text: string, isLowPriority?: () => boolean, artifactBlocks = false): RenderedMarkdown | undefined {
   // An empty body renders to nothing, so it needs no worker round trip.
   if (text === '')
     return EMPTY_RENDERED_MARKDOWN
@@ -340,11 +342,11 @@ export function requestMarkdownDocument(text: string, isLowPriority?: () => bool
   // registered, including on the cache-hit path.
   markdownVersion.read()
 
-  const cached = markdownCache.get(text) // hit re-fronts to MRU end
+  const cached = getCachedMarkdownDocument(text, artifactBlocks) // hit re-fronts to MRU end
   if (cached !== undefined)
     return cached
 
-  ensureRender(text).note(isLowPriority)
+  ensureRender(text, artifactBlocks).note(isLowPriority)
   return undefined
 }
 
@@ -354,8 +356,8 @@ export function requestMarkdownDocument(text: string, isLowPriority?: () => bool
  * Subscribes to nothing and returns nothing. A consumer that requests the same
  * body before it lands raises its priority (see createWorkerDemand).
  */
-export function prefetchMarkdownDocument(text: string): void {
-  if (text === '' || markdownCache.has(text))
+export function prefetchMarkdownDocument(text: string, artifactBlocks = false): void {
+  if (text === '' || markdownCache.has(markdownRenderKey(text, artifactBlocks)))
     return
-  ensureRender(text)
+  ensureRender(text, artifactBlocks)
 }

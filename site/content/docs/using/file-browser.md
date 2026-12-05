@@ -81,6 +81,12 @@ Clicking a file opens it as a tab in the focused tile (or activates the existing
 
 Highlight any lines in a text or source view to reveal a floating toolbar with **Quote** (inserts the selected lines and line range into the active agent's composer) and **Copy**.
 
+### HTML previews
+
+Open a `.html` or `.htm` file to read Source, then choose **Preview** for a static view. Select **Run preview** to start a supported script. Changing the file or Git version stops the preview and returns to Source. **Head** and **Staged** show the selected Git version and download its exact bytes. **Working** reads or downloads the current file.
+
+Use [Interactive Artifacts](/docs/using/interactive-artifacts/) to save a separate revision that can outlive changes to the file.
+
 ## Inline diffs
 
 {{< screenshot src="file-browser-split-diff" alt="LeapMux file viewer in Split diff mode displaying the HEAD, Working, Unified, Split, vs Working, and vs Staged toolbar beside the Files sidebar" caption="Switch between HEAD, Working, Unified, and Split diffs, or toggle vs Working and vs Staged when a file has both staged and unstaged edits." >}}

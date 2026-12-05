@@ -11,6 +11,7 @@ import type { RenderReadiness } from './renderReadiness'
 import type { ToolCallMeta } from './results/tools/meta'
 import type { RowExtractionContext } from './rowModelCache'
 import type { PreparedMessage } from './rowPreparation'
+import type { ArtifactInlineContext } from '~/components/artifacts/artifactInlineContext'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { MessageSpanIdentity } from '~/lib/messageSpan'
@@ -20,6 +21,7 @@ import Copy from 'lucide-solid/icons/copy'
 
 import { createEffect, createMemo, createSignal, ErrorBoundary, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { render } from 'solid-js/web'
+import { isArtifactToolResult } from '~/components/artifacts/artifactDiscovery'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { attachContextMenuGesture } from '~/components/common/contextMenuGesture'
 import { IconButton } from '~/components/common/IconButton'
@@ -194,6 +196,7 @@ function nodesContainPre(nodes: NodeList): boolean {
  * construction.
  */
 export interface MessageBubbleHost {
+  artifact?: ArtifactInlineContext | undefined
   /** Shared resolver for this agent's messages and live entities. */
   messages?: MessageContextResolver
   /** Open (or activate, or revive) a subagent's tab from its registry row. */
@@ -422,6 +425,20 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   ))
   /** The drawn row, or null for a frame nobody could read (which draws the shared card). */
   const row = (): ChatRow | null => extractedRow(extraction())
+  function reportToolArtifact(retry = false): boolean {
+    const current = row()
+    const artifact = props.host?.artifact
+    const observe = artifact?.observeToolRow
+    if (!props.premeasureMode && artifact?.visible() === true && current !== null && isArtifactToolResult(current) && observe) {
+      // The displayed row can use the span's request to resolve the tool kind.
+      observe(current, retry)
+      return true
+    }
+    return false
+  }
+  createEffect(() => {
+    reportToolArtifact()
+  })
   const toolRow = createMemo(() => {
     const current = row()
     return current?.kind === 'tool'
@@ -602,6 +619,16 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   // per component setup) AND per-field reactivity — body components track only
   // the getters they read, so changes to one field don't cascade to siblings.
   const renderContext: RowRenderContext = {
+    get artifact() {
+      const context = props.host?.artifact
+      return context && {
+        ...context,
+        retry: () => {
+          if (!reportToolArtifact(true))
+            context.retry()
+        },
+      }
+    },
     get hasOuterToolbar() { return !hasInternalActions() },
     onExpandableChange: expandable => setToolExpandable(expandable),
     get loneCall() { return props.message.spanId === '' },

@@ -4,6 +4,8 @@ import type { ToolCallStatus } from '../model/toolCallStatus'
 import type { GenericToolRequest, GenericToolResult } from '../model/tools/generic'
 import type { ImageRenderActions, ToolResultRenderContext } from '../renderContext'
 import { createMemo, For, Match, Show, Switch } from 'solid-js'
+import { embeddedImageArtifactLocator } from '~/components/artifacts/artifactDiscovery'
+import { ArtifactOccurrence } from '~/components/artifacts/ArtifactOccurrence'
 import { getToolResultExpanded } from '../messageRenderers'
 import { isFinishedToolCallStatus } from '../model/toolCallStatus'
 import { genericArgsText, unknownContentText } from '../model/tools/generic'
@@ -259,22 +261,28 @@ function McpContentItemView(props: { item: McpContentItem, imageIndex?: number, 
         : undefined}
       >
         {item => (
-          <ImageResultView
-            source={item().source}
-            {...(props.imageIndex !== undefined
-              ? { index: props.imageIndex }
-              : {})}
-            {...(props.title !== undefined
-              ? { title: props.title }
-              : {})}
-            {...(props.actions !== undefined
-              ? { actions: props.actions }
-              : {})}
-            {...(props.holdDisplay !== undefined
-              ? { holdDisplay: props.holdDisplay }
-              : {})}
-            readiness={props.context?.readiness}
-          />
+          <ArtifactOccurrence
+            context={props.context?.artifact}
+            locator={embeddedImageArtifactLocator(item().source, props.imageIndex)}
+            measure={props.context?.premeasureMode}
+          >
+            <ImageResultView
+              source={item().source}
+              {...(props.imageIndex !== undefined
+                ? { index: props.imageIndex }
+                : {})}
+              {...(props.title !== undefined
+                ? { title: props.title }
+                : {})}
+              {...(props.actions !== undefined
+                ? { actions: props.actions }
+                : {})}
+              {...(props.holdDisplay !== undefined
+                ? { holdDisplay: props.holdDisplay }
+                : {})}
+              readiness={props.context?.readiness}
+            />
+          </ArtifactOccurrence>
         )}
       </Match>
       <Match when={props.item.type === 'resource'

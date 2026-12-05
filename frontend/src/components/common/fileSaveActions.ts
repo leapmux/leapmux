@@ -1,10 +1,10 @@
 import type { DownloadProgress } from '~/lib/fileDownload'
 import type { PathFlavor } from '~/lib/paths'
-import { createSignal } from 'solid-js'
+import { createEffect, createSignal, on, onCleanup } from 'solid-js'
 import { platformBridge } from '~/api/platformBridge'
 import { showWarnToast } from '~/components/common/Toast'
 import { usePreferences } from '~/context/PreferencesContext'
-import { downloadFileFromWorker, saveFileAs, saveFileToDownloads } from '~/lib/fileDownload'
+import { downloadFileFromWorker, saveBytesFile, saveFileAs, saveFileToDownloads } from '~/lib/fileDownload'
 import { basename } from '~/lib/paths'
 
 /**
@@ -48,6 +48,8 @@ export interface FileSaveActionsInput {
   workerId: () => string
   path: () => string
   flavor: () => PathFlavor
+  selectedVersionKey?: () => string
+  selectedVersionReader?: () => ((signal: AbortSignal, onProgress: DownloadProgress) => Promise<Uint8Array>) | undefined
 }
 
 /**
@@ -65,6 +67,11 @@ export interface FileSaveActionsInput {
 export function createFileSaveActions(input: FileSaveActionsInput): FileSaveActions {
   const prefs = usePreferences()
   const [op, setOp] = createSignal<ActiveOp | null>(null)
+  let transfer: AbortController | undefined
+  if (input.selectedVersionKey) {
+    createEffect(on(input.selectedVersionKey, () => transfer?.abort(), { defer: true }))
+    onCleanup(() => transfer?.abort())
+  }
 
   const errLabel = () => basename(input.path(), input.flavor())
 
@@ -104,7 +111,22 @@ export function createFileSaveActions(input: FileSaveActionsInput): FileSaveActi
         ? null
         : { kind, progress: percent })
     }
-    fn(input.workerId(), input.path(), input.flavor(), onProgress)
+    const selected = input.selectedVersionReader?.()
+    const controller = selected
+      ? new AbortController()
+      : undefined
+    transfer = controller
+    const save = async () => {
+      if (selected && controller) {
+        const data = await selected(controller.signal, onProgress)
+        controller.signal.throwIfAborted()
+        return saveBytesFile(data, label, 'application/octet-stream', kind === 'save-as'
+          ? 'dialog'
+          : 'downloads')
+      }
+      return fn(input.workerId(), input.path(), input.flavor(), onProgress)
+    }
+    void save()
       .then((savedPath) => {
         // `saveFileAs` returns null when the user cancels the dialog;
         // the web download path returns void. Reveal only fires for
@@ -113,9 +135,11 @@ export function createFileSaveActions(input: FileSaveActionsInput): FileSaveActi
           void platformBridge.revealInFileManager(savedPath)
       })
       .catch((err) => {
-        showWarnToast(`${errPrefix} ${label}`, err)
+        if (!controller?.signal.aborted)
+          showWarnToast(`${errPrefix} ${label}`, err)
       })
       .finally(() => {
+        transfer = undefined
         setOp(null)
       })
   }

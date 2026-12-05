@@ -9,6 +9,8 @@ sidebar:
 
 Use this triage flow to pinpoint which layer failed, then jump directly to the matching fix.
 
+For publication failures, missing revisions, CSV and TSV errors, or a static HTML preview, see [Artifacts and HTML Previews](/docs/reference/troubleshooting/artifacts/).
+
 ## Start here: triage flow
 
 ```mermaid

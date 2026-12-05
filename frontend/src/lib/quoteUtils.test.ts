@@ -2,11 +2,24 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
 import {
   extractSelectionExcerpt,
+  formatArtifactQuote,
   formatChatQuote,
   formatFileMention,
   formatSelectionExcerpt,
   nodeToMarkdown,
 } from './quoteUtils'
+
+describe('formatArtifactQuote', () => {
+  it('escapes context and preserves multiline quote structure', () => {
+    expect(formatArtifactQuote([
+      { markdown: 'Runner one\n\nRunner two' },
+    ], {
+      title: 'CI [queue]',
+      revision: '2',
+      element: 'row *12*',
+    })).toBe('At CI \\[queue\\] v2, row \\*12\\*:\n\n> Runner one\n> \n> Runner two\n\n')
+  })
+})
 
 /** Helper: parse an HTML string into a DocumentFragment for nodeToMarkdown tests. */
 function html(str: string): DocumentFragment {

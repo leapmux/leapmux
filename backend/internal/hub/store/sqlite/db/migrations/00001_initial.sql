@@ -392,7 +392,7 @@ CREATE TABLE workspace_tab_owned (
     user_id      TEXT NOT NULL,
     workspace_id TEXT NOT NULL,
     -- A TabType ordinal.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 4),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 5),
     tab_id       TEXT NOT NULL,
     worker_id    TEXT NOT NULL,
     tile_id      TEXT NOT NULL,
@@ -856,7 +856,19 @@ CREATE TABLE worker_tab_publications (
 
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
 
+CREATE TABLE artifact_viewer_lifetimes (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    tab_id TEXT NOT NULL,
+    worker_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
+    PRIMARY KEY (user_id, tab_id)
+);
+
+CREATE INDEX idx_artifact_viewer_lifetimes_workspace ON artifact_viewer_lifetimes(user_id, workspace_id);
+
 -- +goose Down
+DROP TABLE IF EXISTS artifact_viewer_lifetimes;
 DROP TABLE IF EXISTS worker_tab_publications;
 DROP TABLE IF EXISTS oauth_authorization_codes;
 DROP TABLE IF EXISTS delegation_tokens;

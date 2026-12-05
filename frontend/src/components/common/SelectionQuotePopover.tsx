@@ -1,10 +1,11 @@
 import type { JSX } from 'solid-js'
 import type { SelectionAction } from './SelectionActions'
 import type { SelectionDestination } from './selectionDestination'
+import type { ArtifactQuoteContext } from '~/lib/quoteUtils'
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { clamp } from '~/lib/clamp'
 import { copyTextToClipboard } from '~/lib/clipboard'
-import { extractSelectionExcerpt, formatSelectionExcerpt } from '~/lib/quoteUtils'
+import { extractSelectionExcerpt, formatArtifactQuote, formatSelectionExcerpt } from '~/lib/quoteUtils'
 import {
   clientRectsFromRanges,
   composedContains,
@@ -20,6 +21,7 @@ interface SelectionQuotePopoverProps {
   class?: string
   destination?: SelectionDestination | undefined
   sourceFilePath?: string | undefined
+  resolveQuoteContext?: (ranges: readonly Range[]) => (ArtifactQuoteContext & { isCurrent: () => boolean }) | undefined
   /**
    * Reports whether the document selection is currently inside this wrapper.
    * Chat uses this to freeze syntax-highlight DOM swaps while the browser owns
@@ -92,7 +94,11 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     const excerpt = extractSelectionExcerpt(selection, wrapperRef, resolved.ranges)
     if (excerpt.length === 0)
       return null
-    return { selection, excerpt }
+    return {
+      selection,
+      excerpt,
+      quoteContext: props.resolveQuoteContext?.(resolved.ranges),
+    }
   }
 
   const clearSelectionAndHide = (selection: Selection) => {
@@ -201,11 +207,17 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     const payload = readSelectionPayload() ?? toolbarSelection
     if (!payload)
       return
+    if (payload.quoteContext !== undefined && !payload.quoteContext.isCurrent()) {
+      hidePopover()
+      return
+    }
 
     const destination = action === 'copy'
       ? undefined
       : props.destination
-    const markdown = formatSelectionExcerpt(payload.excerpt, action === 'quote', props.sourceFilePath, destination?.formatSourcePath)
+    const markdown = action === 'quote' && payload.quoteContext !== undefined
+      ? formatArtifactQuote(payload.excerpt, payload.quoteContext)
+      : formatSelectionExcerpt(payload.excerpt, action === 'quote', props.sourceFilePath, destination?.formatSourcePath)
     if (action === 'copy') {
       const revision = selectionRevision
       void copyTextToClipboard(markdown).then((copied) => {

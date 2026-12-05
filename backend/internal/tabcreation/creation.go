@@ -15,7 +15,7 @@ const MaxTabIDBytes = 128
 // Validate checks the shared request boundary. Canonical layout and presentation
 // validation remains on the Hub's manager when it commits the creation.
 func Validate(creation *leapmuxv1.TabCreation, kind leapmuxv1.TabType) error {
-	if kind < leapmuxv1.TabType_TAB_TYPE_AGENT || kind > leapmuxv1.TabType_TAB_TYPE_IMAGE {
+	if _, known := leapmuxv1.TabType_name[int32(kind)]; !known || kind == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
 		return errors.New("the tab type cannot be created")
 	}
 	if creation == nil || creation.GetTabId() == "" || len(creation.GetTabId()) > MaxTabIDBytes {

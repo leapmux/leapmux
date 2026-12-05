@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -46,16 +47,24 @@ import (
 // than merely excluded by a mutex.
 type PrivateEventsBus struct {
 	mu          sync.RWMutex
-	subscribers map[string]map[string]chan *leapmuxv1.WorkerPrivateEvent
+	subscribers map[string]map[string]*privateEventSubscriber
 	closed      bool
 	done        chan struct{}
 	bufSize     int
 }
 
+type privateEventSubscriber struct {
+	events   chan *leapmuxv1.WorkerPrivateEvent
+	overflow chan struct{}
+	visible  func(*leapmuxv1.WorkerPrivateEvent) bool
+}
+
+var errPrivateEventOverflow = errors.New("private artifact state needs a fresh subscription")
+
 // NewPrivateEventsBus returns a ready-to-use bus.
 func NewPrivateEventsBus() *PrivateEventsBus {
 	return &PrivateEventsBus{
-		subscribers: make(map[string]map[string]chan *leapmuxv1.WorkerPrivateEvent),
+		subscribers: make(map[string]map[string]*privateEventSubscriber),
 		done:        make(chan struct{}),
 		bufSize:     32,
 	}
@@ -104,14 +113,29 @@ func (b *PrivateEventsBus) publish(owner userid.UserID, evt *leapmuxv1.WorkerPri
 	if b.closed {
 		return
 	}
-	for _, ch := range b.subscribers[owner.String()] {
+	for _, subscriber := range b.subscribers[owner.String()] {
+		if subscriber.visible != nil && !subscriber.visible(evt) {
+			continue
+		}
 		select {
-		case ch <- evt:
+		case subscriber.events <- evt:
 		default:
-			// Drop on slow consumer. The next snapshot/full state will
-			// allow the client to re-derive the missed change.
+			if evt.GetArtifactRevisionsChanged() != nil {
+				select {
+				case subscriber.overflow <- struct{}{}:
+				default:
+				}
+			}
 		}
 	}
+}
+
+func (b *PrivateEventsBus) PublishArtifactRevisionsChanged(owner userid.UserID, artifactID string) {
+	b.publish(owner, &leapmuxv1.WorkerPrivateEvent{
+		Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionsChanged{
+			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactId: artifactID},
+		},
+	})
 }
 
 // PublishTabRenamed broadcasts a TabRenamed private event to owner's
@@ -151,11 +175,12 @@ func (b *PrivateEventsBus) PublishTabPayloadRegistered(owner userid.UserID, tabI
 
 // PublishTabPayloadRevoked broadcasts a TabPayloadRevoked event to owner's
 // subscribers.
-func (b *PrivateEventsBus) PublishTabPayloadRevoked(owner userid.UserID, tabID string) {
+func (b *PrivateEventsBus) PublishTabPayloadRevoked(owner userid.UserID, tabID string, kind leapmuxv1.TabType) {
 	b.publish(owner, &leapmuxv1.WorkerPrivateEvent{
 		Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked{
 			TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{
-				TabId: tabID,
+				TabId:   tabID,
+				TabType: kind,
 			},
 		},
 	})
@@ -287,6 +312,7 @@ func sshHostsChangedEvent(hosts []*leapmuxv1.SshHost) *leapmuxv1.WorkerPrivateEv
 func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	ctx context.Context,
 	owner userid.UserID,
+	visible func(*leapmuxv1.WorkerPrivateEvent) bool,
 	snapshotFn func(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent,
 	sendFn func(*leapmuxv1.WorkerPrivateEvent) error,
 ) error {
@@ -295,7 +321,11 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	}
 	ownerKey := owner.String()
 	subID := id.Generate()
-	ch := make(chan *leapmuxv1.WorkerPrivateEvent, b.bufSize)
+	subscriber := &privateEventSubscriber{
+		events:   make(chan *leapmuxv1.WorkerPrivateEvent, b.bufSize),
+		overflow: make(chan struct{}, 1),
+		visible:  visible,
+	}
 
 	b.mu.Lock()
 	// Re-checked HERE, under the lock, not before it. The pre-lock read this
@@ -307,10 +337,10 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	}
 	byID, ok := b.subscribers[ownerKey]
 	if !ok {
-		byID = make(map[string]chan *leapmuxv1.WorkerPrivateEvent)
+		byID = make(map[string]*privateEventSubscriber)
 		b.subscribers[ownerKey] = byID
 	}
-	byID[subID] = ch
+	byID[subID] = subscriber
 	b.mu.Unlock()
 
 	defer func() {
@@ -342,6 +372,9 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	}
 
 	for _, evt := range snapshot {
+		if visible != nil && !visible(evt) {
+			continue
+		}
 		if err := sendFn(evt); err != nil {
 			return err
 		}
@@ -349,13 +382,20 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 
 	for {
 		select {
+		case <-subscriber.overflow:
+			return errPrivateEventOverflow
+		default:
+		}
+		select {
 		case <-ctx.Done():
 			return nil
 		case <-b.done:
 			// Bus stopped. Nothing closes `ch` -- see the note on the struct --
 			// so this is the only shutdown signal.
 			return nil
-		case evt := <-ch:
+		case <-subscriber.overflow:
+			return errPrivateEventOverflow
+		case evt := <-subscriber.events:
 			if err := sendFn(evt); err != nil {
 				return err
 			}

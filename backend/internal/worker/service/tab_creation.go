@@ -455,7 +455,7 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 			return
 		}
 		sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{TerminalId: row.ID, Title: row.Title, Publication: result.GetPublished()})
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		if _, err := svc.TabPayloads.Get(op.coordinator.ctx, op.key().owner, op.key().tabID); err != nil {
 			if errors.Is(err, ErrTabPayloadNotFound) {
 				sendCreationError(sender, &creationAbortedError{message: "the created payload was closed"})

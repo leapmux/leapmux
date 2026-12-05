@@ -10,7 +10,7 @@ import { resolveSettingsTabFields } from '~/hooks/agentEvents'
 import { storageAccountUserId } from '~/lib/browserStorage'
 import { createExponentialBackoff } from '~/lib/retry'
 import { sameKeys } from '~/lib/sameKeys'
-import { tabPayloadView } from '~/lib/tabPayload'
+import { tabPayloadTypeForView, tabPayloadView } from '~/lib/tabPayload'
 import { migrateErrorHintFromForResolvedRepo, upsertRepoGitFromProtoStatus } from '~/stores/repoGit'
 import { keepLiveTerminalStatus, protoToAgentTabFields, tabKey, terminalMetadata, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from '~/stores/tab.helpers'
 import { isPayloadBackedTabType } from '~/stores/tab.types'
@@ -584,16 +584,9 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
     })
   }
 
-  // FILE and IMAGE: GetTabPayload populates whatever the tab shows, via worker
-  // E2EE. The WatchWorkerPrivateEvents stream's bootstrap reply covers the
-  // late-joiner case, but if a tab lands before the private-event
-  // stream has finished its bootstrap, we issue a one-shot
-  // GetTabPayload so the title renders without a perceptible delay.
-  //
-  // One hydrator for both kinds because the fetch is one RPC and the patch is
-  // one shared mapping. An IMAGE tab needs this at least as much as a FILE tab
-  // does: without the payload it knows no agent, no seq and no index, so it can
-  // resolve nothing at all.
+  // FILE, IMAGE, and ARTIFACT all obtain their payload over the Worker E2EE
+  // channel. If a tab arrives before the private event stream supplies its
+  // payload, GetTabPayload uses the same metadata mapping as the stream.
   //
   // `hydrated` ALONE, with no `!tab.filePath` clause and no second cache. The
   // payload sniff was a stand-in for a flag the local open path forgot to set,
@@ -631,13 +624,12 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       // unsupported-tab state to render instead. Do NOT restate this as "left
       // un-hydrated on purpose" -- an earlier comment here claimed exactly
       // that, and no such branch has ever existed.
-      if (!payload)
+      if (!payload || tabPayloadTypeForView(payload) !== tab.type)
         return
       // The patch is `tabPayloadMetadata`, shared with the private-event
-      // stream. `workingDir` comes along because it is what puts this tab in a
-      // branch group and drives the git-status containment match -- a hydrated
-      // tab without it falls back to matching on the file's own path, which is
-      // a different repo whenever the file was opened from another checkout.
+      // stream. Working directory puts FILE and IMAGE tabs in a branch group
+      // and drives the Git status lookup. An ARTIFACT payload supplies only
+      // the address that authorizes reading its saved revision.
       const fields = tabPayloadMetadata(payload)
       if (landed.title(tab.id))
         delete fields.title

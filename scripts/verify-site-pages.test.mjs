@@ -436,6 +436,9 @@ describe('verifyBuiltSiteArtifacts', () => {
       'docs/reference/faq',
       'docs/reference/supported-agents',
       'docs/reference/commands',
+      'docs/reference/commands/artifacts',
+      'docs/using/interactive-artifacts',
+      'skills/leapmux/references',
       'download',
       'changelog',
       'pagefind',
@@ -502,14 +505,28 @@ describe('verifyBuiltSiteArtifacts', () => {
     writeFileSync(join(dir, 'docs/reference/faq/index.md'), '# FAQ\n\nSupported: Pi\n')
     writeFileSync(join(dir, 'docs/reference/supported-agents/index.md'), '# Supported Agents\n\n### Coding agent feature matrix\n')
     writeFileSync(join(dir, 'docs/reference/commands/index.md'), '# Commands\n\nUse <workspace>.\n')
-    writeFileSync(join(dir, 'llms.txt'), '# LeapMux\n- [Command Reference](https://leapmux.dev/docs/reference/commands/index.md)\n- [Changelog (Overview)](https://leapmux.dev/changelog/index.md)\n')
-    writeFileSync(join(dir, 'llms-small.txt'), '# LeapMux (Core Index)\n- [Concepts & Topologies](https://leapmux.dev/docs/getting-started/concepts/index.md)\n')
+    writeFileSync(join(dir, 'docs/reference/commands/artifacts/index.md'), '# Artifacts\n\n`leapmux artifact report-schema`\n')
+    writeFileSync(join(dir, 'docs/using/interactive-artifacts/index.md'), '# Interactive Artifacts\n\n`leapmux artifact report-schema`\n')
+    writeFileSync(join(dir, 'skills/leapmux/references/artifact-authoring.md'), '# Artifact Authoring\n\n`leapmux artifact report-schema`\n')
+    writeFileSync(join(dir, 'llms.txt'), [
+      '# LeapMux',
+      '- [Command Reference](https://leapmux.dev/docs/reference/commands/index.md)',
+      '- [Changelog (Overview)](https://leapmux.dev/changelog/index.md)',
+      '- [Artifacts](https://leapmux.dev/docs/reference/commands/artifacts/index.md)',
+      '- [Interactive Artifacts](https://leapmux.dev/docs/using/interactive-artifacts/index.md)',
+    ].join('\n'))
+    writeFileSync(join(dir, 'llms-small.txt'), [
+      '# LeapMux (Core Index)',
+      '- [Concepts & Topologies](https://leapmux.dev/docs/getting-started/concepts/index.md)',
+      '- [Interactive Artifacts](https://leapmux.dev/docs/using/interactive-artifacts/index.md)',
+    ].join('\n'))
     writeFileSync(join(dir, 'llms-full.txt'), [
       '# LeapMux — Full Documentation Guides',
       '# Quick Start',
       '# Configuration Guide',
       '# Configuration Reference',
       '# Security & Authentication',
+      '# Interactive Artifacts',
       '# Troubleshooting',
       'proxy_set_header Upgrade $http_upgrade;',
     ].join('\n\n'))
@@ -536,6 +553,21 @@ describe('verifyBuiltSiteArtifacts', () => {
     const dir = createMockPublicDir()
     try {
       expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual([])
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a missing artifact entry and missing bundled authoring reference', () => {
+    const dir = createMockPublicDir()
+    try {
+      writeFileSync(join(dir, 'llms-small.txt'), '# LeapMux Core Index\n')
+      rmSync(join(dir, 'skills/leapmux/references/artifact-authoring.md'))
+      expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual([
+        'llms-small.txt: missing /docs/using/interactive-artifacts/index.md entry',
+        'skills/leapmux/references/artifact-authoring.md: missing artifact report schema command',
+      ])
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

@@ -33,6 +33,7 @@ const CLIP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ClipKey, boolean>> = {
 
 export type ScreenshotGroup
   = | 'coding-agent-chat'
+    | 'interactive-artifacts'
     | 'clean-workspace'
     | 'floating'
     | 'quake'
@@ -54,6 +55,10 @@ export type ScreenshotGroup
 export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string[]>> = {
   'coding-agent-chat': [
     'coding-agent-chat',
+  ],
+  'interactive-artifacts': [
+    'interactive-artifacts',
+    'interactive-artifacts-mobile',
   ],
   'clean-workspace': [
     'sidebar-workspaces',
@@ -144,6 +149,7 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
 
 const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'coding-agent-chat': true,
+  'interactive-artifacts': false,
   'clean-workspace': true,
   'floating': true,
   'quake': true,

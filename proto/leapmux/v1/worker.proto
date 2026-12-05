@@ -76,6 +76,20 @@ service WorkerConnectorService {
   rpc CheckNotificationWorkspace(CheckNotificationWorkspaceRequest) returns (google.protobuf.Empty) {
     option (leapmux.v1.access) = { public: {} };
   }
+  rpc CheckArtifactViewerRevocations(CheckArtifactViewerRevocationsRequest)
+      returns (CheckArtifactViewerRevocationsResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+}
+
+message CheckArtifactViewerRevocationsRequest {
+  repeated string tab_ids = 1;
+}
+
+message CheckArtifactViewerRevocationsResponse {
+  repeated string confirmed_tab_ids = 1;
+  string owner_user_id = 2;
+  string worker_id = 3;
 }
 
 message CheckNotificationWorkspaceRequest {

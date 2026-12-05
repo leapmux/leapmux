@@ -28,12 +28,14 @@ const RUNNER_CALLS: Record<string, number> = {
   spawn: 1,
 }
 
-/** Named helper functions that wrap a fixed CLI leaf command. */
-const WRAPPER_COMMANDS: Record<string, string> = {
-  startControlEventStream: 'events',
-  cliAgentOpen: 'agent open',
-  setHubSetting: 'admin settings set',
-  mintInteractiveOAuthCLI: 'auth login',
+/** Test helpers that execute fixed CLI leaves. */
+const WRAPPER_COMMANDS: Record<string, readonly string[]> = {
+  startControlEventStream: ['events'],
+  cliAgentOpen: ['agent open'],
+  setHubSetting: ['admin settings set'],
+  mintInteractiveOAuthCLI: ['auth login'],
+  // The installed agent calls these commands inside its scoped tool process.
+  exerciseArtifactPublication: ['artifact publish', 'artifact revise', 'artifact get'],
 }
 
 /**
@@ -290,9 +292,10 @@ export function extractCoveredCommandsFromSource(
 
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       const callee = node.expression.text
-      const wrapped = WRAPPER_COMMANDS[callee]
-      if (wrapped && knownLeafCommands.has(wrapped))
-        covered.add(wrapped)
+      for (const wrapped of WRAPPER_COMMANDS[callee] ?? []) {
+        if (knownLeafCommands.has(wrapped))
+          covered.add(wrapped)
+      }
 
       const argIdx = RUNNER_CALLS[callee]
       if (argIdx !== undefined && node.arguments[argIdx]) {

@@ -374,3 +374,7 @@ func (f *fakeJournal) LookupHostedTabState(_ context.Context, _, workerID, tabID
 	}
 	return &leapmuxv1.WorkerTabState{Tab: &leapmuxv1.TabIdent{TabType: row.TabType, TabId: tabID}, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE}, nil
 }
+
+func (*fakeJournal) ConfirmArtifactViewerClose(context.Context, string, string, string) error {
+	return crdt.ErrArtifactViewerDenied
+}

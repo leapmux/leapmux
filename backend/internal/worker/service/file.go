@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/channelwire"
@@ -141,15 +142,14 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		f, err := os.Open(filePath)
 		if err != nil {
-			sendFileError(sender, "failed to open file", filePath, err)
+			sendReadFileError(sender, "failed to open file", err)
 			return
 		}
 		defer func() { _ = f.Close() }()
 
 		info, err := f.Stat()
 		if err != nil {
-			slog.Error("failed to stat file", "path", filePath, "error", err)
-			sendInternalError(sender, "failed to stat file")
+			sendReadFileError(sender, "failed to stat file", err)
 			return
 		}
 
@@ -169,7 +169,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// without paying for the bytes. Lets the file viewer collapse a
 		// StatFile + ReadFile pair into one round trip.
 		if r.GetMetaOnlyIfTruncated() && totalSize > offset+limit {
-			sendProtoResponse(sender, &leapmuxv1.ReadFileResponse{
+			sendMetadataProtoResponse(sender, leapmuxv1connect.WorkerFileServiceReadFileProcedure, &leapmuxv1.ReadFileResponse{
 				Path:      filePath,
 				Content:   nil,
 				TotalSize: totalSize,
@@ -180,8 +180,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		if offset > 0 {
 			if _, err := f.Seek(offset, io.SeekStart); err != nil {
-				slog.Error("failed to seek file", "path", filePath, "offset", offset, "error", err)
-				sendInternalError(sender, "failed to seek file")
+				sendReadFileError(sender, "failed to seek file", err)
 				return
 			}
 		}
@@ -189,12 +188,11 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 		buf := make([]byte, limit)
 		n, err := io.ReadFull(f, buf)
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			slog.Error("failed to read file", "path", filePath, "error", err)
-			sendInternalError(sender, "failed to read file")
+			sendReadFileError(sender, "failed to read file", err)
 			return
 		}
 
-		sendProtoResponse(sender, &leapmuxv1.ReadFileResponse{
+		sendMetadataProtoResponse(sender, leapmuxv1connect.WorkerFileServiceReadFileProcedure, &leapmuxv1.ReadFileResponse{
 			Path:      filePath,
 			Content:   buf[:n],
 			TotalSize: totalSize,
@@ -225,6 +223,19 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 }
 
 // sendFileError maps a filesystem open or stat error to its RPC error response.
+func sendReadFileError(sender channel.ResponseWriter, operation string, err error) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		sendNotFoundError(sender, "file not found")
+	case errors.Is(err, fs.ErrPermission):
+		sendPermissionDenied(sender, "permission denied")
+	default:
+		slog.Error("file read failed", "method", leapmuxv1connect.WorkerFileServiceReadFileProcedure,
+			"status", codes.Internal)
+		sendInternalError(sender, operation)
+	}
+}
+
 func sendFileError(sender channel.ResponseWriter, op, filePath string, err error) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

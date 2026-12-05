@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/coder/quartz"
+
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/periodic"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -21,14 +24,14 @@ const (
 
 // StartCleanupLoop starts a background goroutine that periodically
 // hard-deletes the agents, the terminals and the worktrees that have been
-// closed or deleted for longer than the retention period, and the rows of
-// the queued inputs that someone removed longer than
+// closed or deleted for longer than the retention period, expired unreferenced
+// artifacts, and the rows of the queued inputs that someone removed longer than
 // inputqueue.RemovedInputRetention ago. A random jitter of up to
 // cleanupJitter is added before each run. The returned channel closes after
 // the loop stops.
-func StartCleanupLoop(ctx context.Context, queries *db.Queries, inputs *inputqueue.Manager) <-chan struct{} {
+func StartCleanupLoop(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock) <-chan struct{} {
 	return periodic.Start(ctx, periodic.Schedule{Interval: cleanupInterval, Jitter: cleanupJitter}, func(ctx context.Context) {
-		runCleanup(ctx, queries, inputs)
+		runCleanup(ctx, database, inputs, clock.Now())
 	})
 }
 
@@ -80,20 +83,46 @@ func (svc *Service) SweepOrphanedAgentState() {
 	}
 }
 
-func runCleanup(ctx context.Context, queries *db.Queries, inputs *inputqueue.Manager) {
+func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time) {
 	// Bound as a SQLiteNullTime: the sweeps compare closed_at/deleted_at as raw
 	// strings, so the cutoff must be byte-exact against the stored bytes.
 	// SQLiteNullTime.Value() emits the canonical strftime layout; a raw time.Time
 	// bind would serialize in the driver's own layout (and is now a compile
 	// error) and skip every same-day row.
-	cutoff := sqltime.SQLiteNullTimeOf(time.Now().Add(-cleanupRetention))
+	cutoff := sqltime.SQLiteNullTimeOf(now.Add(-cleanupRetention))
+	queries := db.New(database)
 
 	cleanupStep(ctx, "agents", func() (sql.Result, error) { return queries.DeleteClosedAgentsBefore(ctx, cutoff) })
+	cleanupStep(ctx, "artifact families", func() (sql.Result, error) {
+		return removeExpiredArtifacts(ctx, database, queries, sqltime.NewSQLiteTime(cutoff.Time))
+	})
 	cleanupStep(ctx, "terminals", func() (sql.Result, error) { return queries.DeleteClosedTerminalsBefore(ctx, cutoff) })
 	cleanupStep(ctx, "worktrees", func() (sql.Result, error) { return queries.HardDeleteWorktreesBefore(ctx, cutoff) })
 	// The queue computes its own cutoff, from the clock that stamped each
 	// removal, with its own retention.
 	cleanupStep(ctx, "removed agent inputs", func() (sql.Result, error) { return inputs.PurgeRemoved(ctx) })
+}
+
+func removeExpiredArtifacts(ctx context.Context, database *sql.DB, queries *db.Queries, cutoff sqltime.SQLiteTime) (sql.Result, error) {
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := queries.WithTx(tx)
+	result, err := q.DeleteExpiredArtifactFamilies(ctx, db.DeleteExpiredArtifactFamiliesParams{
+		Cutoff: cutoff, BatchSize: contracts.MaxArtifactBatch,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := q.DeleteUnreferencedArtifactSnapshots(ctx); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func cleanupStep(ctx context.Context, name string, fn func() (sql.Result, error)) {

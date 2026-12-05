@@ -34,11 +34,13 @@ type Client struct {
 	connector  leapmuxv1connect.WorkerConnectorServiceClient
 	dialStream func(context.Context, string) (hubStream, error)
 	// Set from the durable registration before the first connection.
-	enrolledHubAuthority string
-	endpoint             *hubtransport.Endpoint
-	authToken            string
-	terminals            *terminal.Manager
-	channelMgr           *channel.Manager
+	enrolledHubAuthority   string
+	endpoint               *hubtransport.Endpoint
+	registrationMu         sync.Mutex
+	authToken              string
+	registrationGeneration uint64
+	terminals              *terminal.Manager
+	channelMgr             *channel.Manager
 
 	// OnDeregister is called when the Hub tells this worker to stop for good: a
 	// deregistration notification on the stream (the Hub deletes the worker once
@@ -411,9 +413,9 @@ func (c *Client) currentWriter() *sendq.Writer[*leapmuxv1.ConnectRequest] {
 // owner (the worker's registrant) and the caller's orphan reap is only valid
 // for that owner, so OwnerUserId has to travel with the rows it qualifies.
 func (c *Client) ListOwnedTabsForWorker(ctx context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
-	c.mu.Lock()
+	c.registrationMu.Lock()
 	token := c.authToken
-	c.mu.Unlock()
+	c.registrationMu.Unlock()
 	if token == "" {
 		return nil, errors.New("hub client: no auth token (call Connect first)")
 	}
@@ -427,9 +429,10 @@ func (c *Client) ListOwnedTabsForWorker(ctx context.Context) (*leapmuxv1.ListOwn
 
 // Connect establishes the bidirectional streaming connection to the Hub.
 func (c *Client) Connect(ctx context.Context, authToken string) error {
-	c.mu.Lock()
+	c.registrationMu.Lock()
 	c.authToken = authToken
-	c.mu.Unlock()
+	c.registrationGeneration++
+	c.registrationMu.Unlock()
 
 	connCtx, cancelCause := context.WithCancelCause(ctx)
 	defer cancelCause(nil)
@@ -600,7 +603,11 @@ func (c *Client) handleStreamMessage(msg *leapmuxv1.ConnectResponse, openExecuto
 		if c.enrolledHubAuthority != "" && payload.WorkerIdentity.GetHubAuthorityId() != c.enrolledHubAuthority {
 			return
 		}
-		if c.OnWorkerIdentity == nil || c.OnWorkerIdentity(payload.WorkerIdentity) {
+		c.registrationMu.Lock()
+		c.registrationGeneration++
+		hasOwner := c.OnWorkerIdentity == nil || c.OnWorkerIdentity(payload.WorkerIdentity)
+		c.registrationMu.Unlock()
+		if hasOwner {
 			c.identityReceived.Store(true)
 			c.streamAdmitted.Store(true)
 			// Discard any reconnect wake queued before the stream was admitted.

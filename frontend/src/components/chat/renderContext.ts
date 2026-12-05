@@ -10,6 +10,7 @@ import type { MessageRenderCache } from './messageRenderCache'
 import type { MessageUiKey } from './messageUiKeys'
 import type { ToolCall } from './model/toolCall'
 import type { RenderReadiness } from './renderReadiness'
+import type { ArtifactInlineContext } from '~/components/artifacts/artifactInlineContext'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { ToolProgressEntry } from '~/stores/chatToolProgress'
@@ -20,6 +21,10 @@ import type { ToolProgressEntry } from '~/stores/chatToolProgress'
  * dispatching syntax work, and where a body reports that its content is pending.
  */
 export interface MarkdownRenderContext {
+  artifact?: ArtifactInlineContext | undefined
+  sourceViewInParent?: boolean
+  artifactPart?: number | undefined
+  artifactBlocks?: boolean | undefined
   /**
    * Per-row/content-version render-derivation cache shared by visible + premeasure
    * mounts. Carries `| undefined` because a mounted row context can resolve its

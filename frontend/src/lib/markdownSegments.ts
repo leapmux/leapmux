@@ -15,14 +15,29 @@ export const RICH_SLOT_ATTRIBUTE = 'data-md-rich-slot'
 /** Maximum carousel nesting depth; a carousel fence inside a slide stays a plain code block. */
 export const CAROUSEL_MAX_DEPTH = 1
 
+/** The saved source in one normalized assistant Markdown segment. */
+export interface MarkdownArtifactCandidate {
+  kind: 'mermaid' | 'carousel' | 'table' | 'csv' | 'tsv'
+  startByte: number
+  endByte: number
+  source: string
+}
+
+export interface MarkdownTableSegment {
+  kind: 'table'
+  sourceHtml: string
+  artifact: MarkdownArtifactCandidate
+}
+
 export interface MarkdownMermaidSegment {
   kind: 'mermaid'
   source: string
   sourceHtml: string
   open: boolean
+  artifact?: MarkdownArtifactCandidate
 }
 
-export type MarkdownRichSlot = MarkdownMermaidSegment | MarkdownCarouselSegment
+export type MarkdownRichSlot = MarkdownMermaidSegment | MarkdownCarouselSegment | MarkdownTableSegment
 
 export interface MarkdownHtmlSegment<TSlot extends MarkdownRichSlot = MarkdownRichSlot> {
   kind: 'html'
@@ -44,12 +59,14 @@ export interface MarkdownCarouselSegment {
   kind: 'carousel'
   slides: readonly MarkdownCarouselSlide[]
   open: boolean
+  artifact?: MarkdownArtifactCandidate
 }
 
 export type MarkdownSegment
   = | MarkdownHtmlSegment
     | MarkdownMermaidSegment
     | MarkdownCarouselSegment
+    | MarkdownTableSegment
 
 export type RenderedMarkdown
   = | { kind: 'html', html: string }
@@ -71,9 +88,12 @@ function segmentCharLength(segment: MarkdownSegment): number {
     }
     return total
   }
+  const artifactLength = segment.artifact?.source.length ?? 0
+  if (segment.kind === 'table')
+    return segment.sourceHtml.length + artifactLength
   if (segment.kind === 'mermaid')
-    return segment.source.length + segment.sourceHtml.length
-  let total = 0
+    return segment.source.length + segment.sourceHtml.length + artifactLength
+  let total = artifactLength
   for (const slide of segment.slides) {
     for (const child of slide.segments)
       total += segmentCharLength(child)
@@ -101,7 +121,7 @@ function collectSegmentHtml(segment: MarkdownSegment, out: string[]): void {
     }
     return
   }
-  if (segment.kind === 'mermaid') {
+  if (segment.kind === 'mermaid' || segment.kind === 'table') {
     if (segment.sourceHtml)
       out.push(segment.sourceHtml)
     return
@@ -138,13 +158,38 @@ interface ValidationState {
   maxChars: number
 }
 
+function isValidCandidate(value: unknown, state: ValidationState): value is MarkdownArtifactCandidate {
+  if (!isPlainRecord(value) || typeof value.kind !== 'string'
+    || ![
+      'mermaid',
+      'carousel',
+      'table',
+      'csv',
+      'tsv',
+    ].includes(value.kind)
+    || typeof value.source !== 'string' || typeof value.startByte !== 'number' || typeof value.endByte !== 'number'
+    || !Number.isSafeInteger(value.startByte) || !Number.isSafeInteger(value.endByte)
+    || value.startByte < 0 || value.endByte <= value.startByte) {
+    return false
+  }
+  state.chars += value.source.length
+  return state.chars <= state.maxChars
+}
+
+function isValidTableSegment(value: unknown, state: ValidationState): value is MarkdownTableSegment {
+  if (!isPlainRecord(value) || value.kind !== 'table' || typeof value.sourceHtml !== 'string')
+    return false
+  state.chars += value.sourceHtml.length
+  return isValidCandidate(value.artifact, state)
+}
+
 function isValidMermaidSegment(value: unknown, state: ValidationState): value is MarkdownMermaidSegment {
   if (!isPlainRecord(value) || value.kind !== 'mermaid')
     return false
   if (typeof value.source !== 'string' || typeof value.sourceHtml !== 'string' || typeof value.open !== 'boolean')
     return false
   state.chars += value.source.length + value.sourceHtml.length
-  return state.chars <= state.maxChars
+  return state.chars <= state.maxChars && (value.artifact === undefined || isValidCandidate(value.artifact, state))
 }
 
 function isValidCarouselSegment(
@@ -157,6 +202,8 @@ function isValidCarouselSegment(
   if (carouselDepth >= CAROUSEL_MAX_DEPTH)
     return false
   if (typeof value.open !== 'boolean' || !Array.isArray(value.slides))
+    return false
+  if (value.artifact !== undefined && !isValidCandidate(value.artifact, state))
     return false
   for (const slide of value.slides) {
     if (!isPlainRecord(slide) || !Array.isArray(slide.segments))
@@ -200,6 +247,10 @@ function isValidHtmlSegment(
         if (!isValidCarouselSegment(nested, carouselDepth, state))
           return false
       }
+      else if (nested.kind === 'table' && carouselDepth === 0) {
+        if (!isValidTableSegment(nested, state))
+          return false
+      }
       else {
         return false
       }
@@ -221,6 +272,8 @@ function isValidSegment(
     return isValidMermaidSegment(value, state)
   if (value.kind === 'carousel')
     return isValidCarouselSegment(value, carouselDepth, state)
+  if (value.kind === 'table')
+    return carouselDepth === 0 && isValidTableSegment(value, state)
   return false
 }
 

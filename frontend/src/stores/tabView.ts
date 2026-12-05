@@ -1,4 +1,4 @@
-import type { AgentTab, FileTab, ImageTab, Tab, TerminalTab } from './tab.types'
+import type { AgentTab, ArtifactTab, FileTab, ImageTab, Tab, TerminalTab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
 import type { TabRecord, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
@@ -451,6 +451,14 @@ export function createTabView(opts: CreateTabViewOpts) {
           imageSeq: m.imageSeq,
           imageIndex: m.imageIndex,
         } satisfies Complete<ImageTab>
+      case TabType.ARTIFACT:
+        return {
+          ...base,
+          type: TabType.ARTIFACT,
+          artifactAddress: m.artifactAddress,
+          workingDir: undefined,
+          gitToplevel: undefined,
+        } satisfies Complete<ArtifactTab>
       default:
         return {
           ...base,
@@ -670,6 +678,12 @@ export function createTabView(opts: CreateTabViewOpts) {
     getImageTab(id: string): ImageTab | undefined {
       const t = byKey().get(tabKey({ type: TabType.IMAGE, id }))
       return t && t.type === TabType.IMAGE
+        ? t
+        : undefined
+    },
+    getArtifactTab(id: string): ArtifactTab | undefined {
+      const t = byKey().get(tabKey({ type: TabType.ARTIFACT, id }))
+      return t?.type === TabType.ARTIFACT
         ? t
         : undefined
     },

@@ -47,6 +47,12 @@ flowchart LR
 
 Traffic analysis (message timing, sizes, and active Worker mappings) remains visible to the Hub host. Separately, `leapmux auth login` labels CLI credentials with `user@host` by default; pass `--device-name` to choose another label. Step-up verification always sends the default `user@host` label regardless of the `--device-name` chosen at login.
 
+### Saved artifacts and HTML
+
+The Worker stores artifact revisions and their source bytes in its local database. The Hub receives tab placement and opaque tab IDs. Artifact titles, source messages, and bytes travel over the authenticated, encrypted Worker channel. A revision link carries its reference in the URL fragment, which the browser uses after authentication and an access check.
+
+The HTML preview constructs the static document from a restricted set of markup and styles. When a user selects **Run preview**, a dedicated Web Worker executes supported JavaScript with a virtual document and time and memory limits. The script can update that projection through validated messages. Network, clipboard, storage, and filesystem access are unavailable to the script. Closing or hiding the preview terminates its runtime. See [Interactive Artifacts](/docs/using/interactive-artifacts/#open-html) for the preview controls and download behavior.
+
 ## Worker identity and TOFU pinning
 
 Each Worker generates a persistent composite static keypair at registration, and the Hub pins the public keys permanently to that Worker ID. Clients also verify Worker identity with **trust on first use (TOFU)** pinning:

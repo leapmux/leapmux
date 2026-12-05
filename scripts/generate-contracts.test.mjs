@@ -47,6 +47,7 @@ import {
   DESKTOP_RS_BEHAVIOR_NAMES,
   DESKTOP_RS_MACOS_ONLY_EVENTS,
   DESKTOP_TS_BEHAVIOR_NAMES,
+  emitGoArtifacts,
   emitGoBackgroundTaskRoles,
   emitGoChatHistory,
   emitGoDesignTokens,
@@ -67,6 +68,7 @@ import {
   emitGoWire,
   emitGoWorkerVocab,
   emitRsDesktop,
+  emitTsArtifacts,
   emitTsBackgroundTaskRoles,
   emitTsChatHistory,
   emitTsDesignTokens,
@@ -1961,6 +1963,7 @@ describe('generate', () => {
       'backend/generated/contracts/agent-input.go',
       'backend/generated/contracts/amp-protocol.go',
       'backend/generated/contracts/antigravity-protocol.go',
+      'backend/generated/contracts/artifacts.go',
       'backend/generated/contracts/attachment-media.go',
       'backend/generated/contracts/background-task-roles.go',
       'backend/generated/contracts/captcha.go',
@@ -2023,6 +2026,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/agent-input.ts',
       'frontend/src/generated/contracts/amp-protocol.ts',
       'frontend/src/generated/contracts/antigravity-protocol.ts',
+      'frontend/src/generated/contracts/artifacts.ts',
       'frontend/src/generated/contracts/attachment-media.ts',
       'frontend/src/generated/contracts/background-task-roles.ts',
       'frontend/src/generated/contracts/captcha.ts',
@@ -2082,6 +2086,21 @@ describe('generate', () => {
       'frontend/src/generated/contracts/workspace-trust.ts',
       'frontend/src/generated/contracts/zcode-protocol.ts',
     ])
+  })
+
+  it('emits each artifact limit once in both languages', () => {
+    const contract = JSON.parse(readFileSync(new URL('../contracts/artifacts.json', import.meta.url), 'utf8'))
+    const schema = JSON.parse(readFileSync(new URL('../contracts/artifacts.schema.json', import.meta.url), 'utf8'))
+    expect(Object.keys(contract).sort()).toEqual([...schema.required].sort())
+    expect(Object.keys(schema.properties).sort()).toEqual([...schema.required].sort())
+    expect(schema.additionalProperties).toBe(false)
+
+    const go = emitGoArtifacts(contract)
+    const ts = emitTsArtifacts(contract)
+    expect(go).toContain('const MaxArtifactSourceBytes = 4194304')
+    expect(ts).toContain('export const MAX_ARTIFACT_SOURCE_BYTES = 4194304 as const')
+    expect(go.match(/^const /gm)).toHaveLength(14)
+    expect(ts.match(/^export const /gm)).toHaveLength(14)
   })
 
   it('preserves the canonical supplement type of each provider', () => {

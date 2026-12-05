@@ -921,6 +921,7 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
                   ? 'true'
                   : undefined}
                 data-carousel-slide={String(index)}
+                data-artifact-element={`slide ${index + 1}`}
                 ref={(el) => {
                   scrollSync.registerSlideOuter(index, el)
                   createRenderEffect(() => {

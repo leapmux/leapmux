@@ -48,7 +48,10 @@ func (c integerEnumColumn) accepts(ordinal int64) bool {
 func integerEnumColumns() []integerEnumColumn {
 	return []integerEnumColumn{
 		{"tab_creations.state", "UPDATE tab_creations SET state = ?", "SELECT typeof(state), state FROM tab_creations", 1, 6, nil, false},
-		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, 4, nil, false},
+		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT), nil, false},
+		{"worker_tab_payloads.tab_type", "UPDATE worker_tab_payloads SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM worker_tab_payloads", int64(leapmuxv1.TabType_TAB_TYPE_FILE), int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT), nil, false},
+		{"artifact_snapshots.kind", "UPDATE artifact_snapshots SET kind = ?", "SELECT typeof(kind), kind FROM artifact_snapshots", 1, int64(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV), nil, false},
+		{"artifact_snapshots.content_compression", fmt.Sprintf("UPDATE artifact_snapshots SET content_compression = ?1, uncompressed_size = CASE WHEN ?1 = %d THEN 2 ELSE 1 END", leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), "SELECT typeof(content_compression), content_compression FROM artifact_snapshots", int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
 		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, int64(len(leapmuxv1.AgentProvider_name) - 1), nil, false},
 		{"agents.goal_status", "UPDATE agents SET goal_status = ?", "SELECT typeof(goal_status), goal_status FROM agents", 0, 5, nil, false},
@@ -92,6 +95,8 @@ func integerEnumStore(t *testing.T) *sql.DB {
 	for _, statement := range []string{
 		"INSERT INTO agents (id) VALUES ('enum-owner')",
 		"INSERT INTO tab_creations(user_id,worker_id,tab_id,tab_type,request_hash,request_payload,publication_payload,runtime_payload,state) VALUES ('user','worker','tab',1,zeroblob(32),X'',X'',X'',1)",
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload) VALUES ('user', 'payload-tab', 3, X'')",
+		"INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size, sha256) VALUES ('snapshot', 1, 1, 'text/plain', X'01', 1, 1, zeroblob(32))",
 		"INSERT INTO messages (id, agent_id, seq, source, content, content_compression) VALUES ('enum-message', 'enum-owner', 1, 1, X'7b7d', 1)",
 		"INSERT INTO agent_input_queue_items (id, agent_id, order_index, kind, state, idempotency_key) VALUES ('enum-input', 'enum-owner', 1, 1, 1, 'enum-key')",
 		"INSERT INTO control_deliveries (id, agent_id, kind, operation_id, instance_id, state) VALUES ('enum-response', 'enum-owner', 1, 'enum-request', 'enum-claim', 1)",
@@ -561,7 +566,16 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 		t.Run(c.column, func(t *testing.T) {
 			// Count rather than Contains: a CHECK that a second column copied
 			// would otherwise pass unnoticed.
-			assert.Equalf(t, 1, strings.Count(sql, c.check),
+			declarations := sql
+			if c.column == "messages.content_compression" {
+				before, snapshot, found := strings.Cut(sql, "CREATE TABLE artifact_snapshots (")
+				require.True(t, found)
+				snapshot, after, found := strings.Cut(snapshot, "\n);")
+				require.True(t, found)
+				assert.Equal(t, 1, strings.Count(snapshot, c.check))
+				declarations = before + after
+			}
+			assert.Equalf(t, 1, strings.Count(declarations, c.check),
 				"exactly one column must carry %q, and it is %s", c.check, c.column)
 			if c.narrower != "" {
 				admitted := c.admitted
@@ -767,10 +781,39 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	require.True(t, found)
 	assert.Contains(t, declaration, "CHECK (state BETWEEN 1 AND 6)")
 	assert.Equal(t, int32(6), lastDeclaredOrdinal(t, leapmuxv1.TabCreationState_name))
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 4)")
-	assert.Equal(t, int32(4), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 5)")
+	assert.Equal(t, int32(5), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
 	assert.Contains(t, declaration, "CHECK (cancel_action BETWEEN 1 AND 2)")
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
+}
+
+func TestArtifactSnapshotSizeChecks(t *testing.T) {
+	t.Parallel()
+	connection := integerEnumStore(t)
+	update := func(compression leapmuxv1.ContentCompression, stored, decoded int) error {
+		_, err := connection.ExecContext(t.Context(),
+			`UPDATE artifact_snapshots SET source = zeroblob(?), uncompressed_size = ?, content_compression = ?`,
+			stored, decoded, compression)
+		return err
+	}
+	raw := leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE
+	zstd := leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD
+	limit := contracts.MaxArtifactSourceBytes
+	require.NoError(t, update(raw, limit, limit))
+	require.NoError(t, update(zstd, 1, limit))
+	for _, check := range []struct {
+		compression     leapmuxv1.ContentCompression
+		stored, decoded int
+	}{
+		{raw, 0, 0},
+		{raw, limit + 1, limit + 1},
+		{raw, 1, 2},
+		{zstd, 1, limit + 1},
+		{zstd, 1, 1},
+		{zstd, 2, 1},
+	} {
+		assert.ErrorContains(t, update(check.compression, check.stored, check.decoded), "CHECK constraint failed", "%+v", check)
+	}
 }
 
 func TestSemanticEventEnumColumnsMatchProto(t *testing.T) {

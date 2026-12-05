@@ -1122,7 +1122,7 @@ func (svc *Service) runTerminalRestart(
 	// the fatal-identity path. The old PTY and its exit handler have finished.
 	// Leaving the old cleanup registered would leave its socket and bearer
 	// available after the process exited.
-	remoteEnvs, ownsIPCToken, ipcErr := svc.remintControlIPC(tabKindTerminal, terminalID, "restart", spawnInfo.UserID,
+	remoteEnvs, ownsIPCToken, ipcErr := svc.remintControlIPC(tabKindTerminal, terminalID, "restart", spawnInfo.UserID, "",
 		func() ([]string, func(), error) {
 			return svc.ControlIPC.TerminalSpawning(spawnInfo)
 		})

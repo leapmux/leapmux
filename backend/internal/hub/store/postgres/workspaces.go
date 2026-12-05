@@ -152,3 +152,18 @@ func (s *workspaceStore) SoftDeleteAllByUser(ctx context.Context, ownerUserID us
 	}
 	return mapErr(s.conn.q.SoftDeleteAllWorkspacesByUser(ctx, owner))
 }
+
+func (s *workspaceStore) LockForArtifactViewer(ctx context.Context, id string) (*store.Workspace, error) {
+	if !s.conn.inTx() {
+		return nil, store.ErrLockingReadOutsideTransaction
+	}
+	w, err := s.conn.q.LockWorkspaceForArtifactViewer(ctx, id)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out, err := s.conn.fromDBWorkspace(w)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

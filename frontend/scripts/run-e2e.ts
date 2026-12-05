@@ -140,6 +140,15 @@ function recordDurationHistory(path: string, report: unknown): void {
  */
 export async function runE2E(args: string[], projectRoot: string = root): Promise<number> {
   const options = parseE2EOptions(args)
+  const artifactEngine = artifactEngineProject(options.playwrightArgs)
+  if (artifactEngine && process.env.LEAPMUX_ARTIFACT_ENGINES !== '1') {
+    process.stderr.write('Set LEAPMUX_ARTIFACT_ENGINES=1 to run an artifact preview browser project.\n')
+    return 1
+  }
+  if (artifactEngine && options.passWithNoTests) {
+    process.stderr.write('Artifact preview browser qualification requires at least one test. Remove --pass-with-no-tests.\n')
+    return 1
+  }
   const cwd = join(projectRoot, 'frontend')
   const outputRoot = resolve(cwd, options.outputDir ?? 'test-results')
   const parentLastRun = join(outputRoot, '.last-run.json')
@@ -231,6 +240,7 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
       LEAPMUX_E2E_OUTPUT_FILE_DIR: undefined,
       LEAPMUX_E2E_NONCE_PATH: undefined,
       LEAPMUX_E2E_NONCE: undefined,
+      LEAPMUX_E2E_ARTIFACT_ENGINE: artifactEngine,
       [RUN_ROOT_ENV]: undefined,
     }
     const buildCode = await command(resolveTaskBin(), ['build-backend'], { cwd: projectRoot, env })
@@ -547,6 +557,21 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     process.off('SIGINT', interrupt)
     process.off('SIGTERM', terminate)
   }
+}
+
+function artifactEngineProject(args: readonly string[]): 'firefox' | 'webkit' | undefined {
+  for (const [index, argument] of args.entries()) {
+    const value = argument === '--project'
+      ? args[index + 1]
+      : argument.startsWith('--project=')
+        ? argument.slice(10)
+        : undefined
+    if (value === 'artifact-firefox')
+      return 'firefox'
+    if (value === 'artifact-webkit')
+      return 'webkit'
+  }
+  return undefined
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

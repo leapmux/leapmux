@@ -719,3 +719,7 @@ func (j *memJournal) CommitRejectedTabPublication(_ context.Context, userID stri
 func (*memJournal) LookupHostedTabState(_ context.Context, _, _, tabID string) (*leapmuxv1.WorkerTabState, error) {
 	return &leapmuxv1.WorkerTabState{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: tabID}, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE}, nil
 }
+
+func (*memJournal) ConfirmArtifactViewerClose(context.Context, string, string, string) error {
+	return crdt.ErrArtifactViewerDenied
+}

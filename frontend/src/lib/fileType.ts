@@ -233,7 +233,12 @@ export function isBinaryContent(bytes: Uint8Array): boolean {
   return checkLen > 0 && nonPrintable / checkLen > 0.3
 }
 
-export type FileViewMode = 'text' | 'image' | 'binary' | 'markdown'
+export type FileViewMode = 'text' | 'image' | 'binary' | 'markdown' | 'html'
+
+export function isHtmlExt(ext: string): boolean {
+  const normalized = ext.toLowerCase()
+  return normalized === 'html' || normalized === 'htm'
+}
 
 /** Detect the appropriate view mode from a pre-extracted extension. */
 export function detectFileViewModeFromExt(ext: string, content: Uint8Array): FileViewMode {
@@ -241,6 +246,8 @@ export function detectFileViewModeFromExt(ext: string, content: Uint8Array): Fil
     return 'image'
   if (isMarkdownExt(ext))
     return 'markdown'
+  if (isHtmlExt(ext))
+    return 'html'
   if (sniffRasterImageMime(content) !== undefined)
     return 'image'
   if (isBinaryContent(content))

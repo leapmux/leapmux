@@ -1,4 +1,5 @@
 import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { TabStatusView } from '~/lib/tabStatus'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -202,7 +203,12 @@ export interface ImageTab extends BaseTab {
  * Discriminated union of every tab kind. Narrow with `switch (tab.type)`
  * or the per-kind guards below.
  */
-export type Tab = AgentTab | TerminalTab | FileTab | ImageTab
+export interface ArtifactTab extends BaseTab {
+  type: TabType.ARTIFACT
+  artifactAddress?: ArtifactAddress | undefined
+}
+
+export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab
 
 export function isAgentTab(t: Tab): t is AgentTab {
   return t.type === TabType.AGENT
@@ -218,6 +224,10 @@ export function isFileTab(t: Tab): t is FileTab {
 
 export function isImageTab(t: Tab): t is ImageTab {
   return t.type === TabType.IMAGE
+}
+
+export function isArtifactTab(t: Tab): t is ArtifactTab {
+  return t.type === TabType.ARTIFACT
 }
 
 /**
@@ -241,7 +251,7 @@ export function isImageTab(t: Tab): t is ImageTab {
  * close of every tab type, including a payload-backed tab.
  */
 export function isPayloadBackedTabType(type: TabType): boolean {
-  return type === TabType.FILE || type === TabType.IMAGE
+  return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT
 }
 
 /** The tab field that links a tab to its repo-keyed git store entry. */

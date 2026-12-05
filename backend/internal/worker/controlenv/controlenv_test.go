@@ -52,7 +52,7 @@ func TestApply(t *testing.T) {
 
 	t.Run("strips every inherited control variable even without fresh ones", func(t *testing.T) {
 		t.Parallel()
-		env := Apply([]string{"LEAPMUX_CONTROL_SOCK=unix:/parent", "LEAPMUX_CONTROL_TAB_ID=parent-tab", "PATH=/usr/bin"}, nil)
+		env := Apply([]string{"LEAPMUX_CONTROL_SOCK=unix:/parent", "LEAPMUX_CONTROL_TAB_ID=parent-tab", "LEAPMUX_ARTIFACTS=1", "PATH=/usr/bin"}, nil)
 
 		assert.Equal(t, []string{"PATH=/usr/bin"}, env,
 			"a process the Worker starts must not act as the tab of a parent Worker")

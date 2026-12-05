@@ -46,6 +46,8 @@ export interface CRDTBridge {
    * the local action.
    */
   enqueue: (batch: OpBatch) => string
+  /** Submit an operation without a speculative edit. */
+  submitConfirmed?: (batch: OpBatch) => Promise<boolean>
   /**
    * Send everything queued NOW, for a page-unload handler.
    *

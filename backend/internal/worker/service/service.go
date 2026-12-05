@@ -24,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 
 	"github.com/leapmux/leapmux/internal/util/optionids"
@@ -89,6 +90,7 @@ type Service struct {
 	creations           *tabCreationCoordinator
 	archiveObservations archiveObservationTracker
 	semanticEvents      semanticEventCapture
+	artifactTransfers   artifactDiscoveryTransfers
 	skillsMu            sync.Mutex
 
 	Queries    *db.Queries
@@ -367,7 +369,7 @@ type Service struct {
 // tab kinds keep distinct namespaces.
 type cleanupRegistry struct {
 	mu sync.Mutex
-	m  map[string]func()
+	m  map[string]controlIPCResource
 	// claimed holds ids whose row exists but whose cleanup has not been
 	// registered yet -- the startup window between createAgentRecord / the
 	// terminal upsert and spawnControlIPC's register call.
@@ -383,6 +385,11 @@ type cleanupRegistry struct {
 	// only OPEN rows -- it no longer needs to re-tear-down closed rows on every
 	// pass just to cover this gap.
 	closedWhileClaimed map[string]struct{}
+}
+
+type controlIPCResource struct {
+	cleanup  func()
+	launchID string
 }
 
 // claim records that id's row exists and a cleanup for it is coming. Callers
@@ -426,6 +433,10 @@ func (r *cleanupRegistry) abandonClaim(id string) {
 // while the spawn was still starting; the caller then owns nothing, and a
 // deferred retire of its own would find no entry and do nothing.
 func (r *cleanupRegistry) register(id string, fn func()) (stored bool) {
+	return r.registerResource(id, controlIPCResource{cleanup: fn})
+}
+
+func (r *cleanupRegistry) registerResource(id string, resource controlIPCResource) bool {
 	r.mu.Lock()
 	if _, closed := r.closedWhileClaimed[id]; closed {
 		// The tab was closed while this spawn was still starting. Retire the
@@ -433,16 +444,16 @@ func (r *cleanupRegistry) register(id string, fn func()) (stored bool) {
 		delete(r.closedWhileClaimed, id)
 		delete(r.claimed, id)
 		r.mu.Unlock()
-		if fn != nil {
-			fn()
+		if resource.cleanup != nil {
+			resource.cleanup()
 		}
 		return false
 	}
 	delete(r.claimed, id)
 	if r.m == nil {
-		r.m = map[string]func(){}
+		r.m = make(map[string]controlIPCResource)
 	}
-	r.m[id] = fn
+	r.m[id] = resource
 	r.mu.Unlock()
 	return true
 }
@@ -464,14 +475,14 @@ func (r *cleanupRegistry) register(id string, fn func()) (stored bool) {
 // and the caller's register must still honour it.
 func (r *cleanupRegistry) replace(id string) {
 	r.mu.Lock()
-	fn := r.m[id]
+	resource := r.m[id]
 	delete(r.m, id)
 	// The claim is set, not deleted and re-added: a claim already here belongs to
 	// a spawn whose cleanup did not land yet, and this one subsumes it.
 	r.claimLocked(id)
 	r.mu.Unlock()
-	if fn != nil {
-		fn()
+	if resource.cleanup != nil {
+		resource.cleanup()
 	}
 }
 
@@ -531,7 +542,7 @@ func (r *cleanupRegistry) retireAll(wait *drain.Counter) {
 
 func (r *cleanupRegistry) runAndMark(id string, markClosed bool) {
 	r.mu.Lock()
-	fn, ok := r.m[id]
+	resource, ok := r.m[id]
 	delete(r.m, id)
 	_, claimed := r.claimed[id]
 	delete(r.claimed, id)
@@ -544,8 +555,8 @@ func (r *cleanupRegistry) runAndMark(id string, markClosed bool) {
 		r.closedWhileClaimed[id] = struct{}{}
 	}
 	r.mu.Unlock()
-	if ok && fn != nil {
-		fn()
+	if ok && resource.cleanup != nil {
+		resource.cleanup()
 	}
 }
 
@@ -1940,6 +1951,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerTerminalHandlers(ownerOnly, svc)
 	registerAgentHandlers(ownerOnly, svc)
 	registerAgentSessionHandlers(ownerOnly, svc)
+	registerArtifactHandlers(ownerOnly, svc)
 	registerSemanticEventsHandler(ownerOnly, svc)
 	registerCloseTabHandler(ownerOnly, svc)
 	registerWorkerPrivateCommandHandlers(ownerOnly, svc)
@@ -2065,6 +2077,17 @@ func sendProtoResponse(sender channel.ResponseWriter, msg proto.Message) {
 	sendInnerResponse(sender, channelwire.NewPayloadResponse(data))
 }
 
+func sendMetadataProtoResponse(sender channel.ResponseWriter, method string, msg proto.Message) {
+	data, err := proto.Marshal(msg)
+	if err != nil {
+		slog.Error("marshal private response", "method", method, "status", codes.Internal)
+		sendInternalError(sender, "internal: marshal response")
+		return
+	}
+	slog.Debug("private response", "method", method, "status", codes.OK, "bytes", len(data))
+	sendInnerResponse(sender, channelwire.NewPayloadResponse(data))
+}
+
 // sendInnerResponse preserves the channel's explicit oversized-response failure.
 func sendInnerResponse(sender channel.ResponseWriter, response *leapmuxv1.InnerRpcResponse) {
 	if err := sender.SendResponse(response); err != nil {
@@ -2081,7 +2104,7 @@ func sendInnerResponse(sender channel.ResponseWriter, response *leapmuxv1.InnerR
 		// read it.
 		if errors.Is(err, channel.ErrMessageRejected) {
 			slog.Warn("response too large for the channel; answering with an error instead",
-				"bytes", len(response.GetPayload()), "error", err)
+				"bytes", len(response.GetPayload()), "status", codes.ResourceExhausted)
 			_ = sender.SendError(int32(codes.ResourceExhausted),
 				"response too large to deliver; request a smaller range")
 		}
@@ -2090,7 +2113,16 @@ func sendInnerResponse(sender channel.ResponseWriter, response *leapmuxv1.InnerR
 
 // unmarshalRequest is a helper that deserializes an InnerRpcRequest payload.
 func unmarshalRequest(req *leapmuxv1.InnerRpcRequest, msg proto.Message, sender channel.ResponseWriter) error {
-	if err := proto.Unmarshal(req.GetPayload(), msg); err != nil {
+	err := proto.Unmarshal(req.GetPayload(), msg)
+	if rpcaccess.MetadataOnlyLogging(req.GetMethod()) {
+		status := codes.OK
+		if err != nil {
+			status = codes.InvalidArgument
+		}
+		slog.Debug("private request", "method", req.GetMethod(), "status", status, "bytes", len(req.GetPayload()))
+		return err
+	}
+	if err != nil {
 		return err
 	}
 	if _, metadataOnly := sender.(metadataOnlyPayloadWriter); metadataOnly {

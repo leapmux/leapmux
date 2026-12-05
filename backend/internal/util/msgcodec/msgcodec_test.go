@@ -96,3 +96,52 @@ func TestDecompressUnsupportedValueReturnsError(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported compression")
 }
+
+func TestCompressIfSmallerUsesOnlySmallerFrames(t *testing.T) {
+	t.Parallel()
+	for _, size := range []int{0, 1, 32, 1024, 4 << 20} {
+		t.Run(fmt.Sprintf("%d bytes", size), func(t *testing.T) {
+			t.Parallel()
+			input := bytes.Repeat([]byte{0, 0xff}, (size+1)/2)[:size]
+			candidate, _ := Compress(input)
+			stored, encoding := CompressIfSmaller(input)
+			if len(candidate) < len(input) {
+				assert.Equal(t, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD, encoding)
+				assert.Less(t, len(stored), len(input))
+			} else {
+				assert.Equal(t, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE, encoding)
+				assert.Equal(t, input, stored)
+			}
+			decoded, err := DecompressExact(stored, encoding, size, 4<<20)
+			require.NoError(t, err)
+			assert.Equal(t, input, decoded)
+		})
+	}
+}
+
+func TestDecompressExactRejectsBadLengthAndTrailingData(t *testing.T) {
+	t.Parallel()
+	input := bytes.Repeat([]byte("content"), 256)
+	compressed, zstd := Compress(input)
+	for _, tc := range []struct {
+		label         string
+		data          []byte
+		compression   leapmuxv1.ContentCompression
+		size, maximum int
+	}{
+		{"long output", compressed, zstd, len(input) - 1, len(input)},
+		{"short output", compressed, zstd, len(input) + 1, len(input) + 1},
+		{"negative size", compressed, zstd, -1, len(input)},
+		{"exceeds maximum", compressed, zstd, len(input), len(input) - 1},
+		{"truncated frame", compressed[:len(compressed)-1], zstd, len(input), len(input)},
+		{"corrupt trailer", append(bytes.Clone(compressed), 1, 2, 3), zstd, len(input), len(input)},
+		{"raw mismatch", input, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE, len(input) - 1, len(input)},
+		{"unknown", input, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_UNSPECIFIED, len(input), len(input)},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			decoded, err := DecompressExact(tc.data, tc.compression, tc.size, tc.maximum)
+			require.Error(t, err)
+			assert.Nil(t, decoded)
+		})
+	}
+}

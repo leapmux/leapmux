@@ -357,6 +357,7 @@ export function createLauncherFixtureProject(policy: FixturePolicy = {}): string
   writeFileSync(join(frontend, 'playwright.config.mjs'), String.raw`
 import { join } from 'node:path'
 import process from 'node:process'
+const engine = process.env.LEAPMUX_E2E_ARTIFACT_ENGINE;
 export default {
   testDir: './tests',
   testMatch: '**/*.spec.ts',
@@ -366,8 +367,9 @@ export default {
   retries: 0,
   timeout: 10_000,
   use: ${policy.browserTrace
-    ? `{ browserName: 'chromium', headless: true, trace: 'retain-on-failure' }`
+    ? `{ browserName: engine ?? 'chromium', headless: true, trace: 'retain-on-failure' }`
     : '{}'},
+  ...(engine ? { projects: [{ name: 'artifact-' + engine }] } : {}),
   outputDir: join(process.env.LEAPMUX_E2E_OUTPUT_FILE_DIR ?? process.cwd(), 'test-results'),
 };
 `)

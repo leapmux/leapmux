@@ -39,6 +39,14 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "ContentCompression"
+          - column: "artifact_snapshots.kind"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "ArtifactKind"
+          - column: "artifact_snapshots.content_compression"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "ContentCompression"
           - column: "worktree_tabs.tab_type"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"

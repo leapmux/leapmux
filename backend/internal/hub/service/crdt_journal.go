@@ -487,7 +487,14 @@ func (j *crdtJournal) CommitBatch(ctx context.Context, c crdt.CommitBatch) error
 				c.Batch.GetBatchId(), i, id, crdt.CanonicalClockID)
 		}
 	}
+	viewers, err := j.prepareArtifactViewerWrites(ctx, owner, c)
+	if err != nil {
+		return err
+	}
 	return j.store.RunInTransaction(ctx, func(tx store.Store) error {
+		if err := viewers.apply(ctx, tx, owner); err != nil {
+			return err
+		}
 		opCount := int64(len(ops))
 		first := ops[0].GetCanonicalHlc()
 		if err := tx.UserOpBatches().Insert(ctx, store.InsertUserOpBatchParams{

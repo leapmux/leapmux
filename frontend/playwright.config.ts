@@ -70,5 +70,23 @@ export default defineConfig({
       expect: { timeout: 30_000 },
       use: { ...devices['Desktop Chrome'], actionTimeout: 15_000 },
     },
+    ...(process.env.LEAPMUX_ARTIFACT_ENGINES === '1'
+      ? [
+          {
+            name: 'artifact-firefox',
+            testMatch: '**/239-artifact-html-preview.spec.ts',
+            timeout: 120_000,
+            expect: { timeout: 30_000 },
+            use: { ...devices['Desktop Firefox'], permissions: [], actionTimeout: 15_000 },
+          },
+          {
+            name: 'artifact-webkit',
+            testMatch: '**/239-artifact-html-preview.spec.ts',
+            timeout: 120_000,
+            expect: { timeout: 30_000 },
+            use: { ...devices['Desktop Safari'], permissions: [], actionTimeout: 15_000 },
+          },
+        ]
+      : []),
   ],
 })

@@ -38,7 +38,7 @@ func subscribeReady(
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = bus.SnapshotAndSubscribe(ctx, userid.MustNew(owner),
+		_ = bus.SnapshotAndSubscribe(ctx, userid.MustNew(owner), nil,
 			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil
@@ -213,7 +213,7 @@ func TestPrivateEventsBus_StopClosesSubscribers(t *testing.T) {
 	registered := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
-		_ = bus.SnapshotAndSubscribe(context.Background(), userid.MustNew("user-1"),
+		_ = bus.SnapshotAndSubscribe(context.Background(), userid.MustNew("user-1"), nil,
 			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil
@@ -408,7 +408,7 @@ func TestPrivateEventsBus_StopRacesSubscribeAndPublish(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_ = bus.SnapshotAndSubscribe(ctx, owner, nil, func(*leapmuxv1.WorkerPrivateEvent) error { return nil })
+			_ = bus.SnapshotAndSubscribe(ctx, owner, nil, nil, func(*leapmuxv1.WorkerPrivateEvent) error { return nil })
 		}()
 		wg.Add(1)
 		go func() {
@@ -436,7 +436,7 @@ func TestPrivateEventsBus_StopRacesSubscribeAndPublish(t *testing.T) {
 	// nothing closes a subscriber channel any more, so `done` is the only
 	// signal that can end those goroutines, and wg.Wait() above returning at
 	// all is the assertion. A post-Stop subscribe must refuse immediately.
-	require.NoError(t, bus.SnapshotAndSubscribe(ctx, owner, nil, func(*leapmuxv1.WorkerPrivateEvent) error {
+	require.NoError(t, bus.SnapshotAndSubscribe(ctx, owner, nil, nil, func(*leapmuxv1.WorkerPrivateEvent) error {
 		t.Error("a subscriber registered after Stop must never receive an event")
 		return nil
 	}))
@@ -457,7 +457,7 @@ func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = bus.SnapshotAndSubscribe(ctx, alice,
+		_ = bus.SnapshotAndSubscribe(ctx, alice, nil,
 			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(ready)
 				return nil
@@ -481,7 +481,7 @@ func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
 	done2 := make(chan struct{})
 	go func() {
 		defer close(done2)
-		_ = bus.SnapshotAndSubscribe(ctx2, alice,
+		_ = bus.SnapshotAndSubscribe(ctx2, alice, nil,
 			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(ready2)
 				return nil

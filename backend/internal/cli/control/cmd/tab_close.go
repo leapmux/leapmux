@@ -180,7 +180,9 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 	tabRefsFor := func(items []indexedTarget) []crdt.TabRef {
 		refs := make([]crdt.TabRef, 0, len(items))
 		for _, item := range items {
-			refs = append(refs, crdt.TabRef{TabType: item.tab.Type, TabID: item.tab.ID})
+			if item.tab.Type != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+				refs = append(refs, crdt.TabRef{TabType: item.tab.Type, TabID: item.tab.ID})
+			}
 		}
 		return refs
 	}
@@ -331,6 +333,12 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 // body, where a variable outside the body would allow a call after the close.
 func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTarget, wt tabCloseWorktree, allowBusy bool) (*tabCloseResult, error) {
 	tt := got.Type
+	if tt == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		if err := cc.submitOps(closeBatchOps(cc.bs, tt, got.ID, nil)); err != nil {
+			return nil, err
+		}
+		return &tabCloseResult{ID: got.ID, Type: resolve.TabTypeWireName(tt), Status: "closed", Tombstoned: true}, nil
+	}
 	callWorker := func(method string, in, out proto.Message) error {
 		return w.Call(ctx, method, in, out)
 	}
@@ -715,7 +723,7 @@ func subagentTombstoneOps(bs *CRDTBootstrap, subagentIDs []string) []*leapmuxv1.
 // response (including descendant subagents, worktree removal outcome, and any
 // structured partial failure).
 func dispatchWorkerClose(call workerCaller, workerID, tabID string, tt leapmuxv1.TabType, action leapmuxv1.WorktreeAction) (*leapmuxv1.CloseTabResponse, error) {
-	if workerID == "" {
+	if workerID == "" || tt == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
 		return nil, nil
 	}
 	// One RPC for every tab type. A FILE or IMAGE tab DOES have a worker-side

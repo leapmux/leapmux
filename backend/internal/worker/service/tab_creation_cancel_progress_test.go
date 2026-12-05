@@ -148,8 +148,8 @@ func TestCreationCancellation_UsesConfiguredPayloadEvents(t *testing.T) {
 			t.Cleanup(bus.Stop)
 			configuredEvents := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
 			otherEvents := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
-			bus.subscribers["user-1"] = map[string]chan *leapmuxv1.WorkerPrivateEvent{"test": configuredEvents}
-			svc.PrivateEvents.subscribers["user-1"] = map[string]chan *leapmuxv1.WorkerPrivateEvent{"test": otherEvents}
+			bus.subscribers["user-1"] = map[string]*privateEventSubscriber{"test": {events: configuredEvents}}
+			svc.PrivateEvents.subscribers["user-1"] = map[string]*privateEventSubscriber{"test": {events: otherEvents}}
 			if configured {
 				svc.TabPayloads.events = bus
 			} else {

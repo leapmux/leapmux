@@ -15,6 +15,8 @@ import {
   chartNotice,
   chartSeriesLine,
   chartTable,
+  linkedChart,
+  selectedChartCategory,
   SERIES_COLORS,
 } from './chartResult.css'
 
@@ -240,7 +242,7 @@ function ChartLegend(props: { source: ChartResult }): JSX.Element {
         <For each={props.source.series}>
           {(series, index) => (
             <Show when={series.label}>
-              <span class={chartLegendEntry}>
+              <span class={chartLegendEntry} data-artifact-element={series.label}>
                 <span
                   class={chartLegendSwatch}
                   style={{
@@ -263,7 +265,12 @@ function ChartLegend(props: { source: ChartResult }): JSX.Element {
  * One plane serves all five, because they differ only in what they put at each
  * coordinate: a rectangle, a vertex, a filled polygon or a dot.
  */
-function CartesianChart(props: { source: ChartResult }): JSX.Element {
+interface ChartCategorySelection {
+  selectedIndex: number | undefined
+  select: (index: number) => void
+}
+
+function CartesianChart(props: { source: ChartResult, selection?: ChartCategorySelection | undefined }): JSX.Element {
   // MEMOS, not plain functions. Every mark reads several of these, and a `<rect>`
   // read `valueRange` six times, `categories` three times and `barSeries` four times
   // -- each one a full walk of the chart. The cost was the point count times the
@@ -293,9 +300,80 @@ function CartesianChart(props: { source: ChartResult }): JSX.Element {
   const barWidth = createMemo(() => (PLOT.w / categories()) * 0.7 / Math.max(barSeries().length, 1))
   // How many category names the axis draws, thinned so they never overlap.
   const labelStep = createMemo(() => Math.ceil(props.source.labels.length / 8) || 1)
+  const categoryWidth = () => PLOT.w / categories()
+  const selected = () => props.selection?.selectedIndex
+  const accessibleTitle = () => {
+    const title = props.source.title || 'Chart'
+    if (!props.selection)
+      return title
+    const index = selected()
+    return index === undefined
+      ? `${title}. Use the arrow keys to select a data row.`
+      : `${title}. Selected ${props.source.labels[index] ?? `row ${index + 1}`}.`
+  }
+  function selectFromPointer(event: MouseEvent & { currentTarget: SVGSVGElement }) {
+    const selection = props.selection
+    const chart = event.currentTarget
+    const transform = chart.getScreenCTM()
+    if (selection === undefined || transform === null)
+      return
+    const point = chart.createSVGPoint()
+    point.x = event.clientX
+    point.y = event.clientY
+    const local = point.matrixTransform(transform.inverse())
+    const index = Math.floor((local.x - PAD.left) / categoryWidth())
+    if (index >= 0 && index < categories() && local.y >= PAD.top && local.y <= PAD.top + PLOT.h)
+      selection.select(index)
+  }
+  function selectFromKeyboard(event: KeyboardEvent) {
+    const selection = props.selection
+    if (selection === undefined)
+      return
+    const current = selection.selectedIndex
+    const last = categories() - 1
+    let next: number
+    switch (event.key) {
+      case 'Home':
+        next = 0
+        break
+      case 'End':
+        next = last
+        break
+      case 'ArrowLeft':
+        next = Math.max(0, (current ?? 0) - 1)
+        break
+      case 'ArrowRight':
+        next = Math.min(last, (current ?? -1) + 1)
+        break
+      case 'Enter':
+      case ' ':
+        next = current ?? 0
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    selection.select(next)
+  }
 
   return (
-    <svg class={chartCanvas} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={props.source.title || 'Chart'}>
+    <svg
+      class={chartCanvas}
+      classList={{ [linkedChart]: props.selection !== undefined }}
+      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+      role={props.selection === undefined
+        ? 'img'
+        : 'group'}
+      tabindex={props.selection === undefined
+        ? undefined
+        : 0}
+      aria-label={accessibleTitle()}
+      onClick={selectFromPointer}
+      onKeyDown={selectFromKeyboard}
+    >
+      <Show when={selected() !== undefined && selected()! < categories()}>
+        <rect class={selectedChartCategory} x={PAD.left + selected()! * categoryWidth()} y={PAD.top} width={categoryWidth()} height={PLOT.h} aria-hidden="true" />
+      </Show>
       {/* The baseline sits at zero when the data crosses it, and at the floor otherwise. */}
       <line class={chartAxisLine} x1={PAD.left} y1={y(Math.max(range().min, 0))} x2={WIDTH - PAD.right} y2={y(Math.max(range().min, 0))} />
       <line class={chartAxisLine} x1={PAD.left} y1={PAD.top} x2={PAD.left} y2={PAD.top + PLOT.h} />
@@ -502,7 +580,7 @@ function ChartTable(props: { source: ChartResult }): JSX.Element {
  * the table rather than to the configuration itself: a reader who asked for a chart
  * is owed the numbers, not the JSON that would have produced one.
  */
-export function ChartResultBody(props: { source: ChartResult }): JSX.Element {
+export function ChartResultBody(props: { source: ChartResult, selection?: ChartCategorySelection | undefined }): JSX.Element {
   return (
     <div class={chartBody}>
       <Show when={props.source.title}>{title => <div class={chartHeading}>{title()}</div>}</Show>
@@ -524,7 +602,7 @@ export function ChartResultBody(props: { source: ChartResult }): JSX.Element {
           fallback={<div class={chartNotice.plain}>The chart carries no data.</div>}
         >
           <Show when={CARTESIAN.has(props.source.shape)}>
-            <CartesianChart source={props.source} />
+            <CartesianChart source={props.source} selection={props.selection} />
           </Show>
           <Show when={CIRCULAR.has(props.source.shape)}>
             <CircularChart source={props.source} />

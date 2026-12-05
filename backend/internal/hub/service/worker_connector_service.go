@@ -1075,7 +1075,7 @@ func (s *WorkerConnectorService) handleWorkspaceTabsSync(ctx context.Context, co
 		return errors.New("worker sent an empty incomplete inventory segment")
 	}
 	for _, tab := range report.GetTabs() {
-		if tab == nil || tab.GetTabId() == "" || tab.GetTabType() < leapmuxv1.TabType_TAB_TYPE_AGENT || tab.GetTabType() > leapmuxv1.TabType_TAB_TYPE_IMAGE {
+		if _, known := leapmuxv1.TabType_name[int32(tab.GetTabType())]; tab == nil || tab.GetTabId() == "" || !known || tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
 			return errors.New("worker sent an invalid inventory entry")
 		}
 	}

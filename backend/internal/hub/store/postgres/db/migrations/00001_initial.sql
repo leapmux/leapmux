@@ -353,7 +353,7 @@ CREATE TABLE workspace_tab_owned (
     user_id      TEXT COLLATE "C" NOT NULL,
     workspace_id TEXT COLLATE "C" NOT NULL,
     -- A TabType ordinal.
-    tab_type     INTEGER NOT NULL CHECK (tab_type BETWEEN 1 AND 4),
+    tab_type     INTEGER NOT NULL CHECK (tab_type BETWEEN 1 AND 5),
     tab_id       TEXT COLLATE "C" NOT NULL,
     worker_id    TEXT COLLATE "C" NOT NULL,
     tile_id      TEXT COLLATE "C" NOT NULL,
@@ -697,7 +697,19 @@ CREATE TABLE worker_tab_publications (
 
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
 
+CREATE TABLE artifact_viewer_lifetimes (
+    user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    tab_id TEXT COLLATE "C" NOT NULL,
+    worker_id TEXT COLLATE "C" NOT NULL,
+    workspace_id TEXT COLLATE "C" NOT NULL,
+    revoked BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (user_id, tab_id)
+);
+
+CREATE INDEX idx_artifact_viewer_lifetimes_workspace ON artifact_viewer_lifetimes(user_id, workspace_id);
+
 -- +goose Down
+DROP TABLE IF EXISTS artifact_viewer_lifetimes;
 DROP TABLE IF EXISTS worker_tab_publications;
 DROP TABLE IF EXISTS oauth_authorization_codes;
 DROP TABLE IF EXISTS delegation_tokens;

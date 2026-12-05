@@ -76,6 +76,7 @@ WHERE agent_id = sqlc.arg(agent_id)
 -- name: CloneAgentMessagesForResume :execrows
 INSERT INTO messages (
   id, agent_id, seq, agent_session_id, source, content,
+  artifact_original_message_id, artifact_original_agent_id,
   content_compression, supplemental_content,
   supplemental_content_compression, supplemental_revision, idempotency_key,
   depth, span_id, parent_span_id, span_type, span_lines, span_color,
@@ -85,6 +86,8 @@ SELECT
   CAST(sqlc.arg(target_agent_id) AS TEXT) || ':' || CAST(m.seq AS TEXT),
   CAST(sqlc.arg(target_agent_id) AS TEXT),
   m.seq, m.agent_session_id, m.source, m.content,
+  COALESCE(NULLIF(m.artifact_original_message_id, ''), m.id),
+  COALESCE(NULLIF(m.artifact_original_agent_id, ''), m.agent_id),
   m.content_compression, m.supplemental_content,
   m.supplemental_content_compression, m.supplemental_revision,
   m.idempotency_key, m.depth, m.span_id, m.parent_span_id,

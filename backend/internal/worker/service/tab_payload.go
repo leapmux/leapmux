@@ -18,16 +18,12 @@ import (
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
-// TabPayloadStore is the worker-local store of (user_id, tab_id) → TabPayload:
-// everything a FILE or IMAGE tab needs to resolve what it shows. The hub never
-// sees these rows; clients fetch them via WatchWorkerPrivateEvents (which
-// carries them over the existing E2EE channel) or one-shot GetTabPayload.
+// TabPayloadStore keeps the private display data for FILE, IMAGE, and ARTIFACT
+// tabs under (user_id, tab_id). Clients receive the payload through
+// WatchWorkerPrivateEvents or GetTabPayload on the Worker E2EE channel.
 //
-// One store for both kinds. A file path and an image's message reference are
-// the same class of secret, and they are written, replayed, read and deleted at
-// exactly the same points in a tab's life. The kind-specific parts are the
-// payload oneof and the directory the worktree link follows; everything else
-// here is shared, and a second store would have to restate all of it.
+// FILE and IMAGE payloads derive a worktree directory. ARTIFACT uses the
+// same payload storage and keeps its saved revision through a separate reference.
 type TabPayloadStore struct {
 	q         *db.Queries
 	events    *PrivateEventsBus
@@ -58,6 +54,9 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 	if err != nil {
 		return fmt.Errorf("register tab payload: %w: %w", ErrInvalidTabPayload, err)
 	}
+	if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		return fmt.Errorf("artifact viewers require transactional creation: %w", ErrInvalidTabPayload)
+	}
 	stored := proto.Clone(p.Payload).(*leapmuxv1.TabPayload)
 	workingDir, err := resolveTabPayloadWorkingDir(stored)
 	if err != nil {
@@ -74,13 +73,21 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 		return fmt.Errorf("marshal tab payload: %w", err)
 	}
 	if err := s.q.UpsertWorkerTabPayload(ctx, db.UpsertWorkerTabPayloadParams{
-		UserID:     owner.String(),
-		TabID:      p.TabID,
-		TabType:    int64(tabType),
-		Payload:    blob,
-		WorkingDir: workingDir,
+		UserID:          owner.String(),
+		TabID:           p.TabID,
+		TabType:         int64(tabType),
+		Payload:         blob,
+		WorkingDir:      workingDir,
+		ArtifactTabType: int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
 	}); err != nil {
 		return fmt.Errorf("upsert worker_tab_payload: %w", err)
+	}
+	actual, err := s.TabTypeOf(ctx, owner.String(), p.TabID)
+	if err != nil {
+		return err
+	}
+	if actual == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		return fmt.Errorf("the tab ID belongs to an artifact viewer: %w", ErrInvalidTabPayload)
 	}
 	// Link the tab to its worktree (if any) BEFORE publishing the
 	// TabPayloadRegistered event: consumers that react to the event
@@ -148,6 +155,14 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 			return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, fmt.Errorf("image index must not be negative, got %d", kind.Image.GetImageIndex())
 		}
 		return leapmuxv1.TabType_TAB_TYPE_IMAGE, nil
+	case *leapmuxv1.TabPayload_Artifact:
+		ref := kind.Artifact.GetRef()
+		source := kind.Artifact.GetSource()
+		if ref.GetArtifactId() == "" || ref.GetRevisionId() == "" ||
+			(source.GetMessageId() == "" && source.GetTabId() == "") {
+			return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, errors.New("artifact viewer requires a revision and an authorized source")
+		}
+		return leapmuxv1.TabType_TAB_TYPE_ARTIFACT, nil
 	default:
 		return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, errors.New("payload specifies no tab kind")
 	}
@@ -164,6 +179,9 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 // in, so it ref-counts that, which is what keeps the last-tab-close prompt from
 // offering to delete a worktree that still has a visible tab on it.
 func tabPayloadLinkDir(payload *leapmuxv1.TabPayload) string {
+	if payload.GetArtifact() != nil {
+		return ""
+	}
 	if file := payload.GetFile(); file != nil {
 		return filepath.Dir(file.GetFilePath())
 	}
@@ -199,6 +217,9 @@ func tabPayloadLinkDir(payload *leapmuxv1.TabPayload) string {
 // resolved before this normalizer took an explicit one, so a `~/proj` still
 // expands exactly as it did.
 func resolveTabPayloadWorkingDir(payload *leapmuxv1.TabPayload) (string, error) {
+	if payload.GetArtifact() != nil {
+		return "", nil
+	}
 	raw := payload.GetWorkingDir()
 	fallback := ""
 	if file := payload.GetFile(); file != nil {
@@ -361,22 +382,22 @@ func decodeTabPayload(blob []byte) (*leapmuxv1.TabPayload, error) {
 // for the same reason as Get -- and here the stakes are higher, since the bound
 // predicate drives a DELETE.
 func (s *TabPayloadStore) RevokeRow(ctx context.Context, userID, tabID string) error {
-	revoked, err := revokeTabPayloadRow(ctx, s.q, userID, tabID)
+	kind, err := revokeTabPayloadRow(ctx, s.q, userID, tabID, false)
 	if err != nil {
 		return err
 	}
-	if !revoked {
+	if kind == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
 		return ErrTabPayloadNotFound
 	}
-	s.publishRevoked(userID, tabID)
+	s.publishRevoked(userID, tabID, kind)
 	return nil
 }
 
 // publishRevoked runs only after the deletion commits through this store.
-func (s *TabPayloadStore) publishRevoked(userID, tabID string) {
+func (s *TabPayloadStore) publishRevoked(userID, tabID string, kind leapmuxv1.TabType) {
 	if s.events != nil {
 		if owner, ok := userid.New(userID); ok {
-			s.events.PublishTabPayloadRevoked(owner, tabID)
+			s.events.PublishTabPayloadRevoked(owner, tabID, kind)
 		}
 	}
 }
@@ -388,8 +409,7 @@ func (s *TabPayloadStore) publishRevoked(userID, tabID string) {
 // The owner is the whole predicate, and it is bound in SQL rather than filtered
 // in Go: every sibling (Get / RevokeRow, the worktree_tabs deletes, and
 // OrphanReconciler.reconcileTabPayloads) binds it, because the
-// (user_id, tab_id) key exists precisely for it -- a FILE or IMAGE tab id is
-// unique only within a user (see the worker_tab_payloads / worktree_tabs DDL).
+// (user_id, tab_id) key makes a payload tab ID unique within one user.
 func (s *TabPayloadStore) SnapshotForOwner(ctx context.Context, owner userid.UserID) ([]*leapmuxv1.WorkerPrivateEvent, error) {
 	ownerID, ok := userid.OwnerFilter(owner)
 	if !ok {

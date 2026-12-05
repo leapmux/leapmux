@@ -1,0 +1,153 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "leapmux/v1/access.proto";
+
+service WorkerArtifactService {
+  option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+  rpc PublishArtifact(PublishArtifactRequest) returns (ArtifactPublication) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  rpc DiscoverArtifacts(DiscoverArtifactsRequest) returns (DiscoverArtifactsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  rpc StageArtifactDiscovery(StageArtifactDiscoveryRequest) returns (ArtifactDiscoveryProgress) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  rpc GetArtifact(GetArtifactRequest) returns (GetArtifactResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc ListArtifactRevisions(ListArtifactRevisionsRequest) returns (ListArtifactRevisionsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc LinkArtifactRevision(LinkArtifactRevisionRequest) returns (ArtifactRevision) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+}
+
+enum ArtifactKind {
+  ARTIFACT_KIND_UNSPECIFIED = 0;
+  ARTIFACT_KIND_REPORT = 1;
+  ARTIFACT_KIND_HTML = 2;
+  ARTIFACT_KIND_MERMAID = 3;
+  ARTIFACT_KIND_CAROUSEL = 4;
+  ARTIFACT_KIND_TABLE = 5;
+  ARTIFACT_KIND_CHART = 6;
+  ARTIFACT_KIND_IMAGE = 7;
+  ARTIFACT_KIND_BINARY = 8;
+  ARTIFACT_KIND_CSV = 9;
+  ARTIFACT_KIND_TSV = 10;
+}
+
+message ArtifactRef { string artifact_id = 1; string revision_id = 2; }
+message ArtifactSource {
+  oneof reference { string message_id = 1; string tab_id = 2; }
+}
+message ArtifactAddress { ArtifactRef ref = 1; ArtifactSource source = 2; }
+message ArtifactRevision {
+  ArtifactAddress address = 1;
+  uint64 ordinal = 2;
+  ArtifactKind kind = 3;
+  uint32 schema_version = 4;
+  string title = 5;
+  string summary = 6;
+  bytes sha256 = 7;
+  string created_at = 8;
+  string derived_from_revision_id = 9;
+  string origin_agent_id = 10;
+  string origin_message_id = 11;
+  string media_type = 12;
+  string file_name = 13;
+  uint64 source_size = 14;
+  int64 origin_message_seq = 15;
+}
+message PublishArtifactRequest {
+  string request_id = 1;
+  ArtifactKind kind = 2;
+  string title = 3;
+  string summary = 4;
+  bytes source = 5;
+  ArtifactAddress base = 6;
+  string media_type = 7;
+  string file_name = 8;
+}
+message ArtifactPublication { ArtifactRevision revision = 1; int64 message_seq = 2; }
+message DiscoveredArtifact {
+  string block_locator = 1;
+  ArtifactKind kind = 2;
+  string title = 3;
+  bytes source = 4;
+  string media_type = 5;
+  string file_name = 6;
+}
+message ArtifactDiscoveryBatch {
+  string message_id = 1;
+  bytes message_sha256 = 2;
+  repeated DiscoveredArtifact blocks = 3;
+}
+message DiscoverArtifactsRequest {
+  oneof input {
+    ArtifactDiscoveryBatch batch = 1;
+    string staged_transfer_id = 2;
+  }
+}
+message StartArtifactDiscovery {
+  string message_id = 1;
+  uint64 size = 2;
+  bytes sha256 = 3;
+}
+message AppendArtifactDiscovery {
+  string transfer_id = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+}
+message StageArtifactDiscoveryRequest {
+  oneof action {
+    StartArtifactDiscovery start = 1;
+    AppendArtifactDiscovery append = 2;
+    string cancel_transfer_id = 3;
+  }
+}
+message ArtifactDiscoveryProgress {
+  string transfer_id = 1;
+  uint64 received = 2;
+}
+message DiscoveredArtifactRevision {
+  string block_locator = 1;
+  oneof result {
+    ArtifactRevision revision = 2;
+    string diagnostic = 3;
+  }
+}
+message DiscoverArtifactsResponse { repeated DiscoveredArtifactRevision blocks = 1; }
+enum ArtifactRepresentation {
+  ARTIFACT_REPRESENTATION_UNSPECIFIED = 0;
+  ARTIFACT_REPRESENTATION_SOURCE = 1;
+  ARTIFACT_REPRESENTATION_DELIMITED_TABLE = 2;
+}
+message GetArtifactRequest {
+  ArtifactAddress address = 1;
+  ArtifactRepresentation representation = 2;
+  uint64 offset = 3;
+  uint32 limit = 4;
+}
+message GetArtifactResponse {
+  ArtifactRevision revision = 1;
+  uint64 total_size = 2;
+  bytes representation_sha256 = 3;
+  bytes chunk = 4;
+}
+message ListArtifactRevisionsRequest {
+  ArtifactAddress address = 1;
+  uint64 before_ordinal = 2;
+  uint32 limit = 3;
+}
+message ListArtifactRevisionsResponse {
+  repeated ArtifactRevision revisions = 1;
+  uint64 next_before_ordinal = 2;
+}
+message LinkArtifactRevisionRequest {
+  ArtifactAddress base = 1;
+  ArtifactRef candidate = 2;
+  string candidate_message_id = 3;
+}

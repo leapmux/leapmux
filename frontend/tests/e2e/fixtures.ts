@@ -264,7 +264,8 @@ export const test = base.extend<
     const metrics = viewport ?? DEFAULT_VIEWPORT
     // Touch and device metrics belong to the browser context.
     // A test that changes either requires a separate context.
-    const isolated = isMobile || hasTouch || (deviceScaleFactor ?? 1) !== 1
+    // The shared-page reset uses Chrome DevTools. Firefox and WebKit use a fresh context.
+    const isolated = browser.browserType().name() !== 'chromium' || isMobile || hasTouch || (deviceScaleFactor ?? 1) !== 1
       || ISOLATED_CONTEXT_SPECS.has(basename(testInfo.file))
       || ISOLATED_CONTEXT_SPECS.has(relative(import.meta.dirname, testInfo.file).replaceAll('\\', '/'))
     if (isolated) {

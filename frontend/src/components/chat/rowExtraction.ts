@@ -103,6 +103,8 @@ export function extractChatRow(
   const unsupported = (): ChatRowExtraction => ({ kind: 'unsupported', payload, completion })
 
   try {
+    if (category.kind === 'artifact_publication')
+      return row(category.artifact)
     // The Worker stores control responses in its own metadata.
     // Resolve them before parsing the provider frame, which can be unreadable.
     // The shared row model keeps this answer available to every reader.

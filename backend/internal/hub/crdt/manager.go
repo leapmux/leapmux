@@ -186,10 +186,11 @@ type SubmitInput struct {
 	// because CanUseWorker only asks "may this USER use this worker". That is
 	// the same cross-machine reach service.WorkerReachAuthorizer refuses one
 	// layer over.
-	WorkerScope     func(workerID string) bool
-	Internal        bool
-	publication     *PublicationReceipt
-	layoutLifecycle *LayoutLifecycleCommit
+	WorkerScope             func(workerID string) bool
+	CanCloseArtifactViewers bool
+	Internal                bool
+	publication             *PublicationReceipt
+	layoutLifecycle         *LayoutLifecycleCommit
 }
 
 // Manager owns one user's CRDT state and its journal, and coordinates
@@ -1298,6 +1299,9 @@ func (m *Manager) processBatch(ctx context.Context, in SubmitInput, batch *leapm
 		// contiguous within a batch, same physical and client).
 		return makeDedupHitResult(batch, dedupRow, m.state.GetCurrentEpoch()), nil
 	}
+	if op := rejectedArtifactViewerOp(m.state, in, batch); op != nil {
+		return rejectBatch(batch, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_FORBIDDEN_WORKSPACE, op.GetOpId()), nil
+	}
 
 	// 3. Assign canonical HLCs. One Tick per op so intra-batch LWW
 	//    outcomes remain well-defined; ops share physical_ms and have
@@ -1332,6 +1336,9 @@ func (m *Manager) processBatch(ctx context.Context, in SubmitInput, batch *leapm
 
 	// 11. Commit: journal + tab index + state advance, all in one tx.
 	if err := m.commit(ctx, in, batch, working, res); err != nil {
+		if errors.Is(err, ErrArtifactViewerDenied) {
+			return rejectBatch(batch, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_FORBIDDEN_WORKSPACE, ""), nil
+		}
 		// A commit failure is a transient store error (the journal DB write) --
 		// the batch already passed ValidateBatch, so the body-hash step inside
 		// commit cannot fail here in practice. Surface it as a retryable Submit
@@ -1588,6 +1595,8 @@ func (m *Manager) commit(ctx context.Context, in SubmitInput, batch *leapmuxv1.O
 		Publication:     in.publication,
 		LayoutFacts:     layoutFacts,
 		LayoutLifecycle: in.layoutLifecycle,
+		ArtifactCloses:  artifactViewerCloses(m.state, in, batch),
+		NewTabIDs:       newTabIDs(m.state, batch),
 	}); err != nil {
 		return fmt.Errorf("commit batch: %w", err)
 	}

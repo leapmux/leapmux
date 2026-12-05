@@ -1,5 +1,6 @@
 import type { ToolKindRenderer } from './renderer'
 import ChartColumn from 'lucide-solid/icons/chart-column'
+import { ArtifactOccurrence } from '~/components/artifacts/ArtifactOccurrence'
 import { chartCopyableText, ChartResultBody } from '../chartResult'
 
 export const chartRenderer: ToolKindRenderer<'chart'> = {
@@ -11,8 +12,12 @@ export const chartRenderer: ToolKindRenderer<'chart'> = {
     // label: the tail `renderer.ts` states for every kind.
     return call.result?.title ?? call.request.title ?? call.title ?? 'Chart'
   },
-  result(call) {
-    return <ChartResultBody source={call.result} />
+  result(call, view) {
+    return (
+      <ArtifactOccurrence context={view.context?.artifact} locator="chart:v1:0" measure={view.context?.premeasureMode}>
+        <ChartResultBody source={call.result} />
+      </ArtifactOccurrence>
+    )
   },
   resultMeta(call) {
     return {

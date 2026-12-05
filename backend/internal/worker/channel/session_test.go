@@ -3303,3 +3303,26 @@ func encryptInner(t *testing.T, session *noiseutil.Session, msg *leapmuxv1.Inner
 	require.NoError(t, err)
 	return channelwire.SealChannelMessage(session, channelID, correlationID, flags, plain)
 }
+
+func TestArtifactDiagnosticsStayOffTheDebugLog(t *testing.T) {
+	logs := testutil.CaptureDefaultLogger(t)
+	workerSession, clientSession := setupTestSessions(t)
+	collector := newCollectSender()
+	sender := &boundSender{
+		sender: &channelSender{
+			channelID: "test-ch", session: workerSession, sendFn: collector.send, maxReassembled: 1 << 20,
+		},
+		requestID: 981, method: leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+	}
+	const marker = "private-artifact-protojson-diagnostic"
+	require.NoError(t, sender.SendError(3, marker))
+	require.NoError(t, sender.SendResponse(channelwire.NewErrorResponse(5, marker)))
+	assert.NotContains(t, logs.String(), marker)
+	assert.Contains(t, logs.String(), "method="+sender.method)
+	// The caller receives the diagnostic even though debug logging omits it.
+	messages := collector.messages()
+	require.Len(t, messages, 2)
+	for _, msg := range messages {
+		assert.Equal(t, marker, decryptInnerResponse(t, clientSession, msg).GetError().GetMessage())
+	}
+}

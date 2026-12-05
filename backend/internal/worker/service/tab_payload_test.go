@@ -178,7 +178,7 @@ func TestTabPayload_RevokeRemovesAndEmits(t *testing.T) {
 	// nobody and the wait below reports an event the bus never had to send.
 	subscribed := make(chan struct{})
 	go func() {
-		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"),
+		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"), nil,
 			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(subscribed)
 				return nil
@@ -268,7 +268,7 @@ func TestTabPayload_SnapshotAndSubscribe_RaceFreeBootstrap(t *testing.T) {
 	// could instead beat the registration and be lost outright.
 	subscribed := make(chan struct{})
 	go func() {
-		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"),
+		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"), nil,
 			func(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(subscribed)
 				snap, err := store.SnapshotForOwner(subCtx, owner)

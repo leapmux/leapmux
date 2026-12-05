@@ -29,6 +29,7 @@ import (
 	"github.com/leapmux/leapmux/util/validate"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -118,6 +119,8 @@ func runBranchMutationCustom(parent context.Context, timeout time.Duration, send
 // errGitBlobNotFound reports that a spec names no blob: the path does not
 // exist at the ref, or it names a directory.
 var errGitBlobNotFound = errors.New("no file at the ref")
+var errGitBlobChanged = errors.New("the selected git file changed")
+var errGitBlobOffset = errors.New("offset exceeds the git file length")
 
 // gitBlob is the start of one blob, as readGitBlob reads it.
 type gitBlob struct {
@@ -125,6 +128,13 @@ type gitBlob struct {
 	content []byte
 	// totalSize is the size of the whole blob.
 	totalSize int64
+	oid       string
+}
+
+type gitBlobRange struct {
+	limit       int64
+	offset      int64
+	expectedOID string
 }
 
 // readGitBlob reads at most the first `limit` bytes of the blob that spec
@@ -139,23 +149,34 @@ type gitBlob struct {
 // goes to `git cat-file --batch`, because that command reads one name per line
 // and a path can hold a newline.
 func readGitBlob(ctx context.Context, repoRoot, spec string, limit int64) (gitBlob, error) {
-	oid, err := gitutil.Output(ctx, repoRoot, "rev-parse", "--verify", "--quiet", spec)
+	return readGitBlobRange(ctx, repoRoot, spec, gitBlobRange{limit: limit})
+}
+
+func readGitBlobRange(ctx context.Context, repoRoot, spec string, req gitBlobRange) (gitBlob, error) {
+	oid, err := gitutil.Output(ctx, repoRoot, "--no-replace-objects", "rev-parse", "--verify", "--quiet", spec)
 	if err != nil {
 		// `--verify --quiet` exits with 1, and prints nothing, for a name that
 		// resolves to no object. Every other failure is an error of the read.
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			if req.expectedOID != "" {
+				return gitBlob{}, errGitBlobChanged
+			}
 			return gitBlob{}, errGitBlobNotFound
 		}
 		return gitBlob{}, fmt.Errorf("resolve %s: %w", spec, err)
+	}
+	oid = strings.TrimSpace(oid)
+	if req.expectedOID != "" && req.expectedOID != oid {
+		return gitBlob{}, errGitBlobChanged
 	}
 
 	// Cancelling readCtx kills git, which may still be writing the rest of a
 	// blob that the read does not need.
 	readCtx, stopRead := context.WithCancel(ctx)
 	defer stopRead()
-	cmd := gitutil.NewGitCmd(readCtx, "-C", repoRoot, "cat-file", "--batch")
-	cmd.Stdin = strings.NewReader(strings.TrimSpace(oid) + "\n")
+	cmd := gitutil.NewGitCmd(readCtx, "-C", repoRoot, "--no-replace-objects", "cat-file", "--batch")
+	cmd.Stdin = strings.NewReader(oid + "\n")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = gitBlobWaitDelay
@@ -166,7 +187,7 @@ func readGitBlob(ctx context.Context, repoRoot, spec string, limit int64) (gitBl
 	if err := cmd.Start(); err != nil {
 		return gitBlob{}, fmt.Errorf("start git cat-file: %w", err)
 	}
-	blob, readErr := readBatchBlob(stdout, limit)
+	blob, readErr := readBatchBlobRange(stdout, req)
 	// The kill alone does not end every process that holds the pipes. On
 	// Windows, the git on PATH is a launcher that runs the real git as a child
 	// process, and the kill ends the launcher only. The real git keeps stderr
@@ -178,7 +199,7 @@ func readGitBlob(ctx context.Context, repoRoot, spec string, limit int64) (gitBl
 	// The kill above ends git with an error that says nothing about the bytes
 	// already read, so the result of Wait matters only when the read failed.
 	waitErr := cmd.Wait()
-	if readErr == nil || errors.Is(readErr, errGitBlobNotFound) {
+	if readErr == nil || errors.Is(readErr, errGitBlobNotFound) || errors.Is(readErr, errGitBlobOffset) || errors.Is(readErr, errGitBlobChanged) {
 		return blob, readErr
 	}
 	if msg := strings.TrimSpace(stderr.String()); msg != "" {
@@ -197,6 +218,10 @@ func readGitBlob(ctx context.Context, repoRoot, spec string, limit int64) (gitBl
 // size of the blob. It answers errGitBlobNotFound for an object that is missing
 // or that is not a blob, such as the tree of a directory.
 func readBatchBlob(r io.Reader, limit int64) (gitBlob, error) {
+	return readBatchBlobRange(r, gitBlobRange{limit: limit})
+}
+
+func readBatchBlobRange(r io.Reader, req gitBlobRange) (gitBlob, error) {
 	br := bufio.NewReader(r)
 	header, err := br.ReadString('\n')
 	if err != nil {
@@ -205,21 +230,39 @@ func readBatchBlob(r io.Reader, limit int64) (gitBlob, error) {
 	fields := strings.Fields(header)
 	switch {
 	case len(fields) == 2 && (fields[1] == "missing" || fields[1] == "ambiguous"):
+		if req.expectedOID != "" {
+			return gitBlob{}, errGitBlobChanged
+		}
 		return gitBlob{}, errGitBlobNotFound
 	case len(fields) != 3:
 		return gitBlob{}, fmt.Errorf("unexpected header of git cat-file: %q", strings.TrimSpace(header))
 	case fields[1] != "blob":
 		return gitBlob{}, errGitBlobNotFound
+	case req.expectedOID != "" && fields[0] != req.expectedOID:
+		return gitBlob{}, errGitBlobChanged
 	}
 	size, err := strconv.ParseInt(fields[2], 10, 64)
 	if err != nil || size < 0 {
 		return gitBlob{}, fmt.Errorf("unexpected size in the header of git cat-file: %q", fields[2])
 	}
-	content := make([]byte, min(size, max(limit, 0)))
-	if _, err := io.ReadFull(br, content); err != nil {
+	if req.offset < 0 || req.offset > size {
+		return gitBlob{}, errGitBlobOffset
+	}
+	blob := gitBlob{totalSize: size, oid: fields[0]}
+	count := min(size-req.offset, max(req.limit, 0))
+	if count == 0 {
+		return blob, nil
+	}
+	if req.offset > 0 {
+		if _, err := io.CopyN(io.Discard, br, req.offset); err != nil {
+			return gitBlob{}, fmt.Errorf("reach the offset of git cat-file: %w", err)
+		}
+	}
+	blob.content = make([]byte, count)
+	if _, err := io.ReadFull(br, blob.content); err != nil {
 		return gitBlob{}, fmt.Errorf("read the content of git cat-file: %w", err)
 	}
-	return gitBlob{content: content, totalSize: size}, nil
+	return blob, nil
 }
 
 // registerGitHandlers registers handlers for git operations on the local filesystem.
@@ -408,10 +451,10 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendInvalidArgument(sender, "limit must not be negative")
 			return
 		}
-		// A zero limit reads the default, as ReadFile does. readLimit caps
-		// every limit at what one response carries: the request has no offset,
-		// so a caller cannot ask again in smaller pieces for a response that
-		// the channel refused. total_size states where the limit cut the blob.
+		if r.GetOffset() < 0 || (r.GetOffset() > 0 && r.GetExpectedBlobOid() == "") {
+			sendInvalidArgument(sender, "offset must be nonnegative and a nonzero offset requires the selected blob ID")
+			return
+		}
 		limit := svc.readLimit(r.GetLimit(), sender)
 
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
@@ -453,24 +496,35 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		// A tree path in a git spec separates its parts with "/" only, while
 		// filepath.Rel separates them with "\" on Windows.
-		blob, err := readGitBlob(ctx, repoRoot, refStr+":"+filepath.ToSlash(relPath), limit)
+		blob, err := readGitBlobRange(ctx, repoRoot, refStr+":"+filepath.ToSlash(relPath), gitBlobRange{
+			limit: limit, offset: r.GetOffset(), expectedOID: r.GetExpectedBlobOid(),
+		})
+		if errors.Is(err, errGitBlobChanged) {
+			_ = sender.SendError(int32(codes.Aborted), errGitBlobChanged.Error())
+			return
+		}
+		if errors.Is(err, errGitBlobOffset) {
+			sendInvalidArgument(sender, errGitBlobOffset.Error())
+			return
+		}
 		if errors.Is(err, errGitBlobNotFound) {
-			sendProtoResponse(sender, &leapmuxv1.ReadGitFileResponse{
+			sendMetadataProtoResponse(sender, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileResponse{
 				Path:   absPath,
 				Exists: false,
 			})
 			return
 		}
 		if err != nil {
-			slog.Debug("read git file failed", "path", absPath, "ref", refStr, "error", err)
+			slog.Debug("read git file failed", "method", leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, "status", codes.Internal)
 			sendInternalError(sender, "failed to read the file from git")
 			return
 		}
-		sendProtoResponse(sender, &leapmuxv1.ReadGitFileResponse{
+		sendMetadataProtoResponse(sender, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileResponse{
 			Path:      absPath,
 			Content:   blob.content,
 			Exists:    true,
 			TotalSize: blob.totalSize,
+			BlobOid:   blob.oid,
 		})
 	})
 
@@ -2482,6 +2536,8 @@ func (svc *Service) readTabWorkingDir(ctx context.Context, tabType leapmuxv1.Tab
 			return "", fmt.Errorf("resolve tab payload working dir: %w", err)
 		}
 		return payload.GetWorkingDir(), nil
+	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		return "", errNoTabWorkingDir
 	default:
 		return "", errors.New("unsupported tab type")
 	}

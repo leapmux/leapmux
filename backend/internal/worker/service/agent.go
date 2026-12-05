@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -35,6 +36,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
 	"github.com/leapmux/leapmux/util/validate"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -1238,30 +1240,26 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 			defer release()
 			defer cancel()
-			_ = svc.PrivateEvents.SnapshotAndSubscribe(
+			err := svc.PrivateEvents.SnapshotAndSubscribe(
 				ctx,
 				caller.UserID,
+				func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
 				func(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					// Use the cancellable stream ctx, not bgCtx: a client cancel
 					// frame during a slow/large snapshot must retire the stream
 					// rather than wait for a SQLite lock, a wait with no
 					// practical limit (`sqlitedb.Open`).
-					return svc.privateEventsSnapshot(ctx, owner)
+					events := svc.privateEventsSnapshot(ctx, owner)
+					if isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ) {
+						events = append(events, &leapmuxv1.WorkerPrivateEvent{
+							Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady{
+								ArtifactRevisionSubscriptionReady: &leapmuxv1.ArtifactRevisionSubscriptionReady{},
+							},
+						})
+					}
+					return events
 				},
 				func(evt *leapmuxv1.WorkerPrivateEvent) error {
-					// Per-EVENT-KIND gates, mirroring the partition WatchEvents
-					// applies: this bus multiplexes agent and terminal tab
-					// renames beside the tab-payload events, and a rename's title
-					// is exactly what the agent:read / terminal:read scopes
-					// govern. An IMAGE payload states an agent id, a message seq
-					// and a title, so agent:read governs it too -- the stream's
-					// file:read floor admits the FILE payloads and nothing else.
-					// A caller granted file:read alone keeps the file-tab events
-					// and the renames of file tabs, and hears nothing about
-					// agents or terminals it holds no scope to read.
-					if !privateEventVisible(caller, evt) {
-						return nil
-					}
 					data, err := proto.Marshal(evt)
 					if err != nil {
 						return err
@@ -1269,6 +1267,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					return sender.SendStream(&leapmuxv1.InnerStreamMessage{Payload: data})
 				},
 			)
+			if errors.Is(err, errPrivateEventOverflow) {
+				_ = sender.SendStream(channelwire.NewStreamError(int32(codes.Unavailable), "private artifact state changed. Subscribe again"))
+			}
 		})
 
 	// RegisterTabPayload writes the (tab_id -> payload) registry row. The
@@ -5043,6 +5044,7 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 		LandmarkKind:                   agent.EffectiveLandmarkKind(workerdb.StorageEnumValue(m.LandmarkKind), workerdb.StorageEnumValue(m.Completion)),
 		AssembledKind:                  workerdb.StorageEnumValue(m.AssembledKind),
 		Completion:                     workerdb.StorageEnumValue(m.Completion),
+		ArtifactDiscoveryFingerprint:   storedArtifactFingerprint(*m),
 	}, projected, nil
 }
 
@@ -5061,7 +5063,7 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 // IMAGE payload reached a file:read-only caller in the first place.
 func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 	switch tabType {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		return leapmuxv1.Scope_SCOPE_AGENT_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		return leapmuxv1.Scope_SCOPE_TERMINAL_READ, true
@@ -5074,6 +5076,9 @@ func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 // callerReadsTabType reports whether this caller may learn the facts a tab of
 // this kind carries.
 func callerReadsTabType(caller channel.Caller, tabType leapmuxv1.TabType) bool {
+	if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !isDirectArtifactCaller(caller) {
+		return false
+	}
 	scope, governed := tabTypeReadScope(tabType)
 	return !governed || caller.Allows(scope)
 }
@@ -5105,7 +5110,7 @@ func callerReadsTabView(caller channel.Caller, tabType leapmuxv1.TabType) bool {
 // The bus sends one list to every subscriber of an owner, so the Worker hides
 // the whole list from a caller that cannot read all of it.
 //
-// A revocation carries a bare tab id and no payload, so every caller sees it.
+// A revocation of an artifact viewer carries the same scope as its payload.
 //
 // The switch has one case for each kind of the event oneof. A kind without a
 // case fails closed, and so does an event that states no kind: no caller sees
@@ -5125,6 +5130,9 @@ func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEven
 		}
 		return callerReadsTabType(caller, tabType)
 	case *leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked:
+		if event.TabPayloadRevoked.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+			return callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+		}
 		return true
 	case *leapmuxv1.WorkerPrivateEvent_QuakePanelCommand:
 		// TERMINAL alone, because that is all the event now spans: it gives a
@@ -5147,6 +5155,8 @@ func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEven
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 	case *leapmuxv1.WorkerPrivateEvent_SshHostsChanged:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
+	case *leapmuxv1.WorkerPrivateEvent_ArtifactRevisionsChanged, *leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady:
+		return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ)
 	default:
 		return false
 	}

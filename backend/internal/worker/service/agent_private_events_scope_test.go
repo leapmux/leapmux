@@ -198,6 +198,12 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 				{Id: "ssh-1", Config: &leapmuxv1.SshHostConfig{Target: "devbox"}},
 			}},
 		}},
+		"artifact_revisions_changed": {Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionsChanged{
+			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactId: "artifact-1"},
+		}},
+		"artifact_revision_subscription_ready": {Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady{
+			ArtifactRevisionSubscriptionReady: &leapmuxv1.ArtifactRevisionSubscriptionReady{},
+		}},
 	}
 	owner := userid.MustNew("u1")
 	callers := map[string]channel.Caller{
@@ -216,6 +222,7 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 			require.NotNil(t, set, "the fixture of %s states no kind", kind.Name())
 			require.Equal(t, kind.Name(), set.Name(), "the fixture of %s states another kind", kind.Name())
 			for name, caller := range callers {
+				caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
 				assert.Truef(t, privateEventVisible(caller, evt), "a caller with %s must see the %s kind", name, kind.Name())
 			}
 		})

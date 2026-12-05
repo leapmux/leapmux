@@ -658,6 +658,43 @@ describe('useTabCreation local completion', () => {
     expect(s.focusEditor).not.toHaveBeenCalled()
   })
 
+  it('activates an artifact when the source tile records its existing focus during publication', async () => {
+    const s = setup()
+    s.publisher.publish(TabType.AGENT, 'source-agent', { workerId: 'worker' })
+    const tileId = s.harness.rootTileId
+    s.selection.setActive(s.view.getAgentTab('source-agent')!)
+    expect(s.selection.activeTabForTile(tileId)?.id).toBe('source-agent')
+    expect(s.layoutStore.focusedTileIdFor('ws')).toBeNull()
+    const held = deferred<unknown>()
+    mockRegisterPayload.mockReturnValueOnce(held.promise)
+    const result = s.coordinator.registerPayload({
+      ...s.origin,
+      tileId,
+      request: {
+        payload: {
+          kind: {
+            case: 'artifact',
+            value: {
+              ref: { artifactId: 'diagram', revisionId: 'version-1' },
+              source: {
+                reference: { case: 'messageId', value: 'source-message' },
+              },
+            },
+          },
+        },
+      },
+    })
+    await settle()
+    const creation = sentCreation('file')
+    expect(s.metadata.get(creation.tabId)?.artifactAddress).toBeUndefined()
+    expect(s.metadata.get(creation.tabId)?.hydrated).not.toBe(true)
+    s.layoutStore.setFocusedTile(tileId, 'ws')
+    const publication = s.publisher.publish(TabType.ARTIFACT, creation.tabId, { workerId: 'worker' })
+    held.resolve({ publication })
+    await expect(result).resolves.toBe(true)
+    expect(s.selection.activeTabForTile(tileId)?.id).toBe(creation.tabId)
+  })
+
   it('does not recreate metadata or call completion after canonical close', async () => {
     const s = setup()
     const held = deferred<unknown>()

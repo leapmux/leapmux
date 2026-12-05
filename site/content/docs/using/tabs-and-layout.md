@@ -129,6 +129,8 @@ On **mobile** and narrow viewports, LeapMux switches to a single-column shell di
 
 ## Related chapters
 
+- [Interactive Artifacts](/docs/using/interactive-artifacts/) explains how **Open in tab** places a saved revision in the current tile.
+
 - [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/) — complete shortcut table and customization.
 - [Workspaces](/docs/using/workspaces/) — archiving, sidebar sections, and live sync across devices.
 - [Worktrees & Branches](/docs/using/worktrees-and-branches/) — the **Close last tab** dialog and branch management.

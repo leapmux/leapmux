@@ -106,4 +106,6 @@ Archived workspaces do not track or display read-position markers.
 
 ## Inspecting landmarks from the CLI
 
+To find the message behind a saved artifact, open its tab and select **Back to message**. See [Interactive Artifacts](/docs/using/interactive-artifacts/) for revision links and quoting a selection into Chat.
+
 You can query the same Worker-indexed landmark list from scripts or agent workflows with `leapmux agent landmarks`. See [Control Command Reference — Agents](/docs/reference/commands/agents/#leapmux-agent-landmarks) for all flags and JSON output fields.

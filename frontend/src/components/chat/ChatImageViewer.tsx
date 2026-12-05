@@ -4,8 +4,7 @@ import type { MessageContextResolver } from './messageContextResolver'
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, Switch } from 'solid-js'
 import { PanZoomImage } from '~/components/common/PanZoomImage'
 import * as styles from '~/components/fileviewer/FileViewer.css'
-import { base64ToUint8Array } from '~/lib/base64'
-import { imageRenderInfo, parseDataImageUrl } from '~/lib/imageBlocks'
+import { decodeImageBytes } from '~/lib/imageBlocks'
 import { resolveChatImage } from './chatImageResolve'
 
 /**
@@ -129,39 +128,4 @@ export function ChatImageViewer(props: {
       </Match>
     </Switch>
   )
-}
-
-/**
- * Turn a resolved source into bytes the blob URL can hold.
- *
- * Only inline base64 is decodable here. An image the agent gave as a URL was
- * never inlined in the transcript either -- the chat row shows it as a link for
- * the same anti-exfiltration reason -- so there is nothing local to open, and
- * such an image never becomes a tab (see the click handler in ImageResultView).
- *
- * It applies the SAME `imageRenderInfo` policy the transcript row applies, from
- * the same module, so the tab and the row can never disagree about which
- * pictures are displayable. The tab addresses its image by (agent, seq, index)
- * and re-resolves it at open time, so the source it decodes is not necessarily
- * the one the click validated: a same-seq message merge can move index N.
- * Without the check here a 40 MB payload, or a type the row refuses, would
- * reach a Blob that the
- * row beside it refuses to draw.
- */
-export function decodeImageBytes(source: { data?: string, url?: string, mimeType?: string }): { content: Uint8Array, mimeType: string } | null {
-  const info = imageRenderInfo(source)
-  if (!info.src)
-    return null
-  const inline = parseDataImageUrl(info.src)
-  if (!inline)
-    return null
-  try {
-    return {
-      content: base64ToUint8Array(inline.base64),
-      mimeType: inline.mimeType,
-    }
-  }
-  catch {
-    return null
-  }
 }

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "artifacts.schema.json",
+  "title": "Artifact resource limits",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "_readme",
+    "maxArtifactSourceBytes",
+    "maxArtifactMarkupBytes",
+    "maxArtifactRasterDimension",
+    "maxArtifactRasterPixels",
+    "maxArtifactBlocks",
+    "maxArtifactBatch",
+    "maxArtifactRows",
+    "maxArtifactDelimitedColumns",
+    "maxArtifactDelimitedCells",
+    "maxArtifactGraphNodes",
+    "maxArtifactGraphEdges",
+    "maxArtifactTimelineSteps",
+    "maxArtifactTitleChars",
+    "maxArtifactSummaryChars"
+  ],
+  "properties": {
+    "_readme": {
+      "type": "string",
+      "minLength": 1
+    },
+    "maxArtifactSourceBytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactMarkupBytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactRasterDimension": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactRasterPixels": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactBlocks": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactBatch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactRows": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactDelimitedColumns": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactDelimitedCells": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactGraphNodes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactGraphEdges": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactTimelineSteps": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactTitleChars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactSummaryChars": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}
