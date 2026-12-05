@@ -30,8 +30,8 @@ import {
   storageAccountId,
   updateKeyPinState,
 } from './browserStorage'
-import { encodeWorkerKeyBundle } from './workerKeyBundle'
 import { waitWithAbort } from './waitWithAbort'
+import { encodeWorkerKeyBundle } from './workerKeyBundle'
 
 export type KeyPinDecision = 'accept' | 'reject'
 
