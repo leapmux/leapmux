@@ -178,11 +178,10 @@ test.describe('Branch context menu', () => {
       // would scan again and see only the original provider.
       setProfilePath(initialBin)
 
-      const repoHeader = workspaceChildren(page, workspaceId)
-        .locator('[data-testid="tab-tree-repo-group"]:visible')
+      const branch = workspaceChildren(page, workspaceId)
+        .locator('[data-testid="tab-tree-branch-group"]:visible')
         .filter({ hasText: 'provider-menu-other-repo' })
         .first()
-      const branch = branchGroupRow(repoHeader.locator('xpath=following-sibling::*[1]'))
       const icons = page.locator('menu[popover]:visible [data-testid^="menu-new-agent-"]')
       const rowSizes = () => icons.evaluateAll((buttons) => {
         const rows = new Map<number, number>()
@@ -795,13 +794,14 @@ test.describe('Branch context menu', () => {
       PATH: workerPath,
     })
     mkdirSync(binDir)
-    // ListAgents asks for porcelain v2 with branch metadata. Branch inspection
-    // uses plain porcelain, so only a general agent list would block here.
+    // ListAgents asks for porcelain v2 with `--branch`. Reviewed worktree
+    // inspection asks for porcelain v2 with `-z`, so matching `--branch` blocks
+    // only the general agent list's Git status probe.
     writeFileSync(join(binDir, 'git'), [
       '#!/bin/sh',
       'hold_activity_probe() {',
       '  while [ "$1" = "-c" ]; do shift 2; done',
-      `  if [ "$1" = "-C" ] && [ "$3" = "status" ] && [ "$4" = "--porcelain=v2" ] && [ -f ${quotePosixShellArgument(heldCheckout)} ] && [ "$2" = "$(cat ${quotePosixShellArgument(heldCheckout)})" ]; then`,
+      `  if [ "$1" = "-C" ] && [ "$3" = "status" ] && [ "$4" = "--porcelain=v2" ] && [ "$5" = "--branch" ] && [ -f ${quotePosixShellArgument(heldCheckout)} ] && [ "$2" = "$(cat ${quotePosixShellArgument(heldCheckout)})" ]; then`,
       `    while [ ! -f ${quotePosixShellArgument(released)} ]; do sleep ${RELEASE_POLL_MS / 1000}; done`,
       '  fi',
       '}',

@@ -55,7 +55,7 @@ Worker's own CLI directly.
 
 ## How a command finds its object <!-- topic: targets -->
 
-Tabs open at the top level. Use `--child` inside a managed tab to attach to the calling tab, or `--parent id:<tab>` to choose a parent explicitly. The parent supplies the default workspace. LeapMux uses the calling or fork source tile in that workspace when available, then the parent's tile. `--top-level` excludes both child flags.
+Tabs open at the top level. Use `--child` inside a managed tab to attach to the calling tab, or `--parent id:<tab>` to choose a parent explicitly. Only `agent` and `terminal` tabs can be parents (viewers — `file`, `image`, and `artifact` — can be children, never parents). The parent supplies the default workspace. LeapMux uses the calling or fork source tile in that workspace when available, then the parent's tile. `--top-level` excludes both child flags.
 Attach an existing tab with `leapmux tab set-parent <tab> <parent>` or detach it with `--top-level`.
 Agent lineage targets follow execution history.
 A cascade close checks every affected tab across Workers and requires
@@ -142,6 +142,8 @@ Orient yourself and inspect the fleet:
 ```sh
 leapmux whoami
 leapmux tree
+leapmux tab list --attention
+leapmux tree --attention
 leapmux doctor
 ```
 

@@ -278,6 +278,12 @@ func publicationTombstoneNode(nodeID string) *leapmuxv1.CrdtOp {
 	return &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_TombstoneNode{TombstoneNode: &leapmuxv1.TombstoneNodeOp{NodeId: nodeID}}}
 }
 
+func firstLeafAgentPublication(workspaceID, tabID string) *leapmuxv1.TabPublication {
+	req := firstLeafPublication(workspaceID, tabID)
+	req.TabType = leapmuxv1.TabType_TAB_TYPE_AGENT
+	return req
+}
+
 func publicationSetParent(tab *leapmuxv1.TabIdent, parentID string) *leapmuxv1.CrdtOp {
 	return &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_SetTabRegister{SetTabRegister: &leapmuxv1.SetTabRegisterOp{
 		Tab: tab, Field: &leapmuxv1.SetTabRegisterOp_ParentTabId{ParentTabId: parentID},
@@ -289,11 +295,13 @@ func TestSubmitOpsOwnerSessionCanDetachChildrenOfLostWorker(t *testing.T) {
 	f := newPublicationLifecycleFixture(t)
 	ws := f.createPendingWorkspace(t)
 	f.failList.Store(false)
-	parentRequest := firstLeafPublication(ws, "lost-parent")
+	parentRequest := firstLeafAgentPublication(ws, "lost-parent")
 	parent := publishFixtureTab(t, f, f.workerToken, parentRequest)
 	leaf := publishFixtureTab(t, f, f.workerToken, firstLeafPublication(ws, "lost-leaf"))
 	otherWorker, otherToken := hubtestutil.CreateTestWorker(t, f.base, f.owner.String())
-	child := publishFixtureTab(t, f, otherToken, fixtureChildPublication(ws, "surviving-child", parent.GetTab().GetTabId()))
+	childReq := fixtureChildPublication(ws, "surviving-child", parent.GetTab().GetTabId())
+	childReq.TabType = leapmuxv1.TabType_TAB_TYPE_AGENT
+	child := publishFixtureTab(t, f, otherToken, childReq)
 	grandchild := publishFixtureTab(t, f, otherToken, fixtureChildPublication(ws, "surviving-grandchild", child.GetTab().GetTabId()))
 
 	layoutOnly := &leapmuxv1.OpBatch{BatchId: "lost-parent-recovery", Ops: []*leapmuxv1.CrdtOp{
@@ -362,14 +370,14 @@ func TestChildPublicationAndSubmitOpsApplyEndpointReach(t *testing.T) {
 	f := newPublicationLifecycleFixture(t)
 	ws := f.createPendingWorkspace(t)
 	f.failList.Store(false)
-	parent := publishFixtureTab(t, f, f.workerToken, firstLeafPublication(ws, "parent"))
+	parent := publishFixtureTab(t, f, f.workerToken, firstLeafAgentPublication(ws, "parent"))
 	otherWorker, otherToken := hubtestutil.CreateTestWorker(t, f.base, f.owner.String())
 	foreign := storetest.SeedUser(t, f.base, "foreign-minter-owner")
 	foreignWorker, foreignToken := hubtestutil.CreateTestWorker(t, f.base, foreign.ID)
 	foreignWorkspace, err := f.workspaces.CreateWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(foreign.ID)}),
 		&leapmuxv1.CreateWorkspaceRequest{Title: "Foreign parent workspace"})
 	require.NoError(t, err)
-	foreignParent := publishFixtureTab(t, f, foreignToken, firstLeafPublication(foreignWorkspace.GetWorkspaceId(), "foreign-parent"))
+	foreignParent := publishFixtureTab(t, f, foreignToken, firstLeafAgentPublication(foreignWorkspace.GetWorkspaceId(), "foreign-parent"))
 	ownCtx := publicationConnectorContext(t.Context(), otherToken)
 
 	for _, scenario := range []struct {
@@ -438,7 +446,7 @@ func TestSubmitOpsRefusesInvalidCloseGuardsWithoutEffects(t *testing.T) {
 	f := newPublicationLifecycleFixture(t)
 	ws := f.createPendingWorkspace(t)
 	f.failList.Store(false)
-	parent := publishFixtureTab(t, f, f.workerToken, firstLeafPublication(ws, "guard-parent"))
+	parent := publishFixtureTab(t, f, f.workerToken, firstLeafAgentPublication(ws, "guard-parent"))
 	child := publishFixtureTab(t, f, f.workerToken, fixtureChildPublication(ws, "guard-child", parent.GetTab().GetTabId()))
 	before := f.manager.Materialized(crdt.SubscriberFilter{})
 	plan := &leapmuxv1.TabClosePlan{
@@ -467,7 +475,7 @@ func TestSubmitOpsRefusesInvalidCloseGuardsWithoutEffects(t *testing.T) {
 		{label: "forged Workspace", mutate: func(batch *leapmuxv1.OpBatch) { batch.TabClosePlans[0].Root.WorkspaceId = "forged" }},
 		{label: "forged Worker", mutate: func(batch *leapmuxv1.OpBatch) { batch.TabClosePlans[0].Descendants[0].WorkerId = "forged" }},
 		{label: "forged type", mutate: func(batch *leapmuxv1.OpBatch) {
-			batch.TabClosePlans[0].Root.Tab.TabType = leapmuxv1.TabType_TAB_TYPE_AGENT
+			batch.TabClosePlans[0].Root.Tab.TabType = leapmuxv1.TabType_TAB_TYPE_TERMINAL
 		}},
 		{label: "overlapping roots", mutate: func(batch *leapmuxv1.OpBatch) {
 			batch.TabClosePlans = append(batch.TabClosePlans, &leapmuxv1.TabClosePlan{Root: batch.TabClosePlans[0].Descendants[0]})
@@ -727,7 +735,7 @@ func TestParentPlacementSurvivesReplayProjectionAndStructuralMove(t *testing.T) 
 	require.NoError(t, err)
 	right := created.GetWorkspaceId()
 
-	parent := publishFixtureTab(t, f, f.workerToken, firstLeafPublication(left, "layout-parent"))
+	parent := publishFixtureTab(t, f, f.workerToken, firstLeafAgentPublication(left, "layout-parent"))
 	_, otherWorkerToken := hubtestutil.CreateTestWorker(t, f.base, f.owner.String())
 	const windowID, tileID = "child-window", "child-tile"
 	createPublicationWindow(t, f, left, windowID, tileID)
@@ -793,8 +801,8 @@ func TestSubmitOpsConcurrentReparentAdmitsOnlyOneEdge(t *testing.T) {
 	f := newPublicationLifecycleFixture(t)
 	ws := f.createPendingWorkspace(t)
 	f.failList.Store(false)
-	a := publishFixtureTab(t, f, f.workerToken, firstLeafPublication(ws, "cycle-a"))
-	b := publishFixtureTab(t, f, f.workerToken, firstLeafPublication(ws, "cycle-b"))
+	a := publishFixtureTab(t, f, f.workerToken, firstLeafAgentPublication(ws, "cycle-a"))
+	b := publishFixtureTab(t, f, f.workerToken, firstLeafAgentPublication(ws, "cycle-b"))
 	var wg sync.WaitGroup
 	type submission struct {
 		result *leapmuxv1.SubmitOpsResponse

@@ -1505,3 +1505,54 @@ func TestTabSetParent_AttachesAndDetachesTheSameTab(t *testing.T) {
 	require.Equal(t, []string{parent, ""}, parents)
 	assert.Equal(t, "left", state.Tabs[child].GetTileId().GetValue())
 }
+
+func TestTabSetParentRejectsViewerParents(t *testing.T) {
+	child := fullTestID("term-child")
+	fileParent := fullTestID("file-parent")
+	imageParent := fullTestID("img-parent")
+	artifactParent := fullTestID("art-parent")
+
+	state := newStateBuilder().
+		workspace("ws-1", "root").
+		leafNode("root", "", "n").
+		tabOnWorker(child, "root", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabOnWorker(fileParent, "root", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
+		tabOnWorker(imageParent, "root", "worker-A", leapmuxv1.TabType_TAB_TYPE_IMAGE).
+		tabOnWorker(artifactParent, "root", "worker-A", leapmuxv1.TabType_TAB_TYPE_ARTIFACT).
+		st
+	for _, tabID := range []string{child, fileParent, imageParent, artifactParent} {
+		state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
+	}
+	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+	startSpawnIPC(t, hub, nil)
+
+	for _, viewerID := range []string{fileParent, imageParent, artifactParent} {
+		res := runControl(t, "tab", "set-parent", "id:"+child, "id:"+viewerID)
+		res.requireFailure(t, cli.CodeConflict)
+		assert.Contains(t, res.Stderr, "only agent and terminal tabs can be parents")
+	}
+}
+
+func TestTabListAttentionRejectsStateConflict(t *testing.T) {
+	res := runControl(t, "tab", "list", "--attention", "--state", "idle")
+	res.requireFailure(t, cli.CodeUsage)
+	assert.Contains(t, res.Stderr, "--attention conflicts with --state")
+}
+
+func TestTabAttentionReasonAndTierOrdering(t *testing.T) {
+	assert.Equal(t, "request", tabAttentionReason(tabDetail{State: "working"}, []string{"req-1"}))
+	assert.Equal(t, "request", tabAttentionReason(tabDetail{State: "waiting_for_user"}, nil))
+	assert.Equal(t, "error", tabAttentionReason(tabDetail{
+		State: "idle",
+		Agent: &leapmuxv1.AgentInfo{Status: leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED},
+	}, nil))
+	assert.Equal(t, "error", tabAttentionReason(tabDetail{
+		State:    "startup_failed",
+		Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED},
+	}, nil))
+	assert.Equal(t, "exited", tabAttentionReason(tabDetail{State: "exited"}, nil))
+	assert.Equal(t, "", tabAttentionReason(tabDetail{State: "idle"}, nil))
+	assert.Equal(t, "", tabAttentionReason(tabDetail{State: "working"}, nil))
+	assert.Less(t, attentionTier("request"), attentionTier("error"))
+	assert.Less(t, attentionTier("error"), attentionTier("exited"))
+}

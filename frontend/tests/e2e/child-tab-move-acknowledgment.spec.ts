@@ -198,7 +198,6 @@ moveTest('refuses sidebar reparent while the workspace is archived', async ({ pa
   ]))
   const moved = row(page, workspace, firstChild)
   const sibling = row(page, workspace, secondChild)
-  const topLevelZone = page.getByTestId('tab-top-level-drop')
   const dragOntoSibling = async (whileHeld: () => Promise<void>) => {
     await moved.scrollIntoViewIfNeeded()
     await sibling.scrollIntoViewIfNeeded()
@@ -213,7 +212,6 @@ moveTest('refuses sidebar reparent while the workspace is archived', async ({ pa
   await expandWorkspaceRow(page, workspace)
   await expect(moved).toHaveAttribute('data-parent-tab-id', parent)
   await dragOntoSibling(async () => {
-    await expect(topLevelZone).toHaveCount(0)
     await expect(sibling).not.toHaveAttribute('data-parent-drop', /./)
   })
   await expect(moved).toHaveAttribute('data-parent-tab-id', parent)
@@ -224,7 +222,6 @@ moveTest('refuses sidebar reparent while the workspace is archived', async ({ pa
   await expect(sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId(`workspace-item-${workspace}`)).toBeVisible()
   await expandWorkspaceRow(page, workspace)
   await dragOntoSibling(async () => {
-    await expect(topLevelZone).toHaveCount(1)
     await expect(sibling).toHaveAttribute('data-parent-drop', 'true')
   })
   await expect(page.getByRole('status').filter({ hasText: 'First linked shell moved under Second linked shell.' })).toBeVisible()

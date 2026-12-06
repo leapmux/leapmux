@@ -11,7 +11,7 @@ import type { GoalProgress } from '~/stores/chatGoal'
 import type { ToolProgressRetry, ToolProgressUpdate } from '~/stores/chatToolProgress'
 import type { createControlStore } from '~/stores/control.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab } from '~/stores/tab.types'
+import type { AgentTab, TabAttentionKind } from '~/stores/tab.types'
 import type { LiveWrite, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -916,9 +916,21 @@ export function isAgentTabOnScreen(
 function badgeOffScreenAgentTab(
   agentId: string,
   stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view'>,
+  attentionKind?: TabAttentionKind,
 ): void {
-  if (!isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId))
-    stores.metadata.patch(agentId, { hasNotification: true })
+  if (!isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId)) {
+    stores.metadata.patch(agentId, {
+      hasNotification: true,
+      ...(attentionKind !== undefined
+        ? {
+            attentionEvent: {
+              kind: attentionKind,
+              at: Date.now(),
+            },
+          }
+        : {}),
+    })
+  }
 }
 
 /**
@@ -978,13 +990,27 @@ export function handleAgentSettled(
   if (!tab)
     return
   const attention = cause === AgentSettleCause.INPUT_REQUIRED || cause === AgentSettleCause.PROCESS_EXIT
-  if (attention)
-    badgeOffScreenAgentTab(agentId, stores)
+  if (attention) {
+    badgeOffScreenAgentTab(
+      agentId,
+      stores,
+      cause === AgentSettleCause.PROCESS_EXIT
+        ? 'exit'
+        : undefined,
+    )
+  }
   const canNotify = stores.canNotifyOnCompletion?.(agentId) ?? (tab.parentTabId === '')
   if (!canNotify)
     return
-  if (!attention && !isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId))
-    stores.metadata.patch(agentId, { hasCompletionNotification: true })
+  if (!attention && !isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId)) {
+    stores.metadata.patch(agentId, {
+      hasCompletionNotification: true,
+      attentionEvent: {
+        kind: 'completed',
+        at: Date.now(),
+      },
+    })
+  }
   stores.onAgentSettled?.(agentId, numToolUses)
 }
 
@@ -1050,6 +1076,8 @@ export function handleAgentStatusChange(
   ) {
     badgeOffScreenAgentTab(agentId, stores)
   }
+  if (catchUpPhase === 'live' && sc.status === AgentStatus.STARTUP_FAILED)
+    badgeOffScreenAgentTab(agentId, stores, 'error')
   if (!pendingSettings)
     settingsLoading.stop()
   if (sc.status === AgentStatus.INACTIVE)

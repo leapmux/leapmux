@@ -21,6 +21,8 @@ import { RepositoryTargetMenu } from './RepositoryTargetMenu'
 import { listRepoStartPoints } from './repoStartPoints'
 import { workspaceInfoJson, workspaceInfoRows } from './workspaceMenuInfo'
 import { menuItem } from './workspaceMenuItem'
+import { buildTree } from './workspaceTabTree.model'
+import { isWorkspaceTreeRowCollapsed, setWorkspaceTreeRowsCollapsed } from './workspaceTabTreeCollapse'
 
 interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
   workspaceId: string
@@ -85,6 +87,15 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
         : {}),
     })
   })
+
+  /** Every Depth-1 Place key in this workspace, for Collapse/Expand all groups. */
+  const placeKeys = createMemo((): string[] => {
+    if (!menuOpen())
+      return []
+    return buildTree(props.getTabs(), props.repoGitStore, undefined, props.workerInfoFn).places.map(p => p.key)
+  })
+  const allGroupsCollapsed = () => placeKeys().length > 0 && placeKeys().every(k => isWorkspaceTreeRowCollapsed(props.workspaceId, k))
+  const allGroupsExpanded = () => placeKeys().length > 0 && placeKeys().every(k => !isWorkspaceTreeRowCollapsed(props.workspaceId, k))
 
   const isLocal = (workerId: string) => props.isLocalWorkerFn(workerId)
   const isOnline = (workerId: string) => props.isWorkerOnline?.(workerId) ?? true
@@ -241,6 +252,28 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
       >
         {repoActions}
       </RepositoryTargetMenu>
+
+      <Show when={placeKeys().length > 0}>
+        <hr />
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="workspace-collapse-all-groups"
+          disabled={allGroupsCollapsed()}
+          onClick={() => setWorkspaceTreeRowsCollapsed(props.workspaceId, placeKeys(), true)}
+        >
+          Collapse all groups
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="workspace-expand-all-groups"
+          disabled={allGroupsExpanded()}
+          onClick={() => setWorkspaceTreeRowsCollapsed(props.workspaceId, placeKeys(), false)}
+        >
+          Expand all groups
+        </button>
+      </Show>
 
       <hr />
 

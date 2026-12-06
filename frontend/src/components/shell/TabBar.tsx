@@ -35,7 +35,7 @@ import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { canCloseTab, canRenameTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
-import { isAgentTab } from '~/stores/tab.types'
+import { canParentTab, isAgentTab } from '~/stores/tab.types'
 import { menuSectionHeader } from '~/styles/shared.css'
 import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 import * as styles from './TabBar.css'
@@ -563,7 +563,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
               ...(current.parentTabId && actions.onDetach && {
                 onDetach: () => actions.onDetach?.(current),
               }),
-              ...(actions.onOpenChild && {
+              ...(canParentTab(current) && actions.onOpenChild && {
                 onOpenChild: () => actions.onOpenChild?.(current),
               }),
               ...(isAgentTab(current) && actions.onFork && {

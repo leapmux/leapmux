@@ -183,6 +183,8 @@ describe('WorkspaceContextMenu', () => {
       'New terminal in example.com/o/r...',
       'Copy repository URL',
       'Copy repository path',
+      'Collapse all groups',
+      'Expand all groups',
       'Rename',
       'Move to',
       'Archive',
@@ -338,7 +340,9 @@ describe('WorkspaceContextMenu', () => {
       expect(itemsOf('workspace-context-menu').toSorted())
         .toEqual([
           'Archive',
+          'Collapse all groups',
           'Delete',
+          'Expand all groups',
           'Move to',
           'Rename',
           'alpha',
@@ -633,5 +637,33 @@ describe('WorkspaceContextMenu', () => {
       vi.useRealTimers()
       row.remove()
     }
+  })
+
+  it('toggles Collapse all groups and Expand all groups when the workspace has places', () => {
+    const { store, tabs } = tabsAndStore([
+      { toplevel: '/home/me/alpha' },
+      { toplevel: '/home/me/beta' },
+    ])
+    renderMenu({
+      workspaceId: 'ws-collapse-toggle',
+      getTabs: () => tabs,
+      repoGitStore: store,
+    })
+    openMenu()
+
+    const collapseBtn = screen.getByTestId('workspace-collapse-all-groups') as HTMLButtonElement
+    const expandBtn = screen.getByTestId('workspace-expand-all-groups') as HTMLButtonElement
+    expect(collapseBtn).not.toBeDisabled()
+    expect(expandBtn).toBeDisabled()
+
+    fireEvent.click(collapseBtn)
+    openMenu()
+    expect(screen.getByTestId('workspace-collapse-all-groups')).toBeDisabled()
+    expect(screen.getByTestId('workspace-expand-all-groups')).not.toBeDisabled()
+
+    fireEvent.click(screen.getByTestId('workspace-expand-all-groups'))
+    openMenu()
+    expect(screen.getByTestId('workspace-collapse-all-groups')).not.toBeDisabled()
+    expect(screen.getByTestId('workspace-expand-all-groups')).toBeDisabled()
   })
 })

@@ -51,7 +51,7 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 			column: "workspace_sections.section_type",
 			// CUSTOM, the one type a user may hold more than once.
 			valid: int32(leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM),
-			last:  int32(leapmuxv1.SectionType_SECTION_TYPE_BACKGROUND_TASKS),
+			last:  int32(leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION),
 			insert: func(value any) error {
 				_, err := db.ExecContext(ctx,
 					`INSERT INTO workspace_sections (id, user_id, name, position, section_type, sidebar)

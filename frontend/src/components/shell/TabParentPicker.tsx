@@ -6,6 +6,7 @@ import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { PillGroup } from '~/components/common/PillGroup'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { canParentTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './TabParentPicker.css'
 
@@ -79,7 +80,7 @@ export function createTabParentDraft(options: Accessor<TabParentOptions | undefi
   const [placement, setPlacement] = createSignal<Placement>(initial?.initialPlacement ?? 'top-level')
   const [selected, setSelected] = createSignal(initial?.defaultParentId ?? '')
   const [unavailable, setUnavailable] = createSignal(false)
-  const parents = createMemo(() => options()?.tabs().filter(tab => tab.parentTabId !== undefined) ?? [])
+  const parents = createMemo(() => options()?.tabs().filter(tab => canParentTab(tab)) ?? [])
   const parent = createMemo(() => parents().find(tab => tab.id === selected()))
   createEffect(() => {
     if (!selected() || parent())

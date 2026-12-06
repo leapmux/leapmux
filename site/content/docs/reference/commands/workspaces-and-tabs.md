@@ -337,12 +337,16 @@ leapmux tab list [flags]
 | `--worker string` | list only the tabs hosted by this worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
 | `--type string` | list only the tabs of this type (one of: agent, terminal, file, image, artifact) |
 | `--state string` | list only the tabs in this state (such as idle, working, waiting_for_user, ready, exited) |
+| `--attention` | list only tabs that need user attention (pending requests, errors, exited) |
 
 ```sh
 leapmux tab list
 
 # List the agent tabs of the workspace that this tab lives in.
 leapmux tab list --workspace self --type agent
+
+# List only tabs waiting for user attention (pending requests, errors, exited).
+leapmux tab list --attention
 ```
 
 ### `leapmux tab get`
@@ -496,7 +500,6 @@ leapmux tab open-image <agent> <seq> [flags]
 |---|---|
 | `--index int` | 0-based image index within the message |
 | `--title string` | tab title (default: Image #&lt;seq&gt;) |
-| `--dir string` | working directory context of the tab (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
@@ -620,6 +623,7 @@ leapmux tree [flags]
 | `--all` | include finished unopened subagents |
 | `--archived` | include archived workspaces |
 | `--flat` | print a flat table of tabs instead of a hierarchy |
+| `--attention` | show only tabs that need user attention (pending requests, errors, exited) |
 
 ```sh
 leapmux tree
@@ -635,4 +639,7 @@ leapmux tree --archived
 
 # Print a flat table of every tab.
 leapmux tree --flat
+
+# Show only tabs needing user attention.
+leapmux tree --attention
 ```

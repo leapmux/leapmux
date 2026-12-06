@@ -1552,7 +1552,7 @@ func TestNestedForcedRemovePreservesExistingCheckout(t *testing.T) {
 	t.Parallel()
 	for _, tabType := range []leapmuxv1.TabType{
 		leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL,
-		leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_FILE,
 	} {
 		t.Run(tabType.String(), func(t *testing.T) {
 			svc, _, _ := setupTestService(t)
@@ -1572,11 +1572,8 @@ func TestNestedForcedRemovePreservesExistingCheckout(t *testing.T) {
 				createTerminalForPath(t, svc, tabID, nested)
 				svc.registerTabForWorktree(wtID, tabType, tabID)
 				result = svc.closeTerminalTabCommon(userID, tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
-			case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+			case leapmuxv1.TabType_TAB_TYPE_FILE:
 				payload := fileTabPayload(filepath.Join(nested, "committed.txt"), nested)
-				if tabType == leapmuxv1.TabType_TAB_TYPE_IMAGE {
-					payload = &leapmuxv1.TabPayload{WorkingDir: nested, Kind: &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{AgentId: "source", Seq: 1}}}
-				}
 				require.NoError(t, svc.TabPayloads.Register(context.Background(), RegisterTabPayloadParams{UserID: userID, TabID: tabID, Payload: payload}))
 				result = svc.closePayloadTabCommon(userID, tabID, tabType, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE)
 			default:
@@ -1701,41 +1698,88 @@ func TestCloseTab_RefusesAMistypedPayloadBeforeDroppingItsLink(t *testing.T) {
 	run(t, repoDir, "git", "worktree", "add", "-b", "stored-kind-wt", wtDir)
 	_, err := svc.ensureTrackedWorktree(ctx, wtDir)
 	require.NoError(t, err)
-	// Register links the tab to the tracked worktree as an IMAGE tab.
+	// Register links the tab to the tracked worktree as a FILE tab.
 	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{
-		UserID: "user-1", TabID: "image-1",
-		Payload: &leapmuxv1.TabPayload{WorkingDir: wtDir, Kind: &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{AgentId: "source", Seq: 1}}},
+		UserID: "user-1", TabID: "file-1",
+		Payload: fileTabPayload(filepath.Join(wtDir, "README.md"), wtDir),
 	}))
 	_, err = svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{
-		TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE, TabID: "image-1", UserID: "user-1",
+		TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: "file-1", UserID: "user-1",
 	})
-	require.NoError(t, err, "precondition: the IMAGE tab is linked to its worktree")
+	require.NoError(t, err, "precondition: the FILE tab is linked to its worktree")
 
 	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
-		Tab:            fileTabIdent("image-1"),
+		Tab:            &leapmuxv1.TabIdent{TabId: "file-1", TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE},
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
 	}, w)
 
 	require.Len(t, w.rejections(), 1)
-	_, err = svc.TabPayloads.TabTypeOf(ctx, "user-1", "image-1")
+	_, err = svc.TabPayloads.TabTypeOf(ctx, "user-1", "file-1")
 	require.NoError(t, err, "a mismatched request leaves the stored payload open")
-	_, err = svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE, TabID: "image-1", UserID: "user-1"})
+	_, err = svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: "file-1", UserID: "user-1"})
 	require.NoError(t, err, "a mismatched request keeps the worktree linked")
 	w = newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
-		Tab:            &leapmuxv1.TabIdent{TabId: "image-1", TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE},
+		Tab:            fileTabIdent("file-1"),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
 	}, w)
 
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)
-	_, err = svc.TabPayloads.TabTypeOf(ctx, "user-1", "image-1")
+	_, err = svc.TabPayloads.TabTypeOf(ctx, "user-1", "file-1")
 	require.ErrorIs(t, err, ErrTabPayloadNotFound, "the close revokes the payload row")
+	_, err = svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{
+		TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: "file-1", UserID: "user-1",
+	})
+	require.ErrorIs(t, err, sql.ErrNoRows, "the stored FILE kind must decide which link the close drops")
+	assert.DirExists(t, wtDir, "a KEEP close leaves the worktree on disk")
+}
+
+func TestCloseTab_ImageRejectsWorktreeRemoveAndNeverPinsWorktree(t *testing.T) {
+	t.Parallel()
+
+	svc, d, w := setupTestService(t)
+	defer drainAllInFlight(svc)
+	ctx := context.Background()
+	repoDir := initRepo(t)
+	wtDir := filepath.Join(t.TempDir(), "img-decoupled-wt")
+	run(t, repoDir, "git", "worktree", "add", "-b", "img-decoupled-wt", wtDir)
+	_, err := svc.ensureTrackedWorktree(ctx, wtDir)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{
+		UserID: "user-1", TabID: "image-1",
+		Payload: &leapmuxv1.TabPayload{
+			WorkingDir: wtDir,
+			Kind:       &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{AgentId: "source", Seq: 1}},
+		},
+	}))
+	stored, err := svc.TabPayloads.Get(ctx, "user-1", "image-1")
+	require.NoError(t, err)
+	assert.Empty(t, stored.GetWorkingDir(), "IMAGE tab must clear WorkingDir")
 	_, err = svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{
 		TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE, TabID: "image-1", UserID: "user-1",
 	})
-	require.ErrorIs(t, err, sql.ErrNoRows, "the stored IMAGE kind must decide which link the close drops")
-	assert.DirExists(t, wtDir, "a KEEP close leaves the worktree on disk")
+	require.ErrorIs(t, err, sql.ErrNoRows, "IMAGE tab must never link to a worktree")
+
+	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		Tab:            &leapmuxv1.TabIdent{TabId: "image-1", TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE},
+		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+	}, w)
+	require.Len(t, w.errors, 1)
+	assert.Equal(t, codeInvalidArgument, w.errors[0].code)
+	assert.DirExists(t, wtDir)
+
+	w = newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		Tab:            &leapmuxv1.TabIdent{TabId: "image-1", TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE},
+		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
+	}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	_, err = svc.TabPayloads.TabTypeOf(ctx, "user-1", "image-1")
+	require.ErrorIs(t, err, ErrTabPayloadNotFound)
+	assert.DirExists(t, wtDir)
 }
 
 // Only an absent payload row may fall back to the stated kind. A read that

@@ -408,7 +408,6 @@ export const NODE_TEST_FILES = [
   'src/components/shell/shellReady.test.ts',
   'src/components/shell/turnEndRefresh.test.ts',
   'src/components/tree/directoryTreeState.test.ts',
-  'src/components/workspace/repoCheckouts.test.ts',
   'src/components/workspace/resolveStampedBranch.test.ts',
   'src/components/workspace/workspaceMenuInfo.test.ts',
   'src/entry-server.bootAssets.test.ts',

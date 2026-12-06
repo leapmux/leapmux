@@ -39,6 +39,8 @@ export interface ControlRequest {
    * question waits for a reader who returns later. Absent means a blocking request.
    */
   nonBlocking?: boolean
+  /** Client epoch ms when this request entered the pending queue, for FIFO triage ordering. */
+  receivedAt?: number
 }
 
 /**
@@ -208,6 +210,7 @@ export function createControlStore() {
         }
         const entry = {
           ...request,
+          receivedAt: request.receivedAt ?? Date.now(),
           ...(request.originalPayload !== undefined
             ? {
                 originalPayload: request.originalPayload.slice(),

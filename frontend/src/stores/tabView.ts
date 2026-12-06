@@ -397,6 +397,11 @@ export function createTabView(opts: CreateTabViewOpts) {
   /** Assemble one `Tab` from its projected placement plus its metadata. */
   function assemble(r: RenderedTab): Tab {
     const m = opts.metadata.get(r.tabId) ?? {}
+    const rawAttention = m.attentionEvent ?? undefined
+    const isChildOrNative = Boolean(r.parentTabId) || Boolean(r.nativeRootAgentId)
+    const attentionEvent = rawAttention?.kind === 'completed' && isChildOrNative
+      ? undefined
+      : rawAttention
     const base = {
       id: r.tabId,
       workspaceId: r.workspaceId,
@@ -407,6 +412,7 @@ export function createTabView(opts: CreateTabViewOpts) {
       nativeRootAgentId: r.nativeRootAgentId,
       title: m.title,
       hasNotification: m.hasNotification || (r.parentTabId === '' && m.hasCompletionNotification),
+      attentionEvent,
       mru: m.mru,
       workingDir: m.workingDir,
       createdAt: m.createdAt,
@@ -458,12 +464,15 @@ export function createTabView(opts: CreateTabViewOpts) {
           imageAgentId: m.imageAgentId,
           imageSeq: m.imageSeq,
           imageIndex: m.imageIndex,
+          workingDir: undefined,
+          gitToplevel: undefined,
         } satisfies Complete<ImageTab>
       case TabType.ARTIFACT:
         return {
           ...base,
           type: TabType.ARTIFACT,
           artifactAddress: m.artifactAddress,
+          artifactOriginAgentId: m.artifactOriginAgentId,
           workingDir: undefined,
           gitToplevel: undefined,
         } satisfies Complete<ArtifactTab>

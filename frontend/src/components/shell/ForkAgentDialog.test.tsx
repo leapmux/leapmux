@@ -24,6 +24,7 @@ vi.mock('./NewAgentDialog', () => ({
     <>
       {props.forkHeader}
       <output aria-label="Fixed Worker">{props.fixedWorkerId?.()}</output>
+      <output aria-label="Default Parent">{props.parentOptions?.defaultParentId ?? ''}</output>
       <p role="status" aria-label="Reason">{props.blockedReason?.()}</p>
       <button
         type="button"
@@ -121,5 +122,51 @@ describe('ForkAgentDialog', () => {
         sessionSource: { case: undefined },
       }),
     }))
+  })
+
+  it('defaults parent to focusedTabId when eligible and falls back to source when focusedTabId is a viewer', () => {
+    listAgents.mockReset()
+    listAgents.mockResolvedValue({ agents: [] })
+    const source: AgentTab = {
+      type: TabType.AGENT,
+      id: 'source-agent',
+      workspaceId: 'ws-1',
+      workerId: 'w-1',
+      title: 'Source',
+      parentTabId: '',
+    }
+    const otherShell = {
+      type: TabType.TERMINAL,
+      id: 'other-shell',
+      workspaceId: 'ws-1',
+      workerId: 'w-1',
+      title: 'Other shell',
+      parentTabId: '',
+    } as const
+    const imageViewer = {
+      type: TabType.IMAGE,
+      id: 'image-viewer',
+      workspaceId: 'ws-1',
+      workerId: 'w-1',
+      title: 'Shot',
+      parentTabId: '',
+    } as const
+    const [focusedId, setFocusedId] = createSignal<string | undefined>('other-shell')
+
+    render(() => (
+      <ForkAgentDialog
+        source={source}
+        sourceActivity={AgentActivityState.IDLE}
+        tabs={() => [source, otherShell, imageViewer]}
+        focusedTabId={focusedId()}
+        repoGitStore={createRepoGitStore()}
+        onCreate={() => Promise.resolve(true)}
+        onCancel={() => {}}
+      />
+    ))
+
+    expect(screen.getByLabelText('Default Parent')).toHaveTextContent('other-shell')
+    setFocusedId('image-viewer')
+    expect(screen.getByLabelText('Default Parent')).toHaveTextContent('source-agent')
   })
 })

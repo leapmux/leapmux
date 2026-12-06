@@ -2381,13 +2381,13 @@ func (svc *Service) readTabWorkingDir(ctx context.Context, tabType leapmuxv1.Tab
 			return "", err
 		}
 		return terminalRow.WorkingDir, nil
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE:
 		payload, err := svc.TabPayloads.Get(ctx, userID, tabID)
 		if err != nil {
 			return "", fmt.Errorf("resolve tab payload working dir: %w", err)
 		}
 		return payload.GetWorkingDir(), nil
-	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+	case leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		return "", errNoTabWorkingDir
 	default:
 		return "", errors.New("unsupported tab type")

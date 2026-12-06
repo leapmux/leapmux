@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -32,6 +33,7 @@ func newTabCommand() *cobra.Command {
 			Examples: []cli.Example{
 				{Command: "leapmux tab list"},
 				{Comment: "List the agent tabs of the workspace that this tab lives in.", Command: "leapmux tab list --workspace self --type agent"},
+				{Comment: "List only tabs waiting for user attention (pending requests, errors, exited).", Command: "leapmux tab list --attention"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("workspace", "", `list only the tabs of this workspace (an id, a prefix, "title:<title>" or "self")`)
@@ -39,6 +41,7 @@ func newTabCommand() *cobra.Command {
 				fs.String("type", "", "list only the tabs of this type")
 				cli.SetEnum(fs, "type", tabTypeTokens()...)
 				fs.String("state", "", "list only the tabs in this state (such as idle, working, waiting_for_user, ready, exited)")
+				fs.Bool("attention", false, "list only tabs that need user attention (pending requests, errors, exited)")
 			},
 			Run: runTabList,
 		}),
@@ -97,12 +100,41 @@ type tabRow struct {
 	// "waiting_for_user") or the terminal's status ("ready", "exited").
 	State string `json:"state,omitempty" table:"STATE,state"`
 	// Worker is the Worker's name, when the Worker reported one.
-	Worker      string `json:"worker,omitempty" table:"WORKER"`
-	WorkerID    string `json:"worker_id"`
-	WorkspaceID string `json:"workspace_id" table:"WORKSPACE,short"`
-	TileID      string `json:"tile_id"`
-	Position    string `json:"position"`
-	ParentTabID string `json:"parent_tab_id"`
+	Worker          string   `json:"worker,omitempty" table:"WORKER"`
+	WorkerID        string   `json:"worker_id"`
+	WorkspaceID     string   `json:"workspace_id" table:"WORKSPACE,short"`
+	TileID          string   `json:"tile_id"`
+	Position        string   `json:"position"`
+	ParentTabID     string   `json:"parent_tab_id"`
+	AttentionReason string   `json:"attention_reason,omitempty" table:"ATTENTION"`
+	PendingRequests []string `json:"pending_requests,omitempty"`
+}
+
+func tabAttentionReason(d tabDetail, pendingReqs []string) string {
+	if len(pendingReqs) > 0 || strings.EqualFold(d.State, "waiting_for_user") {
+		return "request"
+	}
+	if d.Agent.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED ||
+		d.Terminal.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED {
+		return "error"
+	}
+	if strings.EqualFold(d.State, "exited") {
+		return "exited"
+	}
+	return ""
+}
+
+func attentionTier(reason string) int {
+	switch reason {
+	case "request":
+		return 1
+	case "error":
+		return 2
+	case "exited":
+		return 3
+	default:
+		return 4
+	}
 }
 
 func tabRowOf(t *leapmuxv1.WorkspaceTab, d tabDetail, workerName string) tabRow {
@@ -143,6 +175,11 @@ type tabList struct {
 // workspace, so the same command prints the same tabs inside and outside a
 // tab.
 func runTabList(inv *cli.Invocation) (any, error) {
+	attention := boolFlag(inv, "attention")
+	state := strings.TrimSpace(stringFlag(inv, "state"))
+	if attention && state != "" {
+		return nil, cli.Usagef("--attention conflicts with --state")
+	}
 	wanted := leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED
 	if raw := stringFlag(inv, "type"); raw != "" {
 		t, ok := resolve.ParseTabType(raw)
@@ -167,8 +204,32 @@ func runTabList(inv *cli.Invocation) (any, error) {
 		}
 		tabs = filterTabsByWorker(tabs, wid)
 	}
+	if attention {
+		wdata := fetchWorkerTabData(s.ctx, s.c, tabs, workerTabDataOptions{
+			IncludeWorkerNames:     true,
+			IncludeControlRequests: true,
+		})
+		rows := make([]tabRow, 0, len(tabs))
+		for _, t := range tabs {
+			tabID := t.GetTab().GetTabId()
+			det := wdata.details[tabID]
+			pending := wdata.pendingReqs[tabID]
+			reason := tabAttentionReason(det, pending)
+			if reason == "" {
+				continue
+			}
+			row := tabRowOf(t, det, wdata.workerNames[t.GetWorkerId()])
+			row.AttentionReason = reason
+			row.PendingRequests = pending
+			rows = append(rows, row)
+		}
+		sort.SliceStable(rows, func(i, j int) bool {
+			return attentionTier(rows[i].AttentionReason) < attentionTier(rows[j].AttentionReason)
+		})
+		return tabList{Tabs: rows}, nil
+	}
 	rows := s.tabRows(tabs)
-	if state := strings.TrimSpace(stringFlag(inv, "state")); state != "" {
+	if state != "" {
 		filtered := make([]tabRow, 0, len(rows))
 		for _, row := range rows {
 			if strings.EqualFold(row.State, state) {

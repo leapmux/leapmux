@@ -210,6 +210,37 @@ export function repoKeyAndLabel(
 }
 
 /**
+ * Stable key for a checkout Place: keyed by `(workerId, gitToplevel)` and
+ * deliberately omitting `branchName` so switching branches preserves row
+ * identity and collapse state.
+ */
+export function checkoutPlaceKey(workerId: string, gitToplevel: string): string {
+  return compositeKey('checkout', workerId, gitToplevel)
+}
+
+/** Stable key for a non-git directory Place: `(workerId, normalizedDir)`. */
+export function directoryPlaceKey(workerId: string, normalizedDir: string): string {
+  return compositeKey('dir', workerId, normalizedDir)
+}
+
+/**
+ * Short display name for a repository label (`github.com/org/repo-a` -> `repo-a`).
+ * When two distinct repos in the same workspace share the same short name,
+ * falls back to the last two segments (`org/repo-a`) or the full label.
+ */
+export function shortRepoLabel(repoLabel: string, collidingShorts: ReadonlySet<string>): string {
+  const parts = repoLabel.split('/').filter(Boolean)
+  if (parts.length <= 1)
+    return repoLabel
+  const last = parts.at(-1) ?? repoLabel
+  if (!collidingShorts.has(last))
+    return last
+  if (parts.length >= 2)
+    return `${parts.at(-2)}/${last}`
+  return repoLabel
+}
+
+/**
  * Join `parts` into one key with the separator this module owns.
  *
  * Exported so a caller that needs a composite of its own does not concatenate a
@@ -217,9 +248,4 @@ export function repoKeyAndLabel(
  */
 export function compositeKey(...parts: string[]): string {
   return parts.join(KEY_SEP)
-}
-
-/** Composite key for the per-row collapse state (repo + branch). */
-export function collapseKeyForBranch(repoKey: string, branchKey: string): string {
-  return compositeKey(repoKey, branchKey)
 }

@@ -8,6 +8,7 @@ import type { TabContext } from './tabContext'
 import type { ArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
+import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions, WorkspaceStartAt } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
@@ -39,6 +40,7 @@ import { DeveloperToolsInvitation } from '~/components/desktop/DeveloperToolsInv
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
+import { buildAttentionQueue } from '~/components/workspace/attentionQueue'
 import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
@@ -1377,6 +1379,67 @@ export const AppShell: Component = () => {
       activeBackgroundTasksFailed(),
     ),
   )
+
+  const visibleTabKeys = createMemo(() => {
+    const keys = new Set<string>()
+    const activeWsId = workspace.activeWorkspaceId()
+    if (!activeWsId)
+      return keys
+    const tileIds = layoutStore.tileOrderFor(activeWsId)
+    if (tileIds.length > 0) {
+      for (const tileId of tileIds) {
+        const key = selection.activeKeyForTile(tileId)
+        if (key)
+          keys.add(key)
+      }
+    }
+    else {
+      const key = selection.activeKeyForWorkspace(activeWsId)
+      if (key)
+        keys.add(key)
+    }
+    return keys
+  })
+
+  const attentionItems = createMemo(() => buildAttentionQueue({
+    workspaces: workspaceStore.state.workspaces,
+    isWorkspaceArchived,
+    getTabsForWorkspace: wsId => tabView.forWorkspace(wsId),
+    getControlRequests: agentId => controlStore.getRequests(agentId),
+    repoGitStore,
+    workerInfoFn: workerSection.workerInfoFn,
+    visibleTabKeys: visibleTabKeys(),
+  }))
+  const showNeedsAttention = createMemo(() => attentionItems().length > 0)
+
+  function handleSelectAttentionItem(item: AttentionItem) {
+    const live = tabView.get(item.key) ?? item.tab
+    revealTab(live)
+    if (live.type === TabType.AGENT) {
+      const requests = controlStore.getRequests(live.id)
+      const hasBlocking = requests.some(req => !req.nonBlocking)
+      const hasQuestion = requests.some(req => req.nonBlocking)
+      if (!hasBlocking && hasQuestion)
+        controlStore.setQuestionsOpen(live.id, true)
+    }
+  }
+
+  function handleDismissAttentionItem(item: AttentionItem) {
+    tabMetadata.patch(item.tab.id, {
+      hasNotification: false,
+      hasCompletionNotification: false,
+      attentionEvent: null,
+    })
+  }
+
+  function handleClearDismissableAttention() {
+    batch(() => {
+      for (const item of attentionItems()) {
+        if (item.dismissable)
+          handleDismissAttentionItem(item)
+      }
+    })
+  }
   // Open a subagent tab from a Background tasks row. Built once here and shared
   // with the sidebar section + the ThinkingIndicator popover (via sidebarOpts).
   const onOpenBackgroundTask = (item: { childAgentId?: string, parentAgentId?: string, title?: string }, rootAgentId = activeRootAgentId()) => {
@@ -1909,6 +1972,23 @@ export const AppShell: Component = () => {
   })
   activeQuakeKeyIdRef = activeQuakeKeyId
 
+  function handleNextAttentionTab() {
+    const items = attentionItems()
+    if (items.length === 0)
+      return
+    const focused = tileRenderer.resolveFocusedTab()
+    const focusedKey = focused
+      ? tabKey(focused)
+      : null
+    const currentIdx = focusedKey
+      ? items.findIndex(item => item.key === focusedKey)
+      : -1
+    const next = currentIdx >= 0
+      ? items[(currentIdx + 1) % items.length]!
+      : items[0]!
+    handleSelectAttentionItem(next)
+  }
+
   useShortcuts({
     view: tabView,
     selection,
@@ -1931,6 +2011,7 @@ export const AppShell: Component = () => {
       }
     },
     toggleRightSidebar: () => toggleRightSidebarRef()?.(),
+    onNextAttentionTab: handleNextAttentionTab,
     activeTabType,
     resolveFocusedTab: tileRenderer.resolveFocusedTab,
     isActiveWorkspaceArchived,
@@ -1993,6 +2074,11 @@ export const AppShell: Component = () => {
     get activeGoal() { return activeGoalSurface() },
     onOpenBackgroundTask: item => onOpenBackgroundTask(item),
     onOpenChildTab,
+    get showNeedsAttention() { return showNeedsAttention() },
+    get attentionItems() { return attentionItems() },
+    onSelectAttentionItem: handleSelectAttentionItem,
+    onDismissAttentionItem: handleDismissAttentionItem,
+    onClearDismissableAttention: handleClearDismissableAttention,
     termOps,
     gitStatusStore: repoGitStore,
     get turnEndTrigger() { return turnEndTrigger() },
@@ -2207,7 +2293,10 @@ export const AppShell: Component = () => {
               const state = crdtState()
               if (!tab || !state || !isWorkspaceMutatableById(workspaceId) || tab.workspaceId !== workspaceId)
                 return undefined
-              return tabParentEligibility(state, tab.id)
+              const check = tabParentEligibility(state, tab.id)
+              return (parentId: string) => (parentId === ''
+                ? Boolean(tab.parentTabId)
+                : check(parentId))
             }}
             onReparent={(workspaceId, key, parentId) => {
               const tab = tabView.get(key)
@@ -2215,6 +2304,7 @@ export const AppShell: Component = () => {
                 void moveTabInSidebar(tab, parentId)
             }}
             lookupTileIdForTab={tileDrag.lookupTileIdForTab}
+            lookupWorkspaceIdForTab={key => tabView.get(key)?.workspaceId}
             renderDragOverlay={tileDrag.renderDragOverlay}
           >
             <div role="status" class={srOnly}>{tabLocationStatus()}</div>

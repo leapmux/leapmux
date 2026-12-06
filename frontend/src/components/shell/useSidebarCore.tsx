@@ -7,6 +7,7 @@ import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
+import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
@@ -94,6 +95,11 @@ export interface SidebarCommonProps {
   activeBackgroundTasksFailed: boolean
   onOpenChildTab?: (tabId: string) => void
   onOpenBackgroundTask?: (item: BackgroundTaskItem) => void
+  showNeedsAttention: boolean
+  attentionItems: readonly AttentionItem[]
+  onSelectAttentionItem?: (item: AttentionItem) => void
+  onDismissAttentionItem?: (item: AttentionItem) => void
+  onClearDismissableAttention?: () => void
   /** Signal bumped on agent turn-end; drives directory tree refresh. */
   turnEndTrigger?: number
   /**
@@ -300,6 +306,11 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get activeBackgroundTasksFailed() { return props.activeBackgroundTasksFailed },
     get onOpenChildTab() { return props.onOpenChildTab },
     get onOpenBackgroundTask() { return props.onOpenBackgroundTask },
+    get showNeedsAttention() { return props.showNeedsAttention },
+    get attentionItems() { return props.attentionItems },
+    get onSelectAttentionItem() { return props.onSelectAttentionItem },
+    get onDismissAttentionItem() { return props.onDismissAttentionItem },
+    get onClearDismissableAttention() { return props.onClearDismissableAttention },
     get workers() { return props.workers },
     get sshHosts() { return props.sshHosts },
     get localSolo() { return props.localSolo },

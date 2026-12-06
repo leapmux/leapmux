@@ -35,7 +35,7 @@ func (svc *Service) liveWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, er
 			key:        newOwnedTabKey(row.TabType, row.TabID, row.UserID),
 			workingDir: row.WorkingDir, linkDir: row.WorkingDir,
 		}
-		if row.TabType == leapmuxv1.TabType_TAB_TYPE_FILE || row.TabType == leapmuxv1.TabType_TAB_TYPE_IMAGE {
+		if row.TabType == leapmuxv1.TabType_TAB_TYPE_FILE {
 			payload, err := decodeTabPayload(row.Payload)
 			tab.err = err
 			if err == nil {
@@ -358,7 +358,7 @@ func (svc *Service) retiringWorktreeTabs(ctx context.Context) ([]liveWorktreeTab
 			key:        newOwnedTabKey(kind, row.TabID, row.UserID),
 			workingDir: row.WorkingDir, linkDir: row.WorkingDir,
 		}
-		if kind == leapmuxv1.TabType_TAB_TYPE_FILE || kind == leapmuxv1.TabType_TAB_TYPE_IMAGE {
+		if kind == leapmuxv1.TabType_TAB_TYPE_FILE {
 			payload, err := decodeTabPayload(row.Payload)
 			if err == nil {
 				var payloadKind leapmuxv1.TabType

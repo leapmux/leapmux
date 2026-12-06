@@ -38,6 +38,7 @@ On macOS, modifiers use Apple symbols: `⌘` (Command), `⌃` (Control), `⌥` (
 | Switch to Tab 1–9 | `⌘1`–`⌘9` or `⌥1`–`⌥9` | `Ctrl+1`–`Ctrl+9` or `Alt+1`–`Alt+9` | Selects the Nth visible tab in the focused tile. |
 | Previous Tab | `⌘[` or `⌘PageUp` | `Ctrl+[` or `Ctrl+PageUp` | Wraps through tabs in the focused tile. |
 | Next Tab | `⌘]` or `⌘PageDown` | `Ctrl+]` or `Ctrl+PageDown` | Wraps through tabs in the focused tile. |
+| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Cycles through tabs in the **Needs attention** section across workspaces, starting with waiting prompts. |
 
 ### Layout & view
 
@@ -143,7 +144,7 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 
 ```json
 [
-  { "command": "app.newAgent", "key": "$mod+Shift+a" },
+  { "command": "app.newAgent", "key": "$mod+Alt+a" },
   { "command": "app.closeActiveTab", "key": "" },
   { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" }
 ]

@@ -753,3 +753,90 @@ func TestNativeTabPlacementPreservesLineageThroughCompaction(t *testing.T) {
 		})
 	}
 }
+
+func TestTabHierarchyRejectsViewerParentsAndAllowsViewerChildren(t *testing.T) {
+	t.Parallel()
+	manager, _, _ := runManager(t, "user-1", allowAll{}, 1000)
+	seedRootInternal(t, manager, "ws", "root")
+	allowReach := func(context.Context, ...string) (bool, error) { return true, nil }
+
+	publishType := func(tabID string, tabType leapmuxv1.TabType, parentID string) *leapmuxv1.PublishTabResponse {
+		t.Helper()
+		req := publicationRequest(tabID)
+		req.TabType = tabType
+		if parentID != "" {
+			req.Creation.Placement.ParentTabId = parentID
+			req.InitiatingAuthority = &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}}
+		}
+		resp, err := manager.PublishTab(t.Context(), "worker", req, allowReach)
+		require.NoError(t, err)
+		return resp
+	}
+
+	require.NotNil(t, publishType("agent-root", leapmuxv1.TabType_TAB_TYPE_AGENT, "").GetPublished())
+	require.NotNil(t, publishType("term-root", leapmuxv1.TabType_TAB_TYPE_TERMINAL, "").GetPublished())
+
+	viewerTypes := []struct {
+		name    string
+		tabType leapmuxv1.TabType
+	}{
+		{name: "file", tabType: leapmuxv1.TabType_TAB_TYPE_FILE},
+		{name: "image", tabType: leapmuxv1.TabType_TAB_TYPE_IMAGE},
+		{name: "artifact", tabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT},
+	}
+
+	for _, vt := range viewerTypes {
+		viewerID := "viewer-" + vt.name
+		require.NotNil(t, publishType(viewerID, vt.tabType, "").GetPublished(), "viewer opens at top level")
+
+		// Publishing a child under a viewer tab must be rejected.
+		pubRejected := publishType("child-of-"+vt.name, leapmuxv1.TabType_TAB_TYPE_AGENT, viewerID)
+		require.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID, pubRejected.GetRejected().GetReason(),
+			"PublishTab must reject %s as a parent", vt.name)
+
+		// Reparenting an existing tab under a viewer tab must be rejected.
+		state := manager.Materialized(crdt.SubscriberFilter{})
+		batch := &leapmuxv1.OpBatch{
+			BatchId: "reparent-to-" + vt.name,
+			Epoch:   state.GetCurrentEpoch(),
+			Ops: []*leapmuxv1.CrdtOp{{
+				Body: &leapmuxv1.CrdtOp_SetTabRegister{SetTabRegister: &leapmuxv1.SetTabRegisterOp{
+					Tab:   &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "term-root"},
+					Field: &leapmuxv1.SetTabRegisterOp_ParentTabId{ParentTabId: viewerID},
+				}},
+			}},
+		}
+		outcomes, err := manager.Submit(t.Context(), crdt.SubmitInput{
+			PrincipalID: "user-1", OriginClient: "device", Batches: []*leapmuxv1.OpBatch{batch},
+		})
+		require.NoError(t, err)
+		require.Len(t, outcomes, 1)
+		require.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID, outcomes[0].GetRejected().GetReason(),
+			"Submit must reject reparenting under %s", vt.name)
+
+		// Publishing a viewer as an explicit child of an agent or terminal succeeds.
+		require.NotNil(t, publishType("child-viewer-agent-"+vt.name, vt.tabType, "agent-root").GetPublished(),
+			"viewer %s can be published as child of agent", vt.name)
+		require.NotNil(t, publishType("child-viewer-term-"+vt.name, vt.tabType, "term-root").GetPublished(),
+			"viewer %s can be published as child of terminal", vt.name)
+
+		// Reparenting an existing top-level viewer under an agent succeeds.
+		state = manager.Materialized(crdt.SubscriberFilter{})
+		attachViewer := &leapmuxv1.OpBatch{
+			BatchId: "attach-" + vt.name,
+			Epoch:   state.GetCurrentEpoch(),
+			Ops: []*leapmuxv1.CrdtOp{{
+				Body: &leapmuxv1.CrdtOp_SetTabRegister{SetTabRegister: &leapmuxv1.SetTabRegisterOp{
+					Tab:   &leapmuxv1.TabIdent{TabType: vt.tabType, TabId: viewerID},
+					Field: &leapmuxv1.SetTabRegisterOp_ParentTabId{ParentTabId: "agent-root"},
+				}},
+			}},
+		}
+		outcomes, err = manager.Submit(t.Context(), crdt.SubmitInput{
+			PrincipalID: "user-1", OriginClient: "device", Batches: []*leapmuxv1.OpBatch{attachViewer},
+		})
+		require.NoError(t, err)
+		require.Len(t, outcomes, 1)
+		require.NotNil(t, outcomes[0].GetCommitted(), "reparenting %s under agent should commit", vt.name)
+	}
+}

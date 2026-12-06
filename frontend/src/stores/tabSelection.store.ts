@@ -109,8 +109,8 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
   function markTouched(tab: Tab) {
     metadata.touchMru(tab.id)
     const current = metadata.get(tab.id)
-    if (current?.hasNotification || current?.hasCompletionNotification)
-      metadata.patch(tab.id, { hasNotification: false, hasCompletionNotification: false })
+    if (current?.hasNotification || current?.hasCompletionNotification || current?.attentionEvent)
+      metadata.patch(tab.id, { hasNotification: false, hasCompletionNotification: false, attentionEvent: null })
   }
 
   return {

@@ -176,7 +176,7 @@ func tabPublicationRejection(reason leapmuxv1.BatchRejectionReason, message stri
 
 func (m *Manager) canPublishChild(ctx context.Context, workerID string, placement *leapmuxv1.TabPlacement, reach PublicationReach) (bool, error) {
 	parent := m.state.GetTabs()[placement.GetParentTabId()]
-	if !ordinaryLiveTab(parent) || reach == nil ||
+	if !canParentTab(parent) || reach == nil ||
 		tabWorkspace(m.state, registeredRoots(m.state), parent) != placement.GetWorkspaceId() {
 		return false, nil
 	}

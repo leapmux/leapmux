@@ -25,9 +25,9 @@ Each tile displays a **tab bar** along the top and shows one active tab at a tim
 
 ### Opening tabs
 
-New tabs open at the top level. In the New agent, New terminal, or Fork agent dialog, choose **Child tab** under **Placement**. Select a parent in the workspace. The picker starts with the tab you were using when you opened the dialog. A tab's context menu also offers **New child tab…**.
+New tabs open at the top level. In the New agent, New terminal, or Fork agent dialog, choose **Child tab** under **Placement**. Select an **agent** or **terminal** parent in the workspace (viewer tabs — files, images, and artifacts — can be children, never parents). The picker starts with the tab you were using when you opened the dialog. An agent or terminal tab's context menu also offers **New child tab…**.
 
-A child can use a different Worker, repository, branch, worktree, or working directory. The workspace sidebar displays it under its parent. The child keeps its own checkout and tile.
+A child can use a different Worker, repository, branch, worktree, or working directory. The workspace sidebar keeps the child nested under its parent and displays an interactive checkout or folder pill on the child row instead of creating a duplicate checkout group. The child keeps its own checkout and tile.
 
 In any active (non-archived) workspace, open tabs from the tile's tab bar or keyboard:
 
@@ -69,11 +69,15 @@ Closing a tab can prompt for confirmation in two situations (only one dialog eve
 
 If a single tab has no descendants and its Worker is offline, LeapMux closes the tab without a Worker activity check. The Worker stops the process when it reconnects. A parent close still shows the subtree confirmation and reports any unavailable checkout reviews.
 
-Closing an artifact tab releases that view's reference after the close is confirmed. A retained chat message or another view can still keep the revision available. An artifact tab has no worktree reference. See [Saved artifacts and HTML](/docs/admin/security-and-auth/#saved-artifacts-and-html).
+Closing an artifact or image tab releases that view's reference after the close is confirmed. A retained chat message or another view can still keep the revision available. Neither artifact nor image tabs hold a git worktree reference. See [Saved artifacts and HTML](/docs/admin/security-and-auth/#saved-artifacts-and-html).
 
 ### Moving and reordering tabs
 
-Drag a sidebar tab onto another tab row in the same workspace to attach it. Drop it on **Move to top level** to clear its parent. The context menu offers the same actions. Moving tabs across workspaces clears any links whose endpoints move apart.
+Inside each workspace, the left sidebar groups every root tab under a uniform flat **Place** header: git checkouts (`<repo> / <branch>`), non-git folders (`~/dir`), standalone viewers (**Artifacts**, **Images**, or **Artifacts & Images**), and pending or offline tabs. Every checkout row carries both branch actions and the **Repository** menu directly; workspace-wide **Collapse all groups** and **Expand all groups** live in the workspace menu.
+
+Drag a sidebar tab onto an agent or terminal tab row in the same workspace to attach it. Drop a child tab onto any Place header or the workspace row to move it back to the top level without shifting the tree layout. The context menu offers the same actions, and standalone artifact tabs also offer **Jump to source agent** when their originating agent is still open. Moving tabs across workspaces clears any links whose endpoints move apart.
+
+The sidebar also includes a built-in **Needs attention** section above **In progress** that automatically appears whenever any active workspace has an agent waiting on a permission/question/plan prompt, an error or exited terminal, or a completed root turn (and auto-hides once everything is addressed). Click any item to jump straight to that tab across workspaces, dismiss done items individually or with **Clear done**, or press `⇧⌘A` / `Ctrl+Shift+A` to cycle through tabs needing attention.
 
 The sidebar displays child agent tabs in **Background tasks** when their parent is active. Child turn completion stays quiet. Prompts, errors, and working status stay visible.
 

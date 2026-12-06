@@ -1730,4 +1730,94 @@ describe('tabView', () => {
       })
     })
   })
+
+  describe('viewer metadata and attention projection', () => {
+    it('strips workingDir and gitToplevel from IMAGE tabs and projects artifactOriginAgentId on ARTIFACT tabs', () => {
+      withTestBridge((harness) => {
+        createRoot((dispose) => {
+          const { view, metadata } = mountView()
+          emitAddTab({
+            type: TabType.IMAGE,
+            id: 'img-1',
+            tileId: harness.rootTileId,
+            position: 'a',
+            workerId: 'wkr-1',
+          })
+          emitAddTab({
+            type: TabType.ARTIFACT,
+            id: 'art-1',
+            tileId: harness.rootTileId,
+            position: 'b',
+            workerId: 'wkr-1',
+          })
+          metadata.patch('img-1', {
+            workingDir: '/repo/wt',
+            gitToplevel: '/repo/wt',
+          })
+          metadata.patch('art-1', {
+            artifactOriginAgentId: 'agent-origin',
+          })
+
+          const img = view.getById(TabType.IMAGE, 'img-1')
+          expect(img?.workingDir).toBeUndefined()
+          expect(img?.gitToplevel).toBeUndefined()
+
+          const art = view.getById(TabType.ARTIFACT, 'art-1')
+          expect(art?.type).toBe(TabType.ARTIFACT)
+          if (art?.type === TabType.ARTIFACT)
+            expect(art.artifactOriginAgentId).toBe('agent-origin')
+          dispose()
+        })
+      })
+    })
+
+    it('suppresses completed attentionEvent on child tabs while preserving error events and root completions', () => {
+      withTestBridge((harness) => {
+        createRoot((dispose) => {
+          const { view, metadata } = mountView()
+          emitAddTab({
+            type: TabType.AGENT,
+            id: 'root-a',
+            tileId: harness.rootTileId,
+            position: 'a',
+            workerId: 'wkr-1',
+          })
+          emitAddTab({
+            type: TabType.AGENT,
+            id: 'child-done',
+            tileId: harness.rootTileId,
+            position: 'b',
+            workerId: 'wkr-1',
+          })
+          emitAddTab({
+            type: TabType.AGENT,
+            id: 'child-err',
+            tileId: harness.rootTileId,
+            position: 'c',
+            workerId: 'wkr-1',
+          })
+          const bridge = getCRDTBridge()!
+          const ctx = ctxFromBridge(bridge)
+          bridge.enqueue(newBatch([
+            setTabParent(ctx, TabType.AGENT, 'child-done', 'root-a'),
+            setTabParent(ctx, TabType.AGENT, 'child-err', 'root-a'),
+          ]))
+          metadata.patch('root-a', {
+            attentionEvent: { kind: 'completed', at: 10 },
+          })
+          metadata.patch('child-done', {
+            attentionEvent: { kind: 'completed', at: 20 },
+          })
+          metadata.patch('child-err', {
+            attentionEvent: { kind: 'error', at: 30 },
+          })
+
+          expect(view.getAgentTab('root-a')?.attentionEvent).toEqual({ kind: 'completed', at: 10 })
+          expect(view.getAgentTab('child-done')?.attentionEvent).toBeUndefined()
+          expect(view.getAgentTab('child-err')?.attentionEvent).toEqual({ kind: 'error', at: 30 })
+          dispose()
+        })
+      })
+    })
+  })
 })

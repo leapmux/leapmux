@@ -394,6 +394,40 @@ describe('BranchContextMenu', () => {
       ])
         expect(menuItem(label)).toBeEnabled()
     })
+
+    it('disables only branch mutations when branchMutationDisabledReason is set', async () => {
+      const actions = stubBranchMenuActions()
+      render(withPreferences(() => (
+        <BranchContextMenu
+          workerId="w-1"
+          isWorktree={false}
+          branchMutationDisabledReason="Repository has no commits yet"
+          actions={actions}
+          repository={() => ({
+            workerId: 'w-1',
+            gitToplevel: '/checkouts/empty-repo',
+            originUrl: '',
+            isLocal: false,
+          })}
+        />
+      )))
+      await openMenu(screen.getByRole('button'))
+
+      for (const label of [
+        'Switch to branch...',
+        'Create new branch...',
+        'Create new worktree...',
+        'Delete branch...',
+      ])
+        expect(menuItem(label)).toBeDisabled()
+
+      for (const label of [
+        'New agent...',
+        'New terminal...',
+        'Copy repository path',
+      ])
+        expect(menuItem(label)).toBeEnabled()
+    })
   })
 
   describe('with a custom trigger', () => {

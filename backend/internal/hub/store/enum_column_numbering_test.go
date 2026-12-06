@@ -146,9 +146,9 @@ func enumRangeColumns(t *testing.T) []enumRangeColumn {
 		},
 		{
 			column:       "workspace_sections.section_type",
-			lastOrdinal:  int32(leapmuxv1.SectionType_SECTION_TYPE_BACKGROUND_TASKS),
+			lastOrdinal:  int32(leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.SectionType_name),
-			checks:       []string{"CHECK (section_type BETWEEN 1 AND 7)"},
+			checks:       []string{"CHECK (section_type BETWEEN 1 AND 8)"},
 		},
 		{
 			column:       "workspace_sections.sidebar",

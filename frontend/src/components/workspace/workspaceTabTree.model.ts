@@ -1,87 +1,101 @@
 /**
- * The pure model behind the sidebar's tab tree: how tabs group into repository
- * and branch rows, how a subagent nests under its parent, and the fingerprint
- * that decides when the tree rebuilds.
+ * The pure model behind the sidebar's tab tree: root-anchored flat Places
+ * (`Checkout`, `Directory`, `Viewers`, `Pending`), nested child/subagent
+ * subtrees, structured cross-context child pills, and the fingerprint that
+ * decides when the tree rebuilds.
  *
  * Separate from `./WorkspaceTabTree.tsx` on purpose. Nothing here touches a
- * Solid component, so a test, a store, or another surface reads the tree's
- * shape without loading four row components -- which is also why `branchActions`
- * and `repoCheckouts` can take their types from a module they sit beside
- * instead of from the renderer above them.
+ * Solid component, so tests, stores, and menus read the tree's shape without
+ * loading UI row components.
  */
 import type { PathFlavor } from '~/lib/paths'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { cleanPath, detectFlavor, parentDirectory } from '~/lib/paths'
 import { shallowEqualExcept } from '~/lib/shallowEqual'
 import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
 import { repoGitView } from '~/stores/repoGit'
 import { isSubagentTab, tabKey } from '~/stores/tab.helpers'
-import { isAgentTab } from '~/stores/tab.types'
+import { isAgentTab, isFileTab, isTerminalTab } from '~/stores/tab.types'
 import {
   branchKey,
-  branchNameSegment,
+  checkoutPlaceKey,
+  compositeKey,
+  directoryPlaceKey,
   isLocalRepoKey,
   repoKeyAndLabel,
+  shortRepoLabel,
   tabBranchKey,
   tabGitToplevelForKey,
 } from './branchKeys'
 
 /**
  * Display fallback for tabs whose git state has no branch name yet
- * (e.g. detached HEAD or a freshly-initialised repo). Rendered only at
- * the display layer — internally a missing branch is represented as
- * `null` so it can never collide with a real branch literally named
- * `(no branch)`.
+ * (e.g. an unborn HEAD with no commits yet). Internally a missing branch is
+ * represented as `null` so it can never collide with a real branch literally
+ * named `(no branch)`.
  */
 export const NO_BRANCH_LABEL = '(no branch)'
 
-export function branchGroupKey(b: BranchGroup): string {
-  return branchKey(b.branchName, b.workerId, b.gitToplevel)
+/**
+ * Effective directory used to place a non-git tab into a `DirectoryPlace`
+ * or compare parent/child directory context.
+ *
+ * Terminals use `shellStartDir || workingDir` so interactive `cd` never moves
+ * a terminal out of its folder Place. Files fall back to their parent directory.
+ * Inline viewers (`IMAGE`, `ARTIFACT`) have no directory.
+ */
+export function effectiveTabDirectory(tab: Tab): string {
+  if (tab.type === TabType.ARTIFACT || tab.type === TabType.IMAGE)
+    return ''
+  if (isTerminalTab(tab))
+    return normalizeDir(tab.shellStartDir || tab.workingDir || '')
+  if (tab.workingDir)
+    return normalizeDir(tab.workingDir)
+  if (isFileTab(tab) && tab.filePath)
+    return normalizeDir(parentDirectory(tab.filePath))
+  return ''
 }
 
-// Compact per-tab fingerprint used by tabsProjection. Mirrors every field
-// `buildTree` reads from a Tab, joined with `\0` so adjacent field
-// boundaries are unambiguous: pathnames, branch names, ids, and origin
-// URLs can all contain `|` but never a literal NUL byte, so two distinct
-// (gitToplevel, gitOriginUrl) pairs can't share a fingerprint by sliding
-// across the separator. The leading id keeps every fingerprint unique
-// across tabs regardless of the other fields. Exported for unit tests to
-// pin the field-coverage contract.
-//
-// STRUCTURE ONLY. The fields here are the ones that decide which group a tab
-// lands in, what order it sits in, and what the branch/repo diff badges add up
-// to. Everything a ROW renders -- title, agent provider, terminal status, PTY
-// title, progress -- is deliberately absent, and must never be added: those
-// change at PTY-read and status-push frequency, and rebuilding the whole tree
-// on each one is precisely what this gate exists to prevent. The rows read
-// those fields from the live lookup instead (see `TabLeafList`), so a field
-// missing here is not a field that goes stale.
+function normalizeDir(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed)
+    return ''
+  return cleanPath(trimmed, detectFlavor(trimmed))
+}
+
+/**
+ * Compact per-tab fingerprint used by `tabsProjection`. Mirrors every field
+ * `buildTree` reads from a Tab, joined with `\0` so adjacent field boundaries
+ * are unambiguous.
+ *
+ * STRUCTURE ONLY. Everything a row renders live (title, status, notification,
+ * attentionEvent, provider, PTY title, progress) is deliberately excluded so
+ * high-frequency updates never rebuild the tree.
+ */
 export function tabBuildKey(t: Tab, store: RepoGitStore): string {
   const git = repoGitView(t, store)
   return [
     t.id,
-    // `type` because the ROW key is `${type}:${id}` (tabKey), not the id alone.
-    // Leaving it out lets the cached key list hold a key the live lookup can
-    // never resolve if a tab's type ever changes in place -- and now that a
-    // subagent row renders INSIDE its parent's guard, an unresolvable parent
-    // takes its whole subtree out of the sidebar with it, not just one row.
     t.type,
-    // Structure: a subagent tab renders UNDER its parent, so the link decides
-    // where the row sits. It is written once (undefined -> id, at hydration),
-    // so including it costs one rebuild per subagent rather than churn.
     t.parentTabId ?? '',
     isAgentTab(t)
       ? t.parentAgentId ?? ''
       : '',
+    isAgentTab(t)
+      ? t.nativeRootAgentId ?? ''
+      : '',
     t.workerId ?? '',
+    t.workingDir ?? '',
+    isTerminalTab(t)
+      ? t.shellStartDir ?? ''
+      : '',
+    isFileTab(t)
+      ? t.filePath ?? ''
+      : '',
     git.branchLabel ?? '',
-    // The same resolution the tree itself uses, so the fingerprint matches
-    // buildTree / tabBranchKey -- including when the store says "not a git
-    // repository" and the row's stale toplevel must not win. The view is
-    // already resolved above; passing it in saves the second resolution per
-    // key build.
     tabGitToplevelForKey(t, store, git),
     git.isWorktree ? '1' : '0',
     git.originUrl ?? '',
@@ -100,23 +114,8 @@ export interface WorkerProjectionEntry {
 }
 
 /**
- * Equality for `workersProjection`.
- *
- * It compares EVERY `WorkerInfo` field except `updatedAt`, rather than the few
- * that `buildTree` happens to read. A read-list is a second source of truth:
- * add a field to `buildTree`, forget the list, and the tree freezes at that
- * field's pre-RPC value exactly as `homeDir` did. Comparing every field can
- * only ask for MORE rebuilds than the tree needs, never fewer, so a field the
- * tree ignores costs one extra rebuild when it changes — never a stale row.
- *
- * `updatedAt` is the one exclusion. The store stamps a fresh one on every TTL
- * probe and keeps the previous record when nothing else moved, so tracking it
- * would rebuild the whole tree on a no-op refetch.
- *
- * Per-FIELD comparison, not `Object.is` on the record: `workerInfoFn` is an
- * arbitrary prop, and a caller that allocates a fresh record per call — which
- * every test in this file does — would make an identity-based memo never
- * settle.
+ * Equality for `workersProjection`: compares every `WorkerInfo` field except
+ * `updatedAt` so TTL probes that return identical data do not rebuild the tree.
  */
 export function workerProjectionsEqual(
   a: readonly WorkerProjectionEntry[],
@@ -141,57 +140,200 @@ export function workerProjectionsEqual(
   return true
 }
 
-/**
- * Snapshot one branch row for the change and the delete dialog.
- *
- * `tabs` is re-resolved through the LIVE lookup rather than handed straight
- * from `b.tabs`: the branch group is a cached structure (see `tabBuildKey`), so
- * its own `Tab` objects can predate the last hydration or rename. Both dialogs
- * freeze what they get at open time -- `DeleteBranchDialog` counts tabs by type
- * and reads a `workingDir` off one of them -- so the snapshot they freeze had
- * better be the current one. `liveTabs` drops a key that no longer resolves,
- * which identifies a tab closed since the last rebuild; that is the point, not
- * a loss.
- */
-export function buildBranchRef(workspaceId: string, b: BranchGroup, liveTabs: (tabs: readonly Tab[]) => Tab[]): BranchRef {
-  return {
-    workspaceId,
-    workerId: b.workerId,
-    gitToplevel: b.gitToplevel,
-    isWorktree: b.isWorktree,
-    branchName: b.branchName,
-    tabs: liveTabs(b.tabs),
-  }
-}
+// --- Tree & Place types ---
 
-// --- Subagent nesting ---
-
-/** One row of the sidebar's tab tree, plus the subagent rows hanging under it. */
+/** One row of the sidebar's tab tree, plus the child/subagent rows hanging under it. */
 export interface TabNode {
   tab: Tab
   children: TabNode[]
 }
 
+/**
+ * Identifies a checkout row for both the Change Branch and Delete Branch dialogs.
+ * `tabs` gathers every live workspace tab on that checkout, including nested
+ * cross-repo children anchored under another root.
+ */
+export interface BranchRef {
+  workspaceId: string
+  workerId: string
+  gitToplevel: string
+  isWorktree: boolean
+  branchName: string | null
+  tabs: Tab[]
+}
+
+export interface CheckoutPlace {
+  kind: 'checkout'
+  /** Stable key: `checkoutPlaceKey(workerId, gitToplevel)`. */
+  key: string
+  repoKey: string
+  repoLabel: string
+  shortRepo: string
+  branchName: string | null
+  /** Formatted label shown in the Depth-1 row: `<shortRepo> / <branch>` (with disambiguation if needed). */
+  displayLabel: string
+  workerId: string
+  gitToplevel: string
+  isWorktree: boolean
+  homeDir: string
+  flavor: PathFlavor | undefined
+  /** Non-empty only when the same checkout label collides across workers. */
+  workerLabel: string
+  diffAdded: number
+  diffDeleted: number
+  diffUntracked: number
+  nodes: TabNode[]
+}
+
+export interface DirectoryPlace {
+  kind: 'directory'
+  /** Stable key: `directoryPlaceKey(workerId, dir)`. */
+  key: string
+  workerId: string
+  dir: string
+  displayLabel: string
+  homeDir: string
+  flavor: PathFlavor | undefined
+  workerLabel: string
+  nodes: TabNode[]
+}
+
+export interface ViewersPlace {
+  kind: 'viewers'
+  key: 'viewers'
+  displayLabel: 'Artifacts' | 'Images' | 'Artifacts & Images'
+  nodes: TabNode[]
+}
+
+export interface PendingPlace {
+  kind: 'pending'
+  key: string
+  workerId: string
+  offline: boolean
+  displayLabel: string
+  nodes: TabNode[]
+}
+
+export type PlaceGroup = CheckoutPlace | DirectoryPlace | ViewersPlace | PendingPlace
+
+export interface TabTree {
+  places: PlaceGroup[]
+  roots: TabNode[]
+}
+
+/**
+ * Structured context pill rendered on a nested child row whenever the child
+ * lives on a different checkout, directory, or Worker than its parent.
+ */
+export type ChildContext
+  = | {
+    kind: 'checkout'
+    workerId: string
+    gitToplevel: string
+    repoKey: string
+    repoLabel: string
+    branchName: string | null
+    isWorktree: boolean
+    displayLabel: string
+    homeDir: string
+    flavor: PathFlavor | undefined
+    workerLabel: string
+    diffAdded: number
+    diffDeleted: number
+    diffUntracked: number
+  }
+  | {
+    kind: 'directory'
+    workerId: string
+    dir: string
+    displayLabel: string
+    homeDir: string
+    flavor: PathFlavor | undefined
+    workerLabel: string
+  }
+
+/** Collect every tab inside a subtree list (root + all descendants). */
+export function flattenTabNodes(nodes: readonly TabNode[]): Tab[] {
+  const out: Tab[] = []
+  const queue = [...nodes]
+  for (let i = 0; i < queue.length; i++) {
+    const node = queue[i]!
+    out.push(node.tab)
+    for (const child of node.children)
+      queue.push(child)
+  }
+  return out
+}
+
+/**
+ * Snapshot one checkout for the Change Branch and Delete Branch dialogs.
+ *
+ * Scans ALL live workspace tabs (roots AND nested cross-repo children) matching
+ * the checkout's branch key (or `(workerId, gitToplevel)` when `branchName` is
+ * null), so a child terminal nested under another root is still accounted for.
+ */
+export function buildBranchRef(
+  workspaceId: string,
+  checkout: Pick<CheckoutPlace, 'workerId' | 'gitToplevel' | 'isWorktree' | 'branchName'>,
+  allLiveWorkspaceTabs: readonly Tab[],
+  store: RepoGitStore,
+): BranchRef {
+  const targetKey = branchKey(checkout.branchName, checkout.workerId, checkout.gitToplevel)
+  const matching = allLiveWorkspaceTabs.filter((tab) => {
+    const git = repoGitView(tab, store)
+    if (tabBranchKey(tab, store, git) === targetKey)
+      return true
+    return checkout.branchName === null
+      && (tab.workerId ?? '') === checkout.workerId
+      && tabGitToplevelForKey(tab, store, git) === checkout.gitToplevel
+  })
+  return {
+    workspaceId,
+    workerId: checkout.workerId,
+    gitToplevel: checkout.gitToplevel,
+    isWorktree: checkout.isWorktree,
+    branchName: checkout.branchName,
+    tabs: matching,
+  }
+}
+
+/**
+ * Nest ordinary child tabs (via `parentTabId`) and native subagents (via
+ * `parentAgentId || nativeRootAgentId`) into a workspace-wide forest.
+ *
+ * Checking `nativeRootAgentId` as a fallback prevents native subagent tabs from
+ * flashing as top-level roots before `ListAgents` hydrates `parentAgentId`.
+ */
 export function nestSubagentTabs(tabs: readonly Tab[]): TabNode[] {
   const nodes = new Map<string, TabNode>(tabs.map(tab => [
     tabKey(tab),
     { tab, children: [] },
   ]))
-  const ordinaryById = new Map(tabs.filter(tab => tab.parentTabId !== undefined).map(tab => [
-    tab.id,
-    tabKey(tab),
-  ]))
+  const ordinaryById = new Map(
+    tabs
+      .filter(tab => !isSubagentTab(tab) && !(isAgentTab(tab) && Boolean(tab.nativeRootAgentId)))
+      .map(tab => [
+        tab.id,
+        tabKey(tab),
+      ]),
+  )
   const parents = new Map<string, string>()
   for (const [key, node] of nodes) {
     const tab = node.tab
-    const parent = tab.parentTabId
-      ? ordinaryById.get(tab.parentTabId)
-      : isSubagentTab(tab) && isAgentTab(tab) && tab.parentAgentId
-        ? tabKey({ type: TabType.AGENT, id: tab.parentAgentId })
-        : undefined
+    let parent: string | undefined
+    if (tab.parentTabId) {
+      parent = ordinaryById.get(tab.parentTabId)
+    }
+    else if (isAgentTab(tab) && (isSubagentTab(tab) || tab.nativeRootAgentId)) {
+      const nativeParentId = tab.parentAgentId || tab.nativeRootAgentId
+      if (nativeParentId)
+        parent = tabKey({ type: TabType.AGENT, id: nativeParentId })
+    }
     if (parent && parent !== key && nodes.get(parent)?.tab.workspaceId === tab.workspaceId)
       parents.set(key, parent)
   }
+
+  // Break any cycle defensively.
   const visited = new Set<string>()
   for (const key of parents.keys()) {
     if (visited.has(key))
@@ -228,140 +370,14 @@ export function nestSubagentTabs(tabs: readonly Tab[]): TabNode[] {
   return roots
 }
 
-/**
- * Identifies a branch row for both the Change Branch and Delete Branch
- * dialogs. The two dialogs read overlapping subsets — Change reads
- * `workspaceId` + branch identity; Delete reads branch identity + tab
- * snapshot — and ignore the rest. A merged ref keeps the call site
- * simple (one shape, populated once from the branch row).
- *
- * `branchName` is `null` when the row groups tabs that have no current
- * branch (the sidebar's "(no branch)" bucket).
- */
-export interface BranchRef {
-  workspaceId: string
-  workerId: string
-  gitToplevel: string
-  /**
-   * True iff `gitToplevel` resolves to a linked worktree. Threaded to
-   * ChangeBranchDialog so it can seed `isWorktreeRoot`/`isRepoRoot`
-   * correctly before the inspect RPC lands — without this a worktree-
-   * opened dialog briefly paints a main-repo shape and downstream
-   * GitOptions memos compute against the wrong fields.
-   */
-  isWorktree: boolean
-  branchName: string | null
-  tabs: Tab[]
-}
-
-// --- Grouping logic ---
-
-export interface BranchGroup {
-  /**
-   * Real branch name, or `null` for tabs without a branch yet. The
-   * display layer renders `null` as `NO_BRANCH_LABEL`.
-   */
-  branchName: string | null
-  /**
-   * Worker that owns the tabs in this group. Tabs in different workers
-   * land in separate groups even when their gitOriginUrl matches and the
-   * branch name is the same.
-   */
-  workerId: string
-  /** Working-tree root of the tabs in this group (resolved per worker). */
-  gitToplevel: string
-  /**
-   * True iff this group's gitToplevel resolves to a linked worktree.
-   * Lifted from any tab in the group — all tabs in a `(workerId,
-   * gitToplevel)` bucket share the same worker view of the same path,
-   * so the disposition is uniform. ChangeBranchDialog reads this to
-   * seed its path-info shape before the inspect RPC lands.
-   */
-  isWorktree: boolean
-  /**
-   * Branch label shown in the row. Equal to `branchName` when this is
-   * the only group with that name within its repo; otherwise suffixed
-   * with `(worker)`, `(~/path)`, or `(worker, ~/path)` depending on
-   * which dimensions vary between the colliding groups.
-   */
-  displayLabel: string
-  /**
-   * The owning worker's home directory and path flavor, for the tilde
-   * compression the row's tooltip applies to `gitToplevel`.
-   *
-   * Resolved in `buildTree` because only that function holds `workerInfoFn`;
-   * the row itself has no route to a worker's home dir. They are the RAW
-   * inputs, not a pre-shortened path: `WorkingTreeRows` owns the compression
-   * rule for every surface, so the sidebar must not apply a second copy of it.
-   * `homeDir` is empty and `flavor` is undefined until the worker's system
-   * info arrives, which leaves the path absolute -- correct, and long.
-   */
-  homeDir: string
-  flavor: PathFlavor | undefined
-  /**
-   * The worker's display name, but ONLY when this branch name appears on more
-   * than one worker inside its repo. Empty otherwise.
-   *
-   * The same test the visible `displayLabel` suffix uses, so the row and its
-   * tooltip agree on when the worker matters. Without it two workers holding
-   * the same branch at the same path under each home directory produce two
-   * rows whose tooltips are byte-identical, and Delete on one of them removes
-   * the other machine's directory.
-   */
-  workerLabel: string
-  tabs: Tab[]
-  diffAdded: number
-  diffDeleted: number
-  diffUntracked: number
-}
-
-export interface RepoGroup {
-  repoKey: string
-  repoLabel: string
-  branches: BranchGroup[]
-  /**
-   * Per-row lookup map keyed by `branchKey(branchName, workerId, gitToplevel)`.
-   * Built once during `buildTree` so each row's `<For>` body doesn't have to
-   * rebuild its own Map on every reactive tick.
-   */
-  branchByKey: Map<string, BranchGroup>
-  diffAdded: number
-  diffDeleted: number
-  diffUntracked: number
-}
-
-export interface TabTree {
-  groups: RepoGroup[]
-  ungrouped: Tab[]
-  roots: TabNode[]
-}
-
-/**
- * Whether any of these tabs carries the unseen-activity marker.
- *
- * A COLLAPSED row shows one dot for everything folded under it. Collapsing
- * hides the leaf rows -- the wrapper only sets `visibility: hidden`, so they
- * stay in the DOM -- and the marker exists precisely for the workspace that
- * nobody looks at, so without the roll-up it is invisible in the case it is
- * for.
- *
- * Pass LIVE tabs, which `liveTabs` on the row-selection context resolves. A
- * group's own tab objects come from the cached tree, whose fingerprint
- * deliberately excludes `hasNotification` (see `tabBuildKey`), so a cached
- * object holds whatever the answer was at the last rebuild.
- */
+/** Whether any of these tabs carries the unseen-activity marker. */
 export function anyTabHasNotification(tabs: readonly Tab[]): boolean {
   return tabs.some(t => t.hasNotification === true)
 }
 
 /**
- * Sum diff stats across the branch-groups a tab list would form, without
- * the full buildTree machinery. `buildTree` derives per-branch diff stats
- * by taking the first tab with non-zero stats in each `(branchName, workerId,
- * gitToplevel)` bucket (every tab in a bucket shares the same git state),
- * then sums those across branches. Callers that only need the workspace's
- * top-line diff badge can use this helper instead of allocating the full
- * group/branch structure.
+ * Sum diff stats across all distinct git checkouts touched by `tabs` (roots and
+ * nested children alike), deduplicated by `tabBranchKey`.
  */
 export function sumDiffStatsFromTabs(tabs: Tab[], store: RepoGitStore): { added: number, deleted: number, untracked: number } {
   const seen = new Set<string>()
@@ -375,8 +391,6 @@ export function sumDiffStatsFromTabs(tabs: Tab[], store: RepoGitStore): { added:
     const { added: a, deleted: d, untracked: u } = git.diffStats
     if (a === 0 && d === 0 && u === 0)
       continue
-    // The view resolved once above and threads in: the branch key used to
-    // resolve it two more times per tab.
     const key = tabBranchKey(t, store, git)
     if (seen.has(key))
       continue
@@ -388,14 +402,92 @@ export function sumDiffStatsFromTabs(tabs: Tab[], store: RepoGitStore): { added:
   return { added, deleted, untracked }
 }
 
+/**
+ * Compute structured checkout/directory pill info when a nested child tab
+ * differs from its parent's `(workerId, gitToplevel || effectiveDir)`.
+ */
+export function childContextFor(
+  tab: Tab,
+  parent: Tab,
+  store: RepoGitStore,
+  workerInfoFn?: (id: string) => WorkerInfo | null,
+): ChildContext | undefined {
+  if (tab.type === TabType.ARTIFACT || tab.type === TabType.IMAGE)
+    return undefined
+
+  const tabWorker = tab.workerId ?? ''
+  const parentWorker = parent.workerId ?? ''
+  const workerDiffers = tabWorker !== '' && tabWorker !== parentWorker
+  const info = tabWorker
+    ? workerInfoFn?.(tabWorker)
+    : null
+  const workerLabel = workerDiffers
+    ? (info?.name || tabWorker)
+    : ''
+
+  const tabGit = repoGitView(tab, store)
+  const parentGit = repoGitView(parent, store)
+  const tabToplevel = tabGitToplevelForKey(tab, store, tabGit)
+  const parentToplevel = tabGitToplevelForKey(parent, store, parentGit)
+  const tabRepo = repoKeyAndLabel(tab, store, tabGit)
+
+  if (tabRepo && tabToplevel) {
+    if (!workerDiffers && tabToplevel === parentToplevel)
+      return undefined
+    const short = shortRepoLabel(tabRepo.label, new Set())
+    const branch = tabGit.branchLabel || null
+    const baseLabel = branch
+      ? `${short} / ${branch}`
+      : `${short} / ${NO_BRANCH_LABEL}`
+    const displayLabel = workerLabel
+      ? `${baseLabel} (${workerLabel})`
+      : baseLabel
+    return {
+      kind: 'checkout',
+      workerId: tabWorker,
+      gitToplevel: tabToplevel,
+      repoKey: tabRepo.key,
+      repoLabel: tabRepo.label,
+      branchName: branch,
+      isWorktree: tabGit.isWorktree ?? false,
+      displayLabel,
+      homeDir: info?.homeDir ?? '',
+      flavor: workerPathFlavor(info),
+      workerLabel,
+      diffAdded: tabGit.diffStats.added,
+      diffDeleted: tabGit.diffStats.deleted,
+      diffUntracked: tabGit.diffStats.untracked,
+    }
+  }
+
+  const tabDir = effectiveTabDirectory(tab)
+  const parentDir = parentToplevel || effectiveTabDirectory(parent)
+  if (!tabDir)
+    return undefined
+  if (!workerDiffers && tabDir === parentDir)
+    return undefined
+  const tildified = tildifyForWorker(tabDir, info)
+  const displayLabel = workerLabel
+    ? `${tildified} (${workerLabel})`
+    : tildified
+  return {
+    kind: 'directory',
+    workerId: tabWorker,
+    dir: tabDir,
+    displayLabel,
+    homeDir: info?.homeDir ?? '',
+    flavor: workerPathFlavor(info),
+    workerLabel,
+  }
+}
+
 export function buildTree(
   tabs: Tab[],
   store: RepoGitStore,
   tileOrder?: readonly string[],
   workerInfoFn?: (id: string) => WorkerInfo | null,
+  isWorkerKnownOnline?: (workerId: string) => boolean,
 ): TabTree {
-  // Per-branch sort needs O(1) tile-index lookup; build the map once
-  // here and reuse for every branch / the ungrouped bucket.
   const tileIndex = new Map<string, number>()
   if (tileOrder) {
     for (let i = 0; i < tileOrder.length; i++) {
@@ -404,127 +496,170 @@ export function buildTree(
         tileIndex.set(tile, i)
     }
   }
-  const sort = (xs: Tab[]) => sortTabs(xs, tileIndex)
 
-  const ungrouped: Tab[] = []
-  // Group by repo-key -> composite-branch-key. The composite key joins
-  // branchName + workerId + gitToplevel so two clones of the same repo
-  // (different workers OR different paths on the same worker) on the
-  // same branch land in separate groups.
-  const repoMap = new Map<string, {
-    label: string
-    branches: Map<string, { branchName: string | null, workerId: string, gitToplevel: string, isWorktree: boolean, tabs: Tab[] }>
-  }>()
+  const sortedTabs = sortTabs(tabs, tileIndex)
+  // Lineage first: build the workspace-wide forest before assigning Places, so
+  // owned children/subagents always follow their root and never spawn ghost groups.
+  const roots = nestSubagentTabs(sortedTabs)
 
-  // A tab belongs under Repo → Branch when we can compute a repo key from
-  // its git info: an origin URL, or a toplevel. Tabs with neither (non-git
-  // dirs, and tabs not yet git-stamped) stay ungrouped.
-  for (const tab of tabs) {
-    const rk = repoKeyAndLabel(tab, store)
-    if (!rk) {
-      ungrouped.push(tab)
-      continue
-    }
-    let entry = repoMap.get(rk.key)
-    if (!entry) {
-      entry = {
-        label: rk.label,
-        branches: new Map(),
-      }
-      repoMap.set(rk.key, entry)
-    }
-    const git = repoGitView(tab, store)
-    const branchName = git.branchLabel || null
-    const workerId = tab.workerId ?? ''
-    const gitToplevel = tabGitToplevelForKey(tab, store, git)
-    // Through the shared function, not a second copy of its body. This IS the
-    // "the sidebar groups its tree by it" caller tabBranchKey's own doc describes,
-    // and the composer's delete-branch dialog collects its tab list by the same
-    // function -- a second membership test here would let the dialog report a
-    // different set of affected tabs than the tree shows. The resolved view
-    // passes in, so the loop's per-tab work is ONE resolution.
-    const key = tabBranchKey(tab, store, git)
-    let bucket = entry.branches.get(key)
-    if (!bucket) {
-      // Tabs are bucketed by (branchName, workerId, gitToplevel), so
-      // every tab in a bucket shares the same worker view of the same
-      // path — `isWorktree` is uniform across the bucket. Seed it
-      // from the first tab; later tabs that happen to disagree (e.g.
-      // a stale broadcast races a probe refresh) leave the seed as-is
-      // rather than flickering the group's worktree flag.
-      bucket = {
-        branchName,
-        workerId,
-        gitToplevel,
-        isWorktree: git.isWorktree ?? false,
-        tabs: [],
-      }
-      entry.branches.set(key, bucket)
-    }
-    bucket.tabs.push(tab)
+  // Raw buckets for root nodes only.
+  interface RawCheckout {
+    key: string
+    repoKey: string
+    repoLabel: string
+    branchName: string | null
+    workerId: string
+    gitToplevel: string
+    isWorktree: boolean
+    nodes: TabNode[]
+  }
+  interface RawDirectory {
+    key: string
+    workerId: string
+    dir: string
+    nodes: TabNode[]
+  }
+  interface RawPending {
+    key: string
+    workerId: string
+    offline: boolean
+    nodes: TabNode[]
   }
 
-  // Sort rule: real remotes first (alphabetical by formatted label), then
-  // per-toplevel local repos (alphabetical by basename).
+  const checkouts = new Map<string, RawCheckout>()
+  const directories = new Map<string, RawDirectory>()
+  const viewerNodes: TabNode[] = []
+  const pendings = new Map<string, RawPending>()
+
+  for (const root of roots) {
+    const tab = root.tab
+    // 1. Inline viewers (Artifact, Image) always live in the Viewers Place.
+    if (tab.type === TabType.ARTIFACT || tab.type === TabType.IMAGE) {
+      viewerNodes.push(root)
+      continue
+    }
+
+    // 2. Git checkout Place (keyed stably by workerId + gitToplevel).
+    const git = repoGitView(tab, store)
+    const rk = repoKeyAndLabel(tab, store, git)
+    const gitToplevel = tabGitToplevelForKey(tab, store, git)
+    const workerId = tab.workerId ?? ''
+    if (rk && gitToplevel) {
+      const key = checkoutPlaceKey(workerId, gitToplevel)
+      let bucket = checkouts.get(key)
+      if (!bucket) {
+        bucket = {
+          key,
+          repoKey: rk.key,
+          repoLabel: rk.label,
+          branchName: git.branchLabel || null,
+          workerId,
+          gitToplevel,
+          isWorktree: git.isWorktree ?? false,
+          nodes: [],
+        }
+        checkouts.set(key, bucket)
+      }
+      else if (bucket.branchName === null && git.branchLabel) {
+        bucket.branchName = git.branchLabel
+      }
+      bucket.nodes.push(root)
+      continue
+    }
+
+    // 3. Non-git Directory Place.
+    const dir = effectiveTabDirectory(tab)
+    if (dir) {
+      const key = directoryPlaceKey(workerId, dir)
+      let bucket = directories.get(key)
+      if (!bucket) {
+        bucket = {
+          key,
+          workerId,
+          dir,
+          nodes: [],
+        }
+        directories.set(key, bucket)
+      }
+      bucket.nodes.push(root)
+      continue
+    }
+
+    // 4. Transient Pending / Offline Place.
+    const offline = Boolean(workerId && isWorkerKnownOnline && !isWorkerKnownOnline(workerId))
+    const pKey = offline
+      ? compositeKey('pending', 'offline', workerId)
+      : 'pending'
+    let pBucket = pendings.get(pKey)
+    if (!pBucket) {
+      pBucket = {
+        key: pKey,
+        workerId: offline ? workerId : '',
+        offline,
+        nodes: [],
+      }
+      pendings.set(pKey, pBucket)
+    }
+    pBucket.nodes.push(root)
+  }
+
+  // --- Finalize Checkout Places ---
+  // Detect short-repo collisions across distinct repoKeys so `org-a/app` vs `org-b/app` disambiguate.
+  const reposByShort = new Map<string, Set<string>>()
+  for (const c of checkouts.values()) {
+    const short = shortRepoLabel(c.repoLabel, new Set())
+    let set = reposByShort.get(short)
+    if (!set) {
+      set = new Set()
+      reposByShort.set(short, set)
+    }
+    set.add(c.repoKey)
+  }
+  const collidingShorts = new Set<string>()
+  for (const [short, keys] of reposByShort) {
+    if (keys.size > 1)
+      collidingShorts.add(short)
+  }
+
+  // Detect duplicate `(shortRepo, branchName)` labels across multiple clones/workers.
+  const checkoutBaseCounts = new Map<string, { workerIds: Set<string>, toplevels: Set<string> }>()
+  for (const c of checkouts.values()) {
+    const short = shortRepoLabel(c.repoLabel, collidingShorts)
+    const baseKey = compositeKey(short, c.branchName ?? NO_BRANCH_LABEL)
+    let stats = checkoutBaseCounts.get(baseKey)
+    if (!stats) {
+      stats = {
+        workerIds: new Set(),
+        toplevels: new Set(),
+      }
+      checkoutBaseCounts.set(baseKey, stats)
+    }
+    stats.workerIds.add(c.workerId)
+    stats.toplevels.add(c.gitToplevel)
+  }
+
   const localRank = (key: string): number => isLocalRepoKey(key)
     ? 1
     : 0
-
-  const groups: RepoGroup[] = [
-    ...repoMap.entries(),
-  ].toSorted(([aKey, a], [bKey, b]) => {
-    const aRank = localRank(aKey)
-    const bRank = localRank(bKey)
-    if (aRank !== bRank)
-      return aRank - bRank
-    return a.label.localeCompare(b.label)
-  }).map(([key, entry]) => {
-    // First pass: count branches by name. Most branch names appear
-    // exactly once (no collision) — those don't need Sets at all and
-    // skip the second pass entirely. `branchNameSegment` maps the
-    // `null` (no-branch) bucket to a sentinel so it never collides
-    // with a real branch literally named "(no branch)".
-    const nameCount = new Map<string, number>()
-    for (const b of entry.branches.values()) {
-      const k = branchNameSegment(b.branchName)
-      nameCount.set(k, (nameCount.get(k) ?? 0) + 1)
-    }
-    // Second pass: allocate Sets only for collision-prone branch names.
-    // Lookups against this map default to "size 1" when absent, since a
-    // missing entry means the branch is unique within its repo.
-    const byBranchKey = new Map<string, {
-      workerIds: Set<string>
-      toplevels: Set<string>
-    }>()
-    for (const b of entry.branches.values()) {
-      const k = branchNameSegment(b.branchName)
-      if ((nameCount.get(k) ?? 0) < 2)
-        continue
-      let stats = byBranchKey.get(k)
-      if (!stats) {
-        stats = {
-          workerIds: new Set(),
-          toplevels: new Set(),
-        }
-        byBranchKey.set(k, stats)
-      }
-      stats.workerIds.add(b.workerId)
-      stats.toplevels.add(b.gitToplevel)
-    }
-
-    // Sort: null (no branch) last, then alphabetical by branch name.
-    // Within ties: worker name then toplevel path.
-    const branches = [
-      ...entry.branches.values(),
-    ].toSorted((a, b) => {
+  const checkoutPlaces: CheckoutPlace[] = [
+    ...checkouts.values(),
+  ]
+    .toSorted((a, b) => {
+      const aRank = localRank(a.repoKey)
+      const bRank = localRank(b.repoKey)
+      if (aRank !== bRank)
+        return aRank - bRank
+      const repoCmp = a.repoLabel.localeCompare(b.repoLabel)
+      if (repoCmp !== 0)
+        return repoCmp
       if (a.branchName === null && b.branchName !== null)
         return 1
       if (a.branchName !== null && b.branchName === null)
         return -1
       if (a.branchName !== null && b.branchName !== null) {
-        const c = a.branchName.localeCompare(b.branchName)
-        if (c !== 0)
-          return c
+        const bc = a.branchName.localeCompare(b.branchName)
+        if (bc !== 0)
+          return bc
       }
       const aw = workerInfoFn?.(a.workerId)?.name ?? a.workerId
       const bw = workerInfoFn?.(b.workerId)?.name ?? b.workerId
@@ -532,17 +667,13 @@ export function buildTree(
       if (wc !== 0)
         return wc
       return a.gitToplevel.localeCompare(b.gitToplevel)
-    }).map(({ branchName, workerId, gitToplevel, isWorktree, tabs: branchTabs }) => {
-      // All tabs in the same branch group share the same git state, so use
-      // the first tab that has diff stats rather than summing.
+    })
+    .map((c) => {
       let diffAdded = 0
       let diffDeleted = 0
       let diffUntracked = 0
-      for (const t of branchTabs) {
-        const stats = repoGitView(t, store).diffStats
-        // NOTE: one resolution per tab here is the deliberate remaining cost
-        // -- the bucket's tabs share worker+toplevel but not necessarily the
-        // same store key (subdir agents), and diffStats are per-entry.
+      for (const node of c.nodes) {
+        const stats = repoGitView(node.tab, store).diffStats
         if (stats.added > 0 || stats.deleted > 0 || stats.untracked > 0) {
           diffAdded = stats.added
           diffDeleted = stats.deleted
@@ -550,113 +681,144 @@ export function buildTree(
           break
         }
       }
-      const stats = byBranchKey.get(branchNameSegment(branchName))
+      const shortRepo = shortRepoLabel(c.repoLabel, collidingShorts)
+      const branchLabel = c.branchName ?? NO_BRANCH_LABEL
+      const baseKey = compositeKey(shortRepo, branchLabel)
+      const stats = checkoutBaseCounts.get(baseKey)
       const workerCount = stats?.workerIds.size ?? 1
-      // ONE lookup for the label, the tooltip's tilde path and the worker row.
-      // `computeBranchDisplayLabel` used to take the lookup function and call
-      // it itself, so a colliding group resolved the same worker twice.
-      const info = workerInfoFn?.(workerId)
-      const displayLabel = computeBranchDisplayLabel(
-        branchName,
-        workerId,
-        gitToplevel,
-        workerCount,
-        stats?.toplevels.size ?? 1,
-        info,
-      )
+      const toplevelCount = stats?.toplevels.size ?? 1
+      const info = workerInfoFn?.(c.workerId)
+      const baseDisplay = `${shortRepo} / ${branchLabel}`
+      const suffixes: string[] = []
+      if (workerCount > 1)
+        suffixes.push(info?.name || c.workerId)
+      if (toplevelCount > 1)
+        suffixes.push(tildifyForWorker(c.gitToplevel, info))
+      const displayLabel = suffixes.length > 0
+        ? `${baseDisplay} (${suffixes.join(', ')})`
+        : baseDisplay
       return {
-        branchName,
-        workerId,
-        gitToplevel,
-        isWorktree,
+        kind: 'checkout',
+        key: c.key,
+        repoKey: c.repoKey,
+        repoLabel: c.repoLabel,
+        shortRepo,
+        branchName: c.branchName,
         displayLabel,
+        workerId: c.workerId,
+        gitToplevel: c.gitToplevel,
+        isWorktree: c.isWorktree,
         homeDir: info?.homeDir ?? '',
         flavor: workerPathFlavor(info),
         workerLabel: workerCount > 1
-          ? (info?.name || workerId)
+          ? (info?.name || c.workerId)
           : '',
-        tabs: sort(branchTabs),
         diffAdded,
         diffDeleted,
         diffUntracked,
+        nodes: c.nodes,
       }
     })
-    let groupAdded = 0
-    let groupDeleted = 0
-    let groupUntracked = 0
-    const branchByKey = new Map<string, BranchGroup>()
-    for (const b of branches) {
-      groupAdded += b.diffAdded
-      groupDeleted += b.diffDeleted
-      groupUntracked += b.diffUntracked
-      branchByKey.set(branchKey(b.branchName, b.workerId, b.gitToplevel), b)
+
+  // --- Finalize Directory Places ---
+  const dirLabelWorkers = new Map<string, Set<string>>()
+  const dirMeta = [
+    ...directories.values(),
+  ].map((d) => {
+    const info = workerInfoFn?.(d.workerId)
+    const tildified = tildifyForWorker(d.dir, info)
+    let set = dirLabelWorkers.get(tildified)
+    if (!set) {
+      set = new Set()
+      dirLabelWorkers.set(tildified, set)
     }
-    return {
-      repoKey: key,
-      repoLabel: entry.label,
-      branches,
-      branchByKey,
-      diffAdded: groupAdded,
-      diffDeleted: groupDeleted,
-      diffUntracked: groupUntracked,
-    }
+    set.add(d.workerId)
+    return { raw: d, info, tildified }
   })
+  const directoryPlaces: DirectoryPlace[] = dirMeta
+    .map(({ raw, info, tildified }) => {
+      const workerCount = dirLabelWorkers.get(tildified)?.size ?? 1
+      const workerLabel = workerCount > 1
+        ? (info?.name || raw.workerId)
+        : ''
+      const displayLabel = workerLabel
+        ? `${tildified} (${workerLabel})`
+        : tildified
+      return {
+        kind: 'directory' as const,
+        key: raw.key,
+        workerId: raw.workerId,
+        dir: raw.dir,
+        displayLabel,
+        homeDir: info?.homeDir ?? '',
+        flavor: workerPathFlavor(info),
+        workerLabel,
+        nodes: raw.nodes,
+      }
+    })
+    .toSorted((a, b) => {
+      const lc = a.displayLabel.localeCompare(b.displayLabel)
+      if (lc !== 0)
+        return lc
+      return a.dir.localeCompare(b.dir)
+    })
+
+  // --- Finalize Viewers Place ---
+  const viewerPlaces: ViewersPlace[] = []
+  if (viewerNodes.length > 0) {
+    const hasArtifact = viewerNodes.some(n => n.tab.type === TabType.ARTIFACT)
+    const hasImage = viewerNodes.some(n => n.tab.type === TabType.IMAGE)
+    const displayLabel = hasArtifact && hasImage
+      ? 'Artifacts & Images'
+      : hasArtifact
+        ? 'Artifacts'
+        : 'Images'
+    viewerPlaces.push({
+      kind: 'viewers',
+      key: 'viewers',
+      displayLabel,
+      nodes: viewerNodes,
+    })
+  }
+
+  // --- Finalize Pending / Offline Places ---
+  const pendingPlaces: PendingPlace[] = [
+    ...pendings.values(),
+  ]
+    .map((p) => {
+      const workerName = p.workerId
+        ? (workerInfoFn?.(p.workerId)?.name || p.workerId)
+        : ''
+      const displayLabel = p.offline
+        ? (workerName
+            ? `Offline (${workerName})`
+            : 'Offline')
+        : 'Pending'
+      return {
+        kind: 'pending' as const,
+        key: p.key,
+        workerId: p.workerId,
+        offline: p.offline,
+        displayLabel,
+        nodes: p.nodes,
+      }
+    })
+    .toSorted((a, b) => a.displayLabel.localeCompare(b.displayLabel))
 
   return {
-    groups,
-    ungrouped: sort(ungrouped),
-    roots: nestSubagentTabs(sort(tabs)),
+    places: [
+      ...checkoutPlaces,
+      ...directoryPlaces,
+      ...viewerPlaces,
+      ...pendingPlaces,
+    ],
+    roots,
   }
 }
 
 /**
- * Build the visible branch label, appending disambiguating context only
- * when the same branch name appears in more than one group inside the
- * same repo. `workerCount` and `toplevelCount` are computed across the
- * colliding groups; their value tells us which dimensions are ambiguous
- * (and therefore should appear in the suffix).
- */
-function computeBranchDisplayLabel(
-  branchName: string | null,
-  workerId: string,
-  gitToplevel: string,
-  workerCount: number,
-  toplevelCount: number,
-  info: WorkerInfo | null | undefined,
-): string {
-  const labelBase = branchName === null
-    ? NO_BRANCH_LABEL
-    : branchName
-  if (workerCount <= 1 && toplevelCount <= 1)
-    return labelBase
-  const parts: string[] = []
-  if (workerCount > 1) {
-    const name = info?.name
-    parts.push(name && name.length > 0
-      ? name
-      : workerId)
-  }
-  if (toplevelCount > 1)
-    parts.push(tildifyForWorker(gitToplevel, info))
-  if (parts.length === 0)
-    return labelBase
-  return `${labelBase} (${parts.join(', ')})`
-}
-
-/**
- * Order tabs by their visual position in the workspace. Primary key is
- * the tab's tile in `tileIndex` (top-left tile first; the index is built
- * from `getAllTileIds(root)` upstream). Within the same tile, fall back
- * to LexoRank `position` so the sidebar tracks the tab bar's left-to-
- * right order. Tabs whose tile is absent from `tileIndex` (no `tileId`
- * yet, or a layout/snapshot race) sink to the bottom but stay grouped
- * together by tile; `id` is the final, stable tiebreak.
- *
- * When `tileIndex` is empty (no tile order supplied — e.g. a test
- * harness or a workspace whose layout hasn't been hydrated yet) every
- * tab gets the same primary rank, so the sort effectively becomes
- * position-then-id. That keeps callers without layout info from
- * producing arbitrary orderings.
+ * Order tabs by their visual position in the workspace: tile index (top-left
+ * first), then LexoRank `position`, then `id`.
  */
 function sortTabs(tabs: Tab[], tileIndex: Map<string, number>): Tab[] {
   const rank = (tileId: string | undefined): number => {

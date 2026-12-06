@@ -775,7 +775,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         const landed = watchTabWrites(options.metadata, [prepared.creation.tabId])
         options.metadata.patch(prepared.creation.tabId, {
           agentProvider: request.agentProvider,
-          ...(!request.gitSetup
+          ...(request.workingDir
             ? { workingDir: request.workingDir }
             : {}),
           ...(request.title
@@ -889,13 +889,11 @@ export function useTabCreation(options: UseTabCreationOptions) {
         prepare: (prepared) => {
           request.target = { case: 'creation', value: prepared.creation }
           options.metadata.patch(prepared.creation.tabId, {
-            ...(!request.gitSetup
-              ? {
-                  workingDir: request.workingDir,
-                  ...(request.shellStartDir
-                    ? { shellStartDir: request.shellStartDir }
-                    : {}),
-                }
+            ...(request.workingDir
+              ? { workingDir: request.workingDir }
+              : {}),
+            ...(request.shellStartDir
+              ? { shellStartDir: request.shellStartDir }
               : {}),
             ...(request.title
               ? { title: request.title }

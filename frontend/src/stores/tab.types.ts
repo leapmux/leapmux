@@ -28,6 +28,14 @@ export type FileViewMode = 'working' | 'head' | 'staged' | 'unified-diff' | 'spl
 export type FileDiffBase = 'head-vs-working' | 'head-vs-staged'
 export type FileOpenSource = 'all' | 'changed' | 'staged' | 'unstaged'
 
+export type TabAttentionKind = 'error' | 'exit' | 'completed' | 'activity'
+
+export interface TabAttentionEvent {
+  kind: TabAttentionKind
+  at: number
+  exitCode?: number | undefined
+}
+
 /**
  * Optional fields across these interfaces are `T | undefined` (the proto
  * convention): a tab row is ASSEMBLED from a metadata record whose absent
@@ -53,6 +61,7 @@ export interface BaseTab {
   workspaceId: string
   title?: string | undefined
   hasNotification?: boolean | undefined
+  attentionEvent?: TabAttentionEvent | undefined
   position?: string | undefined
   tileId?: string | undefined
   workerId?: string | undefined
@@ -210,6 +219,12 @@ export type ArtifactViewMode = 'preview' | 'data' | 'source'
 export interface ArtifactTab extends BaseTab {
   type: TabType.ARTIFACT
   artifactAddress?: ArtifactAddress | undefined
+  artifactOriginAgentId?: string | undefined
+}
+
+/** Whether `tab` is an ordinary live tab that may own child tabs (AGENT or TERMINAL only). */
+export function canParentTab(tab: Tab): boolean {
+  return tab.parentTabId !== undefined && (tab.type === TabType.AGENT || tab.type === TabType.TERMINAL)
 }
 
 /** A tab narrows by its type or through the per-kind guards below. */
@@ -247,7 +262,8 @@ export function isImageTab(t: Tab): t is ImageTab {
  * owns no process, so a close drops a viewer and stops nothing -- which is why
  * `LastTabCloseDialog` reads `willStop` from this predicate.
  *
- * File and image closes call Worker CloseTab, which can also remove a worktree.
+ * File closes call Worker CloseTab, which can also remove a worktree; image closes
+ * release the payload without touching any worktree.
  * Artifact closes use Hub confirmation for the exact viewer before the Worker
  * releases its saved reference. The UI blocks tab closes in archived workspaces.
  */

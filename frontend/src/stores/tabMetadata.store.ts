@@ -1,4 +1,4 @@
-import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode } from './tab.types'
+import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode, TabAttentionEvent } from './tab.types'
 import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -61,6 +61,11 @@ export interface SharedMeta {
   title?: string | undefined
   hasNotification?: boolean | undefined
   hasCompletionNotification?: boolean | undefined
+  /**
+   * Structured unseen attention event for the Needs attention sidebar section.
+   * Uses `null` as an explicit clearing value because `mergeDefined` skips `undefined`.
+   */
+  attentionEvent?: TabAttentionEvent | null | undefined
   /**
    * Set after a complete Worker snapshot answers for this tab.
    * AgentInfo and private payload snapshots are complete.
@@ -225,6 +230,7 @@ export interface ImageMeta {
 export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & {
   artifactAddress?: ArtifactAddress | undefined
   artifactViewMode?: ArtifactViewMode | undefined
+  artifactOriginAgentId?: string | undefined
 }
 
 /** Narrowing helpers for callers that only hold a `FileViewMode`-ish value. */
@@ -247,8 +253,8 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
   const shared: TabMetadata = { hydrated: true }
   if (payload.kind === 'artifact')
     return { ...shared, artifactAddress: payload.address }
-  assignDefined(shared, 'workingDir', payload.workingDir || undefined)
   if (payload.kind === 'file') {
+    assignDefined(shared, 'workingDir', payload.workingDir || undefined)
     assignDefined(shared, 'filePath', payload.filePath || undefined)
     return shared
   }
@@ -715,8 +721,17 @@ export function useClearChildCompletionNotifications(
       return
     batch(() => {
       for (const tab of Object.values(state.tabs)) {
-        if ((tab.parentTabId?.value || tab.nativeRootAgentId) && metadata.get(tab.tabId)?.hasCompletionNotification)
-          metadata.patchExisting(tab.tabId, { hasCompletionNotification: false })
+        if (tab.parentTabId?.value || tab.nativeRootAgentId) {
+          const current = metadata.get(tab.tabId)
+          if (current?.hasCompletionNotification || current?.attentionEvent?.kind === 'completed') {
+            metadata.patchExisting(tab.tabId, {
+              hasCompletionNotification: false,
+              ...(current.attentionEvent?.kind === 'completed'
+                ? { attentionEvent: null }
+                : {}),
+            })
+          }
+        }
       }
     })
   }))

@@ -407,7 +407,7 @@ func TestTabPayload_ImageArm(t *testing.T) {
 	assert.Equal(t, "agent-1", got.GetImage().GetAgentId())
 	assert.Equal(t, int64(42), got.GetImage().GetSeq())
 	assert.Equal(t, int32(1), got.GetImage().GetImageIndex())
-	assert.Equal(t, testutil.NativeAbsPath("/repo"), got.GetWorkingDir())
+	assert.Empty(t, got.GetWorkingDir(), "IMAGE payloads are decoupled from working directories and worktrees")
 	// The pixels are the one thing that must never be here.
 	assert.Nil(t, got.GetFile())
 

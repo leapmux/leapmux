@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { agentTabs, loginViaToken, openWorkspace, repoGroupRow, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { agentTabs, branchGroupRow, loginViaToken, openWorkspace, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { createGitRepo } from './helpers/worktree'
 
@@ -13,7 +13,7 @@ import { createGitRepo } from './helpers/worktree'
  * reads the state of that repository. A state that leaked from another repository names the other repository.
  */
 async function expectRepoRowOf(page: Page, workspaceId: string, repoName: string): Promise<void> {
-  await expect(repoGroupRow(workspaceChildren(page, workspaceId)), 'the sidebar shows the git state of the workspace').toContainText(repoName)
+  await expect(branchGroupRow(workspaceChildren(page, workspaceId)), 'the sidebar shows the git state of the workspace').toContainText(repoName)
 }
 
 test.describe('Diff Stat Isolation', () => {

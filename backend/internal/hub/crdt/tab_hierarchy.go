@@ -33,6 +33,21 @@ func ordinaryLiveTab(tab *leapmuxv1.TabRecord) bool {
 	return tab != nil && HLCIsZero(tab.GetTombstoneAt()) && tab.GetParentTabId() != nil && tab.GetNativeRootAgentId() == nil
 }
 
+// canParentTab reports whether tab is an ordinary live tab that may own child
+// tabs. Viewers (file, image, artifact) can be explicit children of an agent or
+// terminal, never parents themselves.
+func canParentTab(tab *leapmuxv1.TabRecord) bool {
+	if !ordinaryLiveTab(tab) {
+		return false
+	}
+	switch tab.GetTabType() {
+	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+		return true
+	default:
+		return false
+	}
+}
+
 func nativeLiveTab(tab *leapmuxv1.TabRecord) bool {
 	return tab != nil && HLCIsZero(tab.GetTombstoneAt()) && tab.GetNativeRootAgentId().GetValue() != ""
 }
@@ -151,7 +166,7 @@ func validateTabHierarchy(ctx context.Context, pre, post *leapmuxv1.UserCrdtStat
 		}
 		if parentID := set.GetParentTabId(); parentID != "" {
 			parent := post.GetTabs()[parentID]
-			if !ordinaryLiveTab(parent) {
+			if !canParentTab(parent) {
 				return tabParentInvalid, op.GetOpId(), nil
 			}
 			parentAllowed, err := auth.CanUseWorker(ctx, parent.GetWorkerId().GetValue(), principal)
@@ -211,7 +226,7 @@ func validTabForest(state *leapmuxv1.UserCrdtState) bool {
 			}
 			chain[currentID] = struct{}{}
 			parent := state.GetTabs()[current.GetParentTabId().GetValue()]
-			if !ordinaryLiveTab(parent) || workspace(current) == "" || workspace(current) != workspace(parent) {
+			if !canParentTab(parent) || workspace(current) == "" || workspace(current) != workspace(parent) {
 				return false
 			}
 			current = parent

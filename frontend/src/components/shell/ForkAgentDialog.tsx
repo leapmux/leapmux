@@ -10,6 +10,7 @@ import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/ag
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
+import { canParentTab } from '~/stores/tab.types'
 import { NewAgentDialog } from './NewAgentDialog'
 
 export const ForkAgentDialog: Component<{
@@ -84,6 +85,14 @@ export const ForkAgentDialog: Component<{
     : (!info()
         ? 'The source settings could not be loaded.'
         : undefined)
+  const defaultParentId = () => {
+    if (props.focusedTabId) {
+      const focused = props.tabs().find(tab => tab.id === props.focusedTabId)
+      if (focused && canParentTab(focused))
+        return focused.id
+    }
+    return props.source.id
+  }
   return (
     <NewAgentDialog
       defaultWorkerId={props.source.workerId ?? ''}
@@ -95,7 +104,10 @@ export const ForkAgentDialog: Component<{
       fixedWorkerId={() => copy() === 'history'
         ? props.source.workerId
         : undefined}
-      parentOptions={{ tabs: props.tabs, defaultParentId: props.focusedTabId }}
+      parentOptions={{
+        tabs: props.tabs,
+        get defaultParentId() { return defaultParentId() },
+      }}
       forkHeader={(
         <section>
           <p>
