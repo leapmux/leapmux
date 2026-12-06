@@ -115,7 +115,7 @@ export function ArtifactDocument(props: {
             {report => <ArtifactReportBody report={report()} revisionOrdinal={props.body.revision.ordinal} visible={props.visible} view={view()} dataOnly={props.dataOnly === true} />}
           </Match>
           <Match when={document.kind === 'chart' && document.value}>
-            {chart => <ChartResultBody source={chart()} dataOnly={props.dataOnly} />}
+            {chart => <ChartResultBody source={chart()} sectionTitle={props.body.revision.title} dataOnly={props.dataOnly} />}
           </Match>
           <Match when={document.kind === 'table' && document.value}>
             {table => (

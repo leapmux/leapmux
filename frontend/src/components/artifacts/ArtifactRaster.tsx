@@ -1,10 +1,16 @@
 import type { JSX } from 'solid-js'
 import type { InspectedArtifactRaster } from './artifactRasterSource'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import Pause from 'lucide-solid/icons/pause'
+import Play from 'lucide-solid/icons/play'
+import ZoomIn from 'lucide-solid/icons/zoom-in'
+import ZoomOut from 'lucide-solid/icons/zoom-out'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
+import { Icon } from '~/components/common/Icon'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { withinRasterLimits } from './artifactRasterSource'
-import { artifactImage, artifactScroll, artifactToolbar } from './artifacts.css'
+import { artifactActionOutline, artifactImage, artifactImageSurface, artifactScroll, artifactToolbar, artifactToolbarMeta } from './artifacts.css'
 import { createArtifactViewState } from './artifactViewState'
 
 export function ArtifactRaster(props: {
@@ -108,7 +114,7 @@ export function ArtifactRaster(props: {
       <Show when={failed()}><p role="status">Image preview is unavailable.</p></Show>
       <Show when={url()}>
         {imageUrl => (
-          <div class={artifactScroll}>
+          <div class={`${artifactScroll} ${artifactImageSurface}`}>
             <img
               class={artifactImage}
               src={imageUrl()}
@@ -124,10 +130,22 @@ export function ArtifactRaster(props: {
         )}
       </Show>
       <div class={artifactToolbar}>
-        <button type="button" disabled={zoom() <= 1} onClick={() => setZoom(Math.max(1, zoom() - 0.5))}>Zoom out</button>
-        <button type="button" disabled={zoom() >= 3} onClick={() => setZoom(Math.min(3, zoom() + 0.5))}>Zoom in</button>
+        <button type="button" class={artifactActionOutline} disabled={zoom() <= 1} onClick={() => setZoom(Math.max(1, zoom() - 0.5))}>
+          <Icon icon={ZoomOut} size="xs" aria-hidden="true" />
+          <span>Zoom out</span>
+        </button>
+        <button type="button" class={artifactActionOutline} disabled={zoom() >= 3} onClick={() => setZoom(Math.min(3, zoom() + 0.5))}>
+          <Icon icon={ZoomIn} size="xs" aria-hidden="true" />
+          <span>Zoom in</span>
+        </button>
+        <Show when={url()}>
+          <span class={artifactToolbarMeta}>{`${Math.round(zoom() * 100)}%`}</span>
+        </Show>
         <Show when={props.openImage}>
-          <button type="button" onClick={() => props.openImage?.()}>Open image</button>
+          <button type="button" class={artifactActionOutline} onClick={() => props.openImage?.()}>
+            <Icon icon={ExternalLink} size="xs" aria-hidden="true" />
+            <span>Open image</span>
+          </button>
         </Show>
         <Show when={animated() && !preview()?.canPlay}>
           <p role="status">Animation exceeds the playback limit.</p>
@@ -135,6 +153,7 @@ export function ArtifactRaster(props: {
         <Show when={animated()}>
           <button
             type="button"
+            class={artifactActionOutline}
             disabled={!url() || failed() || !preview()?.canPlay || reducedMotion()}
             onClick={() => {
               if (playing())
@@ -143,9 +162,18 @@ export function ArtifactRaster(props: {
                 view().playback.claim(owner)
             }}
           >
-            {playing()
-              ? 'Pause'
-              : 'Play'}
+            <Icon
+              icon={playing()
+                ? Pause
+                : Play}
+              size="xs"
+              aria-hidden="true"
+            />
+            <span>
+              {playing()
+                ? 'Pause'
+                : 'Play'}
+            </span>
           </button>
         </Show>
       </div>

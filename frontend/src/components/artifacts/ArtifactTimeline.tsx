@@ -6,7 +6,7 @@ import { createEffect, createUniqueId, onCleanup, Show } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
 import { selectElement } from '~/components/common/selectionIntent'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
-import { artifactToolbar } from './artifacts.css'
+import { artifactActionOutline, artifactToolbar, artifactToolbarMeta } from './artifacts.css'
 
 export function ArtifactTimeline(props: {
   steps: readonly ArtifactTimelineStep[]
@@ -52,9 +52,10 @@ export function ArtifactTimeline(props: {
       {current => (
         <>
           <div class={artifactToolbar}>
-            <button type="button" disabled={props.index === 0} onClick={() => choose(props.index - 1)}>Previous</button>
+            <button type="button" class={artifactActionOutline} disabled={props.index === 0} onClick={() => choose(props.index - 1)}>Previous</button>
             <button
               type="button"
+              class={artifactActionOutline}
               disabled={props.reducedMotion || !visible()}
               onClick={() => {
                 if (playing()) {
@@ -70,12 +71,13 @@ export function ArtifactTimeline(props: {
                 ? 'Pause'
                 : 'Play'}
             </button>
-            <button type="button" disabled={props.index + 1 === props.steps.length} onClick={() => choose(props.index + 1)}>Next</button>
-            <button type="button" onClick={() => choose(0)}>Restart</button>
-            <span>{`Step ${props.index + 1} of ${props.steps.length}`}</span>
+            <button type="button" class={artifactActionOutline} disabled={props.index + 1 === props.steps.length} onClick={() => choose(props.index + 1)}>Next</button>
+            <button type="button" class={artifactActionOutline} onClick={() => choose(0)}>Restart</button>
+            <span class={artifactToolbarMeta}>{`Step ${props.index + 1} of ${props.steps.length}`}</span>
           </div>
           <p ref={stepElement} role="status" data-artifact-element={current().label} data-artifact-element-id={current().id}>
             <strong>{current().label}</strong>
+            {' '}
             <IconButton
               icon={ListChecks}
               title={`Select timeline step ${current().label}`}

@@ -55,6 +55,7 @@ describe('ArtifactRaster', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('Image preview is unavailable')
     expect(screen.queryByRole('img')).toBeNull()
+    expect(screen.queryByText('100%')).toBeNull()
     expect(createUrl).not.toHaveBeenCalled()
     expect(bitmap).not.toHaveBeenCalled()
   })
@@ -122,7 +123,9 @@ describe('ArtifactRaster', () => {
     ])))
     const first = render(() => <ArtifactRaster source={source} title="Inline" visible view={view} />)
     await screen.findByRole('img', { name: 'Inline' })
+    expect(screen.getByText('100%')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(screen.getByText('150%')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Play' }))
     await screen.findByRole('button', { name: 'Pause' })
     render(() => <ArtifactRaster source={source} title="Expanded" visible view={view} />)
