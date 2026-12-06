@@ -200,9 +200,11 @@ export function repoKeyAndLabel(
   // view resolved once at the top carries through.
   const toplevel = tabGitToplevelForKey(tab, store, git)
   if (toplevel) {
-    const label = basename(toplevel) || toplevel
+    const identityRoot = git.repoRoot || toplevel
+    const rawName = basename(identityRoot) || identityRoot
+    const label = rawName.replace(TRAILING_DOT_GIT_RE, '') || rawName
     return {
-      key: repoKeyForLocal(toplevel),
+      key: repoKeyForLocal(identityRoot),
       label,
     }
   }
@@ -238,6 +240,34 @@ export function shortRepoLabel(repoLabel: string, collidingShorts: ReadonlySet<s
   if (parts.length >= 2)
     return `${parts.at(-2)}/${last}`
   return repoLabel
+}
+
+/**
+ * Compact display label for a tildified directory path.
+ *
+ * Keeps short paths (`~`, `/`, `~/notes`, `/tmp/notes`, `C:\notes`) intact and
+ * collapses deeper paths to their trailing `trailingSegments` under `~/…/` or
+ * `…/` so the leaf folder name remains visible inside a narrow sidebar.
+ */
+export function compactDirectoryLabel(tildified: string, trailingSegments = 1): string {
+  if (!tildified)
+    return ''
+  const useBackslash = tildified.includes('\\') && !tildified.includes('/')
+  const sep = useBackslash ? '\\' : '/'
+  const parts = tildified.split(sep).filter(Boolean)
+  if (parts.length <= 2)
+    return tildified
+  const isTilde = parts[0] === '~'
+  const rest = isTilde
+    ? parts.slice(1)
+    : parts
+  const keep = Math.max(1, trailingSegments)
+  if (rest.length <= keep)
+    return tildified
+  const tail = rest.slice(-keep).join(sep)
+  return isTilde
+    ? `~${sep}…${sep}${tail}`
+    : `…${sep}${tail}`
 }
 
 /**

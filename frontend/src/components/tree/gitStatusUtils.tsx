@@ -6,7 +6,7 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import * as dtStyles from './DirectoryTree.css'
 import * as gsStyles from './gitStatusUtils.css'
-import { labelWithStats } from './sharedTree.css'
+import { labelWithStats, labelWithStatsText } from './sharedTree.css'
 
 /** Return a CSS class and test ID to color the file icon based on git status. */
 export function getGitFileIconClass(entry: GitFileStatusEntry): { class: string, testId: string | undefined } {
@@ -119,7 +119,7 @@ export const RowLabelWithStats: Component<{
       showWhen={props.showWhen ?? 'clipped'}
     >
       <span class={labelWithStats}>
-        {props.label}
+        <span class={labelWithStatsText}>{props.label}</span>
         <Show when={props.stats}>
           {s => <DiffStatsBadge stats={s()} />}
         </Show>

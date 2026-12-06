@@ -71,7 +71,7 @@ export const childContextPill = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: '3px',
-  maxWidth: '140px',
+  maxWidth: '120px',
   padding: '0 5px',
   height: '18px',
   borderRadius: 'var(--radius-small)',
@@ -81,7 +81,7 @@ export const childContextPill = style({
   fontSize: 'var(--text-8)',
   lineHeight: 1,
   cursor: 'pointer',
-  flexShrink: 1,
+  flex: '0 1 auto',
   minWidth: 0,
   overflow: 'hidden',
   selectors: {

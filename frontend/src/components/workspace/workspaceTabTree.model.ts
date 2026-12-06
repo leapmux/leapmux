@@ -22,6 +22,7 @@ import { isAgentTab, isFileTab, isTerminalTab } from '~/stores/tab.types'
 import {
   branchKey,
   checkoutPlaceKey,
+  compactDirectoryLabel,
   compositeKey,
   directoryPlaceKey,
   isLocalRepoKey,
@@ -97,6 +98,7 @@ export function tabBuildKey(t: Tab, store: RepoGitStore): string {
       : '',
     git.branchLabel ?? '',
     tabGitToplevelForKey(t, store, git),
+    git.repoRoot ?? '',
     git.isWorktree ? '1' : '0',
     git.originUrl ?? '',
     git.diffStats.added,
@@ -467,9 +469,10 @@ export function childContextFor(
   if (!workerDiffers && tabDir === parentDir)
     return undefined
   const tildified = tildifyForWorker(tabDir, info)
+  const compact = compactDirectoryLabel(tildified)
   const displayLabel = workerLabel
-    ? `${tildified} (${workerLabel})`
-    : tildified
+    ? `${compact} (${workerLabel})`
+    : compact
   return {
     kind: 'directory',
     workerId: tabWorker,
@@ -721,29 +724,60 @@ export function buildTree(
     })
 
   // --- Finalize Directory Places ---
-  const dirLabelWorkers = new Map<string, Set<string>>()
   const dirMeta = [
     ...directories.values(),
   ].map((d) => {
     const info = workerInfoFn?.(d.workerId)
     const tildified = tildifyForWorker(d.dir, info)
-    let set = dirLabelWorkers.get(tildified)
+    const short = compactDirectoryLabel(tildified, 1)
+    return { raw: d, info, tildified, short }
+  })
+  // Disambiguate colliding compact directory names across distinct paths
+  // (e.g. `/a/b/c/notes` vs `/x/y/z/notes` -> `…/c/notes` vs `…/z/notes`).
+  const pathsByShort = new Map<string, Set<string>>()
+  for (const m of dirMeta) {
+    let set = pathsByShort.get(m.short)
     if (!set) {
       set = new Set()
-      dirLabelWorkers.set(tildified, set)
+      pathsByShort.set(m.short, set)
     }
-    set.add(d.workerId)
-    return { raw: d, info, tildified }
+    set.add(m.tildified)
+  }
+  const pathsByMedium = new Map<string, Set<string>>()
+  const dirWithLabel = dirMeta.map((m) => {
+    const medium = (pathsByShort.get(m.short)?.size ?? 0) > 1
+      ? compactDirectoryLabel(m.tildified, 2)
+      : m.short
+    let set = pathsByMedium.get(medium)
+    if (!set) {
+      set = new Set()
+      pathsByMedium.set(medium, set)
+    }
+    set.add(m.tildified)
+    return { ...m, medium }
   })
-  const directoryPlaces: DirectoryPlace[] = dirMeta
-    .map(({ raw, info, tildified }) => {
-      const workerCount = dirLabelWorkers.get(tildified)?.size ?? 1
+  const dirLabelWorkers = new Map<string, Set<string>>()
+  const dirResolved = dirWithLabel.map((m) => {
+    const baseLabel = (pathsByMedium.get(m.medium)?.size ?? 0) > 1
+      ? m.tildified
+      : m.medium
+    let set = dirLabelWorkers.get(baseLabel)
+    if (!set) {
+      set = new Set()
+      dirLabelWorkers.set(baseLabel, set)
+    }
+    set.add(m.raw.workerId)
+    return { ...m, baseLabel }
+  })
+  const directoryPlaces: DirectoryPlace[] = dirResolved
+    .map(({ raw, info, baseLabel }) => {
+      const workerCount = dirLabelWorkers.get(baseLabel)?.size ?? 1
       const workerLabel = workerCount > 1
         ? (info?.name || raw.workerId)
         : ''
       const displayLabel = workerLabel
-        ? `${tildified} (${workerLabel})`
-        : tildified
+        ? `${baseLabel} (${workerLabel})`
+        : baseLabel
       return {
         kind: 'directory' as const,
         key: raw.key,

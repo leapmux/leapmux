@@ -32,6 +32,7 @@ function seedRepo(
   git: {
     branch?: string
     originUrl?: string
+    repoRoot?: string
     isWorktree?: boolean
     diffAdded?: number
     diffDeleted?: number
@@ -41,6 +42,7 @@ function seedRepo(
   repoGitStore.upsert(repoKey(workerId, toplevel), {
     workerId,
     toplevel,
+    repoRoot: git.repoRoot ?? '',
     branch: git.branch ?? '',
     originUrl: git.originUrl ?? '',
     isWorktree: git.isWorktree ?? false,
@@ -295,6 +297,65 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     expect(dirs[0]?.dir).toBe('/home/dev/notes')
     expect(dirs[0]?.displayLabel).toBe('~/notes')
     expect(dirs[0]?.nodes.map(n => n.tab.id)).toEqual(['f1', 't1'])
+  })
+
+  it('compacts deep non-git directory labels and disambiguates colliding leaf names', () => {
+    const a = makeTerminal({ id: 't1', workerId: 'w1', shellStartDir: '/var/data/alpha/notes' })
+    const b = makeTerminal({ id: 't2', workerId: 'w1', shellStartDir: '/var/data/beta/notes' })
+    const c = makeTerminal({ id: 't3', workerId: 'w1', shellStartDir: '/var/data/gamma/scratch' })
+
+    const tree = buildTree([a, b, c], repoGitStore, undefined, () => makeWorkerInfo({}))
+    const dirs = directoriesOf(tree)
+    expect(dirs.map(d => d.displayLabel)).toEqual([
+      '…/alpha/notes',
+      '…/beta/notes',
+      '…/scratch',
+    ])
+  })
+
+  it('labels a local linked worktree with its shared main repo name rather than the worktree folder name', () => {
+    seedRepo('w1', '/work/leapmux', { repoRoot: '/work/leapmux', branch: 'main' })
+    seedRepo('w1', '/work/leapmux-hotfix', { repoRoot: '/work/leapmux', branch: 'hotfix-auth', isWorktree: true })
+    const mainTab = makeAgent({ id: 'a1', workerId: 'w1', gitToplevel: '/work/leapmux' })
+    const wtTab = makeTerminal({ id: 't1', workerId: 'w1', gitToplevel: '/work/leapmux-hotfix' })
+
+    const places = checkoutsOf(buildTree([mainTab, wtTab], repoGitStore))
+    expect(places.map(p => p.displayLabel)).toEqual([
+      'leapmux / hotfix-auth',
+      'leapmux / main',
+    ])
+  })
+
+  it('falls back to full tildified paths when two deep directories share both leaf and parent names', () => {
+    const a = makeTerminal({ id: 't1', workerId: 'w1', shellStartDir: '/mnt/a/shared/notes' })
+    const b = makeTerminal({ id: 't2', workerId: 'w1', shellStartDir: '/mnt/b/shared/notes' })
+
+    const dirs = directoriesOf(buildTree([a, b], repoGitStore, undefined, () => makeWorkerInfo({})))
+    expect(dirs.map(d => d.displayLabel)).toEqual([
+      '/mnt/a/shared/notes',
+      '/mnt/b/shared/notes',
+    ])
+  })
+
+  it('compacts deep non-git directory pills on child tabs and invalidates tabBuildKey when repoRoot arrives', () => {
+    seedRepo('w1', '/work/app-wt', { branch: 'hotfix', isWorktree: true })
+    const parent = makeAgent({ id: 'p1', workerId: 'w1', gitToplevel: '/work/app-wt' })
+    const child = makeTerminal({
+      id: 'c1',
+      workerId: 'w1',
+      parentTabId: 'p1',
+      shellStartDir: '/private/tmp/run-1/scratch',
+    })
+
+    const beforeKey = tabBuildKey(parent, repoGitStore)
+    seedRepo('w1', '/work/app-wt', { branch: 'hotfix', repoRoot: '/work/app', isWorktree: true })
+    const afterKey = tabBuildKey(parent, repoGitStore)
+    expect(afterKey).not.toBe(beforeKey)
+
+    expect(childContextFor(child, parent, repoGitStore, () => makeWorkerInfo({}))).toMatchObject({
+      kind: 'directory',
+      displayLabel: '…/scratch',
+    })
   })
 
   it('adapts ViewersPlace title across Artifacts, Images, and Artifacts & Images', () => {

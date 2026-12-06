@@ -4,18 +4,19 @@ import { clippedText } from '~/styles/shared.css'
 export const list = style({
   display: 'flex',
   flexDirection: 'column',
-  gap: '2px',
+  gap: '1px',
   padding: 'var(--space-1) 0',
 })
 
 export const row = style({
   position: 'relative',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
+  display: 'grid',
+  gridTemplateColumns: 'auto minmax(0, 1fr) auto',
+  gridTemplateRows: 'auto auto',
+  columnGap: 'var(--space-2)',
   padding: 'var(--space-1) var(--space-2)',
   margin: '0 var(--space-1)',
-  borderRadius: 'var(--radius-sm)',
+  borderRadius: 'var(--radius-small)',
   cursor: 'pointer',
   minWidth: 0,
   textAlign: 'left',
@@ -34,10 +35,12 @@ export const row = style({
 })
 
 export const dot = style({
-  width: '8px',
-  height: '8px',
-  borderRadius: '9999px',
-  flexShrink: 0,
+  gridColumn: 1,
+  gridRow: 1,
+  alignSelf: 'center',
+  width: '7px',
+  height: '7px',
+  borderRadius: 'var(--radius-full)',
 })
 
 export const dotAction = style({
@@ -52,59 +55,32 @@ export const dotReady = style({
   backgroundColor: 'var(--success)',
 })
 
-export const body = style({
-  display: 'flex',
-  flexDirection: 'column',
-  minWidth: 0,
-  flex: 1,
-  gap: '1px',
-})
-
-export const titleRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  minWidth: 0,
-})
-
 export const title = style([
   clippedText,
   {
-    fontSize: 'var(--text-sm)',
-    fontWeight: 500,
-    flex: '0 1 auto',
+    gridColumn: 2,
+    gridRow: 1,
+    fontSize: 'var(--text-7)',
+    lineHeight: 'var(--leading-normal)',
+    fontWeight: 'var(--font-medium)',
   },
 ])
-
-export const reason = style([
-  clippedText,
-  {
-    fontSize: 'var(--text-xs)',
-    color: 'var(--muted-foreground)',
-    flex: '0 1 auto',
-  },
-])
-
-export const reasonAction = style({
-  color: 'var(--warning)',
-  fontWeight: 500,
-})
-
-export const reasonError = style({
-  color: 'var(--danger)',
-  fontWeight: 500,
-})
 
 export const subtitle = style([
   clippedText,
   {
-    fontSize: 'var(--text-xs)',
+    gridColumn: 2,
+    gridRow: 2,
+    fontSize: 'var(--text-8)',
+    lineHeight: 'var(--leading-normal)',
     color: 'var(--muted-foreground)',
   },
 ])
 
 export const dismissAction = style({
-  flexShrink: 0,
+  gridColumn: 3,
+  gridRow: '1 / -1',
+  alignSelf: 'center',
   opacity: 0,
   selectors: {
     [`${row}:hover &, ${row}:focus-within &`]: {
@@ -119,16 +95,16 @@ export const showMoreButton = style({
   justifyContent: 'center',
   margin: 'var(--space-1) var(--space-2) 0',
   padding: 'var(--space-1) var(--space-2)',
-  borderRadius: 'var(--radius-sm)',
+  borderRadius: 'var(--radius-small)',
   border: 'none',
   background: 'transparent',
   color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-xs)',
+  fontSize: 'var(--text-8)',
   cursor: 'pointer',
   selectors: {
     '&:hover': {
-      color: 'var(--foreground)',
       backgroundColor: 'var(--card)',
+      color: 'var(--foreground)',
     },
   },
 })

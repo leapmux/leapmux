@@ -351,4 +351,26 @@ describe('buildAttentionQueue', () => {
       ['a-legacy', 'ready', 'Ready', 0],
     ])
   })
+
+  it('compacts deep non-git directory subtitles to their trailing folder name', () => {
+    const ws = makeWorkspace('ws-ops', 'Release Pipeline')
+    const exited = makeTerminal({
+      id: 't-deploy',
+      workspaceId: 'ws-ops',
+      title: 'Deploy staging',
+      shellStartDir: '/private/tmp/leapmux-e2e/scratch-notes',
+      attentionEvent: { kind: 'exit', exitCode: 0, at: 500 },
+    })
+
+    const items = buildAttentionQueue({
+      workspaces: [ws],
+      isWorkspaceArchived: () => false,
+      getTabsForWorkspace: () => [exited],
+      getControlRequests: () => [],
+      repoGitStore,
+    })
+
+    expect(items).toHaveLength(1)
+    expect(items[0]?.subtitle).toBe('Release Pipeline · …/scratch-notes')
+  })
 })

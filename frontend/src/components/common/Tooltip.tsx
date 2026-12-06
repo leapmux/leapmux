@@ -306,6 +306,10 @@ function isTargetClipped(target: Element): boolean {
     return true
   if (clipsSelfY && target.scrollHeight - target.clientHeight > CLIP_TOLERANCE_PX)
     return true
+  for (const child of target.children) {
+    if (clipsOverflow(child) && child.scrollWidth - child.clientWidth > CLIP_TOLERANCE_PX)
+      return true
+  }
 
   const rect = target.getBoundingClientRect()
   // Stop at <body>; the viewport check below covers <html> and the visual viewport.
@@ -317,8 +321,9 @@ function isTargetClipped(target: Element): boolean {
     // still counts as clipped.
     //
     // The HORIZONTAL axis only. A container that deliberately runs past its
-    // scroller (`sectionItems` is `width: max-content`) hides text that no
-    // ellipsis marks, and this walk is the only detector for it. The vertical
+    // scroller (`DirectoryTree`'s `treeContainer` is `width: max-content`) hides
+    // text that no ellipsis marks, and this walk is the only detector for it. The
+    // vertical
     // axis carries no such case: a row scrolled half out of a list FITS its own
     // box, and reporting it as clipped shows a tooltip that repeats a label the
     // reader can already read.

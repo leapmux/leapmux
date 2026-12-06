@@ -3,6 +3,7 @@ import type { AttentionItem, AttentionTier } from './attentionQueue'
 import Check from 'lucide-solid/icons/check'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
+import { Tooltip } from '~/components/common/Tooltip'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import * as css from './needsAttentionSection.css'
 
@@ -25,15 +26,8 @@ function tierDotClass(tier: AttentionTier): string {
   }
 }
 
-function tierReasonClass(tier: AttentionTier): string {
-  switch (tier) {
-    case 'action':
-      return `${css.reason} ${css.reasonAction}`
-    case 'error':
-      return `${css.reason} ${css.reasonError}`
-    case 'ready':
-      return css.reason
-  }
+function rowAriaLabel(item: AttentionItem): string {
+  return `${tabDisplayLabel(item.tab)} — ${item.reasonLabel} (${item.subtitle})`
 }
 
 /**
@@ -58,50 +52,46 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
     <div class={css.list} data-testid="needs-attention-list">
       <For each={visibleItems()}>
         {item => (
-          <div
-            role="button"
-            tabIndex={0}
-            class={css.row}
-            data-testid="needs-attention-row"
-            data-tier={item.tier}
-            data-tab-id={item.tab.id}
-            data-workspace-id={item.workspaceId}
-            onClick={() => props.onSelect(item)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                props.onSelect(item)
-              }
-            }}
-          >
-            <span class={`${css.dot} ${tierDotClass(item.tier)}`} aria-hidden="true" />
-            <div class={css.body}>
-              <div class={css.titleRow}>
-                <span class={css.title}>{tabDisplayLabel(item.tab)}</span>
-                <span class={tierReasonClass(item.tier)} data-testid="needs-attention-reason">
-                  {item.reasonLabel}
-                </span>
-              </div>
+          <Tooltip text={rowAriaLabel(item)}>
+            <div
+              role="button"
+              tabIndex={0}
+              class={css.row}
+              aria-label={rowAriaLabel(item)}
+              data-testid="needs-attention-row"
+              data-tier={item.tier}
+              data-tab-id={item.tab.id}
+              data-workspace-id={item.workspaceId}
+              onClick={() => props.onSelect(item)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  props.onSelect(item)
+                }
+              }}
+            >
+              <span class={`${css.dot} ${tierDotClass(item.tier)}`} aria-hidden="true" />
+              <span class={css.title}>{tabDisplayLabel(item.tab)}</span>
               <span class={css.subtitle} data-testid="needs-attention-subtitle">
                 {item.subtitle}
               </span>
+              <Show when={item.dismissable}>
+                <div class={css.dismissAction}>
+                  <IconButton
+                    icon={Check}
+                    iconSize="sm"
+                    size="sm"
+                    title="Dismiss"
+                    data-testid="needs-attention-dismiss"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      props.onDismiss(item)
+                    }}
+                  />
+                </div>
+              </Show>
             </div>
-            <Show when={item.dismissable}>
-              <div class={css.dismissAction}>
-                <IconButton
-                  icon={Check}
-                  iconSize="sm"
-                  size="sm"
-                  title="Dismiss"
-                  data-testid="needs-attention-dismiss"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    props.onDismiss(item)
-                  }}
-                />
-              </div>
-            </Show>
-          </div>
+          </Tooltip>
         )}
       </For>
 

@@ -5,6 +5,7 @@ import {
   branchKey,
   branchNameSegment,
   checkoutPlaceKey,
+  compactDirectoryLabel,
   directoryPlaceKey,
   formatGitOriginUrl,
   isLocalRepoKey,
@@ -257,6 +258,24 @@ describe('repoKeyAndLabel', () => {
     expect(repoKeyAndLabel({ workerId: 'w1' }, store)).toBeNull()
   })
 
+  it('labels an origin-less linked worktree by its shared main repoRoot', () => {
+    seedRepo('w1', '/work/leapmux-hotfix', { repoRoot: '/work/leapmux', isWorktree: true })
+    expect(repoKeyAndLabel({ workerId: 'w1', gitToplevel: '/work/leapmux-hotfix' }, store))
+      .toEqual({
+        key: repoKeyForLocal('/work/leapmux'),
+        label: 'leapmux',
+      })
+  })
+
+  it('strips a trailing .git suffix when labelling a bare repoRoot', () => {
+    seedRepo('w1', '/work/app-wt', { repoRoot: '/repos/app.git', isWorktree: true })
+    expect(repoKeyAndLabel({ workerId: 'w1', gitToplevel: '/work/app-wt' }, store))
+      .toEqual({
+        key: repoKeyForLocal('/repos/app.git'),
+        label: 'app',
+      })
+  })
+
   it('accepts a pre-resolved view rather than resolving a second time', () => {
     seedRepo('w1', '/repo', { originUrl: 'https://example.com/o/r.git' })
     const tab = { workerId: 'w1', gitToplevel: '/repo' }
@@ -300,5 +319,33 @@ describe('formatGitOriginUrl', () => {
   it('handles SSH with nested path', () => {
     expect(formatGitOriginUrl('git@gitlab.com:group/subgroup/repo.git'))
       .toBe('gitlab.com/group/subgroup/repo')
+  })
+})
+
+describe('compactDirectoryLabel', () => {
+  it('keeps empty and short paths intact', () => {
+    expect(compactDirectoryLabel('')).toBe('')
+    expect(compactDirectoryLabel('/')).toBe('/')
+    expect(compactDirectoryLabel('~')).toBe('~')
+    expect(compactDirectoryLabel('~/notes')).toBe('~/notes')
+    expect(compactDirectoryLabel('/tmp/notes')).toBe('/tmp/notes')
+    expect(compactDirectoryLabel('C:\\')).toBe('C:\\')
+    expect(compactDirectoryLabel('C:\\notes')).toBe('C:\\notes')
+  })
+
+  it('compacts deep POSIX, tilde, and Windows paths to their trailing segments', () => {
+    expect(compactDirectoryLabel('/private/tmp/leapmux-e2e/scratch-notes')).toBe('…/scratch-notes')
+    expect(compactDirectoryLabel('/private/tmp/leapmux-e2e/scratch-notes', 2)).toBe('…/leapmux-e2e/scratch-notes')
+    expect(compactDirectoryLabel('~/work/clients/acme/docs')).toBe('~/…/docs')
+    expect(compactDirectoryLabel('~/work/clients/acme/docs', 2)).toBe('~/…/acme/docs')
+    expect(compactDirectoryLabel('C:\\Users\\dev\\work\\notes')).toBe('…\\notes')
+    expect(compactDirectoryLabel('C:\\Users\\dev\\work\\notes', 2)).toBe('…\\work\\notes')
+  })
+
+  it('clamps non-positive trailingSegments to 1 and keeps paths whose depth fits', () => {
+    expect(compactDirectoryLabel('/a/b/c/notes', 0)).toBe('…/notes')
+    expect(compactDirectoryLabel('/a/b/c/notes', -2)).toBe('…/notes')
+    expect(compactDirectoryLabel('~/a/b', 2)).toBe('~/a/b')
+    expect(compactDirectoryLabel('/a/b/c', 3)).toBe('/a/b/c')
   })
 })

@@ -630,6 +630,30 @@ Prefer `var(--space-N)` tokens to pixel literals for `gap`, `margin*` and
 `borderRadius`, and reserve pixel literals for fixed `width`/`height` (resizers,
 scrollbars) or absolute positioning offsets unrelated to the spacing scale.
 
+Common styling mistakes to catch in implementation and review:
+
+- **Never guess Tailwind-style token names or invent magic typography numbers.**
+  `@knadh/oat` defines `--text-1`..`--text-8` (`--text-6` / `--text-regular` =
+  `1rem`, `--text-7` = `0.875rem`, `--text-8` = `0.75rem`), one line-height
+  token (`--leading-normal` = `1.5`), `--font-normal` / `--font-medium` /
+  `--font-semibold` / `--font-bold`, and `--radius-small` / `--radius-medium` /
+  `--radius-large` / `--radius-full`. Undefined tokens like `--text-sm`,
+  `--text-xs`, or `--radius-sm` pass TypeScript and ESLint and silently fall
+  back to browser defaults (e.g. 16px text, zero radius). Always run
+  `task test-frontend -- src/test-support/noUndefinedCssVars.test.ts` after
+  editing `.css.ts` files.
+- **Align first-line indicators structurally, never with magic line-height
+  math.** To align a status dot or icon with the first line of a multi-line
+  row, use a CSS Grid (`grid-template-columns: auto minmax(0, 1fr) auto`) with
+  the indicator in row 1 (`align-self: center`) instead of hardcoding
+  `height: calc(var(--text-7) * 1.3)` or pixel `marginTop` offsets.
+- **Pin CSS Grid tracks to `minmax(0, 1fr)` around truncating rows.** A CSS
+  Grid container with no explicit column track defaults to `minmax(auto, 1fr)`
+  (`min-content` floor), which prevents inner flex labels from shrinking and
+  causes text/pills to clip past the sidebar edge instead of ellipsizing. Add
+  `grid-template-columns: minmax(0, 1fr)` on the grid wrapper and `min-width: 0`
+  on its child whenever rows inside must truncate.
+
 ### Imports
 
 Prefer direct imports to re-export aliases. Never add

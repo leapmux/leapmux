@@ -271,6 +271,7 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 		stashed     bool
 		originURL   string
 		toplevel    string
+		repoRoot    string
 		isWorktree  bool
 		needsBranch = status.Branch == ""
 	)
@@ -299,6 +300,7 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 		// without a separate probe.
 		info := readToplevelInfo(ctx, dir)
 		toplevel = info.Toplevel
+		repoRoot = info.RepoRoot
 		isWorktree = info.IsWorktree
 	}()
 	wg.Wait()
@@ -309,6 +311,7 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 	status.Stashed = stashed
 	status.OriginUrl = originURL
 	status.Toplevel = toplevel
+	status.RepoRoot = repoRoot
 	status.IsWorktree = isWorktree
 }
 
@@ -479,9 +482,10 @@ func GetToplevel(ctx context.Context, dir string) string {
 	return GetToplevelInfo(ctx, dir).Toplevel
 }
 
-// ToplevelInfo contains the selected checkout root and its linked disposition.
+// ToplevelInfo contains the selected checkout root, shared repository root, and linked disposition.
 type ToplevelInfo struct {
 	Toplevel   string
+	RepoRoot   string
 	IsWorktree bool
 }
 
@@ -494,12 +498,28 @@ func GetToplevelInfo(ctx context.Context, dir string) ToplevelInfo {
 	return readToplevelInfo(ctx, dir)
 }
 
+func repoRootFromWorktreePaths(paths WorktreePaths) string {
+	if !pathutil.SamePath(paths.GitDir, paths.CommonDir) {
+		if filepath.Base(paths.CommonDir) == ".git" {
+			return filepath.Dir(paths.CommonDir)
+		}
+		if paths.CommonDir != "" {
+			return paths.CommonDir
+		}
+	}
+	return paths.TopLevel
+}
+
 func readToplevelInfo(ctx context.Context, dir string) ToplevelInfo {
 	paths, err := QueryWorktreePaths(ctx, dir)
 	if err != nil {
 		return ToplevelInfo{}
 	}
-	return ToplevelInfo{Toplevel: paths.TopLevel, IsWorktree: !pathutil.SamePath(paths.GitDir, paths.CommonDir)}
+	return ToplevelInfo{
+		Toplevel:   paths.TopLevel,
+		RepoRoot:   repoRootFromWorktreePaths(paths),
+		IsWorktree: !pathutil.SamePath(paths.GitDir, paths.CommonDir),
+	}
 }
 
 // WorktreePaths separates checkout and administrative paths.

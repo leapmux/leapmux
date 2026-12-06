@@ -9,7 +9,7 @@ import { tildifyForWorker } from '~/lib/workerPaths'
 import { repoGitView } from '~/stores/repoGit'
 import { isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
-import { repoKeyAndLabel, shortRepoLabel, tabGitToplevelForKey } from './branchKeys'
+import { compactDirectoryLabel, repoKeyAndLabel, shortRepoLabel, tabGitToplevelForKey } from './branchKeys'
 import { effectiveTabDirectory, NO_BRANCH_LABEL } from './workspaceTabTree.model'
 
 export type AttentionTier = 'action' | 'error' | 'ready'
@@ -120,7 +120,7 @@ function buildSubtitle(
     const info = tab.workerId
       ? (workerInfoFn?.(tab.workerId) ?? null)
       : null
-    return `${workspaceTitle} · ${tildifyForWorker(dir, info)}`
+    return `${workspaceTitle} · ${compactDirectoryLabel(tildifyForWorker(dir, info))}`
   }
 
   return workspaceTitle

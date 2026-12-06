@@ -234,6 +234,70 @@ describe('tooltip', () => {
       expect(screen.getByRole('tooltip', { hidden: true })).toBeInTheDocument()
     })
 
+    it('shows the tooltip when a direct overflow-hidden child truncates while the wrapper fits', () => {
+      render(() => (
+        <Tooltip text="Full label +5" showWhen="clipped">
+          <span data-testid="wrapper" style={{ 'overflow-x': 'hidden', 'overflow-y': 'hidden' }}>
+            <span data-testid="inner" style={{ 'overflow-x': 'hidden', 'overflow-y': 'hidden' }}>
+              A very long label
+            </span>
+          </span>
+        </Tooltip>
+      ))
+
+      const wrapper = screen.getByTestId('wrapper')
+      const inner = screen.getByTestId('inner')
+      stubRect(wrapper, {
+        left: 10,
+        top: 10,
+        right: 90,
+        bottom: 30,
+        width: 80,
+        height: 20,
+      })
+      Object.defineProperty(wrapper, 'scrollWidth', { value: 80, configurable: true })
+      Object.defineProperty(wrapper, 'clientWidth', { value: 80, configurable: true })
+      Object.defineProperty(inner, 'scrollWidth', { value: 180, configurable: true })
+      Object.defineProperty(inner, 'clientWidth', { value: 60, configurable: true })
+
+      fireEvent.mouseEnter(wrapper)
+      vi.advanceTimersByTime(700)
+
+      expect(screen.getByRole('tooltip', { hidden: true })).toBeInTheDocument()
+    })
+
+    it('stays hidden when a direct overflow-hidden child fits inside its own box', () => {
+      render(() => (
+        <Tooltip text="Short label" showWhen="clipped">
+          <span data-testid="wrapper" style={{ 'overflow-x': 'hidden', 'overflow-y': 'hidden' }}>
+            <span data-testid="inner" style={{ 'overflow-x': 'hidden', 'overflow-y': 'hidden' }}>
+              Short
+            </span>
+          </span>
+        </Tooltip>
+      ))
+
+      const wrapper = screen.getByTestId('wrapper')
+      const inner = screen.getByTestId('inner')
+      stubRect(wrapper, {
+        left: 10,
+        top: 10,
+        right: 90,
+        bottom: 30,
+        width: 80,
+        height: 20,
+      })
+      Object.defineProperty(wrapper, 'scrollWidth', { value: 80, configurable: true })
+      Object.defineProperty(wrapper, 'clientWidth', { value: 80, configurable: true })
+      Object.defineProperty(inner, 'scrollWidth', { value: 40, configurable: true })
+      Object.defineProperty(inner, 'clientWidth', { value: 60, configurable: true })
+
+      fireEvent.mouseEnter(wrapper)
+      vi.advanceTimersByTime(700)
+
+      expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+    })
+
     it('shows the tooltip when an <input> value overflows its width', () => {
       // <input> always clips its value internally, even though browsers
       // typically report overflow as `visible`. The clip-detector should
