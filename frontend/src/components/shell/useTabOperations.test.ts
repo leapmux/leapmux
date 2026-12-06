@@ -2675,14 +2675,21 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
         } as unknown as TabCreationCoordinator
         const { ops, metadata } = setup(DEFAULT_SCROLL_STATE, () => true, { creation })
 
+        let current = true
         ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'first' })
         capturedOnCommitted?.({
           tab: { tabId: 'tab-b' },
-        }, () => true)
+        }, () => current)
         expect(metadata.get('tab-b')?.fileTarget).toEqual({ fragment: 'first', nonce: 1 })
 
         // Second click arrives after onCommitted but before Hub CRDT completion settles.
         ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'second' })
+        expect(creation.registerPayload).toHaveBeenCalledTimes(1)
+        expect(metadata.get('tab-b')?.fileTarget).toEqual({ fragment: 'second', nonce: 2 })
+
+        // Once isCurrent() flips false (e.g. account/lifetime change), a later click must NOT patch the stale tab.
+        current = false
+        ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'stale' })
         expect(creation.registerPayload).toHaveBeenCalledTimes(1)
         expect(metadata.get('tab-b')?.fileTarget).toEqual({ fragment: 'second', nonce: 2 })
 

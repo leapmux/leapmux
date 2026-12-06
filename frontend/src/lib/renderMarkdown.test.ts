@@ -263,4 +263,56 @@ describe('renderMarkdown rich document persistence', () => {
     for (const cls of usedClasses)
       expect(injected).toContain(`.${cls}{`)
   })
+
+  it('persists and warm-starts all four (artifactBlocks, sourceLines) combinations under isolated IndexedDB namespaces', async () => {
+    const body = '# sfoo\n\n| A | B |\n| - | - |\n| 1 | 2 |'
+    const combos: Array<{
+      artifactBlocks: boolean
+      sourceLines: boolean
+      suffix: string | undefined
+    }> = [
+      { artifactBlocks: false, sourceLines: false, suffix: undefined },
+      { artifactBlocks: true, sourceLines: false, suffix: 'reviewable-blocks-v3' },
+      { artifactBlocks: false, sourceLines: true, suffix: 'source-lines' },
+      { artifactBlocks: true, sourceLines: true, suffix: 'reviewable-blocks-v3:source-lines' },
+    ]
+
+    for (const combo of combos)
+      expect(requestMarkdownDocument(body, undefined, combo.artifactBlocks, combo.sourceLines)).toBeUndefined()
+    await vi.waitFor(() => {
+      for (const combo of combos)
+        expect(requestMarkdownDocument(body, undefined, combo.artifactBlocks, combo.sourceLines)).toBeDefined()
+    })
+
+    const expectedDocs = combos.map(combo => requestMarkdownDocument(body, undefined, combo.artifactBlocks, combo.sourceLines)!)
+    // Distinct shapes: sourceLines=true carries anchors, artifactBlocks=true splits out a table segment.
+    expect(expectedDocs[0]!.kind).toBe('html')
+    expect(expectedDocs[0]!.anchors).toBeUndefined()
+    expect(expectedDocs[1]!.kind).toBe('rich')
+    expect(expectedDocs[1]!.anchors).toBeUndefined()
+    expect(expectedDocs[2]!.kind).toBe('html')
+    expect(expectedDocs[2]!.anchors).toEqual({ sfoo: 1 })
+    expect(expectedDocs[3]!.kind).toBe('rich')
+    expect(expectedDocs[3]!.anchors).toEqual({ sfoo: 1 })
+
+    await vi.waitFor(async () => {
+      for (let i = 0; i < combos.length; i++) {
+        const stored = await getArtifact(markdownArtifactNs(combos[i]!.suffix), body) as { d: unknown } | undefined
+        expect(stored?.d).toEqual(expectedDocs[i])
+      }
+    })
+
+    // Clear in-memory caches and warm-start each flag combination independently without calling the worker.
+    _resetMarkdownCache()
+    const workerRequests = recordWorkerRequests('lib/markdownWorker.ts')
+    for (const combo of combos)
+      expect(requestMarkdownDocument(body, undefined, combo.artifactBlocks, combo.sourceLines)).toBeUndefined()
+    await vi.waitFor(() => {
+      for (let i = 0; i < combos.length; i++) {
+        const combo = combos[i]!
+        expect(requestMarkdownDocument(body, undefined, combo.artifactBlocks, combo.sourceLines)).toEqual(expectedDocs[i])
+      }
+    })
+    expect(workerRequests).toEqual([])
+  })
 })

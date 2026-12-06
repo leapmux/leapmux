@@ -110,7 +110,9 @@ function extractFragment(trimmed: string): { rawFragment: string, fragment: stri
   const rawFragment = trimmed.slice(hashIndex + 1)
   if (rawFragment.length === 0)
     return undefined
-  const fragment = decodeFragment(rawFragment)
+  // Pass from `#` so `decodeFragment` strips only the single delimiter `#`
+  // and preserves a leading `#` inside fragments like `a.md##nested` or `a.md##`.
+  const fragment = decodeFragment(trimmed.slice(hashIndex))
   if (!fragment || hasControlChar(fragment))
     return null
   return { rawFragment, fragment }

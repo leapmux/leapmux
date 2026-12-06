@@ -43,6 +43,8 @@ export function formatLineOutOfBoundsMessage(
   return `Line ${startLine} is out of range (file has ${totalLines} lines)`
 }
 
+const OPEN_DIALOG_SELECTOR = '[role="dialog"]:not([aria-hidden="true"]), dialog[open]:not([aria-hidden="true"])'
+
 function isEditableOrDialogElement(node: EventTarget | null): boolean {
   if (!(node instanceof Element))
     return false
@@ -51,7 +53,7 @@ function isEditableOrDialogElement(node: EventTarget | null): boolean {
     return true
   if (node instanceof HTMLElement && node.isContentEditable)
     return true
-  return node.closest('[contenteditable="true"], [contenteditable=""], [role="dialog"]') !== null
+  return node.closest(`[contenteditable="true"], [contenteditable=""], ${OPEN_DIALOG_SELECTOR}`) !== null
 }
 
 /** True when an Escape keydown should be left to an editable input or an open dialog. */
@@ -65,7 +67,7 @@ export function isEscapeBlockedByFocus(event: KeyboardEvent): boolean {
     active = active.shadowRoot.activeElement
   if (isEditableOrDialogElement(active))
     return true
-  return document.querySelector('[role="dialog"]') !== null
+  return document.querySelector(OPEN_DIALOG_SELECTOR) !== null
 }
 
 export function TextFileView(props: {

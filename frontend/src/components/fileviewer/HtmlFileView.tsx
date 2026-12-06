@@ -7,7 +7,7 @@ import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { formatBytes } from '~/lib/formatBytes'
-import { decodeFragment, parseLineFragment } from '~/lib/linkFragments'
+import { parseLineFragment } from '~/lib/linkFragments'
 import { floatingToolbarClearancePx } from '~/styles/tokens'
 import * as styles from './FileViewer.css'
 import { splitNumberedLines, TextFileView } from './TextFileView'
@@ -17,11 +17,12 @@ const LOADING_HANDLE: HtmlPreviewAnchorHandle = {
   scrollToId: () => false,
 }
 
-const HTML_ANCHOR_ATTR_RE = /\b(?:id|name)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi
+// Require a non-attribute-name character before `id`/`name` so custom attributes
+// like `data-id="..."` or `aria-name="..."` are never mistaken for real anchors.
+const HTML_ANCHOR_ATTR_RE = /(?<![\w:-])(?:id|name)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi
 
-function findHtmlSourceAnchorLine(text: string, rawFragment: string): number | null {
-  const decoded = decodeFragment(rawFragment)
-  if (!decoded)
+function findHtmlSourceAnchorLine(text: string, fragment: string): number | null {
+  if (!fragment)
     return null
   const lines = splitNumberedLines(text)
   for (const line of lines) {
@@ -30,7 +31,7 @@ function findHtmlSourceAnchorLine(text: string, rawFragment: string): number | n
     HTML_ANCHOR_ATTR_RE.lastIndex = 0
     for (let match = HTML_ANCHOR_ATTR_RE.exec(line.text); match !== null; match = HTML_ANCHOR_ATTR_RE.exec(line.text)) {
       const value = match[1] ?? match[2] ?? match[3] ?? ''
-      if (value === decoded)
+      if (value === fragment)
         return line.num
     }
   }

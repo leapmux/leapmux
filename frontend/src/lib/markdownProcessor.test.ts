@@ -1235,5 +1235,50 @@ describe('heading anchors and source lines', () => {
         }
       }
     }
+
+    // Table rich slots (artifactBlocks=true) and nested rich-slot placeholders emit line bounds only when sourceLines=true.
+    const tableAndNestedMd = [
+      '| Col A | Col B |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      '',
+      '- item',
+      '',
+      '  ```mermaid',
+      '  graph TD',
+      '    A --> B',
+      '  ```',
+    ].join('\n')
+
+    const artifactsNoLines = renderPlainOrSource(tableAndNestedMd, true, false).document
+    expect(artifactsNoLines.kind).toBe('rich')
+    if (artifactsNoLines.kind === 'rich') {
+      const tableSeg = artifactsNoLines.segments.find(seg => seg.kind === 'table')
+      expect(tableSeg?.kind).toBe('table')
+      expect(tableSeg?.lineStart).toBeUndefined()
+      expect(tableSeg?.lineEnd).toBeUndefined()
+      const listHtml = artifactsNoLines.segments.find(seg => seg.kind === 'html')
+      expect(listHtml?.kind).toBe('html')
+      if (listHtml?.kind === 'html') {
+        expect(listHtml.html).toContain('data-md-rich-slot="')
+        expect(listHtml.html).not.toContain(MARKDOWN_LINE_START_ATTRIBUTE)
+      }
+    }
+
+    const artifactsWithLines = renderPlainOrSource(tableAndNestedMd, true, true).document
+    expect(artifactsWithLines.kind).toBe('rich')
+    if (artifactsWithLines.kind === 'rich') {
+      const tableSeg = artifactsWithLines.segments.find(seg => seg.kind === 'table')
+      expect(tableSeg?.kind).toBe('table')
+      expect(tableSeg?.lineStart).toBe(1)
+      expect(tableSeg?.lineEnd).toBe(3)
+      const listHtml = artifactsWithLines.segments.find(seg => seg.kind === 'html')
+      expect(listHtml?.kind).toBe('html')
+      if (listHtml?.kind === 'html') {
+        expect(listHtml.html).toMatch(
+          new RegExp(`data-md-rich-slot="[^"]+"[^>]*${MARKDOWN_LINE_START_ATTRIBUTE}="7"[^>]*${MARKDOWN_LINE_END_ATTRIBUTE}="10"`),
+        )
+      }
+    }
   })
 })

@@ -991,10 +991,26 @@ describe('selection quote popover', () => {
         expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
         expect(onClear).not.toHaveBeenCalled()
 
-        // Mousedown on a gutter OUTSIDE wrapperRef (another tile) dismisses and calls onClear.
-        fireEvent.mouseDown(screen.getByTestId('other-gutter'))
+        // Mousedown on a non-gutter code line INSIDE wrapperRef dismisses and calls onClear.
+        const shadowLine = shadow.querySelector('[data-line]') as HTMLElement
+        shadowLine.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }))
         expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
         expect(onClear).toHaveBeenCalledTimes(1)
+
+        // Re-open, then mousedown on a gutter OUTSIDE wrapperRef (another tile) dismisses and calls onClear.
+        setExcerpt(undefined)
+        setExcerpt({
+          startLine: 10,
+          endLine: 10,
+          text: 'a',
+          language: 'ts',
+          anchorRect: () => currentRect,
+          onClear,
+        })
+        expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+        fireEvent.mouseDown(screen.getByTestId('other-gutter'))
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+        expect(onClear).toHaveBeenCalledTimes(2)
 
         // Re-open, then Escape dismisses and calls onClear.
         setExcerpt(undefined)
@@ -1009,9 +1025,9 @@ describe('selection quote popover', () => {
         expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
         fireEvent.keyDown(document, { key: 'Escape' })
         expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
-        expect(onClear).toHaveBeenCalledTimes(2)
+        expect(onClear).toHaveBeenCalledTimes(3)
 
-        // Re-open, then active={false} hides popover and selectedLineExcerpt -> undefined hides too.
+        // Re-open, then active={false} hides popover and tears down document mousedown listener.
         setExcerpt(undefined)
         setExcerpt({
           startLine: 10,
@@ -1024,6 +1040,8 @@ describe('selection quote popover', () => {
         expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
         setActive(false)
         expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+        fireEvent.mouseDown(document.body)
+        expect(onClear).toHaveBeenCalledTimes(3)
 
         setActive(true)
         expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()

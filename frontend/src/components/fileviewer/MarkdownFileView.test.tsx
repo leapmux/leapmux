@@ -224,8 +224,22 @@ describe('MarkdownFileView', () => {
     expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
     dialog.remove()
 
+    const nativeDialog = document.createElement('dialog')
+    nativeDialog.setAttribute('open', '')
+    document.body.appendChild(nativeDialog)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
+    nativeDialog.removeAttribute('open')
+
+    // Always-mounted closed dialogs (like mobile TabSheet with aria-hidden="true" or closed <dialog>) must not block Escape.
+    const hiddenSheet = document.createElement('div')
+    hiddenSheet.setAttribute('role', 'dialog')
+    hiddenSheet.setAttribute('aria-hidden', 'true')
+    document.body.appendChild(hiddenSheet)
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(0)
+    hiddenSheet.remove()
+    nativeDialog.remove()
 
     // Escape in source mode clears selection.
     setMode('source')
@@ -313,16 +327,29 @@ describe('MarkdownFileView', () => {
     const plainLine7 = rightPane.querySelector<HTMLElement>('[data-plain-line][data-line-num="7"]')!
     plainLine7.getBoundingClientRect = () => new DOMRect(0, 600, 300, 20)
 
-    // Defer rAF so ignoreScroll stays active across rightPane's programmatic scroll event and Pierre reveal.
-    const rafCallbacks: FrameRequestCallback[] = []
+    // Track deferred rAFs with real cancellation so we verify both `cancelAnimationFrame`
+    // in `pauseScrollSync()` and `onProgrammaticScroll={pauseScrollSync}` on async Pierre reveal.
+    const pendingRafs = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
     const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
-      rafCallbacks.push(cb)
-      return rafCallbacks.length
+      const id = nextRafId++
+      pendingRafs.set(id, cb)
+      return id
     })
-    const cancelSpy = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {})
+    const cancelSpy = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+      pendingRafs.delete(id)
+    })
+    const flushRafs = () => {
+      const batch = Array.from(pendingRafs.values())
+      pendingRafs.clear()
+      for (const cb of batch)
+        cb(16)
+    }
     try {
       setTarget({ fragment: 'target', nonce: 10 })
       expect(onConsumed).toHaveBeenCalledWith(10)
+      // `pauseScrollSync()` cancelled its earlier rAF when `onProgrammaticScroll` re-armed it.
+      expect(cancelSpy).toHaveBeenCalled()
       // Link navigation after manual gutter click must close the quote popover.
       expect(view.container.querySelector('[data-testid="quote-selection-popover"]')).toBeNull()
       // Left pane preserves `[data-md-anchor-target]` and does NOT add `[data-md-line-selected]` during anchor sync.
@@ -332,12 +359,16 @@ describe('MarkdownFileView', () => {
       const savedLeftTop = leftPane.scrollTop
       expect(savedLeftTop).toBeGreaterThan(0)
 
-      // Firing scroll on rightPane while ignoreScroll is paused (including across Pierre reveal) must not overwrite leftPane.scrollTop.
+      // Firing scroll on rightPane while ignoreScroll is paused must not overwrite leftPane.scrollTop.
       rightPane.dispatchEvent(new Event('scroll'))
       expect(leftPane.scrollTop).toBe(savedLeftTop)
 
+      // Flush pending rAFs so ignoreScroll returns to `false` BEFORE Pierre reveals;
+      // only `onProgrammaticScroll={pauseScrollSync}` re-arms ignoreScroll during Pierre reveal!
+      flushRafs()
       paints.release()
       await settleWorkerReplies()
+      // Programmatic reveal scroll on rightPane must still keep leftPane.scrollTop intact.
       rightPane.dispatchEvent(new Event('scroll'))
       expect(leftPane.scrollTop).toBe(savedLeftTop)
       expect(queryAllComposed(rightPane, '[data-line][data-selected-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['7'])

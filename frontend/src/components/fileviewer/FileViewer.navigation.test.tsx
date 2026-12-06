@@ -517,6 +517,63 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
     view.unmount()
   })
 
+  it('cancels an already-queued savedScrollFrame rAF when a fresh navigationTarget arrives before the frame fires', async () => {
+    const fileContent = Array.from({ length: 30 }, (_, i) => `const row_${i + 1} = ${i + 1}`).join('\n')
+    readFileImpl.mockResolvedValue(textResp(fileContent))
+    const scrollKey = `${PREFIX_FILE_SCROLL}w1:/repo/late.ts:working`
+    sessionStorageSet(scrollKey, 777)
+
+    const pendingRafs = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++
+      pendingRafs.set(id, cb)
+      return id
+    })
+    const cancelSpy = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+      pendingRafs.delete(id)
+    })
+
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
+    try {
+      const view = render(() => (
+        <FileViewer
+          workerId="w1"
+          filePath="/repo/late.ts"
+          navigationTarget={target()}
+        />
+      ))
+      await settleWorkerReplies()
+
+      // Wait until the file loaded and queued the savedScrollFrame rAF (and removed the storage key).
+      await waitFor(() => {
+        expect(sessionStorageGet<number>(scrollKey)).toBeUndefined()
+        expect(pendingRafs.size).toBeGreaterThan(0)
+      })
+      const queuedSavedFrameId = Array.from(pendingRafs.keys())[0]!
+
+      // Deliver a fresh navigationTarget before flushing frames: must cancel `savedScrollFrame`.
+      setTarget({ fragment: 'L15', nonce: 1 })
+      expect(cancelSpy).toHaveBeenCalledWith(queuedSavedFrameId)
+
+      // Flush any remaining frames and verify saved scroll (777) never overwrote `contentEl.scrollTop`.
+      for (const cb of Array.from(pendingRafs.values()))
+        cb(16)
+      pendingRafs.clear()
+
+      const contentEl = view.container.querySelector<HTMLDivElement>('[data-testid="file-viewer-content"]')!
+      expect(contentEl.scrollTop).not.toBe(777)
+      await waitFor(() => {
+        expect(queryComposed(view.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('15')
+      })
+      view.unmount()
+    }
+    finally {
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
+    }
+  })
+
   it('re-jumps to a second fragment when tabMetadata store patches fileTarget on an existing Markdown tab', async () => {
     const md = [
       '# Doc A',

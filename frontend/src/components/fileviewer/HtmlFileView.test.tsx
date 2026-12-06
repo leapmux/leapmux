@@ -183,6 +183,75 @@ describe('HtmlFileView', () => {
         nonce: 6,
       }),
     )
+
+    // Custom data-id / data-name attributes must not shadow real id/name attributes or line numbers.
+    const dataAttrs = new TextEncoder().encode([
+      '<div data-id="L2" data-name="summary">custom</div>',
+      '<p>line two</p>',
+      '<section id="summary">real summary</section>',
+    ].join('\n'))
+    const [dataTarget, setDataTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'L2', nonce: 7 })
+    cleanup()
+    render(() => (
+      <HtmlFileView
+        bytes={dataAttrs}
+        totalSize={dataAttrs.length}
+        filePath="/work/data.html"
+        visible
+        navigationTarget={dataTarget()}
+      />
+    ))
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({ fragment: 'L2', nonce: 7 }),
+    )
+    setDataTarget({ fragment: 'summary', nonce: 8 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 3, endLine: 3 },
+        nonce: 8,
+      }),
+    )
+
+    // Already-decoded fragments starting with '#' or containing literal '%XX' must not be double-stripped or double-decoded.
+    const literalFragHtml = new TextEncoder().encode([
+      '<div>top</div>',
+      '<section id="summary">plain summary</section>',
+      '<div id="#L2">literal hash L2</div>',
+      '<p id="a%20b">literal percent</p>',
+    ].join('\n'))
+    const [literalTarget, setLiteralTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: '#L2', nonce: 9 })
+    cleanup()
+    render(() => (
+      <HtmlFileView
+        bytes={literalFragHtml}
+        totalSize={literalFragHtml.length}
+        filePath="/work/literal.html"
+        visible
+        navigationTarget={literalTarget()}
+      />
+    ))
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 3, endLine: 3 },
+        nonce: 9,
+      }),
+    )
+    setLiteralTarget({ fragment: '#summary', nonce: 10 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({ fragment: '#summary', nonce: 10 }),
+    )
+    setLiteralTarget({ fragment: 'a%20b', nonce: 11 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 4, endLine: 4 },
+        nonce: 11,
+      }),
+    )
   })
 
   it('resets stale preview handle on hide/show, jumps to ready #id, switches to Source on line targets, and warns on misses', () => {

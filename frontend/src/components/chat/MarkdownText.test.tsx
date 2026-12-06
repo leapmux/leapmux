@@ -1904,6 +1904,24 @@ describe('in-document fragment links', () => {
     fireEvent.click(slide2Link)
     expect(slide2Heading.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
     expect(onAnchorJump).not.toHaveBeenCalled()
+
+    // Open expanded carousel dialog (`CarouselExpandedDialog`): slides stay isolated and strip outer callbacks.
+    const expandBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Expand slides"]')!
+    fireEvent.click(expandBtn)
+    const dialog = document.body.querySelector<HTMLElement>('[data-testid="carousel-expand-dialog"]')!
+    expect(dialog).not.toBeNull()
+    const expandedDocs = dialog.querySelectorAll<HTMLElement>(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`)
+    expect(expandedDocs.length).toBeGreaterThanOrEqual(2)
+    const expandedSlide1 = expandedDocs[0]!
+    const expandedSlide2 = expandedDocs[1]!
+
+    fireEvent.click(expandedSlide1.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#nope"]`)!)
+    expect(onUnresolvedFragment).not.toHaveBeenCalled()
+
+    fireEvent.click(expandedSlide2.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#sec"]`)!)
+    expect(expandedSlide2.querySelector(`h2[${MARKDOWN_ANCHOR_ATTRIBUTE}="sec"]`)?.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+    expect(expandedSlide1.querySelector(`h2[${MARKDOWN_ANCHOR_ATTRIBUTE}="sec"]`)?.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(false)
+    expect(onAnchorJump).not.toHaveBeenCalled()
   })
 
   it('suppresses fragment interactivity in premeasureMode and nonInteractive, clears stale selection, and fires onContentApplied on Mermaid-only docs', async () => {

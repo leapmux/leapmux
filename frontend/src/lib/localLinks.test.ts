@@ -113,6 +113,22 @@ describe('parseLocalLinkHref', () => {
     })
     expect(parseLocalLinkHref('file:///tmp/bad%ZZ.md')?.path).toBe('/tmp/bad%ZZ.md')
     expect(parseLocalLinkHref('a.md#foo%00bar')).toBeNull()
+    expect(parseLocalLinkHref('a.md##nested')).toEqual({
+      raw: 'a.md##nested',
+      path: 'a.md',
+      fragment: '#nested',
+      rawFragment: '#nested',
+      fromFileUri: false,
+      isTilde: false,
+    })
+    expect(parseLocalLinkHref('a.md##')).toEqual({
+      raw: 'a.md##',
+      path: 'a.md',
+      fragment: '#',
+      rawFragment: '#',
+      fromFileUri: false,
+      isTilde: false,
+    })
   })
 
   it('extracts pathWithoutLineSuffix, colonLineSuffix, and colonLineRange for colon suffixes', () => {
