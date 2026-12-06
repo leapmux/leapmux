@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -33,13 +34,34 @@ func (a *Agent) discoverAutoSettingsPath(ctx context.Context) (string, error) {
 	if !reply.Config.SandboxAvailable {
 		return "", fmt.Errorf("%w: the Antigravity language server reports no terminal sandbox", agent.ErrPermissionPresetUnavailable)
 	}
-	if !filepath.IsAbs(reply.Config.AppDataDir) {
-		return "", fmt.Errorf("%w: the Antigravity language server did not report its settings directory", agent.ErrPermissionPresetUnavailable)
+	settingsPath, err := resolveAutoSettingsPath(a.homeDir, reply.Config.AppDataDir)
+	if err != nil {
+		return "", err
 	}
 	if err := a.confirmAccountAutoMode(ctx); err != nil {
 		return "", err
 	}
-	return filepath.Join(reply.Config.AppDataDir, "settings.json"), nil
+	return settingsPath, nil
+}
+
+// GetServerConfiguration reports appDataDir either as a directory name beneath
+// ~/.gemini (such as "antigravity-cli") or as an absolute directory path.
+func resolveAutoSettingsPath(homeDir, appDataDir string) (string, error) {
+	appDataDir = strings.TrimSpace(appDataDir)
+	if appDataDir == "" {
+		return "", fmt.Errorf("%w: the Antigravity language server did not report its settings directory", agent.ErrPermissionPresetUnavailable)
+	}
+	if filepath.IsAbs(appDataDir) {
+		return filepath.Join(appDataDir, "settings.json"), nil
+	}
+	if !filepath.IsAbs(homeDir) {
+		return "", fmt.Errorf("%w: the Antigravity home directory is unavailable for settings directory %q", agent.ErrPermissionPresetUnavailable, appDataDir)
+	}
+	clean := filepath.Clean(appDataDir)
+	if !filepath.IsLocal(appDataDir) || clean == "." {
+		return "", fmt.Errorf("%w: the Antigravity language server reported an invalid settings directory %q", agent.ErrPermissionPresetUnavailable, appDataDir)
+	}
+	return filepath.Join(homeDir, ".gemini", clean, "settings.json"), nil
 }
 
 // The language server reports the sandbox, but the ACP mode catalog also

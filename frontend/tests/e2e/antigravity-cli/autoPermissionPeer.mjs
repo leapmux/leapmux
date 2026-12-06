@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { renameSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { dirname } from 'node:path'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
 
@@ -52,7 +51,7 @@ const server = createServer(async (request, response) => {
       result = {
         config: {
           sandboxAvailable: true,
-          appDataDir: dirname(logPath),
+          appDataDir: 'antigravity-cli',
         },
       }
       break
