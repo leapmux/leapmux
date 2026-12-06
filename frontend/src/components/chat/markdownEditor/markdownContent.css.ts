@@ -215,10 +215,29 @@ globalStyle(
   },
 )
 
+const markdownHighlightTarget = `:is([${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_ATTRIBUTE}])`
+const markdownHighlightTint = 'color-mix(in srgb, var(--primary) 12%, transparent)'
+
 globalStyle(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`, {
-  backgroundColor: 'color-mix(in srgb, var(--primary) 12%, transparent)',
+  backgroundColor: markdownHighlightTint,
   boxShadow: 'inset 3px 0 0 var(--primary)',
   borderRadius: 'var(--radius-small)',
+})
+
+// Bleed unpadded prose blocks slightly into the surrounding container padding
+// with matching inline padding so the 3px left accent bar clears the first
+// glyph without shifting text horizontally or disturbing vertical margins.
+globalStyle(`:is(h1, h2, h3, h4, h5, h6, p, li)${markdownHighlightTarget}`, {
+  marginInlineStart: 'calc((var(--space-2) + 3px) * -1)',
+  paddingInlineStart: 'calc(var(--space-2) + 3px)',
+  marginInlineEnd: 'calc(var(--space-2) * -1)',
+  paddingInlineEnd: 'var(--space-2)',
+})
+
+// Inline anchor targets (such as GFM footnote references) use a soft pill
+// halo instead of a left accent bar.
+globalStyle(`span${markdownHighlightTarget}`, {
+  boxShadow: `0 0 0 2px ${markdownHighlightTint}`,
 })
 
 // Prepended Lucide icons on rendered Markdown links (injected on the main thread
