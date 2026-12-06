@@ -156,3 +156,16 @@ WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND f.id = sqlc.arg(artifact_id)
     AND (m.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
 ORDER BY m.created_at ASC, m.id ASC
 LIMIT 1;
+
+-- name: ListSavedMessageArtifacts :many
+SELECT ref.message_id, ref.block_locator, ref.observed_message_sha256,
+    sqlc.embed(m), sqlc.embed(r), sqlc.embed(f),
+    s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size
+FROM artifact_message_refs AS ref
+JOIN messages AS m ON m.id = ref.message_id
+JOIN artifact_revisions AS r ON r.id = ref.revision_id
+JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
+JOIN artifact_families AS f ON f.id = r.artifact_id
+WHERE f.owner_user_id = sqlc.arg(owner_user_id)
+    AND ref.message_id IN (sqlc.slice('message_ids'))
+ORDER BY ref.message_id, ref.block_locator;

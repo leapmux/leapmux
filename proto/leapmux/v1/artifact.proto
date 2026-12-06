@@ -23,6 +23,9 @@ service WorkerArtifactService {
   rpc LinkArtifactRevision(LinkArtifactRevisionRequest) returns (ArtifactRevisionView) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
+  rpc ListMessageArtifacts(ListMessageArtifactsRequest) returns (ListMessageArtifactsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
 }
 
 enum ArtifactKind {
@@ -37,6 +40,7 @@ enum ArtifactKind {
   ARTIFACT_KIND_BINARY = 8;
   ARTIFACT_KIND_CSV = 9;
   ARTIFACT_KIND_TSV = 10;
+  ARTIFACT_KIND_MARKDOWN = 11;
 }
 
 message ArtifactRef { string artifact_id = 1; string revision_id = 2; }
@@ -165,4 +169,15 @@ message LinkArtifactRevisionRequest {
   ArtifactAddress base = 1;
   ArtifactRef candidate = 2;
   string candidate_message_id = 3;
+}
+message ListMessageArtifactsRequest {
+  repeated string message_ids = 1;
+}
+message MessageArtifactEntry {
+  string message_id = 1;
+  string block_locator = 2;
+  ArtifactRevisionView view = 3;
+}
+message ListMessageArtifactsResponse {
+  repeated MessageArtifactEntry entries = 1;
 }

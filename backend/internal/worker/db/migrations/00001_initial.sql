@@ -762,7 +762,7 @@ CREATE TABLE artifact_families (
 
 CREATE TABLE artifact_snapshots (
     id TEXT PRIMARY KEY CHECK (id <> ''),
-    kind INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 10),
+    kind INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 11),
     schema_version INTEGER NOT NULL CHECK (typeof(schema_version) = 'integer') CHECK (schema_version = 1),
     media_type TEXT NOT NULL CHECK (length(media_type) BETWEEN 1 AND 127),
     file_name TEXT NOT NULL DEFAULT '' CHECK (length(file_name) <= 255),

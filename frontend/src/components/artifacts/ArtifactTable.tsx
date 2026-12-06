@@ -5,7 +5,7 @@ import { createMemo, createSignal, For, Show } from 'solid-js'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
 import { IconButton } from '~/components/common/IconButton'
 import { selectElement } from '~/components/common/selectionIntent'
-import { artifactScroll, artifactSelectedRow, artifactTableCell } from './artifacts.css'
+import { artifactScroll, artifactSelectedRow, artifactTableCell, artifactTableSortButton } from './artifacts.css'
 
 export type ArtifactCellValue = string | number | boolean | undefined
 export interface ArtifactSort {
@@ -90,7 +90,7 @@ export function ArtifactTable(props: {
                     ? sort()?.direction
                     : undefined}
                 >
-                  <button type="button" onClick={() => sortBy(index())}>
+                  <button type="button" class={artifactTableSortButton} onClick={() => sortBy(index())}>
                     {column.label || `Column ${index() + 1}`}
                   </button>
                 </th>

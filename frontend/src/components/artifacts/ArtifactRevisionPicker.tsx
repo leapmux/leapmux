@@ -1,5 +1,5 @@
 import type { ArtifactRevisionCandidate } from './artifactDiscovery'
-import type { ArtifactAddress, ArtifactRevision, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactKind, ArtifactRevision, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
@@ -10,7 +10,26 @@ import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ChannelError } from '~/lib/channelError'
 import { workspaceArtifactDiscovery } from './artifactDiscovery'
 import { invalidateArtifactHistory } from './artifactHistory'
-import { artifactScroll, artifactStack, artifactToolbar } from './artifacts.css'
+import {
+  artifactActionOutline,
+  artifactActionPrimary,
+  artifactScroll,
+  artifactStack,
+  artifactToolbar,
+} from './artifacts.css'
+
+export interface PendingArtifactCandidate {
+  kind: ArtifactKind
+  title: string
+  messageId: string
+  seq: bigint
+  resolve: () => Promise<ArtifactRevisionCandidate | undefined>
+}
+
+export type ArtifactRevisionPickerTarget
+  = | { kind: 'base', revision: ArtifactRevision, address: ArtifactAddress }
+    | { kind: 'candidate', candidate: ArtifactRevisionCandidate }
+    | { kind: 'pending', candidate: PendingArtifactCandidate }
 
 function describeRevisionCandidate(candidate: ArtifactRevisionCandidate): string {
   const message = `${candidate.title} v${candidate.ordinal} · message ${candidate.seq}`
@@ -29,7 +48,7 @@ function addressForCandidate(candidate: ArtifactRevisionCandidate, ref = candida
 }
 
 export function ArtifactRevisionPicker(props: {
-  target: { kind: 'base', revision: ArtifactRevision, address: ArtifactAddress } | { kind: 'candidate', candidate: ArtifactRevisionCandidate }
+  target: ArtifactRevisionPickerTarget
   workerId: string
   workspaceId: string
   close: () => void
@@ -44,9 +63,11 @@ export function ArtifactRevisionPicker(props: {
   const queue = () => workspaceArtifactDiscovery(props.workspaceId)
   const choices = createMemo(() => {
     const target = props.target
-    return target.kind === 'base'
-      ? queue().candidates(props.workerId, target.revision.kind, target.address.ref?.artifactId ?? '')
-      : queue().candidates(props.workerId, target.candidate.kind, target.candidate.ref.artifactId)
+    if (target.kind === 'base')
+      return queue().candidates(props.workerId, target.revision.kind, target.address.ref?.artifactId ?? '')
+    if (target.kind === 'candidate')
+      return queue().candidates(props.workerId, target.candidate.kind, target.candidate.ref.artifactId)
+    return queue().candidates(props.workerId, target.candidate.kind, '')
   })
   const labels = createMemo(() => {
     const counts = new Map<string, number>()
@@ -148,12 +169,21 @@ export function ArtifactRevisionPicker(props: {
       return
     const workerId = props.workerId
     const target = props.target
-    const candidate = target.kind === 'candidate'
-      ? target.candidate
-      : selected
     setSaving(true)
     setError('')
     try {
+      let candidate: ArtifactRevisionCandidate | undefined
+      if (target.kind === 'candidate')
+        candidate = target.candidate
+      else if (target.kind === 'base')
+        candidate = selected
+      else
+        candidate = await target.candidate.resolve()
+      if (candidate === undefined) {
+        if (!controller.signal.aborted)
+          setError('Could not save the artifact candidate. Try again.')
+        return
+      }
       const result = await workerArtifact.linkArtifactRevision(workerId, {
         base,
         candidate: candidate.ref,
@@ -176,15 +206,20 @@ export function ArtifactRevisionPicker(props: {
     }
   }
 
+  const targetDescription = () => {
+    const target = props.target
+    if (target.kind === 'base')
+      return `Base: ${target.revision.title} v${target.revision.ordinal}`
+    if (target.kind === 'candidate')
+      return `Candidate: ${label(target.candidate)}`
+    return `Candidate: ${target.candidate.title} · message ${target.candidate.seq}`
+  }
+
   return (
     <Dialog title="Save as revision" busy={saving()} onClose={props.close}>
       <div class={artifactStack}>
-        <p>
-          {props.target.kind === 'base'
-            ? `Base: ${props.target.revision.title} v${props.target.revision.ordinal}`
-            : `Candidate: ${label(props.target.candidate)}`}
-        </p>
-        <Show when={choices().length > 0} fallback={<p>Saving requires a source message. Open a chat with another artifact of this kind to select it here.</p>}>
+        <p>{targetDescription()}</p>
+        <Show when={choices().length > 0} fallback={<p>Saving requires a source message. Turn another visual of this kind into an artifact first to select it here.</p>}>
           <DropdownMenu
             as="div"
             popoverRef={(element) => { menu = element }}
@@ -213,8 +248,8 @@ export function ArtifactRevisionPicker(props: {
         <Show when={loadingBase()}><p role="status">Loading the current base revision…</p></Show>
         <Show when={error()}><p role="alert">{error()}</p></Show>
         <div class={artifactToolbar}>
-          <button type="button" disabled={saving()} onClick={() => props.close()}>Cancel</button>
-          <button type="button" disabled={selection() === undefined || baseAddress() === undefined || saving()} onClick={() => void save()}>Save revision</button>
+          <button type="button" class={artifactActionOutline} disabled={saving()} onClick={() => props.close()}>Cancel</button>
+          <button type="button" class={artifactActionPrimary} disabled={selection() === undefined || baseAddress() === undefined || saving()} onClick={() => void save()}>Save revision</button>
         </div>
       </div>
     </Dialog>

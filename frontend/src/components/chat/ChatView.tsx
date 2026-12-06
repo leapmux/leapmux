@@ -345,11 +345,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   })
   const visibleEntries = entries.visibleEntries
   const hasVisibleEntries = entries.hasVisibleEntries
-  function offerArtifact(entry: ClassifiedEntry, replay: boolean, retry: boolean, observe = false) {
-    const workspaceId = props.artifactWorkspaceId
-    const workerId = props.artifactWorkerId
-    if (!workspaceId || !workerId || entry.pending)
-      return
+  function artifactDiscoveryOptions(entry: ClassifiedEntry, replay: boolean, retry: boolean) {
     const resolver = props.messageContext
     const message = entry.message
     const isTool = entry.category.kind === 'tool_use' || entry.category.kind === 'tool_result'
@@ -364,23 +360,24 @@ export const ChatView: Component<ChatViewProps> = (props) => {
           visibleRows: { request: request !== undefined },
         }
       : undefined
-    if (replay && isTool && request === undefined && message.artifactDiscoveryFingerprint.length === 32) {
-      void resolver?.loadRequest(message, entry.original)?.catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === 'AbortError'))
-          console.warn('Cannot load the tool request for artifact discovery', { spanId: message.spanId, error })
-      })
-    }
-    const discovery = workspaceArtifactDiscovery(workspaceId)
-    const options = {
+    return {
       replay,
       retry,
       ...(span === undefined
         ? {}
         : { span }),
     }
+  }
+  function offerArtifact(entry: ClassifiedEntry, replay: boolean, retry: boolean, observe = false) {
+    const workspaceId = props.artifactWorkspaceId
+    const workerId = props.artifactWorkerId
+    if (!workspaceId || !workerId || entry.pending)
+      return
+    const discovery = workspaceArtifactDiscovery(workspaceId)
+    const options = artifactDiscoveryOptions(entry, replay, retry)
     if (observe)
-      return discovery.observe(workerId, message, entry, options)
-    discovery.offer(workerId, message, entry, options)
+      return discovery.observe(workerId, entry.message, entry, options)
+    discovery.offer(workerId, entry.message, entry, options)
     return undefined
   }
   const hydratedEntries = new WeakSet<ClassifiedEntry>()
@@ -917,6 +914,19 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         messageSeq: entry.message.seq,
         workspaceArchived: props.artifactWorkspaceArchived,
         lookup: (locator: string) => queue.state(workerId, entry.message)?.blocks.get(locator),
+        canSave: () => !entry.pending && entry.message.artifactDiscoveryFingerprint.length === 32,
+        saving: (locator: string) => queue.saving(workerId, entry.message.id, locator),
+        save: async (locator: string) => {
+          const isTool = entry.category.kind === 'tool_use' || entry.category.kind === 'tool_result'
+          const resolver = props.messageContext
+          if (isTool && resolver !== undefined && resolver.request(messageSpanIdentity(entry.message)) === undefined) {
+            await resolver.loadRequest(entry.message, entry.original)?.catch((error: unknown) => {
+              if (!(error instanceof DOMException && error.name === 'AbortError'))
+                console.warn('Cannot load the tool request for artifact save', { spanId: entry.message.spanId, error })
+            })
+          }
+          return queue.saveBlock(workerId, entry.message, locator, entry, artifactDiscoveryOptions(entry, false, false))
+        },
         failed: () => queue.state(workerId, entry.message)?.status === 'failed',
         retry: () => offerArtifact(entry, false, true),
         open: props.onOpenArtifact,

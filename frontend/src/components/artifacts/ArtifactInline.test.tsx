@@ -172,4 +172,41 @@ describe('ArtifactInline', () => {
     expect(open).toHaveBeenNthCalledWith(2, address, 'preview')
     expect(request).not.toHaveBeenCalled()
   })
+
+  it('renders a published markdown document as a compact card and opens it in a tab without fetching inline', () => {
+    const open = vi.fn()
+    const request = vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValue(new Error('unexpected call'))
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactKind: ArtifactKind.MARKDOWN,
+          title: 'Migration plan',
+          summary: 'Step-by-step rollout checklist',
+          inline: false,
+          mediaType: 'text/markdown',
+          fileName: 'plan.md',
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-1',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+          open,
+        }}
+      />
+    ))
+
+    expect(screen.getByRole('heading', { name: 'Migration plan v2' })).toBeInTheDocument()
+    expect(screen.getByText('Step-by-step rollout checklist')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open in tab' }))
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({
+      ref: expect.objectContaining({ artifactId: publication.artifactId, revisionId: publication.revisionId }),
+    }))
+    expect(request).not.toHaveBeenCalled()
+  })
 })

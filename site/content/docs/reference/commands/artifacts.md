@@ -29,7 +29,7 @@ leapmux artifact publish [flags]
 
 | Flag | Description |
 |---|---|
-| `--kind string` | source format (required for publish, inherited for revise) (one of: report, html, mermaid, carousel, table, chart, image, binary, csv, tsv; required) |
+| `--kind string` | source format (required for publish, inherited for revise) (one of: report, html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown; required) |
 | `--input string` | read source bytes from this path, or use - for stdin (required) |
 | `--request-id string` | publication request ID to reuse for an exact retry (required) |
 | `--title string` | title for the artifact |
@@ -55,7 +55,7 @@ leapmux artifact revise <artifact> [flags]
 
 | Flag | Description |
 |---|---|
-| `--kind string` | source format (required for publish, inherited for revise) (one of: report, html, mermaid, carousel, table, chart, image, binary, csv, tsv) |
+| `--kind string` | source format (required for publish, inherited for revise) (one of: report, html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown) |
 | `--input string` | read source bytes from this path, or use - for stdin (required) |
 | `--request-id string` | publication request ID to reuse for an exact retry (required) |
 | `--title string` | title for the artifact |

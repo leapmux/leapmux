@@ -403,6 +403,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure, leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure, func() proto.Message {
 			return &leapmuxv1.LinkArtifactRevisionRequest{CandidateMessageId: "message-1"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceListMessageArtifactsProcedure, leapmuxv1connect.WorkerArtifactServiceListMessageArtifactsProcedure, func() proto.Message {
+			return &leapmuxv1.ListMessageArtifactsRequest{MessageIds: []string{"message-1"}}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentInputServiceListAgentInputRecoveriesProcedure, leapmuxv1connect.WorkerAgentInputServiceListAgentInputRecoveriesProcedure, func() proto.Message {
 			return &leapmuxv1.ListAgentInputRecoveriesRequest{AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
 		}},

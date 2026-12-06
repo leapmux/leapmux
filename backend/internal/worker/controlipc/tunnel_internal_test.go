@@ -30,10 +30,14 @@ func TestListen_ConfiguresTheHTTP2Windows(t *testing.T) {
 	require.Positive(t, config.MaxReceiveBufferPerStream)
 	assert.Equal(t, config.MaxConcurrentStreams*config.MaxReceiveBufferPerStream, config.MaxReceiveBufferPerConnection,
 		"each stream must have its own share of the connection's receive buffer")
-	// http.HTTP2Config documents a valid value as at least 64 KiB and less
-	// than 4 MiB, and says that an invalid value gives the default.
-	assert.GreaterOrEqual(t, config.MaxReceiveBufferPerConnection, 64<<10)
-	assert.Less(t, config.MaxReceiveBufferPerConnection, 4<<20)
+	// RFC 9113 §6.9.2 fixes the initial stream window on a new connection to
+	// 65,535 bytes; a smaller MaxReceiveBufferPerStream causes Go's HTTP/2
+	// server to reset stream 1 with FLOW_CONTROL_ERROR when a client sends a
+	// >buffer unary payload before reading the server's SETTINGS frame.
+	const rfc9113InitialWindowSize = 65535
+	assert.GreaterOrEqual(t, config.MaxReceiveBufferPerStream, rfc9113InitialWindowSize,
+		"a stream receive buffer must cover RFC 9113's initial 65,535-byte window so fresh clients never hit FLOW_CONTROL_ERROR")
+	assert.GreaterOrEqual(t, config.MaxReceiveBufferPerConnection, rfc9113InitialWindowSize)
 	assert.GreaterOrEqual(t, config.MaxReceiveBufferPerStream, tunnelDataFrameWireSize(),
 		"a stream must hold one whole data frame of either side with its envelope")
 }

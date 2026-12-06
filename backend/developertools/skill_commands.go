@@ -159,7 +159,7 @@ func canonicalExplicitDir(path string) (string, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return "", errors.New("the skill directory must be absolute and clean")
 	}
-	return path, nil
+	return skills.ResolveSkillRoot(path)
 }
 
 func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpdate, dryRun bool) (skills.WorkerState, SkillMutationResult, error) {
@@ -194,6 +194,9 @@ func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpd
 		path, err := skills.UserTargetDir(a.Home, target, h.config.Getenv)
 		if err != nil {
 			return previous, SkillMutationResult{}, fmt.Errorf("%w: %w", skills.ErrInvalidWorkerStateUpdate, err)
+		}
+		if resolved, rErr := skills.ResolveSkillRoot(path); rErr == nil {
+			path = resolved
 		}
 		scope.command.paths[target] = path
 	}

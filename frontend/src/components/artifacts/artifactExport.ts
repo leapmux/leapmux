@@ -68,6 +68,7 @@ function defaultArtifactExtension(revision: ArtifactRevision): string {
     case ArtifactKind.MERMAID:
     case ArtifactKind.CAROUSEL:
     case ArtifactKind.TABLE:
+    case ArtifactKind.MARKDOWN:
       return '.md'
     default:
       return '.bin'

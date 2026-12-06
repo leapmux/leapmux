@@ -76,13 +76,21 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the build diagrams and tables', answer: sample })
   const bubble = assistantBubbles(page).filter({ hasText: 'Saved build diagrams and data' }).first()
   await expect(bubble.locator('[data-mermaid-block] svg')).toHaveCount(2)
-  await expect(bubble.getByRole('button', { name: 'Open in tab' })).toHaveCount(5)
-  await bubble.locator('[data-artifact-title="Mermaid diagram"]').first().getByRole('button', { name: 'Open in tab' }).click()
+  await expect(bubble.getByRole('button', { name: 'Turn into artifact' })).toHaveCount(5)
+  await expect(bubble.getByRole('button', { name: 'Add as version…' })).toHaveCount(0)
+  await bubble.locator('[data-artifact-title="Mermaid diagram"]').first().getByRole('button', { name: 'Turn into artifact' }).click()
   const diagramReader = page.getByRole('region', { name: 'Mermaid diagram' }).and(page.locator(':visible'))
   await expect(diagramReader.locator('[data-mermaid-block] svg')).toBeVisible()
   await agentTabs(page).first().click()
   await expect(bubble.getByRole('cell', { name: '0007' })).toBeVisible()
   const csv = bubble.locator('[data-artifact-title="CSV table"]')
+  const tileCount = await page.getByTestId('tab-list').and(page.locator(':visible')).count()
+  await csv.getByRole('button', { name: 'Turn into artifact' }).click()
+  expect(await page.getByTestId('tab-list').and(page.locator(':visible')).count()).toBe(tileCount)
+  const viewer = page.getByRole('region', { name: 'CSV table' }).and(page.locator(':visible'))
+  await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
+  await agentTabs(page).first().click()
+  await expect(csv.getByRole('button', { name: 'Open in tab' })).toBeVisible()
   const originalCell = csv.getByRole('cell', { name: '0042' })
   await selectCellText(page, originalCell)
   const copyButton = visibleOnly(page.getByTestId('copy-selection-button'))
@@ -118,10 +126,8 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await page.keyboard.insertText('Keep this timing as a baseline.')
   await expect(draft.locator(':scope > p').last()).toHaveText('Keep this timing as a baseline.')
 
-  const tileCount = await page.getByTestId('tab-list').and(page.locator(':visible')).count()
   await csv.getByRole('button', { name: 'Open in tab' }).click()
   expect(await page.getByTestId('tab-list').and(page.locator(':visible')).count()).toBe(tileCount)
-  const viewer = page.getByRole('region', { name: 'CSV table' }).and(page.locator(':visible'))
   await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
   const originalTabID = await page.getByRole('tab', { name: 'CSV table', selected: true }).getAttribute('data-tab-id')
   if (!originalTabID)
@@ -183,10 +189,10 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
     has: page.getByRole('cell', { name: '0044' }),
   })
   await expect(replacement).toBeVisible()
-  await replacement.getByRole('button', { name: 'Save as revision' }).click()
+  await replacement.getByRole('button', { name: 'Add as version…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Save as revision' })
   await dialog.getByRole('button', { name: 'Choose a base revision' }).click()
-  await dialog.getByRole('menuitemradio', { name: /CSV table v1 · message \d+, block 4/u }).click()
+  await dialog.getByRole('menuitemradio', { name: /CSV table v1 · message \d+/u }).click()
   await dialog.getByRole('button', { name: 'Save revision', exact: true }).click()
   await replacement.getByRole('button', { name: 'Open saved revision 2' }).click()
   await expect(viewer.getByRole('cell', { name: '0044' })).toBeVisible()
@@ -217,9 +223,9 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
     answer: 'Final package timing.\n\n```csv\nTask,Seconds\nPackage,0045\n```',
   })
   const finalReply = assistantBubbles(page).filter({ hasText: 'Final package timing.' })
-  await finalReply.getByRole('button', { name: 'Save as revision' }).click()
+  await finalReply.getByRole('button', { name: 'Add as version…' }).click()
   await dialog.getByRole('button', { name: 'Choose a base revision' }).click()
-  await dialog.getByRole('menuitemradio', { name: /CSV table v1 · message \d+, block 4/u }).click()
+  await dialog.getByRole('menuitemradio', { name: /CSV table v1 · message \d+/u }).last().click()
   await expect(dialog.getByRole('button', { name: /CSV table v2 · message \d+/u })).toBeVisible()
   await dialog.getByRole('button', { name: 'Save revision', exact: true }).click()
   await finalReply.getByRole('button', { name: 'Open saved revision 3' }).click()
@@ -248,7 +254,7 @@ test('keeps a table reference link in its saved viewer', async ({ page, authenti
   const reply = assistantBubbles(page).filter({ hasText: 'Build references' })
   const link = reply.getByRole('link', { name: 'Build status' })
   await expect(link).toHaveAttribute('href', 'https://example.com/build')
-  await reply.getByRole('button', { name: 'Open in tab' }).click()
+  await reply.getByRole('button', { name: 'Turn into artifact' }).click()
   const savedLink = visibleOnly(page.getByRole('link', { name: 'Build status' }))
   await expect(savedLink).toHaveAttribute('href', 'https://example.com/build')
   await expect(reply).toBeHidden()
@@ -268,7 +274,7 @@ test('opens a nested diagram and copies the exact Markdown source', async ({ pag
   ].join('\n')
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show a diagram nested in a quote and list', answer: source })
   const bubble = assistantBubbles(page).filter({ hasText: 'A nested CI diagram' }).first()
-  await bubble.getByRole('button', { name: 'Open in tab' }).click()
+  await bubble.getByRole('button', { name: 'Turn into artifact' }).click()
   const reader = page.getByRole('region', { name: 'Mermaid diagram' }).and(page.locator(':visible'))
   await expect(reader.locator('[data-mermaid-block] svg')).toBeVisible()
   await reader.getByRole('radio', { name: 'Source' }).click()
@@ -282,6 +288,58 @@ test('opens a nested diagram and copies the exact Markdown source', async ({ pag
   ].join('\n'))
 })
 
+test('scrolls long artifact content while keeping the top header pinned', async ({ page, authenticatedWorkspace, modelScript }) => {
+  void authenticatedWorkspace
+  const rows = Array.from({ length: 60 }, (_, index) => `| Row ${index + 1} | Value ${index + 1} |`).join('\n')
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show a long table.',
+    answer: `Long table fixture\n\n| Item | Detail |\n| --- | --- |\n${rows}`,
+  })
+  const reply = assistantBubbles(page).filter({ hasText: 'Long table fixture' }).first()
+  await reply.getByRole('button', { name: 'Turn into artifact' }).click()
+
+  const reader = page.getByRole('region', { name: 'Table' }).and(page.locator(':visible'))
+  const header = reader.getByTestId('artifact-tab-header')
+  const content = reader.getByTestId('artifact-tab-content')
+  await expect(header).toBeVisible()
+  await expect(content.getByRole('cell', { name: 'Row 1', exact: true })).toBeVisible()
+
+  const headerBefore = await header.boundingBox()
+  expect(headerBefore).not.toBeNull()
+  expect(headerBefore!.height).toBeLessThanOrEqual(48)
+
+  const metricsBefore = await content.evaluate(el => ({
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+    scrollTop: el.scrollTop,
+  }))
+  expect(metricsBefore.scrollHeight).toBeGreaterThan(metricsBefore.clientHeight)
+
+  const scrollTopAfter = await content.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+    return el.scrollTop
+  })
+  expect(scrollTopAfter).toBeGreaterThan(0)
+
+  const headerAfter = await header.boundingBox()
+  expect(headerAfter).not.toBeNull()
+  expect(Math.abs(headerAfter!.y - headerBefore!.y)).toBeLessThanOrEqual(1)
+  await expect(content.getByRole('cell', { name: 'Row 60', exact: true })).toBeInViewport()
+
+  // Verify the header stays on a single row at mobile width (390px) without overflow.
+  const desktopViewport = page.viewportSize()
+  expect(desktopViewport).not.toBeNull()
+  await page.setViewportSize({ width: 390, height: 700 })
+  const headerMobile = await header.boundingBox()
+  expect(headerMobile).not.toBeNull()
+  expect(headerMobile!.height).toBeLessThanOrEqual(48)
+  const mobileOverflow = await header.evaluate(el => el.scrollWidth - el.clientWidth)
+  expect(mobileOverflow).toBeLessThanOrEqual(1)
+  await expect(header.getByRole('button', { name: 'More artifact actions' })).toBeVisible()
+  await expect(header.getByRole('button', { name: 'Back to message' })).toBeVisible()
+  await page.setViewportSize(desktopViewport!)
+})
+
 test.describe('artifact selection with touch', () => {
   test.use({ hasTouch: true })
 
@@ -293,6 +351,9 @@ test.describe('artifact selection with touch', () => {
     })
     const bubble = assistantBubbles(page).filter({ hasText: 'Saved touch fixture.' })
     const csv = bubble.locator('[data-artifact-title="CSV table"]')
+    await csv.getByRole('button', { name: 'Turn into artifact' }).tap()
+    await expect(page.getByRole('region', { name: 'CSV table' }).and(page.locator(':visible'))).toBeVisible()
+    await agentTabs(page).first().tap()
     const cell = csv.getByText('Package', { exact: true })
     const point = await cellTextPoint(cell)
     await page.touchscreen.tap(point.x, point.y)

@@ -642,3 +642,69 @@ func TestArtifactDiscoveryCountsMarkdownPreviewTowardBatchLimit(t *testing.T) {
 		assert.Equal(t, markdown, string(preview))
 	}
 }
+
+func TestListMessageArtifactsReturnsSavedBlocksOnly(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	seedArtifactAgent(t, svc, "agent-1")
+	row := seedArtifactMessage(t, svc, "agent-1", "m-list-1")
+	caller := artifactTestCaller(t, svc)
+
+	// Empty request succeeds with no entries.
+	emptyRes, err := svc.listMessageArtifacts(t.Context(), caller, &leapmuxv1.ListMessageArtifactsRequest{}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, emptyRes.GetEntries())
+
+	// Unsaved message returns no entries and writes nothing.
+	beforeRes, err := svc.listMessageArtifacts(t.Context(), caller, &leapmuxv1.ListMessageArtifactsRequest{
+		MessageIds: []string{row.ID, row.ID, ""},
+	}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, beforeRes.GetEntries())
+	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 0, "artifact_message_refs": 0})
+
+	// Save a single block on demand via discoverArtifacts.
+	fingerprint := storedArtifactFingerprint(row)
+	saved, err := svc.discoverArtifacts(t.Context(), caller, &leapmuxv1.DiscoverArtifactsRequest{
+		Input: &leapmuxv1.DiscoverArtifactsRequest_Batch{
+			Batch: &leapmuxv1.ArtifactDiscoveryBatch{
+				MessageId:     row.ID,
+				MessageSha256: fingerprint,
+				Blocks: []*leapmuxv1.DiscoveredArtifact{{
+					BlockLocator: "md:v1:0:0:19",
+					Kind:         leapmuxv1.ArtifactKind_ARTIFACT_KIND_TABLE,
+					Title:        "Table",
+					Source:       []byte("| a |\n| --- |\n| 1 |"),
+				}},
+			},
+		},
+	}, nil)
+	require.NoError(t, err)
+	require.Len(t, saved.GetBlocks(), 1)
+	savedView := saved.GetBlocks()[0].GetView()
+	require.NotNil(t, savedView)
+
+	// Read-only lookup now returns the saved block with its raw locator.
+	afterRes, err := svc.listMessageArtifacts(t.Context(), caller, &leapmuxv1.ListMessageArtifactsRequest{
+		MessageIds: []string{row.ID},
+	}, nil)
+	require.NoError(t, err)
+	require.Len(t, afterRes.GetEntries(), 1)
+	assert.Equal(t, row.ID, afterRes.GetEntries()[0].GetMessageId())
+	assert.Equal(t, "md:v1:0:0:19", afterRes.GetEntries()[0].GetBlockLocator())
+	assert.Equal(t, savedView.GetRevision().GetRef().GetRevisionId(), afterRes.GetEntries()[0].GetView().GetRevision().GetRef().GetRevisionId())
+
+	// Oversized batch is rejected.
+	tooMany := make([]string, maxListMessageArtifactsBatch+1)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("msg-%d", i)
+	}
+	_, err = svc.listMessageArtifacts(t.Context(), caller, &leapmuxv1.ListMessageArtifactsRequest{MessageIds: tooMany}, nil)
+	require.Error(t, err)
+
+	// Local control IPC caller is denied.
+	scoped := caller
+	scoped.LocalControl = true
+	_, err = svc.listMessageArtifacts(t.Context(), scoped, &leapmuxv1.ListMessageArtifactsRequest{MessageIds: []string{row.ID}}, nil)
+	require.ErrorIs(t, err, errArtifactAccess)
+}

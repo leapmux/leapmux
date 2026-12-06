@@ -55,6 +55,7 @@ function documentValue(body: ArtifactBody) {
       } as const
     }
     case ArtifactKind.TABLE:
+    case ArtifactKind.MARKDOWN:
       return {
         kind: 'markdown',
         value: artifactSourceText(body.bytes),

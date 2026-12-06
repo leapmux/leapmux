@@ -1,6 +1,6 @@
 /** QuickJS runs this before the document scripts. The host retains the returned dispatch function. */
 export const guestPrelude = String.raw`
-(input, emit, schedule, cancel, selectorSource) => {
+(input, emit, schedule, cancel, maxQueryMatches) => {
   'use strict'
   const nodes = new Map(input.map(node => [node.id, node]))
   const elements = new Map()
@@ -8,11 +8,24 @@ export const guestPrelude = String.raw`
   const listeners = new Map()
   const timers = new Map()
   let nextTimer = 0
+  const boolAttrs = new Set(['open', 'checked', 'disabled', 'hidden'])
+  const safeAttrNames = new Set([
+    'open', 'disabled', 'hidden', 'checked', 'type', 'role', 'scope',
+    'aria-hidden', 'aria-pressed', 'aria-expanded', 'aria-selected', 'aria-current',
+  ])
+  const dataAttrRe = /^data-[a-z][a-z0-9-]{0,47}$/
+  const identRe = /^[a-z_][\w-]{0,63}$/i
+  const tagRe = /^(?:\*|[a-z][a-z0-9-]{0,31})$/i
+  const attrSelRe = /^\[([a-z][a-z0-9-]{0,47})(?:=(?:"([\w .:-]{0,64})"|'([\w .:-]{0,64})'|([\w-]{1,64})))?\]$/i
   const read = (node, name) => node.attributes.find(attr => attr.name === name)?.value
   const store = (node, name, value) => {
     const existing = node.attributes.find(attr => attr.name === name)
     if (existing) existing.value = value
     else node.attributes.push({ name, value })
+  }
+  const removeStored = (node, name) => {
+    const idx = node.attributes.findIndex(attr => attr.name === name)
+    if (idx !== -1) node.attributes.splice(idx, 1)
   }
   const write = (node, name, value) => {
     if (node.tag === 'input' && name === 'value') {
@@ -23,11 +36,23 @@ export const guestPrelude = String.raw`
       else store(node, name, value)
     }
   }
+  const removeAttr = (node, name) => {
+    if (emit('remove-attribute', node.id, name, '')) {
+      if (node.tag === 'input' && name === 'checked') (node.control ??= {}).checked = false
+      else removeStored(node, name)
+    }
+  }
   const children = new Map()
+  const elementChildren = new Map()
   for (const node of input) {
     const siblings = children.get(node.parentId) || []
     siblings.push(node.id)
     children.set(node.parentId, siblings)
+    if (node.tag !== '#text') {
+      const elSiblings = elementChildren.get(node.parentId) || []
+      elSiblings.push(node.id)
+      elementChildren.set(node.parentId, elSiblings)
+    }
   }
   function nodeText(id) {
     const node = nodes.get(id)
@@ -36,16 +61,177 @@ export const guestPrelude = String.raw`
     for (const child of children.get(id) || []) result += nodeText(child)
     return result
   }
+  function parseCompound(segment) {
+    const tokens = []
+    let i = 0
+    while (i < segment.length) {
+      const ch = segment[i]
+      if (ch === '.' || ch === '#') {
+        let end = i + 1
+        while (end < segment.length && /[\w-]/.test(segment[end])) end++
+        if (end === i + 1) return null
+        const name = segment.slice(i + 1, end)
+        if (!identRe.test(name)) return null
+        tokens.push({ kind: ch, name })
+        i = end
+      } else if (ch === '[') {
+        const close = segment.indexOf(']', i + 1)
+        if (close === -1) return null
+        const raw = segment.slice(i, close + 1)
+        const m = attrSelRe.exec(raw)
+        if (!m) return null
+        const attrName = m[1].toLowerCase()
+        if (!safeAttrNames.has(attrName) && !dataAttrRe.test(attrName)) return null
+        const hasVal = m[2] !== undefined || m[3] !== undefined || m[4] !== undefined
+        const attrVal = m[2] ?? m[3] ?? m[4] ?? null
+        tokens.push({ kind: '[', name: attrName, hasVal, val: attrVal })
+        i = close + 1
+      } else if (i === 0) {
+        let end = i
+        while (end < segment.length && (segment[end] === '*' || /[a-z0-9-]/i.test(segment[end]))) end++
+        if (end === i) return null
+        const tag = segment.slice(i, end)
+        if (!tagRe.test(tag)) return null
+        tokens.push({ kind: 'tag', name: tag.toLowerCase() })
+        i = end
+      } else {
+        return null
+      }
+    }
+    return tokens.length > 0 && tokens.length <= 5 ? tokens : null
+  }
+  function parseQuery(selector) {
+    const raw = String(selector).trim().replace(/\s*([>+~])\s*/g, ' $1 ').replace(/\s+/g, ' ')
+    if (!raw || raw.length > 160) throw new TypeError('Unsupported selector')
+    const parts = []
+    let current = ''
+    let bracket = 0
+    let quote = ''
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i]
+      if (quote) {
+        current += ch
+        if (ch === quote) quote = ''
+        continue
+      }
+      if (ch === '"' || ch === "'") { quote = ch; current += ch; continue }
+      if (ch === '[') bracket++
+      else if (ch === ']') bracket--
+      if (bracket < 0) throw new TypeError('Unsupported selector')
+      if (bracket === 0 && ch === ' ') {
+        if (current) { parts.push(current); current = '' }
+        continue
+      }
+      current += ch
+    }
+    if (quote || bracket !== 0) throw new TypeError('Unsupported selector')
+    if (current) parts.push(current)
+    const parsed = []
+    let segments = 0
+    let expectSegment = true
+    for (const part of parts) {
+      if (part === '>' || part === '+' || part === '~') {
+        if (expectSegment) throw new TypeError('Unsupported selector')
+        parsed.push(part)
+        expectSegment = true
+        continue
+      }
+      const compound = parseCompound(part)
+      if (!compound) throw new TypeError('Unsupported selector')
+      parsed.push(compound)
+      segments++
+      if (segments > 4) throw new TypeError('Unsupported selector')
+      expectSegment = false
+    }
+    if (expectSegment || segments === 0) throw new TypeError('Unsupported selector')
+    return parsed
+  }
+  function matchesCompound(node, tokens) {
+    for (const token of tokens) {
+      if (token.kind === 'tag') {
+        if (token.name !== '*' && node.tag.toLowerCase() !== token.name) return false
+      } else if (token.kind === '#') {
+        if (read(node, 'id') !== token.name) return false
+      } else if (token.kind === '.') {
+        if (!(read(node, 'class') || '').split(' ').includes(token.name)) return false
+      } else if (token.kind === '[') {
+        const current = token.name === 'checked' && node.tag === 'input'
+          ? (node.control?.checked ?? !!read(node, 'checked'))
+          : read(node, token.name)
+        if (current === undefined || current === false) return false
+        if (token.hasVal && String(current === true ? '' : current) !== token.val) return false
+      }
+    }
+    return true
+  }
+  function matchesParsed(node, parsed, index = parsed.length - 1) {
+    if (!node || !matchesCompound(node, parsed[index])) return false
+    if (index === 0) return true
+    const prev = parsed[index - 1]
+    if (prev === '>') return matchesParsed(nodes.get(node.parentId), parsed, index - 2)
+    if (prev === '+' || prev === '~') {
+      const siblings = elementChildren.get(node.parentId) || []
+      const pos = siblings.indexOf(node.id)
+      if (pos <= 0) return false
+      if (prev === '+') return matchesParsed(nodes.get(siblings[pos - 1]), parsed, index - 2)
+      for (let i = pos - 1; i >= 0; i--) {
+        if (matchesParsed(nodes.get(siblings[i]), parsed, index - 2)) return true
+      }
+      return false
+    }
+    let parent = nodes.get(node.parentId)
+    while (parent) {
+      if (matchesParsed(parent, parsed, index - 1)) return true
+      parent = nodes.get(parent.parentId)
+    }
+    return false
+  }
+  function isDescendantOf(node, ancestorId) {
+    let parent = node.parentId
+    while (parent !== null) {
+      if (parent === ancestorId) return true
+      parent = nodes.get(parent)?.parentId ?? null
+    }
+    return false
+  }
+  function queryNodes(selector, scopeId, firstOnly) {
+    const parsed = parseQuery(selector)
+    const found = []
+    for (const candidate of input) {
+      if (candidate.tag === '#text') continue
+      if (scopeId !== null && !isDescendantOf(candidate, scopeId)) continue
+      if (matchesParsed(candidate, parsed)) {
+        found.push(element(candidate))
+        if (firstOnly || found.length >= maxQueryMatches) break
+      }
+    }
+    return firstOnly ? (found[0] || null) : found
+  }
   const eventNames = new Set(['click', 'input', 'change'])
+  function addListener(targetKey, event, callback) {
+    if (!eventNames.has(event) || typeof callback !== 'function') throw new TypeError('Unsupported event or listener')
+    const key = targetKey + ':' + event
+    const entries = listeners.get(key) || []
+    if (entries.length >= 16) throw new RangeError('Too many listeners for the element')
+    if (!entries.includes(callback)) entries.push(callback)
+    listeners.set(key, entries)
+  }
   function element(node) {
     if (!elements.has(node.id)) {
       const tokens = () => (read(node, 'class') || '').split(' ').filter(Boolean)
       const checkName = (name) => {
-        if (typeof name !== 'string' || !/^[a-z_][\w-]{0,63}$/i.test(name)) throw new TypeError('Invalid class name')
+        if (typeof name !== 'string' || !identRe.test(name)) throw new TypeError('Invalid class name')
       }
       const classList = Object.freeze({
-        add(name) { checkName(name); write(node, 'class', Array.from(new Set([...tokens(), name])).join(' ')) },
-        remove(name) { checkName(name); write(node, 'class', tokens().filter(token => token !== name).join(' ')) },
+        add(...names) {
+          names.forEach(checkName)
+          write(node, 'class', Array.from(new Set([...tokens(), ...names])).join(' '))
+        },
+        remove(...names) {
+          names.forEach(checkName)
+          const drop = new Set(names)
+          write(node, 'class', tokens().filter(token => !drop.has(token)).join(' '))
+        },
         contains(name) { checkName(name); return tokens().includes(name) },
         toggle(name, force) {
           checkName(name)
@@ -60,6 +246,7 @@ export const guestPrelude = String.raw`
       })
       const dom = Object.freeze({
         get id() { return read(node, 'id') || '' },
+        get tagName() { return node.tag.toUpperCase() },
         get textContent() { return nodeText(node.id) },
         set textContent(value) {
           const text = String(value)
@@ -69,17 +256,40 @@ export const guestPrelude = String.raw`
         set value(value) { write(node, 'value', String(value)) },
         get checked() { return node.control?.checked ?? !!read(node, 'checked') },
         set checked(value) { write(node, 'checked', !!value) },
+        get hidden() { return !!read(node, 'hidden') },
+        set hidden(value) { if (value) write(node, 'hidden', true); else removeAttr(node, 'hidden') },
+        get disabled() { return !!read(node, 'disabled') },
+        set disabled(value) { if (value) write(node, 'disabled', true); else removeAttr(node, 'disabled') },
+        get open() { return !!read(node, 'open') },
+        set open(value) { if (value) write(node, 'open', true); else removeAttr(node, 'open') },
         classList,
-        getAttribute(name) { return read(node, String(name)) ?? null },
-        setAttribute(name, value) { write(node, String(name), String(value)) },
-        addEventListener(event, callback) {
-          if (!eventNames.has(event) || typeof callback !== 'function') throw new TypeError('Unsupported event or listener')
-          const key = node.id + ':' + event
-          const entries = listeners.get(key) || []
-          if (entries.length >= 16) throw new RangeError('Too many listeners for the element')
-          if (!entries.includes(callback)) entries.push(callback)
-          listeners.set(key, entries)
+        getAttribute(name) {
+          const val = read(node, String(name))
+          return val === undefined || val === false ? null : (val === true ? '' : String(val))
         },
+        hasAttribute(name) {
+          const val = read(node, String(name))
+          return val !== undefined && val !== false
+        },
+        setAttribute(name, value) {
+          const key = String(name)
+          if (boolAttrs.has(key)) write(node, key, true)
+          else write(node, key, String(value))
+        },
+        removeAttribute(name) { removeAttr(node, String(name)) },
+        matches(selector) { return matchesParsed(node, parseQuery(selector)) },
+        closest(selector) {
+          const parsed = parseQuery(selector)
+          let current = node
+          while (current) {
+            if (matchesParsed(current, parsed)) return element(current)
+            current = nodes.get(current.parentId)
+          }
+          return null
+        },
+        querySelector(selector) { return queryNodes(selector, node.id, true) },
+        querySelectorAll(selector) { return queryNodes(selector, node.id, false) },
+        addEventListener(event, callback) { addListener(node.id, event, callback) },
       })
       elements.set(node.id, dom)
     }
@@ -89,32 +299,11 @@ export const guestPrelude = String.raw`
     const id = read(node, 'id')
     if (typeof id === 'string') byId.set(id, node)
   }
-  const selectorPattern = new RegExp(selectorSource, 'iu')
-  function matchesSegment(node, segment) {
-    const atoms = segment.match(/(?:[.#][a-z_][\w-]{0,63}|[a-z][a-z0-9-]*)/gi) || []
-    return atoms.every(atom => atom[0] === '#' ? read(node, 'id') === atom.slice(1)
-      : atom[0] === '.' ? (read(node, 'class') || '').split(' ').includes(atom.slice(1)) : node.tag.toLowerCase() === atom.toLowerCase())
-  }
-  function matches(node, chunks, index = chunks.length - 1) {
-    if (!node || !matchesSegment(node, chunks[index])) return false
-    if (index === 0) return true
-    let parent = nodes.get(node.parentId)
-    if (chunks[index - 1] === '>') return matches(parent, chunks, index - 2)
-    while (parent) {
-      if (matches(parent, chunks, index - 1)) return true
-      parent = nodes.get(parent.parentId)
-    }
-    return false
-  }
   const document = Object.freeze({
     getElementById(id) { const node = byId.get(String(id)); return node ? element(node) : null },
-    querySelector(selector) {
-      const checked = String(selector).trim().replace(/\s*>\s*/g, ' > ').replace(/\s+/g, ' ')
-      if (checked.length > 160 || !selectorPattern.test(checked)) throw new TypeError('Unsupported selector')
-      const chunks = checked.split(' ')
-      const node = input.find(candidate => candidate.tag !== '#text' && matches(candidate, chunks))
-      return node ? element(node) : null
-    },
+    querySelector(selector) { return queryNodes(selector, null, true) },
+    querySelectorAll(selector) { return queryNodes(selector, null, false) },
+    addEventListener(event, callback) { addListener('document', event, callback) },
   })
   function request(callback, delay, frame, args) {
     if (typeof callback !== 'function') throw new TypeError('Timer callback must be a function')
@@ -151,10 +340,16 @@ export const guestPrelude = String.raw`
       if (node.tag === 'input' && change !== undefined) (node.control ??= {})[name] = change
     }
     const target = element(node)
-    for (let current = node; current; current = nodes.get(current.parentId)) {
+    let stopped = false
+    const stopPropagation = () => { stopped = true }
+    for (let current = node; current && !stopped; current = nodes.get(current.parentId)) {
       const currentTarget = element(current)
-      const message = Object.freeze({ type: event, target, currentTarget })
+      const message = Object.freeze({ type: event, target, currentTarget, stopPropagation })
       for (const listener of listeners.get(current.id + ':' + event) || []) listener.call(currentTarget, message)
+    }
+    if (!stopped) {
+      const message = Object.freeze({ type: event, target, currentTarget: document, stopPropagation })
+      for (const listener of listeners.get('document:' + event) || []) listener.call(document, message)
     }
   }
 }

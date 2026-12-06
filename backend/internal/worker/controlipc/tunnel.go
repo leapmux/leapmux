@@ -23,13 +23,22 @@ import (
 // stops reading takes the whole window of its connection: one tunnel target
 // that stops reading then stalls every other connection of the command.
 //
+// The receive buffer of one stream must be at least 65,535 bytes (the RFC 9113
+// §6.9.2 default initial stream window). Go's HTTP/2 server initializes stream
+// 1's inflow window to MaxReceiveBufferPerStream before the client reads or
+// acknowledges the server's SETTINGS frame, while Go's HTTP/2 client
+// legitimately sends up to 65,535 bytes on stream 1 immediately. A smaller
+// value (such as 40 KiB) resets stream 1 with FLOW_CONTROL_ERROR on fresh CLI
+// unary calls whose body exceeds the buffer (for example `leapmux artifact
+// publish` with a 112 KiB HTML file). 64 KiB also holds one whole tunnel data
+// frame of either side (tunnelflow.MaxChunkBytes bytes) with its envelope.
+//
 // The receive buffer of the connection is therefore the receive buffer of one
 // stream times the maximum number of streams, in the code and not by hand. A
 // stream that does not read holds its own buffer at most, and the others keep
-// theirs. The product stays below 4 MiB, which http.HTTP2Config documents as
-// the limit of a valid MaxReceiveBufferPerConnection: an invalid value gives
-// the default again. The buffer of one stream holds one whole data frame of
-// either side (tunnelflow.MaxChunkBytes bytes) with its envelope.
+// theirs. Go's http2 server accepts MaxReceiveBufferPerConnection up to
+// math.MaxInt32 (the stalled-target test and connection-window test verify that
+// Go honors the full product rather than falling back to the 1 MiB default).
 //
 // The stream limit must be at least 100. Go's client assumes a limit of 100
 // streams on a new connection until it reads the server's SETTINGS, and the
@@ -40,7 +49,7 @@ import (
 // http2MaxConcurrentStreams streams.
 const (
 	http2MaxConcurrentStreams = 100
-	http2StreamReceiveBuffer  = 40 << 10
+	http2StreamReceiveBuffer  = 64 << 10
 	http2ConnReceiveBuffer    = http2MaxConcurrentStreams * http2StreamReceiveBuffer
 )
 

@@ -46,18 +46,28 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
       {children()}
     </ArtifactOccurrence>
   )
-  const renderMermaid = (seg: () => MarkdownMermaidSegment, blockKey: string) => withArtifact(seg, () => (
-    <MermaidBlock
-      source={seg().source}
-      sourceHtml={seg().sourceHtml}
-      open={seg().open}
-      blockKey={blockKey}
-      context={props.context}
-      disableLinkTooltips={props.disableLinkTooltips}
-      nonInteractive={props.nonInteractive}
-      defer={props.mermaidDefer}
+  const renderMermaid = (seg: () => MarkdownMermaidSegment, blockKey: string) => (
+    <ArtifactOccurrence
+      context={props.context?.artifact}
+      candidate={seg().artifact}
+      part={props.context?.artifactPart}
+      measure={props.context?.premeasureMode}
+      displayHeld={isDisplayHeld(props.context)}
+      renderHost={artifactActions => (
+        <MermaidBlock
+          source={seg().source}
+          sourceHtml={seg().sourceHtml}
+          open={seg().open}
+          blockKey={blockKey}
+          context={props.context}
+          disableLinkTooltips={props.disableLinkTooltips}
+          nonInteractive={props.nonInteractive}
+          defer={props.mermaidDefer}
+          extraHeaderActions={artifactActions}
+        />
+      )}
     />
-  ))
+  )
   const renderCarousel = (seg: () => MarkdownCarouselSegment, blockKey: string) => withArtifact(seg, () => (
     <Switch>
       <Match when={props.renderCarousel}>

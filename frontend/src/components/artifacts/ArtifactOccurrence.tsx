@@ -1,11 +1,35 @@
 import type { JSX } from 'solid-js'
+import type { ArtifactPromotion } from './ArtifactActions'
+import type { ArtifactRevisionCandidate } from './artifactDiscovery'
 import type { ArtifactInlineContext } from './artifactInlineContext'
 import type { MarkdownArtifactCandidate } from '~/lib/markdownSegments'
-import { createMemo, Show } from 'solid-js'
+import { createMemo, createSignal, Show } from 'solid-js'
 import { ArtifactActions } from './ArtifactActions'
 import { artifactViewAddress } from './artifactData'
-import { ArtifactDelimited } from './ArtifactDelimited'
-import { markdownArtifactLocator } from './artifactDiscovery'
+import { ArtifactDelimited, CopyDelimitedMarkdown } from './ArtifactDelimited'
+import { artifactKindForLocator, artifactTitleForLocator, markdownArtifactLocator } from './artifactDiscovery'
+import {
+  artifactHeaderDivider,
+  artifactOccurrenceBar,
+  artifactOccurrenceFooter,
+  artifactOccurrenceFrame,
+  artifactOccurrenceLabel,
+  artifactVersionBadge,
+} from './artifacts.css'
+import { parseDelimitedTable } from './parseDelimitedTable'
+
+function occurrenceLabel(candidate?: MarkdownArtifactCandidate): string | undefined {
+  switch (candidate?.kind) {
+    case 'table':
+      return 'Markdown table'
+    case 'csv':
+      return 'CSV table'
+    case 'tsv':
+      return 'TSV table'
+    default:
+      return undefined
+  }
+}
 
 export function ArtifactOccurrence(props: {
   context?: ArtifactInlineContext | undefined
@@ -14,8 +38,10 @@ export function ArtifactOccurrence(props: {
   locator?: string | undefined
   measure?: boolean | undefined
   displayHeld?: boolean | undefined
-  children: JSX.Element
+  renderHost?: ((artifactActions: JSX.Element) => JSX.Element) | undefined
+  children?: JSX.Element
 }): JSX.Element {
+  const [saveError, setSaveError] = createSignal('')
   const locator = () => {
     const candidate = props.candidate
     return props.locator ?? (candidate === undefined
@@ -35,6 +61,12 @@ export function ArtifactOccurrence(props: {
       : undefined
   }
   const revision = () => view()?.revision
+  const ordinal = () => {
+    const value = revision()?.ordinal
+    return value !== undefined && value > 0n
+      ? value
+      : undefined
+  }
   const address = createMemo(() => artifactViewAddress(view()))
   const diagnostic = () => {
     const selected = result()?.result
@@ -42,52 +74,230 @@ export function ArtifactOccurrence(props: {
       ? selected.value
       : undefined
   }
-  const table = () => props.candidate?.kind === 'csv' || props.candidate?.kind === 'tsv'
-  const promotion = () => {
+  const delimitedKind = () => props.candidate?.kind === 'csv' || props.candidate?.kind === 'tsv'
+    ? props.candidate.kind
+    : undefined
+  const localTable = createMemo(() => {
+    const kind = delimitedKind()
+    return kind !== undefined && props.candidate !== undefined
+      ? parseDelimitedTable(kind, props.candidate.source)
+      : undefined
+  })
+  const kind = () => revision()?.kind ?? artifactKindForLocator(locator(), props.candidate)
+  const title = () => revision()?.title || artifactTitleForLocator(locator(), props.candidate)
+  const canSave = () => {
     const context = props.context
-    const observed = revision()
-    const ref = observed?.ref
-    if (!context || context.workspaceArchived || !observed || !ref || view()?.origin?.messageId !== context.messageId)
+    const key = locator()
+    return !props.measure && context !== undefined && key !== undefined && context.save !== undefined && context.canSave?.() === true
+  }
+  const saving = () => {
+    const key = locator()
+    return key !== undefined && props.context?.saving?.(key) === true
+  }
+
+  async function saveOccurrence(): Promise<ArtifactRevisionCandidate | undefined> {
+    const context = props.context
+    const key = locator()
+    if (!context?.save || key === undefined)
       return undefined
-    return {
-      workerId: context.workerId,
-      workspaceId: context.workspaceId,
-      candidate: {
-        ref,
-        messageId: context.messageId,
-        seq: context.messageSeq,
-        title: observed.title,
-        kind: observed.kind,
-        ordinal: observed.ordinal,
-      },
+    setSaveError('')
+    try {
+      const saved = await context.save(key)
+      if (saved?.result.case === 'view') {
+        const meta = saved.result.value.revision
+        const ref = meta?.ref
+        if (meta && ref) {
+          return {
+            ref,
+            messageId: context.messageId,
+            seq: context.messageSeq,
+            title: meta.title,
+            kind: meta.kind,
+            ordinal: meta.ordinal,
+          }
+        }
+      }
+      if (saved?.result.case !== 'diagnostic')
+        setSaveError('Could not save the artifact. Try again.')
+      return undefined
+    }
+    catch {
+      setSaveError('Could not save the artifact. Try again.')
+      return undefined
     }
   }
+
+  async function turnIntoArtifact() {
+    const context = props.context
+    const key = locator()
+    if (!context?.save || key === undefined)
+      return
+    setSaveError('')
+    try {
+      const saved = await context.save(key)
+      if (saved?.result.case === 'view') {
+        const nextAddress = artifactViewAddress(saved.result.value)
+        if (nextAddress !== undefined)
+          context.open?.(nextAddress)
+        return
+      }
+      if (saved?.result.case !== 'diagnostic')
+        setSaveError('Could not save the artifact. Try again.')
+    }
+    catch {
+      setSaveError('Could not save the artifact. Try again.')
+    }
+  }
+
+  const promotion = (): ArtifactPromotion | undefined => {
+    const context = props.context
+    if (!context || context.workspaceArchived)
+      return undefined
+    const observed = revision()
+    const ref = observed?.ref
+    if (observed && ref && view()?.origin?.messageId === context.messageId) {
+      return {
+        workerId: context.workerId,
+        workspaceId: context.workspaceId,
+        candidate: {
+          ref,
+          messageId: context.messageId,
+          seq: context.messageSeq,
+          title: observed.title,
+          kind: observed.kind,
+          ordinal: observed.ordinal,
+        },
+      }
+    }
+    const resolvedKind = kind()
+    if (canSave() && resolvedKind !== undefined) {
+      return {
+        workerId: context.workerId,
+        workspaceId: context.workspaceId,
+        pending: {
+          kind: resolvedKind,
+          title: title(),
+          messageId: context.messageId,
+          seq: context.messageSeq,
+          resolve: saveOccurrence,
+        },
+      }
+    }
+    return undefined
+  }
+
+  const showActions = () => !props.measure
+    && locator() !== undefined
+    && (address() !== undefined || canSave() || props.context?.failed() === true)
+  const framed = () => props.renderHost === undefined && (props.candidate?.kind === 'table' || delimitedKind() !== undefined)
+  const label = () => occurrenceLabel(props.candidate)
+
+  const renderContent = () => (
+    <Show when={!props.measure && delimitedKind() !== undefined} fallback={props.children}>
+      <ArtifactDelimited
+        address={address()}
+        source={props.candidate?.source}
+        kind={delimitedKind()}
+        workerId={props.context?.workerId ?? ''}
+        visible={props.context?.visible() === true}
+        displayHeld={props.displayHeld}
+        hideCopy={showActions() && localTable() !== undefined}
+        fallback={props.children}
+      />
+    </Show>
+  )
+
+  const renderActions = () => (
+    <ArtifactActions
+      variant="occurrence"
+      address={address()}
+      open={props.context?.open}
+      onTurnIntoArtifact={canSave() && address() === undefined
+        ? () => { void turnIntoArtifact() }
+        : undefined}
+      saving={saving()}
+      promotion={promotion()}
+      onRetry={props.context?.failed()
+        ? props.context.retry
+        : undefined}
+      leading={(
+        <Show when={localTable()}>
+          {table => <CopyDelimitedMarkdown table={table()} compact />}
+        </Show>
+      )}
+    />
+  )
+
+  const renderHostedActions = () => (
+    <Show when={showActions()}>
+      <span class={artifactHeaderDivider} aria-hidden="true" />
+      <Show when={ordinal()}>
+        {value => (
+          <span class={artifactVersionBadge}>
+            v
+            {value().toString()}
+          </span>
+        )}
+      </Show>
+      {renderActions()}
+    </Show>
+  )
+
   return (
     <div
-      style={{ display: 'contents' }}
+      style={framed() && showActions()
+        ? undefined
+        : { display: 'contents' }}
+      class={framed() && showActions()
+        ? artifactOccurrenceFrame
+        : undefined}
       data-artifact-revision={revision()?.ref?.revisionId}
-      data-artifact-title={revision()?.title}
-      data-artifact-ordinal={revision()?.ordinal.toString()}
+      data-artifact-title={revision()?.title || (locator() !== undefined
+        ? title()
+        : undefined)}
+      data-artifact-ordinal={ordinal()?.toString()}
     >
-      <Show when={!props.measure && table()} fallback={props.children}>
-        <ArtifactDelimited
-          address={address()}
-          workerId={props.context?.workerId ?? ''}
-          visible={props.context?.visible() === true}
-          displayHeld={props.displayHeld}
-          fallback={props.children}
-        />
+      <Show
+        when={props.renderHost}
+        fallback={renderContent()}
+      >
+        {host => host()(renderHostedActions())}
       </Show>
-      <Show when={!props.measure && diagnostic()}>{reason => <p role="status">{reason()}</p>}</Show>
-      <Show when={!props.measure && locator() !== undefined && (address() !== undefined || props.context?.failed())}>
-        <ArtifactActions
-          address={address()}
-          open={props.context?.open}
-          promotion={promotion()}
-          onRetry={props.context?.failed()
-            ? props.context.retry
-            : undefined}
-        />
+      <Show when={!props.measure && (diagnostic() || saveError())}>
+        <p role="status">{diagnostic() || saveError()}</p>
+      </Show>
+      <Show when={props.renderHost === undefined && showActions()}>
+        <Show
+          when={framed()}
+          fallback={(
+            <div class={artifactOccurrenceBar}>
+              <Show when={ordinal()}>
+                {value => (
+                  <span class={artifactVersionBadge}>
+                    v
+                    {value().toString()}
+                  </span>
+                )}
+              </Show>
+              {renderActions()}
+            </div>
+          )}
+        >
+          <div class={artifactOccurrenceFooter}>
+            <span class={artifactOccurrenceLabel}>
+              <span>{label()}</span>
+              <Show when={ordinal()}>
+                {value => (
+                  <span class={artifactVersionBadge}>
+                    v
+                    {value().toString()}
+                  </span>
+                )}
+              </Show>
+            </span>
+            {renderActions()}
+          </div>
+        </Show>
       </Show>
     </div>
   )

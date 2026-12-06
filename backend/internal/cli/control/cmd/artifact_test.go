@@ -43,14 +43,20 @@ func TestArtifactCLIPublishPreservesFilesAndStdin(t *testing.T) {
 	binary := []byte{0, 255, 0, 10}
 	result = runControlIn(t, string(binary), "artifact", "publish", "--kind", "binary", "--input", "-", "--title", "Image data", "--request-id", "raw-1")
 	require.Zero(t, result.Code, result.Stderr)
+	planFile := filepath.Join(t.TempDir(), "plan.md")
+	planSource := []byte("# Rollout Plan\n\n1. Build\n2. Verify\n")
+	require.NoError(t, os.WriteFile(planFile, planSource, 0o600))
+	result = runControlIn(t, "", "artifact", "publish", "--kind", "markdown", "--input", planFile, "--request-id", "plan-1", "--format", "json")
+	require.Zero(t, result.Code, result.Stderr)
 	calls := worker.recorded()
-	require.Len(t, calls, 2)
+	require.Len(t, calls, 3)
 	for index, input := range []struct {
 		kind leapmuxv1.ArtifactKind
 		body []byte
 	}{
 		{kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, body: source},
 		{kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, body: binary},
+		{kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, body: planSource},
 	} {
 		call := calls[index]
 		assert.Equal(t, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, call.procedure)

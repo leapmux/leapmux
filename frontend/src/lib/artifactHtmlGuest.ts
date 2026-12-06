@@ -3,7 +3,7 @@ import type { ParsedArtifactHtml } from './artifactHtmlParser'
 import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionNode, ProjectionPatch } from './artifactHtmlProtocol'
 import { getQuickJS } from 'quickjs-emscripten'
 import { guestPrelude } from './artifactHtmlGuestPrelude'
-import { allowProjectionPatch, HTML_PREVIEW_LIMITS, projectionSelector, projectionUpdateTargets } from './artifactHtmlProtocol'
+import { allowProjectionPatch, HTML_PREVIEW_LIMITS, projectionUpdateTargets } from './artifactHtmlProtocol'
 
 const timerIdPattern = /^[1-9]\d{0,9}$/u
 const cleanDiagnostic = (value: string) => value.replaceAll(/[\r\n]+/gu, ' ').slice(0, 240)
@@ -161,12 +161,19 @@ export async function createArtifactHtmlGuest(
       }
     }
     if (kind === 'attribute') {
-      const attribute = readGuestString(attr, 32)
+      const attribute = readGuestString(attr, 56)
       const finalValue = vm.typeof(value) === 'boolean'
         ? vm.eq(value, vm.true)
         : readGuestString(value, HTML_PREVIEW_LIMITS.stringLength)
       if (attribute !== undefined && finalValue !== undefined && allowProjectionPatch(target.tag, attribute, finalValue)) {
         patches.push({ nodeId, attribute, value: finalValue })
+        return vm.true
+      }
+    }
+    if (kind === 'remove-attribute') {
+      const attribute = readGuestString(attr, 56)
+      if (attribute !== undefined && allowProjectionPatch(target.tag, attribute, null)) {
+        patches.push({ nodeId, attribute, value: null })
         return vm.true
       }
     }
@@ -262,15 +269,15 @@ export async function createArtifactHtmlGuest(
       disposition(json.error)
       return
     }
-    const selectorSource = vm.newString(projectionSelector.source)
+    const maxQueryMatches = vm.newNumber(HTML_PREVIEW_LIMITS.maxQueryMatches)
     const prepared = vm.callFunction(setup.value, vm.undefined, [
       json.value,
       emit,
       schedule,
       cancel,
-      selectorSource,
+      maxQueryMatches,
     ])
-    selectorSource.dispose()
+    maxQueryMatches.dispose()
     setup.value.dispose()
     json.value.dispose()
     if (prepared.error) {

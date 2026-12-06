@@ -27,7 +27,12 @@ export interface ParsedArtifactHtml {
 const htmlNamespace = 'http://www.w3.org/1999/xhtml'
 const svgNamespace = 'http://www.w3.org/2000/svg'
 const transparentTags = new Set(['html', 'head', 'body'])
-const booleanNames = new Set(['open', 'checked', 'disabled'])
+const booleanNames = new Set([
+  'open',
+  'checked',
+  'disabled',
+  'hidden',
+])
 const classicScriptTypes = new Set(['', 'text/javascript', 'application/javascript'])
 const ignoredHeadTags = new Set(['meta', 'title'])
 const styleSpace = /\s+/gu
@@ -151,8 +156,13 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         diagnostic(line, 'A style rule contains an unsupported declaration.')
         continue
       }
-      const property = entry.property.toLowerCase()
-      const value = generate(entry.value).trim().replaceAll(styleSpace, ' ')
+      const property = entry.property.startsWith('--')
+        ? entry.property
+        : entry.property.toLowerCase()
+      const value = generate(entry.value)
+        .trim()
+        .replaceAll(/\)(?=[a-z0-9.#-])/giu, ') ')
+        .replaceAll(styleSpace, ' ')
       if (!allowProjectionDeclaration(property, value)) {
         diagnostic(line, `Unsupported style property or value for ${property.slice(0, 64)}.`)
         continue
@@ -191,7 +201,14 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         if (rule.type === 'Rule' && rule.prelude.type === 'SelectorList') {
           const selectors = []
           for (const selected of rule.prelude.children) {
-            const selector = generate(selected).replaceAll(/ *> */gu, ' > ')
+            const raw = generate(selected).trim().replaceAll(/\s*([>+~])\s*/gu, ' $1 ').replaceAll(styleSpace, ' ')
+            const selector = raw === ':root' || raw === 'body'
+              ? ':host'
+              : raw.startsWith(':root ')
+                ? `:host ${raw.slice(6)}`
+                : raw.startsWith('body ')
+                  ? `:host ${raw.slice(5)}`
+                  : raw
             if (allowProjectionSelector(selector))
               selectors.push(selector)
             else

@@ -438,7 +438,7 @@ describe('verifyBuiltSiteArtifacts', () => {
       'docs/reference/commands',
       'docs/reference/commands/artifacts',
       'docs/using/interactive-artifacts',
-      'skills/leapmux/references',
+      'skills/leapmux-artifacts/references',
       'download',
       'changelog',
       'pagefind',
@@ -507,7 +507,7 @@ describe('verifyBuiltSiteArtifacts', () => {
     writeFileSync(join(dir, 'docs/reference/commands/index.md'), '# Commands\n\nUse <workspace>.\n')
     writeFileSync(join(dir, 'docs/reference/commands/artifacts/index.md'), '# Artifacts\n\n`leapmux artifact report-schema`\n')
     writeFileSync(join(dir, 'docs/using/interactive-artifacts/index.md'), '# Interactive Artifacts\n\n`leapmux artifact report-schema`\n')
-    writeFileSync(join(dir, 'skills/leapmux/references/artifact-authoring.md'), '# Artifact Authoring\n\n`leapmux artifact report-schema`\n')
+    writeFileSync(join(dir, 'skills/leapmux-artifacts/references/artifact-authoring.md'), '# Artifact Authoring\n\n`leapmux artifact report-schema`\n')
     writeFileSync(join(dir, 'llms.txt'), [
       '# LeapMux',
       '- [Command Reference](https://leapmux.dev/docs/reference/commands/index.md)',
@@ -563,10 +563,10 @@ describe('verifyBuiltSiteArtifacts', () => {
     const dir = createMockPublicDir()
     try {
       writeFileSync(join(dir, 'llms-small.txt'), '# LeapMux Core Index\n')
-      rmSync(join(dir, 'skills/leapmux/references/artifact-authoring.md'))
+      rmSync(join(dir, 'skills/leapmux-artifacts/references/artifact-authoring.md'))
       expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual([
         'llms-small.txt: missing /docs/using/interactive-artifacts/index.md entry',
-        'skills/leapmux/references/artifact-authoring.md: missing artifact report schema command',
+        'skills/leapmux-artifacts/references/artifact-authoring.md: missing artifact report schema command',
       ])
     }
     finally {

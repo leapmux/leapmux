@@ -1,6 +1,6 @@
 import type { AllowedDeclaration, ProjectionControlValue, ProjectionEvent, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle } from '~/lib/artifactHtmlProtocol'
 import { MAX_ARTIFACT_RASTER_DIMENSION, MAX_ARTIFACT_RASTER_PIXELS } from '~/generated/contracts/artifacts'
-import { HTML_PREVIEW_LIMITS, isSvgProjectionTag, rasterSource } from '~/lib/artifactHtmlProtocol'
+import { HTML_PREVIEW_LIMITS, isAnimationKeyword, isSvgProjectionTag, rasterSource } from '~/lib/artifactHtmlProtocol'
 import { base64ToUint8Array } from '~/lib/base64'
 import { sniffImageDimensionsFromBytes } from '~/lib/imageDimensions'
 
@@ -94,9 +94,16 @@ export function mountArtifactHtmlProjection(
   const elementIds = new WeakMap<Element, string>()
   const urls: string[] = []
   const keyframes = new Map(tree.keyframes.map(frame => [frame.name, `${scope}-${frame.name}`]))
-  const cssValue = ({ property, value }: AllowedDeclaration) => property === 'animation-name'
-    ? keyframes.get(value) ?? 'none'
-    : value
+  const cssValue = ({ property, value }: AllowedDeclaration) => {
+    if (property === 'animation-name')
+      return keyframes.get(value) ?? 'none'
+    if (property === 'animation' && value !== 'none') {
+      return value.split(' ').map(token => isAnimationKeyword(token)
+        ? token
+        : (keyframes.get(token) ?? 'none')).join(' ')
+    }
+    return value
+  }
   const cssDeclarations = (values: readonly AllowedDeclaration[]) => values.map(rule => `${rule.property}:${cssValue(rule)}`).join(';')
   const cssRules = tree.style.map(rule => `${rule.selector}{${cssDeclarations(rule.declarations)}}`)
   const steps = tree.keyframes.map(rule => `@keyframes ${keyframes.get(rule.name)}{${rule.steps.map(step => `${step.percent}%{${cssDeclarations(step.declarations)}}`).join('')}}`)

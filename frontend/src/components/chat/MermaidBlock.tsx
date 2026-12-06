@@ -260,6 +260,7 @@ export interface MermaidBlockProps {
   disableLinkTooltips?: boolean | undefined
   nonInteractive?: boolean | undefined
   defer?: (() => boolean) | undefined
+  extraHeaderActions?: JSX.Element
 }
 
 /**
@@ -464,6 +465,7 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
                     onClick={openExpanded}
                   />
                 </Show>
+                {props.extraHeaderActions}
               </div>
             </div>
           </Show>

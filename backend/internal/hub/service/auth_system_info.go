@@ -66,14 +66,20 @@ func (s *AuthService) systemInfo(ctx context.Context) (*leapmuxv1.GetSystemInfoR
 	// gained an extra address has a live address, so testing that one dropped
 	// the case and answered "" -- and the frontend's window.location.origin
 	// fallback, which case 3 rests on, is `tauri://localhost` there.
-	var workerHubURL string
 	snap := s.snap(ctx)
+	listenAddr := s.listenAddr()
+	var httpURL string
+	if listenAddr != "" {
+		httpURL = settings.BaseURL(snap, listenAddr)
+	}
+
+	var workerHubURL string
 	switch {
 	case settings.KeyPublicURL.Of(snap) != "":
 		workerHubURL = settings.KeyPublicURL.Of(snap)
 	case s.cfg.PrimaryTCPListen() == "":
-		if addr := s.listenAddr(); addr != "" {
-			workerHubURL = settings.BaseURL(snap, addr)
+		if listenAddr != "" {
+			workerHubURL = httpURL
 		} else if local, err := s.cfg.LocalListenURLs(); err == nil && len(local) > 0 {
 			// The first of several. The worker dials one endpoint; the rest
 			// of the local listeners still answer.
@@ -97,5 +103,6 @@ func (s *AuthService) systemInfo(ctx context.Context) (*leapmuxv1.GetSystemInfoR
 		AltchaAlgorithm: altchaAlgorithm,
 		CaptchaProvider: captchaProvider,
 		CaptchaSiteKey:  captchaSiteKey,
+		HttpUrl:         httpURL,
 	}, nil
 }

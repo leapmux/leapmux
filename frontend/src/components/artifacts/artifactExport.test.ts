@@ -111,6 +111,14 @@ describe('artifactDownloadName', () => {
     expect(artifactDownloadName(revision)).toBe('recording-v4.flac')
   })
 
+  it('uses .md for a markdown document revision with or without a filename', () => {
+    const fromFile = create(ArtifactRevisionSchema, { kind: ArtifactKind.MARKDOWN, fileName: 'docs/plan.md', ordinal: 2n })
+    expect(artifactDownloadName(fromFile)).toBe('docs_plan-v2.md')
+
+    const fromTitle = create(ArtifactRevisionSchema, { kind: ArtifactKind.MARKDOWN, title: 'Implementation plan', ordinal: 1n })
+    expect(artifactDownloadName(fromTitle)).toBe('Implementation plan-v1.md')
+  })
+
   it('fits multibyte names and the native temporary suffix in one path component', () => {
     const label = '😀測定'.repeat(42)
     const ordinal = 18446744073709551615n

@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func selectOneSkill(a Account, name string, target skills.Target) *pb.SetupIntent {
@@ -268,6 +269,92 @@ func TestSkillSelectionWritesASharedPhysicalRootOnce(t *testing.T) {
 	state, err := skills.LoadWorkerState(h.config.PolicyDirectory)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []skills.Target{skills.TargetClaude, skills.TargetGemini}, state.Targets)
+}
+
+func TestSkillInstallationFollowsSafeSymlinkedTargetRoots(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX relative directory symlinks")
+	}
+	t.Run("local CLI installs through symlinked target root and rejects inner and dangling symlinks", func(t *testing.T) {
+		h, a := newTestHost(t)
+		agentsSkills := filepath.Join(a.Home, ".agents", "skills")
+		require.NoError(t, os.MkdirAll(agentsSkills, 0o700))
+		require.NoError(t, os.MkdirAll(filepath.Join(a.Home, ".claude"), 0o700))
+		claudeSkills := filepath.Join(a.Home, ".claude", "skills")
+		require.NoError(t, os.Symlink(filepath.Join("..", ".agents", "skills"), claudeSkills))
+
+		res, err := h.LocalSkillOutcomes(t.Context(), []string{claudeSkills}, []string{"claude"}, []string{"leapmux-review"}, false, false, false)
+		require.NoError(t, err)
+		require.Len(t, res.Outcomes, 1)
+		assert.Equal(t, skills.ActionInstalled, res.Outcomes[0].Action)
+		assert.FileExists(t, filepath.Join(agentsSkills, "leapmux-review", "SKILL.md"))
+
+		// A symlinked parent directory whose skills subdir does not exist yet also resolves cleanly.
+		dotfiles := filepath.Join(a.Home, "dotfiles", "cursor")
+		require.NoError(t, os.MkdirAll(dotfiles, 0o700))
+		cursorDir := filepath.Join(a.Home, ".cursor")
+		require.NoError(t, os.Symlink(dotfiles, cursorDir))
+		cursorSkills := filepath.Join(cursorDir, "skills")
+		res, err = h.LocalSkillOutcomes(t.Context(), []string{cursorSkills}, []string{"cursor"}, []string{"leapmux-review"}, false, false, false)
+		require.NoError(t, err)
+		require.Len(t, res.Outcomes, 1)
+		assert.Equal(t, skills.ActionInstalled, res.Outcomes[0].Action)
+		assert.FileExists(t, filepath.Join(dotfiles, "skills", "leapmux-review", "SKILL.md"))
+
+		// Dangling symlink at the target root must still be refused even with Force.
+		dangling := filepath.Join(a.Home, ".gemini", "skills")
+		require.NoError(t, os.MkdirAll(filepath.Dir(dangling), 0o700))
+		require.NoError(t, os.Symlink(filepath.Join(a.Home, "does-not-exist"), dangling))
+		_, err = h.LocalSkillOutcomes(t.Context(), []string{dangling}, []string{"gemini"}, []string{"leapmux-review"}, false, true, false)
+		require.ErrorIs(t, err, skills.ErrUnsafeSymlink)
+
+		// Symlink INSIDE the resolved target root must still be refused even with Force.
+		outside := filepath.Join(a.Home, "outside")
+		require.NoError(t, os.MkdirAll(outside, 0o700))
+		require.NoError(t, os.Symlink(outside, filepath.Join(agentsSkills, "leapmux-help")))
+		_, err = h.LocalSkillOutcomes(t.Context(), []string{claudeSkills}, []string{"claude"}, []string{"leapmux-help"}, false, true, false)
+		require.ErrorIs(t, err, skills.ErrUnsafeSymlink)
+	})
+
+	t.Run("worker policy and startup refresh handle symlinked roots and detect retargeting", func(t *testing.T) {
+		h, a := boundSkillHost(t)
+		agentsSkills := filepath.Join(a.Home, ".agents", "skills")
+		require.NoError(t, os.MkdirAll(agentsSkills, 0o700))
+		require.NoError(t, os.MkdirAll(filepath.Join(a.Home, ".claude"), 0o700))
+		require.NoError(t, os.MkdirAll(filepath.Join(a.Home, ".codex"), 0o700))
+		claudeSkills := filepath.Join(a.Home, ".claude", "skills")
+		codexSkills := filepath.Join(a.Home, ".codex", "skills")
+		require.NoError(t, os.Symlink(filepath.Join("..", ".agents", "skills"), claudeSkills))
+		require.NoError(t, os.Symlink(filepath.Join("..", ".agents", "skills"), codexSkills))
+
+		state, res, err := h.WorkerSkillsUpdate(t.Context(), skills.WorkerStateUpdate{
+			AutoSync:   proto.Bool(true),
+			AddSkills:  []string{"leapmux-review"},
+			AddTargets: []skills.Target{skills.TargetAgents, skills.TargetClaude, skills.TargetCodex},
+		}, false)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []skills.Target{skills.TargetAgents, skills.TargetClaude, skills.TargetCodex}, state.Targets)
+		assert.Equal(t, agentsSkills, state.ResolvedRoots[skills.TargetClaude].Path)
+		assert.Equal(t, agentsSkills, state.ResolvedRoots[skills.TargetCodex].Path)
+		for _, o := range res.Outcomes {
+			assert.NotEqual(t, skills.ActionFailed, o.Action)
+		}
+		assert.FileExists(t, filepath.Join(agentsSkills, "leapmux-review", "SKILL.md"))
+
+		// InspectSkillRoot and DiffSkillRoot succeed against the symlinked path with its saved pin.
+		pin := state.ResolvedRoots[skills.TargetClaude]
+		statuses, err := InspectSkillRoot(t.Context(), claudeSkills, &pin)
+		require.NoError(t, err)
+		assert.NotEmpty(t, statuses)
+
+		// Retargeting the symlink after pinning must fail pin verification.
+		otherSkills := filepath.Join(a.Home, "other-skills")
+		require.NoError(t, os.MkdirAll(otherSkills, 0o700))
+		require.NoError(t, os.Remove(claudeSkills))
+		require.NoError(t, os.Symlink(otherSkills, claudeSkills))
+		_, err = InspectSkillRoot(t.Context(), claudeSkills, &pin)
+		require.ErrorIs(t, err, ErrReviewChanged)
+	})
 }
 
 func TestSkillUninstallRequiresReviewForAReplacedFile(t *testing.T) {

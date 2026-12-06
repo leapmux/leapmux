@@ -14,15 +14,15 @@ Draw a Mermaid flowchart that shows a CI job moving from the queue to a runner, 
 
 ## Inspect and share a revision
 
-A single visual can appear inline. Open it with **Open in tab** to inspect that revision separately in the same tile. The revision control lists available versions. Open a newer revision to compare it with the one you already have open. Use **Back to message** to return to the source when it is available.
+A single visual can appear inline in Chat. Select **Turn into artifact** to save it on demand and inspect it in an artifact tab inside the same tile (once saved, the action switches to **Open in tab**). For Mermaid diagrams, **Turn into artifact** sits directly inside the diagram card's header toolbar. The version pill lists available versions. Open a newer revision to compare it with the one you already have open. Use **Message** (or the back-to-message icon on narrow screens) to return to the source when it is available.
 
 {{< screenshot src="interactive-artifacts" alt="A saved Mermaid diagram in a LeapMux artifact tab with version, source, and download controls" >}}
 
-On a narrow screen, **More** holds the save, link, and download actions. The revision and source controls appear above the visual.
+On a narrow screen, the top bar stays on a single row and **More** holds the save, link, and download actions.
 
-{{< screenshot src="interactive-artifacts-mobile" alt="A saved Mermaid diagram in the single-column mobile layout" >}}
+{{< screenshot src="interactive-artifacts-mobile" alt="A saved Mermaid diagram in the single-row mobile layout" >}}
 
-Use **Copy revision link** to link to the exact version. The link opens after sign-in for an account with access. Use **Download original** to save the input bytes. A CSV or TSV table preserves values such as `0042` in the preview. Use **Copy as Markdown** inline or in the saved tab when you need a Markdown version. Use **Source** in the tab to inspect the saved text.
+Use **Copy revision link** to link to the exact version. The link opens after sign-in for an account with access. In the desktop app's local Solo mode, **Copy revision link** uses the local Hub's HTTP address and appears only while a TCP listener is active in **Preferences → Network access**. Use **Download original** to save the input bytes. A CSV or TSV table preserves values such as `0042` in the preview. Use **Copy as Markdown** inline or in the saved tab when you need a Markdown version. Use **Source** in the tab to inspect the saved text.
 
 In a report, switch to **Data** and choose **Download CSV** on a table. The export uses the current filters and escapes text that starts like a spreadsheet formula. **Download original** saves the report's original JSON.
 
@@ -40,13 +40,21 @@ At CI queue v2, row 12:
 > A free runner claims the queued job.
 ```
 
-Edit or remove the quote in the Chat draft. Send it as an ordinary message when you are ready. You can ask for changes and inspect each replacement in the reply. Choose **Save as revision** on the replacement, select its base, and confirm. Its original version stays available, and the new revision has its own link.
+Edit or remove the quote in the Chat draft. Send it as an ordinary message when you are ready. You can ask for changes and inspect each replacement in the reply. Once an earlier artifact of the same kind exists in the workspace, choose **Add as version…** on the replacement, select its base, and confirm. Its original version stays available, and the new revision has its own link.
 
 ## Publish from the agent's shell
 
-For a composed report or an exact file, use the scoped CLI from an active agent turn. The CLI uses the current agent tab's local control connection. Run `leapmux artifact --help` for the commands and `leapmux artifact report-schema` for the report format.
+For a plan or standalone Markdown document, a composed report, or an exact file, use the scoped CLI from an active agent turn. The CLI uses the current agent tab's local control connection. Run `leapmux artifact --help` for the commands and `leapmux artifact report-schema` for the report format.
 
-Save this example as `ci-report.json` on the Worker that runs the agent.
+To publish a Markdown plan, spec, or design doc so it appears as a compact card in Chat and opens in a full scrollable Markdown tab (with `Preview`/`Source` toggle, quoting, and `.md` download):
+
+```sh
+leapmux artifact publish --kind markdown --input plan.md --summary "Phased rollout checklist" --request-id plan-v1 --json
+```
+
+If `--title` is omitted on `--kind markdown`, the Worker uses the first leading `# Heading` (skipping optional YAML frontmatter) and falls back to the filename.
+
+For a structured interactive report, save this example as `ci-report.json` on the Worker that runs the agent.
 
 ```json
 {
@@ -120,7 +128,7 @@ Published HTML opens in an artifact tab. Repository `.html` and `.htm` files als
 
 Use **Open interactive preview** on an HTML artifact card to see the static document. Use **Run preview** to start author scripts and **Stop preview** to return to the static view. The preview isolates scripts from the browser and operating system.
 
-The preview supports embedded raster images and simple SVG shapes, inline CSS and scoped selectors, and selected CSS animations. Inline scripts can find elements in a virtual document, update text or supported attributes, and listen for click, input, and change events. The authoring reference gives the supported operations and a runnable slider example. [Artifact authoring](/skills/leapmux/references/artifact-authoring.md)
+The preview supports embedded raster images, inline SVG shapes, scoped CSS (including `:root` custom properties, gradients, shadows, pseudo-classes, and state attribute selectors, without `url(...)` or `position: fixed`), and CSS animations. Inline scripts can query elements (`getElementById`, `querySelector`, `querySelectorAll`), update text or safe state/SVG attributes (`class`, `hidden`, `disabled`, `data-*`, ARIA states, SVG paths/fills/transforms), and listen for `click`, `input`, and `change` events inside the virtual document. The `leapmux-artifacts` skill and its authoring reference give the supported operations, limits, and a runnable slider example. [Artifact authoring](/skills/leapmux-artifacts/references/artifact-authoring.md)
 
 Use **Source** or **Download HTML source** when a document needs features outside the preview profile. [Security & Authentication](/docs/admin/security-and-auth/#saved-artifacts-and-html) · [Artifact troubleshooting](/docs/reference/troubleshooting/artifacts/)
 
