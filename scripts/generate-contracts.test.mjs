@@ -723,8 +723,8 @@ describe('emitters', () => {
   })
 
   it('emits the file read limit for Go and TypeScript', () => {
-    expect(emitGoFileRead(FILE_READ)).toContain('const FileReadLimitBytes = 262144')
-    expect(emitTsFileRead(FILE_READ)).toContain('export const FILE_READ_LIMIT_BYTES = 262144 as const')
+    expect(emitGoFileRead(FILE_READ)).toContain('const FileReadLimitBytes = 1048576')
+    expect(emitTsFileRead(FILE_READ)).toContain('export const FILE_READ_LIMIT_BYTES = 1048576 as const')
   })
 
   it('emits the chat history limits for Go and TypeScript', () => {

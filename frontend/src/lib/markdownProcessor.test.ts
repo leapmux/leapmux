@@ -7,6 +7,12 @@ import {
   _setHighlightsWasmAvailableForTest,
   ensureHighlightsWasm,
 } from '~/lib/highlightsEngine'
+import {
+  FRAGMENT_LINK_ATTRIBUTE,
+  MARKDOWN_ANCHOR_ATTRIBUTE,
+  MARKDOWN_LINE_END_ATTRIBUTE,
+  MARKDOWN_LINE_START_ATTRIBUTE,
+} from '~/lib/linkFragments'
 import { LOCAL_IMAGE_ATTRIBUTE, LOCAL_IMAGE_CLASS, LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { createMarkdownProcessor, plainMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from '~/lib/markdownProcessor'
 import { collectRenderedMarkdownHtml, plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
@@ -187,7 +193,7 @@ describe('renderWithPlainFallback', () => {
       const output = renderWithPlainFallback(failing, '# heading')
       const html = expectHtmlDoc(output)
 
-      expect(html).toContain('<h1>heading</h1>')
+      expect(html).toContain('<h1 data-md-anchor="heading">heading</h1>')
       expect(html).not.toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
       expect(plain).toHaveBeenCalledOnce()
       expect(output.parsed).toBe(true)
@@ -230,7 +236,7 @@ describe('renderWithPlainFallback', () => {
       const output = renderWithPlainFallback(failing, '# heading')
       const html = expectHtmlDoc(output)
 
-      expect(html).toContain('<h1>heading</h1>')
+      expect(html).toContain('<h1 data-md-anchor="heading">heading</h1>')
       expect(html).not.toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
       expect(plain).toHaveBeenCalledOnce()
       expect(output.parsed).toBe(true)
@@ -313,7 +319,7 @@ describe('renderPlainOrSource', () => {
   it('renders plain Markdown without syntax highlighting, parsed', () => {
     const output = renderPlainOrSource('# heading\n\n```js\nconst x = 1\n```')
     const html = expectHtmlDoc(output)
-    expect(html).toContain('<h1>heading</h1>')
+    expect(html).toContain('<h1 data-md-anchor="heading">heading</h1>')
     expect(html).toContain('language-js')
     expect(html).not.toContain('class="highlights')
     expect(output.parsed).toBe(true)
@@ -673,7 +679,9 @@ describe('link hardening in both processors', () => {
         '/\\evil.example/share/x',
         '%5c%5cevil.example%5cshare%5cx',
         'HttPs://a.example',
-        '#section',
+        '#',
+        '#foo%00bar',
+        '#foo%0Abar',
         'javascript%3aalert(1)',
         'x://evil.example/a',
         'example.com:8080/x',
@@ -681,6 +689,7 @@ describe('link hardening in both processors', () => {
         const html = render(`[label](${href})`)
         expect(html, `${name}: ${href}`).not.toContain('<a')
         expect(html, `${name}: ${href}`).not.toContain(LOCAL_LINK_ATTRIBUTE)
+        expect(html, `${name}: ${href}`).not.toContain(FRAGMENT_LINK_ATTRIBUTE)
         expect(html, `${name}: ${href}`).not.toContain(href)
         expect(html, `${name}: ${href}`).toContain('label')
       }
@@ -731,7 +740,7 @@ describe('rich blocks (mermaid and carousel)', () => {
   it('keeps the fast path for plain Markdown and splits top-level mermaid and carousel blocks into typed segments', async () => {
     for (const [name, run] of await richProcessors()) {
       const plain = run('# Hello\n\nPlain prose.')
-      expect(plain.document, name).toEqual(plainRenderedMarkdown('<h1>Hello</h1>\n<p>Plain prose.</p>'))
+      expect(plain.document, name).toEqual(plainRenderedMarkdown('<h1 data-md-anchor="hello">Hello</h1>\n<p>Plain prose.</p>'))
 
       const md = [
         'Intro paragraph.',
@@ -1125,5 +1134,106 @@ describe('reviewable Markdown blocks', () => {
       },
     ])
     expect(doc.segments.some(segment => segment.kind === 'table')).toBe(false)
+  })
+})
+
+describe('heading anchors and source lines', () => {
+  it('converts fragment-only links into data-fragment-link spans with title stripped and preserves GFM footnotes without global IDs', () => {
+    const md = [
+      '[Jump](#foo "spoofed")',
+      '',
+      'See note[^1].',
+      '',
+      '[^1]: Footnote detail.',
+    ].join('\n')
+    const html = expectHtmlDoc(renderPlainOrSource(md))
+    expect(html).toContain(`<span ${FRAGMENT_LINK_ATTRIBUTE}="#foo">Jump</span>`)
+    expect(html).not.toContain('spoofed')
+    expect(html).toContain(`<span ${FRAGMENT_LINK_ATTRIBUTE}="#user-content-fn-1" ${MARKDOWN_ANCHOR_ATTRIBUTE}="user-content-fnref-1">1</span>`)
+    expect(html).toContain(`<li ${MARKDOWN_ANCHOR_ATTRIBUTE}="user-content-fn-1">`)
+    expect(html).toContain(`<span ${FRAGMENT_LINK_ATTRIBUTE}="#user-content-fnref-1" data-footnote-backref="">`)
+    expect(html).not.toMatch(/\bid=/u)
+    expect(html).not.toContain('footnote-label')
+    expect(html).not.toContain('aria-describedby')
+  })
+
+  it('assigns deduplicated heading anchors with a fresh slugger per render and omits empty slugs', () => {
+    const md = '# Heading\n\n## Heading\n\n## L123\n\n# !!!'
+    const first = expectHtmlDoc(renderPlainOrSource(md))
+    const second = expectHtmlDoc(renderPlainOrSource(md))
+    expect(first).toBe(second)
+    expect(first).toContain(`<h1 ${MARKDOWN_ANCHOR_ATTRIBUTE}="heading">Heading</h1>`)
+    expect(first).toContain(`<h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="heading-1">Heading</h2>`)
+    expect(first).toContain(`<h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="l123">L123</h2>`)
+    expect(first).toContain('<h1>!!!</h1>')
+  })
+
+  it('emits source-line attributes, rich-slot line bounds, and anchor maps only when sourceLines is true, never inside carousel slides', () => {
+    const md = [
+      '# Top',
+      '',
+      'Paragraph line.',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '',
+      '````carousel',
+      '# Slide Heading',
+      '<!-- slide -->',
+      'Slide two',
+      '````',
+      '',
+      'Note[^1].',
+      '',
+      '[^1]: Footnote body.',
+    ].join('\n')
+
+    const withoutLines = renderPlainOrSource(md, false, false).document
+    expect(withoutLines.anchors).toBeUndefined()
+    expect(withoutLines.kind).toBe('rich')
+    if (withoutLines.kind === 'rich') {
+      for (const seg of withoutLines.segments) {
+        if (seg.kind === 'html')
+          expect(seg.html).not.toContain(MARKDOWN_LINE_START_ATTRIBUTE)
+        else
+          expect(seg.lineStart).toBeUndefined()
+      }
+    }
+
+    const withLines = renderPlainOrSource(md, false, true).document
+    expect(withLines.anchors).toEqual({
+      'top': 1,
+      'user-content-fnref-1': 16,
+      'user-content-fn-1': 18,
+    })
+    expect(withLines.kind).toBe('rich')
+    if (withLines.kind === 'rich') {
+      const firstHtml = withLines.segments[0]
+      expect(firstHtml?.kind).toBe('html')
+      if (firstHtml?.kind === 'html') {
+        expect(firstHtml.html).toContain(`<h1 ${MARKDOWN_ANCHOR_ATTRIBUTE}="top" ${MARKDOWN_LINE_START_ATTRIBUTE}="1" ${MARKDOWN_LINE_END_ATTRIBUTE}="1">Top</h1>`)
+        expect(firstHtml.html).toContain(`<p ${MARKDOWN_LINE_START_ATTRIBUTE}="3" ${MARKDOWN_LINE_END_ATTRIBUTE}="3">Paragraph line.</p>`)
+      }
+      const mermaid = withLines.segments[1]
+      expect(mermaid?.kind).toBe('mermaid')
+      if (mermaid?.kind === 'mermaid') {
+        expect(mermaid.lineStart).toBe(5)
+        expect(mermaid.lineEnd).toBe(8)
+      }
+      const carousel = withLines.segments[2]
+      expect(carousel?.kind).toBe('carousel')
+      if (carousel?.kind === 'carousel') {
+        expect(carousel.lineStart).toBe(10)
+        expect(carousel.lineEnd).toBe(14)
+        const slideSeg = carousel.slides[0]?.segments[0]
+        expect(slideSeg?.kind).toBe('html')
+        if (slideSeg?.kind === 'html') {
+          expect(slideSeg.html).toContain(`${MARKDOWN_ANCHOR_ATTRIBUTE}="slide-heading"`)
+          expect(slideSeg.html).not.toContain(MARKDOWN_LINE_START_ATTRIBUTE)
+        }
+      }
+    }
   })
 })

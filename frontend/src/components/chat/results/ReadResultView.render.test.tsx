@@ -1,6 +1,7 @@
 import type { WorkerRequest } from '@pierre/diffs/worker'
 import type { NumberedFileLine } from '../model/readFileResult'
-import { render, waitFor } from '@solidjs/testing-library'
+import type { LineRange } from '~/lib/linkFragments'
+import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -9,6 +10,7 @@ import {
   ensureHighlightsWasm,
 } from '~/lib/highlightsEngine'
 import { PIERRE_TOKENIZE_MAX_LINE_LENGTH } from '~/lib/pierreConstants'
+import { ensurePierreSurfaceLoaded } from '~/lib/pierreSurfaceLoader'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { extractSelectionExcerpt, formatSelectionExcerpt } from '~/lib/quoteUtils'
 import { serializePierreNodeText } from '~/lib/shadowDomSelection'
@@ -16,7 +18,10 @@ import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStor
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { holdPierrePostRender } from '~/test-support/pierrePostRender'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
-import { EXPANDED_TEXT_DISPLAY_CHAR_LIMIT, EXPANDED_TEXT_DISPLAY_LINE_LIMIT } from '../safeTextDisplay'
+import {
+  EXPANDED_TEXT_DISPLAY_CHAR_LIMIT,
+  TEXT_DISPLAY_LINE_CHAR_LIMIT,
+} from '../safeTextDisplay'
 import { ReadResultView } from './ReadResultView'
 
 afterEach(() => {
@@ -327,23 +332,25 @@ describe('ReadResultView', () => {
   })
 
   it('limits total rows and total characters for large structured reads', async () => {
-    const manyLines = Array.from({ length: EXPANDED_TEXT_DISPLAY_LINE_LIMIT + 500 }, (_, index) => ({
+    const maxLines = 200
+    const manyLines = Array.from({ length: maxLines + 50 }, (_, index) => ({
       num: index + 1,
       text: `line ${index + 1}`,
     }))
-    const rowsView = render(() => <ReadResultView lines={manyLines} />)
+    const rowsView = render(() => <ReadResultView lines={manyLines} displayLimits={{ maxLines }} />)
     await settleWorkerReplies()
 
     await waitFor(() => {
       expect(queryAllComposed(rowsView.container, '[data-line-num]').length).toBeGreaterThan(0)
     })
-    expect(queryAllComposed(rowsView.container, '[data-line-num]').length).toBeLessThanOrEqual(EXPANDED_TEXT_DISPLAY_LINE_LIMIT)
+    expect(queryAllComposed(rowsView.container, '[data-line-num]').length).toBeLessThanOrEqual(maxLines)
     expect(rowsView.container.textContent).toContain('Display limited')
     expect(composedTextContent(rowsView.container)).not.toContain(`line ${manyLines.length}`)
     rowsView.unmount()
 
-    const lineText = 'x'.repeat(100)
-    const manyChars = Array.from({ length: 900 }, (_, index) => ({ num: index + 1, text: lineText }))
+    const lineText = 'x'.repeat(TEXT_DISPLAY_LINE_CHAR_LIMIT)
+    const charLineCount = Math.ceil(EXPANDED_TEXT_DISPLAY_CHAR_LIMIT / TEXT_DISPLAY_LINE_CHAR_LIMIT) + 10
+    const manyChars = Array.from({ length: charLineCount }, (_, index) => ({ num: index + 1, text: lineText }))
     const charsView = render(() => <ReadResultView lines={manyChars} />)
     await settleWorkerReplies()
     await waitFor(() => {
@@ -690,16 +697,20 @@ describe('ReadResultView', () => {
   })
 
   it('keeps a final short line that fits the remaining character budget', async () => {
+    const fullLineCount = Math.floor((EXPANDED_TEXT_DISPLAY_CHAR_LIMIT - 2) / (TEXT_DISPLAY_LINE_CHAR_LIMIT + 1))
+    const usedByFullLines = fullLineCount * (TEXT_DISPLAY_LINE_CHAR_LIMIT + 1) - 1
+    // Leave exact budget for one separator + penultimate line + one separator + final 1-char line.
+    const penultimateLength = EXPANDED_TEXT_DISPLAY_CHAR_LIMIT - usedByFullLines - 3
     const lines = [
-      ...Array.from({ length: 15 }, (_, index) => ({
+      ...Array.from({ length: fullLineCount }, (_, index) => ({
         num: index + 1,
-        text: 'x'.repeat(4_096),
+        text: 'x'.repeat(TEXT_DISPLAY_LINE_CHAR_LIMIT),
       })),
       {
-        num: 16,
-        text: 'y'.repeat(4_025),
+        num: fullLineCount + 1,
+        text: 'y'.repeat(penultimateLength),
       },
-      { num: 17, text: 'z' },
+      { num: fullLineCount + 2, text: 'z' },
     ]
     const { container } = render(() => <ReadResultView lines={lines} />)
     await settleWorkerReplies()
@@ -1124,5 +1135,264 @@ describe('ReadResultView', () => {
     expect(noWorker.container.querySelector('[data-line-num="1"]')?.textContent).toBe(longLine)
     expect(noWorker.container.querySelector('[aria-hidden="true"]')).toBeNull()
     noWorker.unmount()
+  })
+
+  describe('line selection and scroll', () => {
+    it('marks programmatic selectedLines in Plain and Pierre including past line 1,000', async () => {
+      const lines = Array.from({ length: 2_500 }, (_, index) => ({
+        num: index + 1,
+        text: `const line_${index + 1} = ${index + 1}`,
+      }))
+      const [selected, setSelected] = createSignal<LineRange | null>({ startLine: 1500, endLine: 1505 })
+
+      // Plain fallback (Worker unavailable).
+      vi.stubGlobal('Worker', undefined)
+      const plainView = render(() => (
+        <ReadResultView
+          lines={lines}
+          filePath="big.ts"
+          selectedLines={selected()}
+        />
+      ))
+      const plainSelected = plainView.container.querySelectorAll('[data-plain-line][data-selected-line]')
+      expect(plainSelected).toHaveLength(6)
+      expect(plainSelected[0]?.getAttribute('data-line-num')).toBe('1500')
+      expect(plainSelected[5]?.getAttribute('data-line-num')).toBe('1505')
+      expect(plainView.container.querySelectorAll('[data-gutter][data-selected-line]')).toHaveLength(6)
+      setSelected(null)
+      expect(plainView.container.querySelectorAll('[data-selected-line]')).toHaveLength(0)
+      plainView.unmount()
+      vi.unstubAllGlobals()
+
+      // Pierre Shadow DOM.
+      setSelected({ startLine: 3, endLine: 5 })
+      const smallLines = lines.slice(0, 10)
+      const pierreView = render(() => (
+        <ReadResultView
+          lines={smallLines}
+          filePath="small.ts"
+          selectedLines={selected()}
+        />
+      ))
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(queryAllComposed(pierreView.container, '[data-line][data-selected-line]')).toHaveLength(3)
+      })
+      expect(queryAllComposed(pierreView.container, '[data-column-number][data-selected-line]')).toHaveLength(3)
+      setSelected(null)
+      await waitFor(() => {
+        expect(queryAllComposed(pierreView.container, '[data-line][data-selected-line]')).toHaveLength(0)
+      })
+      pierreView.unmount()
+    })
+
+    it('handles gutter click, Shift+click range extension, re-click clear, and dynamic anchorRect surviving Plain -> Pierre swap', async () => {
+      const paints = holdPierrePostRender()
+      const lines = [
+        { num: 1, text: 'line one' },
+        { num: 2, text: 'line two' },
+        { num: 3, text: 'line three' },
+        { num: 4, text: 'line four' },
+      ]
+      const [selected, setSelected] = createSignal<LineRange | null>(null)
+      let latestAnchorRect: (() => DOMRect | null) | undefined
+      const onUserSelectLines = vi.fn((range: LineRange | null, anchorRect: () => DOMRect | null) => {
+        setSelected(range)
+        latestAnchorRect = anchorRect
+      })
+
+      const view = render(() => (
+        <ReadResultView
+          lines={lines}
+          filePath="demo.ts"
+          selectableLines={true}
+          selectedLines={selected()}
+          onUserSelectLines={onUserSelectLines}
+        />
+      ))
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(view.container.querySelectorAll('[data-gutter][data-selectable-gutter]')).toHaveLength(4)
+      })
+
+      const gutters = view.container.querySelectorAll<HTMLElement>('[data-gutter]')
+      const plainLine2 = view.container.querySelector<HTMLElement>('[data-plain-line][data-line-num="2"]')!
+      plainLine2.getBoundingClientRect = () => new DOMRect(10, 40, 200, 20)
+      const plainLine4 = view.container.querySelector<HTMLElement>('[data-plain-line][data-line-num="4"]')!
+      plainLine4.getBoundingClientRect = () => new DOMRect(10, 80, 200, 20)
+
+      // Click line 2.
+      fireEvent.click(gutters[1]!)
+      expect(onUserSelectLines).toHaveBeenLastCalledWith({ startLine: 2, endLine: 2 }, expect.any(Function))
+      expect(latestAnchorRect?.()?.top).toBe(40)
+      expect(window.getSelection()?.isCollapsed ?? true).toBe(true)
+
+      // Shift+click line 4 extends range to 2..4.
+      fireEvent.click(gutters[3]!, { shiftKey: true })
+      expect(onUserSelectLines).toHaveBeenLastCalledWith({ startLine: 2, endLine: 4 }, expect.any(Function))
+      expect(latestAnchorRect?.()?.top).toBe(80)
+
+      // Release Pierre postRender so Plain swaps out for Shadow DOM Pierre; dynamic anchorRect stays live.
+      paints.release()
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-plain-read-grid]')).toBeNull()
+        expect(queryComposed(view.container, '[data-line][data-line-num="4"]')).not.toBeNull()
+      })
+      const pierreLine4 = queryComposed(view.container, '[data-line][data-line-num="4"]') as HTMLElement
+      pierreLine4.getBoundingClientRect = () => new DOMRect(12, 92, 220, 20)
+      expect(latestAnchorRect?.()?.top).toBe(92)
+
+      // Re-click sole selected line in Plain clears to null.
+      view.unmount()
+      vi.stubGlobal('Worker', undefined)
+      setSelected(null)
+      const plainOnly = render(() => (
+        <ReadResultView
+          lines={lines}
+          filePath="demo.ts"
+          selectableLines={true}
+          selectedLines={selected()}
+          onUserSelectLines={onUserSelectLines}
+        />
+      ))
+      const plainGutters = plainOnly.container.querySelectorAll<HTMLElement>('[data-gutter]')
+      fireEvent.click(plainGutters[0]!)
+      expect(onUserSelectLines).toHaveBeenLastCalledWith({ startLine: 1, endLine: 1 }, expect.any(Function))
+      fireEvent.click(plainGutters[0]!)
+      expect(onUserSelectLines).toHaveBeenLastCalledWith(null, expect.any(Function))
+      plainOnly.unmount()
+    })
+
+    it('scrolls on ready-WASM initial mount, invokes onProgrammaticScroll, and preserves Plain -> Pierre reveal re-scroll unless user scrolled away', async () => {
+      await ensureHighlightsWasm()
+      await ensurePierreSurfaceLoaded()
+      const lines = Array.from({ length: 30 }, (_, index) => ({
+        num: index + 1,
+        text: `const row_${index + 1} = ${index + 1}`,
+      }))
+
+      const scroller = document.createElement('div')
+      scroller.style.overflowY = 'auto'
+      Object.defineProperty(scroller, 'scrollHeight', { value: 2000, configurable: true })
+      Object.defineProperty(scroller, 'clientHeight', { value: 300, configurable: true })
+      scroller.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300)
+      document.body.appendChild(scroller)
+
+      const onProgrammaticScroll = vi.fn()
+      try {
+        // 1. Ready-WASM initial mount: Pierre paints synchronously & scrolls once revealed.
+        const view1 = render(() => (
+          <ReadResultView
+            lines={lines}
+            filePath="ready.ts"
+            scrollToLine={{ line: 10, nonce: 1 }}
+            scrollClearancePx={40}
+            onProgrammaticScroll={onProgrammaticScroll}
+          />
+        ), { container: scroller })
+        await settleWorkerReplies()
+        await waitFor(() => {
+          expect(queryComposed(view1.container, '[data-line][data-line-num="10"]')).not.toBeNull()
+        })
+        expect(onProgrammaticScroll).toHaveBeenCalled()
+        view1.unmount()
+
+        // 2. Plain -> Pierre reveal handoff survives a programmatic scroll event at afterTop.
+        const paints2 = holdPierrePostRender()
+        const [scrollReq, setScrollReq] = createSignal<{ line: number, nonce: number } | undefined>(undefined)
+        const view2 = render(() => (
+          <ReadResultView
+            lines={lines}
+            filePath="handoff.ts"
+            scrollToLine={scrollReq()}
+            scrollClearancePx={40}
+            onProgrammaticScroll={onProgrammaticScroll}
+          />
+        ), { container: scroller })
+        await settleWorkerReplies()
+        await waitFor(() => {
+          expect(view2.container.querySelector('[data-plain-line][data-line-num="10"]')).not.toBeNull()
+        })
+        const plain10 = view2.container.querySelector<HTMLElement>('[data-plain-line][data-line-num="10"]')!
+        plain10.getBoundingClientRect = () => new DOMRect(0, 500, 400, 20)
+        onProgrammaticScroll.mockClear()
+        scroller.scrollTop = 0
+
+        // Defer rAF to match real browser ordering (programmatic `scroll` fires before the next rAF callback).
+        const pendingRafs = new Map<number, FrameRequestCallback>()
+        let nextRafId = 1
+        const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+          const id = nextRafId++
+          pendingRafs.set(id, cb)
+          return id
+        })
+        const cancelRafSpy = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+          pendingRafs.delete(id)
+        })
+        try {
+          setScrollReq({ line: 10, nonce: 2 })
+          expect(onProgrammaticScroll).toHaveBeenCalledTimes(1)
+          expect(scroller.scrollTop).toBe(460)
+
+          // Browser fires async programmatic scroll event at afterTop (460): must NOT count as user scroll.
+          scroller.dispatchEvent(new Event('scroll'))
+          pendingRafs.forEach(cb => cb(16))
+          pendingRafs.clear()
+        }
+        finally {
+          rafSpy.mockRestore()
+          cancelRafSpy.mockRestore()
+        }
+
+        // Release Pierre: reveals and re-scrolls once on Pierre Shadow DOM element.
+        paints2.release()
+        await settleWorkerReplies()
+        await waitFor(() => {
+          expect(view2.container.querySelector('[data-plain-read-grid]')).toBeNull()
+          expect(onProgrammaticScroll).toHaveBeenCalledTimes(2)
+        })
+        view2.unmount()
+
+        // 3. If user scrolls elsewhere before Pierre reveals, reveal must NOT overwrite user scroll.
+        const paints3 = holdPierrePostRender()
+        const [scrollReq3, setScrollReq3] = createSignal<{ line: number, nonce: number } | undefined>(undefined)
+        const view3 = render(() => (
+          <ReadResultView
+            lines={lines}
+            filePath="user-scrolled.ts"
+            scrollToLine={scrollReq3()}
+            scrollClearancePx={40}
+            onProgrammaticScroll={onProgrammaticScroll}
+          />
+        ), { container: scroller })
+        await settleWorkerReplies()
+        await waitFor(() => {
+          expect(view3.container.querySelector('[data-plain-line][data-line-num="10"]')).not.toBeNull()
+        })
+        const plain10b = view3.container.querySelector<HTMLElement>('[data-plain-line][data-line-num="10"]')!
+        plain10b.getBoundingClientRect = () => new DOMRect(0, 500, 400, 20)
+        scroller.scrollTop = 0
+        onProgrammaticScroll.mockClear()
+
+        setScrollReq3({ line: 10, nonce: 3 })
+        expect(scroller.scrollTop).toBe(460)
+        // User scrolls manually to 120.
+        scroller.scrollTop = 120
+        scroller.dispatchEvent(new Event('scroll'))
+
+        paints3.release()
+        await settleWorkerReplies()
+        await waitFor(() => {
+          expect(view3.container.querySelector('[data-plain-read-grid]')).toBeNull()
+        })
+        expect(scroller.scrollTop).toBe(120)
+        expect(onProgrammaticScroll).toHaveBeenCalledTimes(1)
+        view3.unmount()
+      }
+      finally {
+        scroller.remove()
+      }
+    })
   })
 })

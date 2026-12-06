@@ -11,6 +11,16 @@ import { Portal } from 'solid-js/web'
 import { getOrCreate } from '~/lib/getOrCreate'
 import { applyCachedHtml } from '~/lib/htmlFragmentCache'
 import {
+  decodeFragment,
+  findMarkdownAnchorElement,
+  FRAGMENT_LINK_ATTRIBUTE,
+  MARKDOWN_ANCHOR_ATTRIBUTE,
+  MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
+  MARKDOWN_DOCUMENT_ATTRIBUTE,
+  MARKDOWN_LINE_SELECTED_ATTRIBUTE,
+  scrollElementIntoViewWithClearance,
+} from '~/lib/linkFragments'
+import {
   classifyLocalLinkKind,
   LOCAL_IMAGE_ALT_ATTRIBUTE,
   LOCAL_IMAGE_ATTRIBUTE,
@@ -33,6 +43,8 @@ import { useMarkdownLocalLinks } from './markdownLocalLinks'
 import { useRequestReadiness } from './renderReadiness'
 
 const INTERACTIVE_LOCAL_SELECTOR = `[${LOCAL_LINK_ATTRIBUTE}], [${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}]`
+const INTERACTIVE_FRAGMENT_SELECTOR = `[${FRAGMENT_LINK_ATTRIBUTE}]`
+const INTERACTIVE_SPAN_SELECTOR = `${INTERACTIVE_LOCAL_SELECTOR}, ${INTERACTIVE_FRAGMENT_SELECTOR}`
 const REMOTE_LINK_SELECTOR = 'a[href]'
 const NESTED_RICH_BOUNDARY_SELECTOR = `[${RICH_SLOT_ATTRIBUTE}], [data-mermaid-block]`
 
@@ -42,12 +54,14 @@ interface MarkupFeatures {
   hasLinks: boolean
   hasImages: boolean
   hasRemote: boolean
+  hasFragments: boolean
 }
 
 const EMPTY_MARKUP_FEATURES: MarkupFeatures = {
   hasLinks: false,
   hasImages: false,
   hasRemote: false,
+  hasFragments: false,
 }
 
 /** Return true when a non-collapsed browser text selection starts or ends inside `root`. */
@@ -159,24 +173,35 @@ function closestInRoot<T extends Element>(
   return matched
 }
 
-function findInteractiveLocalTarget(start: EventTarget | null, root: HTMLElement): HTMLElement | undefined {
+function findInteractiveSpanTarget(
+  start: EventTarget | null,
+  root: HTMLElement,
+  opts: { localInteractive: boolean, fragmentInteractive: boolean },
+): HTMLElement | undefined {
   const startEl = startElementInRoot(start, root)
   if (!startEl)
     return undefined
-  const interactive = closestInRoot<HTMLElement>(startEl, root, INTERACTIVE_LOCAL_SELECTOR)
+  const interactive = closestInRoot<HTMLElement>(startEl, root, INTERACTIVE_SPAN_SELECTOR)
   if (!interactive)
     return undefined
   // An external anchor inside the rendered Markdown body takes precedence over
-  // any local-image or local-link span it contains or sits inside.
+  // any local-image, local-link, or fragment-link span it contains or sits inside.
   if (closestInRoot<HTMLAnchorElement>(startEl, root, REMOTE_LINK_SELECTOR))
     return undefined
-  return interactive
+  if (interactive.hasAttribute(FRAGMENT_LINK_ATTRIBUTE)) {
+    return opts.fragmentInteractive
+      ? interactive
+      : undefined
+  }
+  return opts.localInteractive
+    ? interactive
+    : undefined
 }
 
 function findTooltipTarget(
   start: EventTarget | null,
   root: HTMLElement,
-  opts: { hasRemote: boolean, localActive: boolean, hasLocal: boolean },
+  opts: { hasRemote: boolean, localActive: boolean, hasLocal: boolean, hasFragments: boolean, fragmentActive: boolean },
 ): HTMLElement | undefined {
   const startEl = startElementInRoot(start, root)
   if (!startEl)
@@ -186,9 +211,26 @@ function findTooltipTarget(
     if (remote)
       return remote
   }
+  if (opts.fragmentActive && opts.hasFragments) {
+    const fragment = closestInRoot<HTMLElement>(startEl, root, INTERACTIVE_FRAGMENT_SELECTOR)
+    if (fragment)
+      return fragment
+  }
   if (!opts.localActive || !opts.hasLocal)
     return undefined
   return closestInRoot<HTMLElement>(startEl, root, INTERACTIVE_LOCAL_SELECTOR)
+}
+
+function clearDocumentAttribute(docRoot: Element, attribute: string): void {
+  const rootIsDoc = docRoot.hasAttribute(MARKDOWN_DOCUMENT_ATTRIBUTE)
+  for (const prev of docRoot.querySelectorAll(`[${attribute}]`)) {
+    const owningDoc = prev.closest(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`)
+    if (rootIsDoc && owningDoc !== docRoot)
+      continue
+    if (!rootIsDoc && owningDoc !== null && owningDoc !== docRoot && docRoot.contains(owningDoc))
+      continue
+    prev.removeAttribute(attribute)
+  }
 }
 
 function setInteractiveSpanRole(el: HTMLElement, interactive: boolean, premeasure: boolean): void {
@@ -545,6 +587,8 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
   const isPremeasure = () => opts.context?.()?.premeasureMode === true
   const localLinksActive = () => Boolean(localLinks?.workerId) && !isNonInteractive()
   const isInteractive = () => localLinksActive() && !isPremeasure()
+  const fragmentLinksActive = () => !isNonInteractive()
+  const fragmentLinksInteractive = () => fragmentLinksActive() && !isPremeasure()
   const html = createMemo(() => opts.html())
   const hydrationMode = (): MarkdownImageHydrationMode =>
     opts.imageHydrationMode?.() ?? (isPremeasure()
@@ -560,19 +604,26 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         hasLinks: h.includes(LOCAL_LINK_ATTRIBUTE),
         hasImages: h.includes(LOCAL_IMAGE_ATTRIBUTE),
         hasRemote: h.includes('<a '),
+        hasFragments: h.includes(FRAGMENT_LINK_ATTRIBUTE),
       }
     },
     EMPTY_MARKUP_FEATURES,
     {
       equals: (a, b) =>
-        a.hasLinks === b.hasLinks && a.hasImages === b.hasImages && a.hasRemote === b.hasRemote,
+        a.hasLinks === b.hasLinks
+        && a.hasImages === b.hasImages
+        && a.hasRemote === b.hasRemote
+        && a.hasFragments === b.hasFragments,
     },
   )
   const hasLocalMarkup = () => {
     const features = markupFeatures()
     return features.hasLinks || features.hasImages
   }
-  const hasTooltipTargets = () => (localLinksActive() && hasLocalMarkup()) || markupFeatures().hasRemote
+  const hasTooltipTargets = () =>
+    (localLinksActive() && hasLocalMarkup())
+    || markupFeatures().hasRemote
+    || (fragmentLinksActive() && markupFeatures().hasFragments)
 
   const linkTooltip = createMarkdownLinkTooltip({
     bodyEl: opts.bodyEl,
@@ -586,12 +637,21 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         hasRemote: features.hasRemote,
         localActive: localLinksActive(),
         hasLocal: features.hasLinks || features.hasImages,
+        hasFragments: features.hasFragments,
+        fragmentActive: fragmentLinksActive(),
       })
     },
-    isLocalTarget: target => !(target instanceof HTMLAnchorElement),
+    isLocalTarget: target => !(target instanceof HTMLAnchorElement) && !target.hasAttribute(FRAGMENT_LINK_ATTRIBUTE),
     getTooltipText: (target) => {
       if (target instanceof HTMLAnchorElement)
         return target.href || target.getAttribute('href') || undefined
+      const rawFragment = target.getAttribute(FRAGMENT_LINK_ATTRIBUTE)
+      if (rawFragment !== null) {
+        const decoded = decodeFragment(rawFragment)
+        return decoded
+          ? `#${decoded}`
+          : undefined
+      }
       if (!localLinks || !localLinks.workerId)
         return undefined
       const rawHref = rawHrefForInteractive(target)
@@ -649,13 +709,36 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       for (const span of el.querySelectorAll<HTMLElement>(`[${LOCAL_IMAGE_ATTRIBUTE}]`)) {
         if (isInsideNestedRichBlock(span, el))
           continue
-        const clickable = active && !span.closest(`${REMOTE_LINK_SELECTOR}, [${LOCAL_LINK_ATTRIBUTE}]`)
+        const clickable = active && !span.closest(`${REMOTE_LINK_SELECTOR}, [${LOCAL_LINK_ATTRIBUTE}], [${FRAGMENT_LINK_ATTRIBUTE}]`)
         setInteractiveSpanRole(span, clickable, premeasure)
         if (clickable)
           span.setAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE, '')
         else
           span.removeAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE)
       }
+    }
+  })
+
+  // Effect 1c: synchronize in-document fragment link interactivity and `#` icon,
+  // independent of `MarkdownLocalLinkProvider` so fragment links work everywhere.
+  createEffect(() => {
+    const el = opts.bodyEl()
+    const currentHtml = html()
+    if (!el || !currentHtml || !markupFeatures().hasFragments)
+      return
+    const active = fragmentLinksActive()
+    const premeasure = isPremeasure()
+    for (const link of el.querySelectorAll<HTMLElement>(INTERACTIVE_FRAGMENT_SELECTOR)) {
+      if (isInsideNestedRichBlock(link, el))
+        continue
+      setInteractiveSpanRole(link, active, premeasure)
+      const suppressIcon = !active || link.closest('sup') !== null || link.hasAttribute('data-footnote-backref')
+      syncMarkdownLinkIcon(
+        link,
+        suppressIcon
+          ? undefined
+          : 'fragment',
+      )
     }
   })
 
@@ -672,9 +755,34 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
 
   const { handleClick, handleKeyDown } = createDelegatedLinkHandlers<HTMLElement>({
     rootEl: opts.bodyEl,
-    enabled: () => isInteractive() && hasLocalMarkup(),
-    findTarget: findInteractiveLocalTarget,
+    enabled: () =>
+      (isInteractive() && hasLocalMarkup())
+      || (fragmentLinksInteractive() && markupFeatures().hasFragments),
+    findTarget: (start, root) => findInteractiveSpanTarget(start, root, {
+      localInteractive: isInteractive(),
+      fragmentInteractive: fragmentLinksInteractive(),
+    }),
     onActivate: (target) => {
+      const rawFragment = target.getAttribute(FRAGMENT_LINK_ATTRIBUTE)
+      if (rawFragment !== null) {
+        const el = opts.bodyEl()
+        if (!rawFragment || !el)
+          return
+        linkTooltip.dismiss()
+        const docRoot = el.closest(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`) ?? el
+        const anchorEl = findMarkdownAnchorElement(docRoot, rawFragment)
+        if (anchorEl) {
+          clearDocumentAttribute(docRoot, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
+          clearDocumentAttribute(docRoot, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
+          anchorEl.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
+          scrollElementIntoViewWithClearance(anchorEl, opts.context?.()?.anchorScrollClearancePx ?? 0)
+          opts.context?.()?.onAnchorJump?.(anchorEl.getAttribute(MARKDOWN_ANCHOR_ATTRIBUTE) ?? rawFragment)
+        }
+        else {
+          opts.context?.()?.onUnresolvedFragment?.(rawFragment)
+        }
+        return
+      }
       const rawHref = rawHrefForInteractive(target)
       if (!rawHref || !localLinks)
         return
@@ -702,6 +810,7 @@ export interface MarkdownHtmlBodyProps {
   context?: MarkdownRenderContext | undefined
   disableLinkTooltips?: boolean | undefined
   nonInteractive?: boolean | undefined
+  isDocumentRoot?: boolean | undefined
   imageHydrationMode?: (() => MarkdownImageHydrationMode) | undefined
   onHtmlApplied?: ((el: HTMLDivElement, html: string) => void) | undefined
   onHostCleanup?: (() => void) | undefined
@@ -728,6 +837,9 @@ export function MarkdownHtmlBody(props: MarkdownHtmlBodyProps): JSX.Element {
     <>
       <div
         class={props.class}
+        data-markdown-document={props.isDocumentRoot === true
+          ? ''
+          : undefined}
         data-tool-output-preview={props.outputPreview === true
           ? ''
           : undefined}

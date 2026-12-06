@@ -1,4 +1,5 @@
 import type { TabBusyReason } from '~/components/shell/tabBusyProbe'
+import type { TabCreationCoordinator } from '~/components/shell/useTabCreation'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import { create } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
@@ -130,7 +131,12 @@ function setup(
   // delivered, so placement has no projected tree to resolve to.
   // `busyReason` is what the busy probe reports for every tab; null (the
   // default) means nothing is running, which is the normal case.
-  opts: { unbootstrapped?: boolean, busyReason?: TabBusyReason | null, getActiveWorkspaceId?: () => string | undefined } = {},
+  opts: {
+    unbootstrapped?: boolean
+    busyReason?: TabBusyReason | null
+    getActiveWorkspaceId?: () => string | undefined
+    creation?: TabCreationCoordinator
+  } = {},
 ) {
   // Override the global test bridge with a known tile id so the
   // projection's root leaf is the tile these tests address.
@@ -184,7 +190,7 @@ function setup(
       probeMany: async () => [],
     },
     workerOnlineState,
-    creation: createTestTabCreation(stores),
+    creation: opts.creation ?? createTestTabCreation(stores),
   })
 
   return {
@@ -2590,6 +2596,127 @@ describe('useTabOperations tab-rename state', () => {
 
       expect(ops.isTabEditing()).toBe(true)
       dispose()
+    })
+  })
+})
+
+describe('useTabOperations handleFileOpen navigation targets', () => {
+  afterEach(() => {
+    mockRegisterTabPayload.mockReset()
+    mockRegisterTabPayload.mockImplementation(() => Promise.resolve({}))
+    mockShowWarnToast.mockReset()
+  })
+
+  it('reuses an existing FILE tab across #foo -> #bar -> #foo with monotonic nonces and switches diff mode to working', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { ops, view, metadata, addFile } = setup()
+        addFile('file-nav-1', '/repo/a.md')
+        metadata.patch('file-nav-1', { fileViewMode: 'unified-diff' })
+
+        ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'foo' })
+        expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+        expect(view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)).toHaveLength(1)
+        const first = metadata.get('file-nav-1')?.fileTarget
+        expect(first).toEqual({ fragment: 'foo', nonce: 1 })
+        expect(metadata.get('file-nav-1')?.fileViewMode).toBe('working')
+
+        ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'bar' })
+        expect(metadata.get('file-nav-1')?.fileTarget).toEqual({ fragment: 'bar', nonce: 2 })
+
+        ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'foo' })
+        expect(metadata.get('file-nav-1')?.fileTarget).toEqual({ fragment: 'foo', nonce: 3 })
+        expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('deduplicates in-flight opens before onCommitted and switches a diff open joined by a fragment to working', async () => {
+    await createRoot(async (dispose) => {
+      const persisted = deferred<object>()
+      try {
+        const { ops, view, metadata } = setup()
+        mockRegisterTabPayload.mockReturnValueOnce(persisted.promise)
+
+        ops.handleFileOpen('/repo/a.md', 'changed')
+        ops.handleFileOpen('/repo/a.md', undefined, undefined, { fragment: 'bar' })
+        await Promise.resolve()
+        expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
+
+        persisted.resolve({})
+        await settle()
+
+        const files = view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)
+        expect(files).toHaveLength(1)
+        expect(metadata.get(files[0]!.id)?.fileTarget).toEqual({ fragment: 'bar', nonce: 1 })
+        expect(metadata.get(files[0]!.id)?.fileViewMode).toBe('working')
+      }
+      finally {
+        persisted.resolve({})
+        await settle()
+        dispose()
+      }
+    })
+  })
+
+  it('patches a newer target arriving between onCommitted and completion when isCurrent() holds', async () => {
+    await createRoot(async (dispose) => {
+      const completionGate = deferred<boolean>()
+      try {
+        let capturedOnCommitted: ((pub: { tab?: { tabId?: string } }, isCurrent: () => boolean) => void) | undefined
+        const creation = {
+          registerPayload: vi.fn((arg: { onCommitted?: (pub: { tab?: { tabId?: string } }, isCurrent: () => boolean) => void }) => {
+            capturedOnCommitted = arg.onCommitted
+            return completionGate.promise
+          }),
+        } as unknown as TabCreationCoordinator
+        const { ops, metadata } = setup(DEFAULT_SCROLL_STATE, () => true, { creation })
+
+        ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'first' })
+        capturedOnCommitted?.({
+          tab: { tabId: 'tab-b' },
+        }, () => true)
+        expect(metadata.get('tab-b')?.fileTarget).toEqual({ fragment: 'first', nonce: 1 })
+
+        // Second click arrives after onCommitted but before Hub CRDT completion settles.
+        ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'second' })
+        expect(creation.registerPayload).toHaveBeenCalledTimes(1)
+        expect(metadata.get('tab-b')?.fileTarget).toEqual({ fragment: 'second', nonce: 2 })
+
+        completionGate.resolve(true)
+        await settle()
+      }
+      finally {
+        completionGate.resolve(true)
+        await settle()
+        dispose()
+      }
+    })
+  })
+
+  it('commits the newest fragment when retrying after a non-definitive transport error', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { ops, view, metadata } = setup()
+        mockRegisterTabPayload.mockRejectedValueOnce(new ChannelError('transport', 'channel temporarily closed'))
+
+        ops.handleFileOpen('/repo/retry-frag.md', undefined, undefined, { fragment: 'first' })
+        await settle()
+        expect(view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)).toHaveLength(0)
+
+        ops.handleFileOpen('/repo/retry-frag.md', undefined, undefined, { fragment: 'second' })
+        await settle()
+
+        const files = view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)
+        expect(files).toHaveLength(1)
+        expect(metadata.get(files[0]!.id)?.fileTarget).toEqual({ fragment: 'second', nonce: 2 })
+      }
+      finally {
+        dispose()
+      }
     })
   })
 })

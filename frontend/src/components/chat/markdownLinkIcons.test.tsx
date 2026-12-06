@@ -14,7 +14,13 @@ function makeDataImg(alt: string): HTMLImageElement {
 
 describe('syncMarkdownLinkIcon', () => {
   it('prepends the matching Lucide svg for each icon kind on anchors and local link spans', () => {
-    const kinds: MarkdownLinkIconKind[] = ['file', 'directory', 'image', 'remote']
+    const kinds: MarkdownLinkIconKind[] = [
+      'file',
+      'directory',
+      'image',
+      'remote',
+      'fragment',
+    ]
     const hosts = [
       ['a', 'docs'],
       ['span', 'guide.md'],

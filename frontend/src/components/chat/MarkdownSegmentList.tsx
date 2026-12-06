@@ -8,7 +8,7 @@ import type {
   MarkdownRichSlot,
   MarkdownSegment,
 } from '~/lib/markdownSegments'
-import { Index, Match, Switch } from 'solid-js'
+import { Index, Match, Show, Switch } from 'solid-js'
 import { ArtifactOccurrence } from '~/components/artifacts/ArtifactOccurrence'
 import { MarkdownHtmlBody, MarkdownHtmlSegmentView } from './markdownHtmlSegment'
 import { MermaidBlock } from './MermaidBlock'
@@ -76,6 +76,28 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
     />
   ))
 
+  const withTopLevelSourceLines = (seg: () => MarkdownRichSlot, renderBody: () => JSX.Element): JSX.Element => (
+    <Show
+      when={
+        seg().lineStart !== undefined
+        && seg().lineEnd !== undefined
+        && !(
+          seg().kind === 'carousel'
+          && !(seg() as MarkdownCarouselSegment).open
+          && (seg() as MarkdownCarouselSegment).slides.length === 0
+        )
+      }
+      fallback={renderBody()}
+    >
+      <div
+        data-md-line-start={String(seg().lineStart)}
+        data-md-line-end={String(seg().lineEnd)}
+      >
+        {renderBody()}
+      </div>
+    </Show>
+  )
+
   return (
     <Index each={props.segments}>
       {(segment, index) => (
@@ -122,19 +144,19 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
             ? (segment() as MarkdownMermaidSegment)
             : undefined}
           >
-            {mermaidSeg => renderMermaid(mermaidSeg, `${props.blockKeyPrefix}m:${index}`)}
+            {mermaidSeg => withTopLevelSourceLines(mermaidSeg, () => renderMermaid(mermaidSeg, `${props.blockKeyPrefix}m:${index}`))}
           </Match>
           <Match when={props.renderCarousel !== undefined && segment().kind === 'carousel'
             ? (segment() as MarkdownCarouselSegment)
             : undefined}
           >
-            {carouselSeg => renderCarousel(carouselSeg, `${props.blockKeyPrefix}c:${index}`)}
+            {carouselSeg => withTopLevelSourceLines(carouselSeg, () => renderCarousel(carouselSeg, `${props.blockKeyPrefix}c:${index}`))}
           </Match>
           <Match when={segment().kind === 'table'
             ? (segment() as Extract<MarkdownRichSlot, { kind: 'table' }>)
             : undefined}
           >
-            {tableSeg => renderTable(tableSeg)}
+            {tableSeg => withTopLevelSourceLines(tableSeg, () => renderTable(tableSeg))}
           </Match>
         </Switch>
       )}

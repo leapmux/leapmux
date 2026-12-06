@@ -1,13 +1,20 @@
-import { render, waitFor } from '@solidjs/testing-library'
+import type { FileNavigationTarget } from '~/lib/linkFragments'
+import type { FileDisplayMode } from '~/stores/tab.types'
+import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
 import { MarkdownFileView } from '~/components/fileviewer/MarkdownFileView'
 import { TextFileView } from '~/components/fileviewer/TextFileView'
+import {
+  MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
+  MARKDOWN_LINE_SELECTED_ATTRIBUTE,
+} from '~/lib/linkFragments'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
-import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { composedTextContent, queryComposed } from '~/test-support/shadowDomQueries'
-import { splitPaneMarkdown } from './FileViewer.css'
+import { recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { holdPierrePostRender } from '~/test-support/pierrePostRender'
+import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
+import { splitPane, splitPaneMarkdown, splitPaneSource } from './FileViewer.css'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -125,5 +132,220 @@ describe('MarkdownFileView', () => {
       expect(composedTextContent(mdView.container.querySelector('diffs-container')!)).toContain('# After split')
     })
     mdView.unmount()
+  })
+
+  it('requests sourceLines: true, preserves selectedLines across render/split/source toggles, handles in-file #L links, and clears on Escape', async () => {
+    const requests = recordWorkerRequests('lib/markdownWorker.ts')
+    const encoder = new TextEncoder()
+    const docText = [
+      '# Title',
+      '',
+      'Jump to [line five](#L5).',
+      '',
+      'Line five paragraph.',
+      '',
+      '## Details',
+      '',
+      'Final line.',
+    ].join('\n')
+    const content = encoder.encode(docText)
+    const [mode, setMode] = createSignal<FileDisplayMode>('render')
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
+    const onConsumed = vi.fn((_nonce: number) => setTarget(undefined))
+
+    const view = render(() => (
+      <MarkdownFileView
+        content={content}
+        filePath="README.md"
+        totalSize={content.length}
+        mode={mode()}
+        navigationTarget={target()}
+        onNavigationConsumed={onConsumed}
+      />
+    ))
+    await settleWorkerReplies()
+
+    expect(requests.some(req => (req as { sourceLines?: boolean }).sourceLines === true)).toBe(true)
+
+    // Clicking an in-file `#L5` link resolves through `onUnresolvedFragment` and marks line 5's block.
+    const lineLink = view.container.querySelector<HTMLElement>('[data-fragment-link="#L5"]')!
+    fireEvent.click(lineLink)
+    await waitFor(() => {
+      const selected = view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)
+      expect(selected).toHaveLength(1)
+      expect(selected[0]?.textContent).toBe('Line five paragraph.')
+    })
+
+    // Switching to Source preserves line 5 selection in Pierre.
+    setMode('source')
+    await settleWorkerReplies()
+    await waitFor(() => {
+      const selectedLine = queryComposed(view.container, '[data-line][data-selected-line]')
+      expect(selectedLine?.getAttribute('data-line-num')).toBe('5')
+    })
+
+    // Switching back to Preview restores `[data-md-line-selected]` on line 5's block.
+    setMode('render')
+    await settleWorkerReplies()
+    await waitFor(() => {
+      const selected = view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)
+      expect(selected).toHaveLength(1)
+      expect(selected[0]?.textContent).toBe('Line five paragraph.')
+    })
+
+    // Real anchor jump sets `[data-md-anchor-target]` and clears line selection;
+    // subsequent line jump clears stale `[data-md-anchor-target]`.
+    setTarget({ fragment: 'details', nonce: 1 })
+    await waitFor(() => {
+      expect(onConsumed).toHaveBeenCalledWith(1)
+      expect(view.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('Details')
+      expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(0)
+    })
+
+    setTarget({ fragment: 'L5', nonce: 2 })
+    await waitFor(() => {
+      expect(onConsumed).toHaveBeenCalledWith(2)
+      expect(view.container.querySelector(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).toBeNull()
+      expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
+    })
+
+    // Escape in render mode is ignored while an input has focus or a dialog is open, then clears once unblocked.
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    input.focus()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
+    input.remove()
+
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    document.body.appendChild(dialog)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
+    dialog.remove()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(0)
+
+    // Escape in source mode clears selection.
+    setMode('source')
+    await settleWorkerReplies()
+    setTarget({ fragment: 'L5', nonce: 3 })
+    await waitFor(() => {
+      expect(queryComposed(view.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('5')
+    })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => {
+      expect(queryComposed(view.container, '[data-line][data-selected-line]')).toBeNull()
+    })
+
+    // Escape in split mode clears both line selection and anchor target.
+    setMode('split')
+    await settleWorkerReplies()
+    setTarget({ fragment: 'details', nonce: 4 })
+    await waitFor(() => {
+      expect(view.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).not.toBeNull()
+      expect(queryComposed(view.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('7')
+    })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => {
+      expect(view.container.querySelector(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).toBeNull()
+      expect(queryComposed(view.container, '[data-line][data-selected-line]')).toBeNull()
+    })
+    view.unmount()
+  })
+
+  it('guards split-mode scroll sync across async Pierre reveal and keeps popover closed when link navigation follows a manual gutter click', async () => {
+    const paints = holdPierrePostRender()
+    const encoder = new TextEncoder()
+    const docText = [
+      '# Top',
+      '',
+      'Line three',
+      'Line four',
+      'Line five',
+      '',
+      '## Target',
+      '',
+      'Body text.',
+    ].join('\n')
+    const content = encoder.encode(docText)
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
+    const onConsumed = vi.fn((_nonce: number) => setTarget(undefined))
+
+    const view = render(() => (
+      <MarkdownFileView
+        content={content}
+        filePath="GUIDE.md"
+        totalSize={content.length}
+        mode="split"
+        navigationTarget={target()}
+        onNavigationConsumed={onConsumed}
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-gutter][data-selectable-gutter]').length).toBeGreaterThan(0)
+    })
+
+    // Manual gutter click on line 3 opens the quote popover.
+    const gutters = view.container.querySelectorAll<HTMLElement>('[data-gutter]')
+    const plainLine3 = view.container.querySelector<HTMLElement>('[data-plain-line][data-line-num="3"]')!
+    plainLine3.getBoundingClientRect = () => new DOMRect(20, 120, 200, 20)
+    fireEvent.click(gutters[2]!)
+    expect(view.container.querySelector('[data-testid="quote-selection-popover"]')).not.toBeNull()
+
+    // Now prepare split-pane scroll geometry and trigger a real-anchor jump to `#target`.
+    const leftPane = view.container.querySelector(`.${splitPaneMarkdown}`)!.closest<HTMLDivElement>(`.${splitPane}`)!
+    const rightPane = view.container.querySelector<HTMLDivElement>(`.${splitPaneSource}`)!
+    expect(leftPane).not.toBe(rightPane)
+    for (const pane of [
+      leftPane,
+      rightPane,
+    ]) {
+      pane.style.overflowY = 'auto'
+      Object.defineProperty(pane, 'scrollHeight', { value: 1500, configurable: true })
+      Object.defineProperty(pane, 'clientHeight', { value: 300, configurable: true })
+      pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300)
+    }
+    const targetHeading = leftPane.querySelector<HTMLElement>('[data-md-anchor="target"]')!
+    targetHeading.getBoundingClientRect = () => new DOMRect(0, 400, 300, 24)
+    const plainLine7 = rightPane.querySelector<HTMLElement>('[data-plain-line][data-line-num="7"]')!
+    plainLine7.getBoundingClientRect = () => new DOMRect(0, 600, 300, 20)
+
+    // Defer rAF so ignoreScroll stays active across rightPane's programmatic scroll event and Pierre reveal.
+    const rafCallbacks: FrameRequestCallback[] = []
+    const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    const cancelSpy = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {})
+    try {
+      setTarget({ fragment: 'target', nonce: 10 })
+      expect(onConsumed).toHaveBeenCalledWith(10)
+      // Link navigation after manual gutter click must close the quote popover.
+      expect(view.container.querySelector('[data-testid="quote-selection-popover"]')).toBeNull()
+      // Left pane preserves `[data-md-anchor-target]` and does NOT add `[data-md-line-selected]` during anchor sync.
+      expect(targetHeading.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+      expect(leftPane.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(0)
+
+      const savedLeftTop = leftPane.scrollTop
+      expect(savedLeftTop).toBeGreaterThan(0)
+
+      // Firing scroll on rightPane while ignoreScroll is paused (including across Pierre reveal) must not overwrite leftPane.scrollTop.
+      rightPane.dispatchEvent(new Event('scroll'))
+      expect(leftPane.scrollTop).toBe(savedLeftTop)
+
+      paints.release()
+      await settleWorkerReplies()
+      rightPane.dispatchEvent(new Event('scroll'))
+      expect(leftPane.scrollTop).toBe(savedLeftTop)
+      expect(queryAllComposed(rightPane, '[data-line][data-selected-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['7'])
+    }
+    finally {
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
+    }
+    view.unmount()
   })
 })

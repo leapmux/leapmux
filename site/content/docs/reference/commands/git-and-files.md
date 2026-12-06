@@ -19,7 +19,7 @@ These selectors and flags repeat across commands on this page.
 |---|---|
 | `--dir string` | a directory inside the git working tree (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 | `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
-| `--limit int` | the most bytes to read (0 reads the default of 256 KiB) |
+| `--limit int` | the most bytes to read (0 reads the default of 1024 KiB) |
 
 ## `leapmux git`
 

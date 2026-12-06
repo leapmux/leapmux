@@ -81,7 +81,7 @@ describe('renderMarkdown syntax theme invalidation', () => {
     })
     // The render lands first, which re-runs the consumer by itself.
     await settleWorkerReplies()
-    expect(requestMarkdownDocument(text)).toEqual(plainRenderedMarkdown('<h1>heading</h1>'))
+    expect(requestMarkdownDocument(text)).toEqual(plainRenderedMarkdown('<h1 data-md-anchor="heading">heading</h1>'))
     const before = runs
     expect(before).toBeGreaterThan(0)
 
@@ -157,6 +157,25 @@ describe('renderMarkdown cache and gfm', () => {
   it('returns an empty body as empty HTML without caching it', () => {
     expect(requestMarkdownDocument('')).toEqual(plainRenderedMarkdown(''))
     expect(_getMarkdownCacheSize()).toBe(0)
+  })
+
+  it('isolates cache keys across all four (artifactBlocks, sourceLines) combinations without prefix collision', async () => {
+    const body = 'sfoo'
+    expect(requestMarkdownDocument(body, undefined, false, false)).toBeUndefined()
+    expect(requestMarkdownDocument(body, undefined, true, false)).toBeUndefined()
+    expect(requestMarkdownDocument(body, undefined, false, true)).toBeUndefined()
+    expect(requestMarkdownDocument(body, undefined, true, true)).toBeUndefined()
+    await settleWorkerReplies()
+
+    expect(_getMarkdownCacheSize()).toBe(4)
+    const plain = requestMarkdownDocument(body, undefined, false, false)
+    const withLines = requestMarkdownDocument(body, undefined, false, true)
+    expect(plain?.kind === 'html'
+      ? plain.html
+      : '').toBe('<p>sfoo</p>')
+    expect(withLines?.kind === 'html'
+      ? withLines.html
+      : '').toBe('<p data-md-line-start="1" data-md-line-end="1">sfoo</p>')
   })
 
   it('answers a body whose parse overflows the stack with its escaped source, parsing it once', async () => {

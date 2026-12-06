@@ -1,12 +1,15 @@
-import type { SupportedLanguages } from '@pierre/diffs'
+import type { SelectedLineRange, SupportedLanguages } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../model/readFileResult'
 import type { MarkdownRenderContext } from '../renderContext'
+import type { TextDisplayLimits } from '../safeTextDisplay'
+import type { LineRange } from '~/lib/linkFragments'
 import type { PierreFileContents } from '~/lib/pierreSurface'
-import { createEffect, createMemo, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, For, onCleanup, Show, untrack } from 'solid-js'
 import { stripAnsiPrefix } from '~/lib/ansiControls'
 import { joinClassNames } from '~/lib/classNames'
 import { guessLanguage } from '~/lib/languageMap'
+import { findScrollableAncestor, scrollElementIntoViewWithClearance } from '~/lib/linkFragments'
 import {
   formatPierrePlainLine,
   PIERRE_TOKENIZE_MAX_LINE_LENGTH,
@@ -128,13 +131,20 @@ function PierreReadBody(props: {
   paused: () => boolean
   selecting: () => boolean
   prePaint: boolean
+  selectedLines: () => LineRange | null | undefined
+  selectableLines: () => boolean
+  onUserSelectLines: (range: LineRange | null) => void
+  onHostRef: (el: HTMLElement | undefined) => void
   onPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
   onInitialRenderSettled: () => void
 }): JSX.Element {
   const host = createPierrePrePaintHost(() => props.prePaint)
+  untrack(() => props.onHostRef(host))
+  onCleanup(() => props.onHostRef(undefined))
 
   const metadataByCacheKey = new Map<string, ReadDomMetadata>()
   let lastReconciled: ({ key: string } & ReadDomMetadata) | null = null
+  let appliedSelectedLines = false
 
   const rememberMetadata = (key: string, meta: ReadDomMetadata): void => {
     metadataByCacheKey.set(key, meta)
@@ -147,6 +157,33 @@ function PierreReadBody(props: {
     }
   }
 
+  // Keep a single stable callback reference across reactive option reads so
+  // `areOptionsEqual` in `pierreSurface.ts` never triggers redundant full re-renders.
+  const handleLineSelectionEnd = (range: SelectedLineRange | null) => {
+    if (range === null) {
+      props.onUserSelectLines(null)
+      return
+    }
+    const startLine = Math.min(range.start, range.end)
+    const endLine = Math.max(range.start, range.end)
+    if (startLine < 1) {
+      props.onUserSelectLines(null)
+      return
+    }
+    props.onUserSelectLines({ startLine, endLine })
+  }
+
+  const syncSelectedLines = (inst: { setSelectedLines: (range: SelectedLineRange | null) => void }, range: LineRange | null | undefined) => {
+    if (range) {
+      appliedSelectedLines = true
+      inst.setSelectedLines({ start: range.startLine, end: range.endLine })
+    }
+    else if (appliedSelectedLines) {
+      appliedSelectedLines = false
+      inst.setSelectedLines(null)
+    }
+  }
+
   const { createPierreFileSurface } = untrack(pierreSurfaceModule)!
   const surface = createPierreFileSurface({
     container: () => host,
@@ -155,6 +192,12 @@ function PierreReadBody(props: {
       overflow: 'wrap',
       disableLineNumbers: false,
       disableFileHeader: true,
+      ...(props.selectableLines()
+        ? {
+            enableLineSelection: true,
+            onLineSelectionEnd: handleLineSelectionEnd,
+          }
+        : {}),
     }),
     paused: () => props.paused(),
     selecting: () => props.selecting(),
@@ -168,6 +211,7 @@ function PierreReadBody(props: {
         lastReconciled = { key: renderedKey, ...meta }
         rememberMetadata(renderedKey, meta)
       }
+      syncSelectedLines(inst, untrack(props.selectedLines))
       props.onPainted(
         !inst.hasError() && inst.hasPre() && meta !== undefined
           ? renderedKey
@@ -175,6 +219,14 @@ function PierreReadBody(props: {
         fileContainer.getAttribute('data-pierre-highlighted') === 'true',
       )
     },
+  })
+
+  // Keep programmatic line selection synchronized with Pierre's Shadow DOM.
+  createEffect(() => {
+    const range = props.selectedLines()
+    const inst = surface.instance()
+    if (inst)
+      syncSelectedLines(inst, range)
   })
 
   // Keep gutter numbers, elision flags, and preview markers in sync when
@@ -223,7 +275,15 @@ function PlainReadBody(props: {
   outputPreview: boolean
   isAnsi: boolean
   cutLongLines: boolean
+  selectedLines?: LineRange | null | undefined
+  selectableLines?: boolean | undefined
+  onGutterClick?: ((lineNum: number, shiftKey: boolean) => void) | undefined
 }): JSX.Element {
+  const isLineSelected = (num: number | null): boolean => {
+    const range = props.selectedLines
+    return num !== null && range != null && num >= range.startLine && num <= range.endLine
+  }
+
   return (
     <div
       class={plainCodeGrid}
@@ -243,6 +303,7 @@ function PlainReadBody(props: {
               : undefined,
           ))
           const isElision = line.num === null
+          const selected = () => isLineSelected(line.num)
           return (
             <div class={plainCodeRow} data-plain-row="">
               <div
@@ -251,6 +312,18 @@ function PlainReadBody(props: {
                 data-elision-row={isElision
                   ? ''
                   : undefined}
+                data-selected-line={selected()
+                  ? ''
+                  : undefined}
+                data-selectable-gutter={props.selectableLines && !isElision
+                  ? ''
+                  : undefined}
+                onClick={(event) => {
+                  if (!props.selectableLines || isElision)
+                    return
+                  event.preventDefault()
+                  props.onGutterClick?.(line.num!, event.shiftKey)
+                }}
               >
                 <span class={plainCodeGutterNumber}>
                   {isElision
@@ -263,6 +336,9 @@ function PlainReadBody(props: {
                 data-plain-line=""
                 data-line-num={line.num ?? undefined}
                 data-elision-row={isElision
+                  ? ''
+                  : undefined}
+                data-selected-line={selected()
                   ? ''
                   : undefined}
                 data-tool-output-preview={props.outputPreview ? '' : undefined}
@@ -294,10 +370,21 @@ export function ReadResultView(props: {
   context?: MarkdownRenderContext
   /** When true, each line's content carries data-tool-output-preview. Set only for returned tool output. */
   outputPreview?: boolean
+  displayLimits?: TextDisplayLimits | undefined
+  selectedLines?: LineRange | null | undefined
+  selectableLines?: boolean | undefined
+  onUserSelectLines?: ((range: LineRange | null, anchorRect: () => DOMRect | null) => void) | undefined
+  scrollToLine?: { line: number, nonce: number } | undefined
+  scrollClearancePx?: number | undefined
+  onProgrammaticScroll?: (() => void) | undefined
 }): JSX.Element {
-  const display = createMemo(() => limitTextLinesForDisplay<NumberedFileLine>(props.lines))
+  const display = createMemo(() => limitTextLinesForDisplay<NumberedFileLine>(props.lines, props.displayLimits))
   const lines = () => display().lines
   const displayLimited = () => display().limited
+
+  let containerEl: HTMLDivElement | undefined
+  let pierreHostEl: HTMLElement | undefined
+  let plainAnchorLine: number | null = null
 
   const guessedLang = createMemo(() => (props.filePath
     ? guessLanguage(props.filePath)
@@ -328,6 +415,157 @@ export function ReadResultView(props: {
     needsHighlightBeforeReveal: needsAnsiHighlightBeforeReveal,
   })
 
+  const resolveLineElement = (lineNum: number): HTMLElement | null => {
+    if (pierre.revealed() && pierreHostEl?.shadowRoot) {
+      const pierreLine = pierreHostEl.shadowRoot.querySelector<HTMLElement>(
+        `[data-line][data-line-num="${lineNum}"]`,
+      )
+      if (pierreLine?.isConnected)
+        return pierreLine
+    }
+    const plainLine = containerEl?.querySelector<HTMLElement>(
+      `[data-plain-line][data-line-num="${lineNum}"]`,
+    )
+    return plainLine?.isConnected
+      ? plainLine
+      : null
+  }
+
+  const makeAnchorRect = (lineNum: number): (() => DOMRect | null) => () => {
+    const el = resolveLineElement(lineNum)
+    if (!el || !el.isConnected)
+      return null
+    return el.getBoundingClientRect()
+  }
+
+  const handlePierreUserSelect = (range: LineRange | null) => {
+    if (range === null) {
+      plainAnchorLine = null
+      props.onUserSelectLines?.(null, () => null)
+      return
+    }
+    plainAnchorLine = range.startLine
+    props.onUserSelectLines?.(range, makeAnchorRect(range.endLine))
+  }
+
+  const handlePlainGutterClick = (lineNum: number, shiftKey: boolean) => {
+    const current = props.selectedLines
+    if (shiftKey && (plainAnchorLine !== null || current != null)) {
+      const anchor = plainAnchorLine ?? current!.startLine
+      const next: LineRange = {
+        startLine: Math.min(anchor, lineNum),
+        endLine: Math.max(anchor, lineNum),
+      }
+      props.onUserSelectLines?.(next, makeAnchorRect(next.endLine))
+      return
+    }
+    if (!shiftKey && current != null && current.startLine === lineNum && current.endLine === lineNum) {
+      plainAnchorLine = null
+      props.onUserSelectLines?.(null, () => null)
+      return
+    }
+    plainAnchorLine = lineNum
+    const next: LineRange = { startLine: lineNum, endLine: lineNum }
+    props.onUserSelectLines?.(next, makeAnchorRect(lineNum))
+  }
+
+  let scrolledState: { nonce: number, surface: 'plain' | 'pierre' } | null = null
+  let trackedScrollNonce: number | undefined
+  let userScrolled = false
+  let pendingProgrammaticTop: number | null = null
+  let pendingProgrammaticFrame: number | undefined
+  let watchedScrollContainer: HTMLElement | null = null
+
+  const handleContainerScroll = () => {
+    if (watchedScrollContainer === null)
+      return
+    if (pendingProgrammaticTop !== null) {
+      if (Math.abs(watchedScrollContainer.scrollTop - pendingProgrammaticTop) <= 1) {
+        pendingProgrammaticTop = null
+        if (pendingProgrammaticFrame !== undefined) {
+          cancelAnimationFrame(pendingProgrammaticFrame)
+          pendingProgrammaticFrame = undefined
+        }
+        return
+      }
+      pendingProgrammaticTop = null
+    }
+    userScrolled = true
+  }
+
+  const attachUserScrollListener = (container: HTMLElement | null) => {
+    if (watchedScrollContainer === container)
+      return
+    watchedScrollContainer?.removeEventListener('scroll', handleContainerScroll)
+    watchedScrollContainer = container
+    watchedScrollContainer?.addEventListener('scroll', handleContainerScroll, { passive: true })
+  }
+
+  onCleanup(() => {
+    watchedScrollContainer?.removeEventListener('scroll', handleContainerScroll)
+    watchedScrollContainer = null
+    if (pendingProgrammaticFrame !== undefined) {
+      cancelAnimationFrame(pendingProgrammaticFrame)
+      pendingProgrammaticFrame = undefined
+    }
+  })
+
+  const scrollTargetLine = (el: HTMLElement) => {
+    const scrollContainer = findScrollableAncestor(el)
+    attachUserScrollListener(scrollContainer)
+    const beforeTop = scrollContainer?.scrollTop
+    props.onProgrammaticScroll?.()
+    scrollElementIntoViewWithClearance(el, props.scrollClearancePx ?? 0)
+    const afterTop = scrollContainer?.scrollTop
+    if (scrollContainer !== null && beforeTop !== undefined && afterTop !== undefined && afterTop !== beforeTop) {
+      pendingProgrammaticTop = afterTop
+      if (pendingProgrammaticFrame !== undefined)
+        cancelAnimationFrame(pendingProgrammaticFrame)
+      pendingProgrammaticFrame = requestAnimationFrame(() => {
+        pendingProgrammaticFrame = undefined
+        pendingProgrammaticTop = null
+      })
+    }
+  }
+
+  createEffect(() => {
+    const req = props.scrollToLine
+    const showPlain = pierre.showPlain()
+    const revealed = pierre.revealed()
+    const currentLines = lines()
+    if (!req || currentLines.length === 0)
+      return
+
+    if (req.nonce !== trackedScrollNonce) {
+      trackedScrollNonce = req.nonce
+      userScrolled = false
+      scrolledState = null
+    }
+
+    if (revealed) {
+      if (scrolledState?.nonce === req.nonce && scrolledState.surface === 'pierre')
+        return
+      if (userScrolled && scrolledState?.nonce === req.nonce)
+        return
+      const el = resolveLineElement(req.line)
+      if (!el)
+        return
+      scrollTargetLine(el)
+      scrolledState = { nonce: req.nonce, surface: 'pierre' }
+      return
+    }
+
+    if (showPlain) {
+      if (scrolledState?.nonce === req.nonce)
+        return
+      const el = resolveLineElement(req.line)
+      if (!el)
+        return
+      scrollTargetLine(el)
+      scrolledState = { nonce: req.nonce, surface: 'plain' }
+    }
+  })
+
   const fileContents = createMemo<PierreFileContents | undefined>(() => {
     if (!pierre.active())
       return undefined
@@ -342,7 +580,7 @@ export function ReadResultView(props: {
   })
 
   return (
-    <div class={codeViewContainer} data-code-view="" data-file-path={props.filePath}>
+    <div ref={containerEl} class={codeViewContainer} data-code-view="" data-file-path={props.filePath}>
       <Show when={lines().length > 0}>
         <Show when={pierre.showPlain()}>
           <PlainReadBody
@@ -351,6 +589,9 @@ export function ReadResultView(props: {
             outputPreview={props.outputPreview === true}
             isAnsi={isAnsiFile()}
             cutLongLines={!pierre.unavailable()}
+            selectedLines={props.selectedLines}
+            selectableLines={props.selectableLines}
+            onGutterClick={handlePlainGutterClick}
           />
         </Show>
         <Show when={fileContents()}>
@@ -363,6 +604,12 @@ export function ReadResultView(props: {
               paused={() => shouldPauseSyntaxHighlighting(props.context)}
               selecting={() => props.context?.textSelectionActive?.() === true}
               prePaint={!pierre.revealed()}
+              selectedLines={() => props.selectedLines}
+              selectableLines={() => props.selectableLines === true}
+              onUserSelectLines={handlePierreUserSelect}
+              onHostRef={(el) => {
+                pierreHostEl = el
+              }}
               onPainted={pierre.markPainted}
               onInitialRenderSettled={pierre.markInitialRenderSettled}
             />

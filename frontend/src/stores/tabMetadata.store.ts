@@ -4,6 +4,7 @@ import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { HLC, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
+import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import { equals, isMessage } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, getOwner, onCleanup } from 'solid-js'
@@ -185,6 +186,12 @@ export interface FileMeta {
   displayMode?: string | undefined
   fileViewMode?: FileViewMode | undefined
   fileDiffBase?: FileDiffBase | undefined
+  /**
+   * Client-local pending anchor/line navigation target with a monotonic nonce.
+   * Read directly from metadata by `TileRenderer` (never by `tabView.assemble`)
+   * so updating it does not re-run the O(all-tabs) join or remount `FileViewer`.
+   */
+  fileTarget?: FileNavigationTarget | undefined
 }
 
 /**

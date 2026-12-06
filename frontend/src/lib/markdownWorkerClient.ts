@@ -139,6 +139,7 @@ export function renderMarkdownInWorker(
   pair: SyntaxThemePair,
   isLowPriority?: () => boolean,
   artifactBlocks = false,
+  sourceLines = false,
 ): Promise<MarkdownRenderResult | null> {
   const { client, gate } = laneFor(text)
   return gate.enqueue(() => {
@@ -151,6 +152,9 @@ export function renderMarkdownInWorker(
       syntax: pair,
       ...(artifactBlocks
         ? { artifactBlocks }
+        : {}),
+      ...(sourceLines
+        ? { sourceLines }
         : {}),
     }), {
       timeBudgetMs: markdownRenderBudgetMs(text),

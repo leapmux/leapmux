@@ -11,12 +11,13 @@ import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import type { FileNavigationRequest, FileNavigationTarget } from '~/lib/linkFragments'
 import type { createChatStore } from '~/stores/chat.store'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { ArtifactViewMode, FileOpenSource, FileTab, Tab } from '~/stores/tab.types'
-import type { TabMetadataStore } from '~/stores/tabMetadata.store'
+import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { batch, createSignal } from 'solid-js'
@@ -37,6 +38,7 @@ import { isPayloadBackedTabType } from '~/stores/tab.types'
 import { emitRemoveTab, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { encodeFileViewMode } from '~/stores/tabPresentation'
 import { focusTile, removeEmptyFloatingWindow } from './tileLifecycle'
+import { isDefinitiveTabCreationError } from './useTabCreation'
 
 interface UseTabOperationsOpts {
   creation: TabCreationCoordinator
@@ -678,16 +680,48 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     return true
   }
 
-  const pendingPayloadOpens = new Map<string, { attempt: { artifactViewMode: ArtifactViewMode | undefined }, completion: Promise<boolean> }>()
+  interface PayloadOpenIntent {
+    artifactViewMode?: ArtifactViewMode | undefined
+    fileTarget?: FileNavigationTarget | undefined
+    forceWorkingMode?: boolean | undefined
+  }
+  interface PendingPayloadAttempt {
+    committedTabId?: string | undefined
+    committedIsCurrent?: (() => boolean) | undefined
+    initialViewMode?: FileTab['fileViewMode'] | undefined
+  }
+
+  let fileNavNonce = 0
+  const payloadOpenIntents = new Map<string, PayloadOpenIntent>()
+  const pendingPayloadOpens = new Map<string, { attempt: PendingPayloadAttempt, completion: Promise<boolean> }>()
+
+  const applyPayloadIntent = (tabId: string, intent: PayloadOpenIntent | undefined) => {
+    if (!intent)
+      return
+    const patch: Partial<TabMetadata> = {}
+    if (intent.artifactViewMode !== undefined)
+      patch.artifactViewMode = intent.artifactViewMode
+    if (intent.fileTarget !== undefined)
+      patch.fileTarget = intent.fileTarget
+    if (intent.forceWorkingMode)
+      patch.fileViewMode = 'working'
+    if (Object.keys(patch).length > 0)
+      opts.metadata.patch(tabId, patch)
+  }
 
   // Repeated pending clicks share one attempt. Unknown results remain retryable
-  // in the AppShell coordinator with the original request and placement.
+  // in the AppShell coordinator with the original request and placement, while
+  // `payloadOpenIntents` keeps the newest client-local target across retries and
+  // post-`onCommitted` / pre-`completion` duplicates without mutating
+  // `PreparedTabCreation`.
   const persistPayloadTab = (open: {
     key: string
     workerId: string
     payload: ReturnType<typeof fileTabPayload>
     label: string
     artifactViewMode?: ArtifactViewMode | undefined
+    fileTarget?: FileNavigationTarget | undefined
+    initialViewMode?: FileTab['fileViewMode'] | undefined
     fileOpenSource?: FileOpenSource
     presentation?: MessageInitShape<typeof TabPresentationSchema>
     origin?: { workspaceId: string, tileId: string }
@@ -699,13 +733,25 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       open.payload.kind?.case,
       open.key,
     ])
+    const intent = payloadOpenIntents.get(key) ?? {}
+    if (open.artifactViewMode !== undefined)
+      intent.artifactViewMode = open.artifactViewMode
+    if (open.fileTarget !== undefined) {
+      intent.fileTarget = open.fileTarget
+      if (open.initialViewMode && open.initialViewMode !== 'working')
+        intent.forceWorkingMode = true
+    }
+    payloadOpenIntents.set(key, intent)
+
     const pending = pendingPayloadOpens.get(key)
     if (pending) {
-      if (open.artifactViewMode !== undefined)
-        pending.attempt.artifactViewMode = open.artifactViewMode
+      if (open.fileTarget !== undefined && pending.attempt.initialViewMode && pending.attempt.initialViewMode !== 'working')
+        intent.forceWorkingMode = true
+      if (pending.attempt.committedTabId && pending.attempt.committedIsCurrent?.())
+        applyPayloadIntent(pending.attempt.committedTabId, intent)
       return pending.completion
     }
-    const attempt = { artifactViewMode: open.artifactViewMode }
+    const attempt: PendingPayloadAttempt = { initialViewMode: open.initialViewMode }
     const completion = opts.creation.registerPayload({
       workspaceId,
       workerId: open.workerId,
@@ -720,12 +766,25 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       ...(open.presentation === undefined
         ? {}
         : { presentation: open.presentation }),
-      onError: error => showWarnToast(open.label, error),
-      onCommitted: (publication, isCurrent) => {
-        if (isCurrent() && publication.tab?.tabId && attempt.artifactViewMode !== undefined)
-          opts.metadata.patch(publication.tab.tabId, { artifactViewMode: attempt.artifactViewMode })
+      onError: (error) => {
+        if (isDefinitiveTabCreationError(error))
+          payloadOpenIntents.delete(key)
+        showWarnToast(open.label, error)
       },
-    }).finally(() => pendingPayloadOpens.delete(key))
+      onCommitted: (publication, isCurrent) => {
+        if (isCurrent() && publication.tab?.tabId) {
+          attempt.committedTabId = publication.tab.tabId
+          attempt.committedIsCurrent = isCurrent
+          applyPayloadIntent(publication.tab.tabId, payloadOpenIntents.get(key))
+        }
+      },
+    })
+      .then((ok) => {
+        if (ok)
+          payloadOpenIntents.delete(key)
+        return ok
+      })
+      .finally(() => pendingPayloadOpens.delete(key))
     pendingPayloadOpens.set(key, { attempt, completion })
     return completion
   }
@@ -773,24 +832,39 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
      * the agent's own, because the file it names lives on that agent's machine.
      */
     at?: { workerId: string, workingDir: string },
+    target?: FileNavigationRequest,
   ) => {
     const ctx = at ?? getCurrentTabContext()
     if (!ctx.workerId)
       return
 
+    const nextTarget: FileNavigationTarget | undefined = target
+      ? { ...target, nonce: ++fileNavNonce }
+      : undefined
+
     const existingTab = view.forWorkspace(getActiveWorkspaceId() ?? '').find(
-      t => t.type === TabType.FILE && t.filePath === path && t.workerId === ctx.workerId,
+      (t): t is FileTab => t.type === TabType.FILE && t.filePath === path && t.workerId === ctx.workerId,
     )
     if (existingTab) {
-      selection.setActive(existingTab)
-      // Focus follows, for the same reason `handleTabSelect` does it: without
-      // it, the editor pane, `getCurrentTabContext` and the git-status gate all
-      // keep answering for the FOCUSED tile's tab while the file the user just
-      // clicked merely fronts in some other tile's strip. It also makes the two
-      // branches of this function agree. Creation completion also selects the
-      // canonical tab and focuses its tile.
-      if (existingTab.tileId)
-        focusTile(layoutStore, floatingWindowStore, existingTab.tileId, existingTab.workspaceId)
+      batch(() => {
+        selection.setActive(existingTab)
+        // Focus follows, for the same reason `handleTabSelect` does it: without
+        // it, the editor pane, `getCurrentTabContext` and the git-status gate all
+        // keep answering for the FOCUSED tile's tab while the file the user just
+        // clicked merely fronts in some other tile's strip. It also makes the two
+        // branches of this function agree. Creation completion also selects the
+        // canonical tab and focuses its tile.
+        if (existingTab.tileId)
+          focusTile(layoutStore, floatingWindowStore, existingTab.tileId, existingTab.workspaceId)
+        if (nextTarget !== undefined) {
+          opts.metadata.patch(existingTab.id, {
+            fileTarget: nextTarget,
+            ...(existingTab.fileViewMode && existingTab.fileViewMode !== 'working'
+              ? { fileViewMode: 'working' }
+              : {}),
+          })
+        }
+      })
       return
     }
 
@@ -811,6 +885,10 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       workerId: ctx.workerId,
       payload: fileTabPayload(path, ctx.workingDir),
       label: 'Cannot open the file',
+      ...(nextTarget === undefined
+        ? {}
+        : { fileTarget: nextTarget }),
+      initialViewMode: fileViewMode,
       ...(openSource === undefined
         ? {}
         : { fileOpenSource: openSource }),

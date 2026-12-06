@@ -1,11 +1,27 @@
 import type { Component } from 'solid-js'
-import { createEffect, createSignal, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 
-interface HtmlPreviewProps {
+export interface HtmlPreviewAnchorHandle {
+  status: 'loading' | 'ready' | 'failed'
+  scrollToId: (fragment: string, clearancePx?: number) => boolean
+}
+
+export interface HtmlPreviewProps {
   bytes: Uint8Array
   visible: boolean
+  onAnchorHandle?: ((handle: HtmlPreviewAnchorHandle) => void) | undefined
+}
+
+const LOADING_HANDLE: HtmlPreviewAnchorHandle = {
+  status: 'loading',
+  scrollToId: () => false,
+}
+
+const FAILED_HANDLE: HtmlPreviewAnchorHandle = {
+  status: 'failed',
+  scrollToId: () => false,
 }
 
 const [surface, setSurface] = createSignal<Component<HtmlPreviewProps>>()
@@ -29,6 +45,21 @@ export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
       void loadSurface().catch(() => setFailed(true))
     }
   })
+  createEffect(() => {
+    if (!isVisible()) {
+      props.onAnchorHandle?.(LOADING_HANDLE)
+      return
+    }
+    if (failed()) {
+      props.onAnchorHandle?.(FAILED_HANDLE)
+      return
+    }
+    if (surface() === undefined)
+      props.onAnchorHandle?.(LOADING_HANDLE)
+  })
+  onCleanup(() => {
+    props.onAnchorHandle?.(LOADING_HANDLE)
+  })
   return (
     <Show when={isVisible()}>
       <Show
@@ -41,7 +72,14 @@ export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
           </p>
         )}
       >
-        {component => <Dynamic component={component()} bytes={props.bytes} visible={isVisible()} />}
+        {component => (
+          <Dynamic
+            component={component()}
+            bytes={props.bytes}
+            visible={isVisible()}
+            onAnchorHandle={props.onAnchorHandle}
+          />
+        )}
       </Show>
     </Show>
   )

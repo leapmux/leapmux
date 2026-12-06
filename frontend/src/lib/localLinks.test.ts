@@ -5,6 +5,7 @@ import {
   isLocalLinkHref,
   parseLocalLinkHref,
   resolveLocalLinkCandidates,
+  resolveLocalLinkCandidatesWithMeta,
   tooltipPathForLocalLink,
 } from './localLinks'
 
@@ -69,22 +70,58 @@ describe('parseLocalLinkHref', () => {
     expect(parseLocalLinkHref('file://localhost/C:/repo/a.md')?.path).toBe('C:/repo/a.md')
   })
 
-  it('strips query and fragment and safely decodes percent-encoded paths', () => {
-    expect(parseLocalLinkHref('docs/my%20file.md?raw=1#L10')?.path).toBe('docs/my file.md')
-    expect(parseLocalLinkHref('a%23b.txt')?.path).toBe('a#b.txt')
+  it('strips query, preserves decoded fragment, and safely decodes percent-encoded paths', () => {
+    expect(parseLocalLinkHref('docs/my%20file.md?raw=1#L10')).toEqual({
+      raw: 'docs/my%20file.md?raw=1#L10',
+      path: 'docs/my file.md',
+      fragment: 'L10',
+      rawFragment: 'L10',
+      fromFileUri: false,
+      isTilde: false,
+    })
+    expect(parseLocalLinkHref('a.md#foo%20bar')).toEqual({
+      raw: 'a.md#foo%20bar',
+      path: 'a.md',
+      fragment: 'foo bar',
+      rawFragment: 'foo%20bar',
+      fromFileUri: false,
+      isTilde: false,
+    })
+    expect(parseLocalLinkHref('a.md#')).toEqual({
+      raw: 'a.md#',
+      path: 'a.md',
+      fromFileUri: false,
+      isTilde: false,
+    })
+    expect(parseLocalLinkHref('a%23b.txt')).toEqual({
+      raw: 'a%23b.txt',
+      path: 'a#b.txt',
+      fromFileUri: false,
+      isTilde: false,
+    })
     expect(parseLocalLinkHref('bad%ZZname.txt')?.path).toBe('bad%ZZname.txt')
     expect(parseLocalLinkHref('docs/My%20Report%2050%_final.md')?.path).toBe('docs/My Report 50%_final.md')
     expect(parseLocalLinkHref('C:%5Crepo%5C50%_done.png')?.path).toBe('C:\\repo\\50%_done.png')
     expect(parseLocalLinkHref('C:%5Crepo%5C50%FF_done.png')?.path).toBe('C:\\repo\\50%FF_done.png')
-    expect(parseLocalLinkHref('file:///tmp/my%20doc.md?v=1#top')?.path).toBe('/tmp/my doc.md')
+    expect(parseLocalLinkHref('file:///tmp/my%20doc.md?v=1#top')).toEqual({
+      raw: 'file:///tmp/my%20doc.md?v=1#top',
+      path: '/tmp/my doc.md',
+      fragment: 'top',
+      rawFragment: 'top',
+      fromFileUri: true,
+      isTilde: false,
+    })
     expect(parseLocalLinkHref('file:///tmp/bad%ZZ.md')?.path).toBe('/tmp/bad%ZZ.md')
+    expect(parseLocalLinkHref('a.md#foo%00bar')).toBeNull()
   })
 
-  it('extracts pathWithoutLineSuffix for :line, :line:col, and :line-end suffixes', () => {
+  it('extracts pathWithoutLineSuffix, colonLineSuffix, and colonLineRange for colon suffixes', () => {
     expect(parseLocalLinkHref('app.ts:42')).toEqual({
       raw: 'app.ts:42',
       path: 'app.ts:42',
       pathWithoutLineSuffix: 'app.ts',
+      colonLineSuffix: ':42',
+      colonLineRange: { startLine: 42, endLine: 42 },
       fromFileUri: false,
       isTilde: false,
     })
@@ -92,10 +129,29 @@ describe('parseLocalLinkHref', () => {
       raw: 'src/app.ts:10:5',
       path: 'src/app.ts:10:5',
       pathWithoutLineSuffix: 'src/app.ts',
+      colonLineSuffix: ':10:5',
+      colonLineRange: { startLine: 10, endLine: 10 },
       fromFileUri: false,
       isTilde: false,
     })
-    expect(parseLocalLinkHref('app.ts:10-20')?.pathWithoutLineSuffix).toBe('app.ts')
+    expect(parseLocalLinkHref('app.ts:10-20')).toEqual({
+      raw: 'app.ts:10-20',
+      path: 'app.ts:10-20',
+      pathWithoutLineSuffix: 'app.ts',
+      colonLineSuffix: ':10-20',
+      colonLineRange: { startLine: 10, endLine: 20 },
+      fromFileUri: false,
+      isTilde: false,
+    })
+    expect(parseLocalLinkHref('app.ts:10:5-20:8')).toEqual({
+      raw: 'app.ts:10:5-20:8',
+      path: 'app.ts:10:5-20:8',
+      pathWithoutLineSuffix: 'app.ts',
+      colonLineSuffix: ':10:5-20:8',
+      colonLineRange: { startLine: 10, endLine: 20 },
+      fromFileUri: false,
+      isTilde: false,
+    })
     expect(parseLocalLinkHref('./Makefile:10')?.pathWithoutLineSuffix).toBe('./Makefile')
     expect(parseLocalLinkHref('src%5CMakefile:42')?.pathWithoutLineSuffix).toBe('src\\Makefile')
     expect(parseLocalLinkHref('~%5CREADME:10')?.pathWithoutLineSuffix).toBe('~\\README')
@@ -264,13 +320,29 @@ describe('resolveLocalLinkCandidates', () => {
       flavor: 'win32',
     })).toEqual([])
   })
+  it('marks usedLineStripped in resolveLocalLinkCandidatesWithMeta', () => {
+    expect(resolveLocalLinkCandidatesWithMeta('app.ts:42', POSIX_OPTS)).toEqual([
+      { path: '/repo/docs/app.ts:42', usedLineStripped: false },
+      { path: '/repo/docs/app.ts', usedLineStripped: true },
+    ])
+    expect(resolveLocalLinkCandidatesWithMeta('app.ts:42', WIN32_OPTS)).toEqual([
+      { path: 'C:\\repo\\docs\\app.ts', usedLineStripped: true },
+      { path: 'C:\\repo\\docs\\app.ts:42', usedLineStripped: false },
+    ])
+  })
 })
 
 describe('tooltipPathForLocalLink', () => {
-  it('returns the primary resolved absolute path and prefers the line-stripped path for file:line links', () => {
+  it('returns the primary resolved absolute path and preserves fragment or colon line suffix', () => {
     expect(tooltipPathForLocalLink('../README.md', POSIX_OPTS)).toBe('/repo/README.md')
-    expect(tooltipPathForLocalLink('app.ts:42', POSIX_OPTS)).toBe('/repo/docs/app.ts')
-    expect(tooltipPathForLocalLink('src/app.ts:10:5', WIN32_OPTS)).toBe('C:\\repo\\docs\\src\\app.ts')
+    expect(tooltipPathForLocalLink('a.md#foo', POSIX_OPTS)).toBe('/repo/docs/a.md#foo')
+    expect(tooltipPathForLocalLink('src/app.ts#L10-L20', POSIX_OPTS)).toBe('/repo/docs/src/app.ts#L10-L20')
+    expect(tooltipPathForLocalLink('file:///tmp/a.md?v=1#bar', POSIX_OPTS)).toBe('/tmp/a.md#bar')
+    expect(tooltipPathForLocalLink('a.md#', POSIX_OPTS)).toBe('/repo/docs/a.md')
+    expect(tooltipPathForLocalLink('a%23b.txt', POSIX_OPTS)).toBe('/repo/docs/a#b.txt')
+    expect(tooltipPathForLocalLink('app.ts:42', POSIX_OPTS)).toBe('/repo/docs/app.ts:42')
+    expect(tooltipPathForLocalLink('src/app.ts:10:5', WIN32_OPTS)).toBe('C:\\repo\\docs\\src\\app.ts:10:5')
+    expect(tooltipPathForLocalLink('app.ts:42#L10', POSIX_OPTS)).toBe('/repo/docs/app.ts#L10')
     expect(tooltipPathForLocalLink('javascript:alert(1)', POSIX_OPTS)).toBeUndefined()
     expect(tooltipPathForLocalLink('./a.md', {
       baseDir: '',
