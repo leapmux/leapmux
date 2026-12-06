@@ -1688,7 +1688,7 @@ describe('tabView', () => {
     it('resolves each kind and rejects an id of another kind', () => {
       withTestBridge((harness) => {
         createRoot((dispose) => {
-          const { view } = mountView()
+          const { view, metadata } = mountView()
           emitAddTab({
             type: TabType.AGENT,
             id: 'a1',
@@ -1707,12 +1707,25 @@ describe('tabView', () => {
             tileId: harness.rootTileId,
             position: 'c',
           })
+          emitAddTab({
+            type: TabType.ARTIFACTS,
+            id: 'lib1',
+            tileId: harness.rootTileId,
+            position: 'd',
+          })
+          // Even when git metadata is patched onto an ARTIFACTS tab id, the
+          // assembled ArtifactsTab must never expose gitToplevel.
+          metadata.patch('lib1', { gitToplevel: '/repo' })
 
           expect(view.getAgentTab('a1')?.type).toBe(TabType.AGENT)
           expect(view.getTerminalTab('t1')?.type).toBe(TabType.TERMINAL)
           expect(view.getFileTab('f1')?.type).toBe(TabType.FILE)
+          expect(view.getArtifactsTab('lib1')?.type).toBe(TabType.ARTIFACTS)
+          expect(view.getArtifactsTab('lib1')?.gitToplevel).toBeUndefined()
 
           expect(view.getFileTab('a1'), 'an agent id is not a file tab').toBeUndefined()
+          expect(view.getFileTab('lib1'), 'an artifacts tab id is not a file tab').toBeUndefined()
+          expect(view.getArtifactsTab('f1'), 'a file id is not an artifacts tab').toBeUndefined()
           expect(view.getAgentTab('f1'), 'a file id is not an agent tab').toBeUndefined()
           expect(view.getTerminalTab('f1'), 'a file id is not a terminal tab').toBeUndefined()
           dispose()

@@ -8,6 +8,7 @@ import { getDocument, PDFWorker } from 'pdfjs-dist'
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { createPdfWorker } from '~/lib/pdfWorkerClient'
+import { createRafResizeObserver } from '~/lib/resizeObserver'
 import {
   artifactActionOutline,
   artifactPdfCanvas,
@@ -35,13 +36,40 @@ export interface ArtifactPdfSurfaceProps {
 }
 
 export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element {
+  const [stageEl, setStageEl] = createSignal<HTMLDivElement>()
+  const [stageWidth, setStageWidth] = createSignal(0)
   const [canvasEl, setCanvasEl] = createSignal<HTMLCanvasElement>()
   const [pdfDoc, setPdfDoc] = createSignal<PDFDocumentProxy>()
   const [pageNumber, setPageNumber] = createSignal(1)
   const [numPages, setNumPages] = createSignal(0)
   const [scale, setScale] = createSignal(1)
+  const [fitMode, setFitMode] = createSignal(false)
+  const [pageBaseWidth, setPageBaseWidth] = createSignal(0)
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal('')
+
+  createEffect(() => {
+    const stage = stageEl()
+    if (!stage)
+      return
+    const updateWidth = () => {
+      const next = Math.max(0, stage.clientWidth - 32)
+      if (next > 0)
+        setStageWidth(next)
+    }
+    updateWidth()
+    const observer = createRafResizeObserver(() => updateWidth())
+    observer?.observe(stage)
+    onCleanup(() => observer?.disconnect())
+  })
+
+  const effectiveScale = () => {
+    if (fitMode() && pageBaseWidth() > 0 && stageWidth() > 0) {
+      const raw = stageWidth() / pageBaseWidth()
+      return Math.min(MAX_PDF_SCALE, Math.max(MIN_PDF_SCALE, Math.round(raw * 100) / 100))
+    }
+    return scale()
+  }
 
   // Shared across page, zoom, and bytes changes for this <canvas>. Cleared ONLY
   // in the render task's own finally block after task.promise settles so rapid
@@ -133,7 +161,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
     const doc = pdfDoc()
     const canvas = canvasEl()
     const pageNum = pageNumber()
-    const currentScale = scale()
+    const currentScale = effectiveScale()
     if (!props.visible || !doc || !canvas || pageNum < 1 || pageNum > doc.numPages)
       return
 
@@ -159,6 +187,10 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
 
       if (!await drainActiveRender())
         return
+
+      const baseViewport = page.getViewport({ scale: 1 })
+      if (baseViewport.width > 0)
+        setPageBaseWidth(baseViewport.width)
 
       const viewport = page.getViewport({ scale: currentScale })
       const dpr = Math.min(globalThis.devicePixelRatio || 1, 2)
@@ -203,9 +235,23 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
 
   const goPrev = () => setPageNumber(current => Math.max(1, current - 1))
   const goNext = () => setPageNumber(current => Math.min(numPages(), current + 1))
-  const zoomOut = () => setScale(current => Math.max(MIN_PDF_SCALE, Math.round((current - PDF_SCALE_STEP) * 100) / 100))
-  const zoomIn = () => setScale(current => Math.min(MAX_PDF_SCALE, Math.round((current + PDF_SCALE_STEP) * 100) / 100))
-  const resetZoom = () => setScale(1)
+  const zoomOut = () => {
+    const next = Math.max(MIN_PDF_SCALE, Math.round((effectiveScale() - PDF_SCALE_STEP) * 100) / 100)
+    setFitMode(false)
+    setScale(next)
+  }
+  const zoomIn = () => {
+    const next = Math.min(MAX_PDF_SCALE, Math.round((effectiveScale() + PDF_SCALE_STEP) * 100) / 100)
+    setFitMode(false)
+    setScale(next)
+  }
+  const resetZoom = () => {
+    setFitMode(false)
+    setScale(1)
+  }
+  const fitToWidth = () => {
+    setFitMode(true)
+  }
 
   return (
     <div class={artifactStack}>
@@ -238,7 +284,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
             type="button"
             class={artifactActionOutline}
             aria-label="Zoom out"
-            disabled={scale() <= MIN_PDF_SCALE}
+            disabled={effectiveScale() <= MIN_PDF_SCALE}
             onClick={zoomOut}
           >
             <Icon icon={ZoomOut} size="xs" aria-hidden="true" />
@@ -249,13 +295,22 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
             aria-label="Reset zoom"
             onClick={resetZoom}
           >
-            {`${Math.round(scale() * 100)}%`}
+            {`${Math.round(effectiveScale() * 100)}%`}
+          </button>
+          <button
+            type="button"
+            class={artifactActionOutline}
+            aria-label="Fit to width"
+            aria-pressed={fitMode()}
+            onClick={fitToWidth}
+          >
+            Fit
           </button>
           <button
             type="button"
             class={artifactActionOutline}
             aria-label="Zoom in"
-            disabled={scale() >= MAX_PDF_SCALE}
+            disabled={effectiveScale() >= MAX_PDF_SCALE}
             onClick={zoomIn}
           >
             <Icon icon={ZoomIn} size="xs" aria-hidden="true" />
@@ -269,7 +324,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
         {message => <p role="status">{message()}</p>}
       </Show>
       <Show when={!error()}>
-        <div class={artifactPdfStage}>
+        <div class={artifactPdfStage} ref={setStageEl}>
           <canvas
             ref={setCanvasEl}
             class={artifactPdfCanvas}

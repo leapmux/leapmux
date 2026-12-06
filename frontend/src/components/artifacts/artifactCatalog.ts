@@ -22,8 +22,10 @@ export interface ArtifactCatalogCacheEntry {
 }
 
 const catalogCache = new Map<string, ArtifactCatalogCacheEntry>()
+let cacheEpoch = 0
 
 export function clearArtifactCatalogCache(): void {
+  cacheEpoch += 1
   catalogCache.clear()
 }
 
@@ -63,6 +65,7 @@ export async function fetchArtifactCatalogPage(
   opts: { cursor?: string | undefined, signal?: AbortSignal | undefined } = {},
 ): Promise<ArtifactCatalogCacheEntry> {
   const key = artifactCatalogCacheKey(workerId, q)
+  const epoch = cacheEpoch
   const response = await workerArtifact.listArtifacts(workerId, {
     kinds: q.kinds
       ? [...q.kinds]
@@ -82,7 +85,10 @@ export async function fetchArtifactCatalogPage(
     ? { signal: opts.signal }
     : undefined)
 
-  const prior = opts.cursor
+  // If the cache was cleared while the RPC was in flight (e.g. account switch
+  // or hide/unhide mutation), never merge prior entries or repopulate the cache.
+  const stale = epoch !== cacheEpoch
+  const prior = !stale && opts.cursor
     ? catalogCache.get(key)
     : undefined
   const seen = new Set<string>()
@@ -101,7 +107,8 @@ export async function fetchArtifactCatalogPage(
     items: merged,
     nextCursor: response.nextCursor,
   }
-  catalogCache.set(key, entry)
+  if (!stale)
+    catalogCache.set(key, entry)
   return entry
 }
 

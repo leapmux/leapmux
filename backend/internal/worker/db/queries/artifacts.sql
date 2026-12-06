@@ -21,8 +21,8 @@ WHERE owner_user_id = ? AND id = ?;
 -- name: MarkArtifactFamilyRetainedInLibrary :exec
 UPDATE artifact_families
 SET retained_in_library = 1,
-    source_path = CASE WHEN sqlc.arg(source_path) <> '' THEN sqlc.arg(source_path) ELSE source_path END,
-    working_dir = CASE WHEN sqlc.arg(working_dir) <> '' THEN sqlc.arg(working_dir) ELSE working_dir END
+    source_path = CASE WHEN CAST(sqlc.arg(source_path) AS TEXT) <> '' THEN CAST(sqlc.arg(source_path) AS TEXT) ELSE source_path END,
+    working_dir = CASE WHEN CAST(sqlc.arg(working_dir) AS TEXT) <> '' THEN CAST(sqlc.arg(working_dir) AS TEXT) ELSE working_dir END
 WHERE owner_user_id = sqlc.arg(owner_user_id) AND id = sqlc.arg(id);
 
 -- name: FindArtifactFamilyBySourcePath :one

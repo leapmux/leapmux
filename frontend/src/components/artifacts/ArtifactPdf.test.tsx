@@ -146,6 +146,7 @@ vi.mock('pdfjs-dist', () => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   pdfMockState.getDocumentCalls = []
   pdfMockState.workersCreated = []
   pdfMockState.pdfWorkersCreated = []
@@ -161,6 +162,7 @@ afterEach(() => {
 
 describe('ArtifactPdf', () => {
   it('loads safely with hardened options, copies bytes before transfer, navigates pages, zooms, and cleans up', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(632)
     const callerBytes = new TextEncoder().encode('%PDF-1.7\nhello\n%%EOF\n')
     const snapshot = callerBytes.slice()
 
@@ -198,10 +200,17 @@ describe('ArtifactPdf', () => {
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 3 / 3'))
     expect(nextBtn).toBeDisabled()
 
-    // Zoom controls.
+    // Zoom controls (including Fit to width computing stageWidth / pageBaseWidth = 600 / 400 = 150%).
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    const fitBtn = screen.getByRole('button', { name: 'Fit to width' })
+    expect(fitBtn).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(fitBtn)
+    expect(fitBtn).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('150%'))
+    await waitFor(() => expect(pdfMockState.deferredRenders.at(-1)?.scale).toBeCloseTo(1.5, 2))
     fireEvent.click(screen.getByRole('button', { name: 'Reset zoom' }))
+    expect(fitBtn).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('100%')
     fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('75%')

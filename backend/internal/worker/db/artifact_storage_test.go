@@ -286,6 +286,21 @@ func TestArtifactLibraryQueriesAndRetention(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "fam-agent", foundByPath.ID)
 
+	bySourcePath, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]",
+		SourcePath: "/work/a/spec.md", PageSize: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, bySourcePath, 1)
+	assert.Equal(t, "fam-agent", bySourcePath[0].ArtifactFamily.ID)
+
+	noSourcePath, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]",
+		SourcePath: "/work/a/does-not-exist.md", PageSize: 10,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, noSourcePath)
+
 	// Keyset pagination.
 	page1, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
 		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]", PageSize: 2,

@@ -8,6 +8,7 @@ import {
   ArtifactSummarySchema,
   HideArtifactResponseSchema,
   ListArtifactsResponseSchema,
+  UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { clearArtifactCatalogCache } from './artifactCatalog'
 import { ArtifactsSection } from './ArtifactsSection'
@@ -41,6 +42,7 @@ describe('ArtifactsSection', () => {
       nextCursor: '',
     }))
     const hideSpy = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema, {}))
+    const unhideSpy = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema, {}))
     const notifSpy = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
     const onOpenArtifact = vi.fn()
     const onRevealOrigin = vi.fn()
@@ -69,6 +71,10 @@ describe('ArtifactsSection', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
     await waitFor(() => expect(hideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }, undefined))
     expect(notifSpy).toHaveBeenCalledOnce()
+
+    // Trigger Undo from the toast and verify UnhideArtifact fires.
+    notifSpy.mock.calls[0]![0].destination!.open()
+    await waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }, undefined))
 
     // Switch scope to All.
     fireEvent.click(screen.getByRole('radio', { name: 'All' }))
@@ -122,7 +128,7 @@ describe('ArtifactsSection', () => {
         nextCursor: '',
       }))
       .mockResolvedValue(create(ListArtifactsResponseSchema, {
-        artifacts: [firstItem],
+        artifacts: [],
         nextCursor: '',
       }))
 
@@ -150,7 +156,7 @@ describe('ArtifactsSection', () => {
     await screen.findByRole('button', { name: /^Second Diagram/u })
     expect(listSpy).toHaveBeenCalledWith('worker-1', expect.objectContaining({ cursor: 'cursor-2' }), expect.any(Object))
 
-    // Kind dropdown forwards the selected ArtifactKind.
+    // Kind dropdown forwards the selected ArtifactKind and search forwards query.
     const kindSelect = screen.getByRole('combobox', { name: 'Filter by kind' })
     fireEvent.change(kindSelect, {
       target: {
@@ -161,5 +167,30 @@ describe('ArtifactsSection', () => {
       const last = listSpy.mock.calls.at(-1)?.[1]
       expect(last?.kinds).toEqual([ArtifactKind.SVG])
     })
+
+    const searchBox = screen.getByRole('searchbox', { name: 'Search artifacts' })
+    fireEvent.input(searchBox, {
+      target: {
+        value: 'missing-query',
+      },
+    })
+    await waitFor(() => {
+      const last = listSpy.mock.calls.at(-1)?.[1]
+      expect(last?.query).toBe('missing-query')
+    })
+    await screen.findByText('No matching artifacts.')
+
+    // Clearing filters with an empty list shows the default empty state.
+    fireEvent.change(kindSelect, {
+      target: {
+        value: String(ArtifactKind.UNSPECIFIED),
+      },
+    })
+    fireEvent.input(searchBox, {
+      target: {
+        value: '',
+      },
+    })
+    await screen.findByText('No artifacts yet.')
   })
 })

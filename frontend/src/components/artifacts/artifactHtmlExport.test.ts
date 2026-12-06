@@ -3,6 +3,8 @@ import { create, toBinary, toJsonString } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArtifactKind, ArtifactRepresentation, ArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactChartShape, ArtifactChartSnapshotSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
+import * as markdownWorkerClient from '~/lib/markdownWorkerClient'
 import * as mermaidWorkerClient from '~/lib/mermaidWorkerClient'
 import { _resetSyntaxStyleClassesForTest, recordSyntaxStyle } from '~/lib/syntaxStyleClass'
 import { buildPortableArtifactHtml } from './artifactHtmlExport'
@@ -38,8 +40,33 @@ afterEach(() => {
 })
 
 describe('buildPortableArtifactHtml', () => {
-  it('emits zero-script CSP, dual-theme CSS, escapes metadata, and guards </style', async () => {
-    const tokenClass = recordSyntaxStyle('--hls-light:#24292E;--hls-dark:#E1E4E8')!
+  it('emits zero-script CSP, dual-theme/print CSS, syntax rules, escapes metadata/cells, guards </style, and preserves $ tokens in nested slots', async () => {
+    const tokenClass = recordSyntaxStyle('--hls-light:#24292E;--hls-dark:#E1E4E8;content:"</style>"')!
+    vi.spyOn(markdownWorkerClient, 'renderMarkdownInWorker').mockResolvedValue({
+      document: {
+        kind: 'rich',
+        segments: [
+          {
+            kind: 'html',
+            html: `<p><span class="${tokenClass}">const</span></p><div ${RICH_SLOT_ATTRIBUTE}="s1"></div>`,
+            nestedSlots: {
+              s1: {
+                kind: 'table',
+                sourceHtml: '<table><tbody><tr><td>$1 $&amp; $$ price</td></tr></tbody></table>',
+                artifact: {
+                  kind: 'table',
+                  startByte: 0,
+                  endByte: 10,
+                  source: '| a |\n| - |\n| 1 |',
+                },
+              },
+            },
+          },
+        ],
+      },
+      retryable: false,
+      styles: {},
+    })
     const md = '# Heading\n\n```ts\nconst x = 1\n```\n'
     const body = makeBody(ArtifactKind.MARKDOWN, new TextEncoder().encode(md), {
       title: '<script>alert(1)</script> & </style>',
@@ -49,14 +76,21 @@ describe('buildPortableArtifactHtml', () => {
     const html = await buildPortableArtifactHtml({ body })
     expect(html).toContain(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; script-src 'none';">`)
     expect(html).toContain('@media (prefers-color-scheme: dark)')
+    expect(html).toContain('@media print')
+    expect(html).toContain('--pele-surface-alt:')
+    expect(html).toContain('--pele-font:')
+    expect(html).toContain('color-scheme: light;')
     expect(html).not.toContain('<script>alert(1)</script>')
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
     expect(html).toContain('&lt;b&gt;Unsafe&lt;/b&gt; summary')
+    expect(html).toContain(`.${tokenClass}{`)
+    expect(html).toContain('<\\/style>')
+    // Nested slot literal `$1 $& $$` must not be corrupted by String.prototype.replace.
+    expect(html).toContain('$1 $&amp; $$ price')
     expect(html).toContain('--pele-bg:')
     expect(html).toContain('--chart-series-1:')
     // Only the closing </style> of our stylesheet itself may exist.
     expect(html.match(/<\/style>/giu)).toHaveLength(1)
-    expect(tokenClass).toMatch(/^hl-/)
   })
 
   it('preserves Mermaid semantic CSS custom properties instead of flattening to one theme', async () => {
@@ -102,9 +136,17 @@ describe('buildPortableArtifactHtml', () => {
             {
               id: 'r2',
               cells: [
-                { text: 'Tests' },
+                { text: 'Tests <unit> & e2e' },
                 { text: 'feature' },
                 { number: 5 },
+              ],
+            },
+            {
+              id: 'r3',
+              cells: [
+                { text: 'Build' },
+                { text: 'feature' },
+                { number: 2 },
               ],
             },
           ],
@@ -171,12 +213,15 @@ describe('buildPortableArtifactHtml', () => {
     })
     const view = createArtifactViewState()
     view.setState('filters', artifactViewKey('branch'), filterCellKey('feature'))
+    view.setState('sorts', artifactViewKey('jobs'), { column: 2, direction: 'ascending' })
 
     const body = makeBody(ArtifactKind.REPORT, new TextEncoder().encode(reportJson), { title: 'CI Queue' })
     const html = await buildPortableArtifactHtml({ body, view })
 
     expect(html).toContain('Branch: feature')
-    expect(html).toContain('Tests')
+    expect(html).toContain('<td>Tests &lt;unit&gt; &amp; e2e</td>')
+    expect(html).toContain('<td>Build</td>')
+    expect(html.indexOf('<td>Build</td>')).toBeLessThan(html.indexOf('<td>Tests &lt;unit&gt; &amp; e2e</td>'))
     expect(html).not.toContain('<td>Lint</td>')
     expect(html).toContain('class="export-chart-svg"')
     expect(html).toContain('class="export-graph-svg"')

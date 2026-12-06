@@ -79,6 +79,7 @@ function buildVariantVars(variantIndex: 0 | 1): string {
     ['--pele-bg', palette['--card']!],
     ['--pele-fg', palette['--foreground']!],
     ['--pele-surface', palette['--faint']!],
+    ['--pele-surface-alt', palette['--muted']!],
     ...Object.entries(DIAGRAM_POLARITY_VARS),
     ...Object.entries(diagramVars),
     // Concrete sRGB chart series colors (derived from the theme's palette & ANSI series).
@@ -106,6 +107,9 @@ function buildStylesheet(bodyHtml: string): string {
 ${buildVariantVars(0)}
   --font-sans: ${DESIGN_TOKENS.typography.sansStack};
   --font-mono: ${DESIGN_TOKENS.typography.monoFallbackStack};
+  --pele-font: var(--font-sans);
+  --pele-font-mono: var(--font-mono);
+  --pele-radius: ${DESIGN_TOKENS.radii.medium};
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -314,6 +318,13 @@ details summary {
 }
 ${tokenClassRules}
 @media print {
+  :root {
+    color-scheme: light;
+${buildVariantVars(0)}
+  }
+  [class^="hl-"], [class*=" hl-"] {
+    color: var(--hls-light);
+  }
   body { background: #ffffff; color: #000000; padding: 0; }
   .export-section, .export-slide { break-inside: avoid; }
 }
@@ -361,7 +372,7 @@ async function renderHtmlWithNestedSlots(
   for (const [slotId, slot] of Object.entries(nestedSlots)) {
     const rendered = await renderRichSlot(slot, signal)
     const pattern = new RegExp(`<div\\b[^>]*\\b${RICH_SLOT_ATTRIBUTE}="${slotId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>\\s*</div>`, 'gu')
-    output = output.replace(pattern, rendered)
+    output = output.replace(pattern, () => rendered)
   }
   return output
 }

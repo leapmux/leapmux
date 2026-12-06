@@ -93,11 +93,20 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   // 1. Raster image inline card has PanZoomViewport controls and non-zero bounding box.
   const rasterInline = artifactViewer(page, 'Raster Plot')
   await expect(rasterInline).toBeVisible()
-  await expect(rasterInline.getByRole('button', { name: 'Fit' })).toBeVisible()
-  await expect(rasterInline.getByRole('button', { name: '100%' })).toBeVisible()
   const inlineRasterImg = rasterInline.locator('img').first()
   await expect(inlineRasterImg).toBeVisible()
-  const inlineRasterBox = await rasterInline.boundingBox()
+  const rasterLabel = rasterInline.getByTestId('panzoom-label')
+  await expect(rasterLabel).not.toHaveText('Fit')
+  const rasterInitialFit = (await rasterLabel.textContent())!.trim()
+  await expect(rasterInline.getByRole('button', { name: 'Fit' })).toBeVisible()
+  await expect(rasterInline.getByRole('button', { name: '100%' })).toBeVisible()
+  await rasterInline.getByRole('button', { name: '100%' }).click()
+  await expect(rasterLabel).toHaveText('100%')
+  await rasterInline.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(rasterLabel).toHaveText('125%')
+  await rasterInline.getByRole('button', { name: 'Fit' }).click()
+  await expect(rasterLabel).toHaveText(rasterInitialFit)
+  const inlineRasterBox = await rasterInline.locator('[data-panzoom-stage]').boundingBox()
   expect(inlineRasterBox).not.toBeNull()
   expect(inlineRasterBox!.height).toBeGreaterThan(40)
 
@@ -105,19 +114,37 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   const rasterTab = artifactViewer(page, 'Raster Plot')
   await expect(rasterTab.getByRole('heading', { name: 'Raster Plot', exact: true })).toBeVisible()
   await expect(rasterTab.getByRole('button', { name: 'Fit' })).toBeVisible()
-  const tabRasterBox = await rasterTab.locator('[data-pan-zoom-viewport], img').first().boundingBox()
+  const tabRasterBox = await rasterTab.locator('[data-panzoom-stage]').boundingBox()
   expect(tabRasterBox).not.toBeNull()
   expect(tabRasterBox!.height).toBeGreaterThan(20)
 
-  // Return to agent tab and inspect SVG inline + tab Preview/Source.
+  // Return to agent tab and inspect SVG inline + tab Preview/Source + PanZoomViewport.
   await agentTabs(page).first().click()
   const svgInline = artifactViewer(page, 'System Diagram')
   await svgInline.scrollIntoViewIfNeeded()
   await expect(svgInline.locator('img[src^="blob:"]')).toBeVisible()
+  const svgLabel = svgInline.getByTestId('panzoom-label')
+  await expect(svgLabel).not.toHaveText('Fit')
+  const svgInitialFit = (await svgLabel.textContent())!.trim()
+  await expect(svgInline.getByRole('button', { name: 'Fit' })).toBeVisible()
+  await expect(svgInline.getByRole('button', { name: '100%' })).toBeVisible()
+  const inlineSvgBox = await svgInline.locator('[data-panzoom-stage]').boundingBox()
+  expect(inlineSvgBox).not.toBeNull()
+  expect(inlineSvgBox!.height).toBeGreaterThan(40)
+  await svgInline.getByRole('button', { name: '100%' }).click()
+  await expect(svgLabel).toHaveText('100%')
+  await svgInline.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(svgLabel).toHaveText('125%')
+  await svgInline.getByRole('button', { name: 'Fit' }).click()
+  await expect(svgLabel).toHaveText(svgInitialFit)
   await svgInline.getByRole('button', { name: 'Open in tab' }).click()
   const svgTab = artifactViewer(page, 'System Diagram')
   await expect(svgTab.getByRole('heading', { name: 'System Diagram', exact: true })).toBeVisible()
   await expect(svgTab.locator('img[src^="blob:"]')).toBeVisible()
+  await expect(svgTab.getByRole('button', { name: 'Fit' })).toBeVisible()
+  const tabSvgBox = await svgTab.locator('[data-panzoom-stage]').boundingBox()
+  expect(tabSvgBox).not.toBeNull()
+  expect(tabSvgBox!.height).toBeGreaterThan(20)
   await svgTab.getByRole('radio', { name: 'Source' }).click()
   await expect(svgTab.locator('pre')).toContainText('System Diagram')
 
@@ -140,11 +167,12 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, and Undo re
     {
       toolCalls: [
         bashToolCall(AgentProvider.CLAUDE_CODE, 'pub-svg', `${executable} artifact publish diagram.svg --title "Sidebar Diagram"`),
+        bashToolCall(AgentProvider.CLAUDE_CODE, 'pub-md', `${executable} artifact publish notes.md --title "Sidebar Notes"`),
       ],
     },
-    { text: 'Published Sidebar Diagram.' },
+    { text: 'Published Sidebar Diagram and Sidebar Notes.' },
   )
-  await sendMessage(page, modelScript.prompt('Publish the sidebar diagram.'))
+  await sendMessage(page, modelScript.prompt('Publish the sidebar diagram and notes.'))
   await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= step + 2)
   await modelScript.waitForSteps(step + 2)
   await waitForAgentIdle(page)
@@ -155,11 +183,20 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, and Undo re
   const sidebarSection = page.getByTestId('artifacts-sidebar-section')
   await expect(sidebarSection).toBeVisible()
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toBeVisible()
+  await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toBeVisible()
 
-  // Search filters the sidebar section.
-  await sidebarSection.getByRole('searchbox', { name: 'Search artifacts' }).fill('Sidebar')
+  // Search and kind filter narrow the sidebar section.
+  await sidebarSection.getByRole('searchbox', { name: 'Search artifacts' }).fill('Diagram')
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toBeVisible()
+  await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toHaveCount(0)
   await sidebarSection.getByRole('searchbox', { name: 'Search artifacts' }).fill('')
+  await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toBeVisible()
+
+  await sidebarSection.getByRole('combobox', { name: 'Filter by kind' }).selectOption({ label: 'SVG' })
+  await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toBeVisible()
+  await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toHaveCount(0)
+  await sidebarSection.getByRole('combobox', { name: 'Filter by kind' }).selectOption({ label: 'All kinds' })
+  await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toBeVisible()
 
   // Expand to tab opens ArtifactsLibraryTabView.
   await page.getByTestId('sidebar-artifacts-expand').click()

@@ -450,14 +450,23 @@ func TestArtifactCLIErgonomicPublishReviseGet(t *testing.T) {
 	assert.NotEmpty(t, publishReqs[0].GetRequestId())
 	assert.Equal(t, svgPath, publishReqs[0].GetSourcePath())
 	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, publishReqs[1].GetKind())
+	assert.NotEmpty(t, publishReqs[1].GetRequestId())
+	assert.Equal(t, pdfPath, publishReqs[1].GetSourcePath())
 	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, publishReqs[2].GetKind())
+	assert.NotEmpty(t, publishReqs[2].GetRequestId())
+	assert.Equal(t, mdPath, publishReqs[2].GetSourcePath())
+	assert.NotEmpty(t, publishReqs[3].GetRequestId())
+	assert.Equal(t, mdPath, publishReqs[3].GetSourcePath())
 	assert.Equal(t, "rev-head", publishReqs[3].GetBase().GetRef().GetRevisionId())
 	assert.True(t, publishReqs[3].GetBase().GetSource().GetLibrary())
 	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, publishReqs[3].GetKind())
 
 	require.Len(t, listRevReqs, 2)
-	assert.True(t, listRevReqs[0].GetAddress().GetSource().GetLibrary())
-	assert.Equal(t, uint32(1), listRevReqs[0].GetLimit())
+	for i, req := range listRevReqs {
+		assert.Equal(t, "art-1", req.GetAddress().GetRef().GetArtifactId(), "listRevReqs[%d] artifact_id", i)
+		assert.True(t, req.GetAddress().GetSource().GetLibrary(), "listRevReqs[%d] library source", i)
+		assert.Equal(t, uint32(1), req.GetLimit(), "listRevReqs[%d] limit", i)
+	}
 
 	require.Len(t, getReqs, 1)
 	assert.Equal(t, "rev-head", getReqs[0].GetAddress().GetRef().GetRevisionId())
@@ -466,7 +475,7 @@ func TestArtifactCLIErgonomicPublishReviseGet(t *testing.T) {
 
 func TestArtifactCLIListAndHide(t *testing.T) {
 	var mu sync.Mutex
-	var lastList *leapmuxv1.ListArtifactsRequest
+	var listReqs []*leapmuxv1.ListArtifactsRequest
 	var hiddenID, unhiddenID string
 
 	startRPCIPC(t, &rpcHub{}, funcDispatcher(func(_ context.Context, _ channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
@@ -475,7 +484,7 @@ func TestArtifactCLIListAndHide(t *testing.T) {
 			req := new(leapmuxv1.ListArtifactsRequest)
 			require.NoError(t, proto.Unmarshal(incoming.GetPayload(), req))
 			mu.Lock()
-			lastList = req
+			listReqs = append(listReqs, req)
 			mu.Unlock()
 			writeProtoResponse(writer, &leapmuxv1.ListArtifactsResponse{
 				Artifacts: []*leapmuxv1.ArtifactSummary{{
@@ -531,7 +540,16 @@ func TestArtifactCLIListAndHide(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	require.NotNil(t, lastList)
+	require.Len(t, listReqs, 2)
+	assert.Equal(t, []leapmuxv1.ArtifactKind{
+		leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+		leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG,
+	}, listReqs[0].GetKinds())
+	assert.Equal(t, "arch", listReqs[0].GetQuery())
+	assert.True(t, listReqs[0].GetIncludeHidden())
+	assert.Empty(t, listReqs[1].GetKinds())
+	assert.Empty(t, listReqs[1].GetQuery())
+	assert.False(t, listReqs[1].GetIncludeHidden())
 	assert.Equal(t, "art-9", hiddenID)
 	assert.Equal(t, "art-9", unhiddenID)
 }

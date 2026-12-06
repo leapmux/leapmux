@@ -113,11 +113,37 @@ func TestArtifactLibraryDirectSourcePathAndSecurity(t *testing.T) {
 	require.Len(t, deniedForeign.errors, 1)
 	assert.EqualValues(t, codes.PermissionDenied, deniedForeign.errors[0].code)
 
-	// Local-control agent sending empty source + source_path is rejected without reading disk.
+	// Local-control agent and terminal sending empty source + source_path are rejected without reading disk.
 	deniedLocalDisk := callArtifactRPC(t, dispatcher, agentCaller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 		&leapmuxv1.PublishArtifactRequest{RequestId: "local-disk", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, SourcePath: mdPath}, nil)
 	require.Len(t, deniedLocalDisk.errors, 1)
 	assert.EqualValues(t, codes.InvalidArgument, deniedLocalDisk.errors[0].code)
+
+	seedArtifactTerminal(t, svc, "term-disk", dir)
+	termDisk := terminalArtifactCaller(t, svc, "term-disk", "term-disk-launch")
+	deniedTermDisk := callArtifactRPC(t, dispatcher, termDisk, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{RequestId: "term-local-disk", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, SourcePath: mdPath}, nil)
+	require.Len(t, deniedTermDisk.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, deniedTermDisk.errors[0].code)
+
+	// Direct-user source_path idempotent retry and digest conflict on changed file bytes or path.
+	var mdRetry leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{RequestId: "direct-md-1", SourcePath: mdPath, WorkingDir: dir}, &mdRetry)
+	assert.True(t, proto.Equal(&mdView, &mdRetry))
+
+	require.NoError(t, os.WriteFile(mdPath, []byte(largeMD+"\nupdated\n"), 0o600))
+	bytesConflict := callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{RequestId: "direct-md-1", SourcePath: mdPath, WorkingDir: dir}, nil)
+	require.Len(t, bytesConflict.errors, 1)
+	assert.EqualValues(t, codes.AlreadyExists, bytesConflict.errors[0].code)
+
+	otherPath := filepath.Join(dir, "other.md")
+	require.NoError(t, os.WriteFile(otherPath, []byte(largeMD), 0o600))
+	pathConflict := callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{RequestId: "direct-md-1", SourcePath: otherPath, WorkingDir: dir}, nil)
+	require.Len(t, pathConflict.errors, 1)
+	assert.EqualValues(t, codes.AlreadyExists, pathConflict.errors[0].code)
 
 	// Relative path, traversal, directory, missing file, unreadable file, oversize file, and FIFO fail cleanly.
 	oversizePath := filepath.Join(dir, "oversize.bin")
@@ -369,7 +395,34 @@ func TestArtifactLibraryMultiAgentTerminalScopeAndArchiveBoundaries(t *testing.T
 	require.Len(t, deniedCallerArchived.errors, 1)
 	assert.EqualValues(t, codes.PermissionDenied, deniedCallerArchived.errors[0].code)
 
-	// Invalid SourceTabType (TAB_TYPE_FILE / TAB_TYPE_ARTIFACTS) and mismatched launch IDs are denied.
+	// Invalid SourceTabType (TAB_TYPE_FILE / TAB_TYPE_ARTIFACTS), closed/archived terminals, and mismatched launch IDs are denied.
+	termDir := t.TempDir()
+	seedArtifactTerminal(t, svc, "term-closed", termDir)
+	termClosed := terminalArtifactCaller(t, svc, "term-closed", "term-closed-launch")
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE terminals SET closed_at = datetime('now') WHERE id = 'term-closed'")
+	require.NoError(t, err)
+	deniedClosedTerm := callArtifactRPC(t, dispatcher, termClosed, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{RequestId: "closed-term-pub", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Source: []byte("# Closed")}, nil)
+	require.Len(t, deniedClosedTerm.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, deniedClosedTerm.errors[0].code)
+
+	seedArtifactTerminal(t, svc, "term-archived", termDir)
+	termArchived := terminalArtifactCaller(t, svc, "term-archived", "term-archived-launch")
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE terminals SET workspace_archived = 1 WHERE id = 'term-archived'")
+	require.NoError(t, err)
+	deniedArchivedTerm := callArtifactRPC(t, dispatcher, termArchived, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{RequestId: "archived-term-pub", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Source: []byte("# Archived")}, nil)
+	require.Len(t, deniedArchivedTerm.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, deniedArchivedTerm.errors[0].code)
+
+	seedArtifactTerminal(t, svc, "term-mismatch", termDir)
+	termMismatch := terminalArtifactCaller(t, svc, "term-mismatch", "term-real-launch")
+	termMismatch.ControlLaunchID = "term-wrong-launch"
+	deniedMismatchTerm := callArtifactRPC(t, dispatcher, termMismatch, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{RequestId: "mismatch-term-pub", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Source: []byte("# Mismatch")}, nil)
+	require.Len(t, deniedMismatchTerm.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, deniedMismatchTerm.errors[0].code)
+
 	for _, badType := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS} {
 		bad := agent1
 		bad.SourceTabType = badType
@@ -468,6 +521,21 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 	// RegisterTabPayload accepts ArtifactSource_Library and maps missing revision to NotFound.
 	pin := pinArtifactForTest(t, svc, dispatcher, direct, "lib-viewer-tab", testArtifactAddress(&libView))
 	assert.Equal(t, []byte("a,b\n1,2\n"), readArtifactTestSource(t, dispatcher, direct, pin).GetChunk())
+
+	// Message-backed artifact hidden from library remains readable via its original message_id source.
+	var msgView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, agentCaller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "msg-hide-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+			Title: "Hidden Message Doc", Source: []byte("# Still readable"),
+		}, &msgView)
+	msgArtID := msgView.GetRevision().GetRef().GetArtifactId()
+	expectEventID(msgArtID)
+	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
+		&leapmuxv1.HideArtifactRequest{ArtifactId: msgArtID}, &leapmuxv1.HideArtifactResponse{})
+	expectEventID(msgArtID)
+	require.NotEmpty(t, msgView.GetSource().GetMessageId())
+	assert.Equal(t, []byte("# Still readable"), readArtifactTestSource(t, dispatcher, direct, testArtifactAddress(&msgView)).GetChunk())
 
 	missingPin := callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
 		artifactViewerTestRequest("missing-lib-tab", &leapmuxv1.ArtifactAddress{

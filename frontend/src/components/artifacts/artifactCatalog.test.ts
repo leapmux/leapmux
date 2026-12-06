@@ -56,6 +56,35 @@ describe('artifactCatalog', () => {
     // Switching accounts must drop cached artifacts and cursors immediately.
     setStorageAccountForTests('account-b')
     expect(peekArtifactCatalogCache('worker-1', { limit: 50 })).toBeUndefined()
+
+    // An in-flight fetch started before an account switch must NOT repopulate the cache after switching.
+    let resolveInFlight!: (value: ReturnType<typeof create<typeof ListArtifactsResponseSchema>>) => void
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementationOnce(() => new Promise((resolve) => {
+      resolveInFlight = resolve
+    }))
+    const pending = fetchArtifactCatalogPage('worker-1', { limit: 50 })
+    setStorageAccountForTests('account-c')
+    resolveInFlight(create(ListArtifactsResponseSchema, {
+      artifacts: [
+        {
+          latest: {
+            revision: {
+              ref: { artifactId: 'a-stale', revisionId: 'r-stale' },
+              title: 'Stale Account B Spec',
+              kind: ArtifactKind.MARKDOWN,
+              ordinal: 1n,
+            },
+            source: {
+              reference: { case: 'library', value: true },
+            },
+          },
+          revisionCount: 1n,
+        },
+      ],
+      nextCursor: 'cursor-stale',
+    }))
+    await pending
+    expect(peekArtifactCatalogCache('worker-1', { limit: 50 })).toBeUndefined()
   })
 
   it('hides artifacts, notifies wildcard history listeners, and supports Undo restore', async () => {
