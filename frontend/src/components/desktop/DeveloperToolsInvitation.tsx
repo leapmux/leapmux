@@ -1,5 +1,9 @@
+import Terminal from 'lucide-solid/icons/terminal'
+import X from 'lucide-solid/icons/x'
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { platformBridge } from '~/api/platformBridge'
+import { Icon } from '~/components/common/Icon'
+import { IconButton } from '~/components/common/IconButton'
 import { openPreferences } from '~/components/shell/UserMenuState'
 import { setupSession } from '~/lib/developerToolsReceipts'
 import { createLogger } from '~/lib/logger'
@@ -50,19 +54,28 @@ export function DeveloperToolsInvitation(props: { ready: boolean }) {
   return (
     <Show when={props.ready && show()}>
       <aside class={styles.banner} aria-label="Developer tools invitation">
-        <strong>Set up developer tools</strong>
-        <span>Choose command-line tools, shell completion, and Agent Skills for your machines.</span>
-        <button
-          type="button"
-          class="outline"
-          onClick={() => {
-            dismiss()
-            openPreferences('developer-tools')
-          }}
-        >
-          Review
-        </button>
-        <button type="button" class="ghost" onClick={dismiss}>Dismiss</button>
+        <div class={styles.content}>
+          <Icon icon={Terminal} size="xs" class={styles.icon} />
+          <span class={styles.copy}>Set up leapmux / lmx CLI, shell completion, and Agent Skills.</span>
+          <button
+            type="button"
+            class={styles.setupButton}
+            onClick={() => {
+              dismiss()
+              openPreferences('developer-tools')
+            }}
+          >
+            Set up…
+          </button>
+        </div>
+        <IconButton
+          icon={X}
+          size="sm"
+          class={styles.dismissButton}
+          title="Dismiss"
+          aria-label="Dismiss"
+          onClick={dismiss}
+        />
       </aside>
     </Show>
   )

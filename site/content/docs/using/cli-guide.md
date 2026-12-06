@@ -62,16 +62,16 @@ Desktop also offers setup from the workspace invitation and app menu. If you dis
 
 {{< screenshot src="preferences-developer-tools" alt="Developer tools with a Linux Worker and a Windows Worker selected" caption="Select the machines you want to configure together." >}}
 
-1. Select one or more destinations and choose **Review setup**.
-2. Choose the tools and directories to install. **All detected shells** toggles the eligible shell choices. **Installed on 2 of 3 machines** means Setup found that shell on two machines. The review shows which machines can install its completion.
+1. Choose a machine from the machine selector, or choose **Select multiple machines…** to configure several machines together.
+2. Choose **Review recommended setup…** to preview the default tools, or toggle CLI directories, detected shells, and Agent Skills directly in place. **Select all** toggles all eligible shells, directories, or skills in a section.
 3. Choose whether to update each shell’s startup file. Setup selects eligible edits by default the first time and remembers a previous opt-out. For example, clear **Update zsh startup file** to install only the zsh script, or expand **zsh startup profiles** to choose individual files. Fish loads its script from its completion directory.
-4. Choose **Review changes**. Check the account, paths, and proposed edits for each destination. Use **Edit selection** to change a choice. Choose **Apply selected** when the review matches what you want. If it contains only a manual system-directory change, choose **Save manual step** instead.
+4. Choose **Review & Apply…** in the pending-changes bar. Check the account, paths, and proposed edits for each machine in the **Review changes** dialog. Use **Edit selection** to change a choice. Choose **Apply changes** when the review matches what you want. If it contains only a manual system-directory change, choose **Save manual step** instead.
 
 **Mixed** means the current choices differ across the selected machines or eligible profiles. This can happen because of different defaults or a choice someone previously saved. Leave the checkbox untouched to preserve each choice. Two machines can both have startup updates enabled and use different paths.
 
 {{< screenshot src="developer-tools-review" alt="Linux zsh startup edit and Windows CLI install paths, with the PowerShell profile still awaiting confirmation" caption="Each machine resolves its own paths. An unresolved PowerShell profile can wait while the other changes proceed." >}}
 
-In the results, **Verify both commands** checks completion for `leapmux` and `lmx` in fresh shell sessions on that machine. For a manual step, run the displayed command on the indicated machine. If you created a system directory, choose **Refresh status**, then review the command installation again. If you created the reviewed link, choose **Check manual link** when offered.
+In the results dialog, **Verify** checks completion for `leapmux` and `lmx` in fresh shell sessions on that machine. For a manual step, run the displayed command on the indicated machine. If you created a system directory, choose **Refresh status**, then review the command installation again. If you created the reviewed link, choose **Check manual link** when offered.
 
 If Setup cannot identify the startup file, open the intended shell on that machine. For example, run this in the PowerShell host you use:
 
@@ -109,9 +109,9 @@ Apply and Resume wait while the Worker stays connected. Canceling ends your wait
 
 ### Repair or recover a setup
 
-Select a single machine in **Current status** to see its file-specific actions. **Review local file** shows the proposed change. **Keep my copy** preserves the local edit. If you approve a replacement, Apply backs up the original and reports its path. To remove completion, select one machine, expand **Shell completion**, and choose **Review uninstall**.
+Select a single machine to see its file-specific actions. **Resolve conflict…** shows the proposed change. **Keep my copy** preserves the local edit. If you approve a replacement, Apply backs up the original and reports its path. To remove completion or skills, choose **Uninstall completions…** or **Uninstall skills…** under **Maintenance & preferences**.
 
-Use **Earlier results** to reopen an operation. In the CLI, `setup history` lists local operations by default. For a Worker, use its Hub and Worker selector:
+Use **History** to reopen an operation. In the CLI, `setup history` lists local operations by default. For a Worker, use its Hub and Worker selector:
 
 ```sh
 leapmux setup history --hub https://hub.example.com --worker name:build-box
@@ -120,7 +120,7 @@ leapmux setup result <operation-id> --hub https://hub.example.com --worker name:
 
 Use the operation ID for the affected destination. Use `setup resume` when the receipt offers to continue interrupted, approved work. If the connection dropped before the originating CLI learned whether the Worker started, reconnect and use `setup retire` from that CLI. It recovers the existing receipt or prevents the unstarted request from running. Start a fresh review when the destination requests one.
 
-On Windows, Setup updates an existing writable file in place to preserve its access and audit rules. A power loss can leave partial contents until the next LeapMux start. Setup checks the file and verified backup before finishing the write or restoring the original. If it finds an intervening edit or a different file, it keeps that file and reports the conflict in **Earlier results**.
+On Windows, Setup updates an existing writable file in place to preserve its access and audit rules. A power loss can leave partial contents until the next LeapMux start. Setup checks the file and verified backup before finishing the write or restoring the original. If it finds an intervening edit or a different file, it keeps that file and reports the conflict in **History**.
 
 ## Selecting targets
 

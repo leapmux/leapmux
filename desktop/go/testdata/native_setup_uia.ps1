@@ -1,4 +1,4 @@
-# Windows PowerShell provides the .NET Framework UI Automation client.
+﻿# Windows PowerShell provides the .NET Framework UI Automation client.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
 function Get-SetupWindow($App) {
@@ -138,15 +138,15 @@ function Find-AppliedSkill($Root, [string]$SkillPath) {
         $kind = $node.Current.ControlType
         if ($kind -eq [Windows.Automation.ControlType]::Document -or $kind -eq [Windows.Automation.ControlType]::Window) { break }
         if ($node.Current.LocalizedControlType -ceq 'article') {
-            return Find-SetupControl $node 'applied'
+            return Find-SetupControl $node 'Applied'
         }
         # In a result item the outcome precedes its paths. Check the sibling
         # or its single text child when the provider exposes a layout group.
         $previous = $walker.GetPreviousSibling($node)
         if ($null -ne $previous) {
-            if ($previous.Current.Name -ceq 'applied') { return $node }
+            if ($previous.Current.Name -ceq 'Applied') { return $node }
             $text = $walker.GetFirstChild($previous)
-            if ($null -ne $text -and $text.Current.Name -ceq 'applied' -and $null -eq $walker.GetNextSibling($text)) { return $node }
+            if ($null -ne $text -and $text.Current.Name -ceq 'Applied' -and $null -eq $walker.GetNextSibling($text)) { return $node }
         }
         $node = $walker.GetParent($node)
     }
@@ -166,13 +166,12 @@ function Invoke-PackagedSkillSetup($App, [string]$SkillPath, $Choices) {
     }
     Invoke-SetupControl $App 'Menu' -Expand
     Invoke-SetupControl $App 'Developer tools...' 'MenuItem'
-    Invoke-SetupControl $App 'Review setup'
     foreach ($choice in $Choices) { Set-SetupChoice $App $choice.label $choice.selected }
-    Invoke-SetupControl $App 'Review changes'
+    Invoke-SetupControl $App 'Review & Apply…'
     $null = Wait-SetupUI $App "the reviewed path $SkillPath" { param($root) Find-SetupControl $root $SkillPath }
     if (Test-Path -LiteralPath $SkillPath) { throw "Preview already created $SkillPath." }
-    Invoke-SetupControl $App 'Apply selected'
-    $null = Wait-SetupUI $App 'Results by destination' { param($root) Find-SetupControl $root 'Results by destination' }
+    Invoke-SetupControl $App 'Apply changes'
+    $null = Wait-SetupUI $App 'Setup results' { param($root) Find-SetupControl $root 'Setup results' }
     $null = Wait-SetupUI $App "the applied outcome for $SkillPath" { param($root) Find-AppliedSkill $root $SkillPath }
     if (!(Test-Path -LiteralPath $SkillPath -PathType Leaf) -or
         (Get-Content -LiteralPath $SkillPath -Raw -Encoding UTF8) -notmatch '(?m)^name:\s*leapmux-review\s*$') {

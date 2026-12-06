@@ -116,4 +116,38 @@ describe('RepairDialog', () => {
     fireEvent.click(replace)
     expect(decide).toHaveBeenCalledExactlyOnceWith(SetupEditDecision.BACK_UP_AND_REPLACE)
   })
+
+  it('shows an error alert, keeps Back up and replace disabled, and keeps Keep my copy enabled when comparison fails', async () => {
+    const decide = vi.fn()
+    const host = setupHost('one')
+    const r = create(SetupResourceSchema, {
+      id: 'res',
+      revision: 'r1',
+      path: '/home/dev/nu.config',
+      key: {
+        option: { case: 'completion', value: 4 },
+      },
+    })
+    preview.mockRejectedValueOnce(new Error('Comparison unavailable'))
+    render(() => (
+      <RepairDialog
+        destination={{
+          route: 'one',
+          inventory: host,
+          online: true,
+          workerId: 'one',
+          label: 'Developer',
+        }}
+        resource={r}
+        onClose={vi.fn()}
+        decide={decide}
+      />
+    ))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Comparison unavailable')
+    expect(screen.getByRole('button', { name: 'Back up and replace…' })).toBeDisabled()
+    const keep = screen.getByRole('button', { name: 'Keep my copy' })
+    expect(keep).toBeEnabled()
+    fireEvent.click(keep)
+    expect(decide).toHaveBeenCalledExactlyOnceWith(SetupEditDecision.KEEP)
+  })
 })

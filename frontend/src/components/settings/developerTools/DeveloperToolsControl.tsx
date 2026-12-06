@@ -1,15 +1,15 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { DestinationHistory, MemberResult } from './setupHistory'
+import type { BackupComparison } from './SetupResults'
 import type { ReviewedDestination } from './SetupReview'
 import type { Overrides } from './sharedChoices'
 import type { SetupDestination } from '~/api/developerTools'
 import type { InspectSetupResponse, SetupIntent, SetupPredecessor, SetupReceipt, SetupRepair, SetupResource, SetupResultItem } from '~/generated/proto/leapmux/v1/setup_pb'
 import type { SetupBatch, SetupMember } from '~/lib/developerToolsReceipts'
 import { create } from '@bufbuild/protobuf'
-import { batch, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { batch, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { checkedReceipt, inspectDestinations, reviewedRequest, setupClient, setupPickerRoutes, visitSetupDestinations } from '~/api/developerTools'
-import { actionsFooter } from '~/components/common/actionsFooter.css'
-import { ConfirmButton } from '~/components/common/ConfirmButton'
+import { Alert } from '~/components/common/Alert'
 import { useAuth } from '~/context/AuthContext'
 import { SetupAction, SetupEditDecision, SetupIntentSchema, SetupMode, SetupPredecessorSchema, SetupRecovery, SetupRepairSchema, SetupRunState, SetupSuggestion, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 import { ChannelError } from '~/lib/channelError'
@@ -19,19 +19,19 @@ import { randomUUID } from '~/lib/idGenerator'
 import { DestinationPicker } from './DestinationPicker'
 import * as styles from './DeveloperTools.css'
 import { RepairDialog } from './RepairDialog'
-import { SetupChoices } from './SetupChoices'
+import { SetupActionDialog } from './SetupActionDialog'
 import { admissionConfirmed, discoverHistory, hasFinished, matchingDestination, memberFor, readMember, readOperation, settledVerification, verificationReceipt } from './setupHistory'
-import { SetupResults } from './SetupResults'
-import { SetupReview } from './SetupReview'
+import { SetupHistoryDialog } from './SetupHistoryDialog'
 import { SetupStatus } from './SetupStatus'
-import { initialTask, projectChoices, selectedResourceRevisions } from './sharedChoices'
+import { initialTask, projectChoices, projectDirectEdit, selectedDirectResourceRevisions, selectedResourceRevisions } from './sharedChoices'
 
 type ReturnView = 'status' | 'results'
-type View = ReturnView | 'choices' | 'review' | 'history'
+interface ModalState { kind: 'uninstall' | 'review' | 'results' | 'history' }
+
 interface ReviewReturn {
   view: ReturnView
   selection: string[]
-  trigger: HTMLButtonElement
+  trigger: HTMLElement
 }
 interface ReviewScope {
   route: string
@@ -43,6 +43,13 @@ interface ScopedDecisions {
   repairs: SetupRepair[]
   predecessors: SetupPredecessor[]
   protectedFiles?: ReadonlyMap<string, string> | undefined
+}
+interface DirectReviewDraft {
+  kind: 'direct'
+  returnTo: ReviewReturn
+  selection: string[]
+  overrides: Overrides
+  decisions?: ScopedDecisions | undefined
 }
 interface EditableReviewDraft {
   kind: 'editable'
@@ -62,17 +69,20 @@ interface ExactReviewDraft {
   returnTo: ReviewReturn
   reviewed: ReviewedIntent
 }
-type ReviewDraft = EditableReviewDraft | ExactReviewDraft
+type ReviewDraft = DirectReviewDraft | EditableReviewDraft | ExactReviewDraft
+
 interface RepairReview {
   draft: ReviewDraft
   reviewed: ReviewedIntent
   resource: SetupResource
-  trigger: HTMLButtonElement
+  trigger: HTMLElement
 }
+
 function reviewScope(destination: SetupDestination): ReviewScope {
   const { destinationId, recoveryScopeId } = destination.inventory!
   return { route: destination.route, destinationId, recoveryScopeId }
 }
+
 function matchesReviewScope(destination: SetupDestination, scope: ReviewScope) {
   return destination.route === scope.route
     && destination.inventory?.destinationId === scope.destinationId
@@ -87,10 +97,26 @@ function keepOnly(decisions: ScopedDecisions): ScopedDecisions {
   }
 }
 
-function retainDecisions(decisions: ScopedDecisions, host: InspectSetupResponse, overrides: Overrides, singleDestination: boolean): ScopedDecisions {
+function guardDecisionsForSelection(decisions: ScopedDecisions | undefined, ids: string[]): ScopedDecisions | undefined {
+  if (!decisions)
+    return undefined
+  if (!ids.includes(decisions.scope.route))
+    return undefined
+  if (ids.length !== 1)
+    return keepOnly(decisions)
+  return decisions
+}
+
+function retainDecisions(
+  decisions: ScopedDecisions,
+  host: InspectSetupResponse,
+  overrides: Overrides,
+  singleDestination: boolean,
+  filesFor: (host: InspectSetupResponse, overrides: Overrides) => Map<string, string> = selectedResourceRevisions,
+): ScopedDecisions {
   if (!decisions.repairs.length)
     return decisions
-  const files = selectedResourceRevisions(host, overrides)
+  const files = filesFor(host, overrides)
   const approved = decisions.protectedFiles
   const stillApproved = singleDestination && approved?.size === files.size && [...files].every(([id, revision]) => approved?.get(id) === revision)
   return {
@@ -101,25 +127,68 @@ function retainDecisions(decisions: ScopedDecisions, host: InspectSetupResponse,
   }
 }
 
+function markConfirmed(batches: SetupBatch[], batchId: string, member: SetupMember, operationId: string): SetupBatch[] {
+  return batches.map((b) => {
+    if (b.batchId !== batchId)
+      return b
+    return {
+      ...b,
+      destinations: b.destinations.map((m) => {
+        if (m.destinationId !== member.destinationId
+          || m.workerId !== member.workerId
+          || m.operationId !== member.operationId
+          || m.recoveryScopeId !== member.recoveryScopeId) {
+          return m
+        }
+        const confirmed = m.confirmedOperationIds ?? []
+        if (confirmed.includes(operationId))
+          return m
+        return {
+          ...m,
+          confirmedOperationIds: [...confirmed, operationId],
+        }
+      }),
+    }
+  })
+}
+
+function isUninstallMode(mode: SetupMode | undefined): boolean {
+  return mode === SetupMode.UNINSTALL_COMPLETION || mode === SetupMode.UNINSTALL_SKILLS
+}
+
 export function DeveloperToolsControl() {
   const auth = useAuth()
   return <Show keyed when={auth.workerTrustScope()}>{scope => scope.userId && !scope.signal.aborted && <DeveloperToolsSession />}</Show>
 }
 
 function DeveloperToolsSession() {
-  const [view, setView] = createSignal<View>('status')
+  const [modal, setModal] = createSignal<ModalState>()
   const [destinations, setDestinations] = createSignal<SetupDestination[]>([])
   const [selection, setSelection] = createSignal<string[]>([])
+  const [directOverrides, setDirectOverrides] = createSignal<Overrides>({})
+  const [directDecisions, setDirectDecisions] = createSignal<ScopedDecisions>()
   const [draft, setDraft] = createSignal<ReviewDraft>()
   const [openTool, setOpenTool] = createSignal<SetupTool>()
   const [review, setReview] = createSignal<ReviewedDestination[]>([])
   const [results, setResults] = createSignal<MemberResult[]>([])
   const [history, setHistory] = createSignal<SetupBatch[]>([])
   const [unGrouped, setUngrouped] = createSignal<DestinationHistory[]>([])
+  const [invalidHistory, setInvalidHistory] = createSignal<string[]>([])
+  const [listingError, setListingError] = createSignal<string>()
+  const [discovering, setDiscovering] = createSignal(false)
+  const [historyError, setHistoryError] = createSignal('')
+  const [error, setError] = createSignal('')
+  const [busy, setBusy] = createSignal(false)
+  const [suggestionsBusy, setSuggestionsBusy] = createSignal(false)
+  const [dialog, setDialog] = createSignal<RepairReview>()
+  const [comparison, setComparison] = createSignal<BackupComparison>()
+  const [parentBatch, setParentBatch] = createSignal<SetupMember[]>([])
+  const [skipped, setSkipped] = createSignal<ReviewedDestination[]>([])
+
   const historyRows = createMemo(() => {
     const byRoute = new Map(unGrouped().map(h => [h.destination.route, h]))
-    return history().map((batch) => {
-      const destinations = batch.destinations.map((member) => {
+    return history().map((b) => {
+      const machines = b.destinations.map((member) => {
         const d = byRoute.get(member.workerId ?? 'desktop')
         const sameHost = d?.destination.inventory?.destinationId === member.destinationId
         return {
@@ -129,43 +198,72 @@ function DeveloperToolsSession() {
             : undefined,
         }
       })
-      const created = destinations.reduce((last, d) => {
+      const created = machines.reduce((last, d) => {
         const timestamp = new Date(Number(d.summary?.createdUnixMillis ?? 0)).getTime()
         return Number.isFinite(timestamp)
           ? Math.max(last, timestamp)
           : last
       }, 0)
-      return { batch, destinations, created }
+      return { batch: b, destinations: machines, created }
     }).sort((a, b) => b.created - a.created)
   })
-  const [invalidHistory, setInvalidHistory] = createSignal<string[]>([])
-  const [listingError, setListingError] = createSignal<string>()
-  const [discovering, setDiscovering] = createSignal(false)
-  const [historyError, setHistoryError] = createSignal('')
-  const [error, setError] = createSignal('')
-  const [busy, setBusy] = createSignal(false)
-  const [dialog, setDialog] = createSignal<RepairReview>()
-  const [comparison, setComparison] = createSignal<string>()
-  const [parentBatch, setParentBatch] = createSignal<SetupMember[]>([])
+
   const selectedRoutes = () => {
     const current = draft()
-    return current?.kind === 'editable'
-      ? current.selection
-      : selection()
+    const m = modal()
+    if (current?.kind === 'editable' && (m?.kind === 'uninstall' || m?.kind === 'review'))
+      return current.selection
+    return selection()
   }
   const active = createMemo(() => destinations().filter(d => selectedRoutes().includes(d.route)))
-  const inventories = createMemo(() => active().flatMap(d => d.inventory && !d.error
+  const inventories = createMemo(() => active().flatMap(d => (d.inventory && !d.error
     ? [d.inventory]
-    : []))
+    : [])))
+
+  const mainActive = createMemo(() => destinations().filter(d => selection().includes(d.route)))
+  const mainInventories = createMemo(() => mainActive().flatMap(d => (d.inventory && !d.error
+    ? [d.inventory]
+    : [])))
+
+  const hasUnconfirmedForSelection = createMemo(() => {
+    const selected = mainActive()
+    if (!selected.length)
+      return false
+    return history().some(b => b.destinations.some((member) => {
+      const matching = selected.find(d => d.inventory?.destinationId === member.destinationId
+        && d.workerId === member.workerId
+        && (!member.recoveryScopeId || d.inventory.recoveryScopeId === member.recoveryScopeId))
+      if (!matching)
+        return false
+      const ids = [
+        member.operationId,
+        ...(member.verificationOperationIds ?? []),
+      ]
+      return ids.some(id => !member.confirmedOperationIds?.includes(id))
+    }))
+  })
+
+  const hasObservedInterrupted = createMemo(() => {
+    if (results().some(row => !hasFinished(row)))
+      return true
+    return unGrouped().some(h => [
+      ...h.summaries.values(),
+    ].some(s => s.outstandingItems > 0))
+  })
+
+  const hasHistoryAlert = createMemo(() =>
+    invalidHistory().length > 0 || hasUnconfirmedForSelection() || hasObservedInterrupted())
+
   let controller = new AbortController()
   let discovery = new AbortController()
   let root!: HTMLDivElement
   let initialized = false
-  const [skipped, setSkipped] = createSignal<ReviewedDestination[]>([])
+
   onCleanup(() => {
     controller.abort()
     discovery.abort()
   })
+
   async function run(work: (signal: AbortSignal) => Promise<void>) {
     controller.abort()
     controller = new AbortController()
@@ -187,6 +285,12 @@ function DeveloperToolsSession() {
         setBusy(false)
     }
   }
+
+  async function confirmAdmissionAndSync(batchId: string, member: SetupMember, operationId: string) {
+    await setupSession().confirmAdmission(batchId, member, operationId)
+    setHistory(all => markConfirmed(all, batchId, member, operationId))
+  }
+
   async function loadHistory() {
     try {
       const { batches, invalidBatchIds } = await setupSession().readHistory()
@@ -200,23 +304,38 @@ function DeveloperToolsSession() {
       throw err
     }
   }
+
   async function refreshDestinations(signal: AbortSignal, progressive = false) {
     discovery.abort()
     discovery = new AbortController()
     const own = discovery
     signal = AbortSignal.any([signal, own.signal])
-    const publish = ({ destinations: ds, listingError }: Awaited<ReturnType<typeof inspectDestinations>>, complete = false) => {
+    const publish = ({ destinations: ds, listingError: listErr }: Awaited<ReturnType<typeof inspectDestinations>>, complete = false) => {
       signal.throwIfAborted()
-      setDestinations(ds)
-      setListingError(listingError)
-      if (!initialized && !selection().length) {
-        const initial = ds.find(d => !d.workerId && d.inventory) ?? (complete && ds.length === 1
-          ? ds[0]
-          : undefined)
-        if (initial)
-          setSelection([initial.route])
-        initialized = !!initial || complete
-      }
+      batch(() => {
+        setDestinations(ds)
+        setListingError(listErr)
+        if (!initialized && !selection().length) {
+          const initial = ds.find(d => !d.workerId && d.inventory) ?? (complete && ds.length === 1
+            ? ds[0]
+            : undefined)
+          if (initial)
+            setSelection([initial.route])
+          initialized = !!initial || complete
+        }
+        else if (complete && !listErr) {
+          const current = selection()
+          const availableRoutes = new Set(ds.map(d => d.route))
+          const pruned = current.filter(route => availableRoutes.has(route))
+          if (pruned.length !== current.length) {
+            const next = pruned.length === 0 && ds.length === 1
+              ? [ds[0]!.route]
+              : pruned
+            setSelection(next)
+            setDirectDecisions(prev => guardDecisionsForSelection(prev, next))
+          }
+        }
+      })
     }
     try {
       const state = await inspectDestinations(signal, progressive ? publish : undefined)
@@ -228,6 +347,7 @@ function DeveloperToolsSession() {
         setDiscovering(false)
     }
   }
+
   function status() {
     if (busy())
       return
@@ -237,7 +357,7 @@ function DeveloperToolsSession() {
       setDiscovering(true)
       setOpenTool(undefined)
       setParentBatch([])
-      setView('status')
+      setModal(undefined)
       setError('')
       setComparison(undefined)
     })
@@ -248,57 +368,35 @@ function DeveloperToolsSession() {
     })
     void loadHistory().catch(() => {})
   }
+
   onMount(status)
-  function returnFrom(view: ReturnView, trigger: HTMLButtonElement): ReviewReturn {
+
+  function returnFrom(view: ReturnView, trigger: HTMLElement): ReviewReturn {
     return {
       view,
       selection: selection(),
       trigger,
     }
   }
-  function edit(returnTo: ReviewReturn, tool?: SetupTool, mode = SetupMode.CONFIGURE, destination?: SetupDestination, predecessors: SetupPredecessor[] = []) {
-    batch(() => {
-      setError('')
-      if (returnTo.view === 'status')
-        setParentBatch([])
-      setDraft({
-        kind: 'editable',
-        returnTo,
-        selection: destination
-          ? [destination.route]
-          : returnTo.selection,
-        mode,
-        task: initialTask(destination
-          ? [destination.inventory!]
-          : inventories(), tool),
-        overrides: {},
-        ...destination && predecessors.length
-          ? {
-              decisions: {
-                scope: reviewScope(destination),
-                repairs: [],
-                predecessors,
-              },
-            }
-          : {},
-      })
-      setView('choices')
-    })
-  }
+
   function editableDraft() {
     const current = draft()
     if (current?.kind !== 'editable')
       throw new Error('Developer tools choices require an editable draft.')
     return current
   }
+
   function finishDraft() {
     const current = draft()
-    setSelection(current?.kind === 'exact' && current.returnTo.view === 'results'
-      ? [current.reviewed.destination.route]
-      : selectedRoutes())
+    if (current) {
+      setSelection(current.kind === 'exact' && current.returnTo.view === 'results'
+        ? [current.reviewed.destination.route]
+        : selectedRoutes())
+    }
     setDraft(undefined)
   }
-  function restoreFocus(previous: HTMLButtonElement) {
+
+  function restoreFocus(previous: HTMLElement) {
     const key = previous.dataset.setupEntry
     const trigger = key
       ? Array.from(root.querySelectorAll<HTMLElement>('[data-setup-entry]')).find(el => el.dataset.setupEntry === key)
@@ -311,43 +409,98 @@ function DeveloperToolsSession() {
     }
     trigger?.focus()
   }
-  function cancel() {
-    const returnTo = draft()!.returnTo
+
+  function closeModalToReturn() {
+    const current = draft()
+    if (!current) {
+      batch(() => {
+        setModal(undefined)
+        setError('')
+      })
+      return
+    }
+    if (current.kind === 'direct') {
+      batch(() => {
+        setDraft(undefined)
+        setModal(undefined)
+        setError('')
+      })
+      queueMicrotask(() => root.querySelector<HTMLElement>('[data-setup-entry="review-changes"]')?.focus())
+      return
+    }
+    const returnTo = current.returnTo
     batch(() => {
       setSelection(returnTo.selection)
       setDraft(undefined)
-      setView(returnTo.view)
+      setModal(returnTo.view === 'results'
+        ? { kind: 'results' }
+        : undefined)
       setError('')
     })
     queueMicrotask(() => restoreFocus(returnTo.trigger))
   }
+
   function editSelection() {
-    if (draft()?.kind !== 'editable') {
-      cancel()
+    const current = draft()
+    if (current?.kind === 'editable' && isUninstallMode(current.mode)) {
+      batch(() => {
+        setError('')
+        setModal({ kind: 'uninstall' })
+      })
+      queueMicrotask(() => root.querySelector<HTMLElement>('[data-setup-entry="review-changes"]')?.focus())
       return
     }
-    setView('choices')
-    queueMicrotask(() => root.querySelector<HTMLElement>('[data-setup-entry="review-changes"]')?.focus())
+    if (current?.kind === 'direct') {
+      batch(() => {
+        setError('')
+        setDraft(undefined)
+        setModal(undefined)
+      })
+      queueMicrotask(() => root.querySelector<HTMLElement>('[data-setup-entry="review-changes"]')?.focus())
+      return
+    }
+    closeModalToReturn()
   }
+
   function changeSelection(ids: string[]) {
     initialized = true
     batch(() => {
-      if (view() === 'choices') {
+      if (modal()?.kind === 'uninstall' && draft()?.kind === 'editable') {
         const current = editableDraft()
-        let decisions = current.decisions
-        if (decisions && !ids.includes(decisions.scope.route))
-          decisions = undefined
-        if (decisions && ids.length !== 1)
-          decisions = keepOnly(decisions)
-        setDraft({ ...current, selection: ids, decisions })
+        setDraft({
+          ...current,
+          selection: ids,
+          decisions: guardDecisionsForSelection(current.decisions, ids),
+        })
       }
       else {
         setSelection(ids)
+        setDirectDecisions(prev => guardDecisionsForSelection(prev, ids))
       }
       setError('')
     })
   }
-  function changeOverrides(overrides: Overrides) {
+
+  function changeDirectOverrides(next: Overrides) {
+    batch(() => {
+      setDirectOverrides(next)
+      const decisions = directDecisions()
+      const host = decisions && mainActive().find(d => matchesReviewScope(d, decisions.scope))?.inventory
+      if (decisions && host) {
+        setDirectDecisions(retainDecisions(decisions, host, next, selection().length === 1, selectedDirectResourceRevisions))
+      }
+    })
+  }
+
+  function discardDirect() {
+    batch(() => {
+      setDirectOverrides({})
+      setDirectDecisions(undefined)
+      setError('')
+    })
+  }
+
+  function changeUninstallOverrides(overrides: Overrides) {
     const current = editableDraft()
     const decisions = current.decisions
     const host = decisions && active().find(d => matchesReviewScope(d, decisions.scope))?.inventory
@@ -362,23 +515,23 @@ function DeveloperToolsSession() {
         : decisions,
     })
   }
+
   async function checkAdmissions(ds: SetupDestination[], signal: AbortSignal, write = false) {
     const session = setupSession()
-    const batches = write
+    let batches = write
       ? await session.history()
       : (await loadHistory()).batches
     const available = destinations()
     const pending = new Set<string>()
     await visitSetupDestinations(ds, async (d) => {
-      for (const batch of batches) {
-        for (const member of batch.destinations) {
+      for (const b of batches) {
+        for (const member of b.destinations) {
           if (d.inventory?.destinationId !== member.destinationId)
             continue
           const unconfirmed = [
             member.operationId,
-            ...member.verificationOperationIds ?? [],
-          ]
-            .filter(id => !member.confirmedOperationIds?.includes(id))
+            ...(member.verificationOperationIds ?? []),
+          ].filter(id => !member.confirmedOperationIds?.includes(id))
           for (const operationId of unconfirmed) {
             if (!await admissionConfirmed(member, operationId, available, signal)) {
               // An inaccessible namespace must keep its old UUID. It can
@@ -387,7 +540,8 @@ function DeveloperToolsSession() {
                 pending.add(d.route)
               continue
             }
-            await session.confirmAdmission(batch.batchId, member, operationId)
+            await confirmAdmissionAndSync(b.batchId, member, operationId)
+            batches = markConfirmed(batches, b.batchId, member, operationId)
           }
         }
       }
@@ -395,6 +549,7 @@ function DeveloperToolsSession() {
     signal.throwIfAborted()
     return { batches, pending }
   }
+
   async function previewRows(ds: SetupDestination[], intentFor: (host: SetupDestination) => SetupIntent, signal: AbortSignal) {
     const { pending } = await checkAdmissions(ds, signal).catch((err) => {
       signal.throwIfAborted()
@@ -410,7 +565,7 @@ function DeveloperToolsSession() {
         if (d.inventory)
           intent = intentFor(d)
         if (pending.has(d.route))
-          throw new Error('A previous operation is awaiting confirmation. Open Earlier results to check admission before reviewing another change.')
+          throw new Error('A previous operation is awaiting confirmation. Open Setup history to check admission before reviewing another change.')
         if (!d.inventory || d.error)
           throw new Error(d.error ?? 'Offline · excluded from Apply.')
         if (ds.some(other => other.route !== d.route && other.inventory?.destinationId === d.inventory!.destinationId))
@@ -426,9 +581,9 @@ function DeveloperToolsSession() {
         signal.throwIfAborted()
         return {
           destination: d,
-          ...intent
+          ...(intent
             ? { intent }
-            : {},
+            : {}),
           error: formatErrorMessage(err),
         }
       }
@@ -436,32 +591,34 @@ function DeveloperToolsSession() {
     signal.throwIfAborted()
     return rows
   }
+
   async function previewDraft(next: ReviewDraft, ds: SetupDestination[], intentFor: (host: SetupDestination) => SetupIntent, signal: AbortSignal) {
     const rows = await previewRows(ds, intentFor, signal)
     signal.throwIfAborted()
     batch(() => {
       setDraft(next)
       setReview(rows)
-      setView('review')
+      setModal({ kind: 'review' })
     })
   }
+
   type ReviewedSetting = Partial<Pick<MessageInitShape<typeof SetupIntentSchema>, 'setSuggestions' | 'changes' | 'predecessors'>>
+
   function previewExactDraft(next: ExactReviewDraft, signal: AbortSignal) {
     return previewDraft(next, [next.reviewed.destination], () => next.reviewed.intent, signal)
   }
+
   function previewIntent(reviewed: ReviewedIntent, returnTo: ReviewReturn, signal: AbortSignal) {
     return previewExactDraft({ kind: 'exact', returnTo, reviewed }, signal)
   }
+
   function previewSetting(d: SetupDestination, setting: ReviewedSetting, returnTo: ReviewReturn, signal: AbortSignal, mode = SetupMode.CONFIGURE) {
     return previewIntent({
       destination: d,
       intent: create(SetupIntentSchema, { destinationId: d.inventory!.destinationId, mode, ...setting }),
     }, returnTo, signal)
   }
-  function reviewSetting(d: SetupDestination, setting: ReviewedSetting, trigger: HTMLButtonElement) {
-    const returnTo = returnFrom('status', trigger)
-    void run(signal => previewSetting(d, setting, returnTo, signal))
-  }
+
   async function refreshProtectedDestination(destination: SetupDestination, scope: ReviewScope, signal: AbortSignal): Promise<SetupDestination> {
     try {
       const inventory = await setupClient(destination.workerId).inspectSetup({}, { signal })
@@ -471,9 +628,9 @@ function DeveloperToolsSession() {
         || (destination.workerId && inventory.workerId !== destination.workerId)) {
         throw new Error('The reviewed destination changed. Refresh its status before continuing.')
       }
-      setDestinations(all => all.map(d => d === destination
+      setDestinations(all => all.map(d => (d === destination
         ? refreshed
-        : d))
+        : d)))
       return refreshed
     }
     catch (err) {
@@ -485,7 +642,8 @@ function DeveloperToolsSession() {
       }
     }
   }
-  function previewChoices(current: EditableReviewDraft, hosts: SetupDestination[], signal: AbortSignal) {
+
+  function previewEditableDraft(current: EditableReviewDraft, hosts: SetupDestination[], signal: AbortSignal) {
     const values = {
       ...current.task,
       ...current.overrides,
@@ -495,7 +653,7 @@ function DeveloperToolsSession() {
     const decisions = original && (destination?.inventory && !destination.error
       ? retainDecisions(original, destination.inventory, values, current.selection.length === 1)
       : keepOnly(original))
-    const next = { ...current, decisions }
+    const next: EditableReviewDraft = { ...current, decisions }
     return previewDraft(next, hosts, (d) => {
       const scoped = decisions?.scope.route === d.route
         ? decisions
@@ -505,7 +663,104 @@ function DeveloperToolsSession() {
       return projectChoices(d.inventory!, values, current.mode, scoped?.repairs, scoped?.predecessors)
     }, signal)
   }
-  function preview() {
+
+  function previewDirectDraft(current: DirectReviewDraft, hosts: SetupDestination[], signal: AbortSignal) {
+    const original = current.decisions
+    const destination = original && hosts.find(d => matchesReviewScope(d, original.scope))
+    const decisions = original && (destination?.inventory && !destination.error
+      ? retainDecisions(original, destination.inventory, current.overrides, current.selection.length === 1, selectedDirectResourceRevisions)
+      : keepOnly(original))
+    const next: DirectReviewDraft = { ...current, decisions }
+    return previewDraft(next, hosts, (d) => {
+      const scoped = decisions?.scope.route === d.route
+        ? decisions
+        : undefined
+      if (scoped && !matchesReviewScope(d, scoped.scope))
+        throw new Error('Reconnect the reviewed destination before continuing.')
+      return projectDirectEdit(d.inventory!, current.overrides, scoped?.repairs, scoped?.predecessors)
+    }, signal)
+  }
+
+  function reviewDirect(trigger: HTMLButtonElement) {
+    const current: DirectReviewDraft = {
+      kind: 'direct',
+      returnTo: returnFrom('status', trigger),
+      selection: selection(),
+      overrides: directOverrides(),
+      decisions: directDecisions(),
+    }
+    const hosts = mainActive()
+    const scope = current.selection.length === 1 && current.decisions?.protectedFiles
+      ? current.decisions.scope
+      : undefined
+    const destination = scope && hosts.find(d => matchesReviewScope(d, scope) && !d.error)
+    if (!scope || !destination) {
+      void run(signal => previewDirectDraft(current, hosts, signal))
+      return
+    }
+    void run(async (signal) => {
+      const refreshed = await refreshProtectedDestination(destination, scope, signal)
+      return previewDirectDraft(current, [refreshed], signal)
+    })
+  }
+
+  function reviewRecommended(task: Overrides, trigger: HTMLButtonElement) {
+    const returnTo = returnFrom('status', trigger)
+    const next: EditableReviewDraft = {
+      kind: 'editable',
+      returnTo,
+      selection: returnTo.selection,
+      mode: SetupMode.CONFIGURE,
+      task,
+      overrides: {},
+    }
+    void run(signal => previewEditableDraft(next, mainActive(), signal))
+  }
+
+  function reviewToolAction(d: SetupDestination, tool: SetupTool, trigger: HTMLButtonElement) {
+    const returnTo = returnFrom('status', trigger)
+    const next: EditableReviewDraft = {
+      kind: 'editable',
+      returnTo,
+      selection: [d.route],
+      mode: SetupMode.CONFIGURE,
+      task: initialTask([d.inventory!], tool),
+      overrides: {},
+    }
+    void run(signal => previewEditableDraft(next, [d], signal))
+  }
+
+  function openUninstall(tool: SetupTool, mode: SetupMode, trigger: HTMLButtonElement, destination?: SetupDestination, predecessors: SetupPredecessor[] = []) {
+    const returnTo = returnFrom('status', trigger)
+    batch(() => {
+      setError('')
+      setParentBatch([])
+      setDraft({
+        kind: 'editable',
+        returnTo,
+        selection: destination
+          ? [destination.route]
+          : returnTo.selection,
+        mode,
+        task: initialTask(destination
+          ? [destination.inventory!]
+          : mainInventories(), tool),
+        overrides: {},
+        ...(destination && predecessors.length
+          ? {
+              decisions: {
+                scope: reviewScope(destination),
+                repairs: [],
+                predecessors,
+              },
+            }
+          : {}),
+      })
+      setModal({ kind: 'uninstall' })
+    })
+  }
+
+  function previewUninstall() {
     const current = editableDraft()
     const hosts = active()
     const scope = current.selection.length === 1 && current.decisions?.protectedFiles
@@ -513,18 +768,18 @@ function DeveloperToolsSession() {
       : undefined
     const destination = scope && hosts.find(d => matchesReviewScope(d, scope) && !d.error)
     if (!scope || !destination) {
-      void run(signal => previewChoices(current, hosts, signal))
+      void run(signal => previewEditableDraft(current, hosts, signal))
       return
     }
     void run(async (signal) => {
       const refreshed = await refreshProtectedDestination(destination, scope, signal)
-      return previewChoices(current, [refreshed], signal)
+      return previewEditableDraft(current, [refreshed], signal)
     })
   }
+
   async function rememberObservedAdmissions(rows: MemberResult[]) {
-    const session = setupSession()
-    for (const batch of history()) {
-      for (const member of batch.destinations) {
+    for (const b of history()) {
+      for (const member of b.destinations) {
         for (const row of rows) {
           if (row.member.destinationId !== member.destinationId || row.member.workerId !== member.workerId
             || row.member.recoveryScopeId !== member.recoveryScopeId || !row.receipt) {
@@ -539,22 +794,26 @@ function DeveloperToolsSession() {
           const linked = member.verificationOperationIds?.includes(id)
             && (row.receipt.state === SetupRunState.RETIRED || row.receipt.verificationParentOperationId === parentId)
           if (id === member.operationId || linked)
-            await session.confirmAdmission(batch.batchId, member, id)
+            await confirmAdmissionAndSync(b.batchId, member, id)
         }
       }
     }
   }
+
   async function showMembers(members: SetupMember[], signal: AbortSignal, ds = destinations()) {
     const rows = await visitSetupDestinations(members, m => readMember(m, ds, signal))
     signal.throwIfAborted()
     await rememberObservedAdmissions(rows.flatMap(row => [
       row,
-      ...row.verifications ?? [],
+      ...(row.verifications ?? []),
     ]))
     signal.throwIfAborted()
-    setResults(rows)
-    setView('results')
+    batch(() => {
+      setResults(rows)
+      setModal({ kind: 'results' })
+    })
   }
+
   async function runSetupMutation(member: SetupMember, signal: AbortSignal, send: () => Promise<{ receipt?: SetupReceipt | undefined }>) {
     const session = setupSession()
     session.check()
@@ -587,6 +846,105 @@ function DeveloperToolsSession() {
       receipt: checkedReceipt(member, response.receipt),
     }
   }
+
+  function currentDesktopSuggestions(): SetupSuggestion | undefined {
+    return destinations().find(d => !d.workerId)?.inventory?.suggestions
+  }
+
+  function toggleSuggestions(d: SetupDestination, value: SetupSuggestion, input: HTMLInputElement) {
+    if (busy() || suggestionsBusy()) {
+      input.checked = currentDesktopSuggestions() === SetupSuggestion.AVAILABLE
+      return
+    }
+    void run(async (signal) => {
+      setSuggestionsBusy(true)
+      try {
+        const session = setupSession()
+        const { batches, pending } = await checkAdmissions([d], signal, true)
+        if (pending.has(d.route))
+          throw new Error('A previous operation is awaiting confirmation. Open Setup history to check admission before changing this setting.')
+        const intent = create(SetupIntentSchema, {
+          destinationId: d.inventory!.destinationId,
+          mode: SetupMode.CONFIGURE,
+          setSuggestions: value,
+        })
+        const preview = await setupClient(d.workerId).previewSetup({ intent }, { signal })
+        signal.throwIfAborted()
+        if (preview.destinationId !== intent.destinationId || !preview.recoveryScopeId || preview.recoveryScopeId !== d.inventory!.recoveryScopeId)
+          throw new Error('The preview belongs to another destination.')
+
+        const actionable = preview.changes.filter(c => c.actionable)
+        const directSafe = !invalidHistory().length
+          && !historyError()
+          && !!preview.reviewDigest
+          && actionable.length > 0
+          && preview.changes.every(c => c.actionable && c.action === SetupAction.SUGGESTIONS)
+          && !preview.notes.length
+
+        if (!directSafe) {
+          const exactDraft: ExactReviewDraft = {
+            kind: 'exact',
+            returnTo: returnFrom('status', input),
+            reviewed: { destination: d, intent },
+          }
+          batch(() => {
+            setDraft(exactDraft)
+            setReview([
+              { destination: d, intent, preview },
+            ])
+            setModal({ kind: 'review' })
+          })
+          return
+        }
+
+        const member = memberFor(d, randomUUID(), preview.recoveryScopeId)
+        const request = reviewedRequest(intent, preview, member.operationId)
+        const savedBatch = await session.remember([member], batches)
+        signal.throwIfAborted()
+        setHistory(all => [...all, savedBatch])
+
+        let row: MemberResult
+        try {
+          session.check()
+          signal.throwIfAborted()
+          const { receipt, observed } = await runSetupMutation(member, signal, () => setupClient(member.workerId).applySetup(request, { signal }))
+          if (!receipt) {
+            row = observed
+          }
+          else {
+            await confirmAdmissionAndSync(savedBatch.batchId, member, member.operationId)
+            row = { member, label: d.label, receipt }
+          }
+        }
+        catch (err) {
+          row = {
+            member,
+            label: d.label,
+            error: formatErrorMessage(err),
+          }
+        }
+        session.check()
+        signal.throwIfAborted()
+
+        if (!row.receipt || row.error || !hasFinished(row)) {
+          batch(() => {
+            setSkipped([])
+            setParentBatch([])
+            setComparison(undefined)
+            setResults([row])
+            setModal({ kind: 'results' })
+          })
+          return
+        }
+        await refreshDestinations(signal)
+      }
+      finally {
+        setSuggestionsBusy(false)
+        input.checked = currentDesktopSuggestions() === SetupSuggestion.AVAILABLE
+      }
+    })
+  }
+
   function apply() {
     const approved = review().filter(r => r.preview?.changes.some(c => c.actionable))
     if (busy() || !approved.length)
@@ -595,11 +953,11 @@ function DeveloperToolsSession() {
       const session = setupSession()
       const { batches, pending } = await checkAdmissions(approved.map(r => r.destination), signal, true)
       const rows = approved.filter(r => !pending.has(r.destination.route))
-      const excluded = review().filter(r => !rows.includes(r)).map(r => pending.has(r.destination.route)
+      const excluded = review().filter(r => !rows.includes(r)).map(r => (pending.has(r.destination.route)
         ? { ...r, error: 'Resolve the previous operation before starting another.' }
-        : r)
+        : r))
       if (!rows.length)
-        throw new Error('Resolve the previous operations in Earlier results before applying this review.')
+        throw new Error('Resolve the previous operations in Setup history before applying this review.')
       const members = rows.map(r => memberFor(r.destination, randomUUID(), r.preview!.recoveryScopeId))
       const requests = rows.map((r, i) => reviewedRequest(r.intent!, r.preview!, members[i]!.operationId))
       const savedBatch = await session.remember(members, batches)
@@ -614,7 +972,7 @@ function DeveloperToolsSession() {
           const { receipt, observed } = await runSetupMutation(member, signal, () => setupClient(member.workerId).applySetup(requests[i]!, { signal }))
           if (!receipt)
             return observed
-          await session.confirmAdmission(savedBatch.batchId, member, member.operationId)
+          await confirmAdmissionAndSync(savedBatch.batchId, member, member.operationId)
           return { member, label: r.destination.label, receipt }
         }
         catch (err) {
@@ -628,24 +986,28 @@ function DeveloperToolsSession() {
       session.check()
       signal.throwIfAborted()
       batch(() => {
+        setDirectOverrides({})
+        setDirectDecisions(undefined)
         finishDraft()
         setResults(replies)
-        setView('results')
+        setModal({ kind: 'results' })
       })
     })
   }
+
   function openMembers(members: SetupMember[]) {
     setParentBatch([])
     setSkipped([])
     setComparison(undefined)
     void run(signal => showMembers(members, signal))
   }
+
   function earlier() {
     if (busy())
       return
     batch(() => {
       finishDraft()
-      setView('history')
+      setModal({ kind: 'history' })
       setComparison(undefined)
     })
     void run(async (signal) => {
@@ -656,6 +1018,7 @@ function DeveloperToolsSession() {
       setUngrouped(items)
     })
   }
+
   function openExactRepair(d: SetupDestination, resource: SetupResource, returnTo: ReviewReturn, intent = create(SetupIntentSchema, {
     destinationId: d.inventory!.destinationId,
     mode: SetupMode.CONFIGURE,
@@ -668,6 +1031,7 @@ function DeveloperToolsSession() {
       trigger: returnTo.trigger,
     })
   }
+
   function repairReview(d: SetupDestination, resource: SetupResource, intent: SetupIntent, trigger: HTMLButtonElement) {
     const current = draft()!
     const reviewed = current.kind === 'exact'
@@ -680,12 +1044,14 @@ function DeveloperToolsSession() {
       trigger,
     })
   }
+
   function closeDialog() {
     const trigger = dialog()?.trigger
     setDialog(undefined)
     if (trigger)
       queueMicrotask(() => restoreFocus(trigger))
   }
+
   function decide(decision: SetupEditDecision) {
     const current = dialog()!
     closeDialog()
@@ -700,11 +1066,28 @@ function DeveloperToolsSession() {
       ],
     })
     if (current.draft.kind === 'exact') {
-      const next = {
+      const next: ExactReviewDraft = {
         ...current.draft,
         reviewed: { destination, intent: nextIntent },
       }
       void run(signal => previewExactDraft(next, signal))
+      return
+    }
+    if (current.draft.kind === 'direct') {
+      const nextDecisions: ScopedDecisions = {
+        scope: reviewScope(destination),
+        repairs: nextIntent.repairs,
+        predecessors: nextIntent.predecessors,
+        protectedFiles: nextIntent.repairs.some(r => r.decision === SetupEditDecision.BACK_UP_AND_REPLACE)
+          ? selectedDirectResourceRevisions(destination.inventory!, current.draft.overrides)
+          : undefined,
+      }
+      setDirectDecisions(nextDecisions)
+      const next: DirectReviewDraft = {
+        ...current.draft,
+        decisions: nextDecisions,
+      }
+      void run(signal => previewDraft(next, [destination], () => nextIntent, signal))
       return
     }
     const next: EditableReviewDraft = {
@@ -713,7 +1096,7 @@ function DeveloperToolsSession() {
         scope: reviewScope(destination),
         repairs: nextIntent.repairs,
         predecessors: nextIntent.predecessors,
-        protectedFiles: nextIntent.repairs.some(repair => repair.decision === SetupEditDecision.BACK_UP_AND_REPLACE)
+        protectedFiles: nextIntent.repairs.some(r => r.decision === SetupEditDecision.BACK_UP_AND_REPLACE)
           ? selectedResourceRevisions(destination.inventory!, {
               ...current.draft.task,
               ...current.draft.overrides,
@@ -723,6 +1106,7 @@ function DeveloperToolsSession() {
     }
     void run(signal => previewDraft(next, [destination], () => nextIntent, signal))
   }
+
   async function verify(d: SetupDestination, id: string, revision: string, source: MemberResult | undefined, signal: AbortSignal) {
     const session = setupSession()
     const { batches, pending } = await checkAdmissions([d], signal, true)
@@ -772,13 +1156,14 @@ function DeveloperToolsSession() {
       }, { signal })
       if (checkedReceipt(member, reply.receipt).verificationParentOperationId !== original)
         throw new Error('The destination returned a verification for another operation.')
-      await session.confirmAdmission(saved.batchId, parent ?? member, member.operationId)
+      await confirmAdmissionAndSync(saved.batchId, parent ?? member, member.operationId)
     }
     finally {
       signal.throwIfAborted()
       await showMembers(saved.destinations, signal)
     }
   }
+
   function recover(result: MemberResult, item: SetupResultItem | undefined, trigger: HTMLButtonElement) {
     const returnTo = returnFrom('results', trigger)
     setParentBatch(results().map(r => r.member))
@@ -789,13 +1174,15 @@ function DeveloperToolsSession() {
         throw new Error('Reconnect the reviewed destination before continuing.')
       const parent = result.receipt!
       if (item?.nextAction === SetupRecovery.REINSPECT) {
-        setSelection([d.route])
-        setOpenTool(item.key?.option.case === 'cliDirectory'
-          ? SetupTool.COMMANDS
-          : verificationReceipt(parent) || item.action === SetupAction.VERIFY_SHELL
-            ? SetupTool.COMPLETION
-            : undefined)
-        setView('status')
+        batch(() => {
+          setSelection([d.route])
+          setOpenTool(item.key?.option.case === 'cliDirectory'
+            ? SetupTool.COMMANDS
+            : verificationReceipt(parent) || item.action === SetupAction.VERIFY_SHELL
+              ? SetupTool.COMPLETION
+              : undefined)
+          setModal(undefined)
+        })
         return
       }
       const rpc = setupClient(d.workerId)
@@ -809,12 +1196,12 @@ function DeveloperToolsSession() {
           if (observed.receipt)
             await rememberObservedAdmissions([observed])
           signal.throwIfAborted()
-          setResults(rows => rows.map(row => row.member === result.member
+          setResults(rows => rows.map(row => (row.member === result.member
             ? {
                 ...row,
                 ...observed,
               }
-            : row))
+            : row)))
         }
         else {
           await showMembers(results().map(r => r.member), signal, ds)
@@ -826,7 +1213,7 @@ function DeveloperToolsSession() {
       else if (item) {
         const resource = d.inventory!.resources.find(r => r.id === item.resourceId)
         const pred = create(SetupPredecessorSchema, { operationId: parent.operationId, unitId: item.unitId, journalRevision: parent.journalRevision })
-        const uninstall = parent.requestedMode === SetupMode.UNINSTALL_SKILLS || parent.requestedMode === SetupMode.UNINSTALL_COMPLETION
+        const uninstall = isUninstallMode(parent.requestedMode)
         if (item.nextAction === SetupRecovery.REVIEW_MARKER
           || (uninstall && item.canSupersede && item.nextAction === SetupRecovery.REVIEW_AGAIN)) {
           if (!item.canSupersede)
@@ -865,9 +1252,9 @@ function DeveloperToolsSession() {
         }
         const key = item.key?.option.case
         const tool = uninstall
-          ? parent.requestedMode === SetupMode.UNINSTALL_SKILLS
-            ? SetupTool.SKILLS
-            : SetupTool.COMPLETION
+          ? (parent.requestedMode === SetupMode.UNINSTALL_SKILLS
+              ? SetupTool.SKILLS
+              : SetupTool.COMPLETION)
           : key === 'cliDirectory'
             ? SetupTool.COMMANDS
             : key === 'skillName' || key === 'skillTarget' || key === 'startupUpdates'
@@ -885,281 +1272,300 @@ function DeveloperToolsSession() {
           }))
         }
         else if (item.nextAction === SetupRecovery.RECONNECT || item.nextAction === SetupRecovery.RESOLVE_PROFILE) {
-          setSelection([d.route])
-          setOpenTool(item.nextAction === SetupRecovery.RESOLVE_PROFILE
-            ? SetupTool.COMPLETION
-            : undefined)
-          setView('status')
+          batch(() => {
+            setSelection([d.route])
+            setOpenTool(item.nextAction === SetupRecovery.RESOLVE_PROFILE
+              ? SetupTool.COMPLETION
+              : undefined)
+            setModal(undefined)
+          })
+        }
+        else if (uninstall) {
+          openUninstall(tool, mode, trigger, d, predecessors)
         }
         else {
-          edit(returnTo, tool, mode, d, predecessors)
+          const next: EditableReviewDraft = {
+            kind: 'editable',
+            returnTo,
+            selection: [d.route],
+            mode: SetupMode.CONFIGURE,
+            task: initialTask([d.inventory!], tool),
+            overrides: {},
+            ...(predecessors.length
+              ? {
+                  decisions: {
+                    scope: reviewScope(d),
+                    repairs: [],
+                    predecessors,
+                  },
+                }
+              : {}),
+          }
+          await previewEditableDraft(next, [d], signal)
         }
       }
     })
   }
+
+  const reviewEditLabel = () => {
+    const current = draft()
+    if (current?.kind === 'direct')
+      return 'Edit selection'
+    if (current?.kind === 'editable' && isUninstallMode(current.mode))
+      return 'Edit selection'
+    return 'Back'
+  }
+
+  const backToBatchHandler = () => {
+    if (parentBatch().length && !parentBatch().every(m => results().some(r => r.member.operationId === m.operationId)))
+      return () => openMembers(parentBatch())
+    return undefined
+  }
+
   return (
     <div ref={root} class={styles.panel} data-testid="developer-tools">
-      <Show when={historyError()}><p role="alert">{historyError()}</p></Show>
-      <Show when={error() && !historyError()}><p role="alert">{error()}</p></Show>
-      <Show when={busy() || discovering()}><p role="status">Contacting destinations…</p></Show>
-      <Show when={listingError()}>
-        {message => (
-          <p role="status">
-            Worker list unavailable.
-            {message()}
-          </p>
-        )}
+      <Show when={!modal()}>
+        <Show when={historyError()}>
+          {message => <Alert variant="error">{message()}</Alert>}
+        </Show>
+        <Show when={!historyError() && error()}>
+          {message => <Alert variant="error">{message()}</Alert>}
+        </Show>
+        <Show when={listingError()}>
+          {message => (
+            <Alert variant="warning">
+              {`Worker list unavailable. ${message()}`}
+            </Alert>
+          )}
+        </Show>
+        <Show when={hasHistoryAlert() && !historyError()}>
+          <Alert variant="warning">
+            <div class={styles.listRowHeader}>
+              <span>
+                {invalidHistory().length > 0
+                  ? 'Setup history contains invalid batches. Open Setup history to see the saved IDs.'
+                  : 'A setup operation needs follow-up or confirmation.'}
+              </span>
+              <button type="button" class="outline" disabled={busy()} onClick={earlier}>
+                Open setup history
+              </button>
+            </div>
+          </Alert>
+        </Show>
       </Show>
-      <Show when={invalidHistory().length && view() !== 'history'}><p role="status">Setup history contains invalid batches. Open Earlier results to see the saved IDs.</p></Show>
-      <Show when={view() === 'status' || view() === 'choices'}>
-        <DestinationPicker disabled={busy()} choices={setupPickerRoutes(destinations(), selectedRoutes())} selected={selectedRoutes()} onChange={changeSelection} />
-      </Show>
-      <Switch>
-        <Match when={view() === 'status'}>
-          <SetupStatus
-            selected={active()}
-            discovering={discovering()}
-            openTool={openTool()}
-            refresh={status}
-            history={earlier}
-            backToBatch={parentBatch().length
-              ? () => void run(signal => showMembers(parentBatch(), signal))
-              : undefined}
-            busy={busy()}
-            edit={(trigger, tool, mode) => edit(returnFrom('status', trigger), tool, mode)}
-            repair={(d, r, trigger) => openExactRepair(d, r, returnFrom('status', trigger))}
-            verify={(d, r) => void run(signal => verify(d, r.id, r.revision, undefined, signal))}
-            suggestions={(d, value, trigger) => reviewSetting(d, { setSuggestions: value }, trigger)}
-            startupUpdates={(d, selected, trigger) => reviewSetting(d, {
-              changes: [
-                {
-                  key: {
-                    option: { case: 'startupUpdates', value: {} },
-                  },
-                  selected,
-                },
-              ],
-            }, trigger)}
-          />
-        </Match>
-        <Match when={view() === 'choices'}>
-          <h3>
-            {editableDraft().mode === SetupMode.CONFIGURE
-              ? 'Choose tools'
-              : 'Choose installed items to uninstall'}
-          </h3>
-          <fieldset class={styles.controls} disabled={busy()}>
-            <SetupChoices
-              task={editableDraft().task}
-              mode={editableDraft().mode}
-              hosts={inventories()}
-              overrides={editableDraft().overrides}
-              onChange={changeOverrides}
-            />
-          </fieldset>
-          <div class={actionsFooter}>
-            <button type="button" class="outline" onClick={cancel} disabled={busy()}>Cancel</button>
-            <button type="button" data-setup-entry="review-changes" disabled={busy() || !inventories().length} onClick={preview}>Review changes</button>
-          </div>
-        </Match>
-        <Match when={view() === 'review'}>
-          <SetupReview
-            rows={review()}
-            disabled={busy()}
-            allowApply={!invalidHistory().length && !historyError()}
-            onRepair={selectedRoutes().length === 1 || draft()?.kind === 'exact'
-              ? repairReview
-              : undefined}
-            onInspectProfile={d => void run(async (signal) => {
+
+      <DestinationPicker
+        disabled={busy()}
+        discovering={discovering()}
+        hasHistoryAlert={hasHistoryAlert()}
+        choices={setupPickerRoutes(destinations(), selection())}
+        selected={selection()}
+        onChange={changeSelection}
+        onRefresh={status}
+        onHistory={earlier}
+      />
+
+      <SetupStatus
+        selected={mainActive()}
+        overrides={directOverrides()}
+        hasScopedDecisions={!!directDecisions()?.repairs.length}
+        openTool={openTool()}
+        discovering={discovering()}
+        busy={busy()}
+        suggestionsBusy={suggestionsBusy()}
+        backToBatch={parentBatch().length
+          ? () => void run(signal => showMembers(parentBatch(), signal))
+          : undefined}
+        onChangeOverrides={changeDirectOverrides}
+        onDiscard={discardDirect}
+        onReviewDirect={reviewDirect}
+        onReviewRecommended={reviewRecommended}
+        onToolAction={reviewToolAction}
+        onUninstall={openUninstall}
+        onRepair={(d, r, trigger) => openExactRepair(d, r, returnFrom('status', trigger))}
+        onVerify={(d, r) => void run(signal => verify(d, r.id, r.revision, undefined, signal))}
+        onToggleSuggestions={toggleSuggestions}
+      />
+
+      <Show when={modal()?.kind === 'uninstall' || modal()?.kind === 'review' || modal()?.kind === 'results'}>
+        <SetupActionDialog
+          step={modal()!.kind as 'uninstall' | 'review' | 'results'}
+          busy={busy()}
+          error={error()}
+          historyError={historyError()}
+          hasInvalidHistory={invalidHistory().length > 0}
+          onClose={() => {
+            if (modal()?.kind === 'results')
+              status()
+            else
+              closeModalToReturn()
+          }}
+          uninstallMode={draft()?.kind === 'editable'
+            ? (draft() as EditableReviewDraft).mode
+            : undefined}
+          uninstallTask={draft()?.kind === 'editable'
+            ? (draft() as EditableReviewDraft).task
+            : undefined}
+          uninstallHosts={inventories()}
+          uninstallOverrides={draft()?.kind === 'editable'
+            ? (draft() as EditableReviewDraft).overrides
+            : {}}
+          onChangeUninstallOverrides={changeUninstallOverrides}
+          onPreviewUninstall={previewUninstall}
+          reviewRows={review()}
+          allowApply={!invalidHistory().length && !historyError()}
+          reviewEditLabel={reviewEditLabel()}
+          onReviewEdit={editSelection}
+          onReviewApply={apply}
+          onReviewRepair={selectedRoutes().length === 1 || draft()?.kind === 'exact'
+            ? repairReview
+            : undefined}
+          onReviewInspectProfile={d => void run(async (signal) => {
+            const ds = await refreshDestinations(signal)
+            const current = d.inventory && matchingDestination({
+              destinationId: d.inventory.destinationId,
+              recoveryScopeId: d.inventory.recoveryScopeId,
+              ...(d.workerId
+                ? { workerId: d.workerId }
+                : {}),
+            }, ds)
+            if (!current)
+              throw new Error('Reconnect the reviewed destination before inspecting its profile.')
+            batch(() => {
+              setDraft(undefined)
+              setSelection([current.route])
+              setOpenTool(SetupTool.COMPLETION)
+              setModal(undefined)
+            })
+          })}
+          resultRows={results()}
+          unappliedRows={skipped()}
+          comparison={comparison()}
+          backToBatch={backToBatchHandler()}
+          onResultInspect={(entry, change, trigger) => {
+            const returnTo = returnFrom('results', trigger)
+            void run(async (signal) => {
               const ds = await refreshDestinations(signal)
-              const current = d.inventory && matchingDestination({
-                destinationId: d.inventory.destinationId,
-                recoveryScopeId: d.inventory.recoveryScopeId,
-                ...d.workerId
-                  ? { workerId: d.workerId }
-                  : {},
-              }, ds)
-              if (!current)
-                throw new Error('Reconnect the reviewed destination before inspecting its profile.')
-              batch(() => {
-                setDraft(undefined)
-                setSelection([current.route])
-                setOpenTool(SetupTool.COMPLETION)
-                setView('status')
-              })
-            })}
-            onEdit={editSelection}
-            onApply={apply}
-            onHistory={earlier}
-          />
-        </Match>
-        <Match when={view() === 'results'}>
-          <SetupResults
-            rows={results()}
-            unapplied={skipped()}
-            comparison={comparison()}
-            inspect={(entry, change, trigger) => {
-              const returnTo = returnFrom('results', trigger)
-              void run(async (signal) => {
-                const ds = await refreshDestinations(signal)
-                const d = ds.find(host => host.route === entry.destination.route)
-                if (!d?.inventory || d.error || (entry.destination.inventory && !matchesReviewScope(d, reviewScope(entry.destination))))
-                  throw new Error('Reconnect the reviewed destination before continuing.')
-                setParentBatch(results().map(r => r.member))
-                const resource = d.inventory.resources.find(r => r.id === change?.resourceId)
-                if (resource && change?.nextAction === SetupRecovery.REVIEW_EDIT) {
-                  openExactRepair(d, resource, returnTo, entry.intent)
+              const d = ds.find(host => host.route === entry.destination.route)
+              if (!d?.inventory || d.error || (entry.destination.inventory && !matchesReviewScope(d, reviewScope(entry.destination))))
+                throw new Error('Reconnect the reviewed destination before continuing.')
+              setParentBatch(results().map(r => r.member))
+              const resource = d.inventory.resources.find(r => r.id === change?.resourceId)
+              if (resource && change?.nextAction === SetupRecovery.REVIEW_EDIT) {
+                openExactRepair(d, resource, returnTo, entry.intent)
+              }
+              else if (change?.nextAction === SetupRecovery.REVIEW_AGAIN && entry.intent) {
+                await previewIntent({ destination: d, intent: entry.intent }, returnTo, signal)
+              }
+              else if (change?.nextAction === SetupRecovery.REVIEW_AGAIN) {
+                const tool = change.key?.option.case === 'cliDirectory'
+                  ? SetupTool.COMMANDS
+                  : change.key?.option.case === 'skillName' || change.key?.option.case === 'skillTarget'
+                    ? SetupTool.SKILLS
+                    : SetupTool.COMPLETION
+                const next: EditableReviewDraft = {
+                  kind: 'editable',
+                  returnTo,
+                  selection: [d.route],
+                  mode: SetupMode.CONFIGURE,
+                  task: initialTask([d.inventory], tool),
+                  overrides: {},
                 }
-                else if (change?.nextAction === SetupRecovery.REVIEW_AGAIN && entry.intent) {
-                  await previewIntent({ destination: d, intent: entry.intent }, returnTo, signal)
-                }
-                else if (change?.nextAction === SetupRecovery.REVIEW_AGAIN) {
-                  edit(returnTo, change.key?.option.case === 'cliDirectory'
-                    ? SetupTool.COMMANDS
-                    : change.key?.option.case === 'skillName' || change.key?.option.case === 'skillTarget'
-                      ? SetupTool.SKILLS
-                      : SetupTool.COMPLETION, SetupMode.CONFIGURE, d)
-                }
-                else {
+                await previewEditableDraft(next, [d], signal)
+              }
+              else {
+                batch(() => {
                   setSelection([d.route])
                   setOpenTool(change?.nextAction === SetupRecovery.RESOLVE_PROFILE
                     ? SetupTool.COMPLETION
                     : undefined)
-                  setView('status')
-                }
-              })
-            }}
-            disabled={busy()}
-            recover={recover}
-            compare={(row, id) => void run(async (signal) => {
-              const ds = await refreshDestinations(signal)
-              const d = matchingDestination(row.member, ds)
-              if (!d)
-                throw new Error('Reconnect the reviewed destination before comparing its backup.')
-              const { changes, destinationId } = await setupClient(d.workerId).previewSetup({
-                intent: {
-                  mode: SetupMode.CONFIGURE,
-                  destinationId: row.member.destinationId,
-                  compareResourceIds: [id],
-                },
-              }, { signal })
-              const change = changes.find(c => c.resourceId === id)
-              if (!change || destinationId !== row.member.destinationId)
-                throw new Error('The destination could not identify this backup.')
-              signal.throwIfAborted()
-              setComparison([
-                d.label,
-                change.summary,
-                ...change.paths,
-                change.diff,
-                change.diffTruncated ? 'Comparison truncated.' : '',
-              ].filter(Boolean).join('\n'))
-            })}
-            retire={row => void run(async (signal) => {
-              const ds = await refreshDestinations(signal)
-              if (!matchingDestination(row.member, ds))
-                throw new Error('Reconnect the reviewed destination before checking admission.')
-              setupSession().check()
-              signal.throwIfAborted()
-              const { receipt: reply } = await setupClient(row.member.workerId).retireSetup(row.member, { signal })
-              const receipt = checkedReceipt(row.member, reply)
-              await rememberObservedAdmissions([
-                { ...row, receipt },
-              ])
-              await showMembers(results().map(r => r.member), signal, ds)
-            })}
-            refresh={() => void run(async signal => showMembers(results().map(r => r.member), signal, await refreshDestinations(signal)))}
-            history={earlier}
-            status={status}
-            backToBatch={parentBatch().length && !parentBatch().every(m => results().some(r => r.member.operationId === m.operationId))
-              ? () => openMembers(parentBatch())
-              : undefined}
-          />
+                  setModal(undefined)
+                })
+              }
+            })
+          }}
+          onResultRecover={recover}
+          onResultCompare={(row, id) => void run(async (signal) => {
+            const ds = await refreshDestinations(signal)
+            const d = matchingDestination(row.member, ds)
+            if (!d)
+              throw new Error('Reconnect the reviewed destination before comparing its backup.')
+            const { changes, destinationId } = await setupClient(d.workerId).previewSetup({
+              intent: {
+                mode: SetupMode.CONFIGURE,
+                destinationId: row.member.destinationId,
+                compareResourceIds: [id],
+              },
+            }, { signal })
+            const change = changes.find(c => c.resourceId === id)
+            if (!change || destinationId !== row.member.destinationId)
+              throw new Error('The destination could not identify this backup.')
+            signal.throwIfAborted()
+            setComparison({
+              label: d.label,
+              summary: change.summary,
+              paths: change.paths,
+              diff: change.diff,
+              truncated: change.diffTruncated,
+            })
+          })}
+          onResultRetire={row => void run(async (signal) => {
+            const ds = await refreshDestinations(signal)
+            if (!matchingDestination(row.member, ds))
+              throw new Error('Reconnect the reviewed destination before checking admission.')
+            setupSession().check()
+            signal.throwIfAborted()
+            const { receipt: reply } = await setupClient(row.member.workerId).retireSetup(row.member, { signal })
+            const receipt = checkedReceipt(row.member, reply)
+            await rememberObservedAdmissions([
+              { ...row, receipt },
+            ])
+            await showMembers(results().map(r => r.member), signal, ds)
+          })}
+          onResultRefresh={() => void run(async signal => showMembers(results().map(r => r.member), signal, await refreshDestinations(signal)))}
+          onResultDone={status}
+          onOpenHistory={earlier}
+        />
+      </Show>
 
-        </Match>
-        <Match when={view() === 'history'}>
-          <h3>Earlier results</h3>
-          <For each={invalidHistory()}>
-            {id => (
-              <p role="alert">
-                Batch
-                {id}
-                {' '}
-                contains invalid setup history. Use the individual destination receipts to check its operations.
-              </p>
-            )}
-          </For>
-          <Show when={!historyError()}>
-            <For each={historyRows()}>
-              {({ batch: b, created, destinations: machines }) => (
-                <div class={styles.card}>
-                  <strong>
-                    Batch
-                    {' '}
-                    {b.batchId}
-                  </strong>
-                  <Show when={created > 0}><time dateTime={new Date(created).toISOString()}>{new Date(created).toLocaleString()}</time></Show>
-                  <ul>
-                    <For each={machines}>
-                      {machine => (
-                        <li>
-                          {machine.label}
-                          {' '}
-                          ·
-                          {' '}
-                          {machine.summary
-                            ? `${machine.summary.outstandingItems} remaining steps`
-                            : 'Awaiting destination status'}
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                  <div class={actionsFooter}>
-                    <ConfirmButton
-                      class="ghost"
-                      disabled={busy()}
-                      confirmLabel="Remove grouping from this browser?"
-                      onClick={() => void run(async (signal) => {
-                        const rows = await visitSetupDestinations(b.destinations, m => readMember(m, destinations(), signal))
-                        if (!rows.every(row => hasFinished(row, true)))
-                          throw new Error('Resolve unfinished operations before clearing their batch history.')
-                        await setupSession().forget(b)
-                        const { batches } = await loadHistory()
-                        setUngrouped(await discoverHistory(destinations(), batches, signal))
-                      })}
-                    >
-                      Remove local grouping
-                    </ConfirmButton>
-                    <button type="button" class="outline" onClick={() => openMembers(b.destinations)}>
-                      View results for
-                      {' '}
-                      {b.destinations.length}
-                      {' '}
-                      destinations
-                    </button>
-                  </div>
-                </div>
-              )}
-            </For>
-            <h4>Individual destination receipts</h4>
-            <p class={styles.metadata}>These operations have no saved grouping in this browser. An offline destination may hold more results.</p>
-            <For each={unGrouped()}>
-              {h => (
-                <section class={styles.card}>
-                  <strong>{h.destination.label}</strong>
-                  <Show when={h.error}><p>{h.error}</p></Show>
-                  <For each={h.members}>{m => <button type="button" class="outline" onClick={() => openMembers([m])}>{m.operationId}</button>}</For>
-                </section>
-              )}
-            </For>
-          </Show>
-          <div class={actionsFooter}>
-            <button type="button" class="outline" disabled={busy()} onClick={earlier}>Refresh history</button>
-            <button type="button" onClick={status}>Current status</button>
-          </div>
-        </Match>
-      </Switch>
-      <Show when={dialog()}>{state => <RepairDialog destination={state().reviewed.destination} resource={state().resource} intent={state().reviewed.intent} decide={decide} onClose={closeDialog} />}</Show>
+      <Show when={modal()?.kind === 'history'}>
+        <SetupHistoryDialog
+          busy={busy()}
+          error={error()}
+          historyError={historyError()}
+          invalidHistory={invalidHistory()}
+          historyRows={historyRows()}
+          unGrouped={unGrouped()}
+          onViewMembers={openMembers}
+          onForgetBatch={b => void run(async (signal) => {
+            const rows = await visitSetupDestinations(b.destinations, m => readMember(m, destinations(), signal))
+            if (!rows.every(row => hasFinished(row, true)))
+              throw new Error('Resolve unfinished operations before clearing their batch history.')
+            await setupSession().forget(b)
+            const { batches } = await loadHistory()
+            setUngrouped(await discoverHistory(destinations(), batches, signal))
+          })}
+          onRefresh={earlier}
+          onClose={() => {
+            batch(() => {
+              setModal(undefined)
+              setError('')
+            })
+          }}
+        />
+      </Show>
+
+      <Show when={dialog()}>
+        {state => (
+          <RepairDialog
+            destination={state().reviewed.destination}
+            resource={state().resource}
+            intent={state().reviewed.intent}
+            decide={decide}
+            onClose={closeDialog}
+          />
+        )}
+      </Show>
     </div>
   )
 }

@@ -1,17 +1,30 @@
 import type { SetupDestination } from '~/api/developerTools'
 import type { SetupIntent, SetupResource } from '~/generated/proto/leapmux/v1/setup_pb'
 import { create } from '@bufbuild/protobuf'
+import Laptop from 'lucide-solid/icons/laptop'
+import Server from 'lucide-solid/icons/server'
 import { createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { setupClient } from '~/api/developerTools'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { Alert } from '~/components/common/Alert'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Dialog } from '~/components/common/Dialog'
+import { Icon } from '~/components/common/Icon'
+import { Spinner } from '~/components/common/Spinner'
 import { SetupEditDecision, SetupIntentSchema, SetupMode, SetupRepairSchema } from '~/generated/proto/leapmux/v1/setup_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import * as styles from './DeveloperTools.css'
+import { SetupDiffView } from './SetupDiffView'
 
-export function RepairDialog(props: { destination: SetupDestination, resource: SetupResource, intent?: SetupIntent | undefined, onClose: () => void, decide: (decision: SetupEditDecision) => void }) {
+export function RepairDialog(props: {
+  destination: SetupDestination
+  resource: SetupResource
+  intent?: SetupIntent | undefined
+  onClose: () => void
+  decide: (decision: SetupEditDecision) => void
+}) {
   const [diff, setDiff] = createSignal('')
+  const [diffTruncated, setDiffTruncated] = createSignal(false)
   const [error, setError] = createSignal('')
   const [ready, setReady] = createSignal(false)
   const controller = new AbortController()
@@ -50,7 +63,8 @@ export function RepairDialog(props: { destination: SetupDestination, resource: S
       const change = response.changes.find(c => c.resourceId === resource.id)
       if (!change)
         throw new Error('The destination could not compare this file.')
-      setDiff(change.diff + (change.diffTruncated ? '\nComparison truncated.' : ''))
+      setDiff(change.diff)
+      setDiffTruncated(change.diffTruncated)
       setReady(true)
     }
     catch (err) {
@@ -58,24 +72,39 @@ export function RepairDialog(props: { destination: SetupDestination, resource: S
         setError(formatErrorMessage(err))
     }
   })
+
   return (
-    <Dialog title="Review local file" wide onClose={props.onClose}>
-      <section class={styles.panel}>
-        <strong>{props.destination.label}</strong>
-        <code>{props.resource.path}</code>
-        <p>
+    <Dialog title="Resolve file conflict" wide onClose={props.onClose}>
+      <section class={styles.dialogBody}>
+        <div class={styles.machineIdentity}>
+          <Icon icon={props.destination.workerId ? Server : Laptop} size="sm" aria-hidden="true" />
+          <strong>{props.destination.label}</strong>
+        </div>
+        <code class={styles.monoPath}>{props.resource.path}</code>
+        <p class={styles.sectionHelp}>
           {removing()
-            ? 'Keep the installed file, or save a backup before removing it. Review the removal before Apply.'
-            : 'Keep the installed file, or save a backup before replacing it. Review the resulting change before Apply.'}
+            ? 'Keep your local file, or save a backup before removing it. Review the removal before Apply.'
+            : 'Keep your local file, or save a backup before replacing it. Review the resulting change before Apply.'}
         </p>
-        <Show when={diff()}><pre class={styles.pre}>{diff()}</pre></Show>
-        <Show when={error()}><p role="alert">{error()}</p></Show>
+        <Show when={!ready() && !error()}>
+          <p role="status" class={styles.metadata}>
+            <Spinner size="xs" />
+            {' Comparing file…'}
+          </p>
+        </Show>
+        <Show when={diff()}>
+          <SetupDiffView diff={diff()} truncated={diffTruncated()} />
+        </Show>
+        <Show when={error()}>
+          {message => <Alert variant="error">{message()}</Alert>}
+        </Show>
       </section>
       <footer class={actionsFooter}>
         <button type="button" class="outline" onClick={() => props.onClose()}>Cancel</button>
         <ConfirmButton
           disabled={!ready()}
           class="outline"
+          data-variant="danger"
           confirmLabel={removing()
             ? 'Confirm backup and removal'
             : 'Confirm backup and replacement'}

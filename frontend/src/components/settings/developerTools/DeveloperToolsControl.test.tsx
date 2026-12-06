@@ -3,7 +3,7 @@ import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SetupAction, SetupDirectory, SetupEditDecision, SetupKeySchema, SetupMode, SetupOptionSchema, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupResourceSchema, SetupResultSummarySchema, SetupRunState, SetupState, SetupSuggestion } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupAction, SetupDirectory, SetupEditDecision, SetupKeySchema, SetupMode, SetupOptionSchema, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupResourceSchema, SetupResultSummarySchema, SetupRunState, SetupShell, SetupState, SetupSuggestion } from '~/generated/proto/leapmux/v1/setup_pb'
 import { addSetupBatch, listSetupBatches, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
@@ -19,7 +19,10 @@ const { apply, get, inspect, list, resume, retire, preview, verify, fleet } = vi
     commandRevision: 'command-revision',
     includeCommand: false,
     profileModified: false,
+    completionInstalled: false,
     skillFixture: false,
+    desktopSuggestions: 0 as SetupSuggestion,
+    desktopMode: false,
   },
   inspect: vi.fn(),
   verify: vi.fn(),
@@ -30,21 +33,52 @@ const { apply, get, inspect, list, resume, retire, preview, verify, fleet } = vi
   retire: vi.fn(),
   preview: vi.fn(),
 }))
+
 function inventoryFor(id: string) {
   const inventory = setupHost(id)
+  if (fleet.desktopMode && id === 'desktop') {
+    inventory.workerId = ''
+    inventory.suggestions = fleet.desktopSuggestions
+  }
   if (fleet.includeCommand) {
     const key = create(SetupKeySchema, {
       option: { case: 'cliDirectory', value: SetupDirectory.USER },
     })
     inventory.options.push(create(SetupOptionSchema, { key, applicable: true, selectedByDefault: true }))
-    inventory.resources.push(create(SetupResourceSchema, { id: 'command', key, revision: fleet.commandRevision }))
+    inventory.resources.push(create(SetupResourceSchema, {
+      id: 'command',
+      name: 'leapmux',
+      key,
+      state: SetupState.ABSENT,
+      revision: fleet.commandRevision,
+      qualifiers: [
+        create(SetupKeySchema, {
+          option: { case: 'tool', value: 1 },
+        }),
+      ],
+    }))
+  }
+  if (fleet.completionInstalled) {
+    inventory.resources.push(create(SetupResourceSchema, {
+      id: `${id}-completion`,
+      name: 'nushell completion',
+      state: SetupState.CURRENT,
+      key: create(SetupKeySchema, {
+        option: { case: 'completion', value: SetupShell.NUSHELL },
+      }),
+      qualifiers: [
+        create(SetupKeySchema, {
+          option: { case: 'tool', value: 2 },
+        }),
+      ],
+    }))
   }
   for (const resource of inventory.resources) {
-    if (resource.id !== 'command')
+    if (resource.id !== 'command' && resource.id !== `${id}-completion`)
       resource.revision = fleet.profileRevision
-    if (fleet.profileModified)
+    if (fleet.profileModified && resource.id !== 'command' && resource.id !== `${id}-completion`)
       resource.state = SetupState.MODIFIED
-    if (fleet.skillFixture) {
+    if (fleet.skillFixture && resource.id !== 'command' && resource.id !== `${id}-completion`) {
       resource.key = create(SetupKeySchema, {
         option: { case: 'skillName', value: 'example' },
       })
@@ -56,13 +90,22 @@ function inventoryFor(id: string) {
     }
   }
   if (fleet.skillFixture) {
-    inventory.options.push(...['example', 'keep'].map(value => create(SetupOptionSchema, {
-      key: {
-        option: { case: 'skillName', value },
-      },
-      applicable: true,
-      selectedByDefault: true,
-    })))
+    inventory.options.push(
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'skillTarget', value: 'agents' },
+        },
+        applicable: true,
+        selectedByDefault: true,
+      }),
+      ...['example', 'keep'].map(value => create(SetupOptionSchema, {
+        key: {
+          option: { case: 'skillName', value },
+        },
+        applicable: true,
+        selectedByDefault: true,
+      })),
+    )
   }
   return inventory
 }
@@ -77,10 +120,13 @@ vi.mock('~/api/developerTools', async (load) => {
     inspectDestinations: async () => ({
       destinations: fleet.ids.map((id) => {
         const inventory = inventoryFor(id)
+        const isDesktop = fleet.desktopMode && id === 'desktop'
         return {
           route: id,
-          workerId: id,
-          label: id,
+          ...(isDesktop
+            ? {}
+            : { workerId: id }),
+          label: isDesktop ? 'This computer' : id,
           ...(fleet.offline.has(id)
             ? {}
             : { inventory }),
@@ -88,25 +134,28 @@ vi.mock('~/api/developerTools', async (load) => {
         }
       }),
     }),
-    setupClient: (id: string) => ({
-      inspectSetup: () => inspect(id),
-      previewSetup: async (req: unknown) => ({
-        recoveryScopeId: `scope-${id}`,
-        ...await preview(id, req),
-      }),
-      applySetup: async (req: unknown) => scopedReceipt(id, await apply(id, req)),
-      resumeSetup: async (req: unknown) => scopedReceipt(id, await resume(id, req)),
-      getSetupResult: async (req: unknown) => scopedReceipt(id, await get(id, req)),
-      retireSetup: async (req: unknown) => scopedReceipt(id, await retire(id, req)),
-      verifySetup: async (req: unknown) => scopedReceipt(id, await verify(id, req)),
-      listSetupResults: async (req: unknown) => {
-        const page = await list(id, req)
-        return {
-          ...page,
-          results: page.results.map((summary: { recoveryScopeId?: string }) => ({ ...summary, recoveryScopeId: summary.recoveryScopeId || `scope-${id}` })),
-        }
-      },
-    }),
+    setupClient: (id: string | undefined) => {
+      const route = id ?? 'desktop'
+      return {
+        inspectSetup: () => inspect(route),
+        previewSetup: async (req: unknown) => ({
+          recoveryScopeId: `scope-${route}`,
+          ...await preview(route, req),
+        }),
+        applySetup: async (req: unknown) => scopedReceipt(route, await apply(route, req)),
+        resumeSetup: async (req: unknown) => scopedReceipt(route, await resume(route, req)),
+        getSetupResult: async (req: unknown) => scopedReceipt(route, await get(route, req)),
+        retireSetup: async (req: unknown) => scopedReceipt(route, await retire(route, req)),
+        verifySetup: async (req: unknown) => scopedReceipt(route, await verify(route, req)),
+        listSetupResults: async (req: unknown) => {
+          const page = await list(route, req)
+          return {
+            ...page,
+            results: page.results.map((summary: { recoveryScopeId?: string }) => ({ ...summary, recoveryScopeId: summary.recoveryScopeId || `scope-${route}` })),
+          }
+        },
+      }
+    },
   }
 })
 
@@ -130,7 +179,10 @@ beforeEach(() => {
   fleet.commandRevision = 'command-revision'
   fleet.includeCommand = false
   fleet.profileModified = false
+  fleet.completionInstalled = false
   fleet.skillFixture = false
+  fleet.desktopSuggestions = SetupSuggestion.AVAILABLE
+  fleet.desktopMode = false
   sessionLifetime = new AbortController()
   const scope = {
     userId: 'setup-user',
@@ -166,11 +218,19 @@ afterEach(() => {
   resetBrowserStorageForTests()
   vi.unstubAllGlobals()
 })
+
 async function reviewSelected() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Review setup' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-  return screen.findByRole('button', { name: 'Apply selected' })
+  const nushell = await screen.findByRole<HTMLInputElement>('checkbox', { name: /^Nushell/ })
+  await waitFor(() => expect(nushell).toBeEnabled())
+  if (!nushell.checked)
+    fireEvent.click(nushell)
+  const reviewBtn = await screen.findByRole('button', { name: 'Review & Apply…' })
+  await waitFor(() => expect(reviewBtn).toBeEnabled())
+  fireEvent.click(reviewBtn)
+  const dialog = await screen.findByRole('dialog', { name: 'Review changes' })
+  return within(dialog).findByRole('button', { name: 'Apply changes' })
 }
+
 async function reviewBoth() {
   await waitFor(() => expect(screen.getByLabelText('Select all available')).toBeEnabled())
   fireEvent.click(screen.getByLabelText('Select all available'))
@@ -186,15 +246,15 @@ describe('DeveloperToolsControl', () => {
     }))
     render(() => <DeveloperToolsControl />)
     fireEvent.click(await reviewSelected())
-    await screen.findByRole('heading', { name: 'Results by destination' })
+    const resultsDialog = await screen.findByRole('dialog', { name: 'Setup results' })
     expect(get).toHaveBeenCalledOnce()
     expect(get.mock.calls[0]![1]).toMatchObject({
       operationId: apply.mock.calls[0]![1].operationId,
       destinationId: 'one',
       recoveryScopeId: 'scope-one',
     })
-    expect(screen.getByText('The operation is still running.')).toBeVisible()
-    expect(screen.queryByRole('button', { name: /retire an unstarted operation/ })).toBeNull()
+    expect(within(resultsDialog).getByText('The operation is still running.')).toBeVisible()
+    expect(within(resultsDialog).queryByRole('button', { name: /retire an unstarted operation/ })).toBeNull()
     expect(apply).toHaveBeenCalledOnce()
     const [stored] = await listSetupBatches(storageAccountId()!)
     expect(stored!.destinations[0]!.confirmedOperationIds).toEqual([apply.mock.calls[0]![1].operationId])
@@ -253,9 +313,9 @@ describe('DeveloperToolsControl', () => {
     }))
     render(() => <DeveloperToolsControl />)
     fireEvent.click(await reviewBoth())
-    await screen.findByRole('heading', { name: 'Results by destination' })
-    expect(screen.getByText('Worker refused setup.')).toBeVisible()
-    expect(screen.getByText('The latest setup result is unconfirmed. The destination returned a different setup result.')).toBeVisible()
+    const resultsDialog = await screen.findByRole('dialog', { name: 'Setup results' })
+    expect(within(resultsDialog).getByText('Worker refused setup.')).toBeVisible()
+    expect(within(resultsDialog).getByText('The latest setup result is unconfirmed. The destination returned a different setup result.')).toBeVisible()
     expect(get).toHaveBeenCalledOnce()
     expect(get.mock.calls[0]![0]).toBe('two')
     const [stored] = await listSetupBatches(storageAccountId()!)
@@ -274,9 +334,9 @@ describe('DeveloperToolsControl', () => {
     await waitFor(() => expect(apply).toHaveBeenCalledOnce())
     sessionLifetime.abort()
     pending.resolve()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply selected' })).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply changes' })).toBeEnabled())
     expect(get).not.toHaveBeenCalled()
-    expect(screen.queryByRole('heading', { name: 'Results by destination' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Setup results' })).toBeNull()
   })
 
   it('keeps admission confirmed when the latest Resume outcome is unavailable', async () => {
@@ -302,7 +362,8 @@ describe('DeveloperToolsControl', () => {
     expect(get).toHaveBeenCalledOnce()
     expect(resume).toHaveBeenCalledOnce()
   })
-  it('keeps dispatching the approved batch while earlier results is unavailable', async () => {
+
+  it('keeps dispatching the approved batch while History is disabled and ignores Escape while busy', async () => {
     const gate = deferred<void>()
     fleet.ids = [
       'one',
@@ -324,10 +385,18 @@ describe('DeveloperToolsControl', () => {
     fireEvent.click(screen.getByTestId('setup-destination-offline'))
     fireEvent.click(await reviewBoth())
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(4))
-    expect(screen.getByRole('button', { name: 'Earlier results' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
+
+    const reviewDialog = screen.getByRole('dialog', { name: 'Review changes' })
+    expect(within(reviewDialog).getByRole('button', { name: 'History' })).toBeDisabled()
+    fireEvent.click(within(reviewDialog).getByRole('button', { name: 'History' }))
+    // Escape/cancel is ignored while Apply is in flight (busy).
+    const cancelEvent = new Event('cancel', { bubbles: false, cancelable: true })
+    reviewDialog.dispatchEvent(cancelEvent)
+    expect(cancelEvent.defaultPrevented).toBe(true)
+    expect(screen.getByRole('dialog', { name: 'Review changes' })).toBeVisible()
+
     gate.resolve()
-    await screen.findByRole('heading', { name: 'Results by destination' })
+    await screen.findByRole('dialog', { name: 'Setup results' })
     expect(apply.mock.calls.map(([id]) => id)).toEqual(['one', 'two', 'three', 'four', 'five'])
   })
 
@@ -350,15 +419,17 @@ describe('DeveloperToolsControl', () => {
     }))
     render(() => <DeveloperToolsControl />)
     expect(await reviewBoth()).toBeDisabled()
-    expect(screen.getByRole('heading', { name: 'Review changes' })).toHaveFocus()
-    const inspect = screen.getAllByRole('button', { name: 'Inspect profile' })
-    expect(inspect).toHaveLength(2)
-    fireEvent.click(inspect[1]!)
-    await waitFor(() => expect(screen.getByTestId('setup-destination-two')).toBeChecked())
+    const reviewHeading = screen.getByRole('heading', { name: 'Review changes' })
+    await waitFor(() => expect(reviewHeading).toHaveFocus())
+    const inspectButtons = screen.getAllByRole('button', { name: 'Inspect profile' })
+    expect(inspectButtons).toHaveLength(2)
+    fireEvent.click(inspectButtons[1]!)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Review changes' })).toBeNull())
+    expect(screen.getByTestId('setup-destination-two')).toBeChecked()
     expect(apply).not.toHaveBeenCalled()
   })
 
-  it('keeps corrupt history visible while allowing a read-only review', async () => {
+  it('keeps corrupt history visible while allowing a read-only review and explains the Apply block inside the Review modal', async () => {
     fleet.ids = ['one']
     const member = {
       workerId: 'one',
@@ -389,19 +460,25 @@ describe('DeveloperToolsControl', () => {
       }),
     })
     render(() => <DeveloperToolsControl />)
-    fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
-    expect(await screen.findByText(new RegExp(corrupt.batchId))).toBeVisible()
-    const group = await screen.findByRole('button', { name: 'View results for 1 destinations' })
+    // Mount-time alert appears without issuing listSetupResults on mount.
+    expect(await screen.findByText(/Setup history contains invalid batches/)).toBeVisible()
+    expect(list).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open setup history' }))
+    const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    expect(await within(historyDialog).findByText(new RegExp(corrupt.batchId))).toBeVisible()
+    const group = await within(historyDialog).findByRole('button', { name: 'View results for 1 machine' })
     await waitFor(() => expect(group).toBeEnabled())
     fireEvent.click(group)
     expect(await screen.findByRole('button', { name: 'Resume approved changes' })).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Current status' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review setup' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-    const applyButton = await screen.findByRole('button', { name: 'Apply selected' })
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+
+    const applyButton = await reviewSelected()
+    const reviewDialog = screen.getByRole('dialog', { name: 'Review changes' })
     expect(preview).toHaveBeenCalledOnce()
     expect(applyButton).toBeDisabled()
+    expect(within(reviewDialog).getByRole('alert')).toHaveTextContent(/invalid batches/)
+    expect(within(reviewDialog).getByRole('button', { name: 'History' })).toBeEnabled()
     fireEvent.click(applyButton)
     expect(apply).not.toHaveBeenCalled()
     const stored = await listSetupBatches(account)
@@ -445,13 +522,14 @@ describe('DeveloperToolsControl', () => {
       }),
     })
     render(() => <DeveloperToolsControl />)
-    fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
-    fireEvent.click(await screen.findByRole('button', { name: predecessor.operationId }))
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+    const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    fireEvent.click(await within(historyDialog).findByRole('button', { name: predecessor.operationId }))
     const recoveryAction = () => within(screen.getByText('Turn off startup updates').closest('article')!).getByRole('button', { name: 'Review remaining changes' })
     await waitFor(() => expect(recoveryAction()).toBeEnabled())
     recoveryAction().focus()
     fireEvent.click(recoveryAction())
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply selected' })).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply changes' })).toBeEnabled())
     expect(preview.mock.calls[0]?.[1].intent).toMatchObject({
       tools: [],
       predecessors: [predecessor],
@@ -464,7 +542,7 @@ describe('DeveloperToolsControl', () => {
         },
       ],
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Edit selection' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     await waitFor(() => expect(recoveryAction()).toHaveFocus())
     expect(apply).not.toHaveBeenCalled()
   })
@@ -478,7 +556,7 @@ describe('DeveloperToolsControl', () => {
     for (let index = 1; index <= 100; index++) {
       const operationId = id(index)
       const verificationId = id(index + 100)
-      const batch = {
+      const b = {
         batchId: id(index + 200),
         destinations: [
           {
@@ -489,8 +567,8 @@ describe('DeveloperToolsControl', () => {
           },
         ],
       }
-      await addSetupBatch(account, batch, saved)
-      saved.push(batch)
+      await addSetupBatch(account, b, saved)
+      saved.push(b)
     }
     const missing = {
       ...base,
@@ -524,26 +602,23 @@ describe('DeveloperToolsControl', () => {
       }),
     }))
     render(() => <DeveloperToolsControl />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review setup' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    await reviewSelected()
     expect(await screen.findByText(/previous operation is awaiting confirmation/)).toBeVisible()
     expect(get).toHaveBeenCalledTimes(1)
     expect(preview).not.toHaveBeenCalled()
-    const earlier = screen.getByRole('button', { name: 'Earlier results' })
-    await waitFor(() => expect(earlier).toBeEnabled())
-    fireEvent.click(earlier)
-    const group = (await screen.findByText(`Batch ${id(302)}`)).parentElement!
+    const reviewDialog = screen.getByRole('dialog', { name: 'Review changes' })
+    const historyBtn = within(reviewDialog).getByRole('button', { name: 'History' })
+    await waitFor(() => expect(historyBtn).toBeEnabled())
+    fireEvent.click(historyBtn)
+    const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    const group = (await within(historyDialog).findByText(id(302))).closest('article')!
     fireEvent.click(within(group).getByRole('button', { name: /View results/ }))
     fireEvent.click(await screen.findByRole('button', { name: /Check admission and retire/ }))
-    expect(await screen.findByText(/retired this operation/)).toBeVisible()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Current status' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Current status' }))
+    expect(await screen.findByText(/retired the operation/)).toBeVisible()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     const evaluated = get.mock.calls.length
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review setup' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-    const commit = await screen.findByRole('button', { name: 'Apply selected' })
+    const commit = await reviewSelected()
     await waitFor(() => expect(commit).toBeEnabled())
     fireEvent.click(commit)
     expect(await screen.findByText('Installed after admission was settled')).toBeVisible()
@@ -565,10 +640,7 @@ describe('DeveloperToolsControl', () => {
       }),
     }))
     render(() => <DeveloperToolsControl />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review setup' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-    const approve = await screen.findByRole('button', { name: 'Apply selected' })
+    const approve = await reviewSelected()
     await waitFor(() => expect(approve).toBeEnabled())
     const write = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
       throw new DOMException('The cache quota was exhausted.', 'QuotaExceededError')
@@ -611,10 +683,8 @@ describe('DeveloperToolsControl', () => {
       }),
     }))
     render(() => <DeveloperToolsControl />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review setup' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply selected' })).toBeEnabled())
+    const applyBtn = await reviewSelected()
+    await waitFor(() => expect(applyBtn).toBeEnabled())
     expect(preview).toHaveBeenCalledOnce()
     expect(get.mock.calls.map(([, request]) => request.operationId)).toEqual([verificationId, operationId])
     expect((await listSetupBatches(account))[0]?.destinations[0]?.confirmedOperationIds).toEqual([operationId, verificationId])
@@ -687,14 +757,17 @@ describe('DeveloperToolsControl', () => {
       return { receipt }
     })
     render(() => <DeveloperToolsControl />)
-    fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
-    fireEvent.click(await screen.findByRole('button', { name: failedId }))
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+    const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    fireEvent.click(await within(historyDialog).findByRole('button', { name: failedId }))
     fireEvent.click(await screen.findByRole('button', { name: 'Retry verification' }))
     expect(await screen.findByText('Verified the reviewed revision')).toBeVisible()
-    const earlier = screen.getByRole('button', { name: 'Earlier results' })
-    await waitFor(() => expect(earlier).toBeEnabled())
-    fireEvent.click(earlier)
-    fireEvent.click(await screen.findByRole('button', { name: failedId }))
+    const resultsDialog = screen.getByRole('dialog', { name: 'Setup results' })
+    const historyBtn = within(resultsDialog).getByRole('button', { name: 'History' })
+    await waitFor(() => expect(historyBtn).toBeEnabled())
+    fireEvent.click(historyBtn)
+    const reopenedHistory = await screen.findByRole('dialog', { name: 'Setup history' })
+    fireEvent.click(await within(reopenedHistory).findByRole('button', { name: failedId }))
     expect(await screen.findByText('The CLI verification failed')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Retry verification' })).toBeNull()
     expect(verify).toHaveBeenCalledOnce()
@@ -707,25 +780,26 @@ describe('DeveloperToolsControl', () => {
     {
       mode: SetupMode.UNINSTALL_SKILLS,
       recovery: SetupRecovery.REVIEW_EDIT,
-      group: 'Agent Skills',
-      label: 'Review local file',
+      uninstallButton: 'Uninstall skills…',
+      label: 'Resolve conflict…',
     },
     {
       mode: SetupMode.UNINSTALL_COMPLETION,
       recovery: SetupRecovery.REVIEW_AGAIN,
-      group: 'Shell completion',
+      uninstallButton: 'Uninstall completions…',
       label: 'Review remaining changes',
     },
     {
       mode: SetupMode.UNINSTALL_SKILLS,
       recovery: SetupRecovery.REVIEW_EDIT,
-      group: 'Agent Skills',
-      label: 'Review local file',
+      uninstallButton: 'Uninstall skills…',
+      label: 'Resolve conflict…',
       dismiss: true,
     },
-  ])('handles the exact excluded uninstall review for $group (dismiss: $dismiss)', async ({ mode, recovery, group, label, dismiss }) => {
+  ])('handles the exact excluded uninstall review for $uninstallButton (dismiss: $dismiss)', async ({ mode, recovery, uninstallButton, label, dismiss }) => {
     fleet.profileModified = true
     fleet.skillFixture = mode === SetupMode.UNINSTALL_SKILLS
+    fleet.completionInstalled = mode === SetupMode.UNINSTALL_COMPLETION
     preview.mockImplementation((id, { intent }) => ({
       destinationId: id,
       reviewDigest: 'signed',
@@ -754,39 +828,48 @@ describe('DeveloperToolsControl', () => {
     render(() => <DeveloperToolsControl />)
     await waitFor(() => expect(screen.getByTestId('setup-destination-one')).toBeEnabled())
     fireEvent.click(screen.getByTestId('setup-destination-one'))
-    const summary = screen.getByText(new RegExp(`^${group} ·`))
-    fireEvent.click(summary)
-    fireEvent.click(within(summary.closest('details')!).getByRole('button', { name: 'Review uninstall' }))
     fireEvent.click(screen.getByTestId('setup-destination-two'))
-    fireEvent.click(screen.getByRole('checkbox', {
-      name: fleet.skillFixture ? /^keep / : /^Update Nushell startup file/,
+    fireEvent.click(screen.getByRole('button', { name: uninstallButton }))
+
+    const uninstallDialog = await screen.findByRole('dialog', {
+      name: mode === SetupMode.UNINSTALL_SKILLS
+        ? 'Uninstall Agent Skills'
+        : 'Uninstall shell completion',
+    })
+    fireEvent.click(within(uninstallDialog).getByRole('checkbox', {
+      name: fleet.skillFixture ? /^keep/ : /^Update Nushell startup file/,
     }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-    const approve = await screen.findByRole('button', { name: 'Apply selected' })
+    fireEvent.click(within(uninstallDialog).getByRole('button', { name: 'Review removal…' }))
+    const reviewDialog = await screen.findByRole('dialog', { name: 'Review changes' })
+    const approve = within(reviewDialog).getByRole('button', { name: 'Apply changes' })
     await waitFor(() => expect(approve).toBeEnabled())
     const original = preview.mock.calls.find(([id]) => id === 'two')?.[1].intent
     expect(original.mode).toBe(mode)
     expect(original.changes).toHaveLength(1)
     fireEvent.click(approve)
-    const reviewLater = await screen.findByRole('button', { name: label })
+
+    const resultsDialog = await screen.findByRole('dialog', { name: 'Setup results' })
+    const reviewLater = await within(resultsDialog).findByRole('button', { name: label })
     await waitFor(() => expect(reviewLater).toBeEnabled())
     fireEvent.click(reviewLater)
     if (recovery === SetupRecovery.REVIEW_EDIT) {
       expect(await screen.findByText('-local copy')).toBeVisible()
       if (dismiss) {
-        const dialog = screen.getByRole('dialog', { name: 'Review local file' })
-        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+        const repairDlg = screen.getByRole('dialog', { name: 'Resolve file conflict' })
+        fireEvent.click(within(repairDlg).getByRole('button', { name: 'Cancel' }))
         await waitFor(() => expect(reviewLater).toHaveFocus())
-        fireEvent.click(screen.getByRole('button', { name: 'Current status' }))
+        fireEvent.click(within(resultsDialog).getByRole('button', { name: 'Done' }))
         expect(await screen.findByTestId('setup-destination-one')).toBeChecked()
         expect(screen.getByTestId('setup-destination-two')).toBeChecked()
         expect(apply).toHaveBeenCalledOnce()
         return
       }
-      fireEvent.click(screen.getByRole('button', { name: 'Back up and remove…' }))
-      fireEvent.click(screen.getByRole('button', { name: 'Confirm backup and removal' }))
+      const repairDlg = screen.getByRole('dialog', { name: 'Resolve file conflict' })
+      fireEvent.click(within(repairDlg).getByRole('button', { name: 'Back up and remove…' }))
+      fireEvent.click(within(repairDlg).getByRole('button', { name: 'Confirm backup and removal' }))
     }
-    expect(await screen.findByRole('heading', { name: 'Review changes' })).toHaveFocus()
+    const reopenedReview = await screen.findByRole('dialog', { name: 'Review changes' })
+    await waitFor(() => expect(within(reopenedReview).getByRole('heading', { name: 'Review changes' })).toHaveFocus())
     expect(preview.mock.lastCall?.[0]).toBe('two')
     expect(preview.mock.lastCall?.[1].intent).toMatchObject({
       mode,
@@ -802,7 +885,7 @@ describe('DeveloperToolsControl', () => {
     expect(apply).toHaveBeenCalledOnce()
   })
 
-  it('returns to the repaired file after a previous review used a different status control', async () => {
+  it('returns to the repaired file after closing the Review modal', async () => {
     fleet.ids = ['one']
     fleet.profileModified = true
     preview.mockImplementation((id, request) => ({
@@ -823,30 +906,24 @@ describe('DeveloperToolsControl', () => {
       ],
     }))
     render(() => <DeveloperToolsControl />)
-    await screen.findByRole('button', { name: 'Review setup' })
-    fireEvent.click(screen.getByText(/^Agent Skills ·/))
-    const startup = screen.getByRole('button', { name: 'Review enabling startup updates' })
-    startup.focus()
-    fireEvent.click(startup)
-    const edit = await screen.findByRole('button', { name: 'Edit selection' })
-    await waitFor(() => expect(edit).toBeEnabled())
-    fireEvent.click(edit)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review enabling startup updates' })).toHaveFocus())
-    fireEvent.click(screen.getByText(/^Shell completion ·/))
-    const file = screen.getByRole('button', { name: 'Review local file' })
+    const shellSection = within(await screen.findByRole('region', { name: 'Shell completion' }))
+    fireEvent.click(shellSection.getByRole('button', { name: 'Details' }))
+    const file = shellSection.getByRole('button', { name: 'Resolve conflict…' })
     file.focus()
     fireEvent.click(file)
     expect(await screen.findByText('-custom startup')).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Back up and replace…' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm backup and replacement' }))
-    const returnToFile = await screen.findByRole('button', { name: 'Edit selection' })
-    await waitFor(() => expect(returnToFile).toBeEnabled())
-    fireEvent.click(returnToFile)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review local file' })).toHaveFocus())
+    const repairDlg = screen.getByRole('dialog', { name: 'Resolve file conflict' })
+    fireEvent.click(within(repairDlg).getByRole('button', { name: 'Back up and replace…' }))
+    fireEvent.click(within(repairDlg).getByRole('button', { name: 'Confirm backup and replacement' }))
+    const reviewDialog = await screen.findByRole('dialog', { name: 'Review changes' })
+    const backBtn = within(reviewDialog).getByRole('button', { name: 'Back' })
+    await waitFor(() => expect(backBtn).toBeEnabled())
+    fireEvent.click(backBtn)
+    await waitFor(() => expect(shellSection.getByRole('button', { name: 'Resolve conflict…' })).toHaveFocus())
     expect(apply).not.toHaveBeenCalled()
   })
 
-  it('opens both disclosures and focuses the repaired skill file on return', async () => {
+  it('keeps skill details open and focuses the repaired skill file on return', async () => {
     fleet.ids = ['one']
     fleet.profileModified = true
     fleet.skillFixture = true
@@ -864,20 +941,18 @@ describe('DeveloperToolsControl', () => {
       ],
     }))
     render(() => <DeveloperToolsControl />)
-    await screen.findByRole('button', { name: 'Review setup' })
-    fireEvent.click(screen.getByText(/^Agent Skills ·/))
-    fireEvent.click(screen.getByText(/^agents ·/))
-    const file = screen.getByRole('button', { name: 'Review local file' })
+    const skillRegion = within(await screen.findByRole('region', { name: 'example' }))
+    fireEvent.click(skillRegion.getByRole('button', { name: 'Details' }))
+    const file = skillRegion.getByRole('button', { name: 'Resolve conflict…' })
     file.focus()
     fireEvent.click(file)
     fireEvent.click(await screen.findByRole('button', { name: 'Keep my copy' }))
-    const back = await screen.findByRole('button', { name: 'Edit selection' })
+    const reviewDialog = await screen.findByRole('dialog', { name: 'Review changes' })
+    const back = within(reviewDialog).getByRole('button', { name: 'Back' })
     await waitFor(() => expect(back).toBeEnabled())
     fireEvent.click(back)
-    const skill = await screen.findByText(/^Agent Skills ·/)
-    expect(skill.closest('details')).toHaveAttribute('open')
-    expect(screen.getByText(/^agents ·/).closest('details')).toHaveAttribute('open')
-    expect(screen.getByRole('button', { name: 'Review local file' })).toHaveFocus()
+    await waitFor(() => expect(skillRegion.getByRole('button', { name: 'Resolve conflict…' })).toHaveFocus())
+    expect(skillRegion.getByRole('button', { name: 'Hide details' })).toHaveAttribute('aria-expanded', 'true')
     expect(apply).not.toHaveBeenCalled()
   })
 
@@ -904,9 +979,7 @@ describe('DeveloperToolsControl', () => {
         {
           resourceId: `${id}-profile`,
           actionable: intent.repairs.length > 0,
-          nextAction: intent.repairs.length
-            ? SetupRecovery.UNSPECIFIED
-            : SetupRecovery.REVIEW_EDIT,
+          nextAction: intent.repairs.length ? SetupRecovery.UNSPECIFIED : SetupRecovery.REVIEW_EDIT,
           summary: 'Profile update',
           diff: '-custom startup',
           backsUpOriginal: intent.repairs.some((item: { decision: SetupEditDecision }) => item.decision === SetupEditDecision.BACK_UP_AND_REPLACE),
@@ -923,37 +996,44 @@ describe('DeveloperToolsControl', () => {
     const one = await screen.findByTestId('setup-destination-one')
     await waitFor(() => expect(one).toBeEnabled())
     fireEvent.click(one)
-    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-    const file = await screen.findByRole('button', { name: 'Review local file' })
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Nushell/ }))
+    if (fleet.includeCommand)
+      fireEvent.click(screen.getByRole('checkbox', { name: /^User/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review & Apply…' }))
+
+    const reviewDialog = await screen.findByRole('dialog', { name: 'Review changes' })
+    const file = await within(reviewDialog).findByRole('button', { name: 'Resolve conflict…' })
     await waitFor(() => expect(file).toBeEnabled())
     file.focus()
     fireEvent.click(file)
+    const repairDlg = await screen.findByRole('dialog', { name: 'Resolve file conflict' })
     if (replace) {
-      const replaceButton = await screen.findByRole('button', { name: 'Back up and replace…' })
+      const replaceButton = await within(repairDlg).findByRole('button', { name: 'Back up and replace…' })
       await waitFor(() => expect(replaceButton).toBeEnabled())
       fireEvent.click(replaceButton)
-      fireEvent.click(screen.getByRole('button', { name: 'Confirm backup and replacement' }))
+      fireEvent.click(within(repairDlg).getByRole('button', { name: 'Confirm backup and replacement' }))
     }
     else {
-      fireEvent.click(await screen.findByRole('button', { name: 'Keep my copy' }))
+      fireEvent.click(await within(repairDlg).findByRole('button', { name: 'Keep my copy' }))
     }
     await waitFor(() => expect(preview).toHaveBeenCalledTimes(3))
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Review changes' })).toHaveFocus())
+    await waitFor(() => expect(within(screen.getByRole('dialog', { name: 'Review changes' })).getByRole('heading', { name: 'Review changes' })).toHaveFocus())
     const decision = [
       expect.objectContaining(repair),
     ]
     expect(preview.mock.lastCall![1].intent.repairs).toEqual(decision)
-    const back = screen.getByRole('button', { name: 'Edit selection' })
+
+    const back = within(screen.getByRole('dialog', { name: 'Review changes' })).getByRole('button', { name: 'Edit selection' })
     await waitFor(() => expect(back).toBeEnabled())
     fireEvent.click(back)
-    const review = screen.getByRole('button', { name: 'Review changes' })
-    await waitFor(() => expect(review).toHaveFocus())
+    const reviewBtn = screen.getByRole('button', { name: 'Review & Apply…' })
+    await waitFor(() => expect(reviewBtn).toHaveFocus())
+
     if (edit === 'profile') {
       fireEvent.click(screen.getByRole('checkbox', { name: /^Update Nushell startup file/ }))
     }
     else if (edit === 'command') {
-      fireEvent.click(screen.getByRole('checkbox', { name: /^Command-line tools/ }))
+      fireEvent.click(screen.getByRole('checkbox', { name: /^User/ }))
     }
     else if (edit === 'revision') {
       fleet.commandRevision = 'changed-command-revision'
@@ -978,17 +1058,19 @@ describe('DeveloperToolsControl', () => {
         recoveryScopeId: 'another-scope',
       })
     }
-    fireEvent.click(review)
+    fireEvent.click(reviewBtn)
+
     if (edit === 'offline' || edit === 'account' || edit === 'scope') {
       const message = edit === 'offline'
         ? 'The destination stopped responding.'
         : 'The reviewed destination changed. Refresh its status before continuing.'
-      expect(await screen.findByText(message)).toBeVisible()
+      const nextReview = await screen.findByRole('dialog', { name: 'Review changes' })
+      expect(await within(nextReview).findByText(message)).toBeVisible()
       expect(inspect.mock.calls).toEqual([
         ['one'],
       ])
       expect(preview).toHaveBeenCalledTimes(3)
-      expect(screen.getByRole('button', { name: 'Apply selected' })).toBeDisabled()
+      expect(within(nextReview).getByRole('button', { name: 'Apply changes' })).toBeDisabled()
       return
     }
     await waitFor(() => expect(preview).toHaveBeenCalledTimes(4 + Number(edit === 'addDestination')))
@@ -1010,21 +1092,21 @@ describe('DeveloperToolsControl', () => {
         ]
       : [])
     if (replace && !retainsDecision) {
-      await screen.findByRole('heading', { name: 'Review changes' })
-      expect(screen.queryByText('Apply will save a backup of the original file.')).toBeNull()
+      const nextReview = await screen.findByRole('dialog', { name: 'Review changes' })
+      expect(within(nextReview).queryByText('Apply will save a backup of the original file.')).toBeNull()
     }
     expect(apply).not.toHaveBeenCalled()
   })
 
-  it('reviews only the Worker startup preference from single-machine status', async () => {
+  it('reviews only the Worker startup preference from single-machine direct edit', async () => {
     render(() => <DeveloperToolsControl />)
     await waitFor(() => expect(screen.getByLabelText('Select all available')).toBeEnabled())
     fireEvent.click(screen.getByTestId('setup-destination-one'))
-    fireEvent.click(screen.getByText(/Agent Skills · No resources detected/))
-    const startup = screen.getByRole('button', { name: 'Review enabling startup updates' })
-    startup.focus()
+    const startup = screen.getByRole('switch', { name: /Keep skills updated when Worker starts/ })
     fireEvent.click(startup)
-    await screen.findByRole('button', { name: 'Apply selected' })
+    fireEvent.click(screen.getByRole('button', { name: 'Review & Apply…' }))
+    const reviewDialog = await screen.findByRole('dialog', { name: 'Review changes' })
+    expect(within(reviewDialog).getByRole('button', { name: 'Apply changes' })).toBeEnabled()
     expect(preview).toHaveBeenCalledTimes(1)
     const [worker, request] = preview.mock.calls[0]!
     expect(worker).toBe('one')
@@ -1036,10 +1118,6 @@ describe('DeveloperToolsControl', () => {
       },
       selected: true,
     })
-    const edit = screen.getByRole('button', { name: 'Edit selection' })
-    await waitFor(() => expect(edit).toBeEnabled())
-    fireEvent.click(edit)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review enabling startup updates' })).toHaveFocus())
   })
 
   it('keeps two batches through a failed history read and discovers individual receipts after clearing grouping', async () => {
@@ -1062,20 +1140,16 @@ describe('DeveloperToolsControl', () => {
     list.mockImplementation((id: string) => ({
       results: [
         ...receipts.values(),
-      ].filter(r => r.destinationId === id).map(r => create(SetupResultSummarySchema, {
-        operationId: r.operationId,
-        state: r.state,
-      })),
+      ]
+        .filter(r => r.destinationId === id)
+        .map(r => create(SetupResultSummarySchema, { operationId: r.operationId, state: r.state })),
       nextCursor: '',
     }))
     render(() => <DeveloperToolsControl />)
     fireEvent.click(await reviewBoth())
     await screen.findByText('Receipt 1')
-    fireEvent.click(screen.getByRole('button', { name: 'Current status' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review setup' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Apply selected' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Setup results' })).getByRole('button', { name: 'Done' }))
+    fireEvent.click(await reviewSelected())
     await screen.findByText('Receipt 4')
     const batches = await listSetupBatches(storageAccountId()!)
     expect(batches).toHaveLength(2)
@@ -1084,46 +1158,51 @@ describe('DeveloperToolsControl', () => {
       throw new DOMException('The history prefix could not be read.', 'UnknownError')
     })
     try {
-      fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
-      expect(await screen.findByRole('alert')).toHaveTextContent('The history prefix could not be read.')
-      expect(screen.queryByRole('button', { name: /View results for/ })).toBeNull()
+      const resultsDialog = screen.getByRole('dialog', { name: 'Setup results' })
+      fireEvent.click(within(resultsDialog).getByRole('button', { name: 'History' }))
+      const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+      expect(await within(historyDialog).findByRole('alert')).toHaveTextContent('The history prefix could not be read.')
+      expect(within(historyDialog).queryByRole('button', { name: /View results/ })).toBeNull()
     }
     finally {
       failedRead.mockRestore()
     }
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh history' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh history' }))
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /View results for 2 destinations/ })).toHaveLength(2))
+    const historyDialog = screen.getByRole('dialog', { name: 'Setup history' })
+    const refreshBtn = within(historyDialog).getByRole('button', { name: 'Refresh' })
+    await waitFor(() => expect(refreshBtn).toBeEnabled())
+    fireEvent.click(refreshBtn)
+    await waitFor(() => expect(within(historyDialog).getAllByRole('button', { name: /View results for 2 machines/ })).toHaveLength(2))
     expect(await listSetupBatches(storageAccountId()!)).toEqual(batches)
-    for (const batch of batches) {
-      const group = () => within(screen.getByText(`Batch ${batch.batchId}`).parentElement!)
+    for (const b of batches) {
+      const group = () => within(within(historyDialog).getByText(b.batchId).closest('article')!)
       await waitFor(() => expect(group().getByRole('button', { name: 'Remove local grouping' })).toBeEnabled())
       fireEvent.click(group().getByRole('button', { name: 'Remove local grouping' }))
       fireEvent.click(group().getByRole('button', { name: 'Remove grouping from this browser?' }))
-      await waitFor(() => expect(screen.queryByText(`Batch ${batch.batchId}`)).not.toBeInTheDocument())
+      await waitFor(() => expect(within(historyDialog).queryByText(b.batchId)).not.toBeInTheDocument())
     }
     expect(await listSetupBatches(storageAccountId()!)).toEqual([])
     fleet.offline.add('two')
     cleanup()
     render(() => <DeveloperToolsControl />)
-    fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+    const reopened = await screen.findByRole('dialog', { name: 'Setup history' })
     const one = [
       ...receipts.values(),
     ].filter(r => r.destinationId === 'one')
     for (const receipt of one)
-      expect(await screen.findByRole('button', { name: receipt.operationId })).toBeVisible()
-    expect(screen.getByText('Offline', { exact: true })).toBeVisible()
-    expect(screen.queryByRole('button', { name: /View results for/ })).toBeNull()
+      expect(await within(reopened).findByRole('button', { name: receipt.operationId })).toBeVisible()
+    expect(within(reopened).getByText('Offline', { exact: true })).toBeVisible()
+    expect(within(reopened).queryByRole('button', { name: /View results/ })).toBeNull()
     for (const receipt of [
       ...receipts.values(),
     ].filter(r => r.destinationId === 'two'))
-      expect(screen.queryByRole('button', { name: receipt.operationId })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: one[0]!.operationId }))
+      expect(within(reopened).queryByRole('button', { name: receipt.operationId })).toBeNull()
+    fireEvent.click(within(reopened).getByRole('button', { name: one[0]!.operationId }))
     expect(await screen.findByText('Receipt 1')).toBeVisible()
     expect(screen.queryByText('Receipt 2')).toBeNull()
   })
 
-  it('refuses Apply before any dispatch when the browser cannot commit the reviewed membership', async () => {
+  it('refuses Apply before any dispatch when the browser cannot commit the reviewed membership and clears modal error on close', async () => {
     render(() => <DeveloperToolsControl />)
     const button = await reviewBoth()
     const fail = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(() => {
@@ -1131,9 +1210,14 @@ describe('DeveloperToolsControl', () => {
     })
     try {
       fireEvent.click(button)
-      expect(await screen.findByRole('alert')).toHaveTextContent(/store is full/i)
+      const reviewDialog = screen.getByRole('dialog', { name: 'Review changes' })
+      expect(await within(reviewDialog).findByRole('alert')).toHaveTextContent(/store is full/i)
       expect(apply).not.toHaveBeenCalled()
       expect(await listSetupBatches(storageAccountId()!)).toEqual([])
+      // Closing the modal clears the modal-only error so it does not leak onto the main panel.
+      fireEvent.click(within(reviewDialog).getByRole('button', { name: 'Edit selection' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Review changes' })).toBeNull())
+      expect(screen.queryByText(/store is full/i)).toBeNull()
     }
     finally {
       fail.mockRestore()
@@ -1154,7 +1238,8 @@ describe('DeveloperToolsControl', () => {
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(4))
     sessionLifetime.abort()
     first.resolve()
-    await screen.findByRole('alert')
+    const reviewDialog = screen.getByRole('dialog', { name: 'Review changes' })
+    await within(reviewDialog).findByRole('alert')
     expect(apply.mock.calls.map(([id]) => id)).toEqual(['one', 'two', 'three', 'four'])
     expect((await listSetupBatches(storageAccountId()!))[0]?.destinations).toHaveLength(5)
   })
@@ -1168,16 +1253,15 @@ describe('DeveloperToolsControl', () => {
     await waitFor(() => expect(screen.getByLabelText('Select all available')).toBeEnabled())
     fireEvent.click(screen.getByTestId('setup-destination-one'))
     fireEvent.click(screen.getByTestId('setup-destination-two'))
-    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-    const confirm = await screen.findByRole('button', { name: 'Apply selected' })
+    const confirm = await reviewSelected()
     await waitFor(() => expect(confirm).toBeEnabled())
     fireEvent.click(confirm)
-    const inspect = await screen.findByRole('button', { name: 'Inspect destination' })
-    await waitFor(() => expect(inspect).toBeEnabled())
+    const inspectBtn = await screen.findByRole('button', { name: 'Inspect machine' })
+    await waitFor(() => expect(inspectBtn).toBeEnabled())
     fleet.offline.delete('two')
-    fireEvent.click(inspect)
-    await waitFor(() => expect(screen.getByTestId('setup-destination-two')).toBeChecked())
+    fireEvent.click(inspectBtn)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Setup results' })).toBeNull())
+    expect(screen.getByTestId('setup-destination-two')).toBeChecked()
     expect(screen.getByTestId('setup-destination-one')).not.toBeChecked()
     expect(apply.mock.calls.map(([id]) => id)).toEqual(['one'])
   })
@@ -1213,10 +1297,10 @@ describe('DeveloperToolsControl', () => {
     }))
     render(() => <DeveloperToolsControl />)
     fireEvent.click(await reviewBoth())
-    await screen.findByRole('heading', { name: 'Results by destination' })
-    expect(screen.getByText('PowerShell profile needs review')).toBeVisible()
-    expect(screen.getByText('two/file')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Inspect profile' })).toBeEnabled()
+    const resultsDialog = await screen.findByRole('dialog', { name: 'Setup results' })
+    expect(within(resultsDialog).getByText('PowerShell profile needs review')).toBeVisible()
+    expect(within(resultsDialog).getByText('two/file')).toBeVisible()
+    expect(within(resultsDialog).getByRole('button', { name: 'Inspect profile' })).toBeEnabled()
     expect(apply.mock.calls.map(([id]) => id)).toEqual(['one'])
   })
 
@@ -1231,11 +1315,7 @@ describe('DeveloperToolsControl', () => {
         items: id === 'two'
           ? []
           : [
-              {
-                action: SetupAction.INSTALL_COMMAND,
-                outcome: SetupOutcome.APPLIED,
-                detail: 'Installed the command',
-              },
+              { action: SetupAction.INSTALL_COMMAND, outcome: SetupOutcome.APPLIED, detail: 'Installed the command' },
               {
                 unitId: 'held-unit',
                 action: SetupAction.SUGGESTIONS,
@@ -1262,22 +1342,25 @@ describe('DeveloperToolsControl', () => {
     }))
     render(() => <DeveloperToolsControl />)
     fireEvent.click(await reviewBoth())
-    const recover = await screen.findByRole('button', { name: 'Review remaining changes' })
-    expect(screen.getByText('Installed the command')).toBeVisible()
-    expect(screen.getByText('Preserved the earlier recovery file')).toBeVisible()
-    expect(screen.getByText('successor-operation')).toBeVisible()
-    expect(screen.getByText('successor-unit')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Resume approved changes' })).toBeNull()
-    await waitFor(() => expect(recover).toBeEnabled())
-    fireEvent.click(recover)
-    await screen.findByRole('button', { name: 'Apply selected' })
+    const resultsDialog = await screen.findByRole('dialog', { name: 'Setup results' })
+    const recoverBtn = await within(resultsDialog).findByRole('button', { name: 'Review remaining changes' })
+    expect(within(resultsDialog).getByText('Installed the command')).toBeVisible()
+    expect(within(resultsDialog).getByText('Preserved the earlier recovery file')).toBeVisible()
+    const techDetails = within(resultsDialog).getAllByText('Technical details')[0]!.closest('details') as HTMLDetailsElement
+    techDetails.open = true
+    expect(within(resultsDialog).getByText('successor-operation')).toBeVisible()
+    expect(within(resultsDialog).getByText('successor-unit')).toBeVisible()
+    expect(within(resultsDialog).queryByRole('button', { name: 'Resume approved changes' })).toBeNull()
+    await waitFor(() => expect(recoverBtn).toBeEnabled())
+    fireEvent.click(recoverBtn)
+    await screen.findByRole('dialog', { name: 'Review changes' })
     await waitFor(() => expect(preview).toHaveBeenCalledTimes(3))
     expect(preview.mock.calls[2]![1].intent.setSuggestions).toBe(SetupSuggestion.MUTED)
     expect(preview.mock.calls[2]![1].intent.predecessors).toEqual([
       expect.objectContaining({
         operationId: [
           ...receipts.values(),
-        ].find(receipt => receipt.destinationId === 'one')?.operationId,
+        ].find(r => r.destinationId === 'one')?.operationId,
         journalRevision: 'reviewed-journal',
         unitId: 'held-unit',
       }),
@@ -1327,14 +1410,13 @@ describe('DeveloperToolsControl', () => {
     render(() => <DeveloperToolsControl />)
     await waitFor(() => expect(screen.getByLabelText('Select all available')).toBeEnabled())
     fireEvent.click(screen.getByTestId('setup-destination-one'))
-    fireEvent.click(screen.getByText(/Shell completion ·/))
-    fireEvent.click(screen.getByRole('button', { name: 'Verify both commands' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
     const retry = await screen.findByRole('button', { name: 'Retry verification' })
     expect(screen.queryByRole('button', { name: 'Resume approved changes' })).toBeNull()
     await waitFor(() => expect(retry).toBeEnabled())
     fireEvent.click(retry)
     await screen.findByText('Standalone probe succeeded')
-    expect(screen.getByText(/0 of 1 destinations have steps/)).toBeVisible()
+    expect(screen.getByText('All changes applied')).toBeVisible()
     expect(verify.mock.calls.map(([, req]) => req.parentOperationId)).toEqual(['', ''])
     expect(verify.mock.calls[0]![1].operationId).not.toBe(verify.mock.calls[1]![1].operationId)
     expect(await listSetupBatches(storageAccountId()!)).toHaveLength(1)
@@ -1390,11 +1472,7 @@ describe('DeveloperToolsControl', () => {
     }))
     fleet.ids = ['one']
     render(() => <DeveloperToolsControl />)
-    const open = await screen.findByRole('button', { name: 'Review setup' })
-    await waitFor(() => expect(open).toBeEnabled())
-    fireEvent.click(open)
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Apply selected' }))
+    fireEvent.click(await reviewSelected())
     const manual = await screen.findByRole('button', { name: 'Check manual link' })
     await waitFor(() => expect(manual).toBeEnabled())
     fireEvent.click(manual)
@@ -1402,8 +1480,8 @@ describe('DeveloperToolsControl', () => {
     const refresh = screen.getByRole('button', { name: 'Refresh status' })
     await waitFor(() => expect(refresh).toBeEnabled())
     fireEvent.click(refresh)
-    const commands = await screen.findByText(/Command-line tools ·/)
-    expect(commands.closest('details')).toHaveAttribute('open')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Setup results' })).toBeNull())
+    expect(screen.getByRole('region', { name: 'Command-line tools' })).toBeVisible()
     expect(verify).toHaveBeenCalledTimes(1)
   })
 
@@ -1438,25 +1516,25 @@ describe('DeveloperToolsControl', () => {
     }))
     fleet.ids = ['one']
     render(() => <DeveloperToolsControl />)
-    fireEvent.click(await screen.findByText(/Shell completion ·/))
-    const firstVerify = screen.getByRole('button', { name: 'Verify both commands' })
+    const firstVerify = await screen.findByRole('button', { name: 'Verify' })
     await waitFor(() => expect(firstVerify).toBeEnabled())
     fireEvent.click(firstVerify)
     await screen.findByText('Completion changed during the probe')
     const refresh = screen.getByRole('button', { name: 'Refresh status' })
     await waitFor(() => expect(refresh).toBeEnabled())
     fireEvent.click(refresh)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Setup results' })).toBeNull())
     expect(verify).toHaveBeenCalledTimes(1)
     expect(await listSetupBatches(storageAccountId()!)).toHaveLength(1)
-    expect(screen.getAllByRole('button', { name: 'All destination results' })).toHaveLength(1)
-    const verifyCurrent = await screen.findByRole('button', { name: 'Verify both commands' })
+    expect(screen.getByRole('button', { name: 'All machine results' })).toBeVisible()
+    const verifyCurrent = await screen.findByRole('button', { name: 'Verify' })
     await waitFor(() => expect(verifyCurrent).toBeEnabled())
     fireEvent.click(verifyCurrent)
     await screen.findByText('Verified current completion')
     expect(verify.mock.calls.map(([, req]) => req.resourceRevision)).toEqual(['profile-revision', 'current-revision'])
     expect(verify.mock.calls.map(([, req]) => req.parentOperationId)).toEqual(['', ''])
     expect(await listSetupBatches(storageAccountId()!)).toHaveLength(2)
-    fireEvent.click(screen.getByRole('button', { name: 'All destination results' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Setup results' })).getByRole('button', { name: 'All machine results' }))
     expect(await screen.findByText('Completion changed during the probe')).toBeVisible()
   })
 
@@ -1539,14 +1617,16 @@ describe('DeveloperToolsControl', () => {
       return { receipt }
     })
     render(() => <DeveloperToolsControl />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Earlier results' }))
-    fireEvent.click(await screen.findByRole('button', { name: prior.operationId }))
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+    const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    fireEvent.click(await within(historyDialog).findByRole('button', { name: prior.operationId }))
     const reviewAgain = await screen.findByRole('button', { name: label })
     await waitFor(() => expect(reviewAgain).toBeEnabled())
     fireEvent.click(reviewAgain)
-    const applyButton = await screen.findByRole('button', { name: 'Apply selected' })
-    expect(screen.getAllByRole('article')).toHaveLength(1)
-    expect(screen.getByText(path, { exact: true })).toBeVisible()
+    const reviewDialog = await screen.findByRole('dialog', { name: 'Review changes' })
+    const applyButton = within(reviewDialog).getByRole('button', { name: 'Apply changes' })
+    expect(within(reviewDialog).getAllByRole('article')).toHaveLength(1)
+    expect(within(reviewDialog).getByText(path, { exact: true })).toBeVisible()
     await waitFor(() => expect(applyButton).toBeEnabled())
     fireEvent.click(applyButton)
     expect(await screen.findByText('Applied the reviewed file')).toBeVisible()
@@ -1563,7 +1643,7 @@ describe('DeveloperToolsControl', () => {
     expect(apply.mock.calls[0]![1]).toMatchObject({ intent, reviewDigest: 'held-review' })
   })
 
-  it('opens the ordinary uninstall choices when the rejected unit holds no reservation', async () => {
+  it('opens the uninstall modal when the rejected unit holds no reservation', async () => {
     fleet.ids = ['one']
     const receipt = create(SetupReceiptSchema, {
       destinationId: 'one',
@@ -1582,13 +1662,13 @@ describe('DeveloperToolsControl', () => {
     })
     get.mockReturnValue({ receipt })
     render(() => <DeveloperToolsControl />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Earlier results' }))
-    fireEvent.click(await screen.findByRole('button', { name: receipt.operationId }))
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+    const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    fireEvent.click(await within(historyDialog).findByRole('button', { name: receipt.operationId }))
     const reviewAgain = await screen.findByRole('button', { name: 'Review remaining changes' })
     await waitFor(() => expect(reviewAgain).toBeEnabled())
     fireEvent.click(reviewAgain)
-    expect(await screen.findByRole('heading', { name: 'Choose installed items to uninstall' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Agent Skills' })).toBeVisible()
+    expect(await screen.findByRole('dialog', { name: 'Uninstall Agent Skills' })).toBeVisible()
     expect(preview).not.toHaveBeenCalled()
   })
 
@@ -1621,8 +1701,8 @@ describe('DeveloperToolsControl', () => {
     }))
     let persistedBeforeDispatch = false
     verify.mockImplementation(async (id, req) => {
-      const [batch] = await listSetupBatches(storageAccountId()!)
-      persistedBeforeDispatch = batch?.destinations.find(m => m.workerId === id)?.verificationOperationIds?.includes(req.operationId) === true
+      const [b] = await listSetupBatches(storageAccountId()!)
+      persistedBeforeDispatch = b?.destinations.find(m => m.workerId === id)?.verificationOperationIds?.includes(req.operationId) === true
       throw new Error('Connection lost before verification admission.')
     })
     retire.mockImplementation((id, req) => {
@@ -1632,13 +1712,15 @@ describe('DeveloperToolsControl', () => {
     })
     render(() => <DeveloperToolsControl />)
     fireEvent.click(await reviewBoth())
-    fireEvent.click(await screen.findByRole('button', { name: 'Verify both commands' }))
-    await screen.findByRole('button', { name: 'Check verification admission' })
+    const resultsDialog = await screen.findByRole('dialog', { name: 'Setup results' })
+    fireEvent.click(await within(resultsDialog).findByRole('button', { name: 'Verify' }))
+    await within(resultsDialog).findByRole('button', { name: 'Check verification admission' })
     expect(persistedBeforeDispatch).toBe(true)
     cleanup()
     render(() => <DeveloperToolsControl />)
-    fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'View results for 2 destinations' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+    const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    fireEvent.click(await within(historyDialog).findByRole('button', { name: 'View results for 2 machines' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Check verification admission' }))
     await screen.findByText('Verification retired before it started.')
     expect(retire.mock.calls[0]![0]).toBe('one')
@@ -1692,8 +1774,9 @@ describe('DeveloperToolsControl', () => {
     })
     render(() => <DeveloperToolsControl />)
     fireEvent.click(await reviewBoth())
-    fireEvent.click(await screen.findByRole('button', { name: 'Verify both commands' }))
-    await screen.findByText('First probe failed')
+    const resultsDialog = await screen.findByRole('dialog', { name: 'Setup results' })
+    fireEvent.click(await within(resultsDialog).findByRole('button', { name: 'Verify' }))
+    await within(resultsDialog).findByText('First probe failed')
     const saved = await listSetupBatches(storageAccountId()!)
     expect(saved).toHaveLength(1)
     expect(saved[0]!.destinations.map(d => d.workerId)).toEqual(['one', 'two'])
@@ -1702,8 +1785,9 @@ describe('DeveloperToolsControl', () => {
     })
     cleanup()
     render(() => <DeveloperToolsControl />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Earlier results' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'View results for 2 destinations' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+    const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    fireEvent.click(await within(historyDialog).findByRole('button', { name: 'View results for 2 machines' }))
     const retry = await screen.findByRole('button', { name: 'Retry verification' })
     expect(screen.getByText('Second machine still needs a link')).toBeVisible()
     await waitFor(() => expect(retry).toBeEnabled())
@@ -1754,19 +1838,281 @@ describe('DeveloperToolsControl', () => {
     expect(screen.getByText('Connection closed before admission.')).toBeVisible()
     cleanup()
     render(() => <DeveloperToolsControl />)
-    await waitFor(() => expect(screen.getByLabelText('Select all available')).toBeEnabled())
-    fireEvent.click(screen.getByLabelText('Select all available'))
-    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    await reviewBoth()
     await screen.findByText(/previous operation is awaiting confirmation/)
     expect(preview).toHaveBeenCalledTimes(3)
     expect(preview.mock.calls.at(-1)?.[0]).toBe('one')
-    fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'View results for 2 destinations' }))
+    const reviewDialog = screen.getByRole('dialog', { name: 'Review changes' })
+    fireEvent.click(within(reviewDialog).getByRole('button', { name: 'History' }))
+    const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    fireEvent.click(await within(historyDialog).findByRole('button', { name: 'View results for 2 machines' }))
     fireEvent.click(await screen.findByRole('button', { name: /Check admission/ }))
-    await screen.findByText('The destination retired this operation before it started.')
+    await screen.findByText('This machine retired the operation before it started.')
     expect(screen.getByText('Installed on the first machine.')).toBeVisible()
     expect(retire.mock.calls[0]?.[1].operationId).toBe(apply.mock.calls.find(([id]) => id === 'two')?.[1].operationId)
     expect(apply).toHaveBeenCalledTimes(2)
+  })
+
+  it('toggles Desktop Workspace setup invitation directly and handles scope mismatch, review fallback, pending admission, abort, interrupted receipt, and storage errors', async () => {
+    fleet.desktopMode = true
+    fleet.ids = ['desktop']
+    fleet.desktopSuggestions = SetupSuggestion.AVAILABLE
+
+    // 1. Happy path: silent apply + in-memory confirmation sync + refresh.
+    preview.mockResolvedValueOnce({
+      destinationId: 'desktop',
+      recoveryScopeId: 'scope-desktop',
+      reviewDigest: 'sug-digest',
+      notes: [],
+      changes: [
+        {
+          id: 's1',
+          action: SetupAction.SUGGESTIONS,
+          actionable: true,
+          summary: 'Mute invitation',
+        },
+      ],
+    })
+    apply.mockImplementationOnce((id, req) => {
+      fleet.desktopSuggestions = SetupSuggestion.MUTED
+      return {
+        receipt: create(SetupReceiptSchema, {
+          destinationId: id,
+          operationId: req.operationId,
+          state: SetupRunState.COMPLETE,
+          items: [
+            { action: SetupAction.SUGGESTIONS, outcome: SetupOutcome.APPLIED },
+          ],
+        }),
+      }
+    })
+    render(() => <DeveloperToolsControl />)
+    const toggle = await screen.findByRole<HTMLInputElement>('switch', { name: /Workspace setup invitation/ })
+    expect(toggle.checked).toBe(true)
+    fireEvent.click(toggle)
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle.checked).toBe(false)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText(/needs follow-up or confirmation/)).toBeNull()
+
+    // 2. Scope mismatch throws error, resyncs switch checked, and does NOT open actionable review.
+    preview.mockResolvedValueOnce({
+      destinationId: 'desktop',
+      recoveryScopeId: 'wrong-scope',
+      reviewDigest: 'sug-digest',
+      notes: [],
+      changes: [
+        {
+          id: 's2',
+          action: SetupAction.SUGGESTIONS,
+          actionable: true,
+          summary: 'Enable invitation',
+        },
+      ],
+    })
+    fireEvent.click(toggle)
+    expect(await screen.findByRole('alert')).toHaveTextContent('The preview belongs to another destination.')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(toggle.checked).toBe(false)
+
+    // 3. Non-suggestion / note preview opens Review modal (ExactReviewDraft), does not apply, Back restores focus and resyncs checked.
+    preview.mockResolvedValueOnce({
+      destinationId: 'desktop',
+      recoveryScopeId: 'scope-desktop',
+      reviewDigest: 'sug-digest',
+      notes: ['Requires manual confirmation'],
+      changes: [
+        {
+          id: 's3',
+          action: SetupAction.SUGGESTIONS,
+          actionable: true,
+          summary: 'Enable invitation',
+        },
+      ],
+    })
+    fireEvent.click(toggle)
+    const reviewDialog = await screen.findByRole('dialog', { name: 'Review changes' })
+    expect(apply).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(reviewDialog).getByRole('button', { name: 'Back' }))
+    await waitFor(() => expect(toggle).toHaveFocus())
+    expect(toggle.checked).toBe(false)
+
+    // 4. Unfinished/INTERRUPTED receipt opens Setup results modal.
+    preview.mockResolvedValueOnce({
+      destinationId: 'desktop',
+      recoveryScopeId: 'scope-desktop',
+      reviewDigest: 'sug-digest',
+      notes: [],
+      changes: [
+        {
+          id: 's4',
+          action: SetupAction.SUGGESTIONS,
+          actionable: true,
+          summary: 'Enable invitation',
+        },
+      ],
+    })
+    apply.mockImplementationOnce((id, req) => ({
+      receipt: create(SetupReceiptSchema, {
+        destinationId: id,
+        operationId: req.operationId,
+        state: SetupRunState.INTERRUPTED,
+        items: [
+          { nextAction: SetupRecovery.RESUME, detail: 'Interrupted toggle' },
+        ],
+      }),
+    }))
+    fireEvent.click(toggle)
+    expect(await screen.findByRole('dialog', { name: 'Setup results' })).toBeVisible()
+    expect(screen.getByText('Interrupted toggle')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const liveToggle = await screen.findByRole<HTMLInputElement>('switch', { name: /Workspace setup invitation/ })
+
+    // 5. Storage remember error shows alert and resyncs switch checked.
+    preview.mockResolvedValueOnce({
+      destinationId: 'desktop',
+      recoveryScopeId: 'scope-desktop',
+      reviewDigest: 'sug-digest',
+      notes: [],
+      changes: [
+        {
+          id: 's5',
+          action: SetupAction.SUGGESTIONS,
+          actionable: true,
+          summary: 'Enable invitation',
+        },
+      ],
+    })
+    const failRemember = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(() => {
+      throw new DOMException('Quota full.', 'QuotaExceededError')
+    })
+    try {
+      fireEvent.click(liveToggle)
+      const quotaAlert = await screen.findByText(/Quota full/i)
+      expect(quotaAlert.closest('[role="alert"]')).not.toBeNull()
+      expect(liveToggle.checked).toBe(false)
+    }
+    finally {
+      failRemember.mockRestore()
+    }
+
+    // 6. Session abort during applySetup does NOT open Setup results and resyncs checked.
+    const abortGate = deferred<void>()
+    preview.mockResolvedValueOnce({
+      destinationId: 'desktop',
+      recoveryScopeId: 'scope-desktop',
+      reviewDigest: 'sug-digest',
+      notes: [],
+      changes: [
+        {
+          id: 's6',
+          action: SetupAction.SUGGESTIONS,
+          actionable: true,
+          summary: 'Enable invitation',
+        },
+      ],
+    })
+    apply.mockImplementationOnce(async () => {
+      await abortGate.promise
+      throw new Error('aborted')
+    })
+    fireEvent.click(liveToggle)
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(3))
+    sessionLifetime.abort()
+    abortGate.resolve()
+    await waitFor(() => expect(liveToggle).toBeEnabled())
+    expect(screen.queryByRole('dialog', { name: 'Setup results' })).toBeNull()
+    expect(liveToggle.checked).toBe(false)
+  })
+
+  it('shows mount-time recovery alert for unconfirmed local operations and keeps checkAdmissions confirmations in history during verify()', async () => {
+    fleet.ids = ['one']
+    const account = storageAccountId()!
+    const priorOp = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await addSetupBatch(account, {
+      batchId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      destinations: [
+        {
+          workerId: 'one',
+          destinationId: 'one',
+          operationId: priorOp,
+          recoveryScopeId: 'scope-one',
+        },
+      ],
+    }, [])
+    const receipts = new Map<string, SetupReceipt>()
+    get.mockImplementation((id, req) => ({
+      receipt: receipts.get(req.operationId) ?? create(SetupReceiptSchema, {
+        destinationId: id,
+        operationId: req.operationId,
+        state: SetupRunState.COMPLETE,
+      }),
+    }))
+    verify.mockImplementation((id, req) => {
+      const receipt = create(SetupReceiptSchema, {
+        destinationId: id,
+        operationId: req.operationId,
+        verificationParentOperationId: req.parentOperationId,
+        state: SetupRunState.COMPLETE,
+        items: [
+          { outcome: SetupOutcome.APPLIED, detail: 'Verified cleanly' },
+        ],
+      })
+      receipts.set(req.operationId, receipt)
+      return { receipt }
+    })
+    render(() => <DeveloperToolsControl />)
+    expect(await screen.findByText(/needs follow-up or confirmation/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Open setup history' })).toBeVisible()
+    expect(list).not.toHaveBeenCalled()
+
+    // Triggering verify runs checkAdmissions (confirming priorOp) and preserves that confirmation in history().
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
+    expect(await screen.findByText('Verified cleanly')).toBeVisible()
+    const doneBtn = within(screen.getByRole('dialog', { name: 'Setup results' })).getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(doneBtn).toBeEnabled())
+    fireEvent.click(doneBtn)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText(/needs follow-up or confirmation/)).toBeNull()
+  })
+
+  it('renders SetupHistoryDialog empty state, created===0 fallback heading, and Unlinked machine operations disclosure', async () => {
+    fleet.ids = ['one']
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+    const emptyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    expect(await within(emptyDialog).findByText('No setup history yet.')).toBeVisible()
+    const closeBtn = within(emptyDialog).getAllByRole('button', { name: 'Close' }).at(-1)!
+    await waitFor(() => expect(closeBtn).toBeEnabled())
+    fireEvent.click(closeBtn)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Setup history' })).toBeNull())
+
+    // Add a batch with created === 0 and an unlinked operation.
+    const account = storageAccountId()!
+    await addSetupBatch(account, {
+      batchId: '12345678-0000-4000-8000-000000000000',
+      destinations: [
+        {
+          workerId: 'one',
+          destinationId: 'one',
+          operationId: '11111111-1111-4111-8111-111111111111',
+          recoveryScopeId: 'scope-one',
+          confirmedOperationIds: ['11111111-1111-4111-8111-111111111111'],
+        },
+      ],
+    }, [])
+    list.mockResolvedValue({
+      results: [
+        { operationId: 'unlinked-op-9' },
+      ],
+      nextCursor: '',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    const populatedDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    expect(await within(populatedDialog).findByText('Saved batch (12345678)')).toBeVisible()
+    const unlinkedSummary = await within(populatedDialog).findByText('Unlinked machine operations (1)')
+    expect(unlinkedSummary.closest('details')).not.toHaveAttribute('open')
   })
 })

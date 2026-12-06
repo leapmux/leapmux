@@ -456,7 +456,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'developerTools.setup',
     category: 'developer-tools',
     label: 'Developer tools',
-    help: 'Inspect and set up tools on the selected machines.',
+    help: 'Configure CLI commands, shell completion, and Agent Skills.',
     keywords: [
       'CLI',
       'PATH',

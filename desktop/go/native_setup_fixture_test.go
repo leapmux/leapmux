@@ -28,31 +28,27 @@ type packagedSkillChoice struct {
 
 func packagedSkillChoices(t *testing.T, inventory *pb.InspectSetupResponse) []packagedSkillChoice {
 	t.Helper()
-	choices := []packagedSkillChoice{
-		{Label: "Command-line tools"},
-		{Label: "Shell completion"},
-		{Label: "Agent Skills", Selected: true},
-	}
 	var skill, target bool
 	for _, option := range inventory.Options {
 		key := option.GetKey()
 		switch key.GetOption().(type) {
 		case *pb.SetupKey_SkillName:
-			selected := key.GetSkillName() == "leapmux-review"
-			skill = skill || selected
-			choices = append(choices, packagedSkillChoice{Label: key.GetSkillName(), Selected: selected})
+			if key.GetSkillName() == "leapmux-review" {
+				skill = true
+			}
 		case *pb.SetupKey_SkillTarget:
-			selected := key.GetSkillTarget() == "agents"
-			if selected {
+			if key.GetSkillTarget() == "agents" {
 				target = true
 				require.Truef(t, option.Applicable, "cannot use the agents directory %v: %s", option.ResolvedPaths, option.Reason)
 			}
-			choices = append(choices, packagedSkillChoice{Label: key.GetSkillTarget() + " skill directory", Selected: selected})
 		}
 	}
 	require.True(t, skill, "the package must include leapmux-review")
 	require.True(t, target, "the inventory must include the agents directory")
-	return choices
+	return []packagedSkillChoice{
+		{Label: "Shared agents", Selected: true},
+		{Label: "leapmux-review", Selected: true},
+	}
 }
 
 func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string) bool {
@@ -236,12 +232,7 @@ func TestPackagedSetupSelectsOneSkillAndOneDirectory(t *testing.T) {
 		{Key: &pb.SetupKey{Option: &pb.SetupKey_SkillTarget{SkillTarget: "claude"}}, Applicable: true, SelectedByDefault: true},
 	}}
 	require.Equal(t, []packagedSkillChoice{
-		{Label: "Command-line tools"},
-		{Label: "Shell completion"},
-		{Label: "Agent Skills", Selected: true},
-		{Label: "leapmux"},
+		{Label: "Shared agents", Selected: true},
 		{Label: "leapmux-review", Selected: true},
-		{Label: "agents skill directory", Selected: true},
-		{Label: "claude skill directory"},
 	}, packagedSkillChoices(t, inventory))
 }

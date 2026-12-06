@@ -22,6 +22,7 @@ vi.mock('~/components/shell/UserMenuState', () => ({ openPreferences: open }))
 afterEach(() => {
   cleanup()
   claim.mockReset()
+  open.mockReset()
   status.mockReset().mockReturnValue(null)
   vi.restoreAllMocks()
 })
@@ -88,10 +89,19 @@ describe('DeveloperToolsInvitation', () => {
         <DeveloperToolsInvitation ready />
       </>
     ))
-    const button = await screen.findByRole('button', { name: 'Review' })
+    const button = await screen.findByRole('button', { name: 'Set up…' })
     expect(screen.getByRole('button', { name: 'Open a new agent' })).toBeEnabled()
     fireEvent.click(button)
     expect(open).toHaveBeenCalledWith('developer-tools')
-    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Set up…' })).toBeNull()
+  })
+
+  it('dismisses the invitation banner without opening preferences', async () => {
+    claim.mockResolvedValueOnce({ claimed: true, temporarilyUnavailable: false })
+    render(() => <DeveloperToolsInvitation ready />)
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss' })
+    fireEvent.click(dismiss)
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(open).not.toHaveBeenCalled()
   })
 })

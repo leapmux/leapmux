@@ -220,7 +220,7 @@ function Find-SetupControl($root, $name, $type, [switch]$prefix, [switch]$enable
         'launcher' { if ($name -ceq 'Connect') { return $true } }
         'workspace' { if ($name -ceq 'Toggle left sidebar') { return $true } }
         'review' { if ($name -ceq $skill) { return $true } }
-        'applied' { if ($name -ceq 'Results by destination') { return $true } }
+        'applied' { if ($name -ceq 'Setup results') { return $true } }
     }
 }
 function Find-AppliedSkill($root, $path) {
@@ -231,9 +231,8 @@ function Invoke-SetupControl($app, $name, $type, [switch]$expand) {
         'launcher/Connect' { $script:phase = 'workspace' }
         'workspace/Menu' { $script:phase = 'menu' }
         'menu/Developer tools...' { $script:phase = 'status' }
-        'status/Review setup' { $script:phase = 'choices' }
-        'choices/Review changes' { $script:phase = 'review' }
-        'review/Apply selected' {
+        'status/Review & Apply…' { $script:phase = 'review' }
+        'review/Apply changes' {
             $script:phase = 'applied'
             [IO.File]::WriteAllText($skill, $env:LEAPMUX_NATIVE_FIXTURE_SKILL)
         }
@@ -241,12 +240,12 @@ function Invoke-SetupControl($app, $name, $type, [switch]$expand) {
     }
 }
 function Set-SetupChoice($app, $label, $selected) {
-    if ($script:phase -cne 'choices') { throw 'Changed choices outside the setup form.' }
+    if ($script:phase -cne 'status') { throw 'Changed choices outside the setup form.' }
     $script:observedChoices += "$label=$selected"
 }
-$choices = @(@{label='Command-line tools';selected=$false}, @{label='leapmux-review';selected=$true})
+$choices = @(@{label='Shared agents';selected=$true}, @{label='leapmux-review';selected=$true})
 Invoke-PackagedSkillSetup 'app' $skill $choices
-if ($script:phase -cne 'applied' -or ($script:observedChoices -join ',') -cne 'Command-line tools=False,leapmux-review=True') {
+if ($script:phase -cne 'applied' -or ($script:observedChoices -join ',') -cne 'Shared agents=True,leapmux-review=True') {
     throw 'The driver did not apply exactly the reviewed choices.'
 }
 `
