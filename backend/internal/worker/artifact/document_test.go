@@ -60,26 +60,120 @@ func TestValidateSourceRejectsOversizedDecodedChart(t *testing.T) {
 	t.Parallel()
 	const shape = "ARTIFACT_CHART_SHAPE_SCATTER"
 	const point = `{"x":1}`
-	encode := func(seriesCount int) []byte {
+	encodeChart := func(seriesCount int) string {
 		points := point + strings.Repeat(","+point, contracts.MaxArtifactRows-1)
 		var series []string
 		for i := range seriesCount {
 			series = append(series, `{"id":"series-`+strconv.Itoa(i)+`","points":{"points":[`+points+`]}}`)
 		}
-		return []byte(`{"shape":"` + shape + `","series":[` + strings.Join(series, ",") + `]}`)
+		return `{"shape":"` + shape + `","series":[` + strings.Join(series, ",") + `]}`
 	}
-	kind := leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART
-	source := encode(maxChartSeries)
-	require.Less(t, len(source), contracts.MaxArtifactMarkupBytes)
-	var decoded leapmuxv1.ArtifactChartSnapshot
-	require.NoError(t, protojson.Unmarshal(source, &decoded))
-	require.Greater(t, proto.Size(&decoded), contracts.MaxArtifactMarkupBytes)
-	_, err := ValidateSource(kind, source, "", "")
-	require.ErrorContains(t, err, "decoded chart exceeds")
-
-	doc, err := ValidateSource(kind, encode(maxChartSeries-1), "", "")
+	// A 24-series scatter chart stays valid under the 10 MiB decoded limit.
+	chartSource := []byte(encodeChart(maxChartSeries))
+	doc, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART, chartSource, "", "")
 	require.NoError(t, err)
 	assert.True(t, doc.Inline)
+
+	// Repeat compact chart snapshots inside a single report so the JSON stays
+	// under MaxArtifactMarkupBytes while the decoded protobuf size exceeds it.
+	snapshot := encodeChart(maxChartSeries)
+	var blocks []string
+	for i := range 22 {
+		blocks = append(blocks, `{"id":"b-`+strconv.Itoa(i)+`","title":"Chart","chart":{"snapshot":`+snapshot+`}}`)
+	}
+	reportSource := []byte(`{"version":1,"title":"Dense report","blocks":[` + strings.Join(blocks, ",") + `]}`)
+	require.LessOrEqual(t, len(reportSource), contracts.MaxArtifactMarkupBytes)
+	var decoded leapmuxv1.ArtifactReport
+	require.NoError(t, protojson.Unmarshal(reportSource, &decoded))
+	require.Greater(t, proto.Size(&decoded), contracts.MaxArtifactMarkupBytes)
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, reportSource, "", "")
+	require.ErrorContains(t, err, "decoded report exceeds")
+}
+
+func TestValidateSourceSVGAndPDF(t *testing.T) {
+	t.Parallel()
+	validSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>`)
+	doc, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, validSVG, "", "diagram.svg")
+	require.NoError(t, err)
+	assert.Equal(t, "image/svg+xml", doc.MediaType)
+	assert.True(t, doc.Inline)
+	assert.Equal(t, "diagram.svg", doc.FileName)
+
+	// Missing xmlns rejected with clear error.
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, []byte(`<svg viewBox="0 0 10 10"></svg>`), "", "")
+	require.ErrorContains(t, err, `xmlns="http://www.w3.org/2000/svg"`)
+
+	// Trailing second root / malformed XML rejected.
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, append(append([]byte(nil), validSVG...), []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)...), "", "")
+	require.ErrorContains(t, err, "single root")
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, append(append([]byte(nil), validSVG...), []byte(`<broken`)...), "", "")
+	require.ErrorContains(t, err, "invalid SVG XML")
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, []byte(`<html></html>`), "", "")
+	require.ErrorContains(t, err, "root element must be <svg>")
+
+	// Valid PDF (at offset 0 and with leading offset < 1024).
+	validPDF := []byte("%PDF-1.7\n%binary\x80\xff\n%%EOF\n")
+	doc, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, validPDF, "", "paper.pdf")
+	require.NoError(t, err)
+	assert.Equal(t, "application/pdf", doc.MediaType)
+	assert.False(t, doc.Inline)
+
+	offsetPDF := append(bytes.Repeat([]byte(" "), 512), validPDF...)
+	doc, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, offsetPDF, "application/pdf", "")
+	require.NoError(t, err)
+	assert.Equal(t, "application/pdf", doc.MediaType)
+
+	// Non-PDF bytes rejected (and header past 1024 bytes rejected).
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, []byte("not a pdf"), "", "")
+	require.ErrorContains(t, err, "%PDF-")
+	latePDF := append(bytes.Repeat([]byte(" "), 1024), validPDF...)
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, latePDF, "", "")
+	require.ErrorContains(t, err, "%PDF-")
+
+	// Exact 10 MiB passes, 10 MiB + 1 fails.
+	exactLimit := make([]byte, contracts.MaxArtifactSourceBytes)
+	copy(exactLimit, validPDF)
+	doc, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, exactLimit, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, "application/pdf", doc.MediaType)
+
+	overLimit := make([]byte, contracts.MaxArtifactSourceBytes+1)
+	copy(overLimit, validPDF)
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, overLimit, "", "")
+	require.ErrorContains(t, err, "artifact source must have between")
+}
+
+func TestInferKindFromPath(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		path string
+		want leapmuxv1.ArtifactKind
+		ok   bool
+	}{
+		{"notes.md", leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, true},
+		{"docs/SPEC.MARKDOWN", leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, true},
+		{"report.html", leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML, true},
+		{"index.HTM", leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML, true},
+		{"diagram.svg", leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, true},
+		{"paper.PDF", leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, true},
+		{"metrics.csv", leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, true},
+		{"table.TSV", leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV, true},
+		{"flow.mmd", leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID, true},
+		{"arch.MERMAID", leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID, true},
+		{"shot.png", leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, true},
+		{"photo.JPG", leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, true},
+		{"photo.jpeg", leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, true},
+		{"anim.gif", leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, true},
+		{"img.webp", leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, true},
+		{"C:\\dir\\chart.SVG", leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, true},
+		{"archive.bin", leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, false},
+		{"README", leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, false},
+	}
+	for _, tc := range cases {
+		got, ok := InferKindFromPath(tc.path)
+		assert.Equal(t, tc.ok, ok, tc.path)
+		assert.Equal(t, tc.want, got, tc.path)
+	}
 }
 
 func TestValidateSourceDisplaysAnySingleReportBlockInline(t *testing.T) {

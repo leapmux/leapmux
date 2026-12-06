@@ -113,7 +113,7 @@ test('coalesces concurrent opens and exports the exact CSV and TSV revisions', a
   }
 })
 
-test('reveals Add as version… only after a table is turned into an artifact and filters choices', async ({ page, authenticatedWorkspace, modelScript }) => {
+test('filters library choices in Add as version… after turning a table into an artifact', async ({ page, authenticatedWorkspace, modelScript }) => {
   void authenticatedWorkspace
   const tables = Array.from({ length: 3 }, (_, index) => csvBlock(`Job,Wait\nTask ${index + 1},${index + 1}`))
   await sendScriptedMarkdownTurn(page, modelScript, {
@@ -121,13 +121,15 @@ test('reveals Add as version… only after a table is turned into an artifact an
     answer: ['Timing samples by task', ...tables].join('\n\n'),
   })
   const reply = assistantBubbles(page).filter({ hasText: 'Timing samples by task' })
-  await expect(reply.getByRole('button', { name: 'Add as version…' })).toHaveCount(0)
+  await expect(reply.getByRole('button', { name: 'Add as version…' })).toHaveCount(3)
 
   const first = reply.locator('[data-artifact-title="CSV table"]').filter({
     has: page.getByRole('cell', { name: '1', exact: true }),
   })
   await first.getByRole('button', { name: 'Turn into artifact' }).click()
-  await expect(artifactViewer(page, 'CSV table').getByRole('cell', { name: '1', exact: true })).toBeVisible()
+  const firstViewer = artifactViewer(page, 'CSV table')
+  await expect(firstViewer.getByRole('cell', { name: '1', exact: true })).toBeVisible()
+  const firstRevisionId = await readViewerId(firstViewer)
   await agentTabs(page).first().click()
 
   const last = reply.locator('[data-artifact-title="CSV table"]').filter({
@@ -137,7 +139,9 @@ test('reveals Add as version… only after a table is turned into an artifact an
   const picker = page.getByRole('dialog', { name: 'Save as revision' })
   await picker.getByRole('button', { name: 'Choose a base revision' }).click()
   await picker.getByRole('searchbox', { name: 'Filter artifact revisions' }).fill('CSV table v1')
-  await picker.getByRole('menuitemradio', { name: /^CSV table v1 · message \d+/u }).click()
+  await picker.getByRole('menuitemradio', {
+    name: new RegExp(`^CSV table v1 · message \\d+(?: · revision ${firstRevisionId})?$`, 'u'),
+  }).first().click()
   await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
   await last.getByRole('button', { name: 'Open saved revision 2' }).click()
   await expect(artifactViewer(page, 'CSV table').getByRole('cell', {
@@ -196,7 +200,9 @@ test('refreshes revision history after a second browser reconnects without chang
     await candidate.getByRole('button', { name: 'Add as version…' }).click()
     const picker = page.getByRole('dialog', { name: 'Save as revision' })
     await picker.getByRole('button', { name: 'Choose a base revision' }).click()
-    await picker.getByRole('menuitemradio', { name: /CSV table v1 · message \d+/u }).click()
+    await picker.getByRole('menuitemradio', {
+      name: new RegExp(`^CSV table v1 · message \\d+(?: · revision ${oldRevisionId})?$`, 'u'),
+    }).first().click()
     await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
     await candidate.getByRole('button', { name: 'Open saved revision 2' }).click()
     await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()

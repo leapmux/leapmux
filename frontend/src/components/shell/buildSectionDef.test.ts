@@ -1,4 +1,5 @@
 import type { SectionDefContext } from './buildSectionDef'
+import type { ArtifactsSectionProps } from '~/components/artifacts/ArtifactsSection'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { FilesSectionProps } from '~/components/tree/FilesSection'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
@@ -16,6 +17,7 @@ const captured = vi.hoisted(() => ({
   todosMounts: 0,
   localLinkCtx: undefined as MarkdownLocalLinkContextValue | undefined,
   filesProps: undefined as FilesSectionProps | undefined,
+  artifactsProps: undefined as ArtifactsSectionProps | undefined,
   isLocalWorkerFn: undefined as ((workerId: string) => boolean) | undefined,
 }))
 
@@ -34,6 +36,15 @@ vi.mock('~/components/todo/GoalsAndTodos', () => ({
     captured.localLinkCtx = useMarkdownLocalLinks()
     const el = document.createElement('div')
     el.dataset.testid = 'mock-goals-and-todos'
+    return el
+  },
+}))
+
+vi.mock('~/components/artifacts/ArtifactsSection', () => ({
+  ArtifactsSection: (props: ArtifactsSectionProps) => {
+    captured.artifactsProps = props
+    const el = document.createElement('div')
+    el.dataset.testid = 'mock-artifacts-section'
     return el
   },
 }))
@@ -80,6 +91,10 @@ describe('section default sizes', () => {
    * exercises nothing: deleting every `defaultSize:` line still passed.
    */
   it('puts the declared size of each section type on its definition', () => {
+    expect(buildSectionDef(sectionOf(SectionType.FILES, 'Files'), context()).defaultSize)
+      .toBe(SECTION_DEFAULT_SIZES[SectionType.FILES])
+    expect(buildSectionDef(sectionOf(SectionType.ARTIFACTS, 'Artifacts'), context()).defaultSize)
+      .toBe(SECTION_DEFAULT_SIZES[SectionType.ARTIFACTS])
     expect(buildSectionDef(sectionOf(SectionType.TODOS, 'Goals & To-dos'), context()).defaultSize)
       .toBe(SECTION_DEFAULT_SIZES[SectionType.TODOS])
     expect(buildSectionDef(sectionOf(SectionType.BACKGROUND_TASKS, 'Background tasks'), context()).defaultSize)
@@ -88,12 +103,13 @@ describe('section default sizes', () => {
       .toBe(SECTION_DEFAULT_SIZES[SectionType.NEEDS_ATTENTION])
   })
 
-  it('uses the requested 0.55:0.20:0.25 right-sidebar ratio', () => {
+  it('uses the requested 0.40:0.25:0.15:0.20 right-sidebar ratio', () => {
     expect([
       SECTION_DEFAULT_SIZES[SectionType.FILES],
+      SECTION_DEFAULT_SIZES[SectionType.ARTIFACTS],
       SECTION_DEFAULT_SIZES[SectionType.TODOS],
       SECTION_DEFAULT_SIZES[SectionType.BACKGROUND_TASKS],
-    ]).toEqual([0.55, 0.2, 0.25])
+    ]).toEqual([0.4, 0.25, 0.15, 0.2])
   })
 
   // A workspace section declares nothing, and distributeSectionSizes gives it a
@@ -177,6 +193,7 @@ describe('local link context and directory reveal forwarding', () => {
     captured.todosMounts = 0
     captured.localLinkCtx = undefined
     captured.filesProps = undefined
+    captured.artifactsProps = undefined
   })
 
   it('provides a reactive MarkdownLocalLinkProvider to GoalsAndTodos when onActivateLocalLink is present', () => {
@@ -367,5 +384,45 @@ describe('workers section header actions', () => {
 
     setLocalId('')
     expect(captured.isLocalWorkerFn!('dist-local')).toBe(false)
+  })
+})
+
+describe('artifacts section', () => {
+  it('wires expand-to-tab and refresh header actions and forwards reactive props', () => {
+    const onOpenArtifactsLibrary = vi.fn()
+    const refresh = vi.fn()
+    const onOpenArtifact = vi.fn()
+    const onRevealArtifactOrigin = vi.fn()
+    const ctx = context({
+      workerId: 'w-1',
+      workingDir: '/repo',
+      activeWorkspaceId: 'ws-1',
+      workspaceArchived: false,
+      workspaceAgentIds: ['a-1'],
+      workspaceWorkingDirs: ['/repo'],
+      artifactsSectionHandle: () => ({ refresh }),
+      setArtifactsSectionHandle: vi.fn(),
+      onOpenArtifact,
+      onOpenArtifactsLibrary,
+      onRevealArtifactOrigin,
+    })
+
+    const definition = buildSectionDef(sectionOf(SectionType.ARTIFACTS, 'Artifacts'), ctx)
+    expect(definition.testId).toBe('section-header-artifacts')
+    expect(definition.defaultOpen).toBe(true)
+
+    const { getByTestId } = render(() => definition.headerActions?.())
+    getByTestId('sidebar-artifacts-expand').click()
+    getByTestId('sidebar-artifacts-refresh').click()
+    expect(onOpenArtifactsLibrary).toHaveBeenCalledWith('w-1', '/repo')
+    expect(refresh).toHaveBeenCalledOnce()
+
+    render(() => definition.content())
+    expect(captured.artifactsProps?.workerId).toBe('w-1')
+    expect(captured.artifactsProps?.workspaceId).toBe('ws-1')
+    expect(captured.artifactsProps?.workspaceAgentIds).toEqual(['a-1'])
+    expect(captured.artifactsProps?.workspaceWorkingDirs).toEqual(['/repo'])
+    expect(captured.artifactsProps?.onOpenArtifact).toBe(onOpenArtifact)
+    expect(captured.artifactsProps?.onRevealOrigin).toBe(onRevealArtifactOrigin)
   })
 })

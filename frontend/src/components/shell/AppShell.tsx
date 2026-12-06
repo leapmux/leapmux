@@ -13,6 +13,7 @@ import type { WorkspaceStartActions, WorkspaceStartAt } from '~/components/works
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { BranchRef } from '~/components/workspace/workspaceTabTree.model'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
@@ -1989,6 +1990,51 @@ export const AppShell: Component = () => {
     },
   })
 
+  const sameStringList = (prev: readonly string[], next: readonly string[]) =>
+    prev.length === next.length && prev.every((v, i) => v === next[i])
+
+  const activeWorkspaceAgentIds = createMemo<readonly string[]>(() => {
+    const wsId = workspace.activeWorkspaceId()
+    const wId = getCurrentTabContext().workerId
+    if (!wsId || !wId)
+      return []
+    return tabView.forWorkspace(wsId)
+      .filter(t => t.type === TabType.AGENT && t.workerId === wId)
+      .map(t => t.id)
+  }, [], { equals: sameStringList })
+
+  const activeWorkspaceWorkingDirs = createMemo<readonly string[]>(() => {
+    const wsId = workspace.activeWorkspaceId()
+    const ctx = getCurrentTabContext()
+    if (!wsId || !ctx.workerId)
+      return []
+    const dirs = new Set<string>()
+    if (ctx.workingDir)
+      dirs.add(ctx.workingDir)
+    for (const t of tabView.forWorkspace(wsId)) {
+      if (t.workerId === ctx.workerId && t.workingDir)
+        dirs.add(t.workingDir)
+    }
+    return [...dirs]
+  }, [], { equals: sameStringList })
+
+  const handleSidebarOpenArtifact = (address: ArtifactAddress) => {
+    const wsId = workspace.activeWorkspaceId()
+    const ctx = getCurrentTabContext()
+    const tileId = layoutStore.focusedTileId()
+    if (!wsId || !ctx.workerId || !tileId)
+      return
+    void tabOps.handleArtifactOpen(address, { workerId: ctx.workerId, workspaceId: wsId, tileId })
+  }
+
+  const handleSidebarOpenArtifactsLibrary = (workerId: string, workingDir: string) => {
+    const wsId = workspace.activeWorkspaceId()
+    const tileId = layoutStore.focusedTileId()
+    if (!wsId || !workerId || !tileId)
+      return
+    void tabOps.handleOpenArtifactsLibrary(workerId, { workspaceId: wsId, tileId }, workingDir)
+  }
+
   // Sidebar element factories
   // Use getters for reactive values so that LeftSidebar/RightSidebar props
   // remain reactive when accessed through the intermediate opts object.
@@ -2080,6 +2126,12 @@ export const AppShell: Component = () => {
     onDirectoryRevealHandled: handleDirectoryRevealHandled,
     onExpandSectionRef: registerExpandSection,
     onActivateLocalLink: handleActivateLocalLink,
+    get workspaceAgentIds() { return activeWorkspaceAgentIds() },
+    get workspaceWorkingDirs() { return activeWorkspaceWorkingDirs() },
+    get workspaceArchived() { return isActiveWorkspaceArchived() },
+    onOpenArtifact: handleSidebarOpenArtifact,
+    onOpenArtifactsLibrary: handleSidebarOpenArtifactsLibrary,
+    onRevealArtifactOrigin: tileRenderer.revealArtifactOrigin,
   })
 
   // Refresh when the active Git context changes, including when the tab finishes starting.

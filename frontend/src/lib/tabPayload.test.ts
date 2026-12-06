@@ -1,7 +1,16 @@
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
+import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
-import { fileTabPayload, imageTabPayload, tabPayloadView } from './tabPayload'
+import {
+  artifactLibraryTabPayload,
+  artifactTabPayload,
+  fileTabPayload,
+  imageTabPayload,
+  tabPayloadTypeForView,
+  tabPayloadView,
+} from './tabPayload'
 
 describe('tabPayloadView', () => {
   it('decodes the file branch', () => {
@@ -24,6 +33,34 @@ describe('tabPayloadView', () => {
       title: 'Read',
       workingDir: '',
     })
+  })
+
+  it('decodes library-sourced artifact payloads and artifactLibrary payloads', () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'a1', revisionId: 'r1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const artifactPayload = create(TabPayloadSchema, artifactTabPayload(address))
+    expect(tabPayloadView(artifactPayload)).toEqual({
+      kind: 'artifact',
+      workingDir: '',
+      address,
+    })
+
+    const falseLibrary = create(TabPayloadSchema, artifactTabPayload(create(ArtifactAddressSchema, {
+      ref: { artifactId: 'a1', revisionId: 'r1' },
+      source: {
+        reference: { case: 'library', value: false },
+      },
+    })))
+    expect(tabPayloadView(falseLibrary)).toBeNull()
+
+    const libraryPayload = create(TabPayloadSchema, artifactLibraryTabPayload('/repo/wt'))
+    const decoded = tabPayloadView(libraryPayload)
+    expect(decoded).toEqual({ kind: 'artifactLibrary', workingDir: '/repo/wt' })
+    expect(tabPayloadTypeForView(decoded!)).toBe(TabType.ARTIFACTS)
   })
 
   it('returns null for an absent payload', () => {

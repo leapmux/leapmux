@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js'
-import type { ChartResult, ChartSeries, ChartShape } from '../model/chartResult'
+import type { ChartResult } from '../model/chartResult'
 import { createMemo, For, Show } from 'solid-js'
 import { CHART_MAX_POINTS, CHART_MAX_SERIES, chartHasData, chartSeriesId, chartSeriesName, seriesPoints, seriesValues } from '../model/chartResult'
 import {
@@ -20,186 +20,40 @@ import {
   SERIES_COLORS,
 } from './chartResult.css'
 
-// The drawing area, in the SVG's own units. The element scales to the row's width,
-// so these set the ASPECT and the density of the labels, never a pixel size.
-const WIDTH = 320
-const HEIGHT = 180
-const PAD = {
-  top: 8,
-  right: 8,
-  bottom: 18,
-  left: 34,
-}
-const PLOT = { w: WIDTH - PAD.left - PAD.right, h: HEIGHT - PAD.top - PAD.bottom }
-
-function valueColumns(source: ChartResult) {
-  return source.series.flatMap((series, index) => series.values === undefined
-    ? []
-    : [
-        { series, index, values: series.values },
-      ])
-}
-
-function valueBlock(source: ChartResult, columns = valueColumns(source)): string[][] {
-  if (columns.length === 0)
-    return []
-  const rows = Math.max(source.labels.length, ...columns.map(column => column.values.length), 0)
-  return [
-    [
-      '',
-      ...columns.map(column => chartSeriesName(column.series, column.index)),
-    ],
-    ...Array.from({ length: rows }, (_, row) => [
-      source.labels[row] ?? `#${row + 1}`,
-      ...columns.map(column => column.values[row] === undefined
-        ? ''
-        : String(column.values[row])),
-    ]),
-  ]
-}
-
-function pointRows(source: ChartResult) {
-  const points = source.series.flatMap((series, index) =>
-    seriesPoints(series).map(point => ({ series, index, point })))
-  const hasRadius = points.some(row => row.point.r !== undefined)
-  return {
-    columns: hasRadius
-      ? ['x', 'y', 'r']
-      : ['x', 'y'],
-    rows: points.map(({ series, index, point }) => ({
-      id: chartSeriesId(series, index),
-      label: chartSeriesName(series, index),
-      values: [
-        String(point.x),
-        String(point.y),
-        ...(hasRadius
-          ? [
-              point.r === undefined
-                ? ''
-                : String(point.r),
-            ]
-          : []),
-      ],
-    })),
-  }
-}
-
-function pointBlock(source: ChartResult): string[][] {
-  const { columns, rows } = pointRows(source)
-  return rows.length === 0
-    ? []
-    : [
-        ['', ...columns],
-        ...rows.map(row => [row.label, ...row.values]),
-      ]
-}
+import {
+  CARTESIAN_CHART_SHAPES,
+  CHART_HEIGHT,
+  CHART_PAD,
+  CHART_PLOT,
+  CHART_WIDTH,
+  chartArcPath,
+  chartAxisNumber,
+  chartCircularArcs,
+  chartPointBlock,
+  chartPointRange,
+  chartPointRows,
+  chartShapeOf,
+  chartValueBlock,
+  chartValueColumns,
+  chartValueRange,
+  CIRCULAR_CHART_SHAPES,
+} from './chartSvgGeometry'
 
 export function chartCopyableText(source: ChartResult): string {
   if (source.error)
     return source.error
   return [
-    valueBlock(source),
-    pointBlock(source),
+    chartValueBlock(source),
+    chartPointBlock(source),
   ]
     .filter(block => block.length > 0)
     .map(block => block.map(line => line.join('\t')).join('\n'))
     .join('\n\n')
 }
 
-/** The shapes drawn on an x/y plane. Everything else is a circle or a table. */
-const CARTESIAN: ReadonlySet<ChartShape> = new Set([
-  'bar',
-  'line',
-  'area',
-  'scatter',
-  'bubble',
-])
-const CIRCULAR: ReadonlySet<ChartShape> = new Set(['pie', 'doughnut'])
-
 function color(index: number): string {
   // The modulo keeps the index inside the table; `?? ''` is the type-level guard alone.
   return SERIES_COLORS[index % SERIES_COLORS.length] ?? ''
-}
-
-/**
- * The shape one series draws: its own when it states one, else the chart's.
- *
- * A series override only wins inside the chart's OWN family. The layout is chosen
- * once from `source.shape`, so a cartesian plot cannot draw a wedge and a circular
- * one cannot draw a bar -- a cross-family override matched no branch and the series
- * disappeared while the legend still listed it.
- */
-function shapeOf(source: ChartResult, series: ChartSeries): ChartShape {
-  if (series.shape === undefined)
-    return source.shape
-  const sameFamily = CARTESIAN.has(series.shape) === CARTESIAN.has(source.shape)
-    && CIRCULAR.has(series.shape) === CIRCULAR.has(source.shape)
-  return sameFamily ? series.shape : source.shape
-}
-
-/** A number as short as it can be read: no trailing zeros, thousands abbreviated. */
-function axisNumber(value: number): string {
-  const magnitude = Math.abs(value)
-  if (magnitude >= 1_000_000)
-    return `${Number((value / 1_000_000).toFixed(1))}M`
-  if (magnitude >= 1000)
-    return `${Number((value / 1000).toFixed(1))}k`
-  return `${Number(value.toFixed(magnitude < 1
-    ? 2
-    : 0))}`
-}
-
-/**
- * The value range the vertical axis covers, always including zero.
- *
- * One running pass, and no spread. `Math.min(0, ...all)` passed every value of the
- * chart as a separate ARGUMENT, and V8 throws a `RangeError` past roughly 123,000 of
- * them -- so a large chart threw where it should have drawn. The `flatMap` beside it
- * also allocated a copy of the whole chart on each read, and the renderer reads this
- * several times per mark.
- */
-function valueRange(source: ChartResult): { min: number, max: number } {
-  // Zero is the floor and the ceiling of an empty chart, which is what the old
-  // `Math.min(0, ...)` stated: the axis always covers zero.
-  let min = 0
-  let max = 0
-  for (const series of source.series) {
-    for (const value of seriesValues(series)) {
-      if (value < min)
-        min = value
-      if (value > max)
-        max = value
-    }
-    for (const point of seriesPoints(series)) {
-      if (point.y < min)
-        min = point.y
-      if (point.y > max)
-        max = point.y
-    }
-  }
-  // A flat chart still needs a height, or every bar divides by zero.
-  return max === min
-    ? { min, max: max + 1 }
-    : { min, max }
-}
-
-/** The horizontal range a point chart covers. One running pass, for the reason above. */
-function pointRange(source: ChartResult): { min: number, max: number } {
-  let min = Number.POSITIVE_INFINITY
-  let max = Number.NEGATIVE_INFINITY
-  for (const series of source.series) {
-    for (const point of seriesPoints(series)) {
-      if (point.x < min)
-        min = point.x
-      if (point.x > max)
-        max = point.x
-    }
-  }
-  // The two seeds cross only while no point has moved either of them, so this is the
-  // empty case. A chart with no coordinates still needs a width to divide by.
-  if (min > max)
-    return { min: 0, max: 1 }
-  return { min, max }
 }
 
 /**
@@ -283,11 +137,11 @@ function CartesianChart(props: { source: ChartResult, selection?: ChartCategoryS
   // -- each one a full walk of the chart. The cost was the point count times the
   // SQUARE of the series count, paid again on every reactive read and on every
   // remount the virtual list performs.
-  const range = createMemo(() => valueRange(props.source))
-  const xRange = createMemo(() => pointRange(props.source))
+  const range = createMemo(() => chartValueRange(props.source))
+  const xRange = createMemo(() => chartPointRange(props.source))
   const y = (value: number) => {
     const { min, max } = range()
-    return PAD.top + PLOT.h - ((value - min) / (max - min)) * PLOT.h
+    return CHART_PAD.top + CHART_PLOT.h - ((value - min) / (max - min)) * CHART_PLOT.h
   }
   const categories = createMemo(() => Math.max(
     props.source.labels.length,
@@ -295,22 +149,22 @@ function CartesianChart(props: { source: ChartResult, selection?: ChartCategoryS
     1,
   ))
   // The centre of category `index`, which every categorical shape shares.
-  const centre = (index: number) => PAD.left + (PLOT.w / categories()) * (index + 0.5)
+  const centre = (index: number) => CHART_PAD.left + (CHART_PLOT.w / categories()) * (index + 0.5)
   const px = (value: number) => {
     const { min, max } = xRange()
     const fraction = min === max
       ? 0.5
       : (value - min) / (max - min)
-    return PAD.left + fraction * PLOT.w
+    return CHART_PAD.left + fraction * CHART_PLOT.w
   }
-  const barSeries = createMemo(() => props.source.series.filter(series => shapeOf(props.source, series) === 'bar'))
+  const barSeries = createMemo(() => props.source.series.filter(series => chartShapeOf(props.source, series) === 'bar'))
   // The position each bar series holds inside that group, by identity. A rectangle
   // needs its own offset, and `indexOf` answered it with a scan per rectangle.
   const barSlots = createMemo(() => new Map(barSeries().map((series, index) => [series, index] as const)))
-  const barWidth = createMemo(() => (PLOT.w / categories()) * 0.7 / Math.max(barSeries().length, 1))
+  const barWidth = createMemo(() => (CHART_PLOT.w / categories()) * 0.7 / Math.max(barSeries().length, 1))
   // How many category names the axis draws, thinned so they never overlap.
   const labelStep = createMemo(() => Math.ceil(props.source.labels.length / 8) || 1)
-  const categoryWidth = () => PLOT.w / categories()
+  const categoryWidth = () => CHART_PLOT.w / categories()
   const selected = () => props.selection?.selectedIndex
   const accessibleTitle = () => {
     const title = props.source.title || 'Chart'
@@ -331,8 +185,8 @@ function CartesianChart(props: { source: ChartResult, selection?: ChartCategoryS
     point.x = event.clientX
     point.y = event.clientY
     const local = point.matrixTransform(transform.inverse())
-    const index = Math.floor((local.x - PAD.left) / categoryWidth())
-    if (index >= 0 && index < categories() && local.y >= PAD.top && local.y <= PAD.top + PLOT.h)
+    const index = Math.floor((local.x - CHART_PAD.left) / categoryWidth())
+    if (index >= 0 && index < categories() && local.y >= CHART_PAD.top && local.y <= CHART_PAD.top + CHART_PLOT.h)
       selection.select(index)
   }
   function selectFromKeyboard(event: KeyboardEvent) {
@@ -370,7 +224,7 @@ function CartesianChart(props: { source: ChartResult, selection?: ChartCategoryS
     <svg
       class={chartCanvas}
       classList={{ [linkedChart]: props.selection !== undefined }}
-      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+      viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
       role={props.selection === undefined
         ? 'img'
         : 'group'}
@@ -382,17 +236,17 @@ function CartesianChart(props: { source: ChartResult, selection?: ChartCategoryS
       onKeyDown={selectFromKeyboard}
     >
       <Show when={selected() !== undefined && selected()! < categories()}>
-        <rect class={selectedChartCategory} x={PAD.left + selected()! * categoryWidth()} y={PAD.top} width={categoryWidth()} height={PLOT.h} aria-hidden="true" />
+        <rect class={selectedChartCategory} x={CHART_PAD.left + selected()! * categoryWidth()} y={CHART_PAD.top} width={categoryWidth()} height={CHART_PLOT.h} aria-hidden="true" />
       </Show>
       {/* The baseline sits at zero when the data crosses it, and at the floor otherwise. */}
-      <line class={chartAxisLine} x1={PAD.left} y1={y(Math.max(range().min, 0))} x2={WIDTH - PAD.right} y2={y(Math.max(range().min, 0))} />
-      <line class={chartAxisLine} x1={PAD.left} y1={PAD.top} x2={PAD.left} y2={PAD.top + PLOT.h} />
-      <text class={chartAxisLabel} x={PAD.left - 4} y={PAD.top + 4} text-anchor="end">{axisNumber(range().max)}</text>
-      <text class={chartAxisLabel} x={PAD.left - 4} y={PAD.top + PLOT.h} text-anchor="end">{axisNumber(range().min)}</text>
+      <line class={chartAxisLine} x1={CHART_PAD.left} y1={y(Math.max(range().min, 0))} x2={CHART_WIDTH - CHART_PAD.right} y2={y(Math.max(range().min, 0))} />
+      <line class={chartAxisLine} x1={CHART_PAD.left} y1={CHART_PAD.top} x2={CHART_PAD.left} y2={CHART_PAD.top + CHART_PLOT.h} />
+      <text class={chartAxisLabel} x={CHART_PAD.left - 4} y={CHART_PAD.top + 4} text-anchor="end">{chartAxisNumber(range().max)}</text>
+      <text class={chartAxisLabel} x={CHART_PAD.left - 4} y={CHART_PAD.top + CHART_PLOT.h} text-anchor="end">{chartAxisNumber(range().min)}</text>
 
       <For each={props.source.series}>
         {(series, index) => {
-          const shape = () => shapeOf(props.source, series)
+          const shape = () => chartShapeOf(props.source, series)
           const stroke = () => color(index())
           const barIndex = () => barSlots().get(series) ?? 0
           return (
@@ -462,31 +316,12 @@ function CartesianChart(props: { source: ChartResult, selection?: ChartCategoryS
       <For each={props.source.labels}>
         {(label, index) => (
           <Show when={index() % labelStep() === 0}>
-            <text class={chartAxisLabel} x={centre(index())} y={HEIGHT - 6} text-anchor="middle">{label}</text>
+            <text class={chartAxisLabel} x={centre(index())} y={CHART_HEIGHT - 6} text-anchor="middle">{label}</text>
           </Show>
         )}
       </For>
     </svg>
   )
-}
-
-/**
- * Every slice of one circle, walked from twelve o'clock.
- *
- * A plain function over plain numbers, so it captures no accessor: a reactive read
- * held in a closure here would be a value the chart never refreshes.
- */
-function arcsOf(values: number[]): { index: number, start: number, end: number, sweep: number }[] {
-  const whole = values.reduce((sum, value) => sum + value, 0)
-  let angle = -Math.PI / 2
-  return values.map((value, index) => {
-    const sweep = whole > 0
-      ? (value / whole) * Math.PI * 2
-      : 0
-    const start = angle
-    angle += sweep
-    return { index, start, end: angle, sweep }
-  })
 }
 
 /** A pie or a doughnut, drawn from the FIRST series -- the only one either shape shows. */
@@ -501,47 +336,18 @@ function CircularChart(props: { source: ChartResult }): JSX.Element {
   const inner = () => (props.source.shape === 'doughnut'
     ? radius * 0.55
     : 0)
-  const centre = { x: WIDTH / 2, y: HEIGHT / 2 }
+  const centre = { x: CHART_WIDTH / 2, y: CHART_HEIGHT / 2 }
 
-  const arcs = () => arcsOf(values())
-
-  const point = (angle: number, r: number) => `${centre.x + Math.cos(angle) * r} ${centre.y + Math.sin(angle) * r}`
+  const arcs = () => chartCircularArcs(values())
 
   return (
-    <svg class={chartCanvas} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={props.source.title || 'Chart'}>
+    <svg class={chartCanvas} viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} role="img" aria-label={props.source.title || 'Chart'}>
       <For each={arcs()}>
         {arc => (
           <Show when={arc.sweep > 0}>
             <path
               fill={color(arc.index)}
-              d={
-                // A full circle has no arc: its start and end land on the same point,
-                // and the path would collapse to nothing.
-                arc.sweep >= Math.PI * 2 - 1e-6
-                  // The inner circle winds the other way (sweep flag 0), so the
-                  // default fill rule cuts it out. Without it a doughnut whose whole
-                  // total sits in one category draws as a filled pie.
-                  ? [
-                      `M ${centre.x} ${centre.y - radius} A ${radius} ${radius} 0 1 1 ${centre.x - 0.01} ${centre.y - radius} Z`,
-                      ...(inner() > 0
-                        ? [`M ${centre.x} ${centre.y - inner()} A ${inner()} ${inner()} 0 1 0 ${centre.x - 0.01} ${centre.y - inner()} Z`]
-                        : []),
-                    ].join(' ')
-                  : [
-                      `M ${point(arc.start, inner())}`,
-                      `L ${point(arc.start, radius)}`,
-                      `A ${radius} ${radius} 0 ${arc.sweep > Math.PI
-                        ? 1
-                        : 0} 1 ${point(arc.end, radius)}`,
-                      `L ${point(arc.end, inner())}`,
-                      ...(inner() > 0
-                        ? [`A ${inner()} ${inner()} 0 ${arc.sweep > Math.PI
-                            ? 1
-                            : 0} 0 ${point(arc.start, inner())}`]
-                        : []),
-                      'Z',
-                    ].join(' ')
-              }
+              d={chartArcPath(arc, centre, radius, inner())}
             />
           </Show>
         )}
@@ -551,9 +357,9 @@ function CircularChart(props: { source: ChartResult }): JSX.Element {
 }
 
 function ChartDataTables(props: { source: ChartResult }): JSX.Element {
-  const columns = createMemo(() => valueColumns(props.source))
-  const categorical = createMemo(() => valueBlock(props.source, columns()).slice(1))
-  const coordinates = createMemo(() => pointRows(props.source))
+  const columns = createMemo(() => chartValueColumns(props.source))
+  const categorical = createMemo(() => chartValueBlock(props.source, columns()).slice(1))
+  const coordinates = createMemo(() => chartPointRows(props.source))
   return (
     <>
       <Show when={columns().length > 0}>
@@ -648,17 +454,17 @@ export function ChartResultBody(props: {
           fallback={<div class={chartNotice.plain}>The chart carries no data.</div>}
         >
           <Show when={!props.dataOnly} fallback={<ChartDataTables source={props.source} />}>
-            <Show when={CARTESIAN.has(props.source.shape)}>
+            <Show when={CARTESIAN_CHART_SHAPES.has(props.source.shape)}>
               <CartesianChart source={props.source} selection={props.selection} />
             </Show>
-            <Show when={CIRCULAR.has(props.source.shape)}>
+            <Show when={CIRCULAR_CHART_SHAPES.has(props.source.shape)}>
               <CircularChart source={props.source} />
             </Show>
-            <Show when={!CARTESIAN.has(props.source.shape) && !CIRCULAR.has(props.source.shape)}>
+            <Show when={!CARTESIAN_CHART_SHAPES.has(props.source.shape) && !CIRCULAR_CHART_SHAPES.has(props.source.shape)}>
               <div class={chartNotice.plain}>{`A ${props.source.shape} chart draws on angular axes, which this build does not plot. Its values:`}</div>
               <ChartDataTables source={props.source} />
             </Show>
-            <Show when={CIRCULAR.has(props.source.shape)} fallback={<ChartLegend source={props.source} />}>
+            <Show when={CIRCULAR_CHART_SHAPES.has(props.source.shape)} fallback={<ChartLegend source={props.source} />}>
               <CircularLegend source={props.source} />
             </Show>
           </Show>

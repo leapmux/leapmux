@@ -465,7 +465,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         removeClosingTabKey(key)
       }
     }
-    if (tab.type === TabType.IMAGE) {
+    if (tab.type === TabType.IMAGE || tab.type === TabType.ARTIFACTS) {
       addClosingTabKey(key)
       try {
         await closeTabWithAction(tab, WorktreeAction.KEEP)
@@ -668,6 +668,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     handleFileOpen: payloadOpen.handleFileOpen,
     findArtifactViewer: payloadOpen.findArtifactViewer,
     handleArtifactOpen: payloadOpen.handleArtifactOpen,
+    handleOpenArtifactsLibrary: payloadOpen.handleOpenArtifactsLibrary,
     closeArtifactViewerById,
     // `handleImageOpen` is deliberately NOT exported. `handleChatImageOpen` is
     // the entry point, and the file-vs-image decision it makes is the reason

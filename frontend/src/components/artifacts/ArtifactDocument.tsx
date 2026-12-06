@@ -6,15 +6,18 @@ import { MarkdownText } from '~/components/chat/MarkdownText'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
 import { chartHasData } from '~/components/chat/model/chartResult'
 import { ChartResultBody } from '~/components/chat/results/chartResult'
+import { PanZoomImage } from '~/components/common/PanZoomImage'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactChartSnapshotSchema, ArtifactReportSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { formatBytes } from '~/lib/formatBytes'
 import { ArtifactDelimitedTable } from './ArtifactDelimited'
 import { ArtifactHtmlPreview } from './ArtifactHtmlPreview'
+import { ArtifactPdf } from './ArtifactPdf'
 import { ArtifactRaster } from './ArtifactRaster'
 import { inspectArtifactRaster } from './artifactRasterSource'
 import { ArtifactReportBody } from './ArtifactReportBody'
 import { artifactReportHasData, fencedArtifactMarkdown } from './artifactReportModel'
+import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
 import { artifactMarkdownViewContext, artifactViewState } from './artifactViewState'
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -66,6 +69,10 @@ function documentValue(body: ArtifactBody) {
       return { kind: 'binary' } as const
     case ArtifactKind.IMAGE:
       return { kind: 'image' } as const
+    case ArtifactKind.SVG:
+      return { kind: 'svg' } as const
+    case ArtifactKind.PDF:
+      return { kind: 'pdf' } as const
     default:
       throw new Error('Unsupported artifact type')
   }
@@ -101,6 +108,7 @@ export function ArtifactDocument(props: {
   document: ArtifactDocumentValue | undefined
   visible: boolean
   dataOnly?: boolean
+  inline?: boolean | undefined
 }): JSX.Element {
   const revisionId = () => props.body.revision.ref?.revisionId ?? ''
   const view = () => artifactViewState(props.workerId, revisionId())
@@ -144,7 +152,27 @@ export function ArtifactDocument(props: {
               source={raster()}
               title={props.body.revision.title}
               visible={props.visible}
+              inline={props.inline}
               view={view()}
+            />
+          </Match>
+          <Match when={document.kind === 'svg'}>
+            <PanZoomImage
+              content={props.body.bytes}
+              mimeType="image/svg+xml"
+              name={props.body.revision.title}
+              zoom={view().state.rasterZoom}
+              onZoomChange={mode => view().setState('rasterZoom', mode)}
+              class={props.inline
+                ? artifactPanZoomInline
+                : artifactPanZoomTab}
+            />
+          </Match>
+          <Match when={document.kind === 'pdf'}>
+            <ArtifactPdf
+              bytes={props.body.bytes}
+              title={props.body.revision.title}
+              visible={props.visible}
             />
           </Match>
           <Match when={document.kind === 'binary'}>

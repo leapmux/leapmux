@@ -9,7 +9,7 @@ export const HTML_PREVIEW_LIMITS = {
   pendingJobs: 32,
   rate: 30,
   requestTimeoutMs: 250,
-  startupTimeoutMs: 2000,
+  startupTimeoutMs: 5000,
   sliceMs: 50,
   heapBytes: 16 * 1024 * 1024,
   stackBytes: 256 * 1024,

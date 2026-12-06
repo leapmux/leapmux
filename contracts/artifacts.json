@@ -1,7 +1,7 @@
 {
   "_readme": "Shared limits for artifact source storage, report validation, discovery, and preview rendering.",
-  "maxArtifactSourceBytes": 4194304,
-  "maxArtifactMarkupBytes": 524288,
+  "maxArtifactSourceBytes": 10485760,
+  "maxArtifactMarkupBytes": 10485760,
   "maxArtifactRasterDimension": 8192,
   "maxArtifactRasterPixels": 16777216,
   "maxArtifactBlocks": 40,

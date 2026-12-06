@@ -1,5 +1,6 @@
 import type { ArtifactSort } from './ArtifactTable'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
+import type { ZoomMode } from '~/components/common/panZoomMath'
 import { createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { onStorageAccountChange } from '~/lib/browserStorage'
@@ -15,7 +16,7 @@ interface ViewState {
   sorts: Record<ArtifactViewKey, ArtifactSort | undefined>
   steps: Record<ArtifactViewKey, number | undefined>
   markdownBlocks: Record<ArtifactViewKey, string | undefined>
-  rasterZoom: number
+  rasterZoom: ZoomMode
   selected: { tableId: string, rowId: string } | undefined
 }
 
@@ -26,7 +27,7 @@ export function createArtifactViewState() {
     sorts: {},
     steps: {},
     markdownBlocks: {},
-    rasterZoom: 1,
+    rasterZoom: 'fit',
     selected: undefined,
   })
   return {

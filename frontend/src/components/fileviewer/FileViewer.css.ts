@@ -258,6 +258,43 @@ export const viewToggleActive = style({
   color: 'var(--foreground)',
 })
 
+export const artifactMenuTrigger = style([
+  controlReset,
+  {
+    'boxSizing': 'border-box',
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'justifyContent': 'center',
+    'gap': 'var(--space-1)',
+    'height': floatingToolbarButtonSize,
+    'paddingInline': 'var(--space-2)',
+    'borderRadius': 'var(--radius-small)',
+    'border': '1px solid var(--border)',
+    'backgroundColor': 'var(--card)',
+    'color': 'var(--muted-foreground)',
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 500,
+    'whiteSpace': 'nowrap',
+    'cursor': 'pointer',
+    'opacity': 0.85,
+    'transition': 'opacity var(--transition), color 0.1s, background-color 0.1s',
+    ':hover': {
+      opacity: 1,
+      color: 'var(--foreground)',
+    },
+    ':disabled': {
+      opacity: 0.5,
+      cursor: 'not-allowed',
+    },
+    'selectors': {
+      '&:focus-visible': {
+        outline: '2px solid var(--ring, var(--foreground))',
+        outlineOffset: '2px',
+      },
+    },
+  },
+])
+
 export const markdownContainer = style({
   boxSizing: 'border-box',
   padding: `${floatingToolbarClearance} var(--space-4) var(--space-4)`,

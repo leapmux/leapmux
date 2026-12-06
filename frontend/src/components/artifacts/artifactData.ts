@@ -14,7 +14,11 @@ export interface ArtifactBody {
 export function artifactViewAddress(view: ArtifactRevisionView | undefined): ArtifactAddress | undefined {
   const ref = view?.revision?.ref
   const source = view?.source
-  return ref && source
+  const sourceRef = source?.reference
+  const hasSource = sourceRef?.case === 'library'
+    ? sourceRef.value === true
+    : Boolean(sourceRef?.value)
+  return ref && source && hasSource
     ? create(ArtifactAddressSchema, { ref, source })
     : undefined
 }

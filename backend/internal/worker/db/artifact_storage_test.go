@@ -162,3 +162,186 @@ func TestArtifactStorageCollectsOnlyExpiredUnreferencedFamilies(t *testing.T) {
 	assert.Equal(t, body, retained.ArtifactSnapshot.Source)
 	sweep(sqltime.NewSQLiteTime(time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)), 1, 1)
 }
+
+func TestArtifactLibraryQueriesAndRetention(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	connection, err := workerdb.Open(":memory:", sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, connection.Close()) })
+	require.NoError(t, workerdb.Migrate(ctx, connection))
+	q := db.New(connection)
+
+	t1 := sqltime.NewSQLiteTime(time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC))
+	t2 := sqltime.NewSQLiteTime(time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC))
+	t3 := sqltime.NewSQLiteTime(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
+	t4 := sqltime.NewSQLiteTime(time.Date(2026, 1, 1, 13, 0, 0, 0, time.UTC))
+	cutoff := sqltime.NewSQLiteTime(time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC))
+
+	_, err = connection.ExecContext(ctx, "INSERT INTO agents (id, workspace_archived) VALUES ('agent-active', 0), ('agent-archived', 1)")
+	require.NoError(t, err)
+	_, err = connection.ExecContext(ctx, "INSERT INTO terminals (id, workspace_archived) VALUES ('term-active', 0), ('term-archived', 1)")
+	require.NoError(t, err)
+
+	for _, snap := range []struct {
+		id       string
+		kind     leapmuxv1.ArtifactKind
+		media    string
+		fileName string
+	}{
+		{"snap-md", leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, "text/markdown", "spec.md"},
+		{"snap-svg", leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, "image/svg+xml", "diagram.svg"},
+		{"snap-pdf", leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, "application/pdf", "paper.pdf"},
+	} {
+		require.NoError(t, q.CreateArtifactSnapshot(ctx, db.CreateArtifactSnapshotParams{
+			ID:                         snap.id,
+			Kind:                       snap.kind,
+			SchemaVersion:              1,
+			MediaType:                  snap.media,
+			FileName:                   snap.fileName,
+			Source:                     []byte("x"),
+			ContentCompression:         leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+			UncompressedSize:           1,
+			MarkdownPreviewCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		}))
+	}
+
+	// 1. Agent-authored family that later gets retained via FileViewer revision.
+	require.NoError(t, q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
+		ID: "fam-agent", OwnerUserID: "user", AuthorAgentID: "agent-active", WorkingDir: "/work/a", CreatedAt: t1,
+	}))
+	_, err = q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
+		ID: "fam-agent-v1", ArtifactID: "fam-agent", SnapshotID: "snap-md", Title: "Design Spec", Summary: "Initial", CreatedAt: t1,
+	})
+	require.NoError(t, err)
+	_, err = q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
+		ID: "fam-agent-v2", ArtifactID: "fam-agent", SnapshotID: "snap-md", Title: "Design Spec v2", Summary: "Auth notes", CreatedAt: t4,
+	})
+	require.NoError(t, err)
+	require.NoError(t, q.MarkArtifactFamilyRetainedInLibrary(ctx, db.MarkArtifactFamilyRetainedInLibraryParams{
+		OwnerUserID: "user", ID: "fam-agent", SourcePath: "/work/a/spec.md", WorkingDir: "/work/a",
+	}))
+
+	// 2. Terminal-authored retained family.
+	require.NoError(t, q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
+		ID: "fam-term", OwnerUserID: "user", AuthorTerminalID: "term-active", WorkingDir: "/work/b", RetainedInLibrary: 1, CreatedAt: t2,
+	}))
+	_, err = q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
+		ID: "fam-term-v1", ArtifactID: "fam-term", SnapshotID: "snap-svg", Title: "Architecture Diagram", CreatedAt: t2,
+	})
+	require.NoError(t, err)
+
+	// 3. Archived agent-authored non-retained family.
+	require.NoError(t, q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
+		ID: "fam-archived", OwnerUserID: "user", AuthorAgentID: "agent-archived", WorkingDir: "/work/c", CreatedAt: t3,
+	}))
+	_, err = q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
+		ID: "fam-archived-v1", ArtifactID: "fam-archived", SnapshotID: "snap-pdf", Title: "Archived Report", CreatedAt: t3,
+	})
+	require.NoError(t, err)
+
+	// List all ordered by latest revision created_at DESC: fam-agent (t4), fam-archived (t3), fam-term (t2).
+	rows, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]", PageSize: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, []string{"fam-agent", "fam-archived", "fam-term"}, []string{rows[0].ArtifactFamily.ID, rows[1].ArtifactFamily.ID, rows[2].ArtifactFamily.ID})
+	assert.EqualValues(t, 2, rows[0].RevisionCount)
+
+	// Exclude archived author agents/terminals.
+	nonArchived, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]", ExcludeArchived: 1, PageSize: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, nonArchived, 2)
+	assert.Equal(t, []string{"fam-agent", "fam-term"}, []string{nonArchived[0].ArtifactFamily.ID, nonArchived[1].ArtifactFamily.ID})
+
+	// Combine agent_ids OR working_dirs.
+	combined, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", KindsJson: "[]", FilterAgents: 1, AgentIdsJson: `["agent-active"]`,
+		FilterWorkingDirs: 1, WorkingDirsJson: `["/work/b"]`, PageSize: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, combined, 2)
+	assert.Equal(t, []string{"fam-agent", "fam-term"}, []string{combined[0].ArtifactFamily.ID, combined[1].ArtifactFamily.ID})
+
+	// Filter by kinds, query, and source_path.
+	byKind, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", FilterKinds: 1, KindsJson: "[12,13]", AgentIdsJson: "[]", WorkingDirsJson: "[]", PageSize: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, byKind, 2)
+
+	byQuery, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", KindsJson: "[]", QueryLower: "auth notes", AgentIdsJson: "[]", WorkingDirsJson: "[]", PageSize: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, byQuery, 1)
+	assert.Equal(t, "fam-agent", byQuery[0].ArtifactFamily.ID)
+
+	foundByPath, err := q.FindArtifactFamilyBySourcePath(ctx, db.FindArtifactFamilyBySourcePathParams{
+		OwnerUserID: "user", SourcePath: "/work/a/spec.md",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "fam-agent", foundByPath.ID)
+
+	// Keyset pagination.
+	page1, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]", PageSize: 2,
+	})
+	require.NoError(t, err)
+	require.Len(t, page1, 2)
+	page2, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]",
+		HasCursor: 1, CursorCreatedAt: page1[1].ArtifactRevision.CreatedAt, CursorArtifactID: page1[1].ArtifactFamily.ID, PageSize: 2,
+	})
+	require.NoError(t, err)
+	require.Len(t, page2, 1)
+	assert.Equal(t, "fam-term", page2[0].ArtifactFamily.ID)
+
+	// Soft-hide hides from default listing but stays visible with include_hidden = 1.
+	updated, err := q.HideArtifactFamily(ctx, db.HideArtifactFamilyParams{
+		HiddenFromLibraryAt: sqltime.NewSQLiteNullTime(&t3.Time), OwnerUserID: "user", ID: "fam-term",
+	})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, updated)
+
+	visibleAfterHide, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]", PageSize: 10,
+	})
+	require.NoError(t, err)
+	assert.Len(t, visibleAfterHide, 2)
+
+	withHidden, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+		OwnerUserID: "user", IncludeHidden: 1, KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]", PageSize: 10,
+	})
+	require.NoError(t, err)
+	assert.Len(t, withHidden, 3)
+
+	// Sweep at cutoff: fam-archived (retained=0) and fam-term (retained=1, hidden at t3 < cutoff) are collected;
+	// fam-agent (agent-authored v1 + direct-user v2, retained=1, hidden=NULL) survives!
+	res, err := q.DeleteExpiredArtifactFamilies(ctx, db.DeleteExpiredArtifactFamiliesParams{Cutoff: cutoff, BatchSize: 32})
+	require.NoError(t, err)
+	deleted, err := res.RowsAffected()
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, deleted)
+
+	_, err = q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{OwnerUserID: "user", ID: "fam-agent"})
+	require.NoError(t, err, "visible library-retained family must survive GC")
+	_, err = q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{OwnerUserID: "user", ID: "fam-term"})
+	require.ErrorIs(t, err, sql.ErrNoRows, "hidden retained family past cutoff must be collected")
+	_, err = q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{OwnerUserID: "user", ID: "fam-archived"})
+	require.ErrorIs(t, err, sql.ErrNoRows, "expired non-retained family must be collected")
+
+	// Hiding and then unhiding fam-agent restores hidden_from_library_at = NULL.
+	_, err = q.HideArtifactFamily(ctx, db.HideArtifactFamilyParams{
+		HiddenFromLibraryAt: sqltime.NewSQLiteNullTime(&t3.Time), OwnerUserID: "user", ID: "fam-agent",
+	})
+	require.NoError(t, err)
+	_, err = q.UnhideArtifactFamily(ctx, db.UnhideArtifactFamilyParams{OwnerUserID: "user", ID: "fam-agent"})
+	require.NoError(t, err)
+	fam, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{OwnerUserID: "user", ID: "fam-agent"})
+	require.NoError(t, err)
+	assert.False(t, fam.HiddenFromLibraryAt.Valid)
+}

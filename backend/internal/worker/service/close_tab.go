@@ -43,7 +43,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 	tabType := r.GetTab().GetTabType()
 	closeScope := authscope.TabCloseScope(tabType)
 	if closeScope == leapmuxv1.Scope_SCOPE_NEVER {
-		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE or ARTIFACT")
+		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT or ARTIFACTS")
 		return
 	}
 	if !requireCloseScopes(sender, caller, closeScope, r.GetWorktreeAction()) || svc.cancelPendingCreation(ctx, caller, r, sender) {
@@ -76,7 +76,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 		if err == nil && refuseArchivedWrite(sender, closeScope, terminal.WorkspaceArchived, "terminal") {
 			return
 		}
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		userID := caller.UserID.String()
 		unlock := svc.creations.lock(creationKey{owner: userID, tabID: tabID})
 		storedType, err := svc.TabPayloads.TabTypeOf(ctx, userID, tabID)
@@ -112,10 +112,14 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 			sendFailedPrecondition(sender, "the tab type does not match its stored payload")
 			return
 		}
-		if tabType == leapmuxv1.TabType_TAB_TYPE_IMAGE {
+		if tabType == leapmuxv1.TabType_TAB_TYPE_IMAGE || tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS {
 			action := r.GetWorktreeAction()
 			if action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED && action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP {
-				sendInvalidArgument(sender, "image tab close does not remove a worktree")
+				if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS {
+					sendInvalidArgument(sender, "artifacts tab close does not remove a worktree")
+				} else {
+					sendInvalidArgument(sender, "image tab close does not remove a worktree")
+				}
 				return
 			}
 		}
@@ -659,6 +663,8 @@ func dbCloseFailureMessage(tabType leapmuxv1.TabType) string {
 		return "Failed to close file"
 	case leapmuxv1.TabType_TAB_TYPE_IMAGE:
 		return "Failed to close image"
+	case leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+		return "Failed to close artifacts tab"
 	default:
 		return "Failed to close tab"
 	}

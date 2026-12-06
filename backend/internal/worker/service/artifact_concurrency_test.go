@@ -56,11 +56,11 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 	prepare := func(id string) (preparedArtifactPublication, *providerTurnAdmission) {
 		t.Helper()
 		request := &leapmuxv1.PublishArtifactRequest{RequestId: id, Base: testArtifactAddress(&initial), Title: id, Source: []byte(id)}
-		digest, err := artifactPublicationDigest(request)
+		digest, err := artifactPublicationDigest(request, request.GetKind(), request.GetFileName(), "", "", request.GetSource())
 		require.NoError(t, err)
 		turn := svc.Output.captureArtifactTurn(publisher.SourceTabID)
 		require.NotNil(t, turn)
-		prepared, err := svc.prepareArtifactPublication(t.Context(), publisher, request, digest, turn)
+		prepared, err := svc.prepareAgentArtifactPublication(t.Context(), publisher, request, "", "", "agent:"+publisher.SourceTabID, digest, turn)
 		require.NoError(t, err)
 		return prepared, turn
 	}
@@ -78,7 +78,7 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 		t.Helper()
 		result := make(chan outcome, 1)
 		go func() {
-			receipt, committed, err := svc.commitArtifactPublication(admission, publisher, turn, prepared)
+			receipt, committed, err := svc.commitAgentArtifactPublication(admission, publisher, turn, prepared)
 			result <- outcome{receipt: receipt, committed: committed, err: err}
 		}()
 		return result

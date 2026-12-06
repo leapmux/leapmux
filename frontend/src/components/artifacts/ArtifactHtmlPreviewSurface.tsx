@@ -2,7 +2,6 @@ import type { HtmlPreviewAnchorHandle, HtmlPreviewProps } from './ArtifactHtmlPr
 import type { PreviewDiagnostic } from '~/lib/artifactHtmlProtocol'
 import type { readPreviewTree } from '~/lib/artifactHtmlValidation'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
-import { isTauriApp } from '~/api/platformBridge'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
@@ -28,7 +27,6 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const [restart, setRestart] = createSignal(0)
   const localLinks = useMarkdownLocalLinks()
   const confirmLink = useUntrustedLinkConfirm()
-  const supportsActivePreview = !isTauriApp()
   const identity = `artifact-preview-${++nextPreviewId}`
   let generation = 0
   let client: ReturnType<typeof createArtifactHtmlWorkerClient> | undefined
@@ -170,7 +168,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
 
   const run = () => {
     const document = tree()
-    if (!supportsActivePreview || phase() !== 'static' || !client || !projection || !document || diagnostic())
+    if (phase() !== 'static' || !client || !projection || !document || diagnostic())
       return
     if (document.scripts) {
       setPhase('starting')
@@ -183,7 +181,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     }
   }
   const canControl = () => phase() === 'starting' || phase() === 'running' || phase() === 'stopped'
-    || (supportsActivePreview && phase() === 'static' && !diagnostic() && hasMotionOrScripts())
+    || (phase() === 'static' && !diagnostic() && hasMotionOrScripts())
   const actionLabel = () => {
     switch (phase()) {
       case 'starting':
@@ -231,9 +229,6 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
         )}
       </Show>
       <Show when={imageUnavailable()}><p role="status">An embedded image exceeds the preview limits or could not be verified.</p></Show>
-      <Show when={!supportsActivePreview && !diagnostic() && hasMotionOrScripts()}>
-        <p role="status">This desktop build shows a static preview. Open the file in LeapMux in a supported browser to run it.</p>
-      </Show>
       <div ref={setMount} class={previewRegion} role="region" aria-label="HTML preview" tabIndex={0} />
       <Show when={logs().length > 0}>
         <details>

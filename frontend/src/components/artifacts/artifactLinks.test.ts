@@ -30,6 +30,20 @@ describe('artifactLinkHash', () => {
     expect(artifactLinkAddress(link).source?.reference).toEqual({ case: 'messageId', value: 'resumed-agent:142' })
   })
 
+  it('round-trips a library-sourced artifact link and rejects non-empty library sourceId', () => {
+    const libraryLink = {
+      workspaceId: 'workspace-a',
+      workerId: 'worker-a',
+      artifactId: 'artifact-a',
+      revisionId: 'revision-a',
+      sourceKind: 'library',
+      sourceId: '',
+    } as const
+    expect(parseArtifactLinkHash(artifactLinkHash(libraryLink))).toEqual(libraryLink)
+    expect(artifactLinkAddress(libraryLink).source?.reference).toEqual({ case: 'library', value: true })
+    expect(parseArtifactLinkHash(rawHash('[1,"ws","w","a","r","library","unexpected"]'))).toBeUndefined()
+  })
+
   it('rejects malformed references and unrelated fragments', () => {
     expect(parseArtifactLinkHash('#not-artifact')).toBeUndefined()
     expect(parseArtifactLinkHash('#artifact=**')).toBeUndefined()

@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Caller, req *leapmuxv1.LinkArtifactRevisionRequest, _ channel.ResponseWriter) (*leapmuxv1.ArtifactRevisionView, error) {
@@ -26,7 +27,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
 	base := req.GetBase()
-	if _, err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, artifactLaunch{}); err != nil {
+	if err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, artifactLaunch{}); err != nil {
 		return nil, err
 	}
 	owner := caller.UserID.String()
@@ -121,11 +122,21 @@ func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Quer
 		return db.ArtifactRevisionLink{}, artifactLinkConflict()
 	}
 	now := sqltime.NewSQLiteTime(svc.Clock.Now())
-	if occurrence.AgentID != family.AuthorAgentID {
+	if family.AuthorAgentID != "" && occurrence.AgentID != family.AuthorAgentID {
+		workingDir := ""
+		if agentRow, err := q.GetAgentByID(ctx, occurrence.AgentID); err == nil && agentRow.WorkingDir != "" {
+			workingDir = pathutil.CanonicalizeAbsent(agentRow.WorkingDir)
+		}
 		family.ID = id.Generate()
 		if err := q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
 			ID: family.ID, OwnerUserID: family.OwnerUserID, AuthorAgentID: occurrence.AgentID,
-			DerivedFromRevisionID: head.ID, CreatedAt: now,
+			WorkingDir: workingDir, DerivedFromRevisionID: head.ID, CreatedAt: now,
+		}); err != nil {
+			return db.ArtifactRevisionLink{}, err
+		}
+	} else {
+		if _, err := q.UnhideArtifactFamily(ctx, db.UnhideArtifactFamilyParams{
+			OwnerUserID: family.OwnerUserID, ID: family.ID,
 		}); err != nil {
 			return db.ArtifactRevisionLink{}, err
 		}

@@ -1,0 +1,247 @@
+import type { Locator, Page } from '@playwright/test'
+import { Buffer } from 'node:buffer'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import process from 'node:process'
+import { expect } from '@playwright/test'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { test as base } from './fixtures'
+import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
+import { bashToolCall } from './helpers/providerToolCalls'
+import { createTestDirectory } from './helpers/runDirectory'
+import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
+import { agentTabs, assistantBubbles, sendMessage, visibleOnly, waitForAgentIdle } from './helpers/ui'
+import { initGitRepo } from './helpers/worktree'
+
+const SVG_FIXTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" width="240" height="120">
+  <rect x="8" y="8" width="224" height="104" rx="12" fill="#0f766e" />
+  <text x="120" y="68" text-anchor="middle" fill="#ffffff" font-size="20">System Diagram</text>
+</svg>
+`
+
+// Valid 1x1 opaque PNG (base64).
+const PNG_FIXTURE = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+function buildTwoPagePdf(): Buffer {
+  const s1 = 'BT /F1 18 Tf 20 60 Td (Page One) Tj ET\n'
+  const s2 = 'BT /F1 18 Tf 20 60 Td (Page Two) Tj ET\n'
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 120] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> >>\nendobj\n',
+    '4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 120] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>\nendobj\n',
+    `5 0 obj\n<< /Length ${Buffer.byteLength(s1, 'ascii')} >>\nstream\n${s1}endstream\nendobj\n`,
+    `6 0 obj\n<< /Length ${Buffer.byteLength(s2, 'ascii')} >>\nstream\n${s2}endstream\nendobj\n`,
+    '7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+  ]
+  let body = '%PDF-1.4\n'
+  const offsets: number[] = []
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(body, 'ascii'))
+    body += obj
+  }
+  const xrefOffset = Buffer.byteLength(body, 'ascii')
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  for (const offset of offsets)
+    xref += `${String(offset).padStart(10, '0')} 00000 n \n`
+  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`
+  return Buffer.from(body + xref + trailer, 'ascii')
+}
+
+const executable = process.platform === 'win32'
+  ? 'leapmux.exe'
+  : 'leapmux'
+
+function artifactViewer(page: Page, name: string): Locator {
+  return visibleOnly(page.getByRole('region', { name, exact: true }))
+}
+
+const test = base.extend({
+  // eslint-disable-next-line no-empty-pattern -- Playwright requires a fixture argument.
+  agentWorkingDir: async ({}, use) => {
+    const directory = createTestDirectory('artifact-library-media-')
+    initGitRepo(directory)
+    await writeFile(join(directory, 'diagram.svg'), SVG_FIXTURE)
+    await writeFile(join(directory, 'manual.pdf'), buildTwoPagePdf())
+    await writeFile(join(directory, 'chart.png'), PNG_FIXTURE)
+    await writeFile(join(directory, 'notes.md'), '# Release Notes\n\nInitial draft from FileViewer.\n')
+    await writeFile(join(directory, 'second.md'), '# Release Notes\n\nAppended from a second file.\n')
+    await use(directory)
+  },
+})
+
+test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders PanZoomViewport + multi-page PDF', async ({ page, authenticatedWorkspace, modelScript }) => {
+  void authenticatedWorkspace
+  const step = await modelScript.queue(
+    {
+      toolCalls: [
+        bashToolCall(AgentProvider.CLAUDE_CODE, 'pub-svg', `${executable} artifact publish diagram.svg --title "System Diagram"`),
+        bashToolCall(AgentProvider.CLAUDE_CODE, 'pub-pdf', `${executable} artifact publish manual.pdf --title "Field Manual"`),
+        bashToolCall(AgentProvider.CLAUDE_CODE, 'pub-png', `${executable} artifact publish chart.png --title "Raster Plot"`),
+      ],
+    },
+    { text: 'Published SVG, PDF, and raster artifacts.' },
+  )
+  await sendMessage(page, modelScript.prompt('Publish the diagram, manual, and raster plot.'))
+  await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= step + 2)
+  await modelScript.waitForSteps(step + 2)
+  await waitForAgentIdle(page)
+
+  // 1. Raster image inline card has PanZoomViewport controls and non-zero bounding box.
+  const rasterInline = artifactViewer(page, 'Raster Plot')
+  await expect(rasterInline).toBeVisible()
+  await expect(rasterInline.getByRole('button', { name: 'Fit' })).toBeVisible()
+  await expect(rasterInline.getByRole('button', { name: '100%' })).toBeVisible()
+  const inlineRasterImg = rasterInline.locator('img').first()
+  await expect(inlineRasterImg).toBeVisible()
+  const inlineRasterBox = await rasterInline.boundingBox()
+  expect(inlineRasterBox).not.toBeNull()
+  expect(inlineRasterBox!.height).toBeGreaterThan(40)
+
+  await rasterInline.getByRole('button', { name: 'Open in tab' }).click()
+  const rasterTab = artifactViewer(page, 'Raster Plot')
+  await expect(rasterTab.getByRole('heading', { name: 'Raster Plot', exact: true })).toBeVisible()
+  await expect(rasterTab.getByRole('button', { name: 'Fit' })).toBeVisible()
+  const tabRasterBox = await rasterTab.locator('[data-pan-zoom-viewport], img').first().boundingBox()
+  expect(tabRasterBox).not.toBeNull()
+  expect(tabRasterBox!.height).toBeGreaterThan(20)
+
+  // Return to agent tab and inspect SVG inline + tab Preview/Source.
+  await agentTabs(page).first().click()
+  const svgInline = artifactViewer(page, 'System Diagram')
+  await svgInline.scrollIntoViewIfNeeded()
+  await expect(svgInline.locator('img[src^="blob:"]')).toBeVisible()
+  await svgInline.getByRole('button', { name: 'Open in tab' }).click()
+  const svgTab = artifactViewer(page, 'System Diagram')
+  await expect(svgTab.getByRole('heading', { name: 'System Diagram', exact: true })).toBeVisible()
+  await expect(svgTab.locator('img[src^="blob:"]')).toBeVisible()
+  await svgTab.getByRole('radio', { name: 'Source' }).click()
+  await expect(svgTab.locator('pre')).toContainText('System Diagram')
+
+  // Return to agent tab and open PDF in tab; verify multi-page canvas render.
+  await agentTabs(page).first().click()
+  const pdfCard = artifactViewer(page, 'Field Manual')
+  await pdfCard.scrollIntoViewIfNeeded()
+  await pdfCard.getByRole('button', { name: 'Open in tab' }).click()
+  const pdfTab = artifactViewer(page, 'Field Manual')
+  await expect(pdfTab.getByRole('heading', { name: 'Field Manual', exact: true })).toBeVisible()
+  await expect(pdfTab.locator('canvas')).toBeVisible()
+  await expect(pdfTab.getByText('1 / 2')).toBeVisible()
+  await pdfTab.getByRole('button', { name: 'Next page' }).click()
+  await expect(pdfTab.getByText('2 / 2')).toBeVisible()
+})
+
+test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, and Undo restore', async ({ page, authenticatedWorkspace, modelScript }) => {
+  void authenticatedWorkspace
+  const step = await modelScript.queue(
+    {
+      toolCalls: [
+        bashToolCall(AgentProvider.CLAUDE_CODE, 'pub-svg', `${executable} artifact publish diagram.svg --title "Sidebar Diagram"`),
+      ],
+    },
+    { text: 'Published Sidebar Diagram.' },
+  )
+  await sendMessage(page, modelScript.prompt('Publish the sidebar diagram.'))
+  await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= step + 2)
+  await modelScript.waitForSteps(step + 2)
+  await waitForAgentIdle(page)
+
+  // Built-in Artifacts section appears in the Right Sidebar.
+  const artifactsHeader = page.getByTestId('section-header-artifacts')
+  await expect(artifactsHeader).toBeVisible()
+  const sidebarSection = page.getByTestId('artifacts-sidebar-section')
+  await expect(sidebarSection).toBeVisible()
+  await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toBeVisible()
+
+  // Search filters the sidebar section.
+  await sidebarSection.getByRole('searchbox', { name: 'Search artifacts' }).fill('Sidebar')
+  await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toBeVisible()
+  await sidebarSection.getByRole('searchbox', { name: 'Search artifacts' }).fill('')
+
+  // Expand to tab opens ArtifactsLibraryTabView.
+  await page.getByTestId('sidebar-artifacts-expand').click()
+  const libraryTab = visibleOnly(page.getByTestId('artifacts-library-tab'))
+  await expect(libraryTab).toBeVisible()
+  await expect(libraryTab.getByRole('button', { name: 'Sidebar Diagram', exact: true })).toBeVisible()
+
+  // Soft-hide from the Library Tab disappears from both Library Tab and Sidebar.
+  await libraryTab.getByRole('button', { name: 'Hide Sidebar Diagram' }).click()
+  await expect(libraryTab.getByRole('button', { name: 'Sidebar Diagram', exact: true })).toHaveCount(0)
+  await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toHaveCount(0)
+
+  // Chat card remains readable even while hidden from the library.
+  await agentTabs(page).first().click()
+  const sidebarCard = artifactViewer(page, 'Sidebar Diagram')
+  await sidebarCard.scrollIntoViewIfNeeded()
+  await expect(sidebarCard.locator('img[src^="blob:"]')).toBeVisible()
+
+  // Click Undo on the notification toast to restore the artifact.
+  const undoBtn = page.getByRole('button', { name: 'Undo' })
+  await expect(undoBtn).toBeVisible()
+  await undoBtn.click()
+  await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toBeVisible()
+})
+
+test('promotes files from FileViewer as v1, v2, and Add as version…, and exports standalone HTML from Source tab', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const dir = authenticatedWorkspace.workingDir
+  if (!dir)
+    throw new Error('The artifact library test needs its own working directory.')
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Link the draft files.',
+    answer: 'Open [notes](./notes.md) and [second](./second.md).',
+  })
+  const bubble = assistantBubbles(page).filter({ hasText: 'Open' }).first()
+
+  // 1. Open notes.md in FileViewer and click Save as artifact -> Save as new artifact.
+  await bubble.locator('[data-local-link="./notes.md"]').click()
+  const saveTrigger = visibleOnly(page.getByTestId('file-save-artifact-trigger'))
+  await expect(saveTrigger).toBeEnabled()
+  await saveTrigger.click()
+  await page.getByRole('menuitem', { name: 'Save as new artifact' }).click()
+
+  const viewerV1 = artifactViewer(page, 'notes.md')
+  await expect(viewerV1.getByRole('heading', { name: 'notes.md', exact: true })).toBeVisible()
+  await expect(viewerV1).toContainText('Initial draft from FileViewer.')
+
+  // 2. Edit notes.md on disk, return to notes.md FileViewer tab, click Save as v2 of "notes.md".
+  await writeFile(join(dir, 'notes.md'), '# Release Notes\n\nSecond revision from FileViewer.\n')
+  await page.getByRole('tab', { name: /notes\.md/u }).first().click()
+  await expect(saveTrigger).toBeEnabled()
+  await saveTrigger.click()
+  const v2Item = page.getByRole('menuitem', { name: 'Save as v2 of "notes.md"' })
+  await expect(v2Item).toBeVisible()
+  await v2Item.click()
+
+  const viewerV2 = artifactViewer(page, 'notes.md')
+  await expect(viewerV2).toContainText('Second revision from FileViewer.')
+
+  // 3. Open second.md and use Add as version… via library-backed ArtifactRevisionPicker to append v3.
+  await agentTabs(page).first().click()
+  await bubble.locator('[data-local-link="./second.md"]').click()
+  const secondTrigger = visibleOnly(page.getByTestId('file-save-artifact-trigger'))
+  await expect(secondTrigger).toBeEnabled()
+  await secondTrigger.click()
+  await page.getByRole('menuitem', { name: 'Add as version…' }).click()
+
+  const picker = page.getByRole('dialog', { name: 'Save as revision' })
+  await picker.getByRole('button', { name: 'Choose a base revision' }).click()
+  await picker.getByRole('menuitemradio', { name: /notes\.md v2/u }).click()
+  await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
+
+  const viewerV3 = artifactViewer(page, 'second.md')
+  await expect(viewerV3).toContainText('Appended from a second file.')
+
+  // 4. Switch to Source tab and click Export as HTML; verify zero-script CSP and rendered HTML.
+  await viewerV3.getByRole('radio', { name: 'Source' }).click()
+  await expect(viewerV3.locator('pre')).toContainText('Appended from a second file.')
+  const downloadPromise = page.waitForEvent('download')
+  await viewerV3.getByRole('button', { name: 'Export as HTML' }).click()
+  const download = await downloadPromise
+  expect(download.suggestedFilename()).toMatch(/-v3\.html$/u)
+  const exportedHtml = await readFile(await download.path(), 'utf8')
+  expect(exportedHtml).toContain('script-src \'none\'')
+  expect(exportedHtml).toContain('Appended from a second file.')
+})

@@ -44,8 +44,10 @@ function kindIcon(kind: ArtifactKind) {
       return Code
     case ArtifactKind.REPORT:
     case ArtifactKind.MARKDOWN:
+    case ArtifactKind.PDF:
       return FileText
     case ArtifactKind.IMAGE:
+    case ArtifactKind.SVG:
       return Image
     case ArtifactKind.CHART:
       return ChartColumn
@@ -140,8 +142,10 @@ export function ArtifactInline(props: {
   const isAccentKind = () => props.publication.artifactKind === ArtifactKind.HTML
     || props.publication.artifactKind === ArtifactKind.REPORT
     || props.publication.artifactKind === ArtifactKind.MARKDOWN
+    || props.publication.artifactKind === ArtifactKind.PDF
   const subtitle = () => {
-    if (props.publication.artifactKind === ArtifactKind.BINARY) {
+    if (props.publication.artifactKind === ArtifactKind.BINARY
+      || (props.publication.artifactKind === ArtifactKind.PDF && !props.publication.summary)) {
       const fileLabel = props.publication.fileName || props.publication.title
       return `${fileLabel} · ${props.publication.mediaType} · ${formatBytes(props.publication.sourceSize)}`
     }
@@ -204,7 +208,7 @@ export function ArtifactInline(props: {
                   },
                 }
               : undefined}
-            onDownload={props.publication.artifactKind === ArtifactKind.BINARY
+            onDownload={props.publication.artifactKind === ArtifactKind.BINARY || props.publication.artifactKind === ArtifactKind.PDF
               ? () => { void download() }
               : undefined}
             onRetry={error() !== undefined
@@ -228,7 +232,7 @@ export function ArtifactInline(props: {
       >
         {loaded => (
           <div class={artifactCardBody} ref={element => measurePreview(element, loaded)}>
-            <ArtifactDocument workerId={props.context?.workerId ?? ''} body={loaded} document={readArtifactDocument(loaded)} visible={visible()} />
+            <ArtifactDocument workerId={props.context?.workerId ?? ''} body={loaded} document={readArtifactDocument(loaded)} visible={visible()} inline />
           </div>
         )}
       </Show>

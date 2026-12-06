@@ -1,30 +1,28 @@
 # Publish an artifact
 
-Use ordinary assistant Markdown for a Mermaid diagram, carousel, simple Markdown table, or fenced `csv`/`tsv` block. Use the scoped CLI when the user needs a plan or standalone Markdown document, a screenshot or image, a UI mockup or interactive HTML preview, a composed report, an exact file download, or an updated revision of an existing artifact.
+Use ordinary assistant Markdown for a Mermaid diagram, carousel, simple Markdown table, or fenced `csv`/`tsv` block. Use the scoped CLI when the user needs a plan or standalone Markdown document, a screenshot or image, a standalone SVG or PDF, a UI mockup or interactive HTML preview, a composed report, an exact file download, or an updated revision of an existing artifact.
 
-Use the current launch's `LEAPMUX_CONTROL_CLI` executable if the shell does not resolve `leapmux`. Publish during the active turn in the current agent tab. Read `leapmux artifact --help` and, for a report, `leapmux artifact report-schema`.
+Use the current launch's `LEAPMUX_CONTROL_CLI` executable if the shell does not resolve `leapmux`. Publish during an active agent turn or inside a workspace terminal tab (quake terminals are not supported). Read `leapmux artifact --help` and, for a report, `leapmux artifact report-schema`.
 
 ## Markdown document (plans, specs, RFCs)
 
-Publish plans, architecture specs, audit write-ups, and other generated Markdown files with `--kind markdown`. Even when you also save the file to the workspace (for example `docs/plan.md`), publishing it gives the user a versioned card in chat with **Open in tab**, full-tab rendered Markdown (including tables, code blocks, checklists, and embedded Mermaid diagrams), a `Preview`/`Source` toggle, quoting back to chat, and `.md` download.
+Publish plans, architecture specs, audit write-ups, and other generated Markdown files. `--kind` is inferred from `.md`/`.markdown`, `--request-id` is auto-generated when omitted, and `--title` defaults to the first leading `# Heading`:
 
 ```sh
-# Publish a plan or document you wrote to disk (--title defaults to its leading # Heading)
-leapmux artifact publish --kind markdown --input docs/plan.md \
-  --summary 'Phased rollout plan and verification checklist' --request-id rollout-plan-v1 --json
+# Publish a plan or document you wrote to disk
+leapmux artifact publish docs/plan.md \
+  --summary 'Phased rollout plan and verification checklist' --json
 
-# Or write a scratch file when the user did not ask for a tracked workspace file
-leapmux artifact publish --kind markdown --input .leapmux/tmp/rfc.md \
+# Or publish a scratch file with an explicit request ID for idempotent retry
+leapmux artifact publish .leapmux/tmp/rfc.md \
   --title 'Session migration RFC' --request-id session-rfc-v1 --json
 ```
 
-If `--title` is omitted, the Worker extracts the first leading `# Heading` (skipping optional YAML frontmatter) and otherwise falls back to the filename. When you revise the plan or document, publish the updated Markdown as a new version with `leapmux artifact revise` so the user can switch between versions in the same tab.
+When you revise the plan or document, publish the updated Markdown as a new version with `leapmux artifact revise` so the user can switch between versions in the same tab.
 
 ## Report
 
-Prefer `--kind report` for structured interactive walkthroughs (linked tables, filters, charts, metrics, and animated graph timelines) because reports run interactively on both desktop and browser.
-
-Create a UTF-8 JSON file with version `1`, a title, and at least one block. Use `leapmux artifact report-schema` for block types and field names. The [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md) describes the cross-field rules.
+Create a UTF-8 JSON file (up to 10 MiB) with version `1`, a title, and at least one block. Use `leapmux artifact report-schema` for block types and field names. The [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md) describes the cross-field rules.
 
 ```json
 {
@@ -37,24 +35,30 @@ Create a UTF-8 JSON file with version `1`, a title, and at least one block. Use 
 ```
 
 ```sh
-leapmux artifact publish --kind report --input .leapmux/tmp/ci-report.json --request-id ci-run-initial --json
+leapmux artifact publish --kind report .leapmux/tmp/ci-report.json --json
 ```
 
-## Screenshots, images, and files
+## Screenshots, images, SVGs, PDFs, and files
+
+All artifact kinds support sources up to **10 MiB** (`10,485,760` bytes). Common extensions (`.md`, `.markdown`, `.html`, `.htm`, `.svg`, `.pdf`, `.csv`, `.tsv`, `.mmd`, `.mermaid`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) infer `--kind` automatically.
 
 ```sh
-leapmux artifact publish --kind image --input .leapmux/tmp/login-before.png \
-  --title 'Login screen' --summary 'Before spacing fix' --request-id login-screen-v1 --json
-leapmux artifact publish --kind csv --input timings.csv --request-id ci-timings-1 --json
+leapmux artifact publish .leapmux/tmp/login-before.png \
+  --title 'Login screen' --summary 'Before spacing fix' --json
+leapmux artifact publish .leapmux/tmp/architecture.svg --title 'Architecture diagram' --json
+leapmux artifact publish .leapmux/tmp/benchmark.pdf --title 'Benchmark report' --json
+leapmux artifact publish timings.csv --json
 leapmux artifact publish --kind binary --input - --file-name results.zip \
-  --title 'CI raw results' --media-type application/zip --request-id ci-archive-1 --json < results.zip
+  --title 'CI raw results' --media-type application/zip --json < results.zip
 ```
 
-Supply `--title` for a screenshot, image, or binary stream so the card and version history stay identifiable (otherwise the Worker falls back to the filename). Keep binary and image inputs as raw bytes. When you retake a screenshot of the same view or regenerate the same file, publish it as a revision with `leapmux artifact revise` instead of calling `publish` again.
+- **Standalone SVGs (`--kind svg`):** Must be well-formed UTF-8 XML with a single root `<svg xmlns="http://www.w3.org/2000/svg">` element. LeapMux renders them safely via `<img src="blob:...">` inside `PanZoomViewport`.
+- **PDFs (`--kind pdf`):** Must contain a `%PDF-` header within the first 1,024 bytes. LeapMux renders them lazily with `pdfjs-dist` Canvas + Web Worker.
+- Supply `--title` for a screenshot, image, SVG, PDF, or binary stream so the card and version history stay identifiable (otherwise the Worker falls back to the filename).
 
 ## HTML preview profile (UI mockups and interactive visuals)
 
-Publish a self-contained UTF-8 HTML file with `--kind html` for UI mockups, wireframes, custom animations, and bespoke interactive visuals. Preview starts with static markup (which renders on both desktop and browser). In supported browsers, the reader selects **Run preview** to start inline classic scripts and supported animation; desktop builds offer Source, static Preview, and Download.
+Publish a self-contained UTF-8 HTML file (up to **10 MiB**) with `leapmux artifact publish <file.html> --json` for UI mockups, wireframes, custom animations, and bespoke interactive visuals. Preview starts with static markup, and the reader selects **Run preview** to start inline classic scripts and supported animation inside an isolated QuickJS WASM Web Worker on **both browser and Tauri Desktop**.
 
 ### Supported markup, CSS, and script API
 
@@ -71,7 +75,7 @@ Publish a self-contained UTF-8 HTML file with `--kind html` for UI mockups, wire
 
 ### Limits
 
-Keep markup within 512 KiB, 2,000 nodes (max depth 48), 500 style/keyframe rules (max 32 declarations per rule), 32 active timers, 256 `querySelectorAll` matches, and 256 DOM patches per turn. Use ordinary report blocks or an original HTML download for work that needs features outside the preview profile.
+Keep markup within **10 MiB**, 2,000 nodes (max depth 48), 500 style/keyframe rules (max 32 declarations per rule), 32 active timers, 256 `querySelectorAll` matches, and 256 DOM patches per turn.
 
 Save this example as `.leapmux/tmp/queue.html`. The range input updates the queue target after the reader selects **Run preview**.
 
@@ -90,31 +94,30 @@ Save this example as `.leapmux/tmp/queue.html`. The range input updates the queu
 ```
 
 ```sh
-leapmux artifact publish --kind html --input .leapmux/tmp/queue.html --title 'Queue controls' --request-id queue-controls-1 --json
+leapmux artifact publish .leapmux/tmp/queue.html --title 'Queue controls' --json
 ```
 
-## Revise an existing artifact
+## Revise, list, download, and hide artifacts
 
-Always prefer `leapmux artifact revise` over `leapmux artifact publish` when providing an updated version of an artifact you already published in this session — including updated screenshots of the same page or UI fix, iterated UI mockups and HTML previews, revised plans or design docs, regenerated reports, and refreshed CSV/TSV or binary exports. Keeping updates in one artifact family lets the user switch between versions in the same tab instead of comparing separate cards.
-
-Call `leapmux artifact publish` only for a genuinely new artifact, or when the `--kind` changes (a revision must preserve the base kind).
-
-Pass `artifactId`, `revisionId`, and `messageId` from the **latest** receipt in your transcript:
-
-- Chain every subsequent update (v2 -> v3 -> v4) from the most recent receipt's `revisionId` and `messageId`. The Worker rejects a stale `--base-revision`.
-- Omit `--kind` to inherit the base kind.
-- Pass `--title` (and `--summary` when useful) on `revise` for images and files that do not embed their own title. `revise` does not inherit `--title` or `--summary` from the previous revision; omitting `--title` falls back to the document's heading/title or the filename.
-- Keep the same `--request-id` only when retrying the exact same bytes and metadata. Use a new `--request-id` for every changed revision.
+Always prefer `leapmux artifact revise` over `leapmux artifact publish` when providing an updated version of an artifact you already published — including updated screenshots, iterated UI mockups and HTML previews, revised plans or design docs, regenerated reports, and refreshed SVGs, PDFs, or CSVs.
 
 ```sh
-# Revised screenshot of the same UI after a fix
-leapmux artifact revise "$ARTIFACT_ID" --base-revision "$REVISION_ID" \
-  --source-message "$MESSAGE_ID" --input .leapmux/tmp/login-after.png \
-  --title 'Login screen' --summary 'After spacing fix' --request-id login-screen-v2 --json
+# Revise using automatic head resolution via the Artifacts Library
+leapmux artifact revise "$ARTIFACT_ID" .leapmux/tmp/login-after.png \
+  --title 'Login screen' --summary 'After spacing fix' --json
 
-# Revised report
+# Or pass an explicit --base-revision and --request-id for deterministic retry
 leapmux artifact revise "$ARTIFACT_ID" --base-revision "$REVISION_ID" \
-  --source-message "$MESSAGE_ID" --input .leapmux/tmp/ci-report-v2.json --request-id ci-run-second --json
+  --source-message "$MESSAGE_ID" --input .leapmux/tmp/ci-report-v2.json \
+  --request-id ci-run-second --json
+
+# List, download, and soft-hide artifacts on the current Worker
+leapmux artifact list --kind markdown,svg --query design --json
+leapmux artifact get "$ARTIFACT_ID" --output downloaded.md
+leapmux artifact hide "$ARTIFACT_ID"
+leapmux artifact hide "$ARTIFACT_ID" --undo
 ```
 
-Wait for the receipt before telling the user the artifact is saved. If the CLI is unavailable, send any useful Markdown in the reply and describe the exact publication failure.
+- Omit `--kind` on `revise` to inherit the base kind.
+- Pass `--title` (and `--summary` when useful) on `revise` for images and files that do not embed their own title; omitting `--title` falls back to the document's heading/title or the filename.
+- Wait for the receipt before telling the user the artifact is saved. If publication fails or the CLI is unavailable, send any useful Markdown in the reply and describe the exact publication failure.

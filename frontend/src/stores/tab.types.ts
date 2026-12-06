@@ -227,8 +227,12 @@ export function canParentTab(tab: Tab): boolean {
   return tab.parentTabId !== undefined && (tab.type === TabType.AGENT || tab.type === TabType.TERMINAL)
 }
 
+export interface ArtifactsTab extends BaseTab {
+  type: TabType.ARTIFACTS
+}
+
 /** A tab narrows by its type or through the per-kind guards below. */
-export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab
+export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactsTab
 
 export function isAgentTab(t: Tab): t is AgentTab {
   return t.type === TabType.AGENT
@@ -244,6 +248,10 @@ export function isFileTab(t: Tab): t is FileTab {
 
 export function isImageTab(t: Tab): t is ImageTab {
   return t.type === TabType.IMAGE
+}
+
+export function isArtifactsTab(t: Tab): t is ArtifactsTab {
+  return t.type === TabType.ARTIFACTS
 }
 
 /**
@@ -268,7 +276,7 @@ export function isImageTab(t: Tab): t is ImageTab {
  * releases its saved reference. The UI blocks tab closes in archived workspaces.
  */
 export function isPayloadBackedTabType(type: TabType): boolean {
-  return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT
+  return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT || type === TabType.ARTIFACTS
 }
 
 export interface TabItemOps {

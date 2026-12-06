@@ -329,7 +329,9 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 		response, publishErr := svc.PublishTab(attempt, op.publication)
 		cancel()
 		var hosted *leapmuxv1.ResolveTabPublicationResponse
-		payloadTab := op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_FILE || op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_IMAGE
+		payloadTab := op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_FILE ||
+			op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_IMAGE ||
+			op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS
 		if payloadTab && publishErr == nil && response.GetPublished() != nil {
 			attempt, cancel := context.WithTimeout(c.ctx, timeout)
 			hosted, publishErr = svc.ResolveTabPublication(attempt, op.publication)
@@ -559,7 +561,7 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 			return
 		}
 		sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{TerminalId: row.ID, Title: row.Title, Publication: result.GetPublished()})
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		if _, err := svc.TabPayloads.Get(op.coordinator.ctx, op.key().owner, op.key().tabID); err != nil {
 			if errors.Is(err, ErrTabPayloadNotFound) {
 				sendCreationError(sender, &creationAbortedError{message: "the created payload was closed"})

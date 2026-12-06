@@ -714,6 +714,40 @@ export const artifactImage = style({
   marginInline: 'auto',
 })
 
+export const artifactPanZoomTab = style({
+  flex: 1,
+  minHeight: '20rem',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+})
+
+export const artifactPanZoomInline = style({
+  height: 'min(50vh, 24rem)',
+  minHeight: '14rem',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+})
+
+export const artifactPdfStage = style({
+  display: 'flex',
+  justifyContent: 'center',
+  alignItems: 'flex-start',
+  overflow: 'auto',
+  padding: 'var(--space-3)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+  minHeight: '16rem',
+})
+
+export const artifactPdfCanvas = style({
+  display: 'block',
+  backgroundColor: '#ffffff',
+  boxShadow: 'var(--shadow-small)',
+})
+
 export const artifactGraphCanvas = style({
   display: 'block',
   width: '100%',

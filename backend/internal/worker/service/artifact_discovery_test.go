@@ -473,7 +473,7 @@ func TestArtifactDiscoveryArchivesCorrectedRowAndKeepsExactOldRead(t *testing.T)
 	refused = callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure,
 		&leapmuxv1.GetArtifactRequest{Address: wrongOccurrence, Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE}, nil)
 	require.Len(t, refused.errors, 1)
-	assert.EqualValues(t, codes.PermissionDenied, refused.errors[0].code)
+	assert.EqualValues(t, codes.NotFound, refused.errors[0].code)
 	fresh, err := svc.Queries.GetArtifactDiscoveryMessage(t.Context(), row.ID)
 	require.NoError(t, err)
 	assert.Equal(t, corrected, fresh)
@@ -616,9 +616,10 @@ func cloneArtifactTestMessage(t *testing.T, svc *Service, source db.Message, tar
 
 func TestArtifactDiscoveryCountsMarkdownPreviewTowardBatchLimit(t *testing.T) {
 	t.Parallel()
-	const itemBytes = 2 * contracts.MaxArtifactMarkupBytes
+	const halfBytes = contracts.MaxArtifactSourceBytes / 4
+	const itemBytes = 2 * halfBytes
 	const itemsAtLimit = contracts.MaxArtifactSourceBytes / itemBytes
-	markdown := strings.Repeat("x", contracts.MaxArtifactMarkupBytes)
+	markdown := strings.Repeat("x", halfBytes)
 	source := []byte(markdown)
 	batch := &leapmuxv1.ArtifactDiscoveryBatch{MessageId: "message", MessageSha256: make([]byte, sha256.Size)}
 	for index := range itemsAtLimit + 1 {

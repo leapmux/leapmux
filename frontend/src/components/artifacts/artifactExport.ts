@@ -27,6 +27,35 @@ export function artifactTableDownloadName(table: ArtifactReportTable, ordinal: b
   return versionedFilename(sanitizeFilename(table.title || table.id), ordinal, '.csv')
 }
 
+export function artifactHtmlExportName(revision: ArtifactRevision): string {
+  const fileName = sanitizeFilename(revision.fileName)
+  const dot = fileName.lastIndexOf('.')
+  const stem = fileName
+    ? (dot > 0
+        ? fileName.slice(0, dot)
+        : fileName)
+    : sanitizeFilename(revision.title)
+  return versionedFilename(stem, revision.ordinal, '.html')
+}
+
+export function canExportArtifactHtml(kind: ArtifactKind | undefined): boolean {
+  switch (kind) {
+    case ArtifactKind.REPORT:
+    case ArtifactKind.MARKDOWN:
+    case ArtifactKind.MERMAID:
+    case ArtifactKind.CAROUSEL:
+    case ArtifactKind.TABLE:
+    case ArtifactKind.CHART:
+    case ArtifactKind.CSV:
+    case ArtifactKind.TSV:
+    case ArtifactKind.IMAGE:
+    case ArtifactKind.SVG:
+      return true
+    default:
+      return false
+  }
+}
+
 function sanitizeFilename(name: string): string {
   return name.replace(/[\\/:"<>*?|\p{Cc}\p{Cf}]/gu, '_').replace(/^[. ]+|[. ]+$/gu, '')
 }
@@ -54,6 +83,10 @@ function defaultArtifactExtension(revision: ArtifactRevision): string {
       return '.json'
     case ArtifactKind.HTML:
       return '.html'
+    case ArtifactKind.SVG:
+      return '.svg'
+    case ArtifactKind.PDF:
+      return '.pdf'
     case ArtifactKind.CSV:
       return '.csv'
     case ArtifactKind.TSV:

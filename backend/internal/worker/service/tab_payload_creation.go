@@ -33,7 +33,7 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 			return
 		}
 		stored.WorkingDir = workingDir
-		if stored.GetArtifact() != nil {
+		if stored.GetArtifact() != nil || stored.GetArtifactLibrary() != nil {
 			err = svc.persistPayloadCreation(op, stored)
 		} else {
 			var release func()
@@ -46,11 +46,16 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 			release()
 		}
 		if err != nil {
-			if errors.Is(err, errArtifactAccess) {
+			switch {
+			case errors.Is(err, errArtifactAccess):
 				sendPermissionDenied(sender, errArtifactAccess.Error())
-			} else if errors.Is(err, ErrInvalidTabPayload) {
+			case errors.Is(err, errArtifactNotFound):
+				sendNotFoundError(sender, errArtifactNotFound.Error())
+			case errors.Is(err, errArtifactPrecondition):
+				sendFailedPrecondition(sender, errArtifactPrecondition.Error())
+			case errors.Is(err, ErrInvalidTabPayload):
 				sendInvalidArgument(sender, err.Error())
-			} else {
+			default:
 				sendInternalError(sender, err.Error())
 			}
 			return
@@ -85,7 +90,11 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 				return err
 			}
 		}
-		if err := q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{UserID: op.key().owner, TabID: op.key().tabID, TabType: int64(op.publication.GetTabType()), Payload: blob, WorkingDir: stored.WorkingDir}); err != nil {
+		sqlWorkingDir := stored.WorkingDir
+		if stored.GetArtifactLibrary() != nil {
+			sqlWorkingDir = ""
+		}
+		if err := q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{UserID: op.key().owner, TabID: op.key().tabID, TabType: int64(op.publication.GetTabType()), Payload: blob, WorkingDir: sqlWorkingDir}); err != nil {
 			return err
 		}
 		if origin != nil {
@@ -93,7 +102,9 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 				UserID: op.key().owner, TabID: op.key().tabID, RevisionID: origin.GetRef().GetRevisionId(),
 			})
 		}
-		svc.TabPayloads.linkTabToWorktreeUsing(ctx, q, op.key().owner, tabPayloadLinkDir(stored), op.publication.GetTabType(), op.key().tabID)
+		if stored.GetArtifactLibrary() == nil {
+			svc.TabPayloads.linkTabToWorktreeUsing(ctx, q, op.key().owner, tabPayloadLinkDir(stored), op.publication.GetTabType(), op.key().tabID)
+		}
 		return nil
 	})
 	if err != nil {

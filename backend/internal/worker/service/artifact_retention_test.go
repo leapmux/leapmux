@@ -168,7 +168,7 @@ func TestArtifactRetentionSerializesViewerPinsAndCollection(t *testing.T) {
 				return
 			}
 			require.Len(t, reply.errors, 1)
-			assert.EqualValues(t, codes.PermissionDenied, reply.errors[0].code)
+			assert.EqualValues(t, codes.NotFound, reply.errors[0].code)
 			assertArtifactTableCounts(t, svc, map[string]int{"artifact_tab_refs": 0, "artifact_revisions": 0, "artifact_snapshots": 0})
 		})
 	}

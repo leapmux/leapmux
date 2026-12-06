@@ -4,24 +4,34 @@ import type { ComparedVersions, ShownVersionDiff, VersionRead } from './versionD
 import type { ComputedDiff } from '~/components/chat/diff/diffCompute'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
+import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { FileViewMode } from '~/lib/fileType'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { SelectedGitBlob } from '~/lib/readGitBlob'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
+import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
+import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import { batch, createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
-import { workerFile, workerGit } from '~/api/workerRpc'
+import { workerArtifact, workerFile, workerGit } from '~/api/workerRpc'
+import { artifactViewAddress } from '~/components/artifacts/artifactData'
+import { invalidateArtifactHistory, onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
+import { ArtifactRevisionPicker } from '~/components/artifacts/ArtifactRevisionPicker'
 import { queryDiffChangeElements } from '~/components/chat/diff'
 import { requestComputedDiff } from '~/components/chat/diff/diffWorkerClient'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
+import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { createFileSaveActions } from '~/components/common/fileSaveActions'
+import { Icon } from '~/components/common/Icon'
 import { showWarnToast } from '~/components/common/Toast'
+import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
+import { ArtifactAddressSchema, ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
 import { uint8ArrayToBase64 } from '~/lib/base64'
@@ -174,6 +184,37 @@ function binaryDiffMessageFromGit(
   return `Binary file ${name} differs in the ${newSide}.`
 }
 
+/** Map a file extension (with or without leading dot) to the matching ArtifactKind (mirrors backend InferKindFromPath). */
+function inferArtifactKindFromExt(fileExt: string): ArtifactKind {
+  switch (fileExt.toLowerCase().replace(/^\./u, '')) {
+    case 'md':
+    case 'markdown':
+      return ArtifactKind.MARKDOWN
+    case 'html':
+    case 'htm':
+      return ArtifactKind.HTML
+    case 'svg':
+      return ArtifactKind.SVG
+    case 'pdf':
+      return ArtifactKind.PDF
+    case 'csv':
+      return ArtifactKind.CSV
+    case 'tsv':
+      return ArtifactKind.TSV
+    case 'mmd':
+    case 'mermaid':
+      return ArtifactKind.MERMAID
+    case 'png':
+    case 'jpg':
+    case 'jpeg':
+    case 'gif':
+    case 'webp':
+      return ArtifactKind.IMAGE
+    default:
+      return ArtifactKind.BINARY
+  }
+}
+
 /** Parse the wrapped scroll-position value, returning null when stale or malformed. */
 function readScrollEntry(key: string): number | null {
   const scroll = sessionStorageGet<number>(key)
@@ -215,6 +256,10 @@ export const FileViewer: Component<{
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   onFileViewModeChange?: (mode: TabFileViewMode) => void
   onFileDiffBaseChange?: (base: FileDiffBase) => void
+  workspaceId?: string | undefined
+  tileId?: string | undefined
+  workspaceArchived?: boolean | undefined
+  onOpenArtifact?: ((address: ArtifactAddress) => void) | undefined
 }> = (props) => {
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal<string | null>(null)
@@ -889,7 +934,7 @@ export const FileViewer: Component<{
       ? shownVersionDiff(current.diff, current.versions)
       : undefined
   })
-  /** The version that a ref mode shows, null when the file does not exist at the ref, or undefined in another state. */
+  // The version that a ref mode shows, null when the file does not exist at the ref, or undefined in another state.
   const refVersion = (): { version: GitVersionRead | null } | undefined => {
     const loaded = gitModeContent()
     return loaded?.kind === 'ref'
@@ -900,6 +945,151 @@ export const FileViewer: Component<{
     fileViewModeValue() === 'split-diff'
       ? 'split'
       : 'unified'
+
+  // Artifact promotion state: detect an existing family for this file's working-copy
+  // path so the user can append v(N+1) in one click, or open the revision picker.
+  const inferredArtifactKind = createMemo(() => inferArtifactKindFromExt(ext()))
+  const [matchedFamily, setMatchedFamily] = createSignal<ArtifactSummary | undefined>(undefined)
+  const [savingArtifact, setSavingArtifact] = createSignal(false)
+  const [revisionPickerOpen, setRevisionPickerOpen] = createSignal(false)
+  const [artifactLookupTick, setArtifactLookupTick] = createSignal(0)
+
+  createEffect(() => {
+    const wId = workerIdValue()
+    if (!wId)
+      return
+    onCleanup(onArtifactHistoryChange(wId, undefined, () => {
+      setArtifactLookupTick(n => n + 1)
+    }))
+  })
+
+  createEffect(() => {
+    const wId = workerIdValue()
+    const path = filePathValue()
+    const working = isWorkingMode()
+    artifactLookupTick()
+    if (!wId || !path || !working) {
+      setMatchedFamily(undefined)
+      return
+    }
+    const controller = new AbortController()
+    let active = true
+    onCleanup(() => {
+      active = false
+      controller.abort()
+    })
+    void (async () => {
+      try {
+        const resp = await workerArtifact.listArtifacts(wId, {
+          sourcePath: path,
+          limit: 1,
+        }, { signal: controller.signal })
+        if (active)
+          setMatchedFamily(resp?.artifacts?.[0])
+      }
+      catch {
+        if (active)
+          setMatchedFamily(undefined)
+      }
+    })()
+  })
+
+  const matchingSameKindFamily = createMemo(() => {
+    if (!isWorkingMode())
+      return undefined
+    const summary = matchedFamily()
+    const rev = summary?.latest?.revision
+    if (!rev?.ref?.artifactId || !rev.ref.revisionId || rev.kind !== inferredArtifactKind())
+      return undefined
+    return summary
+  })
+
+  const artifactSourceSize = createMemo(() => {
+    if (isWorkingMode())
+      return totalSize()
+    const selected = refVersion()?.version?.selection
+    return selected
+      ? Number(selected.totalSize)
+      : 0
+  })
+
+  const artifactDisabledReason = createMemo<string | undefined>(() => {
+    if (props.workspaceArchived)
+      return 'Unarchive this workspace to save artifacts.'
+    if (isDiffMode())
+      return 'Switch to Working, HEAD, or Staged view to save as an artifact.'
+    if (!isWorkingMode() && !refVersion()?.version)
+      return 'This file does not exist in the selected Git version.'
+    if (artifactSourceSize() > MAX_ARTIFACT_SOURCE_BYTES)
+      return `Files larger than ${formatBytes(MAX_ARTIFACT_SOURCE_BYTES)} cannot be saved as artifacts.`
+    return undefined
+  })
+
+  async function publishFileAsArtifact(options: {
+    base?: ArtifactAddress | undefined
+    title?: string | undefined
+  }): Promise<ArtifactRevisionView> {
+    const wId = workerIdValue()
+    const path = filePathValue()
+    const kind = inferredArtifactKind()
+    const title = options.title || basename(path, flavor())
+    const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+
+    let sourceBytes: Uint8Array<ArrayBuffer> | undefined
+    if (!isWorkingMode()) {
+      const selected = refVersion()?.version?.selection
+      if (!selected)
+        throw new Error('The selected Git version is unavailable.')
+      const controller = new AbortController()
+      const loaded = await readSelectedGitBlob({
+        selection: selected,
+        maxBytes: MAX_ARTIFACT_SOURCE_BYTES,
+        signal: controller.signal,
+      })
+      sourceBytes = new Uint8Array(loaded)
+    }
+
+    const view = await workerArtifact.publishArtifact(wId, {
+      kind,
+      title,
+      sourcePath: path,
+      workingDir: props.rootPath ?? '',
+      requestId,
+      ...(sourceBytes !== undefined
+        ? { source: sourceBytes }
+        : {}),
+      ...(options.base !== undefined
+        ? { base: options.base }
+        : {}),
+    })
+    if (!view?.revision?.ref?.artifactId || !view.revision.ref.revisionId)
+      throw new Error('The Worker returned an incomplete artifact revision.')
+    invalidateArtifactHistory(wId, view.revision.ref.artifactId)
+    const address = artifactViewAddress(view)
+    if (address)
+      props.onOpenArtifact?.(address)
+    return view
+  }
+
+  async function runDirectArtifactSave(options: {
+    base?: ArtifactAddress | undefined
+    title?: string | undefined
+  }) {
+    if (savingArtifact() || artifactDisabledReason())
+      return
+    setSavingArtifact(true)
+    try {
+      await publishFileAsArtifact(options)
+    }
+    catch (err: unknown) {
+      showWarnToast('Could not save artifact.', err)
+    }
+    finally {
+      setSavingArtifact(false)
+    }
+  }
 
   let contentRef: HTMLDivElement | undefined
 
@@ -1070,6 +1260,81 @@ export const FileViewer: Component<{
         <div class={styles.floatingTopRight}>
           <Show when={showViewToggle()}>
             <ViewToggle mode={displayMode()} onToggle={m => props.onDisplayModeChange?.(m)} showSplit />
+          </Show>
+          <Show
+            when={!artifactDisabledReason()}
+            fallback={(
+              <Tooltip text={artifactDisabledReason()!}>
+                <button
+                  type="button"
+                  class={styles.artifactMenuTrigger}
+                  data-testid="file-save-artifact-trigger"
+                  disabled
+                >
+                  <Icon icon={BookmarkPlus} size="sm" />
+                  <span>Save as artifact</span>
+                </button>
+              </Tooltip>
+            )}
+          >
+            <DropdownMenu
+              trigger={(
+                <button
+                  type="button"
+                  class={styles.artifactMenuTrigger}
+                  data-testid="file-save-artifact-trigger"
+                  disabled={savingArtifact()}
+                >
+                  <Icon icon={BookmarkPlus} size="sm" />
+                  <span>Save as artifact</span>
+                </button>
+              )}
+            >
+              <Show when={matchingSameKindFamily()}>
+                {(family) => {
+                  const rev = () => family().latest!.revision!
+                  const nextOrdinal = () => Number(rev().ordinal) + 1
+                  const familyTitle = () => rev().title || basename(filePathValue(), flavor())
+                  return (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const ref = rev().ref
+                        if (!ref)
+                          return
+                        const base = create(ArtifactAddressSchema, {
+                          ref: { artifactId: ref.artifactId, revisionId: ref.revisionId },
+                          source: {
+                            reference: { case: 'library', value: true },
+                          },
+                        })
+                        void runDirectArtifactSave({
+                          base,
+                          title: familyTitle(),
+                        })
+                      }}
+                    >
+                      {`Save as v${nextOrdinal()} of "${familyTitle()}"`}
+                    </button>
+                  )
+                }}
+              </Show>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => { void runDirectArtifactSave({}) }}
+              >
+                Save as new artifact
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => setRevisionPickerOpen(true)}
+              >
+                Add as version…
+              </button>
+            </DropdownMenu>
           </Show>
           <FileActionsMenu
             workerId={workerIdValue()}
@@ -1291,6 +1556,21 @@ export const FileViewer: Component<{
             <span class={styles.statusMeta}>{formatBytes(totalSize())}</span>
           </Show>
         </div>
+      </Show>
+      <Show when={revisionPickerOpen()}>
+        <ArtifactRevisionPicker
+          workerId={workerIdValue()}
+          workspaceId={props.workspaceId ?? ''}
+          target={{
+            kind: 'select-base',
+            artifactKind: inferredArtifactKind(),
+            preferredSourcePath: filePathValue(),
+            title: basename(filePathValue(), flavor()),
+            onSelect: base => publishFileAsArtifact({ base }),
+          }}
+          close={() => setRevisionPickerOpen(false)}
+          saved={() => setRevisionPickerOpen(false)}
+        />
       </Show>
     </div>
   )

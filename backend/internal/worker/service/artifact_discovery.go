@@ -27,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 func writeArtifactDigestPart(h hash.Hash, data []byte) {
@@ -233,6 +234,11 @@ func (svc *Service) discoverArtifacts(ctx context.Context, caller channel.Caller
 
 	response := &leapmuxv1.DiscoverArtifactsResponse{}
 	var diagnostics []discoveryDiagnostic
+	var createdFamilyIDs []string
+	var workingDir string
+	if agentRow, err := q.GetAgentByID(ctx, originalAgentID); err == nil && agentRow.WorkingDir != "" {
+		workingDir = pathutil.CanonicalizeAbsent(agentRow.WorkingDir)
+	}
 	now := sqltime.NewSQLiteTime(svc.Clock.Now())
 	for _, candidate := range prepared {
 		result := &leapmuxv1.DiscoveredArtifactRevision{}
@@ -244,10 +250,13 @@ func (svc *Service) discoverArtifacts(ctx context.Context, caller channel.Caller
 			result.Result = &leapmuxv1.DiscoveredArtifactRevision_Diagnostic{}
 			diagnostics = append(diagnostics, discoveryDiagnostic{block: result, text: candidate.diagnostic})
 		} else {
-			meta, err := persistArtifactObservation(ctx, q, caller, originalMessageID, originalAgentID,
-				message, matches, batch.GetMessageSha256(), candidate, now)
+			meta, created, err := persistArtifactObservation(ctx, q, caller, originalMessageID, originalAgentID,
+				workingDir, message, matches, batch.GetMessageSha256(), candidate, now)
 			if err != nil {
 				return nil, err
+			}
+			if created {
+				createdFamilyIDs = append(createdFamilyIDs, meta.GetRevision().GetRef().GetArtifactId())
 			}
 			result.Result = &leapmuxv1.DiscoveredArtifactRevision_View{View: meta}
 		}
@@ -258,6 +267,9 @@ func (svc *Service) discoverArtifacts(ctx context.Context, caller channel.Caller
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	for _, familyID := range createdFamilyIDs {
+		svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, familyID)
 	}
 	return response, nil
 }
@@ -305,47 +317,52 @@ func artifactDiscoveryMessage(ctx context.Context, q *db.Queries, messageID stri
 
 func persistArtifactObservation(
 	ctx context.Context, q *db.Queries, caller channel.Caller,
-	originalMessageID, originalAgentID string, message db.Message, matches []string,
+	originalMessageID, originalAgentID, workingDir string, message db.Message, matches []string,
 	fingerprint []byte, candidate discoveryCandidate, now sqltime.SQLiteTime,
-) (*leapmuxv1.ArtifactRevisionView, error) {
+) (*leapmuxv1.ArtifactRevisionView, bool, error) {
 	lookup := db.GetArtifactDiscoveryIdentityParams{OriginalMessageID: originalMessageID, BlockLocator: candidate.locator}
 	identity, err := q.GetArtifactDiscoveryIdentity(ctx, lookup)
 	owner := caller.UserID.String()
 	var row db.GetArtifactRevisionMetadataRow
+	created := false
 	switch {
 	case err == nil:
 		row, err = q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: identity.RevisionID})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if row.Kind != candidate.input.GetKind() || row.UncompressedSize != int64(candidate.snapshot.UncompressedSize) {
-			return nil, errors.New("discovery identity does not match its snapshot")
+			return nil, false, errors.New("discovery identity does not match its snapshot")
 		}
 	case errors.Is(err, sql.ErrNoRows):
-		row, err = createArtifactObservation(ctx, q, owner, originalMessageID, originalAgentID, candidate, now)
+		row, err = createArtifactObservation(ctx, q, owner, originalMessageID, originalAgentID, workingDir, candidate, now)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
+		created = true
 	default:
-		return nil, err
+		return nil, false, err
 	}
 	for _, messageID := range matches {
 		if err := q.BindArtifactMessage(ctx, db.BindArtifactMessageParams{
 			MessageID: messageID, BlockLocator: candidate.locator, RevisionID: row.ArtifactRevision.ID,
 			ObservedMessageSha256: fingerprint,
 		}); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	return artifactMessageView(row, message.AgentID, message.ID, message.Seq), nil
+	return artifactMessageView(row, message.AgentID, message.ID, message.Seq), created, nil
 }
 
 func createArtifactObservation(
-	ctx context.Context, q *db.Queries, owner, originalMessageID, originalAgentID string,
+	ctx context.Context, q *db.Queries, owner, originalMessageID, originalAgentID, workingDir string,
 	candidate discoveryCandidate, now sqltime.SQLiteTime,
 ) (db.GetArtifactRevisionMetadataRow, error) {
 	familyID, revisionID, snapshotID := id.Generate(), id.Generate(), id.Generate()
-	family := db.CreateArtifactFamilyParams{ID: familyID, OwnerUserID: owner, AuthorAgentID: originalAgentID, CreatedAt: now}
+	family := db.CreateArtifactFamilyParams{
+		ID: familyID, OwnerUserID: owner, AuthorAgentID: originalAgentID,
+		WorkingDir: workingDir, CreatedAt: now,
+	}
 	if err := q.CreateArtifactFamily(ctx, family); err != nil {
 		return db.GetArtifactRevisionMetadataRow{}, err
 	}

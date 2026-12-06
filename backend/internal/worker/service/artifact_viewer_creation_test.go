@@ -31,7 +31,7 @@ func publishViewerFixture(t *testing.T, svc *Service) *leapmuxv1.ArtifactAddress
 	sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 1}, 1)
 	require.True(t, svc.agentCleanups.registerResource(agentID, controlIPCResource{launchID: launchID}))
 	caller := channel.LocalIPCCaller(svc.RegisteredBy())
-	caller.SourceTabID, caller.ControlLaunchID = agentID, launchID
+	caller.SourceTabID, caller.SourceTabType, caller.ControlLaunchID = agentID, leapmuxv1.TabType_TAB_TYPE_AGENT, launchID
 	publication, err := svc.publishArtifactRevision(t.Context(), caller, &leapmuxv1.PublishArtifactRequest{
 		RequestId: "report", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, Title: "Report", Source: []byte{0, 255},
 	}, nil)

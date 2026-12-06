@@ -7,6 +7,7 @@ import Copy from 'lucide-solid/icons/copy'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
+import FileCode from 'lucide-solid/icons/file-code'
 import Link2 from 'lucide-solid/icons/link-2'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
@@ -15,6 +16,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
+import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
@@ -23,7 +25,8 @@ import { saveBytesFile } from '~/lib/fileDownload'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
-import { artifactDownloadName } from './artifactExport'
+import { artifactDownloadName, artifactHtmlExportName, canExportArtifactHtml } from './artifactExport'
+import { buildPortableArtifactHtml } from './artifactHtmlExport'
 import { artifactLinkHash } from './artifactLinks'
 import { resolveArtifactQuoteContext } from './artifactQuoteContext'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
@@ -41,6 +44,7 @@ import {
   artifactSource,
 } from './artifacts.css'
 import { ArtifactVersionMenu } from './ArtifactVersionMenu'
+import { artifactViewState } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
 
 export function ArtifactTabView(props: {
@@ -81,7 +85,10 @@ export function ArtifactTabView(props: {
       : undefined
   }
   const kind = () => revision()?.kind
-  const isText = () => kind() !== undefined && kind() !== ArtifactKind.BINARY && kind() !== ArtifactKind.IMAGE
+  const isText = () => kind() !== undefined
+    && kind() !== ArtifactKind.BINARY
+    && kind() !== ArtifactKind.IMAGE
+    && kind() !== ArtifactKind.PDF
   const representation = createMemo(() => requestedView() === 'source'
     ? ArtifactRepresentation.SOURCE
     : ArtifactRepresentation.PREVIEW)
@@ -167,6 +174,47 @@ export function ArtifactTabView(props: {
     }
   }
 
+  async function exportHtml() {
+    if (saving() || !canExportArtifactHtml(kind()))
+      return
+    const controller = new AbortController()
+    writing = controller
+    setSaving(true)
+    setNotice('')
+    try {
+      const loaded = body()
+      const data = loaded ?? await readArtifactBody(props.workerId, props.address, ArtifactRepresentation.PREVIEW, controller.signal)
+      controller.signal.throwIfAborted()
+      const revId = data.revision.ref?.revisionId ?? ''
+      const html = await buildPortableArtifactHtml({
+        body: data,
+        view: revId
+          ? artifactViewState(props.workerId, revId)
+          : undefined,
+        signal: controller.signal,
+      })
+      controller.signal.throwIfAborted()
+      await saveBytesFile(
+        new TextEncoder().encode(html),
+        artifactHtmlExportName(data.revision),
+        'text/html;charset=utf-8',
+        'dialog',
+      )
+    }
+    catch {
+      if (!controller.signal.aborted) {
+        setNotice('The HTML export failed. Try again.')
+        showWarnToast('The HTML export failed. Try again.')
+      }
+    }
+    finally {
+      if (writing === controller) {
+        writing = undefined
+        setSaving(false)
+      }
+    }
+  }
+
   async function copySource() {
     const loaded = body()
     if (loaded?.representation !== ArtifactRepresentation.SOURCE)
@@ -181,16 +229,27 @@ export function ArtifactTabView(props: {
     const source = props.address.source?.reference
     if (!targetOrigin || !ref || source?.case === undefined)
       return
-    const hash = artifactLinkHash({
-      workspaceId: props.workspaceId,
-      workerId: props.workerId,
-      artifactId: ref.artifactId,
-      revisionId: ref.revisionId,
-      sourceKind: source.case === 'messageId'
-        ? 'message'
-        : 'tab',
-      sourceId: source.value,
-    })
+    const hash = artifactLinkHash(
+      source.case === 'library'
+        ? {
+            workspaceId: props.workspaceId,
+            workerId: props.workerId,
+            artifactId: ref.artifactId,
+            revisionId: ref.revisionId,
+            sourceKind: 'library',
+            sourceId: '',
+          }
+        : {
+            workspaceId: props.workspaceId,
+            workerId: props.workerId,
+            artifactId: ref.artifactId,
+            revisionId: ref.revisionId,
+            sourceKind: source.case === 'messageId'
+              ? 'message'
+              : 'tab',
+            sourceId: source.value,
+          },
+    )
     const copied = await copyTextToClipboard(new URL(`/${hash}`, targetOrigin).href)
     setNotice(copied ? 'Revision link copied.' : 'Could not copy the revision link.')
   }
@@ -258,13 +317,11 @@ export function ArtifactTabView(props: {
       : pickerTrigger
     trigger?.focus()
   }
-  const canSaveRevision = () => !props.workspaceArchived && Boolean(origin()?.messageId)
+  const canSaveRevision = () => !props.workspaceArchived && Boolean(revision())
   const promotionUnavailable = () => {
     if (!revision() || canSaveRevision())
       return undefined
-    return props.workspaceArchived
-      ? 'Unarchive this workspace to save revisions.'
-      : 'Saving a revision requires the source message.'
+    return 'Unarchive this workspace to save revisions.'
   }
   const renderReaderActions = (inMenu: boolean) => {
     if (inMenu) {
@@ -291,6 +348,11 @@ export function ArtifactTabView(props: {
           <Show when={props.closeOriginalViewer}>
             <button type="button" role="menuitem" disabled={closingOriginal()} onClick={() => void closeOriginalViewer()}>
               Close original viewer
+            </button>
+          </Show>
+          <Show when={canExportArtifactHtml(kind())}>
+            <button type="button" role="menuitem" disabled={!revision() || saving()} onClick={() => void exportHtml()}>
+              Export as HTML
             </button>
           </Show>
           <button type="button" role="menuitem" disabled={!revision() || saving()} onClick={() => void download()}>
@@ -329,6 +391,17 @@ export function ArtifactTabView(props: {
               ? IconButtonState.Disabled
               : IconButtonState.Enabled}
             onClick={() => void closeOriginalViewer()}
+          />
+        </Show>
+        <Show when={canExportArtifactHtml(kind())}>
+          <IconButton
+            icon={FileCode}
+            size="lg"
+            title="Export as HTML"
+            state={!revision() || saving()
+              ? IconButtonState.Disabled
+              : IconButtonState.Enabled}
+            onClick={() => void exportHtml()}
           />
         </Show>
         <IconButton

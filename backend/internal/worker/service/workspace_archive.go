@@ -305,7 +305,7 @@ func archiveTabIDs(owner userid.UserID, tabs []*leapmuxv1.TabIdent) (archiveTabS
 				terminalSeen[tab.GetTabId()] = struct{}{}
 				set.terminals = append(set.terminals, tab.GetTabId())
 			}
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 			// Payload-backed tabs take the archive flag. The payload row's
 			// composite key requires the owner on both reads and writes.
 			if owner.IsZero() {
@@ -335,7 +335,8 @@ func archivableTabType(tabType leapmuxv1.TabType) bool {
 		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
 		leapmuxv1.TabType_TAB_TYPE_FILE,
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		return true
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 		return false

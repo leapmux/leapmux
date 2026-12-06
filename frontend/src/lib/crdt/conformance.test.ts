@@ -100,6 +100,9 @@ const TAB_TYPE_NAMES: Record<number, string> = {
   [TabType.AGENT]: 'TAB_TYPE_AGENT',
   [TabType.TERMINAL]: 'TAB_TYPE_TERMINAL',
   [TabType.FILE]: 'TAB_TYPE_FILE',
+  [TabType.IMAGE]: 'TAB_TYPE_IMAGE',
+  [TabType.ARTIFACT]: 'TAB_TYPE_ARTIFACT',
+  [TabType.ARTIFACTS]: 'TAB_TYPE_ARTIFACTS',
 }
 
 function projectedTabs(tabs: ReadonlyArray<{

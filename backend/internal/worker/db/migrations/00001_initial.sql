@@ -715,7 +715,7 @@ CREATE TABLE worker_tab_payloads (
     -- newOwnedTabKey and bootstrap's payload-tab filter -- have no default
     -- case, so an out-of-range row would be keyed against nothing in the hub's
     -- tab list and reaped as an orphan.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 5),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 6),
     -- The serialized leapmux.v1.TabPayload. Opaque here on purpose: the shared
     -- columns beside it are exactly what shared code reads, and the kind-
     -- specific half belongs to the kind. Adding a third tab kind is a proto
@@ -755,26 +755,35 @@ CREATE TABLE worker_tab_payloads (
 CREATE TABLE artifact_families (
     id TEXT PRIMARY KEY CHECK (id <> ''),
     owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
-    author_agent_id TEXT NOT NULL CHECK (author_agent_id <> ''),
+    author_agent_id TEXT NOT NULL DEFAULT '',
+    author_terminal_id TEXT NOT NULL DEFAULT '',
+    source_path TEXT NOT NULL DEFAULT '',
+    working_dir TEXT NOT NULL DEFAULT '',
+    retained_in_library INTEGER NOT NULL DEFAULT 0 CHECK (typeof(retained_in_library) = 'integer') CHECK (retained_in_library IN (0, 1)),
     derived_from_revision_id TEXT NOT NULL DEFAULT '',
+    hidden_from_library_at DATETIME,
     created_at DATETIME NOT NULL
 );
+CREATE INDEX idx_artifact_families_owner_hidden
+    ON artifact_families(owner_user_id, hidden_from_library_at, created_at DESC, id DESC);
+CREATE INDEX idx_artifact_families_owner_source_path
+    ON artifact_families(owner_user_id, source_path) WHERE source_path <> '';
 
 CREATE TABLE artifact_snapshots (
     id TEXT PRIMARY KEY CHECK (id <> ''),
-    kind INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 11),
+    kind INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 13),
     schema_version INTEGER NOT NULL CHECK (typeof(schema_version) = 'integer') CHECK (schema_version = 1),
     media_type TEXT NOT NULL CHECK (length(media_type) BETWEEN 1 AND 127),
     file_name TEXT NOT NULL DEFAULT '' CHECK (length(file_name) <= 255),
-    source BLOB NOT NULL CHECK (length(source) BETWEEN 1 AND 4194304),
+    source BLOB NOT NULL CHECK (length(source) BETWEEN 1 AND 10485760),
     -- ArtifactKind MERMAID through TABLE may hold a separately encoded Markdown preview.
     markdown_preview BLOB,
     markdown_preview_compression INTEGER NOT NULL DEFAULT 1
         CHECK (typeof(markdown_preview_compression) = 'integer') CHECK (markdown_preview_compression BETWEEN 1 AND 2),
     markdown_preview_size INTEGER NOT NULL DEFAULT 0
-        CHECK (typeof(markdown_preview_size) = 'integer') CHECK (markdown_preview_size BETWEEN 0 AND 524288),
+        CHECK (typeof(markdown_preview_size) = 'integer') CHECK (markdown_preview_size BETWEEN 0 AND 10485760),
     content_compression INTEGER NOT NULL CHECK (typeof(content_compression) = 'integer') CHECK (content_compression BETWEEN 1 AND 2),
-    uncompressed_size INTEGER NOT NULL CHECK (typeof(uncompressed_size) = 'integer') CHECK (uncompressed_size BETWEEN 1 AND 4194304),
+    uncompressed_size INTEGER NOT NULL CHECK (typeof(uncompressed_size) = 'integer') CHECK (uncompressed_size BETWEEN 1 AND 10485760),
     CHECK ((content_compression = 1 AND length(source) = uncompressed_size)
         OR (content_compression = 2 AND length(source) < uncompressed_size)),
     CHECK ((markdown_preview IS NULL AND markdown_preview_compression = 1 AND markdown_preview_size = 0)
@@ -830,12 +839,13 @@ CREATE TABLE artifact_tab_refs (
 CREATE INDEX idx_artifact_tab_revision ON artifact_tab_refs(revision_id);
 
 CREATE TABLE artifact_publication_receipts (
-    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    caller_scope TEXT NOT NULL CHECK (caller_scope <> ''),
     request_id TEXT NOT NULL CHECK (length(request_id) BETWEEN 1 AND 80),
+    agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE,
     request_sha256 BLOB NOT NULL CHECK (length(request_sha256) = 32),
     revision_id TEXT NOT NULL REFERENCES artifact_revisions(id) ON DELETE CASCADE,
-    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-    PRIMARY KEY (agent_id, request_id)
+    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+    PRIMARY KEY (caller_scope, request_id)
 );
 -- The quake reference count reads every payload tab of a set of directories,
 -- through the tab_locations view. Same shape as the agents and terminals
@@ -981,7 +991,7 @@ CREATE TABLE tab_creations (
     worker_id TEXT NOT NULL CHECK (worker_id <> ''),
     tab_id TEXT NOT NULL,
     -- TabType ordinal. TestTabCreationEnumColumnsMatchProto pins the range.
-    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 5),
+    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 6),
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
     request_payload BLOB NOT NULL,
     publication_payload BLOB NOT NULL,

@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import Bell from 'lucide-solid/icons/bell'
+import FileChartColumn from 'lucide-solid/icons/file-chart-column'
 import ListTree from 'lucide-solid/icons/list-tree'
 import { describe, expect, it } from 'vitest'
 import { getSectionIcon, isMoveTargetSection, isWorkspaceMutatable, isWorkspaceSection, sectionTypeTestId } from '~/components/shell/sectionUtils'
@@ -35,9 +36,12 @@ describe('isMoveTargetSection', () => {
     // cross-workspace move must never offer it as a destination.
     expect(isMoveTargetSection(SectionType.BACKGROUND_TASKS)).toBe(false)
   })
-
   it('returns false for NEEDS_ATTENTION (not a workspace move target)', () => {
     expect(isMoveTargetSection(SectionType.NEEDS_ATTENTION)).toBe(false)
+  })
+
+  it('returns false for ARTIFACTS (not a workspace move target)', () => {
+    expect(isMoveTargetSection(SectionType.ARTIFACTS)).toBe(false)
   })
 })
 
@@ -60,9 +64,12 @@ describe('isWorkspaceSection', () => {
     // isWorkspaceSection-based filter would leak.
     expect(isWorkspaceSection(SectionType.BACKGROUND_TASKS)).toBe(false)
   })
-
   it('returns false for NEEDS_ATTENTION', () => {
     expect(isWorkspaceSection(SectionType.NEEDS_ATTENTION)).toBe(false)
+  })
+
+  it('returns false for ARTIFACTS', () => {
+    expect(isWorkspaceSection(SectionType.ARTIFACTS)).toBe(false)
   })
 })
 
@@ -87,6 +94,10 @@ describe('sectionTypeTestId', () => {
     expect(sectionTypeTestId(SectionType.NEEDS_ATTENTION)).toBe('needs_attention')
   })
 
+  it('returns "artifacts" for the artifacts section', () => {
+    expect(sectionTypeTestId(SectionType.ARTIFACTS)).toBe('artifacts')
+  })
+
   it('falls back to String(sectionType) for an unmapped value', () => {
     // The default case keeps an unknown enum value renderable rather than
     // throwing -- a forward-compatible new section type still produces a slug.
@@ -105,6 +116,11 @@ describe('getSectionIcon', () => {
   it('returns the Bell icon for the needs-attention section', () => {
     const section = create(SectionSchema, { sectionType: SectionType.NEEDS_ATTENTION })
     expect(getSectionIcon(section)).toBe(Bell)
+  })
+
+  it('returns the FileChartColumn icon for the artifacts section', () => {
+    const section = create(SectionSchema, { sectionType: SectionType.ARTIFACTS })
+    expect(getSectionIcon(section)).toBe(FileChartColumn)
   })
 
   it('returns Folder (the default) for an unmapped section type', () => {

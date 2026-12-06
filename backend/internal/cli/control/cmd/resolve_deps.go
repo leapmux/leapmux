@@ -279,7 +279,7 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 			wt.agents = append(wt.agents, t.GetTab().GetTabId())
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			wt.terminals = append(wt.terminals, t.GetTab().GetTabId())
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 			wt.viewers = append(wt.viewers, t.GetTab())
 		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 			// The Worker reports nothing for a tab of an unknown type.
@@ -437,6 +437,9 @@ func viewerTabTitle(kind leapmuxv1.TabType, payload *leapmuxv1.TabPayload) (stri
 	}
 	if kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && payload.GetArtifact() != nil {
 		return "Artifact", true
+	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS && payload.GetArtifactLibrary() != nil {
+		return "Artifacts", true
 	}
 	return "", false
 }

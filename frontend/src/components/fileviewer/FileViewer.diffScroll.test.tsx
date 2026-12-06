@@ -24,6 +24,10 @@ import { content as scrollContainerClass } from './FileViewer.css'
 const readGitFileImpl = vi.fn()
 
 vi.mock('~/api/workerRpc', () => ({
+  workerArtifact: {
+    listArtifacts: vi.fn().mockResolvedValue({ artifacts: [], nextCursor: '' }),
+    publishArtifact: vi.fn(),
+  },
   workerFile: {
     statFile: vi.fn(),
     readFile: vi.fn(async () => readResp(new TextEncoder().encode('working'))),

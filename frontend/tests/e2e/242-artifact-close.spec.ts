@@ -399,7 +399,7 @@ for (const source of ['CLI', 'browser store'] as const) {
           .rejects
           .toMatchObject({ source: 'rpc', code: Code.NotFound })
       })
-      await expect(readExactSource()).rejects.toMatchObject({ source: 'rpc', code: Code.PermissionDenied })
+      await expect(readExactSource()).rejects.toMatchObject({ source: 'rpc', code: Code.NotFound })
     }, () => ensureWorkerOnline(separateHubWorker))
   })
 }

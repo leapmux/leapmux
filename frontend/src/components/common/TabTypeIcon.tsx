@@ -74,7 +74,7 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
       <Match when={props.tab.type === TabType.IMAGE}>
         <Icon icon={ImageIcon} size={tokenSize()} {...classProps()} />
       </Match>
-      <Match when={props.tab.type === TabType.ARTIFACT}>
+      <Match when={props.tab.type === TabType.ARTIFACT || props.tab.type === TabType.ARTIFACTS}>
         <Icon icon={FileChartColumn} size={tokenSize()} {...classProps()} />
       </Match>
       <Match when={props.tab.type === TabType.TERMINAL}>

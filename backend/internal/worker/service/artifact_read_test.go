@@ -242,7 +242,7 @@ func TestArtifactReadKeepsPinnedRangeMetadataWhenTranscriptDisappears(t *testing
 	require.NoError(t, err)
 	refused := readPage(testArtifactAddress(saved), 4, nil)
 	require.Len(t, refused.errors, 1)
-	assert.EqualValues(t, codes.PermissionDenied, refused.errors[0].code)
+	assert.EqualValues(t, codes.NotFound, refused.errors[0].code)
 
 	second := new(leapmuxv1.GetArtifactResponse)
 	readPage(pinned, 4, second)

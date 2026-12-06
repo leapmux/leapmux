@@ -26,6 +26,10 @@ const readGitFileImpl = vi.fn(async (..._args: unknown[]) => ({
 const downloadImpl = vi.fn((..._args: unknown[]) => Promise.resolve())
 
 vi.mock('~/api/workerRpc', () => ({
+  workerArtifact: {
+    listArtifacts: vi.fn().mockResolvedValue({ artifacts: [], nextCursor: '' }),
+    publishArtifact: vi.fn(),
+  },
   workerFile: {
     statFile: (...args: unknown[]) => statFileImpl(...args),
     readFile: (...args: unknown[]) => readFileImpl(...args),

@@ -33,7 +33,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, ArtifactTab, ArtifactViewMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -41,6 +41,7 @@ import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createEffect, createMemo, createSignal, For, mapArray, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { workerAgent } from '~/api/workerRpc'
+import { ArtifactsLibraryTabView } from '~/components/artifacts/ArtifactsLibraryTabView'
 import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
 import { queueHeadAction } from '~/components/chat/agentInputQueuePolicy'
@@ -1113,6 +1114,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const file: FileTab[] = []
       const image: ImageTab[] = []
       const artifact: ArtifactTab[] = []
+      const artifacts: ArtifactsTab[] = []
       const terminal: TerminalTab[] = []
       for (const t of view.forTile(tileId)) {
         if (t.type === TabType.AGENT)
@@ -1123,6 +1125,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           image.push(t)
         else if (t.type === TabType.ARTIFACT)
           artifact.push(t)
+        else if (t.type === TabType.ARTIFACTS)
+          artifacts.push(t)
         else if (t.type === TabType.TERMINAL)
           terminal.push(t)
       }
@@ -1131,6 +1135,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         file,
         image,
         artifact,
+        artifacts,
         terminal,
       }
     })
@@ -1154,6 +1159,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const tileFileTabIds = createStableKeys(() => tabsByType().file, t => t.id)
     const tileImageTabIds = createStableKeys(() => tabsByType().image, t => t.id)
     const tileArtifactTabIds = createStableKeys(() => tabsByType().artifact, t => t.id)
+    const tileArtifactsTabIds = createStableKeys(() => tabsByType().artifacts, t => t.id)
     const tileTerminals = () => tabsByType().terminal
     const agentScrollStates = new Map<string, () => SavedViewportScroll | undefined>()
     const agentScrollToBottoms = new Map<string, () => void>()
@@ -1524,6 +1530,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     visible={fileTab()?.id === fileTabId}
                     rootPath={fileRootPath()}
                     homeDir={fileHomeDir()}
+                    workspaceId={ft()?.workspaceId ?? ''}
+                    tileId={tileId}
+                    workspaceArchived={isActiveWorkspaceArchived()}
+                    onOpenArtifact={(address) => {
+                      const current = ft()
+                      if (current?.workerId)
+                        opts.onOpenArtifact?.(address, { workerId: current.workerId, workspaceId: current.workspaceId, tileId })
+                    }}
                     {...optionalProp('displayMode', ft()?.displayMode)}
                     onDisplayModeChange={mode => metadata.patch(fileTabId, { displayMode: mode })}
                     selectionDestination={selectionDestination()}
@@ -1654,6 +1668,58 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     </MarkdownLocalLinkProvider>
                   )}
                 </Show>
+              </div>
+            )
+          }}
+        </For>
+
+        <For each={tileArtifactsTabIds()}>
+          {(libraryTabId) => {
+            const libraryTab = () => view.getArtifactsTab(libraryTabId)
+            const visible = () => tab()?.type === TabType.ARTIFACTS && tab()?.id === libraryTabId
+            const workspaceAgents = createMemo(() => {
+              const wsId = libraryTab()?.workspaceId
+              const wId = libraryTab()?.workerId
+              if (!wsId || !wId)
+                return []
+              return view.forWorkspace(wsId)
+                .filter(t => t.type === TabType.AGENT && t.workerId === wId)
+                .map(t => t.id)
+            })
+            const workspaceDirs = createMemo(() => {
+              const wsId = libraryTab()?.workspaceId
+              const wId = libraryTab()?.workerId
+              if (!wsId || !wId)
+                return []
+              const dirs = new Set<string>()
+              const ownDir = libraryTab()?.workingDir
+              if (ownDir)
+                dirs.add(ownDir)
+              for (const t of view.forWorkspace(wsId)) {
+                if (t.workerId === wId && t.workingDir)
+                  dirs.add(t.workingDir)
+              }
+              return [...dirs]
+            })
+            return (
+              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                <ArtifactsLibraryTabView
+                  workerId={libraryTab()?.workerId ?? ''}
+                  workspaceId={libraryTab()?.workspaceId ?? ''}
+                  workspaceArchived={isActiveWorkspaceArchived()}
+                  workspaceAgentIds={workspaceAgents()}
+                  workspaceWorkingDirs={workspaceDirs()}
+                  visible={visible()}
+                  onOpenArtifact={(address) => {
+                    const current = libraryTab()
+                    if (current?.workerId)
+                      opts.onOpenArtifact?.(address, { workerId: current.workerId, workspaceId: current.workspaceId, tileId })
+                  }}
+                  onRevealOrigin={(wId, agentId, messageSeq, messageId) => {
+                    const controller = new AbortController()
+                    void backToArtifactMessage(libraryTabId, wId, agentId, messageSeq, messageId, controller.signal)
+                  }}
+                />
               </div>
             )
           }}
@@ -2058,6 +2124,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
       </Portal>
     ),
     renderTile,
+    revealArtifactOrigin: (workerId: string, agentId: string, seq: bigint, messageId: string) => {
+      const controller = new AbortController()
+      void backToArtifactMessage('', workerId, agentId, seq, messageId, controller.signal)
+    },
     handleFileDrop,
     fileDropDisabled: () => {
       const agentId = focusedAgentId()

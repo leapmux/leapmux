@@ -1,0 +1,269 @@
+import { style } from '@vanilla-extract/css'
+import { controlReset } from '~/styles/shared.css'
+
+export const libraryRoot = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  height: '100%',
+  minWidth: 0,
+  minHeight: 0,
+  overflow: 'hidden',
+  background: 'var(--background)',
+})
+
+export const libraryHeader = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-3)',
+  borderBottom: '1px solid var(--border)',
+  flexShrink: 0,
+})
+
+export const libraryControls = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+})
+
+export const librarySearchInput = style({
+  height: '28px',
+  minWidth: '12rem',
+  padding: '0 var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  color: 'var(--foreground)',
+  fontSize: 'var(--text-8)',
+})
+
+export const librarySelect = style({
+  height: '28px',
+  padding: '0 var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  color: 'var(--foreground)',
+  fontSize: 'var(--text-8)',
+})
+
+export const libraryCheckboxLabel = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  cursor: 'pointer',
+  userSelect: 'none',
+})
+
+export const libraryBatchBar = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-1) var(--space-3)',
+  backgroundColor: 'var(--accent)',
+  borderBottom: '1px solid var(--border)',
+  fontSize: 'var(--text-8)',
+  flexShrink: 0,
+})
+
+export const libraryBody = style({
+  flex: 1,
+  minWidth: 0,
+  minHeight: 0,
+  overflow: 'auto',
+  padding: 'var(--space-2) var(--space-3)',
+})
+
+export const libraryTable = style({
+  width: '100%',
+  borderCollapse: 'collapse',
+  fontSize: 'var(--text-8)',
+})
+
+export const libraryTh = style({
+  textAlign: 'left',
+  padding: 'var(--space-2)',
+  borderBottom: '1px solid var(--border)',
+  color: 'var(--muted-foreground)',
+  fontWeight: 600,
+  whiteSpace: 'nowrap',
+})
+
+export const libraryTd = style({
+  padding: 'var(--space-2)',
+  borderBottom: '1px solid var(--border)',
+  verticalAlign: 'middle',
+})
+
+export const libraryRow = style({
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'var(--faint)',
+    },
+  },
+})
+
+export const libraryRowSelected = style({
+  backgroundColor: 'var(--accent)',
+})
+
+export const libraryTitleButton = style([
+  controlReset,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'gap': 'var(--space-1)',
+    'fontSize': 'var(--text-7)',
+    'fontWeight': 500,
+    'color': 'var(--foreground)',
+    'textAlign': 'left',
+    'cursor': 'pointer',
+    ':hover': {
+      color: 'var(--primary)',
+      textDecoration: 'underline',
+      textUnderlineOffset: '2px',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+      borderRadius: 'var(--radius-small)',
+    },
+  },
+])
+
+export const libraryRowActions = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '2px',
+})
+
+export const libraryEmptyState = style({
+  padding: 'var(--space-6) var(--space-4)',
+  textAlign: 'center',
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-7)',
+})
+
+export const libraryFooter = style({
+  display: 'flex',
+  justifyContent: 'center',
+  padding: 'var(--space-3) 0',
+})
+
+export const libraryHiddenBadge = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  height: '18px',
+  padding: '0 6px',
+  borderRadius: 'var(--radius-full)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+  color: 'var(--muted-foreground)',
+  fontSize: '11px',
+  marginLeft: 'var(--space-1)',
+})
+
+// Compact sidebar section styles
+export const sectionRoot = style({
+  display: 'flex',
+  flexDirection: 'column',
+  height: '100%',
+  minWidth: 0,
+  minHeight: 0,
+  overflow: 'hidden',
+})
+
+export const sectionFilters = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+  padding: 'var(--space-1) var(--space-2)',
+  borderBottom: '1px solid var(--border)',
+  flexShrink: 0,
+})
+
+export const sectionFilterRow = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  minWidth: 0,
+})
+
+export const sectionSearchInput = style({
+  flex: 1,
+  minWidth: 0,
+  height: '24px',
+  padding: '0 var(--space-2)',
+  borderRadius: 'var(--radius-small)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  color: 'var(--foreground)',
+  fontSize: 'var(--text-8)',
+})
+
+export const sectionList = style({
+  flex: 1,
+  minHeight: 0,
+  overflowY: 'auto',
+  padding: 'var(--space-1)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '2px',
+})
+
+export const sectionRow = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  padding: '4px var(--space-1)',
+  borderRadius: 'var(--radius-small)',
+  minWidth: 0,
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'var(--muted)',
+    },
+  },
+})
+
+export const sectionRowMain = style([
+  controlReset,
+  {
+    'display': 'flex',
+    'flexDirection': 'column',
+    'gap': '1px',
+    'flex': 1,
+    'minWidth': 0,
+    'textAlign': 'left',
+    'cursor': 'pointer',
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '1px',
+      borderRadius: 'var(--radius-small)',
+    },
+  },
+])
+
+export const sectionRowTitle = style({
+  fontSize: 'var(--text-8)',
+  fontWeight: 500,
+  color: 'var(--foreground)',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
+export const sectionRowMeta = style({
+  fontSize: '11px',
+  color: 'var(--muted-foreground)',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  fontVariantNumeric: 'tabular-nums',
+})

@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArtifactKind, DiscoveredArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -9,7 +9,7 @@ import { ArtifactOccurrence } from './ArtifactOccurrence'
 afterEach(() => vi.restoreAllMocks())
 
 describe('ArtifactOccurrence', () => {
-  it('shows only Turn into artifact when no sibling artifact exists and opens the tab after saving on demand', async () => {
+  it('shows Turn into artifact and Add as version… in unarchived workspaces and opens the tab after saving on demand', async () => {
     const workspaceId = 'ws-occ-single'
     const open = vi.fn()
     const [saved, setSaved] = createSignal<ReturnType<typeof create<typeof DiscoveredArtifactRevisionSchema>>>()
@@ -66,7 +66,7 @@ describe('ArtifactOccurrence', () => {
     ))
 
     expect(screen.getByRole('button', { name: 'Turn into artifact' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Add as version…' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add as version…' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'Turn into artifact' }))
     await waitFor(() => expect(open).toHaveBeenCalledOnce())
@@ -153,7 +153,8 @@ describe('ArtifactOccurrence', () => {
     ))
 
     const header = screen.getByTestId('mermaid-host-header')
-    expect(header.querySelector('button')).toHaveTextContent('Turn into artifact')
+    expect(within(header).getByRole('button', { name: 'Turn into artifact' })).toBeVisible()
+    expect(within(header).getByRole('button', { name: 'Add as version…' })).toBeVisible()
     expect(screen.getAllByRole('button', { name: 'Turn into artifact' })).toHaveLength(1)
   })
 })

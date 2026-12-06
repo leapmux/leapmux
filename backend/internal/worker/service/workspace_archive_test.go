@@ -812,6 +812,8 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure:      "derives snapshots from saved history while leaving the archived transcript intact",
 		leapmuxv1connect.WorkerArtifactServiceStageArtifactDiscoveryProcedure: "buffers a discovery request in memory",
 		leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure:   "TestArtifactLinkRefusesArchivedCandidate checks the source occurrence in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure:           "TestArtifactLibraryHideAndUnhide checks caller and author archive state in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure:         "TestArtifactLibraryHideAndUnhide checks caller and author archive state in the write transaction",
 	}
 	gates := registerAllWithGuards(channel.NewDispatcher(), svc)
 	for method := range gates {

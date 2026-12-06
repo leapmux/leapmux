@@ -570,3 +570,30 @@ func TestTabPayload_SchemaRefusesATabTypeOutsideThePayloadKinds(t *testing.T) {
 	require.Error(t, err, "a TERMINAL tab_type has no payload row to be, and the CHECK must say so")
 	assert.Contains(t, err.Error(), "CHECK")
 }
+
+func TestTabPayload_ArtifactLibraryPreservesBlobWorkingDirWithoutSQLWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	store, _, q := newTabPayloadTestStore(t)
+	ctx := context.Background()
+	wantDir := testutil.NativeAbsPath("/repo/worktree-a")
+
+	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+		UserID: "user-1",
+		TabID:  "lib-1",
+		Payload: &leapmuxv1.TabPayload{
+			WorkingDir: wantDir,
+			Kind:       &leapmuxv1.TabPayload_ArtifactLibrary{ArtifactLibrary: &leapmuxv1.ArtifactLibraryTabPayload{}},
+		},
+	}))
+
+	row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: "user-1", TabID: "lib-1"})
+	require.NoError(t, err)
+	assert.EqualValues(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, row.TabType)
+	assert.Empty(t, row.WorkingDir, "TAB_TYPE_ARTIFACTS must store SQL working_dir = '' so tab_locations never counts it as a worktree/quake tab")
+
+	got, err := store.Get(ctx, "user-1", "lib-1")
+	require.NoError(t, err)
+	assert.NotNil(t, got.GetArtifactLibrary())
+	assert.Equal(t, wantDir, got.GetWorkingDir(), "protobuf payload blob must retain working_dir for workspace context")
+}

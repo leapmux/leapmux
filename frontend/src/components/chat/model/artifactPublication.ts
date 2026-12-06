@@ -36,7 +36,7 @@ export function readArtifactPublication(value: unknown): ArtifactPublicationRow 
     || typeof ordinal !== 'number' || ordinal < 1 || !Number.isSafeInteger(ordinal)
     || typeof title !== 'string' || title.trim() === '' || Array.from(title).length > MAX_ARTIFACT_TITLE_CHARS
     || typeof summary !== 'string' || Array.from(summary).length > MAX_ARTIFACT_SUMMARY_CHARS
-    || typeof inline !== 'boolean' || (inline && (artifactKind === ArtifactKind.BINARY || artifactKind === ArtifactKind.HTML))
+    || typeof inline !== 'boolean' || (inline && (artifactKind === ArtifactKind.BINARY || artifactKind === ArtifactKind.HTML || artifactKind === ArtifactKind.PDF))
     || typeof mediaType !== 'string' || mediaType.length < 1 || mediaType.length > 127
     || typeof fileName !== 'string' || Array.from(fileName).length > 255
     || typeof sourceSize !== 'number' || sourceSize < 1 || sourceSize > MAX_ARTIFACT_SOURCE_BYTES || !Number.isSafeInteger(sourceSize)) {

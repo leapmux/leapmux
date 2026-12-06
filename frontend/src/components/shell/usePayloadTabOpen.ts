@@ -16,7 +16,7 @@ import { showWarnToast } from '~/components/common/Toast'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
-import { artifactTabPayload, fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
+import { artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
 import { encodeFileViewMode } from '~/stores/tabPresentation'
 import { readFileCheckoutRoot } from './fileTabCheckout'
 import { focusTile } from './tileLifecycle'
@@ -230,6 +230,37 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
             metadataPatch: { artifactViewMode: mode },
           }),
       origin: at,
+    })
+  }
+
+  const handleOpenArtifactsLibrary = (
+    workerId: string,
+    at?: { workspaceId?: string | undefined, tileId?: string | undefined },
+    workingDir = '',
+  ): Promise<boolean> => {
+    if (!workerId)
+      return Promise.resolve(false)
+    const targetWorkspaceId = at?.workspaceId ?? getActiveWorkspaceId() ?? ''
+    const existing = view.forWorkspace(targetWorkspaceId).find(
+      t => t.type === TabType.ARTIFACTS && t.workerId === workerId,
+    )
+    if (existing) {
+      selection.setActive(existing)
+      if (existing.tileId)
+        focusTile(layoutStore, floatingWindowStore, existing.tileId, existing.workspaceId)
+      return Promise.resolve(true)
+    }
+    const targetTileId = at?.tileId ?? layoutStore.focusedTileId() ?? ''
+    return persistPayloadTab({
+      key: `artifacts-library:${workerId}`,
+      workerId,
+      payload: artifactLibraryTabPayload(workingDir),
+      label: 'Cannot open the Artifacts Library',
+      ...(targetWorkspaceId && targetTileId
+        ? {
+            origin: { workspaceId: targetWorkspaceId, tileId: targetTileId },
+          }
+        : {}),
     })
   }
 
@@ -507,6 +538,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   return {
     findArtifactViewer,
     handleArtifactOpen,
+    handleOpenArtifactsLibrary,
     handleFileOpen,
     handleChatImageOpen,
   }

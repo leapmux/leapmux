@@ -44,7 +44,7 @@ func artifactPublicationFixture(t *testing.T, opts ...setupOption) (*Service, *t
 	sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 1}, 1)
 	require.True(t, svc.agentCleanups.registerResource(agentID, controlIPCResource{launchID: launchID}))
 	caller := channel.LocalIPCCaller(svc.RegisteredBy())
-	caller.SourceTabID, caller.ControlLaunchID = agentID, launchID
+	caller.SourceTabID, caller.SourceTabType, caller.ControlLaunchID = agentID, leapmuxv1.TabType_TAB_TYPE_AGENT, launchID
 	return svc, dispatcher, caller, sink
 }
 
@@ -125,14 +125,15 @@ func TestArtifactPublicationRejectsTurnChangeAndRollsBackFailedReceipt(t *testin
 		RequestId: "report-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 		Title: "Report", Source: []byte("<h1>Report</h1>"),
 	}
-	digest, err := artifactPublicationDigest(request)
+	callerScope := "agent:" + caller.SourceTabID
+	digest, err := artifactPublicationDigest(request, request.GetKind(), request.GetFileName(), "", "", request.GetSource())
 	require.NoError(t, err)
 	turn := svc.Output.captureArtifactTurn(caller.SourceTabID)
 	require.NotNil(t, turn)
-	prepared, err := svc.prepareArtifactPublication(t.Context(), caller, request, digest, turn)
+	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), caller, request, "", "", callerScope, digest, turn)
 	require.NoError(t, err)
 	sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 2}, 2)
-	_, committed, err := svc.commitArtifactPublication(t.Context(), caller, turn, prepared)
+	_, committed, err := svc.commitAgentArtifactPublication(t.Context(), caller, turn, prepared)
 	require.ErrorContains(t, err, "same active agent turn")
 	assert.False(t, committed)
 
@@ -154,7 +155,7 @@ func TestArtifactPublicationRejectsTurnChangeAndRollsBackFailedReceipt(t *testin
 	_, err = svc.publishArtifactRevision(t.Context(), caller, request, nil)
 	require.ErrorIs(t, err, errArtifactAccess)
 	_, err = svc.Queries.GetArtifactPublicationReceipt(t.Context(), db.GetArtifactPublicationReceiptParams{
-		AgentID: caller.SourceTabID, RequestID: request.GetRequestId(),
+		CallerScope: callerScope, RequestID: request.GetRequestId(),
 	})
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }
@@ -193,11 +194,15 @@ func TestArtifactPublicationRevisesAnOwnOccurrenceThroughItsSavedTab(t *testing.
 	seedArtifactAgent(t, svc, "other-agent")
 	other := observeCSV(t, svc, reader, "other-agent", "other-table", "seconds\n05")
 	otherTab := pinArtifactForTest(t, svc, dispatcher, reader, "other-viewer", testArtifactAddress(other))
-	refused := callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
-		RequestId: "refused", Base: otherTab, Title: "Other timings", Source: []byte("seconds\n06"),
-	}, nil)
-	require.Len(t, refused.errors, 1)
-	assert.EqualValues(t, codes.PermissionDenied, refused.errors[0].code)
+	// Under Worker-wide non-archived same-owner scope, revising another agent's
+	// artifact creates a derived family (ordinal 1, derived_from_revision_id = base).
+	var derived leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "cross-agent-derive", Base: otherTab, Title: "Other timings", Source: []byte("seconds\n06"),
+	}, &derived)
+	assert.NotEqual(t, otherTab.GetRef().GetArtifactId(), derived.GetRevision().GetRef().GetArtifactId())
+	assert.EqualValues(t, 1, derived.GetRevision().GetOrdinal())
+	assert.Equal(t, otherTab.GetRef().GetRevisionId(), derived.GetRevision().GetDerivedFromRevisionId())
 
 	var revised leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
@@ -217,15 +222,15 @@ func TestArtifactPublicationRefusesAnArchivedTurn(t *testing.T) {
 		RequestId: "archived", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 		Title: "Report", Source: []byte("<p>Report</p>"),
 	}
-	digest, err := artifactPublicationDigest(request)
+	digest, err := artifactPublicationDigest(request, request.GetKind(), request.GetFileName(), "", "", request.GetSource())
 	require.NoError(t, err)
-	prepared, err := svc.prepareArtifactPublication(t.Context(), caller, request, digest, turn)
+	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), caller, request, "", "", "agent:"+caller.SourceTabID, digest, turn)
 	require.NoError(t, err)
 	_, err = svc.Queries.SetAgentWorkspaceArchived(t.Context(), db.SetAgentWorkspaceArchivedParams{
 		ID: caller.SourceTabID, WorkspaceArchived: true,
 	})
 	require.NoError(t, err)
-	result, committed, err := svc.commitArtifactPublication(t.Context(), caller, turn, prepared)
+	result, committed, err := svc.commitAgentArtifactPublication(t.Context(), caller, turn, prepared)
 	require.Error(t, err)
 	var status *artifactRequestError
 	require.ErrorAs(t, err, &status)
@@ -308,10 +313,11 @@ func TestArtifactPublicationRejectsNonAgentOriginsThroughRPC(t *testing.T) {
 	relayWithoutTab.SourceTabID = ""
 	terminal := channel.LocalIPCCaller(svc.RegisteredBy())
 	terminal.SourceTabID = "terminal"
+	terminal.SourceTabType = leapmuxv1.TabType_TAB_TYPE_TERMINAL
 	quake := channel.LocalIPCCaller(svc.RegisteredBy())
 	procedure := leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
 	for label, caller := range map[string]channel.Caller{
-		"direct": direct, "relay": relay, "relay without a source tab": relayWithoutTab, "terminal": terminal, "quake": quake,
+		"relay": relay, "relay without a source tab": relayWithoutTab, "unregistered terminal": terminal, "quake": quake,
 	} {
 		t.Run(label, func(t *testing.T) {
 			require.True(t, caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE))
@@ -321,6 +327,12 @@ func TestArtifactPublicationRejectsNonAgentOriginsThroughRPC(t *testing.T) {
 		})
 	}
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 0, "messages": 0})
+	// Direct owner succeeds and publishes a library-sourced artifact without a transcript message.
+	var directResult leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, direct, procedure, request, &directResult)
+	assert.True(t, directResult.GetSource().GetLibrary())
+	assert.Nil(t, directResult.GetOrigin())
+
 	var result leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, procedure, request, &result)
 	assert.Equal(t, publisher.SourceTabID, result.GetOrigin().GetAgentId())
@@ -334,15 +346,15 @@ func TestArtifactPublicationRetiredByStopAndRemintCannotCommit(t *testing.T) {
 	sink.UpdateSessionID("artifact-session")
 	require.True(t, svc.agentCleanups.registerResource(agentID, controlIPCResource{launchID: "old-ipc"}))
 	old := channel.LocalIPCCaller(svc.RegisteredBy())
-	old.SourceTabID, old.ControlLaunchID = agentID, "old-ipc"
+	old.SourceTabID, old.SourceTabType, old.ControlLaunchID = agentID, leapmuxv1.TabType_TAB_TYPE_AGENT, "old-ipc"
 	turn := svc.Output.captureArtifactTurn(agentID)
 	require.NotNil(t, turn)
 	require.Equal(t, old.SourceTabID, svc.artifactLaunch(old).agentID)
 	request := &leapmuxv1.PublishArtifactRequest{RequestId: "retired-publication", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 		Title: "Report", Source: []byte("<p>Report</p>")}
-	digest, err := artifactPublicationDigest(request)
+	digest, err := artifactPublicationDigest(request, request.GetKind(), request.GetFileName(), "", "", request.GetSource())
 	require.NoError(t, err)
-	prepared, err := svc.prepareArtifactPublication(t.Context(), old, request, digest, turn)
+	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), old, request, "", "", "agent:"+agentID, digest, turn)
 	require.NoError(t, err)
 
 	stopWriter, done := dispatchHeldStop(t, dispatcher, false)
@@ -362,7 +374,7 @@ func TestArtifactPublicationRetiredByStopAndRemintCannotCommit(t *testing.T) {
 	require.Equal(t, replacement.SourceTabID, svc.artifactLaunch(replacement).agentID)
 	sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 2}, 2)
 
-	result, committed, err := svc.commitArtifactPublication(t.Context(), old, turn, prepared)
+	result, committed, err := svc.commitAgentArtifactPublication(t.Context(), old, turn, prepared)
 	require.ErrorIs(t, err, errArtifactAccess)
 	assert.False(t, committed)
 	assert.Nil(t, result)

@@ -515,6 +515,7 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
                 source={image()}
                 title={props.source.description || props.title || 'Generated image'}
                 visible
+                inline
                 view={playbackView()}
                 openImage={fallbackActions()?.openImage
                   ? () => openImageResult(props.source, props.index, props.title, fallbackActions()?.openImage)

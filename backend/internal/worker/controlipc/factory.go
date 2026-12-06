@@ -255,17 +255,18 @@ func (f *Factory) AgentSpawning(info service.AgentSpawnInfo) ([]string, func(), 
 // The SOCKET stays keyed on the terminal's own id either way -- see
 // spawnCommon.SocketID.
 func (f *Factory) TerminalSpawning(info service.TerminalSpawnInfo) ([]string, func(), error) {
-	tabID, tabType := info.TabID, leapmuxv1.TabType_TAB_TYPE_TERMINAL
+	tabID, tabType, launchID := info.TabID, leapmuxv1.TabType_TAB_TYPE_TERMINAL, info.ControlLaunchID
 	if info.IsQuake {
-		tabID, tabType = "", leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED
+		tabID, tabType, launchID = "", leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, ""
 	}
 	return f.spawn(SocketKindTerminal, spawnCommon{
-		UserID:     info.UserID,
-		WorkerID:   info.WorkerID,
-		SocketID:   info.TabID,
-		TabID:      tabID,
-		TabType:    tabType,
-		WorkingDir: info.WorkingDir,
+		UserID:          info.UserID,
+		WorkerID:        info.WorkerID,
+		SocketID:        info.TabID,
+		TabID:           tabID,
+		TabType:         tabType,
+		ControlLaunchID: launchID,
+		WorkingDir:      info.WorkingDir,
 	})
 }
 

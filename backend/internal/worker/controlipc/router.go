@@ -755,7 +755,8 @@ func tokenIdentitySegment(info TokenInfo) string {
 func (r *Router) caller(info TokenInfo) channel.Caller {
 	c := channel.LocalIPCCaller(r.UserID)
 	c.SourceTabID = info.TabID
-	if info.TabType == leapmuxv1.TabType_TAB_TYPE_AGENT {
+	c.SourceTabType = info.TabType
+	if info.TabType == leapmuxv1.TabType_TAB_TYPE_AGENT || info.TabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL {
 		c.ControlLaunchID = info.ControlLaunchID
 	}
 	c.InitiatingWorkerID = r.WorkerID

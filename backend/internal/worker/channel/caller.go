@@ -43,6 +43,10 @@ type Caller struct {
 	// call that the browser or the CLI outside a tab makes over an E2EE
 	// channel, and for a quake terminal, which has no tab.
 	SourceTabID string
+	// SourceTabType is the kind of tab that made a local control IPC call
+	// (TAB_TYPE_AGENT or TAB_TYPE_TERMINAL). Unspecified for direct E2EE,
+	// relayed, and quake-terminal callers.
+	SourceTabType leapmuxv1.TabType
 	// SourceProvider is the provider of the agent of SourceTabID when a
 	// sibling Worker relayed the call and stated it, and UNSPECIFIED otherwise,
 	// as for a terminal tab. This Worker holds no row for an agent of another
@@ -58,8 +62,9 @@ type Caller struct {
 	// LocalControl marks same-Worker control IPC, including calls from
 	// terminals and the quake shell. A relay cannot supply this field.
 	LocalControl bool
-	// ControlLaunchID identifies the Worker-owned IPC resource for one agent
-	// launch. Terminal and channel callers never receive it.
+	// ControlLaunchID identifies the Worker-owned IPC resource for one active
+	// agent or workspace terminal tab launch. Quake terminals and direct E2EE
+	// callers never receive it.
 	ControlLaunchID string
 	// ChannelLifetime identifies one encrypted session, even when the Hub
 	// later reuses its channel ID.

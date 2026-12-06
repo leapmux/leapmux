@@ -34,6 +34,7 @@ import { uint8ArrayToBase64 } from '~/lib/base64'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { decodeImageBytes } from '~/lib/imageBlocks'
 import { requestMarkdownDocument } from '~/lib/renderMarkdown'
+import { invalidateArtifactHistory } from './artifactHistory'
 import { isArtifactRasterMediaType } from './artifactRasterSource'
 
 type Block = MessageInitShape<typeof DiscoveredArtifactSchema>
@@ -555,8 +556,10 @@ export function createArtifactDiscovery() {
     const existing = states.get(key)
     if (existing?.fingerprint === fingerprint) {
       const saved = existing.blocks.get(locator)
-      if (saved?.result.case === 'view')
+      if (saved?.result.case === 'view') {
+        invalidateArtifactHistory(workerId, saved.result.value.revision?.ref?.artifactId)
         return saved
+      }
     }
     const inflightKey = saveKey(workerId, message.id, locator)
     const pending = inFlightSaves.get(inflightKey)
@@ -589,6 +592,8 @@ export function createArtifactDiscovery() {
             }
           }
         }
+        if (saved?.result.case === 'view')
+          invalidateArtifactHistory(workerId, saved.result.value.revision?.ref?.artifactId)
         return saved
       }
       finally {

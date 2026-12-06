@@ -187,8 +187,14 @@ message TabPayload {
     FileTabPayload  file  = 2;
     ImageTabPayload image = 3;
     ArtifactAddress artifact = 4;
+    ArtifactLibraryTabPayload artifact_library = 5;
   }
 }
+
+// ArtifactLibraryTabPayload marks a workspace Artifacts Library manager tab.
+// It reuses TabPayload.working_dir for optional workspace context without
+// participating in git worktree ref-counting.
+message ArtifactLibraryTabPayload {}
 
 message FileTabPayload {
   // Absolute. The worker refuses a relative path rather than normalizing it:

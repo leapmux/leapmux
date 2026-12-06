@@ -8,16 +8,20 @@ import type {
   SidebarSharedRequiredProps,
 } from './sidebarProps'
 import type { WorkspaceOperations } from './useWorkspaceOperations'
+import type { ArtifactsSectionHandle } from '~/components/artifacts/ArtifactsSection'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import CheckCheck from 'lucide-solid/icons/check-check'
+import Maximize2 from 'lucide-solid/icons/maximize-2'
 import Plus from 'lucide-solid/icons/plus'
+import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import Terminal from 'lucide-solid/icons/terminal'
 import { Show } from 'solid-js'
+import { ArtifactsSection } from '~/components/artifacts/ArtifactsSection'
 import { BackgroundTaskPanel } from '~/components/backgroundtasks/BackgroundTaskPanel'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
-import { IconButton } from '~/components/common/IconButton'
+import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { GoalsAndTodos } from '~/components/todo/GoalsAndTodos'
 import { FilesSection, FilesSectionHeaderActions } from '~/components/tree/FilesSection'
 import { WorkerSectionContent } from '~/components/workers/WorkerSectionContent'
@@ -48,9 +52,10 @@ import { WorkspaceSectionMenu } from './WorkspaceSectionMenu'
  * `./sectionSizes`.`distributeSectionSizes`, which owns that rule.
  */
 export const SECTION_DEFAULT_SIZES: Partial<Record<SectionType, number>> = {
-  [SectionType.FILES]: 0.55,
-  [SectionType.TODOS]: 0.2,
-  [SectionType.BACKGROUND_TASKS]: 0.25,
+  [SectionType.FILES]: 0.4,
+  [SectionType.ARTIFACTS]: 0.25,
+  [SectionType.TODOS]: 0.15,
+  [SectionType.BACKGROUND_TASKS]: 0.2,
   [SectionType.WORKERS]: 0.15,
   [SectionType.NEEDS_ATTENTION]: 0.25,
 }
@@ -74,6 +79,8 @@ export interface SectionDefContext
   expandSection?: (sectionId: string) => void
   filesSectionHandle: Accessor<FilesSectionHandle | undefined>
   setFilesSectionHandle: (handle: FilesSectionHandle | undefined) => void
+  artifactsSectionHandle: Accessor<ArtifactsSectionHandle | undefined>
+  setArtifactsSectionHandle: (handle: ArtifactsSectionHandle | undefined) => void
 }
 
 /**
@@ -301,6 +308,74 @@ export function buildSectionDef(
             directoryReveal={ctx.directoryReveal}
             onDirectoryRevealHandled={ctx.onDirectoryRevealHandled}
             ref={ctx.setFilesSectionHandle}
+          />
+        </Show>
+      ),
+    }
+  }
+
+  if (sectionType === SectionType.ARTIFACTS) {
+    return {
+      id: sectionId,
+      title: section.name,
+      railIcon: getSectionIcon(section),
+      railTitle: section.name,
+      defaultOpen: true,
+      collapsible: true,
+      draggable: true,
+      ...(defaultSize !== undefined
+        ? { defaultSize }
+        : {}),
+      testId: `section-header-${sectionTypeTestId(sectionType)}`,
+      headerActions: () => (
+        <>
+          <IconButton
+            icon={Maximize2}
+            iconSize="sm"
+            size="md"
+            title="Expand to tab"
+            data-testid="sidebar-artifacts-expand"
+            state={!ctx.workerId || ctx.workspaceArchived === true
+              ? IconButtonState.Disabled
+              : IconButtonState.Enabled}
+            onClick={(e) => {
+              e.stopPropagation()
+              e.preventDefault()
+              if (ctx.workerId)
+                ctx.onOpenArtifactsLibrary?.(ctx.workerId, ctx.workingDir)
+            }}
+          />
+          <IconButton
+            icon={RefreshCw}
+            iconSize="sm"
+            size="md"
+            title="Refresh artifacts"
+            data-testid="sidebar-artifacts-refresh"
+            state={!ctx.workerId
+              ? IconButtonState.Disabled
+              : IconButtonState.Enabled}
+            onClick={(e) => {
+              e.stopPropagation()
+              e.preventDefault()
+              ctx.artifactsSectionHandle()?.refresh()
+            }}
+          />
+        </>
+      ),
+      content: () => (
+        <Show
+          when={ctx.workerId}
+          fallback={<div class={emptySectionStyle}>No tab selected</div>}
+        >
+          <ArtifactsSection
+            workerId={ctx.workerId}
+            workspaceId={ctx.activeWorkspaceId ?? ''}
+            workspaceArchived={ctx.workspaceArchived}
+            workspaceAgentIds={ctx.workspaceAgentIds}
+            workspaceWorkingDirs={ctx.workspaceWorkingDirs}
+            onOpenArtifact={ctx.onOpenArtifact}
+            onRevealOrigin={ctx.onRevealArtifactOrigin}
+            ref={ctx.setArtifactsSectionHandle}
           />
         </Show>
       ),

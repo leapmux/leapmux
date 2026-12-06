@@ -106,12 +106,12 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 		&leapmuxv1.ListSectionsRequest{}, env.token))
 	require.NoError(t, err)
 
-	// CreateUser seeded all seven: Needs attention, In progress, Archived, Workers (left), Files,
-	// Goals & To-dos, Background tasks (right).
+	// CreateUser seeded all eight: Needs attention, In progress, Archived, Workers (left), Files,
+	// Artifacts, Goals & To-dos, Background tasks (right).
 	sections := resp.GetSections()
-	require.Len(t, sections, 7)
+	require.Len(t, sections, 8)
 
-	var hasNeedsAttention, hasInProgress, hasArchived, hasWorkers, hasFiles, hasTodos, hasBackgroundTasks bool
+	var hasNeedsAttention, hasInProgress, hasArchived, hasWorkers, hasFiles, hasArtifacts, hasTodos, hasBackgroundTasks bool
 	for _, s := range sections {
 		switch s.GetSectionType() {
 		case leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION:
@@ -134,6 +134,10 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 			hasFiles = true
 			assert.Equal(t, "Files", s.GetName())
 			assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, s.GetSidebar())
+		case leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS:
+			hasArtifacts = true
+			assert.Equal(t, "Artifacts", s.GetName())
+			assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, s.GetSidebar())
 		case leapmuxv1.SectionType_SECTION_TYPE_TODOS:
 			hasTodos = true
 			assert.Equal(t, "Goals & To-dos", s.GetName())
@@ -152,6 +156,7 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 	assert.True(t, hasArchived, "missing archived section")
 	assert.True(t, hasWorkers, "missing workers section")
 	assert.True(t, hasFiles, "missing files section")
+	assert.True(t, hasArtifacts, "missing artifacts section")
 	assert.True(t, hasTodos, "missing todos section")
 	assert.True(t, hasBackgroundTasks, "missing background_tasks section")
 
@@ -173,6 +178,7 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 		},
 		{
 			leapmuxv1.SectionType_SECTION_TYPE_FILES,
+			leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS,
 			leapmuxv1.SectionType_SECTION_TYPE_TODOS,
 			leapmuxv1.SectionType_SECTION_TYPE_BACKGROUND_TASKS,
 		},
@@ -381,6 +387,7 @@ func TestSectionService_RenameSection_RefusesBuiltIn(t *testing.T) {
 	for _, sectionType := range []leapmuxv1.SectionType{
 		leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 		leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
+		leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS,
 	} {
 		sectionID := sectionIDOfType(t, env.store, env.userID, sectionType)
 
@@ -407,6 +414,7 @@ func TestSectionService_DeleteSection_RefusesBuiltIn(t *testing.T) {
 	for _, sectionType := range []leapmuxv1.SectionType{
 		leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 		leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
+		leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS,
 	} {
 		sectionID := sectionIDOfType(t, env.store, env.userID, sectionType)
 
@@ -515,10 +523,30 @@ func TestSectionService_DeleteSection(t *testing.T) {
 		&leapmuxv1.DeleteSectionRequest{SectionId: sectionID}, env.token))
 	require.NoError(t, err)
 
-	// Verify it's gone (back to 7 default sections).
+	// Verify it's gone (back to 8 default sections).
 	listResp, _ := env.client.ListSections(authedReq(context.Background(),
 		&leapmuxv1.ListSectionsRequest{}, env.token))
-	require.Len(t, listResp.GetSections(), 7)
+	require.Len(t, listResp.GetSections(), 8)
+}
+
+func TestSectionService_MoveSection_ArtifactsToLeftSidebar(t *testing.T) {
+	t.Parallel()
+
+	env := setupSectionTest(t)
+	ctx := context.Background()
+	artifactsID := sectionIDOfType(t, env.store, env.userID, leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS)
+
+	_, err := env.client.MoveSection(authedReq(ctx, &leapmuxv1.MoveSectionRequest{
+		SectionId: artifactsID,
+		Sidebar:   leapmuxv1.Sidebar_SIDEBAR_LEFT,
+		Position:  "z",
+	}, env.token))
+	require.NoError(t, err)
+
+	section, err := env.store.WorkspaceSections().GetByID(ctx, artifactsID)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, section.Sidebar)
+	assert.Equal(t, "z", section.Position)
 }
 
 func TestSectionService_DeleteSection_WithItems(t *testing.T) {

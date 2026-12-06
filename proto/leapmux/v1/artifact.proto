@@ -26,6 +26,15 @@ service WorkerArtifactService {
   rpc ListMessageArtifacts(ListMessageArtifactsRequest) returns (ListMessageArtifactsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
+  rpc ListArtifacts(ListArtifactsRequest) returns (ListArtifactsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc HideArtifact(HideArtifactRequest) returns (HideArtifactResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  rpc UnhideArtifact(UnhideArtifactRequest) returns (UnhideArtifactResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
 }
 
 enum ArtifactKind {
@@ -41,11 +50,13 @@ enum ArtifactKind {
   ARTIFACT_KIND_CSV = 9;
   ARTIFACT_KIND_TSV = 10;
   ARTIFACT_KIND_MARKDOWN = 11;
+  ARTIFACT_KIND_SVG = 12;
+  ARTIFACT_KIND_PDF = 13;
 }
 
 message ArtifactRef { string artifact_id = 1; string revision_id = 2; }
 message ArtifactSource {
-  oneof reference { string message_id = 1; string tab_id = 2; }
+  oneof reference { string message_id = 1; string tab_id = 2; bool library = 3; }
 }
 message ArtifactAddress { ArtifactRef ref = 1; ArtifactSource source = 2; }
 // Metadata that stays fixed for a saved revision.
@@ -83,6 +94,13 @@ message PublishArtifactRequest {
   ArtifactAddress base = 6;
   string media_type = 7;
   string file_name = 8;
+  // Optional workspace file path. Direct owners may omit `source` to have the
+  // Worker read the full file directly up to maxArtifactSourceBytes. Recorded
+  // on the family to associate later saves from the same file path.
+  string source_path = 9;
+  // Optional working directory for workspace-scoped library filtering when
+  // published outside an agent transcript (FileViewer or terminal tab).
+  string working_dir = 10;
 }
 message DiscoveredArtifact {
   string block_locator = 1;
@@ -181,3 +199,34 @@ message MessageArtifactEntry {
 message ListMessageArtifactsResponse {
   repeated MessageArtifactEntry entries = 1;
 }
+message ArtifactSummary {
+  ArtifactRevisionView latest = 1;
+  uint64 revision_count = 2;
+  string author_agent_id = 3;
+  string author_terminal_id = 4;
+  string source_path = 5;
+  string working_dir = 6;
+  bool hidden = 7;
+}
+message ListArtifactsRequest {
+  repeated ArtifactKind kinds = 1;
+  string query = 2;
+  repeated string agent_ids = 3;
+  repeated string working_dirs = 4;
+  string source_path = 5;
+  bool include_hidden = 6;
+  string cursor = 7;
+  uint32 limit = 8;
+}
+message ListArtifactsResponse {
+  repeated ArtifactSummary artifacts = 1;
+  string next_cursor = 2;
+}
+message HideArtifactRequest {
+  string artifact_id = 1;
+}
+message HideArtifactResponse {}
+message UnhideArtifactRequest {
+  string artifact_id = 1;
+}
+message UnhideArtifactResponse {}

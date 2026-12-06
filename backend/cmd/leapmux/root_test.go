@@ -755,7 +755,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 	} {
 		assert.True(t, topLevel[wantTop], "expected top-level command %q in binary tree", wantTop)
 	}
-	for _, path := range []string{"publish", "revise", "get", "report-schema", "close-view"} {
+	for _, path := range []string{"publish", "revise", "get", "list", "hide", "report-schema", "close-view"} {
 		assert.True(t, seen["artifact "+path], "expected artifact command %q in binary tree", path)
 	}
 	// Verify relative depth filtering on commands [prefix...] --depth.

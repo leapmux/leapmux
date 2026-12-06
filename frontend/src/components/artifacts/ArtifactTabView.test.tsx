@@ -4,6 +4,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as platformBridge from '~/api/platformBridge'
 import { workerArtifact } from '~/api/workerRpc'
+import * as toast from '~/components/common/Toast'
 import {
   ArtifactAddressSchema,
   ArtifactKind,
@@ -13,6 +14,7 @@ import {
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import * as clipboard from '~/lib/clipboard'
+import * as fileDownload from '~/lib/fileDownload'
 import * as systemInfo from '~/lib/systemInfo'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { parseArtifactLinkHash } from './artifactLinks'
@@ -370,8 +372,7 @@ describe('ArtifactTabView', () => {
     expect(reader).toHaveAttribute('data-artifact-ordinal', '2')
     expect(reader).toHaveTextContent('application/octet-stream · 2 B')
     expect(screen.getByRole('button', { name: 'Download original' })).toBeEnabled()
-    expect(screen.getByText('Saving a revision requires the source message.')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Save as revision' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save as revision' })).toBeEnabled()
     expect(screen.queryByRole('radio', { name: 'Source' })).not.toBeInTheDocument()
 
     setVisible(false)
@@ -379,6 +380,46 @@ describe('ArtifactTabView', () => {
     setVisible(true)
     expect(await screen.findByRole('heading', { name: 'Build archive' })).toBeVisible()
     expect(request.mock.calls.map(([, input]) => input?.address)).toEqual([address, address, address])
+  })
+
+  it('disables Save as revision in an archived workspace', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'archive', revisionId: 'original' },
+      source: {
+        reference: { case: 'tabId', value: 'archive-viewer' },
+      },
+    })
+    const bytes = Uint8Array.of(0, 255)
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Archived binary',
+          kind: ArtifactKind.BINARY,
+          mediaType: 'application/octet-stream',
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: address.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        workspaceArchived
+        address={address}
+        visible
+        onRevision={vi.fn()}
+        backToMessage={vi.fn()}
+      />
+    ))
+    await screen.findByRole('heading', { name: 'Archived binary' })
+    expect(screen.getByText('Unarchive this workspace to save revisions.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Save as revision' })).not.toBeInTheDocument()
   })
 
   it('restores a carousel slide after hiding and keeps each revision independent', async () => {
@@ -698,5 +739,90 @@ describe('ArtifactTabView', () => {
     ))
 
     await waitFor(() => expect(onOriginAgentId).toHaveBeenCalledWith('agent-origin-7'))
+  })
+
+  it('exports portable HTML from Source and Data views and shows a warning toast on failure', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'reports', revisionId: 'export-rev' },
+      source: {
+        reference: { case: 'tabId', value: 'export-viewer' },
+      },
+    })
+    const source = JSON.stringify({
+      version: 1,
+      title: 'Exported Queue',
+      tables: [
+        {
+          id: 'jobs',
+          title: 'Jobs',
+          columns: [
+            { id: 'name', label: 'Name' },
+          ],
+          rows: [
+            {
+              id: 'r1',
+              cells: [
+                { text: 'Build' },
+              ],
+            },
+          ],
+        },
+      ],
+      blocks: [
+        { id: 'b1', title: 'Table', tableId: 'jobs' },
+      ],
+    })
+    const bytes = new TextEncoder().encode(source)
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Exported Queue',
+          kind: ArtifactKind.REPORT,
+          ordinal: 2n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: address.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+    const saveSpy = vi.spyOn(fileDownload, 'saveBytesFile').mockResolvedValue(null)
+    const warnSpy = vi.spyOn(toast, 'showWarnToast').mockImplementation(() => {})
+
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        viewMode="source"
+        onRevision={vi.fn()}
+        backToMessage={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: 'Exported Queue' })
+    const exportBtn = screen.getByRole('button', { name: 'Export as HTML' })
+    fireEvent.click(exportBtn)
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledOnce())
+    const [savedBytes, savedName, savedMime] = saveSpy.mock.calls[0]!
+    expect(savedName).toBe('Exported Queue-v2.html')
+    expect(savedMime).toBe('text/html;charset=utf-8')
+    const decoded = new TextDecoder().decode(savedBytes)
+    expect(decoded).toContain('script-src \'none\'')
+    expect(decoded).toContain('<td>Build</td>')
+
+    // Also works when invoked from the Data tab.
+    fireEvent.click(screen.getByRole('radio', { name: 'Data' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Export as HTML' }))
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(2))
+
+    // Failure surfaces both status notice and warning toast.
+    saveSpy.mockRejectedValueOnce(new Error('disk full'))
+    fireEvent.click(screen.getByRole('button', { name: 'Export as HTML' }))
+    await waitFor(() => expect(warnSpy).toHaveBeenCalledWith('The HTML export failed. Try again.'))
+    expect(screen.getByRole('status')).toHaveTextContent('The HTML export failed. Try again.')
   })
 })

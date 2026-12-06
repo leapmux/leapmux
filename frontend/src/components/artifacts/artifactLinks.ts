@@ -10,14 +10,23 @@ import {
 } from '~/lib/browserStorage'
 import { randomUUID } from '~/lib/idGenerator'
 
-export interface ArtifactLink {
-  workspaceId: string
-  workerId: string
-  artifactId: string
-  revisionId: string
-  sourceKind: 'message' | 'tab'
-  sourceId: string
-}
+export type ArtifactLink
+  = | {
+    workspaceId: string
+    workerId: string
+    artifactId: string
+    revisionId: string
+    sourceKind: 'message' | 'tab'
+    sourceId: string
+  }
+  | {
+    workspaceId: string
+    workerId: string
+    artifactId: string
+    revisionId: string
+    sourceKind: 'library'
+    sourceId: ''
+  }
 
 const HASH_PREFIX = '#artifact='
 const LINK_FORMAT = 1
@@ -38,11 +47,26 @@ function linkFields(value: unknown): ArtifactLink | undefined {
     || typeof workerId !== 'string' || !opaqueId.test(workerId)
     || typeof artifactId !== 'string' || !opaqueId.test(artifactId)
     || typeof revisionId !== 'string' || !opaqueId.test(revisionId)
-    || (sourceKind !== 'message' && sourceKind !== 'tab')
-    || typeof sourceId !== 'string' || sourceId.length > 255
-    || !(sourceKind === 'message'
-      ? messageId
-      : opaqueId).test(sourceId)) {
+    || typeof sourceId !== 'string' || sourceId.length > 255) {
+    return undefined
+  }
+  if (sourceKind === 'library') {
+    if (sourceId !== '')
+      return undefined
+    return {
+      workspaceId,
+      workerId,
+      artifactId,
+      revisionId,
+      sourceKind: 'library',
+      sourceId: '',
+    }
+  }
+  if (sourceKind !== 'message' && sourceKind !== 'tab')
+    return undefined
+  if (!(sourceKind === 'message'
+    ? messageId
+    : opaqueId).test(sourceId)) {
     return undefined
   }
   return {
@@ -105,12 +129,14 @@ export function artifactLinkAddress(link: ArtifactLink): ArtifactAddress {
   return create(ArtifactAddressSchema, {
     ref: { artifactId: link.artifactId, revisionId: link.revisionId },
     source: {
-      reference: {
-        case: link.sourceKind === 'message'
-          ? 'messageId'
-          : 'tabId',
-        value: link.sourceId,
-      },
+      reference: link.sourceKind === 'library'
+        ? { case: 'library', value: true }
+        : {
+            case: link.sourceKind === 'message'
+              ? 'messageId'
+              : 'tabId',
+            value: link.sourceId,
+          },
     },
   })
 }

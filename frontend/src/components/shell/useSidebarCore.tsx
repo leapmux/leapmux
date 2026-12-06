@@ -8,6 +8,7 @@ import type {
   SidebarWorkspaceConfirmProps,
   SidebarWorkspaceListProps,
 } from './sidebarProps'
+import type { ArtifactsSectionHandle } from '~/components/artifacts/ArtifactsSection'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
@@ -64,6 +65,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
   // Declared as a signal so reactive reads (e.g., isFiltered in header
   // actions) re-evaluate when the handle is assigned after FilesSection mounts.
   const [filesSectionHandle, setFilesSectionHandle] = createSignal<FilesSectionHandle | undefined>()
+  const [artifactsSectionHandle, setArtifactsSectionHandle] = createSignal<ArtifactsSectionHandle | undefined>()
 
   createEffect(() => {
     const handle = filesSectionHandle()
@@ -186,6 +188,14 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get activeTabReady() { return props.activeTabReady },
     filesSectionHandle,
     setFilesSectionHandle,
+    get workspaceAgentIds() { return props.workspaceAgentIds },
+    get workspaceWorkingDirs() { return props.workspaceWorkingDirs },
+    get workspaceArchived() { return props.workspaceArchived },
+    artifactsSectionHandle,
+    setArtifactsSectionHandle,
+    get onOpenArtifact() { return props.onOpenArtifact },
+    get onOpenArtifactsLibrary() { return props.onOpenArtifactsLibrary },
+    get onRevealArtifactOrigin() { return props.onRevealArtifactOrigin },
     get showGoalsAndTodos() { return props.showGoalsAndTodos },
     get activeTodos() { return props.activeTodos },
     // Getters, never plain values: an eager read freezes the card at the

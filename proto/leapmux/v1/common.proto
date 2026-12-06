@@ -14,6 +14,7 @@ enum TabType {
   // the client re-fetches the message. See ImageTabPayload.
   TAB_TYPE_IMAGE = 4;
   TAB_TYPE_ARTIFACT = 5;
+  TAB_TYPE_ARTIFACTS = 6;
 }
 
 // WorkspaceArchiveState identifies whether a workspace accepts mutations and

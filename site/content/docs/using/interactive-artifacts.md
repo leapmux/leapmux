@@ -28,7 +28,7 @@ In a report, switch to **Data** and choose **Download CSV** on a table. The expo
 
 The Worker stores the original bytes and compresses a snapshot when it saves space. A confirmed tab close releases that view's reference. Other views and retained transcript messages can still keep the revision available. Periodic cleanup removes a family after its newest revision passes the retention cutoff and all references are gone. [Saved artifacts and HTML](/docs/admin/security-and-auth/#saved-artifacts-and-html)
 
-In a saved raster preview, use **Zoom in** and **Zoom out**. An animated image opens still. Use **Play** when playback is available. An opaque binary card shows the file name, media type, and size. Open the card to inspect the saved revision, or use **Download** on the card or **Download original** in the tab to save the file.
+In a saved raster or SVG preview, pan by dragging, zoom with the scroll wheel or pinch gesture, or use the **Fit** / **100%** / zoom controls. An animated image opens still; use **Play** when playback is available. A PDF artifact renders page by page with Prev/Next and zoom controls. An opaque binary card shows the file name, media type, and size. Open the card to inspect the saved revision, or use **Download** on the card or **Download original** in the tab to save the file. Use **Export as HTML** on supported artifacts (reports, Markdown, Mermaid, carousels, tables, charts, CSV/TSV, images, and SVGs) to save a self-contained offline dual-theme `.html` document.
 
 ## Quote something to the agent
 
@@ -40,19 +40,25 @@ At CI queue v2, row 12:
 > A free runner claims the queued job.
 ```
 
-Edit or remove the quote in the Chat draft. Send it as an ordinary message when you are ready. You can ask for changes and inspect each replacement in the reply. Once an earlier artifact of the same kind exists in the workspace, choose **Add as version…** on the replacement, select its base, and confirm. Its original version stays available, and the new revision has its own link.
+Edit or remove the quote in the Chat draft. Send it as an ordinary message when you are ready. You can ask for changes and inspect each replacement in the reply. Choose **Add as version…** on any eligible visual (or on an open file in the File Viewer), select its base revision from the Worker's Artifacts Library, and confirm. Its original version stays available, and the new revision has its own link.
 
-## Publish from the agent's shell
+## Browse the Artifacts Library and promote files
 
-For a plan or standalone Markdown document, a composed report, or an exact file, use the scoped CLI from an active agent turn. The CLI uses the current agent tab's local control connection. Run `leapmux artifact --help` for the commands and `leapmux artifact report-schema` for the report format.
+Open the built-in **Artifacts** section in the Right Sidebar to search, filter by kind, switch between the current workspace and all artifacts on the Worker, or click **Expand to tab** to open the full **Artifacts** tab with sortable columns, multi-select batch hide, and Undo restore.
 
-To publish a Markdown plan, spec, or design doc so it appears as a compact card in Chat and opens in a full scrollable Markdown tab (with `Preview`/`Source` toggle, quoting, and `.md` download):
+To promote a file directly from the File Viewer (up to **10 MiB**), use **Save as artifact** in the top-right action bar. If the file path was previously saved as an artifact, LeapMux offers **Save as v(N+1)** alongside **Save as new artifact** and **Add as version…**.
+
+## Publish from an agent or workspace terminal shell
+
+For a plan or standalone Markdown document, a composed report, an SVG diagram, a PDF, or an exact file, use the scoped CLI from an active agent turn or a workspace terminal tab (quake terminals are not supported). The CLI uses the tab's local control connection. Run `leapmux artifact --help` for the commands (`publish`, `revise`, `get`, `list`, `hide`) and `leapmux artifact report-schema` for the report format.
+
+To publish a Markdown plan, spec, or design doc so it appears as a compact card in Chat (from an agent) or in the Artifacts Library (from a terminal) and opens in a full scrollable Markdown tab (with `Preview`/`Source` toggle, quoting, `.md` download, and HTML export):
 
 ```sh
-leapmux artifact publish --kind markdown --input plan.md --summary "Phased rollout checklist" --request-id plan-v1 --json
+leapmux artifact publish plan.md --summary "Phased rollout checklist" --json
 ```
 
-If `--title` is omitted on `--kind markdown`, the Worker uses the first leading `# Heading` (skipping optional YAML frontmatter) and falls back to the filename.
+`--kind` is inferred from common file extensions (`.md`, `.html`, `.svg`, `.pdf`, `.csv`, `.tsv`, `.mmd`, `.png`/`.jpg`/`.gif`/`.webp`) and `--request-id` is auto-generated when omitted. If `--title` is omitted on Markdown, the Worker uses the first leading `# Heading` (skipping optional YAML frontmatter) and falls back to the filename.
 
 For a structured interactive report, save this example as `ci-report.json` on the Worker that runs the agent.
 
@@ -140,4 +146,4 @@ The preview supports embedded raster images, inline SVG shapes, UI controls (`<b
 
 Use **Source** or **Download HTML source** when a document needs features outside the preview profile. [Security & Authentication](/docs/admin/security-and-auth/#saved-artifacts-and-html) · [Artifact troubleshooting](/docs/reference/troubleshooting/artifacts/)
 
-Active preview is available in supported browsers. This desktop build offers Source, static Preview, and Download.
+Active preview runs the isolated QuickJS WebAssembly Web Worker identically in both web browsers and LeapMux Desktop.

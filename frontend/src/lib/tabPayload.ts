@@ -27,11 +27,13 @@ export type TabPayloadView
       title: string
     }
     | { kind: 'artifact', workingDir: '', address: ArtifactAddress }
+    | { kind: 'artifactLibrary', workingDir: string }
 
 const tabPayloadTypes = {
   file: TabType.FILE,
   image: TabType.IMAGE,
   artifact: TabType.ARTIFACT,
+  artifactLibrary: TabType.ARTIFACTS,
 } satisfies Record<TabPayloadView['kind'], TabType>
 
 export function tabPayloadTypeForView(payload: TabPayloadView): TabType {
@@ -60,15 +62,30 @@ export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView 
       title: kind.value.title,
     }
   }
-  if (kind.case === 'artifact' && kind.value.ref?.artifactId && kind.value.ref.revisionId && kind.value.source?.reference.value) {
-    return { kind: 'artifact', workingDir: '', address: kind.value }
+  if (kind.case === 'artifact') {
+    const ref = kind.value.ref
+    const sourceRef = kind.value.source?.reference
+    const hasSource = sourceRef?.case === 'library'
+      ? sourceRef.value === true
+      : Boolean(sourceRef?.value)
+    if (ref?.artifactId && ref.revisionId && hasSource)
+      return { kind: 'artifact', workingDir: '', address: kind.value }
   }
+  if (kind.case === 'artifactLibrary')
+    return { kind: 'artifactLibrary', workingDir }
   return null
 }
 
 export function artifactTabPayload(address: ArtifactAddress): MessageInitShape<typeof TabPayloadSchema> {
   return {
     kind: { case: 'artifact', value: address },
+  }
+}
+
+export function artifactLibraryTabPayload(workingDir: string): MessageInitShape<typeof TabPayloadSchema> {
+  return {
+    workingDir,
+    kind: { case: 'artifactLibrary', value: {} },
   }
 }
 

@@ -136,6 +136,24 @@ fn script_src_allows_wasm_compilation() {
 }
 
 #[test]
+fn worker_src_allows_self_and_blob() {
+    let security = security_config();
+    for (name, csp) in served_policies(&security) {
+        let sources = directive_sources(&csp, "worker-src");
+        assert!(
+            sources.iter().any(|source| source == "'self'"),
+            "{name}: worker-src must hold 'self' so isolated module Web Workers \
+             (QuickJS HTML preview, PDF.js, Markdown, Mermaid) can start: {sources:?}"
+        );
+        assert!(
+            sources.iter().any(|source| source == "blob:"),
+            "{name}: worker-src must hold 'blob:' so bundled module Web Workers \
+             can start on Desktop WebViews: {sources:?}"
+        );
+    }
+}
+
+#[test]
 fn platform_configs_leave_the_security_settings_to_the_base_config() {
     // The tests above read tauri.conf.json alone. A platform file that set
     // app.security would replace that policy on its platform, and these tests

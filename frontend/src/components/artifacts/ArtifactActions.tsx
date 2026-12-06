@@ -7,11 +7,10 @@ import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import Download from 'lucide-solid/icons/download'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
-import { createMemo, createSignal, Show } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { artifactViewAddress } from './artifactData'
-import { workspaceArtifactDiscovery } from './artifactDiscovery'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
   artifactActionGhost,
@@ -53,15 +52,7 @@ export function ArtifactActions(props: {
     promotionTrigger?.focus()
   }
   const isOccurrence = () => props.variant === 'occurrence'
-  const hasBaseCandidates = createMemo(() => {
-    const promotion = props.promotion
-    if (promotion === undefined)
-      return false
-    const queue = workspaceArtifactDiscovery(promotion.workspaceId)
-    if ('candidate' in promotion)
-      return queue.candidates(promotion.workerId, promotion.candidate.kind, promotion.candidate.ref.artifactId).length > 0
-    return queue.candidates(promotion.workerId, promotion.pending.kind, '').length > 0
-  })
+  const canPromote = () => props.promotion !== undefined
   const pickerTarget = (): ArtifactRevisionPickerTarget | undefined => {
     const promotion = props.promotion
     if (promotion === undefined)
@@ -89,7 +80,7 @@ export function ArtifactActions(props: {
           <span>Download</span>
         </button>
       </Show>
-      <Show when={hasBaseCandidates()}>
+      <Show when={canPromote()}>
         <Show
           when={isOccurrence()}
           fallback={(

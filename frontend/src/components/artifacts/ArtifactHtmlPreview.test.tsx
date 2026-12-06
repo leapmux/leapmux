@@ -13,9 +13,10 @@ import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { ArtifactHtmlPreviewSurface } from './ArtifactHtmlPreviewSurface'
 
 const openExternalUrl = vi.hoisted(() => vi.fn(async (_url: string) => {}))
+const isTauriAppMock = vi.hoisted(() => vi.fn(() => false))
 
 vi.mock('~/api/platformBridge', () => ({
-  isTauriApp: () => false,
+  isTauriApp: isTauriAppMock,
   openExternalUrl,
 }))
 
@@ -79,7 +80,19 @@ describe('ArtifactHtmlPreview', () => {
     PreviewWorker.instances = []
     PreviewWorker.holdPreparation = false
     openExternalUrl.mockClear()
+    isTauriAppMock.mockReturnValue(false)
     vi.unstubAllGlobals()
+  })
+
+  it('runs active previews on Tauri Desktop without showing a static-only banner', async () => {
+    isTauriAppMock.mockReturnValue(true)
+    vi.stubGlobal('Worker', PreviewWorker)
+    render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode('<p id="out">Idle</p><script>console.log("Desktop ready")</script>')} visible />)
+    const run = await screen.findByRole('button', { name: 'Run preview' })
+    expect(screen.queryByText(/static preview/iu)).toBeNull()
+    fireEvent.click(run)
+    await screen.findByText('Preview running.')
+    expect(screen.getByRole('button', { name: 'Stop preview' })).toBeInTheDocument()
   })
 
   it('keeps projected controls inert while startup reads their initial state', async () => {

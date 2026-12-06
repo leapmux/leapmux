@@ -79,6 +79,9 @@ const STATIC_PASSTHROUGHS = new Set([
   'onSelectAttentionItem',
   'onDismissAttentionItem',
   'onClearDismissableAttention',
+  'onOpenArtifact',
+  'onOpenArtifactsLibrary',
+  'onRevealArtifactOrigin',
 ])
 
 /** Counts every reactive read so a test can assert the build performed none. */
@@ -203,6 +206,21 @@ function trackedOpts() {
     onDirectoryRevealHandled: noop,
     onExpandSectionRef: noop,
     onActivateLocalLink: noop,
+    get workspaceAgentIds() {
+      reads.push('workspaceAgentIds')
+      return []
+    },
+    get workspaceWorkingDirs() {
+      reads.push('workspaceWorkingDirs')
+      return []
+    },
+    get workspaceArchived() {
+      reads.push('workspaceArchived')
+      return false
+    },
+    onOpenArtifact: noop,
+    onOpenArtifactsLibrary: noop,
+    onRevealArtifactOrigin: noop,
   } as unknown as SidebarElementsOpts
   return { opts, reads }
 }

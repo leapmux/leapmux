@@ -8,6 +8,7 @@ import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
@@ -96,6 +97,13 @@ export interface SidebarSharedOptionalProps {
   onDirectoryRevealHandled?: ((nonce: number) => void) | undefined
   /** Activate a local link clicked inside sidebar Markdown (Goals & To-dos). */
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
+  // Artifacts section
+  workspaceAgentIds?: readonly string[] | undefined
+  workspaceWorkingDirs?: readonly string[] | undefined
+  workspaceArchived?: boolean | undefined
+  onOpenArtifact?: ((address: ArtifactAddress) => void) | undefined
+  onOpenArtifactsLibrary?: ((workerId: string, workingDir: string) => void) | undefined
+  onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void) | undefined
 }
 
 /**

@@ -57,7 +57,7 @@ for (const temporarilyUnavailable of [false, true]) {
     await replacement.getByRole('button', { name: 'Add as version…' }).click()
     const picker = page.getByRole('dialog', { name: 'Save as revision' })
     await picker.getByRole('button', { name: 'Choose a base revision' }).click()
-    await picker.getByRole('menuitemradio', { name: /CSV table v1 · message \d+/u }).click()
+    await picker.getByRole('menuitemradio', { name: /CSV table v1 · message \d+/u }).first().click()
     await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
     await replacement.getByRole('button', { name: 'Open saved revision 2' }).click()
     await expect(viewer.getByRole('cell', { name: '0199' })).toBeVisible()
