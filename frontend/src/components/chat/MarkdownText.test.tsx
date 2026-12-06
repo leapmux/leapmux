@@ -1800,12 +1800,12 @@ describe('in-document fragment links', () => {
       // Keyboard Enter activates unresolved fragment callback.
       const missingLink = container.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#L42"]`)!
       fireEvent.keyDown(missingLink, { key: 'Enter' })
-      expect(onUnresolvedFragment).toHaveBeenCalledWith('#L42')
+      expect(onUnresolvedFragment).toHaveBeenCalledWith('L42')
 
       // Space also activates.
       onUnresolvedFragment.mockClear()
       fireEvent.keyDown(missingLink, { key: ' ' })
-      expect(onUnresolvedFragment).toHaveBeenCalledWith('#L42')
+      expect(onUnresolvedFragment).toHaveBeenCalledWith('L42')
     }
     finally {
       dismissActiveTooltip()

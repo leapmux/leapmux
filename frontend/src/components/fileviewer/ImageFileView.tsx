@@ -7,7 +7,7 @@ import { createEffect, createSignal, Match, Switch } from 'solid-js'
 import { PanZoomImage } from '~/components/common/PanZoomImage'
 import { showWarnToast } from '~/components/common/Toast'
 import { isSvgExtension, sniffImageMime } from '~/lib/fileType'
-import { parseLineFragment } from '~/lib/linkFragments'
+import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
 import { basename } from '~/lib/paths'
 import * as styles from './FileViewer.css'
 import { TextFileView } from './TextFileView'
@@ -31,6 +31,7 @@ export function ImageFileView(props: {
 }): JSX.Element {
   const isSvg = () => isSvgExtension(props.filePath)
   const [zoom, setZoom] = createSignal<ZoomMode>('fit')
+  let lastHandledNonce = 0
 
   // In SVG render mode, switch to Source without consuming on line targets so
   // TextFileView scrolls & consumes; warn & consume for non-line fragments.
@@ -38,19 +39,21 @@ export function ImageFileView(props: {
     if (!isSvg() || props.mode !== 'render')
       return
     const target = props.navigationTarget
-    if (!target)
+    if (!target || target.nonce === lastHandledNonce)
       return
-    const range = target.lineRange ?? (target.fragment
-      ? parseLineFragment(target.fragment)
-      : null)
+    const range = resolveNavigationLineRange(target)
     if (range !== null) {
-      if (props.onRequestDisplayMode)
+      if (props.onRequestDisplayMode) {
         props.onRequestDisplayMode('source')
-      else
+      }
+      else {
+        lastHandledNonce = target.nonce
         props.onNavigationConsumed?.(target.nonce)
+      }
       return
     }
-    showWarnToast(`Anchor "#${target.fragment ?? ''}" not found`)
+    showWarnToast(formatAnchorNotFoundMessage(target.fragment))
+    lastHandledNonce = target.nonce
     props.onNavigationConsumed?.(target.nonce)
   })
 
@@ -71,8 +74,13 @@ export function ImageFileView(props: {
       totalSize={props.totalSize ?? props.content.length}
       visible={props.visible}
       isTruncated={props.isTruncated}
-      navigationTarget={props.navigationTarget}
-      onNavigationConsumed={props.onNavigationConsumed}
+      navigationTarget={props.navigationTarget && props.navigationTarget.nonce !== lastHandledNonce
+        ? props.navigationTarget
+        : undefined}
+      onNavigationConsumed={(nonce) => {
+        lastHandledNonce = nonce
+        props.onNavigationConsumed?.(nonce)
+      }}
       selectionDestination={props.selectionDestination}
     />
   )

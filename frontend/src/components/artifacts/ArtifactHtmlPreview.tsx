@@ -3,10 +3,13 @@ import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 
-export interface HtmlPreviewAnchorHandle {
-  status: 'loading' | 'ready' | 'failed'
-  scrollToId: (fragment: string, clearancePx?: number) => boolean
-}
+export type HtmlPreviewAnchorHandle
+  = | { readonly status: 'loading' }
+    | { readonly status: 'failed' }
+    | {
+      readonly status: 'ready'
+      scrollToId: (fragment: string, clearancePx?: number) => boolean
+    }
 
 export interface HtmlPreviewProps {
   bytes: Uint8Array
@@ -14,14 +17,12 @@ export interface HtmlPreviewProps {
   onAnchorHandle?: ((handle: HtmlPreviewAnchorHandle) => void) | undefined
 }
 
-const LOADING_HANDLE: HtmlPreviewAnchorHandle = {
+export const LOADING_HTML_PREVIEW_ANCHOR_HANDLE: HtmlPreviewAnchorHandle = {
   status: 'loading',
-  scrollToId: () => false,
 }
 
-const FAILED_HANDLE: HtmlPreviewAnchorHandle = {
+export const FAILED_HTML_PREVIEW_ANCHOR_HANDLE: HtmlPreviewAnchorHandle = {
   status: 'failed',
-  scrollToId: () => false,
 }
 
 const [surface, setSurface] = createSignal<Component<HtmlPreviewProps>>()
@@ -42,23 +43,25 @@ export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
   const isVisible = () => props.visible && pageVisible()
   createEffect(() => {
     if (isVisible() && surface() === undefined) {
-      void loadSurface().catch(() => setFailed(true))
+      setFailed(false)
+      void loadSurface().then(() => setFailed(false), () => setFailed(true))
     }
   })
   createEffect(() => {
     if (!isVisible()) {
-      props.onAnchorHandle?.(LOADING_HANDLE)
+      props.onAnchorHandle?.(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
       return
     }
+    if (surface() !== undefined)
+      return
     if (failed()) {
-      props.onAnchorHandle?.(FAILED_HANDLE)
+      props.onAnchorHandle?.(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
       return
     }
-    if (surface() === undefined)
-      props.onAnchorHandle?.(LOADING_HANDLE)
+    props.onAnchorHandle?.(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
   })
   onCleanup(() => {
-    props.onAnchorHandle?.(LOADING_HANDLE)
+    props.onAnchorHandle?.(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
   })
   return (
     <Show when={isVisible()}>

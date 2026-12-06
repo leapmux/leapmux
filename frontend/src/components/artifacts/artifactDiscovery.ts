@@ -83,7 +83,7 @@ function waitForArtifactMarkdown(text: string, signal: AbortSignal): Promise<Ren
       }
       signal.addEventListener('abort', abort, { once: true })
       createEffect(() => {
-        const document = requestMarkdownDocument(text, () => true, true)
+        const document = requestMarkdownDocument(text, () => true, { artifactBlocks: true })
         if (document === undefined)
           return
         signal.removeEventListener('abort', abort)

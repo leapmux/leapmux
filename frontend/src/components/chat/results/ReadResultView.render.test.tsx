@@ -20,9 +20,14 @@ import { holdPierrePostRender } from '~/test-support/pierrePostRender'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import {
   EXPANDED_TEXT_DISPLAY_CHAR_LIMIT,
+  EXPANDED_TEXT_DISPLAY_LINE_LIMIT,
   TEXT_DISPLAY_LINE_CHAR_LIMIT,
 } from '../safeTextDisplay'
-import { ReadResultView } from './ReadResultView'
+import {
+  mapLineRangeToPierreRows,
+  normalizePierreLineSelection,
+  ReadResultView,
+} from './ReadResultView'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -287,7 +292,7 @@ describe('ReadResultView', () => {
   it('highlights files above the light-DOM cap using Pierre default limits', async () => {
     const fileRequests = recordPierreFileRequests()
     // 250 lines x ~100 chars = ~25 KB: above the light-DOM 20 KB cap, under
-    // EXPANDED_TEXT_DISPLAY_CHAR_LIMIT (64 KB), and well inside Pierre's defaults.
+    // EXPANDED_TEXT_DISPLAY_CHAR_LIMIT (1 MiB), and well inside Pierre's defaults.
     const bigLines: NumberedFileLine[] = Array.from({ length: 250 }, (_, i) => ({
       num: i + 1,
       text: `const line${i} = "${'a'.repeat(80)}"`,
@@ -359,6 +364,20 @@ describe('ReadResultView', () => {
     expect(composedTextContent(charsView.container).length).toBeLessThan(EXPANDED_TEXT_DISPLAY_CHAR_LIMIT + 5_000)
     expect(charsView.container.textContent).toContain('Display limited')
     expect(queryAllComposed(charsView.container, '[data-line-num]').length).toBeLessThan(manyChars.length)
+    charsView.unmount()
+
+    // Exercise the default EXPANDED_TEXT_DISPLAY_LINE_LIMIT cap in premeasure mode
+    // (synchronous PlainReadBody render without spinning up Pierre tokenization for 16K lines).
+    const defaultCapLines = Array.from({ length: EXPANDED_TEXT_DISPLAY_LINE_LIMIT + 1 }, (_, index) => ({
+      num: index + 1,
+      text: 'x',
+    }))
+    const defaultCapView = render(() => (
+      <ReadResultView lines={defaultCapLines} context={{ premeasureMode: true }} />
+    ))
+    expect(defaultCapView.container.querySelectorAll('[data-line-num]')).toHaveLength(EXPANDED_TEXT_DISPLAY_LINE_LIMIT)
+    expect(defaultCapView.container.textContent).toContain('Display limited')
+    defaultCapView.unmount()
   })
 
   it('highlights `.log` ANSI files in Pierre Shadow DOM and strips escape bytes', async () => {
@@ -1212,7 +1231,8 @@ describe('ReadResultView', () => {
       ))
       await settleWorkerReplies()
       await waitFor(() => {
-        expect(view.container.querySelectorAll('[data-gutter][data-selectable-gutter]')).toHaveLength(4)
+        expect(view.container.querySelector('[data-plain-read-grid][data-selectable-gutter]')).not.toBeNull()
+        expect(view.container.querySelectorAll('[data-gutter]')).toHaveLength(4)
       })
 
       const gutters = view.container.querySelectorAll<HTMLElement>('[data-gutter]')
@@ -1261,7 +1281,31 @@ describe('ReadResultView', () => {
       expect(onUserSelectLines).toHaveBeenLastCalledWith({ startLine: 1, endLine: 1 }, expect.any(Function))
       fireEvent.click(plainGutters[0]!)
       expect(onUserSelectLines).toHaveBeenLastCalledWith(null, expect.any(Function))
+
+      // Clearing selection externally resets plainAnchorLine so a subsequent Shift+click does not span from the old anchor.
+      fireEvent.click(plainGutters[0]!)
+      expect(onUserSelectLines).toHaveBeenLastCalledWith({ startLine: 1, endLine: 1 }, expect.any(Function))
+      setSelected(null)
+      fireEvent.click(plainGutters[3]!, { shiftKey: true })
+      expect(onUserSelectLines).toHaveBeenLastCalledWith({ startLine: 4, endLine: 4 }, expect.any(Function))
       plainOnly.unmount()
+    })
+
+    it('normalizes Pierre row selections (reversed, non-positive, null) and maps offset/elided line numbers accurately', () => {
+      const slice: NumberedFileLine[] = [
+        { num: 50, text: 'a' },
+        { num: null, text: '…' },
+        { num: 60, text: 'b' },
+        { num: 61, text: 'c' },
+      ]
+      expect(normalizePierreLineSelection(slice, null)).toBeNull()
+      expect(normalizePierreLineSelection(slice, { start: 0, end: 2 })).toBeNull()
+      expect(normalizePierreLineSelection(slice, { start: 2, end: 2 })).toBeNull()
+      expect(normalizePierreLineSelection(slice, { start: 4, end: 1 })).toEqual({ startLine: 50, endLine: 61 })
+      expect(normalizePierreLineSelection(slice, { start: 3, end: 4 })).toEqual({ startLine: 60, endLine: 61 })
+      expect(mapLineRangeToPierreRows(slice, { startLine: 60, endLine: 61 })).toEqual({ start: 3, end: 4 })
+      expect(mapLineRangeToPierreRows(slice, { startLine: 50, endLine: 60 })).toEqual({ start: 1, end: 3 })
+      expect(mapLineRangeToPierreRows(slice, { startLine: 99, endLine: 100 })).toBeNull()
     })
 
     it('scrolls on ready-WASM initial mount, invokes onProgrammaticScroll, and preserves Plain -> Pierre reveal re-scroll unless user scrolled away', async () => {

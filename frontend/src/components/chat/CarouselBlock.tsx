@@ -37,7 +37,7 @@ import * as styles from './CarouselBlock.css'
 import { markdownContent, markdownHtmlSegment } from './markdownEditor/markdownContent.css'
 import { MarkdownLocalLinkProvider, useMarkdownLocalLinks, withMarkdownLocalLinkBeforeActivate } from './markdownLocalLinks'
 import { MarkdownSegmentList } from './MarkdownSegmentList'
-import { overlayRenderContext } from './renderContext'
+import { ISOLATED_DOCUMENT_CONTEXT_OVERRIDES, overlayRenderContext } from './renderContext'
 import { createRenderReadinessScope, useRenderReadiness, useReplacingReadiness } from './renderReadiness'
 import * as cardStyles from './richMarkdownCard.css'
 
@@ -524,12 +524,9 @@ function CarouselExpandedDialog(props: CarouselExpandedDialogProps): JSX.Element
   // priority and slide fragment clicks stay isolated to their own slide.
   const dialogContext = createMemo(() =>
     overlayRenderContext<MarkdownRenderContext>(props.context, {
+      ...ISOLATED_DOCUMENT_CONTEXT_OVERRIDES,
       readiness: undefined,
       rowOffscreen: () => false,
-      onContentApplied: undefined,
-      onAnchorJump: undefined,
-      onUnresolvedFragment: undefined,
-      anchorScrollClearancePx: undefined,
     }),
   )
 
@@ -755,20 +752,14 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
 
   const initialSlideContext = createMemo(() =>
     overlayRenderContext<MarkdownRenderContext>(props.context, {
+      ...ISOLATED_DOCUMENT_CONTEXT_OVERRIDES,
       readiness: heightLatch.initialSlideReadiness,
-      onContentApplied: undefined,
-      onAnchorJump: undefined,
-      onUnresolvedFragment: undefined,
-      anchorScrollClearancePx: undefined,
     }),
   )
   const otherSlideContext = createMemo(() =>
     overlayRenderContext<MarkdownRenderContext>(props.context, {
+      ...ISOLATED_DOCUMENT_CONTEXT_OVERRIDES,
       readiness: undefined,
-      onContentApplied: undefined,
-      onAnchorJump: undefined,
-      onUnresolvedFragment: undefined,
-      anchorScrollClearancePx: undefined,
     }),
   )
 
@@ -995,12 +986,7 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
  */
 export function CarouselBlock(props: CarouselBlockProps): JSX.Element {
   const singleSlideContext = createMemo(() =>
-    overlayRenderContext<MarkdownRenderContext>(props.context, {
-      onContentApplied: undefined,
-      onAnchorJump: undefined,
-      onUnresolvedFragment: undefined,
-      anchorScrollClearancePx: undefined,
-    }),
+    overlayRenderContext<MarkdownRenderContext>(props.context, ISOLATED_DOCUMENT_CONTEXT_OVERRIDES),
   )
 
   return (
@@ -1009,7 +995,7 @@ export function CarouselBlock(props: CarouselBlockProps): JSX.Element {
         {null}
       </Match>
       <Match when={!props.open && props.slides.length === 1}>
-        <div data-markdown-document="">
+        <div data-markdown-document="unwrapped">
           <MarkdownSegmentList
             segments={props.slides[0]!.segments}
             blockKeyPrefix={`${props.blockKey}:s0:`}

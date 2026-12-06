@@ -1,3 +1,4 @@
+import type { MarkdownRenderOptions } from './markdownProcessor'
 import type { RenderedMarkdown } from './markdownSegments'
 import type { MarkdownRenderResult } from './markdownWorkerClient'
 import type { WorkerDemand } from './workerDemand'
@@ -170,14 +171,18 @@ export function _getMarkdownCacheChars(): number {
 }
 
 /** Use distinct fixed-width 1-char prefixes so no flag combination can collide for any body text. */
-function markdownRenderKey(text: string, artifactBlocks: boolean, sourceLines: boolean): string {
+function markdownRenderKey(text: string, options?: MarkdownRenderOptions): string {
+  const artifactBlocks = options?.artifactBlocks === true
+  const sourceLines = options?.sourceLines === true
   const prefix = artifactBlocks
     ? (sourceLines ? 'b' : 'a')
     : (sourceLines ? 's' : 'm')
   return `${prefix}${text}`
 }
 
-function markdownArtifactSuffix(artifactBlocks: boolean, sourceLines: boolean): string | undefined {
+function markdownArtifactSuffix(options?: MarkdownRenderOptions): string | undefined {
+  const artifactBlocks = options?.artifactBlocks === true
+  const sourceLines = options?.sourceLines === true
   if (artifactBlocks && sourceLines)
     return 'reviewable-blocks-v3:source-lines'
   if (artifactBlocks)
@@ -194,10 +199,9 @@ function markdownArtifactSuffix(artifactBlocks: boolean, sourceLines: boolean): 
  */
 export function getCachedMarkdownDocument(
   text: string,
-  artifactBlocks = false,
-  sourceLines = false,
+  options?: MarkdownRenderOptions,
 ): RenderedMarkdown | undefined {
-  return markdownCache.get(markdownRenderKey(text, artifactBlocks, sourceLines)) // hit re-fronts to MRU end
+  return markdownCache.get(markdownRenderKey(text, options)) // hit re-fronts to MRU end
 }
 
 /**
@@ -206,8 +210,8 @@ export function getCachedMarkdownDocument(
  *
  * The caller has checked the cache.
  */
-function ensureRender(text: string, artifactBlocks: boolean, sourceLines: boolean): WorkerDemand {
-  const key = markdownRenderKey(text, artifactBlocks, sourceLines)
+function ensureRender(text: string, options?: MarkdownRenderOptions): WorkerDemand {
+  const key = markdownRenderKey(text, options)
   const existing = inFlight.get(key)
   if (existing !== undefined)
     return existing
@@ -220,7 +224,7 @@ function ensureRender(text: string, artifactBlocks: boolean, sourceLines: boolea
   // exactly what the clear removed and no later read would re-dispatch,
   // because a cache hit never does.
   const dispatchPair = syntaxThemePair()
-  const suffix = markdownArtifactSuffix(artifactBlocks, sourceLines)
+  const suffix = markdownArtifactSuffix(options)
   const dispatchNs = markdownArtifactNs(suffix)
   const complete = (result: MarkdownRenderResult | null): void => {
     // Inject the reply's shared token-style rules FIRST, whatever becomes of its
@@ -293,7 +297,7 @@ function ensureRender(text: string, artifactBlocks: boolean, sourceLines: boolea
   // `persist` runs after `complete`, which injected the reply's own rules: the
   // dictionary that it stores needs them.
   const dispatchToWorker = (): void => {
-    void new Promise<MarkdownRenderResult | null>(resolve => resolve(renderMarkdownInWorker(text, dispatchPair, render.isLow, artifactBlocks, sourceLines)))
+    void new Promise<MarkdownRenderResult | null>(resolve => resolve(renderMarkdownInWorker(text, dispatchPair, render.isLow, options)))
       .then((result) => {
         complete(result)
         persist(result)
@@ -345,8 +349,7 @@ function ensureRender(text: string, artifactBlocks: boolean, sourceLines: boolea
 export function requestMarkdownDocument(
   text: string,
   isLowPriority?: () => boolean,
-  artifactBlocks = false,
-  sourceLines = false,
+  options?: MarkdownRenderOptions,
 ): RenderedMarkdown | undefined {
   // An empty body renders to nothing, so it needs no worker round trip.
   if (text === '')
@@ -357,11 +360,11 @@ export function requestMarkdownDocument(
   // registered, including on the cache-hit path.
   markdownVersion.read()
 
-  const cached = getCachedMarkdownDocument(text, artifactBlocks, sourceLines) // hit re-fronts to MRU end
+  const cached = getCachedMarkdownDocument(text, options) // hit re-fronts to MRU end
   if (cached !== undefined)
     return cached
 
-  ensureRender(text, artifactBlocks, sourceLines).note(isLowPriority)
+  ensureRender(text, options).note(isLowPriority)
   return undefined
 }
 
@@ -371,8 +374,8 @@ export function requestMarkdownDocument(
  * Subscribes to nothing and returns nothing. A consumer that requests the same
  * body before it lands raises its priority (see createWorkerDemand).
  */
-export function prefetchMarkdownDocument(text: string, artifactBlocks = false, sourceLines = false): void {
-  if (text === '' || markdownCache.has(markdownRenderKey(text, artifactBlocks, sourceLines)))
+export function prefetchMarkdownDocument(text: string, options?: MarkdownRenderOptions): void {
+  if (text === '' || markdownCache.has(markdownRenderKey(text, options)))
     return
-  ensureRender(text, artifactBlocks, sourceLines)
+  ensureRender(text, options)
 }

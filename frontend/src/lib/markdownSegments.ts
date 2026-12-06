@@ -213,7 +213,7 @@ function isValidOptionalAnchors(value: unknown, state: ValidationState): boolean
   if (!isPlainRecord(value))
     return false
   for (const [key, line] of Object.entries(value)) {
-    if (FORBIDDEN_SLOT_KEYS.has(key))
+    if (key === '__proto__')
       return false
     if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1)
       return false

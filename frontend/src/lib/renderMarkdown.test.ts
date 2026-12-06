@@ -161,15 +161,15 @@ describe('renderMarkdown cache and gfm', () => {
 
   it('isolates cache keys across all four (artifactBlocks, sourceLines) combinations without prefix collision', async () => {
     const body = 'sfoo'
-    expect(requestMarkdownDocument(body, undefined, false, false)).toBeUndefined()
-    expect(requestMarkdownDocument(body, undefined, true, false)).toBeUndefined()
-    expect(requestMarkdownDocument(body, undefined, false, true)).toBeUndefined()
-    expect(requestMarkdownDocument(body, undefined, true, true)).toBeUndefined()
+    expect(requestMarkdownDocument(body, undefined, { artifactBlocks: false, sourceLines: false })).toBeUndefined()
+    expect(requestMarkdownDocument(body, undefined, { artifactBlocks: true, sourceLines: false })).toBeUndefined()
+    expect(requestMarkdownDocument(body, undefined, { artifactBlocks: false, sourceLines: true })).toBeUndefined()
+    expect(requestMarkdownDocument(body, undefined, { artifactBlocks: true, sourceLines: true })).toBeUndefined()
     await settleWorkerReplies()
 
     expect(_getMarkdownCacheSize()).toBe(4)
-    const plain = requestMarkdownDocument(body, undefined, false, false)
-    const withLines = requestMarkdownDocument(body, undefined, false, true)
+    const plain = requestMarkdownDocument(body, undefined, { artifactBlocks: false, sourceLines: false })
+    const withLines = requestMarkdownDocument(body, undefined, { artifactBlocks: false, sourceLines: true })
     expect(plain?.kind === 'html'
       ? plain.html
       : '').toBe('<p>sfoo</p>')
@@ -278,13 +278,13 @@ describe('renderMarkdown rich document persistence', () => {
     ]
 
     for (const combo of combos)
-      expect(requestMarkdownDocument(body, undefined, combo.artifactBlocks, combo.sourceLines)).toBeUndefined()
+      expect(requestMarkdownDocument(body, undefined, combo)).toBeUndefined()
     await vi.waitFor(() => {
       for (const combo of combos)
-        expect(requestMarkdownDocument(body, undefined, combo.artifactBlocks, combo.sourceLines)).toBeDefined()
+        expect(requestMarkdownDocument(body, undefined, combo)).toBeDefined()
     })
 
-    const expectedDocs = combos.map(combo => requestMarkdownDocument(body, undefined, combo.artifactBlocks, combo.sourceLines)!)
+    const expectedDocs = combos.map(combo => requestMarkdownDocument(body, undefined, combo)!)
     // Distinct shapes: sourceLines=true carries anchors, artifactBlocks=true splits out a table segment.
     expect(expectedDocs[0]!.kind).toBe('html')
     expect(expectedDocs[0]!.anchors).toBeUndefined()
@@ -306,11 +306,11 @@ describe('renderMarkdown rich document persistence', () => {
     _resetMarkdownCache()
     const workerRequests = recordWorkerRequests('lib/markdownWorker.ts')
     for (const combo of combos)
-      expect(requestMarkdownDocument(body, undefined, combo.artifactBlocks, combo.sourceLines)).toBeUndefined()
+      expect(requestMarkdownDocument(body, undefined, combo)).toBeUndefined()
     await vi.waitFor(() => {
       for (let i = 0; i < combos.length; i++) {
         const combo = combos[i]!
-        expect(requestMarkdownDocument(body, undefined, combo.artifactBlocks, combo.sourceLines)).toEqual(expectedDocs[i])
+        expect(requestMarkdownDocument(body, undefined, combo)).toEqual(expectedDocs[i])
       }
     })
     expect(workerRequests).toEqual([])

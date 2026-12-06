@@ -115,7 +115,7 @@ export function MarkdownText(props: {
   // When streaming extends `shown.text`, it also serves as a temporary `streamingFallback`
   // paired with `useReplacingReadiness` so rich blocks stay mounted without committing a
   // stale shorter row height.
-  let shown: { text: string, doc: RenderedMarkdown } | undefined
+  let shown: { text: string, artifactBlocks: boolean, sourceLines: boolean, doc: RenderedMarkdown } | undefined
   // A memo of its own, so that the lookup, which hashes the whole text, does not run
   // again at each worker completion that re-runs the memo below. The memo does not see
   // a later write into the row cache, and it does not need to: every write stores a
@@ -123,11 +123,16 @@ export function MarkdownText(props: {
   const rowCached = createMemo(() => rowCachedMarkdownDocument(props.text, props.context))
   const docState = createMemo(() => {
     const text = props.text
-    const sameText = shown?.text === text
+    const artifactBlocks = props.context?.artifactBlocks === true
+    const sourceLines = props.context?.sourceLines === true
+    const sameMode = shown !== undefined
+      && shown.artifactBlocks === artifactBlocks
+      && shown.sourceLines === sourceLines
+    const sameText = sameMode && shown?.text === text
     const displayed = sameText
       ? shown?.doc
       : undefined
-    const streamingFallback = !sameText && shown !== undefined && shown.text !== '' && text.startsWith(shown.text)
+    const streamingFallback = sameMode && !sameText && shown !== undefined && shown.text !== '' && text.startsWith(shown.text)
       ? shown.doc
       : undefined
     const next = markdownDocumentForContext(text, props.context, {
@@ -136,8 +141,14 @@ export function MarkdownText(props: {
       rowCached: rowCached(),
     })
     const replacing = streamingFallback !== undefined && next === streamingFallback
-    if (next !== undefined && !replacing)
-      shown = { text, doc: next }
+    if (next !== undefined && !replacing) {
+      shown = {
+        text,
+        artifactBlocks,
+        sourceLines,
+        doc: next,
+      }
+    }
     return { doc: next, replacing }
   })
 
@@ -218,7 +229,7 @@ export function MarkdownPrefetch(props: {
     // Re-queue when the syntax theme changes, matching MarkdownText.
     syntaxThemeGeneration()
     if (props.text)
-      prefetchMarkdownDocument(props.text)
+      prefetchMarkdownDocument(props.text, props.context)
   })
   return null
 }

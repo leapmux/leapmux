@@ -187,11 +187,11 @@ export interface FileMeta {
   fileViewMode?: FileViewMode | undefined
   fileDiffBase?: FileDiffBase | undefined
   /**
-   * Client-local pending anchor/line navigation target with a monotonic nonce.
+   * Client-local pending anchor/line navigation target with a monotonic nonce (`null` clears).
    * Read directly from metadata by `TileRenderer` (never by `tabView.assemble`)
    * so updating it does not re-run the O(all-tabs) join or remount `FileViewer`.
    */
-  fileTarget?: FileNavigationTarget | undefined
+  fileTarget?: FileNavigationTarget | null | undefined
 }
 
 /**

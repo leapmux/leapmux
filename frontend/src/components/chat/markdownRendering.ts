@@ -1,4 +1,5 @@
 import type { MarkdownRenderContext } from './renderContext'
+import type { MarkdownRenderOptions } from '~/lib/markdownProcessor'
 import type { RenderedMarkdown } from '~/lib/markdownSegments'
 import { renderedMarkdownCharLength } from '~/lib/markdownSegments'
 import { getCachedMarkdownDocument, requestMarkdownDocument } from '~/lib/renderMarkdown'
@@ -28,15 +29,15 @@ function rowCacheMarkdownDocument(
     return doc
   return setCachedRenderValueForString(
     context,
-    markdownCacheNamespace(context?.artifactBlocks, context?.sourceLines),
+    markdownCacheNamespace(context),
     text,
     doc,
   )
 }
 
 /** Return the per-row cache namespace for the current syntax theme. */
-export function markdownCacheNamespace(artifactBlocks = false, sourceLines = false): string {
-  return `markdown-html:${syntaxThemeGeneration()}${artifactBlocks ? '-reviewable' : ''}${sourceLines ? '-source-lines' : ''}`
+export function markdownCacheNamespace(options?: MarkdownRenderOptions): string {
+  return `markdown-html:${syntaxThemeGeneration()}${options?.artifactBlocks ? '-reviewable' : ''}${options?.sourceLines ? '-source-lines' : ''}`
 }
 
 /**
@@ -55,7 +56,7 @@ export function rowCachedMarkdownDocument(
 ): RenderedMarkdown | undefined {
   return getCachedRenderValueForString<RenderedMarkdown>(
     context,
-    markdownCacheNamespace(context?.artifactBlocks, context?.sourceLines),
+    markdownCacheNamespace(context),
     text,
   )
 }
@@ -104,10 +105,10 @@ export function markdownDocumentForContext(
     return displayed
   if (rowCached !== undefined)
     return rowCached
-  const shared = getCachedMarkdownDocument(text, context?.artifactBlocks, context?.sourceLines)
+  const shared = getCachedMarkdownDocument(text, context)
   if (shared !== undefined)
     return rowCacheMarkdownDocument(context, text, shared)
-  const requested = requestMarkdownDocument(text, context?.rowOffscreen, context?.artifactBlocks, context?.sourceLines)
+  const requested = requestMarkdownDocument(text, context?.rowOffscreen, context)
   if (requested !== undefined)
     return rowCacheMarkdownDocument(context, text, requested)
   return displayed ?? streamingFallback

@@ -31,7 +31,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { detectFileViewModeFromExt, isHtmlExt, isImageExt, isLikelyBinaryExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
-import { parseLineFragment } from '~/lib/linkFragments'
+import { resolveNavigationLineRange } from '~/lib/linkFragments'
 import { basename, detectFlavor, extname } from '~/lib/paths'
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
 import { readWorkerFile } from '~/lib/readWorkerFile'
@@ -213,6 +213,7 @@ export const FileViewer: Component<{
    */
   gitFileStatus?: GitFileStatusEntry
   navigationTarget?: FileNavigationTarget | undefined
+  onNavigationConsumed?: ((nonce: number) => void) | undefined
   onFileViewModeChange?: (mode: TabFileViewMode) => void
   onFileDiffBaseChange?: (base: FileDiffBase) => void
 }> = (props) => {
@@ -260,6 +261,7 @@ export const FileViewer: Component<{
 
   const handleNavigationConsumed = (nonce: number): void => {
     setLastConsumedNonce(prev => Math.max(prev, nonce))
+    props.onNavigationConsumed?.(nonce)
   }
 
   const flavor = createMemo(() => detectFlavor(props.filePath))
@@ -438,7 +440,7 @@ export const FileViewer: Component<{
 
         // Extensionless or misnamed raster image sniffed from the probe chunk:
         // enforce MAX_FILE_IMAGE_BYTES and fetch the complete image if it
-        // exceeds the initial 256 KiB chunk limit.
+        // exceeds the initial FILE_READ_LIMIT_BYTES (1 MiB) chunk limit.
         if (!isImageExt(fileExt) && detectedMode === 'image') {
           if (finalTotalSize > MAX_FILE_IMAGE_BYTES) {
             batch(() => {
@@ -982,9 +984,7 @@ export const FileViewer: Component<{
       || (viewMode() === 'image' && !isSvgExt(ext()))
     if (!isBinaryOrRaster)
       return
-    const explicitLine = target.lineRange ?? (target.fragment
-      ? parseLineFragment(target.fragment)
-      : null)
+    const explicitLine = resolveNavigationLineRange(target)
     if (explicitLine !== null)
       showWarnToast(`Cannot jump to line ${explicitLine.startLine} in a binary or image file`)
     handleNavigationConsumed(target.nonce)
@@ -1029,8 +1029,12 @@ export const FileViewer: Component<{
       if (!diffMode || hunkCount === 0)
         return
 
-      requestAnimationFrame(() => {
-        const container = contentRef!
+      cancelSavedScrollFrame()
+      savedScrollFrame = requestAnimationFrame(() => {
+        savedScrollFrame = undefined
+        if (!contentRef)
+          return
+        const container = contentRef
         const diffElements = queryDiffChangeElements(container)
         if (diffElements.length === 0)
           return
@@ -1138,7 +1142,7 @@ export const FileViewer: Component<{
                 {version => (
                   <Show
                     when={isHtmlExt(ext())}
-                    fallback={<TextFileView content={version.bytes} filePath={filePathValue()} totalSize={version.bytes.length} selectionDestination={props.selectionDestination} />}
+                    fallback={<TextFileView content={version.bytes} filePath={filePathValue()} totalSize={version.bytes.length} visible={props.visible !== false} selectionDestination={props.selectionDestination} />}
                   >
                     <HtmlFileView bytes={version.bytes} totalSize={Number(version.selection.totalSize)} filePath={filePathValue()} visible={props.visible !== false} selectionDestination={props.selectionDestination} />
                   </Show>
@@ -1234,7 +1238,7 @@ export const FileViewer: Component<{
                       visible={props.visible !== false}
                       isTruncated={isTruncated()}
                       navigationTarget={pendingNavigationTarget()}
-                      onRequestDisplayMode={mode => props.onDisplayModeChange?.(mode)}
+                      onRequestDisplayMode={props.onDisplayModeChange}
                       onNavigationConsumed={handleNavigationConsumed}
                       selectionDestination={props.selectionDestination}
                     />
@@ -1248,7 +1252,7 @@ export const FileViewer: Component<{
                       visible={props.visible !== false}
                       isTruncated={isTruncated()}
                       navigationTarget={pendingNavigationTarget()}
-                      onRequestDisplayMode={mode => props.onDisplayModeChange?.(mode)}
+                      onRequestDisplayMode={props.onDisplayModeChange}
                       onNavigationConsumed={handleNavigationConsumed}
                       selectionDestination={props.selectionDestination}
                     />

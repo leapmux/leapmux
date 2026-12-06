@@ -19,6 +19,7 @@ import {
   resolveSelectionInContainer,
 } from '~/lib/shadowDomSelection'
 import { attachTapSelect } from '~/lib/tapSelect'
+import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { readViewportRect, subscribeVisualViewport } from '~/lib/visualViewport'
 import { SelectionActions } from './SelectionActions'
 import { onElementSelection } from './selectionIntent'
@@ -50,9 +51,12 @@ function sameTextSelection(a: ReturnType<typeof textSelectionIdentity> | undefin
 export interface SelectedLineExcerpt {
   startLine: number
   endLine: number
-  text: string
+  /** Lazily produces the selected line text when Copy/Quote is invoked. */
+  getText: () => string
   language: string
   anchorRect: () => DOMRect | null
+  /** True when a capture-phase `mousedown` path inside the wrapper should keep the line selection alive (e.g. gutter Shift+clicks). */
+  preserveOnMouseDown?: ((path: readonly EventTarget[]) => boolean) | undefined
   onClear?: (() => void) | undefined
 }
 
@@ -74,11 +78,6 @@ interface SelectionQuotePopoverProps {
 }
 
 type PopoverSource = 'text' | 'element' | 'lines' | null
-
-function isGutterNode(node: EventTarget): boolean {
-  return node instanceof Element
-    && (node.matches('[data-gutter], [data-column-number]') || node.closest('[data-gutter], [data-column-number]') !== null)
-}
 
 export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.Element {
   let wrapperRef!: HTMLDivElement
@@ -108,6 +107,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     setElementSelection(undefined)
     setActiveSource(null)
     setVisible(false)
+  }
+
+  const dismissLineSelection = () => {
+    const onClear = props.selectedLineExcerpt?.onClear
+    hidePopover()
+    onClear?.()
   }
 
   const cancelScheduledFrames = () => {
@@ -251,6 +256,8 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         cancelAnimationFrame(clampFrame)
         clampFrame = undefined
       }
+      if (untrack(activeSource) === 'lines')
+        props.selectedLineExcerpt?.onClear?.()
       setElementSelection(undefined)
       setActiveSource('text')
       observedTextSelection = textSelectionIdentity(active.selection, active.resolved.ranges)
@@ -302,11 +309,9 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         path = []
       if (popoverRef && path.includes(popoverRef))
         return
-      if (wrapperRef && path.includes(wrapperRef) && path.some(isGutterNode))
+      if (wrapperRef && path.includes(wrapperRef) && props.selectedLineExcerpt?.preserveOnMouseDown?.(path))
         return
-      const onClear = props.selectedLineExcerpt?.onClear
-      hidePopover()
-      onClear?.()
+      dismissLineSelection()
     }
     document.addEventListener('mousedown', handleDocumentMouseDown, true)
     onCleanup(() => document.removeEventListener('mousedown', handleDocumentMouseDown, true))
@@ -355,7 +360,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       }
       const excerpt = [
         {
-          markdown: fenceCode(lineExcerpt.text, lineExcerpt.language),
+          markdown: fenceCode(lineExcerpt.getText(), lineExcerpt.language),
           source: {
             filePath: props.sourceFilePath,
             lines: {
@@ -376,20 +381,19 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       )
       if (action === 'copy') {
         const revision = selectionRevision
+        const restoreFocus = popoverRef?.contains(document.activeElement)
+          ? previousFocus
+          : undefined
         void copyTextToClipboard(markdown).then((copied) => {
           if (!copied || revision !== selectionRevision || !visible())
             return
-          const onClear = props.selectedLineExcerpt?.onClear
-          hidePopover()
-          onClear?.()
+          dismissLineSelection()
+          restoreFocus?.focus()
         })
         return
       }
-      if (destination?.insert(markdown)) {
-        const onClear = props.selectedLineExcerpt?.onClear
-        hidePopover()
-        onClear?.()
-      }
+      if (destination?.insert(markdown))
+        dismissLineSelection()
       return
     }
     const element = elementSelection()
@@ -486,32 +490,35 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     if (!visible() || !popoverRef)
       return
     if (event.key === 'Escape') {
-      const restoreFocus = popoverRef.contains(document.activeElement)
+      const popoverHasFocus = popoverRef.contains(document.activeElement)
+      if (activeSource() === 'lines' && !popoverHasFocus && isEscapeBlockedByFocus(event))
+        return
+      const restoreFocus = popoverHasFocus
         ? previousFocus
         : undefined
-      if (popoverRef.contains(document.activeElement)) {
+      if (popoverHasFocus) {
         event.preventDefault()
         event.stopPropagation()
       }
-      const clearLines = activeSource() === 'lines'
-        ? props.selectedLineExcerpt?.onClear
-        : undefined
-      hidePopover()
-      clearLines?.()
+      if (activeSource() === 'lines')
+        dismissLineSelection()
+      else
+        hidePopover()
       restoreFocus?.focus()
       return
     }
     const focused = document.activeElement
     const element = elementSelection()
+    const isLinesMode = activeSource() === 'lines'
     const fromSource = element === undefined
       ? focused !== null && (composedContains(wrapperRef, focused) || composedContains(focused, wrapperRef))
       : focused === element.trigger
     if (event.key === 'Tab' && !event.shiftKey && previousFocus === undefined && fromSource && !popoverRef.contains(focused)
-      && (element?.quoteContext.isCurrent() ?? Boolean(resolveActiveSelection()))) {
+      && (isLinesMode || (element?.quoteContext.isCurrent() ?? Boolean(resolveActiveSelection())))) {
       const button = popoverRef.querySelector<HTMLButtonElement>('button:not(:disabled)')
       if (!button)
         return
-      toolbarSelection = element === undefined
+      toolbarSelection = !isLinesMode && element === undefined
         ? readSelectionPayload()
         : null
       event.preventDefault()

@@ -11,6 +11,7 @@ import { Portal } from 'solid-js/web'
 import { getOrCreate } from '~/lib/getOrCreate'
 import { applyCachedHtml } from '~/lib/htmlFragmentCache'
 import {
+  clearMarkdownDocumentAttribute,
   decodeFragment,
   findMarkdownAnchorElement,
   FRAGMENT_LINK_ATTRIBUTE,
@@ -219,18 +220,6 @@ function findTooltipTarget(
   if (!opts.localActive || !opts.hasLocal)
     return undefined
   return closestInRoot<HTMLElement>(startEl, root, INTERACTIVE_LOCAL_SELECTOR)
-}
-
-function clearDocumentAttribute(docRoot: Element, attribute: string): void {
-  const rootIsDoc = docRoot.hasAttribute(MARKDOWN_DOCUMENT_ATTRIBUTE)
-  for (const prev of docRoot.querySelectorAll(`[${attribute}]`)) {
-    const owningDoc = prev.closest(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`)
-    if (rootIsDoc && owningDoc !== docRoot)
-      continue
-    if (!rootIsDoc && owningDoc !== null && owningDoc !== docRoot && docRoot.contains(owningDoc))
-      continue
-    prev.removeAttribute(attribute)
-  }
 }
 
 function setInteractiveSpanRole(el: HTMLElement, interactive: boolean, premeasure: boolean): void {
@@ -766,20 +755,22 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       const rawFragment = target.getAttribute(FRAGMENT_LINK_ATTRIBUTE)
       if (rawFragment !== null) {
         const el = opts.bodyEl()
-        if (!rawFragment || !el)
+        const decoded = decodeFragment(rawFragment)
+        if (!decoded || !el)
           return
         linkTooltip.dismiss()
         const docRoot = el.closest(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`) ?? el
-        const anchorEl = findMarkdownAnchorElement(docRoot, rawFragment)
+        const anchorEl = findMarkdownAnchorElement(docRoot, decoded)
         if (anchorEl) {
-          clearDocumentAttribute(docRoot, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
-          clearDocumentAttribute(docRoot, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
+          clearMarkdownDocumentAttribute(docRoot, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
+          clearMarkdownDocumentAttribute(docRoot, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
           anchorEl.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
+          // Notify host BEFORE scrolling so Split mode can pause scroll sync cleanly.
+          opts.context?.()?.onAnchorJump?.(anchorEl.getAttribute(MARKDOWN_ANCHOR_ATTRIBUTE) ?? decoded)
           scrollElementIntoViewWithClearance(anchorEl, opts.context?.()?.anchorScrollClearancePx ?? 0)
-          opts.context?.()?.onAnchorJump?.(anchorEl.getAttribute(MARKDOWN_ANCHOR_ATTRIBUTE) ?? rawFragment)
         }
         else {
-          opts.context?.()?.onUnresolvedFragment?.(rawFragment)
+          opts.context?.()?.onUnresolvedFragment?.(decoded)
         }
         return
       }

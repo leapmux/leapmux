@@ -1,7 +1,12 @@
 import type { LineRange } from './linkFragments'
 import type { PathFlavor } from './paths'
 import { isImageExtension } from './fileType'
-import { decodeFragment, parseColonLineSuffix } from './linkFragments'
+import {
+  decodeFragment,
+  hasAsciiControlChar,
+  parseColonLineSuffix,
+  splitTrailingColonLineSuffix,
+} from './linkFragments'
 import {
   cleanPath,
   filesystemRoot,
@@ -34,7 +39,6 @@ export interface ParsedLocalLink {
   path: string
   pathWithoutLineSuffix?: string
   fragment?: string
-  rawFragment?: string
   colonLineRange?: LineRange
   colonLineSuffix?: string
   fromFileUri: boolean
@@ -62,20 +66,8 @@ const FILE_URI_DRIVE_RELATIVE_RE = /^\/?[A-Z]:(?![\\/])/i
 // authorities such as `x://evil.example/a` via `/(?!\/)`.
 const WIN_DRIVE_ABSOLUTE_RE = /^[A-Z]:(?:\\|\/(?!\/))/i
 const WIN_DRIVE_RELATIVE_RE = /^[A-Z]:(?![\\/])/i
-const LINE_SUFFIX_RE = /:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/
-const FIRST_SEGMENT_LINE_RE = /^\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/
 const LEADING_SLASHES_RE = /^\/+/
 const LEADING_ANY_SEPS_RE = /^[\\/]+/
-
-/** Reject NUL and ASCII control characters (0x00-0x1F, 0x7F). */
-function hasControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i)
-    if (code <= 0x1F || code === 0x7F)
-      return true
-  }
-  return false
-}
 
 /** Strip `?query` and `#fragment` from a non-URI local path string. */
 function stripQueryAndFragment(value: string): string {
@@ -102,51 +94,42 @@ function firstSegmentOf(value: string): string {
   return value.slice(0, end)
 }
 
-/** Extract raw and decoded non-empty `#fragment` from a trimmed href BEFORE percent-decoding the path. */
-function extractFragment(trimmed: string): { rawFragment: string, fragment: string } | null | undefined {
+/** Extract decoded non-empty `#fragment` from a trimmed href BEFORE percent-decoding the path. */
+function extractFragment(trimmed: string): string | null | undefined {
   const hashIndex = trimmed.indexOf('#')
   if (hashIndex < 0)
     return undefined
-  const rawFragment = trimmed.slice(hashIndex + 1)
-  if (rawFragment.length === 0)
+  if (hashIndex === trimmed.length - 1)
     return undefined
   // Pass from `#` so `decodeFragment` strips only the single delimiter `#`
   // and preserves a leading `#` inside fragments like `a.md##nested` or `a.md##`.
   const fragment = decodeFragment(trimmed.slice(hashIndex))
-  if (!fragment || hasControlChar(fragment))
+  if (!fragment || hasAsciiControlChar(fragment))
     return null
-  return { rawFragment, fragment }
+  return fragment
 }
 
-/** Build the parsed link record, preserving an optional fragment and `:line` / `:line:col` / `:line-end` / `:line:col-endLine:endCol` suffix. */
+/** Build the parsed link record, preserving an optional fragment and valid `:line` / `:line:col` / `:line-end` / `:line:col-endLine:endCol` suffix. */
 function buildParsedLink(
   raw: string,
   path: string,
   fromFileUri: boolean,
-  extractedFragment: { rawFragment: string, fragment: string } | undefined,
+  fragment: string | undefined,
 ): ParsedLocalLink {
   const isTilde = !fromFileUri && (path === '~' || path.startsWith('~/') || path.startsWith('~\\'))
-  const lineMatch = LINE_SUFFIX_RE.exec(path)
-  const pathWithoutLineSuffix = lineMatch && lineMatch.index > 0
-    ? path.slice(0, lineMatch.index)
-    : undefined
-  const colonLineSuffix = pathWithoutLineSuffix !== undefined && lineMatch
-    ? lineMatch[0]
-    : undefined
-  const colonLineRange = colonLineSuffix !== undefined
-    ? parseColonLineSuffix(colonLineSuffix) ?? undefined
-    : undefined
+  const colonMatch = splitTrailingColonLineSuffix(path)
   return {
     raw,
     path,
-    ...(pathWithoutLineSuffix !== undefined
-      ? { pathWithoutLineSuffix }
+    ...(colonMatch !== null
+      ? {
+          pathWithoutLineSuffix: colonMatch.pathWithoutSuffix,
+          colonLineRange: colonMatch.range,
+          colonLineSuffix: colonMatch.suffix,
+        }
       : {}),
-    ...(extractedFragment !== undefined
-      ? { fragment: extractedFragment.fragment, rawFragment: extractedFragment.rawFragment }
-      : {}),
-    ...(colonLineRange !== undefined && colonLineSuffix !== undefined
-      ? { colonLineRange, colonLineSuffix }
+    ...(fragment !== undefined
+      ? { fragment }
       : {}),
     fromFileUri,
     isTilde,
@@ -162,7 +145,7 @@ function buildParsedLink(
  */
 export function parseLocalLinkHref(rawHref: string): ParsedLocalLink | null {
   const trimmed = rawHref.trim()
-  if (!trimmed || hasControlChar(trimmed))
+  if (!trimmed || hasAsciiControlChar(trimmed))
     return null
   if (trimmed.startsWith('#') || trimmed.startsWith('?'))
     return null
@@ -203,7 +186,7 @@ export function parseLocalLinkHref(rawHref: string): ParsedLocalLink | null {
     if (!rawPathname || DOUBLE_SLASH_START_RE.test(rawPathname))
       return null
     let decoded = safeDecodeURIComponent(rawPathname)
-    if (!decoded || hasControlChar(decoded) || DOUBLE_SLASH_START_RE.test(decoded))
+    if (!decoded || hasAsciiControlChar(decoded) || DOUBLE_SLASH_START_RE.test(decoded))
       return null
     if (FILE_URI_DRIVE_RELATIVE_RE.test(decoded))
       return null
@@ -216,7 +199,7 @@ export function parseLocalLinkHref(rawHref: string): ParsedLocalLink | null {
   if (!stripped)
     return null
   const decoded = safeDecodeURIComponent(stripped)
-  if (!decoded || hasControlChar(decoded) || DOUBLE_SLASH_START_RE.test(decoded))
+  if (!decoded || hasAsciiControlChar(decoded) || DOUBLE_SLASH_START_RE.test(decoded))
     return null
   if (FILE_SCHEME_RE.test(decoded))
     return null
@@ -236,8 +219,8 @@ export function parseLocalLinkHref(rawHref: string): ParsedLocalLink | null {
       if (firstSegment.length < decoded.length)
         return null
       const prefix = firstSegment.slice(0, colonIndex)
-      const remainder = firstSegment.slice(colonIndex + 1)
-      if (!prefix.includes('.') || !FIRST_SEGMENT_LINE_RE.test(remainder))
+      const suffix = firstSegment.slice(colonIndex)
+      if (!prefix.includes('.') || parseColonLineSuffix(suffix) === null)
         return null
     }
   }

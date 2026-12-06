@@ -680,11 +680,6 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     return true
   }
 
-  interface PayloadOpenIntent {
-    artifactViewMode?: ArtifactViewMode | undefined
-    fileTarget?: FileNavigationTarget | undefined
-    forceWorkingMode?: boolean | undefined
-  }
   interface PendingPayloadAttempt {
     committedTabId?: string | undefined
     committedIsCurrent?: (() => boolean) | undefined
@@ -692,35 +687,36 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   }
 
   let fileNavNonce = 0
-  const payloadOpenIntents = new Map<string, PayloadOpenIntent>()
+  const payloadOpenPatches = new Map<string, Partial<TabMetadata>>()
   const pendingPayloadOpens = new Map<string, { attempt: PendingPayloadAttempt, completion: Promise<boolean> }>()
 
-  const applyPayloadIntent = (tabId: string, intent: PayloadOpenIntent | undefined) => {
-    if (!intent)
-      return
-    const patch: Partial<TabMetadata> = {}
-    if (intent.artifactViewMode !== undefined)
-      patch.artifactViewMode = intent.artifactViewMode
-    if (intent.fileTarget !== undefined)
-      patch.fileTarget = intent.fileTarget
-    if (intent.forceWorkingMode)
-      patch.fileViewMode = 'working'
-    if (Object.keys(patch).length > 0)
+  const fileTargetMetadataPatch = (
+    target: FileNavigationTarget,
+    currentViewMode?: FileTab['fileViewMode'],
+  ): Partial<TabMetadata> => ({
+    fileTarget: target,
+    ...(currentViewMode && currentViewMode !== 'working'
+      ? { fileViewMode: 'working' }
+      : {}),
+  })
+
+  const applyPayloadPatch = (tabId: string, patch: Partial<TabMetadata> | undefined) => {
+    if (patch && Object.keys(patch).length > 0)
       opts.metadata.patch(tabId, patch)
   }
 
   // Repeated pending clicks share one attempt. Unknown results remain retryable
   // in the AppShell coordinator with the original request and placement, while
-  // `payloadOpenIntents` keeps the newest client-local target across retries and
+  // `payloadOpenPatches` keeps the newest client-local metadata across retries and
   // post-`onCommitted` / pre-`completion` duplicates without mutating
-  // `PreparedTabCreation`.
+  // `PreparedTabCreation`. A brand-new open when nothing is pending replaces any
+  // retained entry so a stale target never leaks into a later targetless open.
   const persistPayloadTab = (open: {
     key: string
     workerId: string
     payload: ReturnType<typeof fileTabPayload>
     label: string
-    artifactViewMode?: ArtifactViewMode | undefined
-    fileTarget?: FileNavigationTarget | undefined
+    metadataPatch?: Partial<TabMetadata> | undefined
     initialViewMode?: FileTab['fileViewMode'] | undefined
     fileOpenSource?: FileOpenSource
     presentation?: MessageInitShape<typeof TabPresentationSchema>
@@ -733,24 +729,28 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       open.payload.kind?.case,
       open.key,
     ])
-    const intent = payloadOpenIntents.get(key) ?? {}
-    if (open.artifactViewMode !== undefined)
-      intent.artifactViewMode = open.artifactViewMode
-    if (open.fileTarget !== undefined) {
-      intent.fileTarget = open.fileTarget
-      if (open.initialViewMode && open.initialViewMode !== 'working')
-        intent.forceWorkingMode = true
-    }
-    payloadOpenIntents.set(key, intent)
 
     const pending = pendingPayloadOpens.get(key)
     if (pending) {
-      if (open.fileTarget !== undefined && pending.attempt.initialViewMode && pending.attempt.initialViewMode !== 'working')
-        intent.forceWorkingMode = true
-      if (pending.attempt.committedTabId && pending.attempt.committedIsCurrent?.())
-        applyPayloadIntent(pending.attempt.committedTabId, intent)
+      if (open.metadataPatch && Object.keys(open.metadataPatch).length > 0) {
+        const merged: Partial<TabMetadata> = {
+          ...payloadOpenPatches.get(key),
+          ...open.metadataPatch,
+        }
+        if (open.metadataPatch.fileTarget !== undefined && pending.attempt.initialViewMode && pending.attempt.initialViewMode !== 'working')
+          merged.fileViewMode = 'working'
+        payloadOpenPatches.set(key, merged)
+        if (pending.attempt.committedTabId && pending.attempt.committedIsCurrent?.())
+          applyPayloadPatch(pending.attempt.committedTabId, merged)
+      }
       return pending.completion
     }
+
+    if (open.metadataPatch && Object.keys(open.metadataPatch).length > 0)
+      payloadOpenPatches.set(key, { ...open.metadataPatch })
+    else
+      payloadOpenPatches.delete(key)
+
     const attempt: PendingPayloadAttempt = { initialViewMode: open.initialViewMode }
     const completion = opts.creation.registerPayload({
       workspaceId,
@@ -768,20 +768,20 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         : { presentation: open.presentation }),
       onError: (error) => {
         if (isDefinitiveTabCreationError(error))
-          payloadOpenIntents.delete(key)
+          payloadOpenPatches.delete(key)
         showWarnToast(open.label, error)
       },
       onCommitted: (publication, isCurrent) => {
         if (isCurrent() && publication.tab?.tabId) {
           attempt.committedTabId = publication.tab.tabId
           attempt.committedIsCurrent = isCurrent
-          applyPayloadIntent(publication.tab.tabId, payloadOpenIntents.get(key))
+          applyPayloadPatch(publication.tab.tabId, payloadOpenPatches.get(key))
         }
       },
     })
       .then((ok) => {
         if (ok)
-          payloadOpenIntents.delete(key)
+          payloadOpenPatches.delete(key)
         return ok
       })
       .finally(() => pendingPayloadOpens.delete(key))
@@ -818,7 +818,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       workerId: at.workerId,
       payload: artifactTabPayload(address),
       label: 'Cannot open the artifact',
-      artifactViewMode: mode,
+      ...(mode === undefined
+        ? {}
+        : {
+            metadataPatch: { artifactViewMode: mode },
+          }),
       origin: at,
     })
   }
@@ -856,14 +860,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         // canonical tab and focuses its tile.
         if (existingTab.tileId)
           focusTile(layoutStore, floatingWindowStore, existingTab.tileId, existingTab.workspaceId)
-        if (nextTarget !== undefined) {
-          opts.metadata.patch(existingTab.id, {
-            fileTarget: nextTarget,
-            ...(existingTab.fileViewMode && existingTab.fileViewMode !== 'working'
-              ? { fileViewMode: 'working' }
-              : {}),
-          })
-        }
+        if (nextTarget !== undefined)
+          opts.metadata.patch(existingTab.id, fileTargetMetadataPatch(nextTarget, existingTab.fileViewMode))
       })
       return
     }
@@ -887,7 +885,9 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       label: 'Cannot open the file',
       ...(nextTarget === undefined
         ? {}
-        : { fileTarget: nextTarget }),
+        : {
+            metadataPatch: fileTargetMetadataPatch(nextTarget, fileViewMode),
+          }),
       initialViewMode: fileViewMode,
       ...(openSource === undefined
         ? {}

@@ -29,11 +29,11 @@ export const markdownContent = style({
 
 export const markdownHtmlSegment = style({})
 
-globalStyle(`${markdownHtmlSegment}:first-child > :first-child`, {
+globalStyle(`:not([data-markdown-document="unwrapped"]) > ${markdownHtmlSegment}:first-child > :first-child, [data-markdown-document="unwrapped"]:first-child > ${markdownHtmlSegment}:first-child > :first-child`, {
   marginTop: 0,
 })
 
-globalStyle(`${markdownHtmlSegment}:last-child > :last-child`, {
+globalStyle(`:not([data-markdown-document="unwrapped"]) > ${markdownHtmlSegment}:last-child > :last-child, [data-markdown-document="unwrapped"]:last-child > ${markdownHtmlSegment}:last-child > :last-child`, {
   marginBottom: 0,
 })
 
@@ -196,14 +196,14 @@ globalStyle(`.${BLOCKED_IMAGE_LABEL_CLASS}, .${LOCAL_IMAGE_FALLBACK_CLASS}`, {
 // MarkdownLocalLinkProvider (`data-local-links-active` on the body wrapper).
 // Outside any provider the attribute is absent and `[data-local-link]` stays
 // visually indistinguishable from ordinary text.
-globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]`, {
+globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}], [${FRAGMENT_LINK_ATTRIBUTE}][role="button"]`, {
   color: 'var(--primary)',
   textDecoration: 'underline',
   cursor: 'pointer',
   borderRadius: 'var(--radius-small)',
 })
 
-globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:hover`, {
+globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:hover, [${FRAGMENT_LINK_ATTRIBUTE}][role="button"]:hover`, {
   backgroundColor: 'color-mix(in srgb, var(--primary) 12%, transparent)',
 })
 
@@ -214,17 +214,6 @@ globalStyle(
     outlineOffset: '2px',
   },
 )
-
-globalStyle(`[${FRAGMENT_LINK_ATTRIBUTE}][role="button"]`, {
-  color: 'var(--primary)',
-  textDecoration: 'underline',
-  cursor: 'pointer',
-  borderRadius: 'var(--radius-small)',
-})
-
-globalStyle(`[${FRAGMENT_LINK_ATTRIBUTE}][role="button"]:hover`, {
-  backgroundColor: 'color-mix(in srgb, var(--primary) 12%, transparent)',
-})
 
 globalStyle(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`, {
   backgroundColor: 'color-mix(in srgb, var(--primary) 12%, transparent)',

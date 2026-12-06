@@ -985,7 +985,7 @@ describe('reviewable Markdown blocks', () => {
       ? rows.map(line => `> ${line}`).join('\n')
       : rows.join('\n')
     const text = `${table}\n\n[unused]: https://example.com/unused\n[ci]: https://example.com/build`
-    const document = renderPlainOrSource(text, true).document
+    const document = renderPlainOrSource(text, { artifactBlocks: true }).document
     if (document.kind !== 'rich')
       throw new Error('The reviewable table is missing.')
     const segment = document.segments.flatMap(segment => segment.kind === 'html'
@@ -1008,7 +1008,7 @@ describe('reviewable Markdown blocks', () => {
     ['csv', 'Name,Time', '\r'],
   ])('keeps valid %s data in a finalized fence', (kind, body, newline) => {
     const text = [`\`\`\`${kind}`, body, '```'].join(newline)
-    const document = renderPlainOrSource(text, true).document
+    const document = renderPlainOrSource(text, { artifactBlocks: true }).document
     expect(document).toMatchObject({
       kind: 'rich',
       segments: [
@@ -1023,7 +1023,7 @@ describe('reviewable Markdown blocks', () => {
   it('keeps exact UTF-8 offsets and creates independent slots for identical tables', () => {
     const table = '| Name | Time |\r\n| --- | --- |\r\n| A | 2 |'
     const text = `🙂\r\n\r\n${table}\r\n\r\n${table}`
-    const doc = renderPlainOrSource(text, true).document
+    const doc = renderPlainOrSource(text, { artifactBlocks: true }).document
     expect(doc.kind).toBe('rich')
     if (doc.kind !== 'rich')
       return
@@ -1059,7 +1059,7 @@ describe('reviewable Markdown blocks', () => {
       '>   | --- | --- |',
       '>   | Queue | **ready** |',
     ].join('\r\n')
-    const document = renderPlainOrSource(text, true).document
+    const document = renderPlainOrSource(text, { artifactBlocks: true }).document
     if (document.kind !== 'rich')
       throw new Error('The nested visual slots are missing.')
     const slots = document.segments.flatMap(segment => segment.kind === 'html'
@@ -1093,7 +1093,7 @@ describe('reviewable Markdown blocks', () => {
       '',
       'After the quote.',
     ].join('\n')
-    const document = renderPlainOrSource(source, true).document
+    const document = renderPlainOrSource(source, { artifactBlocks: true }).document
     expect(document.kind).toBe('html')
   })
 
@@ -1104,7 +1104,7 @@ describe('reviewable Markdown blocks', () => {
       `The table exceeds the ${MAX_ARTIFACT_MARKUP_BYTES}-byte limit.`,
     ],
   ])('explains why a completed delimited block cannot be saved', (source, diagnostic) => {
-    const document = renderPlainOrSource(`\`\`\`csv\n${source}\n\`\`\``, true).document
+    const document = renderPlainOrSource(`\`\`\`csv\n${source}\n\`\`\``, { artifactBlocks: true }).document
     expect(document.kind).toBe('html')
     if (document.kind === 'html')
       expect(document.html.includes(diagnostic)).toBe(true)
@@ -1120,7 +1120,7 @@ describe('reviewable Markdown blocks', () => {
       '```tsv',
       'name\tvalue',
     ].join('\n')
-    const doc = renderPlainOrSource(text, true).document
+    const doc = renderPlainOrSource(text, { artifactBlocks: true }).document
     expect(doc.kind).toBe('rich')
     if (doc.kind !== 'rich')
       return
@@ -1190,7 +1190,7 @@ describe('heading anchors and source lines', () => {
       '[^1]: Footnote body.',
     ].join('\n')
 
-    const withoutLines = renderPlainOrSource(md, false, false).document
+    const withoutLines = renderPlainOrSource(md, { artifactBlocks: false, sourceLines: false }).document
     expect(withoutLines.anchors).toBeUndefined()
     expect(withoutLines.kind).toBe('rich')
     if (withoutLines.kind === 'rich') {
@@ -1202,7 +1202,7 @@ describe('heading anchors and source lines', () => {
       }
     }
 
-    const withLines = renderPlainOrSource(md, false, true).document
+    const withLines = renderPlainOrSource(md, { sourceLines: true }).document
     expect(withLines.anchors).toEqual({
       'top': 1,
       'user-content-fnref-1': 16,
@@ -1250,7 +1250,7 @@ describe('heading anchors and source lines', () => {
       '  ```',
     ].join('\n')
 
-    const artifactsNoLines = renderPlainOrSource(tableAndNestedMd, true, false).document
+    const artifactsNoLines = renderPlainOrSource(tableAndNestedMd, { artifactBlocks: true, sourceLines: false }).document
     expect(artifactsNoLines.kind).toBe('rich')
     if (artifactsNoLines.kind === 'rich') {
       const tableSeg = artifactsNoLines.segments.find(seg => seg.kind === 'table')
@@ -1265,7 +1265,7 @@ describe('heading anchors and source lines', () => {
       }
     }
 
-    const artifactsWithLines = renderPlainOrSource(tableAndNestedMd, true, true).document
+    const artifactsWithLines = renderPlainOrSource(tableAndNestedMd, { artifactBlocks: true, sourceLines: true }).document
     expect(artifactsWithLines.kind).toBe('rich')
     if (artifactsWithLines.kind === 'rich') {
       const tableSeg = artifactsWithLines.segments.find(seg => seg.kind === 'table')
@@ -1279,6 +1279,35 @@ describe('heading anchors and source lines', () => {
           new RegExp(`data-md-rich-slot="[^"]+"[^>]*${MARKDOWN_LINE_START_ATTRIBUTE}="7"[^>]*${MARKDOWN_LINE_END_ATTRIBUTE}="10"`),
         )
       }
+    }
+
+    // Blocked remote images with fragment-only src must unwrap to plain text rather than becoming fragment links.
+    const blockedFragImg = renderPlainOrSource('![diagram](#summary)').document
+    const blockedImgHtml = expectHtmlDoc(blockedFragImg)
+    expect(blockedImgHtml).not.toContain('data-fragment-link')
+    expect(blockedImgHtml).toContain('diagram')
+
+    // Headings named `Constructor` and `Prototype` are recorded in `doc.anchors` when `sourceLines` is enabled.
+    const ctorDoc = renderPlainOrSource('## Constructor\n\n## Prototype\n', { sourceLines: true }).document
+    expect(ctorDoc.anchors).toEqual({
+      constructor: 1,
+      prototype: 3,
+    })
+
+    // Nested closed 0-slide carousels omit source-line attributes on their mount placeholder.
+    const emptyNestedCarousel = [
+      '- outer item',
+      '',
+      '  ````carousel',
+      '  ````',
+    ].join('\n')
+    const emptyCarouselDoc = renderPlainOrSource(emptyNestedCarousel, { sourceLines: true }).document
+    expect(emptyCarouselDoc.kind).toBe('rich')
+    if (emptyCarouselDoc.kind === 'rich') {
+      const htmlSeg = emptyCarouselDoc.segments.find(seg => seg.kind === 'html')
+      expect(htmlSeg?.kind).toBe('html')
+      if (htmlSeg?.kind === 'html')
+        expect(htmlSeg.html).not.toMatch(new RegExp(`data-md-rich-slot="[^"]+"[^>]*${MARKDOWN_LINE_START_ATTRIBUTE}`))
     }
   })
 })

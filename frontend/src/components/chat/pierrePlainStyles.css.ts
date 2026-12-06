@@ -72,7 +72,7 @@ export const plainCodeGutterCellRule: StyleRule = {
       backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
       boxShadow: 'inset 3px 0 0 var(--primary)',
     },
-    '&[data-selectable-gutter]': {
+    '[data-selectable-gutter] &:not([data-elision-row])': {
       cursor: 'pointer',
     },
   },

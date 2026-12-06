@@ -285,14 +285,18 @@ describe('ArtifactHtmlPreview', () => {
       summary.getBoundingClientRect = () => new DOMRect(0, 420, 300, 30)
       scroller.scrollTop = 0
 
-      expect(latestHandle!.scrollToId('summary', 48)).toBe(true)
-      expect(scroller.scrollTop).toBe(372)
-      expect(latestHandle!.scrollToId('missing', 48)).toBe(false)
+      expect(latestHandle?.status).toBe('ready')
+      if (latestHandle?.status === 'ready') {
+        expect(latestHandle.scrollToId('summary', 48)).toBe(true)
+        expect(scroller.scrollTop).toBe(372)
+        expect(latestHandle.scrollToId('missing', 48)).toBe(false)
+        // Already-decoded fragments starting with `#` or `%XX` must not be double-stripped or double-decoded.
+        expect(latestHandle.scrollToId('#summary', 48)).toBe(false)
+      }
 
       // Hiding resets the handle back to loading.
       setVisible(false)
       expect(latestHandle?.status).toBe('loading')
-      expect(latestHandle!.scrollToId('summary')).toBe(false)
 
       // Re-showing with oversize bytes emits failed.
       setBytes(new Uint8Array(MAX_ARTIFACT_MARKUP_BYTES + 1))

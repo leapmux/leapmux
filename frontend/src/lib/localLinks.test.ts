@@ -75,7 +75,6 @@ describe('parseLocalLinkHref', () => {
       raw: 'docs/my%20file.md?raw=1#L10',
       path: 'docs/my file.md',
       fragment: 'L10',
-      rawFragment: 'L10',
       fromFileUri: false,
       isTilde: false,
     })
@@ -83,7 +82,6 @@ describe('parseLocalLinkHref', () => {
       raw: 'a.md#foo%20bar',
       path: 'a.md',
       fragment: 'foo bar',
-      rawFragment: 'foo%20bar',
       fromFileUri: false,
       isTilde: false,
     })
@@ -107,7 +105,6 @@ describe('parseLocalLinkHref', () => {
       raw: 'file:///tmp/my%20doc.md?v=1#top',
       path: '/tmp/my doc.md',
       fragment: 'top',
-      rawFragment: 'top',
       fromFileUri: true,
       isTilde: false,
     })
@@ -117,7 +114,6 @@ describe('parseLocalLinkHref', () => {
       raw: 'a.md##nested',
       path: 'a.md',
       fragment: '#nested',
-      rawFragment: '#nested',
       fromFileUri: false,
       isTilde: false,
     })
@@ -125,13 +121,19 @@ describe('parseLocalLinkHref', () => {
       raw: 'a.md##',
       path: 'a.md',
       fragment: '#',
-      rawFragment: '#',
       fromFileUri: false,
       isTilde: false,
     })
   })
 
-  it('extracts pathWithoutLineSuffix, colonLineSuffix, and colonLineRange for colon suffixes', () => {
+  it('extracts pathWithoutLineSuffix, colonLineSuffix, and colonLineRange for valid colon suffixes only', () => {
+    expect(parseLocalLinkHref('app.ts:0')).toBeNull()
+    expect(parseLocalLinkHref('dir/app.ts:0')).toEqual({
+      raw: 'dir/app.ts:0',
+      path: 'dir/app.ts:0',
+      fromFileUri: false,
+      isTilde: false,
+    })
     expect(parseLocalLinkHref('app.ts:42')).toEqual({
       raw: 'app.ts:42',
       path: 'app.ts:42',

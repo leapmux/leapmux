@@ -32,7 +32,7 @@ import { isLocalLinkHref, LOCAL_LINK_ATTRIBUTE } from './localLinks'
 import { createMarkdownParser } from './markdownParse'
 import { CAROUSEL_MAX_DEPTH, plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from './markdownSegments'
 import { markdownSourceFallbackHtml } from './markdownSourceFallback'
-import { rehypeBlockRemoteImages } from './rehypeBlockRemoteImages'
+import { BLOCKED_IMAGE_LABEL_CLASS, rehypeBlockRemoteImages } from './rehypeBlockRemoteImages'
 import { isCodeFenceClosed, splitCarouselSlides } from './remarkCarousel'
 import { mergeLineTokens, toCachedTokens } from './tokenLines'
 import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
@@ -76,7 +76,24 @@ const SOURCE_LINE_BLOCK_TAGS = new Set([
   'tr',
   'hr',
 ])
-const FORBIDDEN_ANCHOR_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const SOURCE_LINE_LEAF_BLOCK_TAGS = new Set([
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'p',
+  'pre',
+  'hr',
+])
+
+function isBlockedRemoteImageLabel(node: Element): boolean {
+  const className: unknown = node.properties?.className
+  if (Array.isArray(className))
+    return className.includes(BLOCKED_IMAGE_LABEL_CLASS)
+  return typeof className === 'string' && className.split(/\s+/).includes(BLOCKED_IMAGE_LABEL_CLASS)
+}
 
 type RichSlotRecord
   = | { kind: 'mermaid', source: string, open: boolean, artifact?: MarkdownArtifactCandidate, lineStart?: number, lineEnd?: number }
@@ -374,7 +391,9 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
           ...(artifact === undefined
             ? {}
             : { artifact }),
-          ...lineRangeFor(node),
+          ...(!open && slides.length === 0
+            ? {}
+            : lineRangeFor(node)),
         })
         parent.children[index] = createRichSlotWrapper(slotId, state.token, [])
         return [SKIP, index + 1]
@@ -558,17 +577,19 @@ function rehypeHeadingAnchors() {
     const recordAnchors = data.sourceLines === true && (data.carouselDepth ?? 0) === 0
 
     const recordAnchor = (key: string, node: Element) => {
-      if (!recordAnchors || FORBIDDEN_ANCHOR_KEYS.has(key))
+      if (!recordAnchors || key === '__proto__')
         return
       const line = node.position?.start.line
       if (line === undefined || line < 1)
         return
-      data.anchors ??= {}
+      data.anchors ??= Object.create(null) as Record<string, number>
       if (!Object.hasOwn(data.anchors, key))
         data.anchors[key] = line
     }
 
     visit(tree, 'element', (node, _index, parent) => {
+      if (isHighlightedPre(node))
+        return SKIP
       const describedBy = node.properties?.ariaDescribedBy
       if (Array.isArray(describedBy)) {
         const filtered = describedBy.filter(item => item !== 'footnote-label')
@@ -589,7 +610,7 @@ function rehypeHeadingAnchors() {
         && parent.properties?.dataFootnotes !== undefined
       ) {
         delete node.properties.id
-        return
+        return undefined
       }
 
       if (HEADING_TAGS.has(node.tagName)) {
@@ -601,7 +622,7 @@ function rehypeHeadingAnchors() {
           node.properties[MARKDOWN_ANCHOR_ATTRIBUTE] = slug
           recordAnchor(slug, node)
         }
-        return
+        return undefined
       }
 
       const id = node.properties?.id
@@ -610,6 +631,7 @@ function rehypeHeadingAnchors() {
         delete node.properties.id
         recordAnchor(id, node)
       }
+      return undefined
     })
   }
 }
@@ -634,7 +656,9 @@ function rehypeSourceLines() {
         node.properties[MARKDOWN_LINE_START_ATTRIBUTE] = String(startLine)
         node.properties[MARKDOWN_LINE_END_ATTRIBUTE] = String(endLine)
       }
-      return undefined
+      return SOURCE_LINE_LEAF_BLOCK_TAGS.has(node.tagName)
+        ? SKIP
+        : undefined
     })
   }
 }
@@ -652,6 +676,8 @@ function rehypeSourceLines() {
 function rehypeMarkdownLinks() {
   return (tree: Root) => {
     visit(tree, 'element', (node, index, parent) => {
+      if (isHighlightedPre(node))
+        return SKIP
       if (node.tagName !== 'a')
         return undefined
       const href = node.properties?.href
@@ -677,7 +703,7 @@ function rehypeMarkdownLinks() {
         }
         return undefined
       }
-      if (typeof href === 'string' && isFragmentOnlyHref(href)) {
+      if (typeof href === 'string' && !isBlockedRemoteImageLabel(node) && isFragmentOnlyHref(href)) {
         const existingAnchor = node.properties?.[MARKDOWN_ANCHOR_ATTRIBUTE]
         const hasFootnoteBackref = node.properties?.dataFootnoteBackref !== undefined
         node.tagName = 'span'
@@ -940,6 +966,12 @@ export function createMarkdownProcessor(themes: { light: Theme, dark: Theme }) {
  */
 export const plainMarkdownProcessor = buildMarkdownProcessor()
 
+/** Optional feature flags controlling Markdown rendering. */
+export interface MarkdownRenderOptions {
+  artifactBlocks?: boolean | undefined
+  sourceLines?: boolean | undefined
+}
+
 /**
  * The rendered document of one body. `parsed` is false when the parser failed
  * and the document shows the escaped source (see markdownSourceFallbackHtml).
@@ -958,7 +990,9 @@ export interface MarkdownRenderOutput {
  * on one line in V8) overflows the stack in every processor alike. Retrying with
  * another processor cannot help, so the body shows as its source instead.
  */
-function processorInput(text: string, artifactBlocks: boolean, sourceLines: boolean): string | { value: string, data: Record<string, unknown> } {
+function processorInput(text: string, options?: MarkdownRenderOptions): string | { value: string, data: Record<string, unknown> } {
+  const artifactBlocks = options?.artifactBlocks === true
+  const sourceLines = options?.sourceLines === true
   if (!artifactBlocks && !sourceLines)
     return text
   return {
@@ -974,10 +1008,10 @@ function processorInput(text: string, artifactBlocks: boolean, sourceLines: bool
   }
 }
 
-export function renderPlainOrSource(text: string, artifactBlocks = false, sourceLines = false): MarkdownRenderOutput {
+export function renderPlainOrSource(text: string, options?: MarkdownRenderOptions): MarkdownRenderOutput {
   try {
     return {
-      document: documentFromFile(plainMarkdownProcessor.processSync(processorInput(text, artifactBlocks, sourceLines))),
+      document: documentFromFile(plainMarkdownProcessor.processSync(processorInput(text, options))),
       parsed: true,
     }
   }
@@ -1022,12 +1056,11 @@ function isStackOverflow(error: unknown): boolean {
 export function renderWithPlainFallback(
   processor: ReturnType<typeof createMarkdownProcessor>,
   text: string,
-  artifactBlocks = false,
-  sourceLines = false,
+  options?: MarkdownRenderOptions,
 ): MarkdownRenderOutput {
   try {
     return {
-      document: documentFromFile(processor.processSync(processorInput(text, artifactBlocks, sourceLines))),
+      document: documentFromFile(processor.processSync(processorInput(text, options))),
       parsed: true,
     }
   }
@@ -1040,6 +1073,6 @@ export function renderWithPlainFallback(
       return sourceAfterParseFailure(text, error)
     if (import.meta.env.DEV)
       console.warn('[markdownProcessor] highlighted render failed; falling back to plain:', error)
-    return renderPlainOrSource(text, artifactBlocks, sourceLines)
+    return renderPlainOrSource(text, options)
   }
 }

@@ -597,18 +597,26 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
       ? {}
       : { [key]: value } as { [P in K]?: V })
 
+    const onNavigationConsumed = vi.fn((nonce: number) => {
+      if (metadata.get('tab-a')?.fileTarget?.nonce === nonce)
+        metadata.patch('tab-a', { fileTarget: null })
+    })
+
     const view = render(() => (
       <FileViewer
         workerId="w1"
         filePath="/repo/a.md"
         visible={visible()}
-        {...optionalProp('navigationTarget', metadata.get('tab-a')?.fileTarget)}
+        {...optionalProp('navigationTarget', metadata.get('tab-a')?.fileTarget ?? undefined)}
+        onNavigationConsumed={onNavigationConsumed}
       />
     ))
     await settleWorkerReplies()
     await waitFor(() => {
       expect(view.container.querySelector(`h2[data-md-anchor="foo"][${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).not.toBeNull()
+      expect(onNavigationConsumed).toHaveBeenCalledWith(1)
     })
+    expect(metadata.get('tab-a')?.fileTarget).toBeNull()
 
     // Hide tab, then re-show and patch fileTarget to `#bar` nonce 2 in one batch.
     setVisible(false)
@@ -619,7 +627,9 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
 
     await waitFor(() => {
       expect(view.container.querySelector(`h2[data-md-anchor="bar"][${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).not.toBeNull()
+      expect(onNavigationConsumed).toHaveBeenCalledWith(2)
     })
+    expect(metadata.get('tab-a')?.fileTarget).toBeNull()
     view.unmount()
   })
 })

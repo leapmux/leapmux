@@ -238,14 +238,15 @@ describe('markdownSegments', () => {
     }
     expect(isValidRenderedMarkdown(validRich, 1_000)).toBe(true)
 
+    expect(isValidRenderedMarkdown({
+      kind: 'html',
+      html: '<p>x</p>',
+      anchors: { constructor: 1, prototype: 2 },
+    }, 1_000)).toBe(true)
+
     const protoAnchors = JSON.parse('{"kind":"html","html":"<p>x</p>","anchors":{"__proto__":1}}')
     const invalidCases: unknown[] = [
       protoAnchors,
-      {
-        kind: 'html',
-        html: '<p>x</p>',
-        anchors: { constructor: 1 },
-      },
       {
         kind: 'html',
         html: '<p>x</p>',

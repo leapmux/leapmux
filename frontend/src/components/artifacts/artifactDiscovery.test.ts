@@ -19,7 +19,7 @@ vi.mock('@bufbuild/protobuf', { spy: true })
 vi.mock('~/lib/renderMarkdown', async () => {
   const { renderPlainOrSource } = await import('~/lib/markdownProcessor')
   return {
-    requestMarkdownDocument: (text: string, _urgent: () => boolean, artifacts: boolean) => renderPlainOrSource(text, artifacts).document,
+    requestMarkdownDocument: (text: string, _urgent: () => boolean, options?: { artifactBlocks?: boolean, sourceLines?: boolean }) => renderPlainOrSource(text, options).document,
   }
 })
 

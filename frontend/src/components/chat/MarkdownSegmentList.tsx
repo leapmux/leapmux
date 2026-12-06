@@ -78,15 +78,7 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
 
   const withTopLevelSourceLines = (seg: () => MarkdownRichSlot, renderBody: () => JSX.Element): JSX.Element => (
     <Show
-      when={
-        seg().lineStart !== undefined
-        && seg().lineEnd !== undefined
-        && !(
-          seg().kind === 'carousel'
-          && !(seg() as MarkdownCarouselSegment).open
-          && (seg() as MarkdownCarouselSegment).slides.length === 0
-        )
-      }
+      when={seg().lineStart !== undefined && seg().lineEnd !== undefined}
       fallback={renderBody()}
     >
       <div

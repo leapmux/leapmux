@@ -109,7 +109,7 @@ const test = base.extend({
   },
 })
 
-test.describe('Markdown fragment links, anchor navigation, and line selection', () => {
+test.describe('markdown fragment links, anchor navigation, and line selection', () => {
   test('renders fragment links with hash icon and tooltips, jumps to in-document anchors, and preserves fragments in hover tooltips', async ({ page, authenticatedWorkspace, modelScript }) => {
     const workingDir = authenticatedWorkspace.workingDir!
     await sendScriptedMarkdownTurn(page, modelScript, {

@@ -5,7 +5,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
 import { MarkdownFileView } from '~/components/fileviewer/MarkdownFileView'
-import { TextFileView } from '~/components/fileviewer/TextFileView'
+import { splitNumberedLines, TextFileView } from '~/components/fileviewer/TextFileView'
 import {
   MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
   MARKDOWN_LINE_SELECTED_ATTRIBUTE,
@@ -209,37 +209,49 @@ describe('MarkdownFileView', () => {
       expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
     })
 
-    // Escape in render mode is ignored while an input has focus or a dialog is open, then clears once unblocked.
+    // Escape in render mode is ignored while an input has focus or an open dialog exists, then clears once unblocked.
     const input = document.createElement('input')
     document.body.appendChild(input)
-    input.focus()
-    fireEvent.keyDown(input, { key: 'Escape' })
-    expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
-    input.remove()
+    try {
+      input.focus()
+      fireEvent.keyDown(input, { key: 'Escape' })
+      expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
+    }
+    finally {
+      input.remove()
+    }
 
     const dialog = document.createElement('div')
     dialog.setAttribute('role', 'dialog')
     document.body.appendChild(dialog)
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
-    dialog.remove()
+    try {
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
+    }
+    finally {
+      dialog.remove()
+    }
 
     const nativeDialog = document.createElement('dialog')
     nativeDialog.setAttribute('open', '')
-    document.body.appendChild(nativeDialog)
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
-    nativeDialog.removeAttribute('open')
-
-    // Always-mounted closed dialogs (like mobile TabSheet with aria-hidden="true" or closed <dialog>) must not block Escape.
     const hiddenSheet = document.createElement('div')
     hiddenSheet.setAttribute('role', 'dialog')
     hiddenSheet.setAttribute('aria-hidden', 'true')
+    document.body.appendChild(nativeDialog)
     document.body.appendChild(hiddenSheet)
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(0)
-    hiddenSheet.remove()
-    nativeDialog.remove()
+    try {
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(1)
+      nativeDialog.removeAttribute('open')
+
+      // Always-mounted closed dialogs (like mobile TabSheet with aria-hidden="true" or closed <dialog>) must not block Escape.
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(0)
+    }
+    finally {
+      hiddenSheet.remove()
+      nativeDialog.remove()
+    }
 
     // Escape in source mode clears selection.
     setMode('source')
@@ -299,7 +311,8 @@ describe('MarkdownFileView', () => {
     ))
     await settleWorkerReplies()
     await waitFor(() => {
-      expect(view.container.querySelectorAll('[data-gutter][data-selectable-gutter]').length).toBeGreaterThan(0)
+      expect(view.container.querySelector('[data-plain-read-grid][data-selectable-gutter]')).not.toBeNull()
+      expect(view.container.querySelectorAll('[data-gutter]').length).toBeGreaterThan(0)
     })
 
     // Manual gutter click on line 3 opens the quote popover.
@@ -378,5 +391,97 @@ describe('MarkdownFileView', () => {
       cancelSpy.mockRestore()
     }
     view.unmount()
+    expect(splitNumberedLines('alpha\r\nbeta\r\n')).toEqual([
+      { num: 1, text: 'alpha' },
+      { num: 2, text: 'beta' },
+    ])
+  })
+
+  it('syncs Source pane on in-document split-mode anchor clicks, lets local #L clicks run when external target is retained, and resolves pure lineRange in source mode without worker render', async () => {
+    const requests = recordWorkerRequests('lib/markdownWorker.ts')
+    const encoder = new TextEncoder()
+    const docText = [
+      '# Top',
+      '',
+      'See [Details](#details) or [line five](#L5).',
+      '',
+      'Line five body.',
+      '',
+      '## Details',
+      '',
+      'Detail paragraph.',
+    ].join('\n')
+    const content = encoder.encode(docText)
+
+    // 1. Opening in source mode with pure lineRange resolves immediately without dispatching a Markdown worker job.
+    const sourceOnly = render(() => (
+      <MarkdownFileView
+        content={content}
+        filePath="SOURCE.md"
+        totalSize={content.length}
+        mode="source"
+        navigationTarget={{
+          lineRange: { startLine: 5, endLine: 5 },
+          nonce: 1,
+        }}
+      />
+    ))
+    await waitFor(() => {
+      expect(queryComposed(sourceOnly.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('5')
+    })
+    expect(requests).toHaveLength(0)
+    sourceOnly.unmount()
+
+    // 2. In split mode with a retained (un-cleared) external target, in-document `#details` syncs Source pane
+    //    and in-document `#L5` still resolves after the external target was consumed.
+    const retainedView = render(() => (
+      <MarkdownFileView
+        content={content}
+        filePath="SPLIT.md"
+        totalSize={content.length}
+        mode="split"
+        navigationTarget={{ fragment: 'top', nonce: 10 }}
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(retainedView.container.querySelector(`h1[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('Top')
+    })
+
+    const detailsLink = retainedView.container.querySelector<HTMLElement>('[data-fragment-link="#details"]')!
+    fireEvent.click(detailsLink)
+    await waitFor(() => {
+      expect(retainedView.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('Details')
+      expect(queryComposed(retainedView.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('7')
+    })
+
+    const lineLink = retainedView.container.querySelector<HTMLElement>('[data-fragment-link="#L5"]')!
+    fireEvent.click(lineLink)
+    await waitFor(() => {
+      const selected = retainedView.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)
+      expect(selected).toHaveLength(1)
+      expect(selected[0]?.textContent).toBe('Line five body.')
+      expect(queryComposed(retainedView.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('5')
+    })
+    retainedView.unmount()
+
+    // 3. An external target carrying a negative nonce is still treated as external and invokes onNavigationConsumed.
+    const onConsumedNegative = vi.fn()
+    const negativeExternal = render(() => (
+      <MarkdownFileView
+        content={content}
+        filePath="NEG.md"
+        totalSize={content.length}
+        mode="render"
+        navigationTarget={{ fragment: 'details', nonce: -5 }}
+        onNavigationConsumed={onConsumedNegative}
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(onConsumedNegative).toHaveBeenCalledWith(-5)
+      expect(negativeExternal.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('Details')
+    })
+    negativeExternal.unmount()
   })
 })

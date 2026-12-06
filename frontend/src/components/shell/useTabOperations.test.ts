@@ -2726,4 +2726,27 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
       }
     })
   })
+
+  it('clears retained fileTarget when a subsequent targetless open follows a non-definitive transport error', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { ops, view, metadata } = setup()
+        mockRegisterTabPayload.mockRejectedValueOnce(new ChannelError('transport', 'temporary drop'))
+
+        ops.handleFileOpen('/repo/plain-after-fail.md', undefined, undefined, { fragment: 'stale' })
+        await settle()
+        expect(view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)).toHaveLength(0)
+
+        ops.handleFileOpen('/repo/plain-after-fail.md')
+        await settle()
+
+        const files = view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)
+        expect(files).toHaveLength(1)
+        expect(metadata.get(files[0]!.id)?.fileTarget).toBeUndefined()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
 })

@@ -859,20 +859,30 @@ describe('selection quote popover', () => {
         // Quiet navigation (`undefined`): popover stays closed.
         expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
 
-        // Manual gutter selection opens popover without triggering textSelectionActive.
+        // Manual gutter selection opens popover without triggering textSelectionActive or eagerly reading text.
+        const getText = vi.fn(() => 'const a = 1\nconst b = 2\nreturn a + b')
         setExcerpt({
           startLine: 10,
           endLine: 12,
-          text: 'const a = 1\nconst b = 2\nreturn a + b',
+          getText,
           language: 'ts',
           anchorRect: () => new DOMRect(20, 120, 300, 20),
           onClear,
         })
         expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
         expect(onSelectionActiveChange).not.toHaveBeenCalledWith(true)
+        expect(getText).not.toHaveBeenCalled()
+
+        // Pressing Tab while wrapper has focus moves keyboard focus into the popover in `'lines'` mode.
+        const codeBody = screen.getByTestId('code-body')
+        codeBody.tabIndex = 0
+        codeBody.focus()
+        fireEvent.keyDown(document, { key: 'Tab' })
+        expect(screen.getByTestId('quote-selection-popover').contains(document.activeElement)).toBe(true)
 
         // Quote formats identically to drag-selection and clears selection.
         fireEvent.click(screen.getByTestId('quote-selection-button'))
+        expect(getText).toHaveBeenCalledTimes(1)
         expect(onInsert).toHaveBeenCalledWith(
           'From @sample.ts (Line 10-12):\n\n> ```ts\n> const a = 1\n> const b = 2\n> return a + b\n> ```\n\n',
         )
@@ -884,7 +894,7 @@ describe('selection quote popover', () => {
         setExcerpt({
           startLine: 10,
           endLine: 12,
-          text: 'const a = 1\nconst b = 2\nreturn a + b',
+          getText: () => 'const a = 1\nconst b = 2\nreturn a + b',
           language: 'ts',
           anchorRect: () => new DOMRect(20, 120, 300, 20),
           onClear,
@@ -947,13 +957,16 @@ describe('selection quote popover', () => {
           '<pre><code data-code><div data-gutter><div data-column-number="10">10</div></div><div data-content><div data-line>a</div></div></code></pre>',
         )
         const shadowGutter = shadow.querySelector('[data-column-number="10"]') as HTMLElement
+        const preserveGutter = (path: readonly EventTarget[]) =>
+          path.some(node => node instanceof Element && node.closest('[data-gutter], [data-column-number]') !== null)
 
         setExcerpt({
           startLine: 10,
           endLine: 10,
-          text: 'a',
+          getText: () => 'a',
           language: 'ts',
           anchorRect: () => currentRect,
+          preserveOnMouseDown: preserveGutter,
           onClear,
         })
         const popover = screen.getByTestId('quote-selection-popover')
@@ -1002,9 +1015,10 @@ describe('selection quote popover', () => {
         setExcerpt({
           startLine: 10,
           endLine: 10,
-          text: 'a',
+          getText: () => 'a',
           language: 'ts',
           anchorRect: () => currentRect,
+          preserveOnMouseDown: preserveGutter,
           onClear,
         })
         expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
@@ -1012,17 +1026,29 @@ describe('selection quote popover', () => {
         expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
         expect(onClear).toHaveBeenCalledTimes(2)
 
-        // Re-open, then Escape dismisses and calls onClear.
+        // Re-open, verify open native dialog blocks Escape from clearing `'lines'`, then Escape clears once dialog closes.
         setExcerpt(undefined)
         setExcerpt({
           startLine: 10,
           endLine: 10,
-          text: 'a',
+          getText: () => 'a',
           language: 'ts',
           anchorRect: () => currentRect,
+          preserveOnMouseDown: preserveGutter,
           onClear,
         })
         expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+        const modal = document.createElement('dialog')
+        modal.setAttribute('open', '')
+        document.body.appendChild(modal)
+        try {
+          fireEvent.keyDown(document, { key: 'Escape' })
+          expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+          expect(onClear).toHaveBeenCalledTimes(2)
+        }
+        finally {
+          modal.remove()
+        }
         fireEvent.keyDown(document, { key: 'Escape' })
         expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
         expect(onClear).toHaveBeenCalledTimes(3)
@@ -1032,9 +1058,10 @@ describe('selection quote popover', () => {
         setExcerpt({
           startLine: 10,
           endLine: 10,
-          text: 'a',
+          getText: () => 'a',
           language: 'ts',
           anchorRect: () => currentRect,
+          preserveOnMouseDown: preserveGutter,
           onClear,
         })
         expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()

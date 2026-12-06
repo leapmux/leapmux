@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  clearMarkdownDocumentAttribute,
   createHeadingSlugger,
   decodeFragment,
   escapeCssSelector,
@@ -8,12 +9,14 @@ import {
   findSourceLineBlocks,
   isFragmentOnlyHref,
   MARKDOWN_ANCHOR_ATTRIBUTE,
+  MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
   MARKDOWN_DOCUMENT_ATTRIBUTE,
   MARKDOWN_LINE_END_ATTRIBUTE,
   MARKDOWN_LINE_START_ATTRIBUTE,
   markdownAnchorLookupKeys,
   parseColonLineSuffix,
   parseLineFragment,
+  resolveNavigationLineRange,
   scrollElementIntoViewWithClearance,
 } from './linkFragments'
 
@@ -57,7 +60,6 @@ describe('decodeFragment', () => {
 describe('parseLineFragment', () => {
   it.each([
     ['L123', 123, 123],
-    ['#L123', 123, 123],
     ['l123', 123, 123],
     ['L123-125', 123, 125],
     ['L123-L125', 123, 125],
@@ -81,13 +83,16 @@ describe('parseLineFragment', () => {
     ['123', 123, 123],
     ['123-125', 123, 125],
     ['L125-L123', 123, 125],
-  ])('parses unambiguous line fragment %j', (input, startLine, endLine) => {
+  ])('parses decoded unambiguous line fragment %j', (input, startLine, endLine) => {
     expect(parseLineFragment(input)).toEqual({ startLine, endLine })
+    expect(resolveNavigationLineRange({ fragment: input })).toEqual({ startLine, endLine })
   })
 
   it.each([
     '',
     '#',
+    '#L123',
+    '#10-20',
     'L0',
     '0',
     'L-5',
@@ -101,7 +106,7 @@ describe('parseLineFragment', () => {
     'L123-0',
     'L123-L0',
     'overview',
-  ])('rejects invalid or ambiguous fragment %j', (input) => {
+  ])('rejects invalid, ambiguous, or literal-hash fragment %j', (input) => {
     expect(parseLineFragment(input)).toBeNull()
   })
 })
@@ -141,17 +146,27 @@ describe('createHeadingSlugger', () => {
 })
 
 describe('markdownAnchorLookupKeys', () => {
-  it('orders exact, lowercased, user-content prefixed, and slugged keys without duplicates', () => {
-    expect(markdownAnchorLookupKeys('#My%20Heading')).toEqual([
+  it('orders exact, lowercased, user-content prefixed, and slugged keys without double-decoding', () => {
+    expect(markdownAnchorLookupKeys('My Heading')).toEqual([
       'My Heading',
       'my heading',
       'user-content-my heading',
       'my-heading',
     ])
-    expect(markdownAnchorLookupKeys('#user-content-fn-1')).toEqual([
+    expect(markdownAnchorLookupKeys('user-content-fn-1')).toEqual([
       'user-content-fn-1',
     ])
-    expect(markdownAnchorLookupKeys('#')).toEqual([])
+    expect(markdownAnchorLookupKeys('a%20b')).toEqual([
+      'a%20b',
+      'user-content-a%20b',
+      'a20b',
+    ])
+    expect(markdownAnchorLookupKeys('#nested')).toEqual([
+      '#nested',
+      'user-content-#nested',
+      'nested',
+    ])
+    expect(markdownAnchorLookupKeys('')).toEqual([])
   })
 })
 
@@ -161,22 +176,27 @@ describe('findMarkdownAnchorElement', () => {
     root.setAttribute(MARKDOWN_DOCUMENT_ATTRIBUTE, '')
     root.innerHTML = `
       <div ${MARKDOWN_DOCUMENT_ATTRIBUTE}="">
-        <h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="sec">Slide Section</h2>
+        <h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="sec" ${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}="">Slide Section</h2>
       </div>
-      <h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="sec">Outer Section</h2>
+      <h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="sec" ${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}="">Outer Section</h2>
       <h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="l123">L123</h2>
       <h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="my-heading">My Heading</h2>
       <li ${MARKDOWN_ANCHOR_ATTRIBUTE}="user-content-fn-1">Footnote 1</li>
       <h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="a[b]">Bracketed</h2>
     `
 
-    expect(findMarkdownAnchorElement(root, '#sec')?.textContent).toBe('Outer Section')
-    expect(findMarkdownAnchorElement(root, '#L123')?.textContent).toBe('L123')
-    expect(findMarkdownAnchorElement(root, '#My%20Heading')?.textContent).toBe('My Heading')
-    expect(findMarkdownAnchorElement(root, '#user-content-fn-1')?.textContent).toBe('Footnote 1')
-    expect(findMarkdownAnchorElement(root, '#fn-1')?.textContent).toBe('Footnote 1')
-    expect(findMarkdownAnchorElement(root, '#a[b]')?.textContent).toBe('Bracketed')
-    expect(findMarkdownAnchorElement(root, '#missing')).toBeNull()
+    expect(findMarkdownAnchorElement(root, 'sec')?.textContent).toBe('Outer Section')
+    expect(findMarkdownAnchorElement(root, 'L123')?.textContent).toBe('L123')
+    expect(findMarkdownAnchorElement(root, 'My Heading')?.textContent).toBe('My Heading')
+    expect(findMarkdownAnchorElement(root, 'user-content-fn-1')?.textContent).toBe('Footnote 1')
+    expect(findMarkdownAnchorElement(root, 'fn-1')?.textContent).toBe('Footnote 1')
+    expect(findMarkdownAnchorElement(root, 'a[b]')?.textContent).toBe('Bracketed')
+    expect(findMarkdownAnchorElement(root, 'missing')).toBeNull()
+
+    clearMarkdownDocumentAttribute(root, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
+    const remainingTargets = root.querySelectorAll(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)
+    expect(remainingTargets).toHaveLength(1)
+    expect(remainingTargets[0]?.textContent).toBe('Slide Section')
   })
 
   it('escapes selector characters when CSS.escape is unavailable', () => {
@@ -194,17 +214,18 @@ describe('findMarkdownAnchorElement', () => {
 
 describe('findMarkdownAnchorLine', () => {
   it('resolves source lines in lookup order and ignores prototype keys', () => {
-    const anchors = {
+    const anchors = Object.assign(Object.create(null) as Record<string, number>, {
       'l123': 10,
       'my-heading': 25,
       'user-content-fn-1': 40,
-    }
-    expect(findMarkdownAnchorLine(anchors, '#L123')).toBe(10)
-    expect(findMarkdownAnchorLine(anchors, '#My%20Heading')).toBe(25)
-    expect(findMarkdownAnchorLine(anchors, '#fn-1')).toBe(40)
-    expect(findMarkdownAnchorLine(anchors, '#__proto__')).toBeNull()
-    expect(findMarkdownAnchorLine(anchors, '#constructor')).toBeNull()
-    expect(findMarkdownAnchorLine(undefined, '#L123')).toBeNull()
+      'constructor': 55,
+    })
+    expect(findMarkdownAnchorLine(anchors, 'L123')).toBe(10)
+    expect(findMarkdownAnchorLine(anchors, 'My Heading')).toBe(25)
+    expect(findMarkdownAnchorLine(anchors, 'fn-1')).toBe(40)
+    expect(findMarkdownAnchorLine(anchors, 'constructor')).toBe(55)
+    expect(findMarkdownAnchorLine(anchors, '__proto__')).toBeNull()
+    expect(findMarkdownAnchorLine(undefined, 'L123')).toBeNull()
   })
 })
 

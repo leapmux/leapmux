@@ -1,3 +1,4 @@
+import type { LineRange } from './linkFragments'
 import { FRAGMENT_LINK_ATTRIBUTE } from './linkFragments'
 import {
   LOCAL_IMAGE_ALT_ATTRIBUTE,
@@ -11,11 +12,6 @@ import {
   serializePierreNodeText,
   SKIPPED_SELECTION_SELECTOR,
 } from './shadowDomSelection'
-
-interface LineRange {
-  startLine: number
-  endLine: number
-}
 
 interface SelectionPart {
   markdown: string

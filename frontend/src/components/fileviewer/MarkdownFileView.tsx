@@ -12,29 +12,29 @@ import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import {
-  decodeFragment,
+  clearMarkdownDocumentAttribute,
   findMarkdownAnchorElement,
   findMarkdownAnchorLine,
   findSourceLineBlocks,
+  formatAnchorNotFoundMessage,
   MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
   MARKDOWN_DOCUMENT_ATTRIBUTE,
   MARKDOWN_LINE_SELECTED_ATTRIBUTE,
   MARKDOWN_LINE_START_ATTRIBUTE,
-  parseLineFragment,
+  resolveNavigationLineRange,
   scrollElementIntoViewWithClearance,
 } from '~/lib/linkFragments'
 import { requestMarkdownDocument } from '~/lib/renderMarkdown'
+import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { floatingToolbarClearancePx } from '~/styles/tokens'
 import * as styles from './FileViewer.css'
-import { formatLineOutOfBoundsMessage, isEscapeBlockedByFocus, splitNumberedLines, TextFileView } from './TextFileView'
+import { resolveDisplayedLineRange, splitNumberedLines, TextFileView } from './TextFileView'
 
 type MarkdownSelectionOrigin = 'navigation' | 'gutter' | 'anchor' | null
 
-function clearAttribute(root: Element | null, attribute: string): void {
-  if (!root)
-    return
-  for (const el of root.querySelectorAll(`[${attribute}]`))
-    el.removeAttribute(attribute)
+interface ActiveNavigationTarget {
+  source: 'external' | 'local'
+  target: FileNavigationTarget
 }
 
 export function MarkdownFileView(props: {
@@ -56,30 +56,68 @@ export function MarkdownFileView(props: {
   const [scrollToLine, setScrollToLine] = createSignal<{ line: number, nonce: number } | undefined>(undefined)
   const [renderedRevision, setRenderedRevision] = createSignal(0)
   const [localTarget, setLocalTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
-  let nextLocalNonce = -1
+  let nextLocalNonce = 1
+  let nextScrollNonce = 1
+  let lastConsumedExternalNonce: number | undefined
+  let lastConsumedLocalNonce: number | undefined
+  let appliedLineHighlight: { range: LineRange, revision: number } | null = null
 
   const text = createMemo(() => new TextDecoder().decode(props.content))
   const lines = createMemo((): NumberedFileLine[] => splitNumberedLines(text()))
-  const display = createMemo(() => limitTextLinesForDisplay(lines()))
-  const renderedDoc = createMemo(() => requestMarkdownDocument(text(), undefined, false, true))
-
   const modeValue = createMemo(() => props.mode)
 
-  // Reset renderedRevision synchronously only when the display mode or file text
-  // actually changes, so navigation waits for the newly mounted MarkdownText to
-  // apply its DOM without resetting on unrelated parent prop notifications.
-  createRenderEffect(on([
-    modeValue,
-    text,
-  ], () => {
-    setRenderedRevision(0)
-  }))
+  const activeTarget = (): ActiveNavigationTarget | undefined => {
+    // Always read both reactive sources before returning so downstream effects
+    // stay subscribed to `localTarget` even while an external target is active.
+    const external = props.navigationTarget
+    const local = localTarget()
+    if (external && external.nonce !== lastConsumedExternalNonce)
+      return { source: 'external', target: external }
+    if (local && local.nonce !== lastConsumedLocalNonce)
+      return { source: 'local', target: local }
+    return undefined
+  }
+
+  // Only invoke the off-thread Markdown worker in Source mode when an active
+  // fragment target needs `doc.anchors`; pure `:line` jumps in Source mode
+  // resolve immediately without paying for a full Markdown parse/highlight.
+  const needsMarkdownDoc = createMemo(() => modeValue() !== 'source' || Boolean(activeTarget()?.target.fragment))
+  const renderedDoc = createMemo(() => (needsMarkdownDoc()
+    ? requestMarkdownDocument(text(), undefined, { sourceLines: true })
+    : undefined))
 
   // Proportional scroll sync for side-by-side view with cancellable programmatic guard.
   let renderedContainerRef: HTMLDivElement | undefined
   let rightRef: HTMLDivElement | undefined
   let ignoreScroll = false
   let ignoreScrollFrame: number | undefined
+
+  // Reset renderedRevision and release detached pane refs / stale scrollToLine
+  // synchronously when the display mode or file text actually changes.
+  createRenderEffect(on([
+    modeValue,
+    text,
+  ], ([nextMode]) => {
+    setRenderedRevision(0)
+    appliedLineHighlight = null
+    if (nextMode === 'source')
+      renderedContainerRef = undefined
+    if (nextMode === 'render')
+      rightRef = undefined
+    // Clear stale scrollToLine when switching away from a view unless an unconsumed
+    // navigation target is about to scroll the newly mounted Source pane.
+    if (activeTarget() === undefined)
+      setScrollToLine(undefined)
+  }))
+
+  // Clear stale selections when file text reloads with no pending navigation target.
+  createEffect(on(text, () => {
+    if (activeTarget() !== undefined)
+      return
+    setSelectedLines(null)
+    setSelectionOrigin(null)
+    setScrollToLine(undefined)
+  }, { defer: true }))
 
   const pauseScrollSync = (): void => {
     if (ignoreScrollFrame !== undefined)
@@ -96,6 +134,8 @@ export function MarkdownFileView(props: {
       cancelAnimationFrame(ignoreScrollFrame)
       ignoreScrollFrame = undefined
     }
+    renderedContainerRef = undefined
+    rightRef = undefined
   })
 
   const syncScroll = (source: HTMLDivElement | undefined, target: HTMLDivElement | undefined): void => {
@@ -112,30 +152,41 @@ export function MarkdownFileView(props: {
   const renderedRoot = (): HTMLElement | null =>
     renderedContainerRef?.querySelector<HTMLElement>(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`) ?? null
 
+  const applyLineSelectionBlocks = (root: HTMLElement, blocks: readonly HTMLElement[], range: LineRange, revision: number): void => {
+    clearMarkdownDocumentAttribute(root, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
+    clearMarkdownDocumentAttribute(root, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
+    for (const block of blocks)
+      block.setAttribute(MARKDOWN_LINE_SELECTED_ATTRIBUTE, '')
+    appliedLineHighlight = { range, revision }
+  }
+
   const renderedContext: MarkdownRenderContext = {
     textSelectionActive: renderedSelectionActive,
     sourceLines: true,
     anchorScrollClearancePx: floatingToolbarClearancePx,
     onContentApplied: () => setRenderedRevision(n => n + 1),
-    onAnchorJump: () => {
+    onAnchorJump: (anchor) => {
+      if (modeValue() === 'split') {
+        pauseScrollSync()
+        const doc = renderedDoc()
+        const anchorLine = findMarkdownAnchorLine(doc?.anchors, anchor)
+        const { lines: displayedLines } = limitTextLinesForDisplay(lines())
+        if (anchorLine !== null && anchorLine <= displayedLines.length) {
+          setSelectionOrigin('anchor')
+          setSelectedLines({ startLine: anchorLine, endLine: anchorLine })
+          setScrollToLine({ line: anchorLine, nonce: nextScrollNonce++ })
+          return
+        }
+      }
       setSelectedLines(null)
       setSelectionOrigin(null)
+      setScrollToLine(undefined)
     },
-    onUnresolvedFragment: (rawFragment) => {
-      const decoded = decodeFragment(rawFragment)
-      if (!decoded)
+    onUnresolvedFragment: (fragment) => {
+      if (!fragment)
         return
-      setLocalTarget({ fragment: decoded, nonce: nextLocalNonce-- })
+      setLocalTarget({ fragment, nonce: nextLocalNonce++ })
     },
-  }
-
-  const consumeTarget = (nonce: number): void => {
-    if (nonce < 0) {
-      if (localTarget()?.nonce === nonce)
-        setLocalTarget(undefined)
-      return
-    }
-    props.onNavigationConsumed?.(nonce)
   }
 
   // Keep `[data-md-line-selected]` synchronized across mode toggles, theme re-renders,
@@ -151,57 +202,80 @@ export function MarkdownFileView(props: {
     const root = renderedRoot()
     if (!root)
       return
-    clearAttribute(root, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
+    if (
+      range !== null
+      && origin !== 'anchor'
+      && appliedLineHighlight !== null
+      && appliedLineHighlight.revision === revision
+      && appliedLineHighlight.range.startLine === range.startLine
+      && appliedLineHighlight.range.endLine === range.endLine
+    ) {
+      return
+    }
+    appliedLineHighlight = null
+    clearMarkdownDocumentAttribute(root, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
     if (range !== null && origin !== 'anchor') {
-      clearAttribute(root, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
+      clearMarkdownDocumentAttribute(root, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
       for (const block of findSourceLineBlocks(root, range))
         block.setAttribute(MARKDOWN_LINE_SELECTED_ATTRIBUTE, '')
+      appliedLineHighlight = { range, revision }
     }
   })
 
-  // Pressing Escape in render or split mode clears line selections and anchor targets.
+  // Single document Escape listener across render, split, and source modes
+  // (controlled `TextFileView` defers Escape to this controller).
   createEffect(() => {
-    if ((props.mode !== 'render' && props.mode !== 'split') || props.visible === false)
+    if (props.visible === false)
       return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || isEscapeBlockedByFocus(event))
         return
       setSelectedLines(null)
       setSelectionOrigin(null)
-      clearAttribute(renderedContainerRef ?? null, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
+      setScrollToLine(undefined)
+      appliedLineHighlight = null
+      clearMarkdownDocumentAttribute(renderedRoot(), MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
     }
     document.addEventListener('keydown', handleKeyDown)
     onCleanup(() => document.removeEventListener('keydown', handleKeyDown))
   })
 
-  const activeTarget = (): FileNavigationTarget | undefined => props.navigationTarget ?? localTarget()
-
   // Resolve incoming navigation targets: real anchor first, then line-range fallback, else warn.
-  let lastConsumedTargetNonce: number | undefined
   createEffect(() => {
-    const target = activeTarget()
-    if (!target || target.nonce === lastConsumedTargetNonce)
+    const active = activeTarget()
+    if (!active)
       return
-    const doc = renderedDoc()
-    if (doc === undefined)
-      return
+    const { source, target } = active
     const mode = props.mode
+    const doc = needsMarkdownDoc()
+      ? renderedDoc()
+      : undefined
+    if (needsMarkdownDoc() && doc === undefined)
+      return
     let root: HTMLElement | null = null
+    let currentRevision = 0
     if (mode === 'render' || mode === 'split') {
-      if (renderedRevision() === 0)
+      currentRevision = renderedRevision()
+      if (currentRevision === 0)
         return
       root = renderedRoot()
       if (!root)
         return
     }
 
-    const totalLines = lines().length
-    const { lines: displayedLines, limited: displayLimited } = display()
+    const allLines = lines()
+    const { lines: displayedLines, limited: displayLimited } = limitTextLinesForDisplay(allLines)
     const displayedCount = displayedLines.length
 
     const finish = () => {
-      lastConsumedTargetNonce = target.nonce
-      consumeTarget(target.nonce)
+      if (source === 'local') {
+        lastConsumedLocalNonce = target.nonce
+        if (localTarget()?.nonce === target.nonce)
+          setLocalTarget(undefined)
+        return
+      }
+      lastConsumedExternalNonce = target.nonce
+      props.onNavigationConsumed?.(target.nonce)
     }
 
     // 1. Real anchor first.
@@ -209,8 +283,9 @@ export function MarkdownFileView(props: {
       if ((mode === 'render' || mode === 'split') && root) {
         const anchorEl = findMarkdownAnchorElement(root, target.fragment)
         if (anchorEl) {
-          clearAttribute(root, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
-          clearAttribute(root, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
+          clearMarkdownDocumentAttribute(root, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
+          clearMarkdownDocumentAttribute(root, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
+          appliedLineHighlight = null
           anchorEl.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
           if (mode === 'split')
             pauseScrollSync()
@@ -219,42 +294,45 @@ export function MarkdownFileView(props: {
             const rawStart = Number(anchorEl.getAttribute(MARKDOWN_LINE_START_ATTRIBUTE))
             const anchorLine = Number.isSafeInteger(rawStart) && rawStart >= 1
               ? rawStart
-              : findMarkdownAnchorLine(doc.anchors, target.fragment)
+              : findMarkdownAnchorLine(doc?.anchors, target.fragment)
             if (anchorLine !== null && anchorLine <= displayedCount) {
               setSelectionOrigin('anchor')
               setSelectedLines({ startLine: anchorLine, endLine: anchorLine })
-              setScrollToLine({ line: anchorLine, nonce: target.nonce })
+              setScrollToLine({ line: anchorLine, nonce: nextScrollNonce++ })
             }
             else {
               setSelectedLines(null)
               setSelectionOrigin(null)
+              setScrollToLine(undefined)
             }
           }
           else {
             setSelectedLines(null)
             setSelectionOrigin(null)
+            setScrollToLine(undefined)
           }
           finish()
           return
         }
       }
       else if (mode === 'source') {
-        const anchorLine = findMarkdownAnchorLine(doc.anchors, target.fragment)
+        const anchorLine = findMarkdownAnchorLine(doc?.anchors, target.fragment)
         if (anchorLine !== null) {
-          if (anchorLine > displayedCount) {
-            showWarnToast(formatLineOutOfBoundsMessage(
-              anchorLine,
-              totalLines,
-              displayedCount,
-              displayLimited,
-              props.isTruncated === true,
-            ))
+          const resolved = resolveDisplayedLineRange(
+            { startLine: anchorLine, endLine: anchorLine },
+            allLines.length,
+            displayedCount,
+            displayLimited,
+            props.isTruncated === true,
+          )
+          if (resolved.errorMessage !== undefined) {
+            showWarnToast(resolved.errorMessage)
             finish()
             return
           }
           setSelectionOrigin('navigation')
-          setSelectedLines({ startLine: anchorLine, endLine: anchorLine })
-          setScrollToLine({ line: anchorLine, nonce: target.nonce })
+          setSelectedLines(resolved.range)
+          setScrollToLine({ line: resolved.range.startLine, nonce: nextScrollNonce++ })
           finish()
           return
         }
@@ -262,35 +340,32 @@ export function MarkdownFileView(props: {
     }
 
     // 2. Line / range fallback.
-    const range = target.lineRange ?? (target.fragment
-      ? parseLineFragment(target.fragment)
-      : null)
+    const range = resolveNavigationLineRange(target)
     if (range !== null) {
-      if (range.startLine > displayedCount) {
-        showWarnToast(formatLineOutOfBoundsMessage(
-          range.startLine,
-          totalLines,
-          displayedCount,
-          displayLimited,
-          props.isTruncated === true,
-        ))
+      const resolved = resolveDisplayedLineRange(
+        range,
+        allLines.length,
+        displayedCount,
+        displayLimited,
+        props.isTruncated === true,
+      )
+      if (resolved.errorMessage !== undefined) {
+        showWarnToast(resolved.errorMessage)
         finish()
         return
       }
-      const clampedRange: LineRange = {
-        startLine: range.startLine,
-        endLine: Math.min(range.endLine, displayedCount),
-      }
+      const clampedRange = resolved.range
       if (mode === 'render' && root) {
         const blocks = findSourceLineBlocks(root, clampedRange)
         if (blocks.length > 0) {
+          applyLineSelectionBlocks(root, blocks, clampedRange, currentRevision)
           setSelectionOrigin('navigation')
           setSelectedLines(clampedRange)
           scrollElementIntoViewWithClearance(blocks[0]!, floatingToolbarClearancePx)
           finish()
           return
         }
-        // Unrendered line (frontmatter, blank line, reference definition, HTML comment):
+        // Unrendered line (blank line, reference definition, HTML comment):
         // switch to Source without consuming so Source scrolls & consumes on mode change.
         setSelectionOrigin('navigation')
         setSelectedLines(clampedRange)
@@ -302,12 +377,14 @@ export function MarkdownFileView(props: {
       }
       if (mode === 'split') {
         pauseScrollSync()
-        setSelectionOrigin('navigation')
-        setSelectedLines(clampedRange)
-        setScrollToLine({ line: clampedRange.startLine, nonce: target.nonce })
         const blocks = root
           ? findSourceLineBlocks(root, clampedRange)
           : []
+        if (root && blocks.length > 0)
+          applyLineSelectionBlocks(root, blocks, clampedRange, currentRevision)
+        setSelectionOrigin('navigation')
+        setSelectedLines(clampedRange)
+        setScrollToLine({ line: clampedRange.startLine, nonce: nextScrollNonce++ })
         if (blocks.length > 0)
           scrollElementIntoViewWithClearance(blocks[0]!, floatingToolbarClearancePx)
         finish()
@@ -315,13 +392,13 @@ export function MarkdownFileView(props: {
       }
       setSelectionOrigin('navigation')
       setSelectedLines(clampedRange)
-      setScrollToLine({ line: clampedRange.startLine, nonce: target.nonce })
+      setScrollToLine({ line: clampedRange.startLine, nonce: nextScrollNonce++ })
       finish()
       return
     }
 
     // 3. Neither real anchor nor valid line range.
-    showWarnToast(`Anchor "#${target.fragment ?? ''}" not found`)
+    showWarnToast(formatAnchorNotFoundMessage(target.fragment))
     finish()
   })
 
@@ -335,7 +412,39 @@ export function MarkdownFileView(props: {
   const handleTextSelectedLinesChange = (range: LineRange | null, origin: TextSelectionOrigin): void => {
     setSelectedLines(range)
     setSelectionOrigin(origin)
+    if (origin === 'gutter' || range === null)
+      setScrollToLine(undefined)
   }
+
+  const renderSourceView = (split: boolean): JSX.Element => (
+    <TextFileView
+      content={props.content}
+      lines={lines()}
+      filePath={props.filePath}
+      totalSize={props.totalSize}
+      visible={props.visible}
+      isTruncated={props.isTruncated}
+      selectedLines={selectedLines()}
+      selectionOrigin={textSelectionOrigin()}
+      onSelectedLinesChange={handleTextSelectedLinesChange}
+      scrollToLine={scrollToLine()}
+      onProgrammaticScroll={split
+        ? pauseScrollSync
+        : undefined}
+      containerClass={split
+        ? `${styles.splitPane} ${styles.splitPaneSource}`
+        : undefined}
+      containerRef={split
+        ? (el) => {
+            rightRef = el
+          }
+        : undefined}
+      onScroll={split
+        ? () => syncScroll(rightRef, renderedContainerRef)
+        : undefined}
+      selectionDestination={props.selectionDestination}
+    />
+  )
 
   return (
     <div class={styles.toggleViewContainer}>
@@ -375,39 +484,11 @@ export function MarkdownFileView(props: {
             </SelectionQuotePopover>
           </div>
           <div class={styles.splitDivider} />
-          <TextFileView
-            content={props.content}
-            filePath={props.filePath}
-            totalSize={props.totalSize}
-            visible={props.visible}
-            isTruncated={props.isTruncated}
-            selectedLines={selectedLines()}
-            selectionOrigin={textSelectionOrigin()}
-            onSelectedLinesChange={handleTextSelectedLinesChange}
-            scrollToLine={scrollToLine()}
-            onProgrammaticScroll={pauseScrollSync}
-            containerClass={`${styles.splitPane} ${styles.splitPaneSource}`}
-            containerRef={(el) => {
-              rightRef = el
-            }}
-            onScroll={() => syncScroll(rightRef, renderedContainerRef)}
-            selectionDestination={props.selectionDestination}
-          />
+          {renderSourceView(true)}
         </div>
       </Show>
       <Show when={props.mode === 'source'}>
-        <TextFileView
-          content={props.content}
-          filePath={props.filePath}
-          totalSize={props.totalSize}
-          visible={props.visible}
-          isTruncated={props.isTruncated}
-          selectedLines={selectedLines()}
-          selectionOrigin={textSelectionOrigin()}
-          onSelectedLinesChange={handleTextSelectedLinesChange}
-          scrollToLine={scrollToLine()}
-          selectionDestination={props.selectionDestination}
-        />
+        {renderSourceView(false)}
       </Show>
     </div>
   )
