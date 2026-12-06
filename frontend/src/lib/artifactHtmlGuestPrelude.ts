@@ -8,11 +8,12 @@ export const guestPrelude = String.raw`
   const listeners = new Map()
   const timers = new Map()
   let nextTimer = 0
-  const boolAttrs = new Set(['open', 'checked', 'disabled', 'hidden'])
+  const boolAttrs = new Set(['open', 'checked', 'disabled', 'hidden', 'selected', 'readonly'])
   const safeAttrNames = new Set([
-    'open', 'disabled', 'hidden', 'checked', 'type', 'role', 'scope',
+    'open', 'disabled', 'hidden', 'checked', 'selected', 'readonly', 'type', 'role', 'scope',
     'aria-hidden', 'aria-pressed', 'aria-expanded', 'aria-selected', 'aria-current',
   ])
+  const controlTags = new Set(['input', 'textarea', 'select'])
   const dataAttrRe = /^data-[a-z][a-z0-9-]{0,47}$/
   const identRe = /^[a-z_][\w-]{0,63}$/i
   const tagRe = /^(?:\*|[a-z][a-z0-9-]{0,31})$/i
@@ -28,7 +29,7 @@ export const guestPrelude = String.raw`
     if (idx !== -1) node.attributes.splice(idx, 1)
   }
   const write = (node, name, value) => {
-    if (node.tag === 'input' && name === 'value') {
+    if (controlTags.has(node.tag) && name === 'value') {
       const applied = emit('input-value', node.id, name, value)
       if (typeof applied === 'string') (node.control ??= {}).value = applied
     } else if (emit('attribute', node.id, name, value)) {
@@ -60,6 +61,29 @@ export const guestPrelude = String.raw`
     let result = ''
     for (const child of children.get(id) || []) result += nodeText(child)
     return result
+  }
+  function defaultSelectValue(selectId) {
+    const options = []
+    const visit = (parentId) => {
+      for (const childId of elementChildren.get(parentId) || []) {
+        const child = nodes.get(childId)
+        if (!child) continue
+        if (child.tag === 'option') options.push(child)
+        else if (child.tag === 'optgroup') visit(child.id)
+      }
+    }
+    visit(selectId)
+    const valueOf = (opt) => {
+      const attr = read(opt, 'value')
+      return typeof attr === 'string' ? attr : nodeText(opt.id).trim().replace(/\s+/g, ' ')
+    }
+    let chosen = null
+    for (const opt of options) {
+      if (read(opt, 'selected')) chosen = opt
+    }
+    if (chosen) return valueOf(chosen)
+    const firstEnabled = options.find(opt => !read(opt, 'disabled')) || options[0]
+    return firstEnabled ? valueOf(firstEnabled) : ''
   }
   function parseCompound(segment) {
     const tokens = []
@@ -252,10 +276,17 @@ export const guestPrelude = String.raw`
           const text = String(value)
           if (emit('text', node.id, '', text)) node.text = text
         },
-        get value() { return node.control?.value ?? read(node, 'value') ?? '' },
+        get value() {
+          if (node.control?.value !== undefined) return node.control.value
+          if (node.tag === 'textarea') return nodeText(node.id)
+          if (node.tag === 'select') return defaultSelectValue(node.id)
+          return read(node, 'value') ?? ''
+        },
         set value(value) { write(node, 'value', String(value)) },
         get checked() { return node.control?.checked ?? !!read(node, 'checked') },
         set checked(value) { write(node, 'checked', !!value) },
+        get selected() { return !!read(node, 'selected') },
+        set selected(value) { if (value) write(node, 'selected', true); else removeAttr(node, 'selected') },
         get hidden() { return !!read(node, 'hidden') },
         set hidden(value) { if (value) write(node, 'hidden', true); else removeAttr(node, 'hidden') },
         get disabled() { return !!read(node, 'disabled') },
@@ -336,9 +367,8 @@ export const guestPrelude = String.raw`
     }
     const node = nodes.get(value)
     if (!node || !eventNames.has(event)) return
-    for (const [name, change] of [['value', field], ['checked', checked]]) {
-      if (node.tag === 'input' && change !== undefined) (node.control ??= {})[name] = change
-    }
+    if (controlTags.has(node.tag) && field !== undefined) (node.control ??= {}).value = field
+    if (node.tag === 'input' && checked !== undefined) (node.control ??= {}).checked = checked
     const target = element(node)
     let stopped = false
     const stopPropagation = () => { stopped = true }

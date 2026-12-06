@@ -53,6 +53,7 @@ export function ArtifactTabView(props: {
   onViewModeChange?: (mode: ArtifactViewMode) => void
   onRevision: (address: ArtifactAddress) => void
   onTitle?: (title: string) => void
+  onOriginAgentId?: (agentId: string) => void
   selectionDestination?: (agentId: string) => SelectionDestination | undefined
   closeOriginalViewer?: (() => Promise<boolean>) | undefined
   backToMessage: (workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal: AbortSignal) => Promise<boolean>
@@ -91,6 +92,7 @@ export function ArtifactTabView(props: {
     (loaded) => {
       setKnown({ revision: loaded.revision, origin: loaded.origin })
       props.onTitle?.(loaded.revision.title)
+      props.onOriginAgentId?.(loaded.origin?.agentId ?? '')
     },
   )
   const document = createMemo(() => {

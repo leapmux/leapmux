@@ -1,6 +1,6 @@
 ---
 name: leapmux
-description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktrees, Workers, and artifacts via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. For plans, Markdown documents, visualizations, animations, charts, interactive HTML previews, or multi-section reports, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux.
+description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktrees, Workers, and artifacts via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. For plans, Markdown documents, screenshots, images, UI mockups, visualizations, animations, charts, interactive HTML previews, or multi-section reports, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux.
 ---
 
 # LeapMux Control Reference
@@ -11,7 +11,7 @@ Run `leapmux guide` (or `leapmux guide <topic>`) for full flag details, `leapmux
 
 ## Publish a report, document, or file
 
-Emit Mermaid, carousels, and simple tables in ordinary Markdown. Put delimited data in a fenced `csv` or `tsv` block. LeapMux renders recognized blocks inline so the user can turn them into artifacts on demand. Follow the **leapmux-artifacts** skill (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`) to publish a plan or Markdown document (`--kind markdown`), a composed report (`--kind report`), standalone interactive HTML (`--kind html`), or the original bytes of a file, or to revise an existing artifact. Publish during the active turn in the current agent tab.
+Emit Mermaid, carousels, and simple tables in ordinary Markdown. Put delimited data in a fenced `csv` or `tsv` block. LeapMux renders recognized blocks inline so the user can turn them into artifacts on demand. Follow the **leapmux-artifacts** skill (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`) to publish a plan or Markdown document (`--kind markdown`), a screenshot or image (`--kind image`), a composed report (`--kind report`), a UI mockup or standalone interactive HTML (`--kind html`), or the original bytes of a file, and to revise an existing artifact whenever you provide an updated version. Publish during the active turn in the current agent tab.
 
 ## 1. Preflight & Orient
 

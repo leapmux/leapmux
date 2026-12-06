@@ -1,12 +1,20 @@
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
+import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { parseArtifactHtml } from '~/lib/artifactHtmlParser'
+import { isControlProjectionTag } from '~/lib/artifactHtmlProtocol'
+import { LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { isTypingContext } from '~/lib/textInputBehavior'
+import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { ArtifactHtmlPreviewSurface } from './ArtifactHtmlPreviewSurface'
+
+const openExternalUrl = vi.hoisted(() => vi.fn(async (_url: string) => {}))
 
 vi.mock('~/api/platformBridge', () => ({
   isTauriApp: () => false,
+  openExternalUrl,
 }))
 
 interface PreviewFrame {
@@ -68,6 +76,7 @@ describe('ArtifactHtmlPreview', () => {
   afterEach(() => {
     PreviewWorker.instances = []
     PreviewWorker.holdPreparation = false
+    openExternalUrl.mockClear()
     vi.unstubAllGlobals()
   })
 
@@ -245,5 +254,219 @@ describe('ArtifactHtmlPreview', () => {
         checked: index === values.length - 1,
       })),
     })
+  })
+
+  it('hardens external links, routes local file links through MarkdownLocalLinkProvider, and scrolls fragment links', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const confirmLink = vi.fn(async () => true)
+    const onActivateLocal = vi.fn()
+    const markup = `
+      <nav>
+        <a id="ext" href="https://example.test/docs">Read docs</a>
+        <a id="rel" href="./src/app.ts#L42">src/app.ts</a>
+        <a id="abs" href="/repo/main.go">main.go</a>
+        <a id="frag" href="#details">Details</a>
+      </nav>
+      <section id="details">Details body</section>
+    `
+    render(() => (
+      <UntrustedLinkConfirmProvider value={confirmLink}>
+        <MarkdownLocalLinkProvider value={{
+          workerId: 'w-1',
+          baseDir: '/repo',
+          workingDir: '/repo',
+          homeDir: '/home/dev',
+          flavor: 'posix',
+          onActivate: onActivateLocal,
+        }}
+        >
+          <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode(markup)} visible />
+        </MarkdownLocalLinkProvider>
+      </UntrustedLinkConfirmProvider>
+    ))
+    await waitFor(() => expect(previewRoot().querySelector('#ext')).not.toBeNull())
+
+    const ext = previewRoot().querySelector<HTMLAnchorElement>('#ext')!
+    expect(ext.getAttribute('href')).toBe('https://example.test/docs')
+    expect(ext.getAttribute('target')).toBe('_blank')
+    expect(ext.getAttribute('rel')).toBe('noopener noreferrer nofollow')
+    expect(ext.hasAttribute(UNTRUSTED_LINK_ATTRIBUTE)).toBe(true)
+
+    fireEvent.click(ext)
+    await waitFor(() => expect(confirmLink).toHaveBeenCalledOnce())
+    expect(confirmLink).toHaveBeenCalledWith(expect.objectContaining({
+      uri: 'https://example.test/docs',
+      label: 'Read docs',
+      labelMismatch: true,
+    }))
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith('https://example.test/docs'))
+
+    const rel = previewRoot().querySelector<HTMLAnchorElement>('#rel')!
+    const abs = previewRoot().querySelector<HTMLAnchorElement>('#abs')!
+    expect(rel.hasAttribute('href')).toBe(false)
+    expect(rel.getAttribute(LOCAL_LINK_ATTRIBUTE)).toBe('./src/app.ts#L42')
+    expect(rel.getAttribute('role')).toBe('link')
+    expect(rel.getAttribute('tabindex')).toBe('0')
+    expect(rel.getAttribute('title')).toBe('/repo/src/app.ts')
+
+    fireEvent.click(rel)
+    fireEvent.keyDown(abs, { key: 'Enter' })
+    expect(onActivateLocal).toHaveBeenNthCalledWith(1, './src/app.ts#L42')
+    expect(onActivateLocal).toHaveBeenNthCalledWith(2, '/repo/main.go')
+
+    const details = previewRoot().querySelector<HTMLElement>('#details')!
+    const scrollSpy = vi.fn()
+    details.scrollIntoView = scrollSpy
+    const frag = previewRoot().querySelector<HTMLAnchorElement>('#frag')!
+    expect(frag.hasAttribute('href')).toBe(false)
+    fireEvent.click(frag)
+    expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' })
+  })
+
+  it('keeps local links inert outside a MarkdownLocalLinkProvider and fails closed on unconfirmed external links', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    render(() => (
+      <ArtifactHtmlPreviewSurface
+        bytes={new TextEncoder().encode('<a id="ext" href="https://evil.test/x">Click here</a><a id="loc" href="./README.md">README</a>')}
+        visible
+      />
+    ))
+    await waitFor(() => expect(previewRoot().querySelector('#loc')).not.toBeNull())
+    const loc = previewRoot().querySelector<HTMLAnchorElement>('#loc')!
+    expect(loc.hasAttribute('href')).toBe(false)
+    expect(loc.hasAttribute('role')).toBe(false)
+    expect(loc.hasAttribute('tabindex')).toBe(false)
+
+    const ext = previewRoot().querySelector<HTMLAnchorElement>('#ext')!
+    fireEvent.click(ext)
+    await Promise.resolve()
+    expect(openExternalUrl).not.toHaveBeenCalled()
+  })
+
+  it('handles middle-click confirmation, declined prompts, honest URLs, local link keyboard/title/reactive sync, and missing fragments', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const confirmLink = vi.fn(async () => false)
+    const onActivateLocal = vi.fn()
+    const [workerId, setWorkerId] = createSignal('')
+    const markup = `
+      <a id="honest" href="https://example.test/docs">https://example.test/docs</a>
+      <a id="deceptive" href="https://evil.test/phish">https://good.test</a>
+      <a id="custom-tip" href="./README.md" title="Project README">README</a>
+      <a id="missing-frag" href="#does-not-exist">Missing</a>
+    `
+    render(() => (
+      <UntrustedLinkConfirmProvider value={confirmLink}>
+        <MarkdownLocalLinkProvider value={{
+          get workerId() { return workerId() },
+          baseDir: '/repo',
+          workingDir: '/repo',
+          homeDir: '/home/dev',
+          flavor: 'posix',
+          onActivate: onActivateLocal,
+        }}
+        >
+          <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode(markup)} visible />
+        </MarkdownLocalLinkProvider>
+      </UntrustedLinkConfirmProvider>
+    ))
+    await waitFor(() => expect(previewRoot().querySelector('#honest')).not.toBeNull())
+
+    // Honest link whose visible text matches the URL does not prompt.
+    const honest = previewRoot().querySelector<HTMLAnchorElement>('#honest')!
+    const honestEvent = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    honest.dispatchEvent(honestEvent)
+    expect(honestEvent.defaultPrevented).toBe(false)
+    expect(confirmLink).not.toHaveBeenCalled()
+
+    // Middle-click (auxclick button 1) on a deceptive link prompts; right-click (button 2) does not.
+    const deceptive = previewRoot().querySelector<HTMLAnchorElement>('#deceptive')!
+    fireEvent(deceptive, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 2 }))
+    expect(confirmLink).not.toHaveBeenCalled()
+    fireEvent(deceptive, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }))
+    await waitFor(() => expect(confirmLink).toHaveBeenCalledOnce())
+    expect(openExternalUrl).not.toHaveBeenCalled()
+
+    // Pre-prevented click (e.g. already handled by document-level capture listener) does not double-prompt.
+    const prePrevented = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    prePrevented.preventDefault()
+    deceptive.dispatchEvent(prePrevented)
+    await Promise.resolve()
+    expect(confirmLink).toHaveBeenCalledOnce()
+
+    // Reactive local-link activation preserves authored title and updates role/tabindex without restarting worker.
+    const customTip = previewRoot().querySelector<HTMLAnchorElement>('#custom-tip')!
+    expect(customTip.hasAttribute('role')).toBe(false)
+    expect(customTip.getAttribute('title')).toBe('Project README')
+    setWorkerId('w-1')
+    await waitFor(() => expect(customTip.getAttribute('role')).toBe('link'))
+    expect(customTip.getAttribute('tabindex')).toBe('0')
+    expect(customTip.getAttribute('title')).toBe('Project README')
+    expect(PreviewWorker.instances).toHaveLength(1)
+
+    // Space activates local link; Shift+Space and Ctrl+Enter do not.
+    fireEvent.keyDown(customTip, { key: ' ', shiftKey: true })
+    fireEvent.keyDown(customTip, { key: 'Enter', ctrlKey: true })
+    expect(onActivateLocal).not.toHaveBeenCalled()
+    fireEvent.keyDown(customTip, { key: ' ' })
+    expect(onActivateLocal).toHaveBeenCalledExactlyOnceWith('./README.md')
+
+    // Missing fragment target does not throw.
+    const missingFrag = previewRoot().querySelector<HTMLAnchorElement>('#missing-frag')!
+    expect(() => fireEvent.click(missingFrag)).not.toThrow()
+    expect(() => fireEvent.keyDown(missingFrag, { key: 'Enter' })).not.toThrow()
+  })
+
+  it('synchronizes textarea and select values during preparation, input events, and patches', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const markup = `
+      <select id="env">
+        <optgroup label="Targets">
+          <option value="staging">Staging</option>
+          <option value="prod" selected>Production</option>
+        </optgroup>
+      </select>
+      <textarea id="notes" rows="3">Initial note</textarea>
+      <script>console.log("Form controls")</script>
+    `
+    render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode(markup)} visible />)
+    const run = await screen.findByRole('button', { name: 'Run preview' })
+    const select = previewRoot().querySelector<HTMLSelectElement>('#env')!
+    const textarea = previewRoot().querySelector<HTMLTextAreaElement>('#notes')!
+    expect(select.value).toBe('prod')
+    expect(textarea.value).toBe('Initial note')
+
+    fireEvent.click(run)
+    await screen.findByText('Preview running.')
+    const controlNodes = parseArtifactHtml(markup).nodes.filter(node => isControlProjectionTag(node.tag))
+    expect(PreviewWorker.instances[0]?.requests.find(frame => frame.type === 'prepare')).toMatchObject({
+      controls: [
+        { nodeId: controlNodes[0]!.id, value: 'prod', checked: false },
+        { nodeId: controlNodes[1]!.id, value: 'Initial note', checked: false },
+      ],
+    })
+
+    const [worker] = PreviewWorker.instances
+    select.value = 'staging'
+    fireEvent.change(select)
+    await waitFor(() => expect(worker?.inputRequests).toHaveLength(1))
+    expect(worker!.inputRequests[0]).toMatchObject({ nodeId: controlNodes[0]!.id, event: 'change', value: 'staging' })
+    worker!.port!.postMessage({ ...worker!.inputRequests[0]!, type: 'done' })
+
+    textarea.value = 'Updated\nnote'
+    fireEvent.input(textarea)
+    await waitFor(() => expect(worker?.inputRequests).toHaveLength(2))
+    expect(worker!.inputRequests[1]).toMatchObject({ nodeId: controlNodes[1]!.id, event: 'input', value: 'Updated\nnote' })
+
+    worker!.port!.postMessage({
+      ...worker!.inputRequests[1]!,
+      type: 'patch',
+      ops: [
+        { nodeId: controlNodes[0]!.id, attribute: 'value', value: 'prod' },
+        { nodeId: controlNodes[1]!.id, attribute: 'value', value: 'Patched\nvalue' },
+      ],
+    })
+    worker!.port!.postMessage({ ...worker!.inputRequests[1]!, type: 'done' })
+    await waitFor(() => expect(select.value).toBe('prod'))
+    expect(textarea.value).toBe('Patched\nvalue')
   })
 })

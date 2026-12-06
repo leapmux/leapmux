@@ -116,7 +116,15 @@ leapmux artifact publish --kind report --input ci-report.json --request-id ci-re
 
 On the report card, choose **Open in tab**. Set **Branch** to **feature** to see the **Tests** row and its three-minute wait in the chart. Return **Branch** to **All** and select **Tests** in the table to highlight its category in the chart and its step in the graph. Use **Previous**, **Next**, or **Play** to follow the queue. To export the filtered rows, go to **Data** and choose **Download CSV**.
 
-The command returns the artifact ID, revision ID, revision number, and source message ID. Reuse the request ID when retrying the same input and metadata. Use the IDs from the receipt to publish a new version with `leapmux artifact revise`. The [artifact command reference](/docs/reference/commands/artifacts/) lists the required flags and supported formats.
+The command returns a JSON receipt with `artifactId`, `revisionId`, `revision`, and `messageId`. Reuse the same `--request-id` only when retrying the exact same input and metadata. When providing an updated version of an artifact you already published in the same session — such as a retaken screenshot of the same view, an iterated UI mockup or HTML preview, a revised plan, or a regenerated report or export — publish it as a new version with `leapmux artifact revise` instead of calling `publish` again so all versions stay in one artifact tab:
+
+```sh
+leapmux artifact revise "$ARTIFACT_ID" --base-revision "$REVISION_ID" \
+  --source-message "$MESSAGE_ID" --input login-after.png \
+  --title "Login screen" --summary "After spacing fix" --request-id login-screen-v2 --json
+```
+
+Chain each subsequent revision from the **latest** receipt's `revisionId` and `messageId` (the Worker rejects a stale `--base-revision`). Leave `--kind` omitted to inherit the base kind, and pass `--title` (and `--summary` when helpful) for images and files that do not embed their own title. The [artifact command reference](/docs/reference/commands/artifacts/) lists the required flags and supported formats.
 
 Reports use lower camel case JSON keys. Use unique IDs in each collection and give each block one body. Table rows need one cell for every column. Filters and table charts use existing table and column IDs. Graph edges use existing node IDs. A timeline step may highlight nodes and edges and select a row in the graph's linked table.
 
@@ -128,7 +136,7 @@ Published HTML opens in an artifact tab. Repository `.html` and `.htm` files als
 
 Use **Open interactive preview** on an HTML artifact card to see the static document. Use **Run preview** to start author scripts and **Stop preview** to return to the static view. The preview isolates scripts from the browser and operating system.
 
-The preview supports embedded raster images, inline SVG shapes, scoped CSS (including `:root` custom properties, gradients, shadows, pseudo-classes, and state attribute selectors, without `url(...)` or `position: fixed`), and CSS animations. Inline scripts can query elements (`getElementById`, `querySelector`, `querySelectorAll`), update text or safe state/SVG attributes (`class`, `hidden`, `disabled`, `data-*`, ARIA states, SVG paths/fills/transforms), and listen for `click`, `input`, and `change` events inside the virtual document. The `leapmux-artifacts` skill and its authoring reference give the supported operations, limits, and a runnable slider example. [Artifact authoring](/skills/leapmux-artifacts/references/artifact-authoring.md)
+The preview supports embedded raster images, inline SVG shapes, UI controls (`<button>`, `<input>`, `<textarea>`, `<select>`/`<option>`/`<optgroup>`), `<a href="...">` links (external `http(s)://` URLs with confirmation, local workspace file links, and in-document `#id` anchors), scoped CSS (including `:root` custom properties, gradients, shadows, pseudo-classes, and state attribute selectors, without `url(...)` or `position: fixed`), and CSS animations. Inline scripts can query elements (`getElementById`, `querySelector`, `querySelectorAll`), update text, control values, or safe state/SVG attributes (`class`, `hidden`, `disabled`, `readonly`, `selected`, `data-*`, ARIA states, SVG paths/fills/transforms), and listen for `click`, `input`, and `change` events inside the virtual document. The `leapmux-artifacts` skill and its authoring reference give the supported operations, limits, and a runnable slider example. [Artifact authoring](/skills/leapmux-artifacts/references/artifact-authoring.md)
 
 Use **Source** or **Download HTML source** when a document needs features outside the preview profile. [Security & Authentication](/docs/admin/security-and-auth/#saved-artifacts-and-html) · [Artifact troubleshooting](/docs/reference/troubleshooting/artifacts/)
 

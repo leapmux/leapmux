@@ -3,7 +3,7 @@ import type { ParsedArtifactHtml } from './artifactHtmlParser'
 import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionNode, ProjectionPatch } from './artifactHtmlProtocol'
 import { getQuickJS } from 'quickjs-emscripten'
 import { guestPrelude } from './artifactHtmlGuestPrelude'
-import { allowProjectionPatch, HTML_PREVIEW_LIMITS, projectionUpdateTargets } from './artifactHtmlProtocol'
+import { allowProjectionPatch, HTML_PREVIEW_LIMITS, isControlProjectionTag, projectionUpdateTargets } from './artifactHtmlProtocol'
 
 const timerIdPattern = /^[1-9]\d{0,9}$/u
 const cleanDiagnostic = (value: string) => value.replaceAll(/[\r\n]+/gu, ' ').slice(0, 240)
@@ -72,6 +72,56 @@ function normalizeInputValue(node: ProjectionNode, raw: string): string {
     : desired)
 }
 
+function collectSelectOptionValues(selectId: string, nodes: readonly ProjectionNode[]): Set<string> {
+  const childrenByParent = new Map<string | null, ProjectionNode[]>()
+  for (const node of nodes) {
+    const siblings = childrenByParent.get(node.parentId) ?? []
+    siblings.push(node)
+    childrenByParent.set(node.parentId, siblings)
+  }
+  const textOf = (id: string): string => {
+    let text = ''
+    for (const child of childrenByParent.get(id) ?? []) {
+      text += child.tag === '#text'
+        ? (child.text ?? '')
+        : textOf(child.id)
+    }
+    return text
+  }
+  const values = new Set<string>()
+  const visit = (parentId: string) => {
+    for (const child of childrenByParent.get(parentId) ?? []) {
+      if (child.tag === 'option') {
+        const attr = child.attributes.find(item => item.name === 'value')?.value
+        values.add(typeof attr === 'string'
+          ? attr
+          : textOf(child.id).trim().replaceAll(/\s+/gu, ' '))
+      }
+      else if (child.tag === 'optgroup') {
+        visit(child.id)
+      }
+    }
+  }
+  visit(selectId)
+  return values
+}
+
+function normalizeControlValue(
+  node: ProjectionNode,
+  raw: string,
+  selectOptionValues: ReadonlyMap<string, ReadonlySet<string>>,
+): string {
+  if (node.tag === 'textarea')
+    return raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+  if (node.tag === 'select') {
+    const allowed = selectOptionValues.get(node.id)
+    return allowed?.has(raw)
+      ? raw
+      : ''
+  }
+  return normalizeInputValue(node, raw)
+}
+
 type GuestRequest = Extract<PreviewRequest, { type: 'start' | 'input' | 'timer' | 'motion' }>
 
 export async function createArtifactHtmlGuest(
@@ -89,7 +139,15 @@ export async function createArtifactHtmlGuest(
   runtime.setInterruptHandler(() => now() > deadline)
   const vm = runtime.newContext()
   const targets = projectionUpdateTargets(parsed.nodes)
-  const inputs = new Map(parsed.nodes.filter(node => node.tag === 'input').map(node => [node.id, node]))
+  const controlNodes = new Map(parsed.nodes.filter(node => isControlProjectionTag(node.tag)).map(node => [node.id, node]))
+  const selectOptionValues = new Map(
+    parsed.nodes
+      .filter(node => node.tag === 'select')
+      .map(node => [
+        node.id,
+        collectSelectOptionValues(node.id, parsed.nodes),
+      ]),
+  )
   const waitingTimers = new Set<string>()
   let operation: PreviewRequestIdentity | undefined
   let patches: ProjectionPatch[] = []
@@ -150,10 +208,10 @@ export async function createArtifactHtmlGuest(
       }
     }
     if (kind === 'input-value') {
-      const input = inputs.get(nodeId)
+      const controlNode = controlNodes.get(nodeId)
       const raw = readGuestString(value, HTML_PREVIEW_LIMITS.stringLength)
-      if (input !== undefined && raw !== undefined) {
-        const normalized = normalizeInputValue(input, raw)
+      if (controlNode !== undefined && raw !== undefined) {
+        const normalized = normalizeControlValue(controlNode, raw, selectOptionValues)
         if (allowProjectionPatch(target.tag, 'value', normalized)) {
           patches.push({ nodeId, attribute: 'value', value: normalized })
           return vm.newString(normalized)

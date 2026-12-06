@@ -1553,6 +1553,31 @@ export function createTileRenderer(opts: TileRendererOpts) {
           {(artifactTabId) => {
             const artifact = () => view.getArtifactTab(artifactTabId)
             const visible = () => tab()?.type === TabType.ARTIFACT && tab()?.id === artifactTabId
+            const [originAgentId, setOriginAgentId] = createSignal('')
+            const artifactWorkingDir = () => {
+              const origin = originAgentId()
+              if (origin) {
+                const dir = view.getAgentTab(origin)?.workingDir
+                if (dir)
+                  return dir
+              }
+              const current = artifact()
+              if (current?.workingDir)
+                return current.workingDir
+              if (current?.workspaceId && current.workerId) {
+                return view.forWorkspace(current.workspaceId).find(
+                  candidate => candidate.workerId === current.workerId && candidate.workingDir,
+                )?.workingDir ?? ''
+              }
+              return ''
+            }
+            const artifactLocalLinkContext = buildLocalLinkContext({
+              workerId: () => artifact()?.workerId ?? '',
+              baseDir: artifactWorkingDir,
+              workingDir: artifactWorkingDir,
+              homeDir: () => workerInfoStore.getHomeDir(artifact()?.workerId ?? ''),
+              activateSource: () => activateTabSource(artifact()),
+            })
             return (
               <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
                 <Show
@@ -1567,29 +1592,32 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   )}
                 >
                   {address => (
-                    <ArtifactTabView
-                      workerId={artifact()?.workerId ?? ''}
-                      workspaceId={artifact()?.workspaceId ?? ''}
-                      workspaceArchived={isActiveWorkspaceArchived()}
-                      address={address}
-                      visible={visible()}
-                      viewMode={metadata.get(artifactTabId)?.artifactViewMode}
-                      onViewModeChange={artifactViewMode => metadata.patch(artifactTabId, { artifactViewMode })}
-                      onTitle={title => metadata.patch(artifactTabId, { title })}
-                      onRevision={(next) => {
-                        const origin = artifact()
-                        if (origin?.workerId)
-                          opts.onOpenArtifact?.(next, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId })
-                      }}
-                      backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
-                      closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
-                      selectionDestination={(agentId) => {
-                        const source = artifact()
-                        return source?.workerId
-                          ? resolveSelectionDestination({ workerId: source.workerId, agentId })
-                          : undefined
-                      }}
-                    />
+                    <MarkdownLocalLinkProvider value={artifactLocalLinkContext}>
+                      <ArtifactTabView
+                        workerId={artifact()?.workerId ?? ''}
+                        workspaceId={artifact()?.workspaceId ?? ''}
+                        workspaceArchived={isActiveWorkspaceArchived()}
+                        address={address}
+                        visible={visible()}
+                        viewMode={metadata.get(artifactTabId)?.artifactViewMode}
+                        onViewModeChange={artifactViewMode => metadata.patch(artifactTabId, { artifactViewMode })}
+                        onTitle={title => metadata.patch(artifactTabId, { title })}
+                        onOriginAgentId={setOriginAgentId}
+                        onRevision={(next) => {
+                          const origin = artifact()
+                          if (origin?.workerId)
+                            opts.onOpenArtifact?.(next, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId })
+                        }}
+                        backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
+                        closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
+                        selectionDestination={(agentId) => {
+                          const source = artifact()
+                          return source?.workerId
+                            ? resolveSelectionDestination({ workerId: source.workerId, agentId })
+                            : undefined
+                        }}
+                      />
+                    </MarkdownLocalLinkProvider>
                   )}
                 </Show>
               </div>
