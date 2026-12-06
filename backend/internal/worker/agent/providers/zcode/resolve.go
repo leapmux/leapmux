@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -60,6 +61,7 @@ const (
 	// paths do not point at the file that the application ships.
 	zcodeBuiltinProviderConfigEnv  = "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE"
 	zcodePersonalProviderConfigEnv = "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"
+	zcodeDataBaseDirEnv            = "ZCODE_DATA_BASE_DIR"
 )
 
 // zcodeBinaryCandidates are the PATH names probed in step 2 above, from
@@ -343,6 +345,75 @@ func findZCodeBuiltinProviderConfig(script string, exists func(string) bool) (st
 		}
 	}
 	return "", false
+}
+
+// findZCodeRuntimeBuiltinConfig returns the newest valid desktop-maintained
+// built-in provider config for appVersion under dataBaseDir that is at or above
+// bundlePath's revision.
+func findZCodeRuntimeBuiltinConfig(dataBaseDir, appVersion, bundlePath string) (string, bool) {
+	if dataBaseDir == "" || appVersion == "" || appVersion == zcodeUnknownAppVersion {
+		return "", false
+	}
+	var (
+		minRevision    int64
+		hasMinRevision bool
+	)
+	if bundlePath != "" {
+		if bundleRelease, _, err := loadZCodeBuiltinProviderFile(bundlePath); err == nil {
+			minRevision = *bundleRelease.Revision
+			hasMinRevision = true
+		}
+	}
+	providerDir := filepath.Join(dataBaseDir, ".zcode", "v2", "runtime", "provider")
+	platforms, err := os.ReadDir(providerDir)
+	if err != nil {
+		return "", false
+	}
+	var (
+		bestPath     string
+		bestRevision int64
+		bestModTime  time.Time
+		found        bool
+	)
+	for _, platform := range platforms {
+		if !platform.IsDir() {
+			continue
+		}
+		versionDir := filepath.Join(providerDir, platform.Name(), appVersion)
+		endpoints, err := os.ReadDir(versionDir)
+		if err != nil {
+			continue
+		}
+		for _, endpoint := range endpoints {
+			if !endpoint.IsDir() || !strings.HasPrefix(endpoint.Name(), "endpoint-") {
+				continue
+			}
+			candidate := filepath.Join(versionDir, endpoint.Name(), "zcode-builtin.json")
+			info, err := os.Stat(candidate)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			release, _, err := loadZCodeBuiltinProviderFile(candidate)
+			if err != nil {
+				continue
+			}
+			rev := *release.Revision
+			if hasMinRevision && rev < minRevision {
+				continue
+			}
+			modTime := info.ModTime()
+			if !found ||
+				rev > bestRevision ||
+				(rev == bestRevision && modTime.After(bestModTime)) ||
+				(rev == bestRevision && modTime.Equal(bestModTime) && candidate > bestPath) {
+				found = true
+				bestPath = candidate
+				bestRevision = rev
+				bestModTime = modTime
+			}
+		}
+	}
+	return bestPath, found
 }
 
 // zcodeBuiltinProviderConfigCandidates covers both layouts that the Node bundle

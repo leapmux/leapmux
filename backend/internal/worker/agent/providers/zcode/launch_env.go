@@ -13,6 +13,7 @@ import (
 
 type zcodeAccountEnvironment struct {
 	home                      string
+	dataBaseDir               string
 	credentials               zcodeCredentialStore
 	builtinProviderConfigPath string
 }
@@ -32,6 +33,7 @@ func resolveZCodeAccountEnvironment(ctx context.Context, opts agent.Options, env
 		PathVariables: map[string]string{
 			zcodeBuiltinProviderConfigEnv: zcodeJSWhitespaceChars,
 			zcodeCredentialSecretFileEnv:  "",
+			zcodeDataBaseDirEnv:           zcodeJSWhitespaceChars,
 		},
 	})
 	if result != launch.ProbeYes {
@@ -48,8 +50,13 @@ func resolveZCodeAccountEnvironment(ctx context.Context, opts agent.Options, env
 			home = current.HomeDir
 		}
 	}
+	dataBaseDir := snapshot.Paths[zcodeDataBaseDirEnv]
+	if dataBaseDir == "" {
+		dataBaseDir = home
+	}
 	return zcodeAccountEnvironment{
-		home: home,
+		home:        home,
+		dataBaseDir: dataBaseDir,
 		credentials: newZCodeCredentialStore(home, func(key string) string {
 			if key == zcodeCredentialSecretFileEnv {
 				return snapshot.Paths[zcodeCredentialSecretFileEnv]

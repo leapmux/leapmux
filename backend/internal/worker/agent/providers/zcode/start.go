@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -59,6 +63,21 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil {
 		return abortPreparation(err)
 	}
+	script := zcodeInstalledScript(spec, fileExists)
+	appVersion := zcodeAppVersion(script)
+	if bundlePath, ok := findZCodeBuiltinProviderConfig(script, fileExists); ok {
+		if runtimePath, ok := resolveZCodeStartupBuiltinConfig(
+			accountEnvironment.dataBaseDir,
+			appVersion,
+			bundlePath,
+			accountEnvironment.builtinProviderConfigPath,
+			os.Getenv(zcodeBuiltinProviderConfigEnv),
+			opts.ExtraEnv,
+		); ok {
+			cmd.Env = envutil.PinEnv(cmd.Env, zcodeBuiltinProviderConfigEnv+"="+runtimePath)
+			accountEnvironment.builtinProviderConfigPath = runtimePath
+		}
+	}
 	opts.HomeDir = accountEnvironment.home
 	credentials := accountEnvironment.credentials
 	if err := credentials.prepareOSKeyForStartup(ctx, opts.ConfirmStartupPrompt); err != nil {
@@ -93,7 +112,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		builtinProviderConfigPath: accountEnvironment.builtinProviderConfigPath,
 		credentials:               credentials,
 		identity: zcodeClientIdentity{
-			appVersion: zcodeAppVersion(zcodeInstalledScript(spec, fileExists)),
+			appVersion: appVersion,
 			deviceMid:  loadZCodeDeviceMid(opts.HomeDir),
 		},
 		startPlanHTTP:   zcodeStartPlanHTTPClient,
@@ -177,4 +196,23 @@ func (a *Agent) pushProviderRegistry(timeout time.Duration) error {
 	account := a.prepareAccountSnapshot(timeout)
 	defer account.stop()
 	return a.pushAccountProviderConfig(account, timeout)
+}
+
+// resolveZCodeStartupBuiltinConfig upgrades the bundle built-in provider config
+// to a desktop-maintained runtime copy when neither the Worker environment,
+// opts.ExtraEnv, nor the user's shell profile pinned the variable.
+func resolveZCodeStartupBuiltinConfig(dataBaseDir, appVersion, bundlePath, resolvedPath, workerBuiltin string, extraEnv []string) (string, bool) {
+	if bundlePath == "" {
+		return "", false
+	}
+	if strings.TrimSpace(workerBuiltin) != "" {
+		return "", false
+	}
+	if values := envutil.ValuesFor(extraEnv, zcodeBuiltinProviderConfigEnv); len(values) > 0 && strings.TrimSpace(values[len(values)-1]) != "" {
+		return "", false
+	}
+	if resolvedPath == "" || filepath.Clean(resolvedPath) != filepath.Clean(bundlePath) {
+		return "", false
+	}
+	return findZCodeRuntimeBuiltinConfig(dataBaseDir, appVersion, bundlePath)
 }

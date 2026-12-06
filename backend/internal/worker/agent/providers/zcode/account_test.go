@@ -959,6 +959,6 @@ func (s *zcodeAccountState) learnForTest(results map[string]zcodeAccountEntitlem
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, entitlement := range results {
-		s.learnLocked(id, entitlement)
+		s.learnLocked(id, entitlement, time.Unix(0, 0))
 	}
 }

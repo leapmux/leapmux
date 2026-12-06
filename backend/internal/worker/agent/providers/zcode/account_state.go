@@ -11,11 +11,10 @@ import (
 // app-server accepted. One refresh goroutine changes inputs and sends snapshots.
 // Runtime credential requests read this state and request an early refresh.
 type zcodeAccountState struct {
-	basedOn   string
-	rules     []zcodeBuiltinProviderRule
-	canonical map[string]string
-
 	mu                sync.Mutex
+	basedOn           string
+	rules             []zcodeBuiltinProviderRule
+	canonical         map[string]string
 	bindings          []zcodeAccountBinding
 	plans             map[string]*zcodeStartPlanState
 	generation        int
@@ -99,6 +98,30 @@ func (s *zcodeAccountState) changedLocked() {
 	s.broadcastLocked()
 }
 
+func (s *zcodeAccountState) currentRelease() ([]zcodeBuiltinProviderRule, map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rules, s.canonical
+}
+
+func (s *zcodeAccountState) replaceRelease(basedOn string, rules []zcodeBuiltinProviderRule, canonical map[string]string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if basedOn == s.basedOn {
+		return false
+	}
+	s.basedOn = basedOn
+	s.rules = rules
+	s.canonical = canonical
+	s.changedLocked()
+	for _, plan := range s.plans {
+		deadline := now
+		plan.retryIndex = 0
+		plan.nextCheck = &deadline
+	}
+	return true
+}
+
 // reconcileBindings invalidates results when their effective credential changes.
 // It also admits newly signed-in plans and removes plans that lost all credentials.
 // Selection, team project, and entitlement changes also trigger reconciliation.
@@ -159,9 +182,22 @@ func zcodeSameBindingIdentity(a, b zcodeAccountBinding) bool {
 	return zcodeSameEntitlement(a.entitlement, b.entitlement)
 }
 
-func (s *zcodeAccountState) learnLocked(id string, entitlement zcodeAccountEntitlement) {
+func (s *zcodeAccountState) learnLocked(id string, entitlement zcodeAccountEntitlement, now time.Time) {
 	plan := s.plans[id]
-	if plan != nil && !zcodeSameEntitlement(plan.entitlement, entitlement) {
+	if plan == nil {
+		return
+	}
+	if entitlement.Availability == zcodeAvailabilityUnknown {
+		switch plan.entitlement.Availability {
+		case zcodeAvailabilityAvailable, zcodeAvailabilityUnavailable:
+			return
+		case zcodeAvailabilityPending:
+			if plan.entitlement.EffectiveAt != nil && *plan.entitlement.EffectiveAt > zcodeTimeSeconds(now) {
+				return
+			}
+		}
+	}
+	if !zcodeSameEntitlement(plan.entitlement, entitlement) {
 		plan.entitlement = entitlement
 		s.changedLocked()
 		plan.requiredGeneration = s.generation
@@ -181,7 +217,7 @@ func (s *zcodeAccountState) completeChecks(bindings []zcodeAccountBinding, resul
 		if !ok {
 			entitlement = zcodeUnknownEntitlement
 		}
-		s.learnLocked(binding.legacyID, entitlement)
+		s.learnLocked(binding.legacyID, entitlement, now)
 		plan.scheduleNext(now)
 		// Scheduling can end an immediate check without changing its unknown
 		// result. Wake requests waiting for that check as well as snapshot changes.

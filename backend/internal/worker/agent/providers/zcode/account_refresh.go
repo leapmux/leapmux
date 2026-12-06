@@ -45,9 +45,15 @@ func (a *Agent) refreshAccountSnapshot(state *zcodeAccountState) bool {
 // invalidates old credentials before checking replacements and serializes every
 // snapshot publication. A result for an obsolete credential never replaces a new one.
 func (a *Agent) recheckStartPlans(state *zcodeAccountState) {
-	checker := a.startPlanChecker(state.canonical)
 	for a.Context().Err() == nil {
-		bindings := a.readAccountBindings(state.rules)
+		release, basedOn, err := loadZCodeBuiltinProviderFile(a.builtinProviderConfigPath)
+		if err != nil {
+			slog.Warn("zcode built-in provider configuration is unreadable; keeping the current release", "agent_id", a.AgentID(), "error", err)
+		} else if state.replaceRelease(basedOn, release.Config.ProviderConfigRules.ProviderRules, release.canonicalAccountModelIDs(), a.Clock().Now()) {
+			slog.Info("zcode built-in provider configuration changed", "agent_id", a.AgentID(), "based_on", basedOn)
+		}
+		rules, canonical := state.currentRelease()
+		bindings := a.readAccountBindings(rules)
 		state.reconcileBindings(bindings, a.Clock().Now())
 		if !a.refreshAccountSnapshot(state) {
 			if !a.waitForAccountRefresh(state, zcodeAccountPollInterval) {
@@ -57,12 +63,12 @@ func (a *Agent) recheckStartPlans(state *zcodeAccountState) {
 		}
 		due := state.dueStartPlans(a.Clock().Now())
 		if len(due) > 0 {
-			results := checker.start(a.Context(), zcodeStartPlanTargets(due), zcodeStartPlanCheckTimeout).wait()
+			results := a.startPlanChecker(canonical).start(a.Context(), zcodeStartPlanTargets(due), zcodeStartPlanCheckTimeout).wait()
 			if a.Context().Err() != nil {
 				return
 			}
 			// A sign-in can change during HTTP. Reconcile before admitting results.
-			bindings = a.readAccountBindings(state.rules)
+			bindings = a.readAccountBindings(rules)
 			state.reconcileBindings(bindings, a.Clock().Now())
 			state.completeChecks(due, results, a.Clock().Now())
 			// The next iteration publishes through the same path as invalidations

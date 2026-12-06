@@ -1,6 +1,8 @@
 package zcode
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -268,4 +270,221 @@ func TestZCodeAccountState_InlineKeyRotationRequiresAcknowledgement(t *testing.T
 	state.reconcileBindings([]zcodeAccountBinding{fresh}, time.Time{})
 	_, unchanged := state.payload("r")
 	assert.Equal(t, generation, unchanged)
+}
+
+func TestZCodeAccountState_ReplaceReleaseStartsANewGeneration(t *testing.T) {
+	t.Parallel()
+
+	newState := func() (*zcodeAccountState, zcodeAccountBinding, []zcodeBuiltinProviderRule, map[string]string, time.Time) {
+		now := time.Unix(0, 0)
+		binding := zcodeStateTestBinding("cred")
+		rules := []zcodeBuiltinProviderRule{binding.rule}
+		canonical := map[string]string{"model": "MODEL"}
+		state := newZCodeAccountState(
+			zcodeAccountSnapshotInputs{bindings: []zcodeAccountBinding{binding}, basedOn: "zcode-builtin:30:h"},
+			map[string]zcodeAccountEntitlement{binding.legacyID: zcodeAvailable("model")},
+			now,
+		)
+		state.accepted(0, []zcodeAccountBinding{binding})
+		return state, binding, rules, canonical, now
+	}
+
+	t.Run("a new release with the same bindings", func(t *testing.T) {
+		t.Parallel()
+		state, binding, rules, canonical, now := newState()
+		assert.True(t, state.replaceRelease("zcode-builtin:31:h", rules, canonical, now))
+		payload, _ := state.payload("r")
+		assert.Equal(t, "r#1", payload.Revision)
+		assert.Equal(t, "zcode-builtin:31:h", payload.BasedOnZCodeBuiltinRevision)
+		gotRules, gotCanonical := state.currentRelease()
+		assert.Equal(t, rules, gotRules)
+		assert.Equal(t, canonical, gotCanonical)
+		due := state.dueStartPlans(now)
+		require.Len(t, due, 1)
+		assert.Equal(t, binding.accountID, due[0].accountID)
+	})
+
+	t.Run("the same release", func(t *testing.T) {
+		t.Parallel()
+		state, _, rules, canonical, now := newState()
+		before, _ := state.payload("r")
+		assert.False(t, state.replaceRelease("zcode-builtin:30:h", rules, canonical, now))
+		after, _ := state.payload("r")
+		assert.Equal(t, before.Revision, after.Revision)
+		assert.Equal(t, before.BasedOnZCodeBuiltinRevision, after.BasedOnZCodeBuiltinRevision)
+		assert.Empty(t, state.dueStartPlans(now))
+	})
+
+	t.Run("resets exhausted retry budget and broadcasts on changed", func(t *testing.T) {
+		t.Parallel()
+		now := time.Unix(0, 0)
+		binding := zcodeStateTestBinding("cred")
+		rules := []zcodeBuiltinProviderRule{binding.rule}
+		canonical := map[string]string{"model": "MODEL"}
+		state := newZCodeAccountState(
+			zcodeAccountSnapshotInputs{bindings: []zcodeAccountBinding{binding}, basedOn: "zcode-builtin:30:h"},
+			nil,
+			now,
+		)
+		for _, delay := range zcodeStartPlanRecheckDelays {
+			now = now.Add(delay)
+			state.completeChecks(state.dueStartPlans(now), nil, now)
+		}
+		require.Empty(t, state.dueStartPlans(now.Add(24*time.Hour)))
+
+		state.mu.Lock()
+		changed := state.changed
+		state.mu.Unlock()
+
+		assert.True(t, state.replaceRelease("zcode-builtin:31:h", rules, canonical, now))
+		select {
+		case <-changed:
+		default:
+			t.Fatal("replaceRelease must broadcast on state.changed")
+		}
+		require.Len(t, state.dueStartPlans(now), 1)
+	})
+}
+
+func TestZCodeAccountState_ReplaceReleaseAndCurrentReleaseAreConcurrencySafe(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(0, 0)
+	binding := zcodeStateTestBinding("cred")
+	state := newZCodeAccountState(
+		zcodeAccountSnapshotInputs{
+			bindings:  []zcodeAccountBinding{binding},
+			basedOn:   "zcode-builtin:30:h",
+			rules:     []zcodeBuiltinProviderRule{binding.rule},
+			canonical: map[string]string{"model": "MODEL"},
+		},
+		map[string]zcodeAccountEntitlement{binding.legacyID: zcodeAvailable("model")},
+		now,
+	)
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 32 {
+			state.replaceRelease(
+				fmt.Sprintf("zcode-builtin:%d:h", 31+i),
+				[]zcodeBuiltinProviderRule{binding.rule},
+				map[string]string{"model": fmt.Sprintf("MODEL-%d", i)},
+				now.Add(time.Duration(i)*time.Second),
+			)
+		}
+	})
+	for range 4 {
+		wg.Go(func() {
+			for range 64 {
+				rules, canonical := state.currentRelease()
+				assert.Len(t, rules, 1)
+				assert.NotEmpty(t, canonical)
+				payload, _ := state.payload("r")
+				assert.NotEmpty(t, payload.BasedOnZCodeBuiltinRevision)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestZCodeAccountState_KeepsALearnedEntitlementWhenARecheckFails(t *testing.T) {
+	t.Parallel()
+
+	newReplacedState := func(t *testing.T, initial zcodeAccountEntitlement) (*zcodeAccountState, zcodeAccountBinding, time.Time) {
+		t.Helper()
+		now := time.Unix(0, 0)
+		binding := zcodeStateTestBinding("cred")
+		rules := []zcodeBuiltinProviderRule{binding.rule}
+		canonical := map[string]string{"model": "MODEL"}
+		state := newZCodeAccountState(
+			zcodeAccountSnapshotInputs{bindings: []zcodeAccountBinding{binding}, basedOn: "zcode-builtin:30:h"},
+			map[string]zcodeAccountEntitlement{binding.legacyID: initial},
+			now,
+		)
+		state.accepted(0, []zcodeAccountBinding{binding})
+		require.True(t, state.replaceRelease("zcode-builtin:31:h", rules, canonical, now))
+		return state, binding, now
+	}
+
+	t.Run("a failed re-check", func(t *testing.T) {
+		t.Parallel()
+		state, binding, now := newReplacedState(t, zcodeAvailable("model"))
+		state.completeChecks([]zcodeAccountBinding{binding}, map[string]zcodeAccountEntitlement{binding.legacyID: zcodeUnknownEntitlement}, now)
+		payload, _ := state.payload("r")
+		assert.Equal(t, "r#1", payload.Revision)
+		assert.True(t, payload.Providers[binding.accountID].Access.Entitled)
+		assert.Equal(t, []string{"model"}, payload.Providers[binding.accountID].BuiltinModelIDs)
+		accepted, _ := state.credentialAccepted(binding.legacyID, "cred", false)
+		assert.True(t, accepted)
+		assert.Empty(t, state.dueStartPlans(now))
+		assert.Empty(t, state.dueStartPlans(now.Add(24*time.Hour)))
+	})
+
+	t.Run("a refused credential", func(t *testing.T) {
+		t.Parallel()
+		state, binding, now := newReplacedState(t, zcodeAvailable("model"))
+		state.completeChecks([]zcodeAccountBinding{binding}, map[string]zcodeAccountEntitlement{binding.legacyID: zcodeCredentialFailedEntitlement}, now)
+		payload, _ := state.payload("r")
+		assert.Equal(t, "r#2", payload.Revision)
+		assert.Equal(t, zcodeAvailabilityUnavailable, payload.States[binding.accountID].Availability)
+		assert.False(t, payload.Providers[binding.accountID].Access.Entitled)
+	})
+
+	t.Run("a new model list", func(t *testing.T) {
+		t.Parallel()
+		state, binding, now := newReplacedState(t, zcodeAvailable("model"))
+		state.completeChecks([]zcodeAccountBinding{binding}, map[string]zcodeAccountEntitlement{binding.legacyID: zcodeAvailable("new-model")}, now)
+		payload, _ := state.payload("r")
+		assert.Equal(t, "r#2", payload.Revision)
+		assert.Equal(t, []string{"new-model"}, payload.Providers[binding.accountID].BuiltinModelIDs)
+	})
+
+	t.Run("a plan that waits for its effective time", func(t *testing.T) {
+		t.Parallel()
+		state, binding, now := newReplacedState(t, zcodePending(86400))
+		state.completeChecks([]zcodeAccountBinding{binding}, map[string]zcodeAccountEntitlement{binding.legacyID: zcodeUnknownEntitlement}, now)
+		payload, _ := state.payload("r")
+		assert.Equal(t, "r#1", payload.Revision)
+		assert.Equal(t, zcodeAvailabilityPending, payload.States[binding.accountID].Availability)
+		assert.Empty(t, state.dueStartPlans(now))
+		due := state.dueStartPlans(time.Unix(86400, 0))
+		require.Len(t, due, 1)
+		assert.Equal(t, binding.accountID, due[0].accountID)
+	})
+
+	t.Run("a plan whose effective time has arrived", func(t *testing.T) {
+		t.Parallel()
+		state, binding, now := newReplacedState(t, zcodePending(0))
+		state.completeChecks([]zcodeAccountBinding{binding}, map[string]zcodeAccountEntitlement{binding.legacyID: zcodeUnknownEntitlement}, now)
+		payload, _ := state.payload("r")
+		assert.Equal(t, "r#2", payload.Revision)
+		assert.Equal(t, zcodeAvailabilityUnknown, payload.States[binding.accountID].Availability)
+		due := state.dueStartPlans(now.Add(30 * time.Second))
+		require.Len(t, due, 1)
+		assert.Equal(t, binding.accountID, due[0].accountID)
+	})
+
+	t.Run("an unavailable plan", func(t *testing.T) {
+		t.Parallel()
+		state, binding, now := newReplacedState(t, zcodeNotEntitled)
+		state.completeChecks([]zcodeAccountBinding{binding}, map[string]zcodeAccountEntitlement{binding.legacyID: zcodeUnknownEntitlement}, now)
+		payload, _ := state.payload("r")
+		assert.Equal(t, "r#1", payload.Revision)
+		assert.Equal(t, zcodeAvailabilityUnavailable, payload.States[binding.accountID].Availability)
+		accepted, _ := state.credentialAccepted(binding.legacyID, "cred", false)
+		assert.False(t, accepted)
+		assert.Empty(t, state.dueStartPlans(now))
+		assert.Empty(t, state.dueStartPlans(now.Add(24*time.Hour)))
+	})
+
+	t.Run("a plan that states no effective time", func(t *testing.T) {
+		t.Parallel()
+		state, binding, now := newReplacedState(t, zcodeAccountEntitlement{Availability: zcodeAvailabilityPending, Models: []string{}})
+		state.completeChecks([]zcodeAccountBinding{binding}, map[string]zcodeAccountEntitlement{binding.legacyID: zcodeUnknownEntitlement}, now)
+		payload, _ := state.payload("r")
+		assert.Equal(t, "r#2", payload.Revision)
+		assert.Equal(t, zcodeAvailabilityUnknown, payload.States[binding.accountID].Availability)
+		due := state.dueStartPlans(now.Add(30 * time.Second))
+		require.Len(t, due, 1)
+		assert.Equal(t, binding.accountID, due[0].accountID)
+	})
 }
