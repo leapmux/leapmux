@@ -48,6 +48,7 @@ export type ChartSeriesData
 export type ChartSeries = ChartSeriesBase & ChartSeriesData
 
 interface ChartSeriesBase {
+  readonly id?: string
   label?: string
   /**
    * The shape THIS series draws, when it differs from the chart's own.
@@ -67,6 +68,14 @@ export function seriesValues(series: ChartSeries): number[] {
 /** The coordinates of one series. Empty for a categorical series. */
 export function seriesPoints(series: ChartSeries): ChartPoint[] {
   return series.points ?? []
+}
+
+function chartDatasetId(index: number): string {
+  return `series-${index + 1}`
+}
+
+export function chartSeriesId(series: ChartSeries, index: number): string {
+  return series.id || chartDatasetId(index)
 }
 
 /** The name one series carries on a legend, a table heading or a copied row. */
@@ -165,7 +174,7 @@ function points(raw: unknown): ChartPoint[] {
       {
         x,
         y,
-        ...(typeof r === 'number' && Number.isFinite(r) && r > 0
+        ...(typeof r === 'number' && Number.isFinite(r) && r >= 0
           ? { r }
           : {}),
       },
@@ -233,7 +242,7 @@ export function chartResultFromSpec(
     ? data.datasets.filter(isObject)
     : []
   const rawSeries = declaredSeries.slice(0, CHART_MAX_SERIES)
-  const series: ChartSeries[] = rawSeries.map((entry) => {
+  const series: ChartSeries[] = rawSeries.map((entry, index) => {
     const own = chartShape(pickString(entry, 'type'))
     const fill = fillsArea(entry.fill)
     const raw = (entry as { data?: unknown }).data
@@ -251,6 +260,7 @@ export function chartResultFromSpec(
     // `area` is a filled line, so a filled series says so rather than leaving the
     // renderer to re-derive it from two fields.
     return {
+      id: chartDatasetId(index),
       ...(label !== ''
         ? { label }
         : {}),

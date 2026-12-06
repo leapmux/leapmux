@@ -1,4 +1,5 @@
 import type { NotificationToastContent } from '~/components/common/Toast'
+import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { NotificationDestination } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -10,12 +11,13 @@ import type { TabStatusStore } from '~/stores/tabStatus.store'
 import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
 import { createEffect, createMemo, onCleanup } from 'solid-js'
+import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { dismissNotificationToast } from '~/components/common/Toast'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { storageAccountUserId } from '~/lib/browserStorage'
 import { hlcIsZero } from '~/lib/crdt'
 import { sameKeys } from '~/lib/sameKeys'
+import { tabPayloadTypeForView } from '~/lib/tabPayload'
 import { showUserNotification } from '~/lib/userNotification'
 import { openWorkerPrivateEventStream } from '~/lib/workerPrivateEvents'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
@@ -436,10 +438,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
               break
           }
         },
+        onArtifactHistoryChanged: (artifactId) => {
+          if (isCurrent())
+            invalidateArtifactHistory(workerId, artifactId)
+        },
         onTabPayloadRegistered: (evt) => {
-          const type = evt.payload.kind === 'file'
-            ? TabType.FILE
-            : TabType.IMAGE
+          const type = tabPayloadTypeForView(evt.payload)
           if (!acceptsMetadata(evt.tabId, type))
             return
           // Mirror onto the joined tab so existing file-tab rendering (which

@@ -13,15 +13,19 @@ import type { ChatLoadedRows, ChatScrollState, PaginationCallbacks, UseChatScrol
 import type { ChatVirtualizerRange } from './useChatVirtualizer'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TodoItem } from '~/models/todo'
 import type { LiveModelAPIRetry } from '~/stores/agentSession.store'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { LiveCompaction } from '~/stores/chatCompaction'
 import type { GoalSurface } from '~/stores/chatGoal'
 import type { LandingRefillPages, ViewportHistoryIntent } from '~/stores/chatTypes'
+import type { ArtifactViewMode } from '~/stores/tab.types'
 
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
+import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
+import { resolveArtifactQuoteContext } from '~/components/artifacts/artifactQuoteContext'
 import { Icon } from '~/components/common/Icon'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { Spinner } from '~/components/common/Spinner'
@@ -144,6 +148,7 @@ export interface ChatScrollApi {
   toggleOutline: () => void
   isOutlineOpen: () => boolean
   navigateBack: () => void
+  jumpToMessage?: (seq: bigint, messageId: string) => Promise<'found' | 'missing' | 'interrupted'>
   noteReaderInput: () => void
 }
 
@@ -232,6 +237,10 @@ export interface ChatTimelineProps extends ChatTimelineSource {
 }
 
 interface ChatViewProps {
+  artifactWorkspaceId?: string | undefined
+  artifactWorkspaceArchived?: boolean | undefined
+  artifactWorkerId?: string | undefined
+  onOpenArtifact?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
   /**
    * Stable agent id. Forwarded to ThinkingIndicator so the random
    * spinner verb persists across re-mounts caused by layout-tree
@@ -336,6 +345,52 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   })
   const visibleEntries = entries.visibleEntries
   const hasVisibleEntries = entries.hasVisibleEntries
+  function offerArtifact(entry: ClassifiedEntry, replay: boolean, retry: boolean, observe = false) {
+    const workspaceId = props.artifactWorkspaceId
+    const workerId = props.artifactWorkerId
+    if (!workspaceId || !workerId || entry.pending)
+      return
+    const resolver = props.messageContext
+    const message = entry.message
+    const isTool = entry.category.kind === 'tool_use' || entry.category.kind === 'tool_result'
+    const identity = messageSpanIdentity(message)
+    const request = isTool
+      ? resolver?.request(identity)
+      : undefined
+    const span = isTool && resolver !== undefined
+      ? {
+          request: request?.resolved,
+          role: entry.freshness.role,
+          visibleRows: { request: request !== undefined },
+        }
+      : undefined
+    if (replay && isTool && request === undefined && message.artifactDiscoveryFingerprint.length === 32) {
+      void resolver?.loadRequest(message, entry.original)?.catch((error: unknown) => {
+        if (!(error instanceof DOMException && error.name === 'AbortError'))
+          console.warn('Cannot load the tool request for artifact discovery', { spanId: message.spanId, error })
+      })
+    }
+    const discovery = workspaceArtifactDiscovery(workspaceId)
+    const options = {
+      replay,
+      retry,
+      ...(span === undefined
+        ? {}
+        : { span }),
+    }
+    if (observe)
+      return discovery.observe(workerId, message, entry, options)
+    discovery.offer(workerId, message, entry, options)
+    return undefined
+  }
+  const hydratedEntries = new WeakSet<ClassifiedEntry>()
+  createEffect(() => {
+    for (const entry of visibleEntries()) {
+      const replay = !hydratedEntries.has(entry)
+      hydratedEntries.add(entry)
+      offerArtifact(entry, replay, false)
+    }
+  })
   // Whether the transcript draws the REQUEST of a span as its own row, also for a request
   // outside the loaded window (see createRequestRowPresence). A row of the span reads it
   // as `visibleRows.request`, and the height key of a tool row holds it (see
@@ -847,8 +902,27 @@ export const ChatView: Component<ChatViewProps> = (props) => {
    * Defined after `virt` so getHeightDebug can read it without a
    * use-before-define.
    */
-  const buildMessageHost = (entry: ClassifiedEntry): MessageBubbleHost => ({
+  const buildMessageHost = (entry: ClassifiedEntry, artifactVisible: () => boolean): MessageBubbleHost => ({
     ...hostLookups(),
+    get artifact() {
+      const workspaceId = props.artifactWorkspaceId
+      const workerId = props.artifactWorkerId
+      if (!workspaceId || !workerId)
+        return undefined
+      const queue = workspaceArtifactDiscovery(workspaceId)
+      return {
+        workerId,
+        workspaceId,
+        messageId: entry.message.id,
+        messageSeq: entry.message.seq,
+        workspaceArchived: props.artifactWorkspaceArchived,
+        lookup: (locator: string) => queue.state(workerId, entry.message)?.blocks.get(locator),
+        failed: () => queue.state(workerId, entry.message)?.status === 'failed',
+        retry: () => offerArtifact(entry, false, true),
+        open: props.onOpenArtifact,
+        visible: artifactVisible,
+      }
+    },
     // A GETTER, for the reason `renderCache` below is one, and with a second effect
     // that matters more: `diffViewOverrides` is ONE signal holding a map for every
     // row, cloned on write, so an eager read here subscribed every consumer of
@@ -885,7 +959,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     get getHeightDebug() {
       return () => virt.heightDebugOfId(entry.rowId)
     },
-    // A GETTER, because `host={buildMessageHost(entry)}` is a call expression in a
+    // A GETTER, because `host={buildMessageHost(entry, artifactVisible)}` is a call expression in a
     // prop: Solid compiles that to a getter, so this object literal is rebuilt on
     // EVERY `props.host.*` read in the bubble -- and there are twenty of them. As a
     // plain field, each of those reads built the row's key (a ten-field template
@@ -972,23 +1046,35 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   // Every chat-row bubble takes the readiness scope of its row copy, so that an
   // asynchronous body inside it reports to the row instead of drawing a skeleton of
   // its own and letting the row commit a height without the body's content.
-  const renderMessageBubble = (entry: ClassifiedEntry, readiness: RenderReadiness, premeasureMode = false) => (
-    <MessageBubble
-      message={entry.message}
-      prepared={entry}
-      host={buildMessageHost(entry)}
-      {...(props.workingDir !== undefined
-        ? { workingDir: props.workingDir }
-        : {})}
-      {...(props.homeDir !== undefined
-        ? { homeDir: props.homeDir }
-        : {})}
-      selectionDestination={props.selectionDestination}
-      premeasureMode={premeasureMode}
-      pending={entry.pending}
-      readiness={readiness}
-    />
-  )
+  const renderMessageBubble = (entry: ClassifiedEntry, readiness: RenderReadiness, premeasureMode = false) => {
+    const artifactVisible = createMemo(() => !premeasureMode && (props.tabActive ?? true) && virt.isInViewport(entry.rowId))
+    if (!premeasureMode) {
+      createEffect(() => {
+        if (!artifactVisible())
+          return
+        const release = offerArtifact(entry, false, false, true)
+        if (release)
+          onCleanup(release)
+      })
+    }
+    return (
+      <MessageBubble
+        message={entry.message}
+        prepared={entry}
+        host={buildMessageHost(entry, artifactVisible)}
+        {...(props.workingDir !== undefined
+          ? { workingDir: props.workingDir }
+          : {})}
+        {...(props.homeDir !== undefined
+          ? { homeDir: props.homeDir }
+          : {})}
+        selectionDestination={props.selectionDestination}
+        premeasureMode={premeasureMode}
+        pending={entry.pending}
+        readiness={readiness}
+      />
+    )
+  }
 
   // Rows hidden pending reveal -- the CANDIDATES for a loading skeleton. Filter
   // preserves the stable entry references, so downstream <For>s only mount/unmount
@@ -1082,6 +1168,14 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       return index < 0
         ? undefined
         : items[index]?.id
+    },
+    exactId: (seq) => {
+      const items = untrack(loadedItems)
+      const index = firstServerRowIndexAtOrAfterSeq(items, seq)
+      const row = items[index]
+      return row?.seq === seq
+        ? row.id
+        : undefined
     },
     first: () => untrack(loadedItems)[0],
   }
@@ -1372,6 +1466,14 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         noteNavigationInput()
         timeline.navigator.back()
       },
+      jumpToMessage: async (seq, messageId) => {
+        const outcome = await timeline.navigator.jumpToLoadedMessage(seq, () => scroll.jumpToLoadedMessage(seq, messageId))
+        if (outcome !== 'failed')
+          return 'found'
+        return loadedRows.exactId?.(seq) === messageId
+          ? 'interrupted'
+          : 'missing'
+      },
       noteReaderInput: () => {
         readPosition.noteInput()
       },
@@ -1505,6 +1607,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               <SelectionQuotePopover
                 class={styles.messageListSelectionRoot}
                 destination={props.selectionDestination}
+                active={props.tabActive}
+                resolveQuoteContext={resolveArtifactQuoteContext}
                 onSelectionActiveChange={setTextSelectionActive}
               >
                 <div class={styles.messageListContent}>

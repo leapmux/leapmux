@@ -175,14 +175,15 @@ func (f *fakeJournal) CommitBatch(_ context.Context, c crdt.CommitBatch) error {
 	// fields; crdt.CommitBatch states the former once, so reassemble it here
 	// the way the real journal adapter does when it writes the row.
 	f.dedup[c.Dedup.BatchID] = crdt.RecentBatchRecord{
-		UserID:            c.UserID,
-		BatchID:           c.Dedup.BatchID,
-		BodyHash:          c.Dedup.BodyHash,
-		PrincipalID:       c.PrincipalID,
-		CanonicalFirstHLC: c.Dedup.CanonicalFirstHLC,
-		OpCount:           c.Dedup.OpCount,
-		Epoch:             c.Epoch,
-		ExpiresAt:         c.Dedup.ExpiresAt,
+		UserID:                   c.UserID,
+		BatchID:                  c.Dedup.BatchID,
+		BodyHash:                 c.Dedup.BodyHash,
+		PrincipalID:              c.PrincipalID,
+		CanonicalFirstHLC:        c.Dedup.CanonicalFirstHLC,
+		OpCount:                  c.Dedup.OpCount,
+		Epoch:                    c.Epoch,
+		ExpiresAt:                c.Dedup.ExpiresAt,
+		ClosedArtifactPlacements: c.Dedup.ClosedArtifactPlacements,
 	}
 	for _, row := range c.IndexDiff.Upserts {
 		f.indexRows[row.TabID] = row
@@ -373,4 +374,8 @@ func (f *fakeJournal) LookupHostedTabState(_ context.Context, _, workerID, tabID
 		return nil, crdt.ErrNotFound
 	}
 	return &leapmuxv1.WorkerTabState{Tab: &leapmuxv1.TabIdent{TabType: row.TabType, TabId: tabID}, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE}, nil
+}
+
+func (*fakeJournal) ConfirmArtifactViewerClose(context.Context, string, string, string) error {
+	return crdt.ErrArtifactViewerDenied
 }

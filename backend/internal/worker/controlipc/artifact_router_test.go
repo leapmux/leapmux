@@ -1,0 +1,53 @@
+package controlipc_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/controlipc"
+)
+
+func TestArtifactRouterSendsTrustedLaunchOnlyToLocalDispatch(t *testing.T) {
+	owner := userid.MustNew("owner")
+	local := &fakeLocalDispatcher{respPayload: []byte{1}}
+	sibling := &fakeCrossWorker{}
+	router := &controlipc.Router{
+		WorkerID: "local", UserID: owner, LocalDispatcher: local, CrossWorker: sibling,
+		Streams: &fakeStreams{},
+	}
+	request := &leapmuxv1.PublishArtifactRequest{
+		RequestId: "one", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
+		Title: "Binary", Source: []byte{0, 255, 128},
+	}
+	data, err := proto.Marshal(request)
+	require.NoError(t, err)
+	token := controlipc.TokenInfo{
+		UserID: owner, WorkerID: "local", TabID: "agent", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT,
+		ControlLaunchID: "launch-generation",
+	}
+	method := "worker." + leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+	_, err = router.CallInner(t.Context(), token, method, data, "local")
+	require.NoError(t, err)
+	assert.True(t, local.gotCaller.LocalControl)
+	assert.Equal(t, token.TabID, local.gotCaller.SourceTabID)
+	assert.Equal(t, token.ControlLaunchID, local.gotCaller.ControlLaunchID)
+	assert.Nil(t, local.gotCaller.ChannelLifetime)
+	assert.Equal(t, data, local.gotPayload)
+
+	reply, err := router.CallInner(t.Context(), token, method, data, "sibling")
+	require.NoError(t, err)
+	assert.EqualValues(t, codes.PermissionDenied, reply.GetError().GetCode())
+	assert.Empty(t, sibling.callTarget)
+
+	token.TabType = leapmuxv1.TabType_TAB_TYPE_TERMINAL
+	_, err = router.CallInner(t.Context(), token, method, data, "local")
+	require.NoError(t, err)
+	assert.Empty(t, local.gotCaller.ControlLaunchID)
+}

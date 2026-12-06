@@ -23,6 +23,7 @@ type Store interface {
 	RegistrationKeys() RegistrationKeyStore
 	Workspaces() WorkspaceStore
 	WorkspaceTabIndex() WorkspaceTabIndexStore
+	ArtifactViewerLifetimes() ArtifactViewerLifetimeStore
 	LayoutEvents() LayoutEventStore
 	UserOpBatches() UserOpBatchesStore
 	UserState() UserStateStore
@@ -354,6 +355,9 @@ type WorkspaceStore interface {
 	Create(ctx context.Context, p CreateWorkspaceParams) error
 	GetByID(ctx context.Context, id string) (*Workspace, error)
 	GetByIDIncludeDeleted(ctx context.Context, id string) (*Workspace, error)
+	// LockForArtifactViewer requires a transaction and includes deleted rows.
+	// Acquire multiple workspace locks in sorted order.
+	LockForArtifactViewer(ctx context.Context, id string) (*Workspace, error)
 	// ListByIDs returns the non-deleted workspace rows whose id is in
 	// `ids`. Missing or deleted ids are silently dropped from the
 	// result. Empty `ids` returns nil with no DB call. The CLI's

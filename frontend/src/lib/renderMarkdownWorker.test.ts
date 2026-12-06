@@ -68,7 +68,7 @@ describe('requestMarkdownDocument off-thread render path', () => {
     expect(requestMarkdownDocument(text)).toBeUndefined()
     // Dispatch captures the theme pair and its render-artifact namespace together.
     // A later theme read could render one theme and store it under another namespace.
-    expect(mockWorker).toHaveBeenCalledWith(text, syntaxThemePair(), expect.any(Function))
+    expect(mockWorker).toHaveBeenCalledWith(text, syntaxThemePair(), expect.any(Function), false)
     expect(_getMarkdownCacheSize()).toBe(0)
   })
 

@@ -12,6 +12,7 @@ This section covers the day-to-day LeapMux workflow: organizing workspaces and s
 {{< cards >}}
   {{< card link="/docs/using/workspaces/" title="Workspaces" icon="collection" subtitle="Create, organize, archive, and sync workspaces across devices." >}}
   {{< card link="/docs/using/coding-agents/" title="Coding Agents" icon="cube" subtitle="Open agents, chat, manage the input queue, and approve tool calls." >}}
+  {{< card link="/docs/using/interactive-artifacts/" title="Interactive Artifacts" icon="chart-bar" subtitle="Inspect visuals, quote a selection, and save revisions of reports and files." >}}
   {{< card link="/docs/using/transcript-navigation/" title="Transcript Navigation" icon="view-list" subtitle="Jump across long sessions with the scroll rail, lens, outline, and New since markers." >}}
   {{< card link="/docs/using/worktrees-and-branches/" title="Worktrees & Branches" icon="code" subtitle="Run each agent in its own git worktree and branch safely." >}}
   {{< card link="/docs/using/tabs-and-layout/" title="Tabs & Layout" icon="view-grid" subtitle="Tabs, splits, grids, floating windows, and mobile drawers." >}}

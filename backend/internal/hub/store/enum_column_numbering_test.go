@@ -115,9 +115,9 @@ func enumRangeColumns(t *testing.T) []enumRangeColumn {
 		},
 		{
 			column:       "workspace_tab_owned.tab_type",
-			lastOrdinal:  int32(leapmuxv1.TabType_TAB_TYPE_IMAGE),
+			lastOrdinal:  int32(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabType_name),
-			checks:       []string{"CHECK (tab_type BETWEEN 1 AND 4)"},
+			checks:       []string{"CHECK (tab_type BETWEEN 1 AND 5)"},
 		},
 		{
 			column:       "api_tokens.issuance",

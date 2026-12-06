@@ -1,6 +1,12 @@
 -- name: UpsertWorkerTabPayload :exec
 INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload, working_dir)
-VALUES (?, ?, ?, ?, ?)
+SELECT CAST(sqlc.arg(user_id) AS TEXT), CAST(sqlc.arg(tab_id) AS TEXT),
+    CAST(sqlc.arg(tab_type) AS INTEGER), CAST(sqlc.arg(payload) AS BLOB), CAST(sqlc.arg(working_dir) AS TEXT)
+WHERE NOT EXISTS (
+    SELECT 1 FROM worker_tab_payloads AS existing
+    WHERE existing.user_id = sqlc.arg(user_id) AND existing.tab_id = sqlc.arg(tab_id)
+      AND existing.tab_type = sqlc.arg(artifact_tab_type)
+)
 ON CONFLICT (user_id, tab_id) DO UPDATE SET
     tab_type = excluded.tab_type,
     payload = excluded.payload,
@@ -11,6 +17,9 @@ SELECT * FROM worker_tab_payloads WHERE user_id = ? AND tab_id = ?;
 
 -- name: ListAllWorkerTabPayloads :many
 SELECT * FROM worker_tab_payloads ORDER BY user_id, tab_id;
+
+-- name: ListArtifactViewerTabIDs :many
+SELECT tab_id FROM worker_tab_payloads WHERE user_id = ? AND tab_type = ? ORDER BY tab_id;
 
 -- name: ListWorkerTabPayloadsByUser :many
 -- Owner-scoped read backing the private-events bootstrap replay. The stream is
@@ -25,6 +34,13 @@ SELECT * FROM worker_tab_payloads WHERE user_id = ? ORDER BY tab_id;
 -- a concurrent revoke could make the probe succeed and this delete a no-op that
 -- still reported success and published a duplicate TabPayloadRevoked.
 DELETE FROM worker_tab_payloads WHERE user_id = ? AND tab_id = ?;
+
+-- name: DeleteWorkerTabPayloadForClose :one
+DELETE FROM worker_tab_payloads
+WHERE user_id = sqlc.arg(user_id) AND tab_id = sqlc.arg(tab_id)
+  AND ((tab_type = sqlc.arg(artifact_tab_type) AND CAST(sqlc.arg(allow_artifact) AS INTEGER) = 1)
+       OR (tab_type <> sqlc.arg(artifact_tab_type) AND CAST(sqlc.arg(allow_artifact) AS INTEGER) = 0))
+RETURNING tab_type;
 
 -- name: SetPayloadTabWorkspaceArchived :execrows
 -- Mirrors SetAgentWorkspaceArchived / SetTerminalWorkspaceArchived.

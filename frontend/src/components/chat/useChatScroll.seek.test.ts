@@ -91,6 +91,34 @@ describe('useChatScroll jump to seq', () => {
       expect(div.getScrollTop()).toBe(992)
     }))
 
+  it('lands at an unchanged position for the exact source and rejects a replacement at the same sequence', () =>
+    inRoot(async () => {
+      const div = makeFakeScrollDiv()
+      div.setScrollHeight(5000)
+      div.setClientHeight(500)
+      div.setScrollTop(992)
+      const [exactId, setExactId] = createSignal('original-message')
+      const messages = () => messagesAtSeqs([1, 5, 10])
+      const opts = withStaticAdmission({
+        virtualizer: seekVirt(),
+        messages,
+        hasOlderMessages: () => false,
+        hasNewerMessages: () => false,
+      })
+      const hook = useChatScroll({
+        ...opts,
+        loadedRows: {
+          ...opts.loadedRows,
+          exactId: () => exactId(),
+        },
+      })
+      hook.attachListRef(div.el)
+      expect(await hook.jumpToLoadedMessage(5n, 'original-message')).toBe('unchanged')
+      setExactId('replacement-message')
+      expect(await hook.jumpToLoadedMessage(5n, 'original-message')).toBe('failed')
+      expect(div.getScrollTop()).toBe(992)
+    }))
+
   it('fetches around an out-of-window seq, then lands once the window swaps', () =>
     inRoot(async () => {
       const div = makeFakeScrollDiv()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -5609,6 +5610,94 @@ func TestReadGitFile_StagedReturnsIndexContent(t *testing.T) {
 	assert.Equal(t, int64(len("v2-staged\n")), resp.GetTotalSize())
 }
 
+func TestReadGitFile_ValidatesEverySelectedRange(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		ref  leapmuxv1.GitFileRef
+		move func(t *testing.T, repoDir, filePath, replacement string)
+	}{
+		{
+			name: "HEAD",
+			ref:  leapmuxv1.GitFileRef_GIT_FILE_REF_HEAD,
+			move: func(t *testing.T, repoDir, _ string, replacement string) {
+				commitTrackedFile(t, repoDir, replacement)
+			},
+		},
+		{
+			name: "staged",
+			ref:  leapmuxv1.GitFileRef_GIT_FILE_REF_STAGED,
+			move: func(t *testing.T, repoDir, filePath, replacement string) {
+				require.NoError(t, os.WriteFile(filePath, []byte(replacement), 0o644))
+				run(t, repoDir, "git", "add", "tracked.txt")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			const budget = contracts.FileReadLimitBytes / 4
+			const procedure = leapmuxv1connect.WorkerGitServiceReadGitFileProcedure
+			_, dispatcher, firstWriter := setupTestService(t, withMaxMessageSize(budget))
+			repoDir := canonicalRepoDir(t)
+			original := strings.Repeat("0123456789abcdef", 2*budget/16) + "tail"
+			filePath := commitTrackedFile(t, repoDir, original)
+			dispatch(dispatcher, procedure, &leapmuxv1.ReadGitFileRequest{
+				Path: filePath, Ref: tc.ref, Limit: int64(len(original)),
+			}, firstWriter)
+			first := readGitFileResponse(t, firstWriter)
+			require.NotEmpty(t, first.GetBlobOid())
+			require.Equal(t, original[:budget], string(first.GetContent()))
+			require.Equal(t, int64(len(original)), first.GetTotalSize())
+
+			read := func(offset, limit int64, expectedOID string) *testResponseWriter {
+				t.Helper()
+				writer := &testResponseWriter{channelID: firstWriter.channelID}
+				dispatch(dispatcher, procedure, &leapmuxv1.ReadGitFileRequest{
+					Path: filePath, Ref: tc.ref, Offset: offset, Limit: limit, ExpectedBlobOid: expectedOID,
+				}, writer)
+				return writer
+			}
+			mustRefuse := func(writer *testResponseWriter, code codes.Code) {
+				t.Helper()
+				require.Empty(t, writer.responses)
+				require.Len(t, writer.errors, 1)
+				assert.Equal(t, int32(code), writer.errors[0].code)
+			}
+			oid := first.GetBlobOid()
+			replacement := strings.Repeat("fedcba9876543210", 2*budget/16) + "next"
+			replacementFile := filepath.Join(repoDir, "replacement.txt")
+			require.NoError(t, os.WriteFile(replacementFile, []byte(replacement), 0o644))
+			replacementOID := strings.TrimSpace(run(t, repoDir, "git", "hash-object", "-w", replacementFile))
+			run(t, repoDir, "git", "replace", oid, replacementOID)
+			again := readGitFileResponse(t, read(0, budget, oid))
+			assert.Equal(t, original[:budget], string(again.GetContent()))
+			next := readGitFileResponse(t, read(budget, int64(len(original)), oid))
+			assert.Equal(t, oid, next.GetBlobOid())
+			assert.Equal(t, original[budget:2*budget], string(next.GetContent()))
+			tail := readGitFileResponse(t, read(2*budget, math.MaxInt64, oid))
+			assert.Equal(t, "tail", string(tail.GetContent()))
+			end := readGitFileResponse(t, read(int64(len(original)), math.MaxInt64, oid))
+			assert.Empty(t, end.GetContent())
+			assert.Equal(t, oid, end.GetBlobOid())
+			mustRefuse(read(-1, budget, oid), codes.InvalidArgument)
+			mustRefuse(read(1, budget, ""), codes.InvalidArgument)
+			mustRefuse(read(int64(len(original))+1, math.MaxInt64, oid), codes.InvalidArgument)
+			mustRefuse(read(math.MaxInt64, math.MaxInt64, oid), codes.InvalidArgument)
+
+			// Change the selected ref after a verified prefix has arrived. Both
+			// a new download and its continuation must refuse the old identity.
+			tc.move(t, repoDir, filePath, replacement)
+			mustRefuse(read(0, budget, oid), codes.Aborted)
+			mustRefuse(read(budget, budget, oid), codes.Aborted)
+			current := readGitFileResponse(t, read(0, budget, ""))
+			assert.NotEqual(t, oid, current.GetBlobOid())
+			assert.Equal(t, replacement[:budget], string(current.GetContent()))
+		})
+	}
+}
+
 // A path that isn't present at the requested ref must respond with a
 // successful response carrying Exists=false rather than surfacing the
 // blob-read failure as an RPC error — the frontend distinguishes
@@ -5707,7 +5796,7 @@ func TestReadGitBlob_ReportsAFailureOtherThanAMissingObjectAsAnError(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readGitBlob(tc.ctx, tc.repoRoot(t), "HEAD:tracked.txt", 100)
+			_, err := readGitBlobRange(tc.ctx, tc.repoRoot(t), "HEAD:tracked.txt", gitBlobRange{limit: 100})
 
 			require.Error(t, err)
 			assert.NotErrorIs(t, err, errGitBlobNotFound)
@@ -5730,7 +5819,7 @@ func TestReadGitBlob_ReadsAPathThatHoldsANewline(t *testing.T) {
 	run(t, repoDir, "git", "add", "a", "a\nb.txt")
 	run(t, repoDir, "git", "commit", "-m", "add a file whose name holds a newline")
 
-	blob, err := readGitBlob(context.Background(), repoDir, "HEAD:a\nb.txt", 100)
+	blob, err := readGitBlobRange(context.Background(), repoDir, "HEAD:a\nb.txt", gitBlobRange{limit: 100})
 
 	require.NoError(t, err)
 	assert.Equal(t, "the file a, newline, b.txt\n", string(blob.content))
@@ -5836,13 +5925,13 @@ func readTrackedFilePrefix(t *testing.T, repoDir string) (gitBlob, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		blob, err = readGitBlob(context.Background(), repoDir, "HEAD:tracked.txt", 1000)
+		blob, err = readGitBlobRange(context.Background(), repoDir, "HEAD:tracked.txt", gitBlobRange{limit: 1000})
 	}()
 	select {
 	case <-done:
 		return blob, err
 	case <-time.After(30 * time.Second):
-		t.Fatal("readGitBlob did not return after it read the prefix of the blob")
+		t.Fatal("readGitBlobRange did not return after it read the requested range")
 		return gitBlob{}, nil
 	}
 }
@@ -5876,7 +5965,7 @@ func TestReadBatchBlob_ReadsAtMostTheLimitOfABlob(t *testing.T) {
 	const header = "94954abda49de8615a048f8d2e64b5de848e27a1 blob 1000000000\n"
 	source := &countingReader{r: io.MultiReader(strings.NewReader(header), endlessReader{})}
 
-	blob, err := readBatchBlob(source, 10)
+	blob, err := readBatchBlobRange(source, gitBlobRange{limit: 10})
 
 	require.NoError(t, err)
 	assert.Equal(t, "xxxxxxxxxx", string(blob.content))
@@ -5906,7 +5995,7 @@ func TestReadBatchBlob(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			blob, err := readBatchBlob(strings.NewReader(tc.answer), tc.limit)
+			blob, err := readBatchBlobRange(strings.NewReader(tc.answer), gitBlobRange{limit: tc.limit})
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.content, string(blob.content))
@@ -5924,7 +6013,7 @@ func TestReadBatchBlob_AnswersNotFoundForAnObjectThatIsNoBlob(t *testing.T) {
 		oid + " ambiguous\n",
 		oid + " tree 33\n100644 f.txt\n",
 	} {
-		_, err := readBatchBlob(strings.NewReader(answer), 10)
+		_, err := readBatchBlobRange(strings.NewReader(answer), gitBlobRange{limit: 10})
 
 		assert.ErrorIs(t, err, errGitBlobNotFound, "answer %q", answer)
 	}
@@ -5951,7 +6040,7 @@ func TestReadBatchBlob_FailsOnABrokenAnswer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readBatchBlob(strings.NewReader(tc.answer), tc.limit)
+			_, err := readBatchBlobRange(strings.NewReader(tc.answer), gitBlobRange{limit: tc.limit})
 
 			require.Error(t, err)
 			assert.NotErrorIs(t, err, errGitBlobNotFound)

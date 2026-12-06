@@ -9,6 +9,10 @@ Use `leapmux` (short alias `lmx`) to inspect and drive workspaces, coding agents
 
 Run `leapmux guide` (or `leapmux guide <topic>`) for full flag details, `leapmux commands <group> --json` for machine-readable schemas, or `leapmux skill show <skill> --references` for companion playbook templates.
 
+## Publish a report or file
+
+Emit Mermaid, carousels, and simple tables in ordinary Markdown. Put delimited data in a fenced `csv` or `tsv` block. LeapMux saves recognized blocks from the completed reply. Follow [artifact authoring](references/artifact-authoring.md) to publish a composed report, standalone HTML, or the original bytes of a file, or to revise an existing artifact. Publish during the active turn in the current agent tab.
+
 ## 1. Preflight & Orient
 
 Verify your LeapMux connection before mutating anything:

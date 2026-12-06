@@ -4,7 +4,7 @@ import type { ChatRowExtraction } from '~/components/chat/rowExtraction'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { MIMO_STATUS_TYPE, MIMO_TOOL } from '~/generated/contracts/mimo-protocol'
 import { MESSAGE_METADATA_FIELD } from '~/generated/contracts/worker-vocab'
-import { AgentProvider as Provider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { MessageSource, AgentProvider as Provider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { copilotToolStart } from '~/test-support/copilotFixtures'
 import { kimiConversationToolRecord, kimiConversationTurnRecord } from '~/test-support/kimiFixtures'
 import { compactionFrame, errorFrame, openingFrame, statusFrame, toolFrame } from '~/test-support/mimoFixtures'
@@ -24,6 +24,7 @@ import { compactionFrame, errorFrame, openingFrame, statusFrame, toolFrame } fro
  * a corpus of nonsense.
  */
 export interface RowKindCase {
+  source?: MessageSource
   provider: AgentProvider
   /** A name for the case, used as the test title. */
   name: string
@@ -68,6 +69,7 @@ export interface RowKindCase {
 export type DrawnRowKind = ChatRow['kind'] | 'unrecognized'
 
 export const ROW_KIND_FOR_CATEGORY: Record<MessageCategory['kind'], DrawnRowKind> = {
+  artifact_publication: 'artifactPublication',
   hidden: 'hidden',
   notification: 'notification',
   tool_use: 'tool',
@@ -127,6 +129,26 @@ export function drawnRowKind(category: MessageCategory['kind'], extraction: Chat
  * only that two readers agree about a frame no provider sends.
  */
 export const ROW_KIND_CASES: RowKindCase[] = [
+  {
+    provider: Provider.CODEX,
+    source: MessageSource.LEAPMUX,
+    name: 'saved artifact publication',
+    payload: {
+      artifactPublication: {
+        artifactId: 'artifact-1',
+        revisionId: 'revision-1',
+        ordinal: 1,
+        kind: 'binary',
+        title: 'Results',
+        summary: '',
+        inline: false,
+        mediaType: 'application/octet-stream',
+        fileName: 'results.bin',
+        sourceSize: 42,
+      },
+    },
+    category: 'artifact_publication',
+  },
   {
     provider: Provider.COMMAND_CODE,
     name: 'native assistant text',

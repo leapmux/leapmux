@@ -275,3 +275,7 @@ func (s *sqliteStore) close(checkpointLimit time.Duration) error {
 	}
 	return s.conn.shared.db.Close()
 }
+
+func (s *sqliteStore) ArtifactViewerLifetimes() store.ArtifactViewerLifetimeStore {
+	return &artifactViewerLifetimeStore{conn: s.conn}
+}

@@ -1,0 +1,320 @@
+import type { Locator, Page, WebSocketRoute } from '@playwright/test'
+import { Buffer } from 'node:buffer'
+import { readFile } from 'node:fs/promises'
+import { expect } from '@playwright/test'
+import { MAX_ARTIFACT_BLOCKS } from '~/generated/contracts/artifacts'
+import { WS_CHANNEL_ROUTE } from '~/generated/contracts/wire'
+import { test } from './fixtures'
+import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { captureClipboardText } from './helpers/clipboardCapture'
+import { withExtraClients } from './helpers/multiClient'
+import { nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
+import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
+import { agentTabs, assistantBubbles, loginViaToken, openWorkspace, tabById, tiles, visibleOnly, waitForAgentStarted } from './helpers/ui'
+import { waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
+import { createGitRepo, createWorkspaceWithWorktreeViaAPI, waitForPathDeleted } from './helpers/worktree'
+
+function artifactViewer(page: Page, name: string): Locator {
+  return visibleOnly(page.getByRole('region', { name, exact: true }))
+}
+
+async function readViewerId(viewer: Locator): Promise<string> {
+  await expect(viewer).toHaveAttribute('data-artifact-revision', /.+/u)
+  return (await viewer.getAttribute('data-artifact-revision'))!
+}
+
+async function readSelectedTabId(page: Page, name: string): Promise<string> {
+  const tab = page.getByRole('tab', { name: `${name} Close tab`, selected: true, exact: true })
+  await expect(tab).toHaveAttribute('data-tab-id', /.+/u)
+  return (await tab.getAttribute('data-tab-id'))!
+}
+
+async function exactDownload(viewer: Locator, bytes: string, suffix: RegExp): Promise<void> {
+  const saved = viewer.page().waitForEvent('download')
+  await viewer.getByRole('button', { name: 'Download original' }).click()
+  const download = await saved
+  expect(download.suggestedFilename()).toMatch(suffix)
+  expect(await readFile(await download.path())).toEqual(Buffer.from(bytes))
+}
+
+function csvBlock(source: string): string {
+  return `\`\`\`csv\n${source}\n\`\`\``
+}
+
+test('coalesces concurrent opens and exports the exact CSV and TSV revisions', async ({ page, authenticatedWorkspace, modelScript, leapmuxServer }) => {
+  const samples = [
+    {
+      fence: 'csv',
+      title: 'CSV table',
+      bytes: 'Job,Wait\n"Lint | format",0006',
+      cell: '0006',
+      markdown: '| Job | Wait |\n| --- | --- |\n| Lint \\| format | 0006 |',
+    },
+    {
+      fence: 'tsv',
+      title: 'TSV table',
+      bytes: 'Étape\tDurée\nRévision\t0007',
+      cell: '0007',
+      markdown: '| Étape | Durée |\n| --- | --- |\n| Révision | 0007 |',
+    },
+  ]
+  const answer = [
+    'Saved timing samples',
+    ...samples.map(sample => `\`\`\`${sample.fence}\n${sample.bytes}\n\`\`\``),
+  ].join('\n\n')
+  await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the exact timing samples.', answer })
+  const reply = assistantBubbles(page).filter({ hasText: 'Saved timing samples' })
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const readArtifactTabs = async () => {
+    const listing = await runCLI(cli, [
+      'tab',
+      'list',
+      '--workspace',
+      authenticatedWorkspace.workspaceId,
+    ]) as {
+      tabs: { id: string, type: string }[]
+    }
+    return listing.tabs.filter(tab => tab.type === 'artifact').map(tab => tab.id).sort()
+  }
+  const tileCount = await tiles(page).count()
+  const tabIds: string[] = []
+  for (const sample of samples) {
+    const inline = reply.locator(`[data-artifact-title="${sample.title}"]`)
+    const trigger = inline.getByRole('button', { name: 'Open in tab' })
+    await expect(inline.getByRole('cell', { name: sample.cell, exact: true })).toBeVisible()
+    // Dispatch both user actions before the first registration can return.
+    await trigger.evaluate((target) => {
+      if (!(target instanceof HTMLButtonElement))
+        throw new TypeError('The artifact open control must be a button.')
+      target.click()
+      target.click()
+    })
+    const viewer = artifactViewer(page, sample.title)
+    const revisionId = await readViewerId(viewer)
+    const tabId = await readSelectedTabId(page, sample.title)
+    tabIds.push(tabId)
+    await expect(tiles(page)).toHaveCount(tileCount)
+    await expect.poll(readArtifactTabs).toEqual([...tabIds].sort())
+    await expect(viewer.getByRole('cell', { name: sample.cell, exact: true })).toBeVisible()
+    expect(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy as Markdown' }).click())).toBe(sample.markdown)
+    await exactDownload(viewer, sample.bytes, sample.fence === 'csv'
+      ? /-v1\.csv$/u
+      : /-v1\.tsv$/u)
+    await viewer.getByRole('radio', { name: 'Source' }).click()
+    const source = viewer.locator('pre')
+    await expect(source).toBeVisible()
+    expect(await source.textContent()).toBe(sample.bytes)
+    await agentTabs(page).first().click()
+    await trigger.click()
+    await expect(viewer).toHaveAttribute('data-artifact-revision', revisionId)
+    await expect(tabById(page, tabId)).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(readArtifactTabs).toEqual([...tabIds].sort())
+    await agentTabs(page).first().click()
+  }
+})
+
+test('finds the first saved table from a Markdown part with more than fifty choices', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const count = MAX_ARTIFACT_BLOCKS + 15
+  const tables = Array.from({ length: count }, (_, index) => csvBlock(`Job,Wait\nTask ${index + 1},${index + 1}`))
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show each task sample.',
+    answer: ['Timing samples by task', ...tables].join('\n\n'),
+  })
+  const reply = assistantBubbles(page).filter({ hasText: 'Timing samples by task' })
+  const last = reply.locator('[data-artifact-title="CSV table"]').filter({
+    has: page.getByRole('cell', {
+      name: String(count),
+      exact: true,
+    }),
+  })
+  await last.getByRole('button', { name: 'Save as revision' }).click()
+  const picker = page.getByRole('dialog', { name: 'Save as revision' })
+  await picker.getByRole('button', { name: 'Choose a base revision' }).click()
+  const first = picker.getByRole('menuitemradio', { name: /^CSV table v1 · message \d+, block 1$/u })
+  await expect(first).toHaveCount(0)
+  await picker.getByRole('searchbox', { name: 'Filter artifact revisions' }).fill(', block 1')
+  await first.click()
+  await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
+  await last.getByRole('button', { name: 'Open saved revision 2' }).click()
+  await expect(artifactViewer(page, 'CSV table').getByRole('cell', {
+    name: String(count),
+    exact: true,
+  })).toBeVisible()
+})
+
+test('refreshes revision history after a second browser reconnects without changing its pinned version', async ({ page, browser, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  const original = 'Task,Wait\nPackage,0006'
+  const newer = 'Task,Wait\nPackage,0042'
+  await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the first build sample.', answer: `First build sample\n\n${csvBlock(original)}` })
+  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Open in tab' }).click()
+  const viewer = artifactViewer(page, 'CSV table')
+  await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
+  const oldRevisionId = await readViewerId(viewer)
+  const oldTabId = await readSelectedTabId(page, 'CSV table')
+  const link = await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy revision link' }).click())
+
+  await withExtraClients(browser, leapmuxServer, 1, async ([second]) => {
+    let cannotConnect = false
+    let relay: WebSocketRoute | undefined
+    let connectionCount = 0
+    await second.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, async (route) => {
+      if (cannotConnect) {
+        await route.close({ code: 1012, reason: 'Revision fixture paused the Worker connection' })
+        return
+      }
+      route.connectToServer()
+      relay = route
+      connectionCount++
+    })
+    await loginViaToken(second, leapmuxServer.adminToken)
+    await openWorkspace(second, authenticatedWorkspace.workspaceId)
+    const olderTab = tabById(second, oldTabId)
+    await olderTab.click()
+    const pinned = artifactViewer(second, 'CSV table')
+    await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
+    await expect(pinned.getByRole('cell', { name: '0006' })).toBeVisible()
+    await expect(tabById(second, oldTabId)).toHaveAttribute('aria-selected', 'true')
+    const history = pinned.locator('summary').getByText('Version 1', { exact: true })
+    await history.click()
+    await expect(pinned.getByRole('button', { name: 'Version 1 · CSV table' })).toBeDisabled()
+    await history.click()
+    if (!relay)
+      throw new Error('The second browser never connected to the Worker.')
+    cannotConnect = true
+    const initialConnectionCount = connectionCount
+    await relay.close({ code: 1012, reason: 'Revision fixture paused the Worker connection' })
+
+    await agentTabs(page).first().click()
+    await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the revised build sample.', answer: `Updated build sample\n\n${csvBlock(newer)}` })
+    const candidate = assistantBubbles(page).filter({ hasText: 'Updated build sample' })
+    await candidate.getByRole('button', { name: 'Save as revision' }).click()
+    const picker = page.getByRole('dialog', { name: 'Save as revision' })
+    await picker.getByRole('button', { name: 'Choose a base revision' }).click()
+    await picker.getByRole('menuitemradio', { name: /CSV table v1 · message \d+, block 1/u }).click()
+    await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
+    await candidate.getByRole('button', { name: 'Open saved revision 2' }).click()
+    await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
+    const newRevisionId = await readViewerId(viewer)
+    expect(newRevisionId).not.toBe(oldRevisionId)
+
+    await expect(pinned.getByRole('button', { name: 'View revision 2' })).toHaveCount(0)
+    await expect(tabById(second, oldTabId)).toHaveAttribute('aria-selected', 'true')
+    cannotConnect = false
+    await expect.poll(() => connectionCount).toBeGreaterThan(initialConnectionCount)
+    const openNew = pinned.getByRole('button', { name: 'View revision 2' })
+    await expect(openNew).toBeVisible()
+    await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
+    await expect(pinned.getByRole('cell', { name: '0006' })).toBeVisible()
+    await openNew.click()
+    await expect(pinned).toHaveAttribute('data-artifact-revision', newRevisionId)
+    await expect(pinned.getByRole('cell', { name: '0042' })).toBeVisible()
+    await tabById(second, oldTabId).click()
+    await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
+    await exactDownload(pinned, original, /-v1\.csv$/u)
+  })
+
+  // Reuse a real saved address with a different committed family to check that
+  // access to this workspace and Worker does not authorize an unrelated source.
+  const wrongLink = new URL(link)
+  const originalFields: unknown = JSON.parse(Buffer.from(wrongLink.hash.slice('#artifact='.length), 'base64url').toString('utf8'))
+  if (!Array.isArray(originalFields))
+    throw new TypeError('The copied artifact link has no fields.')
+  await agentTabs(page).first().click()
+  const foreign = assistantBubbles(page).filter({ hasText: 'Updated build sample' }).locator('[data-artifact-title="CSV table"]')
+  await foreign.getByRole('button', { name: 'Open in tab' }).click()
+  await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
+  const other = await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy revision link' }).click())
+  const otherFields: unknown = JSON.parse(Buffer.from(new URL(other).hash.slice('#artifact='.length), 'base64url').toString('utf8'))
+  if (!Array.isArray(otherFields))
+    throw new TypeError('The copied candidate link has no fields.')
+  expect(otherFields[3]).not.toBe(originalFields[3])
+  expect(otherFields[5]).toBe('tab')
+  expect(otherFields[6]).not.toBe(originalFields[6])
+  originalFields[5] = otherFields[5]
+  originalFields[6] = otherFields[6]
+  wrongLink.hash = `artifact=${Buffer.from(JSON.stringify(originalFields)).toString('base64url')}`
+  await withExtraClients(browser, leapmuxServer, 1, async ([denied]) => {
+    await loginViaToken(denied, leapmuxServer.adminToken)
+    await openWorkspace(denied, authenticatedWorkspace.workspaceId)
+    const chat = agentTabs(denied).first()
+    await chat.click()
+    await expect(chat).toHaveAttribute('aria-selected', 'true')
+    await expect(tabById(denied, oldTabId)).toHaveAttribute('aria-selected', 'false')
+    await denied.evaluate((hash) => {
+      window.location.hash = hash
+    }, wrongLink.hash)
+    await expect(denied.getByRole('dialog', { name: 'Cannot open the artifact link' })).toBeVisible()
+    await expect(chat).toHaveAttribute('aria-selected', 'true')
+    await expect(tabById(denied, oldTabId)).toHaveAttribute('aria-selected', 'false')
+  })
+  await expect(tabById(page, oldTabId)).toBeVisible()
+  expect(authenticatedWorkspace.workspaceId).toBe(originalFields[1])
+})
+
+test('keeps the same artifact bytes through resume, tab move, and worktree deletion', async ({ page, leapmuxServer, modelScript }) => {
+  const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+  const repo = createGitRepo(dataDir, 'artifact-lifetime')
+  const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(hubUrl, adminToken, workerId, 'Artifact source', repo, 'artifact-source')
+  const destination = await createWorkspaceViaAPI(hubUrl, adminToken, 'Artifact destination')
+  const source = 'Task,Wait\nPackage,0006'
+  await loginViaToken(page, adminToken)
+  await openWorkspace(page, workspaceId)
+  await waitForAgentStarted(page)
+  await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the worktree sample.', answer: `Worktree sample\n\n${csvBlock(source)}` })
+  await assistantBubbles(page).filter({ hasText: 'Worktree sample' }).getByRole('button', { name: 'Open in tab' }).click()
+  const viewer = artifactViewer(page, 'CSV table')
+  await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
+  const revisionId = await readViewerId(viewer)
+  const tabId = await readSelectedTabId(page, 'CSV table')
+
+  await agentTabs(page).first().click()
+  const sourceAgentId = await selectedAgentTabId(page)
+  const sourceAgent = await nativeAgentById({ leapmuxServer }, sourceAgentId)
+  if (!sourceAgent?.agentSessionId)
+    throw new Error('The worktree turn did not produce a resumable provider session.')
+  await tabById(page, sourceAgentId).getByTestId('tab-close').click()
+  const keep = page.getByRole('dialog', { name: 'Close Last Tab' })
+  await keep.getByRole('button', { name: 'Close anyway' }).click()
+  await keep.getByRole('button', { name: 'Confirm?' }).click()
+  await waitForWorkerAgentsClosed({ leapmuxServer }, [sourceAgentId])
+  const resumedAgentId = await openAgentViaAPI(leapmuxServer, workspaceId, worktreeDir, {
+    agentSessionId: sourceAgent.agentSessionId,
+  })
+  await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+  expect(resumedAgentId).not.toBe(sourceAgentId)
+  await tabById(page, resumedAgentId).click()
+  const resumedCard = assistantBubbles(page).filter({ hasText: 'Worktree sample' }).locator('[data-artifact-title="CSV table"]')
+  await expect(resumedCard).toHaveAttribute('data-artifact-revision', revisionId)
+  await expect(resumedCard.getByRole('cell', { name: '0006' })).toBeVisible()
+  await resumedCard.getByRole('button', { name: 'Open in tab' }).click()
+  await expect(tabById(page, tabId)).toHaveAttribute('aria-selected', 'true')
+
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  await runCLI(cli, [
+    'tab',
+    'move',
+    tabId,
+    '--workspace',
+    destination,
+  ])
+  await expect(tabById(page, tabId)).toHaveCount(0)
+  await openWorkspace(page, destination)
+  await tabById(page, tabId).click()
+  await expect(viewer).toHaveAttribute('data-artifact-revision', revisionId)
+  await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
+
+  await openWorkspace(page, workspaceId)
+  await agentTabs(page).first().getByTestId('tab-close').click()
+  const close = page.getByRole('dialog', { name: 'Close Last Tab' })
+  await expect(close.getByTestId('working-tree-name')).toHaveText('artifact-source')
+  await close.getByRole('button', { name: 'Delete worktree' }).click()
+  await close.getByRole('button', { name: 'Confirm?' }).click()
+  await waitForPathDeleted(worktreeDir)
+  await openWorkspace(page, destination)
+  await page.reload()
+  await tabById(page, tabId).click()
+  await expect(viewer).toHaveAttribute('data-artifact-revision', revisionId)
+  await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
+  await exactDownload(viewer, source, /-v1\.csv$/u)
+})

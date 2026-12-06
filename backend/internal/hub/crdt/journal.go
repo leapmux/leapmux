@@ -100,6 +100,7 @@ type Journal interface {
 	LookupTabPublication(context.Context, string, string, string) (*PublicationReceipt, error)
 	LookupHostedTabState(context.Context, string, string, string) (*leapmuxv1.WorkerTabState, error)
 	CommitRejectedTabPublication(context.Context, string, PublicationReceipt) error
+	ConfirmArtifactViewerClose(ctx context.Context, userID, workerID, tabID string) error
 
 	// CompactBatch upserts user_state.state_payload with whatever header the
 	// compaction pass built -- the watermarks, current_epoch,
@@ -146,6 +147,8 @@ type CommitBatch struct {
 	Publication     *PublicationReceipt
 	LayoutFacts     []*leapmuxv1.LayoutEventFact
 	LayoutLifecycle *LayoutLifecycleCommit
+	ArtifactCloses  map[string]string // Tab ID to its authorized Worker.
+	NewTabIDs       []string
 }
 
 type LayoutLifecycleCommit struct {
@@ -188,11 +191,12 @@ type CorruptRow struct {
 // read back from the DB stands alone, with no enclosing commit to take them
 // from.
 type DedupEntry struct {
-	BatchID           string
-	BodyHash          []byte
-	CanonicalFirstHLC *leapmuxv1.HLC
-	OpCount           int64
-	ExpiresAt         time.Time
+	BatchID                  string
+	BodyHash                 []byte
+	CanonicalFirstHLC        *leapmuxv1.HLC
+	OpCount                  int64
+	ExpiresAt                time.Time
+	ClosedArtifactPlacements map[string]*leapmuxv1.LayoutTabPlacement
 }
 
 // CompactBatch carries the inputs to Journal.CompactBatch.
@@ -208,14 +212,15 @@ type CompactBatch struct {
 // the per-op HLCs of a retry response are reconstructed as
 // (canon.physical, canon.logical+i, canon.client) for i in [0, OpCount).
 type RecentBatchRecord struct {
-	UserID            string
-	BatchID           string
-	BodyHash          []byte
-	PrincipalID       string
-	CanonicalFirstHLC *leapmuxv1.HLC
-	OpCount           int64
-	Epoch             int64
-	ExpiresAt         time.Time
+	UserID                   string
+	BatchID                  string
+	BodyHash                 []byte
+	PrincipalID              string
+	CanonicalFirstHLC        *leapmuxv1.HLC
+	OpCount                  int64
+	Epoch                    int64
+	ExpiresAt                time.Time
+	ClosedArtifactPlacements map[string]*leapmuxv1.LayoutTabPlacement
 }
 
 // LifecycleOutboxRow is the wire shape of a single outbox payload the

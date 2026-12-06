@@ -1,6 +1,6 @@
 ---
 title: "Tabs & Layout"
-description: "Arrange your workspace canvas in LeapMux: manage agent, terminal, file, and image tabs, build splits and grids, pop out floating windows, and switch between desktop and mobile layouts."
+description: "Arrange your workspace canvas in LeapMux with agent, terminal, file, image, and artifact tabs. Build splits and grids, pop out floating windows, and switch between desktop and mobile layouts."
 type: docs
 weight: 5
 ---
@@ -11,7 +11,7 @@ The center of every workspace is a tiling canvas. Divide it into **tiles** (rect
 
 ## Tabs
 
-LeapMux supports four tab kinds:
+LeapMux supports five tab kinds:
 
 | Tab kind | What it holds | Learn more |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ LeapMux supports four tab kinds:
 | **Terminal** | A live shell pseudo-terminal (PTY) session | [Terminals](/docs/using/terminals/) |
 | **File** | A read-only file viewer or inline git diff | [File Browser](/docs/using/file-browser/) |
 | **Image** | A zoomable viewer for inline images opened from agent tool results | [Coding Agents](/docs/using/coding-agents/#images-in-tool-results) |
+| **Artifact** | A viewer for one saved revision of a report, diagram, chart, table, or file | [Interactive Artifacts](/docs/using/interactive-artifacts/) |
 
 Each tile displays a **tab bar** along the top and shows one active tab at a time.
 
@@ -35,6 +36,8 @@ In any active (non-archived) workspace, open tabs from the tile's tab bar or key
 
 On narrow tiles, the tab bar collapses its controls into a single **`+`** button or a **`…`** overflow menu that also holds the tile's split, grid, and close actions.
 
+Use **Open in tab** on a saved artifact in Chat to inspect that revision in the current tile. An HTML card offers **Source** and **Open interactive preview** for the same tab. Use **Back to message** in the artifact tab to return to its exact source when that message is still available.
+
 ### Switching, status, and renaming
 
 - **Switch by number:** `⌘1`–`⌘9` / `Ctrl+1`–`Ctrl+9` (or `⌥1`–`⌥9` / `Alt+1`–`Alt+9`) jumps to the Nth tab in the focused tile.
@@ -48,7 +51,7 @@ On narrow tiles, the tab bar collapses its controls into a single **`+`** button
 Close a tab by clicking its **×** button, middle-clicking it, or pressing `⌘W` / `Ctrl+W` for the active tab.
 
 {{< callout type="info" >}}
-In an **archived** workspace, no tab of any kind — agent, terminal, file, or image — can be closed. Unarchive the workspace first to close or rearrange tabs.
+Unarchive a workspace to close or rearrange its tabs.
 {{< /callout >}}
 
 Closing a tab can prompt for confirmation in two situations (only one dialog ever opens per close):
@@ -58,7 +61,9 @@ Closing a tab can prompt for confirmation in two situations (only one dialog eve
 
 {{< screenshot src="busy-tab-close-dialog" alt="LeapMux Close tab confirmation dialog warning that the Retry jitter agent is still working and offering Cancel and Close anyway buttons" caption="Closing a tab with a running agent turn or foreground terminal command prompts for confirmation before stopping it." >}}
 
-If the tab's Worker is offline, LeapMux skips confirmation dialogs and closes the tab immediately; the Worker stops the underlying process the next time it connects.
+If the tab's Worker is offline, LeapMux skips confirmation dialogs and closes the tab immediately. For an agent or terminal, the Worker stops the underlying process when it reconnects.
+
+Closing an artifact tab releases that view's reference after the close is confirmed. A retained chat message or another view can still keep the revision available. An artifact tab has no worktree reference. See [Saved artifacts and HTML](/docs/admin/security-and-auth/#saved-artifacts-and-html).
 
 ### Moving and reordering tabs
 
@@ -129,6 +134,7 @@ On **mobile** and narrow viewports, LeapMux switches to a single-column shell di
 
 ## Related chapters
 
+- [Interactive Artifacts](/docs/using/interactive-artifacts/) explains how **Open in tab** places a saved revision in the current tile.
 - [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/) — complete shortcut table and customization.
 - [Workspaces](/docs/using/workspaces/) — archiving, sidebar sections, and live sync across devices.
 - [Worktrees & Branches](/docs/using/worktrees-and-branches/) — the **Close last tab** dialog and branch management.

@@ -1,11 +1,13 @@
 import type { ParentComponent } from 'solid-js'
 import { useLocation, useNavigate } from '@solidjs/router'
 import { createEffect, createMemo, Match, Switch } from 'solid-js'
+import { isArtifactLinkHash, saveArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { BootSplash } from '~/components/common/BootSplash'
 import { HubPage } from '~/components/common/HubPage'
 import { PasswordSetupGate } from '~/components/common/PasswordSetupGate'
 import { useAuth } from '~/context/AuthContext'
 import { assertNever } from '~/lib/assertNever'
+import { hubOrigin } from '~/lib/hubSite'
 import { isAutoAuthenticated, isPasswordSetupGate, isSystemInfoLoaded, systemInfoLoadFailure } from '~/lib/systemInfo'
 import { centeredFull } from '~/styles/shared.css'
 
@@ -134,8 +136,11 @@ export const AuthGuard: ParentComponent = (props) => {
 
   createEffect(() => {
     const current = state()
-    if (current.kind === 'redirect')
+    if (current.kind === 'redirect') {
+      if (isArtifactLinkHash(location.hash))
+        saveArtifactContinuation(location.hash, hubOrigin())
       navigate(current.to, { replace: true })
+    }
   })
 
   // Narrowed accessor so the failure branch can read title/detail without

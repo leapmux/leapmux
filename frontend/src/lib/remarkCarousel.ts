@@ -79,17 +79,17 @@ export function splitCarouselSlides(raw: string): string[] {
  * lacks position offsets, or is closed implicitly by trailing content after
  * its end offset), and `false` for an unclosed streaming fence at EOF.
  */
-export function isCodeFenceClosed(source: string, node: Code): boolean {
+export function isCodeFenceClosed(source: string, node: Code, requireExplicit = false): boolean {
   const startOffset = node.position?.start?.offset
   const endOffset = node.position?.end?.offset
   if (startOffset === undefined || endOffset === undefined)
-    return true
+    return !requireExplicit
 
   const slice = source.slice(startOffset, endOffset)
-  const lines = slice.split(/\r?\n/)
+  const lines = slice.split(/\r\n?|\n/u)
   const openingMatch = OPENING_FENCE_RE.exec(lines[0] ?? '')
   if (!openingMatch)
-    return true
+    return !requireExplicit
 
   const fence = openingMatch[1]!
   const fenceChar = fence[0]!
@@ -99,12 +99,15 @@ export function isCodeFenceClosed(source: string, node: Code): boolean {
   // 4-space-indented literal fence marker at EOF stays inside `node.value`.
   const valueLineCount = node.value === ''
     ? 0
-    : node.value.split(/\r?\n/).length
+    : node.value.split(/\r\n?|\n/u).length
   if (lines.length >= Math.max(2, valueLineCount + 2)) {
     const closingRe = new RegExp(`^[ \\t>]*${fenceChar}{${openingLen},}[ \\t]*$`)
     if (closingRe.test(lines[lines.length - 1]!))
       return true
   }
+
+  if (requireExplicit)
+    return false
 
   // Without an explicit closing fence, check whether trailing text past
   // `endOffset` implicitly closed the fence (such as exiting a blockquote or
@@ -115,7 +118,7 @@ export function isCodeFenceClosed(source: string, node: Code): boolean {
 
   const lineStart = startOffset === 0
     ? 0
-    : source.lastIndexOf('\n', startOffset - 1) + 1
+    : Math.max(source.lastIndexOf('\n', startOffset - 1), source.lastIndexOf('\r', startOffset - 1)) + 1
   const inBlockquote = source.slice(lineStart, startOffset).includes('>')
   if (!inBlockquote)
     return !/^[ \t\r\n]*$/.test(tail)

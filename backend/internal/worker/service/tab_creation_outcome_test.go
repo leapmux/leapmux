@@ -471,8 +471,8 @@ func TestCreationOutcome_PublishesRegistrationThroughTheConfiguredPayloadBus(t *
 				t.Cleanup(bus.Stop)
 				registered := make(chan *leapmuxv1.WorkerPrivateEvent, 2)
 				other := make(chan *leapmuxv1.WorkerPrivateEvent, 2)
-				bus.subscribers["user-1"] = map[string]chan *leapmuxv1.WorkerPrivateEvent{"test": registered}
-				svc.PrivateEvents.subscribers["user-1"] = map[string]chan *leapmuxv1.WorkerPrivateEvent{"test": other}
+				bus.subscribers["user-1"] = map[string]*privateEventSubscriber{"test": {events: registered}}
+				svc.PrivateEvents.subscribers["user-1"] = map[string]*privateEventSubscriber{"test": {events: other}}
 				if enabled {
 					svc.TabPayloads.events = bus
 				} else {

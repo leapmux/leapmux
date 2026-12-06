@@ -53,6 +53,8 @@ Session forking is currently available through the CLI (`leapmux agent fork`). S
 
 ## Chatting with an agent
 
+Ask for a visual directly in Chat. LeapMux detects supported diagrams, carousels, and tables in the reply. See [Interactive Artifacts](/docs/using/interactive-artifacts/) to open a revision, quote a selection, or publish a complete report.
+
 {{< screenshot src="coding-agent-chat" alt="LeapMux coding agent pane with Claude Code, Antigravity, and Codex tabs, an inline diff edit card, a permission prompt banner, and composer chips" caption="An active coding agent pane displaying inline edit diffs, a permission prompt banner, and composer setting chips." >}}
 
 The composer below the transcript is a single-box Markdown editor. It starts one line tall and expands automatically for multi-line messages. Standard Markdown shortcuts format as you type (`**bold**`, `` `code` ``, `# heading`, `- list`, code fences, and links; click any link to edit its URL).

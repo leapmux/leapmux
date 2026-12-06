@@ -658,6 +658,10 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
       setCRDTBridge(null)
       return
     }
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
     void opsSubmitter.restoreOutbox()
     setCRDTBridge({
       workspaceId: () => opts.getWorkspaceId(),
@@ -665,6 +669,10 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
         opsSubmitter.enqueue(batch)
         return batch.batchId
       },
+      submitConfirmed: operation => opsSubmitter.submitConfirmed(
+        operation,
+        () => active && pendingMgr() === mgr && opts.storageAccount() === uid,
+      ),
       // Start an immediate keepalive send. A normal fetch is cancelled with the
       // unloading page; an unacknowledged keepalive send remains in the durable
       // outbox for the next load. See CRDTBridge.flushNow.

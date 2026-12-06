@@ -1625,6 +1625,23 @@ ${rows}
 `
 }
 
+export function emitGoArtifacts(limits) {
+  const declarations = Object.entries(limits)
+    .filter(([key]) => key !== '_readme')
+    .map(([key, value]) => `const ${key[0].toUpperCase()}${key.slice(1)} = ${value}`)
+  return `${GO_HEADER('artifacts.json')}package contracts\n\n${declarations.join('\n')}\n`
+}
+
+export function emitTsArtifacts(limits) {
+  const declarations = Object.entries(limits)
+    .filter(([key]) => key !== '_readme')
+    .map(([key, value]) => {
+      const name = key.replace(/[A-Z]/g, letter => `_${letter}`).toUpperCase()
+      return `export const ${name} = ${value} as const`
+    })
+  return `${TS_HEADER('artifacts.json')}\n${declarations.join('\n')}\n`
+}
+
 function TabTypeKey(name) {
   // TAB_TYPE_FILE -> TabType.FILE
   return `TabType.${name.replace(/^TAB_TYPE_/, '')}`
@@ -8755,6 +8772,14 @@ const DOMAINS = [
       checkTabTypes(t, tabEnumValues)
       out['backend/generated/contracts/tab-types.go'] = emitGoTabTypes(t, tabEnumValues)
       out['frontend/src/generated/contracts/tab-types.ts'] = emitTsTabTypes(t, tabEnumValues)
+    },
+  },
+  {
+    name: 'artifacts',
+    emit(out, read) {
+      const limits = read('artifacts')
+      out['backend/generated/contracts/artifacts.go'] = emitGoArtifacts(limits)
+      out['frontend/src/generated/contracts/artifacts.ts'] = emitTsArtifacts(limits)
     },
   },
   {

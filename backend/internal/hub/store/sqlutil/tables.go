@@ -10,6 +10,7 @@ import (
 // Tables are ordered so that foreign key constraints are satisfied
 // (children before parents).
 var SQLTruncateTableOrder = []string{
+	"artifact_viewer_lifetimes",
 	"worker_tab_publications",
 	"oauth_authorization_codes",
 	"oauth_user_links", "oauth_providers",

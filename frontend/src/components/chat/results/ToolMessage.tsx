@@ -218,7 +218,15 @@ export function ToolMessage(props: { row: ToolCallRow, header?: ToolCall | undef
           />
         </Show>
         <Show when={call().images.length > 0}>
-          <ImageResultList sources={call().images} indexOffset={extraImages(call()).length + resultImages(call()).length} {...imageOptions()} holdDisplay={() => isDisplayHeld(props.context)} readiness={props.context?.readiness} />
+          <ImageResultList
+            sources={call().images}
+            indexOffset={extraImages(call()).length + resultImages(call()).length}
+            {...imageOptions()}
+            holdDisplay={() => isDisplayHeld(props.context)}
+            readiness={props.context?.readiness}
+            artifact={props.context?.artifact}
+            premeasure={props.context?.premeasureMode}
+          />
         </Show>
         <ToolOutcomeHeader
           when={statusOutcome() !== null && !bodyStatesOutcome()}

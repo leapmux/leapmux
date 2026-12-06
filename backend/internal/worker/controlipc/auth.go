@@ -41,6 +41,7 @@ type TokenInfo struct {
 	// could not address it.
 	TerminalID        string
 	TabType           leapmuxv1.TabType // Determines which inner-RPC the CLI uses to derive working_dir / etc.
+	ControlLaunchID   string            // Set only for an agent IPC resource.
 	IssuedAt          time.Time
 	DelegationTokenID string // Set lazily when a delegation token has been minted.
 

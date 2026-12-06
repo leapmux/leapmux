@@ -322,3 +322,7 @@ func (s *pgStore) Close() error {
 	s.conn.shared.pool.Close()
 	return s.conn.shared.migrationDB.Close()
 }
+
+func (s *pgStore) ArtifactViewerLifetimes() store.ArtifactViewerLifetimeStore {
+	return &artifactViewerLifetimeStore{conn: s.conn}
+}

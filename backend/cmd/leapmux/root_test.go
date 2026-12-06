@@ -747,13 +747,16 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 		topLevel[top] = true
 	}
 	for _, wantTop := range []string{
-		"tree", "agent", "terminal", "tab", "workspace", "section", "events",
+		"tree", "agent", "artifact", "terminal", "tab", "workspace", "section", "events",
 		"notify", "notification", "file", "git", "worktree", "tile", "window",
 		"layout", "worker", "ssh", "tunnel", "whoami", "auth", "context", "settings",
 		"doctor", "up", "down", "daemon", "admin", "recover", "rpc", "guide",
 		"skill", "version", "commands", "completion",
 	} {
 		assert.True(t, topLevel[wantTop], "expected top-level command %q in binary tree", wantTop)
+	}
+	for _, path := range []string{"publish", "revise", "get", "report-schema", "close-view"} {
+		assert.True(t, seen["artifact "+path], "expected artifact command %q in binary tree", path)
 	}
 	// Verify relative depth filtering on commands [prefix...] --depth.
 	agentDepth1 := cli.DescribeFiltered(newRootCommand(testCLIRunners(t)), cli.DescribeOptions{
@@ -876,6 +879,15 @@ var controlReferenceGroups = []controlReferenceGroup{
 		subtitle:    "Administer Hub users, sessions, settings, OAuth apps, and Workers.",
 		weight:      9,
 		commands:    []string{"admin"},
+	},
+	{
+		slug:        "artifacts",
+		title:       "Artifacts",
+		description: "Reference for leapmux artifact commands for publication, revisions, downloads, and saved tabs.",
+		icon:        "chart-bar",
+		subtitle:    "Publish reports and files, download an exact revision, or close a saved view.",
+		weight:      9,
+		commands:    []string{"artifact"},
 	},
 }
 

@@ -80,7 +80,7 @@ const (
 // control holds the fresh LEAPMUX_CONTROL_* variables of the spawn, or nothing
 // when the spawn has no remote control. The result:
 //
-//   - Holds none of the LEAPMUX_CONTROL_* variables of environ.
+//   - Removes inherited LEAPMUX_CONTROL_* variables.
 //   - Holds no PATH entry for the directory of the LEAPMUX_CONTROL_CLI of
 //     environ, unless that directory is the only entry and control gives no
 //     replacement. An empty PATH would make a shell search the working
@@ -126,8 +126,8 @@ func PathEntryAllowed(dir string) bool {
 
 func apply(environ, control []string, style pathList) []string {
 	inherited := style.cliDirectory(environ)
-	// stripPrefix returns a new slice, so the append never writes into environ.
-	env := append(style.stripPrefix(environ, VariablePrefix), control...)
+	// stripInheritedContext returns a new slice, so append can reuse it.
+	env := append(style.stripInheritedContext(environ), control...)
 	return style.editPath(env, inherited, style.cliDirectory(control))
 }
 
@@ -165,13 +165,11 @@ func (p pathList) hasPrefix(name, prefix string) bool {
 	return p.same(name[:len(prefix)], prefix)
 }
 
-// stripPrefix returns a fresh slice with every entry whose variable name starts
-// with prefix removed.
-func (p pathList) stripPrefix(env []string, prefix string) []string {
+func (p pathList) stripInheritedContext(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
-		if p.hasPrefix(name, prefix) {
+		if p.hasPrefix(name, VariablePrefix) {
 			continue
 		}
 		out = append(out, entry)
@@ -181,7 +179,7 @@ func (p pathList) stripPrefix(env []string, prefix string) []string {
 
 // cliDirectory returns the directory of the last LEAPMUX_CONTROL_CLI value in
 // env, or "" when env holds none or the value is not an absolute path. Name
-// matching follows p.foldCase, matching stripPrefix.
+// matching follows p.foldCase.
 func (p pathList) cliDirectory(env []string) string {
 	executable := ""
 	for _, entry := range env {

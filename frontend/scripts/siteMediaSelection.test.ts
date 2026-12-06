@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CLIP_KEYS } from './siteClipSelection'
@@ -130,7 +130,9 @@ describe('parseMediaSelection', () => {
     const scriptsDir = import.meta.dirname
     const generatorSrc = readFileSync(resolve(scriptsDir, 'generate-site-media.ts'), 'utf8')
     const clipsSrc = readFileSync(resolve(scriptsDir, 'siteClips.ts'), 'utf8')
-    const combined = `${generatorSrc}\n${clipsSrc}`
+    const captureSources = globSync('site-media/**/*.ts', { cwd: scriptsDir })
+      .map(path => readFileSync(resolve(scriptsDir, path), 'utf8'))
+    const combined = [generatorSrc, clipsSrc, ...captureSources].join('\n')
 
     const actualScreenshots = [
       ...new Set([

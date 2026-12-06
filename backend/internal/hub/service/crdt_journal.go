@@ -487,7 +487,23 @@ func (j *crdtJournal) CommitBatch(ctx context.Context, c crdt.CommitBatch) error
 				c.Batch.GetBatchId(), i, id, crdt.CanonicalClockID)
 		}
 	}
+	viewers, err := j.prepareArtifactViewerWrites(ctx, owner, c)
+	if err != nil {
+		return err
+	}
+	var closePlacementsPayload []byte
+	if len(c.Dedup.ClosedArtifactPlacements) > 0 {
+		closePlacementsPayload, err = proto.Marshal(&leapmuxv1.BatchCommitted{
+			ClosedArtifactPlacements: c.Dedup.ClosedArtifactPlacements,
+		})
+		if err != nil {
+			return fmt.Errorf("encode closed artifact placements: %w", err)
+		}
+	}
 	return j.store.RunInTransaction(ctx, func(tx store.Store) error {
+		if err := viewers.apply(ctx, tx, owner); err != nil {
+			return err
+		}
 		opCount := int64(len(ops))
 		first := ops[0].GetCanonicalHlc()
 		if err := tx.UserOpBatches().Insert(ctx, store.InsertUserOpBatchParams{
@@ -506,15 +522,16 @@ func (j *crdtJournal) CommitBatch(ctx context.Context, c crdt.CommitBatch) error
 		d := c.Dedup
 		dCanon := d.CanonicalFirstHLC
 		if err := tx.UserRecentBatchIDs().Insert(ctx, store.InsertUserRecentBatchIDParams{
-			UserID:              owner,
-			BatchID:             d.BatchID,
-			BodyHash:            d.BodyHash,
-			PrincipalID:         c.PrincipalID,
-			CanonicalPhysicalMs: dCanon.GetPhysical(),
-			CanonicalLogical:    dCanon.GetLogical(),
-			OpCount:             d.OpCount,
-			Epoch:               c.Epoch,
-			ExpiresAt:           d.ExpiresAt,
+			UserID:                   owner,
+			BatchID:                  d.BatchID,
+			BodyHash:                 d.BodyHash,
+			PrincipalID:              c.PrincipalID,
+			CanonicalPhysicalMs:      dCanon.GetPhysical(),
+			CanonicalLogical:         dCanon.GetLogical(),
+			OpCount:                  d.OpCount,
+			Epoch:                    c.Epoch,
+			ExpiresAt:                d.ExpiresAt,
+			ClosedArtifactPlacements: closePlacementsPayload,
 		}); err != nil {
 			return fmt.Errorf("insert dedup row %s: %w", d.BatchID, err)
 		}
@@ -571,15 +588,22 @@ func (j *crdtJournal) LookupRecentBatchID(ctx context.Context, userID, batchID s
 	if err != nil {
 		return nil, err
 	}
+	var reply leapmuxv1.BatchCommitted
+	if len(row.ClosedArtifactPlacements) > 0 {
+		if err := proto.Unmarshal(row.ClosedArtifactPlacements, &reply); err != nil {
+			return nil, fmt.Errorf("decode closed artifact placements: %w", err)
+		}
+	}
 	return &crdt.RecentBatchRecord{
-		UserID:            row.UserID,
-		BatchID:           row.BatchID,
-		BodyHash:          row.BodyHash,
-		PrincipalID:       row.PrincipalID,
-		CanonicalFirstHLC: &leapmuxv1.HLC{Physical: row.CanonicalPhysicalMs, Logical: row.CanonicalLogical, ClientId: crdt.CanonicalClockID},
-		OpCount:           row.OpCount,
-		Epoch:             row.Epoch,
-		ExpiresAt:         row.ExpiresAt,
+		UserID:                   row.UserID,
+		BatchID:                  row.BatchID,
+		BodyHash:                 row.BodyHash,
+		PrincipalID:              row.PrincipalID,
+		CanonicalFirstHLC:        &leapmuxv1.HLC{Physical: row.CanonicalPhysicalMs, Logical: row.CanonicalLogical, ClientId: crdt.CanonicalClockID},
+		OpCount:                  row.OpCount,
+		Epoch:                    row.Epoch,
+		ExpiresAt:                row.ExpiresAt,
+		ClosedArtifactPlacements: reply.GetClosedArtifactPlacements(),
 	}, nil
 }
 

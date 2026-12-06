@@ -1,5 +1,5 @@
 import type { Tab } from '~/stores/tab.types'
-import { fireEvent, render, screen, within } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import * as solidDnd from '@thisbeyond/solid-dnd'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +17,7 @@ import { tabKey } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { motion } from '~/styles/tokens'
-import { flush } from '~/test-support/async'
+import { deferred, flush } from '~/test-support/async'
 import { pointerEvent } from '~/test-support/pointer'
 
 // Mock solid-dnd to avoid DragDropProvider context requirement. The sortable
@@ -1102,7 +1102,7 @@ describe('tabBar mobile variant', () => {
     // lets the harness prop re-derive per tick; the rule cannot see that.
     // eslint-disable-next-line solid/reactivity -- accessor passed, never read here
     renderMobileTabBar(tabs, `${TabType.AGENT}:a1`, {
-      onClose: () => setTabs([]),
+      onClose: () => { setTabs([]) },
     })
 
     fireEvent.click(screen.getByTestId('tab-chip'))
@@ -1115,6 +1115,65 @@ describe('tabBar mobile variant', () => {
 
     expect(screen.queryByTestId('tab-chip')).toBeNull()
     expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
+  })
+
+  it.each([
+    { input: 'keyboard', detail: 0 },
+    { input: 'pointer', detail: 1 },
+  ])('returns focus to the surviving tab after an accepted $input artifact close', async ({ detail }) => {
+    const agent = makeTab(TabType.AGENT, 'a1', 'Agent Olivia')
+    const artifact = makeTab(TabType.ARTIFACT, 'viewer', 'Saved report')
+    const [tabs, setTabs] = createSignal([artifact, agent])
+    const activeKey = () => tabs().length === 2
+      ? `${TabType.ARTIFACT}:viewer`
+      : `${TabType.AGENT}:a1`
+    const closeViewer = async () => {
+      await Promise.resolve()
+      setTabs([agent])
+      return true
+    }
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          tabs={tabs()}
+          activeTabKey={activeKey()}
+          onClose={closeViewer}
+        />
+      </PreferencesProvider>
+    ))
+    const close = within(screen.getByRole('tab', { name: /Saved report/ })).getByRole('button', { name: 'Close tab' })
+    close.focus()
+    fireEvent.click(close, { detail })
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Agent Olivia/ })).toHaveFocus())
+  })
+
+  it.each([false, true])('handles focus after a refused pointer close when another control takes focus=%s', async (movesFocus) => {
+    const artifact = makeTab(TabType.ARTIFACT, 'viewer', 'Saved report')
+    const response = deferred<boolean>()
+    render(() => (
+      <PreferencesProvider>
+        <button type="button">Other action</button>
+        <TabBar
+          {...defaultProps}
+          tabs={[artifact]}
+          activeTabKey={`${TabType.ARTIFACT}:viewer`}
+          onClose={() => response.promise}
+        />
+      </PreferencesProvider>
+    ))
+    const close = within(screen.getByRole('tab', { name: /Saved report/ })).getByRole('button', { name: 'Close tab' })
+    const other = screen.getByRole('button', { name: 'Other action' })
+    close.focus()
+    fireEvent.click(close, { detail: 1 })
+    if (movesFocus)
+      other.focus()
+    else
+      close.blur()
+
+    response.resolve(false)
+    await response.promise
+    expect(movesFocus ? other : close).toHaveFocus()
   })
 
   it('pressing Escape closes the sheet (the scrim is the layout\'s, covered in MobileLayout)', () => {

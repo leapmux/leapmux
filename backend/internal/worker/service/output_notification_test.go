@@ -15,6 +15,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -733,4 +734,79 @@ func TestNotificationThreadColdCacheEndsAtQueuedUserMessageBeforeLateTranscriptO
 	assert.Equal(t, userRow.Seq, rows[1].Seq)
 	assert.True(t, rows[2].TranscriptOnly)
 	assert.Greater(t, rows[3].Seq, userRow.Seq)
+}
+
+func TestNotificationLiveProofMatchesStoredDiscoverySource(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	const agentID = "notice-source"
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{ID: agentID, WorkingDir: t.TempDir(), AgentProvider: provider}))
+	sink := newTestRootOutputSink(t, svc.Output, agentID, provider)
+	sink.UpdateSessionID("native-session")
+	writer := &testResponseWriter{channelID: "discovery-proof"}
+	registerAgentWatch(svc, writer.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	broadcast, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		Original:     []byte(`{"type":"system","text":"notice"}`),
+		Supplemental: []byte(`{"preview":"visible"}`), IdempotencyKey: "native-id",
+	})
+	require.NoError(t, err)
+	require.True(t, broadcast)
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: agentID})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	row := rows[0]
+	var page leapmuxv1.ListAgentMessagesResponse
+	callArtifactRPC(t, dispatcher, artifactTestCaller(t, svc), leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure,
+		&leapmuxv1.ListAgentMessagesRequest{AgentId: agentID}, &page)
+	require.Len(t, page.GetMessages(), 1)
+	history := page.GetMessages()[0]
+	require.Len(t, history.GetArtifactDiscoveryFingerprint(), sha256.Size)
+	var live *leapmuxv1.AgentChatMessage
+	for _, event := range decodeAgentEvents(writer) {
+		if message := event.GetAgentMessage(); message.GetId() == row.ID {
+			live = message
+		}
+	}
+	require.NotNil(t, live)
+	stored, err := msgcodec.Decompress(row.SupplementalContent, row.SupplementalContentCompression)
+	require.NoError(t, err)
+	projected, err := msgcodec.Decompress(live.GetSupplementalContent(), live.GetSupplementalContentCompression())
+	require.NoError(t, err)
+	assert.NotEqual(t, stored, projected)
+	storageProof := storedArtifactFingerprint(row)
+	assert.Equal(t, storageProof, history.GetArtifactDiscoveryFingerprint())
+	assert.Equal(t, storageProof, live.GetArtifactDiscoveryFingerprint())
+	projectedProof := artifactMessageFingerprint(row.Content, live.GetSupplementalContent(), row.Source,
+		workerdb.StorageEnumValue(row.AssembledKind), workerdb.StorageEnumValue(row.Completion),
+		row.ContentCompression, live.GetSupplementalContentCompression())
+	assert.NotEqual(t, storageProof, projectedProof)
+
+	agentRow, err := svc.Queries.GetAgentByID(t.Context(), agentID)
+	require.NoError(t, err)
+	replay := newTestWriter()
+	svc.replayAgentCatchUp(newReplaySink(replay, 1, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: agentID}, agentRow, nil)
+	var replayed *leapmuxv1.AgentChatMessage
+	for _, event := range decodeAgentEvents(replay) {
+		if message := event.GetAgentMessage(); message.GetId() == row.ID {
+			replayed = message
+		}
+	}
+	require.NotNil(t, replayed)
+	assert.Equal(t, storageProof, replayed.GetArtifactDiscoveryFingerprint())
+	assert.Equal(t, live.GetSupplementalContent(), replayed.GetSupplementalContent())
+
+	seedArtifactAgent(t, svc, "notice-clone")
+	tx, err := svc.DB.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	require.NoError(t, cloneAgentTranscript(t.Context(), svc.Queries.WithTx(tx), agentID, "notice-clone"))
+	require.NoError(t, tx.Commit())
+	page.Reset()
+	callArtifactRPC(t, dispatcher, artifactTestCaller(t, svc), leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure,
+		&leapmuxv1.ListAgentMessagesRequest{AgentId: "notice-clone"}, &page)
+	require.Len(t, page.GetMessages(), 1)
+	assert.NotEqual(t, row.ID, page.GetMessages()[0].GetId())
+	assert.Equal(t, storageProof, page.GetMessages()[0].GetArtifactDiscoveryFingerprint())
+	assert.Equal(t, live.GetSupplementalContent(), page.GetMessages()[0].GetSupplementalContent())
 }

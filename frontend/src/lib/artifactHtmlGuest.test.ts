@@ -1,0 +1,408 @@
+import type { PreviewRequestIdentity } from './artifactHtmlProtocol'
+import { QuickJSRuntime } from 'quickjs-emscripten'
+import { describe, expect, it, vi } from 'vitest'
+import { createArtifactHtmlGuest } from './artifactHtmlGuest'
+import { parseArtifactHtml } from './artifactHtmlParser'
+import { HTML_PREVIEW_LIMITS } from './artifactHtmlProtocol'
+
+const identity: PreviewRequestIdentity = { previewId: 'preview-1', runGeneration: 1, requestId: 1 }
+
+describe('createArtifactHtmlGuest', () => {
+  it('dispatches a nested click to its projected button with the original target', async () => {
+    const parsed = parseArtifactHtml(`<button id="run"><span id="label">Run</span></button><p id="status">Waiting</p>
+      <script>
+        document.getElementById('run').addEventListener('click', function (event) {
+          document.getElementById('status').textContent = [event.target.id, event.currentTarget.id, this.id].join(',');
+        });
+      </script>`)
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        { type: 'done' },
+      ])
+      const nodeId = parsed.nodes.find(node => node.tag === 'span')!.id
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId,
+        event: 'click',
+      })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { text: 'label,run,run' },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('normalizes live controls without changing their initial attributes', async () => {
+    const parsed = parseArtifactHtml(`<input id="range" type="range" min="1" max="9" step="2" value="5">
+      <input id="number" type="number" value="2"><p id="status">Waiting</p>
+      <script>
+        const range = document.getElementById('range');
+        const number = document.getElementById('number');
+        range.value = '20';
+        const maximum = range.value;
+        range.value = '4';
+        number.value = 'invalid';
+        const status = document.getElementById('status');
+        status.textContent = [maximum, range.value, range.getAttribute('value'), number.value, number.getAttribute('value')].join(',');
+        range.addEventListener('input', () => { status.textContent = [range.value, range.getAttribute('value')].join(','); });
+      </script>`)
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      const rangeId = parsed.nodes.find(node => node.tag === 'input')!.id
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { attribute: 'value', nodeId: rangeId, value: '9' },
+            { attribute: 'value', nodeId: rangeId, value: '5' },
+            { attribute: 'value', value: '' },
+            { text: '9,5,5,,2' },
+          ],
+        },
+        { type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId: rangeId,
+        event: 'input',
+        value: '7',
+      })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { text: '7,5' },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('runs an explicit input and a Promise continuation inside the interpreter', async () => {
+    const parsed = parseArtifactHtml(`
+      <button id="run">Run</button><p id="status">Waiting</p>
+      <script>
+        const button = document.getElementById('run');
+        const status = document.getElementById('status');
+        button.addEventListener('click', () => Promise.resolve().then(() => {
+          status.textContent = [typeof fetch, typeof localStorage, typeof Worker].join(',');
+        }));
+      </script>
+    `)
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        { ...identity, type: 'done' },
+      ])
+      const nodeId = parsed.nodes.find(node => node.tag === 'button')!.id
+      const response = guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId,
+        event: 'click',
+      })
+      expect(response).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { text: 'undefined,undefined,undefined' },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('retains scheduled callbacks through motion changes and accepts new callbacks while paused', async () => {
+    const parsed = parseArtifactHtml(`
+      <button id="queue">Queue another callback</button><p id="status">Waiting</p>
+      <script>
+        const status = document.getElementById('status');
+        requestAnimationFrame(() => { status.textContent = 'Frame ran'; });
+        document.getElementById('queue').addEventListener('click', () => {
+          setTimeout(() => { status.textContent = 'Timer ran'; }, 5);
+        });
+      </script>
+    `)
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        { type: 'timerScheduled', timerId: '1', frame: true },
+        { type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'motion',
+        reducedMotion: false,
+      })).toMatchObject([
+        { type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 3,
+        type: 'motion',
+        reducedMotion: true,
+      })).toMatchObject([
+        { type: 'done' },
+      ])
+
+      const nodeId = parsed.nodes.find(node => node.tag === 'button')!.id
+      expect(guest.run({
+        ...identity,
+        requestId: 4,
+        type: 'input',
+        nodeId,
+        event: 'click',
+      })).toMatchObject([
+        {
+          type: 'timerScheduled',
+          timerId: '2',
+          frame: false,
+          delayMs: 5,
+        },
+        { type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 5,
+        type: 'motion',
+        reducedMotion: false,
+      })).toMatchObject([
+        { type: 'done' },
+      ])
+      for (const [index, text] of ['Frame ran', 'Timer ran'].entries()) {
+        expect(guest.run({
+          ...identity,
+          requestId: 6 + index,
+          type: 'timer',
+          timerId: String(index + 1),
+        })).toMatchObject([
+          {
+            type: 'patch',
+            ops: [
+              { text },
+            ],
+          },
+          { type: 'done' },
+        ])
+      }
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it.each([32, 33])('enforces the pending-job count when the script queues %s jobs', async (jobs) => {
+    const parsed = parseArtifactHtml(`<p id="result">0</p><script>
+      for (let number = 1; number <= ${jobs}; number++) {
+        Promise.resolve().then(() => { document.getElementById('result').textContent = number; });
+      }
+    </script>`)
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      const responses = guest.run({ ...identity, type: 'start' })
+      if (jobs === 32) {
+        expect(responses[0]).toMatchObject({
+          type: 'patch',
+          ops: Array.from({ length: jobs }, (_, index) => ({
+            nodeId: 'n0',
+            text: String(index + 1),
+          })),
+        })
+        expect(responses.map(frame => frame.type)).toEqual(['patch', 'done'])
+      }
+      else {
+        expect(responses).toMatchObject([
+          {
+            type: 'failure',
+            reason: expect.stringContaining('pending job limit'),
+          },
+        ])
+      }
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('delivers the patch from a handled Promise rejection before completion', async () => {
+    const parsed = parseArtifactHtml('<p id="result">Waiting</p><script>Promise.reject(new Error("Empty sample")).catch(() => { document.getElementById("result").textContent = "No samples"; });</script>')
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        {
+          ...identity,
+          type: 'patch',
+          ops: [
+            { nodeId: 'n0', text: 'No samples' },
+          ],
+        },
+        { ...identity, type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('refuses a finite continuation chain that still has work after the job cap', async () => {
+    const parsed = parseArtifactHtml('<p id="result">Waiting</p><script>let rows = 34; function readRow() { if (--rows > 0) Promise.resolve().then(readRow); else document.getElementById("result").textContent = "Finished"; } Promise.resolve().then(readRow);</script>')
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'failure',
+          reason: expect.stringContaining('pending job limit'),
+        },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('interrupts a timer callback while its finite calculation is still executing', async () => {
+    const parsed = parseArtifactHtml(`<p id="result">Static</p><script>
+      setTimeout(() => {
+        let sum = 0;
+        for (let sample = 0; sample < 100_000; sample++) sum += sample % 11;
+        document.getElementById('result').textContent = sum;
+      }, 1);
+    </script>`)
+    const setInterruptHandler = QuickJSRuntime.prototype.setInterruptHandler
+    let timerInProgress = false
+    let interruptObserved = false
+    let currentTime = 0
+    const registerInterrupt = vi.spyOn(QuickJSRuntime.prototype, 'setInterruptHandler').mockImplementation(function (this: QuickJSRuntime, callback) {
+      setInterruptHandler.call(this, (runtime) => {
+        if (timerInProgress)
+          currentTime = HTML_PREVIEW_LIMITS.sliceMs + 1
+        const interrupt = callback(runtime)
+        if (timerInProgress && interrupt)
+          interruptObserved = true
+        return interrupt
+      })
+    })
+    try {
+      const guest = await createArtifactHtmlGuest(parsed, {
+        now: () => currentTime,
+      })
+      try {
+        expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+          { type: 'timerScheduled', timerId: '1', delayMs: 1 },
+          { type: 'done' },
+        ])
+        timerInProgress = true
+        expect(guest.run({
+          ...identity,
+          requestId: 2,
+          type: 'timer',
+          timerId: '1',
+        })).toMatchObject([
+          {
+            type: 'failure',
+            reason: expect.stringContaining('time limit'),
+          },
+        ])
+        expect(interruptObserved).toBe(true)
+      }
+      finally {
+        guest.dispose()
+      }
+    }
+    finally {
+      registerInterrupt.mockRestore()
+    }
+  })
+
+  it('reads the browser control value while retaining the original value attribute', async () => {
+    const parsed = parseArtifactHtml(`<input id="scale" type="range" min="100" max="120">
+      <input id="toggle" type="checkbox" checked><p id="result"></p><script>
+        const scale = document.getElementById('scale');
+        const toggle = document.getElementById('toggle');
+        document.getElementById('result').textContent =
+          [scale.value, scale.getAttribute('value'), toggle.value, toggle.checked].join('|');
+      </script>`)
+    const [range, checkbox] = parsed.nodes.filter(node => node.tag === 'input')
+    const controls = new Map([
+      [
+        range!.id,
+        { nodeId: range!.id, value: '110', checked: false },
+      ],
+      [
+        checkbox!.id,
+        { nodeId: checkbox!.id, value: 'on', checked: false },
+      ],
+    ])
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+      controls,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { text: '110||on|false' },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('refuses to replace projected element descendants with text', async () => {
+    const parsed = parseArtifactHtml('<p id="summary"><strong id="value">Static</strong></p><script>document.getElementById("summary").textContent = "Changed";</script>')
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'failure',
+          reason: expect.stringContaining('outside the preview profile'),
+        },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+})

@@ -47,6 +47,7 @@ import {
   DESKTOP_RS_BEHAVIOR_NAMES,
   DESKTOP_RS_MACOS_ONLY_EVENTS,
   DESKTOP_TS_BEHAVIOR_NAMES,
+  emitGoArtifacts,
   emitGoBackgroundTaskRoles,
   emitGoChatHistory,
   emitGoDesignTokens,
@@ -67,6 +68,7 @@ import {
   emitGoWire,
   emitGoWorkerVocab,
   emitRsDesktop,
+  emitTsArtifacts,
   emitTsBackgroundTaskRoles,
   emitTsChatHistory,
   emitTsDesignTokens,
@@ -1961,6 +1963,7 @@ describe('generate', () => {
       'backend/generated/contracts/agent-input.go',
       'backend/generated/contracts/amp-protocol.go',
       'backend/generated/contracts/antigravity-protocol.go',
+      'backend/generated/contracts/artifacts.go',
       'backend/generated/contracts/attachment-media.go',
       'backend/generated/contracts/background-task-roles.go',
       'backend/generated/contracts/captcha.go',
@@ -2023,6 +2026,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/agent-input.ts',
       'frontend/src/generated/contracts/amp-protocol.ts',
       'frontend/src/generated/contracts/antigravity-protocol.ts',
+      'frontend/src/generated/contracts/artifacts.ts',
       'frontend/src/generated/contracts/attachment-media.ts',
       'frontend/src/generated/contracts/background-task-roles.ts',
       'frontend/src/generated/contracts/captcha.ts',
@@ -2082,6 +2086,30 @@ describe('generate', () => {
       'frontend/src/generated/contracts/workspace-trust.ts',
       'frontend/src/generated/contracts/zcode-protocol.ts',
     ])
+  })
+
+  it('emits each artifact limit once in both languages', () => {
+    const contract = JSON.parse(readFileSync(new URL('../contracts/artifacts.json', import.meta.url), 'utf8'))
+    const schema = JSON.parse(readFileSync(new URL('../contracts/artifacts.schema.json', import.meta.url), 'utf8'))
+    expect(Object.keys(contract).sort()).toEqual([...schema.required].sort())
+    expect(Object.keys(schema.properties).sort()).toEqual([...schema.required].sort())
+    expect(schema.additionalProperties).toBe(false)
+
+    const go = emitGoArtifacts(contract)
+    const ts = emitTsArtifacts(contract)
+    const limits = Object.entries(contract).filter(([key]) => key !== '_readme').sort()
+    const goLimits = Array.from(go.matchAll(/^const ([A-Z]\w+) = (\d+)$/gm), ([, name, value]) => [
+      name[0].toLowerCase() + name.slice(1),
+      Number(value),
+    ])
+    const tsLimits = Array.from(ts.matchAll(/^export const ([A-Z][A-Z0-9_]+) = (\d+) as const$/gm), ([, name, value]) => [
+      name.toLowerCase().replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
+      Number(value),
+    ])
+    expect(go.match(/^const /gm)).toHaveLength(limits.length)
+    expect(ts.match(/^export const /gm)).toHaveLength(limits.length)
+    expect(goLimits.sort()).toEqual(limits)
+    expect(tsLimits.sort()).toEqual(limits)
   })
 
   it('preserves the canonical supplement type of each provider', () => {

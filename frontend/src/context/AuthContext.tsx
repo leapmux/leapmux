@@ -17,7 +17,7 @@ import { channelManager } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
 import { LoginRequestSchema } from '~/generated/proto/leapmux/v1/auth_pb'
 import { setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
-import { prepareStorageAccount, setStorageAccount, storageAccountFor, storageAccountUserId } from '~/lib/browserStorage'
+import { KEY_ARTIFACT_CONTINUATION, prepareStorageAccount, sessionStorageRemove, setStorageAccount, storageAccountFor, storageAccountUserId } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
 import { dropElevation as dropElevationRequest, elevateWithPasskey as elevateWithPasskeyRequest, elevateWithPassword as elevateWithPasswordRequest } from '~/lib/elevation'
 import { formatErrorMessage } from '~/lib/errors'
@@ -1171,6 +1171,7 @@ export const AuthProvider: ParentComponent = (props) => {
     // solo or not, signs out normally.
     if (isAutoAuthenticated())
       return 'unchanged'
+    sessionStorageRemove(KEY_ARTIFACT_CONTINUATION)
     // A sign-out supersedes every operation in flight, so none of them can
     // adopt an account into the signed-out document.
     const op = beginOperation()

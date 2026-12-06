@@ -172,7 +172,7 @@ function isAvifFtypBox(bytes: Uint8Array, head: string): boolean {
 }
 
 /** Recognize common raster image signatures from leading magic bytes, or undefined if unrecognized. */
-function sniffRasterImageMime(bytes: Uint8Array): string | undefined {
+export function sniffRasterImageMime(bytes: Uint8Array): string | undefined {
   if (bytes.length < 3)
     return undefined
   const head = IMAGE_HEADER_DECODER.decode(bytes.subarray(0, 64))
@@ -233,7 +233,12 @@ export function isBinaryContent(bytes: Uint8Array): boolean {
   return checkLen > 0 && nonPrintable / checkLen > 0.3
 }
 
-export type FileViewMode = 'text' | 'image' | 'binary' | 'markdown'
+export type FileViewMode = 'text' | 'image' | 'binary' | 'markdown' | 'html'
+
+export function isHtmlExt(ext: string): boolean {
+  const normalized = ext.toLowerCase()
+  return normalized === 'html' || normalized === 'htm'
+}
 
 /** Detect the appropriate view mode from a pre-extracted extension. */
 export function detectFileViewModeFromExt(ext: string, content: Uint8Array): FileViewMode {
@@ -245,6 +250,8 @@ export function detectFileViewModeFromExt(ext: string, content: Uint8Array): Fil
     return 'image'
   if (isBinaryContent(content))
     return 'binary'
+  if (isHtmlExt(ext))
+    return 'html'
   return 'text'
 }
 

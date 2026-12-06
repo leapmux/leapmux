@@ -1,10 +1,11 @@
 import type { JSX } from 'solid-js'
 import type { SelectionAction } from './SelectionActions'
 import type { SelectionDestination } from './selectionDestination'
+import type { ArtifactQuoteContext } from '~/lib/quoteUtils'
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { clamp } from '~/lib/clamp'
 import { copyTextToClipboard } from '~/lib/clipboard'
-import { extractSelectionExcerpt, formatSelectionExcerpt } from '~/lib/quoteUtils'
+import { escapeMarkdownProse, extractSelectionExcerpt, formatArtifactQuote, formatSelectionExcerpt } from '~/lib/quoteUtils'
 import {
   clientRectsFromRanges,
   composedContains,
@@ -14,12 +15,38 @@ import {
 import { attachTapSelect } from '~/lib/tapSelect'
 import { readViewportRect, subscribeVisualViewport } from '~/lib/visualViewport'
 import { SelectionActions } from './SelectionActions'
+import { onElementSelection } from './selectionIntent'
 import * as styles from './SelectionQuotePopover.css'
+
+type QuoteContext = ArtifactQuoteContext & { isCurrent: () => boolean }
+
+function textSelectionIdentity(selection: Selection, ranges: readonly Range[]) {
+  // Selection and Range are live objects. Store their endpoints by value.
+  return [
+    selection,
+    selection.anchorNode,
+    selection.anchorOffset,
+    selection.focusNode,
+    selection.focusOffset,
+    ...ranges.flatMap(range => [
+      range.startContainer,
+      range.startOffset,
+      range.endContainer,
+      range.endOffset,
+    ]),
+  ]
+}
+
+function sameTextSelection(a: ReturnType<typeof textSelectionIdentity> | undefined, b: ReturnType<typeof textSelectionIdentity> | undefined): boolean {
+  return a === b || (a !== undefined && b !== undefined && a.length === b.length && a.every((value, index) => value === b[index]))
+}
 
 interface SelectionQuotePopoverProps {
   class?: string
+  active?: boolean | undefined
   destination?: SelectionDestination | undefined
   sourceFilePath?: string | undefined
+  resolveQuoteContext?: (ranges: readonly Range[]) => QuoteContext | undefined
   /**
    * Reports whether the document selection is currently inside this wrapper.
    * Chat uses this to freeze syntax-highlight DOM swaps while the browser owns
@@ -32,6 +59,12 @@ interface SelectionQuotePopoverProps {
 export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.Element {
   let wrapperRef!: HTMLDivElement
   let popoverRef: HTMLDivElement | undefined
+  const [elementSelection, setElementSelection] = createSignal<{
+    source: HTMLElement
+    trigger: HTMLElement
+    excerpt: string
+    quoteContext: QuoteContext
+  }>()
   const [visible, setVisible] = createSignal(false)
   const [position, setPosition] = createSignal({ top: 0, left: 0 })
   let selectionActive = false
@@ -39,12 +72,15 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   let clampFrame: number | undefined
 
   let selectionRevision = 0
+  let observedTextSelection: ReturnType<typeof textSelectionIdentity> | undefined
   let toolbarSelection: ReturnType<typeof readSelectionPayload> = null
   let previousFocus: HTMLElement | undefined
   const hidePopover = () => {
     selectionRevision++
     toolbarSelection = null
+    observedTextSelection = undefined
     previousFocus = undefined
+    setElementSelection(undefined)
     setVisible(false)
   }
 
@@ -66,10 +102,18 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     props.onSelectionActiveChange?.(active)
   }
 
+  createEffect(() => {
+    if (props.active === false) {
+      cancelScheduledFrames()
+      hidePopover()
+      setSelectionActive(false)
+    }
+  })
+
   // The wrapper is the selection boundary, including its open Shadow DOM.
   const resolveActiveSelection = () => {
     const selection = window.getSelection()
-    if (!selection || !wrapperRef) {
+    if (props.active === false || !selection || !wrapperRef) {
       setSelectionActive(false)
       return null
     }
@@ -83,16 +127,26 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   }
 
   const readSelectionPayload = () => {
-    const selection = window.getSelection()
-    if (!selection || !wrapperRef)
+    const active = resolveActiveSelection()
+    if (active === null)
       return null
-    const resolved = resolveSelectionInContainer(selection, wrapperRef)
-    if (!resolvedSelectionHasText(selection, resolved))
-      return null
+    const { selection, resolved } = active
     const excerpt = extractSelectionExcerpt(selection, wrapperRef, resolved.ranges)
     if (excerpt.length === 0)
       return null
-    return { selection, excerpt }
+    return {
+      selection,
+      identity: textSelectionIdentity(selection, resolved.ranges),
+      excerpt,
+      quoteContext: props.resolveQuoteContext?.(resolved.ranges),
+    }
+  }
+
+  const currentTextSelection = () => {
+    const active = resolveActiveSelection()
+    return active === null
+      ? undefined
+      : textSelectionIdentity(active.selection, active.resolved.ranges)
   }
 
   const clearSelectionAndHide = (selection: Selection) => {
@@ -125,14 +179,22 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     return { top, left }
   }
 
+  const showAt = (rect: DOMRect) => {
+    selectionRevision++
+    previousFocus = undefined
+    toolbarSelection = null
+    setPosition({ top: rect.top - 34, left: rect.right })
+    setVisible(true)
+    clampFrame = requestAnimationFrame(() => {
+      clampFrame = undefined
+      if (popoverRef)
+        setPosition(computeClampedPosition(rect, popoverRef))
+    })
+  }
+
   /**
-   * Show the selection actions at the end of whatever is selected now.
-   *
-   * A mouse arrives through `mouseup`, where the frame's
-   * delay is what lets the browser finalize a drag-selection first. A finger
-   * arrives through {@link attachTapSelect}, where the selection is already
-   * final — it keeps the frame anyway, because the selection was set in the same
-   * task and the rects this reads come from a layout that has not run yet.
+   * Wait for mouseup to finish a drag selection and for the browser to lay out
+   * a touch selection before asking for its client rectangles.
    */
   const scheduleShowForSelection = () => {
     cancelScheduledFrames()
@@ -141,56 +203,35 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       const active = resolveActiveSelection()
       if (!active)
         return
-
-      // Position the popover above the end of the selection
-      const rects = clientRectsFromRanges(active.resolved.ranges)
-      if (rects.length === 0) {
+      const rect = clientRectsFromRanges(active.resolved.ranges).at(-1)
+      if (!rect) {
         setSelectionActive(false)
         return
       }
-
-      const lastRect = rects.at(-1)!
-
-      previousFocus = undefined
-      toolbarSelection = null
-      // Place at the end of the selection, then clamp so it stays on-screen.
-      const left = lastRect.right
-      const top = lastRect.top - 34
-      setPosition({ top, left })
-      setVisible(true)
-
-      // After the popover renders, clamp to the visible viewport rectangle.
-      clampFrame = requestAnimationFrame(() => {
-        clampFrame = undefined
-        if (!popoverRef)
-          return
-        setPosition(computeClampedPosition(lastRect, popoverRef))
-      })
+      setElementSelection(undefined)
+      observedTextSelection = textSelectionIdentity(active.selection, active.resolved.ranges)
+      showAt(rect)
     })
   }
 
-  // Reposition the counter-translated fixed popover whenever the visual
-  // viewport resizes, scrolls, or updates `--vvh`/`--vv-shift` while visible.
+  // Keep the toolbar anchored when the visual viewport scrolls or resizes.
   createEffect(() => {
     if (!visible())
       return
     const unsubscribe = subscribeVisualViewport(() => {
-      const active = resolveActiveSelection()
-      if (!active) {
+      const element = elementSelection()
+      const active = element
+        ? null
+        : resolveActiveSelection()
+      const rect = element?.quoteContext.isCurrent()
+        ? element.source.getBoundingClientRect()
+        : active && clientRectsFromRanges(active.resolved.ranges).at(-1)
+      if (!rect) {
         hidePopover()
         return
       }
-      const rects = clientRectsFromRanges(active.resolved.ranges)
-      if (rects.length === 0) {
-        setSelectionActive(false)
-        hidePopover()
-        return
-      }
-      const lastRect = rects.at(-1)!
       if (popoverRef)
-        setPosition(computeClampedPosition(lastRect, popoverRef))
-      else
-        setPosition({ top: lastRect.top - 34, left: lastRect.right })
+        setPosition(computeClampedPosition(rect, popoverRef))
     })
     onCleanup(unsubscribe)
   })
@@ -198,49 +239,78 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   const handleAction = (action: SelectionAction, event: MouseEvent) => {
     event.preventDefault()
     event.stopPropagation()
-    const payload = readSelectionPayload() ?? toolbarSelection
-    if (!payload)
+    const element = elementSelection()
+    // Keyboard focus can collapse the source range. Use the captured range
+    // only while the toolbar owns focus and there is no new text selection.
+    const browserSelection = window.getSelection()
+    const cached = toolbarSelection
+    const canUseCached = cached !== null && cached.identity.every(value => !(value instanceof Node) || (value.isConnected && composedContains(wrapperRef, value)))
+    const text = element
+      ? null
+      : readSelectionPayload() ?? (popoverRef?.contains(document.activeElement) && browserSelection?.isCollapsed && canUseCached
+        ? cached
+        : null)
+    const quoteContext = element?.quoteContext ?? text?.quoteContext
+    const excerpt = element
+      ? [
+          {
+            markdown: escapeMarkdownProse(element.excerpt),
+          },
+        ]
+      : text?.excerpt
+    if (excerpt === undefined || (quoteContext !== undefined && !quoteContext.isCurrent())) {
+      hidePopover()
       return
-
+    }
     const destination = action === 'copy'
       ? undefined
       : props.destination
-    const markdown = formatSelectionExcerpt(payload.excerpt, action === 'quote', props.sourceFilePath, destination?.formatSourcePath)
+    const markdown = action === 'quote' && quoteContext !== undefined
+      ? formatArtifactQuote(excerpt, quoteContext)
+      : formatSelectionExcerpt(excerpt, action === 'quote', props.sourceFilePath, destination?.formatSourcePath)
+    const finishAction = (active = currentTextSelection()) => {
+      if (text !== null && sameTextSelection(text.identity, active))
+        clearSelectionAndHide(text.selection)
+      else
+        hidePopover()
+    }
     if (action === 'copy') {
       const revision = selectionRevision
       void copyTextToClipboard(markdown).then((copied) => {
-        // A pending clipboard write must leave a newer selection alone.
-        if (!copied || revision !== selectionRevision || !visible())
+        if (!copied || revision !== selectionRevision || !visible() || (quoteContext !== undefined && !quoteContext.isCurrent()))
+          return
+        const active = currentTextSelection()
+        if (window.getSelection()?.isCollapsed === false && (active === undefined || !sameTextSelection(text?.identity, active)))
           return
         const restoreFocus = popoverRef?.contains(document.activeElement)
           ? previousFocus
           : undefined
-        if (resolveActiveSelection())
-          clearSelectionAndHide(payload.selection)
-        else
-          hidePopover()
+        finishAction(active)
         restoreFocus?.focus()
       })
       return
     }
-    if (!destination?.insert(markdown))
-      return
-    // Clear only a selection still in the source. A focused composer can
-    // already hold the caret in the same browser Selection object.
-    if (resolveActiveSelection())
-      clearSelectionAndHide(payload.selection)
-    else
-      hidePopover()
+    if (destination?.insert(markdown))
+      finishAction()
   }
 
   const handleSelectionChange = () => {
-    const active = resolveActiveSelection()
-    if (!visible() || popoverRef?.contains(document.activeElement))
+    const current = currentTextSelection()
+    if (!visible())
       return
-    if (!active)
-      hidePopover()
-    else
+    if (current !== undefined && !sameTextSelection(observedTextSelection, current)) {
       selectionRevision++
+      observedTextSelection = current
+      toolbarSelection = null
+      if (elementSelection() !== undefined)
+        scheduleShowForSelection()
+    }
+    if (current === undefined && window.getSelection()?.isCollapsed === false) {
+      selectionRevision++
+      toolbarSelection = null
+    }
+    if (current === undefined && elementSelection() === undefined && !popoverRef?.contains(document.activeElement))
+      hidePopover()
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -248,11 +318,14 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       return
     const target = event.target
     if (event.shiftKey && (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End')) {
-      const anchor = target === document.body || target === document
-        ? window.getSelection()?.anchorNode
-        : target
-      if (anchor instanceof Node && composedContains(wrapperRef, anchor) && !popoverRef?.contains(anchor))
-        scheduleShowForSelection()
+      if (target instanceof Node && !popoverRef?.contains(target)) {
+        // The scroll container can retain focus while the caret is inside this wrapper.
+        const anchor = window.getSelection()?.anchorNode ?? null
+        if (composedContains(wrapperRef, target)
+          || (composedContains(target, wrapperRef) && composedContains(wrapperRef, anchor))) {
+          scheduleShowForSelection()
+        }
+      }
       return
     }
     if (!visible() || !popoverRef)
@@ -270,12 +343,18 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       return
     }
     const focused = document.activeElement
-    const fromSource = focused === document.body || (focused !== null && wrapperRef.contains(focused))
-    if (event.key === 'Tab' && !event.shiftKey && previousFocus === undefined && fromSource && !popoverRef.contains(focused) && resolveActiveSelection()) {
+    const element = elementSelection()
+    const fromSource = element === undefined
+      ? focused !== null && (composedContains(wrapperRef, focused) || composedContains(focused, wrapperRef))
+      : focused === element.trigger
+    if (event.key === 'Tab' && !event.shiftKey && previousFocus === undefined && fromSource && !popoverRef.contains(focused)
+      && (element?.quoteContext.isCurrent() ?? Boolean(resolveActiveSelection()))) {
       const button = popoverRef.querySelector<HTMLButtonElement>('button:not(:disabled)')
       if (!button)
         return
-      toolbarSelection = readSelectionPayload()
+      toolbarSelection = element === undefined
+        ? readSelectionPayload()
+        : null
       event.preventDefault()
       previousFocus = focused instanceof HTMLElement
         ? focused
@@ -299,12 +378,32 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     // around the text they let a reader select, and it already answers "is the
     // selection inside this subtree" for the rest of the component.
     const detachTapSelect = attachTapSelect(el, { onSelect: scheduleShowForSelection })
+    const detachElementSelection = onElementSelection(el, ({ source, trigger, excerpt }) => {
+      if (props.active === false)
+        return
+      const range = document.createRange()
+      range.selectNodeContents(source)
+      const quoteContext = props.resolveQuoteContext?.([range])
+      if (quoteContext === undefined)
+        return
+      cancelScheduledFrames()
+      observedTextSelection = currentTextSelection()
+      setElementSelection({
+        source,
+        trigger,
+        excerpt,
+        quoteContext,
+      })
+      showAt(source.getBoundingClientRect())
+    })
     onCleanup(() => {
       el.removeEventListener('mousedown', handleMouseDown)
       el.removeEventListener('mouseup', handleMouseUp)
       document.removeEventListener('selectionchange', handleSelectionChange)
       document.removeEventListener('keydown', handleKeyDown, true)
       detachTapSelect()
+      detachElementSelection()
+      selectionRevision++
       cancelScheduledFrames()
       setSelectionActive(false)
     })
@@ -324,7 +423,9 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
           data-selection-skip
         >
           <SelectionActions
-            subject="Selected text"
+            subject={elementSelection() === undefined
+              ? 'Selected text'
+              : 'Selected artifact element'}
             destinationTitle={props.destination?.title}
             testId={action => `${action}-selection-button`}
             onAction={handleAction}

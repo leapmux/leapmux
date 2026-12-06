@@ -5,11 +5,14 @@ import type {
   MarkdownCarouselSegment,
   MarkdownHtmlSegment,
   MarkdownMermaidSegment,
+  MarkdownRichSlot,
   MarkdownSegment,
 } from '~/lib/markdownSegments'
 import { Index, Match, Switch } from 'solid-js'
-import { MarkdownHtmlSegmentView } from './markdownHtmlSegment'
+import { ArtifactOccurrence } from '~/components/artifacts/ArtifactOccurrence'
+import { MarkdownHtmlBody, MarkdownHtmlSegmentView } from './markdownHtmlSegment'
 import { MermaidBlock } from './MermaidBlock'
+import { isDisplayHeld } from './renderContext'
 
 export interface MarkdownSegmentListProps {
   segments: readonly MarkdownSegment[]
@@ -32,7 +35,18 @@ export interface MarkdownSegmentListProps {
  * rendering path.
  */
 export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Element {
-  const renderMermaid = (seg: () => MarkdownMermaidSegment, blockKey: string) => (
+  const withArtifact = (seg: () => MarkdownRichSlot, children: () => JSX.Element): JSX.Element => (
+    <ArtifactOccurrence
+      context={props.context?.artifact}
+      candidate={seg().artifact}
+      part={props.context?.artifactPart}
+      measure={props.context?.premeasureMode}
+      displayHeld={isDisplayHeld(props.context)}
+    >
+      {children()}
+    </ArtifactOccurrence>
+  )
+  const renderMermaid = (seg: () => MarkdownMermaidSegment, blockKey: string) => withArtifact(seg, () => (
     <MermaidBlock
       source={seg().source}
       sourceHtml={seg().sourceHtml}
@@ -43,7 +57,24 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
       nonInteractive={props.nonInteractive}
       defer={props.mermaidDefer}
     />
-  )
+  ))
+  const renderCarousel = (seg: () => MarkdownCarouselSegment, blockKey: string) => withArtifact(seg, () => (
+    <Switch>
+      <Match when={props.renderCarousel}>
+        {render => render()(seg, blockKey)}
+      </Match>
+    </Switch>
+  ))
+  const renderTable = (seg: () => Extract<MarkdownRichSlot, { kind: 'table' }>) => withArtifact(seg, () => (
+    <MarkdownHtmlBody
+      html={() => seg().sourceHtml}
+      context={props.context}
+      class={props.htmlSegmentClass}
+      disableLinkTooltips={props.disableLinkTooltips}
+      nonInteractive={props.nonInteractive}
+      imageHydrationMode={props.imageHydrationMode}
+    />
+  ))
 
   return (
     <Index each={props.segments}>
@@ -74,7 +105,13 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
                       ? (slot() as MarkdownCarouselSegment)
                       : undefined}
                     >
-                      {carouselSeg => props.renderCarousel!(carouselSeg, nestedKey)}
+                      {carouselSeg => renderCarousel(carouselSeg, nestedKey)}
+                    </Match>
+                    <Match when={slot().kind === 'table'
+                      ? (slot() as Extract<MarkdownRichSlot, { kind: 'table' }>)
+                      : undefined}
+                    >
+                      {tableSeg => renderTable(tableSeg)}
                     </Match>
                   </Switch>
                 )}
@@ -91,7 +128,13 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
             ? (segment() as MarkdownCarouselSegment)
             : undefined}
           >
-            {carouselSeg => props.renderCarousel!(carouselSeg, `${props.blockKeyPrefix}c:${index}`)}
+            {carouselSeg => renderCarousel(carouselSeg, `${props.blockKeyPrefix}c:${index}`)}
+          </Match>
+          <Match when={segment().kind === 'table'
+            ? (segment() as Extract<MarkdownRichSlot, { kind: 'table' }>)
+            : undefined}
+          >
+            {tableSeg => renderTable(tableSeg)}
           </Match>
         </Switch>
       )}

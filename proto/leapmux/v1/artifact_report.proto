@@ -1,0 +1,102 @@
+syntax = "proto3";
+package leapmux.v1;
+
+message ArtifactReport {
+  uint32 version = 1;
+  string title = 2;
+  string summary = 3;
+  repeated ArtifactReportTable tables = 4;
+  repeated ArtifactReportFilter filters = 5;
+  repeated ArtifactReportBlock blocks = 6;
+  repeated ArtifactReportCitation sources = 7;
+}
+message ArtifactReportCitation { string id = 1; string label = 2; string detail = 3; }
+message ArtifactReportColumn { string id = 1; string label = 2; }
+message ArtifactReportCell {
+  oneof value { string text = 1; double number = 2; bool boolean = 3; }
+}
+message ArtifactReportRow { string id = 1; repeated ArtifactReportCell cells = 2; }
+message ArtifactReportTable {
+  string id = 1;
+  string title = 2;
+  repeated ArtifactReportColumn columns = 3;
+  repeated ArtifactReportRow rows = 4;
+}
+message ArtifactReportFilter {
+  string id = 1;
+  string label = 2;
+  string table_id = 3;
+  string column_id = 4;
+}
+message ArtifactReportMetric { string label = 1; string value = 2; string detail = 3; }
+message ArtifactReportBlock {
+  string id = 1;
+  string title = 2;
+  oneof body {
+    string markdown = 3;
+    ArtifactReportMetric metric = 4;
+    string table_id = 5;
+    ArtifactReportChart chart = 6;
+    string mermaid = 7;
+    ArtifactReportGraph graph = 8;
+  }
+}
+message ArtifactReportChart {
+  oneof source {
+    ArtifactChartSnapshot snapshot = 1;
+    ArtifactTableChart table = 2;
+  }
+}
+message ArtifactTableChart {
+  string table_id = 1;
+  string label_column_id = 2;
+  repeated string series_column_ids = 3;
+  ArtifactChartShape shape = 4;
+}
+enum ArtifactChartShape {
+  ARTIFACT_CHART_SHAPE_UNSPECIFIED = 0;
+  ARTIFACT_CHART_SHAPE_BAR = 1;
+  ARTIFACT_CHART_SHAPE_LINE = 2;
+  ARTIFACT_CHART_SHAPE_AREA = 3;
+  ARTIFACT_CHART_SHAPE_PIE = 4;
+  ARTIFACT_CHART_SHAPE_DOUGHNUT = 5;
+  ARTIFACT_CHART_SHAPE_SCATTER = 6;
+  ARTIFACT_CHART_SHAPE_BUBBLE = 7;
+  ARTIFACT_CHART_SHAPE_RADAR = 8;
+  ARTIFACT_CHART_SHAPE_POLAR_AREA = 9;
+}
+message ArtifactChartPoint { double x = 1; double y = 2; optional double radius = 3; }
+message ArtifactChartValues { repeated double values = 1; }
+message ArtifactChartPoints { repeated ArtifactChartPoint points = 1; }
+message ArtifactChartSeries {
+  string id = 1;
+  string label = 2;
+  ArtifactChartShape shape = 3;
+  oneof data { ArtifactChartValues values = 4; ArtifactChartPoints points = 5; }
+}
+message ArtifactChartSnapshot {
+  ArtifactChartShape shape = 1;
+  string title = 2;
+  string description = 3;
+  repeated string labels = 4;
+  repeated ArtifactChartSeries series = 5;
+  string error = 6;
+  bool truncated = 7;
+}
+message ArtifactGraphNode { string id = 1; string label = 2; }
+message ArtifactGraphEdge { string id = 1; string from = 2; string to = 3; string label = 4; }
+message ArtifactTimelineStep {
+  string id = 1;
+  string label = 2;
+  string description = 3;
+  repeated string node_ids = 4;
+  repeated string edge_ids = 5;
+  uint32 duration_ms = 6;
+  string row_id = 7;
+}
+message ArtifactReportGraph {
+  repeated ArtifactGraphNode nodes = 1;
+  repeated ArtifactGraphEdge edges = 2;
+  repeated ArtifactTimelineStep steps = 3;
+  string selection_table_id = 4;
+}

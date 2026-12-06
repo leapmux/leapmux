@@ -1,10 +1,16 @@
-import type { JSX } from 'solid-js'
+import type { ComponentProps, JSX } from 'solid-js'
 import type { ImageRenderActions } from '../renderContext'
 import type { RenderReadiness } from '../renderReadiness'
+import type { ArtifactInlineContext } from '~/components/artifacts/artifactInlineContext'
 import type { ImageResultSource, ImageSkipReason } from '~/lib/imageBlocks'
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js'
-import { imageRenderInfo, imageSkipPlaceholder } from '~/lib/imageBlocks'
-import { sniffImageDimensionsFromDataUrl } from '~/lib/imageDimensions'
+import { embeddedImageArtifactLocator } from '~/components/artifacts/artifactDiscovery'
+import { ArtifactOccurrence } from '~/components/artifacts/ArtifactOccurrence'
+import { ArtifactRaster } from '~/components/artifacts/ArtifactRaster'
+import { inspectArtifactRaster, isArtifactRasterMediaType, withinRasterLimits } from '~/components/artifacts/artifactRasterSource'
+import { artifactViewState } from '~/components/artifacts/artifactViewState'
+import { decodeImageBytes, imageRenderInfo, imageSkipPlaceholder, parseDataImageUrl } from '~/lib/imageBlocks'
+import { sniffImageDimensionsFromBase64, sniffImageDimensionsFromDataUrl } from '~/lib/imageDimensions'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { useRequestReadiness } from '../renderReadiness'
 import { TOOL_IMAGE_MAX_HEIGHT_PX, toolImage, toolImageBox, toolImageBoxFailed, toolImageButton, toolImageRow, toolInputSummary } from '../toolStyles.css'
@@ -16,6 +22,23 @@ interface FileImageDisplay {
   loading: boolean
   error: string
   decodeError: boolean
+}
+
+function openImageResult(
+  source: ImageResultSource,
+  index: number | undefined,
+  title: string | undefined,
+  open: ImageRenderActions['openImage'],
+): void {
+  open?.({
+    index: index ?? 0,
+    ...(source.filePath === undefined
+      ? {}
+      : { filePath: source.filePath }),
+    ...(title === undefined
+      ? {}
+      : { title }),
+  })
 }
 
 /**
@@ -81,7 +104,7 @@ export function ImageResultView(props: {
    */
   title?: string
   /** Loading and opening, assembled where the message and the agent are in scope. */
-  actions?: ImageRenderActions
+  actions?: ImageRenderActions | undefined
   /**
    * Hold the display geometry: a scroll-critical pass or an active text selection
    * must not replace the shown picture mid-pass. Absent means never hold.
@@ -318,21 +341,7 @@ export function ImageResultView(props: {
     },
   ))
 
-  const open = () => {
-    const opener = props.actions?.openImage
-    if (opener === undefined)
-      return
-    const src = source()
-    opener({
-      index: props.index ?? 0,
-      ...(src.filePath !== undefined
-        ? { filePath: src.filePath }
-        : {}),
-      ...(props.title !== undefined
-        ? { title: props.title }
-        : {}),
-    })
-  }
+  const open = () => openImageResult(source(), props.index, props.title, props.actions?.openImage)
   const openable = () => Boolean(props.actions?.openImage)
 
   // What the image is, for a reader who cannot see it.
@@ -442,6 +451,94 @@ export function ImageResultView(props: {
   )
 }
 
+export function ArtifactImageResultView(props: ComponentProps<typeof ImageResultView> & {
+  artifact?: ArtifactInlineContext | undefined
+  premeasure?: boolean | undefined
+}): JSX.Element {
+  const locator = createMemo(() => embeddedImageArtifactLocator(props.source, props.index))
+  const revisionId = createMemo(() => {
+    const key = locator()
+    if (key === undefined)
+      return undefined
+    const result = props.artifact?.lookup(key)?.result
+    return result?.case === 'view'
+      ? result.value.revision?.ref?.revisionId
+      : undefined
+  })
+  const playbackView = () => {
+    const revision = revisionId()
+    const worker = props.artifact?.workerId
+    return worker && revision
+      ? artifactViewState(worker, revision)
+      : undefined
+  }
+  const visible = () => !props.premeasure && props.artifact?.visible() === true
+  const hiddenRaster = createMemo(() => {
+    if (props.artifact === undefined || locator() === undefined || visible())
+      return undefined
+    const inline = parseDataImageUrl(imageRenderInfo(props.source).src)
+    if (!inline || !isArtifactRasterMediaType(inline.mimeType))
+      return undefined
+    // Hidden copies reserve the raster's box without decoding its payload or scanning animation frames.
+    const dimensions = props.source.dimensions ?? sniffImageDimensionsFromBase64(inline.base64)
+    return {
+      dimensions: dimensions && withinRasterLimits(dimensions.width, dimensions.height)
+        ? dimensions
+        : undefined,
+    }
+  })
+  const useRasterViewer = createMemo(() => {
+    if (!visible() || locator() === undefined)
+      return undefined
+    const image = decodeImageBytes(props.source)
+    if (!image || !isArtifactRasterMediaType(image.mimeType))
+      return undefined
+    const inspected = inspectArtifactRaster(image.content, image.mimeType)
+    return inspected?.animated ? inspected : undefined
+  })
+  const fallbackActions = (): ImageRenderActions | undefined => {
+    const actions = props.actions
+    if (actions === undefined || revisionId() === undefined)
+      return actions
+    const { openImage: _openImage, ...remaining } = actions
+    return remaining
+  }
+
+  return (
+    <ArtifactOccurrence context={props.artifact} locator={locator()} measure={props.premeasure}>
+      <Show
+        when={hiddenRaster()}
+        fallback={(
+          <Show when={useRasterViewer()} fallback={<ImageResultView {...props} actions={fallbackActions()} />}>
+            {image => (
+              <ArtifactRaster
+                source={image()}
+                title={props.source.description || props.title || 'Generated image'}
+                visible
+                view={playbackView()}
+                openImage={fallbackActions()?.openImage
+                  ? () => openImageResult(props.source, props.index, props.title, fallbackActions()?.openImage)
+                  : undefined}
+              />
+            )}
+          </Show>
+        )}
+      >
+        {raster => (
+          <div class={toolImageRow}>
+            <Show when={raster().dimensions}>
+              {dimensions => <div aria-hidden="true" style={imageReservationStyle(dimensions())} />}
+            </Show>
+            <Show when={props.source.description}>
+              <div class={toolInputSummary}>{props.source.description}</div>
+            </Show>
+          </div>
+        )}
+      </Show>
+    </ArtifactOccurrence>
+  )
+}
+
 /** Every image a tool result carries, in wire order. */
 export function ImageResultList(props: {
   sources: readonly ImageResultSource[]
@@ -453,23 +550,27 @@ export function ImageResultList(props: {
   holdDisplay?: () => boolean
   /** See {@link ImageResultView}'s own `readiness`. */
   readiness?: RenderReadiness | undefined
+  artifact?: ArtifactInlineContext | undefined
+  premeasure?: boolean | undefined
 }): JSX.Element {
   return (
     <For each={props.sources}>
       {(source, index) => (
-        <ImageResultView
+        <ArtifactImageResultView
           source={source}
           index={(props.indexOffset ?? 0) + index()}
-          {...(props.title !== undefined
-            ? { title: props.title }
-            : {})}
-          {...(props.actions !== undefined
-            ? { actions: props.actions }
-            : {})}
-          {...(props.holdDisplay !== undefined
-            ? { holdDisplay: props.holdDisplay }
-            : {})}
+          {...(props.title === undefined
+            ? {}
+            : { title: props.title })}
+          {...(props.actions === undefined
+            ? {}
+            : { actions: props.actions })}
+          {...(props.holdDisplay === undefined
+            ? {}
+            : { holdDisplay: props.holdDisplay })}
           readiness={props.readiness}
+          artifact={props.artifact}
+          premeasure={props.premeasure}
         />
       )}
     </For>

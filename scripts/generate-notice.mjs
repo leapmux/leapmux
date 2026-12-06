@@ -11,7 +11,8 @@
 //   - Manually vendored assets/code listed under scripts/license-overrides/extra/
 
 import { execSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import process from 'node:process'
 
@@ -831,8 +832,20 @@ function collectRustDeps() {
 // JavaScript dependencies
 // ---------------------------------------------------------------------------
 
-function collectJsDeps() {
-  const pkgJsonPath = join(FRONTEND, 'package.json')
+function installedDependencyDirectory(manifest, dependency) {
+  const entry = createRequire(realpathSync(manifest)).resolve(dependency)
+  let directory = dirname(realpathSync(entry))
+  while (dirname(directory) !== directory) {
+    const packageJson = join(directory, 'package.json')
+    if (existsSync(packageJson) && JSON.parse(readFileSync(packageJson, 'utf8')).name === dependency)
+      return directory
+    directory = dirname(directory)
+  }
+  throw new Error(`Could not locate the installed ${dependency} manifest`)
+}
+
+export function collectJsDeps(frontend = FRONTEND, jsOverrides = LICENSE_OVERRIDES_JS) {
+  const pkgJsonPath = join(frontend, 'package.json')
   const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf-8'))
   const runtimeDeps = new Set(Object.keys(pkgJson.dependencies ?? {}))
 
@@ -842,10 +855,24 @@ function collectJsDeps() {
   const errors = []
   const overrides = createOverrideTracker()
 
-  const nodeModules = join(FRONTEND, 'node_modules')
+  const nodeModules = join(frontend, 'node_modules')
   if (!existsSync(nodeModules)) {
     warnings.push('JS: node_modules not found — run `bun install` first')
     return { deps, warnings, errors }
+  }
+
+  const quickJsEnginePackages = []
+  if (runtimeDeps.has('quickjs-emscripten')) {
+    const wrapper = JSON.parse(readFileSync(join(nodeModules, 'quickjs-emscripten', 'package.json'), 'utf8'))
+    // The frontend bundles WASM variants with their own upstream engine notice.
+    for (const dependency of Object.keys(wrapper.dependencies ?? {})) {
+      if (dependency.startsWith('@jitl/quickjs-wasmfile-')) {
+        quickJsEnginePackages.push(dependency)
+        runtimeDeps.add(dependency)
+      }
+    }
+    if (quickJsEnginePackages.length === 0)
+      errors.push('JS: quickjs-emscripten lists no expected QuickJS WASM engine packages')
   }
 
   // Collect package directories (flat + scoped).
@@ -875,10 +902,21 @@ function collectJsDeps() {
     }
   }
 
-  for (const { pkgDir, pkgName } of packages) {
-    if (!runtimeDeps.has(pkgName))
-      continue
+  const included = packages.filter(({ pkgName }) => runtimeDeps.has(pkgName))
+  let bundledEntities
+  if (runtimeDeps.has('parse5')) {
+    // The HTML preview Worker bundles the decoder and tables that parse5 uses.
+    try {
+      bundledEntities = installedDependencyDirectory(join(nodeModules, 'parse5/package.json'), 'entities')
+      if (!included.some(({ pkgDir, pkgName }) => pkgName === 'entities' && realpathSync(pkgDir) === bundledEntities))
+        included.push({ pkgDir: bundledEntities, pkgName: 'entities' })
+    }
+    catch (error) {
+      errors.push(`JS: could not locate entities bundled through parse5: ${error.message}`)
+    }
+  }
 
+  for (const { pkgDir, pkgName } of included) {
     let meta
     try {
       meta = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf-8'))
@@ -888,8 +926,11 @@ function collectJsDeps() {
     }
 
     const version = meta.version ?? 'unknown'
-    const packageLicenseText = readCombinedLicenseFiles(pkgDir, nodeModules)
-    const overrideDir = join(LICENSE_OVERRIDES_JS, pkgName)
+    const licenseSearchRoot = pkgDir === bundledEntities
+      ? pkgDir
+      : nodeModules
+    const packageLicenseText = readCombinedLicenseFiles(pkgDir, licenseSearchRoot)
+    const overrideDir = join(jsOverrides, pkgName)
     const expectedPath = join(overrideDir, 'expected.json')
     const source = resolveJsLicenseSource({
       name: pkgName,
@@ -930,8 +971,13 @@ function collectJsDeps() {
     label: 'JS',
     kind: 'js',
     unit: 'runtime dependency',
-    names: listOverrideNames(LICENSE_OVERRIDES_JS),
+    names: listOverrideNames(jsOverrides),
   }))
+  const recorded = new Set(deps.map(dependency => dependency.name))
+  for (const dependency of quickJsEnginePackages) {
+    if (!recorded.has(dependency))
+      errors.push(`JS: missing bundled QuickJS engine notice for ${dependency}`)
+  }
 
   deps.sort((a, b) => a.name.localeCompare(b.name))
   return { deps, warnings, errors }

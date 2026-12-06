@@ -7,6 +7,7 @@ import type { TabCreationCoordinator } from './useTabCreation'
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { WorktreeCloseSummary } from '~/components/shell/closeResultToast'
 import type { LastTabCloseChoice, LastTabConfirmState } from '~/components/shell/LastTabCloseDialog'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
@@ -14,25 +15,26 @@ import type { createChatStore } from '~/stores/chat.store'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { FileOpenSource, FileTab, Tab } from '~/stores/tab.types'
+import type { ArtifactViewMode, FileOpenSource, FileTab, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { batch, createSignal } from 'solid-js'
+import { userCRDTClient } from '~/api/clients'
 import { isWorkerUnreachable } from '~/api/workerErrors'
 import { workerGit } from '~/api/workerRpc'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { showInfoToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { summarizeWorktreeCloses, warnWorktreeUnreachable, worktreeRemovalToast } from '~/components/shell/closeResultToast'
 import { closeTabOnWorker } from '~/components/shell/closeTabOnWorker'
 import { getTerminalInstance } from '~/components/terminal/TerminalView'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { isAbsolute } from '~/lib/paths'
-import { fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
+import { artifactTabPayload, fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isPayloadBackedTabType } from '~/stores/tab.types'
-import { emitRemoveTab } from '~/stores/tabOps'
+import { emitRemoveTab, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { encodeFileViewMode } from '~/stores/tabPresentation'
 import { focusTile, removeEmptyFloatingWindow } from './tileLifecycle'
 
@@ -284,6 +286,35 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       : null
   }
 
+  const closeArtifactViewerById = async (workerId: string, tabId: string): Promise<void> => {
+    await userCRDTClient.closeArtifactViewer({ workerId, tabId })
+  }
+
+  const closeArtifactTab = async (tab: Tab): Promise<void> => {
+    if (!tab.workerId)
+      throw new Error('The artifact viewer has no hosting Worker.')
+    const committed = hasLiveTabRecord(tab.id)
+      ? await removeArtifactTabConfirmed(tab.id)
+      : undefined
+    if (!committed) {
+      // A sibling client can close the viewer before this client sees its
+      // tombstone. Confirm the exact close against the durable viewer record.
+      await closeArtifactViewerById(tab.workerId, tab.id)
+      return
+    }
+    const placement = committed.closedArtifactPlacements[tab.id]
+    if (!placement)
+      return
+    try {
+      if (placement.workspaceId === getActiveWorkspaceId())
+        migrateFocusAfterTabClose(placement.tileId)
+      removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, placement.tileId, placement.workspaceId)
+    }
+    catch (error) {
+      showWarnToastWithLoggedCause('The viewer closed, but its layout could not be updated.', error)
+    }
+  }
+
   /**
    * Close an agent / terminal / file tab with a pre-determined worktree
    * action, skipping the inspect+confirm prompt that handleTabClose
@@ -301,6 +332,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    * (idempotent close).
    */
   const closeTabWithAction = (tab: Tab, worktreeAction: WorktreeAction): Promise<CloseTabResponse | undefined> => {
+    if (tab.type === TabType.ARTIFACT)
+      return closeArtifactTab(tab).then(() => undefined)
     // A tab in a workspace that is not the one on screen (DeleteBranchDialog
     // opened on another workspace's branch row) closes through the SAME ladder
     // as any other. Only the two trailing layout steps are skipped, because
@@ -480,6 +513,20 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     const key = tabKey(tab)
     if (closingTabKeys().has(key))
       return false
+    if (tab.type === TabType.ARTIFACT) {
+      addClosingTabKey(key)
+      try {
+        await closeArtifactTab(tab)
+        return true
+      }
+      catch (error) {
+        showWarnToast('Cannot close the artifact viewer', error)
+        return false
+      }
+      finally {
+        removeClosingTabKey(key)
+      }
+    }
     // A subagent (child) tab close is UI-only: the worker treats CloseTab of
     // a child agent as tab-close-only (no teardown, no closed_at), so skip the
     // inspect/worktree prompt entirely and commit KEEP. Transcript + registry
@@ -631,7 +678,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     return true
   }
 
-  const pendingPayloadOpens = new Set<string>()
+  const pendingPayloadOpens = new Map<string, { attempt: { artifactViewMode: ArtifactViewMode | undefined }, completion: Promise<boolean> }>()
 
   // Repeated pending clicks share one attempt. Unknown results remain retryable
   // in the AppShell coordinator with the original request and placement.
@@ -640,24 +687,33 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     workerId: string
     payload: ReturnType<typeof fileTabPayload>
     label: string
+    artifactViewMode?: ArtifactViewMode | undefined
     fileOpenSource?: FileOpenSource
     presentation?: MessageInitShape<typeof TabPresentationSchema>
+    origin?: { workspaceId: string, tileId: string }
   }) => {
-    const workspaceId = getActiveWorkspaceId() ?? ''
+    const workspaceId = open.origin?.workspaceId ?? getActiveWorkspaceId() ?? ''
     const key = JSON.stringify([
       workspaceId,
       open.workerId,
       open.payload.kind?.case,
       open.key,
     ])
-    if (pendingPayloadOpens.has(key))
-      return
-    pendingPayloadOpens.add(key)
-    void opts.creation.registerPayload({
+    const pending = pendingPayloadOpens.get(key)
+    if (pending) {
+      if (open.artifactViewMode !== undefined)
+        pending.attempt.artifactViewMode = open.artifactViewMode
+      return pending.completion
+    }
+    const attempt = { artifactViewMode: open.artifactViewMode }
+    const completion = opts.creation.registerPayload({
       workspaceId,
       workerId: open.workerId,
       retryKey: 'payload-open',
       request: { payload: open.payload },
+      ...(open.origin
+        ? { tileId: open.origin.tileId }
+        : {}),
       ...(open.fileOpenSource === undefined
         ? {}
         : { fileOpenSource: open.fileOpenSource }),
@@ -665,7 +721,47 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         ? {}
         : { presentation: open.presentation }),
       onError: error => showWarnToast(open.label, error),
+      onCommitted: (publication, isCurrent) => {
+        if (isCurrent() && publication.tab?.tabId && attempt.artifactViewMode !== undefined)
+          opts.metadata.patch(publication.tab.tabId, { artifactViewMode: attempt.artifactViewMode })
+      },
     }).finally(() => pendingPayloadOpens.delete(key))
+    pendingPayloadOpens.set(key, { attempt, completion })
+    return completion
+  }
+
+  const findArtifactViewer = (address: ArtifactAddress, workerId: string, workspaceId: string) => {
+    const ref = address.ref
+    if (!ref?.artifactId || !ref.revisionId)
+      return undefined
+    return view.forWorkspace(workspaceId).find(tab =>
+      tab.type === TabType.ARTIFACT
+      && tab.workerId === workerId
+      && tab.artifactAddress?.ref?.artifactId === ref.artifactId
+      && tab.artifactAddress.ref.revisionId === ref.revisionId)
+  }
+
+  const handleArtifactOpen = (address: ArtifactAddress, at: { workerId: string, tileId: string, workspaceId: string }, mode?: ArtifactViewMode): Promise<boolean> => {
+    const revisionId = address.ref?.revisionId
+    if (!revisionId || !at.workerId || !at.tileId || !at.workspaceId)
+      return Promise.resolve(false)
+    const matching = findArtifactViewer(address, at.workerId, at.workspaceId)
+    if (matching !== undefined) {
+      if (mode !== undefined)
+        opts.metadata.patch(matching.id, { artifactViewMode: mode })
+      selection.setActive(matching)
+      if (matching.tileId)
+        focusTile(layoutStore, floatingWindowStore, matching.tileId, matching.workspaceId)
+      return Promise.resolve(true)
+    }
+    return persistPayloadTab({
+      key: revisionId,
+      workerId: at.workerId,
+      payload: artifactTabPayload(address),
+      label: 'Cannot open the artifact',
+      artifactViewMode: mode,
+      origin: at,
+    })
   }
 
   const handleFileOpen = (
@@ -840,6 +936,9 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     closeTabWithAction,
     closeWorktreeTabsAndReport,
     handleFileOpen,
+    findArtifactViewer,
+    handleArtifactOpen,
+    closeArtifactViewerById,
     // `handleImageOpen` is deliberately NOT exported. `handleChatImageOpen` is
     // the entry point, and the file-vs-image decision it makes is the reason
     // this module owns the pair -- a caller that reached the image opener

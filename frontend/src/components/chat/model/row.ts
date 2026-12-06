@@ -1,3 +1,4 @@
+import type { ArtifactPublicationRow } from './artifactPublication'
 import type { AssistantTextSegment } from './assistantText'
 import type { ControlResponseSummary } from './controlResponse'
 import type { TurnEnd } from './divider'
@@ -115,6 +116,7 @@ export function toolCallRow(call: ToolCall, role: ToolSpanRowRole, span: ToolSpa
  */
 export type ChatRow
   = | ToolCallRow
+    | ArtifactPublicationRow
     | { kind: 'notification', thread: NotificationThread }
     | { kind: 'divider', divider: TurnEnd }
     | { kind: 'assistant-text', text: string, segments?: AssistantTextSegment[] }

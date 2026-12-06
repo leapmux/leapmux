@@ -39,6 +39,7 @@ This is the compact index. For the full documentation tree, see [`/llms.txt`]({{
 {{- range slice
   "/docs/using/workspaces"
   "/docs/using/coding-agents"
+  "/docs/using/interactive-artifacts"
   "/docs/using/worktrees-and-branches"
   "/docs/using/tabs-and-layout"
   "/docs/using/terminals"

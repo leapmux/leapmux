@@ -79,9 +79,9 @@ func TestOpenAgentCopiesThePriorWorkerTranscript(t *testing.T) {
 	assert.Equal(t, []byte(`{"type":"assistant","text":"The answer contains HALIBUT."}`), rows[1].Content)
 }
 
-func transcriptResumeService(t *testing.T) (*Service, testRPCDispatcher) {
+func transcriptResumeService(t *testing.T, options ...setupOption) (*Service, testRPCDispatcher) {
 	t.Helper()
-	svc, dispatcher, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t, options...)
 	t.Cleanup(func() { drainAllInFlight(svc) })
 	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
 		return nil, nil
@@ -689,6 +689,72 @@ func TestResumeSelectsTheNewestReceiptOnlyTree(t *testing.T) {
 				_, err = createMessageRow(ctx, svc.Queries, replay)
 				assert.ErrorIs(t, err, sql.ErrNoRows, "the copied receipt suppresses redelivery")
 			}
+		})
+	}
+}
+
+func TestArtifactDiscoveryBeforeOrAfterCloneSurvivesSecondResume(t *testing.T) {
+	t.Parallel()
+	for _, beforeResume := range []bool{true, false} {
+		name := "discovery on first resume"
+		if beforeResume {
+			name = "discovery before first resume"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			svc, dispatcher := transcriptResumeService(t)
+			owner := artifactTestCaller(t, svc)
+			workingDir := t.TempDir()
+			const agentID, sessionID, source = "original", "session-a1", "Timing\n005"
+			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
+			seedTranscriptSource(t, svc, agentID, workingDir, sessionID, provider, false)
+			original := seedArtifactMessage(t, svc, agentID, "artifact-origin")
+			_, err := svc.Queries.CloseAgent(t.Context(), agentID)
+			require.NoError(t, err)
+			discover := func(row db.Message) *leapmuxv1.ArtifactRevisionView {
+				t.Helper()
+				var result leapmuxv1.DiscoverArtifactsResponse
+				callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure,
+					discoverArtifactRequest(row, testDiscoveryCSV("md:v1:0:0:20", source)), &result)
+				require.Len(t, result.GetBlocks(), 1)
+				require.NotNil(t, result.GetBlocks()[0].GetView())
+				return result.GetBlocks()[0].GetView()
+			}
+			var saved *leapmuxv1.ArtifactRevisionView
+			if beforeResume {
+				saved = discover(original)
+			}
+			first := openTranscriptResumeAgent(t, dispatcher, workingDir, sessionID, provider)
+			require.NoError(t, svc.Queries.UpdateAgentSessionID(t.Context(), db.UpdateAgentSessionIDParams{ID: first, AgentSessionID: sessionID}))
+			resumed, err := svc.Queries.GetMessageByAgentIDAndSeq(t.Context(), db.GetMessageByAgentIDAndSeqParams{AgentID: first, Seq: original.Seq})
+			require.NoError(t, err)
+			assert.Equal(t, original.ID, resumed.ArtifactOriginalMessageID)
+			assert.Equal(t, storedArtifactFingerprint(original), storedArtifactFingerprint(resumed))
+			if !beforeResume {
+				saved = discover(resumed)
+			}
+			originalRef := &leapmuxv1.ArtifactAddress{Ref: saved.GetRevision().GetRef(), Source: artifactMessageSource(original.ID)}
+			assert.Equal(t, source, string(readArtifactTestSource(t, dispatcher, owner, originalRef).GetChunk()))
+			firstRef := &leapmuxv1.ArtifactAddress{Ref: saved.GetRevision().GetRef(), Source: artifactMessageSource(resumed.ID)}
+			assert.Equal(t, source, string(readArtifactTestSource(t, dispatcher, owner, firstRef).GetChunk()))
+			_, err = svc.Queries.CloseAgent(t.Context(), first)
+			require.NoError(t, err)
+			_, err = svc.DB.ExecContext(t.Context(), "UPDATE agents SET closed_at = ? WHERE id = ?",
+				"2026-01-01T00:00:00.000Z", agentID)
+			require.NoError(t, err)
+			_, err = svc.DB.ExecContext(t.Context(), "UPDATE agents SET closed_at = ? WHERE id = ?",
+				"2026-01-02T00:00:00.000Z", first)
+			require.NoError(t, err)
+			second := openTranscriptResumeAgent(t, dispatcher, workingDir, sessionID, provider)
+			again, err := svc.Queries.GetMessageByAgentIDAndSeq(t.Context(), db.GetMessageByAgentIDAndSeqParams{AgentID: second, Seq: original.Seq})
+			require.NoError(t, err)
+			assert.Equal(t, original.ID, again.ArtifactOriginalMessageID)
+			secondRef := &leapmuxv1.ArtifactAddress{Ref: saved.GetRevision().GetRef(), Source: artifactMessageSource(again.ID)}
+			got := readArtifactTestSource(t, dispatcher, owner, secondRef)
+			assert.Equal(t, source, string(got.GetChunk()))
+			assert.Equal(t, second, got.GetView().GetOrigin().GetAgentId())
+			assert.True(t, proto.Equal(saved.GetRevision().GetRef(), discover(again).GetRevision().GetRef()))
+			assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 1, "artifact_message_refs": 3})
 		})
 	}
 }

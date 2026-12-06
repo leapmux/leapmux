@@ -17,24 +17,41 @@ export interface CLICommandNode {
 }
 
 /** Command runner function names whose argument-array literal specifies a CLI subcommand. */
-const RUNNER_CALLS: Record<string, number> = {
-  runCLI: 1,
-  runDeveloperToolsCLI: 1,
-  runCLIText: 1,
-  runCLILocal: 0,
-  runCLILocalText: 0,
-  spawnCLILive: 1,
-  spawnTestProcess: 1,
-  spawn: 1,
-}
+const RUNNER_CALLS = new Map<string, number>([
+  ['runCLI', 1],
+  ['runDeveloperToolsCLI', 1],
+  ['runCLIText', 1],
+  ['runCLILocal', 0],
+  ['runCLILocalText', 0],
+  ['spawnCLILive', 1],
+  ['spawnTestProcess', 1],
+  ['spawn', 1],
+])
 
-/** Named helper functions that wrap a fixed CLI leaf command. */
-const WRAPPER_COMMANDS: Record<string, string> = {
-  startControlEventStream: 'events',
-  cliAgentOpen: 'agent open',
-  setHubSetting: 'admin settings set',
-  mintInteractiveOAuthCLI: 'auth login',
-}
+/** Test helpers that execute fixed CLI leaves. */
+const WRAPPER_COMMANDS = new Map<string, readonly string[]>([
+  [
+    'startControlEventStream',
+    ['events'],
+  ],
+  [
+    'cliAgentOpen',
+    ['agent open'],
+  ],
+  [
+    'setHubSetting',
+    ['admin settings set'],
+  ],
+  [
+    'mintInteractiveOAuthCLI',
+    ['auth login'],
+  ],
+  // The installed agent calls these commands inside its scoped tool process.
+  [
+    'exerciseArtifactPublication',
+    ['artifact publish', 'artifact revise', 'artifact get'],
+  ],
+])
 
 /**
  * Load all runnable leaf command paths from `leapmux commands --json`.
@@ -270,7 +287,7 @@ export function extractCoveredCommandsFromSource(
       if (localArrays.size > 0) {
         const scanStmt = (n: ts.Node) => {
           if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
-            const argIdx = RUNNER_CALLS[n.expression.text]
+            const argIdx = RUNNER_CALLS.get(n.expression.text)
             if (argIdx !== undefined && n.arguments[argIdx]) {
               const arg = unwrapExpression(n.arguments[argIdx])
               if (ts.isIdentifier(arg)) {
@@ -290,11 +307,12 @@ export function extractCoveredCommandsFromSource(
 
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       const callee = node.expression.text
-      const wrapped = WRAPPER_COMMANDS[callee]
-      if (wrapped && knownLeafCommands.has(wrapped))
-        covered.add(wrapped)
+      for (const wrapped of WRAPPER_COMMANDS.get(callee) ?? []) {
+        if (knownLeafCommands.has(wrapped))
+          covered.add(wrapped)
+      }
 
-      const argIdx = RUNNER_CALLS[callee]
+      const argIdx = RUNNER_CALLS.get(callee)
       if (argIdx !== undefined && node.arguments[argIdx]) {
         const arg = unwrapExpression(node.arguments[argIdx])
         if (ts.isArrayLiteralExpression(arg)) {

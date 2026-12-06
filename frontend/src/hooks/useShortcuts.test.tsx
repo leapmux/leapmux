@@ -1,12 +1,13 @@
 import type { UseShortcutsProps } from './useShortcuts'
 import type { FocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import type { BaseTab, Tab } from '~/stores/tab.types'
-import { cleanup, render } from '@solidjs/testing-library'
+import { cleanup, render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { evaluateWhen, getContext } from '~/lib/shortcuts/context'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
+import { deferred } from '~/test-support/async'
 import { editorApp, fileManagerApp } from '~/test-support/externalAppFixtures'
 import { useShortcuts } from './useShortcuts'
 
@@ -80,6 +81,8 @@ function makeTab(type: Tab['type'], fields: Omit<BaseTab, 'workspaceId'> & { wor
       return { ...base, type: TabType.FILE }
     case TabType.IMAGE:
       return { ...base, type: TabType.IMAGE }
+    case TabType.ARTIFACT:
+      return { ...base, type: TabType.ARTIFACT }
   }
 }
 
@@ -253,6 +256,29 @@ describe('useShortcuts', () => {
     executeCommand('app.closeActiveTab')
 
     expect(props.tabOps.handleTabClose).toHaveBeenCalledWith(tab)
+  })
+
+  it('restores keyboard focus after the Hub accepts an artifact close', async () => {
+    const props = makeProps()
+    props.layoutStore.focusedTileId = () => 'tile-1'
+    props.resolveFocusedTab = () => makeTab(TabType.ARTIFACT, { id: 'viewer', tileId: 'tile-1' })
+    const completion = deferred<boolean>()
+    vi.mocked(props.tabOps.handleTabClose).mockReturnValue(completion.promise)
+
+    renderShortcuts(props)
+    render(() => (
+      <div data-testid="tab-bar" data-tab-bar-tile-id="tile-1">
+        <button type="button" role="tab" aria-selected="true">Agent</button>
+      </div>
+    ))
+
+    const target = screen.getByRole('tab', { name: 'Agent' })
+    executeCommand('app.closeActiveTab')
+    expect(target).not.toHaveFocus()
+
+    completion.resolve(true)
+    await completion.promise
+    expect(target).toHaveFocus()
   })
 
   it.each([

@@ -435,22 +435,24 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
             )}
           >
             <div class={cardStyles.header} data-selection-skip="">
-              <div class={cardStyles.headerLeft}>
-                <Show
-                  when={!open()}
-                  fallback={<span class={styles.headerLabel}>Mermaid</span>}
-                >
-                  <PillGroup<MermaidViewMode>
-                    small
-                    label="Mermaid display"
-                    options={pillOptions()}
-                    selectedKey={errorResult() !== undefined
-                      ? 'source'
-                      : selectedView()}
-                    onSelect={setView}
-                  />
-                </Show>
-              </div>
+              <Show when={props.context?.sourceViewInParent !== true}>
+                <div class={cardStyles.headerLeft}>
+                  <Show
+                    when={!open()}
+                    fallback={<span class={styles.headerLabel}>Mermaid</span>}
+                  >
+                    <PillGroup<MermaidViewMode>
+                      small
+                      label="Mermaid display"
+                      options={pillOptions()}
+                      selectedKey={errorResult() !== undefined
+                        ? 'source'
+                        : selectedView()}
+                      onSelect={setView}
+                    />
+                  </Show>
+                </div>
+              </Show>
               <div class={cardStyles.headerRight}>
                 <CopySourceButton copied={copied()} onClick={copy} />
                 <Show when={!open() && okResult() !== undefined}>

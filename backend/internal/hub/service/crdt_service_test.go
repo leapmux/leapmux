@@ -106,14 +106,15 @@ func (j *memJournal) CommitBatch(_ context.Context, c crdt.CommitBatch) error {
 	// fields; crdt.CommitBatch states the former once, so reassemble it here
 	// the way the real journal adapter does when it writes the row.
 	j.dedup[c.Dedup.BatchID] = crdt.RecentBatchRecord{
-		UserID:            c.UserID,
-		BatchID:           c.Dedup.BatchID,
-		BodyHash:          c.Dedup.BodyHash,
-		PrincipalID:       c.PrincipalID,
-		CanonicalFirstHLC: c.Dedup.CanonicalFirstHLC,
-		OpCount:           c.Dedup.OpCount,
-		Epoch:             c.Epoch,
-		ExpiresAt:         c.Dedup.ExpiresAt,
+		UserID:                   c.UserID,
+		BatchID:                  c.Dedup.BatchID,
+		BodyHash:                 c.Dedup.BodyHash,
+		PrincipalID:              c.PrincipalID,
+		CanonicalFirstHLC:        c.Dedup.CanonicalFirstHLC,
+		OpCount:                  c.Dedup.OpCount,
+		Epoch:                    c.Epoch,
+		ExpiresAt:                c.Dedup.ExpiresAt,
+		ClosedArtifactPlacements: c.Dedup.ClosedArtifactPlacements,
 	}
 	return nil
 }
@@ -718,4 +719,8 @@ func (j *memJournal) CommitRejectedTabPublication(_ context.Context, userID stri
 
 func (*memJournal) LookupHostedTabState(_ context.Context, _, _, tabID string) (*leapmuxv1.WorkerTabState, error) {
 	return &leapmuxv1.WorkerTabState{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: tabID}, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE}, nil
+}
+
+func (*memJournal) ConfirmArtifactViewerClose(context.Context, string, string, string) error {
+	return crdt.ErrArtifactViewerDenied
 }

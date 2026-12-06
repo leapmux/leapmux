@@ -92,15 +92,45 @@ func (s *CRDTService) SubmitOps(
 	}
 	results, err := mgr.Submit(ctx, crdt.SubmitInput{
 
-		Batches:      req.GetBatches(),
-		PrincipalID:  user.ID.String(),
-		OriginClient: user.ID.String(),
-		WorkerScope:  submitWorkerBound(user, workerScope),
+		Batches:                 req.GetBatches(),
+		PrincipalID:             user.ID.String(),
+		OriginClient:            user.ID.String(),
+		WorkerScope:             submitWorkerBound(user, workerScope),
+		CanCloseArtifactViewers: canCloseArtifactViewers(user),
 	})
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	return &leapmuxv1.SubmitOpsResponse{Results: results}, nil
+}
+
+func canCloseArtifactViewers(user *auth.UserInfo) bool {
+	return !user.Credential.IsDelegation() && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE) &&
+		user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE)
+}
+
+func (s *CRDTService) CloseArtifactViewer(
+	ctx context.Context,
+	req *leapmuxv1.CloseArtifactViewerRequest,
+) (*leapmuxv1.CloseArtifactViewerResponse, error) {
+	user, err := auth.MustGetUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !canCloseArtifactViewers(user) {
+		return nil, connect.Errorf(connect.CodePermissionDenied, "artifact viewer close requires direct owner access")
+	}
+	mgr, err := s.registry.Get(ctx, user.ID.String())
+	if err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	if err := mgr.CloseArtifactViewer(ctx, req.GetWorkerId(), req.GetTabId()); err != nil {
+		if errors.Is(err, crdt.ErrArtifactViewerDenied) {
+			return nil, wrappedConnectError(connect.CodePermissionDenied, err)
+		}
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	return &leapmuxv1.CloseArtifactViewerResponse{}, nil
 }
 
 // GetMaterialized returns a one-shot snapshot of the per-user CRDT

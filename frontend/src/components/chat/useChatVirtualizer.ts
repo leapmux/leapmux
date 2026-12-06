@@ -6,7 +6,7 @@ import type { AnchorOffsetGeometry } from './chatScrollAnchor'
 import type { LayoutShiftSurface } from './createLayoutShift'
 import type { RowContentReadiness } from './createRowMeasurer'
 import type { ScrollAnchor } from '~/stores/chatTypes'
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { largestIndexWhere, smallestIndexWhere } from '~/lib/binarySearch'
 import { clamp } from '~/lib/clamp'
 import { monotonicNow } from '~/lib/monotonicNow'
@@ -176,6 +176,8 @@ function sameFloats(a: Float64Array, b: Float64Array): boolean {
 export interface UseChatVirtualizerResult extends LayoutShiftSurface {
   /** Reactive [start, end) slice of `items` to render. */
   range: Accessor<ChatVirtualizerRange>
+  /** Whether a laid-out row intersects the current viewport, excluding overscan. */
+  isInViewport: (id: string) => boolean
   /**
    * Changes with each change of the offset map of the listed rows, also one that keeps
    * totalHeight (e.g. a row above the viewport grows while one below shrinks).
@@ -747,13 +749,26 @@ export function useChatVirtualizer(opts: UseChatVirtualizerOptions): UseChatVirt
   // or `undefined` before the first one. A rebase moves `scrollTop` and the shift by the
   // same distance, so `rebase` below moves this coordinate with them: it then still
   // converts to the content coordinate of the viewport top.
-  let viewportScrollTop: number | undefined
-  const rebase = (): number => {
-    const removed = layoutShiftSurface.rebase()
-    if (viewportScrollTop !== undefined)
-      viewportScrollTop -= removed
-    return removed
+  const [viewport, setViewport] = createSignal<{ scrollTop: number | undefined, height: number }>({ scrollTop: undefined, height: 0 }, {
+    equals: (a, b) => a.scrollTop === b.scrollTop && a.height === b.height,
+  })
+  function isInViewport(id: string): boolean {
+    const { scrollTop, height } = viewport()
+    const index = indexOfId(id)
+    if (scrollTop === undefined || height <= 0 || index < 0)
+      return false
+    const rowHeight = heightOfIndex(index)
+    const rowTop = offsetOfIndex(index)
+    const top = contentTopOf(scrollTop)
+    return rowHeight > 0 && rowTop < top + height && rowTop + rowHeight > top
   }
+  const rebase = (): number => batch(() => {
+    const removed = layoutShiftSurface.rebase()
+    setViewport(current => current.scrollTop === undefined || removed === 0
+      ? current
+      : { ...current, scrollTop: current.scrollTop - removed })
+    return removed
+  })
   // Whether the top edge of the row lies above the viewport top at `scrollTop`, by more
   // than the slack within which the viewport top counts as that edge (see
   // TOP_EDGE_SLACK_PX). Untracked: the callers record a fact of this moment.
@@ -765,12 +780,13 @@ export function useChatVirtualizer(opts: UseChatVirtualizerOptions): UseChatVirt
     // The record comes before the attach: the measurer reads the row at once, and the
     // layout shift of that read asks enteredFromAbove. A row that a new element takes over
     // stays mounted, and keeps its record (see noteRowUnmounted).
-    if (!cache.isMounted(id) && viewportScrollTop !== undefined && liesAboveView(id, viewportScrollTop))
+    const { scrollTop } = untrack(viewport)
+    if (!cache.isMounted(id) && scrollTop !== undefined && liesAboveView(id, scrollTop))
       rowsAboveView.add(id)
     measurer.attachRow(id, el, readiness)
   }
   const notePlacement = (scrollTop: number): void => {
-    viewportScrollTop = scrollTop
+    setViewport(current => ({ ...current, scrollTop }))
     rowsAboveView.clear()
     for (const id of mountedIds) {
       if (liesAboveView(id, scrollTop))
@@ -809,7 +825,7 @@ export function useChatVirtualizer(opts: UseChatVirtualizerOptions): UseChatVirt
   ) => {
     // Before the range commits: a row that the new range mounts compares its top edge with
     // this position (see attachRow).
-    viewportScrollTop = scrollTop
+    setViewport({ scrollTop, height: clientHeight })
     const next = computeRange(scrollTop, clientHeight, lead)
     const cur = range()
     const { list } = rowIndex()
@@ -826,6 +842,7 @@ export function useChatVirtualizer(opts: UseChatVirtualizerOptions): UseChatVirt
 
   return {
     range,
+    isInViewport,
     geometryVersion,
     totalHeight,
     ...layoutShiftSurface,

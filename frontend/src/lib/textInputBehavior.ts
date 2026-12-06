@@ -117,7 +117,10 @@ export function isTypingElement(el: Element | null): boolean {
  * undefined — so the box would steal the slash out of another input.
  */
 export function isTypingContext(): boolean {
-  return isTypingElement(document.activeElement)
+  let active = document.activeElement
+  while (active?.shadowRoot?.activeElement)
+    active = active.shadowRoot.activeElement
+  return isTypingElement(active)
 }
 
 /**

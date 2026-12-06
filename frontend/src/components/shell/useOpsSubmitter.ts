@@ -1,11 +1,13 @@
-import type { BatchRejection, OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import type { BatchCommitted, BatchRejection, OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { PendingOpsManager } from '~/lib/crdt'
+import { clone } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { onCleanup } from 'solid-js'
 import { userCRDTClient, userCRDTUnloadClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
 import { showWarnToast } from '~/components/common/Toast'
-import { BatchRejectionReason } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { BatchRejectionReason, OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { coalesceQueuedBatches, supersededParkedBatchIds } from '~/lib/crdt/coalesce'
 import { loadCrdtOutbox, outboxBatchIsStale, storeCrdtOutbox } from '~/lib/crdt/outbox'
 import { createLogger } from '~/lib/logger'
@@ -260,6 +262,49 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       pending.submit(batch)
     if (!timer)
       timer = setTimeout(flush, SUBMIT_FLUSH_MS)
+  }
+
+  async function submitConfirmed(operation: OpBatch, isCurrent: () => boolean): Promise<BatchCommitted | undefined> {
+    const pending = opts.pending()
+    if (!pending || !isCurrent())
+      return undefined
+
+    const batch = clone(OpBatchSchema, operation)
+    batch.epoch = pending.state.currentEpoch
+    const stopTracking = pending.trackConfirmedSubmission(batch)
+    try {
+      const request = {
+        batches: [batch],
+      }
+      let response
+      try {
+        response = await client.submitOps(request)
+      }
+      catch (error) {
+        const code = ConnectError.from(error).code
+        if (!isCurrent() || (code !== Code.Unavailable && code !== Code.DeadlineExceeded && code !== Code.Unknown && code !== Code.Internal))
+          throw error
+        // The Hub may already have committed. Replay the exact batch once to
+        // recover the original placement even if UserEvents applied its echo.
+        response = await client.submitOps(request)
+      }
+      if (!isCurrent())
+        return undefined
+      const result = response.results.find(value => value.batchId === batch.batchId)
+      if (result?.outcome.case !== 'committed')
+        return undefined
+      const committed = result.outcome.value
+      pending.consumeBatchCommitted(batch.batchId, committed)
+      return committed
+    }
+    catch (error) {
+      if (isCurrent())
+        throw error
+      return undefined
+    }
+    finally {
+      stopTracking()
+    }
   }
 
   /**
@@ -577,6 +622,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   return {
     enqueue,
     restoreOutbox,
+    submitConfirmed,
     /**
      * Force-flush.
      *

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
@@ -61,6 +62,7 @@ func (svc *Service) cleanupsFor(kind tabKind) *cleanupRegistry {
 // a silent no-op.
 func (svc *Service) remintControlIPC(
 	kind tabKind, tabID, phase string, owner userid.UserID,
+	launchID string,
 	call func() ([]string, func(), error),
 ) (envs []string, owned bool, err error) {
 	if svc.ControlIPC == nil {
@@ -88,7 +90,7 @@ func (svc *Service) remintControlIPC(
 	registered := false
 	envs, owned, err = svc.spawnControlIPC(string(kind), tabID, phase, func(id string, fn func()) bool {
 		registered = true
-		return reg.register(id, fn)
+		return reg.registerResource(id, controlIPCResource{cleanup: fn, launchID: launchID})
 	}, call)
 	if !registered {
 		reg.abandonClaim(tabID)
@@ -137,13 +139,15 @@ func (svc *Service) remintControlIPC(
 // agent on its current settings; the next relaunch mints again.
 func (svc *Service) remintAgentControlIPC(opts agent.Options, phase string) ([]string, error) {
 	owner := svc.RegisteredBy()
-	envs, _, err := svc.remintControlIPC(tabKindAgent, opts.AgentID, phase, owner, func() ([]string, func(), error) {
+	launchID := id.Generate()
+	envs, _, err := svc.remintControlIPC(tabKindAgent, opts.AgentID, phase, owner, launchID, func() ([]string, func(), error) {
 		return svc.ControlIPC.AgentSpawning(AgentSpawnInfo{
-			UserID:        owner,
-			WorkerID:      svc.WorkerID,
-			TabID:         opts.AgentID,
-			WorkingDir:    opts.WorkingDir,
-			AgentProvider: agentlabels.CLIAlias(opts.AgentProvider),
+			UserID:          owner,
+			WorkerID:        svc.WorkerID,
+			TabID:           opts.AgentID,
+			ControlLaunchID: launchID,
+			WorkingDir:      opts.WorkingDir,
+			AgentProvider:   agentlabels.CLIAlias(opts.AgentProvider),
 		})
 	})
 	return envs, err

@@ -829,6 +829,8 @@ export function tabDisplayLabel(tab: Tab): string {
   // `title` above; this is the pre-hydration placeholder.
   if (tab.type === TabType.IMAGE)
     return 'Image'
+  if (tab.type === TabType.ARTIFACT)
+    return 'Artifact'
   return tab.type === TabType.AGENT
     ? 'Agent'
     : 'Terminal'

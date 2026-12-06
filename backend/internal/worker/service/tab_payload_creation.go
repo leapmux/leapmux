@@ -17,7 +17,7 @@ func (svc *Service) handleRegisterTabPayload(ctx context.Context, caller channel
 		sendInvalidArgument(sender, err.Error())
 		return
 	}
-	if !callerReadsTabType(caller, kind) {
+	if !callerReadsTabType(caller, kind) || kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !canWriteArtifactViewer(caller) {
 		sendPermissionDenied(sender, "scope required for this tab kind")
 		return
 	}
@@ -33,15 +33,22 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 			return
 		}
 		stored.WorkingDir = workingDir
-		release, err := svc.worktreeLifecycle.admit(workingDir, tabPayloadLinkDir(stored))
-		if err != nil {
-			sendFailedPrecondition(sender, err.Error())
-			return
+		if stored.GetArtifact() != nil {
+			err = svc.persistPayloadCreation(op, stored)
+		} else {
+			var release func()
+			release, err = svc.worktreeLifecycle.admit(workingDir, tabPayloadLinkDir(stored))
+			if err != nil {
+				sendFailedPrecondition(sender, err.Error())
+				return
+			}
+			err = svc.persistPayloadCreation(op, stored)
+			release()
 		}
-		err = svc.persistPayloadCreation(op, stored)
-		release()
 		if err != nil {
-			if errors.Is(err, ErrInvalidTabPayload) {
+			if errors.Is(err, errArtifactAccess) {
+				sendPermissionDenied(sender, errArtifactAccess.Error())
+			} else if errors.Is(err, ErrInvalidTabPayload) {
 				sendInvalidArgument(sender, err.Error())
 			} else {
 				sendInternalError(sender, err.Error())
@@ -62,6 +69,10 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 
 // persistPayloadCreation orders registration before cancellation can revoke the payload.
 func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmuxv1.TabPayload) error {
+	origin := proto.CloneOf(stored.GetArtifact())
+	if viewer := stored.GetArtifact(); viewer != nil {
+		viewer.Source = &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_TabId{TabId: op.key().tabID}}
+	}
 	blob, err := proto.Marshal(stored)
 	if err != nil {
 		return err
@@ -69,8 +80,18 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 	unlock := op.coordinator.lock(op.key())
 	defer unlock()
 	err = op.persistLocked(&payloadCreationRuntime{}, func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
+		if origin != nil {
+			if err := svc.authorizeArtifactViewerCreation(ctx, q, op.caller, origin); err != nil {
+				return err
+			}
+		}
 		if err := q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{UserID: op.key().owner, TabID: op.key().tabID, TabType: int64(op.publication.GetTabType()), Payload: blob, WorkingDir: stored.WorkingDir}); err != nil {
 			return err
+		}
+		if origin != nil {
+			return q.BindArtifactTab(ctx, db.BindArtifactTabParams{
+				UserID: op.key().owner, TabID: op.key().tabID, RevisionID: origin.GetRef().GetRevisionId(),
+			})
 		}
 		svc.TabPayloads.linkTabToWorktreeUsing(ctx, q, op.key().owner, tabPayloadLinkDir(stored), op.publication.GetTabType(), op.key().tabID)
 		return nil

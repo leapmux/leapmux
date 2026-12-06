@@ -11,6 +11,8 @@ Check whether `LEAPMUX_CONTROL_SOCK` is set in your environment before you follo
 
 This document differs from `https://leapmux.dev/skills/leapmux/SKILL.md`. That skill teaches an agent *inside* LeapMux how to operate the control CLI. This guide teaches an external coding agent how to help a human get started with LeapMux.
 
+For saved reports and file publication, use the [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md). For setup or permission failures, use [artifact troubleshooting](https://leapmux.dev/docs/reference/troubleshooting/artifacts/index.md).
+
 ## What LeapMux is
 
 LeapMux runs multiple coding-agent CLIs (Claude Code, Codex, OpenCode, Cursor, Gemini CLI, and more — see `https://leapmux.dev/docs/reference/supported-agents/`) alongside shell terminals. Each agent can run in its own git worktree and branch, sessions persist across restarts, and Frontend-to-Worker traffic is end-to-end encrypted.

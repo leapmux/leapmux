@@ -1,7 +1,7 @@
 import type { Tab } from './tab.types'
-import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import type { BatchCommitted, CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { OpBuilderCtx } from '~/lib/crdt'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   ctxFromBridge,
   getCRDTBridge,
@@ -74,6 +74,15 @@ export function emitRemoveTab(type: TabType, id: string): string | null {
   return emitOps(ctx => [
     tombstoneTab(ctx, type, id),
   ])
+}
+
+export function removeArtifactTabConfirmed(id: string): Promise<BatchCommitted | undefined> {
+  const bridge = getCRDTBridge()
+  if (bridge?.submitConfirmed === undefined)
+    return Promise.resolve(undefined)
+  return bridge.submitConfirmed(newBatch([
+    tombstoneTab(ctxFromBridge(bridge), TabType.ARTIFACT, id),
+  ]))
 }
 
 /**

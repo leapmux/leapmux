@@ -28,6 +28,24 @@ interface SelectionPart {
 
 type SelectionExcerpt = readonly SelectionPart[]
 
+export interface ArtifactQuoteContext {
+  title: string
+  revision: string
+  element?: string | undefined
+}
+
+function escapeQuoteContext(value: string): string {
+  return escapeMarkdownProse(value.replace(/\s+/gu, ' ').trim())
+}
+
+export function formatArtifactQuote(excerpt: SelectionExcerpt, context: ArtifactQuoteContext): string {
+  const location = context.element === undefined
+    ? ''
+    : `, ${escapeQuoteContext(context.element)}`
+  const quoted = formatSelectionExcerpt(excerpt, true)
+  return `At ${escapeQuoteContext(context.title)} v${context.revision}${location}:\n\n${quoted}`
+}
+
 export function formatSelectionExcerpt(
   excerpt: SelectionExcerpt,
   quote: boolean,

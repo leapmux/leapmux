@@ -27,7 +27,7 @@ function extract(parent: Record<string, unknown>, kind: MessageCategory['kind'],
   }, provider)
   const category: MessageCategory = kind === 'notification'
     ? { kind, entries: [] }
-    : kind === 'control_response'
+    : kind === 'control_response' || kind === 'artifact_publication'
       ? { kind: 'unknown' }
       : { kind }
   return clineExtractRow({ category, resolved, span })

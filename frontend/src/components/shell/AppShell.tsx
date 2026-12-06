@@ -4,6 +4,7 @@ import type { SectionNamePayload } from './SectionNameDialog'
 import type { SectionActions } from './sectionUtils'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
+import type { ArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
@@ -17,17 +18,20 @@ import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
-import { useLocation, useSearchParams } from '@solidjs/router'
-import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
+import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { isTauriApp, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
-import { workerFile } from '~/api/workerRpc'
+import { workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
+import { artifactLinkAddress, clearArtifactContinuation, isArtifactLinkHash, parseArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
+import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { BootSplash } from '~/components/common/BootSplash'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
+import { Dialog } from '~/components/common/Dialog'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { DeveloperToolsInvitation } from '~/components/desktop/DeveloperToolsInvitation'
@@ -58,6 +62,7 @@ import { KEY_ACTIVE_WORKSPACE, localStorageGet, onStorageAccountChange } from '~
 import { getCRDTBridge } from '~/lib/crdt'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
+import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createLogger } from '~/lib/logger'
 import { setDashboardTitle, setWorkspaceTitle } from '~/lib/pageTitle'
@@ -67,6 +72,7 @@ import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
 import { sameKeys } from '~/lib/sameKeys'
 import { printConsoleBanner } from '~/lib/systemInfo'
+import { tabPayloadView } from '~/lib/tabPayload'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
 import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib/workerLiveness'
 import { isLocalWorker } from '~/lib/workerLocality'
@@ -86,6 +92,7 @@ import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { agentTabToInfo, isSubagentTab, isTabReadyForGitStatus, rootAgentIdFor, tabKey } from '~/stores/tab.helpers'
 import { createTabMetadataStore, useMetadataSweep } from '~/stores/tabMetadata.store'
+import { hasLiveTabRecord } from '~/stores/tabOps'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
 import { createTabTunnelStore } from '~/stores/tabTunnel.store'
@@ -145,6 +152,7 @@ export const AppShell: Component = () => {
   const preferences = usePreferences()
   const [searchParams, setSearchParams] = useSearchParams()
   const location = useLocation()
+  const navigate = useNavigate()
 
   printConsoleBanner()
 
@@ -1390,6 +1398,127 @@ export const AppShell: Component = () => {
       handleSelectWorkspace(tab.workspaceId)
   }
 
+  const [artifactLinkFailure, setArtifactLinkFailure] = createSignal(false)
+  const [artifactLinkAttempt, setArtifactLinkAttempt] = createSignal(0)
+  const originalViewers = createOriginalArtifactViewers(hubUserId, tabOps.closeArtifactViewerById)
+  // Each accepted bootstrap starts list refreshes, including after reconnect.
+  // Resolve links only once those lists and the workspace layout are current.
+  const artifactLinksReady = createMemo(() => userEvents.bootstrapped()
+    && workspaceStore.state.loaded && !workspaceStore.state.loading
+    && sectionStore.state.loaded && !sectionStore.state.loading
+    && workerSection.workersLoaded() && !workerSection.workersRefreshing())
+  const dismissArtifactLink = () => {
+    clearArtifactContinuation()
+    setArtifactLinkFailure(false)
+    if (isArtifactLinkHash(location.hash))
+      navigate(location.pathname + location.search, { replace: true })
+  }
+  createEffect(() => {
+    const userId = hubUserId()
+    const scope = auth.workerTrustScope()
+    const hash = location.hash
+    artifactLinkAttempt()
+    if (!userId || !artifactLinksReady())
+      return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+
+    const fromHash = isArtifactLinkHash(hash)
+    const isCurrent = () => !controller.signal.aborted && !scope.signal.aborted
+      && auth.workerTrustScope() === scope && hubUserId() === userId && location.hash === hash
+      && artifactLinksReady()
+    const ownsDestination = (link: ArtifactLink) => isCurrent() && workspaceStore.state.error === null
+      && sectionStore.state.error === null && workerSection.registry.error() === null
+      && workspaceStore.state.workspaces.some(item => item.id === link.workspaceId && item.createdBy === userId)
+      && workerSection.workers().some(item => item.id === link.workerId && item.registeredBy === userId)
+    const sourceTabFor = (link: ArtifactLink) => {
+      if (link.sourceKind !== 'tab')
+        return undefined
+      const tab = tabView.getArtifactTab(link.sourceId)
+      return tab?.workspaceId === link.workspaceId && tab.workerId === link.workerId
+        ? tab
+        : undefined
+    }
+    let authorizedSourceTabId: string | undefined
+    const placementFor = (link: ArtifactLink, address: ReturnType<typeof artifactLinkAddress>) => {
+      if (!ownsDestination(link))
+        return undefined
+      const existing = tabOps.findArtifactViewer(address, link.workerId, link.workspaceId)
+        ?? (link.sourceId === authorizedSourceTabId
+          ? sourceTabFor(link)
+          : undefined)
+      if (existing)
+        return { existing }
+      if (isWorkspaceArchived(link.workspaceId))
+        return undefined
+      const tileId = layoutStore.focusedLeafIdFor(link.workspaceId) ?? layoutStore.firstLeafIdFor(link.workspaceId)
+      return tileId
+        ? { tileId }
+        : undefined
+    }
+    const authorize = async (link: ArtifactLink) => {
+      const address = artifactLinkAddress(link)
+      if (!untrack(() => ownsDestination(link)))
+        return false
+      // A tab-sourced link may reach an archived workspace before its private
+      // metadata hydrates. Check that exact live pin over the Worker channel.
+      const source = untrack(() => !placementFor(link, address) && isWorkspaceArchived(link.workspaceId)
+        ? sourceTabFor(link)
+        : undefined)
+      if (source) {
+        const { payload } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
+        const pin = tabPayloadView(payload)
+        if (pin?.kind !== 'artifact' || pin.address.ref?.artifactId !== link.artifactId || pin.address.ref.revisionId !== link.revisionId)
+          return false
+        authorizedSourceTabId = source.id
+      }
+      if (!placementFor(link, address))
+        return false
+      await workerArtifact.listArtifactRevisions(link.workerId, { address, limit: 1 }, { signal: controller.signal })
+      return isCurrent()
+    }
+    const open = async (link: ArtifactLink) => {
+      const address = artifactLinkAddress(link)
+      const destination = placementFor(link, address)
+      if (!destination)
+        return false
+      if (destination.existing) {
+        revealTab(destination.existing)
+        return true
+      }
+      handleSelectWorkspace(link.workspaceId)
+      return tabOps.handleArtifactOpen(address, { workerId: link.workerId, workspaceId: link.workspaceId, tileId: destination.tileId })
+    }
+
+    void (async () => {
+      try {
+        let link: ArtifactLink | undefined
+        if (fromHash) {
+          clearArtifactContinuation()
+          link = parseArtifactLinkHash(hash)
+          if (!link || !await authorize(link) || !await open(link))
+            throw new Error('The artifact link is unavailable.')
+        }
+        else {
+          link = await takeArtifactContinuation(hubOrigin(), authorize, open)
+        }
+        if (!isCurrent() || !link)
+          return
+        setArtifactLinkFailure(false)
+        if (link.sourceKind === 'tab' && !hasLiveTabRecord(link.sourceId))
+          originalViewers.remember(link, userId)
+        if (fromHash)
+          navigate(location.pathname + location.search, { replace: true })
+      }
+      catch (error) {
+        if (isCurrent()) {
+          log.warn('Could not open the artifact link', error)
+          setArtifactLinkFailure(true)
+        }
+      }
+    })()
+  })
+
   /**
    * Run a new-tab action on a branch's checkout.
    *
@@ -1559,6 +1688,8 @@ export const AppShell: Component = () => {
   })
 
   onCleanup(onStorageAccountChange(() => {
+    setArtifactLinkFailure(false)
+    originalViewers.clear()
     localLinkActivator.cancelPending()
     localLinkActivator.clearCanonicalRootCache()
     setDirectoryReveal(undefined)
@@ -1646,6 +1777,9 @@ export const AppShell: Component = () => {
     onOpenBackgroundTask,
     onGoalAction: runGoalAction,
     onOpenChatImage: tabOps.handleChatImageOpen,
+    onOpenArtifact: tabOps.handleArtifactOpen,
+    originalViewerCloseFor: originalViewers.closeFor,
+    onRevealArtifactOrigin: revealTab,
     onActivateLocalLink: handleActivateLocalLink,
     branch: {
       actions: branchActions,
@@ -2012,6 +2146,26 @@ export const AppShell: Component = () => {
             prompt (or any other dialog) that opens during the boot hold stays
             visible and usable on top of the splash.
           */}
+                <Show when={artifactLinkFailure()}>
+                  <Dialog title="Cannot open the artifact link" onClose={dismissArtifactLink}>
+                    <p>Check that the workspace and its Worker are available, then try again.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setArtifactLinkFailure(false)
+                        if (workspaceStore.state.error !== null)
+                          void loadWorkspaces()
+                        if (sectionStore.state.error !== null)
+                          void loadSections()
+                        if (workerSection.registry.error() !== null)
+                          void workerSection.refetchWorkers()
+                        setArtifactLinkAttempt(attempt => attempt + 1)
+                      }}
+                    >
+                      Retry
+                    </button>
+                  </Dialog>
+                </Show>
                 <tileRenderer.CloseDialogs />
                 <tileRenderer.RecoveryDialog />
                 <tileRenderer.StartupPromptDialog />

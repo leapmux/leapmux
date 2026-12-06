@@ -2,6 +2,7 @@ syntax = "proto3";
 package leapmux.v1;
 
 import "leapmux/v1/access.proto";
+import "leapmux/v1/artifact.proto";
 import "leapmux/v1/common.proto";
 import "leapmux/v1/ssh_types.proto";
 import "leapmux/v1/tab_creation.proto";
@@ -119,6 +120,8 @@ message WorkerPrivateEvent {
     UserNotificationCleared user_notification_cleared = 8;
     TabTunnelsChanged    tab_tunnels_changed    = 9;
     SshHostsChanged      ssh_hosts_changed      = 10;
+    ArtifactRevisionsChanged artifact_revisions_changed = 11;
+    ArtifactRevisionSubscriptionReady artifact_revision_subscription_ready = 12;
   }
 }
 
@@ -183,6 +186,7 @@ message TabPayload {
   oneof kind {
     FileTabPayload  file  = 2;
     ImageTabPayload image = 3;
+    ArtifactAddress artifact = 4;
   }
 }
 
@@ -222,8 +226,15 @@ message TabPayloadRegistered {
   TabPayload payload = 2;
 }
 
+message ArtifactRevisionsChanged {
+  string artifact_id = 1;
+}
+
+message ArtifactRevisionSubscriptionReady {}
+
 message TabPayloadRevoked {
   string tab_id = 1;
+  TabType tab_type = 2;
 }
 
 // --- Tab payload RPC messages ---

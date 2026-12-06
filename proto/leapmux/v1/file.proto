@@ -107,6 +107,9 @@ message ReadFileRequest {
   // refuse to preview) in a single round trip — combining what would
   // otherwise be a StatFile + ReadFile pair.
   bool meta_only_if_truncated = 4;
+  // Read the range and digest from the same complete preview snapshot. Files
+  // above the artifact markup limit return size and modification time only.
+  bool include_preview_digest = 5;
 }
 
 message ReadFileResponse {
@@ -118,6 +121,8 @@ message ReadFileResponse {
   // need a second round trip to show it; the handler holds the FileInfo
   // already, so it costs no extra syscall.
   string mod_time = 4;
+  // SHA-256 of the complete preview snapshot when requested and available.
+  bytes preview_sha256 = 5;
 }
 
 message StatFileRequest {

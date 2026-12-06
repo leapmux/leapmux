@@ -1,0 +1,18 @@
+{
+  "_readme": "Shared limits for artifact source storage, report validation, discovery, and preview rendering.",
+  "maxArtifactSourceBytes": 4194304,
+  "maxArtifactMarkupBytes": 524288,
+  "maxArtifactRasterDimension": 8192,
+  "maxArtifactRasterPixels": 16777216,
+  "maxArtifactBlocks": 40,
+  "maxArtifactBatch": 32,
+  "maxArtifactDiscoveryChunkBytes": 49152,
+  "maxArtifactRows": 2000,
+  "maxArtifactDelimitedColumns": 128,
+  "maxArtifactDelimitedCells": 20000,
+  "maxArtifactGraphNodes": 256,
+  "maxArtifactGraphEdges": 512,
+  "maxArtifactTimelineSteps": 120,
+  "maxArtifactTitleChars": 160,
+  "maxArtifactSummaryChars": 2000
+}

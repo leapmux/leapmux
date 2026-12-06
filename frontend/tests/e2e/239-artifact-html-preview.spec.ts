@@ -1,0 +1,742 @@
+import type { Download, Locator, Page } from '@playwright/test'
+import type { Buffer } from 'node:buffer'
+import { readFile, rename, stat, utimes, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import process from 'node:process'
+import { fromBinary, fromJson } from '@bufbuild/protobuf'
+import { expect } from '@playwright/test'
+import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
+import { MAX_CHUNK_SIZE, WS_CHANNEL_ROUTE } from '~/generated/contracts/wire'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ChannelMessageSchema, ChannelService, OpenChannelResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
+import { HTML_PREVIEW_LIMITS } from '~/lib/artifactHtmlProtocol'
+import { unframeBytes } from '~/lib/channelFraming'
+import { procedureOf } from '~/lib/rpcProcedure'
+import { test as base } from './fixtures'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
+import { withNativeWorker } from './helpers/nativeWorker'
+import { bashToolCall } from './helpers/providerToolCalls'
+import { createTestDirectory } from './helpers/runDirectory'
+import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
+import { expectToastRecorded } from './helpers/toast'
+import { agentTabs, assistantBubbles, loginViaToken, openWorkspace, sendMessage, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
+import { withTestWorkspace } from './helpers/workspace'
+import { commitFile, git, initGitRepo } from './helpers/worktree'
+
+const interactiveSource = `<!doctype html>
+<style>
+  .motion { opacity: 0.7; animation-name: fade; animation-duration: 2s; animation-iteration-count: infinite }
+  @keyframes fade { from { opacity: 0.4 } to { opacity: 1 } }
+</style>
+<h1>Queue simulation</h1>
+<p id="status">Static result</p>
+<svg viewBox="0 0 100 40" width="100" height="40"><circle id="dot" class="motion" cx="20" cy="20" r="5" fill="teal"></circle></svg>
+<button id="next"><span>Advance queue</span></button>
+<label>Queue target <input id="target" value="112" type="range" min="100" max="120" step="2"></label>
+<label>Queue volume <input id="volume" max="9" min="1" type="range"></label>
+<label>Queue size <input id="size" value="12" type="number" min="10" max="20"></label>
+<label>Queue name <input id="name" type="text"></label>
+<p id="defaults">Waiting for control values</p>
+<button id="clamp">Set the target above its range</button>
+<button id="profile">Check available features</button>
+<button id="schedule">Schedule a status update</button>
+<button id="unsupported">Apply unsupported formatting</button>
+<script>
+  const status = document.getElementById('status');
+  const dot = document.getElementById('dot');
+  status.textContent = 'Isolated script is ready';
+  const values = ['target', 'volume', 'size', 'name'].map(id => document.getElementById(id).value);
+  document.getElementById('defaults').textContent = 'Initial values [' + values.join(', ') + ']';
+  document.getElementById('next').addEventListener('click', () => {
+    Promise.resolve().then(() => {
+      dot.setAttribute('cx', '75');
+      status.textContent = 'Queue advanced';
+    });
+  });
+  const target = document.getElementById('target');
+  target.addEventListener('input', () => { status.textContent = 'Queue target ' + target.value; });
+  document.getElementById('clamp').addEventListener('click', () => {
+    target.value = '200';
+    status.textContent = 'Normalized queue target ' + target.value + ' from ' + target.getAttribute('value');
+  });
+  document.getElementById('profile').addEventListener('click', () => {
+    const unavailable = [typeof fetch, typeof location, typeof localStorage, typeof Worker,
+      typeof navigator, typeof clipboard, typeof target.ownerDocument].every(value => value === 'undefined');
+    status.textContent = unavailable ? 'Only preview features are available' : 'Unexpected feature';
+  });
+  document.getElementById('schedule').addEventListener('click', () => {
+    status.textContent = 'Status update queued';
+    setTimeout(() => { status.textContent = 'Scheduled status delivered'; }, 20);
+  });
+  document.getElementById('unsupported').addEventListener('click', () => {
+    setTimeout(() => { dot.setAttribute('style', 'opacity: 1'); }, 10);
+  });
+</script>
+`
+
+const unsupportedSource = '<h1>Static summary</h1>\n<link rel="stylesheet" href="https://preview-test.invalid/theme.css">\n<p>Source is available.</p>\n'
+
+function gitPage(label: string, size: number) {
+  const heading = `<h1>${label}</h1>\r\n`
+  const padding = ' '.repeat(size - heading.length - '<!-- -->'.length)
+  return `<!-- ${padding}-->${heading}`
+}
+const headSource = gitPage('Committed copy', 300 * 1024)
+const stagedSource = gitPage('Indexed copy', 300 * 1024)
+const workingSource = gitPage('Working copy', 300 * 1024)
+const largerSource = gitPage('Large committed copy', MAX_ARTIFACT_MARKUP_BYTES + 1024)
+
+const runtimeCases = [
+  [
+    'Samples',
+    'new ArrayBuffer(size).byteLength',
+    1024 * 1024,
+    HTML_PREVIEW_LIMITS.heapBytes,
+    'failed in the isolated preview',
+  ],
+  [
+    'Path depth',
+    'depth(size)',
+    16,
+    4096,
+    // The browser can report its WebAssembly stack failure before QuickJS reports its own.
+    /failed in the isolated preview|isolated preview could not run this operation/u,
+  ],
+  [
+    'Timers',
+    'queueTimers(size)',
+    HTML_PREVIEW_LIMITS.timers,
+    HTML_PREVIEW_LIMITS.timers + 1,
+    'timer limit',
+  ],
+  [
+    'Updates',
+    'updateRows(size)',
+    HTML_PREVIEW_LIMITS.maxPatches,
+    HTML_PREVIEW_LIMITS.maxPatches + 1,
+    'update limit',
+  ],
+  [
+    'Jobs',
+    'queueRows(size)',
+    HTML_PREVIEW_LIMITS.pendingJobs,
+    HTML_PREVIEW_LIMITS.pendingJobs + 1,
+    'pending job limit',
+  ],
+] as const
+
+const limitsSource = `<p id="result">Static report</p>${
+  runtimeCases.flatMap(([label], index) => [
+    `<button id="normal_${index}">Review ${label}</button>`,
+    `<button id="limit_${index}">Review extra ${label}</button>`,
+  ]).join('')
+}<script>
+    const result = document.getElementById('result');
+    const depth = steps => steps === 0 ? 0 : 1 + depth(steps - 1);
+    const queueTimers = count => {
+      for (let index = 0; index < count; index++) setTimeout(() => {}, 60_000);
+      return count;
+    };
+    const updateRows = count => {
+      for (let index = 1; index <= count; index++) result.textContent = String(index);
+    };
+    const queueRows = count => {
+      for (let index = 1; index <= count; index++) Promise.resolve().then(() => { result.textContent = String(index); });
+    };
+    ${runtimeCases.map(([label, expression, normal, limit], index) => {
+      const bind = (id: string, size: number) => `document.getElementById('${id}').addEventListener('click', () => {
+        const size = ${size};
+        const value = ${expression};
+        if (value !== undefined) result.textContent = '${label}: ' + value;
+      });`
+      return bind(`normal_${index}`, normal) + bind(`limit_${index}`, limit)
+    }).join('\n')}
+  </script>`
+
+const scheduledSource = `<p id="result">Static report</p>
+<button id="normal">Calculate a sample</button>
+<button id="longer">Calculate the extended sample</button>
+<button id="updates">Show progress for all samples</button>
+<script>
+  const result = document.getElementById('result');
+  function calculate(count) {
+    let sample = 1;
+    for (let index = 0; index < count; index++) sample = (Math.imul(sample, 31) + index) >>> 0;
+    result.textContent = 'Sample complete: ' + sample;
+  }
+  document.getElementById('normal').addEventListener('click', () => setTimeout(() => calculate(16), 0));
+  document.getElementById('longer').addEventListener('click', () => setTimeout(() => calculate(512), 0));
+  document.getElementById('updates').addEventListener('click', () => {
+    for (let row = 1; row <= ${HTML_PREVIEW_LIMITS.timers}; row++)
+      setTimeout(() => { result.textContent = 'Sample ' + row; }, 0);
+  });
+</script>`
+
+const packedWorkerURL = (url: string) => url.includes('artifactHtmlWorker')
+
+function channelMessage(message: Buffer | string) {
+  if (typeof message === 'string')
+    return undefined
+  const frame = unframeBytes(message)
+  return frame.ok
+    ? fromBinary(ChannelMessageSchema, frame.payload)
+    : undefined
+}
+
+function reportDirectory(workspace: { workingDir?: string }) {
+  if (!workspace.workingDir)
+    throw new Error('The HTML preview test needs its own Working directory.')
+  return workspace.workingDir
+}
+
+async function downloadFile(page: Page) {
+  await visibleOnly(page.getByTestId('file-actions-trigger')).click()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    visibleOnly(page.getByTestId('file-actions-download-button')).click(),
+  ])
+  return download.path()
+}
+
+async function runQueue(page: Page, reader: Locator) {
+  const preview = reader.getByRole('region', { name: 'HTML preview' })
+  await expect(preview.getByText('Static result')).toBeVisible()
+  await expect(preview.getByRole('slider', { name: 'Queue target' })).toHaveValue('112')
+  await expect(preview.getByRole('slider', { name: 'Queue volume' })).toHaveValue('5')
+  await expect(preview.getByRole('spinbutton', { name: 'Queue size' })).toHaveValue('12')
+  await expect(preview.getByRole('textbox', { name: 'Queue name' })).toHaveValue('')
+  await reader.getByRole('button', { name: 'Run preview' }).click()
+  await expect(preview.getByText('Isolated script is ready')).toBeVisible()
+  await expect(preview.getByText('Initial values [112, 5, 12, ]')).toBeVisible()
+  await expect(preview.locator('circle')).toHaveCSS('animation-play-state', 'running')
+  await preview.getByRole('slider', { name: 'Queue target' }).press('End')
+  await expect(preview.getByText('Queue target 120')).toBeVisible()
+  await preview.getByRole('button', { name: 'Advance queue' }).locator('span').click()
+  await expect(preview.getByText('Queue advanced')).toBeVisible()
+  await expect(preview.locator('circle')).toHaveAttribute('cx', '75')
+  await preview.getByRole('button', { name: 'Set the target above its range' }).click()
+  await expect(preview.getByRole('slider', { name: 'Queue target' })).toHaveValue('120')
+  await expect(preview.getByText('Normalized queue target 120 from 112')).toBeVisible()
+
+  const outsideRequests: string[] = []
+  await page.route('https://preview-test.invalid/**', async (route) => {
+    outsideRequests.push(route.request().url())
+    await route.fulfill({ status: 204 })
+  })
+  const url = page.url()
+  await preview.getByRole('button', { name: 'Check available features' }).click()
+  await expect(preview.getByText('Only preview features are available')).toBeVisible()
+  expect(page.url()).toBe(url)
+  expect(outsideRequests).toEqual([])
+  return { preview, outsideRequests }
+}
+
+const test = base.extend({
+  // eslint-disable-next-line no-empty-pattern -- Playwright requires a fixture argument.
+  agentWorkingDir: async ({}, use) => {
+    const directory = createTestDirectory('html-preview-')
+    initGitRepo(directory)
+    git(directory, ['config', 'core.autocrlf', 'false'])
+    commitFile(directory, 'versions.html', headSource, 'Commit the report snapshot')
+    commitFile(directory, 'large.html', largerSource, 'Commit the full report source')
+    await writeFile(join(directory, 'versions.html'), stagedSource)
+    git(directory, ['add', '--', 'versions.html'])
+    await writeFile(join(directory, 'versions.html'), workingSource)
+    await writeFile(join(directory, 'queue.html'), interactiveSource)
+    await writeFile(join(directory, 'fallback.htm'), unsupportedSource)
+    await writeFile(join(directory, 'limits.html'), limitsSource)
+    await writeFile(join(directory, 'scheduled.html'), scheduledSource)
+    await writeFile(join(directory, 'nodes.html'), '<br>'.repeat(HTML_PREVIEW_LIMITS.nodes))
+    await writeFile(join(directory, 'extra-node.html'), '<br>'.repeat(HTML_PREVIEW_LIMITS.nodes + 1))
+    await use(directory)
+  },
+})
+
+test('runs a local HTML preview only on request and retires a timer after a refused update', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const directory = reportDirectory(authenticatedWorkspace)
+  const queuePath = join(directory, 'queue.html')
+  const sourceTime = new Date('2025-01-03T12:30:00Z')
+  await utimes(queuePath, sourceTime, sourceTime)
+  const sourceFile = await stat(queuePath)
+  const wasmRequests: string[] = []
+  page.on('request', (request) => {
+    const url = request.url()
+    if (url.includes('emscripten') || url.includes('artifactHtmlGuest'))
+      wasmRequests.push(url)
+  })
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the HTML files.',
+    answer: 'Read the [queue demo](./queue.html) and [fallback report](./fallback.htm).',
+  })
+  const bubble = assistantBubbles(page).filter({ hasText: 'queue demo' }).first()
+  const tabLists = page.getByTestId('tab-list').and(page.locator(':visible'))
+  const initialTiles = await tabLists.count()
+  await bubble.locator('[data-local-link="./queue.html"]').click()
+  const file = page.getByTestId('file-viewer-content').and(page.locator(':visible'))
+  await expect(file.getByRole('radio', { name: 'Source', exact: true })).toHaveAttribute('aria-checked', 'true')
+  expect(wasmRequests).toHaveLength(0)
+  await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  await expect(preview.getByText('Static result')).toBeVisible()
+  expect(wasmRequests).toHaveLength(0)
+  const { outsideRequests } = await runQueue(page, file)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(preview.locator('circle')).toHaveCSS('animation-play-state', 'paused')
+  await preview.getByRole('button', { name: 'Schedule a status update' }).click()
+  await expect(preview.getByText('Status update queued')).toBeVisible()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await expect(preview.getByText('Scheduled status delivered')).toBeVisible()
+  await preview.getByRole('button', { name: 'Apply unsupported formatting' }).click()
+  await expect(file.getByRole('status').filter({ hasText: 'outside the preview profile' })).toBeVisible()
+  await expect(preview.getByText('Static result')).toBeVisible()
+  await expect(preview.locator('circle')).toHaveAttribute('cx', '20')
+  expect(await tabLists.count()).toBe(initialTiles)
+
+  const replacementWorker = page.waitForEvent('worker', worker => packedWorkerURL(worker.url()))
+  await file.getByRole('button', { name: 'Reset preview' }).click()
+  const replaced = await replacementWorker
+  await file.getByRole('button', { name: 'Run preview' }).click()
+  await expect(preview.getByText('Isolated script is ready')).toBeVisible()
+  const closedAfterReplacement = replaced.waitForEvent('close')
+  const replacementPath = join(directory, 'queue-next.html')
+  await writeFile(replacementPath, '<h1>Replacement report</h1>'.padEnd(sourceFile.size, ' '))
+  await utimes(replacementPath, sourceTime, sourceTime)
+  await rename(replacementPath, queuePath)
+  const replacement = await stat(queuePath)
+  expect(replacement.size).toBe(sourceFile.size)
+  expect(replacement.mtimeMs).toBe(sourceFile.mtimeMs)
+  await expect(file.getByRole('radio', { name: 'Source', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await closedAfterReplacement
+  await expect(preview).toHaveCount(0)
+  await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+  await expect(preview.getByRole('heading', { name: 'Replacement report' })).toBeVisible()
+  await agentTabs(page).first().click()
+  await bubble.locator('[data-local-link="./fallback.htm"]').click()
+  await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+  await expect(preview.getByRole('heading', { name: 'Static summary' })).toBeVisible()
+  await expect(file.getByRole('status').filter({ hasText: 'Line 2' })).toBeVisible()
+  await expect(file.getByRole('button', { name: 'Run preview' })).toHaveCount(0)
+  expect(outsideRequests).toEqual([])
+  expect(await readFile(await downloadFile(page), 'utf8')).toBe(unsupportedSource)
+})
+
+test('runs the published artifact through the same preview and disposes it when the tab closes', async ({ page, authenticatedWorkspace, modelScript }) => {
+  void authenticatedWorkspace
+  const artifactTitle = 'Queue simulation artifact'
+  const executable = process.platform === 'win32'
+    ? 'leapmux.exe'
+    : 'leapmux'
+  const step = await modelScript.queue(
+    {
+      toolCalls: [
+        bashToolCall(AgentProvider.CLAUDE_CODE, 'publish-queue', `${executable} artifact publish --kind html --request-id queue-fixture --title "Queue simulation artifact" --file-name queue.html --input queue.html`),
+      ],
+    },
+    { text: 'The queue artifact is available.' },
+  )
+  await sendMessage(page, modelScript.prompt('Publish the saved queue simulation from this workspace.'))
+  await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= step + 2)
+  await modelScript.waitForSteps(step + 2)
+  await waitForAgentIdle(page)
+
+  const card = visibleOnly(page.getByRole('region', { name: artifactTitle, exact: true }))
+  const hiddenWorkerReady = page.waitForEvent('worker', worker => packedWorkerURL(worker.url()))
+  await card.getByRole('button', { name: 'Open interactive preview' }).click()
+  const hiddenWorker = await hiddenWorkerReady
+  const reader = card.filter({
+    has: page.getByRole('heading', { name: artifactTitle, exact: true }),
+  })
+  const width = page.viewportSize()
+  if (!width)
+    throw new Error('The HTML preview test requires a viewport.')
+  const { preview } = await runQueue(page, reader)
+  const beforeResize = await preview.boundingBox()
+  expect(beforeResize).not.toBeNull()
+  await page.setViewportSize({
+    width: Math.min(900, width.width - 200),
+    height: width.height,
+  })
+  await expect.poll(async () => {
+    const box = await preview.boundingBox()
+    return box === null
+      ? 0
+      : Math.abs(box.width - beforeResize!.width)
+  }).toBeGreaterThan(10)
+  const [region, pane] = await Promise.all([
+    preview.boundingBox(),
+    reader.boundingBox(),
+  ])
+  expect(region!.x).toBeGreaterThanOrEqual(pane!.x)
+  expect(region!.x + region!.width).toBeLessThanOrEqual(pane!.x + pane!.width + 1)
+  await expect(preview).toHaveCSS('contain', /^(?:content|layout (?:paint style|style paint))$/u)
+  await expect(preview.locator('circle')).toHaveCSS('animation-play-state', 'running')
+  await preview.getByRole('slider', { name: 'Queue target' }).press('Home')
+  await expect(preview.getByText('Queue target 100')).toBeVisible()
+  const closedOnHide = hiddenWorker.waitForEvent('close')
+  await agentTabs(page).first().click()
+  await closedOnHide
+  await expect(preview).toHaveCount(0)
+  await card.getByRole('button', { name: 'Open interactive preview' }).click()
+  await expect(preview.getByText('Static result')).toBeVisible()
+  const download = page.waitForEvent('download')
+  await reader.getByRole('button', { name: 'Download HTML source' }).click()
+  expect(await readFile(await (await download).path(), 'utf8')).toBe(interactiveSource)
+
+  await reader.getByRole('radio', { name: 'Source', exact: true }).click()
+  await expect(reader.locator('pre')).toHaveText(interactiveSource)
+  const closingWorkerReady = page.waitForEvent('worker', worker => packedWorkerURL(worker.url()))
+  await reader.getByRole('radio', { name: 'Preview', exact: true }).click()
+  const closingWorker = await closingWorkerReady
+  await reader.getByRole('button', { name: 'Run preview' }).click()
+  await expect(preview.getByText('Isolated script is ready')).toBeVisible()
+  const selectedTab = page.getByRole('tab', { name: `${artifactTitle} Close tab`, exact: true, selected: true })
+  const tabId = await selectedTab.getAttribute('data-tab-id')
+  if (tabId === null)
+    throw new Error('The selected artifact tab has no ID.')
+  const tab = tabById(page, tabId)
+  await tab.hover()
+  await Promise.all([
+    closingWorker.waitForEvent('close'),
+    tab.getByTestId('tab-close').click(),
+  ])
+  await expect(tab).toHaveCount(0)
+  await expect(preview).toHaveCount(0)
+})
+
+test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const directory = reportDirectory(authenticatedWorkspace)
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const mode = (name: string) => file.getByRole('radio', { name, exact: true })
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  const open = async (path: string, view: string) => {
+    const { id } = await runCLI(cli, [
+      'file',
+      'open',
+      join(directory, path),
+      '--worker',
+      leapmuxServer.workerId,
+      '--workspace',
+      authenticatedWorkspace.workspaceId,
+      '--dir',
+      directory,
+      '--view-mode',
+      view,
+    ]) as { id: string }
+    const tab = tabById(page, id)
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    return id
+  }
+  const report = await open('versions.html', 'working')
+  let stagedDownload: string | undefined
+  for (const [version, label, bytes] of [
+    ['working', 'Working copy', workingSource],
+    ['head', 'Committed copy', headSource],
+    ['staged', 'Indexed copy', stagedSource],
+  ] as const) {
+    if (version !== 'working') {
+      await runCLI(cli, [
+        'file',
+        'set',
+        report,
+        '--view-mode',
+        version,
+      ])
+    }
+    await expect(mode('Source')).toHaveAttribute('aria-checked', 'true')
+    await mode('Preview').click()
+    await expect(preview.getByRole('heading', { name: label, exact: true })).toBeVisible()
+    const downloadedPath = await downloadFile(page)
+    expect(await readFile(downloadedPath, 'utf8')).toBe(bytes)
+    if (version === 'staged')
+      stagedDownload = downloadedPath
+  }
+  if (stagedDownload === undefined)
+    throw new Error('The browser did not download the staged version.')
+
+  const movedStage = stagedSource.replace('Indexed copy', 'Updated copy')
+  await writeFile(join(directory, 'versions.html'), movedStage)
+  git(directory, ['add', '--', 'versions.html'])
+  const unexpectedDownloads: string[] = []
+  page.on('download', download => unexpectedDownloads.push(download.suggestedFilename()))
+  await visibleOnly(page.getByTestId('file-actions-trigger')).click()
+  await visibleOnly(page.getByTestId('file-actions-download-button')).click()
+  await expectToastRecorded(page, /selected git file changed/iu)
+  expect(unexpectedDownloads).toEqual([])
+  expect(await readFile(stagedDownload, 'utf8')).toBe(stagedSource)
+  await expect(preview.getByRole('heading', { name: 'Indexed copy' })).toBeVisible()
+
+  await runCLI(cli, [
+    'file',
+    'set',
+    report,
+    '--view-mode',
+    'working',
+  ])
+  await expect(mode('Source')).toHaveAttribute('aria-checked', 'true')
+  expect(await readFile(await downloadFile(page), 'utf8')).toBe(movedStage)
+
+  await open('large.html', 'head')
+  await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
+  await expect(mode('Preview')).toBeDisabled()
+  expect(await readFile(await downloadFile(page), 'utf8')).toBe(largerSource)
+
+  commitFile(directory, 'oversize.html', '<p>Large report</p>'.padEnd(MAX_ARTIFACT_SOURCE_BYTES + 1, ' '), 'Add oversize report')
+  await open('oversize.html', 'head')
+  await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
+  const downloadsBeforeRefusal = unexpectedDownloads.length
+  await visibleOnly(page.getByTestId('file-actions-trigger')).click()
+  await visibleOnly(page.getByTestId('file-actions-download-button')).click()
+  await expectToastRecorded(page, /selected git file exceeds the 4\.0 MB size limit/iu)
+  expect(unexpectedDownloads).toHaveLength(downloadsBeforeRefusal)
+})
+
+test('enforces packaged preview limits while processing report controls', async ({ page, authenticatedWorkspace, modelScript }) => {
+  void authenticatedWorkspace
+  const pageErrors: string[] = []
+  page.on('pageerror', error => pageErrors.push(error.message))
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the three report samples.',
+    answer: '[Report operations](./limits.html), [Full page](./nodes.html), and [Full page plus one](./extra-node.html).',
+  })
+  const bubble = assistantBubbles(page).filter({ hasText: 'Report operations' }).first()
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  const open = async (link: string) => {
+    await agentTabs(page).first().click()
+    await bubble.getByRole('button', { name: link, exact: true }).click()
+    await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+  }
+
+  await open('Report operations')
+  for (const [label, , accepted, , refusal] of runtimeCases) {
+    await file.getByRole('button', { name: 'Run preview' }).click()
+    await expect(file.getByText('Preview running.')).toBeVisible()
+    await preview.getByRole('button', { name: `Review ${label}`, exact: true }).click()
+    const result = label === 'Updates' || label === 'Jobs'
+      ? String(accepted)
+      : `${label}: ${accepted}`
+    await expect(preview.getByText(result, { exact: true })).toBeVisible()
+    await preview.getByRole('button', { name: `Review extra ${label}`, exact: true }).click()
+    await expect(file.getByRole('status').filter({ hasText: refusal })).toBeVisible()
+    await expect(preview.getByText('Static report', { exact: true })).toBeVisible()
+    await file.getByRole('button', { name: 'Reset preview' }).click()
+  }
+
+  await open('Full page')
+  await expect(preview.locator('br')).toHaveCount(HTML_PREVIEW_LIMITS.nodes)
+  await expect(file.getByRole('status')).toHaveCount(0)
+  await open('Full page plus one')
+  await expect(preview.locator('br')).toHaveCount(HTML_PREVIEW_LIMITS.nodes)
+  await expect(file.getByRole('status')).toContainText('preview structure limit')
+  expect(pageErrors).toEqual([])
+})
+
+test('refuses a moved Git ref after the first downloaded page at the negotiated minimum', async ({ page, leapmuxServer, agentWorkingDir }) => {
+  if (agentWorkingDir === undefined)
+    throw new Error('The transfer test requires a private repository.')
+  const path = join(agentWorkingDir, 'large.html')
+  const original = largerSource.replace('Large committed copy', 'Large staged copy')
+  await writeFile(path, original)
+  git(agentWorkingDir, ['add', '--', 'large.html'])
+  // The Working read stays small while the selected index blob needs several pages.
+  await writeFile(path, '<h1>Working draft</h1>')
+
+  let watchFirstPage = false
+  let selectedChannelId: string | undefined
+  let observedPage: { channelId: string, correlationId: bigint, bytes: number } | undefined
+  let releaseContinuation: (() => void) | undefined
+  await page.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, (browser) => {
+    const worker = browser.connectToServer()
+    worker.onMessage((message) => {
+      const outer = watchFirstPage
+        ? channelMessage(message)
+        : undefined
+      if (outer && outer.channelId === selectedChannelId && outer.correlationId !== 0n && outer.ciphertext.length > MAX_CHUNK_SIZE / 2) {
+        observedPage = { channelId: outer.channelId, correlationId: outer.correlationId, bytes: outer.ciphertext.length }
+        watchFirstPage = false
+      }
+      browser.send(message)
+    })
+    browser.onMessage((message) => {
+      const firstPage = observedPage
+      const outer = firstPage && !releaseContinuation
+        ? channelMessage(message)
+        : undefined
+      if (firstPage && outer && outer.channelId === firstPage.channelId && outer.correlationId > firstPage.correlationId) {
+        // A continuation from the browser proves it accepted the first page.
+        releaseContinuation = () => worker.send(message)
+        return
+      }
+      worker.send(message)
+    })
+  })
+  await withNativeWorker(leapmuxServer, {
+    dataDirPrefix: 'html-low-budget',
+    workerName: 'HTML paging Worker',
+    env: {
+      LEAPMUX_WORKER_MAX_MESSAGE_SIZE: String(MAX_CHUNK_SIZE),
+    },
+  }, async ({ workerId, server }) => {
+    await withTestWorkspace(server, 'HTML transfer', async ({ workspaceId }) => {
+      const cli = await mintCLITokenForAdmin(leapmuxServer)
+      const { id } = await runCLI(cli, [
+        'file',
+        'open',
+        path,
+        '--worker',
+        workerId,
+        '--workspace',
+        workspaceId,
+        '--dir',
+        agentWorkingDir,
+        '--view-mode',
+        'staged',
+      ]) as { id: string }
+      const channelOpening = page.waitForResponse(response =>
+        response.ok() && new URL(response.url()).pathname === procedureOf(ChannelService.method.openChannel)
+        && response.request().postDataJSON()?.workerId === workerId)
+      await loginViaToken(page, server.adminToken)
+      await openWorkspace(page, workspaceId)
+      const tab = tabById(page, id)
+      await tab.click()
+      const openResponse = fromJson(OpenChannelResponseSchema, await (await channelOpening).json())
+      expect(openResponse.maxMessageSize).toBe(BigInt(MAX_CHUNK_SIZE))
+      selectedChannelId = openResponse.channelId
+      const file = visibleOnly(page.getByTestId('file-viewer-content'))
+      await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
+      const originalDownload = await downloadFile(page)
+      expect(await readFile(originalDownload, 'utf8')).toBe(original)
+
+      const unexpectedDownloads: string[] = []
+      const recordDownload = (download: Download) => unexpectedDownloads.push(download.suggestedFilename())
+      page.on('download', recordDownload)
+      try {
+        await visibleOnly(page.getByTestId('file-actions-trigger')).click()
+        watchFirstPage = true
+        await visibleOnly(page.getByTestId('file-actions-download-button')).click()
+        await expect.poll(() => releaseContinuation !== undefined).toBe(true)
+        expect(observedPage!.bytes).toBeLessThanOrEqual(MAX_CHUNK_SIZE + 16)
+        const changed = largerSource.replace('Large committed copy', 'Updated staged copy')
+        await writeFile(path, changed)
+        git(agentWorkingDir, ['add', '--', 'large.html'])
+        await writeFile(path, '<h1>Working draft</h1>')
+        releaseContinuation!()
+        await expectToastRecorded(page, /selected git file changed/iu)
+        expect(unexpectedDownloads).toEqual([])
+        expect(await readFile(originalDownload, 'utf8')).toBe(original)
+        await runCLI(cli, [
+          'file',
+          'set',
+          id,
+          '--view-mode',
+          'working',
+        ])
+        await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toBeEnabled()
+        await runCLI(cli, [
+          'file',
+          'set',
+          id,
+          '--view-mode',
+          'staged',
+        ])
+        await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
+        expect(await readFile(await downloadFile(page), 'utf8')).toBe(changed)
+      }
+      finally {
+        page.off('download', recordDownload)
+      }
+    })
+  })
+})
+
+test('interrupts the shipped Worker when a timer calculation exceeds the time limit', async ({ page, authenticatedWorkspace, modelScript }) => {
+  void authenticatedWorkspace
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the calculation report.',
+    answer: 'Open the [calculation report](./scheduled.html).',
+  })
+  await assistantBubbles(page).filter({ hasText: 'calculation report' }).getByRole('button', { name: 'calculation report' }).click()
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const waitingWorker = page.waitForEvent('worker', worker => packedWorkerURL(worker.url()))
+  await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+  const worker = await waitingWorker
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  await file.getByRole('button', { name: 'Run preview' }).click()
+  await expect(file.getByText('Preview running.')).toBeVisible()
+  await preview.getByRole('button', { name: 'Calculate a sample', exact: true }).click()
+  await expect(preview.getByText(/^Sample complete: \d+$/u)).toBeVisible()
+  await worker.evaluate((elapsed) => {
+    const realNow = performance.now.bind(performance)
+    const postMessage = MessagePort.prototype.postMessage
+    let scheduled = false
+    let startTimerSlice = false
+    let sliceStart: number | undefined
+    MessagePort.prototype.postMessage = function (this: MessagePort, message: unknown, options?: Transferable[] | StructuredSerializeOptions) {
+      const frame = message as { type?: string } | undefined
+      if (frame?.type === 'timerScheduled')
+        scheduled = true
+      if (scheduled && frame?.type === 'done')
+        startTimerSlice = true
+      Reflect.apply(postMessage, this, options === undefined
+        ? [message]
+        : [message, options])
+    }
+    // Expire the next timer's slice without making the calculation depend on CPU speed.
+    Object.defineProperty(performance, 'now', {
+      value: () => {
+        if (!startTimerSlice)
+          return realNow()
+        if (sliceStart !== undefined)
+          return sliceStart + elapsed
+        sliceStart = realNow()
+        return sliceStart
+      },
+    })
+  }, HTML_PREVIEW_LIMITS.sliceMs + 1)
+  const closed = worker.waitForEvent('close')
+  await preview.getByRole('button', { name: 'Calculate the extended sample', exact: true }).click()
+  await expect(file.getByRole('status')).toHaveText('The script exceeded its execution time limit.')
+  await closed
+  await expect(preview.getByText('Static report', { exact: true })).toBeVisible()
+  await file.getByRole('radio', { name: 'Source', exact: true }).click()
+  await expect(file.getByRole('radio', { name: 'Source', exact: true })).toHaveAttribute('aria-checked', 'true')
+})
+
+test('paces consecutive timer batches from the shipped preview Worker', async ({ page, authenticatedWorkspace, modelScript }) => {
+  void authenticatedWorkspace
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show progress across the report samples.',
+    answer: 'Open the [progress report](./scheduled.html).',
+  })
+  await assistantBubbles(page).filter({ hasText: 'progress report' }).getByRole('button', { name: 'progress report' }).click()
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+  await file.getByRole('button', { name: 'Run preview' }).click()
+  await expect(file.getByText('Preview running.')).toBeVisible()
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  const batches = await preview.evaluate(async (region, total) => {
+    const result = region.shadowRoot!.getElementById('result')!
+    const action = region.shadowRoot!.getElementById('updates')!
+    const delivered: { text: string, at: number }[] = []
+    return new Promise<typeof delivered>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const text = result.textContent ?? ''
+        delivered.push({
+          text,
+          at: performance.now(),
+        })
+        if (text === `Sample ${total}`) {
+          observer.disconnect()
+          resolve(delivered)
+        }
+      })
+      observer.observe(result, { subtree: true, childList: true, characterData: true })
+      action.click()
+    })
+  }, HTML_PREVIEW_LIMITS.timers)
+  expect(batches.map(batch => batch.text)).toEqual(Array.from({ length: HTML_PREVIEW_LIMITS.timers }, (_, index) => `Sample ${index + 1}`))
+  expect(batches.at(-1)!.at - batches[0]!.at).toBeGreaterThanOrEqual(1000)
+})

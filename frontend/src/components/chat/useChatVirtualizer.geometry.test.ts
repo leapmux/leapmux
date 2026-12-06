@@ -41,6 +41,24 @@ function buildInRoot<T extends object>(build: () => T): T & { dispose: () => voi
 }
 
 describe('useChatVirtualizer geometry', () => {
+  it('updates artifact visibility when an overscan row stays mounted across scroll', () => {
+    createRoot((dispose) => {
+      const { virt } = setup(plainItems(5), {
+        overscanPx: () => 1000,
+      })
+      virt.updateViewport(0, 100)
+      const mounted = virt.range()
+      const visible = createMemo(() => virt.isInViewport('m1'))
+      expect(visible()).toBe(true)
+      virt.updateViewport(120, 100)
+      expect(virt.range()).toEqual(mounted)
+      expect(visible()).toBe(false)
+      virt.updateViewport(90, 100)
+      expect(visible()).toBe(true)
+      dispose()
+    })
+  })
+
   it('rebuilds the offset map once for several height commits in one batch', () => {
     createRoot((dispose) => {
       const { virt } = setup(plainItems(5))

@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"testing"
 
@@ -487,6 +488,40 @@ func TestRunTabClose_DeduplicatesNonAgentTargets(t *testing.T) {
 	data := runControl(t, "tab", "close", termID, termID).Data(t)
 	assert.Equal(t, termID, data["id"])
 	assert.Equal(t, []string{termID}, w.closed())
+}
+
+func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
+	first := fullTestID("viewer-first")
+	second := fullTestID("viewer-second")
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m")
+	hub := tabCloseHub()
+	hub.workers = workerRows("worker-A", "worker-B")
+	for i, tabID := range []string{first, second} {
+		tab := &leapmuxv1.WorkspaceTab{
+			Tab:    &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: tabID},
+			TileId: "root-1", WorkerId: hub.workers[i].GetId(), WorkspaceId: "ws-1",
+		}
+		hub.tabs = append(hub.tabs, tab)
+		state.tab(tabID, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+	}
+	hub.materialized = state.st
+	harness := startHubChannelHarness(t, hub, &childCloseWorker{})
+	data := runControl(t, "tab", "close", "viewer-first", "viewer-second", "--hub", harness.url).Data(t)
+	closed, ok := data["closed"].([]any)
+	require.True(t, ok, "%v", data)
+	require.Len(t, closed, 2)
+	for i, tabID := range []string{first, second} {
+		item, ok := closed[i].(map[string]any)
+		require.True(t, ok, "%v", closed[i])
+		require.Equal(t, tabID, item["id"])
+		require.Equal(t, "artifact", item["type"])
+		require.Equal(t, true, item["tombstoned"])
+	}
+	submits := slices.DeleteFunc(hub.called(), func(procedure string) bool {
+		return procedure != leapmuxv1connect.UserCRDTSubmitOpsProcedure
+	})
+	require.Len(t, submits, 2)
+	require.Zero(t, harness.channelOpens())
 }
 
 // SWEEP-9: guardTabClose must reject a self target before closing any earlier

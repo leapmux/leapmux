@@ -32,6 +32,16 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		scope = leapmuxv1.Scope_SCOPE_TERMINAL_WRITE
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
 		scope = leapmuxv1.Scope_SCOPE_FILE_READ
+	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		if !canWriteArtifactViewer(caller) {
+			sendPermissionDenied(sender, "artifact viewer cancellation requires direct owner access")
+			return true
+		}
+		if request.GetWorktreeAction() == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE {
+			sendInvalidArgument(sender, "artifact viewer cancellation does not remove a worktree")
+			return true
+		}
+		scope = leapmuxv1.Scope_SCOPE_FILE_READ
 	default:
 		return false
 	}
@@ -49,6 +59,12 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 	if err != nil {
 		unlock()
 		sendInternalError(sender, err.Error())
+		return true
+	}
+	if row.TabType == int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT) &&
+		(kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT || !canWriteArtifactViewer(caller)) {
+		unlock()
+		sendPermissionDenied(sender, "artifact viewer cancellation requires its exact tab kind and direct owner access")
 		return true
 	}
 	if row.State == creationCommitted || row.State == creationRejected || (row.State == creationCanceled && !row.CancelAction.Valid) {

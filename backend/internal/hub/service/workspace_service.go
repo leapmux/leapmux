@@ -515,28 +515,33 @@ func (s *WorkspaceService) DeleteWorkspace(
 	workspaceID := req.GetWorkspaceId()
 
 	var workerTabs []*leapmuxv1.WorkerTabs
+	var revokedViewers []store.ArtifactViewerLifetime
 	if err := s.runLifecycleMutation(ctx, lifecycleMutation{
 		OpType: crdt.LifecycleOpDelete,
 		Fn: func(tx store.Store) (string, crdt.LifecyclePayload, []*leapmuxv1.CrdtOp, error) {
-			ws, err := loadOwnedWorkspaceOr403(ctx, tx, workspaceID, user.ID, "only workspace owner can modify workspace state")
+			ws, err := tx.Workspaces().LockForArtifactViewer(ctx, workspaceID)
+			if errors.Is(err, store.ErrNotFound) || err == nil && !liveArtifactWorkspace(ws) {
+				return "", crdt.LifecyclePayload{}, nil, connect.Errorf(connect.CodeNotFound, "workspace not found")
+			}
 			if err != nil {
-				return "", crdt.LifecyclePayload{}, nil, err
+				return "", crdt.LifecyclePayload{}, nil, wrappedConnectError(connect.CodeInternal, err)
+			}
+			if !auth.IsOwner(ws, user.ID) {
+				return "", crdt.LifecyclePayload{}, nil, connect.Errorf(connect.CodePermissionDenied, "only workspace owner can modify workspace state")
+			}
+			revokedViewers, err = tx.ArtifactViewerLifetimes().RevokeWorkspace(ctx, user.ID, workspaceID)
+			if err != nil {
+				return "", crdt.LifecyclePayload{}, nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("revoke workspace artifact viewers: %w", err))
 			}
 			// The fan-out is scoped to the deleting owner. The composite
 			// workspace key already makes every row of this workspace the
 			// owner's, and binding the owner keeps the read owner-scoped by
 			// its own WHERE clause.
 			//
-			// Read INSIDE this transaction, and read as ROWS rather than as a
-			// DISTINCT worker projection: the caller has to name the tabs it
-			// wants torn down (the Worker stores no workspace id), and taking
-			// both facts from one atomic read of the authoritative table is what
-			// stops a tab opened mid-delete from being missed.
-			//
-			// user.ID rather than ws.OwnerUserID: loadOwnedWorkspaceOr403 above
-			// already refused a non-owner (auth.IsOwner compares exactly these
-			// two), so they hold the same id and user.ID is the typed one --
-			// the same value SoftDelete binds a few lines below.
+			// The canonical layout supplies both the Worker and tab ID for teardown.
+			// Read it within the workspace lock so a new placement cannot escape
+			// the deletion. The ownership check above proves user.ID is the owner
+			// used by this read and by SoftDelete below.
 			tabs, err := tx.WorkspaceTabIndex().ListOwnedTabsByWorkspace(ctx, store.ListOwnedTabsByWorkspaceParams{
 				UserID:      user.ID,
 				WorkspaceID: workspaceID,
@@ -577,6 +582,15 @@ func (s *WorkspaceService) DeleteWorkspace(
 		},
 	}); err != nil {
 		return nil, err
+	}
+	if s.reconcileNudger != nil {
+		nudged := make(map[string]bool)
+		for _, viewer := range revokedViewers {
+			if !nudged[viewer.WorkerID] {
+				nudged[viewer.WorkerID] = true
+				s.reconcileNudger.NudgeReconcile(viewer.WorkerID)
+			}
+		}
 	}
 	return &leapmuxv1.DeleteWorkspaceResponse{
 		WorkerTabs: workerTabs,

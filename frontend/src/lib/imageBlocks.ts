@@ -6,7 +6,7 @@
 
 import type { ContentBlock } from './contentBlocks'
 import type { ImageDimensions } from './imageDimensions'
-import { arrayBufferToBase64 } from './base64'
+import { arrayBufferToBase64, base64ToUint8Array } from './base64'
 import { isObject, pickString } from './jsonPick'
 import { fileUriToPath } from './paths'
 
@@ -362,5 +362,40 @@ export function imageSkipPlaceholder(reason: ImageSkipReason | undefined, mimeTy
       return `[image${suffix} — unsupported format]`
     default:
       return `[image${suffix}]`
+  }
+}
+
+/**
+ * Turn a resolved source into bytes the blob URL can hold.
+ *
+ * Only inline base64 is decodable here. An image the agent gave as a URL was
+ * never inlined in the transcript either -- the chat row shows it as a link for
+ * the same anti-exfiltration reason -- so there is nothing local to open, and
+ * such an image never becomes a tab (see the click handler in ImageResultView).
+ *
+ * It applies the SAME `imageRenderInfo` policy the transcript row applies, from
+ * the same module, so the tab and the row can never disagree about which
+ * pictures are displayable. The tab addresses its image by (agent, seq, index)
+ * and re-resolves it at open time, so the source it decodes is not necessarily
+ * the one the click validated: a same-seq message merge can move index N.
+ * Without the check here a 40 MB payload, or a type the row refuses, would
+ * reach a Blob that the
+ * row beside it refuses to draw.
+ */
+export function decodeImageBytes(source: { data?: string, url?: string, mimeType?: string }): { content: Uint8Array, mimeType: string } | null {
+  const info = imageRenderInfo(source)
+  if (!info.src)
+    return null
+  const inline = parseDataImageUrl(info.src)
+  if (!inline)
+    return null
+  try {
+    return {
+      content: base64ToUint8Array(inline.base64),
+      mimeType: inline.mimeType,
+    }
+  }
+  catch {
+    return null
   }
 }

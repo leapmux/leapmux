@@ -70,6 +70,17 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 		run    func(t *testing.T)
 	}{
 		{
+			name:  "ListOwnedArtifactOccurrences",
+			index: "idx_message_artifact_origin",
+			run: func(t *testing.T) {
+				messages, err := q.ListOwnedArtifactOccurrences(t.Context(), queries.ListOwnedArtifactOccurrencesParams{
+					OriginalAgentID: "agent", OriginalMessageID: "original-message",
+				})
+				require.NoError(t, err)
+				assert.Empty(t, messages)
+			},
+		},
+		{
 			name:  "HasMessageByIdempotencyKey",
 			index: "idx_messages_idempotency_key",
 			run: func(t *testing.T) {

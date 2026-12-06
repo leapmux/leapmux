@@ -17,10 +17,21 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 )
 
 // Package is the proto package whose services the index covers.
 const Package protoreflect.FullName = "leapmux.v1"
+
+// MetadataOnlyLogging identifies procedures whose request contents, results,
+// and error diagnostics may contain private source bytes or paths.
+func MetadataOnlyLogging(procedure string) bool {
+	return strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") ||
+		procedure == leapmuxv1connect.WorkerFileServiceReadFileProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceReadGitFileProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
+}
 
 // Method is one declared leapmux.v1 method and its access options.
 type Method struct {

@@ -584,7 +584,7 @@ func TestRemintControlIPC_DoesNotClaimOwnershipOfARetiredSocket(t *testing.T) {
 	svc.agentCleanups.claim("agent-1")
 	svc.agentCleanups.closeTab("agent-1")
 
-	_, owned, err := svc.remintControlIPC(tabKindAgent, "agent-1", "restart", svc.RegisteredBy(),
+	_, owned, err := svc.remintControlIPC(tabKindAgent, "agent-1", "restart", svc.RegisteredBy(), "test-launch",
 		func() ([]string, func(), error) {
 			return svc.ControlIPC.AgentSpawning(AgentSpawnInfo{
 				UserID: svc.RegisteredBy(), WorkerID: svc.WorkerID, TabID: "agent-1",

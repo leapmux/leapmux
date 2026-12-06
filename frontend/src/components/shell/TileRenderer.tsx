@@ -9,12 +9,13 @@ import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
-import type { AgentLifecycleProps, ChatTimelineProps } from '~/components/chat/ChatView'
+import type { AgentLifecycleProps, ChatScrollApi, ChatTimelineProps } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
 import type { AgentInputProcessRecovery, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ImperativeRef } from '~/lib/imperativeRef'
@@ -32,7 +33,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactTab, ArtifactViewMode, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -40,6 +41,7 @@ import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createEffect, createMemo, createSignal, For, mapArray, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { workerAgent } from '~/api/workerRpc'
+import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
 import { queueHeadAction } from '~/components/chat/agentInputQueuePolicy'
 import { AgentInputRecoveryDialog } from '~/components/chat/AgentInputRecoveryDialog'
@@ -191,6 +193,9 @@ interface TileRendererOpts {
    */
   onOpenBackgroundTask?: (item: { childAgentId?: string, parentAgentId?: string, title?: string }) => void
   onGoalAction?: (agentId: string, action: GoalAction) => void
+  onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }, mode?: ArtifactViewMode) => void
+  originalViewerCloseFor?: (tab: ArtifactTab | undefined) => (() => Promise<boolean>) | undefined
+  onRevealArtifactOrigin?: (tab: AgentTab | ArtifactTab) => void
   /**
    * Open an image an agent returned in its own tab. Receives the agent the row
    * belongs to plus the message identity the bubble stamped; the shell resolves
@@ -306,7 +311,116 @@ export function createTileRenderer(opts: TileRendererOpts) {
     isOutlineOpen: () => boolean
     navigateBack: () => void
     noteReaderInput: () => void
+    jumpToMessage?: ChatScrollApi['jumpToMessage']
   }>()
+  const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
+  const focusedTab = () => {
+    const tileId = layoutStore.focusedTileId()
+    return tileId
+      ? selection.activeTabForTile(tileId)
+      : undefined
+  }
+  const navigation = createMemo(() => {
+    const tab = focusedTab()
+    return JSON.stringify([
+      activeWorkspace()?.id,
+      layoutStore.focusedTileId(),
+      tab?.type,
+      tab?.id,
+    ])
+  })
+  let navigationVersion = 0
+  let lastNavigation = untrack(navigation)
+  const [artifactOriginSeek, setArtifactOriginSeek] = createSignal<{
+    agentId: string
+    viewerId: string
+    seq: bigint
+    messageId: string
+    navigation: string
+    started: boolean
+    resolve: (found: boolean) => void
+  }>()
+
+  function finishArtifactOriginSeek(found: boolean) {
+    const seek = untrack(artifactOriginSeek)
+    if (seek) {
+      setArtifactOriginSeek(undefined)
+      seek.resolve(found)
+    }
+  }
+  onCleanup(() => finishArtifactOriginSeek(false))
+
+  createEffect(() => {
+    const currentNavigation = navigation()
+    if (currentNavigation !== lastNavigation) {
+      lastNavigation = currentNavigation
+      navigationVersion++
+    }
+    const seek = artifactOriginSeek()
+    if (!seek)
+      return
+    if (currentNavigation !== seek.navigation) {
+      finishArtifactOriginSeek(false)
+      return
+    }
+    scrollApiVersion()
+    const jump = chatHandlers.get(seek.agentId)?.jumpToMessage
+    if (!jump || seek.started)
+      return
+    seek.started = true
+    void untrack(() => jump(seek.seq, seek.messageId)).then((outcome) => {
+      if (artifactOriginSeek() !== seek)
+        return
+      const current = navigation() === seek.navigation
+      finishArtifactOriginSeek(current && outcome === 'found')
+      if (current && outcome === 'missing') {
+        const viewer = view.getArtifactTab(seek.viewerId)
+        if (viewer && opts.onRevealArtifactOrigin) {
+          opts.onRevealArtifactOrigin(viewer)
+          showWarnToast('The source message is unavailable. The saved revision is still here.')
+        }
+      }
+    }, () => {
+      if (artifactOriginSeek() === seek)
+        finishArtifactOriginSeek(false)
+    })
+  })
+
+  const backToArtifactMessage = async (viewerId: string, workerId: string, agentId: string, seq: bigint, messageId: string, signal: AbortSignal) => {
+    const origin = view.getAgentTab(agentId)
+    const reveal = opts.onRevealArtifactOrigin
+    if (!origin || origin.workerId !== workerId || !messageId || !reveal)
+      return false
+    const startedAt = navigationVersion
+    try {
+      if (!await chatStore.jumpToMessagesAroundSeq(workerId, agentId, seq, signal, messageId))
+        return false
+    }
+    catch {
+      return false
+    }
+    const agent = view.getAgentTab(agentId)
+    if (!agent || agent.workerId !== workerId || signal.aborted || navigationVersion !== startedAt)
+      return false
+    if (!chatStore.getMessages(agentId).some(message => message.id === messageId && message.seq === seq))
+      return false
+    finishArtifactOriginSeek(false)
+    reveal(agent)
+    if (focusedTab()?.id !== agentId || activeWorkspace()?.id !== agent.workspaceId)
+      return false
+    const sourceNavigation = untrack(navigation)
+    return new Promise<boolean>((resolve) => {
+      setArtifactOriginSeek({
+        agentId,
+        viewerId,
+        seq,
+        messageId,
+        navigation: sourceNavigation,
+        resolve,
+        started: false,
+      })
+    })
+  }
   const visibleAgentIds = createMemo(() => {
     const tileIds = isMobileLayout()
       ? [
@@ -879,6 +993,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           handleTabSelect(tab)
         }}
         onClose={handleTabClose}
+        focusedTileId={layoutStore.focusedTileId}
         onRename={(tab, title) => renameTab({ view, metadata }, tab, title)}
         newTab={buildNewTabProps(tileId, workerId())}
         {...(isMobileLayout()
@@ -974,6 +1089,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const agent: AgentTab[] = []
       const file: FileTab[] = []
       const image: ImageTab[] = []
+      const artifact: ArtifactTab[] = []
       const terminal: TerminalTab[] = []
       for (const t of view.forTile(tileId)) {
         if (t.type === TabType.AGENT)
@@ -982,10 +1098,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
           file.push(t)
         else if (t.type === TabType.IMAGE)
           image.push(t)
+        else if (t.type === TabType.ARTIFACT)
+          artifact.push(t)
         else if (t.type === TabType.TERMINAL)
           terminal.push(t)
       }
-      return { agent, file, image, terminal }
+      return {
+        agent,
+        file,
+        image,
+        artifact,
+        terminal,
+      }
     })
     // The panes below key their `<For>`s on TAB IDs, not on the `Tab` objects.
     //
@@ -1006,6 +1130,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const tileAgentTabIds = createStableKeys(() => tabsByType().agent, t => t.id)
     const tileFileTabIds = createStableKeys(() => tabsByType().file, t => t.id)
     const tileImageTabIds = createStableKeys(() => tabsByType().image, t => t.id)
+    const tileArtifactTabIds = createStableKeys(() => tabsByType().artifact, t => t.id)
     const tileTerminals = () => tabsByType().terminal
     const agentScrollStates = new Map<string, () => SavedViewportScroll | undefined>()
     const agentScrollToBottoms = new Map<string, () => void>()
@@ -1235,6 +1360,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   <MarkdownLocalLinkProvider value={agentLocalLinkContext}>
                     <ChatView
                       agentId={agentId}
+                      artifactWorkerId={agent()?.workerId}
+                      artifactWorkspaceId={agent()?.workspaceId}
+                      artifactWorkspaceArchived={isActiveWorkspaceArchived()}
+                      onOpenArtifact={(address, mode) => {
+                        const origin = agent()
+                        if (origin?.workerId)
+                          opts.onOpenArtifact?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, mode)
+                      }}
                       isChildTranscript={isSubagentTab(agent())}
                       messages={chatStore.getMessages(agentId)}
                       messageVersion={chatStore.getMessageVersion(agentId)}
@@ -1279,7 +1412,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           isOutlineOpen: api.isOutlineOpen,
                           navigateBack: api.navigateBack,
                           noteReaderInput: api.noteReaderInput,
+                          jumpToMessage: api.jumpToMessage,
                         })
+                        if (artifactOriginSeek()?.agentId === agentId)
+                          setScrollApiVersion(value => value + 1)
                         if (agentTab()?.id === agentId) {
                           getScrollStateRef.set(api.getScrollState)
                           forceScrollToBottomRef.set(api.forceScrollToBottom)
@@ -1360,6 +1496,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   <FileViewer
                     workerId={ft()?.workerId ?? ''}
                     filePath={filePath()}
+                    visible={fileTab()?.id === fileTabId}
                     rootPath={fileRootPath()}
                     homeDir={fileHomeDir()}
                     {...optionalProp('displayMode', ft()?.displayMode)}
@@ -1406,6 +1543,54 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     {...optionalProp('title', it()?.title)}
                     messages={messageContext(it()?.workerId ?? '', it()?.imageAgentId ?? '')}
                   />
+                </Show>
+              </div>
+            )
+          }}
+        </For>
+
+        <For each={tileArtifactTabIds()}>
+          {(artifactTabId) => {
+            const artifact = () => view.getArtifactTab(artifactTabId)
+            const visible = () => tab()?.type === TabType.ARTIFACT && tab()?.id === artifactTabId
+            return (
+              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                <Show
+                  when={artifact()?.artifactAddress}
+                  keyed
+                  fallback={(
+                    <div class={styles.placeholder}>
+                      {metadata.get(artifactTabId)?.hydrated
+                        ? 'The saved artifact reference is unavailable.'
+                        : 'Loading revision…'}
+                    </div>
+                  )}
+                >
+                  {address => (
+                    <ArtifactTabView
+                      workerId={artifact()?.workerId ?? ''}
+                      workspaceId={artifact()?.workspaceId ?? ''}
+                      workspaceArchived={isActiveWorkspaceArchived()}
+                      address={address}
+                      visible={visible()}
+                      viewMode={metadata.get(artifactTabId)?.artifactViewMode}
+                      onViewModeChange={artifactViewMode => metadata.patch(artifactTabId, { artifactViewMode })}
+                      onTitle={title => metadata.patch(artifactTabId, { title })}
+                      onRevision={(next) => {
+                        const origin = artifact()
+                        if (origin?.workerId)
+                          opts.onOpenArtifact?.(next, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId })
+                      }}
+                      backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
+                      closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
+                      selectionDestination={(agentId) => {
+                        const source = artifact()
+                        return source?.workerId
+                          ? resolveSelectionDestination({ workerId: source.workerId, agentId })
+                          : undefined
+                      }}
+                    />
+                  )}
                 </Show>
               </div>
             )

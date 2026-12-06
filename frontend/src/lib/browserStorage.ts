@@ -162,8 +162,11 @@ export const PREFIX_FOCUSED_TILE = 'focusedTile:'
 export const PREFIX_SIDEBAR = 'sidebar:'
 export const PREFIX_TAB_TREE = 'tabTree:'
 export const PREFIX_DIRECTORY_TREE = 'directoryTree:'
-/** Singleton sessionStorage keys (exact-match in the key registry). */
 export const PREFIX_SETUP_BATCH = 'setup-batch:'
+
+/** Singleton sessionStorage keys (exact-match in the key registry). */
+/** A private revision link waiting for the current browser tab to sign in. */
+export const KEY_ARTIFACT_CONTINUATION = 'artifact-continuation'
 
 /**
  * The address a user typed into the account email field but has not sent yet.
@@ -506,6 +509,10 @@ export const LOCAL_KEY_SPECS = {
   },
 } as const satisfies Record<string, LocalKeySpec>
 
+interface SessionKeySpec extends KeySpec {
+  readonly fixedExpiration?: boolean
+}
+
 /**
  * Every sessionStorage key, by logical name.
  *
@@ -520,11 +527,18 @@ export const LOCAL_KEY_SPECS = {
  * "the first workspace". 30 days lets a user return after a long break and
  * still land on their last tab.
  *
- * Every entry is `account`. A tab outlives a sign-out, so a second account
- * signing in to the same tab would otherwise inherit the first account's tab
- * pointers, sidebar layout and CRDT client identity.
+ * Authenticated UI state is account-scoped. A tab outlives a sign-out, so a
+ * second account must not inherit its tab pointers, layout or CRDT identity.
+ * A revision link starts before the account is known. The app verifies
+ * authority before using that private continuation.
  */
 export const SESSION_KEY_SPECS = {
+  [KEY_ARTIFACT_CONTINUATION]: {
+    match: 'exact',
+    scope: 'device',
+    ttlMs: 10 * MINUTE_MS,
+    fixedExpiration: true,
+  },
   // The set of expanded workspaces in the sidebar tree. Matches the 30-day
   // lifetime of the per-workspace UI snapshot. Its sibling "which workspace is
   // active" is deliberately NOT here: that one has to survive a tab close, so
@@ -555,7 +569,7 @@ export const SESSION_KEY_SPECS = {
   [PREFIX_SIDEBAR]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
   [PREFIX_TAB_TREE]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
   [PREFIX_DIRECTORY_TREE]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
-} as const satisfies Record<string, KeySpec>
+} as const satisfies Record<string, SessionKeySpec>
 
 // ---------------------------------------------------------------------------
 // Key helpers
@@ -594,7 +608,7 @@ function indexSpecs<S extends KeySpec>(specs: Record<string, S>, store: string, 
 }
 
 const LOCAL_INDEX = indexSpecs<LocalKeySpec>(LOCAL_KEY_SPECS, 'localStorage', 'LOCAL_KEY_SPECS')
-const SESSION_INDEX = indexSpecs<KeySpec>(SESSION_KEY_SPECS, 'sessionStorage', 'SESSION_KEY_SPECS')
+const SESSION_INDEX = indexSpecs<SessionKeySpec>(SESSION_KEY_SPECS, 'sessionStorage', 'SESSION_KEY_SPECS')
 
 type SpecIndex<S extends KeySpec = KeySpec> = ReturnType<typeof indexSpecs<S>>
 
@@ -1150,7 +1164,7 @@ export function shouldRefreshExpiration(e: number, ttlMs: number, now = Date.now
  * Read and unwrap a dynamic key's value, handling expiration and refresh.
  * Returns the unwrapped value, or undefined if missing/expired/malformed.
  */
-function readDynamic(storage: Storage, key: string, ttl: number): unknown | undefined {
+function readDynamic(storage: Storage, key: string, ttl: number, refreshExpiration = true): unknown | undefined {
   const raw = storage.getItem(key)
   if (raw === null)
     return undefined
@@ -1164,7 +1178,7 @@ function readDynamic(storage: Storage, key: string, ttl: number): unknown | unde
     return undefined
   }
 
-  if (shouldRefreshExpiration(parsed.e, ttl)) {
+  if (refreshExpiration && shouldRefreshExpiration(parsed.e, ttl)) {
     // In a `try` OF ITS OWN. The refresh is a best-effort extension of a value
     // that is already read and parsed, and every caller wraps this whole
     // function in a catch that answers `undefined`. A refused write -- the
@@ -2260,9 +2274,9 @@ export function resetBrowserStorageForTests(): void {
 
 /** Read and unwrap a value from sessionStorage. Returns undefined on missing/expired/malformed. */
 export function sessionStorageGet<T>(name: string): T | undefined {
-  const { key, ttl } = resolveKey(name, SESSION_INDEX)
+  const { key, ttl, spec } = resolveKey(name, SESSION_INDEX)
   try {
-    return readDynamic(sessionStorage, key, ttl) as T | undefined
+    return readDynamic(sessionStorage, key, ttl, !spec.fixedExpiration) as T | undefined
   }
   catch { /* ignore parse errors */ }
   return undefined

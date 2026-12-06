@@ -59,11 +59,12 @@ type AgentSpawnInfo struct {
 	// session, whose HandleOpen refuses a blank one. Carrying the type here
 	// rather than a string removes a String()/re-mint round-trip and makes a
 	// blank spawn identity a compile-time impossibility at every call site.
-	UserID        userid.UserID
-	WorkerID      string
-	TabID         string // The spawned agent's id (becomes LEAPMUX_CONTROL_TAB_ID).
-	WorkingDir    string
-	AgentProvider string
+	UserID          userid.UserID
+	WorkerID        string
+	TabID           string // The spawned agent's id (becomes LEAPMUX_CONTROL_TAB_ID).
+	ControlLaunchID string
+	WorkingDir      string
+	AgentProvider   string
 }
 
 // TerminalSpawnInfo identifies a spawning terminal.

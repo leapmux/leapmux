@@ -567,7 +567,7 @@ func TestCleanup_PurgesRemovedAgentInputsPastTheirRetention(t *testing.T) {
 	clock.Set(start.Add(inputqueue.RemovedInputRetention + time.Millisecond)).MustWait(ctx)
 	inputs := inputqueue.NewManager(store, nil, nil)
 	t.Cleanup(inputs.StopAndWait)
-	runCleanup(ctx, queries, inputs)
+	runCleanup(ctx, sqlDB, inputs, clock.Now())
 
 	rowIDs := func(table string) []string {
 		rows, err := sqlDB.QueryContext(ctx, `SELECT id FROM `+table+` ORDER BY id`)

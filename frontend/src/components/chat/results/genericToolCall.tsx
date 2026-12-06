@@ -11,7 +11,7 @@ import { withBlockKeyScope } from '../renderContext'
 import { toolInputSummary, toolMessage, toolResultError, toolResultPrompt } from '../toolStyles.css'
 import { CollapsibleContent } from './CollapsibleContent'
 import { EMPTY_RESULT_NOTICE } from './emptyResultNotice'
-import { ImageResultView } from './imageResult'
+import { ArtifactImageResultView } from './imageResult'
 import { textNeedsCollapse, useCollapsedLines } from './useCollapsedLines'
 
 function contentText(item: McpContentItem): string {
@@ -259,7 +259,7 @@ function McpContentItemView(props: { item: McpContentItem, imageIndex?: number, 
         : undefined}
       >
         {item => (
-          <ImageResultView
+          <ArtifactImageResultView
             source={item().source}
             {...(props.imageIndex !== undefined
               ? { index: props.imageIndex }
@@ -274,6 +274,8 @@ function McpContentItemView(props: { item: McpContentItem, imageIndex?: number, 
               ? { holdDisplay: props.holdDisplay }
               : {})}
             readiness={props.context?.readiness}
+            artifact={props.context?.artifact}
+            premeasure={props.context?.premeasureMode}
           />
         )}
       </Match>

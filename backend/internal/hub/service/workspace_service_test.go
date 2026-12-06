@@ -952,3 +952,31 @@ func TestWorkspaceService_DeleteWorkspace_StillWorksOnAnArchivedWorkspace(t *tes
 	})
 	require.ErrorIs(t, itemErr, store.ErrNotFound)
 }
+
+func TestWorkspaceDeletionRevokesAViewerOmittedFromTheTabIndex(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx := t.Context()
+	owner := userid.MustNew(storetest.SeedUser(t, st, "persisted-viewer-owner").ID)
+	worker := storetest.SeedWorker(t, st, owner.String())
+	workspace := storetest.SeedWorkspace(t, st, owner.String(), "Deleted workspace")
+	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
+		_, err := store.LockArtifactViewerWorkspaces(ctx, tx, owner, []string{workspace})
+		if err != nil {
+			return err
+		}
+		return tx.ArtifactViewerLifetimes().Create(ctx, owner, store.ArtifactViewerLifetime{
+			TabID: "omitted-viewer", WorkerID: worker.ID, WorkspaceID: workspace,
+		})
+	}))
+
+	nudge := &nudgeRecorder{}
+	svc := service.NewWorkspaceService(st, nil, nudge)
+	response, err := svc.DeleteWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: owner}), &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: workspace})
+	require.NoError(t, err)
+	require.Empty(t, response.GetWorkerTabs())
+	proved, err := st.ArtifactViewerLifetimes().ListRevoked(ctx, owner, worker.ID, []string{"omitted-viewer"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"omitted-viewer"}, proved)
+	require.Equal(t, []string{worker.ID}, nudge.snapshot())
+}

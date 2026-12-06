@@ -669,7 +669,7 @@ func TestSshHostService_PrivateEventsBootstrapAndPublishOrdering(t *testing.T) {
 		go func() {
 			defer close(subDone)
 			var once sync.Once
-			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
+			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
 				func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					once.Do(func() { close(subReady) })
 					return svc.privateEventsSnapshot(subCtx, u)
@@ -1464,7 +1464,7 @@ func TestSshHostService_AutoConnectRunsAsyncAndBatchesStartupPublishes(t *testin
 		go func() {
 			defer close(subDone)
 			var once sync.Once
-			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
+			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
 				func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					evts := svc.privateEventsSnapshot(subCtx, u)
 					once.Do(func() { close(subReady) })
@@ -1566,7 +1566,7 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 		go func() {
 			defer close(subDone)
 			var once sync.Once
-			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
+			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
 				func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					evts := svc.privateEventsSnapshot(subCtx, u)
 					once.Do(func() { close(subReady) })
@@ -1654,7 +1654,7 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 		go func() {
 			defer close(subDone)
 			var once sync.Once
-			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
+			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
 				func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					evts := svc.privateEventsSnapshot(subCtx, u)
 					once.Do(func() { close(subReady) })
@@ -1936,7 +1936,7 @@ func TestSshHostService_ConnectForceReconnect(t *testing.T) {
 	go func() {
 		defer close(subDone)
 		var once sync.Once
-		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
+		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
 			func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				evts := svc.privateEventsSnapshot(subCtx, u)
 				once.Do(func() { close(subReady) })
@@ -2631,7 +2631,7 @@ func TestHandleUpdateSshHostConnectNowAdoptTestAndSelectiveParkInvalidation(t *t
 	go func() {
 		defer close(subDone)
 		var once sync.Once
-		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner,
+		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
 			func(u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				evts := svc.privateEventsSnapshot(subCtx, u)
 				once.Do(func() { close(subReady) })

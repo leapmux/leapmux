@@ -19,6 +19,7 @@ import { kindScopedLayoutKey, messageBandKind } from './chatRowGeometry'
  * from here, in the same CI run, at no risk to that graph.
  */
 const BAND_BY_KIND: Record<MessageCategory['kind'], MessageBandKind | undefined> = {
+  artifact_publication: undefined,
   assistant_text: 'text',
   assistant_thinking: 'thought',
   assistant_plan: undefined,
@@ -44,6 +45,7 @@ const SCOPED_KEY_BY_KIND: Record<MessageCategory['kind'], string> = {
   tool_result: '|d:split',
   assistant_thinking: '|t:1',
   assistant_plan: '',
+  artifact_publication: '',
   assistant_text: '',
   control_response: '',
   hidden: '',

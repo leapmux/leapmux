@@ -1,6 +1,7 @@
 import type { Theme } from '@pierre/highlights/core'
 import type { MarkdownRenderOutput } from '~/lib/markdownProcessor'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import {
   _resetHighlightsWasmForTest,
   _setHighlightsWasmAvailableForTest,
@@ -8,7 +9,7 @@ import {
 } from '~/lib/highlightsEngine'
 import { LOCAL_IMAGE_ATTRIBUTE, LOCAL_IMAGE_CLASS, LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { createMarkdownProcessor, plainMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from '~/lib/markdownProcessor'
-import { plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
+import { collectRenderedMarkdownHtml, plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE, MARKDOWN_SOURCE_FALLBACK_NOTICE } from '~/lib/markdownSourceFallback'
 import { BLOCKED_IMAGE_CHIP_TEXT } from '~/lib/rehypeBlockRemoteImages'
 import { _collectSyntaxStylesForTest } from '~/lib/syntaxStyleClass'
@@ -965,5 +966,164 @@ describe('rich blocks (mermaid and carousel)', () => {
       overflowSpy.mockRestore()
       warn2.mockRestore()
     }
+  })
+})
+
+describe('reviewable Markdown blocks', () => {
+  it.each(['flat', 'quoted'])('retains external table definitions in the %s saved preview', (placement) => {
+    const rows = ['| Check |', '| --- |', '| [Run results][ci] |']
+    const table = placement === 'quoted'
+      ? rows.map(line => `> ${line}`).join('\n')
+      : rows.join('\n')
+    const text = `${table}\n\n[unused]: https://example.com/unused\n[ci]: https://example.com/build`
+    const document = renderPlainOrSource(text, true).document
+    if (document.kind !== 'rich')
+      throw new Error('The reviewable table is missing.')
+    const segment = document.segments.flatMap(segment => segment.kind === 'html'
+      ? Object.values(segment.nestedSlots ?? {})
+      : [segment]).find(slot => slot.kind === 'table')
+    if (!segment)
+      throw new Error('The saved table source is missing.')
+    expect(segment.artifact.source).toBe(placement === 'quoted'
+      ? table.slice(2)
+      : table)
+    expect(segment.sourceHtml).toContain('https://example.com/build')
+    const preview = segment.artifact.markdownPreview ?? ''
+    expect(preview).not.toContain('https://example.com/unused')
+    expect(collectRenderedMarkdownHtml(renderPlainOrSource(preview).document).join('')).toContain('href="https://example.com/build"')
+  })
+
+  it.each([
+    ['csv', ' ', '\n'],
+    ['tsv', '\t\n\t', '\n'],
+    ['csv', 'Name,Time', '\r'],
+  ])('keeps valid %s data in a finalized fence', (kind, body, newline) => {
+    const text = [`\`\`\`${kind}`, body, '```'].join(newline)
+    const document = renderPlainOrSource(text, true).document
+    expect(document).toMatchObject({
+      kind: 'rich',
+      segments: [
+        {
+          kind: 'table',
+          artifact: { kind, source: body },
+        },
+      ],
+    })
+  })
+
+  it('keeps exact UTF-8 offsets and creates independent slots for identical tables', () => {
+    const table = '| Name | Time |\r\n| --- | --- |\r\n| A | 2 |'
+    const text = `🙂\r\n\r\n${table}\r\n\r\n${table}`
+    const doc = renderPlainOrSource(text, true).document
+    expect(doc.kind).toBe('rich')
+    if (doc.kind !== 'rich')
+      return
+    const tables = doc.segments.filter(segment => segment.kind === 'table')
+    expect(tables).toHaveLength(2)
+    const bytes = new TextEncoder().encode(text)
+    for (const segment of tables) {
+      const { startByte, endByte, source } = segment.artifact
+      expect(new TextDecoder().decode(bytes.slice(startByte, endByte))).toBe(table)
+      expect(source).toBe(table)
+      expect(segment.sourceHtml).toContain('<table>')
+    }
+    expect(tables[0]?.artifact.startByte).not.toBe(tables[1]?.artifact.startByte)
+    expect(renderPlainOrSource(text).document.kind).toBe('html')
+  })
+
+  it('keeps exact nested source while supplying standalone Markdown for every nested visual', () => {
+    const text = [
+      '> - Review',
+      '>',
+      '>   ~~~~mermaid',
+      '>   graph LR',
+      '>     A["List > Queue"] --> B',
+      '>   ~~~~',
+      '>',
+      '>   ~~~~carousel',
+      '>   > A literal slide quote.',
+      '>   ---',
+      '>   Next slide.',
+      '>   ~~~~',
+      '>',
+      '>   | State | Value |',
+      '>   | --- | --- |',
+      '>   | Queue | **ready** |',
+    ].join('\r\n')
+    const document = renderPlainOrSource(text, true).document
+    if (document.kind !== 'rich')
+      throw new Error('The nested visual slots are missing.')
+    const slots = document.segments.flatMap(segment => segment.kind === 'html'
+      ? Object.values(segment.nestedSlots ?? {})
+      : [])
+    expect(slots.map(slot => slot.kind)).toEqual(['mermaid', 'carousel', 'table'])
+    const bytes = new TextEncoder().encode(text)
+    for (const slot of slots) {
+      const artifact = slot.artifact
+      expect(artifact).toBeDefined()
+      if (!artifact)
+        continue
+      expect(new TextDecoder().decode(bytes.slice(artifact.startByte, artifact.endByte))).toBe(artifact.source)
+      expect(artifact.source).toContain('\r\n>   ')
+    }
+    const preview = slots.map(slot => slot.artifact?.markdownPreview)
+    expect(preview[0]).toContain('  A["List > Queue"] --> B')
+    expect(preview[1]).toContain('> A literal slide quote.')
+    const table = renderPlainOrSource(preview[2] ?? '').document
+    expect(table).toMatchObject({
+      kind: 'html',
+      html: expect.stringContaining('<strong>ready</strong>'),
+    })
+  })
+
+  it.each(['csv', 'tsv'])('requires a closing %s fence when a quote ends', (language) => {
+    const source = [
+      `> \`\`\`${language}`,
+      '> name,value',
+      '> A,3',
+      '',
+      'After the quote.',
+    ].join('\n')
+    const document = renderPlainOrSource(source, true).document
+    expect(document.kind).toBe('html')
+  })
+
+  it.each([
+    ['', 'The table requires a header.'],
+    [
+      'a'.repeat(MAX_ARTIFACT_MARKUP_BYTES + 1),
+      `The table exceeds the ${MAX_ARTIFACT_MARKUP_BYTES}-byte limit.`,
+    ],
+  ])('explains why a completed delimited block cannot be saved', (source, diagnostic) => {
+    const document = renderPlainOrSource(`\`\`\`csv\n${source}\n\`\`\``, true).document
+    expect(document.kind).toBe('html')
+    if (document.kind === 'html')
+      expect(document.html.includes(diagnostic)).toBe(true)
+  })
+
+  it('uses parsed fence content in a quote and leaves incomplete fences in code view', () => {
+    const text = [
+      '> ```csv',
+      '> name,value',
+      '> A,3',
+      '> ```',
+      '',
+      '```tsv',
+      'name\tvalue',
+    ].join('\n')
+    const doc = renderPlainOrSource(text, true).document
+    expect(doc.kind).toBe('rich')
+    if (doc.kind !== 'rich')
+      return
+    const slots = doc.segments.flatMap(segment => segment.kind === 'html'
+      ? Object.values(segment.nestedSlots ?? {})
+      : [])
+    expect(slots).toMatchObject([
+      {
+        kind: 'table',
+        artifact: { kind: 'csv', source: 'name,value\nA,3' },
+      },
+    ])
+    expect(doc.segments.some(segment => segment.kind === 'table')).toBe(false)
   })
 })

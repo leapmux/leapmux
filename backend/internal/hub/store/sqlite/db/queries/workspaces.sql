@@ -57,3 +57,6 @@ WHERE w.id >= sqlc.arg(id_lo)
   AND w.deleted_at IS NULL
   AND w.owner_user_id = sqlc.arg(user_id)
 ORDER BY w.id ASC;
+
+-- name: LockWorkspaceForArtifactViewer :one
+SELECT * FROM workspaces WHERE id = ?;

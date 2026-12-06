@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/channelwire"
@@ -141,15 +143,14 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		f, err := os.Open(filePath)
 		if err != nil {
-			sendFileError(sender, "failed to open file", filePath, err)
+			sendReadFileError(sender, "failed to open file", err)
 			return
 		}
 		defer func() { _ = f.Close() }()
 
 		info, err := f.Stat()
 		if err != nil {
-			slog.Error("failed to stat file", "path", filePath, "error", err)
-			sendInternalError(sender, "failed to stat file")
+			sendReadFileError(sender, "failed to stat file", err)
 			return
 		}
 
@@ -162,6 +163,10 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		offset := r.GetOffset()
 		limit := svc.readLimit(r.GetLimit(), sender)
+		if r.GetIncludePreviewDigest() {
+			sendFilePreviewSnapshot(sender, f, info, filePath, offset, limit)
+			return
+		}
 
 		// meta_only_if_truncated: when the file would be truncated by the
 		// read window, return total_size with an empty content payload so
@@ -180,8 +185,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		if offset > 0 {
 			if _, err := f.Seek(offset, io.SeekStart); err != nil {
-				slog.Error("failed to seek file", "path", filePath, "offset", offset, "error", err)
-				sendInternalError(sender, "failed to seek file")
+				sendReadFileError(sender, "failed to seek file", err)
 				return
 			}
 		}
@@ -189,8 +193,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 		buf := make([]byte, limit)
 		n, err := io.ReadFull(f, buf)
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			slog.Error("failed to read file", "path", filePath, "error", err)
-			sendInternalError(sender, "failed to read file")
+			sendReadFileError(sender, "failed to read file", err)
 			return
 		}
 
@@ -222,6 +225,51 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 	})
 
 	registerFileSearchHandlers(d, svc)
+}
+
+func sendFilePreviewSnapshot(sender channel.ResponseWriter, file *os.File, info fs.FileInfo, path string, offset, limit int64) {
+	if !info.Mode().IsRegular() {
+		sendInvalidArgument(sender, "file preview requires a regular file")
+		return
+	}
+	response := &leapmuxv1.ReadFileResponse{Path: path, TotalSize: info.Size(), ModTime: formatModTime(info.ModTime())}
+	if info.Size() > contracts.MaxArtifactMarkupBytes {
+		sendProtoResponse(sender, response)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(file, contracts.MaxArtifactMarkupBytes+1))
+	if err != nil {
+		sendReadFileError(sender, "failed to read file", err)
+		return
+	}
+	current, err := file.Stat()
+	if err != nil {
+		sendReadFileError(sender, "failed to stat file", err)
+		return
+	}
+	if int64(len(data)) != info.Size() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+		_ = sender.SendError(int32(codes.Aborted), "the file changed while it was read")
+		return
+	}
+	digest := sha256.Sum256(data)
+	start := min(max(offset, 0), int64(len(data)))
+	response.Content = data[start : start+min(limit, int64(len(data))-start)]
+	response.PreviewSha256 = digest[:]
+	sendProtoResponse(sender, response)
+}
+
+// sendReadFileError maps a filesystem error and logs only its operation and status.
+func sendReadFileError(sender channel.ResponseWriter, operation string, err error) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		sendNotFoundError(sender, "file not found")
+	case errors.Is(err, fs.ErrPermission):
+		sendPermissionDenied(sender, "permission denied")
+	default:
+		slog.Error("file read failed", "method", leapmuxv1connect.WorkerFileServiceReadFileProcedure,
+			"status", codes.Internal)
+		sendInternalError(sender, operation)
+	}
 }
 
 // sendFileError maps a filesystem open or stat error to its RPC error response.

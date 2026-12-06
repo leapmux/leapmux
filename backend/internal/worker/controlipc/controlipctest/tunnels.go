@@ -295,7 +295,7 @@ func TabTunnelLists(t *testing.T, bus *service.PrivateEventsBus, owner userid.Us
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = bus.SnapshotAndSubscribe(ctx, owner,
+		_ = bus.SnapshotAndSubscribe(ctx, owner, nil,
 			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil

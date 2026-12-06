@@ -347,7 +347,7 @@ func TestNotify_ReachesOnlyTheCallersSubscribers(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-2"),
+		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-2"), nil,
 			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil
@@ -1188,7 +1188,7 @@ func TestTabStatusStore_PublishesTheChangesOfOneTabInTheOrderThatItStoresThem(t 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = bus.SnapshotAndSubscribe(ctx, owner,
+		_ = bus.SnapshotAndSubscribe(ctx, owner, nil,
 			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil

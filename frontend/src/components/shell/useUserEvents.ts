@@ -4,7 +4,7 @@ import type { HLCClock, PendingOpsManager } from '~/lib/crdt'
 import type { ActiveClientStore } from '~/lib/presence/activeClient'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import { fromBinary } from '@bufbuild/protobuf'
-import { createEffect, createSignal, on, onCleanup } from 'solid-js'
+import { batch, createEffect, createSignal, on, onCleanup } from 'solid-js'
 import { isTauriApp, platformBridge } from '~/api/platformBridge'
 import { WS_PARAM_RESUME_AFTER_HLC, WS_PARAM_RESUME_EPOCH, WS_PARAM_WORKSPACE_IDS, WS_SUBPROTOCOL_USER_EVENTS_RELAY, WS_USER_EVENTS_ROUTE } from '~/generated/contracts/wire'
 import { WatchUserEventSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
@@ -686,8 +686,6 @@ function adoptBootstrapFrame(
   // random nanoid.
   if (subscriberClientId)
     opts.onSubscriberClientId?.(subscriberClientId)
-  setClock(pending.clock)
-  setBootstrapped(true)
   // Refresh the workspace list on EVERY bootstrap. Workspace lifecycle
   // (`created`/`renamed`/`deleted`) is delivered as its own frame on the live
   // stream, and the sidebar list comes from a separate `listWorkspaces` call
@@ -699,11 +697,14 @@ function adoptBootstrapFrame(
   // boundaries, never workspace lifecycle). Without this, a reconnect leaves
   // the sidebar showing a deleted workspace, a stale title, or missing a new
   // one indefinitely.
-  opts.onWorkspaceLifecycleChanged?.()
-  // The worker list has the same gap: a worker that registered or deregistered
-  // while this client was disconnected sent its `workersChanged` frame to
-  // nobody, and no bootstrap frame carries it.
-  opts.onWorkersChanged?.()
+  // The Worker list has the same gap as the workspace list. Publish the
+  // accepted bootstrap and the start of both refreshes together.
+  batch(() => {
+    setClock(pending.clock)
+    setBootstrapped(true)
+    opts.onWorkspaceLifecycleChanged?.()
+    opts.onWorkersChanged?.()
+  })
 }
 
 /**

@@ -1,20 +1,24 @@
 import type { Theme } from '@pierre/highlights/core'
 import type { Element, ElementContent, Root, RootContent } from 'hast'
-import type { Code, Content, Root as MdastRoot, Parent } from 'mdast'
+import type { Code, Content, Definition, FootnoteDefinition, Root as MdastRoot, Table } from 'mdast'
 import type { Processor } from 'unified'
 import type { VFile } from 'vfile'
 import type {
-  MarkdownCarouselSegment,
+  MarkdownArtifactCandidate,
   MarkdownCarouselSlide,
   MarkdownMermaidSegment,
+  MarkdownRichSlot,
   MarkdownSegment,
   MarkdownSlideSegment,
   RenderedMarkdown,
 } from './markdownSegments'
 import rehypeStringify from 'rehype-stringify'
+import remarkGfm from 'remark-gfm'
 import remarkRehype from 'remark-rehype'
+import remarkStringify from 'remark-stringify'
 import { unified } from 'unified'
 import { SKIP, visit } from 'unist-util-visit'
+import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { resolveHighlightsLang, tokenizeLines } from './highlightsCore'
 import { isLocalLinkHref, LOCAL_LINK_ATTRIBUTE } from './localLinks'
 import { createMarkdownParser } from './markdownParse'
@@ -49,11 +53,13 @@ const HTTP_URL_RE = /^https?:\/\//
 const RICH_SLOT_TOKEN_PROP = 'dataMdRichSlotToken'
 
 type RichSlotRecord
-  = | { kind: 'mermaid', source: string, open: boolean }
-    | { kind: 'carousel', slides: MarkdownCarouselSlide[], open: boolean }
+  = | { kind: 'mermaid', source: string, open: boolean, artifact?: MarkdownArtifactCandidate }
+    | { kind: 'carousel', slides: MarkdownCarouselSlide[], open: boolean, artifact?: MarkdownArtifactCandidate }
+    | { kind: 'table', artifact: MarkdownArtifactCandidate }
 
 interface RichFileData {
   carouselDepth?: number
+  artifactBlocks?: boolean
   richSlotToken?: string
   richSlotMeta?: Map<string, RichSlotRecord>
   richSegments?: MarkdownSegment[]
@@ -61,6 +67,10 @@ interface RichFileData {
 
 /** Singleton HAST fragment stringifier reused across rich-segment extraction. */
 const hastFragmentStringifier = unified().use(rehypeStringify)
+
+const artifactMarkdownStringifier = unified()
+  .use(remarkGfm, { tableCellPadding: false, tablePipeAlign: false })
+  .use(remarkStringify, { fences: true })
 
 function stringifyHastNodes(nodes: readonly RootContent[]): string {
   if (nodes.length === 0)
@@ -148,6 +158,89 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
     const source = String(file.value ?? '')
     let meta: Map<string, RichSlotRecord> | undefined
     let token: string | undefined
+    const encoder = new TextEncoder()
+    let lastOffset = 0
+    let lastByte = 0
+    let definitions: Map<string, Definition | FootnoteDefinition> | undefined
+
+    const definitionsForTable = (table: Table) => {
+      const used = new Map<string, Definition | FootnoteDefinition>()
+      const collect = (container: Table | FootnoteDefinition) => {
+        visit(container, (reference) => {
+          if (reference.type !== 'linkReference' && reference.type !== 'imageReference' && reference.type !== 'footnoteReference')
+            return
+          if (definitions === undefined) {
+            const found = new Map<string, Definition | FootnoteDefinition>()
+            visit(tree, (definition) => {
+              if (definition.type !== 'definition' && definition.type !== 'footnoteDefinition')
+                return
+              const key = `${definition.type}:${definition.identifier}`
+              if (!found.has(key))
+                found.set(key, definition)
+            })
+            definitions = found
+          }
+          const type = reference.type === 'footnoteReference'
+            ? 'footnoteDefinition'
+            : 'definition'
+          const key = `${type}:${reference.identifier}`
+          const definition = definitions.get(key)
+          if (definition !== undefined && !used.has(key))
+            used.set(key, definition)
+        })
+      }
+      collect(table)
+      // Footnotes can refer to definitions themselves. Each definition is visited once.
+      for (const definition of used.values()) {
+        if (definition.type === 'footnoteDefinition')
+          collect(definition)
+      }
+      return [
+        ...used.values(),
+      ]
+    }
+
+    const candidateFor = (node: Code | Table, kind: MarkdownArtifactCandidate['kind'], delimitedSource?: string) => {
+      const start = node.position?.start.offset
+      const end = node.position?.end.offset
+      if (!data.artifactBlocks || depth > 0
+        || start === undefined || end === undefined || start >= end) {
+        return undefined
+      }
+      const body = delimitedSource ?? source.slice(start, end)
+      if (body === '' || body.length > MAX_ARTIFACT_MARKUP_BYTES || encoder.encode(body).length > MAX_ARTIFACT_MARKUP_BYTES)
+        return undefined
+      // The exact slice starts at the block token. Container markers and indentation
+      // remain on its later lines, so the preview serializes the already parsed block.
+      const usedDefinitions = node.type === 'table'
+        ? definitionsForTable(node)
+        : []
+      const markdownPreview = delimitedSource === undefined && (node.position?.start.column !== 1 || usedDefinitions.length > 0)
+        ? artifactMarkdownStringifier.stringify({
+            type: 'root',
+            children: [node, ...usedDefinitions],
+          })
+        : undefined
+      if (markdownPreview !== undefined && encoder.encode(markdownPreview).length > MAX_ARTIFACT_MARKUP_BYTES)
+        return undefined
+      // The traversal visits blocks in source order. Reuse the previous byte
+      // offset to avoid encoding the entire prefix for every block.
+      const startByte = start >= lastOffset
+        ? lastByte + encoder.encode(source.slice(lastOffset, start)).length
+        : encoder.encode(source.slice(0, start)).length
+      const endByte = startByte + encoder.encode(source.slice(start, end)).length
+      lastOffset = end
+      lastByte = endByte
+      return {
+        kind,
+        startByte,
+        endByte,
+        source: body,
+        ...(markdownPreview === undefined
+          ? {}
+          : { markdownPreview }),
+      }
+    }
 
     const ensureMeta = (): { meta: Map<string, RichSlotRecord>, token: string } => {
       if (!meta || !token) {
@@ -159,19 +252,38 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
       return { meta, token }
     }
 
-    visit(tree, 'code', (node: Code, index: number | undefined, parent: Parent | undefined) => {
+    visit(tree, (node, index, parent) => {
+      if ((node.type !== 'code' && node.type !== 'table') || !parent || index === undefined)
+        return undefined
+
+      if (node.type === 'table') {
+        const artifact = candidateFor(node, 'table')
+        if (artifact === undefined)
+          return undefined
+        const state = ensureMeta()
+        const slotId = String(state.meta.size)
+        state.meta.set(slotId, { kind: 'table', artifact })
+        parent.children[index] = createRichSlotWrapper(slotId, state.token, [node])
+        return [SKIP, index + 1]
+      }
+
       if (node.lang)
         node.lang = node.lang.toLowerCase()
-      if (!parent || index === undefined)
-        return undefined
 
       if (node.lang === 'mermaid') {
         const state = ensureMeta()
         const slotId = String(state.meta.size)
+        const open = !isCodeFenceClosed(source, node)
+        const artifact = open
+          ? undefined
+          : candidateFor(node, 'mermaid')
         state.meta.set(slotId, {
           kind: 'mermaid',
           source: node.value,
-          open: !isCodeFenceClosed(source, node),
+          open,
+          ...(artifact === undefined
+            ? {}
+            : { artifact }),
         })
         parent.children[index] = createRichSlotWrapper(slotId, state.token, [node])
         return [SKIP, index + 1]
@@ -181,6 +293,9 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
         const state = ensureMeta()
         const slotId = String(state.meta.size)
         const open = !isCodeFenceClosed(source, node)
+        const artifact = open
+          ? undefined
+          : candidateFor(node, 'carousel')
         const rawSlides = splitCarouselSlides(node.value)
         const processor = options.getProcessor()
         const slides: MarkdownCarouselSlide[] = rawSlides.map((slideText) => {
@@ -196,8 +311,39 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
           kind: 'carousel',
           slides,
           open,
+          ...(artifact === undefined
+            ? {}
+            : { artifact }),
         })
         parent.children[index] = createRichSlotWrapper(slotId, state.token, [])
+        return [SKIP, index + 1]
+      }
+
+      if (data.artifactBlocks && (node.lang === 'csv' || node.lang === 'tsv') && isCodeFenceClosed(source, node, true)) {
+        const diagnostic = node.value === ''
+          ? 'The table requires a header.'
+          : encoder.encode(node.value).length > MAX_ARTIFACT_MARKUP_BYTES
+            ? `The table exceeds the ${MAX_ARTIFACT_MARKUP_BYTES}-byte limit.`
+            : undefined
+        if (diagnostic !== undefined) {
+          parent.children.splice(index + 1, 0, {
+            type: 'paragraph',
+            data: {
+              hProperties: { role: 'status' },
+            },
+            children: [
+              { type: 'text', value: diagnostic },
+            ],
+          })
+          return [SKIP, index + 2]
+        }
+        const artifact = candidateFor(node, node.lang, node.value)
+        if (artifact === undefined)
+          return undefined
+        const state = ensureMeta()
+        const slotId = String(state.meta.size)
+        state.meta.set(slotId, { kind: 'table', artifact })
+        parent.children[index] = createRichSlotWrapper(slotId, state.token, [node])
         return [SKIP, index + 1]
       }
 
@@ -454,9 +600,16 @@ function rehypeCollectRichSegments() {
     if (!meta || meta.size === 0 || !token)
       return
 
-    const buildSegment = (slotEl: Element): MarkdownMermaidSegment | MarkdownCarouselSegment => {
+    const buildSegment = (slotEl: Element): MarkdownRichSlot => {
       const slotId = String(slotEl.properties![RICH_SLOT_ATTRIBUTE])
       const record = meta.get(slotId)!
+      if (record.kind === 'table') {
+        return {
+          kind: 'table',
+          artifact: record.artifact,
+          sourceHtml: stringifyHastNodes(slotEl.children),
+        }
+      }
       if (record.kind === 'mermaid') {
         const sourceHtml = stringifyHastNodes(slotEl.children)
         return {
@@ -464,18 +617,24 @@ function rehypeCollectRichSegments() {
           source: record.source,
           sourceHtml,
           open: record.open,
+          ...(record.artifact === undefined
+            ? {}
+            : { artifact: record.artifact }),
         }
       }
       return {
         kind: 'carousel',
         slides: record.slides,
         open: record.open,
+        ...(record.artifact === undefined
+          ? {}
+          : { artifact: record.artifact }),
       }
     }
 
     const segments: MarkdownSegment[] = []
     let pendingNodes: RootContent[] = []
-    let pendingNestedSlots: Record<string, MarkdownMermaidSegment | MarkdownCarouselSegment> = {}
+    let pendingNestedSlots: Record<string, MarkdownRichSlot> = {}
 
     const flushHtml = () => {
       if (pendingNodes.length === 0)
@@ -604,10 +763,15 @@ export interface MarkdownRenderOutput {
  * on one line in V8) overflows the stack in every processor alike. Retrying with
  * another processor cannot help, so the body shows as its source instead.
  */
-export function renderPlainOrSource(text: string): MarkdownRenderOutput {
+export function renderPlainOrSource(text: string, artifactBlocks = false): MarkdownRenderOutput {
   try {
     return {
-      document: documentFromFile(plainMarkdownProcessor.processSync(text)),
+      document: documentFromFile(plainMarkdownProcessor.processSync(artifactBlocks
+        ? {
+            value: text,
+            data: { artifactBlocks },
+          }
+        : text)),
       parsed: true,
     }
   }
@@ -652,10 +816,16 @@ function isStackOverflow(error: unknown): boolean {
 export function renderWithPlainFallback(
   processor: ReturnType<typeof createMarkdownProcessor>,
   text: string,
+  artifactBlocks = false,
 ): MarkdownRenderOutput {
   try {
     return {
-      document: documentFromFile(processor.processSync(text)),
+      document: documentFromFile(processor.processSync(artifactBlocks
+        ? {
+            value: text,
+            data: { artifactBlocks },
+          }
+        : text)),
       parsed: true,
     }
   }
@@ -668,6 +838,6 @@ export function renderWithPlainFallback(
       return sourceAfterParseFailure(text, error)
     if (import.meta.env.DEV)
       console.warn('[markdownProcessor] highlighted render failed; falling back to plain:', error)
-    return renderPlainOrSource(text)
+    return renderPlainOrSource(text, artifactBlocks)
   }
 }

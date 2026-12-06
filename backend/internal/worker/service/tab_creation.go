@@ -170,11 +170,17 @@ func (svc *Service) coordinateCreation(ctx context.Context, caller channel.Calle
 		c.flights[key] = flight
 		c.workers.Add(1)
 		op := &creationOperation{coordinator: c, caller: caller, request: captured, publication: &leapmuxv1.TabPublication{Creation: proto.CloneOf(creation), TabType: kind}, hash: hash}
+		privateWriter, _ := sender.(metadataOnlyPayloadWriter)
+		privateProcedure := privateWriter.procedure
 		go func() {
 			defer c.workers.Done()
 			defer func() {
 				if recovered := recover(); recovered != nil {
-					slog.Error("tab creation panicked", "tab_id", key.tabID, "panic", recovered)
+					if privateProcedure != "" {
+						slog.Error("tab creation panicked", "method", privateProcedure)
+					} else {
+						slog.Error("tab creation panicked", "tab_id", key.tabID, "panic", recovered)
+					}
 					flight.code = int32(codes.Internal)
 					flight.message = "Tab creation failed."
 				}
@@ -184,7 +190,7 @@ func (svc *Service) coordinateCreation(ctx context.Context, caller channel.Calle
 				close(flight.done)
 				c.mu.Unlock()
 			}()
-			c.runCreationFlight(op, flight, prepare)
+			c.runCreationFlight(op, flight, privateProcedure, prepare)
 		}()
 	}
 	c.mu.Unlock()
@@ -302,10 +308,7 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 		if publishErr == nil && response.GetOutcome() != nil {
 			unlock := c.lock(op.key())
 			if rejected := response.GetRejected(); rejected != nil {
-				changed, rejectErr := svc.Queries.RejectTabCreation(c.ctx, db.RejectTabCreationParams{State: creationRejected, FailureMessage: rejected.GetMessage(), UserID: validatedOwner, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending})
-				if rejectErr == nil && changed == 1 {
-					svc.closeTabForConvergence(op.publication.GetTabType(), row.UserID, row.TabID, dropWorktreeLink)
-				}
+				changed, rejectErr := svc.rejectTabCreation(c.ctx, row, rejected.GetMessage())
 				unlock()
 				if rejectErr == nil {
 					if changed == 0 {
@@ -351,6 +354,47 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 			return nil, err
 		}
 	}
+}
+
+// rejectTabCreation runs under the creation lock. Artifact rejection records
+// the definitive Hub result and removes the unpublished viewer in one commit.
+func (svc *Service) rejectTabCreation(ctx context.Context, row db.TabCreation, message string) (int64, error) {
+	params := db.RejectTabCreationParams{
+		State: creationRejected, FailureMessage: message, UserID: row.UserID,
+		WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending,
+	}
+	kind := leapmuxv1.TabType(row.TabType)
+	if kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		changed, err := svc.Queries.RejectTabCreation(ctx, params)
+		if err == nil && changed == 1 {
+			svc.closeTabForConvergence(kind, row.UserID, row.TabID, dropWorktreeLink)
+		}
+		return changed, err
+	}
+
+	tx, err := svc.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := svc.Queries.WithTx(tx)
+	changed, err := q.RejectTabCreation(ctx, params)
+	if err != nil || changed == 0 {
+		return changed, err
+	}
+	key := newOwnedTabKey(kind, row.TabID, row.UserID)
+	retirement, err := svc.retireTabResource(ctx, q, key)
+	if err != nil {
+		return 0, err
+	}
+	if retirement.PayloadRevoked && retirement.PayloadKind != kind {
+		return 0, errors.New("tab payload kind changed before publication rejection")
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	svc.applyTabCloseEffects(ctx, key, retirement)
+	return changed, nil
 }
 
 const tabCreationRetryTimerTag = "tab-creation-retry"
@@ -455,7 +499,7 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 			return
 		}
 		sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{TerminalId: row.ID, Title: row.Title, Publication: result.GetPublished()})
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		if _, err := svc.TabPayloads.Get(op.coordinator.ctx, op.key().owner, op.key().tabID); err != nil {
 			if errors.Is(err, ErrTabPayloadNotFound) {
 				sendCreationError(sender, &creationAbortedError{message: "the created payload was closed"})
@@ -471,7 +515,7 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 }
 
 // runCreationFlight retains ownership through transient reads after persistence.
-func (c *tabCreationCoordinator) runCreationFlight(op *creationOperation, flight *creationFlight, prepare func(*creationOperation, channel.ResponseWriter)) {
+func (c *tabCreationCoordinator) runCreationFlight(op *creationOperation, flight *creationFlight, privateProcedure string, prepare func(*creationOperation, channel.ResponseWriter)) {
 	validatedOwner, ownerOK := userid.OwnerFilter(op.caller.UserID)
 	if !ownerOK {
 		sendFailedPrecondition(creationResponse{flight}, errCreationOwnerMissing.Error())
@@ -480,8 +524,11 @@ func (c *tabCreationCoordinator) runCreationFlight(op *creationOperation, flight
 	queryKey := op.dbKey()
 	queryKey.UserID = validatedOwner
 	svc := c.svc
+	var writer channel.ResponseWriter = creationResponse{flight}
+	if privateProcedure != "" {
+		writer = metadataOnlyPayloadWriter{ResponseWriter: writer, procedure: privateProcedure}
+	}
 	for {
-		writer := creationResponse{flight}
 		if err := c.ctx.Err(); err != nil {
 			sendFailedPrecondition(writer, "the Worker stopped before creation finished")
 			return

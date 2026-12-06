@@ -3,12 +3,15 @@ import type { SavedViewportScroll } from '~/stores/chatTypes'
 import { create } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { userCRDTClient } from '~/api/clients'
 import { useTabOperations } from '~/components/shell/useTabOperations'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { BatchCommittedSchema, CloseArtifactViewerResponseSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { ChannelError } from '~/lib/channelError'
+import { getCRDTBridge } from '~/lib/crdt'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
 import { deferred, flush } from '~/test-support/async'
@@ -60,6 +63,7 @@ vi.mock('~/api/workerRpc', () => ({
 vi.mock('~/components/common/Toast', () => ({
   showInfoToast: (...args: unknown[]) => mockShowInfoToast(...args),
   showWarnToast: (...args: unknown[]) => mockShowWarnToast(...args),
+  showWarnToastWithLoggedCause: (...args: unknown[]) => mockShowWarnToast(...args),
 }))
 
 vi.mock('~/components/terminal/TerminalView', () => ({
@@ -1894,6 +1898,121 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
     mockInspectLastTabClose.mockImplementation(() => Promise.resolve({ shouldPrompt: false } as unknown))
     mockCloseTab.mockReset()
     mockCloseTab.mockImplementation(() => Promise.resolve({}))
+  })
+
+  it('confirms an exact artifact close when the local tab record is stale', async () => {
+    const exactClose = vi.spyOn(userCRDTClient, 'closeArtifactViewer').mockResolvedValue(create(CloseArtifactViewerResponseSchema))
+    try {
+      await createRoot(async (dispose) => {
+        try {
+          const { mainTileId, ops, view } = setupWithFloatingWindow()
+          emitAddTab({
+            type: TabType.ARTIFACT,
+            id: 'stale-viewer',
+            tileId: mainTileId,
+            position: 'a',
+            workerId: 'w-1',
+          })
+          const viewer = view.getArtifactTab('stale-viewer')!
+          const submit = vi.fn().mockResolvedValue(undefined)
+          getCRDTBridge()!.submitConfirmed = submit
+
+          await expect(ops.handleTabClose(viewer)).resolves.toBe(true)
+          expect(submit).toHaveBeenCalledOnce()
+          expect(exactClose).toHaveBeenCalledExactlyOnceWith({ workerId: 'w-1', tabId: viewer.id })
+          expect(mockCloseTab).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+        }
+      })
+    }
+    finally {
+      exactClose.mockRestore()
+    }
+  })
+
+  it('cleans up the window from the committed close when a concurrent move has not reached this client', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { floatingWindowStore, ops, view } = setupWithFloatingWindow()
+        const original = floatingWindowStore.addWindow()!
+        const moved = floatingWindowStore.addWindow()!
+        emitAddTab({
+          type: TabType.ARTIFACT,
+          id: 'viewer',
+          tileId: original.tileId,
+          position: 'a',
+          workerId: 'w-1',
+        })
+        const viewer = view.getArtifactTab('viewer')!
+        const response = deferred<void>()
+        const submit = vi.fn(async () => {
+          await response.promise
+          emitRemoveTab(TabType.ARTIFACT, viewer.id)
+          return create(BatchCommittedSchema, {
+            closedArtifactPlacements: {
+              [viewer.id]: { workspaceId: viewer.workspaceId, workerId: 'w-1', tileId: moved.tileId },
+            },
+          })
+        })
+        getCRDTBridge()!.submitConfirmed = submit
+
+        const close = ops.handleTabClose(viewer)
+        expect(view.getArtifactTab(viewer.id)).toBeDefined()
+        expect(floatingWindowStore.getWindow(moved.windowId)).toBeDefined()
+        response.resolve()
+        await expect(close).resolves.toBe(true)
+
+        expect(submit).toHaveBeenCalledTimes(1)
+        expect(floatingWindowStore.getWindow(original.windowId)).toBeDefined()
+        expect(floatingWindowStore.getWindow(moved.windowId)).toBeNull()
+        expect(mockCloseTab).not.toHaveBeenCalled()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('keeps an accepted artifact close when empty-window cleanup fails', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { floatingWindowStore, ops, view } = setupWithFloatingWindow()
+        const window = floatingWindowStore.addWindow()!
+        emitAddTab({
+          type: TabType.ARTIFACT,
+          id: 'viewer',
+          tileId: window.tileId,
+          position: 'a',
+          workerId: 'w-1',
+        })
+        const viewer = view.getArtifactTab('viewer')!
+        const submit = vi.fn(async () => {
+          emitRemoveTab(TabType.ARTIFACT, viewer.id)
+          return create(BatchCommittedSchema, {
+            closedArtifactPlacements: {
+              [viewer.id]: { workspaceId: viewer.workspaceId, workerId: 'w-1', tileId: window.tileId },
+            },
+          })
+        })
+        getCRDTBridge()!.submitConfirmed = submit
+        const cleanupError = new Error('The layout is unavailable')
+        const cleanup = vi.spyOn(floatingWindowStore, 'removeIfEmpty').mockImplementation(() => {
+          throw cleanupError
+        })
+
+        await expect(ops.handleTabClose(viewer)).resolves.toBe(true)
+
+        expect(view.getArtifactTab(viewer.id)).toBeUndefined()
+        expect(cleanup).toHaveBeenCalled()
+        expect(floatingWindowStore.getWindow(window.windowId)).toBeDefined()
+        expect(mockShowWarnToast).toHaveBeenCalledWith('The viewer closed, but its layout could not be updated.', cleanupError)
+      }
+      finally {
+        dispose()
+      }
+    })
   })
 
   it('closing the last FILE tab in a single-tile floating window auto-removes the window', async () => {

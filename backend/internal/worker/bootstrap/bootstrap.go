@@ -607,15 +607,17 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 			reconciler.Trigger()
 		}
 	}()
+	triggerArtifactViewerProofs, artifactViewerProofsDone := svc.StartArtifactViewerReconciler(periodicCtx, p.Client.WithArtifactViewerRevocations)
 	periodicLoops := []<-chan struct{}{
 		setupReadyNudge,
 		// Hard-delete agents and terminals closed longer than retention, and
 		// inputs removed from a queue longer than the queue's own retention.
-		service.StartCleanupLoop(periodicCtx, queries, svc.InputQueue),
+		service.StartCleanupLoop(periodicCtx, svc.DB, svc.InputQueue, svc.Clock),
 		// Roll up old plan year directories (`<data_dir>/plans/<YYYY>/`) into
 		// per-year zip files.
 		service.StartPlanArchiveLoop(periodicCtx, p.DataDir, queries),
 		svc.StartOrphanSweepLoop(periodicCtx),
+		artifactViewerProofsDone,
 	}
 
 	// Hand Shutdown a way to stop every loop. Their teardowns are not registered
@@ -643,7 +645,14 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	// sweep refuses for a zero owner, the reconciler stops retrying, and the next
 	// pass is the hourly tick -- an hour with every agent cold on a worker that
 	// is otherwise healthy.
-	p.Client.OnWorkerIdentity = nudgeOnNewOwner(svc, reconciler.Trigger)
+	applyIdentity := nudgeOnNewOwner(svc, reconciler.Trigger)
+	p.Client.OnWorkerIdentity = func(identity *leapmuxv1.WorkerIdentity) bool {
+		hasOwner := applyIdentity(identity)
+		if hasOwner {
+			triggerArtifactViewerProofs()
+		}
+		return hasOwner
+	}
 
 	// The Hub's connect-time WorkerTabInventory reply only signals that the
 	// hub has finished its side of the reconciliation; trigger the
@@ -658,7 +667,10 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	// whose E2EE RPC failed, or one performed CRDT-only by a peer client or
 	// `leapmux control tab close` -- and it only ran hourly, so the agent
 	// subprocess kept running (and burning tokens) until the next tick.
-	p.Client.OnReconcileNudge = reconciler.Trigger
+	p.Client.OnReconcileNudge = func() {
+		reconciler.Trigger()
+		triggerArtifactViewerProofs()
+	}
 
 	// The delegation store reports a tab that the Hub refused (see Wire).
 	reconcileNow.bind(reconciler.Trigger)
@@ -742,6 +754,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID)
 		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
 		leapmuxv1.TabType_TAB_TYPE_FILE,
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
 		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 	} {
 		var ids []string
@@ -753,7 +766,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID)
 			ids, err = queries.ListAllAgentIDs(ctx)
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			ids, err = queries.ListAllTerminalIDs(ctx)
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 			// Worker publication supplies the canonical worker_id for payload tabs.
 			// The validator requires it on live tabs, so workspace_tab_owned includes
 			// them and ListOwnedByWorker returns them across tab types. Omitting this

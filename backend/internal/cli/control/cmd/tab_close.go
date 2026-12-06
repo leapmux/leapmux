@@ -180,7 +180,9 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 	tabRefsFor := func(items []indexedTarget) []crdt.TabRef {
 		refs := make([]crdt.TabRef, 0, len(items))
 		for _, item := range items {
-			refs = append(refs, crdt.TabRef{TabType: item.tab.Type, TabID: item.tab.ID})
+			if item.tab.Type != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+				refs = append(refs, crdt.TabRef{TabType: item.tab.Type, TabID: item.tab.ID})
+			}
 		}
 		return refs
 	}
@@ -198,6 +200,9 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 		g.SetLimit(detailFanoutLimit)
 		for i, workerID := range workerOrder {
 			refs := tabRefsFor(byWorker[workerID])
+			if len(refs) == 0 {
+				continue
+			}
 			g.Go(func() error {
 				errs[i] = withBestEffortWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
 					return preflightBatchWorktreesOnChannel(s.ctx, w, refs)
@@ -217,17 +222,21 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 	discardFailed := false
 	for _, workerID := range workerOrder {
 		items := byWorker[workerID]
-		// Channel creation is best-effort so the operator can still remove a
-		// tab on an unreachable Worker with the applicable override. Each call
-		// can report why the channel could not open.
-		err = withBestEffortWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
-			if preflightBatch && len(workerOrder) == 1 {
-				if perr := preflightBatchWorktreesOnChannel(s.ctx, w, tabRefsFor(items)); perr != nil {
+		refs := tabRefsFor(items)
+		closeItems := func(w workerCall) error {
+			if len(refs) > 0 && preflightBatch && len(workerOrder) == 1 {
+				if perr := preflightBatchWorktreesOnChannel(s.ctx, w, refs); perr != nil {
 					return perr
 				}
 			}
 			for _, item := range items {
-				res, closeErr := closeTabOnWorker(s.ctx, w, cc, item.tab, wt, allowBusy)
+				var res *tabCloseResult
+				var closeErr error
+				if item.tab.Type == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+					res, closeErr = closeArtifactTabInLayout(cc, item.tab.ID)
+				} else {
+					res, closeErr = closeTabOnWorker(s.ctx, w, cc, item.tab, wt, allowBusy)
+				}
 				if closeErr != nil {
 					return closeErr
 				}
@@ -238,7 +247,14 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 				results[item.index] = res
 			}
 			return nil
-		})
+		}
+		if len(refs) == 0 {
+			err = closeItems(workerCall{})
+		} else {
+			// The operator can still close a tab on an unreachable Worker
+			// with the applicable override.
+			err = withBestEffortWorkerChannel(s.ctx, s.c, workerID, closeItems)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -321,6 +337,14 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 		}
 	}
 	return nil
+}
+
+func closeArtifactTabInLayout(cc *crdtCall, tabID string) (*tabCloseResult, error) {
+	kind := leapmuxv1.TabType_TAB_TYPE_ARTIFACT
+	if err := cc.submitOps(closeBatchOps(cc.bs, kind, tabID, nil)); err != nil {
+		return nil, err
+	}
+	return &tabCloseResult{ID: tabID, Type: resolve.TabTypeWireName(kind), Status: "closed", Tombstoned: true}, nil
 }
 
 // closeTabOnWorker runs the close from the inspect to the result, and it
@@ -715,7 +739,7 @@ func subagentTombstoneOps(bs *CRDTBootstrap, subagentIDs []string) []*leapmuxv1.
 // response (including descendant subagents, worktree removal outcome, and any
 // structured partial failure).
 func dispatchWorkerClose(call workerCaller, workerID, tabID string, tt leapmuxv1.TabType, action leapmuxv1.WorktreeAction) (*leapmuxv1.CloseTabResponse, error) {
-	if workerID == "" {
+	if workerID == "" || tt == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
 		return nil, nil
 	}
 	// One RPC for every tab type. A FILE or IMAGE tab DOES have a worker-side

@@ -1064,9 +1064,16 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
    *
    * Resolves `true` when it replaced the window with its page, also with the empty
    * window. Resolves `false` when its signal aborted, or when another history fetch
-   * replaced it.
+   * replaced it. An exact source requires both its sequence and message ID
+   * before it can replace the window.
    */
-  async function jumpToMessagesAroundSeq(workerId: string, agentId: string, seq: bigint, abortSignal?: AbortSignal): Promise<boolean> {
+  async function jumpToMessagesAroundSeq(
+    workerId: string,
+    agentId: string,
+    seq: bigint,
+    abortSignal?: AbortSignal,
+    exactMessageId?: string,
+  ): Promise<boolean> {
     return runHistoryJump(agentId, 'fetchingNewer', async (signal, limit, survives) => {
       // Snapshot the recorded live tail before the swap: a message broadcast DURING the
       // fetch raises it past this, and hasMoreNewer/resetToEmptyIfStale must respect that.
@@ -1107,6 +1114,8 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
         before = olderResult
         after = newerResult
       }
+      if (exactMessageId !== undefined && !rows.some(row => row.seq === seq && row.id === exactMessageId))
+        return false
       batch(() => {
         deps.completeLatestAnchor(agentId)
         deps.setLandingRefillPages(agentId, atSequenceLimit ? 1 : 0)

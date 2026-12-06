@@ -61,19 +61,19 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 			return
 		}
 		sendProtoResponse(sender, svc.closeTerminalTabCommon(userID, tabID, action, dropWorktreeLink))
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		svc.closePayloadTab(caller, sender, tabID, tabType, action)
 	default:
-		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE or IMAGE")
+		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE or ARTIFACT")
 	}
 }
 
-// closePayloadTab is handleCloseTab's FILE and IMAGE case. file:read is the
-// scope because the payload row is tab bookkeeping.
+// closePayloadTab closes FILE, IMAGE, and ARTIFACT payloads. All three
+// require file:read. An artifact viewer also requires direct owner access
+// and agent:write.
 //
-// No existence guard runs: the close is idempotent. A tab already closed (or
-// one this caller never owned) drops through RevokeRow's ErrTabPayloadNotFound
-// branch and still clears any worktree link.
+// FILE and IMAGE close idempotently and clear any remaining worktree link.
+// ARTIFACT releases the viewer's reference without touching Git.
 func (svc *Service) closePayloadTab(caller channel.Caller, sender channel.ResponseWriter, tabID string, requested leapmuxv1.TabType, action leapmuxv1.WorktreeAction) {
 	if !requireCloseScopes(sender, caller, leapmuxv1.Scope_SCOPE_FILE_READ, action) {
 		return
@@ -89,14 +89,34 @@ func (svc *Service) closePayloadTab(caller channel.Caller, sender channel.Respon
 	// GetWorktreeForTab miss, so a requested REMOVE degrades to KEEP with
 	// nothing reported while the link outlives the payload row it described.
 	userID := caller.UserID.String()
+	unlock := svc.creations.lock(creationKey{owner: userID, tabID: tabID})
 	tabType, err := svc.TabPayloads.TabTypeOf(bgCtx(), userID, tabID)
 	if err != nil {
 		if !errors.Is(err, ErrTabPayloadNotFound) {
+			unlock()
 			sendInternalError(sender, err.Error())
 			return
 		}
 		tabType = requested
 	}
+	if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT || requested == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		defer unlock()
+		if tabType != requested || !canWriteArtifactViewer(caller) {
+			sendPermissionDenied(sender, "artifact viewer close requires its exact tab kind and direct owner access")
+			return
+		}
+		if action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED && action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP {
+			sendInvalidArgument(sender, "artifact viewer close does not remove a worktree")
+			return
+		}
+		if err := svc.revokeArtifactViewerLocked(bgCtx(), caller.UserID, tabID); err != nil {
+			sendInternalError(sender, "artifact viewer close failed")
+			return
+		}
+		sendProtoResponse(sender, &leapmuxv1.CloseTabResponse{})
+		return
+	}
+	unlock()
 	sendProtoResponse(sender, svc.closePayloadTabCommon(userID, tabID, tabType, action, dropWorktreeLink))
 }
 
@@ -855,6 +875,9 @@ func (svc *Service) closeTabForConvergence(
 		// A payload-backed tab owns no process, so this reduces to dropping its
 		// row.
 		svc.closePayloadTabCommon(userID, tabID, tabType, action, linkPolicy)
+	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		// Inventory and workspace cleanup provide no artifact close proof.
+		return
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 		slog.Warn("convergence close: unsupported tab type", "tab_id", tabID, "tab_type", tabType)
 	}

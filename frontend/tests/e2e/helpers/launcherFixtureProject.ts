@@ -204,7 +204,20 @@ export async function runCase(label, testInfo, page) {
       child.once('message', message => message === 'ready' ? accept() : reject(new Error('The owned fixture child did not become ready.')));
     });
   }
-  const entered = { label, nonce: state.nonce, runDir: state.runDir, port: state.port, processId: state.processId, workerProcessId: process.pid, ownedChildProcessId, browserUrl, parallelIndex: testInfo.parallelIndex, started: process.hrtime.bigint().toString() };
+  const entered = {
+    label,
+    nonce: state.nonce,
+    runDir: state.runDir,
+    port: state.port,
+    processId: state.processId,
+    workerProcessId: process.pid,
+    ownedChildProcessId,
+    browserUrl,
+    browserName: page?.context().browser()?.browserType().name(),
+    projectName: testInfo.project.name,
+    parallelIndex: testInfo.parallelIndex,
+    started: process.hrtime.bigint().toString(),
+  };
   writeRecord(join(records, 'entry-' + label + '.json'), entered);
   await waitForFile(join(records, 'release-' + label));
   const attachment = testInfo.outputPath('receipt.txt');
@@ -357,6 +370,7 @@ export function createLauncherFixtureProject(policy: FixturePolicy = {}): string
   writeFileSync(join(frontend, 'playwright.config.mjs'), String.raw`
 import { join } from 'node:path'
 import process from 'node:process'
+const engines = process.env.LEAPMUX_E2E_ARTIFACT_ENGINE?.split(',') ?? [];
 export default {
   testDir: './tests',
   testMatch: '**/*.spec.ts',
@@ -368,6 +382,12 @@ export default {
   use: ${policy.browserTrace
     ? `{ browserName: 'chromium', headless: true, trace: 'retain-on-failure' }`
     : '{}'},
+  ...(engines.length ? {
+    projects: [
+      { name: 'mock-chromium' },
+      ...engines.map(engine => ({ name: 'artifact-' + engine, use: { browserName: engine } })),
+    ],
+  } : {}),
   outputDir: join(process.env.LEAPMUX_E2E_OUTPUT_FILE_DIR ?? process.cwd(), 'test-results'),
 };
 `)

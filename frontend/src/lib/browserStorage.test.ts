@@ -509,11 +509,14 @@ describe('browserStorage', () => {
       }
     })
 
-    // Device scope is the exception, and it is meant to stay two keys wide.
-    // A third one arriving silently is the way this erodes.
-    it('scopes everything to the account except the two relay marks', () => {
-      const device = every.filter(([, spec]) => spec.scope === 'device').map(([name]) => name)
-      expect(device.sort()).toEqual(['channel-relay-seq', 'user-events-relay-seq'])
+    // The continuation must survive sign-in in the same browser tab.
+    it('uses device scope only for the two relay marks and the artifact continuation', () => {
+      const deviceKeys = (table: typeof LOCAL_KEY_SPECS | typeof SESSION_KEY_SPECS) => Object.entries(table)
+        .filter(([, spec]) => spec.scope === 'device')
+        .map(([name]) => name)
+        .sort()
+      expect(deviceKeys(LOCAL_KEY_SPECS)).toEqual(['channel-relay-seq', 'user-events-relay-seq'])
+      expect(deviceKeys(SESSION_KEY_SPECS)).toEqual(['artifact-continuation'])
     })
   })
 

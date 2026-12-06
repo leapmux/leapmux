@@ -147,10 +147,11 @@ type spawnCommon struct {
 	// TabID is the tab the spawn ADVERTISES as ambient, which every
 	// `leapmux control` command resolves through the hub's LocateTab. Empty
 	// when there is no such tab; EnvVars then omits LEAPMUX_CONTROL_TAB_ID.
-	TabID         string
-	TabType       leapmuxv1.TabType
-	WorkingDir    string
-	AgentProvider string
+	TabID           string
+	TabType         leapmuxv1.TabType
+	ControlLaunchID string
+	WorkingDir      string
+	AgentProvider   string
 }
 
 func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func(), error) {
@@ -184,12 +185,13 @@ func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func()
 	socketURL := SocketURL(f.SocketDir, sc.WorkerID, socketKind, sc.SocketID)
 	token := MintToken()
 	tokenInfo := TokenInfo{
-		UserID:        sc.UserID,
-		WorkerID:      sc.WorkerID,
-		TabID:         sc.TabID,
-		TabType:       sc.TabType,
-		WorkingDir:    sc.WorkingDir,
-		AgentProvider: sc.AgentProvider,
+		UserID:          sc.UserID,
+		WorkerID:        sc.WorkerID,
+		TabID:           sc.TabID,
+		TabType:         sc.TabType,
+		ControlLaunchID: sc.ControlLaunchID,
+		WorkingDir:      sc.WorkingDir,
+		AgentProvider:   sc.AgentProvider,
 	}
 	// Derived from the socket KIND rather than carried as another spawnCommon
 	// field, because SocketID already IS the spawned entity's own id -- so for
@@ -226,13 +228,14 @@ func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func()
 // AgentSpawning satisfies service.ControlIPCFactory.
 func (f *Factory) AgentSpawning(info service.AgentSpawnInfo) ([]string, func(), error) {
 	return f.spawn(SocketKindAgent, spawnCommon{
-		UserID:        info.UserID,
-		WorkerID:      info.WorkerID,
-		SocketID:      info.TabID,
-		TabID:         info.TabID,
-		TabType:       leapmuxv1.TabType_TAB_TYPE_AGENT,
-		WorkingDir:    info.WorkingDir,
-		AgentProvider: info.AgentProvider,
+		UserID:          info.UserID,
+		WorkerID:        info.WorkerID,
+		SocketID:        info.TabID,
+		TabID:           info.TabID,
+		TabType:         leapmuxv1.TabType_TAB_TYPE_AGENT,
+		ControlLaunchID: info.ControlLaunchID,
+		WorkingDir:      info.WorkingDir,
+		AgentProvider:   info.AgentProvider,
 	})
 }
 

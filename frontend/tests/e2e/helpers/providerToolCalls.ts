@@ -3873,6 +3873,17 @@ export function cursorGenerateImageToolCall(id: string, description: string, fil
   }
 }
 
+export function kiloChartToolCall(id: string, title: string, spec: Record<string, unknown>): MockModelToolCall {
+  return {
+    id,
+    name: 'chart',
+    arguments: {
+      title,
+      spec: JSON.stringify(spec),
+    },
+  }
+}
+
 /** Script Cursor's native create-plan query and its approval control. */
 export function cursorCreatePlanToolCall(id: string, name: string, overview: string, plan: string): MockModelToolCall {
   return {

@@ -58,3 +58,6 @@ WHERE w.deleted_at IS NULL
   AND w.id >= sqlc.arg(id_lo)::text
   AND w.id < sqlc.arg(id_hi)::text
 ORDER BY w.id ASC;
+
+-- name: LockWorkspaceForArtifactViewer :one
+SELECT * FROM workspaces WHERE id = $1 FOR UPDATE;

@@ -1,4 +1,5 @@
-import type { ReadFileResponse } from '~/generated/proto/leapmux/v1/file_pb'
+import type { ReadFileRequest, ReadFileResponse } from '~/generated/proto/leapmux/v1/file_pb'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { workerFile } from '~/api/workerRpc'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 
@@ -33,7 +34,7 @@ const PAGE_CONCURRENCY = 4
  */
 async function requestFileStart(
   workerId: string,
-  request: { path: string, limit: bigint, metaOnlyIfTruncated?: boolean },
+  request: Pick<ReadFileRequest, 'path' | 'limit'> & Partial<Pick<ReadFileRequest, 'metaOnlyIfTruncated' | 'includePreviewDigest'>>,
   signal: AbortSignal | undefined,
 ): Promise<ReadFileResponse> {
   signal?.throwIfAborted()
@@ -75,15 +76,19 @@ export async function readWorkerFile(options: {
   workerId: string
   path: string
   maxBytes: number
+  verifyPreview?: boolean
   signal?: AbortSignal
 }): Promise<ReadFileResponse> {
-  const { workerId, path, maxBytes, signal } = options
+  const { workerId, path, maxBytes, verifyPreview, signal } = options
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0)
     throw new Error('The file preview limit is invalid')
   const response = await requestFileStart(workerId, {
     path,
     limit: BigInt(maxBytes),
     metaOnlyIfTruncated: true,
+    ...(verifyPreview
+      ? { includePreviewDigest: true }
+      : {}),
   }, signal)
   if (response.totalSize > BigInt(maxBytes)) {
     return {
@@ -91,8 +96,14 @@ export async function readWorkerFile(options: {
       content: new Uint8Array(),
     }
   }
-  if (BigInt(response.content.length) === response.totalSize)
+  const validateContent = (content: Uint8Array) => {
+    if (verifyPreview && (response.previewSha256.length !== 32 || !sha256(content).every((byte, index) => byte === response.previewSha256[index])))
+      throw new Error('The file changed while it was read')
+  }
+  if (BigInt(response.content.length) === response.totalSize) {
+    validateContent(response.content)
     return response
+  }
 
   const complete = new Uint8Array(Number(response.totalSize))
   complete.set(response.content)
@@ -176,5 +187,6 @@ export async function readWorkerFile(options: {
   // line makes the guarantee hold whatever the scheduling, which is cheaper than
   // proving that no future caller creates the window.
   signal?.throwIfAborted()
+  validateContent(complete)
   return { ...response, content: complete }
 }

@@ -163,6 +163,7 @@ export async function saveBytesFile(
   bytes: Uint8Array,
   filename: string,
   mimeType: string,
+  destination: 'downloads' | 'dialog' = 'downloads',
 ): Promise<string | null> {
   if (!isTauriApp()) {
     triggerBlobDownload(new Blob([
@@ -170,7 +171,11 @@ export async function saveBytesFile(
     ], { type: mimeType }), filename)
     return null
   }
-  const handle = await platformBridge.fileSaveOpen(filename)
+  const handle = destination === 'dialog'
+    ? await platformBridge.fileSaveOpenDialog(filename)
+    : await platformBridge.fileSaveOpen(filename)
+  if (handle === null)
+    return null
   try {
     await platformBridge.fileSaveWrite(handle.id, ownedBytes(bytes))
     await platformBridge.fileSaveCommit(handle.id)

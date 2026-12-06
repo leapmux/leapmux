@@ -1,12 +1,42 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
+import { renderPlainOrSource } from './markdownProcessor'
 import {
   extractSelectionExcerpt,
+  formatArtifactQuote,
   formatChatQuote,
   formatFileMention,
   formatSelectionExcerpt,
   nodeToMarkdown,
 } from './quoteUtils'
+
+describe('formatArtifactQuote', () => {
+  it('escapes context and preserves multiline quote structure', () => {
+    expect(formatArtifactQuote([
+      { markdown: 'Runner one\n\nRunner two' },
+    ], {
+      title: 'CI [queue]',
+      revision: '2',
+      element: 'row *12*',
+    })).toBe('At CI \\[queue\\] v2, row \\*12\\*:\n\n> Runner one\n> \n> Runner two\n\n')
+  })
+
+  it('keeps character references in titles and labels literal in the draft', () => {
+    const markdown = formatArtifactQuote([
+      { markdown: 'Selected job' },
+    ], {
+      title: 'Build &amp; tests',
+      revision: '1',
+      element: 'row &lt;done&gt;',
+    })
+    const result = renderPlainOrSource(markdown)
+    expect(result.parsed).toBe(true)
+    if (result.document.kind !== 'html')
+      throw new Error('Expected plain Markdown HTML')
+    expect(html(result.document.html).querySelector('p')?.textContent)
+      .toBe('At Build &amp; tests v1, row &lt;done&gt;:')
+  })
+})
 
 /** Helper: parse an HTML string into a DocumentFragment for nodeToMarkdown tests. */
 function html(str: string): DocumentFragment {

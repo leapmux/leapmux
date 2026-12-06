@@ -1,14 +1,18 @@
 package service
 
 import (
+	"context"
 	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -198,6 +202,12 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 				{Id: "ssh-1", Config: &leapmuxv1.SshHostConfig{Target: "devbox"}},
 			}},
 		}},
+		"artifact_revisions_changed": {Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionsChanged{
+			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactId: "artifact-1"},
+		}},
+		"artifact_revision_subscription_ready": {Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady{
+			ArtifactRevisionSubscriptionReady: &leapmuxv1.ArtifactRevisionSubscriptionReady{},
+		}},
 	}
 	owner := userid.MustNew("u1")
 	callers := map[string]channel.Caller{
@@ -216,6 +226,7 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 			require.NotNil(t, set, "the fixture of %s states no kind", kind.Name())
 			require.Equal(t, kind.Name(), set.Name(), "the fixture of %s states another kind", kind.Name())
 			for name, caller := range callers {
+				caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
 				assert.Truef(t, privateEventVisible(caller, evt), "a caller with %s must see the %s kind", name, kind.Name())
 			}
 		})
@@ -283,4 +294,170 @@ func mustScopes(tokens string) authscope.ScopeSet {
 		panic(err)
 	}
 	return set
+}
+
+func TestArtifactPrivateEventsFilterBeforeOverflow(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	bus := NewPrivateEventsBus()
+	bus.bufSize = 1
+	t.Cleanup(bus.Stop)
+	owner := userid.MustNew("artifact-owner")
+	direct := channel.NewCaller(owner, mustScopes("file:read agent:read"))
+	direct.ChannelLifetime = channel.NewChannelLifetime(ctx)
+	fileOnly := channel.NewCaller(owner, mustScopes("file:read"))
+	fileOnly.ChannelLifetime = direct.ChannelLifetime
+	delegated := direct
+	delegated.RelayWorkerID = "other-worker"
+	releaseSnapshot := make(chan struct{})
+	type subscription struct {
+		ready  chan struct{}
+		events chan *leapmuxv1.WorkerPrivateEvent
+		done   chan error
+	}
+	start := func(caller channel.Caller) subscription {
+		sub := subscription{
+			ready: make(chan struct{}), events: make(chan *leapmuxv1.WorkerPrivateEvent, 4), done: make(chan error, 1),
+		}
+		go func() {
+			sub.done <- bus.SnapshotAndSubscribe(ctx, owner,
+				func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
+				func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+					close(sub.ready)
+					select {
+					case <-releaseSnapshot:
+					case <-ctx.Done():
+					}
+					return nil
+				},
+				func(evt *leapmuxv1.WorkerPrivateEvent) error {
+					sub.events <- evt
+					return nil
+				})
+		}()
+		select {
+		case <-sub.ready:
+		case <-ctx.Done():
+			t.Fatal("subscriber did not reach its snapshot")
+		}
+		return sub
+	}
+	receive := func(sub subscription) *leapmuxv1.WorkerPrivateEvent {
+		t.Helper()
+		select {
+		case event := <-sub.events:
+			return event
+		case err := <-sub.done:
+			t.Fatalf("subscriber ended before reading the event: %v", err)
+		case <-ctx.Done():
+			t.Fatal("subscriber did not deliver the event")
+		}
+		return nil
+	}
+	authorized, readFiles, relayed := start(direct), start(fileOnly), start(delegated)
+	bus.PublishTabPayloadRevoked(owner, "file-tab", leapmuxv1.TabType_TAB_TYPE_FILE)
+	bus.PublishArtifactRevisionsChanged(owner, "private-family")
+	close(releaseSnapshot)
+	select {
+	case err := <-authorized.done:
+		require.ErrorIs(t, err, errPrivateEventOverflow)
+	case <-ctx.Done():
+		t.Fatal("authorized subscriber did not report overflow")
+	}
+	for _, sub := range []subscription{readFiles, relayed} {
+		require.Equal(t, "file-tab", receive(sub).GetTabPayloadRevoked().GetTabId())
+	}
+
+	// The new authorized subscription catches up after the typed overflow.
+	reconnected := start(direct)
+	bus.PublishTabPayloadRevoked(owner, "viewer", leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+	artifact := receive(reconnected).GetTabPayloadRevoked()
+	require.Equal(t, "viewer", artifact.GetTabId())
+	require.Equal(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, artifact.GetTabType())
+	bus.PublishTabPayloadRevoked(owner, "image-tab", leapmuxv1.TabType_TAB_TYPE_IMAGE)
+	require.Equal(t, "image-tab", receive(reconnected).GetTabPayloadRevoked().GetTabId())
+	require.Equal(t, "image-tab", receive(relayed).GetTabPayloadRevoked().GetTabId())
+	require.Equal(t, "image-tab", receive(readFiles).GetTabPayloadRevoked().GetTabId())
+	bus.PublishTabPayloadRevoked(owner, "next-file", leapmuxv1.TabType_TAB_TYPE_FILE)
+	require.Equal(t, "next-file", receive(readFiles).GetTabPayloadRevoked().GetTabId())
+}
+
+func TestArtifactPrivateStreamSendsReadyAfterRegistrationAndRetriesOverflow(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	svc.PrivateEvents.bufSize = 1
+	address := publishViewerFixture(t, svc)
+	owner := artifactTestCaller(t, svc)
+	var created leapmuxv1.RegisterTabPayloadResponse
+	callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+		artifactViewerCreation(creationIntent("stream-viewer"), address), &created)
+
+	ctx := testutil.DeadlineContext(t)
+	const method = leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure
+	start := func(ctx context.Context, onStream func(*leapmuxv1.InnerStreamMessage)) (*testResponseWriter, <-chan struct{}) {
+		written := newTestWriter()
+		writer := &syncBroadcastInspectWriter{testResponseWriter: written, onStream: onStream}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			dispatcher.DispatchWith(ctx, owner, &leapmuxv1.InnerRpcRequest{Method: method}, writer)
+		}()
+		return written, done
+	}
+	ready, release := make(chan struct{}), make(chan struct{})
+	written, done := start(ctx, func(frame *leapmuxv1.InnerStreamMessage) {
+		var event leapmuxv1.WorkerPrivateEvent
+		if !frame.GetEnd() && proto.Unmarshal(frame.GetPayload(), &event) == nil && event.GetArtifactRevisionSubscriptionReady() != nil {
+			close(ready)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+	})
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("the direct owner did not receive the readiness event")
+	}
+	require.True(t, svc.PrivateEvents.HasSubscribers(owner.UserID))
+	svc.PrivateEvents.PublishTabPayloadRevoked(owner.UserID, "other-file", leapmuxv1.TabType_TAB_TYPE_FILE)
+	svc.PrivateEvents.PublishArtifactRevisionsChanged(owner.UserID, address.GetRef().GetArtifactId())
+	close(release)
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("overflow did not end the stream")
+	}
+	frames := written.streamsSnapshot()
+	require.NotEmpty(t, frames)
+	require.True(t, frames[len(frames)-1].GetEnd())
+	require.EqualValues(t, codes.Unavailable, frames[len(frames)-1].GetError().GetCode())
+
+	reconnectCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	reconnected := make(chan struct{})
+	written, done = start(reconnectCtx, func(frame *leapmuxv1.InnerStreamMessage) {
+		var event leapmuxv1.WorkerPrivateEvent
+		if !frame.GetEnd() && proto.Unmarshal(frame.GetPayload(), &event) == nil && event.GetArtifactRevisionSubscriptionReady() != nil {
+			close(reconnected)
+			cancel()
+		}
+	})
+	select {
+	case <-reconnected:
+	case <-ctx.Done():
+		t.Fatal("the replacement stream did not receive readiness")
+	}
+	<-done
+	var bootstrapped []string
+	for _, frame := range written.streamsSnapshot() {
+		var event leapmuxv1.WorkerPrivateEvent
+		require.NoError(t, proto.Unmarshal(frame.GetPayload(), &event))
+		if registered := event.GetTabPayloadRegistered(); registered != nil {
+			bootstrapped = append(bootstrapped, registered.GetTabId())
+			require.Equal(t, address.GetRef().GetRevisionId(), registered.GetPayload().GetArtifact().GetRef().GetRevisionId())
+		}
+	}
+	require.Equal(t, []string{"stream-viewer"}, bootstrapped)
 }

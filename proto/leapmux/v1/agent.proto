@@ -1032,6 +1032,7 @@ message AgentChatMessage {
   // status rows leave it unset. For MESSAGE_SOURCE_USER rows, the Worker reads
   // text from LeapMux's own neutral envelope.
   optional string reply_text = 23;
+  bytes artifact_discovery_fingerprint = 24;
 }
 
 // AgentStatusChange notifies of agent status transitions. AgentEvent.agent_id

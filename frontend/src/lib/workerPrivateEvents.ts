@@ -72,7 +72,8 @@ interface OpenStreamOpts {
    * reclaims that private metadata here. Canonical live tabs keep their metadata
    * until projection retirement, including tabs reassigned to another Worker.
    */
-  onTabPayloadRevoked?: (evt: { tabId: string }) => void
+  onTabPayloadRevoked?: (evt: { tabId: string, tabType: TabType }) => void
+  onArtifactHistoryChanged?: (artifactId?: string) => void
   /**
    * The Control CLI asked this account's frontends to show or hide one working
    * DIRECTORY's quake panel on this worker.
@@ -206,7 +207,17 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts): () => void {
                 }
                 case 'tabPayloadRevoked': {
                   const r = evt.event.value
-                  opts.onTabPayloadRevoked?.({ tabId: r.tabId })
+                  opts.onTabPayloadRevoked?.({ tabId: r.tabId, tabType: r.tabType })
+                  break
+                }
+                case 'artifactRevisionsChanged': {
+                  const artifactId = evt.event.value.artifactId
+                  if (artifactId)
+                    opts.onArtifactHistoryChanged?.(artifactId)
+                  break
+                }
+                case 'artifactRevisionSubscriptionReady': {
+                  opts.onArtifactHistoryChanged?.()
                   break
                 }
                 case 'quakePanelCommand': {

@@ -25,7 +25,7 @@ import { ChannelError } from '~/lib/channelError'
 import { cmpStr, hlcIsZero } from '~/lib/crdt'
 import { generateId } from '~/lib/crdt/ops'
 import { basename } from '~/lib/paths'
-import { tabPayloadView } from '~/lib/tabPayload'
+import { tabPayloadTypeForView, tabPayloadView } from '~/lib/tabPayload'
 import { parseTabKey, planOptimisticRepoGit, protoToAgentTabFields, tabKey, withoutLiveStatusFields } from '~/stores/tab.helpers'
 import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
 
@@ -57,6 +57,7 @@ export interface PayloadTabCreation extends TabCreationOrigin {
   request: Omit<MessageInitShape<typeof RegisterTabPayloadRequestSchema>, 'creation' | '$typeName'>
   fileOpenSource?: FileOpenSource
   presentation?: MessageInitShape<typeof TabPresentationSchema>
+  tileId?: string
 }
 
 export interface WorkspaceTabCreation extends Omit<AgentTabCreation, 'workspaceId'> {
@@ -236,13 +237,19 @@ export function useTabCreation(options: UseTabCreationOptions) {
     return before !== undefined && (before.storedKey === current.storedKey || (current.storedKey === before.effectiveKey && current.effectiveKey === before.effectiveKey))
   }
 
+  function effectiveFocusedTile(workspaceId: string): string | null {
+    // Recording focus on the visible default tile must not cancel an open
+    // that started before the browser stored that tile's focus.
+    return options.layoutStore.focusedTileIdFor(workspaceId) ?? options.layoutStore.firstLeafIdFor(workspaceId)
+  }
+
   function captureFrame(origin: Pick<TabCreationOrigin, 'viewIdentity'>): CreationFrame | undefined {
     syncAccount()
     if (disposed || !account)
       return undefined
     const activeWorkspace = options.activeWorkspaceId()
     const focusedTile = activeWorkspace
-      ? options.layoutStore.focusedTileIdFor(activeWorkspace)
+      ? effectiveFocusedTile(activeWorkspace)
       : null
     const source = focusedTile
       ? options.selection.activeTabForTile(focusedTile)
@@ -279,13 +286,13 @@ export function useTabCreation(options: UseTabCreationOptions) {
     }
   }
 
-  function capturePlacement(workspaceId: string): TabPlacement {
+  function capturePlacement(workspaceId: string, sourceTileId?: string): TabPlacement {
     const currentAccount = options.userId()
     if (!currentAccount || options.state()?.userId !== currentAccount)
       throw new Error('The workspace is not ready for a new tab yet.')
-    const tileId = workspaceId === options.activeWorkspaceId()
+    const tileId = sourceTileId ?? (workspaceId === options.activeWorkspaceId()
       ? options.layoutStore.placementTileId()
-      : options.layoutStore.focusedLeafIdFor(workspaceId) ?? options.layoutStore.firstLeafIdFor(workspaceId)
+      : options.layoutStore.focusedLeafIdFor(workspaceId) ?? options.layoutStore.firstLeafIdFor(workspaceId))
     if (!tileId)
       throw new Error('The workspace is not ready for a new tab yet.')
     const selected = options.selection.activeKeyForTile(tileId)
@@ -334,10 +341,10 @@ export function useTabCreation(options: UseTabCreationOptions) {
       ? attempt.creation.placement.destination.value
       : undefined
     return options.activeWorkspaceId() === frame.activeWorkspace
-      && (!frame.activeWorkspace || options.layoutStore.focusedTileIdFor(frame.activeWorkspace) === frame.focusedTile)
+      && (!frame.activeWorkspace || effectiveFocusedTile(frame.activeWorkspace) === frame.focusedTile)
       && (!frame.activeWorkspace || selectionUnchanged(frame.selectedWorkspaceTab, workspaceSelection(frame.activeWorkspace)))
       && (!frame.focusedTile || selectionUnchanged(frame.selectedFocusedTab, tileSelection(frame.focusedTile)))
-      && options.layoutStore.focusedTileIdFor(workspaceId) === observer.destinationFocus
+      && effectiveFocusedTile(workspaceId) === observer.destinationFocus
       && selectionUnchanged(observer.selectedDestinationTab, workspaceSelection(workspaceId))
       && (!tileId || selectionUnchanged(observer.selectedPlacementTab, tileSelection(tileId)))
   }
@@ -493,7 +500,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         onError: origin.onError,
         frame,
         resolve,
-        destinationFocus: options.layoutStore.focusedTileIdFor(origin.workspaceId),
+        destinationFocus: effectiveFocusedTile(origin.workspaceId),
         selectedDestinationTab: workspaceSelection(origin.workspaceId),
         selectedPlacementTab: tileId
           ? tileSelection(tileId)
@@ -818,9 +825,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       const payload = tabPayloadView(request.payload)
       if (!payload)
         throw new Error('The tab payload is invalid.')
-      const type = payload.kind === 'file'
-        ? TabType.FILE
-        : TabType.IMAGE
+      const type = tabPayloadTypeForView(payload)
       const fileOpenSource = input.fileOpenSource
       const presentation = input.presentation
         ? create(TabPresentationSchema, input.presentation)
@@ -838,19 +843,23 @@ export function useTabCreation(options: UseTabCreationOptions) {
         origin: input,
         frame,
         presentation,
-        placement: () => capturePlacement(input.workspaceId),
+        placement: () => capturePlacement(input.workspaceId, input.tileId),
         prepare: (prepared) => {
           request.creation = prepared.creation
-          options.metadata.patch(prepared.creation.tabId, {
-            ...tabPayloadMetadata(payload),
-            ...(payload.kind === 'file'
-              ? { title: basename(payload.filePath) || payload.filePath }
-              : {}),
-            ...(fileOpenSource === undefined
-              ? {}
-              : { fileOpenSource }),
-          })
-          seedGit(prepared, request.payload?.workingDir ?? '', true)
+          // Artifact requests carry the caller's source. The Worker's payload
+          // supplies the saved tab's own source for reading the revision.
+          if (payload.kind !== 'artifact') {
+            options.metadata.patch(prepared.creation.tabId, {
+              ...tabPayloadMetadata(payload),
+              ...(payload.kind === 'file'
+                ? { title: basename(payload.filePath) || payload.filePath }
+                : {}),
+              ...(fileOpenSource === undefined
+                ? {}
+                : { fileOpenSource }),
+            })
+            seedGit(prepared, request.payload?.workingDir ?? '', true)
+          }
           return async () => {
             const response = await workerPrivate.registerTabPayload(prepared.operation.workerId, request, { signal: prepared.signal })
             return validatePublication(prepared, response.publication)

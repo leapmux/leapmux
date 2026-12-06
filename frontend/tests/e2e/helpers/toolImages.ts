@@ -179,7 +179,10 @@ async function expectDecodedImage(image: Locator): Promise<void> {
 
 /** The visible picture inside one selected result bubble. */
 export function imageInBubble(bubble: Locator): Locator {
-  return bubble.locator('button[aria-label="Open image"]:visible img:visible').first()
+  return bubble.locator([
+    'button[aria-label="Open image"]:visible img:visible',
+    '[data-artifact-revision] img:visible',
+  ].join(', ')).first()
 }
 
 /** Decode the picture inside one selected result bubble. */

@@ -33,29 +33,31 @@ func (s *userRecentBatchIDStore) Get(ctx context.Context, userID userid.UserID, 
 		return nil, mapErr(err)
 	}
 	return &store.UserRecentBatchIDRow{
-		UserID:              row.UserID,
-		BatchID:             row.BatchID,
-		BodyHash:            row.BodyHash,
-		PrincipalID:         row.PrincipalID,
-		CanonicalPhysicalMs: row.CanonicalPhysicalMs,
-		CanonicalLogical:    row.CanonicalLogical,
-		OpCount:             int64(row.OpCount),
-		Epoch:               row.Epoch,
-		ExpiresAt:           row.ExpiresAt.Time,
+		UserID:                   row.UserID,
+		BatchID:                  row.BatchID,
+		BodyHash:                 row.BodyHash,
+		PrincipalID:              row.PrincipalID,
+		CanonicalPhysicalMs:      row.CanonicalPhysicalMs,
+		CanonicalLogical:         row.CanonicalLogical,
+		OpCount:                  int64(row.OpCount),
+		Epoch:                    row.Epoch,
+		ClosedArtifactPlacements: row.ClosedArtifactPlacements,
+		ExpiresAt:                row.ExpiresAt.Time,
 	}, nil
 }
 
 func (s *userRecentBatchIDStore) Insert(ctx context.Context, p store.InsertUserRecentBatchIDParams) error {
 	return mapErr(s.conn.q.InsertRecentBatchID(ctx, gendb.InsertRecentBatchIDParams{
-		UserID:              p.UserID.String(),
-		BatchID:             p.BatchID,
-		BodyHash:            p.BodyHash,
-		PrincipalID:         p.PrincipalID,
-		CanonicalPhysicalMs: p.CanonicalPhysicalMs,
-		CanonicalLogical:    p.CanonicalLogical,
-		OpCount:             int32(p.OpCount),
-		Epoch:               p.Epoch,
-		ExpiresAt:           pgtime.New(p.ExpiresAt),
+		UserID:                   p.UserID.String(),
+		BatchID:                  p.BatchID,
+		BodyHash:                 p.BodyHash,
+		PrincipalID:              p.PrincipalID,
+		CanonicalPhysicalMs:      p.CanonicalPhysicalMs,
+		CanonicalLogical:         p.CanonicalLogical,
+		OpCount:                  int32(p.OpCount),
+		Epoch:                    p.Epoch,
+		ClosedArtifactPlacements: p.ClosedArtifactPlacements,
+		ExpiresAt:                pgtime.New(p.ExpiresAt),
 	}))
 }
 

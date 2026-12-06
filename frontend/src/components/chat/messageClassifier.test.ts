@@ -65,6 +65,7 @@ describe('turn-end rows without a native frame', () => {
  * which is what forces the whole-domain sweeps below to stay whole.
  */
 const ALL_MESSAGE_KINDS = Object.keys({
+  artifact_publication: true,
   assistant_text: true,
   assistant_thinking: true,
   assistant_plan: true,

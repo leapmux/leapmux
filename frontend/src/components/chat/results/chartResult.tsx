@@ -1,7 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { ChartResult, ChartSeries, ChartShape } from '../model/chartResult'
 import { createMemo, For, Show } from 'solid-js'
-import { CHART_MAX_POINTS, CHART_MAX_SERIES, chartHasData, chartSeriesName, seriesPoints, seriesValues } from '../model/chartResult'
+import { CHART_MAX_POINTS, CHART_MAX_SERIES, chartHasData, chartSeriesId, chartSeriesName, seriesPoints, seriesValues } from '../model/chartResult'
 import {
   chartAxisLabel,
   chartAxisLine,
@@ -15,6 +15,8 @@ import {
   chartNotice,
   chartSeriesLine,
   chartTable,
+  linkedChart,
+  selectedChartCategory,
   SERIES_COLORS,
 } from './chartResult.css'
 
@@ -30,13 +32,18 @@ const PAD = {
 }
 const PLOT = { w: WIDTH - PAD.left - PAD.right, h: HEIGHT - PAD.top - PAD.bottom }
 
-function valueBlock(source: ChartResult): string[][] {
-  const columns = source.series
-    .map((series, index) => ({ series, index }))
-    .filter(column => column.series.values !== undefined)
+function valueColumns(source: ChartResult) {
+  return source.series.flatMap((series, index) => series.values === undefined
+    ? []
+    : [
+        { series, index, values: series.values },
+      ])
+}
+
+function valueBlock(source: ChartResult, columns = valueColumns(source)): string[][] {
   if (columns.length === 0)
     return []
-  const rows = Math.max(source.labels.length, ...columns.map(column => seriesValues(column.series).length), 0)
+  const rows = Math.max(source.labels.length, ...columns.map(column => column.values.length), 0)
   return [
     [
       '',
@@ -44,43 +51,47 @@ function valueBlock(source: ChartResult): string[][] {
     ],
     ...Array.from({ length: rows }, (_, row) => [
       source.labels[row] ?? `#${row + 1}`,
-      ...columns.map((column) => {
-        const value = seriesValues(column.series)[row]
-        return value === undefined
-          ? ''
-          : String(value)
-      }),
+      ...columns.map(column => column.values[row] === undefined
+        ? ''
+        : String(column.values[row])),
     ]),
   ]
 }
 
+function pointRows(source: ChartResult) {
+  const points = source.series.flatMap((series, index) =>
+    seriesPoints(series).map(point => ({ series, index, point })))
+  const hasRadius = points.some(row => row.point.r !== undefined)
+  return {
+    columns: hasRadius
+      ? ['x', 'y', 'r']
+      : ['x', 'y'],
+    rows: points.map(({ series, index, point }) => ({
+      id: chartSeriesId(series, index),
+      label: chartSeriesName(series, index),
+      values: [
+        String(point.x),
+        String(point.y),
+        ...(hasRadius
+          ? [
+              point.r === undefined
+                ? ''
+                : String(point.r),
+            ]
+          : []),
+      ],
+    })),
+  }
+}
+
 function pointBlock(source: ChartResult): string[][] {
-  const plotted = source.series.filter(series => seriesPoints(series).length > 0)
-  if (plotted.length === 0)
-    return []
-  const hasRadius = plotted.some(series => seriesPoints(series).some(point => point.r !== undefined))
-  return [
-    [
-      '',
-      'x',
-      'y',
-      ...(hasRadius
-        ? ['r']
-        : []),
-    ],
-    ...source.series.flatMap((series, index) => seriesPoints(series).map(point => [
-      chartSeriesName(series, index),
-      String(point.x),
-      String(point.y),
-      ...(hasRadius
-        ? [
-            point.r === undefined
-              ? ''
-              : String(point.r),
-          ]
-        : []),
-    ])),
-  ]
+  const { columns, rows } = pointRows(source)
+  return rows.length === 0
+    ? []
+    : [
+        ['', ...columns],
+        ...rows.map(row => [row.label, ...row.values]),
+      ]
 }
 
 export function chartCopyableText(source: ChartResult): string {
@@ -188,9 +199,7 @@ function pointRange(source: ChartResult): { min: number, max: number } {
   // empty case. A chart with no coordinates still needs a width to divide by.
   if (min > max)
     return { min: 0, max: 1 }
-  return max === min
-    ? { min, max: max + 1 }
-    : { min, max }
+  return { min, max }
 }
 
 /**
@@ -240,7 +249,7 @@ function ChartLegend(props: { source: ChartResult }): JSX.Element {
         <For each={props.source.series}>
           {(series, index) => (
             <Show when={series.label}>
-              <span class={chartLegendEntry}>
+              <span class={chartLegendEntry} data-artifact-element={series.label} data-artifact-element-id={chartSeriesId(series, index())}>
                 <span
                   class={chartLegendSwatch}
                   style={{
@@ -257,13 +266,18 @@ function ChartLegend(props: { source: ChartResult }): JSX.Element {
   )
 }
 
+interface ChartCategorySelection {
+  selectedIndex: number | undefined
+  select: (index: number) => void
+}
+
 /**
  * A bar, line, area, scatter or bubble chart.
  *
  * One plane serves all five, because they differ only in what they put at each
  * coordinate: a rectangle, a vertex, a filled polygon or a dot.
  */
-function CartesianChart(props: { source: ChartResult }): JSX.Element {
+function CartesianChart(props: { source: ChartResult, selection?: ChartCategorySelection | undefined }): JSX.Element {
   // MEMOS, not plain functions. Every mark reads several of these, and a `<rect>`
   // read `valueRange` six times, `categories` three times and `barSeries` four times
   // -- each one a full walk of the chart. The cost was the point count times the
@@ -284,7 +298,10 @@ function CartesianChart(props: { source: ChartResult }): JSX.Element {
   const centre = (index: number) => PAD.left + (PLOT.w / categories()) * (index + 0.5)
   const px = (value: number) => {
     const { min, max } = xRange()
-    return PAD.left + ((value - min) / (max - min)) * PLOT.w
+    const fraction = min === max
+      ? 0.5
+      : (value - min) / (max - min)
+    return PAD.left + fraction * PLOT.w
   }
   const barSeries = createMemo(() => props.source.series.filter(series => shapeOf(props.source, series) === 'bar'))
   // The position each bar series holds inside that group, by identity. A rectangle
@@ -293,9 +310,80 @@ function CartesianChart(props: { source: ChartResult }): JSX.Element {
   const barWidth = createMemo(() => (PLOT.w / categories()) * 0.7 / Math.max(barSeries().length, 1))
   // How many category names the axis draws, thinned so they never overlap.
   const labelStep = createMemo(() => Math.ceil(props.source.labels.length / 8) || 1)
+  const categoryWidth = () => PLOT.w / categories()
+  const selected = () => props.selection?.selectedIndex
+  const accessibleTitle = () => {
+    const title = props.source.title || 'Chart'
+    if (!props.selection)
+      return title
+    const index = selected()
+    return index === undefined
+      ? `${title}. Use the arrow keys to select a data row.`
+      : `${title}. Selected ${props.source.labels[index] ?? `row ${index + 1}`}.`
+  }
+  function selectFromPointer(event: MouseEvent & { currentTarget: SVGSVGElement }) {
+    const selection = props.selection
+    const chart = event.currentTarget
+    const transform = chart.getScreenCTM()
+    if (selection === undefined || transform === null)
+      return
+    const point = chart.createSVGPoint()
+    point.x = event.clientX
+    point.y = event.clientY
+    const local = point.matrixTransform(transform.inverse())
+    const index = Math.floor((local.x - PAD.left) / categoryWidth())
+    if (index >= 0 && index < categories() && local.y >= PAD.top && local.y <= PAD.top + PLOT.h)
+      selection.select(index)
+  }
+  function selectFromKeyboard(event: KeyboardEvent) {
+    const selection = props.selection
+    if (selection === undefined)
+      return
+    const current = selection.selectedIndex
+    const last = categories() - 1
+    let next: number
+    switch (event.key) {
+      case 'Home':
+        next = 0
+        break
+      case 'End':
+        next = last
+        break
+      case 'ArrowLeft':
+        next = Math.max(0, (current ?? 0) - 1)
+        break
+      case 'ArrowRight':
+        next = Math.min(last, (current ?? -1) + 1)
+        break
+      case 'Enter':
+      case ' ':
+        next = current ?? 0
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    selection.select(next)
+  }
 
   return (
-    <svg class={chartCanvas} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={props.source.title || 'Chart'}>
+    <svg
+      class={chartCanvas}
+      classList={{ [linkedChart]: props.selection !== undefined }}
+      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+      role={props.selection === undefined
+        ? 'img'
+        : 'group'}
+      tabindex={props.selection === undefined
+        ? undefined
+        : 0}
+      aria-label={accessibleTitle()}
+      onClick={selectFromPointer}
+      onKeyDown={selectFromKeyboard}
+    >
+      <Show when={selected() !== undefined && selected()! < categories()}>
+        <rect class={selectedChartCategory} x={PAD.left + selected()! * categoryWidth()} y={PAD.top} width={categoryWidth()} height={PLOT.h} aria-hidden="true" />
+      </Show>
       {/* The baseline sits at zero when the data crosses it, and at the floor otherwise. */}
       <line class={chartAxisLine} x1={PAD.left} y1={y(Math.max(range().min, 0))} x2={WIDTH - PAD.right} y2={y(Math.max(range().min, 0))} />
       <line class={chartAxisLine} x1={PAD.left} y1={PAD.top} x2={PAD.left} y2={PAD.top + PLOT.h} />
@@ -353,7 +441,9 @@ function CartesianChart(props: { source: ChartResult }): JSX.Element {
                       cx={px(point.x)}
                       cy={y(point.y)}
                       r={shape() === 'bubble'
-                        ? Math.max(Math.min(point.r ?? 3, 20), 2)
+                        ? (point.r === 0
+                            ? 0
+                            : Math.max(Math.min(point.r ?? 3, 20), 2))
                         : 3}
                       fill={stroke()}
                       fill-opacity={shape() === 'bubble'
@@ -460,38 +550,65 @@ function CircularChart(props: { source: ChartResult }): JSX.Element {
   )
 }
 
-/**
- * The values as a table.
- *
- * The answer for a shape this build draws no picture for -- a radar and a polar area
- * both plot on angular axes, which share nothing with the two planes above. The
- * reader still gets every number the model charted, which is what the raw
- * configuration dump buried.
- */
-function ChartTable(props: { source: ChartResult }): JSX.Element {
-  const rows = () => {
-    const count = Math.max(props.source.labels.length, ...props.source.series.map(series => seriesValues(series).length), 0)
-    return Array.from({ length: count }, (_, index) => index)
-  }
+function ChartDataTables(props: { source: ChartResult }): JSX.Element {
+  const columns = createMemo(() => valueColumns(props.source))
+  const categorical = createMemo(() => valueBlock(props.source, columns()).slice(1))
+  const coordinates = createMemo(() => pointRows(props.source))
   return (
-    <table class={chartTable}>
-      <thead>
-        <tr>
-          <th>{' '}</th>
-          <For each={props.source.series}>{(series, index) => <th>{chartSeriesName(series, index())}</th>}</For>
-        </tr>
-      </thead>
-      <tbody>
-        <For each={rows()}>
-          {index => (
+    <>
+      <Show when={columns().length > 0}>
+        <table class={chartTable} aria-label="Chart values">
+          <thead>
             <tr>
-              <td>{props.source.labels[index] ?? `#${index + 1}`}</td>
-              <For each={props.source.series}>{series => <td>{seriesValues(series)[index] ?? ''}</td>}</For>
+              <th scope="col">Category</th>
+              <For each={columns()}>
+                {({ series, index }) => (
+                  <th scope="col" data-artifact-element={chartSeriesName(series, index)} data-artifact-element-id={chartSeriesId(series, index)}>
+                    {chartSeriesName(series, index)}
+                  </th>
+                )}
+              </For>
             </tr>
-          )}
-        </For>
-      </tbody>
-    </table>
+          </thead>
+          <tbody>
+            <For each={categorical()}>
+              {row => (
+                <tr>
+                  <th scope="row">{row[0]}</th>
+                  <For each={columns()}>
+                    {({ series, index }, column) => (
+                      <td data-artifact-element={chartSeriesName(series, index)} data-artifact-element-id={chartSeriesId(series, index)}>
+                        {row[column() + 1]}
+                      </td>
+                    )}
+                  </For>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </Show>
+      <Show when={coordinates().rows.length > 0}>
+        <table class={chartTable} aria-label="Chart points">
+          <thead>
+            <tr>
+              <th scope="col">Series</th>
+              <For each={coordinates().columns}>{column => <th scope="col">{column}</th>}</For>
+            </tr>
+          </thead>
+          <tbody>
+            <For each={coordinates().rows}>
+              {row => (
+                <tr data-artifact-element={row.label} data-artifact-element-id={row.id}>
+                  <th scope="row" data-artifact-element-id={row.id}>{row.label}</th>
+                  <For each={row.values}>{value => <td>{value}</td>}</For>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </Show>
+    </>
   )
 }
 
@@ -502,10 +619,17 @@ function ChartTable(props: { source: ChartResult }): JSX.Element {
  * the table rather than to the configuration itself: a reader who asked for a chart
  * is owed the numbers, not the JSON that would have produced one.
  */
-export function ChartResultBody(props: { source: ChartResult }): JSX.Element {
+export function ChartResultBody(props: {
+  source: ChartResult
+  selection?: ChartCategorySelection | undefined
+  dataOnly?: boolean | undefined
+  sectionTitle?: string | undefined
+}): JSX.Element {
   return (
     <div class={chartBody}>
-      <Show when={props.source.title}>{title => <div class={chartHeading}>{title()}</div>}</Show>
+      <Show when={props.source.title !== props.sectionTitle && props.source.title}>
+        {title => <div class={chartHeading}>{title()}</div>}
+      </Show>
       <Show when={props.source.description}>{text => <div class={chartDescription}>{text()}</div>}</Show>
       <Show
         when={!props.source.error}
@@ -523,18 +647,20 @@ export function ChartResultBody(props: { source: ChartResult }): JSX.Element {
           when={chartHasData(props.source)}
           fallback={<div class={chartNotice.plain}>The chart carries no data.</div>}
         >
-          <Show when={CARTESIAN.has(props.source.shape)}>
-            <CartesianChart source={props.source} />
-          </Show>
-          <Show when={CIRCULAR.has(props.source.shape)}>
-            <CircularChart source={props.source} />
-          </Show>
-          <Show when={!CARTESIAN.has(props.source.shape) && !CIRCULAR.has(props.source.shape)}>
-            <div class={chartNotice.plain}>{`A ${props.source.shape} chart draws on angular axes, which this build does not plot. Its values:`}</div>
-            <ChartTable source={props.source} />
-          </Show>
-          <Show when={CIRCULAR.has(props.source.shape)} fallback={<ChartLegend source={props.source} />}>
-            <CircularLegend source={props.source} />
+          <Show when={!props.dataOnly} fallback={<ChartDataTables source={props.source} />}>
+            <Show when={CARTESIAN.has(props.source.shape)}>
+              <CartesianChart source={props.source} selection={props.selection} />
+            </Show>
+            <Show when={CIRCULAR.has(props.source.shape)}>
+              <CircularChart source={props.source} />
+            </Show>
+            <Show when={!CARTESIAN.has(props.source.shape) && !CIRCULAR.has(props.source.shape)}>
+              <div class={chartNotice.plain}>{`A ${props.source.shape} chart draws on angular axes, which this build does not plot. Its values:`}</div>
+              <ChartDataTables source={props.source} />
+            </Show>
+            <Show when={CIRCULAR.has(props.source.shape)} fallback={<ChartLegend source={props.source} />}>
+              <CircularLegend source={props.source} />
+            </Show>
           </Show>
         </Show>
       </Show>

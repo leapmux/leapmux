@@ -24,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 
 	"github.com/leapmux/leapmux/internal/util/optionids"
@@ -89,6 +90,7 @@ type Service struct {
 	creations           *tabCreationCoordinator
 	archiveObservations archiveObservationTracker
 	semanticEvents      semanticEventCapture
+	artifactTransfers   artifactDiscoveryTransfers
 	skillsMu            sync.Mutex
 
 	Queries    *db.Queries
@@ -124,6 +126,8 @@ type Service struct {
 	beforeTabStatusSetFn func()
 	// afterPayloadPersistenceFn pauses payload creation before Hub publication in tests.
 	afterPayloadPersistenceFn func(context.Context)
+	// beforeArtifactDiscoveryWriteFn pauses a prepared discovery before its write transaction in tests.
+	beforeArtifactDiscoveryWriteFn func()
 	// afterWorktreeBranchProbeFn controls the branch-selection boundary in tests.
 	afterWorktreeBranchProbeFn func()
 	// beforeGitIndexLockFn synchronizes the point before withGitIndexLock
@@ -367,7 +371,7 @@ type Service struct {
 // tab kinds keep distinct namespaces.
 type cleanupRegistry struct {
 	mu sync.Mutex
-	m  map[string]func()
+	m  map[string]controlIPCResource
 	// claimed holds ids whose row exists but whose cleanup has not been
 	// registered yet -- the startup window between createAgentRecord / the
 	// terminal upsert and spawnControlIPC's register call.
@@ -383,6 +387,11 @@ type cleanupRegistry struct {
 	// only OPEN rows -- it no longer needs to re-tear-down closed rows on every
 	// pass just to cover this gap.
 	closedWhileClaimed map[string]struct{}
+}
+
+type controlIPCResource struct {
+	cleanup  func()
+	launchID string
 }
 
 // claim records that id's row exists and a cleanup for it is coming. Callers
@@ -426,6 +435,10 @@ func (r *cleanupRegistry) abandonClaim(id string) {
 // while the spawn was still starting; the caller then owns nothing, and a
 // deferred retire of its own would find no entry and do nothing.
 func (r *cleanupRegistry) register(id string, fn func()) (stored bool) {
+	return r.registerResource(id, controlIPCResource{cleanup: fn})
+}
+
+func (r *cleanupRegistry) registerResource(id string, resource controlIPCResource) bool {
 	r.mu.Lock()
 	if _, closed := r.closedWhileClaimed[id]; closed {
 		// The tab was closed while this spawn was still starting. Retire the
@@ -433,16 +446,16 @@ func (r *cleanupRegistry) register(id string, fn func()) (stored bool) {
 		delete(r.closedWhileClaimed, id)
 		delete(r.claimed, id)
 		r.mu.Unlock()
-		if fn != nil {
-			fn()
+		if resource.cleanup != nil {
+			resource.cleanup()
 		}
 		return false
 	}
 	delete(r.claimed, id)
 	if r.m == nil {
-		r.m = map[string]func(){}
+		r.m = make(map[string]controlIPCResource)
 	}
-	r.m[id] = fn
+	r.m[id] = resource
 	r.mu.Unlock()
 	return true
 }
@@ -464,14 +477,14 @@ func (r *cleanupRegistry) register(id string, fn func()) (stored bool) {
 // and the caller's register must still honour it.
 func (r *cleanupRegistry) replace(id string) {
 	r.mu.Lock()
-	fn := r.m[id]
+	resource := r.m[id]
 	delete(r.m, id)
 	// The claim is set, not deleted and re-added: a claim already here belongs to
 	// a spawn whose cleanup did not land yet, and this one subsumes it.
 	r.claimLocked(id)
 	r.mu.Unlock()
-	if fn != nil {
-		fn()
+	if resource.cleanup != nil {
+		resource.cleanup()
 	}
 }
 
@@ -531,7 +544,7 @@ func (r *cleanupRegistry) retireAll(wait *drain.Counter) {
 
 func (r *cleanupRegistry) runAndMark(id string, markClosed bool) {
 	r.mu.Lock()
-	fn, ok := r.m[id]
+	resource, ok := r.m[id]
 	delete(r.m, id)
 	_, claimed := r.claimed[id]
 	delete(r.claimed, id)
@@ -544,8 +557,8 @@ func (r *cleanupRegistry) runAndMark(id string, markClosed bool) {
 		r.closedWhileClaimed[id] = struct{}{}
 	}
 	r.mu.Unlock()
-	if ok && fn != nil {
-		fn()
+	if ok && resource.cleanup != nil {
+		resource.cleanup()
 	}
 }
 
@@ -1694,6 +1707,7 @@ func (o ownerOnlyRegistrar) withMetadataOnlyPayloadLogs() ownerOnlyRegistrar {
 // including detailed diagnostic errors, to the original writer.
 type metadataOnlyPayloadWriter struct {
 	channel.ResponseWriter
+	procedure string
 }
 
 // Register registers a plain owner-only handler.
@@ -1705,10 +1719,10 @@ func (o ownerOnlyRegistrar) Register(procedure string, handler channel.HandlerFu
 // a helper restricted to the owner can take the mode as a parameter instead of
 // existing twice. dispatchTracked makes Shutdown wait for the in-flight calls.
 func (o ownerOnlyRegistrar) RegisterMode(procedure string, mode dispatchMode, handler channel.HandlerFunc) {
-	if o.metadataOnlyPayloadLogs {
+	if o.metadataOnlyPayloadLogs || rpcaccess.MetadataOnlyLogging(procedure) {
 		handle := handler
 		handler = func(ctx context.Context, caller channel.Caller, request *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
-			handle(ctx, caller, request, metadataOnlyPayloadWriter{ResponseWriter: sender})
+			handle(ctx, caller, request, metadataOnlyPayloadWriter{ResponseWriter: sender, procedure: procedure})
 		}
 	}
 	o.r.register(procedure, guardOwnerOnly, mode, handler)
@@ -1940,6 +1954,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerTerminalHandlers(ownerOnly, svc)
 	registerAgentHandlers(ownerOnly, svc)
 	registerAgentSessionHandlers(ownerOnly, svc)
+	registerArtifactHandlers(ownerOnly, svc)
 	registerSemanticEventsHandler(ownerOnly, svc)
 	registerCloseTabHandler(ownerOnly, svc)
 	registerWorkerPrivateCommandHandlers(ownerOnly, svc)
@@ -2053,14 +2068,22 @@ func lazyProtoJSON(msg proto.Message) protoJSONValue {
 
 // sendProtoResponse is a helper that serializes a proto response and sends it.
 func sendProtoResponse(sender channel.ResponseWriter, msg proto.Message) {
-	if _, metadataOnly := sender.(metadataOnlyPayloadWriter); !metadataOnly {
+	private, metadataOnly := sender.(metadataOnlyPayloadWriter)
+	if !metadataOnly {
 		slog.Debug("response payload", "payload", lazyProtoJSON(msg))
 	}
 	data, err := proto.Marshal(msg)
 	if err != nil {
-		slog.Error("failed to marshal response", "error", err)
-		_ = sender.SendError(int32(codes.Internal), "internal: marshal response")
+		if metadataOnly {
+			slog.Error("marshal private response", "method", private.procedure, "status", codes.Internal)
+		} else {
+			slog.Error("failed to marshal response", "error", err)
+		}
+		sendInternalError(sender, "internal: marshal response")
 		return
+	}
+	if metadataOnly {
+		slog.Debug("private response", "method", private.procedure, "status", codes.OK, "bytes", len(data))
 	}
 	sendInnerResponse(sender, channelwire.NewPayloadResponse(data))
 }
@@ -2081,7 +2104,7 @@ func sendInnerResponse(sender channel.ResponseWriter, response *leapmuxv1.InnerR
 		// read it.
 		if errors.Is(err, channel.ErrMessageRejected) {
 			slog.Warn("response too large for the channel; answering with an error instead",
-				"bytes", len(response.GetPayload()), "error", err)
+				"bytes", len(response.GetPayload()), "status", codes.ResourceExhausted)
 			_ = sender.SendError(int32(codes.ResourceExhausted),
 				"response too large to deliver; request a smaller range")
 		}
@@ -2090,7 +2113,16 @@ func sendInnerResponse(sender channel.ResponseWriter, response *leapmuxv1.InnerR
 
 // unmarshalRequest is a helper that deserializes an InnerRpcRequest payload.
 func unmarshalRequest(req *leapmuxv1.InnerRpcRequest, msg proto.Message, sender channel.ResponseWriter) error {
-	if err := proto.Unmarshal(req.GetPayload(), msg); err != nil {
+	err := proto.Unmarshal(req.GetPayload(), msg)
+	if rpcaccess.MetadataOnlyLogging(req.GetMethod()) {
+		status := codes.OK
+		if err != nil {
+			status = codes.InvalidArgument
+		}
+		slog.Debug("private request", "method", req.GetMethod(), "status", status, "bytes", len(req.GetPayload()))
+		return err
+	}
+	if err != nil {
 		return err
 	}
 	if _, metadataOnly := sender.(metadataOnlyPayloadWriter); metadataOnly {

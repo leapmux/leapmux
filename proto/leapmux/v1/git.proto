@@ -340,6 +340,8 @@ message ReadGitFileRequest {
   // the content. The file viewer reads at most as much as it reads of the
   // working copy.
   int64 limit = 3;
+  int64 offset = 4;
+  string expected_blob_oid = 5;
 }
 
 message ReadGitFileResponse {
@@ -350,6 +352,7 @@ message ReadGitFileResponse {
   // The size of the whole file at the ref. It exceeds the length of content
   // when the limit cut the content.
   int64 total_size = 4;
+  string blob_oid = 5;
 }
 
 message ListGitBranchesRequest {

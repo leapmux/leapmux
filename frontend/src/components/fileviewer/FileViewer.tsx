@@ -6,7 +6,9 @@ import type { SelectionDestination } from '~/components/common/selectionDestinat
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { FileViewMode } from '~/lib/fileType'
+import type { SelectedGitBlob } from '~/lib/readGitBlob'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
+import { Code } from '@connectrpc/connect'
 import { batch, createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { workerFile, workerGit } from '~/api/workerRpc'
@@ -17,20 +19,25 @@ import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { createFileSaveActions } from '~/components/common/fileSaveActions'
 import { showWarnToast } from '~/components/common/Toast'
 import { usePreferences } from '~/context/PreferencesContext'
+import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
+import { uint8ArrayToBase64 } from '~/lib/base64'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
-import { detectFileViewModeFromExt, isImageExt, isLikelyBinaryExt, isSvgExt } from '~/lib/fileType'
+import { detectFileViewModeFromExt, isHtmlExt, isImageExt, isLikelyBinaryExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { basename, detectFlavor, extname } from '~/lib/paths'
+import { readSelectedGitBlob } from '~/lib/readGitBlob'
 import { readWorkerFile } from '~/lib/readWorkerFile'
 import { floatingToolbarClearancePx } from '~/styles/tokens'
 import { DiffModeToolbar } from './DiffModeToolbar'
 import * as styles from './FileViewer.css'
 import { HexView } from './HexView'
+import { HtmlFileView } from './HtmlFileView'
 import { ImageFileView } from './ImageFileView'
 import { MarkdownFileView } from './MarkdownFileView'
 import { TextFileView } from './TextFileView'
@@ -41,9 +48,12 @@ import { ViewToggle } from './ViewToggle'
 
 /** The limit of each git read: the HEAD and staged versions stop where the working copy does. */
 const GIT_READ_LIMIT = BigInt(FILE_READ_LIMIT_BYTES)
+const WORKING_HTML_CHECK_INTERVAL_MS = 1000
 
 /** What the viewer loads for the view mode of the tab: the unified and split views load one diff of a base (see diffSourceMode). */
 type DiffSourceMode = 'working' | 'head' | 'staged' | 'diff:head-vs-working' | 'diff:head-vs-staged'
+
+type GitVersionRead = VersionRead & { selection: SelectedGitBlob }
 
 /**
  * What a ref or diff mode loaded:
@@ -55,7 +65,7 @@ type DiffSourceMode = 'working' | 'head' | 'staged' | 'diff:head-vs-working' | '
  * - `failed`: the reason that a read failed.
  */
 type GitModeContent
-  = | { kind: 'ref', version: VersionRead | null }
+  = | { kind: 'ref', version: GitVersionRead | null }
     | { kind: 'diff', versions: ComparedVersions }
     | { kind: 'binary' }
     | { kind: 'failed', message: string }
@@ -173,6 +183,7 @@ function readScrollEntry(key: string): number | null {
 export const FileViewer: Component<{
   workerId: string
   filePath: string
+  visible?: boolean
   displayMode?: string
   onDisplayModeChange?: (mode: string) => void
   selectionDestination?: SelectionDestination | undefined
@@ -205,6 +216,7 @@ export const FileViewer: Component<{
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal<string | null>(null)
   const [content, setContent] = createSignal<Uint8Array | null>(null)
+  const [workingPreviewDigest, setWorkingPreviewDigest] = createSignal<string>()
   const [totalSize, setTotalSize] = createSignal(0)
   // Fed from the same response that supplies the bytes, so the three-dot menu's
   // Modified row costs no round trip of its own.
@@ -242,16 +254,6 @@ export const FileViewer: Component<{
   // `props.displayMode` on the next tick.
   const displayMode = (): FileDisplayMode => (props.displayMode as FileDisplayMode | undefined) ?? 'render'
 
-  // Shared save/download workflow — single instance backs both the
-  // floating FileActionsMenu and the UnsupportedFileView buttons so
-  // their busy state is unified (clicking "Save as" in either disables
-  // it in the other).
-  const saveActions = createFileSaveActions({
-    workerId: () => props.workerId,
-    path: () => props.filePath,
-    flavor,
-  })
-
   // Derived: an image file (by extension or magic-byte sniffing) too large to
   // preview inline. For extension-identified images no bytes are fetched up
   // front; "Show anyway" triggers the first ReadFile call (or reuses the probe
@@ -275,7 +277,7 @@ export const FileViewer: Component<{
   // by the indicator that replaces DiffView for binary diffs — we
   // can't show a meaningful unified/split view of binary bytes.
   const binaryDiffMessage = createMemo<string | null>(() => {
-    if (!isDiffMode() || viewMode() !== 'binary')
+    if (!isDiffMode() || (!isLikelyBinaryExt(ext()) && (loading() || error() || viewMode() !== 'binary')))
       return null
     return binaryDiffMessageFromGit(
       props.gitFileStatus,
@@ -309,11 +311,13 @@ export const FileViewer: Component<{
       ? { signal }
       : undefined)
 
+  const [workingHtmlVersion, setWorkingHtmlVersion] = createSignal(0)
   // Load working copy content.
   createEffect(on(
     () => [
       workerIdValue(),
       filePathValue(),
+      workingHtmlVersion(),
     ] as const,
     async ([workerId, filePath]) => {
       let resolveBytes!: (bytes: Uint8Array | null) => void
@@ -335,6 +339,7 @@ export const FileViewer: Component<{
       setLoading(true)
       setError(null)
       setContent(null)
+      setWorkingPreviewDigest(undefined)
       // Cleared with the content: a stale modification time beside a different
       // file's bytes is worse than an absent row.
       setModTime('')
@@ -354,6 +359,7 @@ export const FileViewer: Component<{
       }
 
       const fileExt = extname(filePath)
+      const htmlFile = isHtmlExt(fileExt)
 
       try {
         // Known-binary: only need the size to populate the unsupported
@@ -374,14 +380,19 @@ export const FileViewer: Component<{
 
         // Images use the shared byte limit and paging helper. Text keeps its smaller preview limit.
         // Oversized images return metadata only, so the viewer does not fetch bytes that it cannot display.
-        const readResp = isImageExt(fileExt)
+        let readResp = isImageExt(fileExt) || htmlFile
           ? await readWorkerFile({
               workerId,
               path: filePath,
-              maxBytes: MAX_FILE_IMAGE_BYTES,
+              maxBytes: htmlFile
+                ? MAX_ARTIFACT_MARKUP_BYTES
+                : MAX_FILE_IMAGE_BYTES,
+              verifyPreview: htmlFile,
               signal: controller.signal,
             })
           : await fetchFirstChunk(workerId, filePath, controller.signal)
+        if (htmlFile && readResp.totalSize > BigInt(MAX_ARTIFACT_MARKUP_BYTES))
+          readResp = await fetchFirstChunk(workerId, filePath, controller.signal)
         if (!active)
           return
         const respTotalSize = Number(readResp.totalSize)
@@ -445,6 +456,8 @@ export const FileViewer: Component<{
 
         batch(() => {
           setContent(bytes)
+          if (htmlFile && readResp.previewSha256.length > 0)
+            setWorkingPreviewDigest(uint8ArrayToBase64(readResp.previewSha256))
           setTotalSize(finalTotalSize)
           setModTime(finalModTime)
           setViewMode(detectedMode)
@@ -482,6 +495,63 @@ export const FileViewer: Component<{
   /** Whether the view shows the working copy as it is, with no git version. */
   const isWorkingMode = () => diffSourceMode() === 'working'
 
+  // The Worker has no file watch RPC. Check metadata while the Working HTML tab
+  // is visible, including after a failed read so the same path can recover.
+  createEffect(() => {
+    const workerId = workerIdValue()
+    const path = filePathValue()
+    if (!workerId || !path || !isHtmlExt(ext()) || !isWorkingMode() || props.visible === false || loading())
+      return
+    const snapshot = content() === null
+      ? undefined
+      : {
+          size: BigInt(totalSize()),
+          modTime: modTime(),
+          digest: workingPreviewDigest(),
+        }
+    const controller = new AbortController()
+    let nextCheck: ReturnType<typeof setTimeout>
+    const scheduleCheck = () => {
+      nextCheck = setTimeout(() => void check(), WORKING_HTML_CHECK_INTERVAL_MS)
+    }
+    async function check() {
+      let changed: boolean
+      try {
+        if (snapshot?.digest !== undefined) {
+          const reply = await workerFile.readFile(workerId, {
+            path,
+            limit: 1n,
+            includePreviewDigest: true,
+          }, { signal: controller.signal })
+          changed = snapshot.digest !== uint8ArrayToBase64(reply.previewSha256)
+        }
+        else {
+          const { info } = await workerFile.statFile(workerId, { path }, { signal: controller.signal })
+          changed = info === undefined
+            ? snapshot !== undefined
+            : info.size !== snapshot?.size || info.modTime !== snapshot.modTime
+        }
+      }
+      catch (error) {
+        changed = snapshot !== undefined && error instanceof ChannelError && error.source === 'rpc'
+          && (error.code === Code.NotFound || error.code === Code.PermissionDenied || error.code === Code.Aborted)
+      }
+      if (controller.signal.aborted)
+        return
+      if (!changed) {
+        scheduleCheck()
+        return
+      }
+      // End the old preview before waiting for the replacement bytes.
+      setWorkingHtmlVersion(version => version + 1)
+    }
+    scheduleCheck()
+    onCleanup(() => {
+      clearTimeout(nextCheck)
+      controller.abort()
+    })
+  })
+
   /**
    * What the current ref or diff mode loaded, or undefined while it loads and in
    * working mode. A load of another file or mode is not the current one.
@@ -497,6 +567,43 @@ export const FileViewer: Component<{
   })
   /** Whether a ref or diff mode waits for its versions. */
   const diffLoading = () => !isWorkingMode() && gitModeContent() === undefined
+  // The file menu and unsupported-file view share one save state.
+  const saveActions = createFileSaveActions({
+    workerId: workerIdValue,
+    path: filePathValue,
+    flavor,
+    selectedVersionKey: () => {
+      const mode = diffSourceMode()
+      const loaded = gitModeContent()
+      return JSON.stringify([
+        workerIdValue(),
+        filePathValue(),
+        mode,
+        loaded?.kind === 'ref'
+          ? loaded.version?.selection.oid
+          : undefined,
+      ])
+    },
+    selectedVersionReader: () => {
+      const mode = diffSourceMode()
+      if (!isHtmlExt(ext()) || (mode !== 'head' && mode !== 'staged'))
+        return undefined
+      const loaded = gitModeContent()
+      const selected = loaded?.kind === 'ref'
+        ? loaded.version?.selection
+        : undefined
+      return (signal, onProgress) => {
+        if (selected === undefined)
+          throw new Error('The selected Git version is unavailable.')
+        return readSelectedGitBlob({
+          selection: selected,
+          maxBytes: MAX_ARTIFACT_SOURCE_BYTES,
+          signal,
+          onProgress,
+        })
+      }
+    },
+  })
 
   // Load the versions of the ref or diff mode.
   createEffect(on(
@@ -535,11 +642,34 @@ export const FileViewer: Component<{
           setGitModeLoad({ workerId, filePath, mode, content })
       }
       /** The version at `ref`, or null when the file does not exist there. */
-      const readGitVersion = async (ref: GitFileRef): Promise<VersionRead | null> => {
-        const resp = await workerGit.readGitFile(workerId, { path: filePath, ref, limit: GIT_READ_LIMIT }, rpcOpts)
-        return resp.exists
-          ? limitedVersion(resp)
-          : null
+      const readGitVersion = async (ref: GitFileRef): Promise<GitVersionRead | null> => {
+        const html = isHtmlExt(extname(filePath)) && (mode === 'head' || mode === 'staged')
+        const limit = html
+          ? BigInt(MAX_ARTIFACT_MARKUP_BYTES)
+          : GIT_READ_LIMIT
+        const resp = await workerGit.readGitFile(workerId, { path: filePath, ref, limit }, rpcOpts)
+        if (!resp.exists)
+          return null
+        const selection: SelectedGitBlob = {
+          workerId,
+          path: filePath,
+          ref,
+          oid: resp.blobOid,
+          totalSize: resp.totalSize,
+        }
+        if (html && resp.totalSize <= BigInt(MAX_ARTIFACT_MARKUP_BYTES)) {
+          const bytes = await readSelectedGitBlob({
+            selection,
+            maxBytes: MAX_ARTIFACT_MARKUP_BYTES,
+            signal: controller.signal,
+            firstChunk: resp.content,
+          })
+          return { bytes, truncated: false, selection }
+        }
+        return {
+          ...limitedVersion(resp),
+          selection,
+        }
       }
       // head-vs-working: prefer the working-copy bytes that the load effect reads,
       // rather than a second readFile of the same range. It awaits that load, so
@@ -649,13 +779,9 @@ export const FileViewer: Component<{
    * size and any truncation. In the ref and diff modes it states only a
    * truncation, because the size it holds is the working copy's.
    */
-  const statusBarShown = () => {
-    if (loading() || error())
-      return false
-    if (!isWorkingMode())
-      return gitVersionTruncated()
-    return !shouldShowUnsupported() && (totalSize() > 0 || isTruncated())
-  }
+  const statusBarShown = () => isWorkingMode()
+    ? !loading() && !error() && !shouldShowUnsupported() && (totalSize() > 0 || isTruncated())
+    : gitVersionTruncated()
 
   const handleShowAnyway = async () => {
     // Snapshot worker/path at click time. If the user navigates away
@@ -695,8 +821,18 @@ export const FileViewer: Component<{
     setShowAnyway(true)
   }
 
+  /** The reason that the read of a ref or diff mode failed, or undefined. */
+  const gitReadFailure = (): string | undefined => {
+    const loaded = gitModeContent()
+    return loaded?.kind === 'failed'
+      ? loaded.message
+      : undefined
+  }
+
   const showToolbar = () => fileViewModeValue() !== undefined
-  const showFloatingActions = () => !loading() && !error()
+  const showFloatingActions = () => isWorkingMode()
+    ? !loading() && !error()
+    : !diffLoading() && !gitReadFailure()
   const hasTopChrome = () => showToolbar() || showFloatingActions()
 
   // Markdown and SVG-image viewers expose a render/source/split toggle
@@ -739,20 +875,12 @@ export const FileViewer: Component<{
       : undefined
   })
   /** The version that a ref mode shows, null when the file does not exist at the ref, or undefined in another state. */
-  const refVersion = (): { version: VersionRead | null } | undefined => {
+  const refVersion = (): { version: GitVersionRead | null } | undefined => {
     const loaded = gitModeContent()
     return loaded?.kind === 'ref'
       ? loaded
       : undefined
   }
-  /** The reason that the read of a ref or diff mode failed, or undefined. */
-  const gitReadFailure = (): string | undefined => {
-    const loaded = gitModeContent()
-    return loaded?.kind === 'failed'
-      ? loaded.message
-      : undefined
-  }
-
   const diffViewPref = (): DiffViewPreference =>
     fileViewModeValue() === 'split-diff'
       ? 'split'
@@ -807,7 +935,7 @@ export const FileViewer: Component<{
   // mode's content is ready: versions loaded and Pierre diff painted.
   createEffect(on(
     () => [
-      loading(),
+      isWorkingMode() && loading(),
       gitModePending(),
       diffReadiness.replacing(),
       isDiffMode(),
@@ -922,27 +1050,31 @@ export const FileViewer: Component<{
         data-testid="file-viewer-content"
         ref={contentRef}
       >
-        <Show when={loading() || gitModePending()}>
+        <Show when={isWorkingMode()
+          ? loading()
+          : gitModePending()}
+        >
           <div class={styles.loadingState} data-testid="file-viewer-loading">Loading...</div>
         </Show>
-        <Show when={error()}>
+        <Show when={isWorkingMode() && error()}>
           <div class={styles.errorState}>{error()}</div>
         </Show>
-        <Show when={!loading() && !error()}>
-          {/* Ref mode: show HEAD or staged content as text */}
+        <Show when={!isWorkingMode() || (!loading() && !error())}>
+          {/* Ref mode shows the selected Git content. */}
           <Show when={refVersion()}>
             {ref => (
               <Show
                 when={ref().version}
+                keyed
                 fallback={<div class={styles.errorState}>File does not exist at this ref</div>}
               >
                 {version => (
-                  <TextFileView
-                    content={version().bytes}
-                    filePath={filePathValue()}
-                    totalSize={version().bytes.length}
-                    selectionDestination={props.selectionDestination}
-                  />
+                  <Show
+                    when={isHtmlExt(ext())}
+                    fallback={<TextFileView content={version.bytes} filePath={filePathValue()} totalSize={version.bytes.length} selectionDestination={props.selectionDestination} />}
+                  >
+                    <HtmlFileView bytes={version.bytes} totalSize={Number(version.selection.totalSize)} filePath={filePathValue()} visible={props.visible !== false} selectionDestination={props.selectionDestination} />
+                  </Show>
                 )}
               </Show>
             )}
@@ -1007,6 +1139,9 @@ export const FileViewer: Component<{
                       totalSize={totalSize()}
                       selectionDestination={props.selectionDestination}
                     />
+                  </Match>
+                  <Match when={viewMode() === 'html' && content()} keyed>
+                    {bytes => <HtmlFileView bytes={bytes} totalSize={totalSize()} filePath={filePathValue()} visible={props.visible !== false} selectionDestination={props.selectionDestination} />}
                   </Match>
                   <Match when={viewMode() === 'markdown' && content()}>
                     <MarkdownFileView

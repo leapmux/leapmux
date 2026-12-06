@@ -433,3 +433,7 @@ func (c *mysqlConn) runTransaction(ctx context.Context, adminMembershipLocked bo
 func (s *mysqlStore) Close() error {
 	return s.conn.shared.db.Close()
 }
+
+func (s *mysqlStore) ArtifactViewerLifetimes() store.ArtifactViewerLifetimeStore {
+	return &artifactViewerLifetimeStore{conn: s.conn}
+}

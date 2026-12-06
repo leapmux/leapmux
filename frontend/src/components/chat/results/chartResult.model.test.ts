@@ -8,6 +8,43 @@ import { chartCopyableText } from './chartResult'
 // filled line before it replies -- so both spellings are read.
 
 describe('chartResultFromSpec', () => {
+  it('keeps numeric scatter data available to the inline chart', () => {
+    const source = chartResultFromSpec(JSON.stringify({
+      type: 'scatter',
+      data: {
+        datasets: [
+          {
+            data: [17, 29],
+          },
+        ],
+      },
+    }))
+    expect(seriesValues(source.series[0]!)).toEqual([17, 29])
+    expect(chartCopyableText(source)).toContain('17')
+    expect(chartCopyableText(source)).toContain('29')
+  })
+
+  it('keeps object coordinates available to the inline line chart', () => {
+    const source = chartResultFromSpec(JSON.stringify({
+      type: 'line',
+      data: {
+        datasets: [
+          {
+            data: [
+              { x: 1, y: 17 },
+              { x: 2, y: 29 },
+            ],
+          },
+        ],
+      },
+    }))
+    expect(seriesPoints(source.series[0]!)).toEqual([
+      { x: 1, y: 17 },
+      { x: 2, y: 29 },
+    ])
+    expect(chartCopyableText(source)).toContain('Series 1\t1\t17\nSeries 1\t2\t29')
+  })
+
   it('reads a categorical chart', () => {
     const source = chartResultFromSpec(JSON.stringify({
       type: 'bar',
@@ -32,13 +69,14 @@ describe('chartResultFromSpec', () => {
     // an explicit undefined -- the chart-level `shape` above is what fills it in.
     expect(source.series).toEqual([
       {
+        id: 'series-1',
         label: 'Hits',
         values: [1, 2],
       },
     ])
     // The KEYS, because `toEqual` ignores an undefined-valued property -- so a series
     // that grew a field back would still match the expectation above.
-    expect(Object.keys(source.series[0]!).sort()).toEqual(['label', 'values'])
+    expect(Object.keys(source.series[0]!).sort()).toEqual(['id', 'label', 'values'])
     expect(chartHasData(source)).toBe(true)
   })
 

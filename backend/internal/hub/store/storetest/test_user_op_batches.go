@@ -19,6 +19,34 @@ import (
 // suite; the cases here focus on the raw SQL contracts that the
 // integration suite doesn't run against real SQL backends.
 func (s *Suite) testUserOpBatches(t *testing.T) {
+	t.Run("round trips canonical artifact close placements", func(t *testing.T) {
+		st := s.NewStore(t)
+		ctx := t.Context()
+		owner := userid.MustNew(SeedUser(t, st, "close-placements-owner").ID)
+		payload, err := proto.Marshal(&leapmuxv1.BatchCommitted{
+			ClosedArtifactPlacements: map[string]*leapmuxv1.LayoutTabPlacement{
+				"viewer": {WorkspaceId: "actual-workspace", TileId: "actual-tile", WorkerId: "host"},
+			},
+		})
+		require.NoError(t, err)
+		for _, placement := range []struct {
+			id      string
+			payload []byte
+		}{
+			{id: "closed-artifact", payload: payload},
+			{id: "unrelated-batch"},
+		} {
+			require.NoError(t, st.UserRecentBatchIDs().Insert(ctx, store.InsertUserRecentBatchIDParams{
+				UserID: owner, BatchID: placement.id, BodyHash: []byte("hash"),
+				PrincipalID: owner.String(), CanonicalPhysicalMs: 1, OpCount: 1, Epoch: 1,
+				ExpiresAt: time.Now().Add(time.Hour), ClosedArtifactPlacements: placement.payload,
+			}))
+			stored, err := st.UserRecentBatchIDs().Get(ctx, owner, placement.id)
+			require.NoError(t, err)
+			require.Equal(t, placement.payload, stored.ClosedArtifactPlacements)
+		}
+	})
+
 	// The retention sweep. It runs across ALL owners (a dormant account has no
 	// session to scope it to, which is precisely the case it exists for), so it
 	// must delete strictly by physical_ms and honour its LIMIT identically on

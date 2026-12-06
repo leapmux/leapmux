@@ -12,6 +12,7 @@ import (
 
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/setupreply"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -140,6 +141,9 @@ func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, p
 		bare := stripNamespace(method)
 		if r.selectsThisWorker(targetWorkerID) {
 			return r.dispatchLocal(ctx, info, bare, payload), nil
+		}
+		if bare == leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure {
+			return channelwire.NewErrorResponse(int32(codes.PermissionDenied), "artifact publication requires a local agent launch"), nil
 		}
 		if r.CrossWorker == nil {
 			return nil, connect.Errorf(connect.CodeUnimplemented, "cross-worker client not configured")
@@ -751,5 +755,8 @@ func tokenIdentitySegment(info TokenInfo) string {
 func (r *Router) caller(info TokenInfo) channel.Caller {
 	c := channel.LocalIPCCaller(r.UserID)
 	c.SourceTabID = info.TabID
+	if info.TabType == leapmuxv1.TabType_TAB_TYPE_AGENT {
+		c.ControlLaunchID = info.ControlLaunchID
+	}
 	return c
 }
