@@ -388,11 +388,27 @@ describe('DeveloperToolsControl', () => {
 
     const reviewDialog = screen.getByRole('dialog', { name: 'Review changes' })
     expect(within(reviewDialog).getByRole('button', { name: 'History' })).toBeDisabled()
+    expect(within(reviewDialog).getByRole('button', { name: 'Close' })).toBeDisabled()
     fireEvent.click(within(reviewDialog).getByRole('button', { name: 'History' }))
-    // Escape/cancel is ignored while Apply is in flight (busy).
+    // Escape/cancel and backdrop clicks are ignored while Apply is in flight (busy).
     const cancelEvent = new Event('cancel', { bubbles: false, cancelable: true })
     reviewDialog.dispatchEvent(cancelEvent)
     expect(cancelEvent.defaultPrevented).toBe(true)
+    expect(reviewDialog).not.toHaveAttribute('data-closing')
+    reviewDialog.getBoundingClientRect = () => ({
+      left: 100,
+      top: 100,
+      right: 500,
+      bottom: 500,
+      width: 400,
+      height: 400,
+      x: 100,
+      y: 100,
+      toJSON: () => ({}),
+    })
+    fireEvent.pointerDown(reviewDialog, { clientX: 10, clientY: 10 })
+    fireEvent.click(reviewDialog, { clientX: 10, clientY: 10 })
+    expect(reviewDialog).not.toHaveAttribute('data-closing')
     expect(screen.getByRole('dialog', { name: 'Review changes' })).toBeVisible()
 
     gate.resolve()
@@ -1938,7 +1954,63 @@ describe('DeveloperToolsControl', () => {
     await waitFor(() => expect(toggle).toHaveFocus())
     expect(toggle.checked).toBe(false)
 
-    // 4. Unfinished/INTERRUPTED receipt opens Setup results modal.
+    // 4. Unfinished/INTERRUPTED receipt clears stale comparison/parentBatch and opens Setup results modal.
+    // First populate stale comparison + parentBatch by viewing a completed result, comparing its backup,
+    // and navigating back to the main panel via Refresh status.
+    const staleOpId = '00000000-0000-4000-8000-000000000099'
+    get.mockResolvedValueOnce({
+      receipt: create(SetupReceiptSchema, {
+        destinationId: 'desktop',
+        recoveryScopeId: 'scope-desktop',
+        operationId: staleOpId,
+        state: SetupRunState.COMPLETE,
+        items: [
+          {
+            resourceId: 'desktop-profile',
+            detail: 'Edited profile',
+            backupPath: '/home/dev/.nu.bak',
+            backupResourceId: 'bak-1',
+            nextAction: SetupRecovery.REINSPECT,
+          },
+        ],
+      }),
+    })
+    list.mockResolvedValueOnce({
+      results: [
+        {
+          operationId: staleOpId,
+          destinationId: 'desktop',
+          recoveryScopeId: 'scope-desktop',
+          createdUnixMillis: 1700000000000n,
+        },
+      ],
+      nextCursor: '',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    const historyModal = await screen.findByRole('dialog', { name: 'Setup history' })
+    fireEvent.click(await within(historyModal).findByText(/Unlinked machine operations/))
+    fireEvent.click(await within(historyModal).findByRole('button', { name: staleOpId }))
+    const staleResults = await screen.findByRole('dialog', { name: 'Setup results' })
+    preview.mockResolvedValueOnce({
+      destinationId: 'desktop',
+      recoveryScopeId: 'scope-desktop',
+      notes: [],
+      changes: [
+        {
+          resourceId: 'bak-1',
+          summary: 'Stale backup diff',
+          paths: ['/home/dev/.nu'],
+          diff: '-old\n+new',
+        },
+      ],
+    })
+    fireEvent.click(within(staleResults).getByRole('button', { name: 'Compare with backup' }))
+    expect(await within(staleResults).findByText('Stale backup diff')).toBeVisible()
+    fireEvent.click(within(staleResults).getByRole('button', { name: 'Refresh status' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('button', { name: 'All machine results' })).toBeVisible()
+
+    const refreshedToggle = await screen.findByRole<HTMLInputElement>('switch', { name: /Workspace setup invitation/ })
     preview.mockResolvedValueOnce({
       destinationId: 'desktop',
       recoveryScopeId: 'scope-desktop',
@@ -1963,10 +2035,13 @@ describe('DeveloperToolsControl', () => {
         ],
       }),
     }))
-    fireEvent.click(toggle)
-    expect(await screen.findByRole('dialog', { name: 'Setup results' })).toBeVisible()
-    expect(screen.getByText('Interrupted toggle')).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    fireEvent.click(refreshedToggle)
+    const interruptedDialog = await screen.findByRole('dialog', { name: 'Setup results' })
+    expect(interruptedDialog).toBeVisible()
+    expect(within(interruptedDialog).getByText('Interrupted toggle')).toBeVisible()
+    expect(within(interruptedDialog).queryByRole('region', { name: 'Backup comparison' })).toBeNull()
+    expect(within(interruptedDialog).queryByRole('button', { name: 'All machine results' })).toBeNull()
+    fireEvent.click(within(interruptedDialog).getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     const liveToggle = await screen.findByRole<HTMLInputElement>('switch', { name: /Workspace setup invitation/ })
 
@@ -2114,5 +2189,85 @@ describe('DeveloperToolsControl', () => {
     expect(await within(populatedDialog).findByText('Saved batch (12345678)')).toBeVisible()
     const unlinkedSummary = await within(populatedDialog).findByText('Unlinked machine operations (1)')
     expect(unlinkedSummary.closest('details')).not.toHaveAttribute('open')
+  })
+
+  it('focuses Review removal inside Uninstall dialog on Edit selection even when direct edits are pending behind the modal', async () => {
+    fleet.ids = ['one']
+    fleet.completionInstalled = true
+    render(() => <DeveloperToolsControl />)
+    // Create a pending direct edit so the sticky bar (`Review & Apply…`) is mounted behind the dialog.
+    const startupSwitch = await screen.findByRole('switch', { name: /Keep skills updated when Worker starts/ })
+    fireEvent.click(startupSwitch)
+    const stickyReview = screen.getByRole('button', { name: 'Review & Apply…' })
+    expect(stickyReview).toBeVisible()
+
+    // Open Uninstall completions -> Review removal… -> Edit selection.
+    fireEvent.click(screen.getByRole('button', { name: 'Uninstall completions…' }))
+    const uninstallDialog = await screen.findByRole('dialog', { name: 'Uninstall shell completion' })
+    fireEvent.click(within(uninstallDialog).getByRole('button', { name: 'Review removal…' }))
+    const reviewDialog = await screen.findByRole('dialog', { name: 'Review changes' })
+    fireEvent.click(within(reviewDialog).getByRole('button', { name: 'Edit selection' }))
+    const returnedUninstall = await screen.findByRole('dialog', { name: 'Uninstall shell completion' })
+    const reviewRemoval = within(returnedUninstall).getByRole('button', { name: 'Review removal…' })
+    await waitFor(() => expect(reviewRemoval).toHaveFocus())
+    expect(stickyReview).not.toHaveFocus()
+  })
+
+  it('returns to Setup results and preserves parentBatch when cancelling an Uninstall modal opened from recover()', async () => {
+    fleet.ids = ['one']
+    fleet.completionInstalled = true
+    const opId = '00000000-0000-4000-8000-0000000000aa'
+    get.mockResolvedValue({
+      receipt: create(SetupReceiptSchema, {
+        destinationId: 'one',
+        recoveryScopeId: 'scope-one',
+        operationId: opId,
+        requestedMode: SetupMode.UNINSTALL_COMPLETION,
+        state: SetupRunState.COMPLETE,
+        items: [
+          {
+            detail: 'Completion removal blocked by missing reservation',
+            nextAction: SetupRecovery.REVIEW_AGAIN,
+            canSupersede: false,
+          },
+        ],
+      }),
+    })
+    list.mockResolvedValue({
+      results: [
+        {
+          operationId: opId,
+          destinationId: 'one',
+          recoveryScopeId: 'scope-one',
+          createdUnixMillis: 1700000000000n,
+        },
+      ],
+      nextCursor: '',
+    })
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+    const historyDialog = await screen.findByRole('dialog', { name: 'Setup history' })
+    fireEvent.click(await within(historyDialog).findByText(/Unlinked machine operations/))
+    fireEvent.click(await within(historyDialog).findByRole('button', { name: opId }))
+    const resultsDialog = await screen.findByRole('dialog', { name: 'Setup results' })
+    const reviewRemaining = within(resultsDialog).getByRole('button', { name: 'Review remaining changes' })
+    fireEvent.click(reviewRemaining)
+
+    const uninstallDialog = await screen.findByRole('dialog', { name: 'Uninstall shell completion' })
+    fireEvent.click(within(uninstallDialog).getByRole('button', { name: 'Cancel' }))
+    const returnedResults = await screen.findByRole('dialog', { name: 'Setup results' })
+    expect(returnedResults).toBeVisible()
+    const retryRecovery = within(returnedResults).getByRole('button', { name: 'Review remaining changes' })
+    await waitFor(() => expect(retryRecovery).toHaveFocus())
+
+    // Opening Uninstall again from recover() and applying a new operation preserves parentBatch
+    // so the new Setup results dialog still offers All machine results.
+    fireEvent.click(retryRecovery)
+    const secondUninstall = await screen.findByRole('dialog', { name: 'Uninstall shell completion' })
+    fireEvent.click(within(secondUninstall).getByRole('button', { name: 'Review removal…' }))
+    const reviewDialog = await screen.findByRole('dialog', { name: 'Review changes' })
+    fireEvent.click(within(reviewDialog).getByRole('button', { name: 'Apply changes' }))
+    const followUpResults = await screen.findByRole('dialog', { name: 'Setup results' })
+    expect(within(followUpResults).getByRole('button', { name: 'All machine results' })).toBeVisible()
   })
 })

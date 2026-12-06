@@ -312,7 +312,10 @@ export function ShellCompletionList(props: DirectShellProps) {
               const shellBadge = (): StatusMeta | undefined => {
                 const res = props.hosts.flatMap(h => shellResourcesFor(h, shell))
                 const scripts = res.filter(r => r.key?.option.case === 'completion')
-                const installedScripts = scripts.filter(r => r.state !== SetupState.ABSENT && r.state !== SetupState.UNSPECIFIED)
+                const installedScripts = scripts.filter(r =>
+                  r.state !== SetupState.ABSENT
+                  && r.state !== SetupState.UNSPECIFIED
+                  && r.state !== SetupState.UNAVAILABLE)
                 if (res.some(r => r.state === SetupState.OWNED_BROKEN))
                   return { label: 'Needs repair', variant: 'danger' }
                 if (res.some(r => r.state === SetupState.MODIFIED))
@@ -321,12 +324,45 @@ export function ShellCompletionList(props: DirectShellProps) {
                   return { label: 'Unmanaged', variant: 'warning' }
                 if (res.some(r => r.state === SetupState.OUTDATED))
                   return { label: 'Update available', variant: 'warning' }
+                if (res.some(r => r.state === SetupState.NEEDS_REVIEW))
+                  return { label: 'Needs review', variant: 'warning' }
                 if (unresolvedShells().length > 0)
                   return { label: 'Needs profile', variant: 'warning' }
+                if (res.some(r => r.state === SetupState.UNAVAILABLE) && !installedScripts.length)
+                  return { label: 'Unavailable', variant: 'danger' }
                 if (installedScripts.length > 0) {
-                  if (res.some(r => r.state === SetupState.UNVERIFIED))
-                    return { label: 'Unverified', variant: 'warning' }
-                  if (res.some(r => r.state === SetupState.VERIFIED))
+                  const hostsWithShell = props.hosts.filter(h => h.resources.some(r =>
+                    r.key?.option.case === 'completion'
+                    && r.key.option.value === shell
+                    && r.state !== SetupState.ABSENT
+                    && r.state !== SetupState.UNSPECIFIED
+                    && r.state !== SetupState.UNAVAILABLE))
+                  let anyVerified = false
+                  for (const host of hostsWithShell) {
+                    const hostRes = shellResourcesFor(host, shell)
+                    const hostScripts = hostRes.filter(r =>
+                      r.key?.option.case === 'completion'
+                      && r.state !== SetupState.ABSENT
+                      && r.state !== SetupState.UNSPECIFIED
+                      && r.state !== SetupState.UNAVAILABLE)
+                    const profileIds = new Set(host.installedShells
+                      .filter(s => s.shell === shell && s.profileId)
+                      .map(s => s.profileId))
+                    const verifyResources = hostRes.filter(r => profileIds.has(r.id))
+                    if (verifyResources.length > 0) {
+                      if (verifyResources.some(r => r.state === SetupState.UNVERIFIED))
+                        return { label: 'Unverified', variant: 'warning' }
+                      if (verifyResources.some(r => r.state === SetupState.VERIFIED))
+                        anyVerified = true
+                    }
+                    else if (hostScripts.some(r => r.state === SetupState.UNVERIFIED)) {
+                      return { label: 'Unverified', variant: 'warning' }
+                    }
+                    else if (hostRes.some(r => r.state === SetupState.VERIFIED)) {
+                      anyVerified = true
+                    }
+                  }
+                  if (anyVerified)
                     return { label: 'Verified', variant: 'success' }
                   return { label: 'Installed', variant: 'success' }
                 }
@@ -569,6 +605,7 @@ export function SkillTargetGrid(props: {
     disabled: boolean
     changed: boolean
     reasons: string[]
+    warnings?: string[] | undefined
   }
   busy: boolean
   onToggle: (ids: string[], value?: boolean) => void
@@ -612,6 +649,9 @@ export function SkillTargetGrid(props: {
                 <For each={info().reasons}>
                   {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
                 </For>
+                <For each={info().warnings ?? []}>
+                  {warning => <Alert variant="warning">{warning}</Alert>}
+                </For>
               </div>
             )
           }}
@@ -635,6 +675,7 @@ export function SkillList(props: {
     changed: boolean
     badge?: StatusMeta | undefined
     reasons: string[]
+    warnings?: string[] | undefined
   }
   renderTrailing?: ((id: string) => JSX.Element) | undefined
   renderDetails?: ((id: string) => JSX.Element) | undefined
@@ -680,6 +721,9 @@ export function SkillList(props: {
                 />
                 <For each={info().reasons}>
                   {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
+                </For>
+                <For each={info().warnings ?? []}>
+                  {warning => <Alert variant="warning">{warning}</Alert>}
                 </For>
                 {props.renderDetails?.(id)}
               </div>
@@ -769,6 +813,13 @@ export function SetupChoices(props: {
       disabled: !row.eligible.length,
       changed: Object.hasOwn(props.overrides, id),
       reasons: [...row.reasons],
+      warnings: [
+        ...new Set(props.hosts.flatMap(host => host.options
+          .filter(o => o.applicable && o.reason && o.key?.option.case === row.field.option.key?.option.case && o.key?.option.value === row.field.option.key?.option.value)
+          .map(o => (props.hosts.length > 1
+            ? `${host.account}@${host.hostname} · ${o.reason}`
+            : o.reason)))),
+      ],
     }
   }
 

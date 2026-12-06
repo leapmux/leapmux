@@ -17,7 +17,7 @@ import { statusDotDanger, statusDotMuted, statusDotSuccess } from '~/styles/stat
 import { CommandSnippet } from './CommandSnippet'
 import * as styles from './DeveloperTools.css'
 import { CompareSettingsDisclosure, OptionChoice, ShellCompletionList, SkillList, SkillTargetGrid, StatusBadge } from './SetupChoices'
-import { hasRecommendedSetup, skillTargetMeta, stateMeta, summarizeCommands, summarizeCompletions, summarizeSkills } from './setupPresentation'
+import { hasRecommendedSetup, skillTargetMeta, stateMeta, summarizeCommands, summarizeCompletionsForHosts, summarizeSkills } from './setupPresentation'
 import { mayRepair } from './SetupReview'
 import { applyDirectOverride, directFields, effectiveDirect, pendingChangeCount } from './sharedChoices'
 
@@ -108,12 +108,15 @@ export function SetupStatus(props: {
   const commandsBadge = createMemo(() => summarizeCommands(allCliResources()))
 
   // Shell completions
-  const allCompletionResources = createMemo(() => inventories().flatMap(h => h.resources.filter((r) => {
-    const c = r.key?.option.case
-    return c !== 'cliDirectory' && c !== 'skillName' && c !== 'skillTarget'
-  })))
-  const allShells = createMemo(() => inventories().flatMap(h => h.installedShells))
-  const completionsBadge = createMemo(() => summarizeCompletions(allCompletionResources(), allShells()))
+  const completionsBadge = createMemo(() => summarizeCompletionsForHosts(inventories()))
+
+  const toolReasons = (tool: SetupTool) => [
+    ...new Set(inventories().flatMap(h => h.options
+      .filter(o => o.key?.option.case === 'tool' && o.key.option.value === tool && o.reason)
+      .map(o => (inventories().length > 1
+        ? `${h.account}@${h.hostname} · ${o.reason}`
+        : o.reason)))),
+  ]
 
   // Agent Skills
   const allSkillResources = createMemo(() => inventories().flatMap(h => h.resources.filter(r => r.key?.option.case === 'skillName' || r.key?.option.case === 'skillTarget')))
@@ -256,6 +259,9 @@ export function SetupStatus(props: {
             <StatusBadge meta={commandsBadge()} />
           </div>
           <p class={styles.sectionHelp}>Install the leapmux CLI and its lmx shortcut on your PATH.</p>
+          <For each={toolReasons(SetupTool.COMMANDS)}>
+            {reason => <Alert variant="warning">{reason}</Alert>}
+          </For>
 
           <Show when={cliIds().length > 0}>
             <div class={styles.choiceGrid}>
@@ -331,6 +337,18 @@ export function SetupStatus(props: {
                       ]}
                       >
                         {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
+                      </For>
+                      <For each={[
+                        ...new Set(entries().flatMap(({ host, field }) => (field.option.applicable && field.option.reason
+                          ? [
+                              inventories().length > 1
+                                ? `${host.account}@${host.hostname} · ${field.option.reason}`
+                                : field.option.reason,
+                            ]
+                          : []))),
+                      ]}
+                      >
+                        {warning => <Alert variant="warning">{warning}</Alert>}
                       </For>
                     </div>
                   )
@@ -414,6 +432,9 @@ export function SetupStatus(props: {
             <StatusBadge meta={completionsBadge()} />
           </div>
           <p class={styles.sectionHelp}>Tab completion for leapmux and lmx in detected shells.</p>
+          <For each={toolReasons(SetupTool.COMPLETION)}>
+            {reason => <Alert variant="warning">{reason}</Alert>}
+          </For>
 
           <ShellCompletionList
             destinations={readyDestinations()}
@@ -439,6 +460,9 @@ export function SetupStatus(props: {
             <StatusBadge meta={skillsBadge()} />
           </div>
           <p class={styles.sectionHelp}>Install bundled LeapMux skills for coding agents.</p>
+          <For each={toolReasons(SetupTool.SKILLS)}>
+            {reason => <Alert variant="warning">{reason}</Alert>}
+          </For>
 
           <SkillTargetGrid
             hosts={inventories()}
@@ -461,6 +485,15 @@ export function SetupStatus(props: {
                 disabled: !row.eligible.length,
                 changed: Object.hasOwn(props.overrides, id),
                 reasons: [...row.reasons],
+                warnings: [
+                  ...new Set(row.entries.flatMap(({ host, field }) => (field.option.applicable && field.option.reason
+                    ? [
+                        inventories().length > 1
+                          ? `${host.account}@${host.hostname} · ${field.option.reason}`
+                          : field.option.reason,
+                      ]
+                    : []))),
+                ],
               }
             }}
           />
@@ -493,6 +526,17 @@ export function SetupStatus(props: {
                 badge: aggregateSkillBadge(skillRes),
                 reasons: row
                   ? [...row.reasons]
+                  : [],
+                warnings: row
+                  ? [
+                      ...new Set(row.entries.flatMap(({ host, field }) => (field.option.applicable && field.option.reason
+                        ? [
+                            inventories().length > 1
+                              ? `${host.account}@${host.hostname} · ${field.option.reason}`
+                              : field.option.reason,
+                          ]
+                        : []))),
+                    ]
                   : [],
               }
             }}
@@ -622,7 +666,16 @@ export function SetupStatus(props: {
                     </label>
                   </Show>
                   <For each={[
-                    ...row().reasons,
+                    ...new Set([
+                      ...row().reasons,
+                      ...row().entries.flatMap(({ host, field }) => (field.option.applicable && field.option.reason
+                        ? [
+                            inventories().length > 1
+                              ? `${host.account}@${host.hostname} · ${field.option.reason}`
+                              : field.option.reason,
+                          ]
+                        : [])),
+                    ]),
                   ]}
                   >
                     {reason => <Alert variant="warning">{reason}</Alert>}

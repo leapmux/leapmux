@@ -399,11 +399,31 @@ describe('pendingChangeCount', () => {
     const multi = applyDirectOverride([host, optedOutHost], {}, 'skillName:leapmux-review', true)
     expect(multi['skillTarget:agents']).toBeUndefined()
 
-    // Does not auto-select inapplicable agents target.
+    // Does not auto-select inapplicable agents target and excludes inapplicable/problem/disabled fields from count.
     const noAgents = richHost('no-agents')
     noAgents.options.find(o => o.key?.option.case === 'skillTarget' && o.key.option.value === 'agents')!.applicable = false
     const inapplicable = applyDirectOverride([noAgents], {}, 'skillName:leapmux-review', true)
     expect(inapplicable['skillTarget:agents']).toBeUndefined()
+    expect(pendingChangeCount([noAgents], { 'skillTarget:agents': true })).toBe(0)
+    expect(pendingChangeCount([noAgents], { 'skillTarget:agents': true, ...inapplicable })).toBe(1)
+
+    // Excludes disabled-shell startupProfileId and NEEDS_REVIEW problem overrides from count.
+    const zshProfileFieldId = fieldsFor(host).find(f => f.option.key?.option.case === 'startupProfileId' && f.shell === SetupShell.ZSH)!.id
+    expect(pendingChangeCount([host], { [zshProfileFieldId]: false })).toBe(0)
+
+    const problemHost = richHost('problem')
+    const problemZshProfile = problemHost.installedShells.find(s => s.shell === SetupShell.ZSH)!.profileId
+    problemHost.resources.push(create(SetupResourceSchema, {
+      id: 'startup-problem',
+      name: 'Startup file',
+      state: SetupState.NEEDS_REVIEW,
+      reason: 'The existing startup file is read-only for this account.',
+      key: {
+        option: { case: 'startupProfileId', value: problemZshProfile },
+      },
+    }))
+    const problemZshFieldId = fieldsFor(problemHost).find(f => f.option.key?.option.case === 'startupProfileId' && f.shell === SetupShell.ZSH)!.id
+    expect(pendingChangeCount([problemHost], { [`completion:${SetupShell.ZSH}`]: true, [problemZshFieldId]: false })).toBe(1)
 
     // Reverting returns count to 0.
     const reverted = applyDirectOverride([host], applyDirectOverride([host], enabledSkill, 'skillName:leapmux-review', undefined), 'skillTarget:agents', undefined)

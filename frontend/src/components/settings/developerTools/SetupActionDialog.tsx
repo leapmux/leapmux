@@ -150,7 +150,7 @@ export function SetupActionDialog(props: {
             </button>
             <button
               type="button"
-              data-setup-entry="review-changes"
+              data-setup-entry="review-uninstall"
               disabled={props.busy || !(props.uninstallHosts?.length)}
               onClick={() => props.onPreviewUninstall?.()}
             >

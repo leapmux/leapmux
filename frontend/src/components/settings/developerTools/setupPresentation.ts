@@ -95,7 +95,10 @@ export function summarizeCompletions(resources: SetupResource[], shells: SetupSh
   if (resources.some(r => r.state === SetupState.OWNED_BROKEN))
     return { label: 'Needs repair', variant: 'danger' }
   const completionResources = resources.filter(r => r.key?.option.case === 'completion')
-  const installedScripts = completionResources.filter(r => r.state !== SetupState.ABSENT && r.state !== SetupState.UNSPECIFIED)
+  const installedScripts = completionResources.filter(r =>
+    r.state !== SetupState.ABSENT
+    && r.state !== SetupState.UNSPECIFIED
+    && r.state !== SetupState.UNAVAILABLE)
   if (resources.some(r => r.state === SetupState.MODIFIED))
     return { label: 'Local edit', variant: 'warning' }
   if (resources.some(r => r.state === SetupState.UNMANAGED))
@@ -109,12 +112,104 @@ export function summarizeCompletions(resources: SetupResource[], shells: SetupSh
   if (resources.some(r => r.state === SetupState.UNAVAILABLE) && !installedScripts.length)
     return { label: 'Unavailable', variant: 'danger' }
 
-  const hasExplicitAbsentScripts = completionResources.length > 0 && installedScripts.length === 0
-  if (!hasExplicitAbsentScripts && resources.some(r => r.state === SetupState.UNVERIFIED))
-    return { label: 'Unverified', variant: 'warning' }
   if (installedScripts.length > 0) {
     const installedShells = [
       ...new Set(installedScripts.flatMap(r => r.key?.option.case === 'completion'
+        ? [r.key.option.value]
+        : [])),
+    ].sort((a, b) => a - b)
+    for (const sh of installedShells) {
+      const profileIds = new Set(shells
+        .filter(s => s.shell === sh && s.profileId)
+        .map(s => s.profileId))
+      const verifyResources = resources.filter(r => profileIds.has(r.id))
+      if (verifyResources.length > 0) {
+        if (verifyResources.some(r => r.state === SetupState.UNVERIFIED))
+          return { label: 'Unverified', variant: 'warning' }
+      }
+      else if (installedScripts.some(r => r.key?.option.case === 'completion' && r.key.option.value === sh && r.state === SetupState.UNVERIFIED)) {
+        return { label: 'Unverified', variant: 'warning' }
+      }
+    }
+    if (installedShells.length === 1)
+      return { label: shellLabels[installedShells[0]!], variant: 'success' }
+    return { label: `${installedShells.length} shells`, variant: 'success' }
+  }
+  if (completionResources.length > 0)
+    return { label: 'Off' }
+  if (resources.some(r => r.state === SetupState.UNVERIFIED))
+    return { label: 'Unverified', variant: 'warning' }
+  if (resources.some(r => r.state === SetupState.VERIFIED || r.state === SetupState.CURRENT))
+    return { label: 'Verified', variant: 'success' }
+  return { label: 'Off' }
+}
+
+function completionResourcesForHost(host: InspectSetupResponse): SetupResource[] {
+  return host.resources.filter((r) => {
+    const c = r.key?.option.case
+    return c !== 'cliDirectory' && c !== 'skillName' && c !== 'skillTarget'
+  })
+}
+
+export function summarizeCompletionsForHosts(hosts: InspectSetupResponse[]): StatusMeta {
+  if (hosts.length === 0)
+    return { label: 'Off' }
+  if (hosts.length === 1)
+    return summarizeCompletions(completionResourcesForHost(hosts[0]!), hosts[0]!.installedShells)
+
+  const allRes = hosts.flatMap(completionResourcesForHost)
+  const allShells = hosts.flatMap(h => h.installedShells)
+  if (!allRes.length && !allShells.length)
+    return { label: 'Off' }
+  if (allRes.some(r => r.state === SetupState.OWNED_BROKEN))
+    return { label: 'Needs repair', variant: 'danger' }
+  const allCompletionResources = allRes.filter(r => r.key?.option.case === 'completion')
+  const allInstalledScripts = allCompletionResources.filter(r =>
+    r.state !== SetupState.ABSENT
+    && r.state !== SetupState.UNSPECIFIED
+    && r.state !== SetupState.UNAVAILABLE)
+  if (allRes.some(r => r.state === SetupState.MODIFIED))
+    return { label: 'Local edit', variant: 'warning' }
+  if (allRes.some(r => r.state === SetupState.UNMANAGED))
+    return { label: 'Unmanaged', variant: 'warning' }
+  if (allRes.some(r => r.state === SetupState.OUTDATED))
+    return { label: 'Update available', variant: 'warning' }
+  if (allRes.some(r => r.state === SetupState.NEEDS_REVIEW))
+    return { label: 'Needs review', variant: 'warning' }
+  if (allShells.some(s => !s.profileResolved && s.shell !== SetupShell.FISH))
+    return { label: 'Needs profile', variant: 'warning' }
+  if (allRes.some(r => r.state === SetupState.UNAVAILABLE) && !allInstalledScripts.length)
+    return { label: 'Unavailable', variant: 'danger' }
+
+  if (allInstalledScripts.length > 0) {
+    for (const host of hosts) {
+      const hostRes = completionResourcesForHost(host)
+      const hostInstalled = hostRes.filter(r =>
+        r.key?.option.case === 'completion'
+        && r.state !== SetupState.ABSENT
+        && r.state !== SetupState.UNSPECIFIED
+        && r.state !== SetupState.UNAVAILABLE)
+      const hostShells = [
+        ...new Set(hostInstalled.flatMap(r => r.key?.option.case === 'completion'
+          ? [r.key.option.value]
+          : [])),
+      ]
+      for (const sh of hostShells) {
+        const profileIds = new Set(host.installedShells
+          .filter(s => s.shell === sh && s.profileId)
+          .map(s => s.profileId))
+        const verifyResources = hostRes.filter(r => profileIds.has(r.id))
+        if (verifyResources.length > 0) {
+          if (verifyResources.some(r => r.state === SetupState.UNVERIFIED))
+            return { label: 'Unverified', variant: 'warning' }
+        }
+        else if (hostInstalled.some(r => r.key?.option.case === 'completion' && r.key.option.value === sh && r.state === SetupState.UNVERIFIED)) {
+          return { label: 'Unverified', variant: 'warning' }
+        }
+      }
+    }
+    const installedShells = [
+      ...new Set(allInstalledScripts.flatMap(r => r.key?.option.case === 'completion'
         ? [r.key.option.value]
         : [])),
     ].sort((a, b) => a - b)
@@ -122,7 +217,11 @@ export function summarizeCompletions(resources: SetupResource[], shells: SetupSh
       return { label: shellLabels[installedShells[0]!], variant: 'success' }
     return { label: `${installedShells.length} shells`, variant: 'success' }
   }
-  if (resources.some(r => r.state === SetupState.VERIFIED || r.state === SetupState.CURRENT))
+  if (allCompletionResources.length > 0)
+    return { label: 'Off' }
+  if (allRes.some(r => r.state === SetupState.UNVERIFIED))
+    return { label: 'Unverified', variant: 'warning' }
+  if (allRes.some(r => r.state === SetupState.VERIFIED || r.state === SetupState.CURRENT))
     return { label: 'Verified', variant: 'success' }
   return { label: 'Off' }
 }

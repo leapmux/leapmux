@@ -98,28 +98,80 @@ describe('summarizeCompletions', () => {
       profileId: 'zsh-main',
       profileResolved: true,
     })
+    const bash = create(SetupShellInstallationSchema, {
+      shell: SetupShell.BASH,
+      profileId: 'bash-main',
+      profileResolved: true,
+    })
     const unresolvedPs = create(SetupShellInstallationSchema, {
       shell: SetupShell.POWERSHELL,
       profileId: 'pwsh-main',
       profileResolved: false,
     })
+    // Real backend completion scripts and startup files stay UNVERIFIED even
+    // after the Verify resource (id === profileId) transitions to VERIFIED.
     const installedScript = create(SetupResourceSchema, {
       id: 'comp:zsh',
-      state: SetupState.CURRENT,
+      state: SetupState.UNVERIFIED,
       key: {
         option: { case: 'completion', value: SetupShell.ZSH },
       },
     })
+    const startupFile = create(SetupResourceSchema, {
+      id: 'startup:zsh',
+      name: 'Startup file',
+      state: SetupState.UNVERIFIED,
+      key: {
+        option: { case: 'startupProfileId', value: 'zsh-main' },
+      },
+    })
+    const absentBashScript = create(SetupResourceSchema, {
+      id: 'comp:bash',
+      state: SetupState.ABSENT,
+      key: {
+        option: { case: 'completion', value: SetupShell.BASH },
+      },
+    })
+    const unverifiedBashVerify = create(SetupResourceSchema, { id: 'bash-main', state: SetupState.UNVERIFIED })
     const verifiedRes = create(SetupResourceSchema, { id: 'zsh-main', state: SetupState.VERIFIED })
     const unverifiedRes = create(SetupResourceSchema, { id: 'zsh-main', state: SetupState.UNVERIFIED })
     const brokenRes = create(SetupResourceSchema, { id: 'comp:zsh', state: SetupState.OWNED_BROKEN })
     const modifiedRes = create(SetupResourceSchema, { id: 'comp:zsh', state: SetupState.MODIFIED })
 
-    expect(summarizeCompletions([installedScript, verifiedRes], [zsh])).toEqual({ label: 'zsh', variant: 'success' })
-    expect(summarizeCompletions([installedScript, unverifiedRes], [zsh])).toEqual({ label: 'Unverified', variant: 'warning' })
+    expect(summarizeCompletions(
+      [
+        installedScript,
+        startupFile,
+        verifiedRes,
+        absentBashScript,
+        unverifiedBashVerify,
+      ],
+      [zsh, bash],
+    )).toEqual({ label: 'zsh', variant: 'success' })
+    expect(summarizeCompletions(
+      [
+        installedScript,
+        startupFile,
+        unverifiedRes,
+        absentBashScript,
+        unverifiedBashVerify,
+      ],
+      [zsh, bash],
+    )).toEqual({ label: 'Unverified', variant: 'warning' })
     expect(summarizeCompletions([installedScript], [unresolvedPs])).toEqual({ label: 'Needs profile', variant: 'warning' })
     expect(summarizeCompletions([brokenRes], [zsh])).toEqual({ label: 'Needs repair', variant: 'danger' })
     expect(summarizeCompletions([modifiedRes], [zsh])).toEqual({ label: 'Local edit', variant: 'warning' })
+
+    // If one installed shell is verified while a second installed shell has no
+    // Verify resource and an UNVERIFIED script, summarizeCompletions stays Unverified.
+    const unverifiedElvishScript = create(SetupResourceSchema, {
+      id: 'comp:elvish',
+      state: SetupState.UNVERIFIED,
+      key: {
+        option: { case: 'completion', value: SetupShell.ELVISH },
+      },
+    })
+    expect(summarizeCompletions([installedScript, verifiedRes, unverifiedElvishScript], [zsh])).toEqual({ label: 'Unverified', variant: 'warning' })
   })
 })
 

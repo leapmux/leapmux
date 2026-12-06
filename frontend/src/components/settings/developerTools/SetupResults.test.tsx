@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf'
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupRunState } from '~/generated/proto/leapmux/v1/setup_pb'
 import * as styles from './DeveloperTools.css'
@@ -66,7 +66,7 @@ describe('SetupResults', () => {
         rows={[completed]}
         disabled={false}
         comparison={{
-          label: 'Studio',
+          label: 'Studio backup',
           summary: 'Backup diff',
           paths: ['/home/dev/.zshrc'],
           diff: '-before\n+after',
@@ -86,10 +86,12 @@ describe('SetupResults', () => {
     details.open = true
     expect(screen.getByText('op-12345678')).toBeVisible()
 
-    expect(screen.getByText('Backup diff')).toBeVisible()
-    expect(screen.getByText('/home/dev/.zshrc')).toBeVisible()
-    expect(screen.getByText('-before')).toHaveClass(styles.diffRemove)
-    expect(screen.getByText('+after')).toHaveClass(styles.diffAdd)
+    const comparisonRegion = within(screen.getByRole('region', { name: 'Backup comparison' }))
+    expect(comparisonRegion.getByText('Studio backup')).toBeVisible()
+    expect(comparisonRegion.getByText('Backup diff')).toBeVisible()
+    expect(comparisonRegion.getByText('/home/dev/.zshrc')).toBeVisible()
+    expect(comparisonRegion.getByText('-before')).toHaveClass(styles.diffRemove)
+    expect(comparisonRegion.getByText('+after')).toHaveClass(styles.diffAdd)
   })
 
   it('shows follow-up count banner when one machine fails and renders each path in its own code element', () => {

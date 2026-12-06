@@ -447,7 +447,7 @@ function DeveloperToolsSession() {
         setError('')
         setModal({ kind: 'uninstall' })
       })
-      queueMicrotask(() => root.querySelector<HTMLElement>('[data-setup-entry="review-changes"]')?.focus())
+      queueMicrotask(() => root.querySelector<HTMLElement>('[data-setup-entry="review-uninstall"]')?.focus())
       return
     }
     if (current?.kind === 'direct') {
@@ -730,11 +730,18 @@ function DeveloperToolsSession() {
     void run(signal => previewEditableDraft(next, [d], signal))
   }
 
-  function openUninstall(tool: SetupTool, mode: SetupMode, trigger: HTMLButtonElement, destination?: SetupDestination, predecessors: SetupPredecessor[] = []) {
-    const returnTo = returnFrom('status', trigger)
+  function openUninstall(
+    tool: SetupTool,
+    mode: SetupMode,
+    trigger: HTMLButtonElement,
+    destination?: SetupDestination,
+    predecessors: SetupPredecessor[] = [],
+    returnTo: ReviewReturn = returnFrom('status', trigger),
+  ) {
     batch(() => {
       setError('')
-      setParentBatch([])
+      if (returnTo.view === 'status')
+        setParentBatch([])
       setDraft({
         kind: 'editable',
         returnTo,
@@ -1281,7 +1288,7 @@ function DeveloperToolsSession() {
           })
         }
         else if (uninstall) {
-          openUninstall(tool, mode, trigger, d, predecessors)
+          openUninstall(tool, mode, trigger, d, predecessors, returnTo)
         }
         else {
           const next: EditableReviewDraft = {

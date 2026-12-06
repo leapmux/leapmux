@@ -22,6 +22,7 @@ describe('SetupChoices', () => {
         applicable: true,
         selectedByDefault: true,
         resolvedPaths: ['/home/dev/.agents/skills'],
+        reason: 'Review the changed skill directory before saving its new identity.',
       }),
       create(SetupOptionSchema, {
         key: {
@@ -37,6 +38,7 @@ describe('SetupChoices', () => {
     expect(screen.getByRole('checkbox', { name: /Shared agents/ })).toBeVisible()
     expect(screen.getByRole('checkbox', { name: /^leapmux/ })).toBeVisible()
     expect(screen.getByText(description)).toBeVisible()
+    expect(screen.getByText('Review the changed skill directory before saving its new identity.')).toBeVisible()
     expect(screen.queryByRole('checkbox', { name: /Worker startup/ })).not.toBeInTheDocument()
     const intent = projectChoices(host, values, SetupMode.UNINSTALL_SKILLS)
     expect(intent.changes.some(choice => choice.key?.option.case === 'startupUpdates')).toBe(false)
@@ -59,6 +61,10 @@ describe('SetupChoices', () => {
         onChange={setValues}
       />
     ))
+    const shell = screen.getByRole<HTMLInputElement>('checkbox', { name: /^Nushell/ })
+    expect(shell.checked).toBe(true)
+    expect(shell.indeterminate).toBe(false)
+
     const profile = screen.getByRole<HTMLInputElement>('checkbox', { name: /Update Nushell startup file/ })
     expect(profile.indeterminate).toBe(true)
     expect(within(profile.closest('label')!).getByText('Mixed · 1 of 2')).toBeVisible()
@@ -68,5 +74,16 @@ describe('SetupChoices', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Undo Update / }))
     expect(profile.indeterminate).toBe(true)
     expect(document.activeElement).toBe(profile)
+
+    // Toggling the parent shell checkbox off disables the child profile and Undo restores it.
+    fireEvent.click(profile)
+    fireEvent.click(shell)
+    expect(shell.checked).toBe(false)
+    expect(profile).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /^Undo Update / }))
+    expect(document.activeElement).toBe(shell)
+    fireEvent.click(screen.getByRole('button', { name: /^Undo Nushell/ }))
+    expect(shell.checked).toBe(true)
+    expect(profile).toBeEnabled()
   })
 })

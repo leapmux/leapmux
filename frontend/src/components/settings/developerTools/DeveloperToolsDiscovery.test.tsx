@@ -299,6 +299,8 @@ describe('DeveloperToolsControl discovery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     await waitFor(() => expect(screen.queryByTestId('setup-destination-w3')).toBeNull())
     expect(await screen.findByText(/Name-w2/)).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Select' })).toBeNull())
+    expect(screen.getByRole('region', { name: 'Shell completion' })).toBeVisible()
   })
 
   it('supports DestinationPicker single-machine, dropdown, Done collapse, History alert dot, lone-machine Select fallback, and disabled propagation', () => {
