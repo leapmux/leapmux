@@ -53,7 +53,7 @@ export async function exerciseArtifactPublication(context: ManagedNativeScenario
 import { execFileSync, spawnSync } from 'node:child_process'
 import { strict as assert } from 'node:assert'
 import { Buffer } from 'node:buffer'
-assert.equal(process.env.LEAPMUX_ARTIFACTS, '1')
+delete process.env.LEAPMUX_ARTIFACTS
 const cli = process.env.LEAPMUX_CONTROL_CLI
 function publish(args, input) {
   return JSON.parse(execFileSync(cli, ['artifact', ...args, '--input', '-', '--json'], { input })).data

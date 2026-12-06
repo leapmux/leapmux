@@ -88,7 +88,7 @@ func TestArtifactCLIPublicationRequiresCurrentTabSocket(t *testing.T) {
 	t.Setenv(controlenv.TokenVariable, "")
 	result := runControlIn(t, "column\r\n", args...)
 	require.NotZero(t, result.Code)
-	assert.Contains(t, result.Stderr, "LEAPMUX_ARTIFACTS=1")
+	assert.Contains(t, result.Stderr, "the current LeapMux agent tab's local control socket and token")
 	assert.Empty(t, worker.recorded())
 }
 

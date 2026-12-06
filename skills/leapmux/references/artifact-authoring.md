@@ -2,7 +2,7 @@
 
 Use ordinary assistant Markdown for a Mermaid diagram, carousel, or simple table. Use the scoped CLI when the user needs a composed report, an exact file download, or an explicit revision of an existing artifact.
 
-Check `LEAPMUX_ARTIFACTS=1` in the current agent's tool environment. Use the current launch's `LEAPMUX_CONTROL_CLI` executable if the shell does not resolve `leapmux`. Publication must run during the active turn. Read `leapmux artifact --help` and, for a report, `leapmux artifact report-schema`.
+Use the current launch's `LEAPMUX_CONTROL_CLI` executable if the shell does not resolve `leapmux`. Publish during the active turn in the current agent tab. Read `leapmux artifact --help` and, for a report, `leapmux artifact report-schema`.
 
 ## Report
 

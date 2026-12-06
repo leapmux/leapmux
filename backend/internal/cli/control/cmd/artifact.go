@@ -41,15 +41,16 @@ func newArtifactCommand() *cobra.Command {
 	group := cli.Group("artifact", "Publish, download, and manage saved artifacts",
 		newArtifactPublishCommand(), newArtifactReviseCommand(), newArtifactGetCommand(),
 		newArtifactReportSchemaCommand(), newArtifactCloseViewCommand())
-	group.Long = "Publish artifacts through the current agent tab socket when LEAPMUX_ARTIFACTS=1. Download an exact revision from an authorized source message or saved tab."
+	group.Long = "Publish artifacts through the current agent tab's local control socket. Download an exact revision from an authorized source message or saved tab."
 	return group
 }
 
 func newArtifactPublishCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use: "publish", Short: "Publish an artifact in the current agent turn", Mutates: true,
-		Long: `Run this command in an agent tab with LEAPMUX_ARTIFACTS=1. The command uses
-its local socket and token. It rejects --hub, --ssh, and --via-worker.
+		Long: `Run this command during the active turn in a LeapMux agent tab. The command
+uses the tab's local control socket and token. It rejects --hub, --ssh, and
+--via-worker.
 
 --kind defines how the Worker reads the source bytes. --format defines how
 the command prints the publication receipt.`,
@@ -70,8 +71,9 @@ The Worker requires an exact source message from the current agent's
 transcript on this local route. Use --source-tab to identify the exact base
 when the current agent also has that revision in its transcript.
 
-Run this command in an agent tab with LEAPMUX_ARTIFACTS=1. The command uses
-its local socket and token. It rejects --hub, --ssh, and --via-worker.
+Run this command during the active turn in a LeapMux agent tab. The command
+uses the tab's local control socket and token. It rejects --hub, --ssh, and
+--via-worker.
 --kind defines the source format and defaults to the base kind. --format
 defines how the command prints the publication receipt.`,
 		Examples: []cli.Example{{Command: "leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report.json --request-id run-2 --json"}},
@@ -157,7 +159,7 @@ func publishArtifact(inv *cli.Invocation, base *leapmuxv1.ArtifactAddress) (any,
 	}
 	socket, token := os.Getenv(controlenv.SocketVariable), os.Getenv(controlenv.TokenVariable)
 	if socket == "" || token == "" {
-		return nil, cli.Newf(cli.CodeUnavailable, "artifact publication requires a LeapMux agent tab with LEAPMUX_ARTIFACTS=1")
+		return nil, cli.Newf(cli.CodeUnavailable, "artifact publication requires the current LeapMux agent tab's local control socket and token")
 	}
 	peer, err := control.NewLocalClient(socket, token)
 	if err != nil {

@@ -6,7 +6,7 @@ weight: 5
 
 | Symptom | What to check |
 | --- | --- |
-| The agent cannot publish | Check `LEAPMUX_ARTIFACTS` in that agent's shell and run `leapmux artifact --help`. The CLI needs the active turn's local socket. If the provider reports an operating-system permission error for that socket, inspect the tool's current permission prompt or sandbox settings. |
+| The agent cannot publish | In the affected agent's shell, check whether `LEAPMUX_CONTROL_SOCK` is set and run `leapmux artifact --help`. Publish during the active turn using that tab's local control connection. If the provider reports an operating-system permission error for the socket, inspect the tool's current permission prompt or sandbox settings. |
 | The report fails validation | Run `leapmux artifact report-schema` for the JSON fields. Read the validation error for the ID, column, or block that caused it. |
 | The table shows a CSV or TSV error | Find the row or column in the error. Check the header, the field count, and quoting around delimiters or line breaks. Download the original bytes to inspect the input. |
 | A revision link fails to open | Sign in to the account that owns the Worker. Confirm the source message or saved viewer is still available. If another authorized viewer opens the revision, use its **Copy revision link**. |

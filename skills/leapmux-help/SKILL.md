@@ -11,7 +11,7 @@ Help the user understand, configure, or troubleshoot LeapMux using authoritative
 
 Load [references/diagnostics-checklist.md](references/diagnostics-checklist.md) (or run `leapmux skill show leapmux-help --reference diagnostics-checklist`) for the symptom-to-command matrix and bug-report template.
 
-For artifact questions, use the [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md), the [artifact command reference](https://leapmux.dev/docs/reference/commands/artifacts/index.md), and [artifact troubleshooting](https://leapmux.dev/docs/reference/troubleshooting/artifacts/index.md). In the affected agent, inspect `LEAPMUX_ARTIFACTS` and `leapmux artifact --help`. Keep the checks read-only.
+For artifact questions, use the [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md), the [artifact command reference](https://leapmux.dev/docs/reference/commands/artifacts/index.md), and [artifact troubleshooting](https://leapmux.dev/docs/reference/troubleshooting/artifacts/index.md). In the affected agent, check whether `LEAPMUX_CONTROL_SOCK` is set and run `leapmux artifact --help`. Keep the checks read-only.
 
 ## 1. Ground Answers in Live Docs First
 

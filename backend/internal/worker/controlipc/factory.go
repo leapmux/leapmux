@@ -14,7 +14,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
-	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -223,12 +222,7 @@ func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func()
 		f.servers = make(map[*Server]func())
 	}
 	f.servers[srv] = cleanup
-	cliExecutable := f.cliDirectory.Executable()
-	env := EnvVars(socketURL, token, tokenInfo, cliExecutable)
-	if socketKind == SocketKindAgent && sc.ControlLaunchID != "" && cliExecutable != "" {
-		env = append(env, controlenv.ArtifactPublicationVariable+"=1")
-	}
-	return env, cleanup, nil
+	return EnvVars(socketURL, token, tokenInfo, f.cliDirectory.Executable()), cleanup, nil
 }
 
 // AgentSpawning satisfies service.ControlIPCFactory.

@@ -74,15 +74,13 @@ const (
 	// AgentProviderVariable holds the provider of an agent tab, as its
 	// contract token.
 	AgentProviderVariable = VariablePrefix + "AGENT_PROVIDER"
-	// ArtifactPublicationVariable states that the spawn can publish artifacts.
-	ArtifactPublicationVariable = "LEAPMUX_ARTIFACTS"
 )
 
 // Apply returns environ with the remote-control context of one spawn applied.
 // control holds the fresh LEAPMUX_CONTROL_* variables of the spawn, or nothing
 // when the spawn has no remote control. The result:
 //
-//   - Removes inherited LEAPMUX_CONTROL_* and LEAPMUX_ARTIFACTS variables.
+//   - Removes inherited LEAPMUX_CONTROL_* variables.
 //   - Holds no PATH entry for the directory of the LEAPMUX_CONTROL_CLI of
 //     environ, unless that directory is the only entry and control gives no
 //     replacement. An empty PATH would make a shell search the working
@@ -171,7 +169,7 @@ func (p pathList) stripInheritedContext(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
-		if p.hasPrefix(name, VariablePrefix) || p.same(name, ArtifactPublicationVariable) {
+		if p.hasPrefix(name, VariablePrefix) {
 			continue
 		}
 		out = append(out, entry)

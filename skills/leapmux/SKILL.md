@@ -11,7 +11,7 @@ Run `leapmux guide` (or `leapmux guide <topic>`) for full flag details, `leapmux
 
 ## Publish a report or file
 
-Emit Mermaid, carousels, and simple tables in ordinary Markdown. Put delimited data in a fenced `csv` or `tsv` block. LeapMux saves recognized blocks from the completed reply. Follow [artifact authoring](references/artifact-authoring.md) to publish a composed report, standalone HTML, or the original bytes of a file, or to revise an existing artifact. Check `LEAPMUX_ARTIFACTS=1` in the current agent's shell before publishing.
+Emit Mermaid, carousels, and simple tables in ordinary Markdown. Put delimited data in a fenced `csv` or `tsv` block. LeapMux saves recognized blocks from the completed reply. Follow [artifact authoring](references/artifact-authoring.md) to publish a composed report, standalone HTML, or the original bytes of a file, or to revise an existing artifact. Publish during the active turn in the current agent tab.
 
 ## 1. Preflight & Orient
 

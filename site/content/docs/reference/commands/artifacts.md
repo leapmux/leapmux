@@ -17,7 +17,7 @@ Publish, download, and manage saved artifacts.
 
 ### `leapmux artifact publish`
 
-Run this command in an agent tab with LEAPMUX_ARTIFACTS=1. The command uses its local socket and token. It rejects `--hub`, `--ssh`, and `--via-worker`.
+Run this command during the active turn in a LeapMux agent tab. The command uses the tab's local control socket and token. It rejects `--hub`, `--ssh`, and `--via-worker`.
 
 `--kind` defines how the Worker reads the source bytes. `--format` defines how the command prints the publication receipt.
 
@@ -45,7 +45,7 @@ leapmux artifact publish --kind csv --input timings.csv --request-id timings-1 -
 
 Pass exactly one of `--source-message` and `--source-tab` to identify the base. The Worker requires an exact source message from the current agent's transcript on this local route. Use `--source-tab` to identify the exact base when the current agent also has that revision in its transcript.
 
-Run this command in an agent tab with LEAPMUX_ARTIFACTS=1. The command uses its local socket and token. It rejects `--hub`, `--ssh`, and `--via-worker`. `--kind` defines the source format and defaults to the base kind. `--format` defines how the command prints the publication receipt.
+Run this command during the active turn in a LeapMux agent tab. The command uses the tab's local control socket and token. It rejects `--hub`, `--ssh`, and `--via-worker`. `--kind` defines the source format and defaults to the base kind. `--format` defines how the command prints the publication receipt.
 
 _Mutates state._
 

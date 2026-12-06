@@ -44,7 +44,7 @@ Edit or remove the quote in the Chat draft. Send it as an ordinary message when 
 
 ## Publish from the agent's shell
 
-For a composed report or an exact file, use the scoped CLI from an active agent turn. `LEAPMUX_ARTIFACTS=1` identifies a launch with the publication command. Run `leapmux artifact --help` for the commands and `leapmux artifact report-schema` for the report format.
+For a composed report or an exact file, use the scoped CLI from an active agent turn. The CLI uses the current agent tab's local control connection. Run `leapmux artifact --help` for the commands and `leapmux artifact report-schema` for the report format.
 
 Save this example as `ci-report.json` on the Worker that runs the agent.
 
