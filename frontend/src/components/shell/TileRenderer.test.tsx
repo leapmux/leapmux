@@ -95,12 +95,26 @@ const chatViewState = vi.hoisted(() => ({
   suppressScrollApi: false,
   onScrollApiReady: undefined as undefined | Parameters<typeof import('~/components/chat/ChatView').ChatView>[0]['onScrollApiReady'],
 }))
+const localLinkCaptures = vi.hoisted(() => ({
+  chat: undefined as MarkdownLocalLinkContextValue | undefined,
+  editor: undefined as MarkdownLocalLinkContextValue | undefined,
+  file: undefined as MarkdownLocalLinkContextValue | undefined,
+  terminal: undefined as MarkdownLocalLinkContextValue | undefined,
+  artifact: undefined as MarkdownLocalLinkContextValue | undefined,
+  chatMounts: 0,
+  editorMounts: 0,
+  fileMounts: 0,
+  terminalMounts: 0,
+  artifactMounts: 0,
+}))
 const artifactViewState = vi.hoisted(() => ({
   props: undefined as undefined | Parameters<typeof import('~/components/artifacts/ArtifactTabView').ArtifactTabView>[0],
 }))
 vi.mock('~/components/artifacts/ArtifactTabView', () => ({
   ArtifactTabView: (props: NonNullable<typeof artifactViewState.props>) => {
     artifactViewState.props = props
+    localLinkCaptures.artifactMounts += 1
+    localLinkCaptures.artifact = useMarkdownLocalLinks()
     return <div data-testid="artifact-reader" />
   },
 }))
@@ -109,16 +123,6 @@ const editorPanelState = vi.hoisted(() => ({
 }))
 const queueOpsSpyState = vi.hoisted(() => ({
   overrides: undefined as undefined | Partial<Record<'sendMessage' | 'retryPendingMessage' | 'retryQueueItem' | 'steerQueueItem' | 'preemptQueueItem' | 'deleteQueueItem', (...args: unknown[]) => unknown>>,
-}))
-const localLinkCaptures = vi.hoisted(() => ({
-  chat: undefined as MarkdownLocalLinkContextValue | undefined,
-  editor: undefined as MarkdownLocalLinkContextValue | undefined,
-  file: undefined as MarkdownLocalLinkContextValue | undefined,
-  terminal: undefined as MarkdownLocalLinkContextValue | undefined,
-  chatMounts: 0,
-  editorMounts: 0,
-  fileMounts: 0,
-  terminalMounts: 0,
 }))
 vi.mock('~/components/chat/ChatView', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/components/chat/ChatView')>()
@@ -1982,10 +1986,12 @@ describe('MarkdownLocalLinkProvider wiring', () => {
     localLinkCaptures.editor = undefined
     localLinkCaptures.file = undefined
     localLinkCaptures.terminal = undefined
+    localLinkCaptures.artifact = undefined
     localLinkCaptures.chatMounts = 0
     localLinkCaptures.editorMounts = 0
     localLinkCaptures.fileMounts = 0
     localLinkCaptures.terminalMounts = 0
+    localLinkCaptures.artifactMounts = 0
   })
 
   it('provides undefined to all four surfaces when onActivateLocalLink is omitted', () => {
@@ -2007,6 +2013,51 @@ describe('MarkdownLocalLinkProvider wiring', () => {
     expect(localLinkCaptures.editor).toBeUndefined()
     expect(localLinkCaptures.file).toBeUndefined()
     expect(localLinkCaptures.terminal).toBeUndefined()
+  })
+
+  it('provides MarkdownLocalLinkProvider to ArtifactTabView using origin agent workingDir', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    s.metadata.patch('a1', { workingDir: '/repo/workspace' })
+    s.addAgent('a2', tileId)
+    s.metadata.patch('a2', { workingDir: '/repo/worktree-b' })
+    emitAddTab({
+      type: TabType.ARTIFACT,
+      id: 'viewer-links',
+      tileId,
+      position: 'c',
+      workerId: 'worker-1',
+    })
+    s.metadata.patch('viewer-links', {
+      hydrated: true,
+      artifactAddress: create(ArtifactAddressSchema, {
+        ref: { artifactId: 'a-1', revisionId: 'r-1' },
+        source: {
+          reference: { case: 'tabId', value: 'viewer-links' },
+        },
+      }),
+    })
+    s.selection.setActiveById(TabType.ARTIFACT, 'viewer-links')
+
+    const onActivateLocalLink = vi.fn()
+    renderRenderer(s, tileId, { onActivateLocalLink })
+    await screen.findByTestId('artifact-reader')
+
+    expect(localLinkCaptures.artifactMounts).toBe(1)
+    expect(localLinkCaptures.artifact?.workerId).toBe('worker-1')
+    expect(localLinkCaptures.artifact?.workingDir).toBe('/repo/workspace')
+
+    artifactViewState.props?.onOriginAgentId?.('a2')
+    expect(localLinkCaptures.artifact?.workingDir).toBe('/repo/worktree-b')
+    expect(localLinkCaptures.artifact?.baseDir).toBe('/repo/worktree-b')
+    expect(localLinkCaptures.artifactMounts).toBe(1)
+
+    localLinkCaptures.artifact?.onActivate('./src/app.ts#L42')
+    expect(onActivateLocalLink).toHaveBeenCalledWith('./src/app.ts#L42', expect.objectContaining({
+      workerId: 'worker-1',
+      workingDir: '/repo/worktree-b',
+    }))
   })
 
   it('provides reactive contexts across agent, editor, file, and terminal panes with OS flavor and activateSource', () => {

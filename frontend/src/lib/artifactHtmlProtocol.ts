@@ -1,4 +1,5 @@
 import { isObject } from '~/lib/jsonPick'
+import { isLocalLinkHref } from './localLinks'
 
 export const HTML_PREVIEW_LIMITS = {
   nodes: 2000,
@@ -67,8 +68,13 @@ const allowedHtml = [
   'dd',
   'details',
   'summary',
+  'a',
   'button',
   'input',
+  'textarea',
+  'select',
+  'option',
+  'optgroup',
   'fieldset',
   'legend',
   'output',
@@ -145,6 +151,8 @@ const booleanAttributes = new Set([
   'checked',
   'disabled',
   'hidden',
+  'selected',
+  'readonly',
 ])
 const dimensionAttributes = new Set([
   'x',
@@ -256,6 +264,8 @@ const selectorSafeAttributes = new Set([
   'disabled',
   'hidden',
   'checked',
+  'selected',
+  'readonly',
   'type',
   'role',
   'scope',
@@ -265,6 +275,60 @@ const selectorSafeAttributes = new Set([
   'aria-selected',
   'aria-current',
 ])
+
+const HTTP_URL_RE = /^https?:\/\//
+const FRAGMENT_HREF_RE = /^#([a-z_][\w-]{0,63})$/iu
+const allowedAnchorRelTokens = new Set([
+  'noopener',
+  'noreferrer',
+  'nofollow',
+  'external',
+])
+
+export type ArtifactHtmlHref
+  = | { kind: 'external', href: string }
+    | { kind: 'fragment', targetId: string }
+    | { kind: 'local', href: string }
+
+/**
+ * Classify an `<a href="...">` inside an HTML preview using the same external
+ * `http(s)://` and local filesystem link rules as rendered Markdown, plus safe
+ * in-document `#id` fragment links.
+ */
+export function classifyArtifactHtmlHref(rawHref: string): ArtifactHtmlHref | null {
+  if (rawHref.length === 0 || rawHref.length > HTML_PREVIEW_LIMITS.stringLength || rawHref !== rawHref.trim())
+    return null
+  for (let i = 0; i < rawHref.length; i++) {
+    const code = rawHref.charCodeAt(i)
+    if (code <= 0x1F || code === 0x7F)
+      return null
+  }
+  if (HTTP_URL_RE.test(rawHref)) {
+    if (/\s/u.test(rawHref))
+      return null
+    let parsed: URL
+    try {
+      parsed = new URL(rawHref)
+    }
+    catch {
+      return null
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+      return null
+    return { kind: 'external', href: rawHref }
+  }
+  const fragment = FRAGMENT_HREF_RE.exec(rawHref)
+  if (fragment)
+    return { kind: 'fragment', targetId: fragment[1]! }
+  if (isLocalLinkHref(rawHref))
+    return { kind: 'local', href: rawHref }
+  return null
+}
+
+/** Tags whose live value is synchronized between the ShadowRoot DOM and the QuickJS guest. */
+export function isControlProjectionTag(tag: AllowedTag): tag is 'input' | 'textarea' | 'select' {
+  return tag === 'input' || tag === 'textarea' || tag === 'select'
+}
 
 export interface AttributeValue { name: string, value: string | boolean }
 export interface AllowedDeclaration { property: string, value: string }
@@ -297,7 +361,15 @@ export function projectionUpdateTargets(nodes: readonly ProjectionNode[]): Map<s
     if (tag !== '#text') {
       targets.set(id, {
         tag,
-        acceptsText: !containers.has(id) && tag !== 'input' && tag !== 'img' && tag !== 'br' && tag !== 'hr' && tag !== 'col',
+        acceptsText: !containers.has(id)
+          && tag !== 'input'
+          && tag !== 'textarea'
+          && tag !== 'select'
+          && tag !== 'optgroup'
+          && tag !== 'img'
+          && tag !== 'br'
+          && tag !== 'hr'
+          && tag !== 'col',
       })
     }
   }
@@ -355,9 +427,15 @@ export function allowProjectionAttribute(tag: AllowedTag, name: string, value: s
       return false
     if (name === 'hidden')
       return !isSvgProjectionTag(tag)
-    return name === 'open'
-      ? tag === 'details'
-      : tag === 'input' || tag === 'button' || tag === 'fieldset'
+    if (name === 'open')
+      return tag === 'details'
+    if (name === 'checked')
+      return tag === 'input'
+    if (name === 'selected')
+      return tag === 'option'
+    if (name === 'readonly')
+      return tag === 'input' || tag === 'textarea'
+    return tag === 'input' || tag === 'button' || tag === 'fieldset' || tag === 'textarea' || tag === 'select' || tag === 'option' || tag === 'optgroup'
   }
   if (typeof value !== 'string')
     return false
@@ -365,12 +443,28 @@ export function allowProjectionAttribute(tag: AllowedTag, name: string, value: s
     return tag === 'img' && value.length <= HTML_PREVIEW_LIMITS.maxImageCharacters && rasterSource.test(value)
   if (value.length > HTML_PREVIEW_LIMITS.stringLength)
     return false
+  if (name === 'href')
+    return tag === 'a' && classifyArtifactHtmlHref(value) !== null
+  if (name === 'target')
+    return tag === 'a' && value === '_blank'
+  if (name === 'rel')
+    return tag === 'a' && value.length > 0 && value.split(' ').every(token => allowedAnchorRelTokens.has(token))
   if (name === 'id')
     return identityToken.test(value)
   if (name === 'class')
     return value === '' || tokenList.test(value)
-  if (name === 'name' && tag === 'input')
+  if (name === 'name' && (tag === 'input' || tag === 'textarea' || tag === 'select'))
     return identityToken.test(value)
+  if (name === 'label' && (tag === 'option' || tag === 'optgroup'))
+    return true
+  if (name === 'rows' && tag === 'textarea')
+    return /^[1-9]\d?$/u.test(value)
+  if (name === 'cols' && tag === 'textarea')
+    return /^[1-9]\d{0,2}$/u.test(value)
+  if (name === 'maxlength' && (tag === 'input' || tag === 'textarea'))
+    return /^[1-9]\d{0,3}$/u.test(value)
+  if (name === 'size' && tag === 'select')
+    return /^[1-9]\d?$/u.test(value)
   if (name === 'for' && tag === 'label')
     return identityToken.test(value)
   if (dataAttributeName.test(name))
@@ -405,8 +499,10 @@ export function allowProjectionPatch(tag: AllowedTag, name: string, value: strin
   const allowedName = name === 'class'
     || name === 'value'
     || name === 'checked'
+    || name === 'selected'
     || name === 'hidden'
     || name === 'disabled'
+    || name === 'readonly'
     || (name === 'open' && tag === 'details')
     || name === 'title'
     || patchableAriaAttributes.has(name)

@@ -92,8 +92,7 @@ export function ArtifactTabView(props: {
     (loaded) => {
       setKnown({ revision: loaded.revision, origin: loaded.origin })
       props.onTitle?.(loaded.revision.title)
-      if (loaded.origin?.agentId)
-        props.onOriginAgent?.(loaded.origin.agentId)
+      props.onOriginAgent?.(loaded.origin?.agentId ?? '')
     },
   )
   const document = createMemo(() => {

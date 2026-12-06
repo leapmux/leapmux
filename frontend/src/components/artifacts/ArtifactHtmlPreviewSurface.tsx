@@ -3,6 +3,8 @@ import type { PreviewDiagnostic } from '~/lib/artifactHtmlProtocol'
 import type { readPreviewTree } from '~/lib/artifactHtmlValidation'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
+import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
+import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { createArtifactHtmlWorkerClient } from '~/lib/artifactHtmlWorkerClient'
 import { escapeCssSelector, scrollElementIntoViewWithClearance } from '~/lib/linkFragments'
@@ -24,6 +26,8 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const [phase, setPhase] = createSignal<'initializing' | 'static' | 'starting' | 'running' | 'stopped'>('initializing')
   const [imageUnavailable, setImageUnavailable] = createSignal(false)
   const [restart, setRestart] = createSignal(0)
+  const localLinks = useMarkdownLocalLinks()
+  const confirmLink = useUntrustedLinkConfirm()
   const supportsActivePreview = !isTauriApp()
   const identity = `artifact-preview-${++nextPreviewId}`
   let generation = 0
@@ -68,7 +72,16 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     const shadow = element.shadowRoot ?? element.attachShadow({ mode: 'open' })
     function showTree(value: Tree) {
       projection?.dispose()
-      projection = mountArtifactHtmlProjection(shadow, value, `${identity}-${generation}`, (id, event, input, checked) => client?.input(id, event, input, checked))
+      projection = mountArtifactHtmlProjection(
+        shadow,
+        value,
+        `${identity}-${generation}`,
+        (id, event, input, checked) => client?.input(id, event, input, checked),
+        {
+          confirmExternal: confirmLink,
+          localLinks: untrack(() => localLinks),
+        },
+      )
       setImageUnavailable(projection.imageUnavailable)
     }
     try {
@@ -132,6 +145,16 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       projection = undefined
       emitAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
     })
+  })
+
+  createEffect(() => {
+    void tree()
+    void localLinks?.workerId
+    void localLinks?.baseDir
+    void localLinks?.workingDir
+    void localLinks?.homeDir
+    void localLinks?.flavor
+    projection?.syncLocalLinks(localLinks)
   })
 
   const hasMotionOrScripts = createMemo(() => {

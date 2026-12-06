@@ -530,4 +530,175 @@ describe('createArtifactHtmlGuest', () => {
       guest.dispose()
     }
   })
+
+  it('synchronizes textarea and select values and preserves textarea newlines', async () => {
+    const parsed = parseArtifactHtml(`
+      <select id="env">
+        <optgroup label="Targets">
+          <option value="staging">Staging</option>
+          <option value="prod" selected>Production</option>
+          <option>Custom Label</option>
+        </optgroup>
+      </select>
+      <textarea id="notes" rows="3">First line</textarea>
+      <p id="status">init</p>
+      <script>
+        const env = document.getElementById('env');
+        const notes = document.getElementById('notes');
+        const status = document.getElementById('status');
+        status.textContent = env.value + '|' + notes.value;
+        env.addEventListener('change', () => {
+          status.textContent = env.value;
+          env.value = 'Custom Label';
+        });
+        notes.addEventListener('input', () => {
+          notes.value = notes.value + '\\nsecond';
+        });
+      </script>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    const envId = parsed.nodes.find(node => node.tag === 'select')!.id
+    const notesId = parsed.nodes.find(node => node.tag === 'textarea')!.id
+    const statusId = parsed.nodes.find(node => node.tag === 'p')!.id
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        {
+          ...identity,
+          type: 'patch',
+          ops: [
+            { nodeId: statusId, text: 'prod|First line' },
+          ],
+        },
+        { ...identity, type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId: envId,
+        event: 'change',
+        value: 'staging',
+      })).toEqual([
+        {
+          ...identity,
+          requestId: 2,
+          type: 'patch',
+          ops: [
+            { nodeId: statusId, text: 'staging' },
+            { nodeId: envId, attribute: 'value', value: 'Custom Label' },
+          ],
+        },
+        { ...identity, requestId: 2, type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 3,
+        type: 'input',
+        nodeId: notesId,
+        event: 'input',
+        value: 'alpha',
+      })).toEqual([
+        {
+          ...identity,
+          requestId: 3,
+          type: 'patch',
+          ops: [
+            { nodeId: notesId, attribute: 'value', value: 'alpha\nsecond' },
+          ],
+        },
+        { ...identity, requestId: 3, type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('defaults select to the first enabled option, normalizes unknown select values and CRLF textarea writes, and supports option.selected', async () => {
+    const parsed = parseArtifactHtml(`
+      <select id="tier">
+        <option value="locked" disabled>Locked</option>
+        <option id="opt-free" value="free">Free</option>
+        <option id="opt-pro" value="pro">Pro</option>
+      </select>
+      <textarea id="bio">initial</textarea>
+      <p id="out">wait</p>
+      <script>
+        const tier = document.getElementById('tier');
+        const pro = document.getElementById('opt-pro');
+        const bio = document.getElementById('bio');
+        const initialTier = tier.value;
+        const initialBio = bio.value;
+        tier.value = 'nonexistent';
+        const afterUnknown = tier.value;
+        pro.selected = true;
+        const selectedState = pro.selected;
+        pro.selected = false;
+        bio.value = 'line1\\r\\nline2\\rline3';
+        document.getElementById('out').textContent = [initialTier, initialBio, afterUnknown, selectedState, pro.selected].join('|');
+      </script>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    const tierId = parsed.nodes.find(node => node.tag === 'select')!.id
+    const proId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'opt-pro'))!.id
+    const bioId = parsed.nodes.find(node => node.tag === 'textarea')!.id
+    const outId = parsed.nodes.find(node => node.tag === 'p')!.id
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+      controls: new Map([
+        [
+          bioId,
+          { nodeId: bioId, value: 'typed before run', checked: false },
+        ],
+      ]),
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        {
+          ...identity,
+          type: 'patch',
+          ops: [
+            { nodeId: tierId, attribute: 'value', value: '' },
+            { nodeId: proId, attribute: 'selected', value: true },
+            { nodeId: proId, attribute: 'selected', value: null },
+            { nodeId: bioId, attribute: 'value', value: 'line1\nline2\nline3' },
+            { nodeId: outId, text: 'free|typed before run||true|false' },
+          ],
+        },
+        { ...identity, type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('rejects guest textContent writes on select and textarea and href mutations on anchors', async () => {
+    const cases = [
+      `<a id="doc" href="https://example.test/docs">Docs</a><script>document.getElementById('doc').setAttribute('href', 'https://evil.test');</script>`,
+      `<select id="s"><option>A</option></select><script>document.getElementById('s').textContent = 'nope';</script>`,
+      `<textarea id="t">ok</textarea><script>document.getElementById('t').textContent = 'nope';</script>`,
+    ]
+    for (const markup of cases) {
+      const parsed = parseArtifactHtml(markup)
+      expect(parsed.diagnostic, markup).toBeUndefined()
+      const guest = await createArtifactHtmlGuest(parsed, {
+        now: () => 0,
+      })
+      try {
+        expect(guest.run({ ...identity, type: 'start' }), markup).toMatchObject([
+          {
+            type: 'failure',
+            reason: expect.stringContaining('outside the preview profile'),
+          },
+        ])
+      }
+      finally {
+        guest.dispose()
+      }
+    }
+  })
 })

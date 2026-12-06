@@ -3,7 +3,7 @@ import type { PreviewRequest, PreviewRequestIdentity, PreviewResponse, Projectio
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
 import { parseArtifactHtml } from './artifactHtmlParser'
-import { HTML_PREVIEW_LIMITS, isProjectionNodeID, matchesPreviewIdentity } from './artifactHtmlProtocol'
+import { HTML_PREVIEW_LIMITS, isControlProjectionTag, isProjectionNodeID, matchesPreviewIdentity } from './artifactHtmlProtocol'
 
 type PreviewGuest = Awaited<ReturnType<typeof import('./artifactHtmlGuest')['createArtifactHtmlGuest']>>
 
@@ -58,13 +58,13 @@ function readProjectionControlValues(value: unknown, nodes: readonly ProjectionN
   if (!Array.isArray(value) || value.length > HTML_PREVIEW_LIMITS.nodes)
     return undefined
 
-  const inputIds = new Set(nodes.filter(node => node.tag === 'input').map(node => node.id))
-  if (value.length !== inputIds.size)
+  const controlIds = new Set(nodes.filter(node => isControlProjectionTag(node.tag)).map(node => node.id))
+  if (value.length !== controlIds.size)
     return undefined
 
   const controls = new Map<string, ProjectionControlValue>()
   for (const control of value) {
-    if (!isObject(control) || !isProjectionNodeID(control.nodeId) || !inputIds.delete(control.nodeId)
+    if (!isObject(control) || !isProjectionNodeID(control.nodeId) || !controlIds.delete(control.nodeId)
       || typeof control.value !== 'string' || control.value.length > HTML_PREVIEW_LIMITS.stringLength
       || typeof control.checked !== 'boolean') {
       return undefined

@@ -160,4 +160,104 @@ describe('parseArtifactHtml', () => {
       { nodeId: buttonId, attribute: 'id', value: 'hijacked' },
     ], elements)).toBeUndefined()
   })
+
+  it('allows safe external, local file, and fragment anchors while rejecting unsafe hrefs and form tags', () => {
+    const markup = `
+      <nav>
+        <a id="ext" href="  https://example.test/docs?v=1#top  " target="_blank" rel="NOOPENER   noreferrer">Docs</a>
+        <a id="http" href="http://localhost:3000/page">Local dev</a>
+        <a id="rel" href="./src/app.ts#L42">app.ts</a>
+        <a id="colon" href="src/app.ts:42:5">app.ts:42:5</a>
+        <a id="abs" href="/repo/backend/main.go#L10-L20">main.go</a>
+        <a id="tilde" href="~/notes.md">notes.md</a>
+        <a id="win" href="C:\\repo\\main.go">win main.go</a>
+        <a id="fileuri" href="file:///repo/README.md#install">README</a>
+        <a id="frag" href="#summary">Summary</a>
+      </nav>
+      <section id="summary">Done</section>
+    `
+    const parsed = parseArtifactHtml(markup)
+    expect(parsed.diagnostic).toBeUndefined()
+    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+
+    const anchorId = parsed.nodes.find(node => node.tag === 'a')!.id
+    const elements = projectionUpdateTargets(parsed.nodes)
+    expect(readProjectionPatches([
+      { nodeId: anchorId, attribute: 'href', value: 'https://evil.test' },
+    ], elements)).toBeUndefined()
+
+    const rejected = [
+      '<a href="javascript:alert(1)">bad</a>',
+      '<a href="javascript%3aalert(1)">bad</a>',
+      '<a href="data:text/html,<script>alert(1)</script>">bad</a>',
+      '<a href="HttPs://example.test">bad</a>',
+      '<a href="https://example.test/a b">bad</a>',
+      `<a href="https://example.test/${'a'.repeat(4100)}">bad</a>`,
+      '<a href="//evil.test/path">bad</a>',
+      '<a href="file://evil.test/share/a.txt">bad</a>',
+      '<a href="file:////host/share/a.txt">bad</a>',
+      '<a href="mailto:user@example.test">bad</a>',
+      '<a href="">bad</a>',
+      '<a href="#">bad</a>',
+      '<a href="#123bad">bad</a>',
+      '<a href="#a/b">bad</a>',
+      '<a href="https://example.test" target="_top">bad</a>',
+      '<a href="https://example.test" rel="opener">bad</a>',
+      '<a href="https://example.test" download="evil.sh">bad</a>',
+      '<form><button>Submit</button></form>',
+    ]
+    for (const candidate of rejected)
+      expect(parseArtifactHtml(candidate).diagnostic, candidate).toBeDefined()
+  })
+
+  it('allows textarea, select, option, and optgroup mockup controls and enforces attribute boundaries', () => {
+    const markup = `
+      <label for="env">Environment</label>
+      <select id="env" name="env" size="1">
+        <optgroup label="Deploy">
+          <option value="staging">Staging</option>
+          <option value="prod" selected>Production</option>
+        </optgroup>
+        <option disabled>Locked</option>
+      </select>
+      <textarea id="notes" name="notes" rows="4" cols="40" maxlength="500" placeholder="Add notes" readonly>Line 1\nLine 2</textarea>
+    `
+    const parsed = parseArtifactHtml(markup)
+    expect(parsed.diagnostic).toBeUndefined()
+    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+
+    const elements = projectionUpdateTargets(parsed.nodes)
+    const selectId = parsed.nodes.find(node => node.tag === 'select')!.id
+    const optionId = parsed.nodes.find(node => node.tag === 'option')!.id
+    const textareaId = parsed.nodes.find(node => node.tag === 'textarea')!.id
+    expect(elements.get(selectId)?.acceptsText).toBe(false)
+    expect(elements.get(textareaId)?.acceptsText).toBe(false)
+
+    expect(readProjectionPatches([
+      { nodeId: optionId, attribute: 'selected', value: true },
+      { nodeId: textareaId, attribute: 'readonly', value: true },
+    ], elements)).toHaveLength(2)
+    expect(readProjectionPatches([
+      { nodeId: selectId, attribute: 'readonly', value: true },
+    ], elements)).toBeUndefined()
+    expect(readProjectionPatches([
+      { nodeId: textareaId, attribute: 'selected', value: true },
+    ], elements)).toBeUndefined()
+
+    const rejectedControls = [
+      '<textarea rows="0"></textarea>',
+      '<textarea rows="100"></textarea>',
+      '<textarea cols="0"></textarea>',
+      '<textarea cols="1000"></textarea>',
+      '<textarea maxlength="0"></textarea>',
+      '<textarea maxlength="10000"></textarea>',
+      '<select size="0"><option>A</option></select>',
+      '<select size="100"><option>A</option></select>',
+      '<input selected>',
+      '<div readonly>nope</div>',
+      '<div label="nope">nope</div>',
+    ]
+    for (const candidate of rejectedControls)
+      expect(parseArtifactHtml(candidate).diagnostic, candidate).toBeDefined()
+  })
 })

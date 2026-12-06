@@ -32,6 +32,8 @@ const booleanNames = new Set([
   'checked',
   'disabled',
   'hidden',
+  'selected',
+  'readonly',
 ])
 const classicScriptTypes = new Set(['', 'text/javascript', 'application/javascript'])
 const ignoredHeadTags = new Set(['meta', 'title'])
@@ -357,7 +359,11 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         ? true
         : name === 'class'
           ? attribute.value.trim().replaceAll(styleSpace, ' ')
-          : attribute.value
+          : tag === 'a' && name === 'href'
+            ? attribute.value.trim()
+            : tag === 'a' && name === 'rel'
+              ? attribute.value.trim().toLowerCase().replaceAll(styleSpace, ' ')
+              : attribute.value
       if (attribute.namespace !== undefined || !allowProjectionAttribute(tag, name, value) || (name === 'id' && ids.has(attribute.value))) {
         diagnostic(attributeLine, `Unsupported or duplicate ${name.slice(0, 64)} attribute.`)
         continue

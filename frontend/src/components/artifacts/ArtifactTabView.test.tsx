@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf'
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as platformBridge from '~/api/platformBridge'
@@ -652,5 +652,51 @@ describe('ArtifactTabView', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     expect(await screen.findByText(/# Rollout Plan/)).toBeVisible()
     expect(screen.getByRole('button', { name: 'Copy source' })).toBeVisible()
+  })
+
+  it('reports the loaded origin agent ID to onOriginAgentId', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'report', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'tabId', value: 'viewer-origin' },
+      },
+    })
+    const bytes = new TextEncoder().encode('<p>Hello</p>')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Report',
+          kind: ArtifactKind.HTML,
+          mediaType: 'text/html',
+          fileName: 'report.html',
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: address.source,
+        origin: {
+          agentId: 'agent-origin-7',
+          messageId: 'msg-1',
+          messageSeq: 1n,
+        },
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+    const onOriginAgentId = vi.fn()
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        onRevision={vi.fn()}
+        onOriginAgentId={onOriginAgentId}
+        backToMessage={vi.fn()}
+      />
+    ))
+
+    await waitFor(() => expect(onOriginAgentId).toHaveBeenCalledWith('agent-origin-7'))
   })
 })
