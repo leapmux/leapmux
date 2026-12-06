@@ -105,9 +105,13 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
 
   const hasMotionOrScripts = createMemo(() => {
     const document = tree()
+    const isMotion = (property: string) => property === 'transition'
+      || property.startsWith('transition-')
+      || property === 'animation'
+      || property.startsWith('animation-')
     return document !== undefined && (document.scripts || document.keyframes.length > 0
-      || document.style.some(rule => rule.declarations.some(declaration => declaration.property.startsWith('transition-')))
-      || document.nodes.some(node => node.declarations.some(declaration => declaration.property.startsWith('transition-'))))
+      || document.style.some(rule => rule.declarations.some(declaration => isMotion(declaration.property)))
+      || document.nodes.some(node => node.declarations.some(declaration => isMotion(declaration.property))))
   })
 
   const run = () => {

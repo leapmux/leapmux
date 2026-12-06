@@ -1,19 +1,49 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactRevisionCandidate } from './artifactDiscovery'
+import type { ArtifactRevisionPickerTarget, PendingArtifactCandidate } from './ArtifactRevisionPicker'
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
-import { createSignal, Show } from 'solid-js'
+import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
+import Download from 'lucide-solid/icons/download'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import { createMemo, createSignal, Show } from 'solid-js'
+import { Icon } from '~/components/common/Icon'
+import { IconButton } from '~/components/common/IconButton'
 import { artifactViewAddress } from './artifactData'
+import { workspaceArtifactDiscovery } from './artifactDiscovery'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
-import { artifactToolbar } from './artifacts.css'
+import {
+  artifactActionGhost,
+  artifactActionOutline,
+  artifactActionPrimary,
+  artifactCardActions,
+  artifactOccurrenceActions,
+} from './artifacts.css'
+
+export type ArtifactPromotion
+  = | {
+    workerId: string
+    workspaceId: string
+    candidate: ArtifactRevisionCandidate
+  }
+  | {
+    workerId: string
+    workspaceId: string
+    pending: PendingArtifactCandidate
+  }
 
 export function ArtifactActions(props: {
+  variant?: 'card' | 'occurrence'
   address?: ArtifactAddress | undefined
   open?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
+  onTurnIntoArtifact?: (() => void) | undefined
+  saving?: boolean | undefined
   html?: boolean
   onDownload?: (() => void) | undefined
   onRetry?: (() => void) | undefined
-  promotion?: { workerId: string, workspaceId: string, candidate: ArtifactRevisionCandidate } | undefined
+  promotion?: ArtifactPromotion | undefined
+  leading?: JSX.Element
 }): JSX.Element {
   const [choosing, setChoosing] = createSignal(false)
   const [promoted, setPromoted] = createSignal<ArtifactRevisionView>()
@@ -22,43 +52,141 @@ export function ArtifactActions(props: {
     setChoosing(false)
     promotionTrigger?.focus()
   }
+  const isOccurrence = () => props.variant === 'occurrence'
+  const hasBaseCandidates = createMemo(() => {
+    const promotion = props.promotion
+    if (promotion === undefined)
+      return false
+    const queue = workspaceArtifactDiscovery(promotion.workspaceId)
+    if ('candidate' in promotion)
+      return queue.candidates(promotion.workerId, promotion.candidate.kind, promotion.candidate.ref.artifactId).length > 0
+    return queue.candidates(promotion.workerId, promotion.pending.kind, '').length > 0
+  })
+  const pickerTarget = (): ArtifactRevisionPickerTarget | undefined => {
+    const promotion = props.promotion
+    if (promotion === undefined)
+      return undefined
+    return 'candidate' in promotion
+      ? { kind: 'candidate', candidate: promotion.candidate }
+      : { kind: 'pending', candidate: promotion.pending }
+  }
+
   return (
-    <div class={artifactToolbar}>
+    <div class={isOccurrence()
+      ? artifactOccurrenceActions
+      : artifactCardActions}
+    >
+      {props.leading}
+      <Show when={props.onRetry !== undefined}>
+        <button type="button" class={artifactActionGhost} onClick={() => props.onRetry?.()}>
+          <Icon icon={RotateCw} size="xs" />
+          <span>Retry</span>
+        </button>
+      </Show>
+      <Show when={props.onDownload !== undefined}>
+        <button type="button" class={artifactActionGhost} onClick={() => props.onDownload?.()}>
+          <Icon icon={Download} size="xs" />
+          <span>Download</span>
+        </button>
+      </Show>
+      <Show when={hasBaseCandidates()}>
+        <Show
+          when={isOccurrence()}
+          fallback={(
+            <IconButton
+              ref={(element) => {
+                promotionTrigger = element
+              }}
+              icon={BookmarkPlus}
+              size="md"
+              title="Add as version…"
+              onClick={() => setChoosing(true)}
+            />
+          )}
+        >
+          <button
+            ref={promotionTrigger}
+            type="button"
+            class={artifactActionGhost}
+            disabled={props.saving}
+            onClick={() => setChoosing(true)}
+          >
+            <Icon icon={BookmarkPlus} size="xs" />
+            <span>Add as version…</span>
+          </button>
+        </Show>
+      </Show>
       <Show when={props.address !== undefined && props.open !== undefined}>
         <Show
           when={props.html}
-          fallback={
-            <button type="button" onClick={() => props.address && props.open?.(props.address)}>Open in tab</button>
-          }
+          fallback={(
+            <button
+              type="button"
+              class={isOccurrence()
+                ? artifactActionGhost
+                : artifactActionOutline}
+              onClick={() => props.address && props.open?.(props.address)}
+            >
+              <Icon icon={ExternalLink} size="xs" />
+              <span>Open in tab</span>
+            </button>
+          )}
         >
-          <button type="button" onClick={() => props.address && props.open?.(props.address, 'source')}>Source</button>
-          <button type="button" onClick={() => props.address && props.open?.(props.address, 'preview')}>Open interactive preview</button>
+          <button
+            type="button"
+            class={artifactActionGhost}
+            onClick={() => props.address && props.open?.(props.address, 'source')}
+          >
+            Source
+          </button>
+          <button
+            type="button"
+            class={artifactActionPrimary}
+            aria-label="Open interactive preview"
+            onClick={() => props.address && props.open?.(props.address, 'preview')}
+          >
+            <Icon icon={ExternalLink} size="xs" />
+            <span>Preview</span>
+          </button>
         </Show>
       </Show>
-      <Show when={props.onDownload !== undefined}>
-        <button type="button" onClick={() => props.onDownload?.()}>Download</button>
+      <Show when={props.address === undefined && props.onTurnIntoArtifact !== undefined}>
+        <button
+          type="button"
+          class={artifactActionGhost}
+          disabled={props.saving}
+          onClick={() => props.onTurnIntoArtifact?.()}
+        >
+          <Icon icon={ExternalLink} size="xs" />
+          <span>
+            {props.saving
+              ? 'Saving…'
+              : 'Turn into artifact'}
+          </span>
+        </button>
       </Show>
-      <Show when={props.onRetry !== undefined}>
-        <button type="button" onClick={() => props.onRetry?.()}>Retry</button>
-      </Show>
-      <Show when={props.promotion}>
-        <button ref={promotionTrigger} type="button" onClick={() => setChoosing(true)}>Save as revision</button>
-      </Show>
-      <Show when={choosing()
-        ? props.promotion
+      <Show when={choosing() && props.promotion
+        ? {
+            promotion: props.promotion,
+            target: pickerTarget(),
+          }
         : undefined}
       >
-        {promotion => (
-          <ArtifactRevisionPicker
-            target={{ kind: 'candidate', candidate: promotion().candidate }}
-            workerId={promotion().workerId}
-            workspaceId={promotion().workspaceId}
-            close={close}
-            saved={(revision) => {
-              setPromoted(revision)
-              close()
-            }}
-          />
+        {state => (
+          <Show when={state().target}>
+            {target => (
+              <ArtifactRevisionPicker
+                target={target()}
+                workerId={state().promotion.workerId}
+                workspaceId={state().promotion.workspaceId}
+                close={close}
+                saved={(revision) => {
+                  setPromoted(revision)
+                  close()
+                }}
+              />
+            )}
+          </Show>
         )}
       </Show>
       <Show when={props.open
@@ -66,8 +194,9 @@ export function ArtifactActions(props: {
         : undefined}
       >
         {address => (
-          <button type="button" onClick={() => props.open?.(address())}>
-            {`Open saved revision ${promoted()?.revision?.ordinal}`}
+          <button type="button" class={artifactActionOutline} onClick={() => props.open?.(address())}>
+            <Icon icon={ExternalLink} size="xs" />
+            <span>{`Open saved revision ${promoted()?.revision?.ordinal}`}</span>
           </button>
         )}
       </Show>

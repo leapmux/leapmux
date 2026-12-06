@@ -2,22 +2,43 @@ import type { ArtifactBody } from './artifactData'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
+import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
+import Copy from 'lucide-solid/icons/copy'
+import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
+import Download from 'lucide-solid/icons/download'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
+import Link2 from 'lucide-solid/icons/link-2'
+import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
+import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
+import { Tooltip } from '~/components/common/Tooltip'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { saveBytesFile } from '~/lib/fileDownload'
-import { hubOrigin } from '~/lib/hubSite'
+import { browserLinkOrigin } from '~/lib/systemInfo'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
 import { artifactDownloadName } from './artifactExport'
 import { artifactLinkHash } from './artifactLinks'
 import { resolveArtifactQuoteContext } from './artifactQuoteContext'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
-import { artifactReader, artifactScroll, artifactStack, artifactTitle, artifactToolbar, artifactToolbarAction } from './artifacts.css'
+import {
+  artifactHeaderControls,
+  artifactHeaderDivider,
+  artifactHeaderLeading,
+  artifactHeaderTextButton,
+  artifactHeaderTitle,
+  artifactReader,
+  artifactReaderBody,
+  artifactReaderHeader,
+  artifactReaderPane,
+  artifactSource,
+} from './artifacts.css'
 import { ArtifactVersionMenu } from './ArtifactVersionMenu'
 import { useArtifactBody } from './useArtifactBody'
 
@@ -50,6 +71,7 @@ export function ArtifactTabView(props: {
   const compact = useIsMobileLayout()
   const revision = () => known()?.revision
   const origin = () => known()?.origin
+  const linkOrigin = () => browserLinkOrigin()
   const quoteDestination = () => {
     const agentId = origin()?.agentId
     return props.visible && agentId
@@ -151,9 +173,10 @@ export function ArtifactTabView(props: {
   }
 
   async function copyLink() {
+    const targetOrigin = linkOrigin()
     const ref = props.address.ref
     const source = props.address.source?.reference
-    if (!ref || source?.case === undefined)
+    if (!targetOrigin || !ref || source?.case === undefined)
       return
     const hash = artifactLinkHash({
       workspaceId: props.workspaceId,
@@ -165,7 +188,7 @@ export function ArtifactTabView(props: {
         : 'tab',
       sourceId: source.value,
     })
-    const copied = await copyTextToClipboard(new URL(`/${hash}`, hubOrigin()).href)
+    const copied = await copyTextToClipboard(new URL(`/${hash}`, targetOrigin).href)
     setNotice(copied ? 'Revision link copied.' : 'Could not copy the revision link.')
   }
 
@@ -241,42 +264,79 @@ export function ArtifactTabView(props: {
       : 'Saving a revision requires the source message.'
   }
   const renderReaderActions = (inMenu: boolean) => {
-    const role = inMenu ? 'menuitem' : undefined
-    const actionClass = inMenu ? undefined : artifactToolbarAction
+    if (inMenu) {
+      return (
+        <>
+          <Show when={canSaveRevision()}>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => setChoosingRevision(true)}
+            >
+              Save as revision
+            </button>
+          </Show>
+          <Show when={linkOrigin()}>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void copyLink().catch(() => setNotice('Could not copy the revision link.'))}
+            >
+              Copy revision link
+            </button>
+          </Show>
+          <Show when={props.closeOriginalViewer}>
+            <button type="button" role="menuitem" disabled={closingOriginal()} onClick={() => void closeOriginalViewer()}>
+              Close original viewer
+            </button>
+          </Show>
+          <button type="button" role="menuitem" disabled={!revision() || saving()} onClick={() => void download()}>
+            {downloadLabel()}
+          </button>
+        </>
+      )
+    }
     return (
       <>
         <Show when={canSaveRevision()}>
-          <button
+          <IconButton
             ref={(element) => {
-              if (!inMenu)
-                pickerTrigger = element
+              pickerTrigger = element
             }}
-            type="button"
-            role={role}
-            class={actionClass}
+            icon={BookmarkPlus}
+            size="lg"
+            title="Save as revision"
             onClick={() => setChoosingRevision(true)}
-          >
-            Save as revision
-          </button>
+          />
         </Show>
-        <button
-          type="button"
-          role={role}
-          class={inMenu
-            ? undefined
-            : `outline ${artifactToolbarAction}`}
-          onClick={() => void copyLink().catch(() => setNotice('Could not copy the revision link.'))}
-        >
-          Copy revision link
-        </button>
+        <Show when={linkOrigin()}>
+          <IconButton
+            icon={Link2}
+            size="lg"
+            title="Copy revision link"
+            onClick={() => void copyLink().catch(() => setNotice('Could not copy the revision link.'))}
+          />
+        </Show>
         <Show when={props.closeOriginalViewer}>
-          <button type="button" role={role} class={actionClass} disabled={closingOriginal()} onClick={() => void closeOriginalViewer()}>
-            Close original viewer
-          </button>
+          <IconButton
+            icon={PanelTopClose}
+            size="lg"
+            title="Close original viewer"
+            state={closingOriginal()
+              ? IconButtonState.Disabled
+              : IconButtonState.Enabled}
+            onClick={() => void closeOriginalViewer()}
+          />
         </Show>
-        <button type="button" role={role} class={actionClass} disabled={!revision() || saving()} onClick={() => void download()}>
-          {downloadLabel()}
-        </button>
+        <IconButton
+          icon={Download}
+          size="lg"
+          title={downloadLabel()}
+          state={!revision() || saving()
+            ? IconButtonState.Disabled
+            : IconButtonState.Enabled}
+          onClick={() => void download()}
+        />
       </>
     )
   }
@@ -288,100 +348,125 @@ export function ArtifactTabView(props: {
       resolveQuoteContext={resolveArtifactQuoteContext}
     >
       <section
-        class={artifactStack}
+        class={artifactReaderPane}
         aria-label={title()}
         data-artifact-id={revision()?.ref?.artifactId}
         data-artifact-revision={props.address.ref?.revisionId}
         data-artifact-title={title()}
         data-artifact-ordinal={revision()?.ordinal.toString()}
       >
-        <div class={artifactToolbar}>
-          <h2 class={artifactTitle}>{title()}</h2>
-          <Show when={revision()}>
-            {metadata => <ArtifactVersionMenu workerId={props.workerId} address={props.address} current={metadata().ordinal} visible={props.visible} open={props.onRevision} />}
-          </Show>
-        </div>
-        <div class={artifactToolbar}>
-          <Show when={isText()}>
-            <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
-          </Show>
-          <Show when={origin()?.agentId}>
-            <button type="button" class={`outline ${artifactToolbarAction}`} onClick={() => void backToMessage()}>Back to message</button>
-          </Show>
-          <Show when={compact()} fallback={renderReaderActions(false)}>
-            <DropdownMenu trigger={trigger => (
-              <button
-                {...trigger}
-                ref={(element) => {
-                  trigger.ref(element)
-                  moreTrigger = element
-                }}
-                type="button"
-                class={`outline ${artifactToolbarAction}`}
-                aria-label="More artifact actions"
-              >
-                More
-              </button>
-            )}
-            >
-              {renderReaderActions(true)}
-            </DropdownMenu>
-          </Show>
-        </div>
-        <Show when={view() === 'source' && body()?.representation === ArtifactRepresentation.SOURCE}>
-          <div class={artifactToolbar}>
-            <button type="button" class="outline" onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}>Copy source</button>
+        <header class={artifactReaderHeader} data-testid="artifact-tab-header">
+          <div class={artifactHeaderLeading}>
+            <h2 class={artifactHeaderTitle}>{title()}</h2>
+            <Show when={revision()}>
+              {metadata => <ArtifactVersionMenu workerId={props.workerId} address={props.address} current={metadata().ordinal} visible={props.visible} open={props.onRevision} />}
+            </Show>
           </div>
-        </Show>
-        <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
-        <Show when={notice()}><p role="status">{notice()}</p></Show>
-        <Show when={promoted()}>
-          {address => <button type="button" onClick={() => props.onRevision(address())}>Open saved revision</button>}
-        </Show>
-        <Show when={props.visible && canSaveRevision() && choosingRevision()
-          ? revision()
-          : undefined}
-        >
-          {base => (
-            <ArtifactRevisionPicker
-              target={{
-                kind: 'base',
-                revision: base(),
-                address: props.address,
-              }}
-              workerId={props.workerId}
-              workspaceId={props.workspaceId}
-              close={closePicker}
-              saved={(result) => {
-                setPromoted(artifactViewAddress(result))
-                closePicker()
-                if (result.revision)
-                  setNotice(`Saved ${result.revision.title} v${result.revision.ordinal}.`)
-              }}
-            />
-          )}
-        </Show>
-        <Switch>
-          <Match when={error() !== undefined}>
-            <p role="status">The saved revision is unavailable.</p>
-            <button type="button" onClick={retry}>Retry</button>
-          </Match>
-          <Match when={!body() && props.visible}>
-            <p role="status">Loading revision…</p>
-          </Match>
-          <Match when={body()} keyed>
-            {loaded => (
+          <div class={artifactHeaderControls}>
+            <Show when={isText()}>
+              <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
+            </Show>
+            <Show when={!compact() && isText()}>
+              <span class={artifactHeaderDivider} aria-hidden="true" />
+            </Show>
+            <Show when={view() === 'source' && body()?.representation === ArtifactRepresentation.SOURCE}>
+              <IconButton
+                icon={Copy}
+                size="lg"
+                title="Copy source"
+                onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}
+              />
+            </Show>
+            <Show when={origin()?.agentId}>
               <Show
-                when={view() === 'source'}
+                when={compact()}
                 fallback={(
-                  <ArtifactDocument body={loaded} document={document()} workerId={props.workerId} visible={props.visible} dataOnly={view() === 'data'} />
+                  <Tooltip text="Back to message" ariaLabel>
+                    <button type="button" class={artifactHeaderTextButton} onClick={() => void backToMessage()}>
+                      <Icon icon={CornerUpLeft} size="sm" />
+                      <span>Message</span>
+                    </button>
+                  </Tooltip>
                 )}
               >
-                <pre class={artifactScroll}>{artifactSourceText(loaded.bytes)}</pre>
+                <IconButton
+                  icon={CornerUpLeft}
+                  size="lg"
+                  title="Back to message"
+                  onClick={() => void backToMessage()}
+                />
               </Show>
+            </Show>
+            <Show when={compact()} fallback={renderReaderActions(false)}>
+              <DropdownMenu trigger={trigger => (
+                <IconButton
+                  {...trigger}
+                  ref={(element) => {
+                    trigger.ref(element)
+                    moreTrigger = element
+                  }}
+                  icon={Ellipsis}
+                  size="lg"
+                  title="More artifact actions"
+                />
+              )}
+              >
+                {renderReaderActions(true)}
+              </DropdownMenu>
+            </Show>
+          </div>
+        </header>
+        <div class={artifactReaderBody} data-testid="artifact-tab-content">
+          <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
+          <Show when={notice()}><p role="status">{notice()}</p></Show>
+          <Show when={promoted()}>
+            {address => <button type="button" onClick={() => props.onRevision(address())}>Open saved revision</button>}
+          </Show>
+          <Show when={props.visible && canSaveRevision() && choosingRevision()
+            ? revision()
+            : undefined}
+          >
+            {base => (
+              <ArtifactRevisionPicker
+                target={{
+                  kind: 'base',
+                  revision: base(),
+                  address: props.address,
+                }}
+                workerId={props.workerId}
+                workspaceId={props.workspaceId}
+                close={closePicker}
+                saved={(result) => {
+                  setPromoted(artifactViewAddress(result))
+                  closePicker()
+                  if (result.revision)
+                    setNotice(`Saved ${result.revision.title} v${result.revision.ordinal}.`)
+                }}
+              />
             )}
-          </Match>
-        </Switch>
+          </Show>
+          <Switch>
+            <Match when={error() !== undefined}>
+              <p role="status">The saved revision is unavailable.</p>
+              <button type="button" onClick={retry}>Retry</button>
+            </Match>
+            <Match when={!body() && props.visible}>
+              <p role="status">Loading revision…</p>
+            </Match>
+            <Match when={body()} keyed>
+              {loaded => (
+                <Show
+                  when={view() === 'source'}
+                  fallback={(
+                    <ArtifactDocument body={loaded} document={document()} workerId={props.workerId} visible={props.visible} dataOnly={view() === 'data'} />
+                  )}
+                >
+                  <pre class={artifactSource}>{artifactSourceText(loaded.bytes)}</pre>
+                </Show>
+              )}
+            </Match>
+          </Switch>
+        </div>
       </section>
     </SelectionQuotePopover>
   )

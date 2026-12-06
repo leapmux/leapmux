@@ -274,6 +274,49 @@ func TestSkillCLI_LocalTargetValidationDedupAndErrorMapping(t *testing.T) {
 	assert.Contains(t, strings.Join(f.Hints, " "), "remove")
 }
 
+func TestSkillCLIAutoTargetHandlesSymlinkedHarnessSkillDirs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX relative directory symlinks")
+	}
+	fakeHome := setupTestDir(t)
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+
+	agentsSkills := filepath.Join(fakeHome, ".agents", "skills")
+	require.NoError(t, os.MkdirAll(agentsSkills, 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(fakeHome, ".codex"), 0o700))
+	require.NoError(t, os.Symlink(filepath.Join("..", ".agents", "skills"), filepath.Join(fakeHome, ".claude", "skills")))
+	require.NoError(t, os.Symlink(filepath.Join("..", ".agents", "skills"), filepath.Join(fakeHome, ".codex", "skills")))
+
+	// Default auto target deduplicates symlinked harness roots and installs cleanly.
+	o := runControl(t, "skill", "install", "leapmux", "leapmux-artifacts")
+	require.Equal(t, cli.ExitOK, o.Code, o.Stdout+o.Stderr)
+	assert.FileExists(t, filepath.Join(agentsSkills, "leapmux", "SKILL.md"))
+	assert.FileExists(t, filepath.Join(agentsSkills, "leapmux-artifacts", "SKILL.md"))
+
+	// Status reports the deduplicated canonical target once.
+	o = runControl(t, "skill", "status")
+	require.Equal(t, cli.ExitOK, o.Code, o.Stdout+o.Stderr)
+	var statusEnv struct {
+		Data struct {
+			Targets []string `json:"targets"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(o.Stdout), &statusEnv))
+	assert.Equal(t, []string{"agents"}, statusEnv.Data.Targets)
+
+	// Explicit --target claude installs through the symlink cleanly.
+	o = runControl(t, "skill", "install", "leapmux-review", "--target", "claude")
+	require.Equal(t, cli.ExitOK, o.Code, o.Stdout+o.Stderr)
+	assert.FileExists(t, filepath.Join(agentsSkills, "leapmux-review", "SKILL.md"))
+
+	// Uninstall with default auto target removes cleanly.
+	o = runControl(t, "skill", "uninstall", "leapmux-review")
+	require.Equal(t, cli.ExitOK, o.Code, o.Stdout+o.Stderr)
+	assert.NoFileExists(t, filepath.Join(agentsSkills, "leapmux-review", "SKILL.md"))
+}
+
 func TestSkillCLI_LocalFlagGuards(t *testing.T) {
 	// --auto-sync=false and --no-auto-sync=false must still be rejected without --worker.
 	o := runControl(t, "skill", "install", "leapmux", "--auto-sync=false")

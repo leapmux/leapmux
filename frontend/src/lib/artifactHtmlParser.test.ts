@@ -75,4 +75,89 @@ describe('parseArtifactHtml', () => {
       { nodeId: circleId, attribute: 'r', value: 8 },
     ])
   })
+
+  it('allows scoped custom properties, everyday CSS shorthands, pseudo-classes, and state attribute selectors', () => {
+    const parsed = parseArtifactHtml(`
+      <!doctype html>
+      <html lang="en">
+      <head>
+        <style>
+          :root {
+            --bg: #faf9f6;
+            --fg: #1f1e1b;
+            --border: #e2ded4;
+            --radius-lg: 10px;
+            --shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+          }
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, sans-serif; }
+          .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+          .card { border: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; box-shadow: var(--shadow); background: linear-gradient(135deg, #fff 0%, #f3f1ec 100%); margin-top: 8px; z-index: 10; }
+          svg.ic { stroke-linecap: round; stroke-linejoin: round; }
+          .card:hover { border-color: #146b62; cursor: pointer; }
+          .tab[aria-pressed="true"] { background-color: #146b62; color: #fff; }
+          .popover[data-open="false"] { display: none; top: calc(100% + 6px); }
+          tr:last-child td { border-bottom: none; }
+          .chip:not(.muted) { transition: background-color 150ms ease, color 150ms ease; }
+        </style>
+      </head>
+      <body>
+        <main class="grid">
+          <section class="card" data-card="a">
+            <button type="button" class="tab" aria-pressed="true">Compare</button>
+            <div class="popover" data-open="false" hidden>Menu</div>
+          </section>
+        </main>
+      </body>
+      </html>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.style.map(rule => rule.selector)).toEqual(expect.arrayContaining([
+      ':host',
+      '*',
+      '.card:hover',
+      '.tab[aria-pressed="true"]',
+      '.popover[data-open="false"]',
+      'tr:last-child td',
+      '.chip:not(.muted)',
+    ]))
+    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+  })
+
+  it('still rejects url(), position: fixed, nested var() chains, oversized z-index, and unsafe selectors', () => {
+    const rejected = [
+      '<style>.x { background: url(https://evil.test/leak.png); }</style><div class="x"></div>',
+      '<style>:root { --leak: url(https://evil.test/leak.png); }</style>',
+      '<style>.x { position: fixed; top: 0; }</style><div class="x"></div>',
+      '<style>:root { --a: #fff; --b: var(--a); }</style>',
+      '<style>.x { color: var(--a, var(--b)); }</style><div class="x"></div>',
+      '<style>.x { z-index: 99999; }</style><div class="x"></div>',
+      '<style>a[href="https://evil.test"] { color: red; }</style>',
+    ]
+    for (const markup of rejected)
+      expect(parseArtifactHtml(markup).diagnostic, markup).toBeDefined()
+  })
+
+  it('allows safe state and SVG patches while still blocking protected attributes', () => {
+    const tree = parseArtifactHtml('<button id="tab" aria-pressed="false" data-open="false">Tab</button><svg><path id="line" d="M 0 0 L 10 10"></path></svg>')
+    const elements = projectionUpdateTargets(tree.nodes)
+    const buttonId = tree.nodes.find(node => node.tag === 'button')!.id
+    const pathId = tree.nodes.find(node => node.tag === 'path')!.id
+
+    expect(readProjectionPatches([
+      { nodeId: buttonId, attribute: 'aria-pressed', value: 'true' },
+      { nodeId: buttonId, attribute: 'data-open', value: 'true' },
+      { nodeId: buttonId, attribute: 'hidden', value: true },
+      { nodeId: buttonId, attribute: 'hidden', value: null },
+      { nodeId: pathId, attribute: 'd', value: 'M 0 0 L 20 5' },
+      { nodeId: pathId, attribute: 'stroke', value: '#146b62' },
+    ], elements)).toHaveLength(6)
+
+    expect(readProjectionPatches([
+      { nodeId: buttonId, attribute: 'onclick', value: 'alert(1)' },
+    ], elements)).toBeUndefined()
+    expect(readProjectionPatches([
+      { nodeId: buttonId, attribute: 'id', value: 'hijacked' },
+    ], elements)).toBeUndefined()
+  })
 })

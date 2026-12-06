@@ -2,7 +2,7 @@ import type { OAuthProviderInfo } from '~/generated/proto/leapmux/v1/auth_pb'
 import type { BuildInfo } from '~/lib/buildEnv'
 import { batch, createSignal } from 'solid-js'
 import { authClient, systemClient } from '~/api/clients'
-import { getCapabilities, isTauriApp } from '~/api/platformBridge'
+import { desktopHub, getCapabilities, isTauriApp } from '~/api/platformBridge'
 import { CaptchaProvider as GenCaptchaProvider, SoloAccess as GenSoloAccess } from '~/generated/proto/leapmux/v1/system_pb'
 import { frontendBuildInfo } from '~/lib/buildEnv'
 import { formatErrorMessage } from '~/lib/errors'
@@ -25,6 +25,7 @@ interface SystemInfoSnapshot {
   signupEnabled: boolean
   setupRequired: boolean
   workerHubUrl: string
+  httpUrl: string
   emailEnabled: boolean
   passkeyEnabled: boolean
   captchaEnabled: boolean
@@ -43,6 +44,7 @@ const DEFAULTS: SystemInfoSnapshot = {
   signupEnabled: false,
   setupRequired: false,
   workerHubUrl: '',
+  httpUrl: '',
   emailEnabled: false,
   passkeyEnabled: false,
   captchaEnabled: false,
@@ -107,6 +109,7 @@ export async function loadSystemInfo(force = false): Promise<void> {
     signupEnabled: resp.signupEnabled,
     setupRequired: resp.setupRequired,
     workerHubUrl: resp.workerHubUrl,
+    httpUrl: resp.httpUrl,
     emailEnabled: resp.emailEnabled,
     passkeyEnabled: resp.passkeyEnabled,
     captchaEnabled: resp.captchaEnabled,
@@ -402,6 +405,46 @@ export function getAltchaAlgorithm(): string {
 // in remote mode and the page origin otherwise.
 export function getWorkerHubUrl(): string {
   return current().workerHubUrl
+}
+
+/**
+ * The browser-reachable HTTP(S) URL of an active TCP listener on the Hub, or
+ * empty when the Hub has no bound TCP listener (Desktop Solo local-only mode).
+ */
+export function getHubHttpUrl(): string {
+  return current().httpUrl
+}
+
+function parseHttpOrigin(raw: string): string | undefined {
+  if (!raw)
+    return undefined
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      ? parsed.origin
+      : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+/**
+ * The HTTP(S) origin a browser can open for links to this Hub, or undefined
+ * when no browser-reachable origin exists (Desktop Solo with no active TCP
+ * listener).
+ *
+ * Kept separate from `hubOrigin()` because `hubOrigin()` also keys per-Hub
+ * local storage and must remain stable when a Desktop Solo user toggles TCP
+ * listening at runtime.
+ */
+export function browserLinkOrigin(): string | undefined {
+  const hub = desktopHub()
+  if (hub?.kind === 'remote')
+    return parseHttpOrigin(hub.url)
+  if (hub?.kind === 'solo')
+    return parseHttpOrigin(current().httpUrl)
+  return window.location.origin
 }
 
 let cachedOAuthProviders: OAuthProviderInfo[] | null = null

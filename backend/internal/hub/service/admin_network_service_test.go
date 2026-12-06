@@ -351,6 +351,19 @@ func TestGetSystemInfo_PasskeysAreNeverRunnableInSolo(t *testing.T) {
 	assert.False(t, info.GetPasskeyEnabled())
 }
 
+func TestGetSystemInfo_SoloHttpURLReflectsActiveTCPListener(t *testing.T) {
+	ipcCtx := ipcCtxForTest()
+
+	noTCP := systemInfoForSolo(t, fakeListenReporter{local: []string{"unix:/tmp/hub.sock"}}, ipcCtx, false)
+	assert.Empty(t, noTCP.GetHttpUrl())
+
+	loopbackTCP := systemInfoForSolo(t, fakeListenReporter{primary: "127.0.0.1:4327"}, ipcCtx, false)
+	assert.Equal(t, "http://127.0.0.1:4327", loopbackTCP.GetHttpUrl())
+
+	wildcardTCP := systemInfoForSolo(t, fakeListenReporter{primary: ":4327"}, ipcCtx, true)
+	assert.Equal(t, "http://localhost:4327", wildcardTCP.GetHttpUrl())
+}
+
 // The three fields are solo-only facts: a multi-user hub authenticates every
 // caller, and each account answers for its own password.
 func TestGetSystemInfo_TheSoloFieldsAreFalseOnAMultiUserHub(t *testing.T) {

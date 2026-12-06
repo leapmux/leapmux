@@ -19,7 +19,7 @@ for (const temporarilyUnavailable of [false, true]) {
     const answer = 'Build queue results\n\n```csv\nTask,Wait\nPackage,0006\n```'
     await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the build queue results', answer })
     const reply = assistantBubbles(page).filter({ hasText: 'Build queue results' })
-    await reply.getByRole('button', { name: 'Open in tab' }).click()
+    await reply.getByRole('button', { name: 'Turn into artifact' }).click()
     const viewer = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
     await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
     const link = new URL(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy revision link' }).click()))
@@ -54,10 +54,10 @@ for (const temporarilyUnavailable of [false, true]) {
       answer: 'Updated queue results\n\n```csv\nTask,Wait\nPackage,0199\n```',
     })
     const replacement = assistantBubbles(page).filter({ hasText: 'Updated queue results' })
-    await replacement.getByRole('button', { name: 'Save as revision' }).click()
+    await replacement.getByRole('button', { name: 'Add as version…' }).click()
     const picker = page.getByRole('dialog', { name: 'Save as revision' })
     await picker.getByRole('button', { name: 'Choose a base revision' }).click()
-    await picker.getByRole('menuitemradio', { name: /CSV table v1 · message \d+, block 1/u }).click()
+    await picker.getByRole('menuitemradio', { name: /CSV table v1 · message \d+/u }).click()
     await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
     await replacement.getByRole('button', { name: 'Open saved revision 2' }).click()
     await expect(viewer.getByRole('cell', { name: '0199' })).toBeVisible()
@@ -155,7 +155,7 @@ test('waits for refreshed workspace authority before opening a link queued durin
     prompt: 'Show the source sample.',
     answer: 'Source sample\n\n```csv\nTask,Wait\nSetup,0110\n```',
   })
-  await assistantBubbles(page).filter({ hasText: 'Source sample' }).getByRole('button', { name: 'Open in tab' }).click()
+  await assistantBubbles(page).filter({ hasText: 'Source sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
   const viewer = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
   await expect(viewer.getByRole('cell', { name: '0110' })).toBeVisible()
   const selected = page.getByRole('tab', { name: 'CSV table Close tab', selected: true })
@@ -233,7 +233,7 @@ test('reveals the exact pinned viewer from another workspace after archive witho
     prompt: 'Show the archive sample.',
     answer: 'Archive sample\n\n```csv\nTask,Wait\nFormat,0030\n```',
   })
-  await assistantBubbles(page).filter({ hasText: 'Archive sample' }).getByRole('button', { name: 'Open in tab' }).click()
+  await assistantBubbles(page).filter({ hasText: 'Archive sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
   const viewer = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
   await expect(viewer.getByRole('cell', { name: '0030' })).toBeVisible()
   const selected = page.getByRole('tab', { name: 'CSV table Close tab', selected: true })
@@ -263,7 +263,7 @@ test('confirms the exact viewer close when another client already closed it', as
     prompt: 'Show the dock queue.',
     answer: 'Dock queue\n\n```csv\nDock,Wait\nNorth,0012\n```',
   })
-  await assistantBubbles(page).filter({ hasText: 'Dock queue' }).getByRole('button', { name: 'Open in tab' }).click()
+  await assistantBubbles(page).filter({ hasText: 'Dock queue' }).getByRole('button', { name: 'Turn into artifact' }).click()
   const viewer = page.getByRole('tab', { name: 'CSV table Close tab', selected: true })
   const viewerId = await viewer.getAttribute('data-tab-id')
   if (!viewerId)

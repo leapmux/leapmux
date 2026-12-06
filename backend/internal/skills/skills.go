@@ -577,16 +577,86 @@ func ResolveProjectTargetDirs(baseDir string, raw []string) ([]string, []string,
 	return resolveLocalTargetDirs(baseDir, raw, func(string) string { return "" })
 }
 
+// ResolveSkillRoot resolves symlinks at or above a skill target directory while
+// rejecting dangling symlinks and non-directory targets. Missing trailing
+// components are preserved on top of the resolved deepest existing ancestor so
+// a target inside a symlinked config directory (for example
+// ~/.claude -> ~/dotfiles/claude before ~/.claude/skills exists) resolves
+// cleanly. Symlinks below the returned root (inside a managed skill directory)
+// are never followed here.
+func ResolveSkillRoot(targetPath string) (string, error) {
+	cleaned := filepath.Clean(targetPath)
+	if !filepath.IsAbs(cleaned) {
+		return "", errors.New("the skill directory must be absolute")
+	}
+	cur := cleaned
+	var suffix []string
+	for {
+		info, err := os.Lstat(cur)
+		if err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				resolved, evalErr := filepath.EvalSymlinks(cur)
+				if evalErr != nil {
+					return "", fmt.Errorf("%w: %s", ErrUnsafeSymlink, cur)
+				}
+				targetInfo, statErr := os.Stat(resolved)
+				if statErr != nil {
+					return "", fmt.Errorf("inspect skills directory %s: %w", targetPath, statErr)
+				}
+				if !targetInfo.IsDir() {
+					return "", fmt.Errorf("skills directory %s is not a directory", targetPath)
+				}
+				return joinSkillRootSuffix(resolved, suffix), nil
+			}
+			if !info.IsDir() {
+				return "", fmt.Errorf("skills directory %s is not a directory", targetPath)
+			}
+			resolved, evalErr := filepath.EvalSymlinks(cur)
+			if evalErr != nil {
+				return "", fmt.Errorf("resolve skills directory %s: %w", targetPath, evalErr)
+			}
+			return joinSkillRootSuffix(resolved, suffix), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("inspect skills directory %s: %w", targetPath, err)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cleaned, nil
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func joinSkillRootSuffix(base string, reversed []string) string {
+	if len(reversed) == 0 {
+		return base
+	}
+	parts := make([]string, 0, 1+len(reversed))
+	parts = append(parts, base)
+	for i := len(reversed) - 1; i >= 0; i-- {
+		parts = append(parts, reversed[i])
+	}
+	return filepath.Join(parts...)
+}
+
 func resolveLocalTargetDirs(baseDir string, raw []string, getenv func(string) string) (dirs []string, labels []string, err error) {
 	dirs = make([]string, 0, len(raw))
+	canonDirs := make([]string, 0, len(raw))
 	labels = make([]string, 0, len(raw))
 	appendResolved := func(dir, label string) {
-		for _, existing := range dirs {
-			if pathutil.SamePath(existing, dir) {
+		canon := dir
+		if resolved, rErr := ResolveSkillRoot(dir); rErr == nil {
+			canon = resolved
+		}
+		for i, existing := range dirs {
+			if pathutil.SamePath(existing, dir) || pathutil.SamePath(canonDirs[i], canon) {
 				return
 			}
 		}
 		dirs = append(dirs, dir)
+		canonDirs = append(canonDirs, canon)
 		labels = append(labels, label)
 	}
 	for _, item := range raw {

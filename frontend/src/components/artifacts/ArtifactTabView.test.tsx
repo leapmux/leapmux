@@ -13,6 +13,7 @@ import {
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import * as clipboard from '~/lib/clipboard'
+import * as systemInfo from '~/lib/systemInfo'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { parseArtifactLinkHash } from './artifactLinks'
 import { ArtifactTabView } from './ArtifactTabView'
@@ -181,6 +182,72 @@ describe('ArtifactTabView', () => {
     const link = new URL(copy.mock.calls[0]![0])
     expect(link.origin).toBe('https://hub.example.test')
     expect(link.search).toBe('')
+    expect(parseArtifactLinkHash(link.hash)).toEqual({
+      workspaceId: 'workspace',
+      workerId: 'worker',
+      artifactId: 'queue',
+      revisionId: 'run-one',
+      sourceKind: 'tab',
+      sourceId: 'saved-viewer',
+    })
+  })
+
+  it('hides Copy revision link in Desktop Solo when no TCP listener is active and restores it reactively', () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'queue', revisionId: 'run-one' },
+      source: {
+        reference: { case: 'tabId', value: 'saved-viewer' },
+      },
+    })
+    const [origin, setOrigin] = createSignal<string | undefined>(undefined)
+    vi.spyOn(platformBridge, 'desktopHub').mockReturnValue({ kind: 'solo' })
+    vi.spyOn(systemInfo, 'browserLinkOrigin').mockImplementation(origin)
+    vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValue(new Error('Test Worker is unavailable'))
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        onRevision={vi.fn()}
+        backToMessage={vi.fn()}
+      />
+    ))
+
+    expect(screen.queryByRole('button', { name: 'Copy revision link' })).not.toBeInTheDocument()
+    setOrigin('http://127.0.0.1:4327')
+    expect(screen.getByRole('button', { name: 'Copy revision link' })).toBeVisible()
+    setOrigin(undefined)
+    expect(screen.queryByRole('button', { name: 'Copy revision link' })).not.toBeInTheDocument()
+  })
+
+  it('copies the local Hub HTTP link in Desktop Solo when TCP listening is active', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'queue', revisionId: 'run-one' },
+      source: {
+        reference: { case: 'tabId', value: 'saved-viewer' },
+      },
+    })
+    vi.spyOn(platformBridge, 'desktopHub').mockReturnValue({ kind: 'solo' })
+    vi.spyOn(systemInfo, 'browserLinkOrigin').mockReturnValue('http://127.0.0.1:4327')
+    vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValue(new Error('Test Worker is unavailable'))
+    const copy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        onRevision={vi.fn()}
+        backToMessage={vi.fn()}
+      />
+    ))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy revision link' }))
+    expect(await screen.findByText('Revision link copied.')).toBeVisible()
+    expect(copy).toHaveBeenCalledOnce()
+    const link = new URL(copy.mock.calls[0]![0])
+    expect(link.origin).toBe('http://127.0.0.1:4327')
     expect(parseArtifactLinkHash(link.hash)).toEqual({
       workspaceId: 'workspace',
       workerId: 'worker',
@@ -477,5 +544,113 @@ describe('ArtifactTabView', () => {
     expect(screen.queryByRole('button', { name: 'Close original viewer' })).toBeNull()
     expect(screen.getByRole('region', { name: 'Artifact' })).toHaveAttribute('data-artifact-revision', 'original')
     expect(close).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps top controls in the pinned header separate from the scrollable content pane', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'reports', revisionId: 'scrollable' },
+      source: {
+        reference: { case: 'tabId', value: 'report-viewer' },
+      },
+    })
+    const bytes = new TextEncoder().encode(JSON.stringify({
+      version: 1,
+      title: 'Long report',
+      blocks: [
+        { id: 'one', title: 'Section one', markdown: 'Scrollable body text.' },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Long report',
+          kind: ArtifactKind.REPORT,
+          ordinal: 2n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: address.source,
+        origin: { agentId: 'agent-1', messageSeq: 4n, messageId: 'msg-4' },
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        onRevision={vi.fn()}
+        backToMessage={vi.fn()}
+      />
+    ))
+
+    const heading = await screen.findByRole('heading', { name: 'Long report' })
+    const header = screen.getByTestId('artifact-tab-header')
+    const content = screen.getByTestId('artifact-tab-content')
+    const section = screen.getByRole('region', { name: 'Long report' })
+    const block = screen.getByRole('region', { name: 'Section one' })
+
+    expect(section).toContainElement(header)
+    expect(section).toContainElement(content)
+    expect(header).toContainElement(heading)
+    expect(header).toContainElement(screen.getByRole('button', { name: 'Back to message' }))
+    expect(header).toContainElement(screen.getByRole('radio', { name: 'Preview' }))
+    expect(header).not.toContainElement(block)
+    expect(content).toContainElement(block)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    expect(header).toContainElement(await screen.findByRole('button', { name: 'Copy source' }))
+    expect(content).toContainElement(screen.getByText(/"Section one"/))
+  })
+
+  it('renders a markdown document artifact in Preview and raw markdown in Source', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'plans', revisionId: 'plan-v1' },
+      source: {
+        reference: { case: 'tabId', value: 'plan-viewer' },
+      },
+    })
+    const markdown = '# Rollout Plan\n\n- Step 1: **Verify** schema\n- Step 2: Deploy\n'
+    const bytes = new TextEncoder().encode(markdown)
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Rollout Plan',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
+          fileName: 'plan.md',
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: address.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        onRevision={vi.fn()}
+        backToMessage={vi.fn()}
+      />
+    ))
+
+    expect(await screen.findByRole('heading', { name: 'Rollout Plan', level: 2 })).toBeVisible()
+    await settleWorkerReplies()
+    expect(await screen.findByRole('heading', { name: 'Rollout Plan', level: 1 })).toBeVisible()
+    expect(screen.getByText('Verify')).toBeVisible()
+    expect(screen.queryByRole('radio', { name: 'Data' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    expect(await screen.findByText(/# Rollout Plan/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Copy source' })).toBeVisible()
   })
 })

@@ -50,7 +50,7 @@ func integerEnumColumns() []integerEnumColumn {
 		{"tab_creations.state", "UPDATE tab_creations SET state = ?", "SELECT typeof(state), state FROM tab_creations", 1, 6, nil, false},
 		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT), nil, false},
 		{"worker_tab_payloads.tab_type", "UPDATE worker_tab_payloads SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM worker_tab_payloads", int64(leapmuxv1.TabType_TAB_TYPE_FILE), int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT), nil, false},
-		{"artifact_snapshots.kind", "UPDATE artifact_snapshots SET kind = ?", "SELECT typeof(kind), kind FROM artifact_snapshots", 1, int64(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV), nil, false},
+		{"artifact_snapshots.kind", "UPDATE artifact_snapshots SET kind = ?", "SELECT typeof(kind), kind FROM artifact_snapshots", 1, int64(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN), nil, false},
 		{"artifact_snapshots.content_compression", fmt.Sprintf("UPDATE artifact_snapshots SET content_compression = ?1, uncompressed_size = CASE WHEN ?1 = %d THEN 2 ELSE 1 END", leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), "SELECT typeof(content_compression), content_compression FROM artifact_snapshots", int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"artifact_snapshots.markdown_preview_compression", fmt.Sprintf(`UPDATE artifact_snapshots
 			SET kind = %d, markdown_preview = X'01', markdown_preview_compression = ?1,

@@ -3,7 +3,14 @@ import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
 import { artifactViewAddress } from './artifactData'
 import { onArtifactHistoryChange } from './artifactHistory'
-import { artifactToolbar } from './artifacts.css'
+import {
+  artifactVersionDetails,
+  artifactVersionGroup,
+  artifactVersionMenu,
+  artifactVersionOption,
+  artifactVersionSummary,
+  artifactVersionUpdateButton,
+} from './artifacts.css'
 
 export function ArtifactVersionMenu(props: {
   workerId: string
@@ -75,23 +82,27 @@ export function ArtifactVersionMenu(props: {
     })
   })
 
+  let detailsRef: HTMLDetailsElement | undefined
   const newest = () => versions()[0]
   const open = (view: ArtifactRevisionView) => {
     const address = artifactViewAddress(view)
+    if (detailsRef)
+      detailsRef.open = false
     if (address)
       props.open(address)
   }
   return (
-    <div class={artifactToolbar}>
-      <details>
-        <summary>{`Version ${props.current}`}</summary>
-        <div aria-busy={loading()}>
+    <div class={artifactVersionGroup}>
+      <details ref={detailsRef} class={artifactVersionDetails}>
+        <summary class={artifactVersionSummary}>{`Version ${props.current}`}</summary>
+        <div class={artifactVersionMenu} aria-busy={loading()}>
           <For each={versions()}>
             {view => (
               <Show when={view.revision}>
                 {revision => (
                   <button
                     type="button"
+                    class={artifactVersionOption}
                     disabled={revision().ordinal === props.current}
                     onClick={() => open(view)}
                   >
@@ -102,11 +113,11 @@ export function ArtifactVersionMenu(props: {
             )}
           </For>
           <Show when={earlier() > 0n}>
-            <button type="button" disabled={loading()} onClick={() => load(earlier(), true)}>Earlier versions</button>
+            <button type="button" class={artifactVersionOption} disabled={loading()} onClick={() => load(earlier(), true)}>Earlier versions</button>
           </Show>
           <Show when={failed()}>
             <span role="status">Revision history is unavailable.</span>
-            <button type="button" onClick={refresh}>Retry</button>
+            <button type="button" class={artifactVersionOption} onClick={refresh}>Retry</button>
           </Show>
         </div>
       </details>
@@ -115,7 +126,7 @@ export function ArtifactVersionMenu(props: {
         : undefined}
       >
         {view => (
-          <button type="button" onClick={() => open(view())}>{`View revision ${view().revision?.ordinal}`}</button>
+          <button type="button" class={artifactVersionUpdateButton} onClick={() => open(view())}>{`View revision ${view().revision?.ordinal}`}</button>
         )}
       </Show>
     </div>

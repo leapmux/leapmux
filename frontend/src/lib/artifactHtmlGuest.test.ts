@@ -405,4 +405,129 @@ describe('createArtifactHtmlGuest', () => {
       guest.dispose()
     }
   })
+
+  it('supports querySelectorAll, data/aria/hidden mutations, stopPropagation, and virtual document clicks', async () => {
+    const parsed = parseArtifactHtml(`
+      <div id="root">
+        <button id="toggle" type="button" data-filter="a" aria-pressed="false">Toggle</button>
+        <div id="menu" class="popover" data-open="false" hidden>Menu</div>
+        <button id="outside" type="button">Outside</button>
+      </div>
+      <script>
+        const toggle = document.querySelector('button[data-filter="a"]');
+        const popovers = document.querySelectorAll('.popover[data-open]');
+        toggle.addEventListener('click', (event) => {
+          event.stopPropagation();
+          toggle.setAttribute('aria-pressed', 'true');
+          popovers.forEach((el) => {
+            el.setAttribute('data-open', 'true');
+            el.hidden = false;
+          });
+        });
+        document.addEventListener('click', () => {
+          popovers.forEach((el) => {
+            el.setAttribute('data-open', 'false');
+            el.hidden = true;
+          });
+        });
+      </script>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    const toggleId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'toggle'))!.id
+    const menuId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'menu'))!.id
+    const outsideId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'outside'))!.id
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        { ...identity, type: 'done' },
+      ])
+      // Clicking toggle stops propagation so document click listener does not immediately close the menu.
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId: toggleId,
+        event: 'click',
+      })).toEqual([
+        {
+          ...identity,
+          requestId: 2,
+          type: 'patch',
+          ops: [
+            { nodeId: toggleId, attribute: 'aria-pressed', value: 'true' },
+            { nodeId: menuId, attribute: 'data-open', value: 'true' },
+            { nodeId: menuId, attribute: 'hidden', value: null },
+          ],
+        },
+        { ...identity, requestId: 2, type: 'done' },
+      ])
+      // Clicking outside bubbles to virtual document listener and closes the menu.
+      expect(guest.run({
+        ...identity,
+        requestId: 3,
+        type: 'input',
+        nodeId: outsideId,
+        event: 'click',
+      })).toEqual([
+        {
+          ...identity,
+          requestId: 3,
+          type: 'patch',
+          ops: [
+            { nodeId: menuId, attribute: 'data-open', value: 'false' },
+            { nodeId: menuId, attribute: 'hidden', value: true },
+          ],
+        },
+        { ...identity, requestId: 3, type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('supports hasAttribute, removeAttribute, matches, and closest on virtual elements', async () => {
+    const parsed = parseArtifactHtml(`
+      <section class="panel" data-section="queue">
+        <div class="row">
+          <button id="btn" type="button" data-state="active">Clear</button>
+          <span id="out">initial</span>
+        </div>
+      </section>
+      <script>
+        const btn = document.getElementById('btn');
+        const out = document.getElementById('out');
+        const panel = btn.closest('section.panel[data-section="queue"]');
+        const hadBefore = btn.hasAttribute('data-state');
+        const matched = btn.matches('button[data-state="active"]');
+        btn.removeAttribute('data-state');
+        const hadAfter = btn.hasAttribute('data-state');
+        out.textContent = [Boolean(panel), hadBefore, matched, hadAfter].join(',');
+      </script>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    const btnId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'btn'))!.id
+    const outId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'out'))!.id
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        {
+          ...identity,
+          type: 'patch',
+          ops: [
+            { nodeId: btnId, attribute: 'data-state', value: null },
+            { nodeId: outId, text: 'true,true,true,false' },
+          ],
+        },
+        { ...identity, type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
 })

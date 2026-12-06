@@ -208,8 +208,13 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 		}
 		root := &skillRoot{target: t, path: path}
 		if err == nil {
-			root.pin, root.profileCreation, err = inspectSkillTarget(path, &scan.account)
-			root.eligible = err == nil
+			var resolved string
+			resolved, err = skills.ResolveSkillRoot(path)
+			if err == nil {
+				root.path = resolved
+				root.pin, root.profileCreation, err = inspectSkillTarget(resolved, &scan.account)
+				root.eligible = err == nil
+			}
 		}
 		if err != nil {
 			root.reason, root.err = err.Error(), err
@@ -584,10 +589,13 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 				if h.command.startup {
 					continue
 				}
-				if info, e := os.Lstat(copy.root.path); e == nil && info.Mode().IsRegular() {
-					return fmt.Errorf("skill root %s is not a directory", copy.root.path)
+				if !copy.root.eligible && copy.root.err != nil {
+					if info, e := os.Lstat(copy.root.path); e == nil && info.Mode().IsRegular() {
+						return fmt.Errorf("skill root %s is not a directory", copy.root.path)
+					}
+					return copy.root.err
 				}
-				return fmt.Errorf("%w: %s", skills.ErrUnsafeSymlink, copy.root.path)
+				return fmt.Errorf("%w: %s", skills.ErrUnsafeSymlink, filepath.Join(copy.root.path, copy.skill.Name))
 			}
 			unresolved = true
 			out.response.Notes = append(out.response.Notes, "Review "+copy.root.path+" before managing "+copy.skill.Name+".")

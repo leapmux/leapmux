@@ -1,0 +1,4 @@
+interface:
+  display_name: "LeapMux Artifacts"
+  short_description: "Publish plans, Markdown docs, visualizations, reports, interactive HTML, and files as LeapMux artifacts"
+  default_prompt: "Use the leapmux-artifacts skill to choose the right LeapMux artifact format and publish a plan, Markdown document, visualization, report, interactive HTML preview, or file."

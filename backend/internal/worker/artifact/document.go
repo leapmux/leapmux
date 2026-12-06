@@ -178,9 +178,55 @@ func validateText(kind leapmuxv1.ArtifactKind, data []byte, doc *Document) error
 	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML:
 		doc.MediaType = "text/html"
 		return nil
+	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN:
+		text := string(data)
+		if strings.TrimSpace(text) == "" {
+			return invalid("artifact source must contain visible content")
+		}
+		doc.MediaType = "text/markdown"
+		doc.Title = markdownDocumentTitle(text)
+		return nil
 	default:
 		return invalid("unsupported artifact kind %s", kind)
 	}
+}
+
+func markdownDocumentTitle(source string) string {
+	lines := strings.Split(strings.ReplaceAll(source, "\r\n", "\n"), "\n")
+	i := 0
+	// Skip leading blank lines and optional YAML frontmatter.
+	for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
+		i++
+	}
+	if i < len(lines) && strings.TrimSpace(lines[i]) == "---" {
+		i++
+		for i < len(lines) && strings.TrimSpace(lines[i]) != "---" {
+			i++
+		}
+		if i < len(lines) {
+			i++
+		}
+	}
+	for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
+		i++
+	}
+	if i >= len(lines) {
+		return ""
+	}
+	line := strings.TrimSpace(lines[i])
+	if !strings.HasPrefix(line, "# ") {
+		return ""
+	}
+	title := strings.TrimSpace(strings.TrimPrefix(line, "# "))
+	title = strings.TrimSpace(strings.TrimRight(title, "#"))
+	if title == "" {
+		return ""
+	}
+	runes := []rune(title)
+	if len(runes) > contracts.MaxArtifactTitleChars {
+		title = strings.TrimSpace(string(runes[:contracts.MaxArtifactTitleChars]))
+	}
+	return title
 }
 
 func normalizeMediaType(value string) (string, error) {

@@ -115,3 +115,45 @@ func TestValidateSourceRejectsOversizedRasterAndUnusableBasename(t *testing.T) {
 		assert.ErrorContains(t, err, "basename characters")
 	}
 }
+
+func TestValidateSourceMarkdownDocument(t *testing.T) {
+	t.Parallel()
+	doc, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, []byte("# Implementation Plan\n\n- Step 1\n- Step 2\n"), "", "plan.md")
+	require.NoError(t, err)
+	assert.Equal(t, "text/markdown", doc.MediaType)
+	assert.Equal(t, "Implementation Plan", doc.Title)
+	assert.Equal(t, "plan.md", doc.FileName)
+	assert.False(t, doc.Inline)
+
+	frontmatter := []byte("---\ntitle: ignored\n---\n\n# Architecture RFC ##\n\nDetails.\n")
+	doc, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, frontmatter, "text/markdown", "rfc.md")
+	require.NoError(t, err)
+	assert.Equal(t, "Architecture RFC", doc.Title)
+	assert.False(t, doc.Inline)
+
+	noHeading, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, []byte("Plain notes without a top heading.\n"), "", "notes.md")
+	require.NoError(t, err)
+	assert.Empty(t, noHeading.Title)
+
+	longTitle := strings.Repeat("가", contracts.MaxArtifactTitleChars+12)
+	doc, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, []byte("# "+longTitle+"\n\nBody.\n"), "", "long.md")
+	require.NoError(t, err)
+	assert.Equal(t, strings.Repeat("가", contracts.MaxArtifactTitleChars), doc.Title)
+
+	unclosedFrontmatter, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, []byte("---\ntitle: open\n# Ignored\n"), "", "fm.md")
+	require.NoError(t, err)
+	assert.Empty(t, unclosedFrontmatter.Title)
+
+	emptyHeading, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, []byte("#   ###\n\nBody.\n"), "", "blank-heading.md")
+	require.NoError(t, err)
+	assert.Empty(t, emptyHeading.Title)
+
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, []byte("   \n\t "), "", "empty.md")
+	require.ErrorContains(t, err, "visible content")
+
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, []byte{0xff, 0xfe}, "", "bad.md")
+	require.ErrorContains(t, err, "UTF-8")
+
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, []byte("# Plan\n"), "text/html", "plan.md")
+	require.ErrorContains(t, err, "does not match")
+}

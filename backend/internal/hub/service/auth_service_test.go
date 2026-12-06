@@ -1736,11 +1736,12 @@ func TestGetSystemInfo_WorkerHubURL(t *testing.T) {
 		resp, err := client.GetSystemInfo(context.Background(), &leapmuxv1.GetSystemInfoRequest{})
 		require.NoError(t, err)
 		assert.Equal(t, "https://hub.example.com", resp.GetWorkerHubUrl())
+		assert.Equal(t, "https://hub.example.com", resp.GetHttpUrl())
 	})
 
 	t.Run("a local-only bind set and no PublicURL falls back to the local socket", func(t *testing.T) {
 		// NoTCP/desktop scenario: a local-only bind set, no PublicURL → the
-		// local socket URL workers can always dial locally.
+		// local socket URL workers can always dial locally, and no HTTP URL.
 		cfg := testConfig()
 		local := "unix:" + filepath.Join(t.TempDir(), "hub.sock")
 		cfg.Listen = []string{local}
@@ -1750,9 +1751,25 @@ func TestGetSystemInfo_WorkerHubURL(t *testing.T) {
 		resp, err := client.GetSystemInfo(context.Background(), &leapmuxv1.GetSystemInfoRequest{})
 		require.NoError(t, err)
 		assert.Equal(t, local, resp.GetWorkerHubUrl())
+		assert.Empty(t, resp.GetHttpUrl())
 	})
 
-	t.Run("a TCP bind set and no PublicURL leaves WorkerHubUrl empty", func(t *testing.T) {
+	t.Run("a local-only bind set keeps HttpUrl empty even when PublicURL is set", func(t *testing.T) {
+		cfg := testConfig()
+		local := "unix:" + filepath.Join(t.TempDir(), "hub.sock")
+		cfg.Listen = []string{local}
+
+		client, _, _ := setupEmptyAuthTestServer(t, cfg, func(t *testing.T, set *settings.Manager) {
+			require.NoError(t, settings.KeyPublicURL.Set(context.Background(), set, "https://hub.example.com"))
+		})
+
+		resp, err := client.GetSystemInfo(context.Background(), &leapmuxv1.GetSystemInfoRequest{})
+		require.NoError(t, err)
+		assert.Equal(t, "https://hub.example.com", resp.GetWorkerHubUrl())
+		assert.Empty(t, resp.GetHttpUrl())
+	})
+
+	t.Run("a TCP bind set and no PublicURL leaves WorkerHubUrl empty and populates HttpUrl", func(t *testing.T) {
 		// Frontend then falls back to window.location.origin.
 		cfg := testConfig()
 		cfg.Listen = []string{":4327"}
@@ -1762,6 +1779,7 @@ func TestGetSystemInfo_WorkerHubURL(t *testing.T) {
 		resp, err := client.GetSystemInfo(context.Background(), &leapmuxv1.GetSystemInfoRequest{})
 		require.NoError(t, err)
 		assert.Empty(t, resp.GetWorkerHubUrl())
+		assert.Equal(t, "http://localhost:4327", resp.GetHttpUrl())
 	})
 }
 

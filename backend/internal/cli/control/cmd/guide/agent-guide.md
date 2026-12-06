@@ -43,9 +43,10 @@ Worker's own CLI directly.
   `--schema-retries <n>`) on `agent send`, `agent open`, or `agent fork` when
   you need a JSON Schema-validated reply with automatic corrective retries.
 - Run `leapmux skill list` or `leapmux skill show <name>` (with optional
-  `--references` / `--reference <ref>`) to read curated multi-agent playbooks
-  and troubleshooting guides (`leapmux`, `leapmux-delegate`, `leapmux-review`,
-  `leapmux-council`, `leapmux-handoff`, `leapmux-help`).
+  `--references` / `--reference <ref>`) to read curated multi-agent playbooks,
+  artifact authoring guides, and troubleshooting guides (`leapmux`,
+  `leapmux-artifacts`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`,
+  `leapmux-handoff`, `leapmux-help`).
 - Store repo-local scratch files (briefs, JSON schemas, and event checkpoints)
   under `<git toplevel>/.leapmux/tmp/` (part of the `.leapmux/<category>`
   layout, with `.leapmux/conf` reserved for future repository settings). LeapMux
@@ -233,11 +234,12 @@ leapmux section list
 leapmux rpc leapmux.v1.SystemService/GetSystemInfo '{}'
 ```
 
-Show status in the tab header, notify the user, and close finished tabs:
+Show status in the tab header, publish an artifact, notify the user, and close finished tabs:
 
 ```sh
 leapmux tab status set self "Running tests" --progress 40
 leapmux tab status clear self
+leapmux artifact publish --kind markdown --input .leapmux/tmp/plan.md --request-id plan-v1 --json
 leapmux notify "Tests passed" --body "All checks pass"
 leapmux agent close "$A"
 ```

@@ -383,3 +383,78 @@ func createArtifactSnapshot(ctx context.Context, q *db.Queries, snapshotID strin
 	}
 	return q.CreateArtifactSnapshot(ctx, params)
 }
+
+const maxListMessageArtifactsBatch = 100
+
+func (svc *Service) listMessageArtifacts(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListMessageArtifactsRequest, sender channel.ResponseWriter) (*leapmuxv1.ListMessageArtifactsResponse, error) {
+	if !isDirectArtifactCaller(caller) || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
+		return nil, errArtifactAccess
+	}
+	seen := make(map[string]struct{}, len(req.GetMessageIds()))
+	ids := make([]string, 0, len(req.GetMessageIds()))
+	for _, messageID := range req.GetMessageIds() {
+		if messageID == "" {
+			continue
+		}
+		if _, dup := seen[messageID]; dup {
+			continue
+		}
+		seen[messageID] = struct{}{}
+		ids = append(ids, messageID)
+		if len(ids) > maxListMessageArtifactsBatch {
+			return nil, artifactInvalid("too many message IDs in artifact lookup")
+		}
+	}
+	if len(ids) == 0 {
+		return &leapmuxv1.ListMessageArtifactsResponse{}, nil
+	}
+	tx, err := svc.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := svc.Queries.WithTx(tx)
+	rows, err := q.ListSavedMessageArtifacts(ctx, db.ListSavedMessageArtifactsParams{
+		OwnerUserID: caller.UserID.String(),
+		MessageIds:  ids,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	response := &leapmuxv1.ListMessageArtifactsResponse{}
+	budget := svc.payloadBudget(sender)
+	var used int64
+	for _, row := range rows {
+		if len(row.ObservedMessageSha256) > 0 && !bytes.Equal(row.ObservedMessageSha256, storedArtifactFingerprint(row.Message)) {
+			continue
+		}
+		rawLocator, _, hasDigest := strings.Cut(row.BlockLocator, "@")
+		if !hasDigest || !validArtifactLocator(row.Kind, rawLocator) {
+			continue
+		}
+		meta := db.GetArtifactRevisionMetadataRow{
+			ArtifactRevision: row.ArtifactRevision,
+			ArtifactFamily:   row.ArtifactFamily,
+			Kind:             row.Kind,
+			SchemaVersion:    row.SchemaVersion,
+			MediaType:        row.MediaType,
+			FileName:         row.FileName,
+			UncompressedSize: row.UncompressedSize,
+		}
+		entry := &leapmuxv1.MessageArtifactEntry{
+			MessageId:    row.MessageID,
+			BlockLocator: rawLocator,
+			View:         artifactMessageView(meta, row.Message.AgentID, row.Message.ID, row.Message.Seq),
+		}
+		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(entry)))
+		if used+size > budget {
+			break
+		}
+		response.Entries = append(response.Entries, entry)
+		used += size
+	}
+	return response, nil
+}

@@ -160,10 +160,14 @@ func (h *Host) activeStartupSkillRoots(account Account, state skills.WorkerState
 			continue
 		}
 		path, err := skills.UserTargetDir(account.Home, target, h.config.Getenv)
-		if err != nil || !samePath(path, saved.Path) {
+		if err != nil {
 			continue
 		}
-		current, eligible, err := inspectSkillRootPin(path)
+		resolved, err := skills.ResolveSkillRoot(path)
+		if err != nil || !samePath(resolved, saved.Path) {
+			continue
+		}
+		current, eligible, err := inspectSkillRootPin(resolved)
 		if err == nil && eligible && current == saved {
 			pins[target] = saved
 		}

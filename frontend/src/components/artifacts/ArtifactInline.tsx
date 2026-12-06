@@ -3,16 +3,64 @@ import type { ArtifactBody } from './artifactData'
 import type { ArtifactInlineContext } from './artifactInlineContext'
 import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPublication'
 import { create } from '@bufbuild/protobuf'
+import ChartColumn from 'lucide-solid/icons/chart-column'
+import Code from 'lucide-solid/icons/code'
+import File from 'lucide-solid/icons/file'
+import FileText from 'lucide-solid/icons/file-text'
+import GitBranch from 'lucide-solid/icons/git-branch'
+import Image from 'lucide-solid/icons/image'
+import Layers from 'lucide-solid/icons/layers'
+import Table from 'lucide-solid/icons/table'
 import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { Icon } from '~/components/common/Icon'
 import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { saveBytesFile } from '~/lib/fileDownload'
+import { formatBytes } from '~/lib/formatBytes'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { ArtifactActions } from './ArtifactActions'
 import { readArtifactBody } from './artifactData'
 import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
 import { artifactDownloadName } from './artifactExport'
-import { artifactStack, artifactSummary, artifactSurface, artifactTitle } from './artifacts.css'
+import {
+  artifactCard,
+  artifactCardBody,
+  artifactCardHeader,
+  artifactCardHeaderBordered,
+  artifactCardMeta,
+  artifactCardStatus,
+  artifactCardSummary,
+  artifactCardText,
+  artifactCardTitle,
+  artifactCardTitleText,
+  artifactKindBadge,
+  artifactKindBadgeAccent,
+  artifactVersionBadge,
+} from './artifacts.css'
 import { useArtifactBody } from './useArtifactBody'
+
+function kindIcon(kind: ArtifactKind) {
+  switch (kind) {
+    case ArtifactKind.HTML:
+      return Code
+    case ArtifactKind.REPORT:
+    case ArtifactKind.MARKDOWN:
+      return FileText
+    case ArtifactKind.IMAGE:
+      return Image
+    case ArtifactKind.CHART:
+      return ChartColumn
+    case ArtifactKind.MERMAID:
+      return GitBranch
+    case ArtifactKind.CAROUSEL:
+      return Layers
+    case ArtifactKind.TABLE:
+    case ArtifactKind.CSV:
+    case ArtifactKind.TSV:
+      return Table
+    default:
+      return File
+  }
+}
 
 export function ArtifactInline(props: {
   publication: ArtifactPublicationRow
@@ -89,38 +137,88 @@ export function ArtifactInline(props: {
     }
   }
 
+  const isAccentKind = () => props.publication.artifactKind === ArtifactKind.HTML
+    || props.publication.artifactKind === ArtifactKind.REPORT
+    || props.publication.artifactKind === ArtifactKind.MARKDOWN
+  const subtitle = () => {
+    if (props.publication.artifactKind === ArtifactKind.BINARY) {
+      const fileLabel = props.publication.fileName || props.publication.title
+      return `${fileLabel} · ${props.publication.mediaType} · ${formatBytes(props.publication.sourceSize)}`
+    }
+    return props.publication.summary || undefined
+  }
+  const hasBody = () => body() !== undefined || reservedHeight() !== undefined
+
   return (
     <section
-      class={`${artifactSurface} ${artifactStack}`}
+      class={artifactCard}
       aria-label={props.publication.title}
       data-artifact-revision={props.publication.revisionId}
       data-artifact-title={props.publication.title}
       data-artifact-ordinal={props.publication.ordinal}
     >
-      <h3 class={artifactTitle}>
-        {props.publication.title}
-        {' '}
-        <small>
-          v
-          {props.publication.ordinal}
-        </small>
-      </h3>
-      <Show when={props.publication.summary}><p class={artifactSummary}>{props.publication.summary}</p></Show>
-      <Show when={props.publication.artifactKind === ArtifactKind.BINARY}>
-        <p class={artifactSummary}>
-          {props.publication.fileName || props.publication.title}
-          {' '}
-          ·
-          {props.publication.mediaType}
-          {' '}
-          ·
-          {props.publication.sourceSize.toLocaleString()}
-          {' '}
-          bytes
-        </p>
+      <div class={hasBody()
+        ? `${artifactCardHeader} ${artifactCardHeaderBordered}`
+        : artifactCardHeader}
+      >
+        <div class={artifactCardMeta}>
+          <span
+            class={isAccentKind()
+              ? artifactKindBadgeAccent
+              : artifactKindBadge}
+            aria-hidden="true"
+          >
+            <Icon icon={kindIcon(props.publication.artifactKind)} size="sm" />
+          </span>
+          <div class={artifactCardText}>
+            <h3 class={artifactCardTitle}>
+              <span class={artifactCardTitleText}>{props.publication.title}</span>
+              {' '}
+              <span class={artifactVersionBadge}>
+                v
+                {props.publication.ordinal}
+              </span>
+            </h3>
+            <Show when={subtitle()}>
+              {text => <p class={artifactCardSummary}>{text()}</p>}
+            </Show>
+          </div>
+        </div>
+        <Show when={!props.measure && props.context !== undefined}>
+          <ArtifactActions
+            variant="card"
+            address={address()}
+            open={props.context?.open}
+            html={props.publication.artifactKind === ArtifactKind.HTML}
+            promotion={props.context && !props.context.workspaceArchived
+              ? {
+                  workerId: props.context.workerId,
+                  workspaceId: props.context.workspaceId,
+                  candidate: {
+                    ref: { artifactId: props.publication.artifactId, revisionId: props.publication.revisionId },
+                    messageId: props.context.messageId,
+                    seq: props.context.messageSeq,
+                    title: props.publication.title,
+                    kind: props.publication.artifactKind,
+                    ordinal: BigInt(props.publication.ordinal),
+                  },
+                }
+              : undefined}
+            onDownload={props.publication.artifactKind === ArtifactKind.BINARY
+              ? () => { void download() }
+              : undefined}
+            onRetry={error() !== undefined
+              ? retry
+              : undefined}
+          />
+        </Show>
+      </div>
+      <Show when={error() !== undefined || downloadFailed()}>
+        <div class={artifactCardStatus}>
+          <Show when={error() !== undefined}><p role="status">The artifact preview is unavailable.</p></Show>
+          <Show when={downloadFailed()}><p role="status">The artifact download failed. Try again.</p></Show>
+        </div>
       </Show>
-      <Show when={error() !== undefined}><p role="status">The artifact preview is unavailable.</p></Show>
-      <Show when={downloadFailed()}><p role="status">The artifact download failed. Try again.</p></Show>
       <Show
         when={body()}
         keyed
@@ -129,37 +227,10 @@ export function ArtifactInline(props: {
         )}
       >
         {loaded => (
-          <div class={artifactStack} ref={element => measurePreview(element, loaded)}>
+          <div class={artifactCardBody} ref={element => measurePreview(element, loaded)}>
             <ArtifactDocument workerId={props.context?.workerId ?? ''} body={loaded} document={readArtifactDocument(loaded)} visible={visible()} />
           </div>
         )}
-      </Show>
-      <Show when={!props.measure && props.context !== undefined}>
-        <ArtifactActions
-          address={address()}
-          open={props.context?.open}
-          html={props.publication.artifactKind === ArtifactKind.HTML}
-          promotion={props.context && !props.context.workspaceArchived
-            ? {
-                workerId: props.context.workerId,
-                workspaceId: props.context.workspaceId,
-                candidate: {
-                  ref: { artifactId: props.publication.artifactId, revisionId: props.publication.revisionId },
-                  messageId: props.context.messageId,
-                  seq: props.context.messageSeq,
-                  title: props.publication.title,
-                  kind: props.publication.artifactKind,
-                  ordinal: BigInt(props.publication.ordinal),
-                },
-              }
-            : undefined}
-          onDownload={props.publication.artifactKind === ArtifactKind.BINARY
-            ? () => { void download() }
-            : undefined}
-          onRetry={error() !== undefined
-            ? retry
-            : undefined}
-        />
       </Show>
     </section>
   )

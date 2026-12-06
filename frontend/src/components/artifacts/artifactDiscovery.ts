@@ -6,6 +6,7 @@ import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type {
   ArtifactDiscoveryBatch,
   ArtifactRef,
+  ArtifactRevisionView,
   DiscoveredArtifactRevision,
   DiscoveredArtifactSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -26,6 +27,7 @@ import {
   ArtifactDiscoveryBatchSchema,
   ArtifactKind,
   DiscoverArtifactsRequestSchema,
+  DiscoveredArtifactRevisionSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactChartSnapshotSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { uint8ArrayToBase64 } from '~/lib/base64'
@@ -36,9 +38,10 @@ import { isArtifactRasterMediaType } from './artifactRasterSource'
 
 type Block = MessageInitShape<typeof DiscoveredArtifactSchema>
 const memoryEntries = 1024
+const lookupBatchLimit = 100
 const encoder = new TextEncoder()
 
-const markdownKinds: Readonly<Record<MarkdownArtifactCandidate['kind'], { kind: ArtifactKind, title: string }>> = {
+export const markdownArtifactKinds: Readonly<Record<MarkdownArtifactCandidate['kind'], { kind: ArtifactKind, title: string }>> = {
   mermaid: { kind: ArtifactKind.MERMAID, title: 'Mermaid diagram' },
   carousel: { kind: ArtifactKind.CAROUSEL, title: 'Carousel' },
   table: { kind: ArtifactKind.TABLE, title: 'Table' },
@@ -48,6 +51,26 @@ const markdownKinds: Readonly<Record<MarkdownArtifactCandidate['kind'], { kind: 
 
 export function markdownArtifactLocator(part: number, candidate: MarkdownArtifactCandidate): string {
   return `md:v1:${part}:${candidate.startByte}:${candidate.endByte}`
+}
+
+export function artifactKindForLocator(locator: string | undefined, candidate?: MarkdownArtifactCandidate): ArtifactKind | undefined {
+  if (candidate !== undefined)
+    return markdownArtifactKinds[candidate.kind].kind
+  if (locator === 'chart:v1:0')
+    return ArtifactKind.CHART
+  if (locator?.startsWith('image:v1:'))
+    return ArtifactKind.IMAGE
+  return undefined
+}
+
+export function artifactTitleForLocator(locator: string | undefined, candidate?: MarkdownArtifactCandidate): string {
+  if (candidate !== undefined)
+    return markdownArtifactKinds[candidate.kind].title
+  if (locator === 'chart:v1:0')
+    return 'Chart'
+  if (locator?.startsWith('image:v1:'))
+    return 'Generated image'
+  return 'Artifact'
 }
 
 function collectMarkdownBlocks(out: Block[], document: RenderedMarkdown, part: number): void {
@@ -62,7 +85,7 @@ function collectMarkdownBlocks(out: Block[], document: RenderedMarkdown, part: n
     const candidate = segment.artifact
     if (candidate !== undefined) {
       out.push({
-        ...markdownKinds[candidate.kind],
+        ...markdownArtifactKinds[candidate.kind],
         blockLocator: markdownArtifactLocator(part, candidate),
         source: encoder.encode(candidate.source),
         markdownPreview: candidate.markdownPreview ?? '',
@@ -248,8 +271,30 @@ async function discoverBatch(workerId: string, batch: ArtifactDiscoveryBatch, si
   }
 }
 
-function discoveryKey(workerId: string, message: AgentChatMessage): string {
+function discoveryKey(workerId: string, message: Pick<AgentChatMessage, 'id'>): string {
   return JSON.stringify([workerId, message.id])
+}
+
+function saveKey(workerId: string, messageId: string, locator: string): string {
+  return JSON.stringify([workerId, messageId, locator])
+}
+
+function candidateFromView(view: ArtifactRevisionView, messageId: string, seq: bigint, position?: number): ArtifactRevisionCandidate | undefined {
+  const revision = view.revision
+  const ref = revision?.ref
+  if (!revision || !ref)
+    return undefined
+  return {
+    ref,
+    title: revision.title,
+    kind: revision.kind,
+    ordinal: revision.ordinal,
+    messageId,
+    seq,
+    ...(position === undefined
+      ? {}
+      : { position }),
+  }
 }
 
 export interface ArtifactRevisionCandidate {
@@ -271,22 +316,30 @@ interface DiscoveryState {
   hasToolContext: boolean
 }
 
-interface DiscoveryOptions {
+export interface DiscoveryOptions {
   retry?: boolean
   replay?: boolean
   span?: ToolSpanContext
   toolRow?: ChatRow
 }
 
+interface PendingLookup {
+  key: string
+  message: AgentChatMessage
+  queued: DiscoveryState
+}
+
 export function createArtifactDiscovery() {
   const [version, setVersion] = createSignal(0)
   const [rowVersions, setRowVersion] = createStore<Record<string, number | undefined>>({})
+  const [savingBlocks, setSavingBlock] = createStore<Record<string, boolean | undefined>>({})
   const states = new Map<string, DiscoveryState>()
   const inactive = new Set<string>()
   const observers = new Map<string, number>()
-  const replayAfterFailure = new WeakSet<DiscoveryState>()
+  const pendingLookups = new Map<string, PendingLookup[]>()
+  const inFlightSaves = new Map<string, Promise<DiscoveredArtifactRevision | undefined>>()
+  let lookupScheduled = false
   let lifetime = new AbortController()
-  let queue = Promise.resolve()
 
   function evictInactive() {
     while (inactive.size > memoryEntries) {
@@ -311,6 +364,127 @@ export function createArtifactDiscovery() {
     setVersion(value => value + 1)
   }
 
+  function mergeBlockResult(
+    workerId: string,
+    message: AgentChatMessage,
+    fingerprint: string,
+    result: DiscoveredArtifactRevision,
+  ) {
+    const key = discoveryKey(workerId, message)
+    const current = states.get(key)
+    const blocks = new Map(current?.fingerprint === fingerprint
+      ? current.blocks
+      : undefined)
+    blocks.set(result.blockLocator, result)
+    const candidates: ArtifactRevisionCandidate[] = []
+    let position = 0
+    for (const entry of blocks.values()) {
+      position += 1
+      if (entry.result.case === 'view') {
+        const candidate = candidateFromView(entry.result.value, message.id, message.seq, position)
+        if (candidate !== undefined)
+          candidates.push(candidate)
+      }
+    }
+    setState(key, {
+      workerId,
+      fingerprint,
+      hasToolContext: current?.hasToolContext ?? false,
+      status: 'complete',
+      blocks,
+      candidates,
+    })
+  }
+
+  async function flushLookups() {
+    lookupScheduled = false
+    const { signal } = lifetime
+    if (signal.aborted)
+      return
+    const batches = Array.from(pendingLookups.entries())
+    pendingLookups.clear()
+    for (const [workerId, items] of batches) {
+      for (let start = 0; start < items.length; start += lookupBatchLimit) {
+        const chunk = items.slice(start, start + lookupBatchLimit)
+        const active = chunk.filter(item => states.get(item.key) === item.queued)
+        if (active.length === 0)
+          continue
+        try {
+          const response = await workerArtifact.listMessageArtifacts(workerId, {
+            messageIds: active.map(item => item.message.id),
+          }, { signal })
+          if (signal.aborted)
+            return
+          const byMessage = new Map<string, DiscoveredArtifactRevision[]>()
+          for (const entry of response.entries) {
+            if (!entry.view)
+              continue
+            const list = byMessage.get(entry.messageId) ?? []
+            list.push(create(DiscoveredArtifactRevisionSchema, {
+              blockLocator: entry.blockLocator,
+              result: { case: 'view', value: entry.view },
+            }))
+            byMessage.set(entry.messageId, list)
+          }
+          batch(() => {
+            for (const item of active) {
+              if (states.get(item.key) !== item.queued)
+                continue
+              if (uint8ArrayToBase64(item.message.artifactDiscoveryFingerprint) !== item.queued.fingerprint) {
+                states.delete(item.key)
+                setRowVersion(item.key, undefined)
+                setVersion(value => value + 1)
+                continue
+              }
+              const blocks = new Map<string, DiscoveredArtifactRevision>()
+              const candidates: ArtifactRevisionCandidate[] = []
+              for (const entry of byMessage.get(item.message.id) ?? []) {
+                blocks.set(entry.blockLocator, entry)
+                if (entry.result.case === 'view') {
+                  const candidate = candidateFromView(entry.result.value, item.message.id, item.message.seq, blocks.size)
+                  if (candidate !== undefined)
+                    candidates.push(candidate)
+                }
+              }
+              setState(item.key, {
+                ...item.queued,
+                status: 'complete',
+                blocks,
+                candidates,
+              })
+            }
+          })
+        }
+        catch {
+          if (signal.aborted)
+            return
+          batch(() => {
+            for (const item of active) {
+              if (states.get(item.key) !== item.queued)
+                continue
+              setState(item.key, {
+                ...item.queued,
+                status: 'failed',
+              })
+            }
+          })
+        }
+      }
+    }
+  }
+
+  function enqueueLookup(workerId: string, item: PendingLookup) {
+    const list = pendingLookups.get(workerId) ?? []
+    list.push(item)
+    pendingLookups.set(workerId, list)
+    if (!lookupScheduled) {
+      lookupScheduled = true
+      queueMicrotask(() => {
+        void flushLookups()
+      })
+    }
+  }
+
   const offer = (workerId: string, message: AgentChatMessage, prepared?: PreparedMessage, options: DiscoveryOptions = {}) => {
     const key = discoveryKey(workerId, message)
     if (message.source !== MessageSource.AGENT && message.source !== MessageSource.LEAPMUX)
@@ -323,12 +497,8 @@ export function createArtifactDiscovery() {
     const hasToolContext = options.span?.request !== undefined || options.toolRow !== undefined
     if (state?.fingerprint === fingerprint) {
       const shouldRetry = state.status === 'failed' && (options.retry || options.replay)
-      const hasNewContext = hasToolContext && !state.hasToolContext
-      if (!shouldRetry && !hasNewContext) {
-        if (state.status === 'queued' && (options.replay || options.retry))
-          replayAfterFailure.add(state)
+      if (!shouldRetry)
         return
-      }
     }
     const origin = { workerId, fingerprint, hasToolContext }
     if (messageSha256.length !== 32) {
@@ -367,71 +537,75 @@ export function createArtifactDiscovery() {
       candidates: [],
     }
     setState(key, queued)
+    enqueueLookup(workerId, { key, message, queued })
+  }
+
+  const saveBlock = async (
+    workerId: string,
+    message: AgentChatMessage,
+    locator: string,
+    prepared?: PreparedMessage,
+    options: DiscoveryOptions = {},
+  ): Promise<DiscoveredArtifactRevision | undefined> => {
+    const messageSha256 = message.artifactDiscoveryFingerprint
+    if (messageSha256.length !== 32)
+      return undefined
+    const fingerprint = uint8ArrayToBase64(messageSha256)
+    const key = discoveryKey(workerId, message)
+    const existing = states.get(key)
+    if (existing?.fingerprint === fingerprint) {
+      const saved = existing.blocks.get(locator)
+      if (saved?.result.case === 'view')
+        return saved
+    }
+    const inflightKey = saveKey(workerId, message.id, locator)
+    const pending = inFlightSaves.get(inflightKey)
+    if (pending !== undefined)
+      return pending
+
     const { signal } = lifetime
-    queue = queue.then(async () => {
-      if (signal.aborted || states.get(key) !== queued)
-        return
-      const blocks = new Map<string, DiscoveredArtifactRevision>()
-      const candidates: ArtifactRevisionCandidate[] = []
+    setSavingBlock(inflightKey, true)
+    const work = (async (): Promise<DiscoveredArtifactRevision | undefined> => {
       try {
         signal.throwIfAborted()
-        const batch = await buildDiscoveryBatch(prepared ?? prepareMessage(message), signal, messageSha256, options)
-        if (states.get(key) !== queued || signal.aborted)
-          return
-        if (uint8ArrayToBase64(message.artifactDiscoveryFingerprint) !== fingerprint) {
-          states.delete(key)
-          setRowVersion(key, undefined)
-          setVersion(value => value + 1)
-          return
-        }
-        if (batch !== undefined) {
-          for (const part of partitionDiscovery(batch)) {
-            for (const result of await discoverBatch(workerId, part, signal)) {
-              blocks.set(result.blockLocator, result)
-              if (result.result.case === 'view') {
-                const revision = result.result.value.revision
-                const ref = revision?.ref
-                if (revision && ref) {
-                  candidates.push({
-                    ref,
-                    title: revision.title,
-                    kind: revision.kind,
-                    ordinal: revision.ordinal,
-                    messageId: message.id,
-                    seq: message.seq,
-                    position: blocks.size,
-                  })
-                }
-              }
+        const fullBatch = await buildDiscoveryBatch(prepared ?? prepareMessage(message), signal, messageSha256, options)
+        if (signal.aborted || fullBatch === undefined)
+          return undefined
+        const block = fullBatch.blocks.find(candidate => candidate.blockLocator === locator)
+        if (block === undefined)
+          return undefined
+        const singleBatch = create(ArtifactDiscoveryBatchSchema, {
+          messageId: fullBatch.messageId,
+          messageSha256: fullBatch.messageSha256,
+          blocks: [block],
+        })
+        let saved: DiscoveredArtifactRevision | undefined
+        for (const part of partitionDiscovery(singleBatch)) {
+          for (const result of await discoverBatch(workerId, part, signal)) {
+            if (!signal.aborted && uint8ArrayToBase64(message.artifactDiscoveryFingerprint) === fingerprint) {
+              mergeBlockResult(workerId, message, fingerprint, result)
+              if (result.blockLocator === locator)
+                saved = result
             }
           }
         }
-        if (!signal.aborted && states.get(key) === queued) {
-          setState(key, {
-            ...origin,
-            status: 'complete',
-            blocks,
-            candidates,
-          })
-        }
+        return saved
       }
-      catch {
-        if (!signal.aborted && states.get(key) === queued) {
-          setState(key, {
-            ...origin,
-            status: 'failed',
-            blocks,
-            candidates,
-          })
-          if (replayAfterFailure.has(queued))
-            offer(workerId, message, prepared, { ...options, retry: true })
-        }
+      finally {
+        inFlightSaves.delete(inflightKey)
+        setSavingBlock(inflightKey, undefined)
       }
-    })
+    })()
+    inFlightSaves.set(inflightKey, work)
+    return work
   }
 
   return {
     offer,
+    saveBlock,
+    saving(workerId: string, messageId: string, locator: string): boolean {
+      return savingBlocks[saveKey(workerId, messageId, locator)] === true
+    },
     observe(workerId: string, message: AgentChatMessage, prepared?: PreparedMessage, options?: DiscoveryOptions): () => void {
       const key = discoveryKey(workerId, message)
       observers.set(key, (observers.get(key) ?? 0) + 1)
@@ -482,16 +656,21 @@ export function createArtifactDiscovery() {
     dispose() {
       lifetime.abort()
       lifetime = new AbortController()
-      queue = Promise.resolve()
+      pendingLookups.clear()
+      inFlightSaves.clear()
+      lookupScheduled = false
       const keys = [
         ...states.keys(),
       ]
+      const savingKeys = Object.keys(savingBlocks)
       states.clear()
       inactive.clear()
       observers.clear()
       batch(() => {
         for (const key of keys)
           setRowVersion(key, undefined)
+        for (const key of savingKeys)
+          setSavingBlock(key, undefined)
         setVersion(value => value + 1)
       })
     },

@@ -8,6 +8,9 @@ export interface ArtifactInlineContext {
   messageSeq: bigint
   workspaceArchived?: boolean | undefined
   lookup: (locator: string) => DiscoveredArtifactRevision | undefined
+  canSave?: (() => boolean) | undefined
+  saving?: ((locator: string) => boolean) | undefined
+  save?: ((locator: string) => Promise<DiscoveredArtifactRevision | undefined>) | undefined
   failed: () => boolean
   retry: () => void
   open?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined

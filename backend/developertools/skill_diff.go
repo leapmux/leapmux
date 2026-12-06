@@ -9,19 +9,28 @@ import (
 	"github.com/leapmux/leapmux/internal/skills"
 )
 
-// DiffSkillRoot obtains the target directory without following a link in its
-// parent chain, then compares the rooted reader with the verified handle.
+// DiffSkillRoot resolves the target directory to its canonical root, verifies
+// its parent chain without following links below that root, and compares the
+// rooted reader with the verified handle.
 func DiffSkillRoot(ctx context.Context, dir string, pin *skills.PinnedRoot, names []string, options skills.DiffOptions) ([]skills.SkillDiff, error) {
-	return readSkillRoot(ctx, dir, pin, func(root *os.Root) ([]skills.SkillDiff, error) {
-		return skills.DiffAtRoot(root, dir, names, options)
+	resolved, err := skills.ResolveSkillRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return readSkillRoot(ctx, resolved, pin, func(root *os.Root) ([]skills.SkillDiff, error) {
+		return skills.DiffAtRoot(root, resolved, names, options)
 	})
 }
 
 // InspectSkillRoot reads metadata from the same verified directory used by the
 // diff path. A saved pin must still identify the root that the Worker displays.
 func InspectSkillRoot(ctx context.Context, dir string, pin *skills.PinnedRoot) ([]skills.SkillStatus, error) {
-	return readSkillRoot(ctx, dir, pin, func(root *os.Root) ([]skills.SkillStatus, error) {
-		return skills.InspectAtRoot(root, dir), nil
+	resolved, err := skills.ResolveSkillRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return readSkillRoot(ctx, resolved, pin, func(root *os.Root) ([]skills.SkillStatus, error) {
+		return skills.InspectAtRoot(root, resolved), nil
 	})
 }
 
