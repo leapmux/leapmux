@@ -36,7 +36,9 @@ describe('collectJsDeps', () => {
     mkdirSync(scratch, { recursive: true })
     const frontend = mkdtempSync(join(scratch, 'preview-notice-'))
     try {
-      writeFileSync(join(frontend, 'package.json'), JSON.stringify({ dependencies: { parse5: '8.1.1' } }))
+      writeFileSync(join(frontend, 'package.json'), JSON.stringify({
+        dependencies: { parse5: '8.1.1' },
+      }))
       const parser = join(frontend, 'node_modules/parse5')
       const bundled = join(parser, 'node_modules/entities')
       const unrelated = join(frontend, 'node_modules/entities')
@@ -52,7 +54,10 @@ describe('collectJsDeps', () => {
       const result = collectJsDeps(frontend, join(frontend, 'overrides'))
       expect(result.errors).toEqual([])
       expect(result.deps).toContainEqual({
-        name: 'entities', version: '9.0.0', license: 'BSD-2-Clause', licenseText: 'License for bundled entities',
+        name: 'entities',
+        version: '9.0.0',
+        license: 'BSD-2-Clause',
+        licenseText: 'License for bundled entities',
       })
       expect(result.deps.some(dependency => dependency.version === '8.1.0')).toBe(false)
     }

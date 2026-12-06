@@ -926,7 +926,10 @@ export function collectJsDeps(frontend = FRONTEND, jsOverrides = LICENSE_OVERRID
     }
 
     const version = meta.version ?? 'unknown'
-    const packageLicenseText = readCombinedLicenseFiles(pkgDir, pkgDir === bundledEntities ? pkgDir : nodeModules)
+    const licenseSearchRoot = pkgDir === bundledEntities
+      ? pkgDir
+      : nodeModules
+    const packageLicenseText = readCombinedLicenseFiles(pkgDir, licenseSearchRoot)
     const overrideDir = join(jsOverrides, pkgName)
     const expectedPath = join(overrideDir, 'expected.json')
     const source = resolveJsLicenseSource({
