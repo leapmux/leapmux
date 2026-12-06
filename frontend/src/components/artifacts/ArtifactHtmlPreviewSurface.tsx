@@ -10,7 +10,7 @@ import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { FAILED_HTML_PREVIEW_ANCHOR_HANDLE, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from './ArtifactHtmlPreview'
 import { previewRegion } from './artifactHtmlPreview.css'
 import { mountArtifactHtmlProjection } from './artifactHtmlProjection'
-import { artifactScroll, artifactStack, artifactToolbar } from './artifacts.css'
+import { artifactActionOutline, artifactActionPrimary, artifactScroll, artifactStack, artifactToolbar } from './artifacts.css'
 
 type Tree = NonNullable<ReturnType<typeof readPreviewTree>>
 
@@ -181,13 +181,23 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
 
   return (
     <div class={artifactStack}>
-      <div class={artifactToolbar}>
-        <Show when={canControl()}>
-          <button type="button" onClick={changePreview}>{actionLabel()}</button>
-        </Show>
-        <Show when={phase() === 'starting'}><span role="status">Starting isolated preview…</span></Show>
-        <Show when={phase() === 'running'}><span role="status">Preview running.</span></Show>
-      </div>
+      <Show when={canControl() || phase() === 'starting' || phase() === 'running'}>
+        <div class={artifactToolbar}>
+          <Show when={canControl()}>
+            <button
+              type="button"
+              class={phase() === 'static'
+                ? artifactActionPrimary
+                : artifactActionOutline}
+              onClick={changePreview}
+            >
+              {actionLabel()}
+            </button>
+          </Show>
+          <Show when={phase() === 'starting'}><span role="status">Starting isolated preview…</span></Show>
+          <Show when={phase() === 'running'}><span role="status">Preview running.</span></Show>
+        </div>
+      </Show>
       <Show when={diagnostic()}>
         {problem => (
           <p role="status">

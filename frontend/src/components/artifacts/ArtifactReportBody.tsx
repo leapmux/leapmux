@@ -1,16 +1,19 @@
 import type { JSX } from 'solid-js'
 import type { artifactViewState } from './artifactViewState'
 import type { ArtifactReport, ArtifactReportBlock, ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import Download from 'lucide-solid/icons/download'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { ChartResultBody } from '~/components/chat/results/chartResult'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { artifactTableDownloadName, exportArtifactTableCsv } from './artifactExport'
 import { ArtifactGraph } from './ArtifactGraph'
 import { ALL_FILTER_VALUES_LABEL, fencedArtifactMarkdown, filterCellKey, filterOptions, fixedReportChart, projectTableChart, reportDataChart } from './artifactReportModel'
-import { artifactStack, artifactSummary, artifactTitle, artifactToolbar } from './artifacts.css'
+import { artifactActionOutline, artifactFilterLabel, artifactStack, artifactSummary, artifactTitle, artifactToolbar } from './artifacts.css'
 import { artifactCellValue, ArtifactTable } from './ArtifactTable'
 import { artifactMarkdownViewContext, artifactViewKey } from './artifactViewState'
 
@@ -119,7 +122,7 @@ export function ArtifactReportBody(props: {
         const source = block.body.value.source
         const sectionTitle = props.report.blocks.length > 1
           ? block.title
-          : undefined
+          : props.report.title
         const chart = fixedReportChart(block)
         if (chart !== undefined)
           return <ChartResultBody source={chart} sectionTitle={sectionTitle} />
@@ -213,7 +216,10 @@ export function ArtifactReportBody(props: {
                 <section class={artifactStack} aria-label={table.title}>
                   <div class={artifactToolbar}>
                     <h3 class={artifactTitle}>{table.title}</h3>
-                    <button type="button" class="outline" disabled={exporting()} onClick={() => void downloadTable(table)}>Download CSV</button>
+                    <button type="button" class={artifactActionOutline} disabled={exporting()} onClick={() => void downloadTable(table)}>
+                      <Icon icon={Download} size="xs" aria-hidden="true" />
+                      <span>Download CSV</span>
+                    </button>
                   </div>
                   {tableView(table)}
                 </section>
@@ -293,15 +299,17 @@ function ArtifactFilter(props: {
       trigger={trigger => (
         <button
           type="button"
+          class={artifactActionOutline}
           {...trigger}
           ref={(element) => {
             trigger.ref(element)
             triggerElement = element
           }}
         >
-          {props.label}
+          <span class={artifactFilterLabel}>{props.label}</span>
           {' '}
-          {current()}
+          <span>{current()}</span>
+          <Icon icon={ChevronDown} size="xs" aria-hidden="true" />
         </button>
       )}
     >

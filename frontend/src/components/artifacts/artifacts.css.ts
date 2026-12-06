@@ -648,6 +648,59 @@ export const artifactTableSortButton = style([
   },
 ])
 
+export const artifactTableRowButton = style([
+  controlReset,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'maxWidth': '100%',
+    'font': 'inherit',
+    'fontWeight': 500,
+    'color': 'var(--foreground)',
+    'textAlign': 'left',
+    'cursor': 'pointer',
+    'borderRadius': 'var(--radius-small)',
+    ':hover': {
+      color: 'var(--primary)',
+      textDecoration: 'underline',
+      textUnderlineOffset: '2px',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+    },
+  },
+])
+
+export const artifactTableCellWithAction = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  maxWidth: '100%',
+})
+
+export const artifactToolbarMeta = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+})
+
+export const artifactFilterLabel = style({
+  color: 'var(--muted-foreground)',
+  fontWeight: 400,
+})
+
+export const artifactImageSurface = style({
+  display: 'flex',
+  justifyContent: 'center',
+  alignItems: 'center',
+  padding: 'var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+})
+
 export const artifactSelectedRow = style({
   background: 'var(--accent)',
 })

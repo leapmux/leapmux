@@ -5,7 +5,7 @@ import { createMemo, createSignal, For, Show } from 'solid-js'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
 import { IconButton } from '~/components/common/IconButton'
 import { selectElement } from '~/components/common/selectionIntent'
-import { artifactScroll, artifactSelectedRow, artifactTableCell, artifactTableSortButton } from './artifacts.css'
+import { artifactScroll, artifactSelectedRow, artifactTableCell, artifactTableCellWithAction, artifactTableRowButton, artifactTableSortButton } from './artifacts.css'
 
 export type ArtifactCellValue = string | number | boolean | undefined
 export interface ArtifactSort {
@@ -125,7 +125,7 @@ export function ArtifactTable(props: {
                             <Show
                               when={props.onSelect}
                               fallback={(
-                                <>
+                                <span class={artifactTableCellWithAction}>
                                   <span>{value}</span>
                                   <IconButton
                                     icon={ListChecks}
@@ -134,11 +134,12 @@ export function ArtifactTable(props: {
                                     data-selection-skip
                                     onClick={event => selectRow(event.currentTarget)}
                                   />
-                                </>
+                                </span>
                               )}
                             >
                               <button
                                 type="button"
+                                class={artifactTableRowButton}
                                 aria-pressed={selected() === row.id}
                                 aria-description={`Select ${label} for Quote, Copy, or Paste into chat.`}
                                 onClick={event => selectRow(event.currentTarget)}

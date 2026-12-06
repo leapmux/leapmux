@@ -28,6 +28,7 @@ import { artifactLinkHash } from './artifactLinks'
 import { resolveArtifactQuoteContext } from './artifactQuoteContext'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
+  artifactActionOutline,
   artifactHeaderControls,
   artifactHeaderDivider,
   artifactHeaderLeading,
@@ -432,7 +433,7 @@ export function ArtifactTabView(props: {
           <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
           <Show when={notice()}><p role="status">{notice()}</p></Show>
           <Show when={promoted()}>
-            {address => <button type="button" onClick={() => props.onRevision(address())}>Open saved revision</button>}
+            {address => <button type="button" class={artifactActionOutline} onClick={() => props.onRevision(address())}>Open saved revision</button>}
           </Show>
           <Show when={props.visible && canSaveRevision() && choosingRevision()
             ? revision()
@@ -460,7 +461,7 @@ export function ArtifactTabView(props: {
           <Switch>
             <Match when={error() !== undefined}>
               <p role="status">The saved revision is unavailable.</p>
-              <button type="button" onClick={retry}>Retry</button>
+              <button type="button" class={artifactActionOutline} onClick={retry}>Retry</button>
             </Match>
             <Match when={!body() && props.visible}>
               <p role="status">Loading revision…</p>

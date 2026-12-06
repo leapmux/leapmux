@@ -209,4 +209,128 @@ describe('ArtifactInline', () => {
     }))
     expect(request).not.toHaveBeenCalled()
   })
+
+  it('omits a duplicate chart heading inside an inline chart card when the chart title matches the card title', async () => {
+    const content = new TextEncoder().encode(JSON.stringify({
+      shape: 'ARTIFACT_CHART_SHAPE_BAR',
+      title: 'Build Time by Stage',
+      labels: ['Lint', 'Unit'],
+      series: [
+        {
+          id: 's1',
+          label: 'Seconds',
+          values: {
+            values: [4, 12],
+          },
+        },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: 'chart-1', revisionId: 'rev-1' },
+          title: 'Build Time by Stage',
+          kind: ArtifactKind.CHART,
+          ordinal: 1n,
+          sourceSize: BigInt(content.length),
+        },
+        source: {
+          reference: { case: 'messageId', value: 'message-1' },
+        },
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactId: 'chart-1',
+          revisionId: 'rev-1',
+          ordinal: 1,
+          artifactKind: ArtifactKind.CHART,
+          title: 'Build Time by Stage',
+          summary: 'Duration per stage',
+          inline: true,
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-1',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+        }}
+      />
+    ))
+
+    await screen.findByRole('img', { name: 'Build Time by Stage' })
+    expect(screen.getAllByText('Build Time by Stage')).toHaveLength(1)
+  })
+
+  it('keeps a distinct chart heading inside an inline chart card when it differs from the card title', async () => {
+    const content = new TextEncoder().encode(JSON.stringify({
+      shape: 'ARTIFACT_CHART_SHAPE_BAR',
+      title: 'Stage Latency (s)',
+      labels: ['Lint', 'Unit'],
+      series: [
+        {
+          id: 's1',
+          label: 'Seconds',
+          values: {
+            values: [4, 12],
+          },
+        },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: 'chart-2', revisionId: 'rev-1' },
+          title: 'Build Time by Stage',
+          kind: ArtifactKind.CHART,
+          ordinal: 1n,
+          sourceSize: BigInt(content.length),
+        },
+        source: {
+          reference: { case: 'messageId', value: 'message-1' },
+        },
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactId: 'chart-2',
+          revisionId: 'rev-1',
+          ordinal: 1,
+          artifactKind: ArtifactKind.CHART,
+          title: 'Build Time by Stage',
+          summary: 'Duration per stage',
+          inline: true,
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-1',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+        }}
+      />
+    ))
+
+    await screen.findByRole('img', { name: 'Stage Latency (s)' })
+    expect(screen.getByText('Stage Latency (s)')).toBeVisible()
+  })
 })
