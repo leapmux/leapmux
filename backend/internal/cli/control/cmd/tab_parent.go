@@ -13,6 +13,15 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 )
 
+func canBeParentTabType(t leapmuxv1.TabType) bool {
+	switch t {
+	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+		return true
+	default:
+		return false
+	}
+}
+
 func validateParentFlags(inv *cli.Invocation) error {
 	if boolFlag(inv, "top-level") && (boolFlag(inv, "child") || inv.Changed("parent")) {
 		return cli.Usagef("--top-level conflicts with --child and --parent")
@@ -48,6 +57,9 @@ func (s *session) launchParent() (*tabTarget, error) {
 	row := cc.bs.State.GetTabs()[parent.ID]
 	if row == nil || row.GetParentTabId() == nil || row.GetNativeRootAgentId() != nil || !crdt.HLCIsZero(row.GetTombstoneAt()) {
 		return nil, cli.Newf(cli.CodeConflict, "the selected parent is unavailable. Choose an open tab in this workspace")
+	}
+	if !canBeParentTabType(row.GetTabType()) {
+		return nil, cli.Newf(cli.CodeConflict, "only agent and terminal tabs can be parents")
 	}
 	return &parent, nil
 }
@@ -135,6 +147,9 @@ func runTabSetParent(inv *cli.Invocation) (any, error) {
 		if record == nil || record.GetParentTabId() == nil || record.GetNativeRootAgentId() != nil ||
 			!crdt.HLCIsZero(record.GetTombstoneAt()) {
 			return nil, cli.Newf(cli.CodeConflict, "the selected parent is no longer available")
+		}
+		if !canBeParentTabType(record.GetTabType()) {
+			return nil, cli.Newf(cli.CodeConflict, "only agent and terminal tabs can be parents")
 		}
 	}
 	op := opSetTabParent(cc.bs, subject.Type, subject.ID, parentID)

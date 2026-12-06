@@ -7,6 +7,7 @@ import type { ManagedSshHost } from '~/api/sshHosts'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
+import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
@@ -63,6 +64,11 @@ export interface SidebarElementsOpts {
   activeBackgroundTasksFailed: boolean
   onOpenChildTab?: (tabId: string) => void
   onOpenBackgroundTask?: (item: BackgroundTaskItem) => void
+  showNeedsAttention: boolean
+  attentionItems: readonly AttentionItem[]
+  onSelectAttentionItem?: (item: AttentionItem) => void
+  onDismissAttentionItem?: (item: AttentionItem) => void
+  onClearDismissableAttention?: () => void
   termOps: ReturnType<typeof useTerminalOperations>
   /** Signal bumped on agent turn-end; drives directory tree refresh. */
   turnEndTrigger: number

@@ -76,6 +76,9 @@ const STATIC_PASSTHROUGHS = new Set([
   'onDirectoryRevealHandled',
   'onExpandSectionRef',
   'onActivateLocalLink',
+  'onSelectAttentionItem',
+  'onDismissAttentionItem',
+  'onClearDismissableAttention',
 ])
 
 /** Counts every reactive read so a test can assert the build performed none. */
@@ -127,6 +130,17 @@ function trackedOpts() {
       reads.push('activeTodos')
       return []
     },
+    get showNeedsAttention() {
+      reads.push('showNeedsAttention')
+      return false
+    },
+    get attentionItems() {
+      reads.push('attentionItems')
+      return []
+    },
+    onSelectAttentionItem: noop,
+    onDismissAttentionItem: noop,
+    onClearDismissableAttention: noop,
     termOps: { handleOpenTerminal: noop },
     gitStatusStore: {},
     get turnEndTrigger() {

@@ -11,8 +11,12 @@ export const WORKSPACE_DROP_PREFIX = 'workspace-drop:'
 
 function parentDropTarget(id: string): { workspaceId: string, parentId: string } | null {
   if (id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)) {
+    const rest = id.slice(SIDEBAR_TOP_LEVEL_PREFIX.length)
+    const separator = rest.indexOf(':')
     return {
-      workspaceId: id.slice(SIDEBAR_TOP_LEVEL_PREFIX.length),
+      workspaceId: separator > 0
+        ? rest.slice(0, separator)
+        : rest,
       parentId: '',
     }
   }
@@ -122,6 +126,7 @@ interface TabDragProviderProps {
   onReparent?: (workspaceId: string, tabKey: string, parentId: string) => void
   createReparentEligibility?: (workspaceId: string, tabKey: string) => ((parentId: string) => boolean) | undefined
   lookupTileIdForTab: (tabKey: string) => string | undefined
+  lookupWorkspaceIdForTab?: (tabKey: string) => string | undefined
   renderDragOverlay: (tabKey: string) => JSX.Element
   children: JSX.Element
 }
@@ -189,7 +194,7 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
 
     const tileId = props.lookupTileIdForTab(id)
     setDraggedTabKey(id)
-    setDragSourceWorkspaceId(null)
+    setDragSourceWorkspaceId(props.lookupWorkspaceIdForTab?.(id) ?? null)
     setDragSourceTileId(tileId ?? null)
     setDragOverTileId(null)
   })

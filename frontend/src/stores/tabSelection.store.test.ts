@@ -66,6 +66,22 @@ describe('tabSelection', () => {
         expect(selection.activeKeyForWorkspace(WS)).toBeNull()
       })
     })
+
+    it('clears attentionEvent alongside hasNotification when activating a tab', () => {
+      withStores(({ selection, metadata, view, rootTileId }) => {
+        add('a', rootTileId)
+        metadata.patch('a', {
+          hasNotification: true,
+          attentionEvent: { kind: 'completed', at: 42 },
+        })
+        expect(view.getAgentTab('a')?.attentionEvent).toEqual({ kind: 'completed', at: 42 })
+
+        selection.setActive(view.getById(TabType.AGENT, 'a')!)
+
+        expect(view.getAgentTab('a')?.hasNotification).toBe(false)
+        expect(view.getAgentTab('a')?.attentionEvent).toBeUndefined()
+      })
+    })
   })
 
   /**

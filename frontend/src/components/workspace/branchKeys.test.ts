@@ -4,13 +4,15 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import {
   branchKey,
   branchNameSegment,
-  collapseKeyForBranch,
+  checkoutPlaceKey,
+  directoryPlaceKey,
   formatGitOriginUrl,
   isLocalRepoKey,
   repoKeyAndLabel,
   repoKeyForLocal,
   repoKeyTooltip,
   repoOriginUrlFromKey,
+  shortRepoLabel,
   tabBranchKey,
   tabGitToplevelForKey,
 } from './branchKeys'
@@ -98,17 +100,18 @@ describe('repoOriginUrlFromKey', () => {
   })
 })
 
-describe('collapseKeyForBranch', () => {
-  it('composes repo + branch into a unique key', () => {
-    const a = collapseKeyForBranch('repoA', branchKey('feature', 'w1', '/p'))
-    const b = collapseKeyForBranch('repoB', branchKey('feature', 'w1', '/p'))
-    expect(a).not.toBe(b)
+describe('checkoutPlaceKey / directoryPlaceKey / shortRepoLabel', () => {
+  it('keys checkout places by worker and toplevel without branchName', () => {
+    expect(checkoutPlaceKey('w1', '/repo')).toBe(checkoutPlaceKey('w1', '/repo'))
+    expect(checkoutPlaceKey('w1', '/repo')).not.toBe(checkoutPlaceKey('w2', '/repo'))
+    expect(checkoutPlaceKey('w1', '/repo-a')).not.toBe(checkoutPlaceKey('w1', '/repo-b'))
+    expect(checkoutPlaceKey('w1', '/repo')).not.toBe(directoryPlaceKey('w1', '/repo'))
   })
 
-  it('cannot collide across (repo, branch) split (sentinel separator)', () => {
-    const a = collapseKeyForBranch('foo', branchKey('bar', 'w', '/p'))
-    const b = collapseKeyForBranch('foo:bar', branchKey('', 'w', '/p'))
-    expect(a).not.toBe(b)
+  it('shortens unique repo labels and disambiguates colliding short names', () => {
+    expect(shortRepoLabel('github.com/org/repo-a', new Set())).toBe('repo-a')
+    expect(shortRepoLabel('github.com/org-a/repo', new Set(['repo']))).toBe('org-a/repo')
+    expect(shortRepoLabel('local-repo', new Set(['local-repo']))).toBe('local-repo')
   })
 })
 

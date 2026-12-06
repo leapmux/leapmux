@@ -208,7 +208,7 @@ func (f tabCloseJournalFixture) submit(t *testing.T, credential auth.CredentialI
 }
 
 func TestTabCloseLayoutOnlyDetachesExactlyTheStaleTabsChildren(t *testing.T) {
-	const kind = leapmuxv1.TabType_TAB_TYPE_FILE
+	const kind = leapmuxv1.TabType_TAB_TYPE_AGENT
 	for _, tc := range []struct {
 		name       string
 		children   bool

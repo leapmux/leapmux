@@ -23,6 +23,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'onDetach'?: () => void
   'onOpenChild'?: () => void
   'onFork'?: () => void
+  'onJumpToSourceAgent'?: () => void
   /** Close the tab. Omit to hide the item -- a tab the surface refuses to close has no Close. */
   'onClose'?: () => void
   /** A close is already in flight. The item stays visible, so the row's menu does not reshape mid-click. */
@@ -50,7 +51,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
  * a right-click that falls through to the browser's own.
  */
 export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
-  const hasAnyItem = () => Boolean(props.onRename || props.onClose || props.pop || props.onChooseParent || props.onDetach || props.onOpenChild || props.onFork)
+  const hasAnyItem = () => Boolean(props.onRename || props.onClose || props.pop || props.onChooseParent || props.onDetach || props.onOpenChild || props.onFork || props.onJumpToSourceAgent)
 
   return (
     <Show when={hasAnyItem()}>
@@ -86,6 +87,9 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
         </Show>
         <Show when={props.onDetach}>
           {detach => <button type="button" role="menuitem" onClick={detach()}>Move to top level</button>}
+        </Show>
+        <Show when={props.onJumpToSourceAgent}>
+          {jump => <button type="button" role="menuitem" data-testid="tab-menu-jump-source-agent" onClick={jump()}>Jump to source agent</button>}
         </Show>
 
         <Show when={props.onClose}>

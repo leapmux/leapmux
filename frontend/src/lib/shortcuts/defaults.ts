@@ -53,6 +53,7 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+BracketRight', command: 'app.nextTab' },
   { key: '$mod+PageUp', command: 'app.previousTab' },
   { key: '$mod+PageDown', command: 'app.nextTab' },
+  { key: '$mod+Shift+a', command: 'app.nextAttentionTab', when: '!dialogOpen' },
 
   // Page scrolling
   { key: 'Alt+PageUp', command: 'app.scrollActiveTabPageUp', when: '!dialogOpen' },

@@ -258,7 +258,7 @@ CREATE TABLE workspace_sections (
     -- SectionType and Sidebar ordinals (proto/leapmux/v1/section.proto).
     -- DEFAULT 1 is SECTION_TYPE_WORKSPACES_CUSTOM and SIDEBAR_LEFT.
     -- TestEnumColumnChecksMatchTheirProtoRanges checks both ranges.
-    section_type INT NOT NULL DEFAULT 1 CHECK (section_type BETWEEN 1 AND 7),
+    section_type INT NOT NULL DEFAULT 1 CHECK (section_type BETWEEN 1 AND 8),
     sidebar      INT NOT NULL DEFAULT 1 CHECK (sidebar BETWEEN 1 AND 2),
     created_at   DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     -- NULL for a custom section, the type itself otherwise. Carries the

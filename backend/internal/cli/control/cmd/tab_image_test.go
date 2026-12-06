@@ -157,4 +157,25 @@ func TestTabOpenImage_AmbientSshDoesNotHijackAndLocalDirDoesNotLeak(t *testing.T
 		require.Len(t, w.register, 1)
 		assert.Empty(t, w.register[0].GetPayload().GetWorkingDir(), "local LEAPMUX_CONTROL_WORKING_DIR must not leak onto remote agent worker")
 	})
+
+	t.Run("same-worker LEAPMUX_CONTROL_WORKING_DIR is ignored and --dir flag is removed", func(t *testing.T) {
+		hub := &recordingHub{
+			workspaces:   []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
+			workers:      workerRows("worker-A"),
+			locateTab:    agentTab(),
+			materialized: state,
+		}
+		w := &imageOpenWorker{}
+		h := startHubChannelHarness(t, hub, w)
+		t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-A")
+		t.Setenv("LEAPMUX_CONTROL_WORKING_DIR", "/local/repo/worktree")
+
+		runControl(t, "tab", "open-image", "agent-2", "42", "--dir", "/local/repo", "--hub", h.url).
+			requireFailure(t, cli.CodeUsage)
+
+		data := runControl(t, "tab", "open-image", "agent-2", "42", "--hub", h.url).Data(t)
+		assert.Equal(t, "worker-A", data["worker_id"])
+		require.Len(t, w.register, 1)
+		assert.Empty(t, w.register[0].GetPayload().GetWorkingDir(), "IMAGE tab payload must never carry a working directory")
+	})
 }

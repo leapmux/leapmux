@@ -783,4 +783,20 @@ describe('useShortcuts', () => {
       )
     })
   })
+
+  it('registers app.nextAttentionTab and invokes onNextAttentionTab', () => {
+    const onNextAttentionTab = vi.fn()
+    const props = {
+      ...makeProps(),
+      onNextAttentionTab,
+    }
+    render(() => {
+      useShortcuts(props)
+      return null
+    })
+
+    expect(getCommand('app.nextAttentionTab')?.title).toBe('Jump to Next Tab Needing Attention')
+    void executeCommand('app.nextAttentionTab')
+    expect(onNextAttentionTab).toHaveBeenCalledTimes(1)
+  })
 })

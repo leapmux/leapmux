@@ -3,6 +3,7 @@ import type { OpBuilderCtx } from './bridge'
 import type { TabRecord, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { TabClosePlan, TabCloseTargetSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { create } from '@bufbuild/protobuf'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { StructuralTabClosePlanSchema, TabClosePlanSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { hlcIsZero } from './hlc'
 import { newBatch, setTabParent, tombstoneTab } from './ops'
@@ -10,6 +11,15 @@ import { isPlacedTile, ownershipHolds, registeredRoots, resolveTileWorkspace } f
 
 export function ordinaryTabRecord(tab: TabRecord | undefined): tab is TabRecord {
   return Boolean(tab?.parentTabId && !tab.nativeRootAgentId && hlcIsZero(tab.tombstoneAt))
+}
+
+/**
+ * Whether `tab` is an ordinary live tab that may own child tabs.
+ * Viewers (FILE, IMAGE, ARTIFACT) can be explicit children of an AGENT or
+ * TERMINAL tab, never parents themselves.
+ */
+export function canParentTabRecord(tab: TabRecord | undefined): tab is TabRecord {
+  return ordinaryTabRecord(tab) && (tab.tabType === TabType.AGENT || tab.tabType === TabType.TERMINAL)
 }
 
 export function canNotifyOnTabCompletion(state: UserCrdtState | null | undefined, agentId: string): boolean {
@@ -94,7 +104,7 @@ export function tabParentEligibility(state: UserCrdtState, tabId: string): (pare
       seen.add(ancestor)
       path.push(ancestor)
       const parent = state.tabs[ancestor]
-      if (!ordinaryTabRecord(parent) || workspaceOf(parent.tileId?.value ?? '') !== childWorkspace) {
+      if (!canParentTabRecord(parent) || workspaceOf(parent.tileId?.value ?? '') !== childWorkspace) {
         allowed = false
         break
       }

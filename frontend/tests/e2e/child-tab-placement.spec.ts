@@ -10,7 +10,7 @@ import { cssAttributeValue } from './helpers/cssAttribute'
 import { dragSidebarLeafTo } from './helpers/drag'
 import { withExtraClients } from './helpers/multiClient'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, tabById, treeRow } from './helpers/ui'
+import { expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, tabById, treeRow, workspaceChildren } from './helpers/ui'
 import { commitFile, createGitRepo, git, initGitRepo } from './helpers/worktree'
 
 interface ListedTab {
@@ -197,11 +197,14 @@ test('places a child in a different repository and changes its parent without re
   await expect(parentRow).not.toHaveAttribute('data-parent-tab-id', /./)
   await dragSidebarLeafTo(childRow, otherRow, true)
   await expect(childRow).toHaveAttribute('data-parent-tab-id', parentId)
-  await expect(page.getByTestId('tab-top-level-drop').filter({ visible: true })).toHaveCount(0)
+  await expect(workspaceChildren(page, workspaceId).locator('[data-detach-drop="true"]')).toHaveCount(0)
   await expect(otherRow).not.toHaveAttribute('data-parent-drop', /./)
   await dragSidebarLeafTo(childRow, otherRow)
   await expect(childRow).toHaveAttribute('data-parent-tab-id', otherParent.id)
-  await dragSidebarLeafTo(childRow, page.getByTestId('tab-top-level-drop').filter({ visible: true }).first())
+  const placeHeader = workspaceChildren(page, workspaceId)
+    .locator('[data-testid="tab-tree-branch-group"]:visible, [data-testid="tab-tree-directory-group"]:visible, [data-testid="tab-tree-viewers-group"]:visible, [data-testid="tab-tree-pending-group"]:visible')
+    .first()
+  await dragSidebarLeafTo(childRow, placeHeader)
   await expect(childRow).not.toHaveAttribute('data-parent-tab-id', /./)
   await expect(childRow).toBeFocused()
   await expect(page.getByRole('status').filter({ hasText: 'Billing review moved to the top level' })).toHaveCount(1)

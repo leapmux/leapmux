@@ -41,6 +41,12 @@ export function markTerminalExited(metadata: TabMetadataStore, terminalId: strin
     startupMessage: '',
     contentReady: true,
   })
+  metadata.patch(terminalId, {
+    attentionEvent: {
+      kind: 'exit',
+      at: Date.now(),
+    },
+  })
 }
 
 /**
@@ -131,6 +137,12 @@ export function applyTerminalStatusChange(
         startupError: sc.startupError ?? '',
         startupMessage: '',
       })
+      metadata.patch(terminalId, {
+        attentionEvent: {
+          kind: 'error',
+          at: Date.now(),
+        },
+      })
       break
     case TerminalStatus.EXITED:
       // The worker replays EXITED for a shell that exited before the watch
@@ -213,7 +225,13 @@ function badgeTerminalIfNotOnScreen(terminalId: string, deps: TerminalBadgeDeps)
     // A tab in the directory for a quake terminal, the terminal itself
     // otherwise. See `detachedOwnerOf` for why its own row is the wrong target.
     const badgeTabId = deps.detachedOwnerOf?.(terminalId) ?? terminalId
-    deps.metadata.patch(badgeTabId, { hasNotification: true })
+    deps.metadata.patch(badgeTabId, {
+      hasNotification: true,
+      attentionEvent: {
+        kind: 'activity',
+        at: Date.now(),
+      },
+    })
   }
   return active
 }

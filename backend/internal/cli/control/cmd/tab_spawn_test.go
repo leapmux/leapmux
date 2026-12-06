@@ -232,7 +232,7 @@ func TestTabCreationCLI_PublishesFilePresentationWithTheEncryptedPayload(t *test
 				workspace("ws-1", "root").splitNode("root", "", "m").
 				leafNode("first-tile", "root", "a").leafNode("parent-tile", "root", "b").
 				workspace("ws-2", "other-tile").leafNode("other-tile", "", "m").
-				tabOnWorker(parentID, "parent-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
+				tabOnWorker(parentID, "parent-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 				tabOnWorker(otherID, "other-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).st
 			state.Tabs[parentID].ParentTabId = &leapmuxv1.LWWString{}
 			state.Tabs[otherID].ParentTabId = &leapmuxv1.LWWString{}

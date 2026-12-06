@@ -112,6 +112,13 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 			sendFailedPrecondition(sender, "the tab type does not match its stored payload")
 			return
 		}
+		if tabType == leapmuxv1.TabType_TAB_TYPE_IMAGE {
+			action := r.GetWorktreeAction()
+			if action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED && action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP {
+				sendInvalidArgument(sender, "image tab close does not remove a worktree")
+				return
+			}
+		}
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 		// The scope check rejects an unspecified tab type.
 	}

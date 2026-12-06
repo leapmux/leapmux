@@ -1582,6 +1582,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       viewMode={metadata.get(artifactTabId)?.artifactViewMode}
                       onViewModeChange={artifactViewMode => metadata.patch(artifactTabId, { artifactViewMode })}
                       onTitle={title => metadata.patch(artifactTabId, { title })}
+                      onOriginAgent={artifactOriginAgentId => metadata.patch(artifactTabId, { artifactOriginAgentId })}
                       onRevision={(next) => {
                         const origin = artifact()
                         if (origin?.workerId)

@@ -94,22 +94,31 @@ func (s *Suite) testArtifactViewerLifetimes(t *testing.T) {
 						// Establish a consistent-read snapshot before the
 						// other transaction commits. Locking reads must still
 						// see the current deleted workspace and viewer rows.
-						var once sync.Once
+						// Run the pre-commit probe on the first attempt only:
+						// CockroachDB retries the transaction callback on
+						// SQLSTATE 40001 after `first` has committed, at which
+						// point GetByID would fail with ErrNotFound on the
+						// soft-deleted workspace before `second` runs.
+						var firstAttempt sync.Once
 						read, committed := make(chan struct{}), make(chan struct{})
 						result := make(chan error, 1)
 						go func() {
 							result <- st.RunInTransaction(ctx, func(tx store.Store) error {
-								_, err := tx.Workspaces().GetByID(ctx, deleted)
-								once.Do(func() { close(read) })
-								if err != nil {
-									return err
+								waitForCommit := false
+								firstAttempt.Do(func() { waitForCommit = true })
+								if waitForCommit {
+									_, err := tx.Workspaces().GetByID(ctx, deleted)
+									close(read)
+									if err != nil {
+										return err
+									}
+									select {
+									case <-committed:
+									case <-ctx.Done():
+										return ctx.Err()
+									}
 								}
-								select {
-								case <-committed:
-									return second(tx)
-								case <-ctx.Done():
-									return ctx.Err()
-								}
+								return second(tx)
 							})
 						}()
 						select {

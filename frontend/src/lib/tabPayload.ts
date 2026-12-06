@@ -16,7 +16,7 @@ export type TabPayloadView
   = | { kind: 'file', workingDir: string, filePath: string }
     | {
       kind: 'image'
-      workingDir: string
+      workingDir: ''
       /** The agent whose transcript holds the message. */
       agentId: string
       /** Per-agent message seq, the same addressing the scroll rail uses. */
@@ -53,7 +53,7 @@ export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView 
   if (kind.case === 'image') {
     return {
       kind: 'image',
-      workingDir,
+      workingDir: '',
       agentId: kind.value.agentId,
       seq: kind.value.seq,
       imageIndex: kind.value.imageIndex,
@@ -89,10 +89,8 @@ export function imageTabPayload(image: {
   seq: bigint
   imageIndex: number
   title: string
-  workingDir: string
 }): MessageInitShape<typeof TabPayloadSchema> {
   return {
-    workingDir: image.workingDir,
     kind: {
       case: 'image',
       value: {

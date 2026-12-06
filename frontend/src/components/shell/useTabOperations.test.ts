@@ -459,7 +459,6 @@ describe('useTabOperations', () => {
           expect(workerId).toBe('w-1')
           expect(req).toMatchObject({
             payload: {
-              workingDir: '/tmp',
               kind: {
                 case: 'image',
                 value: {
@@ -471,6 +470,7 @@ describe('useTabOperations', () => {
               },
             },
           })
+          expect((req as { payload?: { workingDir?: string } }).payload?.workingDir).toBe('')
           // The whole point of the reference: a screenshot must not reach the
           // tab layer, which the hub sees the identity half of.
           expect(JSON.stringify(req, (_k, v) => typeof v === 'bigint'
@@ -692,7 +692,7 @@ describe('useTabOperations', () => {
 
           const images = view.forWorkspace('ws-test').filter(t => t.type === TabType.IMAGE)
           expect(images).toHaveLength(1)
-          expect(images[0]).toMatchObject({ workerId: 'w-2', workingDir: '/other' })
+          expect(images[0]).toMatchObject({ workerId: 'w-2', workingDir: undefined })
           const [workerId] = mockRegisterTabPayload.mock.calls[0] as [string, Record<string, unknown>]
           expect(workerId).toBe('w-2')
         }

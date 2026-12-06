@@ -106,14 +106,18 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 		&leapmuxv1.ListSectionsRequest{}, env.token))
 	require.NoError(t, err)
 
-	// CreateUser seeded all six: In progress, Archived, Workers (left), Files,
+	// CreateUser seeded all seven: Needs attention, In progress, Archived, Workers (left), Files,
 	// Goals & To-dos, Background tasks (right).
 	sections := resp.GetSections()
-	require.Len(t, sections, 6)
+	require.Len(t, sections, 7)
 
-	var hasInProgress, hasArchived, hasWorkers, hasFiles, hasTodos bool
+	var hasNeedsAttention, hasInProgress, hasArchived, hasWorkers, hasFiles, hasTodos, hasBackgroundTasks bool
 	for _, s := range sections {
 		switch s.GetSectionType() {
+		case leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION:
+			hasNeedsAttention = true
+			assert.Equal(t, "Needs attention", s.GetName())
+			assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, s.GetSidebar())
 		case leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS:
 			hasInProgress = true
 			assert.Equal(t, "In progress", s.GetName())
@@ -134,16 +138,22 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 			hasTodos = true
 			assert.Equal(t, "Goals & To-dos", s.GetName())
 			assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, s.GetSidebar())
+		case leapmuxv1.SectionType_SECTION_TYPE_BACKGROUND_TASKS:
+			hasBackgroundTasks = true
+			assert.Equal(t, "Background tasks", s.GetName())
+			assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, s.GetSidebar())
 		default:
 			// UNSPECIFIED and WORKSPACES_CUSTOM are not seeded defaults, so the
 			// per-type assertions above do not apply to them.
 		}
 	}
+	assert.True(t, hasNeedsAttention, "missing needs_attention section")
 	assert.True(t, hasInProgress, "missing in_progress section")
 	assert.True(t, hasArchived, "missing archived section")
 	assert.True(t, hasWorkers, "missing workers section")
 	assert.True(t, hasFiles, "missing files section")
 	assert.True(t, hasTodos, "missing todos section")
+	assert.True(t, hasBackgroundTasks, "missing background_tasks section")
 
 	// Ordering is the half the checks above cannot see: they confirm each
 	// section EXISTS with the right name and sidebar, which stays true even if
@@ -156,6 +166,7 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 	}
 	for _, chain := range [][]leapmuxv1.SectionType{
 		{
+			leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION,
 			leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
 			leapmuxv1.SectionType_SECTION_TYPE_WORKERS,
@@ -163,6 +174,7 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 		{
 			leapmuxv1.SectionType_SECTION_TYPE_FILES,
 			leapmuxv1.SectionType_SECTION_TYPE_TODOS,
+			leapmuxv1.SectionType_SECTION_TYPE_BACKGROUND_TASKS,
 		},
 	} {
 		for i := 1; i < len(chain); i++ {
@@ -175,7 +187,7 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 	// Each sidebar starts its own chain, so the two first entries share a rank.
 	// That is the property a single shared chain would break.
 	assert.Equal(t,
-		positions[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS],
+		positions[leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION],
 		positions[leapmuxv1.SectionType_SECTION_TYPE_FILES],
 		"each sidebar is ranked independently, so both start at the same first rank")
 }
@@ -267,13 +279,13 @@ func TestSectionService_CreateUser_SeedsOneSectionPerType(t *testing.T) {
 	env := setupSectionTest(t)
 
 	sections := mustListSections(t, env, userid.MustNew(env.userID))
-	require.Len(t, sections, 6)
+	require.Len(t, sections, 7)
 
 	perType := map[leapmuxv1.SectionType]int{}
 	for _, sec := range sections {
 		perType[sec.SectionType]++
 	}
-	assert.Len(t, perType, 6, "six distinct default types")
+	assert.Len(t, perType, 7, "seven distinct default types")
 	for sectionType, count := range perType {
 		assert.Equal(t, 1, count, "%v must exist exactly once", sectionType)
 	}
@@ -307,7 +319,7 @@ func TestSectionService_CreateSection(t *testing.T) {
 	// Verify it appears in the list.
 	listResp, _ := env.client.ListSections(authedReq(context.Background(),
 		&leapmuxv1.ListSectionsRequest{}, env.token))
-	require.Len(t, listResp.GetSections(), 7)
+	require.Len(t, listResp.GetSections(), 8)
 }
 
 func TestSectionService_CreateSection_EmptyName(t *testing.T) {
@@ -503,10 +515,10 @@ func TestSectionService_DeleteSection(t *testing.T) {
 		&leapmuxv1.DeleteSectionRequest{SectionId: sectionID}, env.token))
 	require.NoError(t, err)
 
-	// Verify it's gone (back to 6 default sections).
+	// Verify it's gone (back to 7 default sections).
 	listResp, _ := env.client.ListSections(authedReq(context.Background(),
 		&leapmuxv1.ListSectionsRequest{}, env.token))
-	require.Len(t, listResp.GetSections(), 6)
+	require.Len(t, listResp.GetSections(), 7)
 }
 
 func TestSectionService_DeleteSection_WithItems(t *testing.T) {

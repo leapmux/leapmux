@@ -2,7 +2,7 @@ import type { TerminalNotification } from '~/generated/proto/leapmux/v1/terminal
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
-import { handleTerminalBell, handleTerminalNotification } from './terminalEvents'
+import { handleTerminalBell, handleTerminalNotification, markTerminalExited } from './terminalEvents'
 
 const notifyOs = vi.fn()
 vi.mock('~/lib/osNotification', () => ({
@@ -136,5 +136,16 @@ describe('handleTerminalBell for a quake terminal', () => {
     handleTerminalBell(QUAKE_ID, d)
 
     expect(d.metadata.get(QUAKE_ID)?.hasNotification).toBe(true)
+    expect(d.metadata.get(QUAKE_ID)?.attentionEvent?.kind).toBe('activity')
+  })
+})
+
+describe('markTerminalExited', () => {
+  it('stamps an exit attentionEvent on the terminal metadata', () => {
+    const metadata = createTabMetadataStore()
+    markTerminalExited(metadata, 'term-exit')
+
+    expect(metadata.get('term-exit')?.attentionEvent?.kind).toBe('exit')
+    expect(metadata.get('term-exit')?.attentionEvent?.at).toBeGreaterThan(0)
   })
 })

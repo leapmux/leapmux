@@ -1288,6 +1288,16 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         removeClosingTabKey(key)
       }
     }
+    if (tab.type === TabType.IMAGE) {
+      addClosingTabKey(key)
+      try {
+        await closeTabWithAction(tab, WorktreeAction.KEEP)
+        return true
+      }
+      finally {
+        removeClosingTabKey(key)
+      }
+    }
     const record = state?.tabs[tab.id]
     if (state && record?.nativeRootAgentId?.value)
       return closeNativeView(tab, record, state)
@@ -1771,7 +1781,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         image.imageIndex,
       ]),
       workerId: ctx.workerId,
-      payload: imageTabPayload({ ...image, workingDir: ctx.workingDir }),
+      payload: imageTabPayload(image),
       label: 'Cannot open the image',
     })
   }

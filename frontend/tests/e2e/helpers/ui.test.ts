@@ -24,6 +24,7 @@ import {
   ARITHMETIC_ANSWER_TEXT,
   ARITHMETIC_PROMPT,
   branchGroupRow,
+  branchMenuItem,
   chatDistanceFromBottom,
   chatScrollContainer,
   chatScrollTop,
@@ -37,6 +38,7 @@ import {
   controlBanner,
   controlButton,
   deleteWorkspaceViaUI,
+  directoryGroupRow,
   editorDraftContainsText,
   elevationPrompt,
   enterControlFeedback,
@@ -52,6 +54,8 @@ import {
   inputQueue,
   interruptButton,
   isMaybeVisible,
+  needsAttentionRows,
+  needsAttentionSectionHeader,
   offeredSettingsOptions,
   openAgentInfoCard,
   openAppAs,
@@ -84,6 +88,7 @@ import {
   toolRows,
   toolRunningBadge,
   treeRow,
+  viewersGroupRow,
   visibleText,
   waitForAgentIdle,
   waitForAgentStarted,
@@ -2354,5 +2359,21 @@ describe('openAgentInfoCard', () => {
     expect(await openAgentInfoCard(page)).toBe(popover)
     expect(open).toBe(true)
     expect(clicks).toBe(initiallyOpen ? 0 : 1)
+  })
+})
+
+describe('flat place and needs attention locators', () => {
+  it('queries visible directory, viewers, and needs-attention selectors', () => {
+    const { root } = fakeTree()
+    expect((directoryGroupRow(root) as unknown as { path: string }).path)
+      .toBe('page >> [data-testid="tab-tree-directory-group"]:visible.first')
+    expect((viewersGroupRow(root) as unknown as { path: string }).path)
+      .toBe('page >> [data-testid="tab-tree-viewers-group"]:visible.first')
+    expect((needsAttentionSectionHeader(root) as unknown as { path: string }).path)
+      .toBe('page >> [data-testid="section-header-needs_attention"]:visible.first')
+    expect((needsAttentionRows(root) as unknown as { path: string }).path)
+      .toBe('page >> [data-testid="needs-attention-row"]:visible')
+    expect((branchMenuItem(branchGroupRow(root), 'Copy repository path') as unknown as { path: string }).path)
+      .toContain('Copy repository path')
   })
 })

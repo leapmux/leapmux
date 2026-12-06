@@ -2067,42 +2067,38 @@ function branchMenuTrigger(row: Locator): Locator {
 }
 
 /**
- * Locate the first visible repository-group header below root.
+ * Locate the first visible non-git directory-group row below `root`.
  * Visibility filtering excludes the covered sidebar copy.
- * Supply the workspace children as root when another workspace can also remain expanded. A page-level lookup selects the first workspace.
- * Branch rows are siblings of the header, so a lookup below this row reaches only the repository menu.
  */
-export function repoGroupRow(root: Page | Locator): Locator {
-  return root.locator(`[data-testid="tab-tree-repo-group"]${VISIBLE}`).first()
-}
-
-/** The repository row's three-dot trigger. Only the trigger carries `aria-expanded`. */
-function repoMenuTrigger(row: Locator): Locator {
-  return row.locator('[data-testid="repo-row-menu-trigger"]')
+export function directoryGroupRow(root: Page | Locator): Locator {
+  return root.locator(`[data-testid="tab-tree-directory-group"]${VISIBLE}`).first()
 }
 
 /**
- * Open the repository group's three-dot menu and require `requiredItem` inside that row.
- * `DropdownMenu` mounts its children eagerly. Each other repository row can contain a hidden copy of the same item.
- * A page-rooted role query matches several copies. Scope the query to this row.
+ * Locate the first visible viewers-group row (`Artifacts` / `Images` / `Artifacts & Images`) below `root`.
  */
-export async function openRepoMenu(row: Locator, requiredItem = 'Collapse all branches') {
-  await openRowMenu(row, repoMenuTrigger(row), repoMenuItem(row, requiredItem))
+export function viewersGroupRow(root: Page | Locator): Locator {
+  return root.locator(`[data-testid="tab-tree-viewers-group"]${VISIBLE}`).first()
 }
 
-/** Open a repository group's three-dot menu and click one of its items. */
-export async function clickRepoMenuItem(row: Locator, itemName: string) {
-  await clickRowMenuItem(row, repoMenuTrigger(row), repoMenuItem(row, itemName))
+/** Locate the built-in `Needs attention` sidebar section header when visible. */
+export function needsAttentionSectionHeader(page: Page): Locator {
+  return sidebarSectionHeader(page, 'needs_attention')
+}
+
+/** Locate all visible rows inside the built-in `Needs attention` sidebar section. */
+export function needsAttentionRows(page: Page): Locator {
+  return page.locator(`[data-testid="needs-attention-row"]${VISIBLE}`)
 }
 
 /**
- * One item of a repository row's menu, by its exact name.
+ * One item of a checkout/branch row's menu, by its exact name.
  *
  * `exact`, because Playwright matches an accessible name by substring
  * otherwise -- and this menu carries `Copy repository URL` beside
  * `Copy repository path`, so a loose `Copy repository` matches both.
  */
-export function repoMenuItem(row: Locator, name: string): Locator {
+export function branchMenuItem(row: Locator, name: string): Locator {
   return row.getByRole('menuitem', { name, exact: true })
 }
 

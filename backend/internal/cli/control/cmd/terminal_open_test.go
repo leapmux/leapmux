@@ -391,7 +391,7 @@ func (d *openWaitDispatcher) DispatchWith(ctx context.Context, caller channel.Ca
 func TestTerminalOpenOverIPC_WaitForTextHappyPath(t *testing.T) {
 	parentID := fullTestID("wait-parent")
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
-		tabOnWorker(parentID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).st
+		tabOnWorker(parentID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
 	state.Tabs[parentID].ParentTabId = &leapmuxv1.LWWString{}
 	hub := &recordingHub{
 		workers:      workerRows("worker-A"),

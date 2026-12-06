@@ -8,6 +8,7 @@ import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
+import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
@@ -23,6 +24,7 @@ import type { createSectionStore } from '~/stores/section.store'
 import type { TabItemOps } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import CheckCheck from 'lucide-solid/icons/check-check'
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
 import { Show } from 'solid-js'
@@ -33,6 +35,7 @@ import { GoalsAndTodos } from '~/components/todo/GoalsAndTodos'
 import { FilesSection, FilesSectionHeaderActions } from '~/components/tree/FilesSection'
 import { WorkerSectionContent } from '~/components/workers/WorkerSectionContent'
 import { setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
+import { NeedsAttentionSection } from '~/components/workspace/NeedsAttentionSection'
 import { revealWorkspaceRow } from '~/components/workspace/revealWorkspaceRow'
 import { emptySection as emptySectionStyle } from '~/components/workspace/workspaceList.css'
 import { isSectionFilterShown, toggleSectionFilter } from '~/components/workspace/workspaceListState'
@@ -62,6 +65,7 @@ export const SECTION_DEFAULT_SIZES: Partial<Record<SectionType, number>> = {
   [SectionType.TODOS]: 0.2,
   [SectionType.BACKGROUND_TASKS]: 0.25,
   [SectionType.WORKERS]: 0.15,
+  [SectionType.NEEDS_ATTENTION]: 0.2,
 }
 
 /**
@@ -136,6 +140,13 @@ export interface SectionDefContext {
   activeBackgroundTasksFailed: boolean
   onOpenChildTab?: ((tabId: string) => void) | undefined
   onOpenBackgroundTask: ((item: BackgroundTaskItem) => void) | undefined
+
+  // Needs attention section
+  showNeedsAttention: boolean
+  attentionItems: readonly AttentionItem[]
+  onSelectAttentionItem: ((item: AttentionItem) => void) | undefined
+  onDismissAttentionItem: ((item: AttentionItem) => void) | undefined
+  onClearDismissableAttention: (() => void) | undefined
 
   // Workers section
   workers: Worker[]
@@ -481,6 +492,55 @@ export function buildSectionDef(
           {...(ctx.onOpenBackgroundTask !== undefined
             ? { onOpenSubagent: ctx.onOpenBackgroundTask }
             : {})}
+        />
+      ),
+    }
+  }
+
+  if (sectionType === SectionType.NEEDS_ATTENTION) {
+    const countBadge = () => (
+      <Show when={ctx.attentionItems.length > 0}>
+        <span class={csStyles.railBadgeText}>{ctx.attentionItems.length}</span>
+      </Show>
+    )
+    return {
+      id: sectionId,
+      title: section.name,
+      railIcon: getSectionIcon(section),
+      railTitle: section.name,
+      visible: ctx.showNeedsAttention,
+      defaultOpen: true,
+      collapsible: true,
+      draggable: true,
+      ...(defaultSize !== undefined
+        ? { defaultSize }
+        : {}),
+      testId: `section-header-${sectionTypeTestId(sectionType)}`,
+      railBadge: countBadge,
+      foldedBadge: countBadge,
+      // `<Show>` lives inside the returned JSX because CollapsibleSidebar calls
+      // `headerActions()` once per section mount.
+      headerActions: () => (
+        <Show when={ctx.attentionItems.some(item => item.dismissable)}>
+          <IconButton
+            icon={CheckCheck}
+            iconSize="sm"
+            size="md"
+            title="Clear done"
+            data-testid="needs-attention-clear-done"
+            onClick={(e) => {
+              e.stopPropagation()
+              e.preventDefault()
+              ctx.onClearDismissableAttention?.()
+            }}
+          />
+        </Show>
+      ),
+      content: () => (
+        <NeedsAttentionSection
+          items={ctx.attentionItems}
+          onSelect={item => ctx.onSelectAttentionItem?.(item)}
+          onDismiss={item => ctx.onDismissAttentionItem?.(item)}
         />
       ),
     }

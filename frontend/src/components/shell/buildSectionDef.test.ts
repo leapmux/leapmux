@@ -1,11 +1,14 @@
 import type { SectionDefContext } from './buildSectionDef'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { FilesSectionProps } from '~/components/tree/FilesSection'
+import type { AttentionItem } from '~/components/workspace/attentionQueue'
+import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { render } from '@solidjs/testing-library'
+import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
 
@@ -60,6 +63,8 @@ function context(over: Partial<SectionDefContext> = {}): SectionDefContext {
     showBackgroundTasks: true,
     activeBackgroundTasks: [],
     activeBackgroundTasksFailed: false,
+    showNeedsAttention: false,
+    attentionItems: [],
   }
   return Object.defineProperties(base, Object.getOwnPropertyDescriptors(over)) as unknown as SectionDefContext
 }
@@ -79,6 +84,8 @@ describe('section default sizes', () => {
       .toBe(SECTION_DEFAULT_SIZES[SectionType.TODOS])
     expect(buildSectionDef(sectionOf(SectionType.BACKGROUND_TASKS, 'Background tasks'), context()).defaultSize)
       .toBe(SECTION_DEFAULT_SIZES[SectionType.BACKGROUND_TASKS])
+    expect(buildSectionDef(sectionOf(SectionType.NEEDS_ATTENTION, 'Needs attention'), context()).defaultSize)
+      .toBe(SECTION_DEFAULT_SIZES[SectionType.NEEDS_ATTENTION])
   })
 
   it('uses the requested 0.55:0.20:0.25 right-sidebar ratio', () => {
@@ -100,6 +107,68 @@ describe('section default sizes', () => {
     const definition = buildSectionDef(sectionOf(SectionType.TODOS, 'Goals & To-dos'), context())
     const { container } = render(() => definition.railBadge?.())
     expect(container.textContent).toBe('')
+  })
+
+  it('builds Needs attention with reactive visibility, count badges, and Clear done header action', async () => {
+    const makeAttention = (id: string, dismissable: boolean): AttentionItem => ({
+      key: `${TabType.AGENT}:${id}`,
+      tab: {
+        type: TabType.AGENT,
+        id,
+        title: `Agent ${id}`,
+        workspaceId: 'ws-1',
+        tileId: 'tile-1',
+        position: '0',
+      } as Tab,
+      workspaceId: 'ws-1',
+      workspaceTitle: 'Work',
+      tier: dismissable
+        ? 'ready'
+        : 'action',
+      reasonLabel: dismissable
+        ? 'Ready'
+        : 'Needs permission',
+      subtitle: 'Work · app/main',
+      pendingCount: dismissable
+        ? 0
+        : 1,
+      timestamp: 100,
+      dismissable,
+    })
+
+    const [items, setItems] = createSignal<AttentionItem[]>([
+      makeAttention('a1', false),
+    ])
+    const onClearDismissableAttention = vi.fn()
+    const ctx = context({
+      get showNeedsAttention() { return items().length > 0 },
+      get attentionItems() { return items() },
+      onClearDismissableAttention,
+    })
+    const def = buildSectionDef(sectionOf(SectionType.NEEDS_ATTENTION, 'Needs attention'), ctx)
+
+    expect(def.visible).toBe(true)
+    expect(def.testId).toBe('section-header-needs_attention')
+
+    const rail = render(() => def.railBadge?.())
+    expect(rail.container.textContent).toBe('1')
+
+    const actions = render(() => def.headerActions?.())
+    expect(actions.queryByTestId('needs-attention-clear-done')).toBeNull()
+
+    // Adding a dismissable item toggles Clear done reactively without remounting headerActions.
+    setItems([
+      makeAttention('a1', false),
+      makeAttention('a2', true),
+    ])
+    expect(rail.container.textContent).toBe('2')
+    const clearBtn = screen.getByTestId('needs-attention-clear-done')
+    await fireEvent.click(clearBtn)
+    expect(onClearDismissableAttention).toHaveBeenCalledTimes(1)
+
+    setItems([])
+    expect(rail.container.textContent).toBe('')
+    expect(actions.queryByTestId('needs-attention-clear-done')).toBeNull()
   })
 })
 

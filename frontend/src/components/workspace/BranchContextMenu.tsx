@@ -73,6 +73,12 @@ interface BranchContextMenuProps extends ContextMenuTargetProps {
    */
   'disabledReason'?: string
   /**
+   * Optional reason that disables ONLY branch-mutation actions (Switch, Create
+   * branch, Create worktree, Delete) while keeping new-tab creation and the
+   * Repository block enabled — e.g. an unborn HEAD with no commits yet.
+   */
+  'branchMutationDisabledReason'?: string
+  /**
    * DropdownMenu `trigger` render-prop for the open affordance. Defaults to the
    * sidebar's kebab (`rowContextMenuTrigger()`); the composer's branch chip
    * supplies a branch-name button here so the same menu items surface from a
@@ -106,10 +112,13 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
       : {}
   }
 
+  /** Reason blocking branch-specific mutations (offline worker OR unborn HEAD). */
+  const branchMutationDisabledReason = () => props.disabledReason ?? props.branchMutationDisabledReason
+
   /** One change item. The three differ only in their mode. */
   const changeItem = (mode: ChangeBranchMode) => (
     <DisabledReasonMenuItem
-      reason={props.disabledReason}
+      reason={branchMutationDisabledReason()}
       onClick={() => props.actions.onChangeBranch(mode)}
     >
       {gitModeMenuLabel(mode)}
@@ -167,7 +176,7 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
       </Show>
       <hr />
       <DisabledReasonMenuItem
-        reason={props.disabledReason}
+        reason={branchMutationDisabledReason()}
         class={dangerMenuItem}
         onClick={() => props.actions.onDeleteBranch()}
       >
