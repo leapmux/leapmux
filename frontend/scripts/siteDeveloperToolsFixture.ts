@@ -2,7 +2,7 @@ import type { setupClient as realSetupClient, SetupDestination } from '../src/ap
 import { create } from '@bufbuild/protobuf'
 import { InspectSetupResponseSchema, PreviewSetupResponseSchema, SetupAction, SetupDirectory, SetupShell, SetupState, SetupTool } from '../src/generated/proto/leapmux/v1/setup_pb'
 
-export { checkedReceipt, reviewedRequest, setupPickerRoutes, visitSetupDestinations } from '../src/api/developerTools'
+export { checkedReceipt, reconcileSetupRoutes, reviewedRequest, setupPickerRoutes, visitSetupDestinations } from '../src/api/developerTools'
 
 const windows = create(InspectSetupResponseSchema, {
   account: 'dev',
