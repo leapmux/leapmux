@@ -14,6 +14,7 @@ import { LocateTabResponseSchema } from '../../../src/generated/proto/leapmux/v1
 import { accountStorageKey, getTtlForKey, KEY_BROWSER_PREFS, PREFIX_EDITOR_DRAFT, PREFIX_FILES_SORT_ORDER, storageAccountFor } from '../../../src/lib/browserStorage'
 import { isObject } from '../../../src/lib/jsonPick'
 import { markdownToPlainText } from '../../../src/lib/markdownPlainText'
+import { contrast, cssColor4ToSrgb } from '../../../src/styles/colorMath'
 import { callHub, SESSION_COOKIE_NAME, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './api'
 import { solveCaptchaViaUI } from './captcha'
 import { cssAttributeValue } from './cssAttribute'
@@ -36,6 +37,52 @@ export async function expectAnyVisible(...locators: Locator[]) {
     const visibility = await Promise.all(locators.map(locator => isMaybeVisible(locator)))
     return visibility.some(Boolean)
   }).toBe(true)
+}
+
+/** Verify the shared key-material color contract on a rendered value. */
+export async function expectKeyMaterialColorCoding(value: Locator): Promise<void> {
+  const colors = await value.evaluate((element) => {
+    const groups = Array.from(element.querySelectorAll<HTMLElement>('span'))
+      .filter(group => group.textContent?.trim())
+    if (groups.length < 2)
+      throw new Error('key material needs at least two visible groups')
+
+    const resolvedVariable = (name: string): string => {
+      const probe = document.createElement('span')
+      probe.style.color = `var(${name})`
+      element.append(probe)
+      const color = getComputedStyle(probe).color
+      probe.remove()
+      return color
+    }
+    let surface: Element | null = element
+    let background = ''
+    while (surface !== null) {
+      const candidate = getComputedStyle(surface).backgroundColor
+      if (candidate !== 'rgba(0, 0, 0, 0)' && candidate !== 'transparent') {
+        background = candidate
+        break
+      }
+      surface = surface.parentElement
+    }
+    if (!background)
+      throw new Error('key material has no opaque ancestor surface')
+    return {
+      base: getComputedStyle(groups[0]!).color,
+      accent: getComputedStyle(groups[1]!).color,
+      expectedBase: resolvedVariable('--foreground'),
+      expectedAccent: resolvedVariable('--lm-key-material-accent'),
+      background,
+    }
+  })
+  expect(colors.base).toBe(colors.expectedBase)
+  expect(colors.accent).toBe(colors.expectedAccent)
+  expect(colors.accent).not.toBe(colors.base)
+  const background = cssColor4ToSrgb(colors.background) ?? colors.background
+  for (const foregroundValue of [colors.base, colors.accent]) {
+    const foreground = cssColor4ToSrgb(foregroundValue) ?? foregroundValue
+    expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5)
+  }
 }
 
 // ──────────────────────────────────────────────

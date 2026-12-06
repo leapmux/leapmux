@@ -34,6 +34,7 @@ import { activeXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText 
 import {
   expandSidebarSection,
   expectAssistantAnswer,
+  expectKeyMaterialColorCoding,
   fillWorkspaceTitle,
   openAppAs,
   openMenu,
@@ -212,6 +213,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     const keyDialog = page.getByTestId('ssh-host-key-dialog')
     await expect(keyDialog).toBeVisible()
     await expect(keyDialog.getByTestId('ssh-host-key-fingerprint')).toHaveText(server.hostKeyFingerprint)
+    await expectKeyMaterialColorCoding(keyDialog.getByTestId('ssh-host-key-fingerprint'))
     await keyDialog.getByTestId('ssh-host-key-trust').click()
     await expect(keyDialog).toHaveCount(0)
 

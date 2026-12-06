@@ -14,6 +14,9 @@ export const heading = style({
 })
 
 export const value = style({
+  vars: {
+    '--lm-key-material-accent': 'color-mix(in oklab, var(--muted-foreground) 80%, var(--foreground))',
+  },
   color: 'var(--foreground)',
   fontFamily: 'var(--font-mono)',
   background: 'transparent',
@@ -25,7 +28,7 @@ export const value = style({
   userSelect: 'text',
 })
 
-export const accent = style({ color: 'color-mix(in oklab, var(--foreground), light-dark(black, white))' })
+export const accent = style({ color: 'var(--lm-key-material-accent)' })
 export const group = style({ display: 'inline-block' })
 export const gapAfter = style({ marginInlineEnd: '0.48ch' })
 
