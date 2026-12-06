@@ -47,6 +47,10 @@ describe('artifacts.css', () => {
     const versionMenu = extractStyleCallBlock(source, 'artifactVersionMenu')
     expect(versionMenu).toContain(`position: 'absolute'`)
     expect(versionMenu).toContain('margin: 0')
+    expect(versionMenu).toContain(`animation: 'none'`)
+
+    const versionOption = extractStyleCallBlock(source, 'artifactVersionOption')
+    expect(versionOption).toContain(`'boxSizing': 'border-box'`)
 
     const body = extractStyleCallBlock(source, 'artifactReaderBody')
     expect(body).toContain('flex: 1')

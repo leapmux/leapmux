@@ -466,10 +466,10 @@ export const artifactVersionMenu = style({
   position: 'absolute',
   top: 'calc(100% + var(--space-1))',
   left: 0,
-  zIndex: 40,
+  zIndex: 'var(--z-dropdown)',
   margin: 0,
-  minWidth: '12rem',
-  maxWidth: '20rem',
+  minWidth: '16rem',
+  maxWidth: '22rem',
   maxHeight: '16rem',
   overflowY: 'auto',
   padding: 'var(--space-1)',
@@ -477,6 +477,7 @@ export const artifactVersionMenu = style({
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-medium)',
   boxShadow: 'var(--shadow-medium)',
+  animation: 'none',
   display: 'flex',
   flexDirection: 'column',
   gap: '2px',
@@ -485,27 +486,73 @@ export const artifactVersionMenu = style({
 export const artifactVersionOption = style([
   controlReset,
   {
+    'boxSizing': 'border-box',
     'display': 'flex',
-    'alignItems': 'center',
+    'flexDirection': 'column',
+    'alignItems': 'stretch',
+    'gap': '2px',
     'width': '100%',
-    'padding': 'var(--space-1) var(--space-2)',
+    'padding': '6px var(--space-2)',
     'borderRadius': 'var(--radius-small)',
     'fontSize': 'var(--text-8)',
+    'lineHeight': 1.35,
     'color': 'var(--foreground)',
     'textAlign': 'left',
     'cursor': 'pointer',
-    'whiteSpace': 'nowrap',
-    'overflow': 'hidden',
-    'textOverflow': 'ellipsis',
     ':hover': {
       backgroundColor: 'var(--muted)',
     },
     ':disabled': {
-      opacity: 0.55,
+      backgroundColor: 'var(--faint)',
+      color: 'var(--foreground)',
+      opacity: 1,
       cursor: 'default',
     },
   },
 ])
+
+export const artifactVersionOptionHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-3)',
+  minWidth: 0,
+})
+
+export const artifactVersionOptionLabel = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  fontWeight: 500,
+  whiteSpace: 'nowrap',
+  color: 'var(--foreground)',
+})
+
+export const artifactVersionOptionTime = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
+})
+
+export const artifactVersionOptionTitle = style({
+  fontSize: 'var(--text-8)',
+  fontWeight: 500,
+  color: 'var(--foreground)',
+  whiteSpace: 'nowrap',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+})
+
+export const artifactVersionOptionSummary = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  display: '-webkit-box',
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: 'vertical',
+  overflow: 'hidden',
+})
 
 export const artifactVersionUpdateButton = style([
   controlReset,
