@@ -70,6 +70,7 @@ export function ArtifactDelimitedTable(props: {
 export function ArtifactDelimited(props: {
   workerId: string
   address?: ArtifactAddress | undefined
+  table?: ArtifactReportTable | undefined
   source?: string | undefined
   kind?: 'csv' | 'tsv' | undefined
   visible: boolean
@@ -77,9 +78,13 @@ export function ArtifactDelimited(props: {
   hideCopy?: boolean
   fallback: JSX.Element
 }): JSX.Element {
-  const localTable = createMemo(() => props.source !== undefined && props.kind !== undefined
-    ? parseDelimitedTable(props.kind, props.source)
-    : undefined)
+  const localTable = createMemo(() => {
+    if (props.table !== undefined)
+      return props.table
+    return props.source !== undefined && props.kind !== undefined
+      ? parseDelimitedTable(props.kind, props.source)
+      : undefined
+  })
   const { body, error, retry } = useArtifactBody(
     () => localTable() === undefined && props.visible
       ? props.address

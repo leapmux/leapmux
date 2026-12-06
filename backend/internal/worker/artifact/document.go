@@ -227,6 +227,11 @@ func InferKindFromPath(filePath string) (leapmuxv1.ArtifactKind, bool) {
 	}
 }
 
+// KindToken returns the lowercase CLI/display token for an ArtifactKind.
+func KindToken(kind leapmuxv1.ArtifactKind) string {
+	return strings.ToLower(strings.TrimPrefix(kind.String(), "ARTIFACT_KIND_"))
+}
+
 func inspectPDF(data []byte) (string, error) {
 	header := data[:min(len(data), 1024)]
 	if !bytes.Contains(header, []byte("%PDF-")) {
@@ -236,7 +241,7 @@ func inspectPDF(data []byte) (string, error) {
 }
 
 func validateSVG(data []byte) error {
-	if strings.TrimSpace(string(data)) == "" {
+	if len(bytes.TrimSpace(data)) == 0 {
 		return invalid("artifact SVG must contain a root <svg> element")
 	}
 	dec := xml.NewDecoder(bytes.NewReader(data))
@@ -279,33 +284,61 @@ func validateSVG(data []byte) error {
 	return nil
 }
 
+func nextMarkdownLine(rest string) (line, remaining string, ok bool) {
+	if rest == "" {
+		return "", "", false
+	}
+	if idx := strings.IndexByte(rest, '\n'); idx >= 0 {
+		line = rest[:idx]
+		remaining = rest[idx+1:]
+	} else {
+		line = rest
+		remaining = ""
+	}
+	line = strings.TrimSuffix(line, "\r")
+	return line, remaining, true
+}
+
 func markdownDocumentTitle(source string) string {
-	lines := strings.Split(strings.ReplaceAll(source, "\r\n", "\n"), "\n")
-	i := 0
-	// Skip leading blank lines and optional YAML frontmatter.
-	for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
-		i++
-	}
-	if i < len(lines) && strings.TrimSpace(lines[i]) == "---" {
-		i++
-		for i < len(lines) && strings.TrimSpace(lines[i]) != "---" {
-			i++
+	rest := source
+	var line string
+	var ok bool
+	// Skip leading blank lines and optional YAML frontmatter without copying or
+	// splitting the entire up-to-10-MiB Markdown body.
+	for {
+		line, rest, ok = nextMarkdownLine(rest)
+		if !ok {
+			return ""
 		}
-		if i < len(lines) {
-			i++
+		if strings.TrimSpace(line) != "" {
+			break
 		}
 	}
-	for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
-		i++
+	if strings.TrimSpace(line) == "---" {
+		for {
+			line, rest, ok = nextMarkdownLine(rest)
+			if !ok {
+				return ""
+			}
+			if strings.TrimSpace(line) == "---" {
+				break
+			}
+		}
+		for {
+			line, rest, ok = nextMarkdownLine(rest)
+			if !ok {
+				return ""
+			}
+			if strings.TrimSpace(line) != "" {
+				break
+			}
+		}
 	}
-	if i >= len(lines) {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "# ") {
 		return ""
 	}
-	line := strings.TrimSpace(lines[i])
-	if !strings.HasPrefix(line, "# ") {
-		return ""
-	}
-	title := strings.TrimSpace(strings.TrimPrefix(line, "# "))
+	title := strings.TrimSpace(strings.TrimPrefix(trimmed, "# "))
 	title = strings.TrimSpace(strings.TrimRight(title, "#"))
 	if title == "" {
 		return ""

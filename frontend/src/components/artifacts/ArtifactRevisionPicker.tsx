@@ -6,14 +6,13 @@ import type {
   ArtifactRevisionView,
   ArtifactSummary,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
 import { Dialog } from '~/components/common/Dialog'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
-import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ChannelError } from '~/lib/channelError'
+import { libraryArtifactAddress, mergeArtifactSummaries } from './artifactCatalog'
 import { invalidateArtifactHistory } from './artifactHistory'
 import {
   artifactActionOutline,
@@ -40,7 +39,7 @@ export type ArtifactRevisionPickerTarget
       artifactKind: ArtifactKind
       preferredSourcePath?: string | undefined
       title?: string | undefined
-      onSelect: (base: ArtifactAddress) => Promise<ArtifactRevisionView>
+      onSelect: (base: ArtifactAddress, baseTitle?: string) => Promise<ArtifactRevisionView>
     }
 
 interface PickerChoice {
@@ -89,15 +88,6 @@ function summaryToChoice(summary: ArtifactSummary, preferredSourcePath: string |
   }
 }
 
-function libraryAddress(artifactId: string, revisionId: string): ArtifactAddress {
-  return create(ArtifactAddressSchema, {
-    ref: { artifactId, revisionId },
-    source: {
-      reference: { case: 'library', value: true },
-    },
-  })
-}
-
 export function ArtifactRevisionPicker(props: {
   target: ArtifactRevisionPickerTarget
   workerId: string
@@ -106,6 +96,7 @@ export function ArtifactRevisionPicker(props: {
   saved: (view: ArtifactRevisionView) => void
 }) {
   const [search, setSearch] = createSignal('')
+  const [debouncedQuery, setDebouncedQuery] = createSignal('')
   const [selectedId, setSelectedId] = createSignal<string>()
   const [saving, setSaving] = createSignal(false)
   const [loadingChoices, setLoadingChoices] = createSignal(false)
@@ -149,7 +140,17 @@ export function ArtifactRevisionPicker(props: {
     listRequest?.abort()
   })
 
-  async function loadPage(cursor: string, append: boolean) {
+  createEffect(() => {
+    const trimmed = search().trim()
+    if (!trimmed) {
+      setDebouncedQuery('')
+      return
+    }
+    const timer = globalThis.setTimeout(setDebouncedQuery, 100, trimmed)
+    onCleanup(() => globalThis.clearTimeout(timer))
+  })
+
+  async function loadPage(cursor: string, append: boolean, query = debouncedQuery()) {
     listRequest?.abort()
     const req = new AbortController()
     listRequest = req
@@ -163,23 +164,14 @@ export function ArtifactRevisionPicker(props: {
         kinds: [
           targetKind(),
         ],
+        query,
         limit: 50,
         cursor,
       }, { signal: req.signal })
       if (req.signal.aborted)
         return
       if (append) {
-        setItems((prev) => {
-          const seen = new Set(prev.map(s => s.latest?.revision?.ref?.artifactId).filter(Boolean))
-          const added = response.artifacts.filter((s) => {
-            const id = s.latest?.revision?.ref?.artifactId
-            return Boolean(id) && !seen.has(id)
-          })
-          return [
-            ...prev,
-            ...added,
-          ]
-        })
+        setItems(prev => mergeArtifactSummaries(prev, response.artifacts))
       }
       else {
         setItems(response.artifacts)
@@ -203,7 +195,13 @@ export function ArtifactRevisionPicker(props: {
     void targetKind()
     setSelectedId(undefined)
     setHead(undefined)
-    void loadPage('', false)
+  })
+
+  createEffect(() => {
+    void props.workerId
+    void targetKind()
+    const q = debouncedQuery()
+    void loadPage('', false, q)
   })
 
   const choices = createMemo<PickerChoice[]>(() => {
@@ -258,7 +256,7 @@ export function ArtifactRevisionPicker(props: {
     const choice = selection()
     const ref = head()?.revision?.ref
     if (choice && ref?.revisionId && ref.artifactId === choice.artifactId)
-      return libraryAddress(ref.artifactId, ref.revisionId)
+      return libraryArtifactAddress(ref.artifactId, ref.revisionId)
     return undefined
   })
 
@@ -272,14 +270,12 @@ export function ArtifactRevisionPicker(props: {
     const latest = head()?.revision
     if (!latest || latest.ref?.revisionId === choice.revisionId)
       return label(choice)
-    const title = `${latest.title} v${latest.ordinal}`
-    const seq = head()?.origin?.messageSeq ?? 0n
-    const withSeq = seq > 0n
-      ? `${title} · message ${seq}`
-      : title
-    return choice.sameFile
-      ? `${withSeq} (same file)`
-      : withSeq
+    return describeChoice({
+      ...choice,
+      title: latest.title || choice.title,
+      ordinal: latest.ordinal,
+      messageSeq: head()?.origin?.messageSeq ?? 0n,
+    })
   }
 
   async function choose(choice: PickerChoice) {
@@ -295,7 +291,7 @@ export function ArtifactRevisionPicker(props: {
     setLoadingBase(true)
     try {
       const response = await workerArtifact.listArtifactRevisions(props.workerId, {
-        address: libraryAddress(choice.artifactId, choice.revisionId),
+        address: libraryArtifactAddress(choice.artifactId, choice.revisionId),
         limit: 1,
       }, { signal: request.signal })
       if (request.signal.aborted)
@@ -327,7 +323,8 @@ export function ArtifactRevisionPicker(props: {
     setError('')
     try {
       if (target.kind === 'select-base') {
-        const result = await target.onSelect(base)
+        const baseTitle = head()?.revision?.title || selected.title
+        const result = await target.onSelect(base, baseTitle)
         controller.signal.throwIfAborted()
         invalidateArtifactHistory(workerId, base.ref?.artifactId)
         props.saved(result)
@@ -366,9 +363,15 @@ export function ArtifactRevisionPicker(props: {
     }
     catch (failure) {
       if (!controller.signal.aborted) {
-        setError(failure instanceof ChannelError && failure.code === Code.Aborted
-          ? 'This version already has a successor. Open the latest version and try again.'
-          : 'Could not save the revision. The source message may be unavailable or archived.')
+        if (failure instanceof ChannelError && failure.code === Code.Aborted) {
+          setError('This version already has a successor. Open the latest version and try again.')
+        }
+        else if (target.kind === 'select-base') {
+          setError('Could not save the file as a revision.')
+        }
+        else {
+          setError('Could not save the revision. The source message may be unavailable or archived.')
+        }
       }
     }
     finally {
@@ -396,17 +399,19 @@ export function ArtifactRevisionPicker(props: {
       <div class={artifactStack}>
         <p>{targetDescription()}</p>
         <Show
-          when={!loadingChoices()}
+          when={!loadingChoices() || choices().length > 0 || Boolean(search().trim())}
           fallback={<p role="status">Loading artifacts…</p>}
         >
           <Show
-            when={choices().length > 0}
+            when={choices().length > 0 || Boolean(search().trim())}
             fallback={(
-              <p>
-                {props.target.kind === 'base'
-                  ? 'No other message-backed artifacts of this kind are available to link.'
-                  : 'No existing artifacts of this kind were found in the library. Save as a new artifact first.'}
-              </p>
+              <Show when={!error()}>
+                <p>
+                  {props.target.kind === 'base'
+                    ? 'No other message-backed artifacts of this kind are available to link.'
+                    : 'No existing artifacts of this kind were found in the library. Save as a new artifact first.'}
+                </p>
+              </Show>
             )}
           >
             <DropdownMenu
@@ -437,19 +442,19 @@ export function ArtifactRevisionPicker(props: {
                   )}
                 </For>
               </div>
-              <Show when={nextCursor()}>
-                <button
-                  type="button"
-                  class={artifactActionOutline}
-                  disabled={loadingMore()}
-                  onClick={() => void loadPage(nextCursor(), true)}
-                >
-                  {loadingMore()
-                    ? 'Loading…'
-                    : 'Load more'}
-                </button>
-              </Show>
             </DropdownMenu>
+          </Show>
+          <Show when={nextCursor()}>
+            <button
+              type="button"
+              class={artifactActionOutline}
+              disabled={loadingMore()}
+              onClick={() => void loadPage(nextCursor(), true)}
+            >
+              {loadingMore()
+                ? 'Loading…'
+                : 'Load more'}
+            </button>
           </Show>
         </Show>
         <Show when={loadingBase()}><p role="status">Loading the current base revision…</p></Show>

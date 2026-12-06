@@ -1,5 +1,6 @@
 import type { ChartResult, ChartSeries, ChartShape } from '../model/chartResult'
-import { chartSeriesId, chartSeriesName, seriesPoints, seriesValues } from '../model/chartResult'
+import { escapeHtml } from '~/lib/escapeHtml'
+import { CHART_MAX_POINTS, CHART_MAX_SERIES, chartSeriesId, chartSeriesName, seriesPoints, seriesValues } from '../model/chartResult'
 
 // The drawing area, in the SVG's own units. The element scales to the row's width,
 // so these set the ASPECT and the density of the labels, never a pixel size.
@@ -25,6 +26,14 @@ export const CARTESIAN_CHART_SHAPES: ReadonlySet<ChartShape> = new Set([
   'bubble',
 ])
 export const CIRCULAR_CHART_SHAPES: ReadonlySet<ChartShape> = new Set(['pie', 'doughnut'])
+
+export function chartTruncationNotice(): string {
+  return `This chart carries more than the row draws. It shows at most ${CHART_MAX_SERIES} series, and at most ${CHART_MAX_POINTS} points of each.`
+}
+
+export function chartAngularAxesNotice(shape: ChartShape): string {
+  return `A ${shape} chart draws on angular axes, which this build does not plot. Its values:`
+}
 
 export function chartValueColumns(source: ChartResult) {
   return source.series.flatMap((series, index) => series.values === undefined
@@ -199,21 +208,12 @@ export function chartArcPath(arc: ChartArc, centre: { x: number, y: number }, ra
   ].join(' ')
 }
 
-function escapeXml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('\'', '&#39;')
-}
-
 /**
  * Pure standalone SVG string builder sharing the exact coordinates and arc
  * geometry of `ChartResultBody`, for portable HTML export.
  */
 export function renderChartSvgMarkup(source: ChartResult, colorAt: (index: number) => string): string | undefined {
-  const title = escapeXml(source.title || 'Chart')
+  const title = escapeHtml(source.title || 'Chart')
   if (CARTESIAN_CHART_SHAPES.has(source.shape)) {
     const range = chartValueRange(source)
     const xRange = chartPointRange(source)
@@ -236,13 +236,13 @@ export function renderChartSvgMarkup(source: ChartResult, colorAt: (index: numbe
       `<svg class="export-chart-svg" viewBox="0 0 ${CHART_WIDTH} ${CHART_HEIGHT}" role="img" aria-label="${title}">`,
       `<line class="export-chart-axis" x1="${CHART_PAD.left}" y1="${zeroY}" x2="${CHART_WIDTH - CHART_PAD.right}" y2="${zeroY}"/>`,
       `<line class="export-chart-axis" x1="${CHART_PAD.left}" y1="${CHART_PAD.top}" x2="${CHART_PAD.left}" y2="${CHART_PAD.top + CHART_PLOT.h}"/>`,
-      `<text class="export-chart-label" x="${CHART_PAD.left - 4}" y="${CHART_PAD.top + 4}" text-anchor="end">${escapeXml(chartAxisNumber(range.max))}</text>`,
-      `<text class="export-chart-label" x="${CHART_PAD.left - 4}" y="${CHART_PAD.top + CHART_PLOT.h}" text-anchor="end">${escapeXml(chartAxisNumber(range.min))}</text>`,
+      `<text class="export-chart-label" x="${CHART_PAD.left - 4}" y="${CHART_PAD.top + 4}" text-anchor="end">${escapeHtml(chartAxisNumber(range.max))}</text>`,
+      `<text class="export-chart-label" x="${CHART_PAD.left - 4}" y="${CHART_PAD.top + CHART_PLOT.h}" text-anchor="end">${escapeHtml(chartAxisNumber(range.min))}</text>`,
     ]
 
     source.series.forEach((series, index) => {
       const shape = chartShapeOf(source, series)
-      const stroke = escapeXml(colorAt(index))
+      const stroke = escapeHtml(colorAt(index))
       if (shape === 'bar') {
         const barIndex = barSlots.get(series) ?? 0
         seriesValues(series).forEach((value, category) => {
@@ -283,7 +283,7 @@ export function renderChartSvgMarkup(source: ChartResult, colorAt: (index: numbe
 
     source.labels.forEach((label, index) => {
       if (index % labelStep === 0)
-        parts.push(`<text class="export-chart-label" x="${centre(index)}" y="${CHART_HEIGHT - 6}" text-anchor="middle">${escapeXml(label)}</text>`)
+        parts.push(`<text class="export-chart-label" x="${centre(index)}" y="${CHART_HEIGHT - 6}" text-anchor="middle">${escapeHtml(label)}</text>`)
     })
 
     parts.push('</svg>')
@@ -307,7 +307,7 @@ export function renderChartSvgMarkup(source: ChartResult, colorAt: (index: numbe
     for (const arc of arcs) {
       if (arc.sweep <= 0)
         continue
-      parts.push(`<path fill="${escapeXml(colorAt(arc.index))}" d="${chartArcPath(arc, centre, radius, inner)}"/>`)
+      parts.push(`<path fill="${escapeHtml(colorAt(arc.index))}" d="${chartArcPath(arc, centre, radius, inner)}"/>`)
     }
     parts.push('</svg>')
     return parts.join('')

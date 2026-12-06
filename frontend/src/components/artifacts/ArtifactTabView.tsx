@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-solid'
 import type { ArtifactBody } from './artifactData'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -10,7 +11,7 @@ import Ellipsis from 'lucide-solid/icons/ellipsis'
 import FileCode from 'lucide-solid/icons/file-code'
 import Link2 from 'lucide-solid/icons/link-2'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
-import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
@@ -27,7 +28,7 @@ import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
 import { artifactDownloadName, artifactHtmlExportName, canExportArtifactHtml } from './artifactExport'
 import { buildPortableArtifactHtml } from './artifactHtmlExport'
-import { artifactLinkHash } from './artifactLinks'
+import { copyArtifactRevisionLink } from './artifactLinks'
 import { resolveArtifactQuoteContext } from './artifactQuoteContext'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
@@ -182,8 +183,14 @@ export function ArtifactTabView(props: {
     setSaving(true)
     setNotice('')
     try {
+      const requiresPreview = kind() === ArtifactKind.MERMAID
+        || kind() === ArtifactKind.CAROUSEL
+        || kind() === ArtifactKind.TABLE
       const loaded = body()
-      const data = loaded ?? await readArtifactBody(props.workerId, props.address, ArtifactRepresentation.PREVIEW, controller.signal)
+      const reusable = loaded !== undefined && (!requiresPreview || loaded.representation === ArtifactRepresentation.PREVIEW)
+      const data = reusable
+        ? loaded
+        : await readArtifactBody(props.workerId, props.address, ArtifactRepresentation.PREVIEW, controller.signal)
       controller.signal.throwIfAborted()
       const revId = data.revision.ref?.revisionId ?? ''
       const html = await buildPortableArtifactHtml({
@@ -229,7 +236,7 @@ export function ArtifactTabView(props: {
     const source = props.address.source?.reference
     if (!targetOrigin || !ref || source?.case === undefined)
       return
-    const hash = artifactLinkHash(
+    const copied = await copyArtifactRevisionLink(
       source.case === 'library'
         ? {
             workspaceId: props.workspaceId,
@@ -249,8 +256,9 @@ export function ArtifactTabView(props: {
               : 'tab',
             sourceId: source.value,
           },
+      targetOrigin,
+      { toast: false },
     )
-    const copied = await copyTextToClipboard(new URL(`/${hash}`, targetOrigin).href)
     setNotice(copied ? 'Revision link copied.' : 'Could not copy the revision link.')
   }
 
@@ -323,99 +331,91 @@ export function ArtifactTabView(props: {
       return undefined
     return 'Unarchive this workspace to save revisions.'
   }
-  const renderReaderActions = (inMenu: boolean) => {
-    if (inMenu) {
-      return (
-        <>
-          <Show when={canSaveRevision()}>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => setChoosingRevision(true)}
-            >
-              Save as revision
-            </button>
-          </Show>
-          <Show when={linkOrigin()}>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => void copyLink().catch(() => setNotice('Could not copy the revision link.'))}
-            >
-              Copy revision link
-            </button>
-          </Show>
-          <Show when={props.closeOriginalViewer}>
-            <button type="button" role="menuitem" disabled={closingOriginal()} onClick={() => void closeOriginalViewer()}>
-              Close original viewer
-            </button>
-          </Show>
-          <Show when={canExportArtifactHtml(kind())}>
-            <button type="button" role="menuitem" disabled={!revision() || saving()} onClick={() => void exportHtml()}>
-              Export as HTML
-            </button>
-          </Show>
-          <button type="button" role="menuitem" disabled={!revision() || saving()} onClick={() => void download()}>
-            {downloadLabel()}
-          </button>
-        </>
-      )
-    }
-    return (
-      <>
-        <Show when={canSaveRevision()}>
-          <IconButton
-            ref={(element) => {
-              pickerTrigger = element
-            }}
-            icon={BookmarkPlus}
-            size="lg"
-            title="Save as revision"
-            onClick={() => setChoosingRevision(true)}
-          />
-        </Show>
-        <Show when={linkOrigin()}>
-          <IconButton
-            icon={Link2}
-            size="lg"
-            title="Copy revision link"
-            onClick={() => void copyLink().catch(() => setNotice('Could not copy the revision link.'))}
-          />
-        </Show>
-        <Show when={props.closeOriginalViewer}>
-          <IconButton
-            icon={PanelTopClose}
-            size="lg"
-            title="Close original viewer"
-            state={closingOriginal()
-              ? IconButtonState.Disabled
-              : IconButtonState.Enabled}
-            onClick={() => void closeOriginalViewer()}
-          />
-        </Show>
-        <Show when={canExportArtifactHtml(kind())}>
-          <IconButton
-            icon={FileCode}
-            size="lg"
-            title="Export as HTML"
-            state={!revision() || saving()
-              ? IconButtonState.Disabled
-              : IconButtonState.Enabled}
-            onClick={() => void exportHtml()}
-          />
-        </Show>
-        <IconButton
-          icon={Download}
-          size="lg"
-          title={downloadLabel()}
-          state={!revision() || saving()
-            ? IconButtonState.Disabled
-            : IconButtonState.Enabled}
-          onClick={() => void download()}
-        />
-      </>
-    )
+  interface ReaderAction {
+    key: string
+    label: () => string
+    icon: LucideIcon
+    visible: () => boolean
+    disabled?: () => boolean
+    ref?: (el: HTMLButtonElement) => void
+    onClick: () => void
   }
+
+  const readerActions: readonly ReaderAction[] = [
+    {
+      key: 'save-revision',
+      label: () => 'Save as revision',
+      icon: BookmarkPlus,
+      visible: () => canSaveRevision(),
+      ref: (element) => {
+        pickerTrigger = element
+      },
+      onClick: () => setChoosingRevision(true),
+    },
+    {
+      key: 'copy-link',
+      label: () => 'Copy revision link',
+      icon: Link2,
+      visible: () => Boolean(linkOrigin()),
+      onClick: () => void copyLink().catch(() => setNotice('Could not copy the revision link.')),
+    },
+    {
+      key: 'close-original',
+      label: () => 'Close original viewer',
+      icon: PanelTopClose,
+      visible: () => Boolean(props.closeOriginalViewer),
+      disabled: () => closingOriginal(),
+      onClick: () => void closeOriginalViewer(),
+    },
+    {
+      key: 'export-html',
+      label: () => 'Export as HTML',
+      icon: FileCode,
+      visible: () => canExportArtifactHtml(kind()),
+      disabled: () => !revision() || saving(),
+      onClick: () => void exportHtml(),
+    },
+    {
+      key: 'download',
+      label: () => downloadLabel(),
+      icon: Download,
+      visible: () => true,
+      disabled: () => !revision() || saving(),
+      onClick: () => void download(),
+    },
+  ]
+
+  const renderReaderActions = (inMenu: boolean) => (
+    <For each={readerActions}>
+      {action => (
+        <Show when={action.visible()}>
+          {inMenu
+            ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={action.disabled?.()}
+                  onClick={action.onClick}
+                >
+                  {action.label()}
+                </button>
+              )
+            : (
+                <IconButton
+                  ref={action.ref}
+                  icon={action.icon}
+                  size="lg"
+                  title={action.label()}
+                  state={action.disabled?.()
+                    ? IconButtonState.Disabled
+                    : IconButtonState.Enabled}
+                  onClick={action.onClick}
+                />
+              )}
+        </Show>
+      )}
+    </For>
+  )
   return (
     <SelectionQuotePopover
       class={artifactReader}

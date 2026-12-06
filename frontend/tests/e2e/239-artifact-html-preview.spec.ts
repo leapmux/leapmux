@@ -646,6 +646,7 @@ test('refuses a moved Git ref after the first downloaded page at the negotiated 
           '--view-mode',
           'staged',
         ])
+        await expect(file).not.toContainText('Working draft')
         await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toBeEnabled()
         await file.getByRole('radio', { name: 'Preview', exact: true }).click()
         await expect(file.getByRole('region', { name: 'HTML preview' }).getByRole('heading', { name: 'Updated staged copy', exact: true })).toBeVisible()

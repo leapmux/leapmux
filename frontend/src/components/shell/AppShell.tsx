@@ -25,6 +25,7 @@ import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, 
 import { isTauriApp, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
+import { createWorkspaceArtifactScope } from '~/components/artifacts/artifactCatalog'
 import { artifactLinkAddress, clearArtifactContinuation, isArtifactLinkHash, parseArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
@@ -1990,33 +1991,18 @@ export const AppShell: Component = () => {
     },
   })
 
-  const sameStringList = (prev: readonly string[], next: readonly string[]) =>
-    prev.length === next.length && prev.every((v, i) => v === next[i])
-
-  const activeWorkspaceAgentIds = createMemo<readonly string[]>(() => {
-    const wsId = workspace.activeWorkspaceId()
-    const wId = getCurrentTabContext().workerId
-    if (!wsId || !wId)
-      return []
-    return tabView.forWorkspace(wsId)
-      .filter(t => t.type === TabType.AGENT && t.workerId === wId)
-      .map(t => t.id)
-  }, [], { equals: sameStringList })
-
-  const activeWorkspaceWorkingDirs = createMemo<readonly string[]>(() => {
-    const wsId = workspace.activeWorkspaceId()
-    const ctx = getCurrentTabContext()
-    if (!wsId || !ctx.workerId)
-      return []
-    const dirs = new Set<string>()
-    if (ctx.workingDir)
-      dirs.add(ctx.workingDir)
-    for (const t of tabView.forWorkspace(wsId)) {
-      if (t.workerId === ctx.workerId && t.workingDir)
-        dirs.add(t.workingDir)
-    }
-    return [...dirs]
-  }, [], { equals: sameStringList })
+  const activeWorkspaceArtifactScope = createWorkspaceArtifactScope({
+    tabs: () => {
+      const wsId = workspace.activeWorkspaceId()
+      return wsId
+        ? tabView.forWorkspace(wsId)
+        : []
+    },
+    workerId: () => getCurrentTabContext().workerId,
+    extraWorkingDir: () => getCurrentTabContext().workingDir,
+  })
+  const activeWorkspaceAgentIds = activeWorkspaceArtifactScope.agentIds
+  const activeWorkspaceWorkingDirs = activeWorkspaceArtifactScope.workingDirs
 
   const handleSidebarOpenArtifact = (address: ArtifactAddress) => {
     const wsId = workspace.activeWorkspaceId()

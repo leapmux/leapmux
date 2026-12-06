@@ -41,6 +41,7 @@ import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createEffect, createMemo, createSignal, For, mapArray, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { workerAgent } from '~/api/workerRpc'
+import { createWorkspaceArtifactScope } from '~/components/artifacts/artifactCatalog'
 import { ArtifactsLibraryTabView } from '~/components/artifacts/ArtifactsLibraryTabView'
 import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
@@ -198,7 +199,7 @@ interface TileRendererOpts {
   onGoalAction?: (agentId: string, action: GoalAction) => void
   onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }, mode?: ArtifactViewMode) => void
   originalViewerCloseFor?: (tab: ArtifactTab | undefined) => (() => Promise<boolean>) | undefined
-  onRevealArtifactOrigin?: (tab: AgentTab | ArtifactTab) => void
+  onRevealArtifactOrigin?: (tab: AgentTab | ArtifactTab | ArtifactsTab) => void
   /**
    * Open an image an agent returned in its own tab. Receives the agent the row
    * belongs to plus the message identity the bubble stamped; the shell resolves
@@ -378,11 +379,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const current = navigation() === seek.navigation
       finishArtifactOriginSeek(current && outcome === 'found')
       if (current && outcome === 'missing') {
-        const viewer = view.getArtifactTab(seek.viewerId)
-        if (viewer && opts.onRevealArtifactOrigin) {
+        const viewer = seek.viewerId
+          ? (view.getArtifactTab(seek.viewerId) ?? view.getArtifactsTab(seek.viewerId))
+          : undefined
+        if (viewer && opts.onRevealArtifactOrigin)
           opts.onRevealArtifactOrigin(viewer)
-          showWarnToast('The source message is unavailable. The saved revision is still here.')
-        }
+        showWarnToast('The source message is unavailable. The saved revision is still here.')
       }
     }, () => {
       if (artifactOriginSeek() === seek)
@@ -390,28 +392,41 @@ export function createTileRenderer(opts: TileRendererOpts) {
     })
   })
 
-  const backToArtifactMessage = async (viewerId: string, workerId: string, agentId: string, seq: bigint, messageId: string, signal: AbortSignal) => {
+  const backToArtifactMessage = async (
+    viewerId: string,
+    workerId: string,
+    agentId: string,
+    seq: bigint,
+    messageId: string,
+    signal: AbortSignal,
+    notifyOnUnavailable = false,
+  ) => {
+    const fail = () => {
+      if (notifyOnUnavailable && !signal.aborted)
+        showWarnToast('The source message is unavailable.')
+      return false
+    }
     const origin = view.getAgentTab(agentId)
     const reveal = opts.onRevealArtifactOrigin
     if (!origin || origin.workerId !== workerId || !messageId || !reveal)
-      return false
+      return fail()
     const startedAt = navigationVersion
     try {
       if (!await chatStore.jumpToMessagesAroundSeq(workerId, agentId, seq, signal, messageId))
-        return false
+        return fail()
     }
     catch {
-      return false
+      return fail()
     }
     const agent = view.getAgentTab(agentId)
     if (!agent || agent.workerId !== workerId || signal.aborted || navigationVersion !== startedAt)
-      return false
+      return fail()
     if (!chatStore.getMessages(agentId).some(message => message.id === messageId && message.seq === seq))
-      return false
+      return fail()
     finishArtifactOriginSeek(false)
     reveal(agent)
     if (focusedTab()?.id !== agentId || activeWorkspace()?.id !== agent.workspaceId)
-      return false
+      return fail()
     const sourceNavigation = untrack(navigation)
     return new Promise<boolean>((resolve) => {
       setArtifactOriginSeek({
@@ -1677,29 +1692,15 @@ export function createTileRenderer(opts: TileRendererOpts) {
           {(libraryTabId) => {
             const libraryTab = () => view.getArtifactsTab(libraryTabId)
             const visible = () => tab()?.type === TabType.ARTIFACTS && tab()?.id === libraryTabId
-            const workspaceAgents = createMemo(() => {
-              const wsId = libraryTab()?.workspaceId
-              const wId = libraryTab()?.workerId
-              if (!wsId || !wId)
-                return []
-              return view.forWorkspace(wsId)
-                .filter(t => t.type === TabType.AGENT && t.workerId === wId)
-                .map(t => t.id)
-            })
-            const workspaceDirs = createMemo(() => {
-              const wsId = libraryTab()?.workspaceId
-              const wId = libraryTab()?.workerId
-              if (!wsId || !wId)
-                return []
-              const dirs = new Set<string>()
-              const ownDir = libraryTab()?.workingDir
-              if (ownDir)
-                dirs.add(ownDir)
-              for (const t of view.forWorkspace(wsId)) {
-                if (t.workerId === wId && t.workingDir)
-                  dirs.add(t.workingDir)
-              }
-              return [...dirs]
+            const libraryScope = createWorkspaceArtifactScope({
+              tabs: () => {
+                const wsId = libraryTab()?.workspaceId
+                return wsId
+                  ? view.forWorkspace(wsId)
+                  : []
+              },
+              workerId: () => libraryTab()?.workerId,
+              extraWorkingDir: () => libraryTab()?.workingDir,
             })
             return (
               <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
@@ -1707,8 +1708,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   workerId={libraryTab()?.workerId ?? ''}
                   workspaceId={libraryTab()?.workspaceId ?? ''}
                   workspaceArchived={isActiveWorkspaceArchived()}
-                  workspaceAgentIds={workspaceAgents()}
-                  workspaceWorkingDirs={workspaceDirs()}
+                  workspaceAgentIds={libraryScope.agentIds()}
+                  workspaceWorkingDirs={libraryScope.workingDirs()}
                   visible={visible()}
                   onOpenArtifact={(address) => {
                     const current = libraryTab()
@@ -1717,7 +1718,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   }}
                   onRevealOrigin={(wId, agentId, messageSeq, messageId) => {
                     const controller = new AbortController()
-                    void backToArtifactMessage(libraryTabId, wId, agentId, messageSeq, messageId, controller.signal)
+                    void backToArtifactMessage(libraryTabId, wId, agentId, messageSeq, messageId, controller.signal, true)
                   }}
                 />
               </div>
@@ -2126,7 +2127,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     renderTile,
     revealArtifactOrigin: (workerId: string, agentId: string, seq: bigint, messageId: string) => {
       const controller = new AbortController()
-      void backToArtifactMessage('', workerId, agentId, seq, messageId, controller.signal)
+      void backToArtifactMessage('', workerId, agentId, seq, messageId, controller.signal, true)
     },
     handleFileDrop,
     fileDropDisabled: () => {

@@ -557,4 +557,57 @@ describe('ArtifactHtmlPreview', () => {
     await waitFor(() => expect(select.value).toBe('prod'))
     expect(textarea.value).toBe('Patched\nvalue')
   })
+
+  it('suppresses trailing link clicks when a composed ShadowRoot selection spans text inside the preview', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const onActivateLocal = vi.fn()
+    render(() => (
+      <MarkdownLocalLinkProvider
+        value={{
+          workerId: 'w1',
+          baseDir: '/repo',
+          workingDir: '/repo',
+          homeDir: '/home/dev',
+          flavor: 'posix',
+          onActivate: onActivateLocal,
+        }}
+      >
+        <ArtifactHtmlPreviewSurface
+          bytes={new TextEncoder().encode('<p><a id="doc-link" href="./README.md">Read documentation</a></p>')}
+          visible
+        />
+      </MarkdownLocalLinkProvider>
+    ))
+
+    await waitFor(() => expect(previewRoot().querySelector('#doc-link')).not.toBeNull())
+    const link = previewRoot().querySelector<HTMLAnchorElement>('#doc-link')!
+    const textNode = link.firstChild!
+
+    const mockSelection = {
+      isCollapsed: true,
+      anchorNode: null,
+      focusNode: null,
+      getComposedRanges: vi.fn((_opts?: { shadowRoots?: ShadowRoot[] }) => [
+        {
+          collapsed: false,
+          startContainer: textNode,
+          startOffset: 0,
+          endContainer: textNode,
+          endOffset: 4,
+        },
+      ]),
+    } as unknown as Selection
+    const getSelectionSpy = vi.spyOn(globalThis, 'getSelection').mockReturnValue(mockSelection)
+    try {
+      fireEvent.click(link)
+      expect(onActivateLocal).not.toHaveBeenCalled()
+    }
+    finally {
+      getSelectionSpy.mockRestore()
+    }
+
+    // Without an active selection, clicking activates the local link normally.
+    fireEvent.click(link)
+    expect(onActivateLocal).toHaveBeenCalledExactlyOnceWith('./README.md')
+  })
 })

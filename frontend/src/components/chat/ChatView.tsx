@@ -914,7 +914,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         messageSeq: entry.message.seq,
         workspaceArchived: props.artifactWorkspaceArchived,
         lookup: (locator: string) => queue.state(workerId, entry.message)?.blocks.get(locator),
-        canSave: () => !entry.pending && entry.message.artifactDiscoveryFingerprint.length === 32,
+        canSave: () => !props.artifactWorkspaceArchived && !entry.pending && entry.message.artifactDiscoveryFingerprint.length === 32,
         saving: (locator: string) => queue.saving(workerId, entry.message.id, locator),
         save: async (locator: string) => {
           const isTool = entry.category.kind === 'tool_use' || entry.category.kind === 'tool_result'

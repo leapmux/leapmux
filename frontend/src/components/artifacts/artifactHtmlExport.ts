@@ -8,7 +8,9 @@ import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
 import { chartHasData, chartSeriesName, seriesValues } from '~/components/chat/model/chartResult'
 import {
+  chartAngularAxesNotice,
   chartPointRows,
+  chartTruncationNotice,
   chartValueBlock,
   chartValueColumns,
   CIRCULAR_CHART_SHAPES,
@@ -19,6 +21,7 @@ import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/
 import { ArtifactChartSnapshotSchema, ArtifactReportSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { uint8ArrayToBase64 } from '~/lib/base64'
 import { diagramFonts } from '~/lib/diagramFontStore'
+import { escapeHtml } from '~/lib/escapeHtml'
 import { renderPlainOrSource } from '~/lib/markdownProcessor'
 import { RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
@@ -30,8 +33,8 @@ import { defaultTheme } from '~/styles/themes/default'
 import { artifactSourceText } from './ArtifactDocument'
 import { canExportArtifactHtml } from './artifactExport'
 import { renderArtifactGraphSvgMarkup } from './artifactGraphSvg'
-import { fencedArtifactMarkdown, filterCellKey, filterOptions, fixedReportChart, projectTableChart } from './artifactReportModel'
-import { artifactCellValue, compareArtifactCells } from './ArtifactTable'
+import { fencedArtifactMarkdown, filterOptions, filterReportTableRows, fixedReportChart, projectTableChart } from './artifactReportModel'
+import { artifactCellValue, sortReportTableRows } from './ArtifactTable'
 import { artifactViewKey } from './artifactViewState'
 import { parseDelimitedTable } from './parseDelimitedTable'
 
@@ -50,15 +53,6 @@ const CHART_SERIES_VARS = [
 
 function chartSeriesColor(index: number): string {
   return CHART_SERIES_VARS[index % CHART_SERIES_VARS.length] ?? 'var(--primary)'
-}
-
-export function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('\'', '&#39;')
 }
 
 /** Guard against breaking out of `<style>` via a literal `</style` sequence. */
@@ -152,6 +146,11 @@ header.export-header h1 {
 }
 .export-summary {
   margin: 0.4rem 0 0;
+  color: var(--muted-foreground);
+}
+.export-notice {
+  margin: 0;
+  font-size: 0.85rem;
   color: var(--muted-foreground);
 }
 .export-section {
@@ -343,6 +342,8 @@ async function renderMermaidBlock(source: string, signal?: AbortSignal): Promise
   return `<pre><code>${escapeHtml(source)}</code></pre>`
 }
 
+const NESTED_SLOT_PATTERN = new RegExp(`<div\\b[^>]*\\b${RICH_SLOT_ATTRIBUTE}="([^"]+)"[^>]*>\\s*</div>`, 'gu')
+
 async function renderRichSlot(slot: MarkdownRichSlot, signal?: AbortSignal): Promise<string> {
   switch (slot.kind) {
     case 'mermaid':
@@ -350,12 +351,10 @@ async function renderRichSlot(slot: MarkdownRichSlot, signal?: AbortSignal): Pro
     case 'table':
       return `<div class="export-table-wrap">${slot.sourceHtml}</div>`
     case 'carousel': {
-      const slideParts: string[] = []
-      for (let i = 0; i < slot.slides.length; i++) {
-        const slide = slot.slides[i]!
-        const inner = await renderSlideSegments(slide.segments, signal)
-        slideParts.push(`<section class="export-slide"><p class="export-slide-label">Slide ${i + 1} of ${slot.slides.length}</p>${inner}</section>`)
-      }
+      const slideParts = await Promise.all(slot.slides.map(async (slide, i) => {
+        const inner = await renderMarkdownSegments(slide.segments, signal)
+        return `<section class="export-slide"><p class="export-slide-label">Slide ${i + 1} of ${slot.slides.length}</p>${inner}</section>`
+      }))
       return slideParts.join('')
     }
   }
@@ -368,37 +367,32 @@ async function renderHtmlWithNestedSlots(
 ): Promise<string> {
   if (!nestedSlots)
     return html
-  let output = html
-  for (const [slotId, slot] of Object.entries(nestedSlots)) {
-    const rendered = await renderRichSlot(slot, signal)
-    const pattern = new RegExp(`<div\\b[^>]*\\b${RICH_SLOT_ATTRIBUTE}="${slotId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>\\s*</div>`, 'gu')
-    output = output.replace(pattern, () => rendered)
-  }
-  return output
+  const entries = Object.entries(nestedSlots)
+  if (entries.length === 0)
+    return html
+  const renderedSlots = new Map<string, string>()
+  await Promise.all(entries.map(async ([slotId, slot]) => {
+    renderedSlots.set(slotId, await renderRichSlot(slot, signal))
+  }))
+  return html.replace(NESTED_SLOT_PATTERN, (full, slotId: string) => renderedSlots.get(slotId) ?? full)
 }
 
-async function renderSlideSegments(segments: readonly MarkdownSlideSegment[], signal?: AbortSignal): Promise<string> {
-  const parts: string[] = []
-  for (const segment of segments) {
-    if (segment.kind === 'html')
-      parts.push(await renderHtmlWithNestedSlots(segment.html, segment.nestedSlots, signal))
-    else
-      parts.push(await renderMermaidBlock(segment.source, signal))
-  }
+async function renderMarkdownSegments(
+  segments: readonly (MarkdownSegment | MarkdownSlideSegment)[],
+  signal?: AbortSignal,
+): Promise<string> {
+  const parts = await Promise.all(segments.map(segment =>
+    segment.kind === 'html'
+      ? renderHtmlWithNestedSlots(segment.html, segment.nestedSlots, signal)
+      : renderRichSlot(segment, signal),
+  ))
   return parts.join('')
 }
 
 async function renderMarkdownDocument(doc: RenderedMarkdown, signal?: AbortSignal): Promise<string> {
   if (doc.kind === 'html')
     return doc.html
-  const parts: string[] = []
-  for (const segment of doc.segments as readonly MarkdownSegment[]) {
-    if (segment.kind === 'html')
-      parts.push(await renderHtmlWithNestedSlots(segment.html, segment.nestedSlots, signal))
-    else
-      parts.push(await renderRichSlot(segment, signal))
-  }
-  return parts.join('')
+  return renderMarkdownSegments(doc.segments, signal)
 }
 
 async function renderMarkdownString(markdown: string, signal?: AbortSignal): Promise<string> {
@@ -409,24 +403,12 @@ async function renderMarkdownString(markdown: string, signal?: AbortSignal): Pro
   return renderMarkdownDocument(doc, signal)
 }
 
-function sortTableRows(rows: readonly ArtifactReportRow[], sort: ArtifactSort | undefined): readonly ArtifactReportRow[] {
-  if (!sort)
-    return rows
-  const direction = sort.direction === 'descending'
-    ? -1
-    : 1
-  return rows.toSorted((a, b) => direction * compareArtifactCells(
-    artifactCellValue(a.cells[sort.column]),
-    artifactCellValue(b.cells[sort.column]),
-  ))
-}
-
 function renderReportTableHtml(
   table: ArtifactReportTable,
   rows: readonly ArtifactReportRow[],
   sort: ArtifactSort | undefined,
 ): string {
-  const ordered = sortTableRows(rows, sort)
+  const ordered = sortReportTableRows(rows, sort)
   const head = table.columns
     .map((col, idx) => `<th scope="col">${escapeHtml(col.label || `Column ${idx + 1}`)}</th>`)
     .join('')
@@ -504,6 +486,8 @@ function renderChartHtml(source: ChartResult, sectionTitle?: string): string {
     parts.push(`<p role="status">${escapeHtml(source.error)}</p>`)
     return parts.join('')
   }
+  if (source.truncated)
+    parts.push(`<p class="export-notice">${escapeHtml(chartTruncationNotice())}</p>`)
   if (!chartHasData(source)) {
     parts.push('<p>The chart carries no data.</p>')
     return parts.join('')
@@ -519,32 +503,13 @@ function renderChartHtml(source: ChartResult, sectionTitle?: string): string {
       parts.push(`<details><summary>Chart data</summary>${tables}</details>`)
   }
   else {
+    parts.push(`<p class="export-notice">${escapeHtml(chartAngularAxesNotice(source.shape))}</p>`)
     parts.push(renderChartDataTablesHtml(source))
+    const legend = renderChartLegendHtml(source)
+    if (legend)
+      parts.push(legend)
   }
   return parts.join('')
-}
-
-function visibleReportRows(
-  report: ArtifactReport,
-  table: ArtifactReportTable,
-  view: ReturnType<typeof artifactViewState> | undefined,
-): readonly ArtifactReportRow[] {
-  if (!view)
-    return table.rows
-  const filters = report.filters
-    .filter(filter => filter.tableId === table.id)
-    .flatMap((filter) => {
-      const value = view.state.filters[artifactViewKey(filter.id)]
-      if (value === undefined)
-        return []
-      const index = table.columns.findIndex(col => col.id === filter.columnId)
-      return [
-        { value, index },
-      ]
-    })
-  return filters.length === 0
-    ? table.rows
-    : table.rows.filter(row => filters.every(filter => filter.value === filterCellKey(artifactCellValue(row.cells[filter.index]))))
 }
 
 async function renderReportHtml(
@@ -571,7 +536,11 @@ async function renderReportHtml(
   }
 
   let graphCounter = 0
-  for (const block of report.blocks) {
+  const graphIds = report.blocks.map(block => block.body.case === 'graph'
+    ? ++graphCounter
+    : 0)
+
+  const blockSections = await Promise.all(report.blocks.map(async (block, index) => {
     signal?.throwIfAborted()
     const sectionParts: string[] = []
     if (report.blocks.length > 1 && block.title)
@@ -596,7 +565,7 @@ async function renderReportHtml(
       case 'tableId': {
         const table = tables.get(block.body.value)
         if (table) {
-          const rows = visibleReportRows(report, table, view)
+          const rows = filterReportTableRows(report.filters, table, view?.state.filters)
           const sort = view?.state.sorts[artifactViewKey(table.id)]
           sectionParts.push(renderReportTableHtml(table, rows, sort))
         }
@@ -613,7 +582,7 @@ async function renderReportHtml(
         else if (block.body.value.source.case === 'table') {
           const table = tables.get(block.body.value.source.value.tableId)
           if (table) {
-            const rows = visibleReportRows(report, table, view)
+            const rows = filterReportTableRows(report.filters, table, view?.state.filters)
             const projected = projectTableChart(block.body.value.source.value, table, rows, block.title)
             sectionParts.push(renderChartHtml(projected, sectionTitle))
           }
@@ -625,7 +594,7 @@ async function renderReportHtml(
         const stepIndex = view?.state.steps[artifactViewKey(block.id)] ?? 0
         const svg = renderArtifactGraphSvgMarkup(graph, {
           title: block.title || report.title,
-          markerId: `export-graph-arrow-${++graphCounter}`,
+          markerId: `export-graph-arrow-${graphIds[index]}`,
           activeStepIndex: stepIndex,
         })
         sectionParts.push(`<div class="export-diagram">${svg}</div>`)
@@ -645,8 +614,9 @@ async function renderReportHtml(
         break
       }
     }
-    parts.push(`<section class="export-section">${sectionParts.join('')}</section>`)
-  }
+    return `<section class="export-section">${sectionParts.join('')}</section>`
+  }))
+  parts.push(...blockSections)
 
   if (report.sources.length > 0) {
     const items = report.sources
@@ -695,20 +665,15 @@ export async function buildPortableArtifactHtml(opts: {
       contentHtml = `<section class="export-section">${html}</section>`
       break
     }
-    case ArtifactKind.MERMAID: {
-      const raw = artifactSourceText(body.bytes)
-      const md = /^\s*(?:`{3,}|~{3,})/.test(raw)
-        ? raw
-        : fencedArtifactMarkdown('mermaid', raw)
-      const html = await renderMarkdownString(md, signal)
-      contentHtml = `<section class="export-section">${html}</section>`
-      break
-    }
+    case ArtifactKind.MERMAID:
     case ArtifactKind.CAROUSEL: {
       const raw = artifactSourceText(body.bytes)
+      const language = revision.kind === ArtifactKind.MERMAID
+        ? 'mermaid'
+        : 'carousel'
       const md = /^\s*(?:`{3,}|~{3,})/.test(raw)
         ? raw
-        : fencedArtifactMarkdown('carousel', raw)
+        : fencedArtifactMarkdown(language, raw)
       const html = await renderMarkdownString(md, signal)
       contentHtml = `<section class="export-section">${html}</section>`
       break

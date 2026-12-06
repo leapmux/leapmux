@@ -12,9 +12,9 @@ import { saveBytesFile } from '~/lib/fileDownload'
 import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { artifactTableDownloadName, exportArtifactTableCsv } from './artifactExport'
 import { ArtifactGraph } from './ArtifactGraph'
-import { ALL_FILTER_VALUES_LABEL, fencedArtifactMarkdown, filterCellKey, filterOptions, fixedReportChart, projectTableChart, reportDataChart } from './artifactReportModel'
+import { ALL_FILTER_VALUES_LABEL, fencedArtifactMarkdown, filterOptions, filterReportTableRows, fixedReportChart, projectTableChart, reportDataChart } from './artifactReportModel'
 import { artifactActionOutline, artifactFilterLabel, artifactStack, artifactSummary, artifactTitle, artifactToolbar } from './artifacts.css'
-import { artifactCellValue, ArtifactTable } from './ArtifactTable'
+import { ArtifactTable } from './ArtifactTable'
 import { artifactMarkdownViewContext, artifactViewKey } from './artifactViewState'
 
 type State = ReturnType<typeof artifactViewState>
@@ -29,22 +29,8 @@ export function ArtifactReportBody(props: {
   const reducedMotion = usePrefersReducedMotion()
   const tables = createMemo(() => new Map(props.report.tables.map(table => [table.id, table])))
   const tableById = (id: string) => tables().get(id)
-  const visibleRows = (table: ArtifactReportTable): readonly ArtifactReportRow[] => {
-    const filters = props.report.filters
-      .filter(filter => filter.tableId === table.id)
-      .flatMap((filter) => {
-        const value = props.view.state.filters[artifactViewKey(filter.id)]
-        if (value === undefined)
-          return []
-        const index = table.columns.findIndex(column => column.id === filter.columnId)
-        return [
-          { value, index },
-        ]
-      })
-    return filters.length === 0
-      ? table.rows
-      : table.rows.filter(row => filters.every(filter => filter.value === filterCellKey(artifactCellValue(row.cells[filter.index]))))
-  }
+  const visibleRows = (table: ArtifactReportTable): readonly ArtifactReportRow[] =>
+    filterReportTableRows(props.report.filters, table, props.view.state.filters)
 
   const [status, setStatus] = createSignal('')
   const [exporting, setExporting] = createSignal(false)

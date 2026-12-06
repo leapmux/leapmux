@@ -88,14 +88,19 @@ export function ArtifactOccurrence(props: {
   const canSave = () => {
     const context = props.context
     const key = locator()
-    return !props.measure && context !== undefined && key !== undefined && context.save !== undefined && context.canSave?.() === true
+    return !props.measure
+      && context !== undefined
+      && !context.workspaceArchived
+      && key !== undefined
+      && context.save !== undefined
+      && context.canSave?.() === true
   }
   const saving = () => {
     const key = locator()
     return key !== undefined && props.context?.saving?.(key) === true
   }
 
-  async function saveOccurrence(): Promise<ArtifactRevisionCandidate | undefined> {
+  async function saveCandidateView() {
     const context = props.context
     const key = locator()
     if (!context?.save || key === undefined)
@@ -103,20 +108,8 @@ export function ArtifactOccurrence(props: {
     setSaveError('')
     try {
       const saved = await context.save(key)
-      if (saved?.result.case === 'view') {
-        const meta = saved.result.value.revision
-        const ref = meta?.ref
-        if (meta && ref) {
-          return {
-            ref,
-            messageId: context.messageId,
-            seq: context.messageSeq,
-            title: meta.title,
-            kind: meta.kind,
-            ordinal: meta.ordinal,
-          }
-        }
-      }
+      if (saved?.result.case === 'view')
+        return saved.result.value
       if (saved?.result.case !== 'diagnostic')
         setSaveError('Could not save the artifact. Try again.')
       return undefined
@@ -127,26 +120,30 @@ export function ArtifactOccurrence(props: {
     }
   }
 
-  async function turnIntoArtifact() {
+  async function saveOccurrence(): Promise<ArtifactRevisionCandidate | undefined> {
     const context = props.context
-    const key = locator()
-    if (!context?.save || key === undefined)
-      return
-    setSaveError('')
-    try {
-      const saved = await context.save(key)
-      if (saved?.result.case === 'view') {
-        const nextAddress = artifactViewAddress(saved.result.value)
-        if (nextAddress !== undefined)
-          context.open?.(nextAddress)
-        return
-      }
-      if (saved?.result.case !== 'diagnostic')
-        setSaveError('Could not save the artifact. Try again.')
+    if (!context)
+      return undefined
+    const saved = await saveCandidateView()
+    const meta = saved?.revision
+    const ref = meta?.ref
+    if (!meta || !ref)
+      return undefined
+    return {
+      ref,
+      messageId: context.messageId,
+      seq: context.messageSeq,
+      title: meta.title,
+      kind: meta.kind,
+      ordinal: meta.ordinal,
     }
-    catch {
-      setSaveError('Could not save the artifact. Try again.')
-    }
+  }
+
+  async function turnIntoArtifact() {
+    const saved = await saveCandidateView()
+    const nextAddress = artifactViewAddress(saved)
+    if (nextAddress !== undefined)
+      props.context?.open?.(nextAddress)
   }
 
   const promotion = (): ArtifactPromotion | undefined => {
@@ -196,8 +193,7 @@ export function ArtifactOccurrence(props: {
     <Show when={!props.measure && delimitedKind() !== undefined} fallback={props.children}>
       <ArtifactDelimited
         address={address()}
-        source={props.candidate?.source}
-        kind={delimitedKind()}
+        table={localTable()}
         workerId={props.context?.workerId ?? ''}
         visible={props.context?.visible() === true}
         displayHeld={props.displayHeld}

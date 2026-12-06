@@ -679,20 +679,21 @@ SELECT
     THEN 1 ELSE 0 END AS is_live
 FROM worktree_tabs t;
 
--- Tab payloads kept E2EE on the worker: everything a FILE or IMAGE tab needs
--- to resolve WHAT IT SHOWS. The hub never sees these rows; clients fetch them
--- over WatchWorkerPrivateEvents and GetTabPayload. tab_id is unique within a
--- user but not across users, so the primary key includes user_id.
+-- Tab payloads kept E2EE on the worker: everything a FILE, IMAGE, ARTIFACT,
+-- or ARTIFACTS tab needs to resolve WHAT IT SHOWS. The hub never sees these
+-- rows; clients fetch them over WatchWorkerPrivateEvents and GetTabPayload.
+-- tab_id is unique within a user but not across users, so the primary key
+-- includes user_id.
 --
 -- user_id therefore stays while workspace_id goes: it is an ID-UNIQUENESS
 -- requirement, not a tenancy one (see worktree_tab_liveness above).
 --
--- One table for both kinds. A FILE tab's path and an IMAGE tab's message
--- reference are the same class of secret, they are written, replayed, read and
--- deleted at exactly the same points in a tab's life, and every reader of the
--- shared columns (the worktree link, the branch group, the orphan reconciler,
--- tab_locations) treats them identically. A second table would have to restate
--- each of those and could then disagree with this one.
+-- One table for all payload tab kinds. A FILE tab's path, an IMAGE tab's
+-- message reference, an ARTIFACT viewer's revision pin, and an ARTIFACTS
+-- library tab are the same class of secret, they are written, replayed, read
+-- and deleted at the same points in a tab's life, and shared payload readers
+-- treat their storage lifecycle uniformly. A separate table per kind would
+-- have to restate each of those and could then disagree with this one.
 CREATE TABLE worker_tab_payloads (
     -- CHECK (user_id <> ''): the worker's database has no users table, so the
     -- hub's REFERENCES users(id) floor cannot reach here. TabPayloadStore
@@ -704,10 +705,11 @@ CREATE TABLE worker_tab_payloads (
     -- agent/terminal links as live and leak their worktrees.
     user_id      TEXT NOT NULL CHECK (user_id <> ''),
     tab_id       TEXT NOT NULL,
-    -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE. Stored
-    -- rather than derived from the payload so tab_locations can project it
-    -- without decoding a blob, and so a row whose payload the running binary
-    -- cannot parse still reports which kind of tab it is.
+    -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE,
+    -- 5 = ARTIFACT, 6 = ARTIFACTS. Stored rather than derived from the payload
+    -- so tab_locations can project it without decoding a blob, and so a row
+    -- whose payload the running binary cannot parse still reports which kind
+    -- of tab it is.
     --
     -- The CHECK is the floor the Go enum cannot supply, and it is the same
     -- defence the user_id CHECK above states. Readers cast this column straight

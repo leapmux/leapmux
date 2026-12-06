@@ -535,4 +535,69 @@ describe('createArtifactDiscovery', () => {
       queue.dispose()
     }
   })
+
+  it('retries cut-off messages when ListMessageArtifacts reports truncated instead of marking them empty', async () => {
+    const viewFor = (messageId: string, artifactId: string) => ({
+      messageId,
+      blockLocator: 'md:v1:0:0:20',
+      view: {
+        revision: {
+          ref: { artifactId, revisionId: `${artifactId}-r1` },
+          title: artifactId,
+          kind: ArtifactKind.TABLE,
+          ordinal: 1n,
+        },
+        source: {
+          reference: { case: 'messageId' as const, value: messageId },
+        },
+      },
+    })
+    const listSpy = vi.spyOn(workerArtifact, 'listMessageArtifacts')
+      .mockResolvedValueOnce(create(ListMessageArtifactsResponseSchema, {
+        entries: [
+          viewFor('msg-1', 'art-1'),
+          viewFor('msg-2', 'art-2-partial'),
+        ],
+        truncated: true,
+      }))
+      .mockResolvedValueOnce(create(ListMessageArtifactsResponseSchema, {
+        entries: [
+          viewFor('msg-2', 'art-2-full'),
+          viewFor('msg-3', 'art-3'),
+        ],
+        truncated: false,
+      }))
+
+    const queue = createArtifactDiscovery()
+    const makeMsg = (id: string, seq: bigint, fill: number) => create(AgentChatMessageSchema, {
+      id,
+      source: MessageSource.AGENT,
+      seq,
+      contentCompression: ContentCompression.NONE,
+      content: new TextEncoder().encode('{}'),
+      artifactDiscoveryFingerprint: new Uint8Array(32).fill(fill),
+    })
+    const m1 = makeMsg('msg-1', 1n, 1)
+    const m2 = makeMsg('msg-2', 2n, 2)
+    const m3 = makeMsg('msg-3', 3n, 3)
+
+    try {
+      queue.offer('worker-1', m1)
+      queue.offer('worker-1', m2)
+      queue.offer('worker-1', m3)
+      await vi.waitFor(() => {
+        expect(queue.state('worker-1', m1)?.status).toBe('complete')
+        expect(queue.state('worker-1', m2)?.status).toBe('complete')
+        expect(queue.state('worker-1', m3)?.status).toBe('complete')
+      })
+      expect(listSpy).toHaveBeenCalledTimes(2)
+      expect(listSpy.mock.calls[1]?.[1].messageIds).toEqual(['msg-2', 'msg-3'])
+      expect(queue.state('worker-1', m1)?.candidates[0]?.ref.artifactId).toBe('art-1')
+      expect(queue.state('worker-1', m2)?.candidates[0]?.ref.artifactId).toBe('art-2-full')
+      expect(queue.state('worker-1', m3)?.candidates[0]?.ref.artifactId).toBe('art-3')
+    }
+    finally {
+      queue.dispose()
+    }
+  })
 })

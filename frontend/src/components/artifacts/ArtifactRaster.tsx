@@ -162,7 +162,10 @@ export function ArtifactRaster(props: {
   return (
     <>
       <Show when={failed()}><p role="status">Image preview is unavailable.</p></Show>
-      <Show when={url()}>
+      <Show when={failed()
+        ? undefined
+        : url()}
+      >
         {imageUrl => (
           <PanZoomViewport
             contentSize={contentSize()}

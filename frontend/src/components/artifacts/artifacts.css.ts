@@ -723,11 +723,15 @@ export const artifactPanZoomTab = style({
 })
 
 export const artifactPanZoomInline = style({
-  height: 'min(50vh, 24rem)',
   minHeight: '14rem',
   borderRadius: 'var(--radius-medium)',
   backgroundColor: 'var(--faint)',
   border: '1px solid var(--border)',
+  selectors: {
+    '&&': {
+      height: 'min(50vh, 24rem)',
+    },
+  },
 })
 
 export const artifactPdfStage = style({

@@ -376,16 +376,18 @@ func TestArtifactLibraryMultiAgentTerminalScopeAndArchiveBoundaries(t *testing.T
 	// Archiving author agent1 denies local-control agent2 access to agent1's artifact, while direct owner can still read it.
 	_, err = svc.DB.ExecContext(t.Context(), "UPDATE agents SET workspace_archived = 1 WHERE id = ?", agent1.SourceTabID)
 	require.NoError(t, err)
+	a1LibAddr := &leapmuxv1.ArtifactAddress{
+		Ref:    a1View.GetRevision().GetRef(),
+		Source: artifactLibrarySource(),
+	}
 	deniedAuthorArchived := callArtifactRPC(t, dispatcher, agent2, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure,
 		&leapmuxv1.GetArtifactRequest{
-			Address: &leapmuxv1.ArtifactAddress{
-				Ref:    a1View.GetRevision().GetRef(),
-				Source: artifactLibrarySource(),
-			},
+			Address:        a1LibAddr,
 			Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
 		}, nil)
 	require.Len(t, deniedAuthorArchived.errors, 1)
 	assert.EqualValues(t, codes.PermissionDenied, deniedAuthorArchived.errors[0].code)
+	assert.Equal(t, []byte("# Spec\n\nv1"), readArtifactTestSource(t, dispatcher, direct, a1LibAddr).GetChunk())
 
 	// Archiving caller agent2 denies local-control calls even before cleanup retirement.
 	_, err = svc.DB.ExecContext(t.Context(), "UPDATE agents SET workspace_archived = 1 WHERE id = 'agent-2'")
@@ -548,15 +550,33 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 	// Read-only caller and cross-user denied on HideArtifact/UnhideArtifact; same-owner missing ID -> NotFound.
 	readOnly := direct
 	readOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_READ)
-	deniedRO := callArtifactRPC(t, dispatcher, readOnly, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
-		&leapmuxv1.HideArtifactRequest{ArtifactId: libID}, nil)
-	require.Len(t, deniedRO.errors, 1)
-	assert.EqualValues(t, codes.PermissionDenied, deniedRO.errors[0].code)
+	for _, proc := range []string{
+		leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
+		leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
+	} {
+		var req proto.Message = &leapmuxv1.HideArtifactRequest{ArtifactId: libID}
+		if proc == leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure {
+			req = &leapmuxv1.UnhideArtifactRequest{ArtifactId: libID}
+		}
+		deniedRO := callArtifactRPC(t, dispatcher, readOnly, proc, req, nil)
+		require.Len(t, deniedRO.errors, 1)
+		assert.EqualValues(t, codes.PermissionDenied, deniedRO.errors[0].code)
+
+		foreign := direct
+		foreign.UserID = userid.MustNew("other-user")
+		deniedForeign := callArtifactRPC(t, dispatcher, foreign, proc, req, nil)
+		require.Len(t, deniedForeign.errors, 1)
+		assert.EqualValues(t, codes.PermissionDenied, deniedForeign.errors[0].code)
+	}
 
 	missingHide := callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
 		&leapmuxv1.HideArtifactRequest{ArtifactId: "absent"}, nil)
 	require.Len(t, missingHide.errors, 1)
 	assert.EqualValues(t, codes.NotFound, missingHide.errors[0].code)
+	missingUnhide := callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
+		&leapmuxv1.UnhideArtifactRequest{ArtifactId: "absent"}, nil)
+	require.Len(t, missingUnhide.errors, 1)
+	assert.EqualValues(t, codes.NotFound, missingUnhide.errors[0].code)
 
 	// Active local-control caller can unhide and hide.
 	callArtifactRPC(t, dispatcher, agentCaller, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
@@ -626,4 +646,174 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 	require.Len(t, page2.GetArtifacts(), 1)
 	assert.NotEqual(t, page1.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId(),
 		page2.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId())
+}
+
+func TestArtifactLibraryHideAndUnhideRespectsArchiveBoundaries(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, agent1, _ := artifactPublicationFixture(t)
+	seedArtifactAgent(t, svc, "agent-2")
+	require.True(t, svc.agentCleanups.registerResource("agent-2", controlIPCResource{launchID: "launch-2"}))
+	agent2 := channel.LocalIPCCaller(svc.RegisteredBy())
+	agent2.SourceTabID = "agent-2"
+	agent2.SourceTabType = leapmuxv1.TabType_TAB_TYPE_AGENT
+	agent2.ControlLaunchID = "launch-2"
+
+	var a1View leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, agent1, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "arch-a1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+			Title: "Archived Author Doc", Source: []byte("# Doc"),
+		}, &a1View)
+	artID := a1View.GetRevision().GetRef().GetArtifactId()
+
+	// Archiving author agent1 denies local-control agent2 from hiding or unhiding agent1's family.
+	_, err := svc.DB.ExecContext(t.Context(), "UPDATE agents SET workspace_archived = 1 WHERE id = ?", agent1.SourceTabID)
+	require.NoError(t, err)
+	deniedHide := callArtifactRPC(t, dispatcher, agent2, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
+		&leapmuxv1.HideArtifactRequest{ArtifactId: artID}, nil)
+	require.Len(t, deniedHide.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, deniedHide.errors[0].code)
+	deniedUnhide := callArtifactRPC(t, dispatcher, agent2, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
+		&leapmuxv1.UnhideArtifactRequest{ArtifactId: artID}, nil)
+	require.Len(t, deniedUnhide.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, deniedUnhide.errors[0].code)
+
+	// Unarchive author, archive caller agent2 -> caller archive also denies Hide/Unhide.
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE agents SET workspace_archived = 0 WHERE id = ?", agent1.SourceTabID)
+	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE agents SET workspace_archived = 1 WHERE id = 'agent-2'")
+	require.NoError(t, err)
+	deniedCallerHide := callArtifactRPC(t, dispatcher, agent2, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
+		&leapmuxv1.HideArtifactRequest{ArtifactId: artID}, nil)
+	require.Len(t, deniedCallerHide.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, deniedCallerHide.errors[0].code)
+	deniedCallerUnhide := callArtifactRPC(t, dispatcher, agent2, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
+		&leapmuxv1.UnhideArtifactRequest{ArtifactId: artID}, nil)
+	require.Len(t, deniedCallerUnhide.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, deniedCallerUnhide.errors[0].code)
+}
+
+func TestArtifactLibraryInlineSourcePathFileNameAndClosedTabReplay(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _, _ := artifactPublicationFixture(t)
+	direct := artifactTestCaller(t, svc)
+	dir := t.TempDir()
+	blobPath := filepath.Join(dir, "architecture.md")
+
+	// Inline source + sourcePath without explicit fileName populates fileName from basename.
+	var v1 leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId:  "blob-v1",
+			Kind:       leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+			Title:      "Architecture",
+			Source:     []byte("# Architecture\n\nv1"),
+			SourcePath: blobPath,
+		}, &v1)
+	assert.Equal(t, "architecture.md", v1.GetRevision().GetFileName())
+
+	// Pin v1 in a viewer tab, publish v2 with base.Source = TabId, then close the viewer tab:
+	// an idempotent retry with the same request_id still replays v2 instead of failing NotFound.
+	pin := pinArtifactForTest(t, svc, dispatcher, direct, "viewer-tab-replay", testArtifactAddress(&v1))
+	var v2 leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "blob-v2",
+			Base:      pin,
+			Source:    []byte("# Architecture\n\nv2"),
+		}, &v2)
+	require.EqualValues(t, 2, v2.GetRevision().GetOrdinal())
+
+	require.NoError(t, svc.revokeArtifactViewerLocked(t.Context(), direct.UserID, "viewer-tab-replay"))
+
+	var v2Retry leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "blob-v2",
+			Base:      pin,
+			Source:    []byte("# Architecture\n\nv2"),
+		}, &v2Retry)
+	assert.True(t, proto.Equal(&v2, &v2Retry))
+}
+
+func TestArtifactLibraryUnicodeSearchAndRevisionlessSources(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, agentCaller, _ := artifactPublicationFixture(t)
+	direct := artifactTestCaller(t, svc)
+
+	var unicodeView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, agentCaller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "unicode-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+			Title: "Überblick Résumé", Source: []byte("# Überblick"),
+		}, &unicodeView)
+
+	// Unicode query folds non-ASCII uppercase titles cleanly.
+	var listResp leapmuxv1.ListArtifactsResponse
+	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
+		&leapmuxv1.ListArtifactsRequest{Query: "überblick"}, &listResp)
+	require.Len(t, listResp.GetArtifacts(), 1)
+	assert.Equal(t, "Überblick Résumé", listResp.GetArtifacts()[0].GetLatest().GetRevision().GetTitle())
+
+	// Revision-less ListArtifactRevisions works uniformly across MessageId and TabId sources too.
+	var msgRevResp leapmuxv1.ListArtifactRevisionsResponse
+	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure,
+		&leapmuxv1.ListArtifactRevisionsRequest{
+			Address: &leapmuxv1.ArtifactAddress{
+				Ref:    &leapmuxv1.ArtifactRef{ArtifactId: unicodeView.GetRevision().GetRef().GetArtifactId()},
+				Source: unicodeView.GetSource(),
+			},
+			Limit: 1,
+		}, &msgRevResp)
+	require.Len(t, msgRevResp.GetRevisions(), 1)
+	assert.Equal(t, unicodeView.GetRevision().GetRef().GetRevisionId(), msgRevResp.GetRevisions()[0].GetRevision().GetRef().GetRevisionId())
+
+	pin := pinArtifactForTest(t, svc, dispatcher, direct, "tab-revless", testArtifactAddress(&unicodeView))
+	var tabRevResp leapmuxv1.ListArtifactRevisionsResponse
+	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure,
+		&leapmuxv1.ListArtifactRevisionsRequest{
+			Address: &leapmuxv1.ArtifactAddress{
+				Ref:    &leapmuxv1.ArtifactRef{ArtifactId: unicodeView.GetRevision().GetRef().GetArtifactId()},
+				Source: pin.GetSource(),
+			},
+			Limit: 1,
+		}, &tabRevResp)
+	require.Len(t, tabRevResp.GetRevisions(), 1)
+	assert.Equal(t, unicodeView.GetRevision().GetRef().GetRevisionId(), tabRevResp.GetRevisions()[0].GetRevision().GetRef().GetRevisionId())
+}
+
+func TestArtifactsTabCloseRequiresAgentReadScope(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _, _ := artifactPublicationFixture(t)
+	agentReadOnly := artifactTestCaller(t, svc)
+	agentReadOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_AGENT_READ)
+	fileReadOnly := artifactTestCaller(t, svc)
+	fileReadOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_FILE_READ)
+
+	tabID := "artifacts-lib-scope-tab"
+	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{
+		UserID: svc.RegisteredBy().String(),
+		TabID:  tabID,
+		Payload: &leapmuxv1.TabPayload{
+			Kind: &leapmuxv1.TabPayload_ArtifactLibrary{
+				ArtifactLibrary: &leapmuxv1.ArtifactLibraryTabPayload{},
+			},
+		},
+	}))
+
+	// file:read-only caller cannot close an ARTIFACTS tab (neither as ARTIFACTS nor disguised as FILE).
+	for _, reqType := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_FILE} {
+		denied := callArtifactRPC(t, dispatcher, fileReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+			&leapmuxv1.CloseTabRequest{
+				Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: reqType},
+			}, nil)
+		require.Len(t, denied.errors, 1)
+		assert.EqualValues(t, codes.PermissionDenied, denied.errors[0].code)
+	}
+
+	// agent:read caller can close the ARTIFACTS tab cleanly.
+	callArtifactRPC(t, dispatcher, agentReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+		&leapmuxv1.CloseTabRequest{
+			Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
+		}, &leapmuxv1.CloseTabResponse{})
 }

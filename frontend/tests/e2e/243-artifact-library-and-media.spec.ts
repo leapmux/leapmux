@@ -192,10 +192,12 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, and Undo re
   await sidebarSection.getByRole('searchbox', { name: 'Search artifacts' }).fill('')
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toBeVisible()
 
-  await sidebarSection.getByRole('combobox', { name: 'Filter by kind' }).selectOption({ label: 'SVG' })
+  await sidebarSection.getByRole('button', { name: 'Filter by kind' }).click()
+  await page.getByRole('menuitemradio', { name: 'SVG' }).click()
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toBeVisible()
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toHaveCount(0)
-  await sidebarSection.getByRole('combobox', { name: 'Filter by kind' }).selectOption({ label: 'All kinds' })
+  await sidebarSection.getByRole('button', { name: 'Filter by kind' }).click()
+  await page.getByRole('menuitemradio', { name: 'All kinds' }).click()
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toBeVisible()
 
   // Expand to tab opens ArtifactsLibraryTabView.
@@ -268,7 +270,8 @@ test('promotes files from FileViewer as v1, v2, and Add as version…, and expor
   await picker.getByRole('menuitemradio', { name: /notes\.md v2/u }).click()
   await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
 
-  const viewerV3 = artifactViewer(page, 'second.md')
+  // Adding a revision from second.md onto "notes.md" preserves the family title.
+  const viewerV3 = artifactViewer(page, 'notes.md')
   await expect(viewerV3).toContainText('Appended from a second file.')
 
   // 4. Switch to Source tab and click Export as HTML; verify zero-script CSP and rendered HTML.

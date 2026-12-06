@@ -970,7 +970,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
                 ? {}
                 : { fileOpenSource }),
             })
-            if (!explicitFile || explicitFile.checkoutRoot === prepared.frame.sourceTab?.gitToplevel)
+            if (payload.kind !== 'artifactLibrary' && (!explicitFile || explicitFile.checkoutRoot === prepared.frame.sourceTab?.gitToplevel))
               seedGit(prepared, payload.workingDir, true)
             if (explicitFile)
               options.metadata.patch(prepared.creation.tabId, { fileCheckoutRoot: explicitFile.checkoutRoot })

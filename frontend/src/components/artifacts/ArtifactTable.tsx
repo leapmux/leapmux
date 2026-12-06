@@ -37,6 +37,21 @@ export function compareArtifactCells(a: ArtifactCellValue, b: ArtifactCellValue)
   return Number(a === true) - Number(b === true)
 }
 
+export function sortReportTableRows(
+  rows: readonly ArtifactReportRow[],
+  sort: ArtifactSort | undefined,
+): readonly ArtifactReportRow[] {
+  if (!sort)
+    return rows
+  const direction = sort.direction === 'descending'
+    ? -1
+    : 1
+  return rows.toSorted((a, b) => direction * compareArtifactCells(
+    artifactCellValue(a.cells[sort.column]),
+    artifactCellValue(b.cells[sort.column]),
+  ))
+}
+
 export function ArtifactTable(props: {
   table: ArtifactReportTable
   rows?: readonly ArtifactReportRow[] | undefined
@@ -53,19 +68,7 @@ export function ArtifactTable(props: {
   const sort = () => props.onSort === undefined
     ? localSort()
     : props.sort
-  const rows = createMemo(() => {
-    const input = props.rows ?? props.table.rows
-    const sorting = sort()
-    if (!sorting)
-      return input
-    const direction = sorting.direction === 'descending'
-      ? -1
-      : 1
-    return input.toSorted((a, b) => direction * compareArtifactCells(
-      artifactCellValue(a.cells[sorting.column]),
-      artifactCellValue(b.cells[sorting.column]),
-    ))
-  })
+  const rows = createMemo(() => sortReportTableRows(props.rows ?? props.table.rows, sort()))
   const sortBy = (column: number) => {
     const current = sort()
     const next: ArtifactSort = {

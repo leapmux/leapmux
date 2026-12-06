@@ -407,14 +407,6 @@ export function getWorkerHubUrl(): string {
   return current().workerHubUrl
 }
 
-/**
- * The browser-reachable HTTP(S) URL of an active TCP listener on the Hub, or
- * empty when the Hub has no bound TCP listener (Desktop Solo local-only mode).
- */
-export function getHubHttpUrl(): string {
-  return current().httpUrl
-}
-
 function parseHttpOrigin(raw: string): string | undefined {
   if (!raw)
     return undefined

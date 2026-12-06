@@ -1,7 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { ChartResult } from '../model/chartResult'
 import { createMemo, For, Show } from 'solid-js'
-import { CHART_MAX_POINTS, CHART_MAX_SERIES, chartHasData, chartSeriesId, chartSeriesName, seriesPoints, seriesValues } from '../model/chartResult'
+import { chartHasData, chartSeriesId, chartSeriesName, seriesPoints, seriesValues } from '../model/chartResult'
 import {
   chartAxisLabel,
   chartAxisLine,
@@ -26,6 +26,7 @@ import {
   CHART_PAD,
   CHART_PLOT,
   CHART_WIDTH,
+  chartAngularAxesNotice,
   chartArcPath,
   chartAxisNumber,
   chartCircularArcs,
@@ -33,6 +34,7 @@ import {
   chartPointRange,
   chartPointRows,
   chartShapeOf,
+  chartTruncationNotice,
   chartValueBlock,
   chartValueColumns,
   chartValueRange,
@@ -446,7 +448,7 @@ export function ChartResultBody(props: {
             complete-looking chart of the first slice says nothing about the rest. */}
         <Show when={props.source.truncated}>
           <div class={chartNotice.plain}>
-            {`This chart carries more than the row draws. It shows at most ${CHART_MAX_SERIES} series, and at most ${CHART_MAX_POINTS} points of each.`}
+            {chartTruncationNotice()}
           </div>
         </Show>
         <Show
@@ -461,7 +463,7 @@ export function ChartResultBody(props: {
               <CircularChart source={props.source} />
             </Show>
             <Show when={!CARTESIAN_CHART_SHAPES.has(props.source.shape) && !CIRCULAR_CHART_SHAPES.has(props.source.shape)}>
-              <div class={chartNotice.plain}>{`A ${props.source.shape} chart draws on angular axes, which this build does not plot. Its values:`}</div>
+              <div class={chartNotice.plain}>{chartAngularAxesNotice(props.source.shape)}</div>
               <ChartDataTables source={props.source} />
             </Show>
             <Show when={CIRCULAR_CHART_SHAPES.has(props.source.shape)} fallback={<ChartLegend source={props.source} />}>

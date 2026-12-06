@@ -408,4 +408,70 @@ describe('FileViewer artifact promotion', () => {
     await waitFor(() => expect(showWarnToastMock).toHaveBeenCalledWith('Could not save artifact.', expect.any(Error)))
     readBlobSpy.mockRestore()
   })
+
+  it('skips artifact lookup while hidden, preserves base family title in Add as version, and aborts publish on unmount', async () => {
+    const hiddenView = render(() => (
+      <FileViewer
+        workerId="w1"
+        workspaceId="ws1"
+        filePath="/repo/docs/notes.md"
+        rootPath="/repo"
+        visible={false}
+      />
+    ))
+    await Promise.resolve()
+    expect(workerArtifact.listArtifacts).not.toHaveBeenCalled()
+    hiddenView.unmount()
+
+    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [
+        makeSummary('fam-target', 'Architecture Spec', 2n, '/repo/docs/spec.md'),
+      ],
+      nextCursor: '',
+    }))
+    vi.mocked(workerArtifact.listArtifactRevisions).mockResolvedValue({
+      revisions: [
+        makePublishResponse('fam-target', 'fam-target-r2', 2n, 'Architecture Spec'),
+      ],
+    } as never)
+    let resolvePublish!: (view: ReturnType<typeof makePublishResponse>) => void
+    let capturedSignal: AbortSignal | undefined
+    vi.mocked(workerArtifact.publishArtifact).mockImplementation((_wId, _req, opts) => {
+      capturedSignal = opts?.signal
+      return new Promise((resolve) => {
+        resolvePublish = resolve
+      })
+    })
+    const onOpenArtifact = vi.fn()
+
+    const activeView = render(() => (
+      <FileViewer
+        workerId="w1"
+        workspaceId="ws1"
+        filePath="/repo/docs/second.md"
+        rootPath="/repo"
+        onOpenArtifact={onOpenArtifact}
+      />
+    ))
+
+    const trigger = await activeView.findByTestId('file-save-artifact-trigger')
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add as version…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Architecture Spec v2/u }))
+    const saveRevBtn = screen.getByRole('button', { name: 'Save revision' })
+    await waitFor(() => expect(saveRevBtn).toBeEnabled())
+    fireEvent.click(saveRevBtn)
+
+    await waitFor(() => expect(workerArtifact.publishArtifact).toHaveBeenCalledOnce())
+    const [, req] = vi.mocked(workerArtifact.publishArtifact).mock.calls[0]!
+    expect(req.title).toBe('Architecture Spec')
+    expect(capturedSignal?.aborted).toBe(false)
+
+    activeView.unmount()
+    expect(capturedSignal?.aborted).toBe(true)
+    resolvePublish(makePublishResponse('fam-target', 'fam-target-r3', 3n, 'Architecture Spec'))
+    await Promise.resolve()
+    expect(onOpenArtifact).not.toHaveBeenCalled()
+  })
 })

@@ -10,12 +10,12 @@ import type { FileViewMode } from '~/lib/fileType'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { SelectedGitBlob } from '~/lib/readGitBlob'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
-import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import { batch, createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { workerArtifact, workerFile, workerGit } from '~/api/workerRpc'
+import { libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
 import { artifactViewAddress } from '~/components/artifacts/artifactData'
 import { invalidateArtifactHistory, onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { ArtifactRevisionPicker } from '~/components/artifacts/ArtifactRevisionPicker'
@@ -31,7 +31,7 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
-import { ArtifactAddressSchema, ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
 import { uint8ArrayToBase64 } from '~/lib/base64'
@@ -40,6 +40,7 @@ import { ChannelError } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
 import { detectFileViewModeFromExt, isHtmlExt, isImageExt, isLikelyBinaryExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
+import { randomUUID } from '~/lib/idGenerator'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { resolveNavigationLineRange } from '~/lib/linkFragments'
 import { basename, detectFlavor, extname } from '~/lib/paths'
@@ -954,9 +955,17 @@ export const FileViewer: Component<{
   const [revisionPickerOpen, setRevisionPickerOpen] = createSignal(false)
   const [artifactLookupTick, setArtifactLookupTick] = createSignal(0)
 
+  const isVisible = () => props.visible !== false
+  let publishController: AbortController | undefined
+  let viewerDisposed = false
+  onCleanup(() => {
+    viewerDisposed = true
+    publishController?.abort()
+  })
+
   createEffect(() => {
     const wId = workerIdValue()
-    if (!wId)
+    if (!wId || !isVisible())
       return
     onCleanup(onArtifactHistoryChange(wId, undefined, () => {
       setArtifactLookupTick(n => n + 1)
@@ -967,11 +976,15 @@ export const FileViewer: Component<{
     const wId = workerIdValue()
     const path = filePathValue()
     const working = isWorkingMode()
+    const visible = isVisible()
     artifactLookupTick()
-    if (!wId || !path || !working) {
+    if (!wId || !path || !working || !visible) {
       setMatchedFamily(undefined)
       return
     }
+    setMatchedFamily(prev => prev?.sourcePath === path
+      ? prev
+      : undefined)
     const controller = new AbortController()
     let active = true
     onCleanup(() => {
@@ -1029,48 +1042,56 @@ export const FileViewer: Component<{
     base?: ArtifactAddress | undefined
     title?: string | undefined
   }): Promise<ArtifactRevisionView> {
+    publishController?.abort()
+    const controller = new AbortController()
+    publishController = controller
     const wId = workerIdValue()
     const path = filePathValue()
     const kind = inferredArtifactKind()
     const title = options.title || basename(path, flavor())
-    const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const requestId = randomUUID()
 
-    let sourceBytes: Uint8Array<ArrayBuffer> | undefined
-    if (!isWorkingMode()) {
-      const selected = refVersion()?.version?.selection
-      if (!selected)
-        throw new Error('The selected Git version is unavailable.')
-      const controller = new AbortController()
-      const loaded = await readSelectedGitBlob({
-        selection: selected,
-        maxBytes: MAX_ARTIFACT_SOURCE_BYTES,
-        signal: controller.signal,
-      })
-      sourceBytes = new Uint8Array(loaded)
+    try {
+      let sourceBytes: Uint8Array<ArrayBuffer> | undefined
+      if (!isWorkingMode()) {
+        const selected = refVersion()?.version?.selection
+        if (!selected)
+          throw new Error('The selected Git version is unavailable.')
+        const loaded = await readSelectedGitBlob({
+          selection: selected,
+          maxBytes: MAX_ARTIFACT_SOURCE_BYTES,
+          signal: controller.signal,
+        })
+        sourceBytes = new Uint8Array(loaded)
+      }
+
+      const view = await workerArtifact.publishArtifact(wId, {
+        kind,
+        title,
+        sourcePath: path,
+        workingDir: props.rootPath ?? '',
+        requestId,
+        ...(sourceBytes !== undefined
+          ? { source: sourceBytes }
+          : {}),
+        ...(options.base !== undefined
+          ? { base: options.base }
+          : {}),
+      }, { signal: controller.signal })
+      if (!view?.revision?.ref?.artifactId || !view.revision.ref.revisionId)
+        throw new Error('The Worker returned an incomplete artifact revision.')
+      invalidateArtifactHistory(wId, view.revision.ref.artifactId)
+      if (!viewerDisposed && !controller.signal.aborted && workerIdValue() === wId && filePathValue() === path) {
+        const address = artifactViewAddress(view)
+        if (address)
+          props.onOpenArtifact?.(address)
+      }
+      return view
     }
-
-    const view = await workerArtifact.publishArtifact(wId, {
-      kind,
-      title,
-      sourcePath: path,
-      workingDir: props.rootPath ?? '',
-      requestId,
-      ...(sourceBytes !== undefined
-        ? { source: sourceBytes }
-        : {}),
-      ...(options.base !== undefined
-        ? { base: options.base }
-        : {}),
-    })
-    if (!view?.revision?.ref?.artifactId || !view.revision.ref.revisionId)
-      throw new Error('The Worker returned an incomplete artifact revision.')
-    invalidateArtifactHistory(wId, view.revision.ref.artifactId)
-    const address = artifactViewAddress(view)
-    if (address)
-      props.onOpenArtifact?.(address)
-    return view
+    finally {
+      if (publishController === controller)
+        publishController = undefined
+    }
   }
 
   async function runDirectArtifactSave(options: {
@@ -1303,12 +1324,7 @@ export const FileViewer: Component<{
                         const ref = rev().ref
                         if (!ref)
                           return
-                        const base = create(ArtifactAddressSchema, {
-                          ref: { artifactId: ref.artifactId, revisionId: ref.revisionId },
-                          source: {
-                            reference: { case: 'library', value: true },
-                          },
-                        })
+                        const base = libraryArtifactAddress(ref.artifactId, ref.revisionId)
                         void runDirectArtifactSave({
                           base,
                           title: familyTitle(),
@@ -1566,7 +1582,7 @@ export const FileViewer: Component<{
             artifactKind: inferredArtifactKind(),
             preferredSourcePath: filePathValue(),
             title: basename(filePathValue(), flavor()),
-            onSelect: base => publishFileAsArtifact({ base }),
+            onSelect: (base, baseTitle) => publishFileAsArtifact({ base, title: baseTitle }),
           }}
           close={() => setRevisionPickerOpen(false)}
           saved={() => setRevisionPickerOpen(false)}

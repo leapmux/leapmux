@@ -1,24 +1,22 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactAddress, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, For, onCleanup, Show } from 'solid-js'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { showWarnToast } from '~/components/common/Toast'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatCompactAge } from '~/lib/dateFormat'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import {
-  ARTIFACT_FILTER_KINDS,
   artifactKindLabel,
   artifactSummaryAddress,
-  fetchArtifactCatalogPage,
+  createArtifactCatalogController,
   hideCatalogArtifacts,
 } from './artifactCatalog'
-import { onArtifactHistoryChange } from './artifactHistory'
-import { artifactLinkHash } from './artifactLinks'
+import { ArtifactKindFilterMenu } from './ArtifactKindFilterMenu'
+import { copyArtifactRevisionLink } from './artifactLinks'
 import { artifactActionOutline } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
 
@@ -47,117 +45,32 @@ function formatAge(iso: string): string {
 }
 
 export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
-  const [search, setSearch] = createSignal('')
-  const [kindFilter, setKindFilter] = createSignal<ArtifactKind>(ArtifactKind.UNSPECIFIED)
-  const [scope, setScope] = createSignal<'workspace' | 'worker'>('workspace')
-  const [items, setItems] = createSignal<ArtifactSummary[]>([])
-  const [nextCursor, setNextCursor] = createSignal('')
-  const [loading, setLoading] = createSignal(false)
-  const [loadingMore, setLoadingMore] = createSignal(false)
-  const [error, setError] = createSignal('')
-  const [refreshTick, setRefreshTick] = createSignal(0)
+  const catalog = createArtifactCatalogController({
+    workerId: () => props.workerId,
+    workspaceAgentIds: () => props.workspaceAgentIds,
+    workspaceWorkingDirs: () => props.workspaceWorkingDirs,
+    loadErrorMessage: 'Could not load artifacts.',
+  })
 
   const linkOrigin = () => browserLinkOrigin()
 
-  const triggerRefresh = () => setRefreshTick(n => n + 1)
-
   createEffect(() => {
-    props.ref?.({ refresh: triggerRefresh })
+    props.ref?.({ refresh: catalog.triggerRefresh })
     onCleanup(() => props.ref?.(undefined))
   })
 
-  const queryParams = createMemo(() => {
-    const kind = kindFilter()
-    const inWorkspace = scope() === 'workspace'
-    return {
-      kinds: kind === ArtifactKind.UNSPECIFIED
-        ? undefined
-        : [kind],
-      query: search().trim() || undefined,
-      agentIds: inWorkspace && props.workspaceAgentIds && props.workspaceAgentIds.length > 0
-        ? props.workspaceAgentIds
-        : undefined,
-      workingDirs: inWorkspace && props.workspaceWorkingDirs && props.workspaceWorkingDirs.length > 0
-        ? props.workspaceWorkingDirs
-        : undefined,
-      includeHidden: false,
-      limit: 50,
-    }
-  })
-
-  let requestController: AbortController | undefined
-  onCleanup(() => requestController?.abort())
-
-  async function loadPage(cursor: string, append: boolean) {
-    if (!props.workerId) {
-      setItems([])
-      setNextCursor('')
-      setError('')
-      return
-    }
-    requestController?.abort()
-    const controller = new AbortController()
-    requestController = controller
-    if (append)
-      setLoadingMore(true)
-    else
-      setLoading(true)
-    setError('')
-    try {
-      const page = await fetchArtifactCatalogPage(props.workerId, queryParams(), {
-        cursor,
-        signal: controller.signal,
-      })
-      if (controller.signal.aborted)
-        return
-      setItems(page.items)
-      setNextCursor(page.nextCursor)
-    }
-    catch {
-      if (!controller.signal.aborted)
-        setError('Could not load artifacts.')
-    }
-    finally {
-      if (!controller.signal.aborted) {
-        setLoading(false)
-        setLoadingMore(false)
-      }
-    }
-  }
-
-  createEffect(() => {
-    if (!props.workerId)
-      return
-    void queryParams()
-    void refreshTick()
-    void loadPage('', false)
-  })
-
-  createEffect(() => {
-    if (!props.workerId)
-      return
-    const unsubscribe = onArtifactHistoryChange(props.workerId, undefined, triggerRefresh)
-    onCleanup(unsubscribe)
-  })
-
   async function copyLink(summary: ArtifactSummary) {
-    const origin = linkOrigin()
     const ref = summary.latest?.revision?.ref
-    if (!origin || !ref?.artifactId || !ref.revisionId)
+    if (!ref?.artifactId || !ref.revisionId)
       return
-    const hash = artifactLinkHash({
+    await copyArtifactRevisionLink({
       workspaceId: props.workspaceId,
       workerId: props.workerId,
       artifactId: ref.artifactId,
       revisionId: ref.revisionId,
       sourceKind: 'library',
       sourceId: '',
-    })
-    const copied = await copyTextToClipboard(new URL(`/${hash}`, origin).href)
-    if (copied)
-      showInfoToast('Revision link copied.')
-    else
-      showWarnToast('Could not copy the revision link.')
+    }, linkOrigin())
   }
 
   async function hideOne(summary: ArtifactSummary) {
@@ -183,60 +96,50 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
             class={styles.sectionSearchInput}
             aria-label="Search artifacts"
             placeholder="Search artifacts…"
-            value={search()}
-            onInput={e => setSearch(e.currentTarget.value)}
+            value={catalog.search()}
+            onInput={e => catalog.setSearch(e.currentTarget.value)}
           />
         </div>
         <div class={styles.sectionFilterRow}>
-          <select
-            class={styles.librarySelect}
-            aria-label="Filter by kind"
-            value={String(kindFilter())}
-            onChange={e => setKindFilter(Number(e.currentTarget.value) as ArtifactKind)}
-          >
-            <option value={String(ArtifactKind.UNSPECIFIED)}>All kinds</option>
-            <For each={ARTIFACT_FILTER_KINDS}>
-              {kind => <option value={String(kind)}>{artifactKindLabel(kind)}</option>}
-            </For>
-          </select>
+          <ArtifactKindFilterMenu value={catalog.kindFilter()} onChange={catalog.setKindFilter} />
           <PillGroup
             label="Sidebar artifact scope"
             options={[
               { key: 'workspace', label: 'Workspace' },
               { key: 'worker', label: 'All' },
             ] as const}
-            selectedKey={scope()}
-            onSelect={setScope}
+            selectedKey={catalog.scope()}
+            onSelect={catalog.setScope}
             small
           />
         </div>
       </div>
 
       <div class={styles.sectionList}>
-        <Show when={error()}>
+        <Show when={catalog.error()}>
           {msg => (
             <div class={styles.libraryEmptyState}>
               <p role="alert">{msg()}</p>
-              <button type="button" class={artifactActionOutline} onClick={triggerRefresh}>
+              <button type="button" class={artifactActionOutline} onClick={catalog.triggerRefresh}>
                 Retry
               </button>
             </div>
           )}
         </Show>
 
-        <Show when={!error() && loading() && items().length === 0}>
+        <Show when={!catalog.error() && catalog.loading() && catalog.items().length === 0}>
           <p class={styles.libraryEmptyState} role="status">Loading artifacts…</p>
         </Show>
 
-        <Show when={!error() && !loading() && items().length === 0}>
+        <Show when={!catalog.error() && !catalog.loading() && catalog.items().length === 0}>
           <p class={styles.libraryEmptyState}>
-            {search().trim() || kindFilter() !== ArtifactKind.UNSPECIFIED
+            {catalog.search().trim() || catalog.kindFilter() !== ArtifactKind.UNSPECIFIED
               ? 'No matching artifacts.'
               : 'No artifacts yet.'}
           </p>
         </Show>
 
-        <For each={items()}>
+        <For each={catalog.items()}>
           {(summary) => {
             const rev = () => summary.latest?.revision
             const origin = () => summary.latest?.origin
@@ -314,15 +217,15 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
           }}
         </For>
 
-        <Show when={nextCursor()}>
+        <Show when={catalog.nextCursor()}>
           <div class={styles.libraryFooter}>
             <button
               type="button"
               class={artifactActionOutline}
-              disabled={loadingMore()}
-              onClick={() => void loadPage(nextCursor(), true)}
+              disabled={catalog.loadingMore()}
+              onClick={() => void catalog.loadPage(catalog.nextCursor(), true)}
             >
-              {loadingMore()
+              {catalog.loadingMore()
                 ? 'Loading…'
                 : 'Load more'}
             </button>

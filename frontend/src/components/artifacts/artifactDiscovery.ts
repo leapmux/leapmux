@@ -397,6 +397,117 @@ export function createArtifactDiscovery() {
     })
   }
 
+  function applyLookupResult(
+    items: readonly PendingLookup[],
+    byMessage: ReadonlyMap<string, DiscoveredArtifactRevision[]>,
+  ) {
+    batch(() => {
+      for (const item of items) {
+        if (states.get(item.key) !== item.queued)
+          continue
+        if (uint8ArrayToBase64(item.message.artifactDiscoveryFingerprint) !== item.queued.fingerprint) {
+          states.delete(item.key)
+          setRowVersion(item.key, undefined)
+          setVersion(value => value + 1)
+          continue
+        }
+        const blocks = new Map<string, DiscoveredArtifactRevision>()
+        const candidates: ArtifactRevisionCandidate[] = []
+        for (const entry of byMessage.get(item.message.id) ?? []) {
+          blocks.set(entry.blockLocator, entry)
+          if (entry.result.case === 'view') {
+            const candidate = candidateFromView(entry.result.value, item.message.id, item.message.seq, blocks.size)
+            if (candidate !== undefined)
+              candidates.push(candidate)
+          }
+        }
+        setState(item.key, {
+          ...item.queued,
+          status: 'complete',
+          blocks,
+          candidates,
+        })
+      }
+    })
+  }
+
+  function markLookupFailed(items: readonly PendingLookup[]) {
+    batch(() => {
+      for (const item of items) {
+        if (states.get(item.key) !== item.queued)
+          continue
+        setState(item.key, {
+          ...item.queued,
+          status: 'failed',
+        })
+      }
+    })
+  }
+
+  async function fetchLookupChunk(workerId: string, chunk: readonly PendingLookup[], signal: AbortSignal): Promise<void> {
+    const active = chunk.filter(item => states.get(item.key) === item.queued)
+    if (active.length === 0 || signal.aborted)
+      return
+    try {
+      const response = await workerArtifact.listMessageArtifacts(workerId, {
+        messageIds: active.map(item => item.message.id),
+      }, { signal })
+      if (signal.aborted)
+        return
+      const byMessage = new Map<string, DiscoveredArtifactRevision[]>()
+      for (const entry of response.entries) {
+        if (!entry.view)
+          continue
+        const list = byMessage.get(entry.messageId) ?? []
+        list.push(create(DiscoveredArtifactRevisionSchema, {
+          blockLocator: entry.blockLocator,
+          result: { case: 'view', value: entry.view },
+        }))
+        byMessage.set(entry.messageId, list)
+      }
+      if (!response.truncated) {
+        applyLookupResult(active, byMessage)
+        return
+      }
+      // The response hit the Worker payload budget. Every returned message except
+      // possibly the trailing entry's message is complete; retry the remaining
+      // messages in smaller batches so cut-off messages are never marked empty.
+      if (active.length === 1) {
+        const only = active[0]!
+        if (byMessage.has(only.message.id))
+          applyLookupResult(active, byMessage)
+        else
+          markLookupFailed(active)
+        return
+      }
+      const trailingMessageId = response.entries.at(-1)?.messageId
+      const completed: PendingLookup[] = []
+      const remaining: PendingLookup[] = []
+      for (const item of active) {
+        if (byMessage.has(item.message.id) && item.message.id !== trailingMessageId)
+          completed.push(item)
+        else
+          remaining.push(item)
+      }
+      if (completed.length > 0)
+        applyLookupResult(completed, byMessage)
+      if (remaining.length < active.length) {
+        await fetchLookupChunk(workerId, remaining, signal)
+        return
+      }
+      const mid = Math.ceil(remaining.length / 2)
+      await Promise.all([
+        fetchLookupChunk(workerId, remaining.slice(0, mid), signal),
+        fetchLookupChunk(workerId, remaining.slice(mid), signal),
+      ])
+    }
+    catch {
+      if (signal.aborted)
+        return
+      markLookupFailed(active)
+    }
+  }
+
   async function flushLookups() {
     lookupScheduled = false
     const { signal } = lifetime
@@ -404,74 +515,13 @@ export function createArtifactDiscovery() {
       return
     const batches = Array.from(pendingLookups.entries())
     pendingLookups.clear()
+    const tasks: Promise<void>[] = []
     for (const [workerId, items] of batches) {
       for (let start = 0; start < items.length; start += lookupBatchLimit) {
-        const chunk = items.slice(start, start + lookupBatchLimit)
-        const active = chunk.filter(item => states.get(item.key) === item.queued)
-        if (active.length === 0)
-          continue
-        try {
-          const response = await workerArtifact.listMessageArtifacts(workerId, {
-            messageIds: active.map(item => item.message.id),
-          }, { signal })
-          if (signal.aborted)
-            return
-          const byMessage = new Map<string, DiscoveredArtifactRevision[]>()
-          for (const entry of response.entries) {
-            if (!entry.view)
-              continue
-            const list = byMessage.get(entry.messageId) ?? []
-            list.push(create(DiscoveredArtifactRevisionSchema, {
-              blockLocator: entry.blockLocator,
-              result: { case: 'view', value: entry.view },
-            }))
-            byMessage.set(entry.messageId, list)
-          }
-          batch(() => {
-            for (const item of active) {
-              if (states.get(item.key) !== item.queued)
-                continue
-              if (uint8ArrayToBase64(item.message.artifactDiscoveryFingerprint) !== item.queued.fingerprint) {
-                states.delete(item.key)
-                setRowVersion(item.key, undefined)
-                setVersion(value => value + 1)
-                continue
-              }
-              const blocks = new Map<string, DiscoveredArtifactRevision>()
-              const candidates: ArtifactRevisionCandidate[] = []
-              for (const entry of byMessage.get(item.message.id) ?? []) {
-                blocks.set(entry.blockLocator, entry)
-                if (entry.result.case === 'view') {
-                  const candidate = candidateFromView(entry.result.value, item.message.id, item.message.seq, blocks.size)
-                  if (candidate !== undefined)
-                    candidates.push(candidate)
-                }
-              }
-              setState(item.key, {
-                ...item.queued,
-                status: 'complete',
-                blocks,
-                candidates,
-              })
-            }
-          })
-        }
-        catch {
-          if (signal.aborted)
-            return
-          batch(() => {
-            for (const item of active) {
-              if (states.get(item.key) !== item.queued)
-                continue
-              setState(item.key, {
-                ...item.queued,
-                status: 'failed',
-              })
-            }
-          })
-        }
+        tasks.push(fetchLookupChunk(workerId, items.slice(start, start + lookupBatchLimit), signal))
       }
     }
+    await Promise.all(tasks)
   }
 
   function enqueueLookup(workerId: string, item: PendingLookup) {

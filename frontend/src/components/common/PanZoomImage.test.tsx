@@ -60,4 +60,37 @@ describe('PanZoomImage', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Image preview is unavailable.')
     expect(screen.queryByRole('img')).toBeNull()
   })
+
+  it('parses SVG intrinsic size via XML DOMParser, preferring explicit CSS lengths and ignoring comments or hyphenated attrs', () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:svg-attrs')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    const first = render(() => (
+      <PanZoomImage
+        content={new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" stroke-width="4" data-viewBox="0 0 99 99" width="120" height="80" viewBox="0 0 640 360"/>')}
+        mimeType="image/svg+xml"
+        name="Explicit size"
+      />
+    ))
+    const img1 = screen.getByRole('img', { name: 'Explicit size' }) as HTMLImageElement
+    Object.defineProperty(img1, 'naturalWidth', { value: 0, configurable: true })
+    Object.defineProperty(img1, 'naturalHeight', { value: 0, configurable: true })
+    fireEvent.load(img1)
+    expect(img1).toHaveStyle({ width: '120px', height: '80px' })
+    first.unmount()
+
+    const second = render(() => (
+      <PanZoomImage
+        content={new TextEncoder().encode('<!-- <svg viewBox="0 0 1 1"> --><svg xmlns="http://www.w3.org/2000/svg" width="2in" height="72pt" data-label="a>b"/>')}
+        mimeType="image/svg+xml"
+        name="Physical units"
+      />
+    ))
+    const img2 = screen.getByRole('img', { name: 'Physical units' }) as HTMLImageElement
+    Object.defineProperty(img2, 'naturalWidth', { value: 0, configurable: true })
+    Object.defineProperty(img2, 'naturalHeight', { value: 0, configurable: true })
+    fireEvent.load(img2)
+    expect(img2).toHaveStyle({ width: '192px', height: '96px' })
+    second.unmount()
+  })
 })

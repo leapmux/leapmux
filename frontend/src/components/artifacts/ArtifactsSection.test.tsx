@@ -10,16 +10,16 @@ import {
   ListArtifactsResponseSchema,
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { clearArtifactCatalogCache } from './artifactCatalog'
+import * as clipboard from '~/lib/clipboard'
+import * as systemInfo from '~/lib/systemInfo'
 import { ArtifactsSection } from './ArtifactsSection'
 
 afterEach(() => {
-  clearArtifactCatalogCache()
   vi.restoreAllMocks()
 })
 
 describe('ArtifactsSection', () => {
-  it('lists artifacts, filters by kind/scope, opens on click, and hides with Undo toast', async () => {
+  it('lists artifacts, filters by kind/scope, opens, copies link, reveals origin, and hides with Undo toast', async () => {
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
       artifacts: [
         create(ArtifactSummarySchema, {
@@ -44,6 +44,9 @@ describe('ArtifactsSection', () => {
     const hideSpy = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema, {}))
     const unhideSpy = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema, {}))
     const notifSpy = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
+    const infoSpy = vi.spyOn(toast, 'showInfoToast').mockImplementation(() => {})
+    vi.spyOn(systemInfo, 'browserLinkOrigin').mockReturnValue('https://hub.example.test')
+    const copySpy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
     const onOpenArtifact = vi.fn()
     const onRevealOrigin = vi.fn()
 
@@ -62,15 +65,24 @@ describe('ArtifactsSection', () => {
     fireEvent.click(rowBtn)
     expect(onOpenArtifact).toHaveBeenCalledOnce()
 
-    // Row actions menu: Back to message + Hide.
+    // Row actions menu: Open, Back to message, Copy revision link, and Hide.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }))
+    expect(onOpenArtifact).toHaveBeenCalledTimes(2)
+
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Back to message' }))
     expect(onRevealOrigin).toHaveBeenCalledWith('worker-1', 'ag-1', 4n, 'm-1')
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy revision link' }))
+    await waitFor(() => expect(copySpy).toHaveBeenCalledOnce())
+    expect(infoSpy).toHaveBeenCalledWith('Revision link copied.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
     await waitFor(() => expect(hideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }, undefined))
-    expect(notifSpy).toHaveBeenCalledOnce()
+    await waitFor(() => expect(notifSpy).toHaveBeenCalledOnce())
 
     // Trigger Undo from the toast and verify UnhideArtifact fires.
     notifSpy.mock.calls[0]![0].destination!.open()
@@ -85,7 +97,7 @@ describe('ArtifactsSection', () => {
     })
   })
 
-  it('handles search, kind filter, cursor Load more, error recovery via ref handle, and archived read-only mode', async () => {
+  it('handles search, kind dropdown menu, cursor Load more, error Retry, empty workspace scope, and archived mode', async () => {
     const firstItem = create(ArtifactSummarySchema, {
       latest: {
         revision: {
@@ -132,37 +144,33 @@ describe('ArtifactsSection', () => {
         nextCursor: '',
       }))
 
-    let handle: { refresh: () => void } | undefined
     render(() => (
       <ArtifactsSection
         workerId="worker-1"
         workspaceId="ws-1"
+        workspaceAgentIds={['ag-1']}
         workspaceArchived
-        ref={(h) => { handle = h }}
       />
     ))
 
-    // Initial error renders status message; imperative refresh recovers.
+    // Initial error renders status message; Retry button recovers.
     await screen.findByText('Could not load artifacts.')
-    handle!.refresh()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await screen.findByRole('button', { name: /^First Diagram/u })
 
     // Archived workspace omits Hide from the row actions menu.
     fireEvent.click(screen.getByRole('button', { name: 'Actions for First Diagram' }))
     expect(screen.queryByRole('menuitem', { name: 'Hide' })).toBeNull()
 
-    // Cursor Load more appends the next page.
+    // Cursor Load more appends the next page without dropping page 1.
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
     await screen.findByRole('button', { name: /^Second Diagram/u })
+    expect(screen.getByRole('button', { name: /^First Diagram/u })).toBeVisible()
     expect(listSpy).toHaveBeenCalledWith('worker-1', expect.objectContaining({ cursor: 'cursor-2' }), expect.any(Object))
 
-    // Kind dropdown forwards the selected ArtifactKind and search forwards query.
-    const kindSelect = screen.getByRole('combobox', { name: 'Filter by kind' })
-    fireEvent.change(kindSelect, {
-      target: {
-        value: String(ArtifactKind.SVG),
-      },
-    })
+    // Kind dropdown menu (never native <select>) forwards ArtifactKind.SVG.
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by kind' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'SVG' }))
     await waitFor(() => {
       const last = listSpy.mock.calls.at(-1)?.[1]
       expect(last?.kinds).toEqual([ArtifactKind.SVG])
@@ -181,16 +189,36 @@ describe('ArtifactsSection', () => {
     await screen.findByText('No matching artifacts.')
 
     // Clearing filters with an empty list shows the default empty state.
-    fireEvent.change(kindSelect, {
-      target: {
-        value: String(ArtifactKind.UNSPECIFIED),
-      },
-    })
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by kind' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All kinds' }))
     fireEvent.input(searchBox, {
       target: {
         value: '',
       },
     })
     await screen.findByText('No artifacts yet.')
+  })
+
+  it('does not fall back to Worker-wide listing when Workspace scope has no agents or directories', async () => {
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [],
+      nextCursor: '',
+    }))
+
+    render(() => (
+      <ArtifactsSection
+        workerId="worker-1"
+        workspaceId="ws-empty"
+        workspaceAgentIds={[]}
+        workspaceWorkingDirs={[]}
+      />
+    ))
+
+    await screen.findByText('No artifacts yet.')
+    expect(listSpy).not.toHaveBeenCalled()
+
+    // Switching to All scope queries the Worker.
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
+    await waitFor(() => expect(listSpy).toHaveBeenCalledOnce())
   })
 })

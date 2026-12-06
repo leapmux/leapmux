@@ -144,11 +144,15 @@ export function ArtifactInline(props: {
     || props.publication.artifactKind === ArtifactKind.MARKDOWN
     || props.publication.artifactKind === ArtifactKind.PDF
   const subtitle = () => {
-    if (props.publication.artifactKind === ArtifactKind.BINARY
-      || (props.publication.artifactKind === ArtifactKind.PDF && !props.publication.summary)) {
-      const fileLabel = props.publication.fileName || props.publication.title
-      return `${fileLabel} · ${props.publication.mediaType} · ${formatBytes(props.publication.sourceSize)}`
+    const fileLabel = props.publication.fileName || props.publication.title
+    const meta = `${fileLabel} · ${props.publication.mediaType} · ${formatBytes(props.publication.sourceSize)}`
+    if (props.publication.artifactKind === ArtifactKind.BINARY) {
+      return props.publication.summary
+        ? `${props.publication.summary} · ${meta}`
+        : meta
     }
+    if (props.publication.artifactKind === ArtifactKind.PDF && !props.publication.summary)
+      return meta
     return props.publication.summary || undefined
   }
   const hasBody = () => body() !== undefined || reservedHeight() !== undefined

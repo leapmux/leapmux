@@ -138,6 +138,20 @@ describe('tabDisplayLabel', () => {
     it('returns "Terminal" for an unnamed terminal tab', () => {
       expect(tabDisplayLabel(terminal())).toBe('Terminal')
     })
+
+    it('returns "Artifacts" for an unnamed artifacts library tab', () => {
+      expect(tabDisplayLabel({
+        type: TabType.ARTIFACTS,
+        id: 'lib-1',
+        workspaceId: 'ws-1',
+      })).toBe('Artifacts')
+      expect(tabDisplayLabel({
+        type: TabType.ARTIFACTS,
+        id: 'lib-2',
+        workspaceId: 'ws-1',
+        title: 'Saved Artifacts',
+      })).toBe('Saved Artifacts')
+    })
   })
 })
 

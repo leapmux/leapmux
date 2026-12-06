@@ -28,15 +28,11 @@ import (
 
 const artifactKindPrefix = "ARTIFACT_KIND_"
 
-func artifactKindToken(kind leapmuxv1.ArtifactKind) string {
-	return strings.ToLower(strings.TrimPrefix(kind.String(), artifactKindPrefix))
-}
-
 func artifactKindTokens() []string {
 	values := leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED.Descriptor().Values()
 	names := make([]string, 0, values.Len()-1)
 	for i := 1; i < values.Len(); i++ {
-		names = append(names, artifactKindToken(leapmuxv1.ArtifactKind(values.Get(i).Number())))
+		names = append(names, artifact.KindToken(leapmuxv1.ArtifactKind(values.Get(i).Number())))
 	}
 	return names
 }
@@ -242,12 +238,7 @@ func resolveArtifactHead(
 	call func(ctx context.Context, method string, req, resp proto.Message) error,
 	artifactID string,
 	source *leapmuxv1.ArtifactSource,
-) (string, error) {
-	if source.GetMessageId() != "" || source.GetTabId() != "" {
-		// Message/tab revision history requires a known revision ID; fall back to
-		// library source when resolving the head without an explicit revision ID.
-		source = &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}}
-	}
+) (string, leapmuxv1.ArtifactKind, error) {
 	var resp leapmuxv1.ListArtifactRevisionsResponse
 	if err := call(ctx, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure, &leapmuxv1.ListArtifactRevisionsRequest{
 		Address: &leapmuxv1.ArtifactAddress{
@@ -256,12 +247,31 @@ func resolveArtifactHead(
 		},
 		Limit: 1,
 	}, &resp); err != nil {
-		return "", err
+		return "", leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
 	}
 	if len(resp.GetRevisions()) == 0 || resp.GetRevisions()[0].GetRevision().GetRef().GetRevisionId() == "" {
-		return "", connect.NewError(connect.CodeNotFound, "artifact has no revisions")
+		return "", leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, connect.NewError(connect.CodeNotFound, "artifact has no revisions")
 	}
-	return resp.GetRevisions()[0].GetRevision().GetRef().GetRevisionId(), nil
+	head := resp.GetRevisions()[0].GetRevision()
+	return head.GetRef().GetRevisionId(), head.GetKind(), nil
+}
+
+func withArtifactWorker(inv *cli.Invocation, fn func(ctx context.Context, worker workerCall) error) error {
+	sess, err := openSession(inv)
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+	workerID, err := sess.resolveWorkerTarget(workerTargetScope)
+	if err != nil {
+		return err
+	}
+	if err := withWorkerChannel(sess.ctx, sess.c, workerID, func(worker workerCall) error {
+		return fn(sess.ctx, worker)
+	}); err != nil {
+		return artifactHintError(inv, err, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED)
+	}
+	return sess.ctx.Err()
 }
 
 func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
@@ -332,14 +342,18 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 	}
 	ctx, cancel := rpcDeadline(inv.Context)
 	defer cancel()
+	hintKind := kind
 	if base != nil && base.GetRef().GetRevisionId() == "" {
-		headID, headErr := resolveArtifactHead(ctx, func(ctx context.Context, method string, req, resp proto.Message) error {
+		headID, headKind, headErr := resolveArtifactHead(ctx, func(ctx context.Context, method string, req, resp proto.Message) error {
 			return callInnerRPC(ctx, peer, "", method, req, resp)
 		}, base.GetRef().GetArtifactId(), base.GetSource())
 		if headErr != nil {
 			return nil, artifactHintError(inv, headErr, kind)
 		}
 		base.Ref.RevisionId = headID
+		if hintKind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED && headKind != leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
+			hintKind = headKind
+		}
 	}
 	var result leapmuxv1.ArtifactRevisionView
 	if err := callInnerRPC(ctx, peer, "", leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
@@ -347,7 +361,7 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 		MediaType: stringFlag(inv, "media-type"), Title: stringFlag(inv, "title"), Summary: stringFlag(inv, "summary"),
 		SourcePath: sourcePath,
 	}, &result); err != nil {
-		return nil, artifactHintError(inv, err, kind)
+		return nil, artifactHintError(inv, err, hintKind)
 	}
 	revision := result.GetRevision()
 	ref, origin := revision.GetRef(), result.GetOrigin()
@@ -356,7 +370,7 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 	}
 	receipt := artifactCLIReceipt{
 		ArtifactID: ref.ArtifactId, RevisionID: ref.RevisionId, Revision: revision.Ordinal,
-		Kind: artifactKindToken(revision.Kind), MediaType: revision.MediaType, SourceSize: revision.SourceSize,
+		Kind: artifact.KindToken(revision.Kind), MediaType: revision.MediaType, SourceSize: revision.SourceSize,
 	}
 	if origin != nil && origin.GetMessageId() != "" {
 		receipt.MessageID = origin.GetMessageId()
@@ -444,19 +458,10 @@ func runArtifactGet(inv *cli.Invocation) (any, error) {
 	if out == "" {
 		return nil, cli.Usagef("--output must be a path or -")
 	}
-	sess, err := openSession(inv)
-	if err != nil {
-		return nil, err
-	}
-	defer sess.Close()
-	workerID, err := sess.resolveWorkerTarget(workerTargetScope)
-	if err != nil {
-		return nil, err
-	}
 	var data []byte
-	err = withWorkerChannel(sess.ctx, sess.c, workerID, func(worker workerCall) error {
+	if err := withArtifactWorker(inv, func(ctx context.Context, worker workerCall) error {
 		if address.GetRef().GetRevisionId() == "" {
-			headID, headErr := resolveArtifactHead(sess.ctx, worker.Call, address.GetRef().GetArtifactId(), address.GetSource())
+			headID, _, headErr := resolveArtifactHead(ctx, worker.Call, address.GetRef().GetArtifactId(), address.GetSource())
 			if headErr != nil {
 				return headErr
 			}
@@ -465,15 +470,11 @@ func runArtifactGet(inv *cli.Invocation) (any, error) {
 		var readErr error
 		data, readErr = readArtifactTransfer(address, func(req *leapmuxv1.GetArtifactRequest) (*leapmuxv1.GetArtifactResponse, error) {
 			var response leapmuxv1.GetArtifactResponse
-			err := worker.Call(sess.ctx, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, req, &response)
+			err := worker.Call(ctx, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, req, &response)
 			return &response, err
 		})
 		return readErr
-	})
-	if err != nil {
-		return nil, artifactHintError(inv, err, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED)
-	}
-	if err := sess.ctx.Err(); err != nil {
+	}); err != nil {
 		return nil, err
 	}
 	if out != "-" {
@@ -618,21 +619,11 @@ func runArtifactList(inv *cli.Invocation) (any, error) {
 		Cursor:        stringFlag(inv, "cursor"),
 		IncludeHidden: includeHidden,
 	}
-	sess, err := openSession(inv)
-	if err != nil {
-		return nil, err
-	}
-	defer sess.Close()
-	workerID, err := sess.resolveWorkerTarget(workerTargetScope)
-	if err != nil {
-		return nil, err
-	}
 	var resp leapmuxv1.ListArtifactsResponse
-	err = withWorkerChannel(sess.ctx, sess.c, workerID, func(worker workerCall) error {
-		return worker.Call(sess.ctx, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, req, &resp)
-	})
-	if err != nil {
-		return nil, artifactHintError(inv, err, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED)
+	if err := withArtifactWorker(inv, func(ctx context.Context, worker workerCall) error {
+		return worker.Call(ctx, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, req, &resp)
+	}); err != nil {
+		return nil, err
 	}
 	out := artifactCLIListResult{
 		Artifacts:  make([]artifactCLIListEntry, 0, len(resp.GetArtifacts())),
@@ -645,7 +636,7 @@ func runArtifactList(inv *cli.Invocation) (any, error) {
 			RevisionID:    rev.GetRef().GetRevisionId(),
 			Revision:      rev.GetOrdinal(),
 			RevisionCount: item.GetRevisionCount(),
-			Kind:          artifactKindToken(rev.GetKind()),
+			Kind:          artifact.KindToken(rev.GetKind()),
 			Title:         rev.GetTitle(),
 			Summary:       rev.GetSummary(),
 			SourceSize:    rev.GetSourceSize(),
@@ -695,27 +686,17 @@ func runArtifactHide(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("specify an artifact ID")
 	}
 	undo, _ := inv.Command.Flags().GetBool("undo")
-	sess, err := openSession(inv)
-	if err != nil {
-		return nil, err
-	}
-	defer sess.Close()
-	workerID, err := sess.resolveWorkerTarget(workerTargetScope)
-	if err != nil {
-		return nil, err
-	}
-	err = withWorkerChannel(sess.ctx, sess.c, workerID, func(worker workerCall) error {
+	if err := withArtifactWorker(inv, func(ctx context.Context, worker workerCall) error {
 		if undo {
 			var resp leapmuxv1.UnhideArtifactResponse
-			return worker.Call(sess.ctx, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
+			return worker.Call(ctx, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
 				&leapmuxv1.UnhideArtifactRequest{ArtifactId: artifactID}, &resp)
 		}
 		var resp leapmuxv1.HideArtifactResponse
-		return worker.Call(sess.ctx, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
+		return worker.Call(ctx, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
 			&leapmuxv1.HideArtifactRequest{ArtifactId: artifactID}, &resp)
-	})
-	if err != nil {
-		return nil, artifactHintError(inv, err, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED)
+	}); err != nil {
+		return nil, err
 	}
 	return artifactCLIHideResult{ArtifactID: artifactID, Hidden: !undo}, nil
 }

@@ -1,10 +1,11 @@
 import type { ArtifactCellValue } from './ArtifactTable'
 import type { ChartResult, ChartShape } from '~/components/chat/model/chartResult'
-import type { ArtifactReport, ArtifactReportBlock, ArtifactReportRow, ArtifactReportTable, ArtifactTableChart } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import type { ArtifactReport, ArtifactReportBlock, ArtifactReportFilter, ArtifactReportRow, ArtifactReportTable, ArtifactTableChart } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
 import { chartHasData } from '~/components/chat/model/chartResult'
 import { ArtifactChartShape } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { artifactCellValue } from './ArtifactTable'
+import { artifactViewKey } from './artifactViewState'
 
 export function filterCellKey(value: ArtifactCellValue): string {
   return JSON.stringify([
@@ -60,6 +61,29 @@ export function filterOptions(table: ArtifactReportTable, columnId: string): { i
       : Array.from(spaces, space => `\\u${space.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''))
     return { id, label: `Text ${quoted}` }
   })
+}
+
+export function filterReportTableRows(
+  filters: readonly ArtifactReportFilter[],
+  table: ArtifactReportTable,
+  activeFilters: Readonly<Record<string, string | undefined>> | undefined,
+): readonly ArtifactReportRow[] {
+  if (!activeFilters)
+    return table.rows
+  const matched = filters
+    .filter(filter => filter.tableId === table.id)
+    .flatMap((filter) => {
+      const value = activeFilters[artifactViewKey(filter.id)]
+      if (value === undefined)
+        return []
+      const index = table.columns.findIndex(column => column.id === filter.columnId)
+      return [
+        { value, index },
+      ]
+    })
+  return matched.length === 0
+    ? table.rows
+    : table.rows.filter(row => matched.every(filter => filter.value === filterCellKey(artifactCellValue(row.cells[filter.index]))))
 }
 
 export function fixedReportChart(block: ArtifactReportBlock): ChartResult | undefined {

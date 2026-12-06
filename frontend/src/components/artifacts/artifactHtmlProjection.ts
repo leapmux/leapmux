@@ -6,6 +6,7 @@ import { classifyArtifactHtmlHref, HTML_PREVIEW_LIMITS, isAnimationKeyword, isSv
 import { base64ToUint8Array } from '~/lib/base64'
 import { sniffImageDimensionsFromBytes } from '~/lib/imageDimensions'
 import { LOCAL_LINK_ATTRIBUTE, tooltipPathForLocalLink } from '~/lib/localLinks'
+import { composedContains, getSelectionComposedRanges, isShadowRoot } from '~/lib/shadowDomSelection'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { activateUntrustedLink, classifyUntrustedLink, linkLabelFromText } from '~/lib/untrustedLinks'
 
@@ -30,11 +31,25 @@ const denyExternalLink: UntrustedLinkConfirm = async () => false
 
 function hasSelectionInSurface(surface: HTMLElement): boolean {
   const selection = globalThis.getSelection?.()
-  if (!selection || selection.isCollapsed)
+  if (!selection)
+    return false
+  // `surface` lives inside an open ShadowRoot; resolve composed ranges so
+  // drag-selection inside the shadow tree suppresses trailing link clicks.
+  const root = surface.getRootNode()
+  const shadowRoots = isShadowRoot(root)
+    ? [root]
+    : []
+  const composed = getSelectionComposedRanges(selection, shadowRoots)
+  if (composed !== null) {
+    return composed.some(range => !range.collapsed
+      && (composedContains(surface, range.startContainer) || composedContains(surface, range.endContainer)))
+  }
+  if (selection.isCollapsed)
     return false
   const anchor = selection.anchorNode
   const focus = selection.focusNode
-  return (anchor !== null && surface.contains(anchor)) || (focus !== null && surface.contains(focus))
+  return (anchor !== null && composedContains(surface, anchor))
+    || (focus !== null && composedContains(surface, focus))
 }
 
 function readLocalRaster(source: string): { blob: Blob, pixels: number } | undefined {

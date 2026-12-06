@@ -157,4 +157,40 @@ describe('ArtifactOccurrence', () => {
     expect(within(header).getByRole('button', { name: 'Add as version…' })).toBeVisible()
     expect(screen.getAllByRole('button', { name: 'Turn into artifact' })).toHaveLength(1)
   })
+
+  it('hides save and promotion actions when the workspace is archived', () => {
+    render(() => (
+      <ArtifactOccurrence
+        candidate={{
+          kind: 'table',
+          startByte: 0,
+          endByte: 20,
+          source: '| A |\n| --- |\n| 1 |',
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'ws-archived',
+          workspaceArchived: true,
+          messageId: 'msg-archived',
+          messageSeq: 4n,
+          lookup: () => undefined,
+          canSave: () => true,
+          save: vi.fn(),
+          open: vi.fn(),
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+        }}
+      >
+        <table>
+          <tbody>
+            <tr><td>1</td></tr>
+          </tbody>
+        </table>
+      </ArtifactOccurrence>
+    ))
+
+    expect(screen.queryByRole('button', { name: 'Turn into artifact' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add as version…' })).toBeNull()
+  })
 })

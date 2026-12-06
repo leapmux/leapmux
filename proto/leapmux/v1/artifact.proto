@@ -198,6 +198,7 @@ message MessageArtifactEntry {
 }
 message ListMessageArtifactsResponse {
   repeated MessageArtifactEntry entries = 1;
+  bool truncated = 2;
 }
 message ArtifactSummary {
   ArtifactRevisionView latest = 1;

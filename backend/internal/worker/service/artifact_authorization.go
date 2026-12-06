@@ -29,13 +29,11 @@ func (svc *Service) authorizeArtifactViewerCreation(ctx context.Context, q *db.Q
 	if !canWriteArtifactViewer(caller) {
 		return errArtifactAccess
 	}
-	if err := svc.authorizeArtifactAddressFor(ctx, q, caller, address, artifactLaunch{}); err != nil {
+	if err := svc.authorizeArtifactAddressWithOptions(ctx, q, caller, address, artifactLaunch{}, true, true); err != nil {
 		return err
 	}
-	if _, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), address.GetRef()); err != nil {
-		return err
-	}
-	return checkArtifactViewerWorkspace(ctx, q, caller.UserID.String(), address)
+	_, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), address.GetRef())
+	return err
 }
 
 func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner string, address *leapmuxv1.ArtifactAddress) error {
@@ -52,10 +50,7 @@ func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner stri
 		}
 		payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: path.TabId})
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return errArtifactNotFound
-			}
-			return err
+			return artifactNotFoundOrErr(err)
 		}
 		if payload.WorkspaceArchived {
 			return errArtifactAccess
@@ -69,25 +64,23 @@ func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner stri
 			OwnerUserID: owner, ArtifactID: address.GetRef().GetArtifactId(), MessageID: path.MessageId,
 		})
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return errArtifactNotFound
-			}
-			return err
+			return artifactNotFoundOrErr(err)
 		}
-		agent, err := q.GetAgentByID(ctx, row.AgentID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return errArtifactNotFound
-			}
-			return err
-		}
-		if agent.WorkspaceArchived {
-			return errArtifactAccess
-		}
-		return nil
+		return checkArtifactMessageWorkspaceNotArchived(ctx, q, row.AgentID)
 	default:
 		return errArtifactAccess
 	}
+}
+
+func checkArtifactMessageWorkspaceNotArchived(ctx context.Context, q *db.Queries, agentID string) error {
+	agent, err := q.GetAgentByID(ctx, agentID)
+	if err != nil {
+		return artifactNotFoundOrErr(err)
+	}
+	if agent.WorkspaceArchived {
+		return errArtifactAccess
+	}
+	return nil
 }
 
 type artifactLaunch struct {
@@ -191,50 +184,6 @@ func verifyArtifactFamilyNotArchived(ctx context.Context, q *db.Queries, family 
 	return nil
 }
 
-// authorizeArtifactAddress checks the message, saved tab, or library source
-// that supplies access to the requested revision.
-func (svc *Service) authorizeArtifactAddress(
-	ctx context.Context,
-	q *db.Queries,
-	caller channel.Caller,
-	address *leapmuxv1.ArtifactAddress,
-) error {
-	return svc.authorizeArtifactAddressFor(ctx, q, caller, address, svc.artifactLaunch(caller))
-}
-
-// authorizeArtifactFamilyAccess authorizes family-level access for library
-// listings and revision history when no specific revision ID is given.
-func (svc *Service) authorizeArtifactFamilyAccess(
-	ctx context.Context,
-	q *db.Queries,
-	caller channel.Caller,
-	artifactID string,
-	launch artifactLaunch,
-) error {
-	direct, err := svc.authorizeArtifactCallerIdentity(caller, launch)
-	if err != nil {
-		return err
-	}
-	if artifactID == "" {
-		return errArtifactAccess
-	}
-	if !direct {
-		if err := verifyLocalArtifactCallerNotArchived(ctx, q, launch); err != nil {
-			return err
-		}
-	}
-	family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
-		OwnerUserID: caller.UserID.String(), ID: artifactID,
-	})
-	if err != nil {
-		return artifactNotFoundOrErr(err)
-	}
-	if !direct {
-		return verifyArtifactFamilyNotArchived(ctx, q, family)
-	}
-	return nil
-}
-
 // authorizeArtifactAddressFor enforces owner match and direct/local-launch
 // eligibility before touching storage, then verifies the source reference and
 // archive boundaries.
@@ -245,12 +194,30 @@ func (svc *Service) authorizeArtifactAddressFor(
 	address *leapmuxv1.ArtifactAddress,
 	launch artifactLaunch,
 ) error {
+	return svc.authorizeArtifactAddressWithOptions(ctx, q, caller, address, launch, true, false)
+}
+
+// authorizeArtifactAddressWithOptions authorizes an ArtifactAddress across
+// Library, MessageId, and TabId sources. When requireRevision is false,
+// ref.RevisionId may be empty (used by revision-less ListArtifactRevisions
+// head/history lookups). When requireUnarchivedSource is true, direct callers
+// must also reference a non-archived MessageId/TabId workspace (used when
+// creating viewer pins so authorization and archive checks run in one pass).
+func (svc *Service) authorizeArtifactAddressWithOptions(
+	ctx context.Context,
+	q *db.Queries,
+	caller channel.Caller,
+	address *leapmuxv1.ArtifactAddress,
+	launch artifactLaunch,
+	requireRevision bool,
+	requireUnarchivedSource bool,
+) error {
 	direct, err := svc.authorizeArtifactCallerIdentity(caller, launch)
 	if err != nil {
 		return err
 	}
 	ref, source := address.GetRef(), address.GetSource()
-	if ref.GetArtifactId() == "" || ref.GetRevisionId() == "" {
+	if ref.GetArtifactId() == "" || (requireRevision && ref.GetRevisionId() == "") {
 		return errArtifactAccess
 	}
 	if !direct {
@@ -284,6 +251,11 @@ func (svc *Service) authorizeArtifactAddressFor(
 		if err != nil {
 			return artifactNotFoundOrErr(err)
 		}
+		if requireUnarchivedSource {
+			if err := checkArtifactMessageWorkspaceNotArchived(ctx, q, row.AgentID); err != nil {
+				return err
+			}
+		}
 		if !direct {
 			if agentRow, err := q.GetAgentID(ctx, row.AgentID); err == nil && agentRow.WorkspaceArchived {
 				return errArtifactAccess
@@ -309,7 +281,7 @@ func (svc *Service) authorizeArtifactAddressFor(
 		if err != nil {
 			return artifactNotFoundOrErr(err)
 		}
-		if !direct {
+		if requireUnarchivedSource || !direct {
 			payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: path.TabId})
 			if err != nil {
 				return artifactNotFoundOrErr(err)
@@ -317,6 +289,8 @@ func (svc *Service) authorizeArtifactAddressFor(
 			if payload.WorkspaceArchived {
 				return errArtifactAccess
 			}
+		}
+		if !direct {
 			family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
 				OwnerUserID: owner, ID: ref.ArtifactId,
 			})
@@ -334,13 +308,6 @@ func (svc *Service) authorizeArtifactAddressFor(
 func artifactNotFoundOrErr(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return errArtifactNotFound
-	}
-	return err
-}
-
-func artifactSourceAccessError(err error) error {
-	if errors.Is(err, sql.ErrNoRows) {
-		return errArtifactAccess
 	}
 	return err
 }

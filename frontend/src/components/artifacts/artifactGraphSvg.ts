@@ -1,4 +1,5 @@
 import type { ArtifactGraphEdge, ArtifactReportGraph } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { escapeHtml } from '~/lib/escapeHtml'
 
 export const GRAPH_NODE_WIDTH = 128
 export const GRAPH_NODE_HEIGHT = 42
@@ -116,15 +117,6 @@ export function computeArtifactGraphLayout(graph: ArtifactReportGraph): Artifact
   }
 }
 
-function escapeXml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('\'', '&#39;')
-}
-
 /**
  * Pure standalone SVG string builder sharing the exact geometry of
  * `ArtifactGraph`, for portable HTML export.
@@ -137,9 +129,9 @@ export function renderArtifactGraphSvgMarkup(
   const step = opts.activeStepIndex !== undefined
     ? graph.steps[opts.activeStepIndex]
     : undefined
-  const markerId = escapeXml(opts.markerId)
+  const markerId = escapeHtml(opts.markerId)
   const parts: string[] = [
-    `<svg class="export-graph-svg" role="img" aria-label="${escapeXml(opts.title)}" viewBox="${layout.viewBox}">`,
+    `<svg class="export-graph-svg" role="img" aria-label="${escapeHtml(opts.title)}" viewBox="${layout.viewBox}">`,
     `<defs><marker id="${markerId}" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="var(--muted-foreground)"/></marker></defs>`,
   ]
 
@@ -158,7 +150,7 @@ export function renderArtifactGraphSvgMarkup(
     const fill = highlighted ? 'var(--accent)' : 'var(--background)'
     parts.push(
       `<g><rect x="${xy.x - GRAPH_NODE_WIDTH / 2}" y="${xy.y - GRAPH_NODE_HEIGHT / 2}" width="${GRAPH_NODE_WIDTH}" height="${GRAPH_NODE_HEIGHT}" rx="4" fill="${fill}" stroke="var(--border)"/>`
-      + `<text x="${xy.x}" y="${xy.y}" dominant-baseline="middle" text-anchor="middle" fill="currentColor" font-size="12">${escapeXml(truncateGraphLabel(node.label))}</text></g>`,
+      + `<text x="${xy.x}" y="${xy.y}" dominant-baseline="middle" text-anchor="middle" fill="currentColor" font-size="12">${escapeHtml(truncateGraphLabel(node.label))}</text></g>`,
     )
   }
 

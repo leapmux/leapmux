@@ -102,7 +102,9 @@ vi.mock('~/api/workerRpc', () => ({
       const [workerId, request] = args as [string, import('~/generated/proto/leapmux/v1/worker_private_pb').RegisterTabPayloadRequest]
       const type = request.payload?.kind.case === 'file'
         ? TabType.FILE
-        : TabType.IMAGE
+        : request.payload?.kind.case === 'artifactLibrary'
+          ? TabType.ARTIFACTS
+          : TabType.IMAGE
       return {
         ...result,
         publication: activePublisher.publishCreation(type, workerId, request.creation),
@@ -3827,7 +3829,6 @@ describe('useTabOperations tab-rename state', () => {
     })
   })
 })
-
 describe('useTabOperations handleFileOpen navigation targets', () => {
   afterEach(() => {
     mockRegisterTabPayload.mockReset()
@@ -3975,6 +3976,57 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
       finally {
         dispose()
       }
+    })
+  })
+})
+
+describe('useTabOperations artifacts library tab', () => {
+  it('opens an Artifacts Library tab once, deduplicates repeat opens, and closes it via workerTab.closeTab without git inspection', async () => {
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        void (async () => {
+          try {
+            const { ops, view } = setup()
+            mockRegisterTabPayload.mockClear()
+            mockCloseTab.mockClear()
+            mockInspectLastTabClose.mockClear()
+
+            await ops.handleOpenArtifactsLibrary('w-1', {
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+            }, '/repo')
+            await settle()
+
+            const tabs = view.forWorkspace('ws-test').filter(t => t.type === TabType.ARTIFACTS)
+            expect(tabs).toHaveLength(1)
+            expect(mockRegisterTabPayload).toHaveBeenCalledOnce()
+
+            // Repeat open for the same workspace + worker focuses the existing tab instead of registering a second one.
+            await ops.handleOpenArtifactsLibrary('w-1', {
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+            }, '/repo')
+            await settle()
+            expect(view.forWorkspace('ws-test').filter(t => t.type === TabType.ARTIFACTS)).toHaveLength(1)
+            expect(mockRegisterTabPayload).toHaveBeenCalledOnce()
+
+            // Closing the Artifacts Library tab routes directly to workerTab.closeTab without inspectLastTabClose.
+            await ops.handleTabClose(tabs[0]!)
+            await settle()
+            expect(mockInspectLastTabClose).not.toHaveBeenCalled()
+            expect(mockCloseTab).toHaveBeenCalledWith('w-1', expect.objectContaining({
+              tab: expect.objectContaining({ tabType: TabType.ARTIFACTS, tabId: tabs[0]!.id }),
+            }))
+            resolve()
+          }
+          catch (err) {
+            reject(err)
+          }
+          finally {
+            dispose()
+          }
+        })()
+      })
     })
   })
 })

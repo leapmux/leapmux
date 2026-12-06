@@ -1,10 +1,10 @@
-import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { create, toBinary } from '@bufbuild/protobuf'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { MarkdownSegmentList } from '~/components/chat/MarkdownSegmentList'
-import { ArtifactAddressSchema, ArtifactKind, DiscoveredArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation, DiscoveredArtifactRevisionSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { ArtifactDelimited, ArtifactDelimitedTable } from './ArtifactDelimited'
 
@@ -94,6 +94,84 @@ describe('ArtifactDelimited', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('The table preview is unavailable.')
     expect(screen.getByText('Job,Seconds')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+  })
+
+  it('holds an async remote table swap while a DOM text selection is active and applies it once released', async () => {
+    let resolveRemote!: (response: ReturnType<typeof create<typeof GetArtifactResponseSchema>>) => void
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(() => new Promise((resolve) => {
+      resolveRemote = resolve
+    }))
+    const [held, setHeld] = createSignal(true)
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'held-csv', revisionId: 'rev-held' },
+      source: {
+        reference: { case: 'messageId', value: 'reply-held' },
+      },
+    })
+    render(() => (
+      <ArtifactDelimited
+        workerId="worker"
+        address={address}
+        visible
+        displayHeld={held()}
+        fallback={<pre data-testid="held-fallback">Job,Seconds</pre>}
+      />
+    ))
+
+    const fallback = screen.getByTestId('held-fallback')
+    const textNode = fallback.firstChild!
+    const range = document.createRange()
+    range.setStart(textNode, 0)
+    range.setEnd(textNode, 3)
+    const selection = globalThis.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+
+    const remoteTable = create(ArtifactReportTableSchema, {
+      id: 'remote',
+      columns: [
+        { id: 'job', label: 'Job' },
+      ],
+      rows: [
+        {
+          id: 'row-1',
+          cells: [
+            {
+              value: { case: 'text', value: 'Package' },
+            },
+          ],
+        },
+      ],
+    })
+    const bytes = toBinary(ArtifactReportTableSchema, remoteTable)
+    resolveRemote(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: 'held-csv', revisionId: 'rev-held' },
+          title: 'CSV table',
+          kind: ArtifactKind.CSV,
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: {
+          reference: { case: 'messageId', value: 'reply-held' },
+        },
+      },
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.DELIMITED_TABLE,
+    }))
+
+    await Promise.resolve()
+    await Promise.resolve()
+    // Fallback and active DOM Range remain intact while displayHeld is true.
+    expect(screen.getByTestId('held-fallback')).toBe(fallback)
+    expect(selection.toString()).toBe('Job')
+    expect(screen.queryByRole('cell', { name: 'Package' })).toBeNull()
+
+    selection.removeAllRanges()
+    setHeld(false)
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'Package' })).toBeVisible())
   })
 })
 

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CaptchaProvider, SoloAccess } from '~/generated/proto/leapmux/v1/system_pb'
-import { browserLinkOrigin, captchaProviderNeedsSecureContext, getAltchaAlgorithm, getBackendBuildInfo, getCaptchaProvider, getCaptchaSiteKey, getHubHttpUrl, isAutoAuthenticated, isCaptchaEnabled, isCaptchaUnsolvableHere, isPasswordSetupGate, isSignupEnabled, isSoloMode, isSystemInfoLoaded, loadSystemInfo, passkeyBlocker, passkeysUsableHere, refreshSnapshot, soloPasswordSet, systemInfoLoadFailure } from './systemInfo'
+import { browserLinkOrigin, captchaProviderNeedsSecureContext, getAltchaAlgorithm, getBackendBuildInfo, getCaptchaProvider, getCaptchaSiteKey, isAutoAuthenticated, isCaptchaEnabled, isCaptchaUnsolvableHere, isPasswordSetupGate, isSignupEnabled, isSoloMode, isSystemInfoLoaded, loadSystemInfo, passkeyBlocker, passkeysUsableHere, refreshSnapshot, soloPasswordSet, systemInfoLoadFailure } from './systemInfo'
 
 const mockGetSystemInfo = vi.fn()
 // Remote-Hub mode is what makes the passkey ceremonies run in the system
@@ -615,12 +615,10 @@ describe('browserLinkOrigin', () => {
 
     mockGetSystemInfo.mockResolvedValue(systemInfoResponse({ httpUrl: '' }))
     await loadSystemInfo(true)
-    expect(getHubHttpUrl()).toBe('')
     expect(browserLinkOrigin()).toBeUndefined()
 
     mockGetSystemInfo.mockResolvedValue(systemInfoResponse({ httpUrl: 'http://127.0.0.1:4327' }))
     await loadSystemInfo(true)
-    expect(getHubHttpUrl()).toBe('http://127.0.0.1:4327')
     expect(browserLinkOrigin()).toBe('http://127.0.0.1:4327')
 
     mockGetSystemInfo.mockResolvedValue(systemInfoResponse({ httpUrl: 'unix:///tmp/leapmux.sock' }))

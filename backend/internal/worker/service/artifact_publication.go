@@ -81,10 +81,6 @@ func artifactPublicationDigest(
 	return h.Sum(nil), nil
 }
 
-func artifactKindToken(kind leapmuxv1.ArtifactKind) string {
-	return strings.ToLower(strings.TrimPrefix(kind.String(), "ARTIFACT_KIND_"))
-}
-
 func validateArtifactRequestID(requestID string) error {
 	if len(requestID) == 0 || utf8.RuneCountInString(requestID) > 80 || strings.ContainsRune(requestID, 0) {
 		return artifactInvalid("publication requires a request ID of at most 80 characters")
@@ -96,11 +92,7 @@ func (svc *Service) canonicalizeOptionalArtifactPath(raw string) (string, error)
 	if raw == "" {
 		return "", nil
 	}
-	sanitized, err := validate.SanitizePath(raw, svc.HomeDir)
-	if err != nil {
-		return "", artifactInvalid("artifact path must be a valid absolute path")
-	}
-	return pathutil.CanonicalizeAbsent(sanitized), nil
+	return svc.canonicalizeArtifactPath(raw, "artifact path must be a valid absolute path")
 }
 
 func (svc *Service) readArtifactSourceFile(rawPath string) ([]byte, string, error) {
@@ -172,19 +164,114 @@ func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.
 	return svc.publishAgentArtifact(ctx, caller, req, launch)
 }
 
-func (svc *Service) publishAgentArtifact(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, launch artifactLaunch) (*leapmuxv1.ArtifactRevisionView, error) {
+func (svc *Service) canonicalizePublicationPaths(rawSourcePath, rawWorkingDir string) (string, string, error) {
+	canonicalSourcePath, err := svc.canonicalizeOptionalArtifactPath(rawSourcePath)
+	if err != nil {
+		return "", "", err
+	}
+	canonicalWorkingDir, err := svc.canonicalizeOptionalArtifactPath(rawWorkingDir)
+	if err != nil {
+		return "", "", err
+	}
+	return canonicalSourcePath, canonicalWorkingDir, nil
+}
+
+func (svc *Service) validateInlinePublicationRequest(req *leapmuxv1.PublishArtifactRequest) (string, string, error) {
 	if err := validateArtifactRequestID(req.GetRequestId()); err != nil {
-		return nil, err
+		return "", "", err
 	}
 	// Local-control callers must supply source bytes inline; never read source_path from disk.
 	if len(req.GetSource()) == 0 || len(req.GetSource()) > contracts.MaxArtifactSourceBytes {
-		return nil, artifactInvalid("publication requires a request ID of at most 80 characters and source within the artifact size limit")
+		return "", "", artifactInvalid("publication requires a request ID of at most 80 characters and source within the artifact size limit")
 	}
-	canonicalSourcePath, err := svc.canonicalizeOptionalArtifactPath(req.GetSourcePath())
+	return svc.canonicalizePublicationPaths(req.GetSourcePath(), req.GetWorkingDir())
+}
+
+func (svc *Service) loadAuthorizedBaseRevision(
+	ctx context.Context,
+	q *db.Queries,
+	caller channel.Caller,
+	kind leapmuxv1.ArtifactKind,
+	base *leapmuxv1.ArtifactAddress,
+	launch artifactLaunch,
+) (db.GetArtifactRevisionMetadataRow, leapmuxv1.ArtifactKind, error) {
+	if err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, launch); err != nil {
+		return db.GetArtifactRevisionMetadataRow{}, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
+	}
+	row, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), base.GetRef())
 	if err != nil {
-		return nil, err
+		return db.GetArtifactRevisionMetadataRow{}, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
 	}
-	canonicalWorkingDir, err := svc.canonicalizeOptionalArtifactPath(req.GetWorkingDir())
+	if kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
+		kind = row.Kind
+	}
+	if kind != row.Kind {
+		return db.GetArtifactRevisionMetadataRow{}, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, artifactInvalid("a revision must preserve the artifact kind")
+	}
+	return row, kind, nil
+}
+
+func (svc *Service) loadVerifiedBaseHeadForCommit(
+	ctx context.Context,
+	q *db.Queries,
+	caller channel.Caller,
+	launch artifactLaunch,
+	prepared preparedArtifactPublication,
+) (db.GetArtifactRevisionMetadataRow, error) {
+	row, _, err := svc.loadAuthorizedBaseRevision(ctx, q, caller, prepared.kind, prepared.base, launch)
+	if err != nil {
+		return db.GetArtifactRevisionMetadataRow{}, err
+	}
+	head, err := q.GetArtifactHead(ctx, row.ArtifactFamily.ID)
+	if err != nil {
+		return db.GetArtifactRevisionMetadataRow{}, err
+	}
+	if head.ID != row.ArtifactRevision.ID {
+		return db.GetArtifactRevisionMetadataRow{}, &artifactRequestError{code: codes.Aborted, message: "artifact base revision is no longer current"}
+	}
+	return row, nil
+}
+
+func writeArtifactSnapshotAndRevision(
+	ctx context.Context,
+	q *db.Queries,
+	prepared preparedArtifactPublication,
+	artifactID string,
+	now sqltime.SQLiteTime,
+) (db.ArtifactRevision, error) {
+	snapshotID := id.Generate()
+	if err := createArtifactSnapshot(ctx, q, snapshotID, prepared.kind, prepared.document, prepared.snapshot); err != nil {
+		return db.ArtifactRevision{}, err
+	}
+	return q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
+		ID: prepared.envelope.RevisionID, ArtifactID: artifactID, SnapshotID: snapshotID,
+		Title: prepared.envelope.Title, Summary: prepared.envelope.Summary, CreatedAt: now,
+	})
+}
+
+func recordArtifactPublicationReceiptAndLoad(
+	ctx context.Context,
+	q *db.Queries,
+	owner string,
+	prepared preparedArtifactPublication,
+	revisionID string,
+	agentID, messageID sql.NullString,
+) (db.GetArtifactRevisionMetadataRow, error) {
+	if err := q.CreateArtifactPublicationReceipt(ctx, db.CreateArtifactPublicationReceiptParams{
+		CallerScope:   prepared.callerScope,
+		RequestID:     prepared.requestID,
+		AgentID:       agentID,
+		RequestSha256: prepared.digest,
+		RevisionID:    revisionID,
+		MessageID:     messageID,
+	}); err != nil {
+		return db.GetArtifactRevisionMetadataRow{}, err
+	}
+	return q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: revisionID})
+}
+
+func (svc *Service) publishAgentArtifact(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, launch artifactLaunch) (*leapmuxv1.ArtifactRevisionView, error) {
+	canonicalSourcePath, canonicalWorkingDir, err := svc.validateInlinePublicationRequest(req)
 	if err != nil {
 		return nil, err
 	}
@@ -194,17 +281,10 @@ func (svc *Service) publishAgentArtifact(ctx context.Context, caller channel.Cal
 	if err != nil {
 		return nil, err
 	}
-	var receipt *leapmuxv1.ArtifactRevisionView
-	err = func() error {
-		svc.agentCleanups.mu.Lock()
-		defer svc.agentCleanups.mu.Unlock()
-		if svc.agentCleanups.artifactLaunchLocked(caller).agentID == "" {
-			return errArtifactAccess
-		}
-		var err error
-		receipt, err = loadArtifactPublication(ctx, svc.Queries, caller.UserID.String(), callerScope, req.GetRequestId(), digest)
-		return err
-	}()
+	if svc.artifactLaunch(caller).agentID == "" {
+		return nil, errArtifactAccess
+	}
+	receipt, err := loadArtifactPublication(ctx, svc.Queries, caller.UserID.String(), callerScope, req.GetRequestId(), digest)
 	if err != nil || receipt != nil {
 		return receipt, err
 	}
@@ -225,18 +305,7 @@ func (svc *Service) publishAgentArtifact(ctx context.Context, caller channel.Cal
 }
 
 func (svc *Service) publishTerminalArtifact(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, launch artifactLaunch) (*leapmuxv1.ArtifactRevisionView, error) {
-	if err := validateArtifactRequestID(req.GetRequestId()); err != nil {
-		return nil, err
-	}
-	// Local-control callers must supply source bytes inline; never read source_path from disk.
-	if len(req.GetSource()) == 0 || len(req.GetSource()) > contracts.MaxArtifactSourceBytes {
-		return nil, artifactInvalid("publication requires a request ID of at most 80 characters and source within the artifact size limit")
-	}
-	canonicalSourcePath, err := svc.canonicalizeOptionalArtifactPath(req.GetSourcePath())
-	if err != nil {
-		return nil, err
-	}
-	canonicalWorkingDir, err := svc.canonicalizeOptionalArtifactPath(req.GetWorkingDir())
+	canonicalSourcePath, canonicalWorkingDir, err := svc.validateInlinePublicationRequest(req)
 	if err != nil {
 		return nil, err
 	}
@@ -245,17 +314,10 @@ func (svc *Service) publishTerminalArtifact(ctx context.Context, caller channel.
 	if err != nil {
 		return nil, err
 	}
-	var receipt *leapmuxv1.ArtifactRevisionView
-	err = func() error {
-		svc.terminalCleanups.mu.Lock()
-		defer svc.terminalCleanups.mu.Unlock()
-		if svc.terminalCleanups.artifactLaunchLocked(caller).terminalID == "" {
-			return errArtifactAccess
-		}
-		var err error
-		receipt, err = loadArtifactPublication(ctx, svc.Queries, caller.UserID.String(), callerScope, req.GetRequestId(), digest)
-		return err
-	}()
+	if svc.artifactLaunch(caller).terminalID == "" {
+		return nil, errArtifactAccess
+	}
+	receipt, err := loadArtifactPublication(ctx, svc.Queries, caller.UserID.String(), callerScope, req.GetRequestId(), digest)
 	if err != nil || receipt != nil {
 		return receipt, err
 	}
@@ -279,9 +341,11 @@ func (svc *Service) publishTerminalArtifact(ctx context.Context, caller channel.
 
 	var committed bool
 	result, err := func() (*leapmuxv1.ArtifactRevisionView, error) {
+		unlock := svc.terminalCleanups.lockTab(launch.terminalID)
+		defer unlock()
 		svc.terminalCleanups.mu.Lock()
-		defer svc.terminalCleanups.mu.Unlock()
 		currentLaunch := svc.terminalCleanups.artifactLaunchLocked(caller)
+		svc.terminalCleanups.mu.Unlock()
 		if currentLaunch.terminalID == "" || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
 			return nil, errArtifactAccess
 		}
@@ -332,9 +396,6 @@ func (svc *Service) publishDirectArtifact(ctx context.Context, caller channel.Ca
 		if err != nil {
 			return nil, err
 		}
-		if fileName == "" {
-			fileName = filepath.Base(canonicalSourcePath)
-		}
 	} else {
 		if len(source) == 0 || len(source) > contracts.MaxArtifactSourceBytes {
 			return nil, artifactInvalid("publication requires a request ID of at most 80 characters and source within the artifact size limit")
@@ -344,16 +405,31 @@ func (svc *Service) publishDirectArtifact(ctx context.Context, caller channel.Ca
 			return nil, err
 		}
 	}
+	if fileName == "" && canonicalSourcePath != "" {
+		fileName = filepath.Base(canonicalSourcePath)
+	}
 	canonicalWorkingDir, err := svc.canonicalizeOptionalArtifactPath(req.GetWorkingDir())
 	if err != nil {
 		return nil, err
 	}
 
-	kind, err = svc.resolvePublicationKind(ctx, caller, kind, req.GetBase(), artifactLaunch{}, canonicalSourcePath)
-	if err != nil {
-		return nil, err
-	}
 	owner := caller.UserID.String()
+	// Resolve the effective kind for digest computation before checking the
+	// idempotency receipt without requiring a still-open base TabId so an
+	// idempotent retry replays even if the original viewer tab was closed.
+	if kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
+		if base := req.GetBase(); base != nil {
+			if row, rowErr := loadArtifactRevisionMetadata(ctx, svc.Queries, owner, base.GetRef()); rowErr == nil {
+				kind = row.Kind
+			}
+		} else if canonicalSourcePath != "" {
+			if inferred, ok := artifact.InferKindFromPath(canonicalSourcePath); ok {
+				kind = inferred
+			} else {
+				kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY
+			}
+		}
+	}
 	callerScope := "user:" + owner
 	digest, err := artifactPublicationDigest(req, kind, fileName, canonicalSourcePath, canonicalWorkingDir, source)
 	if err != nil {
@@ -362,6 +438,12 @@ func (svc *Service) publishDirectArtifact(ctx context.Context, caller channel.Ca
 	receipt, err := loadArtifactPublication(ctx, svc.Queries, owner, callerScope, req.GetRequestId(), digest)
 	if err != nil || receipt != nil {
 		return receipt, err
+	}
+	if req.GetBase() != nil {
+		kind, err = svc.resolvePublicationKind(ctx, caller, kind, req.GetBase(), artifactLaunch{}, canonicalSourcePath)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	prepared, err := buildArtifactPublicationPayload(kind, source, req.GetMediaType(), fileName, req.GetTitle(), req.GetSummary(), canonicalSourcePath, canonicalWorkingDir, callerScope, req.GetRequestId(), digest, req.GetBase())
@@ -402,20 +484,8 @@ func (svc *Service) resolvePublicationKind(
 	canonicalSourcePath string,
 ) (leapmuxv1.ArtifactKind, error) {
 	if base != nil {
-		if err := svc.authorizeArtifactAddressFor(ctx, svc.Queries, caller, base, launch); err != nil {
-			return leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
-		}
-		row, err := loadArtifactRevisionMetadata(ctx, svc.Queries, caller.UserID.String(), base.GetRef())
-		if err != nil {
-			return leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
-		}
-		if kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
-			kind = row.Kind
-		}
-		if kind != row.Kind {
-			return leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, artifactInvalid("a revision must preserve the artifact kind")
-		}
-		return kind, nil
+		_, resolvedKind, err := svc.loadAuthorizedBaseRevision(ctx, svc.Queries, caller, kind, base, launch)
+		return resolvedKind, err
 	}
 	if kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED && canonicalSourcePath != "" {
 		if inferred, ok := artifact.InferKindFromPath(canonicalSourcePath); ok {
@@ -456,7 +526,7 @@ func buildArtifactPublicationPayload(
 	}
 	envelope := artifactPublicationPayload{
 		ArtifactID: id.Generate(), RevisionID: id.Generate(), Ordinal: 1,
-		Kind: artifactKindToken(kind), Title: title, Summary: summary, Inline: doc.Inline,
+		Kind: artifact.KindToken(kind), Title: title, Summary: summary, Inline: doc.Inline,
 		MediaType: doc.MediaType, FileName: doc.FileName, SourceSize: len(source),
 	}
 	return preparedArtifactPublication{
@@ -510,19 +580,11 @@ func (svc *Service) prepareAgentArtifactPublication(
 	artifactID := id.Generate()
 	ordinal := int64(1)
 	if base := req.GetBase(); base != nil {
-		if err := svc.authorizeArtifactAddress(ctx, svc.Queries, caller, base); err != nil {
-			return preparedArtifactPublication{}, err
-		}
-		row, err := loadArtifactRevisionMetadata(ctx, svc.Queries, caller.UserID.String(), base.GetRef())
+		row, resolvedKind, err := svc.loadAuthorizedBaseRevision(ctx, svc.Queries, caller, kind, base, svc.artifactLaunch(caller))
 		if err != nil {
 			return preparedArtifactPublication{}, err
 		}
-		if kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
-			kind = row.Kind
-		}
-		if kind != row.Kind {
-			return preparedArtifactPublication{}, artifactInvalid("a revision must preserve the artifact kind")
-		}
+		kind = resolvedKind
 		if row.ArtifactFamily.AuthorAgentID == agentRow.ID {
 			artifactID = row.ArtifactFamily.ID
 			ordinal = row.ArtifactRevision.Ordinal + 1
@@ -572,9 +634,11 @@ func (svc *Service) commitAgentArtifactPublication(ctx context.Context, caller c
 	result, err := func() (*leapmuxv1.ArtifactRevisionView, error) {
 		turn.activity.mu.Lock()
 		defer turn.activity.mu.Unlock()
+		unlock := svc.agentCleanups.lockTab(caller.SourceTabID)
+		defer unlock()
 		svc.agentCleanups.mu.Lock()
-		defer svc.agentCleanups.mu.Unlock()
 		launch := svc.agentCleanups.artifactLaunchLocked(caller)
+		svc.agentCleanups.mu.Unlock()
 		if launch.agentID == "" || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
 			return nil, errArtifactAccess
 		}
@@ -616,22 +680,9 @@ func (svc *Service) persistAgentArtifactPublication(ctx context.Context, q *db.Q
 	owner := caller.UserID.String()
 	derivedFrom := ""
 	if base := prepared.base; base != nil {
-		if err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, launch); err != nil {
-			return nil, err
-		}
-		row, err := loadArtifactRevisionMetadata(ctx, q, owner, base.GetRef())
+		row, err := svc.loadVerifiedBaseHeadForCommit(ctx, q, caller, launch, prepared)
 		if err != nil {
 			return nil, err
-		}
-		if prepared.kind != row.Kind {
-			return nil, artifactInvalid("a revision must preserve the artifact kind")
-		}
-		head, err := q.GetArtifactHead(ctx, row.ArtifactFamily.ID)
-		if err != nil {
-			return nil, err
-		}
-		if head.ID != row.ArtifactRevision.ID {
-			return nil, &artifactRequestError{code: codes.Aborted, message: "artifact base revision is no longer current"}
 		}
 		if row.ArtifactFamily.ID != envelope.ArtifactID {
 			derivedFrom = row.ArtifactRevision.ID
@@ -652,14 +703,7 @@ func (svc *Service) persistAgentArtifactPublication(ctx context.Context, q *db.Q
 			return nil, err
 		}
 	}
-	snapshotID := id.Generate()
-	if err := createArtifactSnapshot(ctx, q, snapshotID, prepared.kind, prepared.document, prepared.snapshot); err != nil {
-		return nil, err
-	}
-	revision, err := q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
-		ID: envelope.RevisionID, ArtifactID: envelope.ArtifactID, SnapshotID: snapshotID,
-		Title: envelope.Title, Summary: envelope.Summary, CreatedAt: now,
-	})
+	revision, err := writeArtifactSnapshotAndRevision(ctx, q, prepared, envelope.ArtifactID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -676,15 +720,11 @@ func (svc *Service) persistAgentArtifactPublication(ctx context.Context, q *db.Q
 	}); err != nil {
 		return nil, err
 	}
-	if err := q.CreateArtifactPublicationReceipt(ctx, db.CreateArtifactPublicationReceiptParams{
-		CallerScope: prepared.callerScope, RequestID: prepared.requestID,
-		AgentID:       sql.NullString{String: caller.SourceTabID, Valid: true},
-		RequestSha256: prepared.digest, RevisionID: revision.ID,
-		MessageID: sql.NullString{String: messageID, Valid: true},
-	}); err != nil {
-		return nil, err
-	}
-	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: revision.ID})
+	row, err := recordArtifactPublicationReceiptAndLoad(
+		ctx, q, owner, prepared, revision.ID,
+		sql.NullString{String: caller.SourceTabID, Valid: true},
+		sql.NullString{String: messageID, Valid: true},
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -705,22 +745,9 @@ func (svc *Service) persistNonAgentArtifactPublication(
 	derivedFrom := ""
 	appendExisting := false
 	if base := prepared.base; base != nil {
-		if err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, launch); err != nil {
-			return nil, err
-		}
-		row, err := loadArtifactRevisionMetadata(ctx, q, owner, base.GetRef())
+		row, err := svc.loadVerifiedBaseHeadForCommit(ctx, q, caller, launch, prepared)
 		if err != nil {
 			return nil, err
-		}
-		if prepared.kind != row.Kind {
-			return nil, artifactInvalid("a revision must preserve the artifact kind")
-		}
-		head, err := q.GetArtifactHead(ctx, row.ArtifactFamily.ID)
-		if err != nil {
-			return nil, err
-		}
-		if head.ID != row.ArtifactRevision.ID {
-			return nil, &artifactRequestError{code: codes.Aborted, message: "artifact base revision is no longer current"}
 		}
 		// Direct owners can revise any owned family in place; terminal callers
 		// revise in place only on families they authored and otherwise derive.
@@ -753,26 +780,14 @@ func (svc *Service) persistNonAgentArtifactPublication(
 			return nil, err
 		}
 	}
-	snapshotID := id.Generate()
-	if err := createArtifactSnapshot(ctx, q, snapshotID, prepared.kind, prepared.document, prepared.snapshot); err != nil {
-		return nil, err
-	}
-	revision, err := q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
-		ID: envelope.RevisionID, ArtifactID: envelope.ArtifactID, SnapshotID: snapshotID,
-		Title: envelope.Title, Summary: envelope.Summary, CreatedAt: now,
-	})
+	revision, err := writeArtifactSnapshotAndRevision(ctx, q, prepared, envelope.ArtifactID, now)
 	if err != nil {
 		return nil, err
 	}
-	if err := q.CreateArtifactPublicationReceipt(ctx, db.CreateArtifactPublicationReceiptParams{
-		CallerScope:   prepared.callerScope,
-		RequestID:     prepared.requestID,
-		RequestSha256: prepared.digest,
-		RevisionID:    revision.ID,
-	}); err != nil {
-		return nil, err
-	}
-	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: revision.ID})
+	row, err := recordArtifactPublicationReceiptAndLoad(
+		ctx, q, owner, prepared, revision.ID,
+		sql.NullString{}, sql.NullString{},
+	)
 	if err != nil {
 		return nil, err
 	}

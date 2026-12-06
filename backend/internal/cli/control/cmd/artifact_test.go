@@ -473,6 +473,46 @@ func TestArtifactCLIErgonomicPublishReviseGet(t *testing.T) {
 	assert.True(t, getReqs[0].GetAddress().GetSource().GetLibrary())
 }
 
+func TestArtifactCLIRevisePreservesHeadKindHintAndSourceFlag(t *testing.T) {
+	var mu sync.Mutex
+	var lastListReq *leapmuxv1.ListArtifactRevisionsRequest
+	dir := t.TempDir()
+	badReportPath := filepath.Join(dir, "bad.json")
+	require.NoError(t, os.WriteFile(badReportPath, []byte(`{"broken":true}`), 0o600))
+
+	startRPCIPC(t, &rpcHub{}, funcDispatcher(func(_ context.Context, _ channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
+		switch incoming.GetMethod() {
+		case leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure:
+			req := new(leapmuxv1.ListArtifactRevisionsRequest)
+			require.NoError(t, proto.Unmarshal(incoming.GetPayload(), req))
+			mu.Lock()
+			lastListReq = req
+			mu.Unlock()
+			writeProtoResponse(writer, &leapmuxv1.ListArtifactRevisionsResponse{
+				Revisions: []*leapmuxv1.ArtifactRevisionView{{
+					Revision: &leapmuxv1.ArtifactRevision{
+						Ref:  &leapmuxv1.ArtifactRef{ArtifactId: "rep-1", RevisionId: "rev-9"},
+						Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
+					},
+					Source: req.GetAddress().GetSource(),
+				}},
+			})
+		case leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure:
+			_ = writer.SendError(int32(connect.CodeInvalidArgument), "invalid report json")
+		default:
+			t.Fatalf("unexpected method %s", incoming.GetMethod())
+		}
+	}))
+
+	res := runControlText(t, "artifact", "revise", "rep-1", badReportPath, "--source-message", "msg-42")
+	assert.NotEqual(t, 0, res.Code)
+	assert.Contains(t, res.Stderr, "leapmux artifact report-schema")
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotNil(t, lastListReq)
+	assert.Equal(t, "msg-42", lastListReq.GetAddress().GetSource().GetMessageId())
+}
+
 func TestArtifactCLIListAndHide(t *testing.T) {
 	var mu sync.Mutex
 	var listReqs []*leapmuxv1.ListArtifactsRequest

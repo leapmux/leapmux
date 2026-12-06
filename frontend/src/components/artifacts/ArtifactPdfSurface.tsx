@@ -77,15 +77,22 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
   let activeRenderTask: RenderTask | null = null
   let renderGeneration = 0
 
+  const [activated, setActivated] = createSignal(false)
+
+  createEffect(() => {
+    if (props.visible)
+      setActivated(true)
+  })
+
   createEffect(() => {
     const bytes = props.bytes
-    const visible = props.visible
+    const active = activated()
     setPdfDoc(undefined)
     setPageNumber(1)
     setNumPages(0)
     setError('')
-    setLoading(visible)
-    if (!visible)
+    setLoading(active)
+    if (!active)
       return
 
     let disposed = false
@@ -191,6 +198,8 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       const baseViewport = page.getViewport({ scale: 1 })
       if (baseViewport.width > 0)
         setPageBaseWidth(baseViewport.width)
+      if (gen !== renderGeneration)
+        return
 
       const viewport = page.getViewport({ scale: currentScale })
       const dpr = Math.min(globalThis.devicePixelRatio || 1, 2)

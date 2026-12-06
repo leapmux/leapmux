@@ -108,7 +108,6 @@ export const systemInfoMock = {
   getCaptchaSiteKey: () => state().captchaSiteKey,
   getAltchaAlgorithm: () => state().altchaAlgorithm,
   getWorkerHubUrl: () => state().workerHubUrl,
-  getHubHttpUrl: () => state().httpUrl,
   browserLinkOrigin: () => state().httpUrl || window.location.origin,
   loadSystemInfo: mockLoadSystemInfo,
   refreshSnapshot: () => {

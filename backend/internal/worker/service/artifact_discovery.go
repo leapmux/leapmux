@@ -407,20 +407,9 @@ func (svc *Service) listMessageArtifacts(ctx context.Context, caller channel.Cal
 	if !isDirectArtifactCaller(caller) || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
 		return nil, errArtifactAccess
 	}
-	seen := make(map[string]struct{}, len(req.GetMessageIds()))
-	ids := make([]string, 0, len(req.GetMessageIds()))
-	for _, messageID := range req.GetMessageIds() {
-		if messageID == "" {
-			continue
-		}
-		if _, dup := seen[messageID]; dup {
-			continue
-		}
-		seen[messageID] = struct{}{}
-		ids = append(ids, messageID)
-		if len(ids) > maxListMessageArtifactsBatch {
-			return nil, artifactInvalid("too many message IDs in artifact lookup")
-		}
+	ids := deduplicateNonEmpty(req.GetMessageIds())
+	if len(ids) > maxListMessageArtifactsBatch {
+		return nil, artifactInvalid("too many message IDs in artifact lookup")
 	}
 	if len(ids) == 0 {
 		return &leapmuxv1.ListMessageArtifactsResponse{}, nil
@@ -467,7 +456,9 @@ func (svc *Service) listMessageArtifacts(ctx context.Context, caller channel.Cal
 			View:         artifactMessageView(meta, row.Message.AgentID, row.Message.ID, row.Message.Seq),
 		}
 		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(entry)))
-		if used+size > budget {
+		// Reserve 2 bytes for the `truncated = true` bool field when budget is hit.
+		if used+size+2 > budget {
+			response.Truncated = true
 			break
 		}
 		response.Entries = append(response.Entries, entry)

@@ -231,6 +231,16 @@ WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND r.id = sqlc.arg(revision_id)
 ORDER BY m.created_at ASC, CASE WHEN m.artifact_original_message_id = '' THEN 0 ELSE 1 END ASC, m.id ASC
 LIMIT 1;
 
+-- name: ListArtifactRevisionOrigins :many
+SELECT r.id AS revision_id, m.id AS message_id, m.agent_id, m.seq
+FROM artifact_message_refs AS ref
+JOIN messages AS m ON m.id = ref.message_id
+JOIN artifact_revisions AS r ON r.id = ref.revision_id
+JOIN artifact_families AS f ON f.id = r.artifact_id
+WHERE f.owner_user_id = sqlc.arg(owner_user_id)
+    AND r.id IN (sqlc.slice('revision_ids'))
+ORDER BY r.id ASC, m.created_at ASC, CASE WHEN m.artifact_original_message_id = '' THEN 0 ELSE 1 END ASC, m.id ASC;
+
 -- name: FindOwnArtifactRevisionOrigin :one
 SELECT m.id, m.agent_id, m.seq
 FROM artifact_message_refs AS ref

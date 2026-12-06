@@ -203,7 +203,7 @@ describe('ArtifactTabView', () => {
     })
     const [origin, setOrigin] = createSignal<string | undefined>(undefined)
     vi.spyOn(platformBridge, 'desktopHub').mockReturnValue({ kind: 'solo' })
-    vi.spyOn(systemInfo, 'browserLinkOrigin').mockImplementation(origin)
+    vi.spyOn(systemInfo, 'browserLinkOrigin').mockImplementation(() => origin())
     vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValue(new Error('Test Worker is unavailable'))
     render(() => (
       <ArtifactTabView
@@ -823,6 +823,56 @@ describe('ArtifactTabView', () => {
     saveSpy.mockRejectedValueOnce(new Error('disk full'))
     fireEvent.click(screen.getByRole('button', { name: 'Export as HTML' }))
     await waitFor(() => expect(warnSpy).toHaveBeenCalledWith('The HTML export failed. Try again.'))
-    expect(screen.getByRole('status')).toHaveTextContent('The HTML export failed. Try again.')
+    expect(screen.getByText('The HTML export failed. Try again.')).toBeVisible()
+  })
+
+  it('fetches PREVIEW instead of reusing raw SOURCE when exporting MERMAID from Source mode', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'flow', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const rawSource = new TextEncoder().encode('raw-source-wrapper')
+    const normalizedPreview = new TextEncoder().encode('graph LR\n  A --> B\n')
+    const getSpy = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_workerId, req) => {
+      const rep = req.representation ?? ArtifactRepresentation.PREVIEW
+      const bytes = rep === ArtifactRepresentation.PREVIEW
+        ? normalizedPreview
+        : rawSource
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: address.ref,
+            title: 'Flow',
+            kind: ArtifactKind.MERMAID,
+            ordinal: 1n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: address.source,
+        },
+        chunk: bytes,
+        totalSize: BigInt(bytes.length),
+        representation: rep,
+      })
+    })
+    const saveSpy = vi.spyOn(fileDownload, 'saveBytesFile').mockResolvedValue(null)
+
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        viewMode="source"
+        onRevision={vi.fn()}
+        backToMessage={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: 'Flow' })
+    fireEvent.click(screen.getByRole('button', { name: 'Export as HTML' }))
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledOnce())
+    expect(getSpy.mock.calls.some(([, req]) => req.representation === ArtifactRepresentation.PREVIEW)).toBe(true)
   })
 })

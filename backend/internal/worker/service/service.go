@@ -380,6 +380,11 @@ type Service struct {
 // cleanupRegistry holds id → cleanup callbacks under a single mutex.
 // Used twice on Service (agentCleanups, terminalCleanups) so the two
 // tab kinds keep distinct namespaces.
+type tabCleanupLock struct {
+	mutex sync.Mutex
+	users int
+}
+
 type cleanupRegistry struct {
 	mu sync.Mutex
 	m  map[string]controlIPCResource
@@ -398,6 +403,34 @@ type cleanupRegistry struct {
 	// only OPEN rows -- it no longer needs to re-tear-down closed rows on every
 	// pass just to cover this gap.
 	closedWhileClaimed map[string]struct{}
+	// locks serializes per-tab resource transitions (register/replace/close/retire)
+	// with per-tab artifact publication transactions without holding the
+	// worker-wide r.mu across SQLite I/O.
+	locks map[string]*tabCleanupLock
+}
+
+func (r *cleanupRegistry) lockTab(id string) func() {
+	r.mu.Lock()
+	if r.locks == nil {
+		r.locks = make(map[string]*tabCleanupLock)
+	}
+	entry := r.locks[id]
+	if entry == nil {
+		entry = &tabCleanupLock{}
+		r.locks[id] = entry
+	}
+	entry.users++
+	r.mu.Unlock()
+	entry.mutex.Lock()
+	return func() {
+		entry.mutex.Unlock()
+		r.mu.Lock()
+		entry.users--
+		if entry.users == 0 {
+			delete(r.locks, id)
+		}
+		r.mu.Unlock()
+	}
 }
 
 type controlIPCResource struct {
@@ -450,6 +483,7 @@ func (r *cleanupRegistry) register(id string, fn func()) (stored bool) {
 }
 
 func (r *cleanupRegistry) registerResource(id string, resource controlIPCResource) bool {
+	unlock := r.lockTab(id)
 	r.mu.Lock()
 	if _, closed := r.closedWhileClaimed[id]; closed {
 		// The tab was closed while this spawn was still starting. Retire the
@@ -457,6 +491,7 @@ func (r *cleanupRegistry) registerResource(id string, resource controlIPCResourc
 		delete(r.closedWhileClaimed, id)
 		delete(r.claimed, id)
 		r.mu.Unlock()
+		unlock()
 		if resource.cleanup != nil {
 			resource.cleanup()
 		}
@@ -468,6 +503,7 @@ func (r *cleanupRegistry) registerResource(id string, resource controlIPCResourc
 	}
 	r.m[id] = resource
 	r.mu.Unlock()
+	unlock()
 	return true
 }
 
@@ -487,6 +523,7 @@ func (r *cleanupRegistry) registerResource(id string, resource controlIPCResourc
 // A mark that was ALREADY there is left alone: that one records a real close,
 // and the caller's register must still honour it.
 func (r *cleanupRegistry) replace(id string) {
+	unlock := r.lockTab(id)
 	r.mu.Lock()
 	resource := r.m[id]
 	delete(r.m, id)
@@ -494,6 +531,7 @@ func (r *cleanupRegistry) replace(id string) {
 	// a spawn whose cleanup did not land yet, and this one subsumes it.
 	r.claimLocked(id)
 	r.mu.Unlock()
+	unlock()
 	if resource.cleanup != nil {
 		resource.cleanup()
 	}
@@ -554,6 +592,7 @@ func (r *cleanupRegistry) retireAll(wait *drain.Counter) {
 }
 
 func (r *cleanupRegistry) runAndMark(id string, markClosed bool) {
+	unlock := r.lockTab(id)
 	r.mu.Lock()
 	resource, ok := r.m[id]
 	delete(r.m, id)
@@ -568,6 +607,7 @@ func (r *cleanupRegistry) runAndMark(id string, markClosed bool) {
 		r.closedWhileClaimed[id] = struct{}{}
 	}
 	r.mu.Unlock()
+	unlock()
 	if ok && resource.cleanup != nil {
 		resource.cleanup()
 	}

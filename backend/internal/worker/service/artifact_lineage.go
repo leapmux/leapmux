@@ -99,7 +99,10 @@ func checkLinkCandidateEligibility(ctx context.Context, q *db.Queries, occurrenc
 			AgentID: occurrence.AgentID, ID: occurrence.ID,
 		})
 		if err != nil {
-			return artifactSourceAccessError(err)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errArtifactAccess
+			}
+			return err
 		}
 		if !bytes.Equal(fingerprint, storedArtifactFingerprint(message)) {
 			return errArtifactAccess

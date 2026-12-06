@@ -10,7 +10,8 @@ import {
   ListArtifactsResponseSchema,
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { clearArtifactCatalogCache } from './artifactCatalog'
+import * as clipboard from '~/lib/clipboard'
+import * as systemInfo from '~/lib/systemInfo'
 import { ArtifactsLibraryTabView } from './ArtifactsLibraryTabView'
 
 function summary(opts: {
@@ -22,6 +23,7 @@ function summary(opts: {
   createdAt?: string
   hidden?: boolean
   sourcePath?: string
+  originAgentId?: string
 }) {
   return create(ArtifactSummarySchema, {
     latest: {
@@ -36,6 +38,15 @@ function summary(opts: {
       source: {
         reference: { case: 'library', value: true },
       },
+      ...(opts.originAgentId
+        ? {
+            origin: {
+              agentId: opts.originAgentId,
+              messageId: `msg-${opts.id}`,
+              messageSeq: 7n,
+            },
+          }
+        : {}),
     },
     revisionCount: opts.ordinal ?? 1n,
     hidden: opts.hidden ?? false,
@@ -44,55 +55,61 @@ function summary(opts: {
 }
 
 afterEach(() => {
-  clearArtifactCatalogCache()
   vi.restoreAllMocks()
 })
 
 describe('ArtifactsLibraryTabView', () => {
-  it('loads, filters, sorts, multi-selects, batch-hides with Undo, and paginates', async () => {
+  it('loads, filters, sorts all 6 columns, multi-selects, batch-hides/restores with Undo, and handles row actions', async () => {
+    const alpha = summary({
+      id: 'a1',
+      title: 'Alpha Plan',
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 2n,
+      size: 500n,
+      createdAt: '2026-01-02T00:00:00Z',
+      sourcePath: '/repo/z-plan.md',
+      originAgentId: 'agent-1',
+    })
+    const betaHidden = summary({
+      id: 'a2',
+      title: 'Beta Diagram',
+      kind: ArtifactKind.SVG,
+      ordinal: 5n,
+      size: 1200n,
+      createdAt: '2026-01-01T00:00:00Z',
+      hidden: true,
+    })
+    const gamma = summary({
+      id: 'a3',
+      title: 'Gamma Spec',
+      kind: ArtifactKind.PDF,
+      ordinal: 1n,
+      size: 3000n,
+      createdAt: '2025-12-31T00:00:00Z',
+      sourcePath: '/repo/a-spec.pdf',
+    })
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
       .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
-        artifacts: [
-          summary({
-            id: 'a1',
-            title: 'Alpha Plan',
-            kind: ArtifactKind.MARKDOWN,
-            ordinal: 2n,
-            size: 500n,
-            createdAt: '2026-01-02T00:00:00Z',
-            sourcePath: '/repo/z-plan.md',
-          }),
-          summary({
-            id: 'a2',
-            title: 'Beta Diagram',
-            kind: ArtifactKind.SVG,
-            ordinal: 5n,
-            size: 1200n,
-            createdAt: '2026-01-01T00:00:00Z',
-          }),
-        ],
+        artifacts: [alpha, betaHidden],
         nextCursor: 'next-1',
       }))
       .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
-        artifacts: [
-          summary({
-            id: 'a3',
-            title: 'Gamma Spec',
-            kind: ArtifactKind.PDF,
-            ordinal: 1n,
-            size: 3000n,
-            createdAt: '2025-12-31T00:00:00Z',
-            sourcePath: '/repo/a-spec.pdf',
-          }),
-        ],
+        artifacts: [gamma],
         nextCursor: '',
       }))
-      .mockResolvedValue(create(ListArtifactsResponseSchema, { artifacts: [], nextCursor: '' }))
+      .mockResolvedValue(create(ListArtifactsResponseSchema, {
+        artifacts: [alpha, betaHidden, gamma],
+        nextCursor: '',
+      }))
 
     const hideSpy = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema, {}))
     const unhideSpy = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema, {}))
     const notifSpy = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
+    const infoSpy = vi.spyOn(toast, 'showInfoToast').mockImplementation(() => {})
+    vi.spyOn(systemInfo, 'browserLinkOrigin').mockReturnValue('https://hub.example.test')
+    const copySpy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
     const onOpenArtifact = vi.fn()
+    const onRevealOrigin = vi.fn()
 
     render(() => (
       <ArtifactsLibraryTabView
@@ -102,18 +119,21 @@ describe('ArtifactsLibraryTabView', () => {
         workspaceWorkingDirs={['/repo']}
         visible
         onOpenArtifact={onOpenArtifact}
+        onRevealOrigin={onRevealOrigin}
       />
     ))
 
     await screen.findByRole('button', { name: 'Alpha Plan' })
     expect(screen.getByRole('button', { name: 'Beta Diagram' })).toBeVisible()
+    expect(screen.getByText('Hidden')).toBeVisible()
 
-    // Pagination via Load more.
+    // Pagination via Load more retains page 1.
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
     await screen.findByRole('button', { name: 'Gamma Spec' })
+    expect(screen.getByRole('button', { name: 'Alpha Plan' })).toBeVisible()
     expect(listSpy).toHaveBeenCalledTimes(2)
 
-    // Sort across all 6 columns: Title, Kind, Version, Source, Updated, Size.
+    // Sort across all 6 columns (ascending & descending): Title, Kind, Version, Source, Size, Updated.
     fireEvent.click(screen.getByRole('button', { name: 'Title' }))
     let rows = screen.getAllByRole('row').slice(1)
     expect(rows[0]).toHaveTextContent('Alpha Plan')
@@ -140,7 +160,7 @@ describe('ArtifactsLibraryTabView', () => {
     expect(rows[0]).toHaveTextContent('Gamma Spec')
     fireEvent.click(screen.getByRole('button', { name: 'Source' }))
     rows = screen.getAllByRole('row').slice(1)
-    expect(rows[0]).toHaveTextContent('Alpha Plan')
+    expect(rows[0]).toHaveTextContent('Beta Diagram')
 
     fireEvent.click(screen.getByRole('button', { name: 'Size' }))
     rows = screen.getAllByRole('row').slice(1)
@@ -156,11 +176,18 @@ describe('ArtifactsLibraryTabView', () => {
     rows = screen.getAllByRole('row').slice(1)
     expect(rows[0]).toHaveTextContent('Gamma Spec')
 
-    // Open an artifact directly.
+    // Secondary row actions: Open, Back to message, Copy revision link, single-row Hide/Restore.
     fireEvent.click(screen.getByRole('button', { name: 'Alpha Plan' }))
     expect(onOpenArtifact).toHaveBeenCalledOnce()
 
-    // Plain click selects 1, Cmd/Ctrl-click adds a second, Clear resets, Shift-click selects range.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
+    expect(onRevealOrigin).toHaveBeenCalledWith('worker-1', 'agent-1', 7n, 'msg-a1')
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Copy revision link' })[0]!)
+    await waitFor(() => expect(copySpy).toHaveBeenCalledOnce())
+    expect(infoSpy).toHaveBeenCalledWith('Revision link copied.')
+
+    // Plain click selects 1, Cmd/Ctrl-click adds a second, Clear resets, Shift-click selects range (all 3 rows).
     fireEvent.click(rows[0]!)
     expect(screen.getByText('1 selected')).toBeVisible()
     fireEvent.click(rows[2]!, { metaKey: true })
@@ -171,16 +198,30 @@ describe('ArtifactsLibraryTabView', () => {
     fireEvent.click(rows[0]!)
     fireEvent.click(rows[2]!, { shiftKey: true })
     expect(screen.getByText('3 selected')).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Hide selected' }))
+    // Batch Restore selected for hidden Beta Diagram (a2) clears selection when done.
+    fireEvent.click(screen.getByRole('button', { name: 'Restore selected' }))
+    await waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a2' }, undefined))
+    await waitFor(() => expect(screen.queryByText('3 selected')).toBeNull())
 
-    await waitFor(() => expect(hideSpy).toHaveBeenCalledTimes(3))
-    expect(notifSpy).toHaveBeenCalledOnce()
+    // Re-select all 3 rows and batch Hide selected for non-hidden (a1, a3).
+    rows = screen.getAllByRole('row').slice(1)
+    fireEvent.click(rows[0]!)
+    fireEvent.click(rows[2]!, { shiftKey: true })
+    expect(screen.getByText('3 selected')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Hide selected' }))
+    await waitFor(() => expect(hideSpy).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(notifSpy).toHaveBeenCalledOnce())
 
     // Trigger Undo from the toast.
     notifSpy.mock.calls[0]![0].destination!.open()
     await waitFor(() => expect(unhideSpy).toHaveBeenCalledTimes(3))
 
-    // Search query and Kind filter forward exact ListArtifacts parameters.
+    // Refresh button triggers a fresh fetch.
+    const countBeforeRefresh = listSpy.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh artifacts' }))
+    await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThan(countBeforeRefresh))
+
+    // Search query and Kind dropdown menu forward exact ListArtifacts parameters.
     fireEvent.input(screen.getByRole('searchbox', { name: 'Search artifacts' }), {
       target: { value: 'Spec' },
     })
@@ -188,11 +229,9 @@ describe('ArtifactsLibraryTabView', () => {
       const lastCall = listSpy.mock.calls.at(-1)?.[1]
       expect(lastCall?.query).toBe('Spec')
     })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by kind' }), {
-      target: {
-        value: String(ArtifactKind.PDF),
-      },
-    })
+    listSpy.mockResolvedValueOnce(create(ListArtifactsResponseSchema, { artifacts: [], nextCursor: '' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by kind' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'PDF' }))
     await waitFor(() => {
       const lastCall = listSpy.mock.calls.at(-1)?.[1]
       expect(lastCall?.kinds).toEqual([ArtifactKind.PDF])
@@ -209,15 +248,23 @@ describe('ArtifactsLibraryTabView', () => {
     })
   })
 
-  it('shows error state, Retry recovery, and empty-library state when ListArtifacts returns empty', async () => {
+  it('shows error state, Retry recovery, empty-library state, and hides mutating controls when workspaceArchived', async () => {
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
       .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [
+          summary({ id: 'a-arch', title: 'Archived Doc', kind: ArtifactKind.MARKDOWN }),
+        ],
+        nextCursor: '',
+      }))
       .mockResolvedValueOnce(create(ListArtifactsResponseSchema, { artifacts: [], nextCursor: '' }))
 
     render(() => (
       <ArtifactsLibraryTabView
         workerId="worker-1"
         workspaceId="ws-1"
+        workspaceAgentIds={['ag-1']}
+        workspaceArchived
         visible
         onOpenArtifact={vi.fn()}
       />
@@ -225,7 +272,11 @@ describe('ArtifactsLibraryTabView', () => {
 
     await screen.findByRole('alert')
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2))
+    await screen.findByRole('button', { name: 'Archived Doc' })
+    expect(screen.queryByRole('button', { name: 'Hide Archived Doc' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh artifacts' }))
+    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(3))
     await screen.findByText(/No artifacts saved yet\./u)
   })
 })

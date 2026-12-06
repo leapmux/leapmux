@@ -1,5 +1,6 @@
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { arrayBufferToBase64, base64ToUint8Array } from '~/lib/base64'
 import {
@@ -8,6 +9,7 @@ import {
   sessionStorageRemove,
   sessionStorageSet,
 } from '~/lib/browserStorage'
+import { copyTextToClipboard } from '~/lib/clipboard'
 import { randomUUID } from '~/lib/idGenerator'
 
 export type ArtifactLink
@@ -199,4 +201,22 @@ export async function takeArtifactContinuation(
 
 export function clearArtifactContinuation(): void {
   sessionStorageRemove(KEY_ARTIFACT_CONTINUATION)
+}
+
+export async function copyArtifactRevisionLink(
+  link: ArtifactLink,
+  origin: string | undefined,
+  options?: { toast?: boolean },
+): Promise<boolean> {
+  if (!origin)
+    return false
+  const hash = artifactLinkHash(link)
+  const copied = await copyTextToClipboard(new URL(`/${hash}`, origin).href)
+  if (options?.toast !== false) {
+    if (copied)
+      showInfoToast('Revision link copied.')
+    else
+      showWarnToast('Could not copy the revision link.')
+  }
+  return copied
 }

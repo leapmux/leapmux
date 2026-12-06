@@ -120,6 +120,58 @@ func revisionMeta(row db.ArtifactRevision, kind leapmuxv1.ArtifactKind,
 	}
 }
 
+func batchArtifactOrigins(
+	ctx context.Context,
+	q *db.Queries,
+	owner string,
+	revisionIDs []string,
+	source *leapmuxv1.ArtifactSource,
+) (map[string]*leapmuxv1.ArtifactOrigin, error) {
+	if len(revisionIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListArtifactRevisionOrigins(ctx, db.ListArtifactRevisionOriginsParams{
+		OwnerUserID: owner,
+		RevisionIds: revisionIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	preferredMessageID := source.GetMessageId()
+	origins := make(map[string]*leapmuxv1.ArtifactOrigin, len(revisionIDs))
+	preferredMatched := make(map[string]struct{}, len(revisionIDs))
+	for _, row := range rows {
+		origin := &leapmuxv1.ArtifactOrigin{AgentId: row.AgentID, MessageId: row.MessageID, MessageSeq: row.Seq}
+		if preferredMessageID != "" && row.MessageID == preferredMessageID {
+			if _, ok := preferredMatched[row.RevisionID]; !ok {
+				origins[row.RevisionID] = origin
+				preferredMatched[row.RevisionID] = struct{}{}
+			}
+			continue
+		}
+		if _, exists := origins[row.RevisionID]; !exists {
+			origins[row.RevisionID] = origin
+		}
+	}
+	return origins, nil
+}
+
+func isASCIIString(s string) bool {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func matchesArtifactQuery(row db.ListArtifactFamiliesRow, queryLower string) bool {
+	return strings.Contains(strings.ToLower(row.ArtifactRevision.Title), queryLower) ||
+		strings.Contains(strings.ToLower(row.ArtifactRevision.Summary), queryLower) ||
+		strings.Contains(strings.ToLower(row.FileName), queryLower) ||
+		strings.Contains(strings.ToLower(row.ArtifactFamily.SourcePath), queryLower)
+}
+
 func findArtifactOrigin(ctx context.Context, q *db.Queries, owner string, ref *leapmuxv1.ArtifactRef, source *leapmuxv1.ArtifactSource) (*leapmuxv1.ArtifactOrigin, error) {
 	preferredMessageID := source.GetMessageId()
 	if preferredMessageID != "" {
@@ -278,14 +330,11 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	q := svc.Queries.WithTx(tx)
 	address := req.GetAddress()
 	ref, source := address.GetRef(), address.GetSource()
-	if source.GetLibrary() && ref.GetRevisionId() == "" {
-		if err := svc.authorizeArtifactFamilyAccess(ctx, q, caller, ref.GetArtifactId(), launch); err != nil {
-			return nil, err
-		}
-	} else {
-		if err := svc.authorizeArtifactAddressFor(ctx, q, caller, address, launch); err != nil {
-			return nil, err
-		}
+	requireRevision := ref.GetRevisionId() != ""
+	if err := svc.authorizeArtifactAddressWithOptions(ctx, q, caller, address, launch, requireRevision, false); err != nil {
+		return nil, err
+	}
+	if requireRevision {
 		if _, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), ref); err != nil {
 			return nil, err
 		}
@@ -305,19 +354,25 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	if err != nil {
 		return nil, err
 	}
+	pageRows := rows[:min(len(rows), int(limit))]
+	revIDs := make([]string, len(pageRows))
+	for i, row := range pageRows {
+		revIDs[i] = row.ArtifactRevision.ID
+	}
+	origins, err := batchArtifactOrigins(ctx, q, caller.UserID.String(), revIDs, source)
+	if err != nil {
+		return nil, err
+	}
 	response := &leapmuxv1.ListArtifactRevisionsResponse{}
 	budget := svc.payloadBudget(sender)
 	// Keep space for a cursor even when the last planned revision fits only
 	// after accounting for the actual size of the response entries.
 	const cursorOverhead = 1 + 10
 	var used int64
-	for _, row := range rows[:min(len(rows), int(limit))] {
+	for _, row := range pageRows {
 		meta := revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
 			row.MediaType, row.FileName, row.UncompressedSize, row.DerivedFromRevisionID)
-		origin, err := findArtifactOrigin(ctx, q, caller.UserID.String(), meta.GetRef(), source)
-		if err != nil {
-			return nil, err
-		}
+		origin := origins[row.ArtifactRevision.ID]
 		view := &leapmuxv1.ArtifactRevisionView{Revision: meta, Source: source, Origin: origin}
 		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(view)))
 		if used+size+cursorOverhead > budget {
@@ -370,10 +425,10 @@ func decodeArtifactListCursor(cursor string) (sqltime.SQLiteTime, string, error)
 	return sqltime.NewSQLiteTime(ts), parsed.ArtifactID, nil
 }
 
-func (svc *Service) canonicalizeArtifactFilterPath(raw string) (string, error) {
+func (svc *Service) canonicalizeArtifactPath(raw, errMsg string) (string, error) {
 	sanitized, err := validate.SanitizePath(raw, svc.HomeDir)
 	if err != nil {
-		return "", artifactInvalid("invalid artifact path filter")
+		return "", artifactInvalid(errMsg)
 	}
 	return pathutil.CanonicalizeAbsent(sanitized), nil
 }
@@ -401,7 +456,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 
 	var sourcePath string
 	if raw := req.GetSourcePath(); raw != "" {
-		sourcePath, err = svc.canonicalizeArtifactFilterPath(raw)
+		sourcePath, err = svc.canonicalizeArtifactPath(raw, "invalid artifact path filter")
 		if err != nil {
 			return nil, err
 		}
@@ -427,17 +482,9 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		return nil, err
 	}
 
-	agentIDs := make([]string, 0, len(req.GetAgentIds()))
-	seenAgent := make(map[string]struct{}, len(req.GetAgentIds()))
-	for _, a := range req.GetAgentIds() {
-		if a == "" {
-			continue
-		}
-		if _, dup := seenAgent[a]; dup {
-			continue
-		}
-		seenAgent[a] = struct{}{}
-		agentIDs = append(agentIDs, a)
+	agentIDs := deduplicateNonEmpty(req.GetAgentIds())
+	if agentIDs == nil {
+		agentIDs = []string{}
 	}
 	agentIDsJSON, err := json.Marshal(agentIDs)
 	if err != nil {
@@ -450,7 +497,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		if rawDir == "" {
 			continue
 		}
-		dir, err := svc.canonicalizeArtifactFilterPath(rawDir)
+		dir, err := svc.canonicalizeArtifactPath(rawDir, "invalid artifact path filter")
 		if err != nil {
 			return nil, err
 		}
@@ -494,25 +541,79 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		}
 	}
 	owner := caller.UserID.String()
-	rows, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
-		OwnerUserID:       owner,
-		IncludeHidden:     includeHidden,
-		SourcePath:        sourcePath,
-		FilterKinds:       filterKinds,
-		KindsJson:         string(kindsJSON),
-		QueryLower:        strings.ToLower(strings.TrimSpace(req.GetQuery())),
-		FilterAgents:      filterAgents,
-		FilterWorkingDirs: filterWorkingDirs,
-		AgentIdsJson:      string(agentIDsJSON),
-		WorkingDirsJson:   string(workingDirsJSON),
-		ExcludeArchived:   excludeArchived,
-		HasCursor:         hasCursor,
-		CursorCreatedAt:   cursorTime,
-		CursorArtifactID:  cursorID,
-		PageSize:          int64(limit) + 1,
-	})
-	if err != nil {
-		return nil, err
+	queryLower := strings.ToLower(strings.TrimSpace(req.GetQuery()))
+	sqlQueryLower := queryLower
+	unicodeFilterInGo := queryLower != "" && !isASCIIString(queryLower)
+	if unicodeFilterInGo {
+		// SQLite built-in LOWER() only folds ASCII; filter Unicode queries in Go
+		// across paginated SQL batches so non-ASCII case folding stays accurate.
+		sqlQueryLower = ""
+	}
+	var rows []db.ListArtifactFamiliesRow
+	needRows := int(limit) + 1
+	if !unicodeFilterInGo {
+		rows, err = q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+			OwnerUserID:       owner,
+			IncludeHidden:     includeHidden,
+			SourcePath:        sourcePath,
+			FilterKinds:       filterKinds,
+			KindsJson:         string(kindsJSON),
+			QueryLower:        sqlQueryLower,
+			FilterAgents:      filterAgents,
+			FilterWorkingDirs: filterWorkingDirs,
+			AgentIdsJson:      string(agentIDsJSON),
+			WorkingDirsJson:   string(workingDirsJSON),
+			ExcludeArchived:   excludeArchived,
+			HasCursor:         hasCursor,
+			CursorCreatedAt:   cursorTime,
+			CursorArtifactID:  cursorID,
+			PageSize:          int64(needRows),
+		})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		scanHasCursor := hasCursor
+		scanCursorTime := cursorTime
+		scanCursorID := cursorID
+		const scanBatch = int64(200)
+		for len(rows) < needRows {
+			batch, batchErr := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
+				OwnerUserID:       owner,
+				IncludeHidden:     includeHidden,
+				SourcePath:        sourcePath,
+				FilterKinds:       filterKinds,
+				KindsJson:         string(kindsJSON),
+				QueryLower:        "",
+				FilterAgents:      filterAgents,
+				FilterWorkingDirs: filterWorkingDirs,
+				AgentIdsJson:      string(agentIDsJSON),
+				WorkingDirsJson:   string(workingDirsJSON),
+				ExcludeArchived:   excludeArchived,
+				HasCursor:         scanHasCursor,
+				CursorCreatedAt:   scanCursorTime,
+				CursorArtifactID:  scanCursorID,
+				PageSize:          scanBatch,
+			})
+			if batchErr != nil {
+				return nil, batchErr
+			}
+			for _, candidate := range batch {
+				if matchesArtifactQuery(candidate, queryLower) {
+					rows = append(rows, candidate)
+					if len(rows) >= needRows {
+						break
+					}
+				}
+			}
+			if int64(len(batch)) < scanBatch {
+				break
+			}
+			last := batch[len(batch)-1]
+			scanHasCursor = 1
+			scanCursorTime = last.ArtifactRevision.CreatedAt
+			scanCursorID = last.ArtifactFamily.ID
+		}
 	}
 
 	response := &leapmuxv1.ListArtifactsResponse{}
@@ -522,14 +623,19 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 	var used int64
 	var lastEmitted *db.ListArtifactFamiliesRow
 	pageRows := rows[:min(len(rows), int(limit))]
+	revIDs := make([]string, len(pageRows))
+	for i := range pageRows {
+		revIDs[i] = pageRows[i].ArtifactRevision.ID
+	}
+	origins, err := batchArtifactOrigins(ctx, q, owner, revIDs, artifactLibrarySource())
+	if err != nil {
+		return nil, err
+	}
 	for i := range pageRows {
 		row := pageRows[i]
 		meta := revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
 			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID)
-		origin, err := findArtifactOrigin(ctx, q, owner, meta.GetRef(), artifactLibrarySource())
-		if err != nil {
-			return nil, err
-		}
+		origin := origins[row.ArtifactRevision.ID]
 		summary := &leapmuxv1.ArtifactSummary{
 			Latest: &leapmuxv1.ArtifactRevisionView{
 				Revision: meta,

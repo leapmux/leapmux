@@ -278,4 +278,28 @@ describe('ArtifactPdf', () => {
     render(() => <ArtifactPdf bytes={new Uint8Array([1, 2, 3])} title="Locked" visible />)
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Encrypted PDF files cannot be previewed'))
   })
+
+  it('preserves page, zoom, and loaded document across tab visibility toggles without reparsing', async () => {
+    const [visible, setVisible] = createSignal(true)
+    const bytes = new TextEncoder().encode('%PDF-1.7\nkeep-alive\n%%EOF\n')
+    const view = render(() => <ArtifactPdf bytes={bytes} title="Manual" visible={visible()} />)
+
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(pdfMockState.getDocumentCalls).toHaveLength(1)
+
+    // Hide and show again: must keep page 2, 125% zoom, and the same Worker/document.
+    setVisible(false)
+    setVisible(true)
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(pdfMockState.getDocumentCalls).toHaveLength(1)
+    expect(pdfMockState.workersCreated[0]?.terminate).not.toHaveBeenCalled()
+
+    view.unmount()
+    await waitFor(() => expect(pdfMockState.workersCreated[0]?.terminate).toHaveBeenCalledOnce())
+  })
 })

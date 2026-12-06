@@ -79,7 +79,11 @@ describe('buildPortableArtifactHtml', () => {
     expect(html).toContain('@media print')
     expect(html).toContain('--pele-surface-alt:')
     expect(html).toContain('--pele-font:')
+    expect(html).toContain('--pele-font-mono:')
+    expect(html).toContain('--pele-radius:')
     expect(html).toContain('color-scheme: light;')
+    const printBlock = html.slice(html.indexOf('@media print'))
+    expect(printBlock).toContain('color: var(--hls-light);')
     expect(html).not.toContain('<script>alert(1)</script>')
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
     expect(html).toContain('&lt;b&gt;Unsafe&lt;/b&gt; summary')
@@ -328,6 +332,66 @@ describe('buildPortableArtifactHtml', () => {
     expect(svgHtml).toContain('src="data:image/svg+xml;base64,')
     expect(svgHtml).not.toContain('<svg xmlns="http://www.w3.org/2000/svg">')
     expect(svgHtml).not.toContain('evil()')
+  })
+
+  it('renders truncation and angular-axis notices with legend for exported charts', async () => {
+    const truncatedJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+      title: 'Large Series',
+      shape: ArtifactChartShape.BAR,
+      labels: ['A'],
+      truncated: true,
+      series: [
+        {
+          id: 's1',
+          label: 'S1',
+          data: {
+            case: 'values',
+            value: {
+              values: [1],
+            },
+          },
+        },
+      ],
+    }))
+    const truncatedHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(truncatedJson), { title: 'Large Series' }),
+    })
+    expect(truncatedHtml).toContain('This chart carries more than the row draws.')
+
+    const radarJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+      title: 'Profile',
+      shape: ArtifactChartShape.RADAR,
+      labels: ['Speed', 'Power'],
+      series: [
+        {
+          id: 's1',
+          label: 'Model A',
+          data: {
+            case: 'values',
+            value: {
+              values: [8, 6],
+            },
+          },
+        },
+        {
+          id: 's2',
+          label: 'Model B',
+          data: {
+            case: 'values',
+            value: {
+              values: [7, 9],
+            },
+          },
+        },
+      ],
+    }))
+    const radarHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(radarJson), { title: 'Profile' }),
+    })
+    expect(radarHtml).toContain('A radar chart draws on angular axes, which this build does not plot. Its values:')
+    expect(radarHtml).toContain('class="export-chart-legend"')
+    expect(radarHtml).toContain('Model A')
+    expect(radarHtml).toContain('<td>8</td>')
   })
 
   it('rejects unsupported kinds (BINARY, PDF, HTML)', async () => {

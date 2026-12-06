@@ -333,4 +333,35 @@ describe('ArtifactInline', () => {
     await screen.findByRole('img', { name: 'Stage Latency (s)' })
     expect(screen.getByText('Stage Latency (s)')).toBeVisible()
   })
+
+  it('preserves user summary alongside file metadata on BINARY artifact cards', () => {
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactId: 'bin-1',
+          revisionId: 'rev-1',
+          artifactKind: ArtifactKind.BINARY,
+          title: 'Release Archive',
+          fileName: 'release.tar.gz',
+          mediaType: 'application/gzip',
+          sourceSize: 2048,
+          summary: 'Signed Linux tarball',
+          inline: false,
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-1',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+        }}
+      />
+    ))
+
+    expect(screen.getByText(/Signed Linux tarball · release\.tar\.gz · application\/gzip/u)).toBeVisible()
+  })
 })
