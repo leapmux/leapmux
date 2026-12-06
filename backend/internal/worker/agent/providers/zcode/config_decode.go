@@ -355,6 +355,20 @@ func loadZCodeDeviceMid(homeDir string) string {
 	return zcodeProcessDeviceMid()
 }
 
+func decodeZCodeBuiltinProviderBytes(data []byte, path string) (zcodeBuiltinProviderFile, error) {
+	var release zcodeBuiltinProviderFile
+	if err := json.Unmarshal(data, &release); err != nil {
+		return zcodeBuiltinProviderFile{}, fmt.Errorf("parse ZCode built-in provider configuration %s: %w", path, err)
+	}
+	if release.Revision == nil {
+		return zcodeBuiltinProviderFile{}, fmt.Errorf("ZCode built-in provider configuration %s has no revision", path)
+	}
+	if *release.Revision < 0 {
+		return zcodeBuiltinProviderFile{}, fmt.Errorf("ZCode built-in provider configuration %s has a negative revision", path)
+	}
+	return release, nil
+}
+
 func loadZCodeBuiltinProviderFile(path string) (zcodeBuiltinProviderFile, string, error) {
 	path = zcodeTrimJSString(path)
 	if path == "" {
@@ -370,15 +384,9 @@ func loadZCodeBuiltinProviderFile(path string) (zcodeBuiltinProviderFile, string
 	if err != nil {
 		return zcodeBuiltinProviderFile{}, "", fmt.Errorf("read ZCode built-in provider configuration %s: %w", path, err)
 	}
-	var release zcodeBuiltinProviderFile
-	if err := json.Unmarshal(data, &release); err != nil {
-		return zcodeBuiltinProviderFile{}, "", fmt.Errorf("parse ZCode built-in provider configuration %s: %w", path, err)
-	}
-	if release.Revision == nil {
-		return zcodeBuiltinProviderFile{}, "", fmt.Errorf("ZCode built-in provider configuration %s has no revision", abs)
-	}
-	if *release.Revision < 0 {
-		return zcodeBuiltinProviderFile{}, "", fmt.Errorf("ZCode built-in provider configuration %s has a negative revision", abs)
+	release, err := decodeZCodeBuiltinProviderBytes(data, abs)
+	if err != nil {
+		return zcodeBuiltinProviderFile{}, "", err
 	}
 	pathHash := sha256.Sum256([]byte(filepath.Clean(abs)))
 	revision := "zcode-builtin:" + strconv.FormatInt(*release.Revision, 10) + ":" + fmt.Sprintf("%x", pathHash)

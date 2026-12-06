@@ -160,8 +160,6 @@ func (s *zcodeHostAccountSource) answer(t *testing.T, h *zcodeRecheckHarness, re
 	t.Helper()
 	status := s.store(t, h, request)
 	zcodeAcknowledgeModelCatalog(t, h, readNumber)
-	read := zcodeNthRequest(t, h.stdin, MethodSessionRead, readNumber)
-	h.a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, read), json.RawMessage(`{}`)))
 	return status
 }
 
@@ -169,25 +167,24 @@ func (s *zcodeHostAccountSource) basedOn() string {
 	return s.stored.BasedOnZCodeBuiltinRevision
 }
 
-func TestZCodeAccountRefresh_FollowsAReleaseChange(t *testing.T) {
-	t.Parallel()
-	store := zcodeTestCredentialStore(t, map[string]string{zcodeCredentialZCodeJWT: "A"})
-	h := newZCodeRecheckHarnessWithReply(t, store, testutil.NewQuartzMock(t), zcodeBalanceTestReply{body: zcodeLiveBalanceReply})
-	host := newZCodeHostAccountSource(t, h)
+func zcodeRewriteReleaseAtNextPoll(t *testing.T, h *zcodeRecheckHarness, content string) {
+	t.Helper()
 	ctx := testutil.DeadlineContext(t)
 	assert.Equal(t, zcodeAccountPollInterval, testutil.WaitForTimer(t, ctx, h.newTimer))
-
-	updated := strings.Replace(zcodeBuiltinZAIAccountConfig, `"revision":30`, `"revision":31`, 1)
-	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte(updated), 0o600))
+	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte(content), 0o600))
 	h.clock.Advance(zcodeAccountPollInterval).MustWait(ctx)
+}
 
+func zcodeRequireReleaseApplied(t *testing.T, h *zcodeRecheckHarness, host *zcodeHostAccountSource, wantRevision string, wantBuiltinRev string) {
+	t.Helper()
+	ctx := testutil.DeadlineContext(t)
 	second := zcodeNthRequest(t, h.stdin, MethodUpdateAccountConfig, 2)
 	var payload zcodeAccountProviderPayload
 	require.NoError(t, json.Unmarshal(second.Params, &payload))
 	status := host.answer(t, h, second, 1)
 
-	wantBasedOn := "zcode-builtin:31:" + zcodeSHA256Hex(filepath.Clean(h.a.builtinProviderConfigPath))
-	assert.Equal(t, "leapmux-test#1", payload.Revision)
+	wantBasedOn := "zcode-builtin:" + wantBuiltinRev + ":" + zcodeSHA256Hex(filepath.Clean(h.a.builtinProviderConfigPath))
+	assert.Equal(t, wantRevision, payload.Revision)
 	assert.Equal(t, wantBasedOn, payload.BasedOnZCodeBuiltinRevision)
 	assert.Equal(t, "received", status)
 	assert.Equal(t, wantBasedOn, host.basedOn())
@@ -196,17 +193,22 @@ func TestZCodeAccountRefresh_FollowsAReleaseChange(t *testing.T) {
 	assert.Len(t, h.stdin.RequestsFor(MethodUpdateAccountConfig), 2)
 }
 
+func TestZCodeAccountRefresh_FollowsAReleaseChange(t *testing.T) {
+	t.Parallel()
+	store := zcodeTestCredentialStore(t, map[string]string{zcodeCredentialZCodeJWT: "A"})
+	h := newZCodeRecheckHarnessWithReply(t, store, testutil.NewQuartzMock(t), zcodeBalanceTestReply{body: zcodeLiveBalanceReply})
+	host := newZCodeHostAccountSource(t, h)
+	zcodeRewriteReleaseAtNextPoll(t, h, zcodeBuiltinConfigAtRevision(31))
+	zcodeRequireReleaseApplied(t, h, host, "leapmux-test#1", "31")
+}
+
 func TestZCodeAccountRefresh_RetriesTheCatalogPassAfterAReleaseChange(t *testing.T) {
 	t.Parallel()
 	store := zcodeTestCredentialStore(t, map[string]string{zcodeCredentialZCodeJWT: "A"})
 	h := newZCodeRecheckHarnessWithReply(t, store, testutil.NewQuartzMock(t), zcodeBalanceTestReply{body: zcodeLiveBalanceReply})
 	host := newZCodeHostAccountSource(t, h)
 	ctx := testutil.DeadlineContext(t)
-	assert.Equal(t, zcodeAccountPollInterval, testutil.WaitForTimer(t, ctx, h.newTimer))
-
-	updated := strings.Replace(zcodeBuiltinZAIAccountConfig, `"revision":30`, `"revision":31`, 1)
-	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte(updated), 0o600))
-	h.clock.Advance(zcodeAccountPollInterval).MustWait(ctx)
+	zcodeRewriteReleaseAtNextPoll(t, h, zcodeBuiltinConfigAtRevision(31))
 
 	second := zcodeNthRequest(t, h.stdin, MethodUpdateAccountConfig, 2)
 	assert.Equal(t, "received", host.store(t, h, second))
@@ -233,44 +235,39 @@ func TestZCodeAccountRefresh_SurvivesAnUnreadableRelease(t *testing.T) {
 	h := newZCodeRecheckHarnessWithReply(t, store, testutil.NewQuartzMock(t), zcodeBalanceTestReply{body: zcodeLiveBalanceReply})
 	host := newZCodeHostAccountSource(t, h)
 	ctx := testutil.DeadlineContext(t)
-	assert.Equal(t, zcodeAccountPollInterval, testutil.WaitForTimer(t, ctx, h.newTimer))
-
-	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte("{"), 0o600))
-	h.clock.Advance(zcodeAccountPollInterval).MustWait(ctx)
+	zcodeRewriteReleaseAtNextPoll(t, h, "{")
 
 	assert.Equal(t, zcodeAccountPollInterval, testutil.WaitForTimer(t, ctx, h.newTimer))
 	assert.Len(t, h.stdin.RequestsFor(MethodUpdateAccountConfig), 1)
 
-	updated := strings.Replace(zcodeBuiltinZAIAccountConfig, `"revision":30`, `"revision":31`, 1)
-	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte(updated), 0o600))
+	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte(zcodeBuiltinConfigAtRevision(31)), 0o600))
 	h.clock.Advance(zcodeAccountPollInterval).MustWait(ctx)
+	zcodeRequireReleaseApplied(t, h, host, "leapmux-test#1", "31")
+}
 
-	second := zcodeNthRequest(t, h.stdin, MethodUpdateAccountConfig, 2)
-	var payload zcodeAccountProviderPayload
-	require.NoError(t, json.Unmarshal(second.Params, &payload))
-	status := host.answer(t, h, second, 1)
+func TestZCodeAccountRefresh_IgnoresSameRevisionByteRewrite(t *testing.T) {
+	t.Parallel()
+	store := zcodeTestCredentialStore(t, map[string]string{zcodeCredentialZCodeJWT: "A"})
+	h := newZCodeRecheckHarnessWithReply(t, store, testutil.NewQuartzMock(t), zcodeBalanceTestReply{body: zcodeLiveBalanceReply})
+	host := newZCodeHostAccountSource(t, h)
+	ctx := testutil.DeadlineContext(t)
+	zcodeRewriteReleaseAtNextPoll(t, h, zcodeBuiltinZAIAccountConfig+"\n")
 
-	wantBasedOn := "zcode-builtin:31:" + zcodeSHA256Hex(filepath.Clean(h.a.builtinProviderConfigPath))
-	assert.Equal(t, "leapmux-test#1", payload.Revision)
-	assert.Equal(t, wantBasedOn, payload.BasedOnZCodeBuiltinRevision)
-	assert.Equal(t, "received", status)
-	assert.Equal(t, wantBasedOn, host.basedOn())
 	assert.Equal(t, zcodeAccountPollInterval, testutil.WaitForTimer(t, ctx, h.newTimer))
-	assert.Len(t, h.checks(), 2)
-	assert.Len(t, h.stdin.RequestsFor(MethodUpdateAccountConfig), 2)
+	assert.Len(t, h.stdin.RequestsFor(MethodUpdateAccountConfig), 1)
+	assert.Len(t, h.checks(), 1)
+
+	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte(zcodeBuiltinConfigAtRevision(31)), 0o600))
+	h.clock.Advance(zcodeAccountPollInterval).MustWait(ctx)
+	zcodeRequireReleaseApplied(t, h, host, "leapmux-test#1", "31")
 }
 
 func TestZCodeAccountRefresh_RetriesARefusedReleaseSnapshot(t *testing.T) {
 	t.Parallel()
 	store := zcodeTestCredentialStore(t, map[string]string{zcodeCredentialZCodeJWT: "A"})
 	h := newZCodeRecheckHarnessWithReply(t, store, testutil.NewQuartzMock(t), zcodeBalanceTestReply{body: zcodeLiveBalanceReply})
-	_ = newZCodeHostAccountSource(t, h)
 	ctx := testutil.DeadlineContext(t)
-	assert.Equal(t, zcodeAccountPollInterval, testutil.WaitForTimer(t, ctx, h.newTimer))
-
-	updated := strings.Replace(zcodeBuiltinZAIAccountConfig, `"revision":30`, `"revision":31`, 1)
-	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte(updated), 0o600))
-	h.clock.Advance(zcodeAccountPollInterval).MustWait(ctx)
+	zcodeRewriteReleaseAtNextPoll(t, h, zcodeBuiltinConfigAtRevision(31))
 
 	second := zcodeNthRequest(t, h.stdin, MethodUpdateAccountConfig, 2)
 	h.a.HandleOutput(zcodeErrorReplyLine(t, zcodeSentRequestID(t, second), -32603, "snapshot refused"))
@@ -296,13 +293,8 @@ func TestZCodeAccountRefresh_LearnsTheModelsOfTheNewRelease(t *testing.T) {
 		_, _ = io.WriteString(w, zcodeBalanceForTestModel("glm-5.4"))
 	})
 	host := newZCodeHostAccountSource(t, h)
-	ctx := testutil.DeadlineContext(t)
-	assert.Equal(t, zcodeAccountPollInterval, testutil.WaitForTimer(t, ctx, h.newTimer))
-
-	updated := strings.Replace(zcodeBuiltinZAIAccountConfig, `"revision":30`, `"revision":31`, 1)
-	updated = strings.Replace(updated, `"GLM-5-Turbo"]`, `"GLM-5-Turbo","GLM-5.4"]`, 1)
-	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte(updated), 0o600))
-	h.clock.Advance(zcodeAccountPollInterval).MustWait(ctx)
+	updated := strings.Replace(zcodeBuiltinConfigAtRevision(31), `"GLM-5-Turbo"]`, `"GLM-5-Turbo","GLM-5.4"]`, 1)
+	zcodeRewriteReleaseAtNextPoll(t, h, updated)
 
 	second := zcodeNthRequest(t, h.stdin, MethodUpdateAccountConfig, 2)
 	assert.Equal(t, "received", host.answer(t, h, second, 1))
@@ -321,12 +313,6 @@ func TestZCodeAccountRefresh_BindsThePlansOfTheNewRelease(t *testing.T) {
 	h := newZCodeRecheckHarnessWithReply(t, store, testutil.NewQuartzMock(t), zcodeBalanceTestReply{body: zcodeLiveBalanceReply})
 	host := newZCodeHostAccountSource(t, h)
 	ctx := testutil.DeadlineContext(t)
-	assert.Equal(t, zcodeAccountPollInterval, testutil.WaitForTimer(t, ctx, h.newTimer))
-
-	first := zcodeNthRequest(t, h.stdin, MethodUpdateAccountConfig, 1)
-	var firstPayload zcodeAccountProviderPayload
-	require.NoError(t, json.Unmarshal(first.Params, &firstPayload))
-
 	const withoutStartPlan = `{
   "revision":31,
   "config":{"providerConfigRules":{"providerRules":[
@@ -334,8 +320,8 @@ func TestZCodeAccountRefresh_BindsThePlansOfTheNewRelease(t *testing.T) {
     {"providerId":"account:zai-team-coding-plan","config":{"access":{"type":"zhipu-account","accountType":"zai","mode":"team-coding-plan"},"builtinModelIds":["GLM-5.3","GLM-5.3-Flash"]}}
   ]}}
 }`
-	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte(withoutStartPlan), 0o600))
-	h.clock.Advance(zcodeAccountPollInterval).MustWait(ctx)
+	firstRevision := host.stored.Revision
+	zcodeRewriteReleaseAtNextPoll(t, h, withoutStartPlan)
 
 	second := zcodeNthRequest(t, h.stdin, MethodUpdateAccountConfig, 2)
 	var secondPayload zcodeAccountProviderPayload
@@ -346,7 +332,7 @@ func TestZCodeAccountRefresh_BindsThePlansOfTheNewRelease(t *testing.T) {
 	assert.NotContains(t, secondPayload.States, "account:zai-start-plan")
 	assert.Contains(t, secondPayload.Providers, "account:zai-individual-coding-plan")
 	assert.Contains(t, secondPayload.States, "account:zai-individual-coding-plan")
-	assert.NotEqual(t, firstPayload.Revision, secondPayload.Revision)
+	assert.NotEqual(t, firstRevision, secondPayload.Revision)
 	assert.Equal(t, zcodeAccountPollInterval, testutil.WaitForTimer(t, ctx, h.newTimer))
 	assert.Len(t, h.checks(), 1)
 }
@@ -363,11 +349,7 @@ func TestZCodeAccountRefresh_KeepsAStartPlanWhenTheRecheckFails(t *testing.T) {
 	})
 	host := newZCodeHostAccountSource(t, h)
 	ctx := testutil.DeadlineContext(t)
-	assert.Equal(t, zcodeAccountPollInterval, testutil.WaitForTimer(t, ctx, h.newTimer))
-
-	updated := strings.Replace(zcodeBuiltinZAIAccountConfig, `"revision":30`, `"revision":31`, 1)
-	require.NoError(t, os.WriteFile(h.a.builtinProviderConfigPath, []byte(updated), 0o600))
-	h.clock.Advance(zcodeAccountPollInterval).MustWait(ctx)
+	zcodeRewriteReleaseAtNextPoll(t, h, zcodeBuiltinConfigAtRevision(31))
 
 	second := zcodeNthRequest(t, h.stdin, MethodUpdateAccountConfig, 2)
 	assert.Equal(t, "received", host.answer(t, h, second, 1))

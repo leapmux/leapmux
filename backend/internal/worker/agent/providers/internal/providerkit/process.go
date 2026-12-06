@@ -122,6 +122,8 @@ type Process struct {
 
 	// The shell wrapper supplies the preamble.
 	ready              atomic.Bool
+	readyDone          chan struct{}
+	readyCloseOnce     sync.Once
 	preambleDelimiter  string            // if set, skipPreamble skips lines until this delimiter
 	preambleMetaPrefix string            // prefix for metadata lines (before delimiter)
 	preambleMeta       map[string]string // parsed key=value metadata from preamble
@@ -693,6 +695,36 @@ func (p *Process) FinalizeStartupCause(cause error) error {
 // Ready reports that the shell reached provider invocation.
 func (p *Process) Ready() bool { return p.ready.Load() }
 
+// WaitReady blocks until the shell preamble delimiter has been read (so
+// PreambleMetaValue holds every metadata entry from the launch wrapper),
+// the process exits before reaching it, or ctx ends. When no preamble
+// delimiter is configured, WaitReady returns nil immediately.
+func (p *Process) WaitReady(ctx context.Context) error {
+	if p.preambleDelimiter == "" || p.Ready() || p.readyDone == nil {
+		return nil
+	}
+	select {
+	case <-p.readyDone:
+		return nil
+	case <-p.processDone:
+		if p.Ready() {
+			return nil
+		}
+		return p.ProcessExitError()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (p *Process) closeReadyDone() {
+	if p.readyDone == nil {
+		return
+	}
+	p.readyCloseOnce.Do(func() {
+		close(p.readyDone)
+	})
+}
+
 type startupDiagnosticError struct {
 	message string
 	cause   error
@@ -740,6 +772,7 @@ func ResumeFailedError(sessionID string, err error) error {
 // p.Mu protects metadata and captured output from concurrent readers, including AvailableModels.
 func (p *Process) skipPreamble(scanner *bufio.Scanner) {
 	if p.preambleDelimiter == "" {
+		p.closeReadyDone()
 		return
 	}
 	delimBytes := []byte(p.preambleDelimiter)
@@ -750,6 +783,7 @@ func (p *Process) skipPreamble(scanner *bufio.Scanner) {
 		line := scanner.Bytes()
 		if bytes.Equal(line, delimBytes) {
 			p.ready.Store(true)
+			p.closeReadyDone()
 			agent.TraceStartupPhase(p.agentID, "preamble_delimiter_seen")
 			break
 		}
@@ -881,6 +915,7 @@ func NewProcessFrom(c ProcessConfig) Process {
 		cancel:             c.Cancel,
 		stderrDone:         stderrDone,
 		processDone:        processDone,
+		readyDone:          make(chan struct{}),
 		preambleDelimiter:  c.PreambleDelimiter,
 		preambleMetaPrefix: c.PreambleMetaPrefix,
 		preambleMeta:       meta,

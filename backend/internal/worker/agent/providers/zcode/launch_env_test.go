@@ -155,48 +155,43 @@ func TestZCodeAccountEnvironment_ResolvesDataBaseDir(t *testing.T) {
 	shell, err := exec.LookPath("sh")
 	require.NoError(t, err)
 
-	t.Run("unset falls back to home", func(t *testing.T) {
-		t.Parallel()
-		home := t.TempDir()
-		opts := agent.Options{HomeDir: home, WorkingDir: t.TempDir(), Shell: shell}
-		environment := envutil.FilterEnv(envutil.PinEnv(os.Environ(), "HOME="+home, "USERPROFILE="+home), zcodeDataBaseDirEnv)
-		got, err := resolveZCodeAccountEnvironment(t.Context(), opts, providerkit.FinalizeAgentEnv(environment, opts))
-		require.NoError(t, err)
-		assert.Equal(t, home, got.home)
-		assert.Equal(t, got.home, got.dataBaseDir)
-	})
-
-	t.Run("whitespace-only falls back to home", func(t *testing.T) {
-		t.Parallel()
-		home := t.TempDir()
-		opts := agent.Options{
-			HomeDir:    home,
-			WorkingDir: t.TempDir(),
-			Shell:      shell,
-			ExtraEnv:   []string{zcodeDataBaseDirEnv + "= \t "},
-		}
-		environment := envutil.FilterEnv(envutil.PinEnv(os.Environ(), "HOME="+home, "USERPROFILE="+home), zcodeDataBaseDirEnv)
-		got, err := resolveZCodeAccountEnvironment(t.Context(), opts, providerkit.FinalizeAgentEnv(environment, opts))
-		require.NoError(t, err)
-		assert.Equal(t, home, got.home)
-		assert.Equal(t, got.home, got.dataBaseDir)
-	})
-
-	t.Run("set via opts.ExtraEnv", func(t *testing.T) {
-		t.Parallel()
-		home, customDir := t.TempDir(), t.TempDir()
-		opts := agent.Options{
-			HomeDir:    home,
-			WorkingDir: t.TempDir(),
-			Shell:      shell,
-			ExtraEnv:   []string{zcodeDataBaseDirEnv + "=" + customDir},
-		}
-		environment := envutil.FilterEnv(envutil.PinEnv(os.Environ(), "HOME="+home, "USERPROFILE="+home), zcodeDataBaseDirEnv)
-		got, err := resolveZCodeAccountEnvironment(t.Context(), opts, providerkit.FinalizeAgentEnv(environment, opts))
-		require.NoError(t, err)
-		assert.Equal(t, home, got.home)
-		assert.Equal(t, customDir, got.dataBaseDir)
-	})
+	for _, tc := range []struct {
+		name      string
+		extraEnv  func(customDir string) []string
+		wantValue func(home, customDir string) string
+	}{
+		{
+			name:      "unset falls back to home",
+			extraEnv:  func(string) []string { return nil },
+			wantValue: func(home, _ string) string { return home },
+		},
+		{
+			name:      "whitespace-only falls back to home",
+			extraEnv:  func(string) []string { return []string{zcodeDataBaseDirEnv + "= \t "} },
+			wantValue: func(home, _ string) string { return home },
+		},
+		{
+			name:      "set via opts.ExtraEnv",
+			extraEnv:  func(customDir string) []string { return []string{zcodeDataBaseDirEnv + "=" + customDir} },
+			wantValue: func(_, customDir string) string { return customDir },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			home, customDir := t.TempDir(), t.TempDir()
+			opts := agent.Options{
+				HomeDir:    home,
+				WorkingDir: t.TempDir(),
+				Shell:      shell,
+				ExtraEnv:   tc.extraEnv(customDir),
+			}
+			environment := envutil.FilterEnv(envutil.PinEnv(os.Environ(), "HOME="+home, "USERPROFILE="+home), zcodeDataBaseDirEnv)
+			got, err := resolveZCodeAccountEnvironment(t.Context(), opts, providerkit.FinalizeAgentEnv(environment, opts))
+			require.NoError(t, err)
+			assert.Equal(t, home, got.home)
+			assert.Equal(t, tc.wantValue(home, customDir), got.dataBaseDir)
+		})
+	}
 
 	t.Run("set via shell profile relative to profile working directory", func(t *testing.T) {
 		if runtime.GOOS == "windows" {

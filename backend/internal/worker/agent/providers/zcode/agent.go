@@ -74,11 +74,12 @@ type Agent struct {
 	catalog zcodeCatalog
 	// registryRevision identifies this agent's account provider snapshot.
 	registryRevision string
-	// builtinProviderConfigPath identifies the installed release that the account
-	// provider snapshot overlays. Launch resolution sets it whenever it finds an
-	// installed release, also for a `zcode` launcher on PATH beside an installed
-	// application, and the environment can set it too. Empty otherwise, and the
-	// account snapshot then fails.
+	// builtinProviderConfigPath identifies the built-in provider release that the
+	// account snapshot overlays. Launch resolution sets the bundled release when it
+	// finds an installed application (also for a `zcode` launcher on PATH beside one),
+	// Start upgrades that default to a desktop-maintained runtime copy when one
+	// exists and no env or shell-profile override pins it, and the environment can
+	// set it too. Empty otherwise, and the account snapshot then fails.
 	builtinProviderConfigPath string
 	// credentials reads the credential store that the desktop and its app-server
 	// share. Runtime requests and the account refresh owner read current credentials.

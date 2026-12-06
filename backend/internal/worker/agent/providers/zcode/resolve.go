@@ -61,7 +61,12 @@ const (
 	// paths do not point at the file that the application ships.
 	zcodeBuiltinProviderConfigEnv  = "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE"
 	zcodePersonalProviderConfigEnv = "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"
-	zcodeDataBaseDirEnv            = "ZCODE_DATA_BASE_DIR"
+
+	// zcodeDataBaseDirEnv overrides the base directory that holds `.zcode/v2/runtime`.
+	// LeapMux reads it from the agent's shell environment and never injects it.
+	zcodeDataBaseDirEnv = "ZCODE_DATA_BASE_DIR"
+
+	zcodeBuiltinProviderConfigFilename = "zcode-builtin.json"
 )
 
 // zcodeBinaryCandidates are the PATH names probed in step 2 above, from
@@ -86,7 +91,7 @@ const zcodeElectronAsNodeEnv = "ELECTRON_RUN_AS_NODE=1"
 // interpreter that neither works nor proves it cannot) that a live machine cannot be asked
 // to produce on demand.
 type zcodeResolveDeps struct {
-	// getenv reads the two override variables.
+	// getenv reads the override variables.
 	getenv func(string) string
 	// fileExists reports whether a regular file is present at the path.
 	fileExists func(string) bool
@@ -339,12 +344,50 @@ func zcodeProviderConfigEnv(script string, deps zcodeResolveDeps) []string {
 
 // findZCodeBuiltinProviderConfig returns the first installed provider release.
 func findZCodeBuiltinProviderConfig(script string, exists func(string) bool) (string, bool) {
+	if script == "" || !filepath.IsAbs(script) {
+		return "", false
+	}
 	for _, path := range zcodeBuiltinProviderConfigCandidates(script) {
 		if exists(path) {
 			return path, true
 		}
 	}
 	return "", false
+}
+
+// zcodeDirEntryIsDir reports whether entry is a directory or a symlink to one.
+func zcodeDirEntryIsDir(parentDir string, entry os.DirEntry) bool {
+	if entry.IsDir() {
+		return true
+	}
+	if entry.Type()&os.ModeSymlink == 0 {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(parentDir, entry.Name()))
+	return err == nil && info.IsDir()
+}
+
+// readZCodeBuiltinRevisionAndModTime opens path once and returns its validated
+// revision and modification time from the same file descriptor.
+func readZCodeBuiltinRevisionAndModTime(path string) (int64, time.Time, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, time.Time{}, false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, time.Time{}, false
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return 0, time.Time{}, false
+	}
+	release, err := decodeZCodeBuiltinProviderBytes(data, path)
+	if err != nil {
+		return 0, time.Time{}, false
+	}
+	return *release.Revision, info.ModTime(), true
 }
 
 // findZCodeRuntimeBuiltinConfig returns the newest valid desktop-maintained
@@ -354,29 +397,22 @@ func findZCodeRuntimeBuiltinConfig(dataBaseDir, appVersion, bundlePath string) (
 	if dataBaseDir == "" || appVersion == "" || appVersion == zcodeUnknownAppVersion {
 		return "", false
 	}
-	var (
-		minRevision    int64
-		hasMinRevision bool
-	)
-	if bundlePath != "" {
-		if bundleRelease, _, err := loadZCodeBuiltinProviderFile(bundlePath); err == nil {
-			minRevision = *bundleRelease.Revision
-			hasMinRevision = true
-		}
-	}
 	providerDir := filepath.Join(dataBaseDir, ".zcode", "v2", "runtime", "provider")
 	platforms, err := os.ReadDir(providerDir)
 	if err != nil {
 		return "", false
 	}
 	var (
-		bestPath     string
-		bestRevision int64
-		bestModTime  time.Time
-		found        bool
+		bundleChecked  bool
+		minRevision    int64
+		hasMinRevision bool
+		bestPath       string
+		bestRevision   int64
+		bestModTime    time.Time
+		found          bool
 	)
 	for _, platform := range platforms {
-		if !platform.IsDir() {
+		if !zcodeDirEntryIsDir(providerDir, platform) {
 			continue
 		}
 		versionDir := filepath.Join(providerDir, platform.Name(), appVersion)
@@ -385,23 +421,26 @@ func findZCodeRuntimeBuiltinConfig(dataBaseDir, appVersion, bundlePath string) (
 			continue
 		}
 		for _, endpoint := range endpoints {
-			if !endpoint.IsDir() || !strings.HasPrefix(endpoint.Name(), "endpoint-") {
+			if !strings.HasPrefix(endpoint.Name(), "endpoint-") || !zcodeDirEntryIsDir(versionDir, endpoint) {
 				continue
 			}
-			candidate := filepath.Join(versionDir, endpoint.Name(), "zcode-builtin.json")
-			info, err := os.Stat(candidate)
-			if err != nil || !info.Mode().IsRegular() {
+			candidate := filepath.Join(versionDir, endpoint.Name(), zcodeBuiltinProviderConfigFilename)
+			rev, modTime, ok := readZCodeBuiltinRevisionAndModTime(candidate)
+			if !ok {
 				continue
 			}
-			release, _, err := loadZCodeBuiltinProviderFile(candidate)
-			if err != nil {
-				continue
+			if !bundleChecked {
+				bundleChecked = true
+				if bundlePath != "" {
+					if bundleRev, _, ok := readZCodeBuiltinRevisionAndModTime(bundlePath); ok {
+						minRevision = bundleRev
+						hasMinRevision = true
+					}
+				}
 			}
-			rev := *release.Revision
 			if hasMinRevision && rev < minRevision {
 				continue
 			}
-			modTime := info.ModTime()
 			if !found ||
 				rev > bestRevision ||
 				(rev == bestRevision && modTime.After(bestModTime)) ||
@@ -421,9 +460,9 @@ func findZCodeRuntimeBuiltinConfig(dataBaseDir, appVersion, bundlePath string) (
 func zcodeBuiltinProviderConfigCandidates(script string) []string {
 	dir := filepath.Dir(script)
 	return []string{
-		filepath.Join(dir, "provider", "zcode-builtin.json"),
-		filepath.Join(filepath.Dir(dir), "config", "provider", "zcode-builtin.json"),
-		filepath.Clean(filepath.Join(dir, "..", "..", "..", "..", "..", "config", "provider", "zcode-builtin.json")),
+		filepath.Join(dir, "provider", zcodeBuiltinProviderConfigFilename),
+		filepath.Join(filepath.Dir(dir), "config", "provider", zcodeBuiltinProviderConfigFilename),
+		filepath.Clean(filepath.Join(dir, "..", "..", "..", "..", "..", "config", "provider", zcodeBuiltinProviderConfigFilename)),
 	}
 }
 

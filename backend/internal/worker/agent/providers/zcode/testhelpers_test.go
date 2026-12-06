@@ -14,6 +14,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -37,6 +39,12 @@ const zcodeBuiltinZAIAccountConfig = `{
     {"providerId":"account:zai-start-plan","config":{"access":{"type":"zhipu-account","accountType":"zai","mode":"start-plan"},"builtinModelIds":["GLM-5.3-Flash","GLM-5.2","GLM-5-Turbo"]}}
   ]}}
 }`
+
+// zcodeBuiltinConfigAtRevision returns zcodeBuiltinZAIAccountConfig with its
+// revision field replaced by revision.
+func zcodeBuiltinConfigAtRevision(revision int64) string {
+	return strings.Replace(zcodeBuiltinZAIAccountConfig, `"revision":30`, `"revision":`+strconv.FormatInt(revision, 10), 1)
+}
 
 // zcodeTestRelease writes content as an installed zcode-builtin.json and loads it,
 // so a test states exactly the account rules it needs.

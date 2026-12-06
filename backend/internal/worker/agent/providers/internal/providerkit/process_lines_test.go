@@ -346,3 +346,73 @@ func TestPreambleRejectsDuplicateEnvironmentObservation(t *testing.T) {
 	assert.Empty(t, process.PreambleMetaValue("environment"))
 	assert.Equal(t, "profile output", process.PreambleOutput())
 }
+
+func TestProcessWaitReady(t *testing.T) {
+	t.Parallel()
+
+	t.Run("returns nil immediately without a preamble delimiter", func(t *testing.T) {
+		t.Parallel()
+		process := NewProcessFrom(ProcessConfig{Ctx: t.Context()})
+		require.NoError(t, process.WaitReady(t.Context()))
+	})
+
+	t.Run("unblocks once the delimiter arrives with metadata populated", func(t *testing.T) {
+		t.Parallel()
+		r, w := io.Pipe()
+		process := NewProcessFrom(ProcessConfig{
+			Ctx: t.Context(), PreambleDelimiter: "ready", PreambleMetaPrefix: "meta:",
+		})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			process.skipPreamble(bufio.NewScanner(r))
+		}()
+
+		waitErr := make(chan error, 1)
+		go func() {
+			waitErr <- process.WaitReady(t.Context())
+		}()
+
+		_, err := io.WriteString(w, "meta:environment=payload\nready\n")
+		require.NoError(t, err)
+		require.NoError(t, <-waitErr)
+		assert.True(t, process.Ready())
+		assert.Equal(t, "payload", process.PreambleMetaValue("environment"))
+		require.NoError(t, w.Close())
+		<-done
+	})
+
+	t.Run("returns an exit error when the process exits before the delimiter", func(t *testing.T) {
+		t.Parallel()
+		process := NewProcessFrom(ProcessConfig{
+			Ctx: t.Context(), PreambleDelimiter: "ready",
+		})
+		process.SimulateExitForTest()
+		err := process.WaitReady(t.Context())
+		require.Error(t, err)
+		assert.False(t, process.Ready())
+	})
+
+	t.Run("returns the context error when canceled while stalled", func(t *testing.T) {
+		t.Parallel()
+		process := NewProcessFrom(ProcessConfig{
+			Ctx: t.Context(), PreambleDelimiter: "ready",
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		err := process.WaitReady(ctx)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("returns nil when already ready after exit or on zero value", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, (&Process{}).WaitReady(t.Context()))
+
+		process := NewProcessFrom(ProcessConfig{
+			Ctx: t.Context(), PreambleDelimiter: "ready",
+		})
+		process.skipPreamble(bufio.NewScanner(strings.NewReader("ready\n")))
+		process.SimulateExitForTest()
+		require.NoError(t, process.WaitReady(t.Context()))
+	})
+}

@@ -18,8 +18,9 @@ type zcodeAccountEnvironment struct {
 	builtinProviderConfigPath string
 }
 
-// resolveZCodeAccountEnvironment reads account files with the home directory and
-// credential secret that the finalized environment and shell profile select.
+// resolveZCodeAccountEnvironment probes the finalized shell environment and
+// profile to resolve the home directory, data base directory, built-in provider
+// config path, and credential store inputs.
 func resolveZCodeAccountEnvironment(ctx context.Context, opts agent.Options, environment []string) (zcodeAccountEnvironment, error) {
 	homeVariable := "HOME"
 	if runtime.GOOS == "windows" {

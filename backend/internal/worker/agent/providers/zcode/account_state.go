@@ -10,11 +10,17 @@ import (
 // zcodeAccountState keeps the latest account inputs and the generation that the
 // app-server accepted. One refresh goroutine changes inputs and sends snapshots.
 // Runtime credential requests read this state and request an early refresh.
+// zcodeBuiltinRelease groups the fields derived from one zcode-builtin.json
+// release so they are always updated and read together.
+type zcodeBuiltinRelease struct {
+	basedOn   string
+	rules     []zcodeBuiltinProviderRule
+	canonical map[string]string
+}
+
 type zcodeAccountState struct {
 	mu                sync.Mutex
-	basedOn           string
-	rules             []zcodeBuiltinProviderRule
-	canonical         map[string]string
+	release           zcodeBuiltinRelease
 	bindings          []zcodeAccountBinding
 	plans             map[string]*zcodeStartPlanState
 	generation        int
@@ -40,7 +46,7 @@ type zcodeStartPlanState struct {
 
 func newZCodeAccountState(inputs zcodeAccountSnapshotInputs, results map[string]zcodeAccountEntitlement, now time.Time) *zcodeAccountState {
 	s := &zcodeAccountState{
-		basedOn: inputs.basedOn, rules: inputs.rules, canonical: inputs.canonical,
+		release:          inputs.release,
 		bindings:         append([]zcodeAccountBinding(nil), inputs.bindings...),
 		acceptedBindings: append([]zcodeAccountBinding(nil), inputs.bindings...),
 		plans:            map[string]*zcodeStartPlanState{},
@@ -98,21 +104,19 @@ func (s *zcodeAccountState) changedLocked() {
 	s.broadcastLocked()
 }
 
-func (s *zcodeAccountState) currentRelease() ([]zcodeBuiltinProviderRule, map[string]string) {
+func (s *zcodeAccountState) currentRelease() zcodeBuiltinRelease {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.rules, s.canonical
+	return s.release
 }
 
-func (s *zcodeAccountState) replaceRelease(basedOn string, rules []zcodeBuiltinProviderRule, canonical map[string]string, now time.Time) bool {
+func (s *zcodeAccountState) replaceRelease(release zcodeBuiltinRelease, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if basedOn == s.basedOn {
+	if release.basedOn == s.release.basedOn {
 		return false
 	}
-	s.basedOn = basedOn
-	s.rules = rules
-	s.canonical = canonical
+	s.release = release
 	s.changedLocked()
 	for _, plan := range s.plans {
 		deadline := now
@@ -182,20 +186,26 @@ func zcodeSameBindingIdentity(a, b zcodeAccountBinding) bool {
 	return zcodeSameEntitlement(a.entitlement, b.entitlement)
 }
 
+// isSettled reports whether an entitlement is current at now and needs no
+// retry: available, unavailable, or pending with a future effective time.
+func (e zcodeAccountEntitlement) isSettled(now time.Time) bool {
+	switch e.Availability {
+	case zcodeAvailabilityAvailable, zcodeAvailabilityUnavailable:
+		return true
+	case zcodeAvailabilityPending:
+		return e.EffectiveAt != nil && *e.EffectiveAt > zcodeTimeSeconds(now)
+	default:
+		return false
+	}
+}
+
 func (s *zcodeAccountState) learnLocked(id string, entitlement zcodeAccountEntitlement, now time.Time) {
 	plan := s.plans[id]
 	if plan == nil {
 		return
 	}
-	if entitlement.Availability == zcodeAvailabilityUnknown {
-		switch plan.entitlement.Availability {
-		case zcodeAvailabilityAvailable, zcodeAvailabilityUnavailable:
-			return
-		case zcodeAvailabilityPending:
-			if plan.entitlement.EffectiveAt != nil && *plan.entitlement.EffectiveAt > zcodeTimeSeconds(now) {
-				return
-			}
-		}
+	if entitlement.Availability == zcodeAvailabilityUnknown && plan.entitlement.isSettled(now) {
+		return
 	}
 	if !zcodeSameEntitlement(plan.entitlement, entitlement) {
 		plan.entitlement = entitlement
@@ -229,14 +239,11 @@ func (s *zcodeAccountState) completeChecks(bindings []zcodeAccountBinding, resul
 // effective time is a separate trigger and starts a new budget when it arrives.
 func (p *zcodeStartPlanState) scheduleNext(now time.Time) {
 	p.nextCheck = nil
-	switch p.entitlement.Availability {
-	case zcodeAvailabilityAvailable, zcodeAvailabilityUnavailable:
-		return
-	case zcodeAvailabilityPending:
-		if p.entitlement.EffectiveAt != nil && *p.entitlement.EffectiveAt > zcodeTimeSeconds(now) {
+	if p.entitlement.isSettled(now) {
+		if p.entitlement.Availability == zcodeAvailabilityPending {
 			p.retryIndex = 0
-			return
 		}
+		return
 	}
 	if p.retryIndex < len(zcodeStartPlanRecheckDelays) {
 		deadline := now.Add(zcodeStartPlanRecheckDelays[p.retryIndex])
@@ -334,7 +341,7 @@ func (s *zcodeAccountState) payload(baseRevision string) (zcodeAccountProviderPa
 	for id, plan := range s.plans {
 		entitlements[id] = plan.entitlement
 	}
-	return newZCodeAccountProviderPayload(s.bindings, s.basedOn, revision, entitlements), s.generation
+	return newZCodeAccountProviderPayload(s.bindings, s.release.basedOn, revision, entitlements), s.generation
 }
 
 // accepted publishes the bindings carried by an acknowledged payload. The

@@ -2,14 +2,20 @@ package zcode
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
 	"time"
 )
 
-// Local reads detect sign-in changes even when the app-server offers no models
-// and therefore makes no runtime credential requests. They send no billing request
-// unless a credential changes, a pending plan becomes effective, or a retry is due.
+// Local reads detect sign-in and built-in provider release changes even when
+// the app-server offers no models and therefore makes no runtime credential
+// requests. They send no billing request unless a credential changes, the
+// built-in provider release changes, a pending plan becomes effective, or a
+// retry is due.
 const zcodeAccountPollInterval = 30 * time.Second
 
 var zcodeStartPlanRecheckDelays = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute}
@@ -45,15 +51,57 @@ func (a *Agent) refreshAccountSnapshot(state *zcodeAccountState) bool {
 // invalidates old credentials before checking replacements and serializes every
 // snapshot publication. A result for an obsolete credential never replaces a new one.
 func (a *Agent) recheckStartPlans(state *zcodeAccountState) {
-	for a.Context().Err() == nil {
-		release, basedOn, err := loadZCodeBuiltinProviderFile(a.builtinProviderConfigPath)
-		if err != nil {
-			slog.Warn("zcode built-in provider configuration is unreadable; keeping the current release", "agent_id", a.AgentID(), "error", err)
-		} else if state.replaceRelease(basedOn, release.Config.ProviderConfigRules.ProviderRules, release.canonicalAccountModelIDs(), a.Clock().Now()) {
-			slog.Info("zcode built-in provider configuration changed", "agent_id", a.AgentID(), "based_on", basedOn)
+	trimmedPath := zcodeTrimJSString(a.builtinProviderConfigPath)
+	var (
+		absPath       string
+		pathHashHex   string
+		hasPathHash   bool
+		lastRawDigest [sha256.Size]byte
+		hasLastDigest bool
+	)
+	if trimmedPath != "" {
+		if abs, err := filepath.Abs(trimmedPath); err == nil {
+			absPath = abs
+			sum := sha256.Sum256([]byte(filepath.Clean(abs)))
+			pathHashHex = fmt.Sprintf("%x", sum)
+			hasPathHash = true
 		}
-		rules, canonical := state.currentRelease()
-		bindings := a.readAccountBindings(rules)
+	}
+	for a.Context().Err() == nil {
+		if !hasPathHash {
+			if release, basedOn, err := loadZCodeBuiltinProviderFile(a.builtinProviderConfigPath); err != nil {
+				slog.Warn("zcode built-in provider configuration is unreadable; keeping the current release", "agent_id", a.AgentID(), "error", err)
+			} else if basedOn != state.currentRelease().basedOn && state.replaceRelease(zcodeBuiltinRelease{
+				basedOn:   basedOn,
+				rules:     release.Config.ProviderConfigRules.ProviderRules,
+				canonical: release.canonicalAccountModelIDs(),
+			}, a.Clock().Now()) {
+				slog.Info("zcode built-in provider configuration changed", "agent_id", a.AgentID(), "based_on", basedOn)
+			}
+		} else {
+			data, err := os.ReadFile(trimmedPath)
+			if err != nil {
+				slog.Warn("zcode built-in provider configuration is unreadable; keeping the current release", "agent_id", a.AgentID(), "error", err)
+			} else if digest := sha256.Sum256(data); !hasLastDigest || digest != lastRawDigest {
+				release, err := decodeZCodeBuiltinProviderBytes(data, absPath)
+				if err != nil {
+					slog.Warn("zcode built-in provider configuration is unreadable; keeping the current release", "agent_id", a.AgentID(), "error", err)
+				} else {
+					lastRawDigest = digest
+					hasLastDigest = true
+					basedOn := "zcode-builtin:" + strconv.FormatInt(*release.Revision, 10) + ":" + pathHashHex
+					if basedOn != state.currentRelease().basedOn && state.replaceRelease(zcodeBuiltinRelease{
+						basedOn:   basedOn,
+						rules:     release.Config.ProviderConfigRules.ProviderRules,
+						canonical: release.canonicalAccountModelIDs(),
+					}, a.Clock().Now()) {
+						slog.Info("zcode built-in provider configuration changed", "agent_id", a.AgentID(), "based_on", basedOn)
+					}
+				}
+			}
+		}
+		current := state.currentRelease()
+		bindings := a.readAccountBindings(current.rules)
 		state.reconcileBindings(bindings, a.Clock().Now())
 		if !a.refreshAccountSnapshot(state) {
 			if !a.waitForAccountRefresh(state, zcodeAccountPollInterval) {
@@ -63,12 +111,12 @@ func (a *Agent) recheckStartPlans(state *zcodeAccountState) {
 		}
 		due := state.dueStartPlans(a.Clock().Now())
 		if len(due) > 0 {
-			results := a.startPlanChecker(canonical).start(a.Context(), zcodeStartPlanTargets(due), zcodeStartPlanCheckTimeout).wait()
+			results := a.startPlanChecker(current.canonical).start(a.Context(), zcodeStartPlanTargets(due), zcodeStartPlanCheckTimeout).wait()
 			if a.Context().Err() != nil {
 				return
 			}
 			// A sign-in can change during HTTP. Reconcile before admitting results.
-			bindings = a.readAccountBindings(rules)
+			bindings = a.readAccountBindings(current.rules)
 			state.reconcileBindings(bindings, a.Clock().Now())
 			state.completeChecks(due, results, a.Clock().Now())
 			// The next iteration publishes through the same path as invalidations
