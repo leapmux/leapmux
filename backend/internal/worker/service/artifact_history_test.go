@@ -209,3 +209,37 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 	}
 	assert.Equal(t, []byte("initial"), readArtifactTestSource(t, dispatcher, reader, pin).GetChunk())
 }
+
+func TestFindArtifactOriginPrefersOriginalOverSameTimestampClone(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
+	reader := artifactTestCaller(t, svc)
+
+	var first, second leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "orig-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
+			Title: "Report", Source: []byte("v1"),
+		}, &first)
+	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "orig-2", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
+			Title: "Report", Source: []byte("v2"), Base: testArtifactAddress(&first),
+		}, &second)
+
+	// Prefix "000-" sorts strictly before every base58 message ID ('1'..'z').
+	seedArtifactAgent(t, svc, "000-clone")
+	tx, err := svc.DB.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	require.NoError(t, cloneAgentTranscript(t.Context(), svc.Queries.WithTx(tx), publisher.SourceTabID, "000-clone"))
+	require.NoError(t, tx.Commit())
+
+	var resp leapmuxv1.ListArtifactRevisionsResponse
+	callArtifactRPC(t, dispatcher, reader, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure,
+		&leapmuxv1.ListArtifactRevisionsRequest{Address: testArtifactAddress(&first)}, &resp)
+	require.Len(t, resp.GetRevisions(), 2)
+	assert.Equal(t, second.GetOrigin().GetMessageId(), resp.GetRevisions()[0].GetOrigin().GetMessageId())
+	assert.Equal(t, publisher.SourceTabID, resp.GetRevisions()[0].GetOrigin().GetAgentId())
+	assert.Equal(t, first.GetOrigin().GetMessageId(), resp.GetRevisions()[1].GetOrigin().GetMessageId())
+}
