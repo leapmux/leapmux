@@ -2,6 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import {
   FRAGMENT_LINK_ATTRIBUTE,
   MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
+  MARKDOWN_DOCUMENT_ATTRIBUTE,
   MARKDOWN_LINE_SELECTED_ATTRIBUTE,
 } from '~/lib/linkFragments'
 import {
@@ -216,18 +217,60 @@ globalStyle(
 )
 
 const markdownHighlightTarget = `:is([${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_ATTRIBUTE}])`
-const markdownHighlightTint = 'color-mix(in srgb, var(--primary) 12%, transparent)'
+const markdownTopLevelHost = `:is([${MARKDOWN_DOCUMENT_ATTRIBUTE}], ${markdownHtmlSegment})`
+const markdownHighlightTint = 'color-mix(in srgb, var(--primary) 14%, transparent)'
+const markdownHighlightBar = 'inset 3px 0 0 var(--primary)'
+const markdownHighlightBleedStart = 'var(--md-highlight-bleed-start, calc(var(--space-2) + 3px))'
+const markdownHighlightBleedEnd = 'var(--md-highlight-bleed-end, var(--space-2))'
+const markdownHighlightRadius = 'var(--md-highlight-radius, var(--radius-small))'
 
 globalStyle(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`, {
   backgroundColor: markdownHighlightTint,
-  boxShadow: 'inset 3px 0 0 var(--primary)',
-  borderRadius: 'var(--radius-small)',
+  boxShadow: markdownHighlightBar,
+  borderRadius: markdownHighlightRadius,
 })
 
-// Bleed unpadded prose blocks slightly into the surrounding container padding
-// with matching inline padding so the 3px left accent bar clears the first
-// glyph without shifting text horizontally or disturbing vertical margins.
-globalStyle(`:is(h1, h2, h3, h4, h5, h6, p, li)${markdownHighlightTarget}`, {
+// Top-level prose and block elements bleed into the host container's inline
+// padding (edge-to-edge in FileViewer Preview/Split) with matching inline
+// padding so the 3px left accent bar sits flush with the container edge without
+// shifting text horizontally or disturbing vertical margins.
+globalStyle(
+  `${markdownTopLevelHost} > :is(h1, h2, h3, h4, h5, h6, p, pre, hr, div)${markdownHighlightTarget}`,
+  {
+    marginInlineStart: `calc(${markdownHighlightBleedStart} * -1)`,
+    paddingInlineStart: markdownHighlightBleedStart,
+    marginInlineEnd: `calc(${markdownHighlightBleedEnd} * -1)`,
+    paddingInlineEnd: markdownHighlightBleedEnd,
+    backgroundColor: markdownHighlightTint,
+    borderRadius: markdownHighlightRadius,
+  },
+)
+
+// Top-level list items draw a full-bleed band via `::before` so their
+// `::marker` stays in place while the highlight and 3px accent bar reach both
+// container edges.
+globalStyle(`${markdownTopLevelHost} > :is(ul, ol) > li${markdownHighlightTarget}`, {
+  position: 'relative',
+  backgroundColor: 'transparent',
+  boxShadow: 'none',
+})
+
+globalStyle(`${markdownTopLevelHost} > :is(ul, ol) > li${markdownHighlightTarget}::before`, {
+  content: '""',
+  position: 'absolute',
+  insetBlock: 0,
+  insetInlineStart: `calc((${markdownHighlightBleedStart} + var(--space-6)) * -1)`,
+  insetInlineEnd: `calc(${markdownHighlightBleedEnd} * -1)`,
+  backgroundColor: markdownHighlightTint,
+  boxShadow: markdownHighlightBar,
+  borderRadius: markdownHighlightRadius,
+  pointerEvents: 'none',
+})
+
+// Nested prose blocks (such as paragraphs inside blockquotes or nested lists)
+// bleed locally so the 3px accent bar clears the first glyph without pulling
+// out past their parent container's border or list marker.
+globalStyle(`:is(blockquote, li) :is(h1, h2, h3, h4, h5, h6, p, li)${markdownHighlightTarget}`, {
   marginInlineStart: 'calc((var(--space-2) + 3px) * -1)',
   paddingInlineStart: 'calc(var(--space-2) + 3px)',
   marginInlineEnd: 'calc(var(--space-2) * -1)',
@@ -238,6 +281,7 @@ globalStyle(`:is(h1, h2, h3, h4, h5, h6, p, li)${markdownHighlightTarget}`, {
 // halo instead of a left accent bar.
 globalStyle(`span${markdownHighlightTarget}`, {
   boxShadow: `0 0 0 2px ${markdownHighlightTint}`,
+  borderRadius: 'var(--radius-small)',
 })
 
 // Prepended Lucide icons on rendered Markdown links (injected on the main thread
