@@ -39,13 +39,16 @@ export async function expectAnyVisible(...locators: Locator[]) {
   }).toBe(true)
 }
 
-/** Verify the shared key-material color contract on a rendered value. */
-export async function expectKeyMaterialColorCoding(value: Locator): Promise<void> {
-  const colors = await value.evaluate((element) => {
-    const groups = Array.from(element.querySelectorAll<HTMLElement>('span'))
-      .filter(group => group.textContent?.trim())
-    if (groups.length < 2)
-      throw new Error('key material needs at least two visible groups')
+/** Verify the shared key-material grouping, selection, and color contract. */
+export async function expectKeyMaterialPresentation(
+  value: Locator,
+  expectedValue: string,
+  options: { authoredColors?: boolean } = {},
+): Promise<void> {
+  const presentation = await value.evaluate((element) => {
+    const parts = Array.from(element.querySelectorAll<HTMLElement>('span'))
+    if (parts.length < 2)
+      throw new Error('key material needs at least two rendered parts')
 
     const resolvedVariable = (name: string): string => {
       const probe = document.createElement('span')
@@ -67,19 +70,74 @@ export async function expectKeyMaterialColorCoding(value: Locator): Promise<void
     }
     if (!background)
       throw new Error('key material has no opaque ancestor surface')
+
+    const selection = window.getSelection()
+    if (!selection)
+      throw new Error('key material cannot read the document selection')
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    const selected = selection.toString()
+    selection.removeAllRanges()
+
     return {
-      base: getComputedStyle(groups[0]!).color,
-      accent: getComputedStyle(groups[1]!).color,
-      expectedBase: resolvedVariable('--foreground'),
-      expectedAccent: resolvedVariable('--lm-key-material-accent'),
+      text: element.textContent ?? '',
+      selected,
+      parts: parts.map(part => ({
+        text: part.textContent ?? '',
+        group: part.getAttribute('data-key-material-group'),
+        color: getComputedStyle(part).color,
+        gap: Number.parseFloat(getComputedStyle(part).marginInlineEnd),
+      })),
+      expectedForeground: resolvedVariable('--foreground'),
+      expectedGroupA: resolvedVariable('--lm-key-material-group-a'),
+      expectedGroupB: resolvedVariable('--lm-key-material-group-b'),
       background,
     }
   })
-  expect(colors.base).toBe(colors.expectedBase)
-  expect(colors.accent).toBe(colors.expectedAccent)
-  expect(colors.accent).not.toBe(colors.base)
-  const background = cssColor4ToSrgb(colors.background) ?? colors.background
-  for (const foregroundValue of [colors.base, colors.accent]) {
+
+  expect(presentation.text).toBe(expectedValue)
+  expect(presentation.selected).toBe(expectedValue)
+
+  const contentParts = presentation.parts.filter(part => part.group !== null)
+  expect(contentParts.length).toBeGreaterThanOrEqual(2)
+  for (const [index, part] of contentParts.entries()) {
+    const expectedGroup = index % 2 === 0
+      ? 'a'
+      : 'b'
+    expect(part.group).toBe(expectedGroup)
+    expect(Array.from(part.text).length).toBeGreaterThan(0)
+    expect(Array.from(part.text).length).toBeLessThanOrEqual(4)
+    if (options.authoredColors !== false) {
+      const expectedColor = expectedGroup === 'a'
+        ? presentation.expectedGroupA
+        : presentation.expectedGroupB
+      expect(part.color).toBe(expectedColor)
+    }
+  }
+
+  for (const part of presentation.parts.filter(part => part.group === null)) {
+    expect(part.text === 'SHA256:' || /^\s+$/u.test(part.text)).toBe(true)
+    if (options.authoredColors !== false)
+      expect(part.color).toBe(presentation.expectedForeground)
+  }
+
+  for (const [index, part] of presentation.parts.entries()) {
+    const next = presentation.parts[index + 1]
+    const needsGap = /\S$/u.test(part.text) && /^\S/u.test(next?.text ?? '')
+    if (needsGap)
+      expect(part.gap).toBeGreaterThan(0)
+    else
+      expect(part.gap).toBe(0)
+  }
+
+  if (options.authoredColors === false)
+    return
+
+  expect(presentation.expectedGroupA).not.toBe(presentation.expectedGroupB)
+  const background = cssColor4ToSrgb(presentation.background) ?? presentation.background
+  for (const foregroundValue of [presentation.expectedGroupA, presentation.expectedGroupB]) {
     const foreground = cssColor4ToSrgb(foregroundValue) ?? foregroundValue
     expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5)
   }

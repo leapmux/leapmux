@@ -10,7 +10,7 @@ import { procedureOf } from '../../src/lib/rpcProcedure'
 import { testKeyPinHex } from '../../src/test-support/keyPins'
 import { test } from './fixtures'
 import { readEntry, writeEntry } from './helpers/storage'
-import { expectKeyMaterialColorCoding, loginViaToken, openNewTerminalDialog, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
+import { expectKeyMaterialPresentation, loginViaToken, openNewTerminalDialog, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
 
 /**
  * The stored key-pins key for the signed-in account.
@@ -132,35 +132,7 @@ test.describe('Key Pinning', () => {
     await expect(dialog.getByTestId('expected-fingerprint')).toHaveText(createHash('sha256').update(Buffer.from(oldPublicKey, 'hex')).digest('hex'))
     await expect(dialog.getByTestId('actual-public-key')).toHaveText(workerKeyLog!.public_key_hex!)
     await expect(dialog.getByTestId('actual-fingerprint')).toHaveText(workerKeyLog!.key_sha256!)
-    const displayedKey = await dialog.getByTestId('actual-public-key').evaluate((code) => {
-      const groups = Array.from(code.querySelectorAll('span')).slice(0, 3).map((group) => {
-        const style = getComputedStyle(group)
-        return {
-          color: style.color,
-          gap: Number.parseFloat(style.marginInlineEnd),
-          text: group.textContent,
-        }
-      })
-      const selection = window.getSelection()!
-      const range = document.createRange()
-      range.selectNodeContents(code)
-      selection.removeAllRanges()
-      selection.addRange(range)
-      const value = selection.toString()
-      selection.removeAllRanges()
-      return {
-        groups,
-        selected: value,
-      }
-    })
-    expect(displayedKey.selected).toBe(workerKeyLog!.public_key_hex)
-    expect(displayedKey.groups.map(group => group.text)).toEqual(verifiedKeyHex!.slice(0, 12).match(/.{4}/g))
-    for (const group of displayedKey.groups) {
-      expect(group.gap).toBeGreaterThan(0)
-    }
-    expect(displayedKey.groups[0]!.color).not.toBe(displayedKey.groups[1]!.color)
-    expect(displayedKey.groups[0]!.color).toBe(displayedKey.groups[2]!.color)
-    await expectKeyMaterialColorCoding(dialog.getByTestId('actual-public-key'))
+    await expectKeyMaterialPresentation(dialog.getByTestId('actual-public-key'), workerKeyLog!.public_key_hex!)
     await page.setViewportSize({ width: 360, height: 780 })
     await expect(dialog).toBeVisible()
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)

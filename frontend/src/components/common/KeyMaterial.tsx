@@ -12,18 +12,48 @@ interface KeyMaterialValueProps {
   testId?: string | undefined
 }
 
+export interface KeyMaterialPart {
+  text: string
+  group: 'a' | 'b' | null
+  gapAfter: boolean
+}
+
+/** Split canonical key text into neutral structure and colored content groups. */
+export function tokenizeKeyMaterial(value: string): KeyMaterialPart[] {
+  let groupIndex = 0
+  return (value.match(/^SHA256:|\S{1,4}|\s+/gu) ?? []).map((text, index, all) => {
+    const neutral = text === 'SHA256:' || /^\s+$/u.test(text)
+    const group = neutral
+      ? null
+      : groupIndex++ % 2 === 0
+        ? 'a'
+        : 'b'
+    return {
+      text,
+      group,
+      gapAfter: /\S$/u.test(text) && /^\S/u.test(all[index + 1] ?? ''),
+    }
+  })
+}
+
 /** Group adjacent characters visually. The text nodes hold the original value. */
 export const KeyMaterialValue: Component<KeyMaterialValueProps> = (props) => {
-  const parts = createMemo(() => (props.value.match(/^SHA256:|\S{1,4}|\s+/gu) ?? []).map((text, index, all) => ({
-    text,
-    accent: index % 2 === 1,
-    gapAfter: /\S$/.test(text) && /^\S/.test(all[index + 1] ?? ''),
-  })))
+  const parts = createMemo(() => tokenizeKeyMaterial(props.value))
   return (
     <code class={[styles.value, props.class].filter(Boolean).join(' ')} data-testid={props.testId}>
       <For each={parts()}>
         {part => (
-          <span class={styles.group} classList={{ [styles.accent]: part.accent, [styles.gapAfter]: part.gapAfter }}>{part.text}</span>
+          <span
+            class={styles.group}
+            classList={{
+              [styles.groupA]: part.group === 'a',
+              [styles.groupB]: part.group === 'b',
+              [styles.gapAfter]: part.gapAfter,
+            }}
+            data-key-material-group={part.group ?? undefined}
+          >
+            {part.text}
+          </span>
         )}
       </For>
     </code>

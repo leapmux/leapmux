@@ -4,7 +4,8 @@
 // `scripts/prepare-site-diagrams.mjs` (documentation site CSS), so relative
 // imports only and zero generated-contract or SolidJS dependencies.
 
-import { contrast, mixOklab, paletteColorToHex } from './colorMath'
+import { mixOklab, paletteColorToHex } from './colorMath'
+import { ensureContrast } from './contrastPalette'
 
 /** The eight ANSI palette slots mapped onto `--pele-series-1` through `--pele-series-8`. */
 export const ANSI_SERIES_SLOTS = [
@@ -30,32 +31,6 @@ export interface DiagramPaletteInput {
   palette: Readonly<Record<string, string>>
   terminal: Readonly<Record<AnsiSeriesSlot, string>>
   dangerTextForegroundMixPercent: number
-}
-
-/**
- * Mix `base` toward `target` in OKLab in 2% steps until the result meets
- * `minContrast` against every surface in `surfaces`. Always returns `#rrggbb`.
- */
-function ensureContrast(
-  base: string,
-  target: string,
-  surfaces: readonly string[],
-  minContrast: number,
-): string {
-  const baseHex = paletteColorToHex(base)
-  const targetHex = paletteColorToHex(target)
-  const passes = (color: string) =>
-    surfaces.every(surface => contrast(color, surface) >= minContrast)
-
-  if (passes(baseHex))
-    return baseHex
-
-  for (let pct = 2; pct <= 100; pct += 2) {
-    const mixed = mixOklab(baseHex, targetHex, pct)
-    if (passes(mixed))
-      return mixed
-  }
-  return targetHex
 }
 
 /**
