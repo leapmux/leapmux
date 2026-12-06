@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -245,8 +246,7 @@ func TestResolveZCodeLaunch_NothingInstalledIsMissing(t *testing.T) {
 }
 
 // A shell that could not start says NOTHING about whether ZCode is installed. Reporting
-// missing here would freeze a broken shell as "ZCode is not installed" for the worker's
-// lifetime.
+// missing here would treat a transient shell failure as a definitive absence.
 func TestResolveZCodeLaunch_AnInconclusivePathProbeWithNoScriptIsUnknown(t *testing.T) {
 	t.Parallel()
 
@@ -710,9 +710,8 @@ func TestZCodeLaunchResolverIsRegistered(t *testing.T) {
 }
 
 // An inconclusive PATH probe is not settled by finding a script. If no interpreter
-// works either, nothing ruled out a working `zcode` on PATH -- and resolveZCodeLaunch
-// CACHES a Missing for the worker's life, so freezing one here would report ZCode
-// as not installed until the worker restarts.
+// works either, nothing ruled out a working `zcode` on PATH, so the scan must remain
+// retryable instead of reporting ZCode as definitively absent.
 func TestResolveZCodeLaunch_AnInconclusivePathProbeWithNoInterpreterIsUnknown(t *testing.T) {
 	t.Parallel()
 
@@ -734,8 +733,8 @@ func TestResolveZCodeLaunch_AnInconclusivePathProbeWithNoInterpreterIsUnknown(t 
 }
 
 // The same shape with a CONCLUSIVE PATH probe is a real absence: every probe ran, so
-// caching the verdict is correct. This is the twin that keeps the fix above from simply
-// turning every missing install into an endless retry.
+// reporting Missing is accurate. This is the twin that keeps the fix above from simply
+// turning every missing install into an inconclusive scan.
 func TestResolveZCodeLaunch_AConclusivePathProbeWithNoInterpreterIsMissing(t *testing.T) {
 	t.Parallel()
 
@@ -1028,6 +1027,373 @@ func TestZCodeAppVersionCache_CoalescesConcurrentArchiveReads(t *testing.T) {
 		assert.Equal(t, "3.16.3", cache.load(key, reader))
 		assert.Equal(t, int32(2), reads.Load())
 	})
+}
+
+func TestFindZCodeRuntimeBuiltinConfig(t *testing.T) {
+	t.Parallel()
+
+	runtimeFile := func(base, platform, version, endpoint string) string {
+		return filepath.Join(base, ".zcode", "v2", "runtime", "provider", platform, version, endpoint, zcodeBuiltinProviderConfigFilename)
+	}
+
+	writeCopy := func(t *testing.T, path string, revision int64) {
+		t.Helper()
+		agenttest.WriteFixtureFile(t, path, zcodeBuiltinConfigAtRevision(revision))
+	}
+
+	writeBundle := func(t *testing.T, revision int64) string {
+		t.Helper()
+		bundlePath := filepath.Join(t.TempDir(), zcodeBuiltinProviderConfigFilename)
+		writeCopy(t, bundlePath, revision)
+		return bundlePath
+	}
+
+	t.Run("a copy of the installed version above the bundle revision", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		runtimePath := runtimeFile(base, "test-platform", "3.18.2", "endpoint-test")
+		writeCopy(t, runtimePath, 31)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, runtimePath, got)
+	})
+
+	t.Run("a copy at the same revision as the bundle", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		runtimePath := runtimeFile(base, "test-platform", "3.18.2", "endpoint-test")
+		writeCopy(t, runtimePath, 30)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, runtimePath, got)
+	})
+
+	t.Run("a copy older than the bundle", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		runtimePath := runtimeFile(base, "test-platform", "3.18.2", "endpoint-test")
+		writeCopy(t, runtimePath, 29)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	})
+
+	t.Run("an unreadable bundle still accepts a valid runtime copy", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		missingBundle := filepath.Join(t.TempDir(), "missing-zcode-builtin.json")
+		runtimePath := runtimeFile(base, "test-platform", "3.18.2", "endpoint-test")
+		writeCopy(t, runtimePath, 30)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", missingBundle)
+		assert.True(t, ok)
+		assert.Equal(t, runtimePath, got)
+	})
+
+	t.Run("copies of other versions only", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		otherPath := runtimeFile(base, "test-platform", "3.17.2", "endpoint-test")
+		writeCopy(t, otherPath, 31)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	})
+
+	t.Run("an unknown or empty app version", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		runtimePath := runtimeFile(base, "test-platform", "3.18.2", "endpoint-test")
+		writeCopy(t, runtimePath, 31)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, zcodeUnknownAppVersion, bundlePath)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+
+		got, ok = findZCodeRuntimeBuiltinConfig(base, "", bundlePath)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	})
+
+	t.Run("an empty dataBaseDir", func(t *testing.T) {
+		t.Parallel()
+		bundlePath := writeBundle(t, 30)
+
+		got, ok := findZCodeRuntimeBuiltinConfig("", "3.18.2", bundlePath)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	})
+
+	t.Run("two endpoint directories at different revisions", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		pathA := runtimeFile(base, "test-platform", "3.18.2", "endpoint-a")
+		pathB := runtimeFile(base, "test-platform", "3.18.2", "endpoint-b")
+		writeCopy(t, pathA, 30)
+		writeCopy(t, pathB, 31)
+		earlier := time.Now().Add(-time.Hour).Truncate(time.Second)
+		later := earlier.Add(time.Hour)
+		require.NoError(t, os.Chtimes(pathA, later, later))
+		require.NoError(t, os.Chtimes(pathB, earlier, earlier))
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, pathB, got)
+	})
+
+	t.Run("two endpoint directories at one revision, different modification times", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		pathA := runtimeFile(base, "test-platform", "3.18.2", "endpoint-a")
+		pathB := runtimeFile(base, "test-platform", "3.18.2", "endpoint-b")
+		writeCopy(t, pathA, 31)
+		writeCopy(t, pathB, 31)
+		earlier := time.Now().Add(-time.Hour).Truncate(time.Second)
+		later := earlier.Add(time.Hour)
+		require.NoError(t, os.Chtimes(pathA, later, later))
+		require.NoError(t, os.Chtimes(pathB, earlier, earlier))
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, pathA, got)
+	})
+
+	t.Run("two endpoint directories at one revision and one modification time", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		pathA := runtimeFile(base, "test-platform", "3.18.2", "endpoint-a")
+		pathB := runtimeFile(base, "test-platform", "3.18.2", "endpoint-b")
+		writeCopy(t, pathA, 31)
+		writeCopy(t, pathB, 31)
+		same := time.Now().Truncate(time.Second)
+		require.NoError(t, os.Chtimes(pathA, same, same))
+		require.NoError(t, os.Chtimes(pathB, same, same))
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, pathB, got)
+	})
+
+	t.Run("a data base directory whose name contains [", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		bracketHome := filepath.Join(root, "home[1]")
+		plainHome := filepath.Join(root, "home1")
+		wantPath := runtimeFile(bracketHome, "test-platform", "3.18.2", "endpoint-test")
+		decoyPath := runtimeFile(plainHome, "test-platform", "3.18.2", "endpoint-test")
+		writeCopy(t, wantPath, 31)
+		writeCopy(t, decoyPath, 99)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(bracketHome, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, wantPath, got)
+	})
+
+	t.Run("a regular file in place of a platform directory", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		agenttest.WriteFixtureFile(t, filepath.Join(base, ".zcode", "v2", "runtime", "provider", "test-platform"), "not-a-dir")
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	})
+
+	t.Run("a regular file in place of an endpoint directory", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		agenttest.WriteFixtureFile(t, filepath.Join(base, ".zcode", "v2", "runtime", "provider", "test-platform", "3.18.2", "endpoint-a"), "not-a-dir")
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	})
+
+	writeInvalidCandidates := func(t *testing.T, versionDir string) {
+		t.Helper()
+		for _, item := range []struct {
+			name    string
+			content string
+		}{
+			{name: "endpoint-a", content: "{"},
+			{name: "endpoint-b", content: `{"config":{}}`},
+			{name: "endpoint-c", content: `{"revision":-1}`},
+		} {
+			agenttest.WriteFixtureFile(t, filepath.Join(versionDir, item.name, zcodeBuiltinProviderConfigFilename), item.content)
+		}
+		require.NoError(t, os.MkdirAll(filepath.Join(versionDir, "endpoint-d", zcodeBuiltinProviderConfigFilename), 0o700))
+	}
+
+	t.Run("invalid candidates beside a valid one", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		versionDir := filepath.Join(base, ".zcode", "v2", "runtime", "provider", "test-platform", "3.18.2")
+		writeInvalidCandidates(t, versionDir)
+		validPath := runtimeFile(base, "test-platform", "3.18.2", "endpoint-e")
+		writeCopy(t, validPath, 31)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, validPath, got)
+	})
+
+	t.Run("every candidate invalid", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		versionDir := filepath.Join(base, ".zcode", "v2", "runtime", "provider", "test-platform", "3.18.2")
+		writeInvalidCandidates(t, versionDir)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	})
+
+	t.Run("no runtime directory", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	})
+
+	t.Run("a file in place of the provider directory", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		agenttest.WriteFixtureFile(t, filepath.Join(base, ".zcode", "v2", "runtime", "provider"), "not-a-dir")
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	})
+
+	t.Run("an empty bundle path still accepts a valid runtime copy", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		runtimePath := runtimeFile(base, "test-platform", "3.18.2", "endpoint-test")
+		writeCopy(t, runtimePath, 0)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", "")
+		assert.True(t, ok)
+		assert.Equal(t, runtimePath, got)
+	})
+
+	t.Run("a non-endpoint directory is ignored", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		writeCopy(t, runtimeFile(base, "test-platform", "3.18.2", "other-dir"), 99)
+		validPath := runtimeFile(base, "test-platform", "3.18.2", "endpoint-a")
+		writeCopy(t, validPath, 31)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, validPath, got)
+	})
+
+	t.Run("multiple platform directories pick the highest revision across platforms", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		writeCopy(t, runtimeFile(base, "platform-a", "3.18.2", "endpoint-test"), 31)
+		pathB := runtimeFile(base, "platform-b", "3.18.2", "endpoint-test")
+		writeCopy(t, pathB, math.MaxInt64)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, pathB, got)
+	})
+
+	t.Run("revision zero matches a revision zero bundle", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 0)
+		runtimePath := runtimeFile(base, "test-platform", "3.18.2", "endpoint-test")
+		writeCopy(t, runtimePath, 0)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, runtimePath, got)
+	})
+
+	t.Run("symlinked platform and endpoint directories are followed", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		realTarget := t.TempDir()
+		realEndpoint := filepath.Join(realTarget, "real-endpoint")
+		writeCopy(t, filepath.Join(realEndpoint, zcodeBuiltinProviderConfigFilename), 31)
+
+		realPlatform := filepath.Join(realTarget, "real-platform")
+		require.NoError(t, os.MkdirAll(filepath.Join(realPlatform, "3.18.2"), 0o700))
+		if err := os.Symlink(realEndpoint, filepath.Join(realPlatform, "3.18.2", "endpoint-linked")); err != nil {
+			t.Skipf("symlinks unsupported: %v", err)
+		}
+		providerDir := filepath.Join(base, ".zcode", "v2", "runtime", "provider")
+		require.NoError(t, os.MkdirAll(providerDir, 0o700))
+		if err := os.Symlink(realPlatform, filepath.Join(providerDir, "linked-platform")); err != nil {
+			t.Skipf("symlinks unsupported: %v", err)
+		}
+
+		wantPath := runtimeFile(base, "linked-platform", "3.18.2", "endpoint-linked")
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, wantPath, got)
+	})
+
+	t.Run("broken symlinks and non-regular config paths are skipped", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		bundlePath := writeBundle(t, 30)
+		providerDir := filepath.Join(base, ".zcode", "v2", "runtime", "provider")
+		require.NoError(t, os.MkdirAll(providerDir, 0o700))
+		agenttest.WriteFixtureFile(t, filepath.Join(providerDir, "stray-file"), "ignored")
+		if err := os.Symlink(filepath.Join(t.TempDir(), "missing-target"), filepath.Join(providerDir, "broken-platform")); err != nil {
+			t.Skipf("symlinks unsupported: %v", err)
+		}
+		require.NoError(t, os.MkdirAll(runtimeFile(base, "test-platform", "3.18.2", "endpoint-dirconfig"), 0o700))
+		validPath := runtimeFile(base, "test-platform", "3.18.2", "endpoint-good")
+		writeCopy(t, validPath, 31)
+
+		got, ok := findZCodeRuntimeBuiltinConfig(base, "3.18.2", bundlePath)
+		assert.True(t, ok)
+		assert.Equal(t, validPath, got)
+	})
+}
+
+func TestFindZCodeBuiltinProviderConfig_RejectsEmptyOrRelativeScript(t *testing.T) {
+	t.Parallel()
+	probed := false
+	exists := func(string) bool {
+		probed = true
+		return true
+	}
+	got, ok := findZCodeBuiltinProviderConfig("", exists)
+	assert.False(t, ok)
+	assert.Empty(t, got)
+	got, ok = findZCodeBuiltinProviderConfig("glm/zcode.cjs", exists)
+	assert.False(t, ok)
+	assert.Empty(t, got)
+	assert.False(t, probed, "empty or relative scripts must not probe relative CWD paths")
 }
 
 func TestZCodeProfileWrapperRemainsCallableAtLaunch(t *testing.T) {

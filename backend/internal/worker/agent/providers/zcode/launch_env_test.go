@@ -149,3 +149,65 @@ func TestZCodeAccountEnvironment_UsesSecretFileFromProfile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "file-backed-jwt", jwt)
 }
+
+func TestZCodeAccountEnvironment_ResolvesDataBaseDir(t *testing.T) {
+	t.Parallel()
+	shell, err := exec.LookPath("sh")
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name      string
+		extraEnv  func(customDir string) []string
+		wantValue func(home, customDir string) string
+	}{
+		{
+			name:      "unset falls back to home",
+			extraEnv:  func(string) []string { return nil },
+			wantValue: func(home, _ string) string { return home },
+		},
+		{
+			name:      "whitespace-only falls back to home",
+			extraEnv:  func(string) []string { return []string{zcodeDataBaseDirEnv + "= \t "} },
+			wantValue: func(home, _ string) string { return home },
+		},
+		{
+			name:      "set via opts.ExtraEnv",
+			extraEnv:  func(customDir string) []string { return []string{zcodeDataBaseDirEnv + "=" + customDir} },
+			wantValue: func(_, customDir string) string { return customDir },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			home, customDir := t.TempDir(), t.TempDir()
+			opts := agent.Options{
+				HomeDir:    home,
+				WorkingDir: t.TempDir(),
+				Shell:      shell,
+				ExtraEnv:   tc.extraEnv(customDir),
+			}
+			environment := envutil.FilterEnv(envutil.PinEnv(os.Environ(), "HOME="+home, "USERPROFILE="+home), zcodeDataBaseDirEnv)
+			got, err := resolveZCodeAccountEnvironment(t.Context(), opts, providerkit.FinalizeAgentEnv(environment, opts))
+			require.NoError(t, err)
+			assert.Equal(t, home, got.home)
+			assert.Equal(t, tc.wantValue(home, customDir), got.dataBaseDir)
+		})
+	}
+
+	t.Run("set via shell profile relative to profile working directory", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the fixture executes a POSIX shell script")
+		}
+		t.Parallel()
+		home, working, profileDir := t.TempDir(), t.TempDir(), t.TempDir()
+		profileShell := filepath.Join(t.TempDir(), "sh")
+		testutil.WriteExecutable(t, profileShell, "#!/bin/sh\ncd \"$LEAPMUX_TEST_PROFILE_DIR\" || exit 2\nexport ZCODE_DATA_BASE_DIR=\"custom-data\"\nexec /bin/sh \"$@\"\n")
+		opts := agent.Options{HomeDir: home, WorkingDir: working, Shell: profileShell}
+		environment := envutil.FilterEnv(envutil.PinEnv(os.Environ(), "HOME="+home, "USERPROFILE="+home, "LEAPMUX_TEST_PROFILE_DIR="+profileDir), zcodeDataBaseDirEnv)
+		got, err := resolveZCodeAccountEnvironment(t.Context(), opts, providerkit.FinalizeAgentEnv(environment, opts))
+		require.NoError(t, err)
+		expectedProfileDir, err := filepath.EvalSymlinks(profileDir)
+		require.NoError(t, err)
+		assert.Equal(t, home, got.home)
+		assert.Equal(t, filepath.Join(expectedProfileDir, "custom-data"), got.dataBaseDir)
+	})
+}

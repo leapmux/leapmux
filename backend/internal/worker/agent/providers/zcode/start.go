@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/envprobe"
+	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -15,13 +20,19 @@ import (
 
 var _ agent.StartFunc = Start
 
+var zcodeBuiltinEnvObservation = envprobe.Request{
+	PathVariables: map[string]string{
+		zcodeBuiltinProviderConfigEnv: zcodeJSWhitespaceChars,
+	},
+}
+
 // Start starts a ZCode app-server and performs the startup handshake.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
 	ctx, cancel := context.WithCancel(ctx)
 
-	// Resolve the launch FIRST. A machine with no ZCode at all fails both this and the
-	// catalog load below, and "ZCode is not installed on this machine" is the honest one:
-	// the other tells the user to sign in with an application they do not have.
+	// Resolve the launch FIRST so a machine with no ZCode installation fails
+	// immediately with "ZCode is not installed" before probing the shell or
+	// preparing local storage.
 	registration := Registration()
 	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
@@ -38,6 +49,9 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		Launch:     spec,
 		BaseArgs:   []string{"app-server", "--stdio"},
 		WorkingDir: opts.WorkingDir,
+		ObserveEnvironment: &shellwrap.ObservationRequest{
+			PathVariables: zcodeBuiltinEnvObservation.PathVariables,
+		},
 	})
 	if err != nil {
 		cancel()
@@ -58,6 +72,23 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	accountEnvironment, err := resolveZCodeAccountEnvironment(ctx, opts, reusableEnvironment)
 	if err != nil {
 		return abortPreparation(err)
+	}
+	script := zcodeInstalledScript(spec, fileExists)
+	appVersion := zcodeAppVersion(script)
+	if appVersion != zcodeUnknownAppVersion {
+		if bundlePath, ok := findZCodeBuiltinProviderConfig(script, fileExists); ok {
+			if runtimePath, ok := resolveZCodeStartupBuiltinConfig(
+				accountEnvironment.dataBaseDir,
+				appVersion,
+				bundlePath,
+				accountEnvironment.builtinProviderConfigPath,
+				os.Getenv(zcodeBuiltinProviderConfigEnv),
+				opts.ExtraEnv,
+			); ok {
+				cmd.Env = envutil.PinEnv(cmd.Env, zcodeBuiltinProviderConfigEnv+"="+runtimePath)
+				accountEnvironment.builtinProviderConfigPath = runtimePath
+			}
+		}
 	}
 	opts.HomeDir = accountEnvironment.home
 	credentials := accountEnvironment.credentials
@@ -93,7 +124,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		builtinProviderConfigPath: accountEnvironment.builtinProviderConfigPath,
 		credentials:               credentials,
 		identity: zcodeClientIdentity{
-			appVersion: zcodeAppVersion(zcodeInstalledScript(spec, fileExists)),
+			appVersion: appVersion,
 			deviceMid:  loadZCodeDeviceMid(opts.HomeDir),
 		},
 		startPlanHTTP:   zcodeStartPlanHTTPClient,
@@ -140,6 +171,21 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	timeout := opts.EffectiveStartupTimeout()
 
+	// Wait for the launch preamble before reading builtinProviderConfigPath so
+	// Go observes the exact post-profile ZCODE_BUILTIN_PROVIDER_CONFIG_FILE that
+	// the app-server process received (e.g. if the shell profile explicitly
+	// exported the bundle path or unset the variable over cmd.Env's runtime pin).
+	waitCtx, waitCancel := context.WithTimeout(ctx, timeout)
+	waitErr := a.WaitReady(waitCtx)
+	waitCancel()
+	if waitErr != nil {
+		cleanup()
+		return nil, a.FormatStartupError("launch preamble", waitErr)
+	}
+	if snapshot, ok := zcodeBuiltinEnvObservation.DecodeObservation(a.PreambleMetaValue(envprobe.ObservationKey)); ok {
+		a.builtinProviderConfigPath = snapshot.Paths[zcodeBuiltinProviderConfigEnv]
+	}
+
 	if err := a.pushProviderRegistry(timeout); err != nil {
 		cleanup()
 		return nil, a.FormatStartupError("provider configuration", err)
@@ -177,4 +223,48 @@ func (a *Agent) pushProviderRegistry(timeout time.Duration) error {
 	account := a.prepareAccountSnapshot(timeout)
 	defer account.stop()
 	return a.pushAccountProviderConfig(account, timeout)
+}
+
+// resolveZCodeStartupBuiltinConfig upgrades the bundle built-in provider config
+// to a desktop-maintained runtime copy when neither the Worker environment,
+// opts.ExtraEnv, nor the user's shell profile pinned the variable.
+func resolveZCodeStartupBuiltinConfig(dataBaseDir, appVersion, bundlePath, resolvedPath, workerBuiltin string, extraEnv []string) (string, bool) {
+	if bundlePath == "" {
+		return "", false
+	}
+	if zcodeTrimJSString(workerBuiltin) != "" {
+		return "", false
+	}
+	if value, found := zcodeLastEnvValue(extraEnv, zcodeBuiltinProviderConfigEnv); found && zcodeTrimJSString(value) != "" {
+		return "", false
+	}
+	if resolvedPath == "" || !zcodeSameConfigPath(resolvedPath, bundlePath) {
+		return "", false
+	}
+	return findZCodeRuntimeBuiltinConfig(dataBaseDir, appVersion, bundlePath)
+}
+
+func zcodeLastEnvValue(environ []string, key string) (string, bool) {
+	var (
+		last  string
+		found bool
+	)
+	for _, entry := range environ {
+		name, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if (runtime.GOOS == "windows" && strings.EqualFold(name, key)) || name == key {
+			last = value
+			found = true
+		}
+	}
+	return last, found
+}
+
+func zcodeSameConfigPath(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }

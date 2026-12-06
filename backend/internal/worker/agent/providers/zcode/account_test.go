@@ -542,20 +542,21 @@ func zcodeAcknowledgeAccountSnapshot(t *testing.T, h *zcodeRecheckHarness, reque
 	require.NoError(t, json.Unmarshal(request.Params, &payload))
 	h.a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, request), json.RawMessage(`{"receivedRevision":"`+payload.Revision+`","status":"received"}`)))
 	zcodeAcknowledgeModelCatalog(t, h, readNumber)
-	read := zcodeNthRequest(t, h.stdin, MethodSessionRead, readNumber)
-	h.a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, read), json.RawMessage(`{}`)))
 }
 
-// zcodeAcknowledgeModelCatalog answers the registry refresh and the catalog
-// resume of catalog refresh n. The harness acknowledged the registry refresh of
-// the initial snapshot at setup, so the refresh n's registry request is number
-// n+1 while its resume is number n.
+// zcodeAcknowledgeModelCatalog answers the registry refresh, the catalog
+// resume, and the post-refresh usage session/read of catalog refresh n. The
+// harness acknowledged the registry refresh of the initial snapshot at setup,
+// so refresh n's registry request is number n+1 while its resume and read are
+// number n.
 func zcodeAcknowledgeModelCatalog(t *testing.T, h *zcodeRecheckHarness, n int) {
 	t.Helper()
 	registry := zcodeNthRequest(t, h.stdin, MethodProviderRefreshRegistry, n+1)
 	h.a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, registry), json.RawMessage(`{"refreshed":true}`)))
 	request := zcodeNthRequest(t, h.stdin, MethodSessionResume, n)
 	h.a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, request), json.RawMessage(`{"session":{"sessionId":"sess-1"},"settings":{"model":{"available":[]}}}`)))
+	read := zcodeNthRequest(t, h.stdin, MethodSessionRead, n)
+	h.a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, read), json.RawMessage(`{}`)))
 }
 
 // A check that fails at startup must not hide the plan for the agent's life: the
@@ -572,8 +573,6 @@ func TestZCodeProviderSetupRechecksAnUnknownStartPlan(t *testing.T) {
 		json.RawMessage(`{"receivedRevision":"leapmux-test#1","providerCount":2,"status":"received"}`)))
 
 	zcodeAcknowledgeModelCatalog(t, h, 1)
-	read := zcodeNthRequest(t, h.stdin, MethodSessionRead, 1)
-	h.a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, read), json.RawMessage(`{}`)))
 	assert.Equal(t, []string{"Bearer start-key", "Bearer start-key"}, h.checks())
 }
 
@@ -595,8 +594,6 @@ func TestZCodeProviderSetupPushesALearnedStartPlanAgainAfterAFailedPush(t *testi
 		json.RawMessage(`{"receivedRevision":"leapmux-test#1","providerCount":2,"status":"received"}`)))
 
 	zcodeAcknowledgeModelCatalog(t, h, 1)
-	read := zcodeNthRequest(t, h.stdin, MethodSessionRead, 1)
-	h.a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, read), json.RawMessage(`{}`)))
 	assert.Len(t, h.checks(), 2, "a known entitlement needs no new check")
 }
 
@@ -959,6 +956,6 @@ func (s *zcodeAccountState) learnForTest(results map[string]zcodeAccountEntitlem
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, entitlement := range results {
-		s.learnLocked(id, entitlement)
+		s.learnLocked(id, entitlement, time.Unix(0, 0))
 	}
 }

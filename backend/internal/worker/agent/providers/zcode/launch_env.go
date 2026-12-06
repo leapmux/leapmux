@@ -13,12 +13,14 @@ import (
 
 type zcodeAccountEnvironment struct {
 	home                      string
+	dataBaseDir               string
 	credentials               zcodeCredentialStore
 	builtinProviderConfigPath string
 }
 
-// resolveZCodeAccountEnvironment reads account files with the home directory and
-// credential secret that the finalized environment and shell profile select.
+// resolveZCodeAccountEnvironment probes the finalized shell environment and
+// profile to resolve the home directory, data base directory, built-in provider
+// config path, and credential store inputs.
 func resolveZCodeAccountEnvironment(ctx context.Context, opts agent.Options, environment []string) (zcodeAccountEnvironment, error) {
 	homeVariable := "HOME"
 	if runtime.GOOS == "windows" {
@@ -32,6 +34,7 @@ func resolveZCodeAccountEnvironment(ctx context.Context, opts agent.Options, env
 		PathVariables: map[string]string{
 			zcodeBuiltinProviderConfigEnv: zcodeJSWhitespaceChars,
 			zcodeCredentialSecretFileEnv:  "",
+			zcodeDataBaseDirEnv:           zcodeJSWhitespaceChars,
 		},
 	})
 	if result != launch.ProbeYes {
@@ -48,8 +51,13 @@ func resolveZCodeAccountEnvironment(ctx context.Context, opts agent.Options, env
 			home = current.HomeDir
 		}
 	}
+	dataBaseDir := snapshot.Paths[zcodeDataBaseDirEnv]
+	if dataBaseDir == "" {
+		dataBaseDir = home
+	}
 	return zcodeAccountEnvironment{
-		home: home,
+		home:        home,
+		dataBaseDir: dataBaseDir,
 		credentials: newZCodeCredentialStore(home, func(key string) string {
 			if key == zcodeCredentialSecretFileEnv {
 				return snapshot.Paths[zcodeCredentialSecretFileEnv]

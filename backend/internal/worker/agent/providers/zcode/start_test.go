@@ -26,6 +26,8 @@ import (
 	"github.com/leapmux/leapmux/util/oskeyring"
 )
 
+const zcodePersonalProviderFixture = `{"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[{"providerId":"personal:work","enabled":true,"config":{"access":{"type":"api-key","apiKey":"fixture-key"},"api":{"type":"openai-chat-completions","baseUrl":"https://model.invalid/v1"},"personalModelIds":["m"]}}]}}}`
+
 const zcodePersonalSessionFixture = `{"session":{"sessionId":"native-personal","target":null},"settings":{"model":{"current":{"providerId":"personal:work","modelId":"m"},"available":[{"ref":{"providerId":"personal:work","modelId":"m"},"label":"M","providerLabel":"Personal","properties":{"inputFormat":{"supportsText":true}}}]}},"runtime":{"eventSeq":0,"stateRevision":1}}`
 
 // zcodeRevokedModelSessionFixture reports a session whose current model is gone
@@ -151,7 +153,7 @@ func zcodeStartupFixture(t *testing.T, desktopConfig string) (agent.Options, str
 		require.NoError(t, os.WriteFile(filepath.Join(configDir, "config.json"), []byte(desktopConfig), 0o600))
 	}
 	// The native personal file is independent of the legacy registry and OAuth store.
-	require.NoError(t, os.WriteFile(filepath.Join(configDir, "provider_config.json"), []byte(`{"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[{"providerId":"personal:work","enabled":true,"config":{"access":{"type":"api-key","apiKey":"fixture-key"},"api":{"type":"openai-chat-completions","baseUrl":"https://model.invalid/v1"},"personalModelIds":["m"]}}]}}}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "provider_config.json"), []byte(zcodePersonalProviderFixture), 0o600))
 	builtin := filepath.Join(t.TempDir(), "builtin.json")
 	require.NoError(t, os.WriteFile(builtin, []byte(zcodeBuiltinZAIAccountConfig), 0o600))
 	calls := filepath.Join(t.TempDir(), "calls.log")
@@ -368,6 +370,324 @@ func TestZCodeStartDiscoversAndRunsTheBundledRuntime(t *testing.T) {
 
 	assert.Equal(t, "probe\nstorage\nmain", zcodeStartupCalls(t, witness))
 	assert.Contains(t, zcodeStartupCalls(t, calls), MethodSessionSubscribe)
+}
+
+type zcodeRuntimeCopyFixture struct {
+	opts         agent.Options
+	bundlePath   string
+	agentRuntime string
+	witness      string
+}
+
+func newZCodeRuntimeCopyFixture(t *testing.T, agentID string, profile func(bundlePath string) string) zcodeRuntimeCopyFixture {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX bundled runtime fixture")
+	}
+	bash, err := exec.LookPath("bash")
+	require.NoError(t, err)
+	node, err := exec.LookPath("node")
+	require.NoError(t, err)
+	executable, err := os.Executable()
+	require.NoError(t, err)
+
+	workerHome, agentHome, working, installRoot := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	agenttest.WriteFixtureFile(t, filepath.Join(agentHome, ".zcode", "v2", "provider_config.json"), zcodePersonalProviderFixture)
+
+	resources := filepath.Join(installRoot, "ZCode.app", "Contents", "Resources")
+	zcodeTestPackageAsar(t, filepath.Join(resources, "app.asar"), "3.18.2")
+
+	bundlePath := filepath.Join(resources, "config", "provider", zcodeBuiltinProviderConfigFilename)
+	agenttest.WriteFixtureFile(t, bundlePath, zcodeBuiltinZAIAccountConfig)
+
+	script := filepath.Join(resources, "glm", "zcode.cjs")
+	agenttest.WriteFixtureFile(t, script, `const {appendFileSync} = require('node:fs');
+const {spawnSync} = require('node:child_process');
+const args = process.argv.slice(2);
+if (args[0] !== 'app-server' || args[1] !== '--stdio') process.exit(34);
+if (!args.includes('--prepare-storage')) {
+  appendFileSync(process.env.LEAPMUX_ZCODE_BUILTIN_WITNESS,
+    (process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE || '') + '\n');
+}
+const peer = spawnSync(process.env.LEAPMUX_ZCODE_BUNDLE_PEER,
+  ['-test.run=^TestZCodeStartupProcess$', '--', ...args], {stdio: 'inherit'});
+process.exit(peer.status ?? 35);
+`)
+
+	nodeWrapper := filepath.Join(installRoot, "node")
+	quotedNode := shellquote.POSIX.Quote(node)
+	testutil.WriteExecutable(t, nodeWrapper, `#!/bin/sh
+if [ "$1" = -e ]; then
+    [ "$#" -eq 2 ] && [ "$2" = "require('node:sqlite')" ] || exit 32
+    exec `+quotedNode+` "$@"
+fi
+exec `+quotedNode+` "$@"
+`)
+
+	agentRuntime := filepath.Join(agentHome, ".zcode", "v2", "runtime", "provider", "test-platform", "3.18.2", "endpoint-test", zcodeBuiltinProviderConfigFilename)
+	agenttest.WriteFixtureFile(t, agentRuntime, zcodeBuiltinConfigAtRevision(31))
+
+	workerDecoy := filepath.Join(workerHome, ".zcode", "v2", "runtime", "provider", "test-platform", "3.18.2", "endpoint-decoy", zcodeBuiltinProviderConfigFilename)
+	agenttest.WriteFixtureFile(t, workerDecoy, zcodeBuiltinConfigAtRevision(99))
+
+	bashEnv := ""
+	if profile != nil {
+		bashEnv = filepath.Join(t.TempDir(), "profile")
+		agenttest.WriteFixtureFile(t, bashEnv, profile(bundlePath))
+	}
+
+	t.Setenv("HOME", workerHome)
+	t.Setenv("USERPROFILE", workerHome)
+	t.Setenv("BASH_ENV", bashEnv)
+	t.Setenv("NODE_OPTIONS", "")
+	t.Setenv("NODE_PATH", "")
+	t.Setenv(zcodeBuiltinProviderConfigEnv, "")
+	t.Setenv(zcodePersonalProviderConfigEnv, "")
+	t.Setenv(zcodeDataBaseDirEnv, "")
+	t.Setenv(zcodeScriptEnvOverride, script)
+	t.Setenv(zcodeNodeEnvOverride, nodeWrapper)
+
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	witness := filepath.Join(t.TempDir(), "builtin.log")
+	return zcodeRuntimeCopyFixture{
+		opts: agent.Options{
+			AgentID:        agentID,
+			HomeDir:        agentHome,
+			WorkingDir:     working,
+			Shell:          bash,
+			StartupTimeout: 30 * time.Second,
+			APITimeout:     30 * time.Second,
+			ExtraEnv: []string{
+				"HOME=" + agentHome,
+				"USERPROFILE=" + agentHome,
+				"LEAPMUX_ZCODE_STARTUP_FIXTURE=1",
+				"LEAPMUX_ZCODE_FIXTURE_DATABASE=" + filepath.Join(agentHome, "native.db"),
+				"LEAPMUX_ZCODE_FIXTURE_CALLS=" + calls,
+				"LEAPMUX_ZCODE_BUILTIN_WITNESS=" + witness,
+				"LEAPMUX_ZCODE_BUNDLE_PEER=" + executable,
+			},
+		},
+		bundlePath:   bundlePath,
+		agentRuntime: agentRuntime,
+		witness:      witness,
+	}
+}
+
+func TestZCodeStart_UsesTheRuntimeProviderCopyOfTheInstalledVersion(t *testing.T) {
+	fx := newZCodeRuntimeCopyFixture(t, "runtime-copy", nil)
+
+	started, err := Start(t.Context(), fx.opts, agent.NewProviderServices(&agenttest.Sink{}))
+	require.NoError(t, err)
+	t.Cleanup(func() { started.Stop(); _ = started.Wait() })
+
+	assert.Equal(t, fx.agentRuntime, started.(*Agent).builtinProviderConfigPath)
+	assert.Equal(t, fx.agentRuntime, zcodeStartupCalls(t, fx.witness))
+}
+
+func TestZCodeStart_RespectsShellProfilePinningBundlePath(t *testing.T) {
+	fx := newZCodeRuntimeCopyFixture(t, "profile-pinned-bundle", func(bundlePath string) string {
+		return "export " + zcodeBuiltinProviderConfigEnv + "=" + shellquote.POSIX.Quote(bundlePath) + "\n"
+	})
+
+	started, err := Start(t.Context(), fx.opts, agent.NewProviderServices(&agenttest.Sink{}))
+	require.NoError(t, err)
+	t.Cleanup(func() { started.Stop(); _ = started.Wait() })
+
+	assert.Equal(t, fx.bundlePath, started.(*Agent).builtinProviderConfigPath)
+	assert.Equal(t, fx.bundlePath, zcodeStartupCalls(t, fx.witness))
+}
+
+func TestZCodeStart_RespectsShellProfileUnsettingBuiltinConfig(t *testing.T) {
+	fx := newZCodeRuntimeCopyFixture(t, "profile-unset-builtin", func(string) string {
+		return "unset " + zcodeBuiltinProviderConfigEnv + "\n"
+	})
+
+	started, err := Start(t.Context(), fx.opts, agent.NewProviderServices(&agenttest.Sink{}))
+	if started != nil {
+		t.Cleanup(func() { started.Stop(); _ = started.Wait() })
+	}
+	require.ErrorContains(t, err, "ZCode did not expose its built-in provider configuration path")
+	assert.Empty(t, zcodeStartupCalls(t, fx.witness))
+}
+
+func TestResolveZCodeStartupBuiltinConfig(t *testing.T) {
+	t.Parallel()
+
+	bundlePath := filepath.Join(t.TempDir(), zcodeBuiltinProviderConfigFilename)
+	agenttest.WriteFixtureFile(t, bundlePath, zcodeBuiltinZAIAccountConfig)
+
+	dataBaseDir := t.TempDir()
+	runtimePath := filepath.Join(dataBaseDir, ".zcode", "v2", "runtime", "provider", "test-platform", "3.18.2", "endpoint-test", zcodeBuiltinProviderConfigFilename)
+	agenttest.WriteFixtureFile(t, runtimePath, zcodeBuiltinConfigAtRevision(31))
+
+	emptyDataBaseDir := t.TempDir()
+
+	for _, tc := range []struct {
+		name          string
+		dataBaseDir   string
+		bundlePath    string
+		resolvedPath  string
+		workerBuiltin string
+		extraEnv      []string
+		wantPath      string
+		wantOK        bool
+	}{
+		{
+			name:         "default bundle resolves to the runtime copy",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: bundlePath,
+			wantPath:     runtimePath,
+			wantOK:       true,
+		},
+		{
+			name:         "no runtime copy keeps the bundle",
+			dataBaseDir:  emptyDataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: bundlePath,
+		},
+		{
+			name:          "worker env override suppresses discovery",
+			dataBaseDir:   dataBaseDir,
+			bundlePath:    bundlePath,
+			resolvedPath:  bundlePath,
+			workerBuiltin: "/pinned/zcode-builtin.json",
+		},
+		{
+			name:          "worker env override equal to bundle suppresses discovery",
+			dataBaseDir:   dataBaseDir,
+			bundlePath:    bundlePath,
+			resolvedPath:  bundlePath,
+			workerBuiltin: bundlePath,
+		},
+		{
+			name:         "opts.ExtraEnv override suppresses discovery",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: bundlePath,
+			extraEnv:     []string{zcodeBuiltinProviderConfigEnv + "=/pinned/zcode-builtin.json"},
+		},
+		{
+			name:         "opts.ExtraEnv override equal to bundle suppresses discovery",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: bundlePath,
+			extraEnv:     []string{zcodeBuiltinProviderConfigEnv + "=" + bundlePath},
+		},
+		{
+			name:         "opts.ExtraEnv lowercase key respects platform case sensitivity",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: bundlePath,
+			extraEnv:     []string{strings.ToLower(zcodeBuiltinProviderConfigEnv) + "=/pinned/zcode-builtin.json"},
+			wantPath: func() string {
+				if runtime.GOOS == "windows" {
+					return ""
+				}
+				return runtimePath
+			}(),
+			wantOK: runtime.GOOS != "windows",
+		},
+		{
+			name:         "opts.ExtraEnv trailing lowercase empty entry does not clear uppercase pin on POSIX",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: bundlePath,
+			extraEnv: []string{
+				zcodeBuiltinProviderConfigEnv + "=" + bundlePath,
+				strings.ToLower(zcodeBuiltinProviderConfigEnv) + "=",
+			},
+			wantPath: func() string {
+				if runtime.GOOS == "windows" {
+					return runtimePath
+				}
+				return ""
+			}(),
+			wantOK: runtime.GOOS == "windows",
+		},
+		{
+			name:         "opts.ExtraEnv last-wins non-empty value suppresses discovery",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: bundlePath,
+			extraEnv: []string{
+				zcodeBuiltinProviderConfigEnv + "=",
+				zcodeBuiltinProviderConfigEnv + "=/pinned/zcode-builtin.json",
+			},
+		},
+		{
+			name:         "opts.ExtraEnv last-wins empty reset allows discovery",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: bundlePath,
+			extraEnv: []string{
+				zcodeBuiltinProviderConfigEnv + "=/pinned/zcode-builtin.json",
+				zcodeBuiltinProviderConfigEnv + "=",
+			},
+			wantPath: runtimePath,
+			wantOK:   true,
+		},
+		{
+			name:         "shell profile override suppresses discovery",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: "/profile/zcode-builtin.json",
+		},
+		{
+			name:         "empty bundlePath suppresses discovery",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   "",
+			resolvedPath: bundlePath,
+		},
+		{
+			name:         "empty resolvedPath suppresses discovery",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: "",
+		},
+		{
+			name:          "whitespace-only worker env allows discovery",
+			dataBaseDir:   dataBaseDir,
+			bundlePath:    bundlePath,
+			resolvedPath:  bundlePath,
+			workerBuiltin: " \t ",
+			wantPath:      runtimePath,
+			wantOK:        true,
+		},
+		{
+			name:          "JS BOM-only worker env allows discovery",
+			dataBaseDir:   dataBaseDir,
+			bundlePath:    bundlePath,
+			resolvedPath:  bundlePath,
+			workerBuiltin: "\uFEFF",
+			wantPath:      runtimePath,
+			wantOK:        true,
+		},
+		{
+			name:         "JS BOM-only opts.ExtraEnv allows discovery",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: bundlePath,
+			extraEnv:     []string{zcodeBuiltinProviderConfigEnv + "=\uFEFF"},
+			wantPath:     runtimePath,
+			wantOK:       true,
+		},
+		{
+			name:         "resolvedPath with symlink parent traversal suppresses discovery",
+			dataBaseDir:  dataBaseDir,
+			bundlePath:   bundlePath,
+			resolvedPath: filepath.Dir(bundlePath) + string(os.PathSeparator) + "link" + string(os.PathSeparator) + ".." + string(os.PathSeparator) + filepath.Base(bundlePath),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := resolveZCodeStartupBuiltinConfig(
+				tc.dataBaseDir, "3.18.2", tc.bundlePath, tc.resolvedPath, tc.workerBuiltin, tc.extraEnv,
+			)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.wantPath, got)
+		})
+	}
 }
 
 func TestZCodeStartDoesNotTryTheBundleAfterTheSelectedProfileCommandFails(t *testing.T) {

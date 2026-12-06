@@ -19,11 +19,9 @@ import (
 
 // zcodeAccountSnapshotInputs is what the first account snapshot is built from.
 type zcodeAccountSnapshotInputs struct {
-	// basedOn identifies the installed release that the snapshot overlays.
-	basedOn   string
-	rules     []zcodeBuiltinProviderRule
-	bindings  []zcodeAccountBinding
-	canonical map[string]string
+	// release identifies the installed release that the snapshot overlays.
+	release  zcodeBuiltinRelease
+	bindings []zcodeAccountBinding
 	// err reports an installed provider configuration that LeapMux could not read.
 	// Startup must read it before sending account credentials.
 	err error
@@ -50,10 +48,12 @@ func (a *Agent) prepareAccountSnapshot(timeout time.Duration) zcodeAccountSnapsh
 	bindings := a.readAccountBindings(builtin.Config.ProviderConfigRules.ProviderRules)
 	canonical := builtin.canonicalAccountModelIDs()
 	return zcodeAccountSnapshotInputs{
-		basedOn:    basedOn,
-		rules:      builtin.Config.ProviderConfigRules.ProviderRules,
+		release: zcodeBuiltinRelease{
+			basedOn:   basedOn,
+			rules:     builtin.Config.ProviderConfigRules.ProviderRules,
+			canonical: canonical,
+		},
 		bindings:   bindings,
-		canonical:  canonical,
 		startPlans: a.startPlanChecker(canonical).start(a.Context(), zcodeStartPlanTargets(bindings), min(zcodeStartPlanCheckTimeout, timeout)),
 	}
 }
