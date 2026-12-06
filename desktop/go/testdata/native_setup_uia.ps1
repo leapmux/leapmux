@@ -140,13 +140,11 @@ function Find-AppliedSkill($Root, [string]$SkillPath) {
         if ($node.Current.LocalizedControlType -ceq 'article') {
             return Find-SetupControl $node 'Applied'
         }
-        # In a result item the outcome precedes its paths. Check the sibling
-        # or its single text child when the provider exposes a layout group.
+        # In a result item the outcome header precedes its paths. Check the sibling
+        # itself or any descendant named 'Applied' when the provider exposes a layout group.
         $previous = $walker.GetPreviousSibling($node)
         if ($null -ne $previous) {
-            if ($previous.Current.Name -ceq 'Applied') { return $node }
-            $text = $walker.GetFirstChild($previous)
-            if ($null -ne $text -and $text.Current.Name -ceq 'Applied' -and $null -eq $walker.GetNextSibling($text)) { return $node }
+            if ($previous.Current.Name -ceq 'Applied' -or $null -ne (Find-SetupControl $previous 'Applied')) { return $node }
         }
         $node = $walker.GetParent($node)
     }

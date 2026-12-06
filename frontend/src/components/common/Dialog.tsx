@@ -25,8 +25,8 @@ interface DialogProps {
   'busy'?: boolean
   'class'?: string
   'data-testid'?: string
-  'headingRef'?: (el: HTMLHeadingElement) => void
-  'headingTabIndex'?: number
+  'headingRef'?: ((el: HTMLHeadingElement) => void) | undefined
+  'headingTabIndex'?: number | undefined
   'onClose': DialogCloseHandler
   'children': JSX.Element
 }
@@ -235,7 +235,7 @@ export const Dialog: Component<DialogProps> = (props) => {
       }}
     >
       <header class={styles.header}>
-        <h2 ref={props.headingRef} tabIndex={props.headingTabIndex}>{props.title}</h2>
+        <h2 ref={el => props.headingRef?.(el)} tabIndex={props.headingTabIndex}>{props.title}</h2>
         <IconButton
           icon={X}
           size="sm"

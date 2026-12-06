@@ -3,7 +3,7 @@ import type { SetupIntent, SetupResource } from '~/generated/proto/leapmux/v1/se
 import { create } from '@bufbuild/protobuf'
 import Laptop from 'lucide-solid/icons/laptop'
 import Server from 'lucide-solid/icons/server'
-import { createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { setupClient } from '~/api/developerTools'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
@@ -15,6 +15,7 @@ import { SetupEditDecision, SetupIntentSchema, SetupMode, SetupRepairSchema } fr
 import { formatErrorMessage } from '~/lib/errors'
 import * as styles from './DeveloperTools.css'
 import { SetupDiffView } from './SetupDiffView'
+import { isUninstallMode } from './setupPresentation'
 
 export function RepairDialog(props: {
   destination: SetupDestination
@@ -27,50 +28,65 @@ export function RepairDialog(props: {
   const [diffTruncated, setDiffTruncated] = createSignal(false)
   const [error, setError] = createSignal('')
   const [ready, setReady] = createSignal(false)
-  const controller = new AbortController()
-  const removing = () => props.intent?.mode === SetupMode.UNINSTALL_SKILLS || props.intent?.mode === SetupMode.UNINSTALL_COMPLETION
+  const removing = () => isUninstallMode(props.intent?.mode)
+  const skillUnitRecovery = () => props.intent?.mode === SetupMode.RECOVER_SKILL_UNIT
+  const keepOnlyRecovery = () => props.intent?.mode === SetupMode.UNINSTALL_COMPLETION
+    && (props.intent.predecessors?.length ?? 0) > 0
   let safe!: HTMLButtonElement
-  onCleanup(() => controller.abort())
-  onMount(async () => {
+
+  onMount(() => {
     queueMicrotask(() => safe.focus())
-    const { resource, destination } = props
-    // Command files can be binaries. The reviewed link and prospective backup identify the replacement.
-    if (resource.key?.option.case === 'cliDirectory') {
+  })
+
+  createEffect(() => {
+    const { resource, destination, intent: baseIntent } = props
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    setDiff('')
+    setDiffTruncated(false)
+    setError('')
+    setReady(false)
+
+    // Command files can be binaries, and fresh completion uninstall recovery only accepts Keep.
+    if (resource.key?.option.case === 'cliDirectory' || keepOnlyRecovery()) {
       setReady(true)
       return
     }
-    try {
-      const base = props.intent ?? create(SetupIntentSchema, {
-        destinationId: destination.inventory!.destinationId,
-        mode: SetupMode.CONFIGURE,
-      })
-      const intent = removing() || resource.key?.option.case === 'startupProfileId'
-        ? {
-            ...base,
-            repairs: [
-              ...base.repairs.filter(repair => repair.resourceId !== resource.id),
-              create(SetupRepairSchema, { resourceId: resource.id, revision: resource.revision, decision: SetupEditDecision.BACK_UP_AND_REPLACE }),
-            ],
-          }
-        : {
-            ...base,
-            compareResourceIds: [resource.id],
-          }
-      const response = await setupClient(destination.workerId).previewSetup({ intent }, { signal: controller.signal })
-      controller.signal.throwIfAborted()
-      if (response.destinationId !== intent.destinationId || response.recoveryScopeId !== destination.inventory?.recoveryScopeId)
-        throw new Error('The comparison belongs to another destination.')
-      const change = response.changes.find(c => c.resourceId === resource.id)
-      if (!change)
-        throw new Error('The destination could not compare this file.')
-      setDiff(change.diff)
-      setDiffTruncated(change.diffTruncated)
-      setReady(true)
-    }
-    catch (err) {
-      if (!controller.signal.aborted)
-        setError(formatErrorMessage(err))
-    }
+
+    void (async () => {
+      try {
+        const base = baseIntent ?? create(SetupIntentSchema, {
+          destinationId: destination.inventory!.destinationId,
+          mode: SetupMode.CONFIGURE,
+        })
+        const intent = removing() || skillUnitRecovery() || resource.key?.option.case === 'startupProfileId'
+          ? {
+              ...base,
+              repairs: [
+                ...base.repairs.filter(repair => repair.resourceId !== resource.id),
+                create(SetupRepairSchema, { resourceId: resource.id, revision: resource.revision, decision: SetupEditDecision.BACK_UP_AND_REPLACE }),
+              ],
+            }
+          : {
+              ...base,
+              compareResourceIds: [resource.id],
+            }
+        const response = await setupClient(destination.workerId).previewSetup({ intent }, { signal: controller.signal })
+        controller.signal.throwIfAborted()
+        if (response.destinationId !== intent.destinationId || response.recoveryScopeId !== destination.inventory?.recoveryScopeId)
+          throw new Error('The comparison belongs to another destination.')
+        const change = response.changes.find(c => c.resourceId === resource.id)
+        if (!change)
+          throw new Error('The destination could not compare this file.')
+        setDiff(change.diff)
+        setDiffTruncated(change.diffTruncated)
+        setReady(true)
+      }
+      catch (err) {
+        if (!controller.signal.aborted)
+          setError(formatErrorMessage(err))
+      }
+    })()
   })
 
   return (
@@ -82,9 +98,11 @@ export function RepairDialog(props: {
         </div>
         <code class={styles.monoPath}>{props.resource.path}</code>
         <p class={styles.sectionHelp}>
-          {removing()
-            ? 'Keep your local file, or save a backup before removing it. Review the removal before Apply.'
-            : 'Keep your local file, or save a backup before replacing it. Review the resulting change before Apply.'}
+          {keepOnlyRecovery()
+            ? 'Fresh uninstall recovery accepts only keeping this locally edited completion file.'
+            : removing()
+              ? 'Keep your local file, or save a backup before removing it. Review the removal before Apply.'
+              : 'Keep your local file, or save a backup before replacing it. Review the resulting change before Apply.'}
         </p>
         <Show when={!ready() && !error()}>
           <p role="status" class={styles.metadata}>
@@ -101,19 +119,21 @@ export function RepairDialog(props: {
       </section>
       <footer class={actionsFooter}>
         <button type="button" class="outline" onClick={() => props.onClose()}>Cancel</button>
-        <ConfirmButton
-          disabled={!ready()}
-          class="outline"
-          data-variant="danger"
-          confirmLabel={removing()
-            ? 'Confirm backup and removal'
-            : 'Confirm backup and replacement'}
-          onClick={() => props.decide(SetupEditDecision.BACK_UP_AND_REPLACE)}
-        >
-          {removing()
-            ? 'Back up and remove…'
-            : 'Back up and replace…'}
-        </ConfirmButton>
+        <Show when={!keepOnlyRecovery()}>
+          <ConfirmButton
+            disabled={!ready()}
+            class="outline"
+            data-variant="danger"
+            confirmLabel={removing()
+              ? 'Confirm backup and removal'
+              : 'Confirm backup and replacement'}
+            onClick={() => props.decide(SetupEditDecision.BACK_UP_AND_REPLACE)}
+          >
+            {removing()
+              ? 'Back up and remove…'
+              : 'Back up and replace…'}
+          </ConfirmButton>
+        </Show>
         <button ref={safe} type="button" onClick={() => props.decide(SetupEditDecision.KEEP)}>Keep my copy</button>
       </footer>
     </Dialog>

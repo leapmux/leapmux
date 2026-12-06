@@ -3,6 +3,7 @@ import type { BackupComparison } from './SetupResults'
 import type { ReviewedDestination } from './SetupReview'
 import type { Overrides } from './sharedChoices'
 import type { SetupDestination } from '~/api/developerTools'
+import type { DialogCloseHandler } from '~/components/common/Dialog'
 import type { InspectSetupResponse, SetupChange, SetupIntent, SetupResource, SetupResultItem } from '~/generated/proto/leapmux/v1/setup_pb'
 import { createEffect, Match, on, onMount, Show, Switch } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -11,10 +12,20 @@ import { Dialog } from '~/components/common/Dialog'
 import { SetupAction, SetupMode } from '~/generated/proto/leapmux/v1/setup_pb'
 import * as styles from './DeveloperTools.css'
 import { SetupChoices } from './SetupChoices'
+import { SetupErrorAlert } from './SetupPrimitives'
 import { SetupResults } from './SetupResults'
 import { reviewActionableChanges, SetupReview } from './SetupReview'
 
 export type ActionModalStep = 'uninstall' | 'review' | 'results'
+
+export interface UninstallStepProps {
+  mode: SetupMode
+  task: Overrides
+  hosts: InspectSetupResponse[]
+  overrides: Overrides
+  onChangeOverrides: (next: Overrides) => void
+  onPreview: () => void
+}
 
 export function SetupActionDialog(props: {
   step: ActionModalStep
@@ -22,15 +33,8 @@ export function SetupActionDialog(props: {
   error?: string | undefined
   historyError?: string | undefined
   hasInvalidHistory?: boolean | undefined
-  onClose: () => void
-  // Uninstall step props
-  uninstallMode?: SetupMode | undefined
-  uninstallTask?: Overrides | undefined
-  uninstallHosts?: InspectSetupResponse[] | undefined
-  uninstallOverrides?: Overrides | undefined
-  onChangeUninstallOverrides?: ((next: Overrides) => void) | undefined
-  onPreviewUninstall?: (() => void) | undefined
-  // Review step props
+  onClose: DialogCloseHandler
+  uninstall?: UninstallStepProps | undefined
   reviewRows: ReviewedDestination[]
   allowApply: boolean
   reviewEditLabel: string
@@ -38,7 +42,6 @@ export function SetupActionDialog(props: {
   onReviewApply: () => void
   onReviewRepair?: ((host: SetupDestination, resource: SetupResource, intent: SetupIntent, trigger: HTMLButtonElement) => void) | undefined
   onReviewInspectProfile: (host: SetupDestination) => void
-  // Results step props
   resultRows: MemberResult[]
   unappliedRows: ReviewedDestination[]
   comparison?: BackupComparison | undefined
@@ -60,9 +63,11 @@ export function SetupActionDialog(props: {
   onMount(focusHeading)
   createEffect(on(() => [props.step, props.reviewRows] as const, focusHeading, { defer: true }))
 
+  const uninstallMode = () => props.uninstall?.mode ?? SetupMode.UNINSTALL_SKILLS
+
   const title = () => {
     if (props.step === 'uninstall') {
-      return props.uninstallMode === SetupMode.UNINSTALL_SKILLS
+      return uninstallMode() === SetupMode.UNINSTALL_SKILLS
         ? 'Uninstall Agent Skills'
         : 'Uninstall shell completion'
     }
@@ -83,12 +88,7 @@ export function SetupActionDialog(props: {
       onClose={props.onClose}
     >
       <section class={styles.dialogBody}>
-        <Show when={props.historyError}>
-          {message => <Alert variant="error">{message()}</Alert>}
-        </Show>
-        <Show when={!props.historyError && props.error}>
-          {message => <Alert variant="error">{message()}</Alert>}
-        </Show>
+        <SetupErrorAlert historyError={props.historyError} error={props.error} />
         <Show when={props.step === 'review' && props.hasInvalidHistory && !props.historyError}>
           <Alert variant="warning">
             Setup history contains invalid batches. Open History to inspect the saved IDs before applying.
@@ -98,27 +98,22 @@ export function SetupActionDialog(props: {
         <Switch>
           <Match when={props.step === 'uninstall'}>
             <SetupChoices
-              task={props.uninstallTask}
-              mode={props.uninstallMode ?? SetupMode.UNINSTALL_SKILLS}
-              hosts={props.uninstallHosts ?? []}
-              overrides={props.uninstallOverrides ?? {}}
+              task={props.uninstall?.task}
+              mode={uninstallMode()}
+              hosts={props.uninstall?.hosts ?? []}
+              overrides={props.uninstall?.overrides ?? {}}
               disabled={props.busy}
-              onChange={next => props.onChangeUninstallOverrides?.(next)}
+              onChange={next => props.uninstall?.onChangeOverrides(next)}
             />
           </Match>
           <Match when={props.step === 'review'}>
             <SetupReview
               rows={props.reviewRows}
               disabled={props.busy}
-              allowApply={props.allowApply}
               standaloneHeading={false}
               hideFooter
-              editLabel={props.reviewEditLabel}
               onRepair={props.onReviewRepair}
               onInspectProfile={props.onReviewInspectProfile}
-              onEdit={props.onReviewEdit}
-              onApply={props.onReviewApply}
-              onHistory={props.onOpenHistory}
             />
           </Match>
           <Match when={props.step === 'results'}>
@@ -126,7 +121,6 @@ export function SetupActionDialog(props: {
               rows={props.resultRows}
               unapplied={props.unappliedRows}
               comparison={props.comparison}
-              backToBatch={props.backToBatch}
               disabled={props.busy}
               standaloneHeading={false}
               hideFooter
@@ -134,9 +128,6 @@ export function SetupActionDialog(props: {
               recover={props.onResultRecover}
               compare={props.onResultCompare}
               retire={props.onResultRetire}
-              refresh={props.onResultRefresh}
-              history={props.onOpenHistory}
-              status={props.onResultDone}
             />
           </Match>
         </Switch>
@@ -145,14 +136,14 @@ export function SetupActionDialog(props: {
       <footer class={actionsFooter}>
         <Switch>
           <Match when={props.step === 'uninstall'}>
-            <button type="button" class="outline" disabled={props.busy} onClick={() => props.onClose()}>
+            <button type="button" class="outline" disabled={props.busy} onClick={() => void props.onClose()}>
               Cancel
             </button>
             <button
               type="button"
               data-setup-entry="review-uninstall"
-              disabled={props.busy || !(props.uninstallHosts?.length)}
-              onClick={() => props.onPreviewUninstall?.()}
+              disabled={props.busy || !(props.uninstall?.hosts.length)}
+              onClick={() => props.uninstall?.onPreview()}
             >
               Review removal…
             </button>
@@ -178,7 +169,11 @@ export function SetupActionDialog(props: {
           </Match>
           <Match when={props.step === 'results'}>
             <Show when={props.backToBatch}>
-              {back => <button type="button" class="outline" onClick={back()}>All machine results</button>}
+              {back => (
+                <button type="button" class="outline" disabled={props.busy} onClick={() => back()()}>
+                  All machine results
+                </button>
+              )}
             </Show>
             <button type="button" class="outline" disabled={props.busy} onClick={() => props.onResultRefresh()}>
               Refresh

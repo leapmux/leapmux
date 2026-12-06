@@ -1,7 +1,26 @@
 import type { InspectSetupResponse, SetupKey, SetupOption, SetupPredecessor, SetupRepair } from '~/generated/proto/leapmux/v1/setup_pb'
 import { create } from '@bufbuild/protobuf'
 import { SetupDirectory, SetupIntentSchema, SetupMode, SetupShell, SetupState, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
-import { skillTargetMeta } from './setupPresentation'
+
+const KNOWN_SKILL_TARGETS = new Map<string, string>([
+  ['agents', 'Shared agents'],
+  ['claude', 'Claude Code'],
+  ['codex', 'Codex'],
+  ['cursor', 'Cursor'],
+  ['gemini', 'Gemini'],
+  ['antigravity', 'Antigravity'],
+])
+
+export function skillTargetMeta(target: string): { label: string } {
+  const trimmed = target.trim()
+  if (!trimmed)
+    return { label: 'Unknown directory' }
+  const known = KNOWN_SKILL_TARGETS.get(trimmed.toLowerCase())
+  if (known)
+    return { label: known }
+  const formatted = trimmed.replaceAll(/[-_]+/g, ' ')
+  return { label: formatted.charAt(0).toUpperCase() + formatted.slice(1) }
+}
 
 export const toolLabels: Record<SetupTool, string> = {
   [SetupTool.UNSPECIFIED]: 'Tools',
@@ -28,6 +47,7 @@ export interface Field {
   problem?: string
 }
 export type Overrides = Readonly<Record<string, boolean>>
+
 export function fieldsFor(host: InspectSetupResponse): Field[] {
   const profiles = new Map(host.installedShells.map(p => [p.profileId, p]))
   const profileCounts = new Map<string, number>()
@@ -145,9 +165,11 @@ function profileGroup(profile: InspectSetupResponse['installedShells'][number]) 
 export function initialChoice(option: SetupOption): boolean {
   return option.savedChoice ?? option.selectedByDefault
 }
+
 export function effectiveChoice(field: Field, overrides: Overrides) {
   return overrides[field.id] ?? initialChoice(field.option)
 }
+
 function available(field: Field, fields: Field[], overrides: Overrides) {
   if (!field.option.applicable || field.problem)
     return false
@@ -195,11 +217,18 @@ function matchResourceRevisions(host: InspectSetupResponse, selectedKeys: Readon
   }))
 }
 
+function fieldReason(host: InspectSetupResponse, field: Field): string | undefined {
+  const reason = field.problem ?? (!field.option.applicable && field.option.reason)
+  return reason
+    ? `${host.account}@${host.hostname} · ${reason}`
+    : undefined
+}
+
 export interface SharedField {
   field: Field
   eligible: Field[]
+  entries: { host: InspectSetupResponse, field: Field }[]
   machines: Set<InspectSetupResponse>
-  installed: number
   reasons: Set<string>
 }
 
@@ -211,25 +240,25 @@ export function sharedFields(hosts: InspectSetupResponse[], overrides: Overrides
       const row = byId.get(field.id) ?? {
         field,
         eligible: [],
-        installed: 0,
+        entries: [],
         machines: new Set(),
         reasons: new Set(),
       }
-      if (field.option.key?.option.case === 'completion')
-        row.installed++
+      row.entries.push({ host, field })
       if (available(field, fields, overrides)) {
         row.eligible.push(field)
         row.machines.add(host)
       }
-      const reason = field.problem ?? (!field.option.applicable && field.option.reason)
+      const reason = fieldReason(host, field)
       if (reason)
-        row.reasons.add(`${host.account}@${host.hostname} · ${reason}`)
+        row.reasons.add(reason)
       byId.set(field.id, row)
     }
   }
   return byId
 }
-/** The task selected on the status page applies to machines added later. */
+
+/** Builds initial tool-selection overrides for recommended setup, tool actions, uninstall, and recovery flows. */
 export function initialTask(hosts: InspectSetupResponse[], requested?: SetupTool): Overrides {
   if (requested) {
     return Object.fromEntries([SetupTool.COMMANDS, SetupTool.COMPLETION, SetupTool.SKILLS].map(tool => [`tool:${tool}`, tool === requested]))
@@ -282,39 +311,72 @@ export function projectChoices(host: InspectSetupResponse, overrides: Overrides,
 // Direct-edit baseline, eligibility, overrides, and intent projection
 // ---------------------------------------------------------------------------
 
-export function directBaseline(host: InspectSetupResponse, field: Field): boolean {
+function isPresentDirectState(state: SetupState): boolean {
+  return state !== SetupState.ABSENT
+    && state !== SetupState.UNSPECIFIED
+    && state !== SetupState.UNAVAILABLE
+    && state !== SetupState.NEEDS_REVIEW
+}
+
+interface HostDirectIndex {
+  resourcePresence: Map<string, boolean>
+  skillsSaved: boolean
+}
+
+function indexHostDirect(host: InspectSetupResponse): HostDirectIndex {
+  const resourcePresence = new Map<string, boolean>()
+  for (const r of host.resources) {
+    const key = r.key?.option
+    if (key?.case !== 'cliDirectory' && key?.case !== 'completion')
+      continue
+    const id = `${key.case}:${key.value}`
+    const present = isPresentDirectState(r.state)
+    const prev = resourcePresence.get(id)
+    resourcePresence.set(id, prev === undefined
+      ? present
+      : prev && present)
+  }
+  const skillsTool = host.options.find(o => o.key?.option.case === 'tool' && o.key.option.value === SetupTool.SKILLS)
+  return {
+    resourcePresence,
+    skillsSaved: skillsTool?.savedChoice !== undefined,
+  }
+}
+
+function directBaselineWithIndex(field: Field, index: HostDirectIndex): boolean {
   const key = field.option.key?.option
   if (!key?.case)
     return false
   switch (key.case) {
-    case 'cliDirectory': {
-      const matching = host.resources.filter(r => r.key?.option.case === 'cliDirectory' && r.key.option.value === key.value)
-      return matching.length > 0 && matching.every(r => r.state !== SetupState.ABSENT && r.state !== SetupState.UNSPECIFIED)
-    }
-    case 'completion': {
-      const matching = host.resources.filter(r => r.key?.option.case === 'completion' && r.key.option.value === key.value)
-      return matching.length > 0 && matching.every(r => r.state !== SetupState.ABSENT && r.state !== SetupState.UNSPECIFIED)
-    }
+    case 'cliDirectory':
+    case 'completion':
+      return index.resourcePresence.get(`${key.case}:${key.value}`) ?? false
     case 'startupProfileId':
     case 'startupUpdates':
       return initialChoice(field.option)
     case 'skillTarget':
-    case 'skillName': {
-      const skillsTool = host.options.find(o => o.key?.option.case === 'tool' && o.key.option.value === SetupTool.SKILLS)
-      if (skillsTool?.savedChoice !== undefined)
-        return initialChoice(field.option)
-      return false
-    }
+    case 'skillName':
+      return index.skillsSaved
+        ? initialChoice(field.option)
+        : false
     default:
       return initialChoice(field.option)
   }
+}
+
+export function directBaseline(host: InspectSetupResponse, field: Field): boolean {
+  return directBaselineWithIndex(field, indexHostDirect(host))
 }
 
 export function effectiveDirect(host: InspectSetupResponse, field: Field, overrides: Overrides): boolean {
   return overrides[field.id] ?? directBaseline(host, field)
 }
 
-function isEligibleDirect(host: InspectSetupResponse, field: Field, fields: Field[], overrides: Overrides): boolean {
+function effectiveDirectWithIndex(field: Field, overrides: Overrides, index: HostDirectIndex): boolean {
+  return overrides[field.id] ?? directBaselineWithIndex(field, index)
+}
+
+function isEligibleDirect(field: Field, fields: Field[], overrides: Overrides, index: HostDirectIndex): boolean {
   if (!field.option.applicable || field.problem)
     return false
   const key = field.option.key?.option
@@ -323,10 +385,10 @@ function isEligibleDirect(host: InspectSetupResponse, field: Field, fields: Fiel
   switch (key.case) {
     case 'cliDirectory':
     case 'completion':
-      return !directBaseline(host, field)
+      return !directBaselineWithIndex(field, index)
     case 'startupProfileId': {
       const shell = fields.find(f => f.option.key?.option.case === 'completion' && f.option.key.option.value === field.shell)
-      return !!shell && (directBaseline(host, shell) || (shell.option.applicable && overrides[shell.id] === true))
+      return !!shell && (directBaselineWithIndex(shell, index) || (shell.option.applicable && overrides[shell.id] === true))
     }
     case 'skillTarget':
     case 'skillName':
@@ -337,11 +399,12 @@ function isEligibleDirect(host: InspectSetupResponse, field: Field, fields: Fiel
   }
 }
 
-function hasEligibleOverriddenProfileInFamily(host: InspectSetupResponse, shell: SetupShell, fields: Field[], overrides: Overrides): boolean {
+function hasEligibleOverriddenProfileInFamily(shell: SetupShell, fields: Field[], overrides: Overrides, index: HostDirectIndex): boolean {
   const completionField = fields.find(f => f.option.key?.option.case === 'completion' && f.option.key.option.value === shell)
   if (!completionField)
     return false
-  const shellActive = directBaseline(host, completionField) || (completionField.option.applicable && overrides[completionField.id] === true)
+  const shellActive = directBaselineWithIndex(completionField, index)
+    || (completionField.option.applicable && overrides[completionField.id] === true)
   if (!shellActive)
     return false
   return fields.some(f => f.option.key?.option.case === 'startupProfileId'
@@ -360,9 +423,9 @@ export interface DirectHostField {
 export interface DirectField {
   field: Field
   entries: DirectHostField[]
+  /** Entries that are either applicable or already installed (excludes inapplicable absent hosts from checkbox counts). */
+  activeEntries: DirectHostField[]
   eligible: DirectHostField[]
-  machines: Set<InspectSetupResponse>
-  installed: number
   reasons: Set<string>
 }
 
@@ -370,67 +433,91 @@ export function directFields(hosts: InspectSetupResponse[], overrides: Overrides
   const byId = new Map<string, DirectField>()
   for (const host of hosts) {
     const fields = fieldsFor(host)
+    const index = indexHostDirect(host)
     for (const field of fields) {
       if (field.option.key?.option.case === 'tool')
         continue
       const row = byId.get(field.id) ?? {
         field,
         entries: [],
+        activeEntries: [],
         eligible: [],
-        machines: new Set(),
-        installed: 0,
         reasons: new Set(),
       }
       row.entries.push({ host, field })
-      if (field.option.key?.option.case === 'completion')
-        row.installed++
-      if (isEligibleDirect(host, field, fields, overrides)) {
+      if ((field.option.applicable && !field.problem) || directBaselineWithIndex(field, index))
+        row.activeEntries.push({ host, field })
+      if (isEligibleDirect(field, fields, overrides, index))
         row.eligible.push({ host, field })
-        row.machines.add(host)
-      }
-      const reason = field.problem ?? (!field.option.applicable && field.option.reason)
+      const reason = fieldReason(host, field)
       if (reason)
-        row.reasons.add(`${host.account}@${host.hostname} · ${reason}`)
+        row.reasons.add(reason)
       byId.set(field.id, row)
     }
   }
   return byId
 }
 
-export function applyDirectOverride(hosts: InspectSetupResponse[], overrides: Overrides, id: string, value: boolean | undefined): Overrides {
-  const rows = directFields(hosts, overrides)
-  const row = rows.get(id)
+export function applyDirectOverrides(
+  hosts: InspectSetupResponse[],
+  overrides: Overrides,
+  ids: readonly string[],
+  value: boolean | undefined,
+): Overrides {
+  if (!ids.length)
+    return overrides
+  const hostData = hosts.map(host => ({
+    host,
+    fields: fieldsFor(host),
+    index: indexHostDirect(host),
+  }))
   const next: Record<string, boolean> = { ...overrides }
-  if (value === undefined || !row?.eligible.length || row.eligible.every(({ host, field }) => directBaseline(host, field) === value))
-    delete next[id]
-  else
-    next[id] = value
+  const enabledSkillIds: string[] = []
+
+  for (const id of ids) {
+    const eligible: { field: Field, index: HostDirectIndex }[] = []
+    let fieldCase: SetupKey['option']['case'] | undefined
+    for (const { fields, index } of hostData) {
+      for (const field of fields) {
+        if (field.id !== id || field.option.key?.option.case === 'tool')
+          continue
+        fieldCase ??= field.option.key?.option.case
+        if (isEligibleDirect(field, fields, next, index))
+          eligible.push({ field, index })
+      }
+    }
+    if (value === undefined || !eligible.length || eligible.every(({ field, index }) => directBaselineWithIndex(field, index) === value))
+      delete next[id]
+    else
+      next[id] = value
+    if (value === true && fieldCase === 'skillName')
+      enabledSkillIds.push(id)
+  }
 
   // Turning a skill ON when selected hosts have zero active targets auto-selects an applicable default target
   // without overriding an explicit user override or another selected machine's saved opt-out.
-  if (value === true && row?.field.option.key?.option.case === 'skillName') {
-    const hostsNeedingTarget = hosts.filter((host) => {
-      const fields = fieldsFor(host)
-      const hasApplicableSkill = fields.some(f => f.id === id && f.option.applicable)
+  for (const skillId of enabledSkillIds) {
+    const hostsNeedingTarget = hostData.filter(({ fields, index }) => {
+      const hasApplicableSkill = fields.some(f => f.id === skillId && f.option.applicable)
       if (!hasApplicableSkill)
         return false
       const targets = fields.filter(f => f.option.key?.option.case === 'skillTarget' && f.option.applicable)
-      return !targets.some(t => effectiveDirect(host, t, next))
+      return !targets.some(t => effectiveDirectWithIndex(t, next, index))
     })
     if (hostsNeedingTarget.length > 0) {
       const candidateTargetIds = [
-        ...new Set(hostsNeedingTarget.flatMap(host => fieldsFor(host)
+        ...new Set(hostsNeedingTarget.flatMap(({ fields }) => fields
           .filter(f => f.option.key?.option.case === 'skillTarget' && f.option.applicable && f.option.selectedByDefault)
           .map(f => f.id))),
       ]
       for (const targetId of candidateTargetIds) {
         if (next[targetId] !== undefined)
           continue
-        const applicableOnAllNeeding = hostsNeedingTarget.every(host => fieldsFor(host)
+        const applicableOnAllNeeding = hostsNeedingTarget.every(({ fields }) => fields
           .some(f => f.id === targetId && f.option.applicable && f.option.selectedByDefault))
         if (!applicableOnAllNeeding)
           continue
-        const anySavedFalse = hosts.some(host => fieldsFor(host)
+        const anySavedFalse = hostData.some(({ fields }) => fields
           .some(f => f.id === targetId && f.option.savedChoice === false))
         if (anySavedFalse)
           continue
@@ -443,17 +530,82 @@ export function applyDirectOverride(hosts: InspectSetupResponse[], overrides: Ov
   return next
 }
 
-export function pendingChangeCount(hosts: InspectSetupResponse[], overrides: Overrides): number {
-  const rows = directFields(hosts, overrides)
+export function applyDirectOverride(hosts: InspectSetupResponse[], overrides: Overrides, id: string, value: boolean | undefined): Overrides {
+  return applyDirectOverrides(hosts, overrides, [id], value)
+}
+
+export function pendingChangeCount(
+  hosts: InspectSetupResponse[],
+  overrides: Overrides,
+  precomputedRows?: Map<string, DirectField>,
+): number {
+  const rows = precomputedRows ?? directFields(hosts, overrides)
+  const indices = new Map(hosts.map(host => [
+    host,
+    indexHostDirect(host),
+  ]))
   let count = 0
   for (const [id, row] of rows) {
     if (!Object.hasOwn(overrides, id))
       continue
     const value = overrides[id]
-    if (row.eligible.some(({ host, field }) => directBaseline(host, field) !== value))
+    if (row.eligible.some(({ host, field }) => directBaselineWithIndex(field, indices.get(host) ?? indexHostDirect(host)) !== value))
       count++
   }
   return count
+}
+
+interface DirectSelection {
+  fields: Field[]
+  index: HostDirectIndex
+  cliFields: Field[]
+  includeCommands: boolean
+  completionFields: Field[]
+  completionTargets: Map<SetupShell, boolean>
+  includeCompletion: boolean
+  skillFields: Field[]
+  includeSkills: boolean
+  startupUpdates: Field | undefined
+}
+
+function resolveDirectSelection(host: InspectSetupResponse, overrides: Overrides): DirectSelection {
+  const fields = fieldsFor(host)
+  const index = indexHostDirect(host)
+
+  const cliFields = fields.filter(f => f.option.key?.option.case === 'cliDirectory')
+  const includeCommands = cliFields.some(f => isEligibleDirect(f, fields, overrides, index) && overrides[f.id] === true)
+
+  const completionFields = fields.filter(f => f.option.key?.option.case === 'completion')
+  const completionTargets = new Map<SetupShell, boolean>()
+  for (const cf of completionFields) {
+    const shell = cf.option.key!.option.case === 'completion'
+      ? cf.option.key!.option.value
+      : SetupShell.UNSPECIFIED
+    const target = (isEligibleDirect(cf, fields, overrides, index) && overrides[cf.id] === true)
+      || hasEligibleOverriddenProfileInFamily(shell, fields, overrides, index)
+    completionTargets.set(shell, target)
+  }
+  const includeCompletion = [
+    ...completionTargets.values(),
+  ].some(Boolean)
+
+  const skillFields = fields.filter(f => f.option.key?.option.case === 'skillName' || f.option.key?.option.case === 'skillTarget')
+  const includeSkills = skillFields.some(f => f.option.applicable && overrides[f.id] !== undefined && overrides[f.id] !== directBaselineWithIndex(f, index))
+
+  const startupUpdates = fields.find(f => f.option.key?.option.case === 'startupUpdates' && f.option.applicable)
+
+  return {
+    fields,
+    index,
+    cliFields,
+    includeCommands,
+    completionFields,
+    completionTargets,
+    includeCompletion,
+    skillFields,
+    includeSkills,
+    startupUpdates,
+  }
 }
 
 export function projectDirectEdit(
@@ -462,78 +614,56 @@ export function projectDirectEdit(
   repairs: SetupRepair[] = [],
   predecessors: SetupPredecessor[] = [],
 ) {
-  const fields = fieldsFor(host)
+  const sel = resolveDirectSelection(host, overrides)
   const tools: SetupTool[] = []
   const changes: { key: SetupKey, selected: boolean }[] = []
 
-  // 1. Command-line tools
-  const cliFields = fields.filter(f => f.option.key?.option.case === 'cliDirectory')
-  const includeCommands = cliFields.some(f => isEligibleDirect(host, f, fields, overrides) && overrides[f.id] === true)
-  if (includeCommands) {
+  if (sel.includeCommands) {
     tools.push(SetupTool.COMMANDS)
-    for (const f of cliFields) {
-      const target = isEligibleDirect(host, f, fields, overrides) && overrides[f.id] === true
+    for (const f of sel.cliFields) {
+      const target = isEligibleDirect(f, sel.fields, overrides, sel.index) && overrides[f.id] === true
       if (target !== initialChoice(f.option))
         changes.push({ key: f.option.key!, selected: target })
     }
   }
 
-  // 2. Shell completion
-  const completionFields = fields.filter(f => f.option.key?.option.case === 'completion')
-  const completionTargets = new Map<SetupShell, boolean>()
-  for (const cf of completionFields) {
-    const shell = cf.option.key!.option.case === 'completion'
-      ? cf.option.key!.option.value
-      : SetupShell.UNSPECIFIED
-    const target = (isEligibleDirect(host, cf, fields, overrides) && overrides[cf.id] === true)
-      || hasEligibleOverriddenProfileInFamily(host, shell, fields, overrides)
-    completionTargets.set(shell, target)
-  }
-  const includeCompletion = [
-    ...completionTargets.values(),
-  ].some(Boolean)
-  if (includeCompletion) {
+  if (sel.includeCompletion) {
     tools.push(SetupTool.COMPLETION)
-    for (const cf of completionFields) {
+    for (const cf of sel.completionFields) {
       const shell = cf.option.key!.option.case === 'completion'
         ? cf.option.key!.option.value
         : SetupShell.UNSPECIFIED
-      const target = completionTargets.get(shell) ?? false
+      const target = sel.completionTargets.get(shell) ?? false
       if (target !== initialChoice(cf.option))
         changes.push({ key: cf.option.key!, selected: target })
     }
-    for (const pf of fields) {
+    for (const pf of sel.fields) {
       if (pf.option.key?.option.case !== 'startupProfileId' || !pf.option.applicable || pf.problem)
         continue
-      if (pf.shell === undefined || !completionTargets.get(pf.shell))
+      if (pf.shell === undefined || !sel.completionTargets.get(pf.shell))
         continue
-      const eff = effectiveDirect(host, pf, overrides)
+      const eff = effectiveDirectWithIndex(pf, overrides, sel.index)
       if (eff !== initialChoice(pf.option))
         changes.push({ key: pf.option.key!, selected: eff })
     }
   }
 
-  // 3. Agent Skills
-  const skillFields = fields.filter(f => f.option.key?.option.case === 'skillName' || f.option.key?.option.case === 'skillTarget')
-  const includeSkills = skillFields.some(f => f.option.applicable && overrides[f.id] !== undefined && overrides[f.id] !== directBaseline(host, f))
-  if (includeSkills) {
+  if (sel.includeSkills) {
     tools.push(SetupTool.SKILLS)
-    for (const sf of skillFields) {
+    for (const sf of sel.skillFields) {
       if (sf.option.applicable) {
-        const eff = effectiveDirect(host, sf, overrides)
+        const eff = effectiveDirectWithIndex(sf, overrides, sel.index)
         if (eff !== initialChoice(sf.option))
           changes.push({ key: sf.option.key!, selected: eff })
       }
-      else if (sf.option.key?.option.case === 'skillTarget' && !directBaseline(host, sf) && initialChoice(sf.option) === true) {
+      else if (sf.option.key?.option.case === 'skillTarget' && !directBaselineWithIndex(sf, sel.index) && initialChoice(sf.option) === true) {
         changes.push({ key: sf.option.key, selected: false })
       }
     }
   }
 
-  // 4. Worker startup updates (independent of tools: [])
-  const startupUpdates = fields.find(f => f.option.key?.option.case === 'startupUpdates' && f.option.applicable)
-  if (startupUpdates && overrides[startupUpdates.id] !== undefined && overrides[startupUpdates.id] !== initialChoice(startupUpdates.option)) {
-    changes.push({ key: startupUpdates.option.key!, selected: overrides[startupUpdates.id]! })
+  if (sel.startupUpdates && overrides[sel.startupUpdates.id] !== undefined && overrides[sel.startupUpdates.id] !== initialChoice(sel.startupUpdates.option)) {
+    changes.push({ key: sel.startupUpdates.option.key!, selected: overrides[sel.startupUpdates.id]! })
   }
 
   return create(SetupIntentSchema, {
@@ -547,15 +677,13 @@ export function projectDirectEdit(
 }
 
 export function selectedDirectResourceRevisions(host: InspectSetupResponse, overrides: Overrides) {
-  const fields = fieldsFor(host)
+  const sel = resolveDirectSelection(host, overrides)
   const selectedKeys = new Set<string>()
 
-  const cliFields = fields.filter(f => f.option.key?.option.case === 'cliDirectory')
-  const includeCommands = cliFields.some(f => isEligibleDirect(host, f, fields, overrides) && overrides[f.id] === true)
-  if (includeCommands) {
+  if (sel.includeCommands) {
     selectedKeys.add(`tool:${SetupTool.COMMANDS}`)
-    for (const f of cliFields) {
-      if (isEligibleDirect(host, f, fields, overrides) && overrides[f.id] === true) {
+    for (const f of sel.cliFields) {
+      if (isEligibleDirect(f, sel.fields, overrides, sel.index) && overrides[f.id] === true) {
         const key = f.option.key && physicalChoiceId(f.option.key.option)
         if (key)
           selectedKeys.add(key)
@@ -563,34 +691,22 @@ export function selectedDirectResourceRevisions(host: InspectSetupResponse, over
     }
   }
 
-  const completionFields = fields.filter(f => f.option.key?.option.case === 'completion')
-  const completionTargets = new Map<SetupShell, boolean>()
-  for (const cf of completionFields) {
-    const shell = cf.option.key!.option.case === 'completion'
-      ? cf.option.key!.option.value
-      : SetupShell.UNSPECIFIED
-    const target = (isEligibleDirect(host, cf, fields, overrides) && overrides[cf.id] === true)
-      || hasEligibleOverriddenProfileInFamily(host, shell, fields, overrides)
-    completionTargets.set(shell, target)
-  }
-  if ([
-    ...completionTargets.values(),
-  ].some(Boolean)) {
+  if (sel.includeCompletion) {
     selectedKeys.add(`tool:${SetupTool.COMPLETION}`)
-    for (const cf of completionFields) {
+    for (const cf of sel.completionFields) {
       const shell = cf.option.key!.option.case === 'completion'
         ? cf.option.key!.option.value
         : SetupShell.UNSPECIFIED
-      if (completionTargets.get(shell)) {
+      if (sel.completionTargets.get(shell)) {
         const key = cf.option.key && physicalChoiceId(cf.option.key.option)
         if (key)
           selectedKeys.add(key)
       }
     }
-    for (const pf of fields) {
+    for (const pf of sel.fields) {
       if (pf.option.key?.option.case !== 'startupProfileId' || !pf.option.applicable || pf.problem)
         continue
-      if (pf.shell !== undefined && completionTargets.get(pf.shell) && effectiveDirect(host, pf, overrides)) {
+      if (pf.shell !== undefined && sel.completionTargets.get(pf.shell) && effectiveDirectWithIndex(pf, overrides, sel.index)) {
         const key = pf.option.key && physicalChoiceId(pf.option.key.option)
         if (key)
           selectedKeys.add(key)
@@ -598,12 +714,10 @@ export function selectedDirectResourceRevisions(host: InspectSetupResponse, over
     }
   }
 
-  const skillFields = fields.filter(f => f.option.key?.option.case === 'skillName' || f.option.key?.option.case === 'skillTarget')
-  const includeSkills = skillFields.some(f => f.option.applicable && overrides[f.id] !== undefined && overrides[f.id] !== directBaseline(host, f))
-  if (includeSkills) {
+  if (sel.includeSkills) {
     selectedKeys.add(`tool:${SetupTool.SKILLS}`)
-    for (const sf of skillFields) {
-      if (sf.option.applicable && effectiveDirect(host, sf, overrides)) {
+    for (const sf of sel.skillFields) {
+      if (sf.option.applicable && effectiveDirectWithIndex(sf, overrides, sel.index)) {
         const key = sf.option.key && physicalChoiceId(sf.option.key.option)
         if (key)
           selectedKeys.add(key)
@@ -611,8 +725,7 @@ export function selectedDirectResourceRevisions(host: InspectSetupResponse, over
     }
   }
 
-  const startupUpdates = fields.find(f => f.option.key?.option.case === 'startupUpdates' && f.option.applicable)
-  if (startupUpdates && effectiveDirect(host, startupUpdates, overrides))
+  if (sel.startupUpdates && effectiveDirectWithIndex(sel.startupUpdates, overrides, sel.index))
     selectedKeys.add('startupUpdates:')
 
   return matchResourceRevisions(host, selectedKeys)

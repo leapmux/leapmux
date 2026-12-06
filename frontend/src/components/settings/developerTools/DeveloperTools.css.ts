@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { fieldTrigger, fieldTriggerChevron, overlineProperties } from '~/styles/shared.css'
+import { fieldTrigger, overlineProperties } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const panel = style({
@@ -21,7 +21,7 @@ export const machineBar = style({
   background: 'var(--card)',
 })
 
-export const machineBarHeader = style({
+export const rowBetween = style({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
@@ -53,23 +53,6 @@ export const machineIdentityTrigger = style([
   },
 ])
 
-export const machineChevron = fieldTriggerChevron
-
-export const machineActions = style({
-  display: 'flex',
-  alignItems: 'center',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-})
-
-export const machineMultiList = style({
-  display: 'grid',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  paddingBlockStart: 'var(--space-2)',
-  borderBlockStart: '1px solid var(--border)',
-})
-
 export const calloutCard = style({
   display: 'flex',
   alignItems: 'center',
@@ -86,15 +69,6 @@ export const calloutCard = style({
 
 export const section = style({
   display: 'grid',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
-export const sectionHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  flexWrap: 'wrap',
   gap: 'var(--space-2)',
   minWidth: 0,
 })
@@ -164,15 +138,6 @@ export const listRow = style({
   },
 })
 
-export const listRowHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
 export const choiceGrid = style({
   'display': 'grid',
   'gridTemplateColumns': 'repeat(auto-fit, minmax(180px, 1fr))',
@@ -202,7 +167,7 @@ export const choiceCardActive = style({
   background: 'var(--primary-subtle)',
 })
 
-export const choiceCardBody = style({
+export const stackedMeta = style({
   display: 'grid',
   gap: '2px',
   minWidth: 0,
@@ -247,13 +212,6 @@ export const switchRow = style({
   background: 'var(--card)',
 })
 
-export const switchMeta = style({
-  display: 'grid',
-  gap: '2px',
-  minWidth: 0,
-  flex: 1,
-})
-
 export const inlineCheckRow = style({
   display: 'flex',
   alignItems: 'center',
@@ -284,15 +242,6 @@ export const fileRow = style({
   },
 })
 
-export const fileRowHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
 export const monoPath = style({
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-8)',
@@ -321,11 +270,6 @@ export const actions = style({
   alignItems: 'center',
   flexWrap: 'wrap',
   gap: 'var(--space-2)',
-})
-
-export const inlineAction = style({
-  alignSelf: 'flex-start',
-  whiteSpace: 'normal',
 })
 
 export const diffBox = style({
@@ -404,7 +348,6 @@ export const dialogBody = style({
   display: 'grid',
   gap: 'var(--space-3)',
   minWidth: 0,
-  maxWidth: '100%',
   overflowWrap: 'anywhere',
 })
 
@@ -437,13 +380,9 @@ export const technicalDetails = style({
 export const warningDot = style({
   width: '6px',
   height: '6px',
-  borderRadius: '50%',
+  borderRadius: 'var(--radius-full)',
   background: 'var(--warning)',
   flexShrink: 0,
-})
-
-export const statusDotWarning = style({
-  background: 'var(--warning)',
 })
 
 export const focusHeading = style({

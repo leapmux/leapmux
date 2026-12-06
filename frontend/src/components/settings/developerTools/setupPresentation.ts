@@ -1,34 +1,14 @@
 import type { Overrides } from './sharedChoices'
-import type { InspectSetupResponse, SetupOption, SetupResource, SetupShellInstallation } from '~/generated/proto/leapmux/v1/setup_pb'
-import { SetupDirectory, SetupOutcome, SetupShell, SetupState, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
+import type { InspectSetupResponse, SetupKey, SetupOption, SetupResource, SetupShellInstallation } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupDirectory, SetupMode, SetupOutcome, SetupShell, SetupState, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 import { formatLocalDateTime } from '~/lib/dateFormat'
-import { initialChoice, initialTask, shellLabels } from './sharedChoices'
+import { fieldsFor, initialChoice, shellLabels } from './sharedChoices'
 
 export type BadgeVariant = 'success' | 'warning' | 'danger'
 
 export interface StatusMeta {
   label: string
   variant?: BadgeVariant
-}
-
-const KNOWN_SKILL_TARGETS: Record<string, string> = {
-  agents: 'Shared agents',
-  claude: 'Claude Code',
-  codex: 'Codex',
-  cursor: 'Cursor',
-  gemini: 'Gemini',
-  antigravity: 'Antigravity',
-}
-
-export function skillTargetMeta(target: string): { label: string } {
-  const trimmed = target.trim()
-  if (!trimmed)
-    return { label: 'Unknown directory' }
-  const known = KNOWN_SKILL_TARGETS[trimmed.toLowerCase()]
-  if (known)
-    return { label: known }
-  const formatted = trimmed.replaceAll(/[-_]+/g, ' ')
-  return { label: formatted.charAt(0).toUpperCase() + formatted.slice(1) }
 }
 
 const STATE_META: Record<SetupState, StatusMeta> = {
@@ -67,81 +47,110 @@ export function outcomeMeta(outcome: SetupOutcome): StatusMeta {
   return OUTCOME_META[outcome] ?? OUTCOME_META[SetupOutcome.UNSPECIFIED]
 }
 
-export function summarizeCommands(resources: SetupResource[]): StatusMeta {
-  if (!resources.length)
-    return { label: 'Not installed' }
-  if (resources.some(r => r.state === SetupState.OWNED_BROKEN))
-    return { label: 'Needs repair', variant: 'danger' }
-  if (resources.some(r => r.state === SetupState.MODIFIED))
-    return { label: 'Local edit', variant: 'warning' }
-  if (resources.some(r => r.state === SetupState.UNMANAGED))
-    return { label: 'Unmanaged', variant: 'warning' }
-  if (resources.some(r => r.state === SetupState.SHADOWED))
-    return { label: 'Shadowed on PATH', variant: 'warning' }
-  if (resources.some(r => r.state === SetupState.OUTDATED))
-    return { label: 'Update available', variant: 'warning' }
-  if (resources.some(r => r.state === SetupState.NEEDS_REVIEW))
-    return { label: 'Needs review', variant: 'warning' }
-  if (resources.some(r => r.state === SetupState.CURRENT || r.state === SetupState.PACKAGE_MANAGED))
-    return { label: 'Installed', variant: 'success' }
-  if (resources.some(r => r.state === SetupState.UNAVAILABLE))
-    return { label: 'Unavailable', variant: 'danger' }
-  return { label: 'Not installed' }
+export function mayRepair(resource: SetupResource): boolean {
+  return resource.state === SetupState.MODIFIED || resource.state === SetupState.UNMANAGED
 }
 
-export function summarizeCompletions(resources: SetupResource[], shells: SetupShellInstallation[]): StatusMeta {
-  if (!resources.length && !shells.length)
-    return { label: 'Off' }
-  if (resources.some(r => r.state === SetupState.OWNED_BROKEN))
-    return { label: 'Needs repair', variant: 'danger' }
-  const completionResources = resources.filter(r => r.key?.option.case === 'completion')
-  const installedScripts = completionResources.filter(r =>
-    r.state !== SetupState.ABSENT
-    && r.state !== SetupState.UNSPECIFIED
-    && r.state !== SetupState.UNAVAILABLE)
-  if (resources.some(r => r.state === SetupState.MODIFIED))
-    return { label: 'Local edit', variant: 'warning' }
-  if (resources.some(r => r.state === SetupState.UNMANAGED))
-    return { label: 'Unmanaged', variant: 'warning' }
-  if (resources.some(r => r.state === SetupState.OUTDATED))
-    return { label: 'Update available', variant: 'warning' }
-  if (resources.some(r => r.state === SetupState.NEEDS_REVIEW))
-    return { label: 'Needs review', variant: 'warning' }
-  if (shells.some(s => !s.profileResolved && s.shell !== SetupShell.FISH))
-    return { label: 'Needs profile', variant: 'warning' }
-  if (resources.some(r => r.state === SetupState.UNAVAILABLE) && !installedScripts.length)
-    return { label: 'Unavailable', variant: 'danger' }
+export function isUninstallMode(mode: SetupMode | undefined): boolean {
+  return mode === SetupMode.UNINSTALL_COMPLETION || mode === SetupMode.UNINSTALL_SKILLS
+}
 
-  if (installedScripts.length > 0) {
-    const installedShells = [
-      ...new Set(installedScripts.flatMap(r => r.key?.option.case === 'completion'
-        ? [r.key.option.value]
-        : [])),
-    ].sort((a, b) => a - b)
-    for (const sh of installedShells) {
-      const profileIds = new Set(shells
-        .filter(s => s.shell === sh && s.profileId)
-        .map(s => s.profileId))
-      const verifyResources = resources.filter(r => profileIds.has(r.id))
-      if (verifyResources.length > 0) {
-        if (verifyResources.some(r => r.state === SetupState.UNVERIFIED))
-          return { label: 'Unverified', variant: 'warning' }
-      }
-      else if (installedScripts.some(r => r.key?.option.case === 'completion' && r.key.option.value === sh && r.state === SetupState.UNVERIFIED)) {
-        return { label: 'Unverified', variant: 'warning' }
-      }
-    }
-    if (installedShells.length === 1)
-      return { label: shellLabels[installedShells[0]!], variant: 'success' }
-    return { label: `${installedShells.length} shells`, variant: 'success' }
+export function optionCaseToTool(optionCase: SetupKey['option']['case']): SetupTool {
+  if (optionCase === 'cliDirectory')
+    return SetupTool.COMMANDS
+  if (optionCase === 'skillName' || optionCase === 'skillTarget' || optionCase === 'startupUpdates')
+    return SetupTool.SKILLS
+  return SetupTool.COMPLETION
+}
+
+export function skillNameFromId(id: string): string {
+  return id.startsWith('skillName:')
+    ? id.slice('skillName:'.length)
+    : id
+}
+
+const COMMAND_ISSUE_ORDER: readonly SetupState[] = [
+  SetupState.OWNED_BROKEN,
+  SetupState.MODIFIED,
+  SetupState.UNMANAGED,
+  SetupState.SHADOWED,
+  SetupState.OUTDATED,
+  SetupState.NEEDS_REVIEW,
+]
+
+const COMMON_ISSUE_ORDER: readonly SetupState[] = [
+  SetupState.OWNED_BROKEN,
+  SetupState.MODIFIED,
+  SetupState.UNMANAGED,
+  SetupState.OUTDATED,
+  SetupState.NEEDS_REVIEW,
+]
+
+function firstPriorityStateMeta(resources: readonly SetupResource[], order: readonly SetupState[]): StatusMeta | undefined {
+  for (const state of order) {
+    if (resources.some(r => r.state === state))
+      return stateMeta(state)
   }
-  if (completionResources.length > 0)
-    return { label: 'Off' }
-  if (resources.some(r => r.state === SetupState.UNVERIFIED))
-    return { label: 'Unverified', variant: 'warning' }
-  if (resources.some(r => r.state === SetupState.VERIFIED || r.state === SetupState.CURRENT))
-    return { label: 'Verified', variant: 'success' }
-  return { label: 'Off' }
+  return undefined
+}
+
+export function summarizeCommands(resources: SetupResource[]): StatusMeta {
+  if (!resources.length)
+    return stateMeta(SetupState.ABSENT)
+  const issue = firstPriorityStateMeta(resources, COMMAND_ISSUE_ORDER)
+  if (issue)
+    return issue
+  if (resources.some(r => r.state === SetupState.CURRENT || r.state === SetupState.PACKAGE_MANAGED))
+    return stateMeta(SetupState.CURRENT)
+  if (resources.some(r => r.state === SetupState.UNAVAILABLE))
+    return stateMeta(SetupState.UNAVAILABLE)
+  return stateMeta(SetupState.ABSENT)
+}
+
+export function summarizeCliDirectory(resources: SetupResource[], installedFallback: boolean): StatusMeta | undefined {
+  const issue = firstPriorityStateMeta(resources, COMMAND_ISSUE_ORDER)
+  if (issue)
+    return issue
+  if (resources.some(r => r.state === SetupState.UNAVAILABLE))
+    return stateMeta(SetupState.UNAVAILABLE)
+  if (installedFallback)
+    return stateMeta(SetupState.CURRENT)
+  return undefined
+}
+
+export function aggregateSkillBadge(resources: SetupResource[]): StatusMeta | undefined {
+  const nonAbsent = resources.filter(r => r.state !== SetupState.ABSENT && r.state !== SetupState.UNSPECIFIED)
+  if (!nonAbsent.length)
+    return undefined
+  const issue = firstPriorityStateMeta(nonAbsent, COMMON_ISSUE_ORDER)
+  if (issue)
+    return issue
+  if (nonAbsent.some(r => r.state === SetupState.UNAVAILABLE))
+    return stateMeta(SetupState.UNAVAILABLE)
+  if (nonAbsent.some(r => r.state === SetupState.CURRENT || r.state === SetupState.PACKAGE_MANAGED))
+    return stateMeta(SetupState.CURRENT)
+  return undefined
+}
+
+function isInstalledCompletionScript(resource: SetupResource): boolean {
+  return resource.key?.option.case === 'completion'
+    && resource.state !== SetupState.ABSENT
+    && resource.state !== SetupState.UNSPECIFIED
+    && resource.state !== SetupState.UNAVAILABLE
+}
+
+export function shellResourcesFor(host: InspectSetupResponse, shell: SetupShell): SetupResource[] {
+  const profileIds = new Set(host.installedShells.filter(s => s.shell === shell).map(s => s.profileId))
+  return host.resources.filter((r) => {
+    const opt = r.key?.option
+    if (opt?.case === 'completion' && opt.value === shell)
+      return true
+    if (opt?.case === 'startupProfileId' && profileIds.has(opt.value))
+      return true
+    if (profileIds.has(r.id))
+      return true
+    return r.qualifiers.some(q => q.option.case === 'completion' && q.option.value === shell)
+  })
 }
 
 function completionResourcesForHost(host: InspectSetupResponse): SetupResource[] {
@@ -151,62 +160,66 @@ function completionResourcesForHost(host: InspectSetupResponse): SetupResource[]
   })
 }
 
-export function summarizeCompletionsForHosts(hosts: InspectSetupResponse[]): StatusMeta {
-  if (hosts.length === 0)
-    return { label: 'Off' }
-  if (hosts.length === 1)
-    return summarizeCompletions(completionResourcesForHost(hosts[0]!), hosts[0]!.installedShells)
+interface CompletionHostScope {
+  resources: SetupResource[]
+  shells: SetupShellInstallation[]
+}
 
-  const allRes = hosts.flatMap(completionResourcesForHost)
-  const allShells = hosts.flatMap(h => h.installedShells)
-  if (!allRes.length && !allShells.length)
-    return { label: 'Off' }
+function evaluateCompletions(
+  scopes: CompletionHostScope[],
+  mode: 'summary' | 'shell-row',
+): StatusMeta | undefined {
+  const allRes = scopes.flatMap(s => s.resources)
+  const allShells = scopes.flatMap(s => s.shells)
+  if (!allRes.length && !allShells.length) {
+    return mode === 'summary'
+      ? { label: 'Off' }
+      : undefined
+  }
   if (allRes.some(r => r.state === SetupState.OWNED_BROKEN))
-    return { label: 'Needs repair', variant: 'danger' }
+    return stateMeta(SetupState.OWNED_BROKEN)
   const allCompletionResources = allRes.filter(r => r.key?.option.case === 'completion')
-  const allInstalledScripts = allCompletionResources.filter(r =>
-    r.state !== SetupState.ABSENT
-    && r.state !== SetupState.UNSPECIFIED
-    && r.state !== SetupState.UNAVAILABLE)
-  if (allRes.some(r => r.state === SetupState.MODIFIED))
-    return { label: 'Local edit', variant: 'warning' }
-  if (allRes.some(r => r.state === SetupState.UNMANAGED))
-    return { label: 'Unmanaged', variant: 'warning' }
-  if (allRes.some(r => r.state === SetupState.OUTDATED))
-    return { label: 'Update available', variant: 'warning' }
-  if (allRes.some(r => r.state === SetupState.NEEDS_REVIEW))
-    return { label: 'Needs review', variant: 'warning' }
+  const allInstalledScripts = allCompletionResources.filter(isInstalledCompletionScript)
+  const warningIssue = firstPriorityStateMeta(allRes, COMMON_ISSUE_ORDER.slice(1))
+  if (warningIssue)
+    return warningIssue
   if (allShells.some(s => !s.profileResolved && s.shell !== SetupShell.FISH))
     return { label: 'Needs profile', variant: 'warning' }
   if (allRes.some(r => r.state === SetupState.UNAVAILABLE) && !allInstalledScripts.length)
-    return { label: 'Unavailable', variant: 'danger' }
+    return stateMeta(SetupState.UNAVAILABLE)
 
   if (allInstalledScripts.length > 0) {
-    for (const host of hosts) {
-      const hostRes = completionResourcesForHost(host)
-      const hostInstalled = hostRes.filter(r =>
-        r.key?.option.case === 'completion'
-        && r.state !== SetupState.ABSENT
-        && r.state !== SetupState.UNSPECIFIED
-        && r.state !== SetupState.UNAVAILABLE)
+    let anyVerified = false
+    for (const scope of scopes) {
+      const hostInstalled = scope.resources.filter(isInstalledCompletionScript)
       const hostShells = [
         ...new Set(hostInstalled.flatMap(r => r.key?.option.case === 'completion'
           ? [r.key.option.value]
           : [])),
       ]
       for (const sh of hostShells) {
-        const profileIds = new Set(host.installedShells
+        const profileIds = new Set(scope.shells
           .filter(s => s.shell === sh && s.profileId)
           .map(s => s.profileId))
-        const verifyResources = hostRes.filter(r => profileIds.has(r.id))
+        const verifyResources = scope.resources.filter(r => profileIds.has(r.id))
         if (verifyResources.length > 0) {
           if (verifyResources.some(r => r.state === SetupState.UNVERIFIED))
-            return { label: 'Unverified', variant: 'warning' }
+            return stateMeta(SetupState.UNVERIFIED)
+          if (verifyResources.some(r => r.state === SetupState.VERIFIED))
+            anyVerified = true
         }
         else if (hostInstalled.some(r => r.key?.option.case === 'completion' && r.key.option.value === sh && r.state === SetupState.UNVERIFIED)) {
-          return { label: 'Unverified', variant: 'warning' }
+          return stateMeta(SetupState.UNVERIFIED)
+        }
+        else if (scope.resources.some(r => r.state === SetupState.VERIFIED)) {
+          anyVerified = true
         }
       }
+    }
+    if (mode === 'shell-row') {
+      return anyVerified
+        ? stateMeta(SetupState.VERIFIED)
+        : stateMeta(SetupState.CURRENT)
     }
     const installedShells = [
       ...new Set(allInstalledScripts.flatMap(r => r.key?.option.case === 'completion'
@@ -217,13 +230,44 @@ export function summarizeCompletionsForHosts(hosts: InspectSetupResponse[]): Sta
       return { label: shellLabels[installedShells[0]!], variant: 'success' }
     return { label: `${installedShells.length} shells`, variant: 'success' }
   }
+
+  if (mode === 'shell-row')
+    return undefined
   if (allCompletionResources.length > 0)
     return { label: 'Off' }
   if (allRes.some(r => r.state === SetupState.UNVERIFIED))
-    return { label: 'Unverified', variant: 'warning' }
+    return stateMeta(SetupState.UNVERIFIED)
   if (allRes.some(r => r.state === SetupState.VERIFIED || r.state === SetupState.CURRENT))
-    return { label: 'Verified', variant: 'success' }
+    return stateMeta(SetupState.VERIFIED)
   return { label: 'Off' }
+}
+
+export function summarizeCompletions(resources: SetupResource[], shells: SetupShellInstallation[]): StatusMeta {
+  return evaluateCompletions([
+    { resources, shells },
+  ], 'summary') ?? { label: 'Off' }
+}
+
+export function summarizeCompletionsForHosts(hosts: InspectSetupResponse[]): StatusMeta {
+  if (!hosts.length)
+    return { label: 'Off' }
+  return evaluateCompletions(
+    hosts.map(host => ({
+      resources: completionResourcesForHost(host),
+      shells: host.installedShells,
+    })),
+    'summary',
+  ) ?? { label: 'Off' }
+}
+
+export function summarizeShellCompletion(hosts: InspectSetupResponse[], shell: SetupShell): StatusMeta | undefined {
+  return evaluateCompletions(
+    hosts.map(host => ({
+      resources: shellResourcesFor(host, shell),
+      shells: host.installedShells.filter(s => s.shell === shell),
+    })),
+    'shell-row',
+  )
 }
 
 export function summarizeSkills(resources: SetupResource[], options: SetupOption[]): StatusMeta {
@@ -254,38 +298,45 @@ export function summarizeSkills(resources: SetupResource[], options: SetupOption
   })
 
   if (!relevant.length)
-    return { label: 'Not installed' }
-  if (relevant.some(r => r.state === SetupState.OWNED_BROKEN))
-    return { label: 'Needs repair', variant: 'danger' }
-  if (relevant.some(r => r.state === SetupState.MODIFIED))
-    return { label: 'Local edit', variant: 'warning' }
-  if (relevant.some(r => r.state === SetupState.UNMANAGED))
-    return { label: 'Unmanaged', variant: 'warning' }
-  if (relevant.some(r => r.state === SetupState.OUTDATED))
-    return { label: 'Update available', variant: 'warning' }
-  if (relevant.some(r => r.state === SetupState.NEEDS_REVIEW))
-    return { label: 'Needs review', variant: 'warning' }
+    return stateMeta(SetupState.ABSENT)
+  const issue = firstPriorityStateMeta(relevant, COMMON_ISSUE_ORDER)
+  if (issue)
+    return issue
+  if (relevant.some(r => r.state === SetupState.UNAVAILABLE))
+    return stateMeta(SetupState.UNAVAILABLE)
 
-  const installedNames = new Set(relevant.flatMap(r => (r.state === SetupState.CURRENT || r.state === SetupState.PACKAGE_MANAGED) && r.key?.option.case === 'skillName'
-    ? [r.key.option.value]
-    : []))
-  if (installedNames.size === 0) {
-    if (relevant.some(r => r.state === SetupState.UNAVAILABLE))
-      return { label: 'Unavailable', variant: 'danger' }
-    return { label: 'Not installed' }
+  const bySkill = new Map<string, SetupResource[]>()
+  for (const r of relevant) {
+    if (r.key?.option.case !== 'skillName')
+      continue
+    const name = r.key.option.value
+    const list = bySkill.get(name) ?? []
+    list.push(r)
+    bySkill.set(name, list)
   }
+
+  let anyInstalled = false
+  const fullyInstalledNames = new Set<string>()
+  for (const [name, copies] of bySkill) {
+    const installedCopies = copies.filter(r => r.state === SetupState.CURRENT || r.state === SetupState.PACKAGE_MANAGED)
+    if (installedCopies.length > 0)
+      anyInstalled = true
+    if (installedCopies.length === copies.length && copies.length > 0)
+      fullyInstalledNames.add(name)
+  }
+  if (!anyInstalled)
+    return stateMeta(SetupState.ABSENT)
+
   const savedSkillNames = new Set(options.flatMap(o => o.key?.option.case === 'skillName' && o.savedChoice === true
     ? [o.key.option.value]
     : []))
   const expectedNames = savedSkillNames.size > 0
     ? savedSkillNames
-    : new Set(relevant.flatMap(r => r.key?.option.case === 'skillName'
-        ? [r.key.option.value]
-        : []))
-  const total = Math.max(installedNames.size, expectedNames.size)
+    : new Set(bySkill.keys())
+  const total = Math.max(fullyInstalledNames.size, expectedNames.size)
   return {
-    label: `${installedNames.size} of ${total} installed`,
-    variant: installedNames.size === total
+    label: `${fullyInstalledNames.size} of ${total} installed`,
+    variant: fullyInstalledNames.size === total
       ? 'success'
       : 'warning',
   }
@@ -344,8 +395,22 @@ export function hasRecommendedSetup(hosts: InspectSetupResponse[]): RecommendedS
 
   const installTools = new Set<SetupTool>()
   const updateTools = new Set<SetupTool>()
+  const updateOverrides: Record<string, boolean> = {}
 
   for (const host of hosts) {
+    const fields = fieldsFor(host)
+    const profileFieldById = new Map(fields.flatMap(f => f.option.key?.option.case === 'startupProfileId'
+      ? [
+          [f.option.key.option.value, f] as const,
+        ]
+      : []))
+    const commandsTool = host.options.find(o => o.applicable && o.key?.option.case === 'tool' && o.key.option.value === SetupTool.COMMANDS)
+    const commandsAllowed = !commandsTool || initialChoice(commandsTool)
+    const completionTool = host.options.find(o => o.applicable && o.key?.option.case === 'tool' && o.key.option.value === SetupTool.COMPLETION)
+    const completionAllowed = !completionTool || initialChoice(completionTool)
+    const skillsTool = host.options.find(o => o.applicable && o.key?.option.case === 'tool' && o.key.option.value === SetupTool.SKILLS)
+    const skillsSaved = !!skillsTool && initialChoice(skillsTool)
+
     const cliUserOption = host.options.find(o => o.key?.option.case === 'cliDirectory' && o.key.option.value === SetupDirectory.USER && o.applicable)
     const cliOptions = new Set(host.options.flatMap(o => o.applicable && o.key?.option.case === 'cliDirectory'
       ? [o.key.option.value]
@@ -355,8 +420,16 @@ export function hasRecommendedSetup(hosts: InspectSetupResponse[]): RecommendedS
           [o.key.option.value, o] as const,
         ]
       : []))
-    const skillsTool = host.options.find(o => o.applicable && o.key?.option.case === 'tool' && o.key.option.value === SetupTool.SKILLS)
-    const skillsSaved = !!skillsTool && initialChoice(skillsTool)
+    const skillNameOptions = new Map(host.options.flatMap(o => o.applicable && o.key?.option.case === 'skillName'
+      ? [
+          [o.key.option.value, o] as const,
+        ]
+      : []))
+    const skillTargetOptions = new Map(host.options.flatMap(o => o.applicable && o.key?.option.case === 'skillTarget'
+      ? [
+          [o.key.option.value, o] as const,
+        ]
+      : []))
 
     for (const r of host.resources) {
       const key = r.key?.option
@@ -365,37 +438,50 @@ export function hasRecommendedSetup(hosts: InspectSetupResponse[]): RecommendedS
       if (key.case === 'cliDirectory') {
         if (!cliOptions.has(key.value))
           continue
-        if (r.state === SetupState.ABSENT && cliUserOption && key.value === SetupDirectory.USER)
+        if (r.state === SetupState.ABSENT && commandsAllowed && cliUserOption && initialChoice(cliUserOption) && key.value === SetupDirectory.USER) {
           installTools.add(SetupTool.COMMANDS)
-        else if (UPDATE_STATES.has(r.state))
+        }
+        else if (UPDATE_STATES.has(r.state)) {
           updateTools.add(SetupTool.COMMANDS)
+          updateOverrides[`cliDirectory:${key.value}`] = true
+        }
       }
       else if (key.case === 'completion') {
         const opt = completionOptions.get(key.value)
         if (!opt)
           continue
-        if (r.state === SetupState.ABSENT && initialChoice(opt))
+        if (r.state === SetupState.ABSENT && completionAllowed && initialChoice(opt)) {
           installTools.add(SetupTool.COMPLETION)
-        else if (UPDATE_STATES.has(r.state))
+        }
+        else if (UPDATE_STATES.has(r.state)) {
           updateTools.add(SetupTool.COMPLETION)
+          updateOverrides[`completion:${key.value}`] = true
+        }
       }
       else if (key.case === 'startupProfileId') {
-        const opt = host.options.find(o => o.applicable && o.key?.option.case === 'startupProfileId' && o.key.option.value === key.value)
-        if (opt && UPDATE_STATES.has(r.state))
+        const profileField = profileFieldById.get(key.value)
+        if (profileField && profileField.option.applicable && !profileField.problem && UPDATE_STATES.has(r.state)) {
           updateTools.add(SetupTool.COMPLETION)
+          updateOverrides[profileField.id] = true
+          if (profileField.shell !== undefined && completionOptions.has(profileField.shell))
+            updateOverrides[`completion:${profileField.shell}`] = true
+        }
       }
       else if (key.case === 'skillName') {
+        const skillOpt = skillNameOptions.get(key.value)
+        const target = r.qualifiers.find(q => q.option.case === 'skillTarget')?.option.value
+        const targetOpt = typeof target === 'string'
+          ? skillTargetOptions.get(target)
+          : undefined
         if (UPDATE_STATES.has(r.state)) {
           updateTools.add(SetupTool.SKILLS)
+          if (skillOpt)
+            updateOverrides[`skillName:${key.value}`] = true
+          if (targetOpt && typeof target === 'string')
+            updateOverrides[`skillTarget:${target}`] = true
         }
-        else if (r.state === SetupState.ABSENT && skillsSaved) {
-          const skillOpt = host.options.find(o => o.applicable && o.key?.option.case === 'skillName' && o.key.option.value === key.value)
-          const target = r.qualifiers.find(q => q.option.case === 'skillTarget')?.option.value
-          const targetOpt = typeof target === 'string'
-            ? host.options.find(o => o.applicable && o.key?.option.case === 'skillTarget' && o.key.option.value === target)
-            : undefined
-          if (skillOpt && initialChoice(skillOpt) && targetOpt && initialChoice(targetOpt))
-            installTools.add(SetupTool.SKILLS)
+        else if (r.state === SetupState.ABSENT && skillsSaved && skillOpt && initialChoice(skillOpt) && targetOpt && initialChoice(targetOpt)) {
+          installTools.add(SetupTool.SKILLS)
         }
       }
     }
@@ -408,14 +494,22 @@ export function hasRecommendedSetup(hosts: InspectSetupResponse[]): RecommendedS
     [SetupTool.SKILLS]: 'Agent Skills',
   }
 
+  const orderedTools = [SetupTool.COMMANDS, SetupTool.COMPLETION, SetupTool.SKILLS]
+
   if (installTools.size > 0) {
-    const task = {
-      ...initialTask(hosts),
+    const activeTools = new Set([
+      ...installTools,
+      ...updateTools,
+    ])
+    const task: Overrides = {
+      ...Object.fromEntries(orderedTools.map(tool => [
+        `tool:${tool}`,
+        activeTools.has(tool),
+      ])),
+      ...updateOverrides,
     }
-    if (updateTools.has(SetupTool.SKILLS))
-      task[`tool:${SetupTool.SKILLS}`] = true
-    const activeNames = [SetupTool.COMMANDS, SetupTool.COMPLETION, SetupTool.SKILLS]
-      .filter(tool => task[`tool:${tool}`] !== false)
+    const activeNames = orderedTools
+      .filter(tool => activeTools.has(tool))
       .map(tool => toolNames[tool])
     return {
       ready: true,
@@ -426,13 +520,14 @@ export function hasRecommendedSetup(hosts: InspectSetupResponse[]): RecommendedS
   }
 
   if (updateTools.size > 0) {
-    const ordered = [SetupTool.COMMANDS, SetupTool.COMPLETION, SetupTool.SKILLS].filter(tool => updateTools.has(tool))
-    const task: Overrides = Object.fromEntries(
-      [SetupTool.COMMANDS, SetupTool.COMPLETION, SetupTool.SKILLS].map(tool => [
+    const ordered = orderedTools.filter(tool => updateTools.has(tool))
+    const task: Overrides = {
+      ...Object.fromEntries(orderedTools.map(tool => [
         `tool:${tool}`,
         updateTools.has(tool),
-      ]),
-    )
+      ])),
+      ...updateOverrides,
+    }
     return {
       ready: true,
       kind: 'update',

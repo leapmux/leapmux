@@ -1,8 +1,9 @@
+import type { ComponentProps } from 'solid-js'
 import type { Overrides } from './sharedChoices'
 import type { SetupDestination } from '~/api/developerTools'
 import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
-import { createSignal, untrack } from 'solid-js'
+import { createSignal, mergeProps, untrack } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   InspectSetupResponseSchema,
@@ -42,6 +43,25 @@ function addInstalledCompletionResource(host: ReturnType<typeof setupHost>, shel
       option: { case: 'completion', value: shell },
     },
   }))
+}
+
+type SetupStatusProps = ComponentProps<typeof SetupStatus>
+
+function TestSetupStatus(props: Partial<SetupStatusProps> & { selected: SetupDestination[] }) {
+  const merged = mergeProps({
+    overrides: {} as Overrides,
+    busy: false,
+    onChangeOverrides: vi.fn(),
+    onDiscard: vi.fn(),
+    onReviewDirect: vi.fn(),
+    onReviewRecommended: vi.fn(),
+    onToolAction: vi.fn(),
+    onUninstall: vi.fn(),
+    onRepair: vi.fn(),
+    onVerify: vi.fn(),
+    onToggleSuggestions: vi.fn(),
+  }, props)
+  return <SetupStatus {...merged} />
 }
 
 describe('SetupStatus', () => {
@@ -153,21 +173,10 @@ describe('SetupStatus', () => {
       ],
     })
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[
           dest('mac', inventory),
         ]}
-        overrides={{}}
-        busy={false}
-        onChangeOverrides={vi.fn()}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     const cliSection = within(screen.getByRole('region', { name: 'Command-line tools' }))
@@ -220,19 +229,9 @@ describe('SetupStatus', () => {
       inventory,
     }
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[destination]}
-        overrides={{}}
-        busy={false}
-        onChangeOverrides={vi.fn()}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
         onRepair={repair}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     const skillRegion = within(screen.getByRole('region', { name: 'example' }))
@@ -263,7 +262,7 @@ describe('SetupStatus', () => {
     }))
     const inventory = create(InspectSetupResponseSchema, { installedShells })
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[
           {
             route: 'one',
@@ -272,17 +271,6 @@ describe('SetupStatus', () => {
             inventory,
           },
         ]}
-        overrides={{}}
-        busy={false}
-        onChangeOverrides={vi.fn()}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     for (const shell of installedShells) {
@@ -310,19 +298,10 @@ describe('SetupStatus', () => {
     ]
     const [values, setValues] = createSignal<Overrides>({})
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={destinations}
         overrides={values()}
-        busy={false}
         onChangeOverrides={setValues}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     const profile = screen.getByRole<HTMLInputElement>('checkbox', { name: /Update Nushell startup file/ })
@@ -342,21 +321,12 @@ describe('SetupStatus', () => {
     const host = setupHost('build', true, true)
     const [values, setValues] = createSignal<Overrides>({})
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[
           dest('build', host),
         ]}
         overrides={values()}
-        busy={false}
         onChangeOverrides={setValues}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     const nushell = screen.getByRole('checkbox', { name: /^Nushell/ })
@@ -405,21 +375,12 @@ describe('SetupStatus', () => {
     }
     const [values, setValues] = createSignal<Overrides>({})
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[
           dest('build', host),
         ]}
         overrides={values()}
-        busy={false}
         onChangeOverrides={setValues}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     const family = screen.getByRole<HTMLInputElement>('checkbox', { name: /^Update Bash startup file/ })
@@ -466,22 +427,7 @@ describe('SetupStatus', () => {
     const [selected, setSelected] = createSignal([
       dest('build', host),
     ])
-    render(() => (
-      <SetupStatus
-        selected={selected()}
-        overrides={{}}
-        busy={false}
-        onChangeOverrides={vi.fn()}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
-      />
-    ))
+    render(() => <TestSetupStatus selected={selected()} />)
     function checkOrder() {
       const controls = [
         screen.getByRole('checkbox', { name: /^Bash/ }),
@@ -536,19 +482,10 @@ describe('SetupStatus', () => {
     const [selected, setSelected] = createSignal(allDests)
     const [values, setValues] = createSignal<Overrides>({})
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={selected()}
         overrides={values()}
-        busy={false}
         onChangeOverrides={setValues}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     const changes = (host: typeof hosts[number], overrides: Overrides) => projectDirectEdit(host, overrides).changes.map(c => [c.key?.option.value, c.selected])
@@ -604,21 +541,10 @@ describe('SetupStatus', () => {
     )
     host.resources.find(r => r.id === 'verified-shell-profile')!.state = SetupState.VERIFIED
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[
           dest('verified-shell', host),
         ]}
-        overrides={{}}
-        busy={false}
-        onChangeOverrides={vi.fn()}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     const nushellRow = within(screen.getByRole('group', { name: 'Nushell' }))
@@ -676,22 +602,11 @@ describe('SetupStatus', () => {
     }))
 
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[
           dest('verified-a', verifiedHost),
           dest('unconfigured-b', unconfiguredHost),
         ]}
-        overrides={{}}
-        busy={false}
-        onChangeOverrides={vi.fn()}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
 
@@ -723,22 +638,11 @@ describe('SetupStatus', () => {
       },
     }))
     const mixedVerify = render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[
           dest('verified-a', verifiedHost),
           dest('no-verify-b', noVerifyHost),
         ]}
-        overrides={{}}
-        busy={false}
-        onChangeOverrides={vi.fn()}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     expect(within(screen.getByRole('region', { name: 'Shell completion' })).getAllByText('Unverified', { selector: 'span.badge' })).toHaveLength(2)
@@ -772,21 +676,10 @@ describe('SetupStatus', () => {
       }),
     )
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[
           dest('shell-states', statusHost),
         ]}
-        overrides={{}}
-        busy={false}
-        onChangeOverrides={vi.fn()}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     expect(within(screen.getByRole('group', { name: 'Nushell' })).getByText('Needs review')).toBeVisible()
@@ -802,22 +695,7 @@ describe('SetupStatus', () => {
     const onBack = vi.fn()
 
     // Empty browser state shows leapmux setup snippet.
-    const emptyRender = render(() => (
-      <SetupStatus
-        selected={[]}
-        overrides={{}}
-        busy={false}
-        onChangeOverrides={vi.fn()}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
-        onReviewRecommended={vi.fn()}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
-        onVerify={vi.fn()}
-        onToggleSuggestions={vi.fn()}
-      />
-    ))
+    const emptyRender = render(() => <TestSetupStatus selected={[]} />)
     expect(screen.getByText('leapmux setup')).toBeVisible()
     emptyRender.unmount()
 
@@ -840,21 +718,12 @@ describe('SetupStatus', () => {
     }))
     freshHost.resources.find(r => r.id === 'fresh-absent-profile')!.state = SetupState.UNVERIFIED
     const freshRender = render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[
           dest('fresh-absent', freshHost),
         ]}
-        overrides={{}}
-        busy={false}
-        onChangeOverrides={vi.fn()}
-        onDiscard={vi.fn()}
-        onReviewDirect={vi.fn()}
         onReviewRecommended={onReviewRecommended}
-        onToolAction={vi.fn()}
-        onUninstall={vi.fn()}
-        onRepair={vi.fn()}
         onVerify={onVerify}
-        onToggleSuggestions={vi.fn()}
       />
     ))
     expect(screen.getByRole('button', { name: 'Review recommended setup…' })).toBeVisible()
@@ -947,10 +816,9 @@ describe('SetupStatus', () => {
     }
 
     render(() => (
-      <SetupStatus
+      <TestSetupStatus
         selected={[readyDest, offlineDest, errDest]}
         overrides={overrides()}
-        busy={false}
         backToBatch={onBack}
         onChangeOverrides={setOverrides}
         onDiscard={() => {
@@ -959,11 +827,8 @@ describe('SetupStatus', () => {
         }}
         onReviewDirect={onReviewDirect}
         onReviewRecommended={onReviewRecommended}
-        onToolAction={vi.fn()}
         onUninstall={onUninstall}
-        onRepair={vi.fn()}
         onVerify={onVerify}
-        onToggleSuggestions={vi.fn()}
       />
     ))
 
@@ -1003,5 +868,306 @@ describe('SetupStatus', () => {
     expect(onDiscard).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('region', { name: 'Pending changes' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Review updates…' })).toBeVisible()
+  })
+
+  it('handles multi-machine inapplicable exclusions, CLI/Fish diagnostics, distinct triggers, skill collapse, and uninstall guidance', () => {
+    // 1. Multi-machine inapplicable exclusion + different resolvedPaths hidden + Compare diagnostics
+    const mac = setupHost('mac')
+    mac.options.push(
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'cliDirectory', value: SetupDirectory.USER },
+        },
+        applicable: true,
+        selectedByDefault: true,
+        resolvedPaths: ['/Users/alice/.local/bin'],
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'skillTarget', value: 'agents' },
+        },
+        applicable: true,
+        selectedByDefault: true,
+        resolvedPaths: ['/Users/alice/.agents/skills'],
+      }),
+    )
+    mac.resources.push(
+      create(SetupResourceSchema, {
+        id: 'cmd-user-leapmux',
+        name: 'leapmux',
+        path: '/Users/alice/.local/bin/leapmux',
+        resolvedPath: '/Applications/LeapMux.app/Contents/MacOS/leapmux',
+        owner: 'LeapMux',
+        reason: 'Managed symlink is current.',
+        state: SetupState.CURRENT,
+        key: {
+          option: { case: 'cliDirectory', value: SetupDirectory.USER },
+        },
+      }),
+    )
+
+    const win = setupHost('win', false)
+    win.options.push(
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'cliDirectory', value: SetupDirectory.USER },
+        },
+        applicable: false,
+        reason: 'Not writable on Windows.',
+        resolvedPaths: ['C:\\Users\\bob\\bin'],
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'skillTarget', value: 'agents' },
+        },
+        applicable: true,
+        selectedByDefault: true,
+        resolvedPaths: ['C:\\Users\\bob\\.agents\\skills'],
+      }),
+    )
+    win.resources.push(
+      create(SetupResourceSchema, {
+        id: 'cmd-user-win',
+        name: 'leapmux',
+        path: 'C:\\Users\\bob\\bin\\leapmux.exe',
+        state: SetupState.ABSENT,
+        key: {
+          option: { case: 'cliDirectory', value: SetupDirectory.USER },
+        },
+      }),
+    )
+
+    const multi = render(() => (
+      <TestSetupStatus
+        selected={[
+          dest('mac', mac),
+          dest('win', win),
+        ]}
+      />
+    ))
+
+    // Inapplicable absent host (win) must NOT make installed mac User CLI appear Mixed.
+    const userCli = screen.getByRole<HTMLInputElement>('checkbox', { name: /^User/ })
+    expect(userCli.indeterminate).toBe(false)
+    expect(userCli.checked).toBe(true)
+    expect(within(userCli.closest('label')!).queryByText(/Mixed/)).toBeNull()
+    // Different resolvedPaths across hosts must not show only mac's path on cards.
+    expect(within(userCli.closest('label')!).queryByText('/Users/alice/.local/bin')).toBeNull()
+    const agentsCard = screen.getByRole('checkbox', { name: /Shared agents/ }).closest('label')!
+    expect(within(agentsCard).queryByText('/Users/alice/.agents/skills')).toBeNull()
+    // Agent Skills section notes unchecking keeps installed copies on disk.
+    expect(screen.getByText(/keeps installed copies on disk/i)).toBeVisible()
+    // Compare current settings includes per-machine file diagnostics when expanded.
+    const compareDetails = screen.getByText('Compare current settings').closest('details')!
+    compareDetails.open = true
+    fireEvent(compareDetails, new Event('toggle'))
+    expect(within(compareDetails).getByText(/Managed symlink is current/)).toBeVisible()
+    multi.unmount()
+
+    // 2. Single host: ABSENT lmx sibling + CURRENT reason + SHADOWED dirBadge + 2 Fish Verify buttons + distinct triggers + openTool=SKILLS collapse stability
+    const single = setupHost('dev')
+    single.installedShells = [
+      create(SetupShellInstallationSchema, {
+        shell: SetupShell.FISH,
+        edition: 'fish',
+        profileScope: 'System',
+        executable: '/opt/homebrew/bin/fish',
+        profileId: 'fish-1',
+        profileResolved: true,
+      }),
+      create(SetupShellInstallationSchema, {
+        shell: SetupShell.FISH,
+        edition: 'fish',
+        profileScope: 'Local',
+        executable: '/usr/local/bin/fish',
+        profileId: 'fish-2',
+        profileResolved: true,
+      }),
+      create(SetupShellInstallationSchema, {
+        shell: SetupShell.BASH,
+        edition: 'Bash',
+        profileScope: 'Interactive',
+        executable: '/bin/bash',
+        profileId: 'bash-1',
+        profileResolved: true,
+      }),
+    ]
+    single.options = [
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'tool', value: SetupTool.COMMANDS },
+        },
+        applicable: true,
+        selectedByDefault: true,
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'cliDirectory', value: SetupDirectory.USER },
+        },
+        applicable: true,
+        selectedByDefault: true,
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'cliDirectory', value: SetupDirectory.SYSTEM },
+        },
+        applicable: true,
+        selectedByDefault: false,
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'tool', value: SetupTool.COMPLETION },
+        },
+        applicable: true,
+        selectedByDefault: true,
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'completion', value: SetupShell.FISH },
+        },
+        applicable: true,
+        selectedByDefault: true,
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'completion', value: SetupShell.BASH },
+        },
+        applicable: true,
+        selectedByDefault: false,
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'tool', value: SetupTool.SKILLS },
+        },
+        applicable: true,
+        selectedByDefault: false,
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'skillTarget', value: 'agents' },
+        },
+        applicable: true,
+        selectedByDefault: true,
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'skillName', value: 'leapmux' },
+        },
+        applicable: true,
+        selectedByDefault: true,
+      }),
+    ]
+    single.resources = [
+      create(SetupResourceSchema, {
+        id: 'cmd-user-leapmux',
+        name: 'leapmux',
+        path: '/home/dev/.local/bin/leapmux',
+        state: SetupState.CURRENT,
+        reason: 'Current diagnostic note.',
+        key: {
+          option: { case: 'cliDirectory', value: SetupDirectory.USER },
+        },
+      }),
+      create(SetupResourceSchema, {
+        id: 'cmd-user-lmx',
+        name: 'lmx',
+        path: '/home/dev/.local/bin/lmx',
+        state: SetupState.ABSENT,
+        key: {
+          option: { case: 'cliDirectory', value: SetupDirectory.USER },
+        },
+      }),
+      create(SetupResourceSchema, {
+        id: 'cmd-sys-leapmux',
+        name: 'leapmux',
+        path: '/usr/local/bin/leapmux',
+        state: SetupState.SHADOWED,
+        pathWinner: '/opt/bin/leapmux',
+        key: {
+          option: { case: 'cliDirectory', value: SetupDirectory.SYSTEM },
+        },
+      }),
+      create(SetupResourceSchema, {
+        id: 'comp-fish',
+        name: 'fish completion',
+        state: SetupState.OUTDATED,
+        key: {
+          option: { case: 'completion', value: SetupShell.FISH },
+        },
+      }),
+      create(SetupResourceSchema, {
+        id: 'fish-1',
+        name: 'fish verify 1',
+        state: SetupState.UNVERIFIED,
+      }),
+      create(SetupResourceSchema, {
+        id: 'fish-2',
+        name: 'fish verify 2',
+        state: SetupState.UNVERIFIED,
+      }),
+      create(SetupResourceSchema, {
+        id: 'comp-bash',
+        name: 'bash completion',
+        state: SetupState.OUTDATED,
+        key: {
+          option: { case: 'completion', value: SetupShell.BASH },
+        },
+      }),
+      create(SetupResourceSchema, {
+        id: 'skill-leapmux',
+        name: 'leapmux',
+        path: '/home/dev/.agents/skills/leapmux/SKILL.md',
+        state: SetupState.CURRENT,
+        key: {
+          option: { case: 'skillName', value: 'leapmux' },
+        },
+        qualifiers: [
+          {
+            option: { case: 'skillTarget', value: 'agents' },
+          },
+        ],
+      }),
+    ]
+
+    const [overrides, setOverrides] = createSignal<Overrides>({})
+    const onVerify = vi.fn()
+    render(() => (
+      <TestSetupStatus
+        selected={[
+          dest('dev', single),
+        ]}
+        overrides={overrides()}
+        openTool={SetupTool.SKILLS}
+        onChangeOverrides={setOverrides}
+        onVerify={onVerify}
+      />
+    ))
+
+    // ABSENT lmx sibling and CURRENT reason are both visible.
+    expect(screen.getByText('lmx')).toBeVisible()
+    expect(screen.getByText('Current diagnostic note.')).toBeVisible()
+
+    // SHADOWED System directory card must NOT have green 'Installed' badge.
+    const sysCard = screen.getByRole('checkbox', { name: /^System/ }).closest('label')!
+    expect(within(sysCard).getByText('Shadowed on PATH')).toBeVisible()
+    expect(within(sysCard).queryByText('Installed')).toBeNull()
+
+    // Two Fish binaries both expose Verify buttons.
+    const fishGroup = screen.getByRole('group', { name: 'fish' })
+    const verifyButtons = within(fishGroup).getAllByRole('button', { name: /Verify/ })
+    expect(verifyButtons).toHaveLength(2)
+
+    // Distinct data-setup-entry attributes across shell Update buttons.
+    const bashGroup = screen.getByRole('group', { name: 'Bash' })
+    const fishUpdate = within(fishGroup).getByRole('button', { name: 'Update' })
+    const bashUpdate = within(bashGroup).getByRole('button', { name: 'Update' })
+    expect(fishUpdate.dataset.setupEntry).not.toBe(bashUpdate.dataset.setupEntry)
+
+    // Collapsing skill details when openTool=SKILLS stays collapsed on unrelated checkbox toggle.
+    const skillRegion = screen.getByRole('region', { name: 'leapmux' })
+    fireEvent.click(within(skillRegion).getByRole('button', { name: 'Hide details' }))
+    expect(within(skillRegion).queryByText('/home/dev/.agents/skills/leapmux/SKILL.md')).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox', { name: /^User/ }))
+    expect(within(skillRegion).queryByText('/home/dev/.agents/skills/leapmux/SKILL.md')).toBeNull()
   })
 })

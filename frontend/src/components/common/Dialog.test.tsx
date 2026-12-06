@@ -621,4 +621,21 @@ describe('dialog', () => {
     captured!.focus()
     expect(document.activeElement).toBe(focusableHeading)
   })
+
+  it('does not throw when a dynamic headingRef prop evaluates to undefined', () => {
+    const [attach] = createSignal(false)
+    const refCb = vi.fn()
+    expect(() => render(() => (
+      <Dialog
+        title="Dynamic ref"
+        headingRef={attach()
+          ? refCb
+          : undefined}
+        onClose={vi.fn()}
+      >
+        <p>Content</p>
+      </Dialog>
+    ))).not.toThrow()
+    expect(refCb).not.toHaveBeenCalled()
+  })
 })

@@ -1,11 +1,10 @@
-import type { StatusMeta } from './setupPresentation'
 import type { Overrides } from './sharedChoices'
 import type { SetupDestination } from '~/api/developerTools'
 import type { InspectSetupResponse, SetupResource } from '~/generated/proto/leapmux/v1/setup_pb'
 import Blocks from 'lucide-solid/icons/blocks'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Terminal from 'lucide-solid/icons/terminal'
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { Alert } from '~/components/common/Alert'
 import { CollapsibleToggle } from '~/components/common/CollapsibleToggle'
@@ -13,13 +12,14 @@ import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
 import { SetupDirectory, SetupMode, SetupState, SetupSuggestion, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
-import { statusDotDanger, statusDotMuted, statusDotSuccess } from '~/styles/statusDot.css'
+import { pluralize } from '~/lib/plural'
+import { statusDotDanger, statusDotMuted, statusDotSuccess, statusDotWarning } from '~/styles/statusDot.css'
 import { CommandSnippet } from './CommandSnippet'
 import * as styles from './DeveloperTools.css'
-import { CompareSettingsDisclosure, OptionChoice, ShellCompletionList, SkillList, SkillTargetGrid, StatusBadge } from './SetupChoices'
-import { hasRecommendedSetup, skillTargetMeta, stateMeta, summarizeCommands, summarizeCompletionsForHosts, summarizeSkills } from './setupPresentation'
-import { mayRepair } from './SetupReview'
-import { applyDirectOverride, directFields, effectiveDirect, pendingChangeCount } from './sharedChoices'
+import { CompareSettingsDisclosure, OptionChoice, ShellCompletionList, SkillList, SkillTargetGrid } from './SetupChoices'
+import { aggregateSkillBadge, hasRecommendedSetup, mayRepair, skillNameFromId, stateMeta, summarizeCliDirectory, summarizeCommands, summarizeCompletionsForHosts, summarizeSkills } from './setupPresentation'
+import { formatApplicableWarnings, OptionWarnings, SetupResourceRow, sharedResolvedPath, StatusBadge } from './SetupPrimitives'
+import { applyDirectOverrides, directFields, effectiveDirect, pendingChangeCount, skillTargetMeta } from './sharedChoices'
 
 function resourceDot(state: SetupState): { class: string, label: string } {
   const meta = stateMeta(state)
@@ -28,27 +28,8 @@ function resourceDot(state: SetupState): { class: string, label: string } {
   if (meta.variant === 'danger')
     return { class: statusDotDanger, label: meta.label }
   if (meta.variant === 'warning')
-    return { class: styles.statusDotWarning, label: meta.label }
+    return { class: statusDotWarning, label: meta.label }
   return { class: statusDotMuted, label: meta.label }
-}
-
-function aggregateSkillBadge(resources: SetupResource[]): StatusMeta | undefined {
-  const nonAbsent = resources.filter(r => r.state !== SetupState.ABSENT && r.state !== SetupState.UNSPECIFIED)
-  if (!nonAbsent.length)
-    return undefined
-  if (nonAbsent.some(r => r.state === SetupState.OWNED_BROKEN))
-    return { label: 'Needs repair', variant: 'danger' }
-  if (nonAbsent.some(r => r.state === SetupState.MODIFIED))
-    return { label: 'Local edit', variant: 'warning' }
-  if (nonAbsent.some(r => r.state === SetupState.UNMANAGED))
-    return { label: 'Unmanaged', variant: 'warning' }
-  if (nonAbsent.some(r => r.state === SetupState.OUTDATED))
-    return { label: 'Update available', variant: 'warning' }
-  if (nonAbsent.some(r => r.state === SetupState.NEEDS_REVIEW))
-    return { label: 'Needs review', variant: 'warning' }
-  if (nonAbsent.some(r => r.state === SetupState.CURRENT || r.state === SetupState.PACKAGE_MANAGED))
-    return { label: 'Installed', variant: 'success' }
-  return undefined
 }
 
 function directoryLabel(dir: SetupDirectory): string {
@@ -70,7 +51,7 @@ export function SetupStatus(props: {
   onDiscard: () => void
   onReviewDirect: (trigger: HTMLButtonElement) => void
   onReviewRecommended: (task: Overrides, trigger: HTMLButtonElement) => void
-  onToolAction: (d: SetupDestination, tool: SetupTool, trigger: HTMLButtonElement) => void
+  onToolAction: (d: SetupDestination, tool: SetupTool, trigger: HTMLButtonElement, overrides?: Overrides) => void
   onUninstall: (tool: SetupTool, mode: SetupMode, trigger: HTMLButtonElement) => void
   onRepair: (d: SetupDestination, r: SetupResource, trigger: HTMLButtonElement) => void
   onVerify: (d: SetupDestination, r: SetupResource) => void
@@ -79,19 +60,18 @@ export function SetupStatus(props: {
   const readyDestinations = createMemo(() => props.selected.filter((d): d is SetupDestination & { inventory: InspectSetupResponse } => !!d.inventory && !d.error))
   const unavailableDestinations = createMemo(() => props.selected.filter(d => !d.inventory || !!d.error))
   const inventories = createMemo(() => readyDestinations().map(d => d.inventory))
-  const singleDest = () => (readyDestinations().length === 1
+  const singleDest = createMemo(() => (readyDestinations().length === 1
     ? readyDestinations()[0]
-    : undefined)
+    : undefined))
 
   const rows = createMemo(() => directFields(inventories(), props.overrides))
-  const pendingCount = createMemo(() => pendingChangeCount(inventories(), props.overrides))
+  const pendingCount = createMemo(() => pendingChangeCount(inventories(), props.overrides, rows()))
   const recommended = createMemo(() => hasRecommendedSetup(inventories()))
 
   function toggleDirect(ids: string[], value?: boolean) {
-    let next = props.overrides
-    for (const id of ids)
-      next = applyDirectOverride(inventories(), next, id, value)
-    props.onChangeOverrides(next)
+    if (props.busy)
+      return
+    props.onChangeOverrides(applyDirectOverrides(inventories(), props.overrides, ids, value))
   }
 
   function selectAllInGroup(ids: string[]) {
@@ -125,37 +105,60 @@ export function SetupStatus(props: {
   const skillTargetIds = createMemo(() => [
     ...rows().keys(),
   ].filter(id => rows().get(id)?.field.option.key?.option.case === 'skillTarget'))
-  const skillNameIds = createMemo(() => {
-    const optionIds = [
-      ...rows().keys(),
-    ].filter(id => rows().get(id)?.field.option.key?.option.case === 'skillName')
-    const seen = new Set(optionIds)
-    const resourceOnlyIds: string[] = []
+  const inventorySkillIds = createMemo(() => {
+    const ids: string[] = []
+    const seen = new Set<string>()
+    for (const h of inventories()) {
+      for (const o of h.options) {
+        if (o.key?.option.case !== 'skillName')
+          continue
+        const id = `skillName:${o.key.option.value}`
+        if (!seen.has(id)) {
+          seen.add(id)
+          ids.push(id)
+        }
+      }
+    }
     for (const r of allSkillResources()) {
       if (r.key?.option.case !== 'skillName')
         continue
       const id = `skillName:${r.key.option.value}`
       if (!seen.has(id)) {
         seen.add(id)
-        resourceOnlyIds.push(id)
+        ids.push(id)
       }
     }
-    return [
-      ...optionIds,
-      ...resourceOnlyIds,
-    ]
+    return ids
+  })
+  const singleSkillResourcesByName = createMemo(() => {
+    const single = singleDest()
+    const byName = new Map<string, SetupResource[]>()
+    if (!single)
+      return byName
+    for (const r of single.inventory.resources) {
+      if (r.key?.option.case !== 'skillName')
+        continue
+      const name = r.key.option.value
+      const list = byName.get(name) ?? []
+      list.push(r)
+      byName.set(name, list)
+    }
+    return byName
   })
   const startupUpdatesRow = createMemo(() => rows().get('startupUpdates:'))
 
   const [expandedSkills, setExpandedSkills] = createSignal<Record<string, boolean>>({})
-  createEffect(() => {
-    if (props.openTool === SetupTool.SKILLS) {
+  createEffect(on(() => [
+    props.openTool,
+    inventorySkillIds(),
+  ] as const, ([openTool, ids]) => {
+    if (openTool === SetupTool.SKILLS) {
       const next: Record<string, boolean> = {}
-      for (const id of skillNameIds())
+      for (const id of ids)
         next[id] = true
       setExpandedSkills(next)
     }
-  })
+  }))
 
   const canUninstallCompletions = createMemo(() => inventories().some(h => h.resources.some(r =>
     r.key?.option.case === 'completion'
@@ -171,12 +174,12 @@ export function SetupStatus(props: {
       && r.state !== SetupState.UNSPECIFIED)
     || h.options.some(o => o.key?.option.case === 'tool' && o.key.option.value === SetupTool.SKILLS && o.savedChoice === true)))
 
-  const desktopSingle = () => {
+  const desktopSingle = createMemo(() => {
     const d = singleDest()
     return d && !d.workerId
       ? d
       : undefined
-  }
+  })
 
   return (
     <>
@@ -251,7 +254,7 @@ export function SetupStatus(props: {
 
         {/* Command-line tools */}
         <section class={styles.section} aria-label="Command-line tools">
-          <div class={styles.sectionHeader}>
+          <div class={styles.rowBetween}>
             <div class={styles.sectionTitleGroup}>
               <Icon icon={Terminal} size="sm" aria-hidden="true" />
               <h3 class={styles.sectionTitle}>Command-line tools</h3>
@@ -274,22 +277,14 @@ export function SetupStatus(props: {
                       ? opt.value
                       : SetupDirectory.USER
                   }
-                  const entries = () => row().entries
+                  const activeEntries = () => row().activeEntries
                   const eligible = () => row().eligible
-                  const selectedCount = () => entries().filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
-                  const mixed = () => selectedCount() > 0 && selectedCount() < entries().length
-                  const checked = () => entries().length > 0 && selectedCount() === entries().length
-                  const pathHint = () => row().field.option.resolvedPaths[0]
-                  const dirResources = () => inventories().flatMap(h => h.resources.filter(r => r.key?.option.case === 'cliDirectory' && r.key.option.value === dir()))
-                  const dirBadge = (): StatusMeta | undefined => {
-                    if (dirResources().some(r => r.state === SetupState.OWNED_BROKEN))
-                      return { label: 'Needs repair', variant: 'danger' }
-                    if (dirResources().some(r => r.state === SetupState.OUTDATED))
-                      return { label: 'Update available', variant: 'warning' }
-                    if (eligible().length === 0 && checked())
-                      return { label: 'Installed', variant: 'success' }
-                    return undefined
-                  }
+                  const selectedCount = () => activeEntries().filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
+                  const mixed = () => selectedCount() > 0 && selectedCount() < activeEntries().length
+                  const checked = () => activeEntries().length > 0 && selectedCount() === activeEntries().length
+                  const pathHint = () => sharedResolvedPath(row().entries, inventories().length > 1)
+                  const dirResources = () => allCliResources().filter(r => r.key?.option.case === 'cliDirectory' && r.key.option.value === dir())
+                  const dirBadge = () => summarizeCliDirectory(dirResources(), eligible().length === 0 && checked())
                   const singleAction = () => {
                     const d = singleDest()
                     if (!d || eligible().length > 0)
@@ -310,9 +305,10 @@ export function SetupStatus(props: {
                         checked={checked()}
                         mixed={mixed()}
                         selectedCount={selectedCount()}
-                        eligibleCount={entries().length}
+                        eligibleCount={activeEntries().length}
                         hostsCount={inventories().length}
                         disabled={props.busy || eligible().length === 0}
+                        busy={props.busy}
                         changed={Object.hasOwn(props.overrides, id)}
                         badge={dirBadge()}
                         onToggle={value => toggleDirect([id], value)}
@@ -323,8 +319,8 @@ export function SetupStatus(props: {
                                 type="button"
                                 class="outline"
                                 disabled={props.busy}
-                                data-setup-entry={`configure-${SetupTool.COMMANDS}`}
-                                onClick={e => props.onToolAction(singleDest()!, SetupTool.COMMANDS, e.currentTarget)}
+                                data-setup-entry={`configure-${SetupTool.COMMANDS}-${dir()}`}
+                                onClick={e => props.onToolAction(singleDest()!, SetupTool.COMMANDS, e.currentTarget, { [id]: true })}
                               >
                                 {actionLabel()}
                               </button>
@@ -332,24 +328,12 @@ export function SetupStatus(props: {
                           </Show>
                         )}
                       />
-                      <For each={[
-                        ...row().reasons,
-                      ]}
-                      >
-                        {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
-                      </For>
-                      <For each={[
-                        ...new Set(entries().flatMap(({ host, field }) => (field.option.applicable && field.option.reason
-                          ? [
-                              inventories().length > 1
-                                ? `${host.account}@${host.hostname} · ${field.option.reason}`
-                                : field.option.reason,
-                            ]
-                          : []))),
-                      ]}
-                      >
-                        {warning => <Alert variant="warning">{warning}</Alert>}
-                      </For>
+                      <OptionWarnings
+                        reasons={[
+                          ...row().reasons,
+                        ]}
+                        warnings={formatApplicableWarnings(row().entries, inventories().length > 1)}
+                      />
                     </div>
                   )
                 }}
@@ -361,10 +345,20 @@ export function SetupStatus(props: {
             {(dest) => {
               const cliFiles = () => dest().inventory.resources.filter(r => r.key?.option.case === 'cliDirectory')
               const visibleFiles = () => {
-                const activeFiles = cliFiles().filter(r => r.state !== SetupState.ABSENT && r.state !== SetupState.UNSPECIFIED)
-                return activeFiles.length > 0
-                  ? activeFiles
-                  : cliFiles()
+                const files = cliFiles()
+                const presentDirs = new Set(files
+                  .filter(r => r.state !== SetupState.ABSENT && r.state !== SetupState.UNSPECIFIED)
+                  .flatMap(r => r.key?.option.case === 'cliDirectory'
+                    ? [r.key.option.value]
+                    : []))
+                if (presentDirs.size === 0)
+                  return files
+                return files.filter(r =>
+                  (r.state !== SetupState.ABSENT && r.state !== SetupState.UNSPECIFIED)
+                  || (r.key?.option.case === 'cliDirectory' && presentDirs.has(r.key.option.value))
+                  || !!r.owner
+                  || !!r.resolvedPath
+                  || !!r.reason)
               }
               return (
                 <Show when={visibleFiles().length > 0}>
@@ -374,7 +368,7 @@ export function SetupStatus(props: {
                         const dot = () => resourceDot(r.state)
                         return (
                           <div class={styles.listRow}>
-                            <div class={styles.fileRowHeader}>
+                            <div class={styles.rowBetween}>
                               <span class={styles.inlineCheckRow}>
                                 <StatusDot class={dot().class} label={dot().label} />
                                 <strong>{r.name}</strong>
@@ -404,7 +398,7 @@ export function SetupStatus(props: {
                             <Show when={r.owner}>
                               <span class={styles.metadata}>{`Owner · ${r.owner}`}</span>
                             </Show>
-                            <Show when={r.state === SetupState.SHADOWED || r.state === SetupState.UNAVAILABLE || (r.reason && r.state !== SetupState.CURRENT)}>
+                            <Show when={r.state === SetupState.SHADOWED || r.state === SetupState.UNAVAILABLE || !!r.reason}>
                               <Alert variant="warning">
                                 {r.reason || (r.pathWinner
                                   ? `Shadowed by ${r.pathWinner} on PATH.`
@@ -424,7 +418,7 @@ export function SetupStatus(props: {
 
         {/* Shell completion */}
         <section class={styles.section} aria-label="Shell completion">
-          <div class={styles.sectionHeader}>
+          <div class={styles.rowBetween}>
             <div class={styles.sectionTitleGroup}>
               <Icon icon={ChevronRight} size="sm" aria-hidden="true" />
               <h3 class={styles.sectionTitle}>Shell completion</h3>
@@ -452,14 +446,16 @@ export function SetupStatus(props: {
 
         {/* Agent Skills */}
         <section class={styles.section} aria-label="Agent Skills">
-          <div class={styles.sectionHeader}>
+          <div class={styles.rowBetween}>
             <div class={styles.sectionTitleGroup}>
               <Icon icon={Blocks} size="sm" aria-hidden="true" />
               <h3 class={styles.sectionTitle}>Agent Skills</h3>
             </div>
             <StatusBadge meta={skillsBadge()} />
           </div>
-          <p class={styles.sectionHelp}>Install bundled LeapMux skills for coding agents.</p>
+          <p class={styles.sectionHelp}>
+            Install bundled LeapMux skills for coding agents. Unchecking a skill or directory keeps installed copies on disk; use Uninstall skills… below to remove them.
+          </p>
           <For each={toolReasons(SetupTool.SKILLS)}>
             {reason => <Alert variant="warning">{reason}</Alert>}
           </For>
@@ -477,7 +473,7 @@ export function SetupStatus(props: {
               const mixed = selectedCount > 0 && selectedCount < row.eligible.length
               return {
                 label: row.field.label,
-                path: row.field.option.resolvedPaths[0],
+                path: sharedResolvedPath(row.entries, inventories().length > 1),
                 checked: row.eligible.length > 0 && selectedCount === row.eligible.length,
                 mixed,
                 selectedCount,
@@ -485,35 +481,27 @@ export function SetupStatus(props: {
                 disabled: !row.eligible.length,
                 changed: Object.hasOwn(props.overrides, id),
                 reasons: [...row.reasons],
-                warnings: [
-                  ...new Set(row.entries.flatMap(({ host, field }) => (field.option.applicable && field.option.reason
-                    ? [
-                        inventories().length > 1
-                          ? `${host.account}@${host.hostname} · ${field.option.reason}`
-                          : field.option.reason,
-                      ]
-                    : []))),
-                ],
+                warnings: formatApplicableWarnings(row.entries, inventories().length > 1),
               }
             }}
           />
 
           <SkillList
             hosts={inventories()}
-            ids={skillNameIds()}
+            ids={inventorySkillIds()}
             busy={props.busy}
             onToggle={toggleDirect}
-            onSelectAll={() => selectAllInGroup(skillNameIds())}
-            showSelectAll={skillNameIds().filter(id => (rows().get(id)?.eligible.length ?? 0) > 0).length > 1}
+            onSelectAll={() => selectAllInGroup(inventorySkillIds())}
+            showSelectAll={inventorySkillIds().filter(id => (rows().get(id)?.eligible.length ?? 0) > 0).length > 1}
             getRow={(id) => {
               const row = rows().get(id)
               const skillName = row
                 ? row.field.label
-                : id.slice('skillName:'.length)
+                : skillNameFromId(id)
               const eligible = row?.eligible ?? []
               const selectedCount = eligible.filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
               const mixed = selectedCount > 0 && selectedCount < eligible.length
-              const skillRes = inventories().flatMap(h => h.resources.filter(r => r.key?.option.case === 'skillName' && r.key.option.value === skillName))
+              const skillRes = allSkillResources().filter(r => r.key?.option.case === 'skillName' && r.key.option.value === skillName)
               return {
                 label: skillName,
                 description: row?.field.option.description,
@@ -528,27 +516,14 @@ export function SetupStatus(props: {
                   ? [...row.reasons]
                   : [],
                 warnings: row
-                  ? [
-                      ...new Set(row.entries.flatMap(({ host, field }) => (field.option.applicable && field.option.reason
-                        ? [
-                            inventories().length > 1
-                              ? `${host.account}@${host.hostname} · ${field.option.reason}`
-                              : field.option.reason,
-                          ]
-                        : []))),
-                    ]
+                  ? formatApplicableWarnings(row.entries, inventories().length > 1)
                   : [],
               }
             }}
             renderTrailing={(id) => {
-              const skillName = () => rows().get(id)?.field.label ?? id.slice('skillName:'.length)
-              const singleSkillRes = createMemo(() => {
-                const single = singleDest()
-                return single
-                  ? single.inventory.resources.filter(r => r.key?.option.case === 'skillName' && r.key.option.value === skillName())
-                  : []
-              })
-              const firstConflict = createMemo(() => singleSkillRes().find(mayRepair))
+              const skillName = skillNameFromId(id)
+              const singleSkillRes = () => singleSkillResourcesByName().get(skillName) ?? []
+              const firstConflict = () => singleSkillRes().find(mayRepair)
               const isExpanded = () => !!expandedSkills()[id]
               return (
                 <>
@@ -575,13 +550,8 @@ export function SetupStatus(props: {
               )
             }}
             renderDetails={(id) => {
-              const skillName = () => rows().get(id)?.field.label ?? id.slice('skillName:'.length)
-              const singleSkillRes = createMemo(() => {
-                const single = singleDest()
-                return single
-                  ? single.inventory.resources.filter(r => r.key?.option.case === 'skillName' && r.key.option.value === skillName())
-                  : []
-              })
+              const skillName = skillNameFromId(id)
+              const singleSkillRes = () => singleSkillResourcesByName().get(skillName) ?? []
               const isExpanded = () => !!expandedSkills()[id]
               return (
                 <Show when={singleDest() && isExpanded() && singleSkillRes().length > 0}>
@@ -593,27 +563,13 @@ export function SetupStatus(props: {
                           ? skillTargetMeta(target).label
                           : 'Unknown directory'
                         return (
-                          <div class={styles.fileRow}>
-                            <div class={styles.fileRowHeader}>
-                              <span>{targetLabel}</span>
-                              <div class={styles.actions}>
-                                <StatusBadge meta={stateMeta(r.state)} />
-                                <Show when={mayRepair(r)}>
-                                  <button
-                                    type="button"
-                                    class="outline"
-                                    disabled={props.busy}
-                                    data-setup-entry={`repair:${singleDest()!.route}:${r.id}`}
-                                    onClick={e => props.onRepair(singleDest()!, r, e.currentTarget)}
-                                  >
-                                    Resolve conflict…
-                                  </button>
-                                </Show>
-                              </div>
-                            </div>
-                            <Show when={r.path}><code class={styles.monoPath}>{r.path}</code></Show>
-                            <Show when={r.reason}><p class={styles.metadata}>{r.reason}</p></Show>
-                          </div>
+                          <SetupResourceRow
+                            label={targetLabel}
+                            resource={r}
+                            destination={singleDest()!}
+                            busy={props.busy}
+                            onRepair={props.onRepair}
+                          />
                         )
                       }}
                     </For>
@@ -644,6 +600,7 @@ export function SetupStatus(props: {
                           eligibleCount={eligible().length}
                           hostsCount={inventories().length}
                           disabled={props.busy || eligible().length === 0}
+                          busy={props.busy}
                           changed={Object.hasOwn(props.overrides, 'startupUpdates:')}
                           onToggle={value => toggleDirect(['startupUpdates:'], value)}
                         />
@@ -651,7 +608,7 @@ export function SetupStatus(props: {
                     )}
                   >
                     <label class={styles.switchRow}>
-                      <span class={styles.switchMeta}>
+                      <span class={styles.stackedMeta}>
                         <strong>Keep skills updated when Worker starts</strong>
                         <span class={styles.metadata}>Refreshes managed copies of selected skills on startup.</span>
                       </span>
@@ -668,13 +625,7 @@ export function SetupStatus(props: {
                   <For each={[
                     ...new Set([
                       ...row().reasons,
-                      ...row().entries.flatMap(({ host, field }) => (field.option.applicable && field.option.reason
-                        ? [
-                            inventories().length > 1
-                              ? `${host.account}@${host.hostname} · ${field.option.reason}`
-                              : field.option.reason,
-                          ]
-                        : [])),
+                      ...formatApplicableWarnings(row().entries, inventories().length > 1),
                     ]),
                   ]}
                   >
@@ -689,14 +640,14 @@ export function SetupStatus(props: {
         {/* Maintenance & preferences */}
         <Show when={desktopSingle() || canUninstallCompletions() || canUninstallSkills() || inventories().length > 1}>
           <section class={styles.section} aria-label="Maintenance and preferences">
-            <div class={styles.sectionHeader}>
+            <div class={styles.rowBetween}>
               <h3 class={styles.sectionTitle}>Maintenance &amp; preferences</h3>
             </div>
 
             <Show when={desktopSingle()}>
               {dest => (
                 <label class={styles.switchRow}>
-                  <span class={styles.switchMeta}>
+                  <span class={styles.stackedMeta}>
                     <span class={styles.inlineCheckRow}>
                       <strong>Workspace setup invitation</strong>
                       <Show when={props.suggestionsBusy}><Spinner size="xs" /></Show>
@@ -723,7 +674,7 @@ export function SetupStatus(props: {
 
             <Show when={canUninstallCompletions() || canUninstallSkills()}>
               <div class={styles.switchRow}>
-                <span class={styles.switchMeta}>
+                <span class={styles.stackedMeta}>
                   <strong>Uninstall installed items</strong>
                   <span class={styles.metadata}>Remove managed completion files or bundled skills.</span>
                 </span>
@@ -772,9 +723,7 @@ export function SetupStatus(props: {
           <div class={styles.stickyBar} role="region" aria-label="Pending changes">
             <strong>
               {pendingCount() > 0
-                ? `${pendingCount()} pending ${pendingCount() === 1
-                  ? 'change'
-                  : 'changes'}`
+                ? pluralize(pendingCount(), 'pending change')
                 : 'Scoped changes ready'}
             </strong>
             <div class={styles.actions}>

@@ -8,22 +8,18 @@ import Trash from 'lucide-solid/icons/trash'
 import { createEffect, For, on, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Icon } from '~/components/common/Icon'
-import { SetupAction, SetupOutcome, SetupRecovery, SetupState } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupAction, SetupOutcome, SetupRecovery } from '~/generated/proto/leapmux/v1/setup_pb'
 import { CommandSnippet } from './CommandSnippet'
 import * as styles from './DeveloperTools.css'
-import { StatusBadge } from './SetupChoices'
 import { SetupDiffView } from './SetupDiffView'
 import { outcomeMeta } from './setupPresentation'
+import { StatusBadge } from './SetupPrimitives'
 
 export interface ReviewedDestination {
   destination: SetupDestination
   intent?: SetupIntent
   preview?: PreviewSetupResponse
   error?: string
-}
-
-export function mayRepair(resource: SetupResource) {
-  return resource.state === SetupState.MODIFIED || resource.state === SetupState.UNMANAGED
 }
 
 function actionIcon(action: SetupAction) {
@@ -51,13 +47,13 @@ export function reviewActionableChanges(rows: ReviewedDestination[]) {
 export function SetupReview(props: {
   rows: ReviewedDestination[]
   disabled: boolean
-  allowApply?: boolean
-  standaloneHeading?: boolean
-  hideFooter?: boolean
-  editLabel?: string
-  onHistory?: () => void
-  onEdit: () => void
-  onApply: () => void
+  allowApply?: boolean | undefined
+  standaloneHeading?: boolean | undefined
+  hideFooter?: boolean | undefined
+  editLabel?: string | undefined
+  onHistory?: (() => void) | undefined
+  onEdit?: (() => void) | undefined
+  onApply?: (() => void) | undefined
   onRepair?: ((host: SetupDestination, resource: SetupResource, intent: SetupIntent, trigger: HTMLButtonElement) => void) | undefined
   onInspectProfile: (host: SetupDestination) => void
 }) {
@@ -76,7 +72,7 @@ export function SetupReview(props: {
       <For each={props.rows}>
         {r => (
           <section class={styles.changeCard}>
-            <div class={styles.listRowHeader}>
+            <div class={styles.rowBetween}>
               <strong>{r.destination.label}</strong>
               <Show when={r.destination.workerId}><code class={styles.monoPath}>{r.destination.workerId}</code></Show>
             </div>
@@ -85,7 +81,7 @@ export function SetupReview(props: {
             <For each={r.preview?.changes}>
               {change => (
                 <article class={styles.fileRow}>
-                  <div class={styles.fileRowHeader}>
+                  <div class={styles.rowBetween}>
                     <span class={styles.inlineCheckRow}>
                       <Icon icon={actionIcon(change.action)} size="xs" aria-hidden="true" />
                       <strong>{change.summary}</strong>
@@ -177,12 +173,12 @@ export function SetupReview(props: {
       <Show when={!props.hideFooter}>
         <div class={actionsFooter}>
           <Show when={(props.rows.some(r => r.error) || props.allowApply === false) && props.onHistory}>
-            {history => <button type="button" class="outline" disabled={props.disabled} onClick={history()}>History</button>}
+            {history => <button type="button" class="outline" disabled={props.disabled} onClick={() => history()()}>History</button>}
           </Show>
-          <button type="button" class="outline" disabled={props.disabled} onClick={() => props.onEdit()}>
+          <button type="button" class="outline" disabled={props.disabled} onClick={() => props.onEdit?.()}>
             {props.editLabel ?? 'Edit selection'}
           </button>
-          <button type="button" disabled={props.disabled || props.allowApply === false || !actions().length} onClick={() => props.onApply()}>
+          <button type="button" disabled={props.disabled || props.allowApply === false || !actions().length} onClick={() => props.onApply?.()}>
             {actions().length && actions().every(c => c.action === SetupAction.MANUAL_STEP)
               ? 'Save manual step'
               : 'Apply changes'}

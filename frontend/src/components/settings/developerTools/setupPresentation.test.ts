@@ -16,12 +16,12 @@ import {
   formatProfileConfirmation,
   hasRecommendedSetup,
   outcomeMeta,
-  skillTargetMeta,
   stateMeta,
   summarizeCommands,
   summarizeCompletions,
   summarizeSkills,
 } from './setupPresentation'
+import { skillTargetMeta } from './sharedChoices'
 
 function commandResource(dir: SetupDirectory, name: string, state: SetupState) {
   return create(SetupResourceSchema, {
@@ -216,7 +216,7 @@ describe('summarizeSkills', () => {
     expect(summarizeSkills(resources, options)).toEqual({ label: '7 of 7 installed', variant: 'success' })
   })
 
-  it('handles zero installed, partial outdated, and modified skills', () => {
+  it('handles zero installed, partial outdated, modified, and missing or unavailable copies on another active target', () => {
     expect(summarizeSkills([
       skillResource('leapmux', 'agents', SetupState.ABSENT),
     ], [])).toEqual({ label: 'Not installed' })
@@ -227,6 +227,38 @@ describe('summarizeSkills', () => {
     expect(summarizeSkills([
       skillResource('leapmux', 'agents', SetupState.MODIFIED),
     ], [])).toEqual({ label: 'Local edit', variant: 'warning' })
+
+    const twoTargets = [
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'skillTarget', value: 'agents' },
+        },
+        applicable: true,
+        savedChoice: true,
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'skillTarget', value: 'claude' },
+        },
+        applicable: true,
+        savedChoice: true,
+      }),
+      create(SetupOptionSchema, {
+        key: {
+          option: { case: 'skillName', value: 'leapmux' },
+        },
+        applicable: true,
+        savedChoice: true,
+      }),
+    ]
+    expect(summarizeSkills([
+      skillResource('leapmux', 'agents', SetupState.CURRENT),
+      skillResource('leapmux', 'claude', SetupState.ABSENT),
+    ], twoTargets)).not.toEqual({ label: '1 of 1 installed', variant: 'success' })
+    expect(summarizeSkills([
+      skillResource('leapmux', 'agents', SetupState.CURRENT),
+      skillResource('leapmux', 'claude', SetupState.UNAVAILABLE),
+    ], twoTargets)).toEqual({ label: 'Unavailable', variant: 'danger' })
   })
 })
 
@@ -266,6 +298,8 @@ describe('skillTargetMeta', () => {
     expect(skillTargetMeta('antigravity')).toEqual({ label: 'Antigravity' })
     expect(skillTargetMeta('custom-agent')).toEqual({ label: 'Custom agent' })
     expect(skillTargetMeta('')).toEqual({ label: 'Unknown directory' })
+    expect(skillTargetMeta('constructor')).toEqual({ label: 'Constructor' })
+    expect(skillTargetMeta('toString')).toEqual({ label: 'ToString' })
   })
 })
 
@@ -322,7 +356,71 @@ describe('hasRecommendedSetup', () => {
       [`tool:${SetupTool.COMMANDS}`]: true,
       [`tool:${SetupTool.COMPLETION}`]: false,
       [`tool:${SetupTool.SKILLS}`]: false,
+      [`cliDirectory:${SetupDirectory.USER}`]: true,
     })
+  })
+
+  it('excludes unrequested tools from install summary/task, honors savedChoice opt-outs, and targets non-default updates', () => {
+    const cliUser = create(SetupOptionSchema, {
+      key: {
+        option: { case: 'cliDirectory', value: SetupDirectory.USER },
+      },
+      applicable: true,
+      selectedByDefault: true,
+    })
+    const cliSystem = create(SetupOptionSchema, {
+      key: {
+        option: { case: 'cliDirectory', value: SetupDirectory.SYSTEM },
+      },
+      applicable: true,
+      selectedByDefault: false,
+    })
+
+    // Only COMMANDS absent -> should not announce or include Shell completion.
+    const cliOnly = setupHost('cli-only')
+    cliOnly.options.push(cliUser)
+    cliOnly.resources = [
+      commandResource(SetupDirectory.USER, 'leapmux', SetupState.ABSENT),
+    ]
+    const cliInstall = hasRecommendedSetup([cliOnly])
+    expect(cliInstall.kind).toBe('install')
+    expect(cliInstall.summary).not.toContain('shell completion')
+    expect(cliInstall.task[`tool:${SetupTool.COMPLETION}`]).toBe(false)
+
+    // Saved opt-out on cliDirectory:USER -> should not report ready.
+    const optedOut = setupHost('opted-out')
+    optedOut.options.push(create(SetupOptionSchema, {
+      key: {
+        option: { case: 'cliDirectory', value: SetupDirectory.USER },
+      },
+      applicable: true,
+      selectedByDefault: true,
+      savedChoice: false,
+    }))
+    optedOut.resources = [
+      commandResource(SetupDirectory.USER, 'leapmux', SetupState.ABSENT),
+    ]
+    expect(hasRecommendedSetup([optedOut]).ready).toBe(false)
+
+    // Saved opt-out on tool:COMMANDS -> should not report ready.
+    const optedOutTool = setupHost('opted-out-tool')
+    optedOutTool.options.find(o => o.key?.option.case === 'tool' && o.key.option.value === SetupTool.COMMANDS)!.savedChoice = false
+    optedOutTool.options.push(cliUser)
+    optedOutTool.resources = [
+      commandResource(SetupDirectory.USER, 'leapmux', SetupState.ABSENT),
+    ]
+    expect(hasRecommendedSetup([optedOutTool]).ready).toBe(false)
+
+    // Outdated SYSTEM CLI directory -> task enables cliDirectory:SYSTEM explicitly.
+    const sysOutdated = setupHost('sys-outdated')
+    sysOutdated.options.push(cliUser, cliSystem)
+    sysOutdated.resources = [
+      commandResource(SetupDirectory.USER, 'leapmux', SetupState.ABSENT),
+      commandResource(SetupDirectory.SYSTEM, 'leapmux', SetupState.OUTDATED),
+    ]
+    const sysUpdate = hasRecommendedSetup([sysOutdated])
+    expect(sysUpdate.ready).toBe(true)
+    expect(sysUpdate.task[`cliDirectory:${SetupDirectory.SYSTEM}`]).toBe(true)
   })
 })
 

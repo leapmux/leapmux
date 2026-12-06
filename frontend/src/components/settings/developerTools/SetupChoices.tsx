@@ -11,20 +11,9 @@ import { Icon } from '~/components/common/Icon'
 import { SetupMode, SetupShell as SetupShellEnum, SetupState, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 import { CommandSnippet } from './CommandSnippet'
 import * as styles from './DeveloperTools.css'
-import { formatProfileConfirmation, stateMeta } from './setupPresentation'
-import { mayRepair } from './SetupReview'
+import { formatProfileConfirmation, shellResourcesFor, stateMeta, summarizeShellCompletion } from './setupPresentation'
+import { formatApplicableWarnings, OptionWarnings, SetupResourceRow, sharedResolvedPath, StatusBadge } from './SetupPrimitives'
 import { effectiveChoice, effectiveDirect, fieldsFor, initialChoice, setOverride, sharedFields, shellLabels } from './sharedChoices'
-
-export function StatusBadge(props: { meta: StatusMeta }) {
-  return (
-    <span
-      class={props.meta.variant ? 'badge' : 'badge outline'}
-      data-variant={props.meta.variant}
-    >
-      {props.meta.label}
-    </span>
-  )
-}
 
 export function OptionChoice(props: {
   label: string
@@ -36,6 +25,7 @@ export function OptionChoice(props: {
   eligibleCount: number
   hostsCount: number
   disabled: boolean
+  busy?: boolean | undefined
   changed: boolean
   card?: boolean | undefined
   badge?: StatusMeta | undefined
@@ -66,7 +56,7 @@ export function OptionChoice(props: {
   )
 
   const mixedBadge = (
-    <Show when={props.hostsCount > 1 && props.mixed}>
+    <Show when={props.mixed && (props.hostsCount > 1 || props.eligibleCount > 1)}>
       <span class="badge outline">{`Mixed · ${props.selectedCount} of ${props.eligibleCount}`}</span>
     </Show>
   )
@@ -76,6 +66,7 @@ export function OptionChoice(props: {
       <button
         type="button"
         class="ghost"
+        disabled={!!props.busy}
         aria-label={`Undo ${props.label}`}
         onClick={() => {
           props.onToggle(undefined)
@@ -96,7 +87,7 @@ export function OptionChoice(props: {
     <Show
       when={props.card}
       fallback={(
-        <div class={styles.listRowHeader}>
+        <div class={styles.rowBetween}>
           <div class={styles.inlineCheckRow} style={{ flex: 1 }}>
             <label class={styles.choice}>
               {checkbox}
@@ -123,7 +114,7 @@ export function OptionChoice(props: {
       >
         <label class={styles.choice} style={{ flex: 1 }}>
           {checkbox}
-          <span class={styles.choiceCardBody}>
+          <span class={styles.stackedMeta}>
             <span class={styles.inlineCheckRow}>
               <strong>{props.label}</strong>
               {mixedBadge}
@@ -142,42 +133,241 @@ export function OptionChoice(props: {
 }
 
 export function CompareSettingsDisclosure(props: { hosts: InspectSetupResponse[] }) {
+  const [open, setOpen] = createSignal(false)
   return (
-    <details>
+    <details
+      open={open()}
+      onToggle={(e) => { setOpen(e.currentTarget.open) }}
+    >
       <summary class={styles.summaryTrigger}>Compare current settings</summary>
-      <div class={styles.detailsPanel}>
-        <For each={props.hosts}>
-          {host => (
-            <section class={styles.fileRow}>
-              <strong>{`${host.account}@${host.hostname}`}</strong>
-              <ul>
-                <For each={fieldsFor(host)}>
-                  {field => (
-                    <li>
-                      {field.shell === undefined
-                        ? field.label
-                        : `${shellLabels[field.shell]} · ${field.label}`}
-                      {' · '}
-                      {field.problem
-                        ? 'Needs review'
-                        : field.option.applicable
-                          ? initialChoice(field.option)
-                            ? 'Selected'
-                            : 'Off'
-                          : 'Unavailable'}
-                      <Show when={field.option.resolvedPaths.length}>
-                        {' '}
-                        {field.option.resolvedPaths.join(', ')}
-                      </Show>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </section>
-          )}
-        </For>
-      </div>
+      <Show when={open()}>
+        <div class={styles.detailsPanel}>
+          <For each={props.hosts}>
+            {(host) => {
+              const diagnostics = createMemo(() => host.resources.filter(r =>
+                (r.state !== SetupState.ABSENT && r.state !== SetupState.UNSPECIFIED)
+                || !!r.reason
+                || !!r.owner
+                || !!r.resolvedPath
+                || !!r.pathWinner))
+              return (
+                <section class={styles.fileRow}>
+                  <strong>{`${host.account}@${host.hostname}`}</strong>
+                  <ul>
+                    <For each={fieldsFor(host)}>
+                      {field => (
+                        <li>
+                          {field.shell === undefined
+                            ? field.label
+                            : `${shellLabels[field.shell]} · ${field.label}`}
+                          {' · '}
+                          {field.problem
+                            ? 'Needs review'
+                            : field.option.applicable
+                              ? initialChoice(field.option)
+                                ? 'Selected'
+                                : 'Off'
+                              : 'Unavailable'}
+                          <Show when={field.option.resolvedPaths.length}>
+                            {' '}
+                            {field.option.resolvedPaths.join(', ')}
+                          </Show>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                  <Show when={diagnostics().length > 0}>
+                    <ul>
+                      <For each={diagnostics()}>
+                        {r => (
+                          <li class={styles.metadata}>
+                            {`${r.name || r.id} · ${stateMeta(r.state).label}`}
+                            <Show when={r.path}>{` · ${r.path}`}</Show>
+                            <Show when={r.resolvedPath && r.path !== r.resolvedPath}>{` → ${r.resolvedPath}`}</Show>
+                            <Show when={r.owner}>{` · Owner: ${r.owner}`}</Show>
+                            <Show when={r.pathWinner}>{` · Shadowed by ${r.pathWinner}`}</Show>
+                            <Show when={r.reason}>{` · ${r.reason}`}</Show>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </Show>
+                </section>
+              )
+            }}
+          </For>
+        </div>
+      </Show>
     </details>
+  )
+}
+
+interface ShellProfileRowState {
+  label: string
+  checked: boolean
+  mixed: boolean
+  selectedCount: number
+  eligibleCount: number
+  disabled: boolean
+  changed: boolean
+  reasons: string[]
+  warnings: string[]
+}
+
+interface ShellFamilyCallbacks {
+  hasCompletionRow: (shell: SetupShell) => boolean
+  getCompletionRow: (shell: SetupShell) => ShellProfileRowState | undefined
+  getProfileIds: (shell: SetupShell) => string[]
+  profileHasReasons: (shell: SetupShell) => boolean
+  getAggregate: (shell: SetupShell) => {
+    checked: boolean
+    mixed: boolean
+    selectedCount: number
+    eligibleCount: number
+    disabled: boolean
+    changed: boolean
+  }
+  getProfileRow: (id: string) => ShellProfileRowState
+  onToggleCompletion: (shell: SetupShell, value?: boolean) => void
+  onToggleAggregate: (shell: SetupShell, value?: boolean) => void
+  onToggleProfile: (id: string, value?: boolean) => void
+}
+
+function CompletionFamilyChecklist(props: {
+  hostsCount: number
+  headingLabel: string
+  emptyLabel?: string | undefined
+  shells: SetupShell[]
+  callbacks: ShellFamilyCallbacks
+  showSelectAll: boolean
+  onSelectAll: () => void
+  busy: boolean
+  renderShellBadge?: ((shell: SetupShell) => StatusMeta | undefined) | undefined
+  renderShellExtraBadges?: ((shell: SetupShell) => JSX.Element | undefined) | undefined
+  renderShellTrailing?: ((shell: SetupShell) => JSX.Element | undefined) | undefined
+  renderProfileTrailing?: ((shell: SetupShell, profileId: string) => JSX.Element | undefined) | undefined
+  renderShellAfter?: ((shell: SetupShell) => JSX.Element | undefined) | undefined
+}) {
+  return (
+    <>
+      <Show when={props.showSelectAll}>
+        <div class={styles.subHeader}>
+          <span class={styles.overlineLabel}>{props.headingLabel}</span>
+          <button
+            type="button"
+            class={`ghost ${styles.quietLinkButton}`}
+            disabled={props.busy}
+            onClick={() => props.onSelectAll()}
+          >
+            Select all
+          </button>
+        </div>
+      </Show>
+      <Show
+        when={props.shells.length > 0}
+        fallback={props.emptyLabel
+          ? <p class={styles.metadata}>{props.emptyLabel}</p>
+          : undefined}
+      >
+        <div class={styles.listCard}>
+          <For each={props.shells}>
+            {(shell) => {
+              let shellInput: HTMLInputElement | undefined
+              const focusShell = () => (shellInput?.isConnected && !shellInput.disabled
+                ? shellInput
+                : undefined)
+              const completionInfo = createMemo(() => props.callbacks.getCompletionRow(shell))
+              const profileIds = createMemo(() => props.callbacks.getProfileIds(shell))
+              const aggregateInfo = createMemo(() => props.callbacks.getAggregate(shell))
+
+              return (
+                <div class={styles.listRow} role="group" aria-label={shellLabels[shell]}>
+                  <Show when={props.callbacks.hasCompletionRow(shell)}>
+                    <Show when={completionInfo()}>
+                      {info => (
+                        <div>
+                          <OptionChoice
+                            label={info().label}
+                            checked={info().checked}
+                            mixed={info().mixed}
+                            selectedCount={info().selectedCount}
+                            eligibleCount={info().eligibleCount}
+                            hostsCount={props.hostsCount}
+                            disabled={props.busy || info().disabled}
+                            busy={props.busy}
+                            changed={info().changed}
+                            badge={props.renderShellBadge?.(shell)}
+                            extraBadges={props.renderShellExtraBadges?.(shell)}
+                            inputRef={(el) => { shellInput = el }}
+                            onToggle={value => props.callbacks.onToggleCompletion(shell, value)}
+                            trailing={props.renderShellTrailing?.(shell)}
+                          />
+                          <OptionWarnings reasons={info().reasons} warnings={info().warnings} />
+                        </div>
+                      )}
+                    </Show>
+                  </Show>
+
+                  <Show when={profileIds().length > 0}>
+                    <div class={styles.profileList}>
+                      <OptionChoice
+                        label={`Update ${shellLabels[shell]} startup file`}
+                        checked={aggregateInfo().checked}
+                        mixed={aggregateInfo().mixed}
+                        selectedCount={aggregateInfo().selectedCount}
+                        eligibleCount={aggregateInfo().eligibleCount}
+                        hostsCount={props.hostsCount}
+                        disabled={props.busy || aggregateInfo().disabled}
+                        busy={props.busy}
+                        changed={aggregateInfo().changed}
+                        focusFallback={focusShell}
+                        onToggle={value => props.callbacks.onToggleAggregate(shell, value)}
+                      />
+                      <details class={styles.technicalDetails}>
+                        <summary class={styles.summaryTrigger}>
+                          {`${shellLabels[shell]} startup profiles`}
+                          <Show when={props.callbacks.profileHasReasons(shell)}>
+                            <span class={styles.metadata}>{' · Needs review'}</span>
+                          </Show>
+                        </summary>
+                        <div class={styles.detailsPanel}>
+                          <For each={profileIds()}>
+                            {(id) => {
+                              const info = createMemo(() => props.callbacks.getProfileRow(id))
+                              return (
+                                <div>
+                                  <OptionChoice
+                                    label={info().label}
+                                    checked={info().checked}
+                                    mixed={info().mixed}
+                                    selectedCount={info().selectedCount}
+                                    eligibleCount={info().eligibleCount}
+                                    hostsCount={props.hostsCount}
+                                    disabled={props.busy || info().disabled}
+                                    busy={props.busy}
+                                    changed={info().changed}
+                                    focusFallback={focusShell}
+                                    onToggle={value => props.callbacks.onToggleProfile(id, value)}
+                                    trailing={props.renderProfileTrailing?.(shell, id)}
+                                  />
+                                  <OptionWarnings reasons={info().reasons} warnings={info().warnings} />
+                                </div>
+                              )
+                            }}
+                          </For>
+                        </div>
+                      </details>
+                    </div>
+                  </Show>
+
+                  {props.renderShellAfter?.(shell)}
+                </div>
+              )
+            }}
+          </For>
+        </div>
+      </Show>
+    </>
   )
 }
 
@@ -189,29 +379,15 @@ export interface DirectShellProps {
   busy: boolean
   defaultOpenDetails?: boolean
   onToggle: (ids: string[], value?: boolean) => void
-  onToolAction: (d: SetupDestination, tool: SetupTool, trigger: HTMLButtonElement) => void
+  onToolAction: (d: SetupDestination, tool: SetupTool, trigger: HTMLButtonElement, overrides?: Overrides) => void
   onVerify: (d: SetupDestination, resource: SetupResource) => void
   onRepair: (d: SetupDestination, resource: SetupResource, trigger: HTMLButtonElement) => void
 }
 
-function shellResourcesFor(host: InspectSetupResponse, shell: SetupShell): SetupResource[] {
-  const profileIds = new Set(host.installedShells.filter(s => s.shell === shell).map(s => s.profileId))
-  return host.resources.filter((r) => {
-    const opt = r.key?.option
-    if (opt?.case === 'completion' && opt.value === shell)
-      return true
-    if (opt?.case === 'startupProfileId' && profileIds.has(opt.value))
-      return true
-    if (profileIds.has(r.id))
-      return true
-    return r.qualifiers.some(q => q.option.case === 'completion' && q.option.value === shell)
-  })
-}
-
 export function ShellCompletionList(props: DirectShellProps) {
-  const singleDest = () => (props.destinations.length === 1
+  const singleDest = createMemo(() => (props.destinations.length === 1
     ? props.destinations[0]
-    : undefined)
+    : undefined))
   const completionIds = createMemo(() => [
     ...props.rows.keys(),
   ].filter(id => props.rows.get(id)?.field.group === SetupTool.COMPLETION))
@@ -244,351 +420,274 @@ export function ShellCompletionList(props: DirectShellProps) {
     props.onToggle(ids, shouldEnable)
   }
 
+  const [expandedByShell, setExpandedByShell] = createSignal<Partial<Record<SetupShell, boolean>>>({})
+  createEffect(() => {
+    if (props.defaultOpenDetails) {
+      const next: Partial<Record<SetupShell, boolean>> = {}
+      for (const sh of families())
+        next[sh] = true
+      setExpandedByShell(next)
+    }
+  })
+
+  const singleResourcesByShell = createMemo(() => {
+    const d = singleDest()
+    const map = new Map<SetupShell, SetupResource[]>()
+    if (!d?.inventory)
+      return map
+    for (const sh of families())
+      map.set(sh, shellResourcesFor(d.inventory, sh))
+    return map
+  })
+
+  const verifiableByShell = createMemo(() => {
+    const d = singleDest()
+    const map = new Map<SetupShell, { shell: SetupShellInstallation, resource: SetupResource }[]>()
+    if (!d?.inventory)
+      return map
+    const byId = new Map(d.inventory.resources.map(r => [r.id, r]))
+    for (const sh of families()) {
+      map.set(sh, d.inventory.installedShells
+        .filter(s => s.shell === sh && byId.has(s.profileId))
+        .map(s => ({
+          shell: s,
+          resource: byId.get(s.profileId)!,
+        })))
+    }
+    return map
+  })
+
+  const profileIdsFor = (shell: SetupShell) => completionIds().filter(id => props.rows.get(id)?.field.shell === shell)
+
+  const callbacks: ShellFamilyCallbacks = {
+    hasCompletionRow: shell => props.rows.has(`completion:${shell}`),
+    getCompletionRow: (shell) => {
+      const completionId = `completion:${shell}`
+      const row = props.rows.get(completionId)
+      if (!row)
+        return undefined
+      const activeEntries = row.activeEntries
+      const selectedCount = activeEntries.filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
+      const mixed = selectedCount > 0 && selectedCount < activeEntries.length
+      return {
+        label: row.field.label,
+        checked: activeEntries.length > 0 && selectedCount === activeEntries.length,
+        mixed,
+        selectedCount,
+        eligibleCount: activeEntries.length,
+        disabled: row.eligible.length === 0,
+        changed: Object.hasOwn(props.overrides, completionId),
+        reasons: [...row.reasons],
+        warnings: formatApplicableWarnings(row.entries, props.hosts.length > 1),
+      }
+    },
+    getProfileIds: profileIdsFor,
+    profileHasReasons: shell => profileIdsFor(shell).some(id => (props.rows.get(id)?.reasons.size ?? 0) > 0),
+    getAggregate: (shell) => {
+      const profileIds = profileIdsFor(shell)
+      const eligible = profileIds.flatMap(id => props.rows.get(id)?.eligible ?? [])
+      const selectedCount = eligible.filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
+      const mixed = selectedCount > 0 && selectedCount < eligible.length
+      return {
+        checked: eligible.length > 0 && selectedCount === eligible.length,
+        mixed,
+        selectedCount,
+        eligibleCount: eligible.length,
+        disabled: eligible.length === 0,
+        changed: profileIds.some(id => Object.hasOwn(props.overrides, id)),
+      }
+    },
+    getProfileRow: (id) => {
+      const row = props.rows.get(id)!
+      const eligible = row.eligible
+      const selectedCount = eligible.filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
+      const mixed = selectedCount > 0 && selectedCount < eligible.length
+      return {
+        label: row.field.label,
+        checked: eligible.length > 0 && selectedCount === eligible.length,
+        mixed,
+        selectedCount,
+        eligibleCount: eligible.length,
+        disabled: eligible.length === 0,
+        changed: Object.hasOwn(props.overrides, id),
+        reasons: [...row.reasons],
+        warnings: formatApplicableWarnings(row.entries, props.hosts.length > 1),
+      }
+    },
+    onToggleCompletion: (shell, value) => props.onToggle([`completion:${shell}`], value),
+    onToggleAggregate: (shell, value) => props.onToggle(
+      profileIdsFor(shell).filter(id => value === undefined || (props.rows.get(id)?.eligible.length ?? 0) > 0),
+      value,
+    ),
+    onToggleProfile: (id, value) => props.onToggle([id], value),
+  }
+
   return (
-    <>
-      <Show when={toggleableShells().length > 1}>
-        <div class={styles.subHeader}>
-          <span class={styles.overlineLabel}>Detected shells</span>
-          <button
-            type="button"
-            class={`ghost ${styles.quietLinkButton}`}
-            disabled={props.busy}
-            onClick={toggleAllShells}
-          >
-            Select all
-          </button>
-        </div>
-      </Show>
-      <Show
-        when={families().length > 0}
-        fallback={<p class={styles.metadata}>No supported shells detected.</p>}
-      >
-        <div class={styles.listCard}>
-          <For each={families()}>
-            {(shell) => {
-              const completionId = `completion:${shell}`
-              const completionRow = () => props.rows.get(completionId)
-              const profileIds = () => completionIds().filter(id => props.rows.get(id)?.field.shell === shell)
-              const profileRows = () => profileIds().map(id => props.rows.get(id)!)
-              const [expanded, setExpanded] = createSignal(!!props.defaultOpenDetails)
-              createEffect(() => {
-                if (props.defaultOpenDetails)
-                  setExpanded(true)
-              })
-              let shellInput: HTMLInputElement | undefined
-              const focusShell = () => (shellInput?.isConnected && !shellInput.disabled
-                ? shellInput
-                : undefined)
-
-              const installedEntries = () => completionRow()?.entries ?? []
-              const eligibleShellEntries = () => completionRow()?.eligible ?? []
-              const shellSelectedCount = () => installedEntries().filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
-              const shellMixed = () => shellSelectedCount() > 0 && shellSelectedCount() < installedEntries().length
-              const shellAllChecked = () => installedEntries().length > 0 && shellSelectedCount() === installedEntries().length
-
-              const isDefaultShell = () => props.hosts.some(h => h.installedShells.some(s => s.shell === shell && s.isDefault))
-              const unresolvedShells = () => props.destinations.flatMap(d => (d.inventory?.installedShells ?? [])
-                .filter(s => s.shell === shell && !s.profileResolved && s.shell !== SetupShellEnum.FISH)
-                .map(s => ({ destination: d, shell: s })))
-
-              const singleShellResources = () => {
-                const d = singleDest()
-                return d?.inventory
-                  ? shellResourcesFor(d.inventory, shell)
-                  : []
-              }
-              const verifiableProfiles = () => {
-                const d = singleDest()
-                if (!d?.inventory)
-                  return [] as { shell: SetupShellInstallation, resource: SetupResource }[]
-                const byId = new Map(d.inventory.resources.map(r => [r.id, r]))
-                return d.inventory.installedShells
-                  .filter(s => s.shell === shell && byId.has(s.profileId))
-                  .map(s => ({
-                    shell: s,
-                    resource: byId.get(s.profileId)!,
-                  }))
-              }
-              const shellBadge = (): StatusMeta | undefined => {
-                const res = props.hosts.flatMap(h => shellResourcesFor(h, shell))
-                const scripts = res.filter(r => r.key?.option.case === 'completion')
-                const installedScripts = scripts.filter(r =>
-                  r.state !== SetupState.ABSENT
-                  && r.state !== SetupState.UNSPECIFIED
-                  && r.state !== SetupState.UNAVAILABLE)
-                if (res.some(r => r.state === SetupState.OWNED_BROKEN))
-                  return { label: 'Needs repair', variant: 'danger' }
-                if (res.some(r => r.state === SetupState.MODIFIED))
-                  return { label: 'Local edit', variant: 'warning' }
-                if (res.some(r => r.state === SetupState.UNMANAGED))
-                  return { label: 'Unmanaged', variant: 'warning' }
-                if (res.some(r => r.state === SetupState.OUTDATED))
-                  return { label: 'Update available', variant: 'warning' }
-                if (res.some(r => r.state === SetupState.NEEDS_REVIEW))
-                  return { label: 'Needs review', variant: 'warning' }
-                if (unresolvedShells().length > 0)
-                  return { label: 'Needs profile', variant: 'warning' }
-                if (res.some(r => r.state === SetupState.UNAVAILABLE) && !installedScripts.length)
-                  return { label: 'Unavailable', variant: 'danger' }
-                if (installedScripts.length > 0) {
-                  const hostsWithShell = props.hosts.filter(h => h.resources.some(r =>
-                    r.key?.option.case === 'completion'
-                    && r.key.option.value === shell
-                    && r.state !== SetupState.ABSENT
-                    && r.state !== SetupState.UNSPECIFIED
-                    && r.state !== SetupState.UNAVAILABLE))
-                  let anyVerified = false
-                  for (const host of hostsWithShell) {
-                    const hostRes = shellResourcesFor(host, shell)
-                    const hostScripts = hostRes.filter(r =>
-                      r.key?.option.case === 'completion'
-                      && r.state !== SetupState.ABSENT
-                      && r.state !== SetupState.UNSPECIFIED
-                      && r.state !== SetupState.UNAVAILABLE)
-                    const profileIds = new Set(host.installedShells
-                      .filter(s => s.shell === shell && s.profileId)
-                      .map(s => s.profileId))
-                    const verifyResources = hostRes.filter(r => profileIds.has(r.id))
-                    if (verifyResources.length > 0) {
-                      if (verifyResources.some(r => r.state === SetupState.UNVERIFIED))
-                        return { label: 'Unverified', variant: 'warning' }
-                      if (verifyResources.some(r => r.state === SetupState.VERIFIED))
-                        anyVerified = true
-                    }
-                    else if (hostScripts.some(r => r.state === SetupState.UNVERIFIED)) {
-                      return { label: 'Unverified', variant: 'warning' }
-                    }
-                    else if (hostRes.some(r => r.state === SetupState.VERIFIED)) {
-                      anyVerified = true
-                    }
-                  }
-                  if (anyVerified)
-                    return { label: 'Verified', variant: 'success' }
-                  return { label: 'Installed', variant: 'success' }
-                }
-                return undefined
-              }
-              const singleNeedsUpdateOrRepair = () => {
-                const d = singleDest()
-                if (!d?.inventory || eligibleShellEntries().length > 0)
-                  return undefined
-                const res = singleShellResources()
-                if (res.some(r => r.state === SetupState.OWNED_BROKEN))
-                  return 'Repair'
-                if (res.some(r => r.state === SetupState.OUTDATED))
-                  return 'Update'
-                return undefined
-              }
-
-              const aggregateEligible = () => profileRows().flatMap(r => r.eligible)
-              const aggregateSelected = () => aggregateEligible().filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
-              const aggregateMixed = () => aggregateSelected() > 0 && aggregateSelected() < aggregateEligible().length
-
-              return (
-                <div class={styles.listRow} role="group" aria-label={shellLabels[shell]}>
-                  <Show when={completionRow()}>
-                    {row => (
-                      <OptionChoice
-                        label={row().field.label}
-                        checked={shellAllChecked()}
-                        mixed={shellMixed()}
-                        selectedCount={shellSelectedCount()}
-                        eligibleCount={installedEntries().length}
-                        hostsCount={props.hosts.length}
-                        disabled={props.busy || eligibleShellEntries().length === 0}
-                        changed={Object.hasOwn(props.overrides, completionId)}
-                        badge={shellBadge()}
-                        extraBadges={isDefaultShell()
-                          ? <span class="badge outline">Default</span>
-                          : undefined}
-                        inputRef={(el) => { shellInput = el }}
-                        onToggle={value => props.onToggle([completionId], value)}
-                        trailing={(
-                          <>
-                            <Show when={singleNeedsUpdateOrRepair()}>
-                              {actionLabel => (
-                                <button
-                                  type="button"
-                                  class="outline"
-                                  disabled={props.busy}
-                                  data-setup-entry={`configure-${SetupTool.COMPLETION}`}
-                                  onClick={e => props.onToolAction(singleDest()!, SetupTool.COMPLETION, e.currentTarget)}
-                                >
-                                  {actionLabel()}
-                                </button>
-                              )}
-                            </Show>
-                            <Show when={verifiableProfiles().length === 1}>
-                              <button
-                                type="button"
-                                class="outline"
-                                disabled={props.busy}
-                                onClick={() => props.onVerify(singleDest()!, verifiableProfiles()[0]!.resource)}
-                              >
-                                Verify
-                              </button>
-                            </Show>
-                            <Show when={singleShellResources().length > 0}>
-                              <CollapsibleToggle
-                                expanded={expanded()}
-                                onToggle={() => setExpanded(v => !v)}
-                                moreLabel="Details"
-                                lessLabel="Hide details"
-                              />
-                            </Show>
-                          </>
-                        )}
-                      />
-                    )}
-                  </Show>
-
-                  <For each={[
-                    ...(completionRow()?.reasons ?? []),
-                  ]}
-                  >
-                    {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
-                  </For>
-
-                  <Show when={profileIds().length > 0}>
-                    <div class={styles.profileList}>
-                      <OptionChoice
-                        label={`Update ${shellLabels[shell]} startup file`}
-                        checked={aggregateEligible().length > 0 && aggregateSelected() === aggregateEligible().length}
-                        mixed={aggregateMixed()}
-                        selectedCount={aggregateSelected()}
-                        eligibleCount={aggregateEligible().length}
-                        hostsCount={props.hosts.length}
-                        disabled={props.busy || aggregateEligible().length === 0}
-                        changed={profileIds().some(id => Object.hasOwn(props.overrides, id))}
-                        focusFallback={focusShell}
-                        onToggle={value => props.onToggle(
-                          profileIds().filter(id => value === undefined || (props.rows.get(id)?.eligible.length ?? 0) > 0),
-                          value,
-                        )}
-                      />
-                      <details class={styles.technicalDetails}>
-                        <summary class={styles.summaryTrigger}>
-                          {`${shellLabels[shell]} startup profiles`}
-                          <Show when={profileRows().some(r => r.reasons.size > 0)}>
-                            <span class={styles.metadata}>{' · Needs review'}</span>
-                          </Show>
-                        </summary>
-                        <div class={styles.detailsPanel}>
-                          <For each={profileIds()}>
-                            {(id) => {
-                              const row = () => props.rows.get(id)!
-                              const eligible = () => row().eligible
-                              const selected = () => eligible().filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
-                              const mixed = () => selected() > 0 && selected() < eligible().length
-                              const matchingVerifiable = () => {
-                                if (verifiableProfiles().length <= 1)
-                                  return undefined
-                                const key = row().field.option.key?.option
-                                if (key?.case !== 'startupProfileId')
-                                  return undefined
-                                return verifiableProfiles().find(v => v.shell.profileId === key.value)
-                              }
-                              return (
-                                <div>
-                                  <OptionChoice
-                                    label={row().field.label}
-                                    checked={eligible().length > 0 && selected() === eligible().length}
-                                    mixed={mixed()}
-                                    selectedCount={selected()}
-                                    eligibleCount={eligible().length}
-                                    hostsCount={props.hosts.length}
-                                    disabled={props.busy || eligible().length === 0}
-                                    changed={Object.hasOwn(props.overrides, id)}
-                                    focusFallback={focusShell}
-                                    onToggle={value => props.onToggle([id], value)}
-                                    trailing={(
-                                      <Show when={matchingVerifiable()}>
-                                        {item => (
-                                          <button
-                                            type="button"
-                                            class="outline"
-                                            disabled={props.busy}
-                                            onClick={() => props.onVerify(singleDest()!, item().resource)}
-                                          >
-                                            Verify
-                                          </button>
-                                        )}
-                                      </Show>
-                                    )}
-                                  />
-                                  <For each={[
-                                    ...row().reasons,
-                                  ]}
-                                  >
-                                    {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
-                                  </For>
-                                </div>
-                              )
-                            }}
-                          </For>
-                        </div>
-                      </details>
-                    </div>
-                  </Show>
-
-                  <For each={unresolvedShells()}>
-                    {({ destination, shell: unresolved }) => (
-                      <Alert
-                        variant="warning"
-                        label={props.destinations.length > 1
-                          ? `${destination.label} · ${shellLabels[unresolved.shell]} startup file`
-                          : `${shellLabels[unresolved.shell]} startup file`}
+    <CompletionFamilyChecklist
+      hostsCount={props.hosts.length}
+      headingLabel="Detected shells"
+      emptyLabel="No supported shells detected."
+      shells={families()}
+      callbacks={callbacks}
+      showSelectAll={toggleableShells().length > 1}
+      onSelectAll={toggleAllShells}
+      busy={props.busy}
+      renderShellBadge={shell => summarizeShellCompletion(props.hosts, shell)}
+      renderShellExtraBadges={shell => (props.hosts.some(h => h.installedShells.some(s => s.shell === shell && s.isDefault))
+        ? <span class="badge outline">Default</span>
+        : undefined)}
+      renderShellTrailing={(shell) => {
+        const completionId = `completion:${shell}`
+        const singleRes = () => singleResourcesByShell().get(shell) ?? []
+        const verifiable = () => verifiableByShell().get(shell) ?? []
+        const singleNeedsUpdateOrRepair = createMemo(() => {
+          const d = singleDest()
+          if (!d?.inventory || (props.rows.get(completionId)?.eligible.length ?? 0) > 0)
+            return undefined
+          const res = singleRes()
+          if (res.some(r => r.state === SetupState.OWNED_BROKEN))
+            return 'Repair'
+          if (res.some(r => r.state === SetupState.OUTDATED))
+            return 'Update'
+          return undefined
+        })
+        const isExpanded = () => !!expandedByShell()[shell]
+        return (
+          <>
+            <Show when={singleNeedsUpdateOrRepair()}>
+              {actionLabel => (
+                <button
+                  type="button"
+                  class="outline"
+                  disabled={props.busy}
+                  data-setup-entry={`configure-${SetupTool.COMPLETION}-${shell}`}
+                  onClick={e => props.onToolAction(singleDest()!, SetupTool.COMPLETION, e.currentTarget, { [completionId]: true })}
+                >
+                  {actionLabel()}
+                </button>
+              )}
+            </Show>
+            <Show when={verifiable().length === 1}>
+              <button
+                type="button"
+                class="outline"
+                disabled={props.busy}
+                onClick={() => props.onVerify(singleDest()!, verifiable()[0]!.resource)}
+              >
+                Verify
+              </button>
+            </Show>
+            <Show when={singleRes().length > 0}>
+              <CollapsibleToggle
+                expanded={isExpanded()}
+                onToggle={() => setExpandedByShell(prev => ({ ...prev, [shell]: !prev[shell] }))}
+                moreLabel="Details"
+                lessLabel="Hide details"
+              />
+            </Show>
+          </>
+        )
+      }}
+      renderProfileTrailing={(shell, profileId) => {
+        const verifiable = () => verifiableByShell().get(shell) ?? []
+        const matchingVerifiable = createMemo(() => {
+          if (verifiable().length <= 1)
+            return undefined
+          const key = props.rows.get(profileId)?.field.option.key?.option
+          if (key?.case !== 'startupProfileId')
+            return undefined
+          return verifiable().find(v => v.shell.profileId === key.value)
+        })
+        return (
+          <Show when={matchingVerifiable()}>
+            {item => (
+              <button
+                type="button"
+                class="outline"
+                disabled={props.busy}
+                onClick={() => props.onVerify(singleDest()!, item().resource)}
+              >
+                Verify
+              </button>
+            )}
+          </Show>
+        )
+      }}
+      renderShellAfter={(shell) => {
+        const unresolvedShells = createMemo(() => props.destinations.flatMap(d => (d.inventory?.installedShells ?? [])
+          .filter(s => s.shell === shell && !s.profileResolved && s.shell !== SetupShellEnum.FISH)
+          .map(s => ({ destination: d, shell: s }))))
+        const verifiable = () => verifiableByShell().get(shell) ?? []
+        const hasStartupProfiles = () => completionIds().some(id => props.rows.get(id)?.field.shell === shell)
+        const standaloneVerifiable = createMemo(() => (verifiable().length > 1 && !hasStartupProfiles()
+          ? verifiable()
+          : []))
+        const singleRes = () => singleResourcesByShell().get(shell) ?? []
+        const isExpanded = () => !!expandedByShell()[shell]
+        return (
+          <>
+            <Show when={standaloneVerifiable().length > 0 && singleDest()}>
+              <div class={styles.profileList}>
+                <For each={standaloneVerifiable()}>
+                  {item => (
+                    <div class={styles.rowBetween}>
+                      <span class={styles.metadata}>
+                        {[item.shell.edition, item.shell.profileScope, item.shell.executable].filter(Boolean).join(' · ') || item.resource.name}
+                      </span>
+                      <button
+                        type="button"
+                        class="outline"
+                        disabled={props.busy}
+                        onClick={() => props.onVerify(singleDest()!, item.resource)}
                       >
-                        <div class={styles.dialogBody}>
-                          <span>{`Open the interactive shell on ${destination.label} to confirm its profile.`}</span>
-                          <span class={styles.metadata}>
-                            {[unresolved.edition, unresolved.profileScope].filter(Boolean).join(' · ')}
-                          </span>
-                          <Show when={unresolved.executable}>
-                            <code class={styles.monoPath}>{unresolved.executable}</code>
-                          </Show>
-                          <CommandSnippet command={formatProfileConfirmation(unresolved)} />
-                        </div>
-                      </Alert>
-                    )}
-                  </For>
-
-                  <Show when={expanded() && singleDest() && singleShellResources().length > 0}>
-                    <div class={styles.detailsPanel}>
-                      <For each={singleShellResources()}>
-                        {r => (
-                          <div class={styles.fileRow}>
-                            <div class={styles.fileRowHeader}>
-                              <strong>{r.name}</strong>
-                              <div class={styles.actions}>
-                                <StatusBadge meta={stateMeta(r.state)} />
-                                <Show when={mayRepair(r)}>
-                                  <button
-                                    type="button"
-                                    class="outline"
-                                    disabled={props.busy}
-                                    data-setup-entry={`repair:${singleDest()!.route}:${r.id}`}
-                                    onClick={e => props.onRepair(singleDest()!, r, e.currentTarget)}
-                                  >
-                                    Resolve conflict…
-                                  </button>
-                                </Show>
-                              </div>
-                            </div>
-                            <Show when={r.path}><code class={styles.monoPath}>{r.path}</code></Show>
-                            <Show when={r.reason}><p class={styles.metadata}>{r.reason}</p></Show>
-                          </div>
-                        )}
-                      </For>
+                        Verify
+                      </button>
                     </div>
-                  </Show>
-                </div>
-              )
-            }}
-          </For>
-        </div>
-      </Show>
-    </>
+                  )}
+                </For>
+              </div>
+            </Show>
+            <For each={unresolvedShells()}>
+              {({ destination, shell: unresolved }) => (
+                <Alert
+                  variant="warning"
+                  label={props.destinations.length > 1
+                    ? `${destination.label} · ${shellLabels[unresolved.shell]} startup file`
+                    : `${shellLabels[unresolved.shell]} startup file`}
+                >
+                  <div class={styles.dialogBody}>
+                    <span>{`Open the interactive shell on ${destination.label} to confirm its profile.`}</span>
+                    <span class={styles.metadata}>
+                      {[unresolved.edition, unresolved.profileScope].filter(Boolean).join(' · ')}
+                    </span>
+                    <Show when={unresolved.executable}>
+                      <code class={styles.monoPath}>{unresolved.executable}</code>
+                    </Show>
+                    <CommandSnippet command={formatProfileConfirmation(unresolved)} />
+                  </div>
+                </Alert>
+              )}
+            </For>
+            <Show when={isExpanded() && singleDest() && singleRes().length > 0}>
+              <div class={styles.detailsPanel}>
+                <For each={singleRes()}>
+                  {r => (
+                    <SetupResourceRow
+                      label={r.name}
+                      strongLabel
+                      resource={r}
+                      destination={singleDest()!}
+                      busy={props.busy}
+                      onRepair={props.onRepair}
+                    />
+                  )}
+                </For>
+              </div>
+            </Show>
+          </>
+        )
+      }}
+    />
   )
 }
 
@@ -630,7 +729,7 @@ export function SkillTargetGrid(props: {
       <div class={styles.choiceGrid}>
         <For each={props.ids}>
           {(id) => {
-            const info = () => props.getRow(id)
+            const info = createMemo(() => props.getRow(id))
             return (
               <div>
                 <OptionChoice
@@ -643,15 +742,11 @@ export function SkillTargetGrid(props: {
                   eligibleCount={info().eligibleCount}
                   hostsCount={props.hosts.length}
                   disabled={props.busy || info().disabled}
+                  busy={props.busy}
                   changed={info().changed}
                   onToggle={value => props.onToggle([id], value)}
                 />
-                <For each={info().reasons}>
-                  {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
-                </For>
-                <For each={info().warnings ?? []}>
-                  {warning => <Alert variant="warning">{warning}</Alert>}
-                </For>
+                <OptionWarnings reasons={info().reasons} warnings={info().warnings} />
               </div>
             )
           }}
@@ -702,7 +797,7 @@ export function SkillList(props: {
       <div class={styles.listCard}>
         <For each={props.ids}>
           {(id) => {
-            const info = () => props.getRow(id)
+            const info = createMemo(() => props.getRow(id))
             return (
               <div class={styles.listRow} role="region" aria-label={info().label}>
                 <OptionChoice
@@ -714,17 +809,13 @@ export function SkillList(props: {
                   eligibleCount={info().eligibleCount}
                   hostsCount={props.hosts.length}
                   disabled={props.busy || info().disabled}
+                  busy={props.busy}
                   changed={info().changed}
                   badge={info().badge}
                   trailing={props.renderTrailing?.(id)}
                   onToggle={value => props.onToggle([id], value)}
                 />
-                <For each={info().reasons}>
-                  {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
-                </For>
-                <For each={info().warnings ?? []}>
-                  {warning => <Alert variant="warning">{warning}</Alert>}
-                </For>
+                <OptionWarnings reasons={info().reasons} warnings={info().warnings} />
                 {props.renderDetails?.(id)}
               </div>
             )
@@ -760,6 +851,8 @@ export function SetupChoices(props: {
   })
 
   function set(ids: string[], value?: boolean) {
+    if (props.disabled)
+      return
     let values = props.overrides
     for (const id of ids) {
       const row = rows().get(id)
@@ -804,7 +897,7 @@ export function SetupChoices(props: {
     const mixed = selectedCount > 0 && selectedCount < row.eligible.length
     return {
       label: row.field.label,
-      path: row.field.option.resolvedPaths[0],
+      path: sharedResolvedPath(row.entries, props.hosts.length > 1),
       description: row.field.option.description,
       checked: row.eligible.length > 0 && selectedCount === row.eligible.length,
       mixed,
@@ -813,14 +906,40 @@ export function SetupChoices(props: {
       disabled: !row.eligible.length,
       changed: Object.hasOwn(props.overrides, id),
       reasons: [...row.reasons],
-      warnings: [
-        ...new Set(props.hosts.flatMap(host => host.options
-          .filter(o => o.applicable && o.reason && o.key?.option.case === row.field.option.key?.option.case && o.key?.option.value === row.field.option.key?.option.value)
-          .map(o => (props.hosts.length > 1
-            ? `${host.account}@${host.hostname} · ${o.reason}`
-            : o.reason)))),
-      ],
+      warnings: formatApplicableWarnings(row.entries, props.hosts.length > 1),
     }
+  }
+
+  const uninstallProfileIdsFor = (shell: SetupShell) => ids().filter(id => rows().get(id)?.field.shell === shell)
+
+  const uninstallCompletionCallbacks: ShellFamilyCallbacks = {
+    hasCompletionRow: shell => rows().has(`completion:${shell}`),
+    getCompletionRow: (shell) => {
+      const completionId = `completion:${shell}`
+      return rows().has(completionId)
+        ? makeRowState(completionId)
+        : undefined
+    },
+    getProfileIds: uninstallProfileIdsFor,
+    profileHasReasons: shell => uninstallProfileIdsFor(shell).some(id => (rows().get(id)?.reasons.size ?? 0) > 0),
+    getAggregate: (shell) => {
+      const profileIds = uninstallProfileIdsFor(shell)
+      const eligible = profileIds.flatMap(id => rows().get(id)?.eligible ?? [])
+      const selectedCount = eligible.filter(f => effectiveChoice(f, effective())).length
+      const mixed = selectedCount > 0 && selectedCount < eligible.length
+      return {
+        checked: eligible.length > 0 && selectedCount === eligible.length,
+        mixed,
+        selectedCount,
+        eligibleCount: eligible.length,
+        disabled: eligible.length === 0,
+        changed: profileIds.some(id => Object.hasOwn(props.overrides, id)),
+      }
+    },
+    getProfileRow: id => makeRowState(id),
+    onToggleCompletion: (shell, value) => set([`completion:${shell}`], value),
+    onToggleAggregate: (shell, value) => set(uninstallProfileIdsFor(shell).filter(id => value === undefined || (rows().get(id)?.eligible.length ?? 0) > 0), value),
+    onToggleProfile: (id, value) => set([id], value),
   }
 
   return (
@@ -832,114 +951,15 @@ export function SetupChoices(props: {
       </p>
 
       <Show when={props.mode === SetupMode.UNINSTALL_COMPLETION}>
-        <Show when={completionFamilies().map(s => `completion:${s}`).filter(id => (rows().get(id)?.eligible.length ?? 0) > 0).length > 1}>
-          <div class={styles.subHeader}>
-            <span class={styles.overlineLabel}>Shells</span>
-            <button
-              type="button"
-              class={`ghost ${styles.quietLinkButton}`}
-              disabled={props.disabled}
-              onClick={() => toggleGroup(completionFamilies().map(s => `completion:${s}`))}
-            >
-              Select all
-            </button>
-          </div>
-        </Show>
-        <div class={styles.listCard}>
-          <For each={completionFamilies()}>
-            {(shell) => {
-              const completionId = `completion:${shell}`
-              const profileIds = () => ids().filter(id => rows().get(id)?.field.shell === shell)
-              const members = () => profileIds().map(id => rows().get(id)!)
-              let shellInput: HTMLInputElement | undefined
-              const focusShell = () => (shellInput?.isConnected && !shellInput.disabled
-                ? shellInput
-                : undefined)
-              const aggregateEligible = () => members().flatMap(m => m.eligible)
-              const aggregateSelected = () => aggregateEligible().filter(f => effectiveChoice(f, effective())).length
-              const aggregateMixed = () => aggregateSelected() > 0 && aggregateSelected() < aggregateEligible().length
-
-              return (
-                <div class={styles.listRow} role="group" aria-label={shellLabels[shell]}>
-                  <Show when={rows().has(completionId)}>
-                    {(() => {
-                      const info = () => makeRowState(completionId)
-                      return (
-                        <div>
-                          <OptionChoice
-                            label={info().label}
-                            checked={info().checked}
-                            mixed={info().mixed}
-                            selectedCount={info().selectedCount}
-                            eligibleCount={info().eligibleCount}
-                            hostsCount={props.hosts.length}
-                            disabled={!!props.disabled || info().disabled}
-                            changed={info().changed}
-                            inputRef={(el) => { shellInput = el }}
-                            onToggle={value => set([completionId], value)}
-                          />
-                          <For each={info().reasons}>
-                            {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
-                          </For>
-                        </div>
-                      )
-                    })()}
-                  </Show>
-                  <Show when={profileIds().length > 0}>
-                    <div class={styles.profileList}>
-                      <OptionChoice
-                        label={`Update ${shellLabels[shell]} startup file`}
-                        checked={aggregateEligible().length > 0 && aggregateSelected() === aggregateEligible().length}
-                        mixed={aggregateMixed()}
-                        selectedCount={aggregateSelected()}
-                        eligibleCount={aggregateEligible().length}
-                        hostsCount={props.hosts.length}
-                        disabled={!!props.disabled || aggregateEligible().length === 0}
-                        changed={profileIds().some(id => Object.hasOwn(props.overrides, id))}
-                        focusFallback={focusShell}
-                        onToggle={value => set(profileIds().filter(id => value === undefined || rows().get(id)!.eligible.length > 0), value)}
-                      />
-                      <details class={styles.technicalDetails}>
-                        <summary class={styles.summaryTrigger}>
-                          {`${shellLabels[shell]} startup profiles`}
-                          <Show when={members().some(m => m.reasons.size > 0)}>
-                            <span class={styles.metadata}>{' · Needs review'}</span>
-                          </Show>
-                        </summary>
-                        <div class={styles.detailsPanel}>
-                          <For each={profileIds()}>
-                            {(id) => {
-                              const info = () => makeRowState(id)
-                              return (
-                                <div>
-                                  <OptionChoice
-                                    label={info().label}
-                                    checked={info().checked}
-                                    mixed={info().mixed}
-                                    selectedCount={info().selectedCount}
-                                    eligibleCount={info().eligibleCount}
-                                    hostsCount={props.hosts.length}
-                                    disabled={!!props.disabled || info().disabled}
-                                    changed={info().changed}
-                                    focusFallback={focusShell}
-                                    onToggle={value => set([id], value)}
-                                  />
-                                  <For each={info().reasons}>
-                                    {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
-                                  </For>
-                                </div>
-                              )
-                            }}
-                          </For>
-                        </div>
-                      </details>
-                    </div>
-                  </Show>
-                </div>
-              )
-            }}
-          </For>
-        </div>
+        <CompletionFamilyChecklist
+          hostsCount={props.hosts.length}
+          headingLabel="Shells"
+          shells={completionFamilies()}
+          callbacks={uninstallCompletionCallbacks}
+          showSelectAll={completionFamilies().map(s => `completion:${s}`).filter(id => (rows().get(id)?.eligible.length ?? 0) > 0).length > 1}
+          onSelectAll={() => toggleGroup(completionFamilies().map(s => `completion:${s}`))}
+          busy={!!props.disabled}
+        />
       </Show>
 
       <Show when={props.mode === SetupMode.UNINSTALL_SKILLS}>

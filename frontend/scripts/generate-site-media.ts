@@ -85,7 +85,9 @@ async function captureDeveloperToolsViews(recorded: Record<string, ClipRect>) {
         await snap(page, 'preferences-developer-tools', theme, await requireBox(page.locator('main'), 'developer tools status'), recorded)
         await page.getByRole('button', { name: 'Review recommended setup…' }).click()
         await page.getByRole('heading', { name: 'Review changes', exact: true }).and(page.locator(':focus')).waitFor()
-        await snap(page, 'developer-tools-review', theme, await requireBox(page.getByRole('dialog', { name: 'Review changes' }), 'multi-machine review'), recorded)
+        const reviewDialog = page.getByRole('dialog', { name: 'Review changes' })
+        await reviewDialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
+        await snap(page, 'developer-tools-review', theme, await requireBox(reviewDialog, 'multi-machine review'), recorded)
       }
     }
     finally {

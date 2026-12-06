@@ -327,6 +327,9 @@ if !AXIsProcessTrusted() {
         fail("The packaged WebView did not install the reviewed skill.")
     }
     press(awaitControl("Done") { enabledButton("Done") }, "Done")
+    _ = awaitControl("closed Setup results") {
+        find(root, label: "Setup results", role: nil) == nil ? root : nil
+    }
     // Preferences keeps the workspace controls outside the modal inaccessible.
     let closePreferences = awaitControl("Close Preferences") {
         guard let web = findMatching(root, { (attribute($0, kAXRoleAttribute) as? String) == "AXWebArea" }) else {

@@ -9,10 +9,10 @@ import { Icon } from '~/components/common/Icon'
 import { SetupOutcome, SetupRecovery, SetupRunState } from '~/generated/proto/leapmux/v1/setup_pb'
 import { CommandSnippet } from './CommandSnippet'
 import * as styles from './DeveloperTools.css'
-import { StatusBadge } from './SetupChoices'
 import { SetupDiffView } from './SetupDiffView'
 import { hasFinished, latestVerification, settledVerification, verificationReceipt, verificationRecovery } from './setupHistory'
 import { outcomeMeta } from './setupPresentation'
+import { StatusBadge } from './SetupPrimitives'
 
 export interface BackupComparison {
   label: string
@@ -53,19 +53,19 @@ function blocked(change: SetupChange) {
 
 export function SetupResults(props: {
   rows: MemberResult[]
-  unapplied?: ReviewedDestination[]
-  inspect?: (entry: ReviewedDestination, change: SetupChange | undefined, trigger: HTMLButtonElement) => void
+  unapplied?: ReviewedDestination[] | undefined
+  inspect?: ((entry: ReviewedDestination, change: SetupChange | undefined, trigger: HTMLButtonElement) => void) | undefined
   disabled: boolean
-  standaloneHeading?: boolean
-  hideFooter?: boolean
+  standaloneHeading?: boolean | undefined
+  hideFooter?: boolean | undefined
   recover: (result: MemberResult, item: SetupResultItem | undefined, trigger: HTMLButtonElement) => void
   compare: (row: MemberResult, id: string) => void
   retire: (row: MemberResult) => void
-  refresh: () => void
+  refresh?: (() => void) | undefined
   comparison?: BackupComparison | undefined
   backToBatch?: (() => void) | undefined
-  history: () => void
-  status: () => void
+  history?: (() => void) | undefined
+  status?: (() => void) | undefined
 }) {
   let heading: HTMLHeadingElement | undefined
   onMount(() => {
@@ -98,7 +98,7 @@ export function SetupResults(props: {
           const successorItems = () => (row.receipt?.items ?? []).filter(i => i.successorOperationId)
           return (
             <section class={styles.changeCard}>
-              <div class={styles.listRowHeader}>
+              <div class={styles.rowBetween}>
                 <strong>{row.label}</strong>
                 <Show when={row.member.workerId}><code class={styles.monoPath}>{row.member.workerId}</code></Show>
               </div>
@@ -133,7 +133,7 @@ export function SetupResults(props: {
               <For each={row.receipt?.items}>
                 {(item, index) => (
                   <article class={styles.fileRow}>
-                    <div class={styles.fileRowHeader}>
+                    <div class={styles.rowBetween}>
                       <strong>{item.detail || outcomeMeta(item.outcome).label}</strong>
                       <StatusBadge meta={outcomeMeta(item.outcome)} />
                     </div>
@@ -310,11 +310,11 @@ export function SetupResults(props: {
       <Show when={!props.hideFooter}>
         <div class={actionsFooter}>
           <Show when={props.backToBatch}>
-            {back => <button type="button" class="outline" onClick={back()}>All machine results</button>}
+            {back => <button type="button" class="outline" disabled={props.disabled} onClick={() => back()()}>All machine results</button>}
           </Show>
-          <button type="button" class="outline" disabled={props.disabled} onClick={() => props.refresh()}>Refresh</button>
-          <button type="button" class="outline" disabled={props.disabled} onClick={() => props.history()}>History</button>
-          <button type="button" disabled={props.disabled} onClick={() => props.status()}>Done</button>
+          <button type="button" class="outline" disabled={props.disabled} onClick={() => props.refresh?.()}>Refresh</button>
+          <button type="button" class="outline" disabled={props.disabled} onClick={() => props.history?.()}>History</button>
+          <button type="button" disabled={props.disabled} onClick={() => props.status?.()}>Done</button>
         </div>
       </Show>
     </>

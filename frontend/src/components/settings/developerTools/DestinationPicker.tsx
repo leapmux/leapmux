@@ -10,7 +10,8 @@ import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
-import { statusDotDanger, statusDotMuted, statusDotSuccess } from '~/styles/statusDot.css'
+import { fieldTriggerChevron } from '~/styles/shared.css'
+import { statusDotDanger, statusDotMuted, statusDotSuccess, statusDotWarning } from '~/styles/statusDot.css'
 import * as styles from './DeveloperTools.css'
 
 function formatOs(os: string | undefined): string {
@@ -28,8 +29,18 @@ function destinationDot(d: SetupDestination): { class: string, label: string, st
   if (d.error)
     return { class: statusDotDanger, label: 'Error', status: 'error' }
   if (!d.inventory)
-    return { class: styles.statusDotWarning, label: 'Inspecting', status: 'inspecting' }
+    return { class: statusDotWarning, label: 'Inspecting', status: 'inspecting' }
   return { class: statusDotSuccess, label: 'Online', status: 'online' }
+}
+
+function destinationDetail(d: SetupDestination): string {
+  if (!d.online)
+    return 'Offline'
+  if (d.error)
+    return 'Error'
+  if (!d.inventory)
+    return 'Inspecting…'
+  return formatOs(d.inventory.os)
 }
 
 function isPending(d: SetupDestination): boolean {
@@ -47,10 +58,12 @@ export function DestinationPicker(props: {
   onHistory?: () => void
 }) {
   const [multiSelect, setMultiSelect] = createSignal(false)
-  const selectedChoices = createMemo(() => props.choices.filter(d => props.selected.includes(d.route)))
+  const selectedSet = createMemo(() => new Set(props.selected))
+  const selectedChoices = createMemo(() => props.choices.filter(d => selectedSet().has(d.route)))
   const eligible = createMemo(() => props.choices.filter(d => d.inventory && !d.error).map(d => d.route))
   const selectedRoutes = createMemo(() => selectedChoices().map(d => d.route))
-  const all = createMemo(() => eligible().length > 0 && eligible().every(id => selectedRoutes().includes(id)))
+  const selectedRouteSet = createMemo(() => new Set(selectedRoutes()))
+  const all = createMemo(() => eligible().length > 0 && eligible().every(id => selectedRouteSet().has(id)))
   const desktopPending = createMemo(() => props.choices.some(d => !d.workerId && !d.inventory && !d.error))
 
   createEffect(() => {
@@ -68,16 +81,16 @@ export function DestinationPicker(props: {
     const el = bulk()
     if (!el)
       return
-    const routes = selectedRoutes()
-    el.indeterminate = !all() && eligible().some(id => routes.includes(id))
+    const routes = selectedRouteSet()
+    el.indeterminate = !all() && eligible().some(id => routes.has(id))
   })
 
-  const singleSelected = () => (selectedChoices().length === 1
+  const singleSelected = createMemo(() => (selectedChoices().length === 1
     ? selectedChoices()[0]
-    : undefined)
-  const loneChoice = () => (props.choices.length === 1
+    : undefined))
+  const loneChoice = createMemo(() => (props.choices.length === 1
     ? props.choices[0]
-    : undefined)
+    : undefined))
 
   const headerIcon = () => {
     if (selectedChoices().length > 1)
@@ -146,7 +159,7 @@ export function DestinationPicker(props: {
 
   return (
     <section class={styles.machineBar} role="region" aria-label="Machines">
-      <div class={styles.machineBarHeader}>
+      <div class={styles.rowBetween}>
         <Show
           when={props.choices.length > 1}
           fallback={(
@@ -183,7 +196,7 @@ export function DestinationPicker(props: {
                 data-selected-route={singleSelected()?.route}
               >
                 <span class={styles.machineIdentity}>{identityContent()}</span>
-                <Icon icon={ChevronDown} size="xs" class={styles.machineChevron} aria-hidden="true" />
+                <Icon icon={ChevronDown} size="xs" class={fieldTriggerChevron} aria-hidden="true" />
               </button>
             )}
           >
@@ -194,15 +207,7 @@ export function DestinationPicker(props: {
                   label={d.label}
                   checked={selectedChoices().length === 1 && selectedChoices()[0]?.route === d.route}
                   disabled={props.disabled || isPending(d)}
-                  detail={() => (
-                    <span>
-                      {d.online
-                        ? (d.inventory?.os
-                            ? formatOs(d.inventory.os)
-                            : (d.error ? 'Error' : 'Inspecting…'))
-                        : 'Offline'}
-                    </span>
-                  )}
+                  detail={() => <span>{destinationDetail(d)}</span>}
                   onSelect={() => {
                     setMultiSelect(false)
                     props.onChange([d.route])
@@ -222,7 +227,7 @@ export function DestinationPicker(props: {
           </DropdownMenu>
         </Show>
 
-        <div class={styles.machineActions}>
+        <div class={styles.actions}>
           <Show when={multiSelect() && props.choices.length > 1}>
             <button
               type="button"
@@ -274,7 +279,7 @@ export function DestinationPicker(props: {
       </div>
 
       <Show when={multiSelect() && props.choices.length > 1}>
-        <div class={styles.machineMultiList}>
+        <div class={styles.detailsPanel}>
           <label class={styles.choice}>
             <input
               ref={setBulk}
@@ -303,7 +308,7 @@ export function DestinationPicker(props: {
                   <input
                     type="checkbox"
                     data-testid={`setup-destination-${d.route}`}
-                    checked={props.selected.includes(d.route)}
+                    checked={selectedSet().has(d.route)}
                     disabled={props.disabled || isPending(d)}
                     onChange={(e) => {
                       const current = selectedRoutes()
@@ -317,13 +322,7 @@ export function DestinationPicker(props: {
                   <span>{d.label}</span>
                   <StatusDot class={dot().class} label={dot().label} status={dot().status} />
                   <Show when={d.workerId && d.inventory}><code class={styles.metadata}>{d.workerId}</code></Show>
-                  <span class={styles.metadata}>
-                    {d.online
-                      ? (d.inventory?.os
-                          ? formatOs(d.inventory.os)
-                          : 'Unknown')
-                      : 'Offline'}
-                  </span>
+                  <span class={styles.metadata}>{destinationDetail(d)}</span>
                   <Show when={d.error}><span>{d.error}</span></Show>
                 </label>
               )

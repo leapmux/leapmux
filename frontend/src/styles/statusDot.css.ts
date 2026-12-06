@@ -40,6 +40,7 @@ export const statusDotPending = style({
   boxShadow: 'inset 0 0 0 1.5px var(--primary)',
 })
 export const statusDotSuccess = style({ background: 'var(--success)' })
+export const statusDotWarning = style({ background: 'var(--warning)' })
 export const statusDotDanger = style({ background: 'var(--danger)' })
 // A user's explicit stop is neither a success nor a failure.
 export const statusDotMuted = style({ background: 'var(--muted-foreground)' })

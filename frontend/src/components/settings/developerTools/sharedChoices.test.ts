@@ -373,6 +373,20 @@ describe('directBaseline', () => {
     expect(directBaseline(host, fields.find(f => f.id === 'skillName:leapmux')!)).toBe(false)
     expect(directBaseline(host, fields.find(f => f.id === 'skillName:leapmux-review')!)).toBe(true)
   })
+
+  it('treats UNAVAILABLE and NEEDS_REVIEW CLI directories and completions as not installed', () => {
+    const host = richHost('unavailable')
+    host.resources.find(r => r.id === 'cmd-user-leapmux')!.state = SetupState.UNAVAILABLE
+    host.resources.find(r => r.id === 'cmd-user-lmx')!.state = SetupState.UNAVAILABLE
+    host.resources.find(r => r.id === 'cmd-sys-leapmux')!.state = SetupState.NEEDS_REVIEW
+    host.resources.find(r => r.id === 'comp-zsh')!.state = SetupState.UNAVAILABLE
+    host.resources.find(r => r.id === 'comp-bash')!.state = SetupState.NEEDS_REVIEW
+    const fields = fieldsFor(host)
+    expect(directBaseline(host, fields.find(f => f.id === `cliDirectory:${SetupDirectory.USER}`)!)).toBe(false)
+    expect(directBaseline(host, fields.find(f => f.id === `cliDirectory:${SetupDirectory.SYSTEM}`)!)).toBe(false)
+    expect(directBaseline(host, fields.find(f => f.id === `completion:${SetupShell.ZSH}`)!)).toBe(false)
+    expect(directBaseline(host, fields.find(f => f.id === `completion:${SetupShell.BASH}`)!)).toBe(false)
+  })
 })
 
 describe('pendingChangeCount', () => {
