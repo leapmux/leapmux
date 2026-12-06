@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -95,7 +94,6 @@ func TestArtifactCLIPublicationRequiresCurrentTabSocket(t *testing.T) {
 
 func TestArtifactCLIGetUsesTheExactSourceTab(t *testing.T) {
 	body := []byte("cell")
-	sum := sha256.Sum256(body)
 	var mu sync.Mutex
 	var callers []channel.Caller
 	var calls []*leapmuxv1.GetArtifactRequest
@@ -109,8 +107,8 @@ func TestArtifactCLIGetUsesTheExactSourceTab(t *testing.T) {
 		calls, callers = append(calls, request), append(callers, caller)
 		mu.Unlock()
 		writeProtoResponse(writer, &leapmuxv1.GetArtifactResponse{
-			Revision:  &leapmuxv1.ArtifactRevision{Address: request.Address, SourceSize: uint64(len(body)), Sha256: sum[:]},
-			TotalSize: uint64(len(body)), RepresentationSha256: sum[:], Chunk: body,
+			Revision:  &leapmuxv1.ArtifactRevision{Address: request.Address, SourceSize: uint64(len(body))},
+			TotalSize: uint64(len(body)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, Chunk: body,
 		})
 	}))
 	prefix := []string{"artifact", "get", "a1", "--revision", "r1"}
@@ -134,33 +132,34 @@ func TestArtifactCLIGetUsesTheExactSourceTab(t *testing.T) {
 	assert.Equal(t, "agent-1", callers[0].SourceTabID)
 }
 
-func TestArtifactCLIGetVerifiesEveryChunkBeforeWriting(t *testing.T) {
+func TestArtifactCLIGetRejectsAPreviewPageDuringSourceTransfer(t *testing.T) {
 	t.Parallel()
 	body := []byte{0, 13, 255, 4, 5}
-	sum := sha256.Sum256(body)
 	address := &leapmuxv1.ArtifactAddress{
 		Ref:    &leapmuxv1.ArtifactRef{ArtifactId: "a", RevisionId: "r"},
 		Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_MessageId{MessageId: "m"}},
 	}
-	for _, corrupt := range []bool{false, true} {
+	for _, previewPage := range []bool{false, true} {
 		var offsets []uint64
 		data, err := readArtifactTransfer(address, func(req *leapmuxv1.GetArtifactRequest) (*leapmuxv1.GetArtifactResponse, error) {
 			offsets = append(offsets, req.Offset)
-			source := bytes.Clone(body[req.Offset:min(req.Offset+2, uint64(len(body)))])
-			if corrupt && req.Offset == 2 {
-				source[0]++
+			source := body[req.Offset:min(req.Offset+2, uint64(len(body)))]
+			representation := leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE
+			if previewPage && req.Offset == 2 {
+				representation = leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_PREVIEW
 			}
 			return &leapmuxv1.GetArtifactResponse{
-				Revision:  &leapmuxv1.ArtifactRevision{Address: address, SourceSize: uint64(len(body)), Sha256: sum[:]},
-				TotalSize: uint64(len(body)), RepresentationSha256: sum[:], Chunk: source,
+				Revision:  &leapmuxv1.ArtifactRevision{Address: address, SourceSize: uint64(len(body))},
+				TotalSize: uint64(len(body)), Representation: representation, Chunk: source,
 			}, nil
 		})
-		assert.Equal(t, []uint64{0, 2, 4}, offsets)
-		if corrupt {
-			require.ErrorContains(t, err, "checksum")
+		if previewPage {
+			require.ErrorContains(t, err, "invalid artifact range")
+			assert.Equal(t, []uint64{0, 2}, offsets)
 			assert.Nil(t, data)
 		} else {
 			require.NoError(t, err)
+			assert.Equal(t, []uint64{0, 2, 4}, offsets)
 			assert.Equal(t, body, data)
 		}
 	}
@@ -169,7 +168,6 @@ func TestArtifactCLIGetVerifiesEveryChunkBeforeWriting(t *testing.T) {
 func TestArtifactCLIGetKeepsMetadataChecksWhenTheNavigationOriginDisappears(t *testing.T) {
 	t.Parallel()
 	body := []byte("data")
-	sum := sha256.Sum256(body)
 	address := &leapmuxv1.ArtifactAddress{
 		Ref:    &leapmuxv1.ArtifactRef{ArtifactId: "artifact", RevisionId: "revision"},
 		Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_TabId{TabId: "saved-tab"}},
@@ -184,10 +182,10 @@ func TestArtifactCLIGetKeepsMetadataChecksWhenTheNavigationOriginDisappears(t *t
 		t.Run(test.name, func(t *testing.T) {
 			data, err := readArtifactTransfer(address, func(req *leapmuxv1.GetArtifactRequest) (*leapmuxv1.GetArtifactResponse, error) {
 				revision := &leapmuxv1.ArtifactRevision{
-					Address: address, SourceSize: uint64(len(body)), Sha256: sum[:], Title: "Measurement",
+					Address: address, SourceSize: uint64(len(body)), Title: "Measurement",
 				}
 				reply := &leapmuxv1.GetArtifactResponse{
-					Revision: revision, TotalSize: uint64(len(body)), RepresentationSha256: sum[:],
+					Revision: revision, TotalSize: uint64(len(body)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
 					Chunk: body[req.Offset : req.Offset+2],
 				}
 				if req.Offset == 0 {
@@ -253,7 +251,6 @@ func TestArtifactCLIReportSchemaMatchesWorkerCellAlternatives(t *testing.T) {
 func TestArtifactCLIGetUsesOneReplyWhenTheSourceFits(t *testing.T) {
 	t.Parallel()
 	body := bytes.Repeat([]byte{0xAF}, contracts.MaxArtifactSourceBytes)
-	sum := sha256.Sum256(body)
 	address := &leapmuxv1.ArtifactAddress{
 		Ref:    &leapmuxv1.ArtifactRef{ArtifactId: "a", RevisionId: "r"},
 		Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_MessageId{MessageId: "m"}},
@@ -263,8 +260,8 @@ func TestArtifactCLIGetUsesOneReplyWhenTheSourceFits(t *testing.T) {
 		requests++
 		end := min(req.Offset+uint64(req.Limit), uint64(len(body)))
 		return &leapmuxv1.GetArtifactResponse{
-			Revision:  &leapmuxv1.ArtifactRevision{Address: address, SourceSize: uint64(len(body)), Sha256: sum[:]},
-			TotalSize: uint64(len(body)), RepresentationSha256: sum[:], Chunk: body[req.Offset:end],
+			Revision:  &leapmuxv1.ArtifactRevision{Address: address, SourceSize: uint64(len(body))},
+			TotalSize: uint64(len(body)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, Chunk: body[req.Offset:end],
 		}, nil
 	})
 	require.NoError(t, err)
@@ -272,16 +269,15 @@ func TestArtifactCLIGetUsesOneReplyWhenTheSourceFits(t *testing.T) {
 	assert.True(t, bytes.Equal(body, got))
 }
 
-func TestArtifactCLIGetReplacesAFileOnlyAfterVerification(t *testing.T) {
+func TestArtifactCLIGetReplacesAFileOnlyAfterReadingTheSource(t *testing.T) {
 	good := []byte{0, 255, 13, 10}
-	sum := sha256.Sum256(good)
 	address := &leapmuxv1.ArtifactAddress{
 		Ref:    &leapmuxv1.ArtifactRef{ArtifactId: "a1", RevisionId: "r1"},
 		Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_MessageId{MessageId: "m1"}},
 	}
 	answer := &leapmuxv1.GetArtifactResponse{
-		Revision:  &leapmuxv1.ArtifactRevision{Address: address, SourceSize: uint64(len(good)), Sha256: sum[:]},
-		TotalSize: uint64(len(good)), RepresentationSha256: sum[:], Chunk: []byte{0, 0, 13, 10},
+		Revision:  &leapmuxv1.ArtifactRevision{Address: address, SourceSize: uint64(len(good))},
+		TotalSize: uint64(len(good)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_PREVIEW, Chunk: good,
 	}
 	worker := &rpcDispatcher{answer: answer}
 	startRPCIPC(t, &rpcHub{}, worker)
@@ -291,11 +287,11 @@ func TestArtifactCLIGetReplacesAFileOnlyAfterVerification(t *testing.T) {
 	args := []string{"artifact", "get", "a1", "--revision", "r1", "--source-message", "m1", "--output", output}
 	failure := runControlText(t, args...)
 	require.NotZero(t, failure.Code)
-	assert.Contains(t, failure.Stderr, "checksum did not match")
+	assert.Contains(t, failure.Stderr, "invalid artifact range")
 	data, err := os.ReadFile(output)
 	require.NoError(t, err)
 	assert.Equal(t, old, data)
-	answer.Chunk = good
+	answer.Representation = leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE
 	success := runControlText(t, args...)
 	require.Zero(t, success.Code, success.Stderr)
 	assert.Empty(t, success.Stdout)

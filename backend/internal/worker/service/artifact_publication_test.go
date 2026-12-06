@@ -2,7 +2,6 @@ package service
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"database/sql"
 	"testing"
 
@@ -115,8 +114,7 @@ func TestArtifactPublicationCommitsOneMessageAndReturnsExactRetry(t *testing.T) 
 		Address:        receipt.GetRevision().GetAddress(),
 		Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
 	}, &fetched)
-	sum := sha256.Sum256(source)
-	assert.Equal(t, sum[:], fetched.GetRepresentationSha256())
+	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, fetched.GetRepresentation())
 	assert.Equal(t, source, fetched.GetChunk())
 }
 

@@ -53,7 +53,7 @@ func integerEnumColumns() []integerEnumColumn {
 		{"artifact_snapshots.kind", "UPDATE artifact_snapshots SET kind = ?", "SELECT typeof(kind), kind FROM artifact_snapshots", 1, int64(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV), nil, false},
 		{"artifact_snapshots.content_compression", fmt.Sprintf("UPDATE artifact_snapshots SET content_compression = ?1, uncompressed_size = CASE WHEN ?1 = %d THEN 2 ELSE 1 END", leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), "SELECT typeof(content_compression), content_compression FROM artifact_snapshots", int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"artifact_snapshots.markdown_preview_compression", fmt.Sprintf(`UPDATE artifact_snapshots
-			SET kind = %d, markdown_preview = X'01', markdown_preview_sha256 = zeroblob(32), markdown_preview_compression = ?1,
+			SET kind = %d, markdown_preview = X'01', markdown_preview_compression = ?1,
 			markdown_preview_size = CASE WHEN ?1 = %d THEN 2 ELSE 1 END`,
 			leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD),
 			"SELECT typeof(markdown_preview_compression), markdown_preview_compression FROM artifact_snapshots",
@@ -102,7 +102,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO agents (id) VALUES ('enum-owner')",
 		"INSERT INTO tab_creations(user_id,worker_id,tab_id,tab_type,request_hash,request_payload,publication_payload,runtime_payload,state) VALUES ('user','worker','tab',1,zeroblob(32),X'',X'',X'',1)",
 		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload) VALUES ('user', 'payload-tab', 3, X'')",
-		"INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size, sha256) VALUES ('snapshot', 1, 1, 'text/plain', X'01', 1, 1, zeroblob(32))",
+		"INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size) VALUES ('snapshot', 1, 1, 'text/plain', X'01', 1, 1)",
 		"INSERT INTO messages (id, agent_id, seq, source, content, content_compression) VALUES ('enum-message', 'enum-owner', 1, 1, X'7b7d', 1)",
 		"INSERT INTO agent_input_queue_items (id, agent_id, order_index, kind, state, idempotency_key) VALUES ('enum-input', 'enum-owner', 1, 1, 1, 'enum-key')",
 		"INSERT INTO control_deliveries (id, agent_id, kind, operation_id, instance_id, state) VALUES ('enum-response', 'enum-owner', 1, 'enum-request', 'enum-claim', 1)",
@@ -891,13 +891,9 @@ func TestArtifactSnapshotMarkdownPreviewChecks(t *testing.T) {
 	const raw = leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE
 	const compressed = leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD
 	setPreview := func(kind leapmuxv1.ArtifactKind, value []byte, size int, compression leapmuxv1.ContentCompression) error {
-		var digest []byte
-		if value != nil {
-			digest = make([]byte, 32)
-		}
 		_, err := connection.ExecContext(t.Context(), `UPDATE artifact_snapshots SET kind = ?, markdown_preview = ?,
-			markdown_preview_size = ?, markdown_preview_compression = ?, markdown_preview_sha256 = ?`,
-			kind, value, size, compression, digest)
+			markdown_preview_size = ?, markdown_preview_compression = ?`,
+			kind, value, size, compression)
 		return err
 	}
 	limit := []byte(strings.Repeat("é", contracts.MaxArtifactMarkupBytes/2))

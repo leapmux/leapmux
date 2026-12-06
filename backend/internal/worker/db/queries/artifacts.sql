@@ -4,9 +4,8 @@ VALUES (?, ?, ?, ?, ?);
 
 -- name: CreateArtifactSnapshot :exec
 INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, file_name, source,
-    content_compression, uncompressed_size, sha256, markdown_preview, markdown_preview_compression,
-    markdown_preview_size, markdown_preview_sha256)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    content_compression, uncompressed_size, markdown_preview, markdown_preview_compression, markdown_preview_size)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: AppendArtifactRevision :one
 INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, summary, created_at)
@@ -25,7 +24,7 @@ WHERE artifact_families.owner_user_id = ? AND artifact_revisions.id = ?;
 -- name: GetArtifactRevisionMetadata :one
 SELECT sqlc.embed(artifact_revisions), sqlc.embed(artifact_families), artifact_snapshots.kind,
     artifact_snapshots.schema_version, artifact_snapshots.media_type, artifact_snapshots.file_name,
-    artifact_snapshots.uncompressed_size, artifact_snapshots.sha256
+    artifact_snapshots.uncompressed_size
 FROM artifact_revisions
 JOIN artifact_snapshots ON artifact_snapshots.id = artifact_revisions.snapshot_id
 JOIN artifact_families ON artifact_families.id = artifact_revisions.artifact_id
@@ -63,7 +62,7 @@ WHERE artifact_tab_refs.user_id = sqlc.arg(user_id) AND f.owner_user_id = sqlc.a
 -- name: ListAccessibleArtifactRevisions :many
 SELECT sqlc.embed(artifact_revisions), artifact_snapshots.kind, artifact_snapshots.schema_version,
     artifact_snapshots.media_type, artifact_snapshots.file_name, artifact_snapshots.uncompressed_size,
-    artifact_snapshots.sha256, f.derived_from_revision_id
+    f.derived_from_revision_id
 FROM artifact_revisions
 JOIN artifact_snapshots ON artifact_snapshots.id = artifact_revisions.snapshot_id
 JOIN artifact_families AS f ON f.id = artifact_revisions.artifact_id

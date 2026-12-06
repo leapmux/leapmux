@@ -52,7 +52,6 @@ func TestArtifactLinkKeepsTheCandidateAndReplaysExactOccurrence(t *testing.T) {
 	assert.EqualValues(t, 2, linked.Ordinal)
 	assert.Equal(t, "candidate", linked.OriginMessageId)
 	assert.NotEqual(t, candidate.Address.Ref.RevisionId, linked.Address.Ref.RevisionId)
-	assert.Equal(t, candidate.Sha256, linked.Sha256)
 	for _, address := range []*leapmuxv1.ArtifactAddress{candidate.Address, linked.Address} {
 		loaded, err := svc.getArtifact(t.Context(), caller, &leapmuxv1.GetArtifactRequest{
 			Address: address, Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,

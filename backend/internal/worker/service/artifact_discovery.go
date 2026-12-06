@@ -93,7 +93,7 @@ type discoveryDiagnostic struct {
 	text  string
 }
 
-// The stored locator adds a separator and the hexadecimal snapshot digest.
+// The stored locator adds a separator and a digest of the kind and source.
 const maxArtifactBlockLocatorBytes = 115
 
 var artifactBlockLocator = regexp.MustCompile(`^(md:v1:(0|[1-9][0-9]{0,8}):(0|[1-9][0-9]{0,8}):[1-9][0-9]{0,8}|chart:v1:0|image:v1:(0|[1-9][0-9]{0,8}))$`)
@@ -318,8 +318,7 @@ func persistArtifactObservation(
 		if err != nil {
 			return nil, err
 		}
-		if row.Kind != candidate.input.GetKind() ||
-			!bytes.Equal(row.Sha256, candidate.snapshot.SHA256[:]) {
+		if row.Kind != candidate.input.GetKind() || row.UncompressedSize != int64(candidate.snapshot.UncompressedSize) {
 			return nil, errors.New("discovery identity does not match its snapshot")
 		}
 	case errors.Is(err, sql.ErrNoRows):
@@ -376,14 +375,13 @@ func createArtifactSnapshot(ctx context.Context, q *db.Queries, snapshotID strin
 	params := db.CreateArtifactSnapshotParams{
 		ID: snapshotID, Kind: kind, SchemaVersion: artifact.SchemaVersion, MediaType: doc.MediaType, FileName: doc.FileName,
 		Source: snapshot.Source, ContentCompression: snapshot.Compression,
-		UncompressedSize: int64(snapshot.UncompressedSize), Sha256: snapshot.SHA256[:],
+		UncompressedSize:           int64(snapshot.UncompressedSize),
 		MarkdownPreviewCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 	}
 	if preview := doc.MarkdownPreview; preview != nil {
 		params.MarkdownPreview = preview.Source
 		params.MarkdownPreviewCompression = preview.Compression
 		params.MarkdownPreviewSize = int64(preview.UncompressedSize)
-		params.MarkdownPreviewSha256 = preview.SHA256[:]
 	}
 	return q.CreateArtifactSnapshot(ctx, params)
 }

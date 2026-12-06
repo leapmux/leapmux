@@ -207,7 +207,7 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	require.NoError(t, queries.CreateArtifactSnapshot(ctx, gendb.CreateArtifactSnapshotParams{
 		ID: "snapshot-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
 		SchemaVersion: 1, MediaType: "application/octet-stream",
-		Source: []byte{4}, UncompressedSize: 1, Sha256: make([]byte, 32),
+		Source: []byte{4}, UncompressedSize: 1,
 		ContentCompression:         leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 		MarkdownPreviewCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 	}))

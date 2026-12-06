@@ -51,15 +51,14 @@ message ArtifactRevision {
   uint32 schema_version = 4;
   string title = 5;
   string summary = 6;
-  bytes sha256 = 7;
-  string created_at = 8;
-  string derived_from_revision_id = 9;
-  string origin_agent_id = 10;
-  string origin_message_id = 11;
-  string media_type = 12;
-  string file_name = 13;
-  uint64 source_size = 14;
-  int64 origin_message_seq = 15;
+  string created_at = 7;
+  string derived_from_revision_id = 8;
+  string origin_agent_id = 9;
+  string origin_message_id = 10;
+  string media_type = 11;
+  string file_name = 12;
+  uint64 source_size = 13;
+  int64 origin_message_seq = 14;
 }
 message PublishArtifactRequest {
   string request_id = 1;
@@ -145,7 +144,8 @@ message GetArtifactResponse {
   // Range identity excludes the live origin fields in ArtifactRevision.
   ArtifactRevision revision = 1;
   uint64 total_size = 2;
-  bytes representation_sha256 = 3;
+  // The returned representation. A preview request can return SOURCE or DELIMITED_TABLE.
+  ArtifactRepresentation representation = 3;
   bytes chunk = 4;
   // The current authorized occurrence, if one is still available.
   ArtifactOrigin origin = 5;

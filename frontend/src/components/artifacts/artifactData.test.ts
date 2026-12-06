@@ -1,5 +1,4 @@
 import { clone, create } from '@bufbuild/protobuf'
-import { sha256 } from '@noble/hashes/sha2.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import {
@@ -25,18 +24,22 @@ const revision = create(ArtifactRevisionSchema, {
   ordinal: 1n,
   schemaVersion: 1,
   sourceSize: BigInt(source.byteLength),
-  sha256: sha256(source),
   mediaType: 'application/octet-stream',
   title: 'Exact source',
 })
 
 const address = revision.address!
 
-function page(chunk: Uint8Array, currentRevision = revision, bytes = source) {
+function page(
+  chunk: Uint8Array,
+  currentRevision = revision,
+  totalSize = source.byteLength,
+  representation = ArtifactRepresentation.SOURCE,
+) {
   return create(GetArtifactResponseSchema, {
     revision: currentRevision,
-    totalSize: BigInt(bytes.byteLength),
-    representationSha256: sha256(bytes),
+    totalSize: BigInt(totalSize),
+    representation,
     chunk,
   })
 }
@@ -46,46 +49,48 @@ afterEach(() => {
 })
 
 describe('readArtifactBody', () => {
-  it('verifies a normalized preview separately from its exact Markdown source', async () => {
+  it('distinguishes a normalized preview from Markdown source of the same length', async () => {
     const source = new TextEncoder().encode('```mermaid\r\n> graph LR\r\n> ```')
-    const preview = new TextEncoder().encode('```mermaid\ngraph LR\n```')
+    const preview = new TextEncoder().encode('```mermaid\ngraph LR\n```\n     ')
+    expect(preview.length).toBe(source.length)
     const metadata = create(ArtifactRevisionSchema, {
       ...revision,
       kind: ArtifactKind.MERMAID,
       sourceSize: BigInt(source.length),
-      sha256: sha256(source),
     })
     const request = vi.spyOn(workerArtifact, 'getArtifact')
-      .mockResolvedValueOnce(page(preview, metadata, preview))
-      .mockResolvedValueOnce(page(source, metadata, source))
+      .mockResolvedValueOnce(page(preview, metadata, preview.length, ArtifactRepresentation.PREVIEW))
+      .mockResolvedValueOnce(page(source, metadata, source.length))
     const signal = new AbortController().signal
     const rendered = await readArtifactBody('worker-1', address, ArtifactRepresentation.PREVIEW, signal)
     const exact = await readArtifactBody('worker-1', address, ArtifactRepresentation.SOURCE, signal)
     expect(Array.from(rendered.bytes)).toEqual(Array.from(preview))
-    expect(rendered.sourceVerified).toBe(false)
+    expect(rendered.representation).toBe(ArtifactRepresentation.PREVIEW)
     expect(Array.from(exact.bytes)).toEqual(Array.from(source))
-    expect(exact.sourceVerified).toBe(true)
+    expect(exact.representation).toBe(ArtifactRepresentation.SOURCE)
     expect(request.mock.calls.map(([, input]) => input?.representation)).toEqual([ArtifactRepresentation.PREVIEW, ArtifactRepresentation.SOURCE])
   })
 
-  it('refuses a binary preview that differs from its saved bytes despite a self-consistent page', async () => {
-    const changed = Uint8Array.of(0, 255, 0, 1)
-    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(page(changed, revision, changed))
+  it('rejects a normalized representation for a binary preview', async () => {
+    vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValue(page(source, revision, source.length, ArtifactRepresentation.PREVIEW))
     await expect(readArtifactBody('worker-1', address, ArtifactRepresentation.PREVIEW, new AbortController().signal))
       .rejects
-      .toThrow('Artifact source did not match its saved digest')
+      .toThrow('invalid artifact range')
   })
 
   it('uses advancing offsets and returns exact bytes for a separate table representation', async () => {
     const table = Uint8Array.of(0x12, 0x20, 0x21, 0x10, 0x40)
+    const metadata = { ...revision, kind: ArtifactKind.CSV }
     const request = vi.spyOn(workerArtifact, 'getArtifact')
-      .mockResolvedValueOnce(page(table.slice(0, 2), revision, table))
-      .mockResolvedValueOnce(page(table.slice(2), revision, table))
+      .mockResolvedValueOnce(page(table.slice(0, 2), metadata, table.length, ArtifactRepresentation.DELIMITED_TABLE))
+      .mockResolvedValueOnce(page(table.slice(2), metadata, table.length, ArtifactRepresentation.DELIMITED_TABLE))
 
     const result = await readArtifactBody('worker-1', address, ArtifactRepresentation.DELIMITED_TABLE, new AbortController().signal)
 
     expect(result.bytes).toEqual(table)
-    expect(result.revision).toEqual(revision)
+    expect(result.revision).toEqual(metadata)
+    expect(result.representation).toBe(ArtifactRepresentation.DELIMITED_TABLE)
     expect(request.mock.calls.map(([, input]) => input?.offset)).toEqual([0n, 2n])
   })
 
@@ -172,11 +177,22 @@ describe('readArtifactBody', () => {
       .toThrow('invalid artifact range')
   })
 
-  it('rejects different bytes with the same declared size and digest', async () => {
-    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValueOnce(page(Uint8Array.of(0, 1, 2, 3)))
+  it('rejects source pages whose total size differs from the revision source size', async () => {
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValueOnce(page(source.slice(0, 2), revision, 2))
 
     await expect(readArtifactBody('worker-1', address, ArtifactRepresentation.SOURCE, new AbortController().signal))
       .rejects
-      .toThrow('did not match its saved digest')
+      .toThrow('invalid artifact range')
+  })
+
+  it('rejects a representation change between pages with stable size and metadata', async () => {
+    const metadata = { ...revision, kind: ArtifactKind.MERMAID }
+    vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(page(source.slice(0, 2), metadata, source.length, ArtifactRepresentation.PREVIEW))
+      .mockResolvedValueOnce(page(source.slice(2), metadata))
+
+    await expect(readArtifactBody('worker-1', address, ArtifactRepresentation.PREVIEW, new AbortController().signal))
+      .rejects
+      .toThrow('Artifact range changed during transfer')
   })
 })

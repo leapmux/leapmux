@@ -98,13 +98,13 @@ test('coalesces concurrent opens and exports the exact CSV and TSV revisions', a
     await expect.poll(readArtifactTabs).toEqual([...tabIds].sort())
     await expect(viewer.getByRole('cell', { name: sample.cell, exact: true })).toBeVisible()
     expect(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy as Markdown' }).click())).toBe(sample.markdown)
+    await exactDownload(viewer, sample.bytes, sample.fence === 'csv'
+      ? /-v1\.csv$/u
+      : /-v1\.tsv$/u)
     await viewer.getByRole('radio', { name: 'Source' }).click()
     const source = viewer.locator('pre')
     await expect(source).toBeVisible()
     expect(await source.textContent()).toBe(sample.bytes)
-    await exactDownload(viewer, sample.bytes, sample.fence === 'csv'
-      ? /-v1\.csv$/u
-      : /-v1\.tsv$/u)
     await agentTabs(page).first().click()
     await trigger.click()
     await expect(viewer).toHaveAttribute('data-artifact-revision', revisionId)

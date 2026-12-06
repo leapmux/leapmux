@@ -2,7 +2,6 @@ package service
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -28,7 +27,6 @@ func TestArtifactReadPagesFullBinaryWithinNegotiatedBudget(t *testing.T) {
 	n, err := prng.Read(source)
 	require.NoError(t, err)
 	require.Equal(t, len(source), n)
-	sum := sha256.Sum256(source)
 
 	var receipt leapmuxv1.ArtifactPublication
 	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
@@ -42,7 +40,6 @@ func TestArtifactReadPagesFullBinaryWithinNegotiatedBudget(t *testing.T) {
 	revision := receipt.GetRevision()
 	require.NotNil(t, revision)
 	require.Equal(t, uint64(len(source)), revision.GetSourceSize())
-	require.Equal(t, sum[:], revision.GetSha256())
 
 	const budget = 64 * 1024
 	sendRead := func(offset uint64) *testResponseWriter {
@@ -71,7 +68,7 @@ func TestArtifactReadPagesFullBinaryWithinNegotiatedBudget(t *testing.T) {
 		var response leapmuxv1.GetArtifactResponse
 		require.NoError(t, proto.Unmarshal(payload, &response))
 		require.Equal(t, uint64(len(source)), response.GetTotalSize())
-		require.Equal(t, sum[:], response.GetRepresentationSha256())
+		require.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, response.GetRepresentation())
 		assertArtifactReadMetadata(t, revision, &response)
 		return &response
 	}
@@ -123,10 +120,8 @@ func TestArtifactReadSavesNormalizedMarkdownAlongsideExactSource(t *testing.T) {
 	require.NotEmpty(t, discovery.Blocks[1].GetDiagnostic())
 	assert.Contains(t, discovery.Blocks[1].GetDiagnostic(), "no Markdown preview representation")
 	stored := readArtifactTestSource(t, dispatcher, owner, revision.GetAddress())
-	snapshotDigest := sha256.Sum256(original)
 	assert.Equal(t, original, stored.GetChunk())
-	assert.Equal(t, snapshotDigest[:], stored.GetRepresentationSha256())
-	assert.Equal(t, snapshotDigest[:], revision.GetSha256())
+	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, stored.GetRepresentation())
 
 	pinned := pinArtifactForTest(t, svc, dispatcher, owner, "markdown-preview-tab", revision.GetAddress())
 	_, err := svc.DB.ExecContext(t.Context(), "DELETE FROM messages WHERE id = ?", row.ID)
@@ -140,11 +135,10 @@ func TestArtifactReadSavesNormalizedMarkdownAlongsideExactSource(t *testing.T) {
 		return &response
 	}
 	view := readPreview(pinned)
-	previewDigest := sha256.Sum256([]byte(preview))
 	assert.Equal(t, preview, string(view.GetChunk()))
 	assert.Equal(t, uint64(len(preview)), view.GetTotalSize())
-	assert.Equal(t, previewDigest[:], view.GetRepresentationSha256())
-	assert.Equal(t, snapshotDigest[:], view.GetRevision().GetSha256())
+	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_PREVIEW, view.GetRepresentation())
+	assert.Equal(t, uint64(len(original)), view.GetRevision().GetSourceSize())
 	assert.Equal(t, original, readArtifactTestSource(t, dispatcher, owner, pinned).GetChunk())
 
 	var published leapmuxv1.ArtifactPublication
@@ -153,7 +147,9 @@ func TestArtifactReadSavesNormalizedMarkdownAlongsideExactSource(t *testing.T) {
 			RequestId: "standalone-source", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CAROUSEL,
 			Title: "Standalone slides", Source: []byte(preview),
 		}, &published)
-	assert.Equal(t, preview, string(readPreview(published.GetRevision().GetAddress()).GetChunk()))
+	fallback := readPreview(published.GetRevision().GetAddress())
+	assert.Equal(t, preview, string(fallback.GetChunk()))
+	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, fallback.GetRepresentation())
 }
 
 func TestArtifactReadPagesNormalizedDelimitedTable(t *testing.T) {
@@ -167,7 +163,7 @@ func TestArtifactReadPagesNormalizedDelimitedTable(t *testing.T) {
 			Title: "Measurements", Source: raw}, &publication)
 	address := publication.GetRevision().GetAddress()
 	const budget = 1024
-	var body, expectedDigest []byte
+	var body []byte
 	var total uint64
 	var pageCount int
 	for {
@@ -187,10 +183,10 @@ func TestArtifactReadPagesNormalizedDelimitedTable(t *testing.T) {
 		require.NoError(t, proto.Unmarshal(encoded, &page))
 		assertArtifactReadMetadata(t, publication.GetRevision(), &page)
 		if pageCount == 0 {
-			total, expectedDigest = page.GetTotalSize(), page.GetRepresentationSha256()
+			total = page.GetTotalSize()
 		}
 		assert.Equal(t, total, page.GetTotalSize())
-		assert.Equal(t, expectedDigest, page.GetRepresentationSha256())
+		assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_DELIMITED_TABLE, page.GetRepresentation())
 		if uint64(len(body)) == total {
 			assert.Empty(t, page.GetChunk())
 			break
@@ -201,8 +197,6 @@ func TestArtifactReadPagesNormalizedDelimitedTable(t *testing.T) {
 		pageCount++
 	}
 	assert.Greater(t, pageCount, 1)
-	digest := sha256.Sum256(body)
-	assert.Equal(t, digest[:], expectedDigest)
 	var table leapmuxv1.ArtifactReportTable
 	require.NoError(t, proto.Unmarshal(body, &table))
 	require.Len(t, table.GetRows(), 80)
@@ -213,6 +207,7 @@ func TestArtifactReadPagesNormalizedDelimitedTable(t *testing.T) {
 	callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure,
 		&leapmuxv1.GetArtifactRequest{Address: address, Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_PREVIEW}, &preview)
 	assert.Equal(t, body, preview.GetChunk())
+	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_DELIMITED_TABLE, preview.GetRepresentation())
 }
 
 func TestArtifactReadKeepsPinnedRangeMetadataWhenTranscriptDisappears(t *testing.T) {
@@ -255,7 +250,7 @@ func TestArtifactReadKeepsPinnedRangeMetadataWhenTranscriptDisappears(t *testing
 	assert.Empty(t, first.GetRevision().GetOriginMessageId())
 	assert.True(t, proto.Equal(first.GetRevision(), second.GetRevision()), "the immutable range metadata must stay stable")
 	assert.Equal(t, first.GetTotalSize(), second.GetTotalSize())
-	assert.Equal(t, first.GetRepresentationSha256(), second.GetRepresentationSha256())
+	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, second.GetRepresentation())
 	assert.Equal(t, raw, string(append(bytes.Clone(first.GetChunk()), second.GetChunk()...)))
 }
 

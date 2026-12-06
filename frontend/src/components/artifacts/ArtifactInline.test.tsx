@@ -1,11 +1,10 @@
 import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPublication'
 import { create } from '@bufbuild/protobuf'
-import { sha256 } from '@noble/hashes/sha2.js'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
-import { ArtifactKind, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactKind, ArtifactRepresentation, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { installControllableResizeObserver, triggerResizeObservers } from '~/test-support/resizeObserverStub'
 import { ArtifactInline } from './ArtifactInline'
 
@@ -66,7 +65,6 @@ describe('ArtifactInline', () => {
         },
       ],
     }))
-    const digest = sha256(content)
     const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       revision: {
         address: {
@@ -79,11 +77,10 @@ describe('ArtifactInline', () => {
         kind: ArtifactKind.REPORT,
         ordinal: 2n,
         sourceSize: BigInt(content.length),
-        sha256: digest,
       },
       chunk: content,
       totalSize: BigInt(content.length),
-      representationSha256: digest,
+      representation: ArtifactRepresentation.SOURCE,
     }))
     const [visible, setVisible] = createSignal(true)
     const rendered = render(() => (

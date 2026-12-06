@@ -1,5 +1,4 @@
 import { create } from '@bufbuild/protobuf'
-import { sha256 } from '@noble/hashes/sha2.js'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +7,7 @@ import { workerArtifact } from '~/api/workerRpc'
 import {
   ArtifactAddressSchema,
   ArtifactKind,
+  ArtifactRepresentation,
   ArtifactRevisionSchema,
   GetArtifactResponseSchema,
   ListArtifactRevisionsResponseSchema,
@@ -52,7 +52,6 @@ describe('ArtifactTabView', () => {
         },
       ],
     }))
-    const digest = sha256(bytes)
     vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       revision: {
         address,
@@ -60,10 +59,9 @@ describe('ArtifactTabView', () => {
         kind: ArtifactKind.REPORT,
         ordinal: 1n,
         sourceSize: BigInt(bytes.length),
-        sha256: digest,
       },
       totalSize: BigInt(bytes.length),
-      representationSha256: digest,
+      representation: ArtifactRepresentation.SOURCE,
       chunk: bytes,
     }))
     render(() => (
@@ -84,7 +82,7 @@ describe('ArtifactTabView', () => {
     expect(screen.getByRole('region', { name: 'Queue summary' })).toBeVisible()
   })
 
-  it('opens structured report data from the verified Source view', async () => {
+  it('opens structured report data from the Source view', async () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'reports', revisionId: 'table' },
       source: {
@@ -116,7 +114,6 @@ describe('ArtifactTabView', () => {
       ],
     })
     const bytes = new TextEncoder().encode(source)
-    const digest = sha256(bytes)
     vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       revision: {
         address,
@@ -124,10 +121,9 @@ describe('ArtifactTabView', () => {
         kind: ArtifactKind.REPORT,
         ordinal: 2n,
         sourceSize: BigInt(bytes.length),
-        sha256: digest,
       },
       totalSize: BigInt(bytes.length),
-      representationSha256: digest,
+      representation: ArtifactRepresentation.SOURCE,
       chunk: bytes,
     }))
     const [view, setView] = createSignal<'preview' | 'source' | 'data'>('source')
@@ -197,7 +193,6 @@ describe('ArtifactTabView', () => {
       },
     })
     const bytes = Uint8Array.of(0, 0xFF)
-    const digest = sha256(bytes)
     const revision = create(ArtifactRevisionSchema, {
       address,
       title: 'Build archive',
@@ -205,7 +200,6 @@ describe('ArtifactTabView', () => {
       mediaType: 'application/octet-stream',
       ordinal: 2n,
       sourceSize: BigInt(bytes.length),
-      sha256: digest,
     })
     const request = vi.spyOn(workerArtifact, 'getArtifact')
       .mockRejectedValueOnce(new Error('Access denied'))
@@ -213,7 +207,7 @@ describe('ArtifactTabView', () => {
         revision,
         chunk: bytes,
         totalSize: BigInt(bytes.length),
-        representationSha256: digest,
+        representation: ArtifactRepresentation.SOURCE,
       }))
     vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
       revisions: [revision],
@@ -261,7 +255,6 @@ describe('ArtifactTabView', () => {
     const [address, setAddress] = createSignal(revisionAddress('first'))
     const [visible, setVisible] = createSignal(true)
     const bytes = new TextEncoder().encode('Intro slide\n<!-- slide -->\nSecond slide')
-    const digest = sha256(bytes)
     vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, request) => create(GetArtifactResponseSchema, {
       revision: {
         address: request?.address,
@@ -271,11 +264,10 @@ describe('ArtifactTabView', () => {
           ? 1n
           : 2n,
         sourceSize: BigInt(bytes.length),
-        sha256: digest,
       },
       chunk: bytes,
       totalSize: BigInt(bytes.length),
-      representationSha256: digest,
+      representation: ArtifactRepresentation.SOURCE,
     }))
     render(() => (
       <ArtifactTabView
@@ -343,7 +335,6 @@ describe('ArtifactTabView', () => {
         },
       ],
     }))
-    const digest = sha256(bytes)
     const revision = create(ArtifactRevisionSchema, {
       address,
       kind: ArtifactKind.CHART,
@@ -351,13 +342,12 @@ describe('ArtifactTabView', () => {
       mediaType: 'application/json',
       ordinal: 1n,
       sourceSize: BigInt(bytes.length),
-      sha256: digest,
     })
     const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       revision,
       chunk: bytes,
       totalSize: BigInt(bytes.length),
-      representationSha256: digest,
+      representation: ArtifactRepresentation.SOURCE,
     }))
     render(() => (
       <ArtifactTabView

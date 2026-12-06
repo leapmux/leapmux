@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"math"
@@ -75,11 +74,11 @@ func sendArtifactError(sender channel.ResponseWriter, err error) {
 
 func artifactMeta(row db.GetArtifactRevisionMetadataRow, source *leapmuxv1.ArtifactSource) *leapmuxv1.ArtifactRevision {
 	return revisionMeta(row.ArtifactRevision, source, row.Kind, row.SchemaVersion,
-		row.MediaType, row.FileName, row.UncompressedSize, row.Sha256, row.ArtifactFamily.DerivedFromRevisionID)
+		row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID)
 }
 
 func revisionMeta(row db.ArtifactRevision, source *leapmuxv1.ArtifactSource, kind leapmuxv1.ArtifactKind,
-	schemaVersion int64, mediaType, fileName string, size int64, digest []byte, derivedFrom string,
+	schemaVersion int64, mediaType, fileName string, size int64, derivedFrom string,
 ) *leapmuxv1.ArtifactRevision {
 	return &leapmuxv1.ArtifactRevision{
 		Address: &leapmuxv1.ArtifactAddress{
@@ -88,7 +87,7 @@ func revisionMeta(row db.ArtifactRevision, source *leapmuxv1.ArtifactSource, kin
 		},
 		Ordinal: uint64(row.Ordinal), Kind: kind, SchemaVersion: uint32(schemaVersion),
 		Title: row.Title, Summary: row.Summary, CreatedAt: timefmt.Format(row.CreatedAt.Time),
-		Sha256: digest, MediaType: mediaType, FileName: fileName, SourceSize: uint64(size),
+		MediaType: mediaType, FileName: fileName, SourceSize: uint64(size),
 		DerivedFromRevisionId: derivedFrom,
 	}
 }
@@ -155,68 +154,61 @@ func (svc *Service) getArtifact(ctx context.Context, caller channel.Caller, req 
 	}
 	snapshot := row.ArtifactSnapshot
 	meta := revisionMeta(row.ArtifactRevision, address.GetSource(), snapshot.Kind, snapshot.SchemaVersion,
-		snapshot.MediaType, snapshot.FileName, snapshot.UncompressedSize, snapshot.Sha256, row.ArtifactFamily.DerivedFromRevisionID)
+		snapshot.MediaType, snapshot.FileName, snapshot.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID)
 	response := &leapmuxv1.GetArtifactResponse{Revision: meta, Origin: origin}
 	return artifactChunk(response, body, req.GetOffset(), req.GetLimit(), svc.payloadBudget(sender))
 }
 
 type artifactReadBody struct {
-	data   []byte
-	digest [sha256.Size]byte
+	data           []byte
+	representation leapmuxv1.ArtifactRepresentation
 }
 
 func artifactRepresentation(row db.ArtifactSnapshot, representation leapmuxv1.ArtifactRepresentation) (artifactReadBody, error) {
-	if len(row.Sha256) != sha256.Size || row.UncompressedSize < 1 || row.UncompressedSize > contracts.MaxArtifactSourceBytes {
+	if row.UncompressedSize < 1 || row.UncompressedSize > contracts.MaxArtifactSourceBytes {
 		return artifactReadBody{}, errors.New("invalid stored snapshot metadata")
 	}
-	sourceDigest := [sha256.Size]byte(row.Sha256)
-	data, err := artifact.DecodeSnapshot(artifact.Snapshot{
-		Source: row.Source, Compression: row.ContentCompression,
-		UncompressedSize: int(row.UncompressedSize), SHA256: sourceDigest,
-	})
-	if err != nil {
-		return artifactReadBody{}, err
-	}
-	source := artifactReadBody{data: data, digest: sourceDigest}
 	delimited := row.Kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV || row.Kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV
 	switch representation {
 	case leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE:
-		return source, nil
 	case leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_PREVIEW:
 		if len(row.MarkdownPreview) > 0 {
-			if len(row.MarkdownPreviewSha256) != sha256.Size || row.MarkdownPreviewSize < 1 || row.MarkdownPreviewSize > contracts.MaxArtifactMarkupBytes {
+			if row.MarkdownPreviewSize < 1 || row.MarkdownPreviewSize > contracts.MaxArtifactMarkupBytes {
 				return artifactReadBody{}, errors.New("invalid stored Markdown preview metadata")
 			}
-			previewDigest := [sha256.Size]byte(row.MarkdownPreviewSha256)
 			preview, err := artifact.DecodeSnapshot(artifact.Snapshot{
 				Source: row.MarkdownPreview, Compression: row.MarkdownPreviewCompression,
-				UncompressedSize: int(row.MarkdownPreviewSize), SHA256: previewDigest,
+				UncompressedSize: int(row.MarkdownPreviewSize),
 			})
-			if err != nil {
-				return artifactReadBody{}, err
-			}
-			return artifactReadBody{data: preview, digest: previewDigest}, nil
+			return artifactReadBody{data: preview, representation: representation}, err
 		}
-		if !delimited {
-			return source, nil
+		representation = leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE
+		if delimited {
+			representation = leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_DELIMITED_TABLE
 		}
-		fallthrough
 	case leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_DELIMITED_TABLE:
 		if !delimited {
 			return artifactReadBody{}, artifactInvalid("this artifact has no delimited table representation")
 		}
+	default:
+		return artifactReadBody{}, artifactInvalid("select a supported artifact representation")
+	}
+	data, err := artifact.DecodeSnapshot(artifact.Snapshot{
+		Source: row.Source, Compression: row.ContentCompression,
+		UncompressedSize: int(row.UncompressedSize),
+	})
+	if err != nil {
+		return artifactReadBody{}, err
+	}
+	if representation == leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_DELIMITED_TABLE {
 		table, err := artifact.ParseDelimitedTable(row.Kind, data)
 		if err != nil {
 			return artifactReadBody{}, err
 		}
-		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(table)
-		if err != nil {
-			return artifactReadBody{}, err
-		}
-		return artifactReadBody{data: encoded, digest: sha256.Sum256(encoded)}, nil
-	default:
-		return artifactReadBody{}, artifactInvalid("select a supported artifact representation")
+		data, err = proto.MarshalOptions{Deterministic: true}.Marshal(table)
+		return artifactReadBody{data: data, representation: representation}, err
 	}
+	return artifactReadBody{data: data, representation: representation}, nil
 }
 
 func artifactChunk(response *leapmuxv1.GetArtifactResponse, body artifactReadBody, offset uint64, limit uint32, budget int64) (*leapmuxv1.GetArtifactResponse, error) {
@@ -224,7 +216,7 @@ func artifactChunk(response *leapmuxv1.GetArtifactResponse, body artifactReadBod
 	if offset > total {
 		return nil, artifactInvalid("artifact read offset exceeds representation length")
 	}
-	response.TotalSize, response.RepresentationSha256 = total, body.digest[:]
+	response.TotalSize, response.Representation = total, body.representation
 	space := budget - int64(proto.Size(response))
 	remaining := total - offset
 	if remaining == 0 && space >= 0 {
@@ -293,7 +285,7 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	var used int64
 	for _, row := range rows[:min(len(rows), int(limit))] {
 		meta := revisionMeta(row.ArtifactRevision, source, row.Kind, row.SchemaVersion,
-			row.MediaType, row.FileName, row.UncompressedSize, row.Sha256, row.DerivedFromRevisionID)
+			row.MediaType, row.FileName, row.UncompressedSize, row.DerivedFromRevisionID)
 		origin := localOrigin
 		if origin == nil {
 			origin, err = findArtifactOrigin(ctx, q, caller.UserID.String(), meta.GetAddress())

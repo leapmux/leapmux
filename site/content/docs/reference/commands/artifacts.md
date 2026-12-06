@@ -74,7 +74,7 @@ leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report
 
 Pass exactly one of `--source-message` and `--source-tab`. A read from an agent tab requires an exact occurrence of the revision in that agent's transcript. Use `--source-tab` to select the exact saved revision when the agent has that occurrence. A direct owner session can use the saved tab to read any version in its artifact family.
 
-The command verifies the full download before writing any bytes. A successful `--output` path replaces that file. Use `--output` - for raw bytes on stdout.
+The command reads every page of the source before writing any bytes. A successful `--output` path replaces that file. Use `--output` - for raw bytes on stdout.
 
 ```text
 leapmux artifact get <artifact> [flags]

@@ -12,7 +12,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
-func TestSnapshotRoundTripAndIntegrity(t *testing.T) {
+func TestSnapshotRoundTrip(t *testing.T) {
 	t.Parallel()
 	random := rand.NewChaCha8([32]byte{})
 	raw := make([]byte, contracts.MaxArtifactSourceBytes)
@@ -34,9 +34,9 @@ func TestSnapshotRoundTripAndIntegrity(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, bytes.Equal(tc.source, decoded))
 
-			snapshot.SHA256[0] ^= 1
+			snapshot.UncompressedSize--
 			decoded, err = DecodeSnapshot(snapshot)
-			require.ErrorContains(t, err, "digest")
+			require.Error(t, err)
 			assert.Nil(t, decoded)
 		})
 	}

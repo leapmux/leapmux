@@ -122,7 +122,7 @@ export function ArtifactTabView(props: {
     setNotice('')
     try {
       const loaded = body()
-      const data = loaded?.sourceVerified
+      const data = loaded?.representation === ArtifactRepresentation.SOURCE
         ? loaded
         : await readArtifactBody(props.workerId, props.address, ArtifactRepresentation.SOURCE, controller.signal)
       controller.signal.throwIfAborted()
@@ -142,7 +142,7 @@ export function ArtifactTabView(props: {
 
   async function copySource() {
     const loaded = body()
-    if (!loaded?.sourceVerified)
+    if (loaded?.representation !== ArtifactRepresentation.SOURCE)
       return
     const copied = await copyTextToClipboard(artifactSourceText(loaded.bytes))
     setNotice(copied ? 'Source copied.' : 'Could not copy the source.')
@@ -326,7 +326,7 @@ export function ArtifactTabView(props: {
             </DropdownMenu>
           </Show>
         </div>
-        <Show when={view() === 'source' && body()?.sourceVerified}>
+        <Show when={view() === 'source' && body()?.representation === ArtifactRepresentation.SOURCE}>
           <div class={artifactToolbar}>
             <button type="button" class="outline" onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}>Copy source</button>
           </div>

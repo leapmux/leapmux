@@ -1,14 +1,11 @@
 package cmd
 
 import (
-	"bytes"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -248,7 +245,7 @@ Use --source-tab to select the exact saved revision when the agent has that
 occurrence. A direct owner session can use the saved tab to read any version
 in its artifact family.
 
-The command verifies the full download before writing any bytes. A successful
+The command reads every page of the source before writing any bytes. A successful
 --output path replaces that file. Use --output - for raw bytes on stdout.`,
 		Examples: []cli.Example{{Command: "leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.json"}},
 		Flags: func(fs *pflag.FlagSet) {
@@ -308,7 +305,6 @@ func runArtifactGet(inv *cli.Invocation) (any, error) {
 
 func readArtifactTransfer(address *leapmuxv1.ArtifactAddress, fetch func(*leapmuxv1.GetArtifactRequest) (*leapmuxv1.GetArtifactResponse, error)) ([]byte, error) {
 	var data []byte
-	var digest []byte
 	var metadata *leapmuxv1.ArtifactRevision
 	for {
 		r, err := fetch(&leapmuxv1.GetArtifactRequest{
@@ -322,22 +318,18 @@ func readArtifactTransfer(address *leapmuxv1.ArtifactAddress, fetch func(*leapmu
 		if total == 0 || total > contracts.MaxArtifactSourceBytes || total < uint64(len(data)) ||
 			len(chunk) == 0 || uint64(len(chunk)) > total-uint64(len(data)) ||
 			!proto.Equal(r.GetRevision().GetAddress(), address) || r.GetRevision().GetSourceSize() != total ||
-			len(r.GetRepresentationSha256()) != sha256.Size || !bytes.Equal(r.GetRepresentationSha256(), r.GetRevision().GetSha256()) {
+			r.GetRepresentation() != leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE {
 			return nil, errors.New("the Worker returned an invalid artifact range")
 		}
 		// The reply carries live navigation origin separately from immutable revision metadata.
 		if metadata == nil {
-			metadata, digest = proto.CloneOf(r.GetRevision()), slices.Clone(r.GetRepresentationSha256())
+			metadata = proto.CloneOf(r.GetRevision())
 			data = make([]byte, 0, int(total))
-		} else if !proto.Equal(metadata, r.GetRevision()) || !bytes.Equal(digest, r.GetRepresentationSha256()) {
+		} else if !proto.Equal(metadata, r.GetRevision()) {
 			return nil, errors.New("the artifact changed during download")
 		}
 		data = append(data, chunk...)
 		if uint64(len(data)) == total {
-			actual := sha256.Sum256(data)
-			if !bytes.Equal(actual[:], digest) {
-				return nil, errors.New("the artifact download checksum did not match")
-			}
 			return data, nil
 		}
 	}

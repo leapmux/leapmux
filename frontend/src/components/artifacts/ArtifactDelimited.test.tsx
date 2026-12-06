@@ -1,11 +1,10 @@
 import { create, toBinary } from '@bufbuild/protobuf'
-import { sha256 } from '@noble/hashes/sha2.js'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { MarkdownSegmentList } from '~/components/chat/MarkdownSegmentList'
-import { ArtifactAddressSchema, ArtifactKind, DiscoveredArtifactRevisionSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation, DiscoveredArtifactRevisionSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { deferred, flush } from '~/test-support/async'
 import { ArtifactDelimited, ArtifactDelimitedTable } from './ArtifactDelimited'
@@ -42,11 +41,10 @@ describe('ArtifactDelimited', () => {
       revision: {
         address,
         kind: ArtifactKind.CSV,
-        sha256: sha256(new TextEncoder().encode('Job,Seconds')),
         sourceSize: 11n,
       },
       totalSize: BigInt(bytes.length),
-      representationSha256: sha256(bytes),
+      representation: ArtifactRepresentation.DELIMITED_TABLE,
       chunk: bytes,
     })
     const pending = deferred<typeof response>()

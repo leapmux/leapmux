@@ -1,7 +1,6 @@
 package db_test
 
 import (
-	"crypto/sha256"
 	"database/sql"
 	"testing"
 	"time"
@@ -16,6 +15,23 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
+func TestArtifactSnapshotsStoreNoCorruptionDigests(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	connection, err := workerdb.Open(":memory:", sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, connection.Close()) })
+	require.NoError(t, workerdb.Migrate(ctx, connection))
+
+	var count int
+	err = connection.QueryRowContext(ctx, `
+		SELECT count(*) FROM pragma_table_info('artifact_snapshots')
+		WHERE name IN ('sha256', 'markdown_preview_sha256')
+	`).Scan(&count)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+}
+
 func TestArtifactStorageCollectsOnlyExpiredUnreferencedFamilies(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -27,7 +43,6 @@ func TestArtifactStorageCollectsOnlyExpiredUnreferencedFamilies(t *testing.T) {
 	expired := sqltime.NewSQLiteTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	cutoff := sqltime.NewSQLiteTime(time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC))
 	body := []byte{0, 255}
-	digest := sha256.Sum256(body)
 	require.NoError(t, q.CreateArtifactSnapshot(ctx, db.CreateArtifactSnapshotParams{
 		ID:                         "shared",
 		Kind:                       leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
@@ -36,7 +51,6 @@ func TestArtifactStorageCollectsOnlyExpiredUnreferencedFamilies(t *testing.T) {
 		Source:                     body,
 		ContentCompression:         leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 		UncompressedSize:           int64(len(body)),
-		Sha256:                     digest[:],
 		MarkdownPreviewCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 	}))
 	for _, family := range []struct {
@@ -146,6 +160,5 @@ func TestArtifactStorageCollectsOnlyExpiredUnreferencedFamilies(t *testing.T) {
 	retained, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: "user", ID: "at-cutoff-v1"})
 	require.NoError(t, err)
 	assert.Equal(t, body, retained.ArtifactSnapshot.Source)
-	assert.Equal(t, digest[:], retained.ArtifactSnapshot.Sha256)
 	sweep(sqltime.NewSQLiteTime(time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)), 1, 1)
 }

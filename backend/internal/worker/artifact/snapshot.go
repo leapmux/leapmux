@@ -2,7 +2,6 @@
 package artifact
 
 import (
-	"crypto/sha256"
 	"fmt"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -10,12 +9,11 @@ import (
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 )
 
-// Snapshot holds the stored representation and original source identity.
+// Snapshot holds the stored bytes and the metadata needed to decode them.
 type Snapshot struct {
 	Source           []byte
 	Compression      leapmuxv1.ContentCompression
 	UncompressedSize int
-	SHA256           [sha256.Size]byte
 }
 
 // EncodeSnapshot stores compressed bytes only when the frame saves space.
@@ -28,11 +26,10 @@ func EncodeSnapshot(source []byte) (Snapshot, error) {
 		Source:           stored,
 		Compression:      compression,
 		UncompressedSize: len(source),
-		SHA256:           sha256.Sum256(source),
 	}, nil
 }
 
-// DecodeSnapshot checks the original source identity before serving any bytes.
+// DecodeSnapshot checks the encoding and declared size before returning the bytes.
 func DecodeSnapshot(snapshot Snapshot) ([]byte, error) {
 	if snapshot.UncompressedSize == 0 || len(snapshot.Source) == 0 || len(snapshot.Source) > contracts.MaxArtifactSourceBytes {
 		return nil, fmt.Errorf("artifact snapshot has an invalid stored or decoded length")
@@ -43,9 +40,6 @@ func DecodeSnapshot(snapshot Snapshot) ([]byte, error) {
 	source, err := msgcodec.DecompressExact(snapshot.Source, snapshot.Compression, snapshot.UncompressedSize, contracts.MaxArtifactSourceBytes)
 	if err != nil {
 		return nil, fmt.Errorf("decode artifact snapshot: %w", err)
-	}
-	if sha256.Sum256(source) != snapshot.SHA256 {
-		return nil, fmt.Errorf("artifact snapshot digest does not match")
 	}
 	return source, nil
 }
