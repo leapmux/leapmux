@@ -51,7 +51,7 @@ export function ArtifactInline(props: {
 
   function measurePreview(element: HTMLDivElement, loaded: ArtifactBody) {
     const workerId = props.context?.workerId
-    const revisionId = loaded.revision.address?.ref?.revisionId
+    const revisionId = loaded.revision.ref?.revisionId
     if (!workerId || !revisionId)
       return
     const observer = createRafResizeObserver(([entry]) => {

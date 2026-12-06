@@ -46,7 +46,7 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 	clock, release := newArtifactCommitClock(t)
 	defer release()
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t, withClock(clock))
-	var initial leapmuxv1.ArtifactPublication
+	var initial leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 		&leapmuxv1.PublishArtifactRequest{RequestId: "base", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
 			Title: "Base", Source: []byte("initial")}, &initial)
@@ -55,7 +55,7 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 
 	prepare := func(id string) (preparedArtifactPublication, *providerTurnAdmission) {
 		t.Helper()
-		request := &leapmuxv1.PublishArtifactRequest{RequestId: id, Base: initial.GetRevision().GetAddress(), Title: id, Source: []byte(id)}
+		request := &leapmuxv1.PublishArtifactRequest{RequestId: id, Base: testArtifactAddress(&initial), Title: id, Source: []byte(id)}
 		digest, err := artifactPublicationDigest(request)
 		require.NoError(t, err)
 		turn := svc.Output.captureArtifactTurn(publisher.SourceTabID)
@@ -69,7 +69,7 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 	require.EqualValues(t, 2, first.envelope.Ordinal)
 	require.EqualValues(t, 2, second.envelope.Ordinal)
 	type outcome struct {
-		receipt   *leapmuxv1.ArtifactPublication
+		receipt   *leapmuxv1.ArtifactRevisionView
 		committed bool
 		err       error
 	}
@@ -103,7 +103,7 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 	svc.Watchers.DrainAgentEvents(publisher.SourceTabID)
 	events := decodeAgentEvents(watch)
 	require.Len(t, events, 1)
-	assert.Equal(t, accepted.receipt.GetRevision().GetOriginMessageId(), events[0].GetAgentMessage().GetId())
+	assert.Equal(t, accepted.receipt.GetOrigin().GetMessageId(), events[0].GetAgentMessage().GetId())
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 2, "messages": 2, "artifact_publication_receipts": 2})
 }
 
@@ -118,10 +118,10 @@ func TestArtifactLinkSerializesConflictingSuccessors(t *testing.T) {
 	first := observeCSV(t, svc, caller, "agent", "candidate-a", "Timing\n1")
 	second := observeCSV(t, svc, caller, "agent", "candidate-b", "Timing\n2")
 	ctx := testutil.DeadlineContext(t)
-	submit := func(candidate *leapmuxv1.ArtifactRevision) <-chan *testResponseWriter {
+	submit := func(candidate *leapmuxv1.ArtifactRevisionView) <-chan *testResponseWriter {
 		t.Helper()
 		req := &leapmuxv1.LinkArtifactRevisionRequest{
-			Base: base.GetAddress(), Candidate: candidate.GetAddress().GetRef(), CandidateMessageId: candidate.GetOriginMessageId(),
+			Base: testArtifactAddress(base), Candidate: candidate.GetRevision().GetRef(), CandidateMessageId: candidate.GetOrigin().GetMessageId(),
 		}
 		encoded, err := proto.Marshal(req)
 		require.NoError(t, err)
@@ -143,10 +143,10 @@ func TestArtifactLinkSerializesConflictingSuccessors(t *testing.T) {
 	accepted := testutil.Receive(t, winner, "the first link response")
 	require.Empty(t, accepted.rejections())
 	require.Len(t, accepted.responses, 1)
-	var linked leapmuxv1.ArtifactRevision
+	var linked leapmuxv1.ArtifactRevisionView
 	require.NoError(t, proto.Unmarshal(accepted.responses[0].GetPayload(), &linked))
-	assert.Equal(t, first.GetOriginMessageId(), linked.GetOriginMessageId())
-	assert.EqualValues(t, 2, linked.GetOrdinal())
+	assert.Equal(t, first.GetOrigin().GetMessageId(), linked.GetOrigin().GetMessageId())
+	assert.EqualValues(t, 2, linked.GetRevision().GetOrdinal())
 
 	refused := testutil.Receive(t, loser, "the refusal of the conflicting link")
 	require.Len(t, refused.errors, 1)
@@ -168,21 +168,21 @@ func TestArtifactLinkSeparatelyRefusesWrongKindAndStaleHead(t *testing.T) {
 			Title: "Diagram", Source: []byte("graph LR; A --> B"),
 		}), &discovery)
 	require.Len(t, discovery.Blocks, 1)
-	diagram := discovery.Blocks[0].GetRevision()
+	diagram := discovery.Blocks[0].GetView()
 	require.NotNil(t, diagram)
-	refuse := func(caller channel.Caller, candidate *leapmuxv1.ArtifactRevision, code codes.Code) {
+	refuse := func(caller channel.Caller, candidate *leapmuxv1.ArtifactRevisionView, code codes.Code) {
 		t.Helper()
 		result := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure,
 			&leapmuxv1.LinkArtifactRevisionRequest{
-				Base: base.GetAddress(), Candidate: candidate.GetAddress().GetRef(), CandidateMessageId: candidate.GetOriginMessageId(),
+				Base: testArtifactAddress(base), Candidate: candidate.GetRevision().GetRef(), CandidateMessageId: candidate.GetOrigin().GetMessageId(),
 			}, nil)
 		require.Len(t, result.errors, 1)
 		assert.EqualValues(t, code, result.errors[0].code)
 	}
 	refuse(caller, diagram, codes.InvalidArgument)
-	var published leapmuxv1.ArtifactPublication
+	var published leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
-		&leapmuxv1.PublishArtifactRequest{RequestId: "revision", Base: base.GetAddress(), Title: "Timing", Source: []byte("Timing\n3")}, &published)
+		&leapmuxv1.PublishArtifactRequest{RequestId: "revision", Base: testArtifactAddress(base), Title: "Timing", Source: []byte("Timing\n3")}, &published)
 	assert.EqualValues(t, 2, published.GetRevision().GetOrdinal())
 	refuse(caller, candidate, codes.Aborted)
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revision_links": 0, "artifact_revisions": 4})

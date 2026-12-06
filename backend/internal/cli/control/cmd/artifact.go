@@ -174,7 +174,7 @@ func publishArtifact(inv *cli.Invocation, base *leapmuxv1.ArtifactAddress) (any,
 	}
 	ctx, cancel := rpcDeadline(inv.Context)
 	defer cancel()
-	var result leapmuxv1.ArtifactPublication
+	var result leapmuxv1.ArtifactRevisionView
 	if err := callInnerRPC(ctx, peer, "", leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
 		Kind: kind, Source: data, RequestId: requestID, Base: base, FileName: fileName,
 		MediaType: stringFlag(inv, "media-type"), Title: stringFlag(inv, "title"), Summary: stringFlag(inv, "summary"),
@@ -182,13 +182,13 @@ func publishArtifact(inv *cli.Invocation, base *leapmuxv1.ArtifactAddress) (any,
 		return nil, err
 	}
 	revision := result.GetRevision()
-	ref := revision.GetAddress().GetRef()
-	if ref.GetArtifactId() == "" || ref.GetRevisionId() == "" || revision.GetOriginMessageId() == "" || revision.GetOrdinal() == 0 {
+	ref, origin := revision.GetRef(), result.GetOrigin()
+	if ref.GetArtifactId() == "" || ref.GetRevisionId() == "" || origin.GetMessageId() == "" || revision.GetOrdinal() == 0 {
 		return nil, errors.New("the Worker returned an incomplete publication receipt")
 	}
 	return artifactCLIReceipt{
 		ArtifactID: ref.ArtifactId, RevisionID: ref.RevisionId, Revision: revision.Ordinal,
-		MessageID: revision.OriginMessageId, Seq: strconv.FormatInt(result.MessageSeq, 10),
+		MessageID: origin.GetMessageId(), Seq: strconv.FormatInt(origin.GetMessageSeq(), 10),
 		Kind: artifactKindToken(revision.Kind), MediaType: revision.MediaType, SourceSize: revision.SourceSize,
 	}, nil
 }
@@ -315,17 +315,19 @@ func readArtifactTransfer(address *leapmuxv1.ArtifactAddress, fetch func(*leapmu
 			return nil, err
 		}
 		total, chunk := r.GetTotalSize(), r.GetChunk()
+		view := r.GetView()
+		revision := view.GetRevision()
 		if total == 0 || total > contracts.MaxArtifactSourceBytes || total < uint64(len(data)) ||
 			len(chunk) == 0 || uint64(len(chunk)) > total-uint64(len(data)) ||
-			!proto.Equal(r.GetRevision().GetAddress(), address) || r.GetRevision().GetSourceSize() != total ||
+			!proto.Equal(revision.GetRef(), address.GetRef()) || !proto.Equal(view.GetSource(), address.GetSource()) ||
+			revision.GetSourceSize() != total ||
 			r.GetRepresentation() != leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE {
 			return nil, errors.New("the Worker returned an invalid artifact range")
 		}
-		// The reply carries live navigation origin separately from immutable revision metadata.
 		if metadata == nil {
-			metadata = proto.CloneOf(r.GetRevision())
+			metadata = proto.CloneOf(revision)
 			data = make([]byte, 0, int(total))
-		} else if !proto.Equal(metadata, r.GetRevision()) {
+		} else if !proto.Equal(metadata, revision) {
 			return nil, errors.New("the artifact changed during download")
 		}
 		data = append(data, chunk...)

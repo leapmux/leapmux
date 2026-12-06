@@ -137,5 +137,5 @@ func TestArtifactDiscoveryOldStartAndCloseCannotTouchReplacementSession(t *testi
 	callArtifactRPC(t, dispatcher, replacement, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure,
 		&leapmuxv1.DiscoverArtifactsRequest{Input: &leapmuxv1.DiscoverArtifactsRequest_StagedTransferId{StagedTransferId: renewed.GetTransferId()}}, &result)
 	require.Len(t, result.GetBlocks(), 1)
-	require.NotNil(t, result.GetBlocks()[0].GetRevision())
+	require.NotNil(t, result.GetBlocks()[0].GetView())
 }

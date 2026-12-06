@@ -24,11 +24,11 @@ import (
 )
 
 func TestArtifactCLIPublishPreservesFilesAndStdin(t *testing.T) {
-	worker := &rpcDispatcher{answer: &leapmuxv1.ArtifactPublication{
-		MessageSeq: 13,
+	worker := &rpcDispatcher{answer: &leapmuxv1.ArtifactRevisionView{
+		Origin: &leapmuxv1.ArtifactOrigin{MessageId: "m1", MessageSeq: 13},
 		Revision: &leapmuxv1.ArtifactRevision{
-			Address: &leapmuxv1.ArtifactAddress{Ref: &leapmuxv1.ArtifactRef{ArtifactId: "a1", RevisionId: "r1"}},
-			Ordinal: 1, OriginMessageId: "m1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV,
+			Ref:     &leapmuxv1.ArtifactRef{ArtifactId: "a1", RevisionId: "r1"},
+			Ordinal: 1, Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV,
 			MediaType: "text/csv", SourceSize: 11,
 		},
 	}}
@@ -107,7 +107,7 @@ func TestArtifactCLIGetUsesTheExactSourceTab(t *testing.T) {
 		calls, callers = append(calls, request), append(callers, caller)
 		mu.Unlock()
 		writeProtoResponse(writer, &leapmuxv1.GetArtifactResponse{
-			Revision:  &leapmuxv1.ArtifactRevision{Address: request.Address, SourceSize: uint64(len(body))},
+			View:      artifactReadView(request.Address, len(body)),
 			TotalSize: uint64(len(body)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, Chunk: body,
 		})
 	}))
@@ -149,7 +149,7 @@ func TestArtifactCLIGetRejectsAPreviewPageDuringSourceTransfer(t *testing.T) {
 				representation = leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_PREVIEW
 			}
 			return &leapmuxv1.GetArtifactResponse{
-				Revision:  &leapmuxv1.ArtifactRevision{Address: address, SourceSize: uint64(len(body))},
+				View:      artifactReadView(address, len(body)),
 				TotalSize: uint64(len(body)), Representation: representation, Chunk: source,
 			}, nil
 		})
@@ -173,36 +173,60 @@ func TestArtifactCLIGetKeepsMetadataChecksWhenTheNavigationOriginDisappears(t *t
 		Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_TabId{TabId: "saved-tab"}},
 	}
 	for _, test := range []struct {
-		name        string
-		changeTitle bool
+		name      string
+		change    func(*leapmuxv1.ArtifactRevisionView)
+		wantError string
 	}{
-		{name: "same metadata"},
-		{name: "different title", changeTitle: true},
+		{name: "same revision and source"},
+		{
+			name:      "different title",
+			change:    func(view *leapmuxv1.ArtifactRevisionView) { view.Revision.Title = "Changed measurement" },
+			wantError: "artifact changed during download",
+		},
+		{
+			name: "different source association",
+			change: func(view *leapmuxv1.ArtifactRevisionView) {
+				view.Source = &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_TabId{TabId: "other-tab"}}
+			},
+			wantError: "invalid artifact range",
+		},
+		{
+			name: "different revision",
+			change: func(view *leapmuxv1.ArtifactRevisionView) {
+				view.Revision.Ref = &leapmuxv1.ArtifactRef{ArtifactId: "artifact", RevisionId: "other-revision"}
+			},
+			wantError: "invalid artifact range",
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data, err := readArtifactTransfer(address, func(req *leapmuxv1.GetArtifactRequest) (*leapmuxv1.GetArtifactResponse, error) {
-				revision := &leapmuxv1.ArtifactRevision{
-					Address: address, SourceSize: uint64(len(body)), Title: "Measurement",
-				}
-				reply := &leapmuxv1.GetArtifactResponse{
-					Revision: revision, TotalSize: uint64(len(body)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
-					Chunk: body[req.Offset : req.Offset+2],
-				}
+				view := artifactReadView(address, len(body))
+				view.Revision.Title = "Measurement"
 				if req.Offset == 0 {
-					reply.Origin = &leapmuxv1.ArtifactOrigin{AgentId: "agent", MessageId: "message", MessageSeq: 1}
-				} else if test.changeTitle {
-					revision.Title = "Changed measurement"
+					view.Origin = &leapmuxv1.ArtifactOrigin{AgentId: "agent", MessageId: "message", MessageSeq: 1}
+				} else if test.change != nil {
+					test.change(view)
 				}
-				return reply, nil
+				return &leapmuxv1.GetArtifactResponse{
+					View: view, TotalSize: uint64(len(body)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
+					Chunk: body[req.Offset : req.Offset+2],
+				}, nil
 			})
-			if test.changeTitle {
-				require.ErrorContains(t, err, "artifact changed during download")
+			if test.wantError != "" {
+				require.ErrorContains(t, err, test.wantError)
 				assert.Nil(t, data)
 			} else {
 				require.NoError(t, err)
 				assert.Equal(t, body, data)
 			}
 		})
+	}
+}
+
+func artifactReadView(address *leapmuxv1.ArtifactAddress, size int) *leapmuxv1.ArtifactRevisionView {
+	return &leapmuxv1.ArtifactRevisionView{
+		Revision: &leapmuxv1.ArtifactRevision{Ref: address.GetRef(), SourceSize: uint64(size)},
+		Source:   address.GetSource(),
 	}
 }
 
@@ -260,7 +284,7 @@ func TestArtifactCLIGetUsesOneReplyWhenTheSourceFits(t *testing.T) {
 		requests++
 		end := min(req.Offset+uint64(req.Limit), uint64(len(body)))
 		return &leapmuxv1.GetArtifactResponse{
-			Revision:  &leapmuxv1.ArtifactRevision{Address: address, SourceSize: uint64(len(body))},
+			View:      artifactReadView(address, len(body)),
 			TotalSize: uint64(len(body)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, Chunk: body[req.Offset:end],
 		}, nil
 	})
@@ -276,7 +300,7 @@ func TestArtifactCLIGetReplacesAFileOnlyAfterReadingTheSource(t *testing.T) {
 		Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_MessageId{MessageId: "m1"}},
 	}
 	answer := &leapmuxv1.GetArtifactResponse{
-		Revision:  &leapmuxv1.ArtifactRevision{Address: address, SourceSize: uint64(len(good))},
+		View:      artifactReadView(address, len(good)),
 		TotalSize: uint64(len(good)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_PREVIEW, Chunk: good,
 	}
 	worker := &rpcDispatcher{answer: answer}

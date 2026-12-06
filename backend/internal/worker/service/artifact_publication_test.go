@@ -72,17 +72,17 @@ func TestArtifactPublicationCommitsOneMessageAndReturnsExactRetry(t *testing.T) 
 		RequestId: "results-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, Title: "Raw results", Source: source,
 		FileName: "results.bin",
 	}
-	var receipt leapmuxv1.ArtifactPublication
+	var receipt leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &receipt)
 	assert.Equal(t, uint64(1), receipt.GetRevision().GetOrdinal())
-	assert.Equal(t, caller.SourceTabID, receipt.GetRevision().GetOriginAgentId())
-	origin := receipt.GetRevision().GetOriginMessageId()
+	assert.Equal(t, caller.SourceTabID, receipt.GetOrigin().GetAgentId())
+	origin := receipt.GetOrigin().GetMessageId()
 	message, err := svc.Queries.GetMessageByAgentAndID(t.Context(), db.GetMessageByAgentAndIDParams{AgentID: caller.SourceTabID, ID: origin})
 	require.NoError(t, err)
 	content, err := msgcodec.Decompress(message.Content, message.ContentCompression)
 	require.NoError(t, err)
 	assert.Contains(t, string(content), `"artifactPublication":`)
-	assert.Equal(t, receipt.GetMessageSeq(), message.Seq)
+	assert.Equal(t, receipt.GetOrigin().GetMessageSeq(), message.Seq)
 	var liveMessages int
 	viewer.mu.Lock()
 	for _, stream := range viewer.streams {
@@ -95,7 +95,7 @@ func TestArtifactPublicationCommitsOneMessageAndReturnsExactRetry(t *testing.T) 
 	assert.Equal(t, 1, liveMessages)
 
 	sink.SetTurnState(agent.TurnState{}, 2)
-	var retry leapmuxv1.ArtifactPublication
+	var retry leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &retry)
 	assert.True(t, proto.Equal(&receipt, &retry))
 	var count int
@@ -111,7 +111,7 @@ func TestArtifactPublicationCommitsOneMessageAndReturnsExactRetry(t *testing.T) 
 
 	var fetched leapmuxv1.GetArtifactResponse
 	callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, &leapmuxv1.GetArtifactRequest{
-		Address:        receipt.GetRevision().GetAddress(),
+		Address:        testArtifactAddress(&receipt),
 		Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
 	}, &fetched)
 	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, fetched.GetRepresentation())
@@ -166,7 +166,7 @@ func TestArtifactPublicationRevisionInheritsItsBaseKind(t *testing.T) {
 		RequestId: "initial", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, Title: "Build times", Source: []byte("seconds\n01"),
 	}, nil)
 	require.NoError(t, err)
-	base := first.GetRevision().GetAddress()
+	base := testArtifactAddress(first)
 	request := &leapmuxv1.PublishArtifactRequest{
 		RequestId: "revision", Base: base, Title: "Build times", Source: []byte("seconds\n02"),
 	}
@@ -174,8 +174,8 @@ func TestArtifactPublicationRevisionInheritsItsBaseKind(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, second.GetRevision().GetKind())
 	assert.EqualValues(t, 2, second.GetRevision().GetOrdinal())
-	assert.Equal(t, base.GetRef().GetArtifactId(), second.GetRevision().GetAddress().GetRef().GetArtifactId())
-	assert.NotEqual(t, base.GetRef().GetRevisionId(), second.GetRevision().GetAddress().GetRef().GetRevisionId())
+	assert.Equal(t, base.GetRef().GetArtifactId(), second.GetRevision().GetRef().GetArtifactId())
+	assert.NotEqual(t, base.GetRef().GetRevisionId(), second.GetRevision().GetRef().GetRevisionId())
 }
 
 func TestArtifactPublicationRevisesAnOwnOccurrenceThroughItsSavedTab(t *testing.T) {
@@ -183,28 +183,28 @@ func TestArtifactPublicationRevisesAnOwnOccurrenceThroughItsSavedTab(t *testing.
 	svc, dispatcher, caller, _ := artifactPublicationFixture(t)
 	reader := artifactTestCaller(t, svc)
 	procedure := leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
-	var initial leapmuxv1.ArtifactPublication
+	var initial leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
 		RequestId: "initial", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV,
 		Title: "Build times", Source: []byte("seconds\n01"),
 	}, &initial)
-	base := pinArtifactForTest(t, svc, dispatcher, reader, "own-viewer", initial.GetRevision().GetAddress())
+	base := pinArtifactForTest(t, svc, dispatcher, reader, "own-viewer", testArtifactAddress(&initial))
 
 	seedArtifactAgent(t, svc, "other-agent")
 	other := observeCSV(t, svc, reader, "other-agent", "other-table", "seconds\n05")
-	otherTab := pinArtifactForTest(t, svc, dispatcher, reader, "other-viewer", other.GetAddress())
+	otherTab := pinArtifactForTest(t, svc, dispatcher, reader, "other-viewer", testArtifactAddress(other))
 	refused := callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
 		RequestId: "refused", Base: otherTab, Title: "Other timings", Source: []byte("seconds\n06"),
 	}, nil)
 	require.Len(t, refused.errors, 1)
 	assert.EqualValues(t, codes.PermissionDenied, refused.errors[0].code)
 
-	var revised leapmuxv1.ArtifactPublication
+	var revised leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
 		RequestId: "update", Base: base, Title: "Build times", Source: []byte("seconds\n02"),
 	}, &revised)
 	assert.EqualValues(t, 2, revised.GetRevision().GetOrdinal())
-	assert.Equal(t, base.GetRef().GetArtifactId(), revised.GetRevision().GetAddress().GetRef().GetArtifactId())
+	assert.Equal(t, base.GetRef().GetArtifactId(), revised.GetRevision().GetRef().GetArtifactId())
 	assert.Equal(t, []byte("seconds\n01"), readArtifactTestSource(t, dispatcher, caller, base).GetChunk())
 }
 
@@ -281,12 +281,12 @@ func TestArtifactPublicationRollsBackEachWriteBoundary(t *testing.T) {
 
 			_, err = svc.DB.ExecContext(t.Context(), "DROP TRIGGER refuse_artifact_write")
 			require.NoError(t, err)
-			var success leapmuxv1.ArtifactPublication
+			var success leapmuxv1.ArtifactRevisionView
 			callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &success)
-			assert.EqualValues(t, 1, success.GetMessageSeq())
+			assert.EqualValues(t, 1, success.GetOrigin().GetMessageSeq())
 			events := decodeAgentEvents(watch)
 			require.Len(t, events, 1)
-			assert.Equal(t, success.GetRevision().GetOriginMessageId(), events[0].GetAgentMessage().GetId())
+			assert.Equal(t, success.GetOrigin().GetMessageId(), events[0].GetAgentMessage().GetId())
 			for _, written := range tables {
 				counts[written] = 1
 			}
@@ -321,9 +321,9 @@ func TestArtifactPublicationRejectsNonAgentOriginsThroughRPC(t *testing.T) {
 		})
 	}
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 0, "messages": 0})
-	var result leapmuxv1.ArtifactPublication
+	var result leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, procedure, request, &result)
-	assert.Equal(t, publisher.SourceTabID, result.GetRevision().GetOriginAgentId())
+	assert.Equal(t, publisher.SourceTabID, result.GetOrigin().GetAgentId())
 }
 
 func TestArtifactPublicationRetiredByStopAndRemintCannotCommit(t *testing.T) {
@@ -367,9 +367,9 @@ func TestArtifactPublicationRetiredByStopAndRemintCannotCommit(t *testing.T) {
 	assert.False(t, committed)
 	assert.Nil(t, result)
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 0, "artifact_publication_receipts": 0})
-	var success leapmuxv1.ArtifactPublication
+	var success leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, replacement, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &success)
-	assert.Equal(t, agentID, success.GetRevision().GetOriginAgentId())
+	assert.Equal(t, agentID, success.GetOrigin().GetAgentId())
 }
 
 func TestArtifactPublicationCommitBeforeArchiveRemainsReadable(t *testing.T) {
@@ -377,13 +377,13 @@ func TestArtifactPublicationCommitBeforeArchiveRemainsReadable(t *testing.T) {
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
 	request := &leapmuxv1.PublishArtifactRequest{RequestId: "before-archive", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 		Title: "Report", Source: []byte("<p>Report</p>")}
-	var before leapmuxv1.ArtifactPublication
+	var before leapmuxv1.ArtifactRevisionView
 	procedure := leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
 	callArtifactRPC(t, dispatcher, publisher, procedure, request, &before)
 	row := seedArtifactMessage(t, svc, publisher.SourceTabID, "finished-before-archive")
 	_, err := svc.Queries.SetAgentWorkspaceArchived(t.Context(), db.SetAgentWorkspaceArchivedParams{ID: row.AgentID, WorkspaceArchived: true})
 	require.NoError(t, err)
-	var retry leapmuxv1.ArtifactPublication
+	var retry leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, procedure, request, &retry)
 	assert.True(t, proto.Equal(&before, &retry))
 	request.RequestId = "after-archive"
@@ -391,12 +391,12 @@ func TestArtifactPublicationCommitBeforeArchiveRemainsReadable(t *testing.T) {
 	require.Len(t, refusal.errors, 1)
 	assert.EqualValues(t, codes.FailedPrecondition, refusal.errors[0].code)
 	owner := artifactTestCaller(t, svc)
-	got := readArtifactTestSource(t, dispatcher, owner, before.GetRevision().GetAddress())
+	got := readArtifactTestSource(t, dispatcher, owner, testArtifactAddress(&before))
 	assert.Equal(t, request.GetSource(), got.GetChunk())
 	var discovered leapmuxv1.DiscoverArtifactsResponse
 	callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure,
 		discoverArtifactRequest(row, testDiscoveryCSV("md:v1:0:0:20", "Name\nA")), &discovered)
 	require.Len(t, discovered.GetBlocks(), 1)
-	require.NotNil(t, discovered.GetBlocks()[0].GetRevision())
+	require.NotNil(t, discovered.GetBlocks()[0].GetView())
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 2, "artifact_publication_receipts": 1, "messages": 2})
 }

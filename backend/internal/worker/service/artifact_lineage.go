@@ -15,7 +15,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
-func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Caller, req *leapmuxv1.LinkArtifactRevisionRequest, _ channel.ResponseWriter) (*leapmuxv1.ArtifactRevision, error) {
+func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Caller, req *leapmuxv1.LinkArtifactRevisionRequest, _ channel.ResponseWriter) (*leapmuxv1.ArtifactRevisionView, error) {
 	if !canWriteArtifactViewer(caller) {
 		return nil, errArtifactAccess
 	}
@@ -73,9 +73,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	if !replayed {
 		svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, row.ArtifactFamily.ID)
 	}
-	meta := artifactMeta(row, artifactMessageSource(occurrence.ID))
-	meta.OriginAgentId, meta.OriginMessageId, meta.OriginMessageSeq = occurrence.AgentID, occurrence.ID, occurrence.Seq
-	return meta, nil
+	return artifactMessageView(row, occurrence.AgentID, occurrence.ID, occurrence.Seq), nil
 }
 
 func loadLinkCandidateOccurrence(ctx context.Context, q *db.Queries, owner string, req *leapmuxv1.LinkArtifactRevisionRequest) (db.GetArtifactRevisionMetadataRow, db.GetArtifactMessageAccessRow, error) {

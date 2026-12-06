@@ -71,7 +71,7 @@ func artifactKindToken(kind leapmuxv1.ArtifactKind) string {
 	return strings.ToLower(strings.TrimPrefix(kind.String(), "ARTIFACT_KIND_"))
 }
 
-func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, _ channel.ResponseWriter) (*leapmuxv1.ArtifactPublication, error) {
+func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, _ channel.ResponseWriter) (*leapmuxv1.ArtifactRevisionView, error) {
 	if svc.artifactLaunch(caller).agentID == "" || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
 		return nil, errArtifactAccess
 	}
@@ -84,7 +84,7 @@ func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.
 	if err != nil {
 		return nil, err
 	}
-	var receipt *leapmuxv1.ArtifactPublication
+	var receipt *leapmuxv1.ArtifactRevisionView
 	err = func() error {
 		svc.agentCleanups.mu.Lock()
 		defer svc.agentCleanups.mu.Unlock()
@@ -108,7 +108,7 @@ func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.
 	}
 	result, committed, err := svc.commitArtifactPublication(ctx, caller, turn, prepared)
 	if committed {
-		svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, result.GetRevision().GetAddress().GetRef().GetArtifactId())
+		svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, result.GetRevision().GetRef().GetArtifactId())
 		svc.Watchers.DrainAgentEvents(caller.SourceTabID)
 	}
 	return result, err
@@ -222,12 +222,12 @@ func openArtifactAgent(ctx context.Context, q *db.Queries, agentID string) (db.A
 // commitArtifactPublication prevents a turn change and IPC retirement from
 // slipping between admission and commit. Event delivery starts after commit,
 // with the root mutation lease still holding transcript order.
-func (svc *Service) commitArtifactPublication(ctx context.Context, caller channel.Caller, turn *providerTurnAdmission, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactPublication, bool, error) {
+func (svc *Service) commitArtifactPublication(ctx context.Context, caller channel.Caller, turn *providerTurnAdmission, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactRevisionView, bool, error) {
 	mutation := svc.Output.transcriptMutationMutex(caller.SourceTabID)
 	mutation.RLock()
 	defer mutation.RUnlock()
 	var committed bool
-	result, err := func() (*leapmuxv1.ArtifactPublication, error) {
+	result, err := func() (*leapmuxv1.ArtifactRevisionView, error) {
 		turn.activity.mu.Lock()
 		defer turn.activity.mu.Unlock()
 		svc.agentCleanups.mu.Lock()
@@ -263,12 +263,12 @@ func (svc *Service) commitArtifactPublication(ctx context.Context, caller channe
 		return result, nil
 	}()
 	if committed {
-		svc.Output.publishMessageWrite(prepared.write, result.MessageSeq)
+		svc.Output.publishMessageWrite(prepared.write, result.GetOrigin().GetMessageSeq())
 	}
 	return result, committed, err
 }
 
-func (svc *Service) persistArtifactPublication(ctx context.Context, q *db.Queries, caller channel.Caller, launch artifactLaunch, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactPublication, error) {
+func (svc *Service) persistArtifactPublication(ctx context.Context, q *db.Queries, caller channel.Caller, launch artifactLaunch, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactRevisionView, error) {
 	envelope := prepared.envelope
 	now := sqltime.NewSQLiteTime(svc.Clock.Now())
 	derivedFrom := ""
@@ -333,12 +333,10 @@ func (svc *Service) persistArtifactPublication(ctx context.Context, q *db.Querie
 	if err != nil {
 		return nil, err
 	}
-	meta := artifactMeta(row, artifactMessageSource(messageID))
-	meta.OriginAgentId, meta.OriginMessageId, meta.OriginMessageSeq = caller.SourceTabID, messageID, seq
-	return &leapmuxv1.ArtifactPublication{Revision: meta, MessageSeq: seq}, nil
+	return artifactMessageView(row, caller.SourceTabID, messageID, seq), nil
 }
 
-func loadArtifactPublication(ctx context.Context, q *db.Queries, caller channel.Caller, requestID string, digest []byte) (*leapmuxv1.ArtifactPublication, error) {
+func loadArtifactPublication(ctx context.Context, q *db.Queries, caller channel.Caller, requestID string, digest []byte) (*leapmuxv1.ArtifactRevisionView, error) {
 	receipt, err := q.GetArtifactPublicationReceipt(ctx, db.GetArtifactPublicationReceiptParams{
 		AgentID: caller.SourceTabID, RequestID: requestID,
 	})
@@ -359,7 +357,5 @@ func loadArtifactPublication(ctx context.Context, q *db.Queries, caller channel.
 	if err != nil {
 		return nil, err
 	}
-	meta := artifactMeta(row, artifactMessageSource(message.ID))
-	meta.OriginAgentId, meta.OriginMessageId, meta.OriginMessageSeq = message.AgentID, message.ID, message.Seq
-	return &leapmuxv1.ArtifactPublication{Revision: meta, MessageSeq: message.Seq}, nil
+	return artifactMessageView(row, message.AgentID, message.ID, message.Seq), nil
 }

@@ -1,4 +1,4 @@
-import { render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { deferred, flush } from '~/test-support/async'
@@ -26,6 +26,26 @@ const empty = { revisions: [], nextBeforeOrdinal: 0n }
 beforeEach(() => listArtifactRevisions.mockReset())
 
 describe('ArtifactVersionMenu', () => {
+  it('opens a revision with the returned access source when it has no transcript origin', async () => {
+    const ref = { artifactId: 'family', revisionId: 'newer' }
+    listArtifactRevisions.mockResolvedValue({
+      revisions: [
+        {
+          revision: { ref, ordinal: 2n, title: 'Newer report' },
+          source: address.source,
+        },
+      ],
+      nextBeforeOrdinal: 0n,
+    })
+    const open = vi.fn()
+    render(() => <ArtifactVersionMenu workerId="worker" address={address} current={1n} visible open={open} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'View revision 2' }))
+    expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      ref: expect.objectContaining(ref),
+      source: address.source,
+    }))
+  })
+
   it('coalesces a readiness signal and the same family changes during a request', async () => {
     const first = deferred<typeof empty>()
     listArtifactRevisions.mockResolvedValue(empty).mockReturnValueOnce(first.promise)

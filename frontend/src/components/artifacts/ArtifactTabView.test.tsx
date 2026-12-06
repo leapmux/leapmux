@@ -53,12 +53,15 @@ describe('ArtifactTabView', () => {
       ],
     }))
     vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
-      revision: {
-        address,
-        title: 'Queue report',
-        kind: ArtifactKind.REPORT,
-        ordinal: 1n,
-        sourceSize: BigInt(bytes.length),
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Queue report',
+          kind: ArtifactKind.REPORT,
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: address.source,
       },
       totalSize: BigInt(bytes.length),
       representation: ArtifactRepresentation.SOURCE,
@@ -115,12 +118,15 @@ describe('ArtifactTabView', () => {
     })
     const bytes = new TextEncoder().encode(source)
     vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
-      revision: {
-        address,
-        title: 'Worker queue',
-        kind: ArtifactKind.REPORT,
-        ordinal: 2n,
-        sourceSize: BigInt(bytes.length),
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Worker queue',
+          kind: ArtifactKind.REPORT,
+          ordinal: 2n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: address.source,
       },
       totalSize: BigInt(bytes.length),
       representation: ArtifactRepresentation.SOURCE,
@@ -185,6 +191,67 @@ describe('ArtifactTabView', () => {
     })
   })
 
+  it.each([
+    {
+      label: 'uses the surviving message',
+      origin: { agentId: 'fork', messageId: 'copy', messageSeq: 3n },
+    },
+    { label: 'hides navigation when the last message disappears', origin: undefined },
+  ])('$label after a pinned read finishes', async ({ origin }) => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'archive', revisionId: 'original' },
+      source: {
+        reference: { case: 'tabId', value: 'saved-tab' },
+      },
+    })
+    const revision = {
+      ref: address.ref,
+      title: 'Build archive',
+      kind: ArtifactKind.BINARY,
+      ordinal: 1n,
+      sourceSize: 2n,
+    }
+    vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+        view: {
+          revision,
+          source: address.source,
+          origin: { agentId: 'agent', messageId: 'original-message', messageSeq: 1n },
+        },
+        totalSize: 2n,
+        representation: ArtifactRepresentation.SOURCE,
+        chunk: Uint8Array.of(0),
+      }))
+      .mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+        view: { revision, source: address.source, origin },
+        totalSize: 2n,
+        representation: ArtifactRepresentation.SOURCE,
+        chunk: Uint8Array.of(255),
+      }))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema))
+    const backToMessage = vi.fn().mockResolvedValue(true)
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        onRevision={vi.fn()}
+        backToMessage={backToMessage}
+      />
+    ))
+
+    expect(await screen.findByRole('heading', { name: 'Build archive' })).toBeVisible()
+    if (origin) {
+      fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
+      expect(backToMessage).toHaveBeenCalledExactlyOnceWith('worker', 'fork', 3n, 'copy', expect.any(AbortSignal))
+    }
+    else {
+      expect(screen.queryByRole('button', { name: 'Back to message' })).toBeNull()
+      expect(backToMessage).not.toHaveBeenCalled()
+    }
+  })
+
   it('recovers from a refused read and keeps the exact saved revision across focus changes', async () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'archive', revisionId: 'original' },
@@ -194,7 +261,7 @@ describe('ArtifactTabView', () => {
     })
     const bytes = Uint8Array.of(0, 0xFF)
     const revision = create(ArtifactRevisionSchema, {
-      address,
+      ref: address.ref,
       title: 'Build archive',
       kind: ArtifactKind.BINARY,
       mediaType: 'application/octet-stream',
@@ -204,13 +271,15 @@ describe('ArtifactTabView', () => {
     const request = vi.spyOn(workerArtifact, 'getArtifact')
       .mockRejectedValueOnce(new Error('Access denied'))
       .mockResolvedValue(create(GetArtifactResponseSchema, {
-        revision,
+        view: { revision, source: address.source },
         chunk: bytes,
         totalSize: BigInt(bytes.length),
         representation: ArtifactRepresentation.SOURCE,
       }))
     vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
-      revisions: [revision],
+      revisions: [
+        { revision, source: address.source },
+      ],
     }))
     const [visible, setVisible] = createSignal(false)
     render(() => (
@@ -256,14 +325,17 @@ describe('ArtifactTabView', () => {
     const [visible, setVisible] = createSignal(true)
     const bytes = new TextEncoder().encode('Intro slide\n<!-- slide -->\nSecond slide')
     vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, request) => create(GetArtifactResponseSchema, {
-      revision: {
-        address: request?.address,
-        title: 'Build slides',
-        kind: ArtifactKind.CAROUSEL,
-        ordinal: request?.address?.ref?.revisionId === 'first'
-          ? 1n
-          : 2n,
-        sourceSize: BigInt(bytes.length),
+      view: {
+        revision: {
+          ref: request?.address?.ref,
+          title: 'Build slides',
+          kind: ArtifactKind.CAROUSEL,
+          ordinal: request?.address?.ref?.revisionId === 'first'
+            ? 1n
+            : 2n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: request?.address?.source,
       },
       chunk: bytes,
       totalSize: BigInt(bytes.length),
@@ -336,7 +408,7 @@ describe('ArtifactTabView', () => {
       ],
     }))
     const revision = create(ArtifactRevisionSchema, {
-      address,
+      ref: address.ref,
       kind: ArtifactKind.CHART,
       title: 'Bubble plot',
       mediaType: 'application/json',
@@ -344,7 +416,7 @@ describe('ArtifactTabView', () => {
       sourceSize: BigInt(bytes.length),
     })
     const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
-      revision,
+      view: { revision, source: address.source },
       chunk: bytes,
       totalSize: BigInt(bytes.length),
       representation: ArtifactRepresentation.SOURCE,

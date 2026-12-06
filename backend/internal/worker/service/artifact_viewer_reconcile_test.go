@@ -14,7 +14,7 @@ func TestArtifactViewerPinRequiresActualKindAndCurrentProof(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
 	owner := artifactTestCaller(t, svc)
-	var publication leapmuxv1.ArtifactPublication
+	var publication leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 		&leapmuxv1.PublishArtifactRequest{
 			RequestId: "publish-for-viewer", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
@@ -32,7 +32,7 @@ func TestArtifactViewerPinRequiresActualKindAndCurrentProof(t *testing.T) {
 				},
 			},
 			Payload: &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Artifact{
-				Artifact: publication.GetRevision().GetAddress(),
+				Artifact: testArtifactAddress(&publication),
 			}},
 		}, &created)
 	require.Equal(t, "artifact-viewer", created.GetPublication().GetTab().GetTabId())
@@ -42,7 +42,7 @@ func TestArtifactViewerPinRequiresActualKindAndCurrentProof(t *testing.T) {
 	require.Empty(t, payload.GetWorkingDir())
 	address := payload.GetArtifact()
 	require.Equal(t, "artifact-viewer", address.GetSource().GetTabId())
-	require.Equal(t, publication.GetRevision().GetAddress().GetRef().GetRevisionId(), address.GetRef().GetRevisionId())
+	require.Equal(t, publication.GetRevision().GetRef().GetRevisionId(), address.GetRef().GetRevisionId())
 
 	req := &leapmuxv1.GetArtifactRequest{Address: address, Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE}
 	refused := callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
@@ -73,7 +73,7 @@ func TestArtifactViewerPinRequiresActualKindAndCurrentProof(t *testing.T) {
 	// The periodic cleaner owns bytes. Removing the viewer does not collect
 	// the revision, and the original message remains an authorized source.
 	remaining, err := svc.getArtifact(t.Context(), owner, &leapmuxv1.GetArtifactRequest{
-		Address: publication.GetRevision().GetAddress(), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
+		Address: testArtifactAddress(&publication), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
 	}, nil)
 	require.NoError(t, err)
 	require.Equal(t, []byte{0, 255}, remaining.GetChunk())

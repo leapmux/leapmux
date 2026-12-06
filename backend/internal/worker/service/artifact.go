@@ -72,19 +72,20 @@ func sendArtifactError(sender channel.ResponseWriter, err error) {
 	}
 }
 
-func artifactMeta(row db.GetArtifactRevisionMetadataRow, source *leapmuxv1.ArtifactSource) *leapmuxv1.ArtifactRevision {
-	return revisionMeta(row.ArtifactRevision, source, row.Kind, row.SchemaVersion,
-		row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID)
+func artifactMessageView(row db.GetArtifactRevisionMetadataRow, agentID, messageID string, seq int64) *leapmuxv1.ArtifactRevisionView {
+	return &leapmuxv1.ArtifactRevisionView{
+		Revision: revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
+			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID),
+		Source: artifactMessageSource(messageID),
+		Origin: &leapmuxv1.ArtifactOrigin{AgentId: agentID, MessageId: messageID, MessageSeq: seq},
+	}
 }
 
-func revisionMeta(row db.ArtifactRevision, source *leapmuxv1.ArtifactSource, kind leapmuxv1.ArtifactKind,
+func revisionMeta(row db.ArtifactRevision, kind leapmuxv1.ArtifactKind,
 	schemaVersion int64, mediaType, fileName string, size int64, derivedFrom string,
 ) *leapmuxv1.ArtifactRevision {
 	return &leapmuxv1.ArtifactRevision{
-		Address: &leapmuxv1.ArtifactAddress{
-			Ref:    &leapmuxv1.ArtifactRef{ArtifactId: row.ArtifactID, RevisionId: row.ID},
-			Source: source,
-		},
+		Ref:     &leapmuxv1.ArtifactRef{ArtifactId: row.ArtifactID, RevisionId: row.ID},
 		Ordinal: uint64(row.Ordinal), Kind: kind, SchemaVersion: uint32(schemaVersion),
 		Title: row.Title, Summary: row.Summary, CreatedAt: timefmt.Format(row.CreatedAt.Time),
 		MediaType: mediaType, FileName: fileName, SourceSize: uint64(size),
@@ -92,13 +93,13 @@ func revisionMeta(row db.ArtifactRevision, source *leapmuxv1.ArtifactSource, kin
 	}
 }
 
-func findArtifactOrigin(ctx context.Context, q *db.Queries, owner string, address *leapmuxv1.ArtifactAddress) (*leapmuxv1.ArtifactOrigin, error) {
-	preferredMessageID := address.GetSource().GetMessageId()
+func findArtifactOrigin(ctx context.Context, q *db.Queries, owner string, ref *leapmuxv1.ArtifactRef, source *leapmuxv1.ArtifactSource) (*leapmuxv1.ArtifactOrigin, error) {
+	preferredMessageID := source.GetMessageId()
 	if preferredMessageID != "" {
 		row, err := q.GetArtifactMessageAccess(ctx, db.GetArtifactMessageAccessParams{
-			OwnerUserID: owner, ArtifactID: address.GetRef().GetArtifactId(),
+			OwnerUserID: owner, ArtifactID: ref.GetArtifactId(),
 			MessageID:  preferredMessageID,
-			RevisionID: address.GetRef().GetRevisionId(),
+			RevisionID: ref.GetRevisionId(),
 		})
 		if err == nil {
 			return &leapmuxv1.ArtifactOrigin{AgentId: row.AgentID, MessageId: row.ID, MessageSeq: row.Seq}, nil
@@ -108,7 +109,7 @@ func findArtifactOrigin(ctx context.Context, q *db.Queries, owner string, addres
 		}
 	}
 	row, err := q.FindArtifactRevisionOrigin(ctx, db.FindArtifactRevisionOriginParams{
-		OwnerUserID: owner, RevisionID: address.GetRef().GetRevisionId(),
+		OwnerUserID: owner, RevisionID: ref.GetRevisionId(),
 	})
 	if err == nil {
 		return &leapmuxv1.ArtifactOrigin{AgentId: row.AgentID, MessageId: row.ID, MessageSeq: row.Seq}, nil
@@ -137,7 +138,7 @@ func (svc *Service) getArtifact(ctx context.Context, caller channel.Caller, req 
 		return nil, err
 	}
 	if origin == nil {
-		origin, err = findArtifactOrigin(ctx, q, caller.UserID.String(), address)
+		origin, err = findArtifactOrigin(ctx, q, caller.UserID.String(), address.GetRef(), address.GetSource())
 		if err != nil {
 			return nil, err
 		}
@@ -153,9 +154,11 @@ func (svc *Service) getArtifact(ctx context.Context, caller channel.Caller, req 
 		return nil, err
 	}
 	snapshot := row.ArtifactSnapshot
-	meta := revisionMeta(row.ArtifactRevision, address.GetSource(), snapshot.Kind, snapshot.SchemaVersion,
+	meta := revisionMeta(row.ArtifactRevision, snapshot.Kind, snapshot.SchemaVersion,
 		snapshot.MediaType, snapshot.FileName, snapshot.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID)
-	response := &leapmuxv1.GetArtifactResponse{Revision: meta, Origin: origin}
+	response := &leapmuxv1.GetArtifactResponse{
+		View: &leapmuxv1.ArtifactRevisionView{Revision: meta, Source: address.GetSource(), Origin: origin},
+	}
 	return artifactChunk(response, body, req.GetOffset(), req.GetLimit(), svc.payloadBudget(sender))
 }
 
@@ -284,28 +287,28 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	const cursorOverhead = 1 + 10
 	var used int64
 	for _, row := range rows[:min(len(rows), int(limit))] {
-		meta := revisionMeta(row.ArtifactRevision, source, row.Kind, row.SchemaVersion,
+		meta := revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
 			row.MediaType, row.FileName, row.UncompressedSize, row.DerivedFromRevisionID)
 		origin := localOrigin
 		if origin == nil {
-			origin, err = findArtifactOrigin(ctx, q, caller.UserID.String(), meta.GetAddress())
+			origin, err = findArtifactOrigin(ctx, q, caller.UserID.String(), meta.GetRef(), source)
 			if err != nil {
 				return nil, err
 			}
 		}
-		meta.OriginAgentId, meta.OriginMessageId, meta.OriginMessageSeq = origin.GetAgentId(), origin.GetMessageId(), origin.GetMessageSeq()
-		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(meta)))
+		view := &leapmuxv1.ArtifactRevisionView{Revision: meta, Source: source, Origin: origin}
+		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(view)))
 		if used+size+cursorOverhead > budget {
 			break
 		}
-		response.Revisions = append(response.Revisions, meta)
+		response.Revisions = append(response.Revisions, view)
 		used += size
 	}
 	if len(response.Revisions) < len(rows) {
 		if len(response.Revisions) == 0 {
 			return nil, &artifactRequestError{code: codes.ResourceExhausted, message: "channel has insufficient space for artifact history"}
 		}
-		response.NextBeforeOrdinal = response.Revisions[len(response.Revisions)-1].GetOrdinal()
+		response.NextBeforeOrdinal = response.Revisions[len(response.Revisions)-1].GetRevision().GetOrdinal()
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

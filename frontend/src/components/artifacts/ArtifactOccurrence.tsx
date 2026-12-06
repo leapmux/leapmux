@@ -1,8 +1,9 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactInlineContext } from './artifactInlineContext'
 import type { MarkdownArtifactCandidate } from '~/lib/markdownSegments'
-import { Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import { ArtifactActions } from './ArtifactActions'
+import { artifactViewAddress } from './artifactData'
 import { ArtifactDelimited } from './ArtifactDelimited'
 import { markdownArtifactLocator } from './artifactDiscovery'
 
@@ -27,12 +28,14 @@ export function ArtifactOccurrence(props: {
       ? undefined
       : props.context?.lookup(key)
   }
-  const revision = () => {
+  const view = () => {
     const selected = result()?.result
-    return selected?.case === 'revision'
+    return selected?.case === 'view'
       ? selected.value
       : undefined
   }
+  const revision = () => view()?.revision
+  const address = createMemo(() => artifactViewAddress(view()))
   const diagnostic = () => {
     const selected = result()?.result
     return selected?.case === 'diagnostic'
@@ -43,8 +46,8 @@ export function ArtifactOccurrence(props: {
   const promotion = () => {
     const context = props.context
     const observed = revision()
-    const ref = observed?.address?.ref
-    if (!context || context.workspaceArchived || !observed || !ref || observed.originMessageId !== context.messageId)
+    const ref = observed?.ref
+    if (!context || context.workspaceArchived || !observed || !ref || view()?.origin?.messageId !== context.messageId)
       return undefined
     return {
       workerId: context.workerId,
@@ -62,13 +65,13 @@ export function ArtifactOccurrence(props: {
   return (
     <div
       style={{ display: 'contents' }}
-      data-artifact-revision={revision()?.address?.ref?.revisionId}
+      data-artifact-revision={revision()?.ref?.revisionId}
       data-artifact-title={revision()?.title}
       data-artifact-ordinal={revision()?.ordinal.toString()}
     >
       <Show when={!props.measure && table()} fallback={props.children}>
         <ArtifactDelimited
-          address={revision()?.address}
+          address={address()}
           workerId={props.context?.workerId ?? ''}
           visible={props.context?.visible() === true}
           displayHeld={props.displayHeld}
@@ -76,9 +79,9 @@ export function ArtifactOccurrence(props: {
         />
       </Show>
       <Show when={!props.measure && diagnostic()}>{reason => <p role="status">{reason()}</p>}</Show>
-      <Show when={!props.measure && locator() !== undefined && (revision()?.address !== undefined || props.context?.failed())}>
+      <Show when={!props.measure && locator() !== undefined && (address() !== undefined || props.context?.failed())}>
         <ArtifactActions
-          address={revision()?.address}
+          address={address()}
           open={props.context?.open}
           promotion={promotion()}
           onRetry={props.context?.failed()

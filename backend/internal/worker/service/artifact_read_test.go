@@ -28,7 +28,7 @@ func TestArtifactReadPagesFullBinaryWithinNegotiatedBudget(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, len(source), n)
 
-	var receipt leapmuxv1.ArtifactPublication
+	var receipt leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 		&leapmuxv1.PublishArtifactRequest{
 			RequestId: "largest-binary",
@@ -45,7 +45,7 @@ func TestArtifactReadPagesFullBinaryWithinNegotiatedBudget(t *testing.T) {
 	sendRead := func(offset uint64) *testResponseWriter {
 		t.Helper()
 		request := &leapmuxv1.GetArtifactRequest{
-			Address:        revision.GetAddress(),
+			Address:        testArtifactAddress(&receipt),
 			Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
 			Offset:         offset,
 			Limit:          contracts.MaxArtifactSourceBytes,
@@ -69,7 +69,7 @@ func TestArtifactReadPagesFullBinaryWithinNegotiatedBudget(t *testing.T) {
 		require.NoError(t, proto.Unmarshal(payload, &response))
 		require.Equal(t, uint64(len(source)), response.GetTotalSize())
 		require.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, response.GetRepresentation())
-		assertArtifactReadMetadata(t, revision, &response)
+		assert.True(t, proto.Equal(&receipt, response.GetView()))
 		return &response
 	}
 
@@ -110,20 +110,20 @@ func TestArtifactReadSavesNormalizedMarkdownAlongsideExactSource(t *testing.T) {
 	callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure,
 		discoverArtifactRequest(row, block, invalid), &discovery)
 	require.Len(t, discovery.Blocks, 2)
-	revision := discovery.Blocks[0].GetRevision()
+	revision := discovery.Blocks[0].GetView()
 	require.NotNil(t, revision)
 	var storedPreviewSize int
 	require.NoError(t, svc.DB.QueryRowContext(t.Context(), `SELECT length(CAST(markdown_preview AS BLOB))
 		FROM artifact_snapshots JOIN artifact_revisions ON artifact_snapshots.id = artifact_revisions.snapshot_id
-		WHERE artifact_revisions.id = ?`, revision.GetAddress().GetRef().GetRevisionId()).Scan(&storedPreviewSize))
+		WHERE artifact_revisions.id = ?`, revision.GetRevision().GetRef().GetRevisionId()).Scan(&storedPreviewSize))
 	assert.Less(t, storedPreviewSize, len(preview))
 	require.NotEmpty(t, discovery.Blocks[1].GetDiagnostic())
 	assert.Contains(t, discovery.Blocks[1].GetDiagnostic(), "no Markdown preview representation")
-	stored := readArtifactTestSource(t, dispatcher, owner, revision.GetAddress())
+	stored := readArtifactTestSource(t, dispatcher, owner, testArtifactAddress(revision))
 	assert.Equal(t, original, stored.GetChunk())
 	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, stored.GetRepresentation())
 
-	pinned := pinArtifactForTest(t, svc, dispatcher, owner, "markdown-preview-tab", revision.GetAddress())
+	pinned := pinArtifactForTest(t, svc, dispatcher, owner, "markdown-preview-tab", testArtifactAddress(revision))
 	_, err := svc.DB.ExecContext(t.Context(), "DELETE FROM messages WHERE id = ?", row.ID)
 	require.NoError(t, err)
 	readPreview := func(address *leapmuxv1.ArtifactAddress) *leapmuxv1.GetArtifactResponse {
@@ -138,16 +138,16 @@ func TestArtifactReadSavesNormalizedMarkdownAlongsideExactSource(t *testing.T) {
 	assert.Equal(t, preview, string(view.GetChunk()))
 	assert.Equal(t, uint64(len(preview)), view.GetTotalSize())
 	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_PREVIEW, view.GetRepresentation())
-	assert.Equal(t, uint64(len(original)), view.GetRevision().GetSourceSize())
+	assert.Equal(t, uint64(len(original)), view.GetView().GetRevision().GetSourceSize())
 	assert.Equal(t, original, readArtifactTestSource(t, dispatcher, owner, pinned).GetChunk())
 
-	var published leapmuxv1.ArtifactPublication
+	var published leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 		&leapmuxv1.PublishArtifactRequest{
 			RequestId: "standalone-source", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CAROUSEL,
 			Title: "Standalone slides", Source: []byte(preview),
 		}, &published)
-	fallback := readPreview(published.GetRevision().GetAddress())
+	fallback := readPreview(testArtifactAddress(&published))
 	assert.Equal(t, preview, string(fallback.GetChunk()))
 	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, fallback.GetRepresentation())
 }
@@ -157,11 +157,11 @@ func TestArtifactReadPagesNormalizedDelimitedTable(t *testing.T) {
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
 	owner := artifactTestCaller(t, svc)
 	raw := []byte("\xef\xbb\xbfName,Value\r\n" + strings.Repeat("build,0002\r\n", 80))
-	var publication leapmuxv1.ArtifactPublication
+	var publication leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 		&leapmuxv1.PublishArtifactRequest{RequestId: "delimited", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV,
 			Title: "Measurements", Source: raw}, &publication)
-	address := publication.GetRevision().GetAddress()
+	address := testArtifactAddress(&publication)
 	const budget = 1024
 	var body []byte
 	var total uint64
@@ -181,7 +181,7 @@ func TestArtifactReadPagesNormalizedDelimitedTable(t *testing.T) {
 		require.LessOrEqual(t, len(encoded), budget)
 		var page leapmuxv1.GetArtifactResponse
 		require.NoError(t, proto.Unmarshal(encoded, &page))
-		assertArtifactReadMetadata(t, publication.GetRevision(), &page)
+		assert.True(t, proto.Equal(&publication, page.GetView()))
 		if pageCount == 0 {
 			total = page.GetTotalSize()
 		}
@@ -217,7 +217,7 @@ func TestArtifactReadKeepsPinnedRangeMetadataWhenTranscriptDisappears(t *testing
 	seedArtifactAgent(t, svc, "observer")
 	raw := "Time\n05"
 	saved := observeCSV(t, svc, owner, "observer", "originating-message", raw)
-	pinned := pinArtifactForTest(t, svc, dispatcher, owner, "pinned-measurement", saved.GetAddress())
+	pinned := pinArtifactForTest(t, svc, dispatcher, owner, "pinned-measurement", testArtifactAddress(saved))
 
 	readPage := func(address *leapmuxv1.ArtifactAddress, offset uint64, reply proto.Message) *testResponseWriter {
 		t.Helper()
@@ -229,37 +229,31 @@ func TestArtifactReadKeepsPinnedRangeMetadataWhenTranscriptDisappears(t *testing
 	}
 	first := new(leapmuxv1.GetArtifactResponse)
 	readPage(pinned, 0, first)
-	assert.True(t, proto.Equal(pinned, first.GetRevision().GetAddress()))
-	require.Equal(t, "observer", first.GetOrigin().GetAgentId())
-	require.Equal(t, "originating-message", first.GetOrigin().GetMessageId())
-	assert.Equal(t, saved.GetOriginMessageSeq(), first.GetOrigin().GetMessageSeq())
+	assert.True(t, proto.Equal(pinned, testArtifactAddress(first.GetView())))
+	require.Equal(t, "observer", first.GetView().GetOrigin().GetAgentId())
+	require.Equal(t, "originating-message", first.GetView().GetOrigin().GetMessageId())
+	assert.Equal(t, saved.GetOrigin().GetMessageSeq(), first.GetView().GetOrigin().GetMessageSeq())
 	require.Len(t, first.GetChunk(), 4)
 	originalRange := new(leapmuxv1.GetArtifactResponse)
-	readPage(saved.GetAddress(), 0, originalRange)
+	readPage(testArtifactAddress(saved), 0, originalRange)
 	require.Equal(t, first.GetChunk(), originalRange.GetChunk())
 
-	_, err := svc.DB.ExecContext(t.Context(), "DELETE FROM messages WHERE id = ?", saved.GetOriginMessageId())
+	_, err := svc.DB.ExecContext(t.Context(), "DELETE FROM messages WHERE id = ?", saved.GetOrigin().GetMessageId())
 	require.NoError(t, err)
-	refused := readPage(saved.GetAddress(), 4, nil)
+	refused := readPage(testArtifactAddress(saved), 4, nil)
 	require.Len(t, refused.errors, 1)
 	assert.EqualValues(t, codes.PermissionDenied, refused.errors[0].code)
 
 	second := new(leapmuxv1.GetArtifactResponse)
 	readPage(pinned, 4, second)
-	assert.Nil(t, second.GetOrigin())
-	assert.Empty(t, first.GetRevision().GetOriginMessageId())
-	assert.True(t, proto.Equal(first.GetRevision(), second.GetRevision()), "the immutable range metadata must stay stable")
+	assert.Nil(t, second.GetView().GetOrigin())
+	assert.True(t, proto.Equal(pinned, testArtifactAddress(second.GetView())))
+	assert.True(t, proto.Equal(first.GetView().GetRevision(), second.GetView().GetRevision()), "the immutable range metadata must stay stable")
 	assert.Equal(t, first.GetTotalSize(), second.GetTotalSize())
 	assert.Equal(t, leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, second.GetRepresentation())
 	assert.Equal(t, raw, string(append(bytes.Clone(first.GetChunk()), second.GetChunk()...)))
 }
 
-func assertArtifactReadMetadata(t *testing.T, publication *leapmuxv1.ArtifactRevision, response *leapmuxv1.GetArtifactResponse) {
-	t.Helper()
-	expected := proto.CloneOf(publication)
-	expected.OriginAgentId, expected.OriginMessageId, expected.OriginMessageSeq = "", "", 0
-	assert.True(t, proto.Equal(expected, response.GetRevision()))
-	assert.Equal(t, publication.GetOriginAgentId(), response.GetOrigin().GetAgentId())
-	assert.Equal(t, publication.GetOriginMessageId(), response.GetOrigin().GetMessageId())
-	assert.Equal(t, publication.GetOriginMessageSeq(), response.GetOrigin().GetMessageSeq())
+func testArtifactAddress(view *leapmuxv1.ArtifactRevisionView) *leapmuxv1.ArtifactAddress {
+	return &leapmuxv1.ArtifactAddress{Ref: view.GetRevision().GetRef(), Source: view.GetSource()}
 }

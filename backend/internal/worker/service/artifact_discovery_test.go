@@ -71,23 +71,23 @@ func TestArtifactDiscoveryKeepsIndependentOccurrencesAndClones(t *testing.T) {
 	res, err := svc.discoverArtifacts(t.Context(), caller, request, nil)
 	require.NoError(t, err)
 	require.Len(t, res.GetBlocks(), 3)
-	a, b := res.Blocks[0].GetRevision(), res.Blocks[1].GetRevision()
+	a, b := res.Blocks[0].GetView(), res.Blocks[1].GetView()
 	require.NotNil(t, a)
 	require.NotNil(t, b)
-	assert.Equal(t, clone.ID, a.GetOriginMessageId())
-	assert.NotEqual(t, a.GetAddress().GetRef().GetRevisionId(), b.GetAddress().GetRef().GetRevisionId())
+	assert.Equal(t, clone.ID, a.GetOrigin().GetMessageId())
+	assert.NotEqual(t, a.GetRevision().GetRef().GetRevisionId(), b.GetRevision().GetRef().GetRevisionId())
 	assert.Contains(t, res.Blocks[2].GetDiagnostic(), "record 2")
 
 	batch.MessageId, batch.MessageSha256 = message.ID, storedArtifactFingerprint(message)
 	same, err := svc.discoverArtifacts(t.Context(), caller, request, nil)
 	require.NoError(t, err)
-	assert.True(t, proto.Equal(a.GetAddress().GetRef(), same.Blocks[0].GetRevision().GetAddress().GetRef()))
+	assert.True(t, proto.Equal(a.GetRevision().GetRef(), same.Blocks[0].GetView().GetRevision().GetRef()))
 	batch.MessageSha256 = bytes.Repeat([]byte{42}, 32)
 	_, err = svc.discoverArtifacts(t.Context(), caller, request, nil)
 	require.ErrorIs(t, err, errArtifactAccess)
 
 	body, err := svc.getArtifact(t.Context(), caller, &leapmuxv1.GetArtifactRequest{
-		Address: a.GetAddress(), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_DELIMITED_TABLE,
+		Address: testArtifactAddress(a), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_DELIMITED_TABLE,
 	}, nil)
 	require.NoError(t, err)
 	var table leapmuxv1.ArtifactReportTable
@@ -150,7 +150,7 @@ func TestArtifactDiscoveryTransferUsesExactSessionLifetime(t *testing.T) {
 	}}, nil)
 	require.NoError(t, err)
 	require.Len(t, result.GetBlocks(), 1)
-	require.NotNil(t, result.Blocks[0].GetRevision())
+	require.NotNil(t, result.Blocks[0].GetView())
 }
 
 func TestArtifactDiscoveryKeepsValidSiblingWhenDiagnosticExceedsReplyBudget(t *testing.T) {
@@ -175,10 +175,10 @@ func TestArtifactDiscoveryKeepsValidSiblingWhenDiagnosticExceedsReplyBudget(t *t
 	assert.LessOrEqual(t, proto.Size(result), writer.budget)
 	assert.Contains(t, result.Blocks[0].GetDiagnostic(), "invalid chart")
 	assert.True(t, utf8.ValidString(result.Blocks[0].GetDiagnostic()))
-	saved := result.Blocks[1].GetRevision()
+	saved := result.Blocks[1].GetView()
 	require.NotNil(t, saved)
 	body, err := svc.getArtifact(t.Context(), caller, &leapmuxv1.GetArtifactRequest{
-		Address: saved.GetAddress(), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
+		Address: testArtifactAddress(saved), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
 	}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []byte("Name,Time\na,2"), body.GetChunk())
@@ -202,10 +202,10 @@ func TestArtifactDiscoveryKeepsStagedSiblingWhenLocatorExceedsReplyBudget(t *tes
 	assert.Empty(t, response.Blocks[0].GetBlockLocator())
 	assert.Equal(t, "unsupported artifact block locator", response.Blocks[0].GetDiagnostic())
 	assert.Equal(t, validLocator, response.Blocks[1].GetBlockLocator())
-	revision := response.Blocks[1].GetRevision()
+	revision := response.Blocks[1].GetView()
 	require.NotNil(t, revision)
 	body, err := svc.getArtifact(t.Context(), caller, &leapmuxv1.GetArtifactRequest{
-		Address: revision.GetAddress(), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
+		Address: testArtifactAddress(revision), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
 	}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, valid.GetSource(), body.GetChunk())
@@ -360,7 +360,7 @@ func TestArtifactDiscoveryChecksFreshEligibilityAndRollsBackSiblingWrites(t *tes
 	callArtifactRPC(t, dispatcher, caller, procedure, req, &retry)
 	require.Len(t, retry.Blocks, 2)
 	for _, block := range retry.Blocks {
-		require.NotNil(t, block.GetRevision())
+		require.NotNil(t, block.GetView())
 	}
 	assertArtifactTableCounts(t, svc, map[string]int{
 		"artifact_families": 2, "artifact_revisions": 2, "artifact_snapshots": 2,
@@ -426,19 +426,19 @@ func TestArtifactDiscoveryArchivesCorrectedRowAndKeepsExactOldRead(t *testing.T)
 	caller := artifactTestCaller(t, svc)
 	seedArtifactAgent(t, svc, "agent")
 	row := seedArtifactMessage(t, svc, "agent", "message")
-	discover := func(row db.Message, value string) *leapmuxv1.ArtifactRevision {
+	discover := func(row db.Message, value string) *leapmuxv1.ArtifactRevisionView {
 		t.Helper()
 		var result leapmuxv1.DiscoverArtifactsResponse
 		callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure,
 			discoverArtifactRequest(row, testDiscoveryCSV("md:v1:0:0:20", value)), &result)
 		require.Len(t, result.Blocks, 1)
-		revision := result.Blocks[0].GetRevision()
+		revision := result.Blocks[0].GetView()
 		require.NotNil(t, revision)
 		return revision
 	}
 	oldClone := cloneArtifactTestMessage(t, svc, row, "old-clone")
 	old := discover(row, "timing\n1")
-	pinned := pinArtifactForTest(t, svc, dispatcher, caller, "old-artifact-tab", old.Address)
+	pinned := pinArtifactForTest(t, svc, dispatcher, caller, "old-artifact-tab", testArtifactAddress(old))
 	// Replace the bytes with a complete provider row, preserving its identity.
 	newContent, compression := msgcodec.Compress([]byte(`{"content":"corrected assistant output"}`))
 	_, err := svc.DB.ExecContext(t.Context(), "UPDATE messages SET content = ?, content_compression = ? WHERE id = ?", newContent, compression, row.ID)
@@ -448,28 +448,28 @@ func TestArtifactDiscoveryArchivesCorrectedRowAndKeepsExactOldRead(t *testing.T)
 	correctedClone := cloneArtifactTestMessage(t, svc, corrected, "corrected-clone")
 	base := observeCSV(t, svc, caller, "agent", "base", "timing\n0")
 	refused := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure,
-		&leapmuxv1.LinkArtifactRevisionRequest{Base: base.Address, Candidate: old.Address.Ref, CandidateMessageId: row.ID}, nil)
+		&leapmuxv1.LinkArtifactRevisionRequest{Base: testArtifactAddress(base), Candidate: old.GetRevision().GetRef(), CandidateMessageId: row.ID}, nil)
 	require.Len(t, refused.errors, 1)
 	assert.EqualValues(t, codes.PermissionDenied, refused.errors[0].code)
 
 	_, err = svc.Queries.SetAgentWorkspaceArchived(t.Context(), db.SetAgentWorkspaceArchivedParams{ID: "agent", WorkspaceArchived: true})
 	require.NoError(t, err)
 	current := discover(corrected, "timing\n2")
-	assert.NotEqual(t, old.Address.Ref.ArtifactId, current.Address.Ref.ArtifactId)
+	assert.NotEqual(t, old.GetRevision().GetRef().ArtifactId, current.GetRevision().GetRef().ArtifactId)
 	assert.True(t, proto.Equal(current, discover(corrected, "timing\n2")))
-	oldCloneAddress := &leapmuxv1.ArtifactAddress{Ref: old.GetAddress().GetRef(), Source: artifactMessageSource(oldClone.ID)}
-	correctedCloneAddress := &leapmuxv1.ArtifactAddress{Ref: current.GetAddress().GetRef(), Source: artifactMessageSource(correctedClone.ID)}
+	oldCloneAddress := &leapmuxv1.ArtifactAddress{Ref: old.GetRevision().GetRef(), Source: artifactMessageSource(oldClone.ID)}
+	correctedCloneAddress := &leapmuxv1.ArtifactAddress{Ref: current.GetRevision().GetRef(), Source: artifactMessageSource(correctedClone.ID)}
 	for _, tc := range []struct {
 		address *leapmuxv1.ArtifactAddress
 		text    string
 	}{
-		{pinned, "timing\n1"}, {old.Address, "timing\n1"}, {oldCloneAddress, "timing\n1"},
-		{current.Address, "timing\n2"}, {correctedCloneAddress, "timing\n2"},
+		{pinned, "timing\n1"}, {testArtifactAddress(old), "timing\n1"}, {oldCloneAddress, "timing\n1"},
+		{testArtifactAddress(current), "timing\n2"}, {correctedCloneAddress, "timing\n2"},
 	} {
 		got := readArtifactTestSource(t, dispatcher, caller, tc.address)
 		assert.Equal(t, tc.text, string(got.GetChunk()))
 	}
-	wrongOccurrence := &leapmuxv1.ArtifactAddress{Ref: current.GetAddress().GetRef(), Source: artifactMessageSource(oldClone.ID)}
+	wrongOccurrence := &leapmuxv1.ArtifactAddress{Ref: current.GetRevision().GetRef(), Source: artifactMessageSource(oldClone.ID)}
 	refused = callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure,
 		&leapmuxv1.GetArtifactRequest{Address: wrongOccurrence, Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE}, nil)
 	require.Len(t, refused.errors, 1)
@@ -589,7 +589,7 @@ func TestArtifactDiscoveryStageCancelExpiryDigestAndReplay(t *testing.T) {
 		var result leapmuxv1.DiscoverArtifactsResponse
 		commit(id, &result)
 		require.Len(t, result.GetBlocks(), 1)
-		require.NotNil(t, result.GetBlocks()[0].GetRevision())
+		require.NotNil(t, result.GetBlocks()[0].GetView())
 		if before == nil {
 			before = &result
 		} else {

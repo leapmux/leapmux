@@ -1,5 +1,5 @@
 import type { ArtifactRevisionCandidate } from './artifactDiscovery'
-import type { ArtifactAddress, ArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactRevision, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
@@ -33,13 +33,13 @@ export function ArtifactRevisionPicker(props: {
   workerId: string
   workspaceId: string
   close: () => void
-  saved: (revision: ArtifactRevision) => void
+  saved: (view: ArtifactRevisionView) => void
 }) {
   const [search, setSearch] = createSignal('')
   const [selectedId, setSelectedId] = createSignal<string>()
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal('')
-  const [head, setHead] = createSignal<ArtifactRevision>()
+  const [head, setHead] = createSignal<ArtifactRevisionView>()
   const [loadingBase, setLoadingBase] = createSignal(false)
   const queue = () => workspaceArtifactDiscovery(props.workspaceId)
   const choices = createMemo(() => {
@@ -78,7 +78,7 @@ export function ArtifactRevisionPicker(props: {
     if (props.target.kind === 'base')
       return props.target.address
     const choice = selection()
-    const ref = head()?.address?.ref
+    const ref = head()?.revision?.ref
     if (choice && ref?.revisionId && ref.artifactId === choice.ref.artifactId)
       return addressForCandidate(choice, ref)
     return undefined
@@ -90,12 +90,13 @@ export function ArtifactRevisionPicker(props: {
         ? 'Choose a candidate'
         : 'Choose a base revision'
     }
-    const latest = head()
-    if (!latest || latest.address?.ref?.revisionId === choice.ref.revisionId)
+    const latest = head()?.revision
+    if (!latest || latest.ref?.revisionId === choice.ref.revisionId)
       return label(choice)
     const title = `${latest.title} v${latest.ordinal}`
-    return latest.originMessageSeq > 0n
-      ? `${title} · message ${latest.originMessageSeq}`
+    const seq = head()?.origin?.messageSeq ?? 0n
+    return seq > 0n
+      ? `${title} · message ${seq}`
       : title
   }
   const controller = new AbortController()
@@ -125,7 +126,8 @@ export function ArtifactRevisionPicker(props: {
       if (request.signal.aborted)
         return
       const latest = response.revisions[0]
-      if (!latest?.address?.ref?.revisionId || latest.address.ref.artifactId !== candidate.ref.artifactId)
+      const ref = latest?.revision?.ref
+      if (!ref?.revisionId || ref.artifactId !== candidate.ref.artifactId)
         throw new Error('The current base revision is unavailable.')
       setHead(latest)
     }

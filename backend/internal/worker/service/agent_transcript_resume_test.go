@@ -711,16 +711,16 @@ func TestArtifactDiscoveryBeforeOrAfterCloneSurvivesSecondResume(t *testing.T) {
 			original := seedArtifactMessage(t, svc, agentID, "artifact-origin")
 			_, err := svc.Queries.CloseAgent(t.Context(), agentID)
 			require.NoError(t, err)
-			discover := func(row db.Message) *leapmuxv1.ArtifactRevision {
+			discover := func(row db.Message) *leapmuxv1.ArtifactRevisionView {
 				t.Helper()
 				var result leapmuxv1.DiscoverArtifactsResponse
 				callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure,
 					discoverArtifactRequest(row, testDiscoveryCSV("md:v1:0:0:20", source)), &result)
 				require.Len(t, result.GetBlocks(), 1)
-				require.NotNil(t, result.GetBlocks()[0].GetRevision())
-				return result.GetBlocks()[0].GetRevision()
+				require.NotNil(t, result.GetBlocks()[0].GetView())
+				return result.GetBlocks()[0].GetView()
 			}
-			var saved *leapmuxv1.ArtifactRevision
+			var saved *leapmuxv1.ArtifactRevisionView
 			if beforeResume {
 				saved = discover(original)
 			}
@@ -733,9 +733,9 @@ func TestArtifactDiscoveryBeforeOrAfterCloneSurvivesSecondResume(t *testing.T) {
 			if !beforeResume {
 				saved = discover(resumed)
 			}
-			originalRef := &leapmuxv1.ArtifactAddress{Ref: saved.GetAddress().GetRef(), Source: artifactMessageSource(original.ID)}
+			originalRef := &leapmuxv1.ArtifactAddress{Ref: saved.GetRevision().GetRef(), Source: artifactMessageSource(original.ID)}
 			assert.Equal(t, source, string(readArtifactTestSource(t, dispatcher, owner, originalRef).GetChunk()))
-			firstRef := &leapmuxv1.ArtifactAddress{Ref: saved.GetAddress().GetRef(), Source: artifactMessageSource(resumed.ID)}
+			firstRef := &leapmuxv1.ArtifactAddress{Ref: saved.GetRevision().GetRef(), Source: artifactMessageSource(resumed.ID)}
 			assert.Equal(t, source, string(readArtifactTestSource(t, dispatcher, owner, firstRef).GetChunk()))
 			_, err = svc.Queries.CloseAgent(t.Context(), first)
 			require.NoError(t, err)
@@ -749,11 +749,11 @@ func TestArtifactDiscoveryBeforeOrAfterCloneSurvivesSecondResume(t *testing.T) {
 			again, err := svc.Queries.GetMessageByAgentIDAndSeq(t.Context(), db.GetMessageByAgentIDAndSeqParams{AgentID: second, Seq: original.Seq})
 			require.NoError(t, err)
 			assert.Equal(t, original.ID, again.ArtifactOriginalMessageID)
-			secondRef := &leapmuxv1.ArtifactAddress{Ref: saved.GetAddress().GetRef(), Source: artifactMessageSource(again.ID)}
+			secondRef := &leapmuxv1.ArtifactAddress{Ref: saved.GetRevision().GetRef(), Source: artifactMessageSource(again.ID)}
 			got := readArtifactTestSource(t, dispatcher, owner, secondRef)
 			assert.Equal(t, source, string(got.GetChunk()))
-			assert.Equal(t, second, got.GetOrigin().GetAgentId())
-			assert.True(t, proto.Equal(saved.GetAddress().GetRef(), discover(again).GetAddress().GetRef()))
+			assert.Equal(t, second, got.GetView().GetOrigin().GetAgentId())
+			assert.True(t, proto.Equal(saved.GetRevision().GetRef(), discover(again).GetRevision().GetRef()))
 			assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 1, "artifact_message_refs": 3})
 		})
 	}

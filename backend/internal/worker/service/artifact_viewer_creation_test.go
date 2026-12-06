@@ -35,7 +35,7 @@ func publishViewerFixture(t *testing.T, svc *Service) *leapmuxv1.ArtifactAddress
 		RequestId: "report", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, Title: "Report", Source: []byte{0, 255},
 	}, nil)
 	require.NoError(t, err)
-	return publication.GetRevision().GetAddress()
+	return testArtifactAddress(publication)
 }
 
 func artifactViewerCreation(intent *leapmuxv1.TabCreation, address *leapmuxv1.ArtifactAddress) *leapmuxv1.RegisterTabPayloadRequest {
@@ -214,12 +214,12 @@ func TestArtifactViewerCreationRejectsAndRetiresOnlyUnpublishedPin(t *testing.T)
 	t.Parallel()
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
 	owner := artifactTestCaller(t, svc)
-	var publication leapmuxv1.ArtifactPublication
+	var publication leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 		&leapmuxv1.PublishArtifactRequest{
 			RequestId: "report", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, Title: "Report", Source: []byte{0, 255},
 		}, &publication)
-	address := publication.GetRevision().GetAddress()
+	address := testArtifactAddress(&publication)
 	const rejectedID, publishedID = "rejected-viewer", "published-viewer"
 	method := leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure
 	callArtifactRPC(t, dispatcher, owner, method, artifactViewerCreation(creationIntent(publishedID), address), &leapmuxv1.RegisterTabPayloadResponse{})

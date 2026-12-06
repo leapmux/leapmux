@@ -294,13 +294,16 @@ describe('createArtifactDiscovery', () => {
           ? create(ArtifactDiscoveryBatchSchema, input.value).blocks.map(block => create(DiscoveredArtifactRevisionSchema, {
               blockLocator: block.blockLocator,
               result: {
-                case: 'revision',
+                case: 'view',
                 value: {
-                  title: 'Format tasks',
-                  kind: block.kind,
-                  ordinal: 1n,
-                  address: {
+                  revision: {
                     ref: { artifactId: 'format-tasks', revisionId: 'initial' },
+                    title: 'Format tasks',
+                    kind: block.kind,
+                    ordinal: 1n,
+                  },
+                  source: {
+                    reference: { case: 'messageId', value: input.value.messageId ?? '' },
                   },
                 },
               },
@@ -333,9 +336,9 @@ describe('createArtifactDiscovery', () => {
         dispose()
       }
       expect(queue.state(worker, displayed)?.blocks.values().next().value?.result).toMatchObject({
-        case: 'revision',
+        case: 'view',
         value: {
-          address: {
+          revision: {
             ref: { revisionId: 'initial' },
           },
         },

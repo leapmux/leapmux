@@ -147,10 +147,10 @@ func TestArtifactRetentionSerializesViewerPinsAndCollection(t *testing.T) {
 			owner := artifactTestCaller(t, svc)
 			seedArtifactAgent(t, svc, "agent")
 			revision := observeCSV(t, svc, owner, "agent", "measurement", "Timing\n05")
-			cutoff := expireArtifactTranscript(t, svc, "agent", revision.GetAddress().GetRef().GetRevisionId())
-			assert.Equal(t, []byte("Timing\n05"), readArtifactTestSource(t, dispatcher, owner, revision.GetAddress()).GetChunk())
+			cutoff := expireArtifactTranscript(t, svc, "agent", revision.GetRevision().GetRef().GetRevisionId())
+			assert.Equal(t, []byte("Timing\n05"), readArtifactTestSource(t, dispatcher, owner, testArtifactAddress(revision)).GetChunk())
 
-			request := artifactViewerTestRequest("viewer", revision.GetAddress())
+			request := artifactViewerTestRequest("viewer", testArtifactAddress(revision))
 			payload, err := proto.Marshal(request)
 			require.NoError(t, err)
 			reply := collectDuringArtifactRequest(t, svc, cutoff, pinFirst, func(writer *testResponseWriter) {
@@ -190,8 +190,8 @@ func TestArtifactRetentionSerializesActualResumeAndCollection(t *testing.T) {
 			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
 			seedTranscriptSource(t, svc, "agent", workingDir, sessionID, provider, false)
 			revision := observeCSV(t, svc, owner, "agent", "measurement", "Timing\n05")
-			cutoff := expireArtifactTranscript(t, svc, "agent", revision.GetAddress().GetRef().GetRevisionId())
-			assert.Equal(t, []byte("Timing\n05"), readArtifactTestSource(t, dispatcher, owner, revision.GetAddress()).GetChunk())
+			cutoff := expireArtifactTranscript(t, svc, "agent", revision.GetRevision().GetRef().GetRevisionId())
+			assert.Equal(t, []byte("Timing\n05"), readArtifactTestSource(t, dispatcher, owner, testArtifactAddress(revision)).GetChunk())
 
 			reply := collectDuringArtifactRequest(t, svc, cutoff, resumeFirst, func(writer *testResponseWriter) {
 				dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
@@ -209,10 +209,10 @@ func TestArtifactRetentionSerializesActualResumeAndCollection(t *testing.T) {
 			require.NoError(t, err)
 			if resumeFirst {
 				require.Len(t, rows, 1)
-				address := &leapmuxv1.ArtifactAddress{Ref: revision.GetAddress().GetRef(), Source: artifactMessageSource(rows[0].ID)}
+				address := &leapmuxv1.ArtifactAddress{Ref: revision.GetRevision().GetRef(), Source: artifactMessageSource(rows[0].ID)}
 				got := readArtifactTestSource(t, dispatcher, owner, address)
 				assert.Equal(t, []byte("Timing\n05"), got.GetChunk())
-				assert.Equal(t, resumedID, got.GetOrigin().GetAgentId())
+				assert.Equal(t, resumedID, got.GetView().GetOrigin().GetAgentId())
 				assertArtifactTableCounts(t, svc, map[string]int{"artifact_message_refs": 1, "artifact_revisions": 1})
 				return
 			}
@@ -225,17 +225,17 @@ func TestArtifactRetentionSerializesActualResumeAndCollection(t *testing.T) {
 func TestArtifactRetentionUsesNewestRevisionAgeInFamily(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
-	makeRevision := func(id string, base *leapmuxv1.ArtifactAddress) *leapmuxv1.ArtifactRevision {
+	makeRevision := func(id string, base *leapmuxv1.ArtifactAddress) *leapmuxv1.ArtifactRevisionView {
 		t.Helper()
-		var result leapmuxv1.ArtifactPublication
+		var result leapmuxv1.ArtifactRevisionView
 		callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 			&leapmuxv1.PublishArtifactRequest{RequestId: id, Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 				Title: id, Source: []byte("<p>Result</p>"), Base: base}, &result)
-		return result.GetRevision()
+		return &result
 	}
 	base := makeRevision("original", nil)
-	current := makeRevision("update", base.GetAddress())
-	require.Equal(t, base.GetAddress().GetRef().GetArtifactId(), current.GetAddress().GetRef().GetArtifactId())
+	current := makeRevision("update", testArtifactAddress(base))
+	require.Equal(t, base.GetRevision().GetRef().GetArtifactId(), current.GetRevision().GetRef().GetArtifactId())
 	atCutoff := svc.Clock.Now().Truncate(time.Millisecond)
 	old := sqltime.NewSQLiteTime(atCutoff.Add(-time.Second))
 	_, err := svc.DB.ExecContext(t.Context(), "UPDATE artifact_families SET created_at = ?", old)

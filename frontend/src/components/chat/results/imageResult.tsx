@@ -461,8 +461,8 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
     if (key === undefined)
       return undefined
     const result = props.artifact?.lookup(key)?.result
-    return result?.case === 'revision'
-      ? result.value.address?.ref?.revisionId
+    return result?.case === 'view'
+      ? result.value.revision?.ref?.revisionId
       : undefined
   })
   const playbackView = () => {

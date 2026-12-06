@@ -66,17 +66,17 @@ describe('ArtifactInline', () => {
       ],
     }))
     const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
-      revision: {
-        address: {
+      view: {
+        revision: {
           ref: { artifactId: publication.artifactId, revisionId: publication.revisionId },
-          source: {
-            reference: { case: 'messageId', value: 'message-1' },
-          },
+          title: publication.title,
+          kind: ArtifactKind.REPORT,
+          ordinal: 2n,
+          sourceSize: BigInt(content.length),
         },
-        title: publication.title,
-        kind: ArtifactKind.REPORT,
-        ordinal: 2n,
-        sourceSize: BigInt(content.length),
+        source: {
+          reference: { case: 'messageId', value: 'message-1' },
+        },
       },
       chunk: content,
       totalSize: BigInt(content.length),

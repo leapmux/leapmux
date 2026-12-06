@@ -388,10 +388,10 @@ export function createArtifactDiscovery() {
           for (const part of partitionDiscovery(batch)) {
             for (const result of await discoverBatch(workerId, part, signal)) {
               blocks.set(result.blockLocator, result)
-              if (result.result.case === 'revision') {
-                const revision = result.result.value
-                const ref = revision.address?.ref
-                if (ref) {
+              if (result.result.case === 'view') {
+                const revision = result.result.value.revision
+                const ref = revision?.ref
+                if (revision && ref) {
                   candidates.push({
                     ref,
                     title: revision.title,

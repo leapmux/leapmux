@@ -116,17 +116,20 @@ console.log('ARTIFACT_PROOF=' + JSON.stringify({ first, next, csv: csvReceipt })
       },
       representation: ArtifactRepresentation.SOURCE,
     })
-    expect(response.revision).toMatchObject({
-      originAgentId: '',
-      originMessageId: '',
-      originMessageSeq: 0n,
-      ordinal,
-      kind,
-    })
-    expect(response.origin).toMatchObject({
-      agentId,
-      messageId: receipt.messageId,
-      messageSeq: BigInt(receipt.seq),
+    expect(response.view).toMatchObject({
+      revision: {
+        ref: { artifactId: receipt.artifactId, revisionId: receipt.revisionId },
+        ordinal,
+        kind,
+      },
+      source: {
+        reference: { case: 'messageId', value: receipt.messageId },
+      },
+      origin: {
+        agentId,
+        messageId: receipt.messageId,
+        messageSeq: BigInt(receipt.seq),
+      },
     })
     if (kind === ArtifactKind.CSV)
       expect(Buffer.from(response.chunk)).toEqual(Buffer.from(csv))

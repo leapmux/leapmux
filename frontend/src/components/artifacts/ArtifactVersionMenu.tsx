@@ -1,6 +1,7 @@
-import type { ArtifactAddress, ArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
+import { artifactViewAddress } from './artifactData'
 import { onArtifactHistoryChange } from './artifactHistory'
 import { artifactToolbar } from './artifacts.css'
 
@@ -11,7 +12,7 @@ export function ArtifactVersionMenu(props: {
   visible: boolean
   open: (address: ArtifactAddress) => void
 }) {
-  const [versions, setVersions] = createSignal<ArtifactRevision[]>([])
+  const [versions, setVersions] = createSignal<ArtifactRevisionView[]>([])
   const [earlier, setEarlier] = createSignal(0n)
   const [failed, setFailed] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
@@ -75,9 +76,10 @@ export function ArtifactVersionMenu(props: {
   })
 
   const newest = () => versions()[0]
-  const open = (revision: ArtifactRevision) => {
-    if (revision.address !== undefined)
-      props.open(revision.address)
+  const open = (view: ArtifactRevisionView) => {
+    const address = artifactViewAddress(view)
+    if (address)
+      props.open(address)
   }
   return (
     <div class={artifactToolbar}>
@@ -85,14 +87,18 @@ export function ArtifactVersionMenu(props: {
         <summary>{`Version ${props.current}`}</summary>
         <div aria-busy={loading()}>
           <For each={versions()}>
-            {revision => (
-              <button
-                type="button"
-                disabled={revision.ordinal === props.current}
-                onClick={() => open(revision)}
-              >
-                {`Version ${revision.ordinal} · ${revision.title}`}
-              </button>
+            {view => (
+              <Show when={view.revision}>
+                {revision => (
+                  <button
+                    type="button"
+                    disabled={revision().ordinal === props.current}
+                    onClick={() => open(view)}
+                  >
+                    {`Version ${revision().ordinal} · ${revision().title}`}
+                  </button>
+                )}
+              </Show>
             )}
           </For>
           <Show when={earlier() > 0n}>
@@ -104,12 +110,12 @@ export function ArtifactVersionMenu(props: {
           </Show>
         </div>
       </details>
-      <Show when={(newest()?.ordinal ?? 0n) > props.current
+      <Show when={(newest()?.revision?.ordinal ?? 0n) > props.current
         ? newest()
         : undefined}
       >
-        {revision => (
-          <button type="button" onClick={() => open(revision())}>{`View revision ${revision().ordinal}`}</button>
+        {view => (
+          <button type="button" onClick={() => open(view())}>{`View revision ${view().revision?.ordinal}`}</button>
         )}
       </Show>
     </div>

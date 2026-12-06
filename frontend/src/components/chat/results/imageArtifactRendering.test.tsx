@@ -77,11 +77,14 @@ describe('ArtifactImageResultView', () => {
     setSaved(create(DiscoveredArtifactRevisionSchema, {
       blockLocator: 'image:v1:2',
       result: {
-        case: 'revision',
+        case: 'view',
         value: {
-          kind: ArtifactKind.IMAGE,
-          address: {
+          revision: {
             ref: { artifactId: 'artifact', revisionId: 'revision' },
+            kind: ArtifactKind.IMAGE,
+          },
+          source: {
+            reference: { case: 'messageId', value: 'message' },
           },
         },
       },

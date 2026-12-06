@@ -4,7 +4,7 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { AgentChatMessageSchema, ContentCompression, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ArtifactKind, ArtifactRevisionSchema, ListArtifactRevisionsResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactKind, ArtifactRevisionViewSchema, ListArtifactRevisionsResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { workspaceArtifactDiscovery } from './artifactDiscovery'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 
@@ -15,13 +15,13 @@ describe('ArtifactRevisionPicker', () => {
     const history = vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
       revisions: [
         {
-          address: {
+          revision: {
             ref: { artifactId: 'artifact-0', revisionId: 'revision-0' },
+            title: 'The first report',
+            kind: ArtifactKind.REPORT,
+            ordinal: 1n,
           },
-          title: 'The first report',
-          kind: ArtifactKind.REPORT,
-          ordinal: 1n,
-          originMessageSeq: 1n,
+          origin: { messageSeq: 1n },
         },
       ],
     }))
@@ -102,16 +102,20 @@ describe('ArtifactRevisionPicker', () => {
     const history = vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
       revisions: [
         {
-          address: { ref: head },
-          title: 'Queue',
-          kind: ArtifactKind.CSV,
-          ordinal: 2n,
-          originMessageSeq: 4n,
+          revision: {
+            ref: head,
+            title: 'Queue',
+            kind: ArtifactKind.CSV,
+            ordinal: 2n,
+          },
+          origin: { messageSeq: 4n },
         },
       ],
     }))
     const saved = vi.fn()
-    const promoted = create(ArtifactRevisionSchema, { ordinal: 3n })
+    const promoted = create(ArtifactRevisionViewSchema, {
+      revision: { ordinal: 3n },
+    })
     const link = vi.spyOn(workerArtifact, 'linkArtifactRevision').mockResolvedValue(promoted)
     onTestFinished(() => {
       vi.restoreAllMocks()

@@ -14,12 +14,7 @@ import { readArtifactBody } from './artifactData'
 
 const source = Uint8Array.of(0x00, 0xFF, 0x09, 0x80)
 const revision = create(ArtifactRevisionSchema, {
-  address: {
-    ref: { artifactId: 'artifact-1', revisionId: 'revision-1' },
-    source: {
-      reference: { case: 'messageId', value: 'message-1' },
-    },
-  },
+  ref: { artifactId: 'artifact-1', revisionId: 'revision-1' },
   kind: ArtifactKind.BINARY,
   ordinal: 1n,
   schemaVersion: 1,
@@ -28,7 +23,12 @@ const revision = create(ArtifactRevisionSchema, {
   title: 'Exact source',
 })
 
-const address = revision.address!
+const address = create(ArtifactAddressSchema, {
+  ref: revision.ref,
+  source: {
+    reference: { case: 'messageId', value: 'message-1' },
+  },
+})
 
 function page(
   chunk: Uint8Array,
@@ -37,7 +37,7 @@ function page(
   representation = ArtifactRepresentation.SOURCE,
 ) {
   return create(GetArtifactResponseSchema, {
-    revision: currentRevision,
+    view: { revision: currentRevision, source: address.source },
     totalSize: BigInt(totalSize),
     representation,
     chunk,
@@ -103,35 +103,31 @@ describe('readArtifactBody', () => {
     {
       label: 'clears a removed origin',
       latestOrigin: undefined,
-      expectedOrigin: { originAgentId: '', originMessageId: '', originMessageSeq: 0n },
     },
     {
       label: 'uses the latest origin',
       latestOrigin: cloneOrigin,
-      expectedOrigin: { originAgentId: 'clone', originMessageId: 'new', originMessageSeq: 3n },
     },
-  ])('$label when a pinned transfer finishes', async ({ latestOrigin, expectedOrigin }) => {
+  ])('$label when a pinned transfer finishes', async ({ latestOrigin }) => {
     const pinnedAddress = create(ArtifactAddressSchema, {
       ref: address.ref,
       source: {
         reference: { case: 'tabId', value: 'saved-tab' },
       },
     })
-    const pinned = { ...revision, address: pinnedAddress }
-    const initial = page(source.slice(0, 2), pinned)
-    initial.origin = create(ArtifactOriginSchema, { agentId: 'agent', messageId: 'first', messageSeq: 2n })
-    const final = page(source.slice(2), pinned)
-    final.origin = latestOrigin
+    const initial = page(source.slice(0, 2))
+    initial.view!.source = pinnedAddress.source
+    initial.view!.origin = create(ArtifactOriginSchema, { agentId: 'agent', messageId: 'first', messageSeq: 2n })
+    const final = page(source.slice(2))
+    final.view!.source = pinnedAddress.source
+    final.view!.origin = latestOrigin
     vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValueOnce(initial).mockResolvedValueOnce(final)
 
     const result = await readArtifactBody('worker-1', pinnedAddress, ArtifactRepresentation.SOURCE, new AbortController().signal)
 
     expect(result.bytes).toEqual(source)
-    expect(result.revision).toEqual({
-      ...pinned,
-      ...expectedOrigin,
-    })
-    expect(pinned.originMessageId).toBe('')
+    expect(result.revision).toEqual(revision)
+    expect(result.origin).toEqual(latestOrigin)
   })
 
   it('refuses changed revision metadata even when both pages carry matching bytes', async () => {
@@ -147,10 +143,13 @@ describe('readArtifactBody', () => {
       .toThrow('Artifact range changed during transfer')
   })
 
-  it('refuses a response that switches the authorized source association', async () => {
-    const changed = clone(ArtifactRevisionSchema, revision)
-    changed.address!.source!.reference = { case: 'messageId', value: 'message-2' }
-    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValueOnce(page(source, changed))
+  it('refuses a later page with a different access source even when its origin matches', async () => {
+    const initial = page(source.slice(0, 2))
+    initial.view!.origin = create(ArtifactOriginSchema, { agentId: 'agent', messageId: 'message-1', messageSeq: 1n })
+    const changed = clone(GetArtifactResponseSchema, initial)
+    changed.view!.source!.reference = { case: 'messageId', value: 'message-2' }
+    changed.chunk = source.slice(2)
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValueOnce(initial).mockResolvedValueOnce(changed)
 
     await expect(readArtifactBody('worker-1', address, ArtifactRepresentation.SOURCE, new AbortController().signal))
       .rejects

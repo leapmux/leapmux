@@ -26,7 +26,7 @@ func TestArtifactAndFileRPCLogsOmitDistinctPrivateData(t *testing.T) {
 	const sourceMarker = "PrivatePublicationSourceMarker"
 	const reportFieldMarker = "privateReportDiagnosticMarker"
 	publish := leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
-	var initial leapmuxv1.ArtifactPublication
+	var initial leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, publisher, publish, &leapmuxv1.PublishArtifactRequest{
 		RequestId: "private-request", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 		Title: titleMarker, Source: []byte("<p>" + sourceMarker + "</p>"),
@@ -47,14 +47,14 @@ func TestArtifactAndFileRPCLogsOmitDistinctPrivateData(t *testing.T) {
 	assert.EqualValues(t, codes.InvalidArgument, malformed.errors[0].code)
 	assert.NotContains(t, malformed.errors[0].message, malformedMarker)
 	assert.Contains(t, malformed.errors[0].message, "invalid request")
-	fetched := readArtifactTestSource(t, dispatcher, reader, initial.GetRevision().GetAddress())
+	fetched := readArtifactTestSource(t, dispatcher, reader, testArtifactAddress(&initial))
 	assert.Contains(t, string(fetched.GetChunk()), sourceMarker)
 	viewerID := "PrivateArtifactViewerMarker"
-	address := pinArtifactForTest(t, svc, dispatcher, reader, viewerID, initial.GetRevision().GetAddress())
+	address := pinArtifactForTest(t, svc, dispatcher, reader, viewerID, testArtifactAddress(&initial))
 	var replay leapmuxv1.RegisterTabPayloadResponse
 	registerViewer := leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure
 	callArtifactRPC(t, dispatcher, reader, registerViewer,
-		artifactViewerTestRequest(viewerID, initial.GetRevision().GetAddress()), &replay)
+		artifactViewerTestRequest(viewerID, testArtifactAddress(&initial)), &replay)
 	require.Equal(t, viewerID, replay.GetPublication().GetTab().GetTabId())
 	var viewer leapmuxv1.GetTabPayloadResponse
 	getViewer := leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
@@ -67,7 +67,7 @@ func TestArtifactAndFileRPCLogsOmitDistinctPrivateData(t *testing.T) {
 	var discovered leapmuxv1.DiscoverArtifactsResponse
 	callArtifactRPC(t, dispatcher, reader, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure, direct, &discovered)
 	require.Len(t, discovered.GetBlocks(), 1)
-	require.NotNil(t, discovered.GetBlocks()[0].GetRevision())
+	require.NotNil(t, discovered.GetBlocks()[0].GetView())
 	const stageMarker = "StagedArtifactChunkMarker"
 	staged := discoverArtifactRequest(row, testDiscoveryCSV("md:v1:0:26:50", "Name\n"+stageMarker))
 	transfer, err := proto.Marshal(staged.GetBatch())
@@ -141,7 +141,7 @@ func TestArtifactAndFileRPCLogsOmitDistinctPrivateData(t *testing.T) {
 	assert.Contains(t, output, "read git file failed")
 	for _, marker := range []string{titleMarker, sourceMarker, reportFieldMarker, malformedMarker, blockMarker, stageMarker,
 		refusedStageMarker, fileMarker, headMarker, workingMarker, errorPathMarker, viewerID,
-		address.GetRef().GetArtifactId(), address.GetRef().GetRevisionId(), initial.GetRevision().GetOriginMessageId()} {
+		address.GetRef().GetArtifactId(), address.GetRef().GetRevisionId(), initial.GetOrigin().GetMessageId()} {
 		require.NotEmpty(t, marker)
 		assert.NotContains(t, output, marker)
 	}

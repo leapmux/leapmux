@@ -249,7 +249,7 @@ func (svc *Service) discoverArtifacts(ctx context.Context, caller channel.Caller
 			if err != nil {
 				return nil, err
 			}
-			result.Result = &leapmuxv1.DiscoveredArtifactRevision_Revision{Revision: meta}
+			result.Result = &leapmuxv1.DiscoveredArtifactRevision_View{View: meta}
 		}
 		response.Blocks = append(response.Blocks, result)
 	}
@@ -307,7 +307,7 @@ func persistArtifactObservation(
 	ctx context.Context, q *db.Queries, caller channel.Caller,
 	originalMessageID, originalAgentID string, message db.Message, matches []string,
 	fingerprint []byte, candidate discoveryCandidate, now sqltime.SQLiteTime,
-) (*leapmuxv1.ArtifactRevision, error) {
+) (*leapmuxv1.ArtifactRevisionView, error) {
 	lookup := db.GetArtifactDiscoveryIdentityParams{OriginalMessageID: originalMessageID, BlockLocator: candidate.locator}
 	identity, err := q.GetArtifactDiscoveryIdentity(ctx, lookup)
 	owner := caller.UserID.String()
@@ -337,9 +337,7 @@ func persistArtifactObservation(
 			return nil, err
 		}
 	}
-	meta := artifactMeta(row, artifactMessageSource(message.ID))
-	meta.OriginAgentId, meta.OriginMessageId, meta.OriginMessageSeq = message.AgentID, message.ID, message.Seq
-	return meta, nil
+	return artifactMessageView(row, message.AgentID, message.ID, message.Seq), nil
 }
 
 func createArtifactObservation(

@@ -5,7 +5,7 @@ import "leapmux/v1/access.proto";
 
 service WorkerArtifactService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
-  rpc PublishArtifact(PublishArtifactRequest) returns (ArtifactPublication) {
+  rpc PublishArtifact(PublishArtifactRequest) returns (ArtifactRevisionView) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
   rpc DiscoverArtifacts(DiscoverArtifactsRequest) returns (DiscoverArtifactsResponse) {
@@ -20,7 +20,7 @@ service WorkerArtifactService {
   rpc ListArtifactRevisions(ListArtifactRevisionsRequest) returns (ListArtifactRevisionsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
-  rpc LinkArtifactRevision(LinkArtifactRevisionRequest) returns (ArtifactRevision) {
+  rpc LinkArtifactRevision(LinkArtifactRevisionRequest) returns (ArtifactRevisionView) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
 }
@@ -44,8 +44,9 @@ message ArtifactSource {
   oneof reference { string message_id = 1; string tab_id = 2; }
 }
 message ArtifactAddress { ArtifactRef ref = 1; ArtifactSource source = 2; }
+// Metadata that stays fixed for a saved revision.
 message ArtifactRevision {
-  ArtifactAddress address = 1;
+  ArtifactRef ref = 1;
   uint64 ordinal = 2;
   ArtifactKind kind = 3;
   uint32 schema_version = 4;
@@ -53,12 +54,21 @@ message ArtifactRevision {
   string summary = 6;
   string created_at = 7;
   string derived_from_revision_id = 8;
-  string origin_agent_id = 9;
-  string origin_message_id = 10;
-  string media_type = 11;
-  string file_name = 12;
-  uint64 source_size = 13;
-  int64 origin_message_seq = 14;
+  string media_type = 9;
+  string file_name = 10;
+  uint64 source_size = 11;
+}
+message ArtifactOrigin {
+  string agent_id = 1;
+  string message_id = 2;
+  int64 message_seq = 3;
+}
+message ArtifactRevisionView {
+  ArtifactRevision revision = 1;
+  // Pair this source with revision.ref to address the artifact.
+  ArtifactSource source = 2;
+  // The current authorized transcript destination, if available.
+  ArtifactOrigin origin = 3;
 }
 message PublishArtifactRequest {
   string request_id = 1;
@@ -70,7 +80,6 @@ message PublishArtifactRequest {
   string media_type = 7;
   string file_name = 8;
 }
-message ArtifactPublication { ArtifactRevision revision = 1; int64 message_seq = 2; }
 message DiscoveredArtifact {
   string block_locator = 1;
   ArtifactKind kind = 2;
@@ -117,7 +126,7 @@ message ArtifactDiscoveryProgress {
 message DiscoveredArtifactRevision {
   string block_locator = 1;
   oneof result {
-    ArtifactRevision revision = 2;
+    ArtifactRevisionView view = 2;
     string diagnostic = 3;
   }
 }
@@ -135,20 +144,13 @@ message GetArtifactRequest {
   uint64 offset = 3;
   uint32 limit = 4;
 }
-message ArtifactOrigin {
-  string agent_id = 1;
-  string message_id = 2;
-  int64 message_seq = 3;
-}
 message GetArtifactResponse {
-  // Range identity excludes the live origin fields in ArtifactRevision.
-  ArtifactRevision revision = 1;
+  // The revision and source stay fixed across pages. The origin can change.
+  ArtifactRevisionView view = 1;
   uint64 total_size = 2;
   // The returned representation. A preview request can return SOURCE or DELIMITED_TABLE.
   ArtifactRepresentation representation = 3;
   bytes chunk = 4;
-  // The current authorized occurrence, if one is still available.
-  ArtifactOrigin origin = 5;
 }
 message ListArtifactRevisionsRequest {
   ArtifactAddress address = 1;
@@ -156,7 +158,7 @@ message ListArtifactRevisionsRequest {
   uint32 limit = 3;
 }
 message ListArtifactRevisionsResponse {
-  repeated ArtifactRevision revisions = 1;
+  repeated ArtifactRevisionView revisions = 1;
   uint64 next_before_ordinal = 2;
 }
 message LinkArtifactRevisionRequest {

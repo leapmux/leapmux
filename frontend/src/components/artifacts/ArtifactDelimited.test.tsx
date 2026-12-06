@@ -38,10 +38,9 @@ describe('ArtifactDelimited', () => {
     })
     const bytes = toBinary(ArtifactReportTableSchema, table)
     const response = create(GetArtifactResponseSchema, {
-      revision: {
-        address,
-        kind: ArtifactKind.CSV,
-        sourceSize: 11n,
+      view: {
+        revision: { ref: address.ref, kind: ArtifactKind.CSV, sourceSize: 11n },
+        source: address.source,
       },
       totalSize: BigInt(bytes.length),
       representation: ArtifactRepresentation.DELIMITED_TABLE,
@@ -52,7 +51,7 @@ describe('ArtifactDelimited', () => {
     const [observed, setObserved] = createSignal(false)
     const [selecting, setSelecting] = createSignal(true)
     const discovery = create(DiscoveredArtifactRevisionSchema, {
-      result: { case: 'revision', value: response.revision! },
+      result: { case: 'view', value: response.view! },
     })
     render(() => (
       <MarkdownSegmentList

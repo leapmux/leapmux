@@ -1,8 +1,9 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactRevisionCandidate } from './artifactDiscovery'
-import type { ArtifactAddress, ArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
 import { createSignal, Show } from 'solid-js'
+import { artifactViewAddress } from './artifactData'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import { artifactToolbar } from './artifacts.css'
 
@@ -15,7 +16,7 @@ export function ArtifactActions(props: {
   promotion?: { workerId: string, workspaceId: string, candidate: ArtifactRevisionCandidate } | undefined
 }): JSX.Element {
   const [choosing, setChoosing] = createSignal(false)
-  const [promoted, setPromoted] = createSignal<ArtifactRevision>()
+  const [promoted, setPromoted] = createSignal<ArtifactRevisionView>()
   let promotionTrigger: HTMLButtonElement | undefined
   const close = () => {
     setChoosing(false)
@@ -60,20 +61,13 @@ export function ArtifactActions(props: {
           />
         )}
       </Show>
-      <Show when={promoted()?.address && props.open
-        ? promoted()
+      <Show when={props.open
+        ? artifactViewAddress(promoted())
         : undefined}
       >
-        {revision => (
-          <button
-            type="button"
-            onClick={() => {
-              const address = revision().address
-              if (address)
-                props.open?.(address)
-            }}
-          >
-            {`Open saved revision ${revision().ordinal}`}
+        {address => (
+          <button type="button" onClick={() => props.open?.(address())}>
+            {`Open saved revision ${promoted()?.revision?.ordinal}`}
           </button>
         )}
       </Show>

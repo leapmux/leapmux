@@ -1,5 +1,6 @@
+import type { ArtifactBody } from './artifactData'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
-import type { ArtifactAddress, ArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
 import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
@@ -10,7 +11,7 @@ import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { hubOrigin } from '~/lib/hubSite'
-import { readArtifactBody } from './artifactData'
+import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
 import { artifactDownloadName } from './artifactExport'
 import { artifactLinkHash } from './artifactLinks'
@@ -40,21 +41,22 @@ export function ArtifactTabView(props: {
     setLocalView(mode)
     props.onViewModeChange?.(mode)
   }
-  const [known, setKnown] = createSignal<ArtifactRevision>()
+  const [known, setKnown] = createSignal<Pick<ArtifactBody, 'revision' | 'origin'>>()
   const [notice, setNotice] = createSignal('')
   const [saving, setSaving] = createSignal(false)
   const [closingOriginal, setClosingOriginal] = createSignal(false)
   const [choosingRevision, setChoosingRevision] = createSignal(false)
-  const [promoted, setPromoted] = createSignal<ArtifactRevision>()
+  const [promoted, setPromoted] = createSignal<ArtifactAddress>()
   const compact = useIsMobileLayout()
-  const revision = known
+  const revision = () => known()?.revision
+  const origin = () => known()?.origin
   const quoteDestination = () => {
-    const agentId = revision()?.originAgentId
+    const agentId = origin()?.agentId
     return props.visible && agentId
       ? props.selectionDestination?.(agentId)
       : undefined
   }
-  const kind = () => known()?.kind
+  const kind = () => revision()?.kind
   const isText = () => kind() !== undefined && kind() !== ArtifactKind.BINARY && kind() !== ArtifactKind.IMAGE
   const representation = createMemo(() => requestedView() === 'source'
     ? ArtifactRepresentation.SOURCE
@@ -64,7 +66,7 @@ export function ArtifactTabView(props: {
     () => props.workerId,
     representation,
     (loaded) => {
-      setKnown(loaded.revision)
+      setKnown({ revision: loaded.revision, origin: loaded.origin })
       props.onTitle?.(loaded.revision.title)
     },
   )
@@ -72,7 +74,7 @@ export function ArtifactTabView(props: {
     const loaded = body()
     if (loaded === undefined)
       return undefined
-    // Reports and charts carry the same verified bytes in Source and Preview.
+    // Reports and charts use the original bytes in Source and Preview.
     if (loaded.revision.kind === ArtifactKind.REPORT || loaded.revision.kind === ArtifactKind.CHART
       || representation() === ArtifactRepresentation.PREVIEW) {
       return readArtifactDocument(loaded)
@@ -85,7 +87,7 @@ export function ArtifactTabView(props: {
     const loaded = body()
     if (revisionId === undefined)
       return undefined
-    if (loaded === undefined || loaded.revision.address?.ref?.revisionId !== revisionId) {
+    if (loaded === undefined || loaded.revision.ref?.revisionId !== revisionId) {
       return previous?.workerId === workerId && previous.revisionId === revisionId
         ? previous
         : undefined
@@ -177,13 +179,13 @@ export function ArtifactTabView(props: {
     sourceSeek?.abort()
     const controller = new AbortController()
     sourceSeek = controller
-    const origin = revision()
+    const destination = origin()
     try {
-      if (origin?.originAgentId && await props.backToMessage(
+      if (destination?.agentId && await props.backToMessage(
         props.workerId,
-        origin.originAgentId,
-        origin.originMessageSeq,
-        origin.originMessageId,
+        destination.agentId,
+        destination.messageSeq,
+        destination.messageId,
         controller.signal,
       )) {
         return
@@ -230,7 +232,7 @@ export function ArtifactTabView(props: {
       : pickerTrigger
     trigger?.focus()
   }
-  const canSaveRevision = () => !props.workspaceArchived && Boolean(revision()?.originMessageId)
+  const canSaveRevision = () => !props.workspaceArchived && Boolean(origin()?.messageId)
   const promotionUnavailable = () => {
     if (!revision() || canSaveRevision())
       return undefined
@@ -288,7 +290,7 @@ export function ArtifactTabView(props: {
       <section
         class={artifactStack}
         aria-label={title()}
-        data-artifact-id={revision()?.address?.ref?.artifactId}
+        data-artifact-id={revision()?.ref?.artifactId}
         data-artifact-revision={props.address.ref?.revisionId}
         data-artifact-title={title()}
         data-artifact-ordinal={revision()?.ordinal.toString()}
@@ -303,7 +305,7 @@ export function ArtifactTabView(props: {
           <Show when={isText()}>
             <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
           </Show>
-          <Show when={revision()?.originAgentId}>
+          <Show when={origin()?.agentId}>
             <button type="button" class={`outline ${artifactToolbarAction}`} onClick={() => void backToMessage()}>Back to message</button>
           </Show>
           <Show when={compact()} fallback={renderReaderActions(false)}>
@@ -333,7 +335,7 @@ export function ArtifactTabView(props: {
         </Show>
         <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
         <Show when={notice()}><p role="status">{notice()}</p></Show>
-        <Show when={promoted()?.address}>
+        <Show when={promoted()}>
           {address => <button type="button" onClick={() => props.onRevision(address())}>Open saved revision</button>}
         </Show>
         <Show when={props.visible && canSaveRevision() && choosingRevision()
@@ -351,9 +353,10 @@ export function ArtifactTabView(props: {
               workspaceId={props.workspaceId}
               close={closePicker}
               saved={(result) => {
-                setPromoted(result)
+                setPromoted(artifactViewAddress(result))
                 closePicker()
-                setNotice(`Saved ${result.title} v${result.ordinal}.`)
+                if (result.revision)
+                  setNotice(`Saved ${result.revision.title} v${result.revision.ordinal}.`)
               }}
             />
           )}

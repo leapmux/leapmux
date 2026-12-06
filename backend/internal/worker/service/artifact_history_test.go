@@ -26,26 +26,26 @@ func TestArtifactHistoryUsesExclusiveCursorAndEncodedBudget(t *testing.T) {
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
 	reader := artifactTestCaller(t, svc)
 	reader.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_READ)
-	publish := func(index int, base *leapmuxv1.ArtifactAddress) *leapmuxv1.ArtifactRevision {
+	publish := func(index int, base *leapmuxv1.ArtifactAddress) *leapmuxv1.ArtifactRevisionView {
 		t.Helper()
-		var result leapmuxv1.ArtifactPublication
+		var result leapmuxv1.ArtifactRevisionView
 		callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 			&leapmuxv1.PublishArtifactRequest{
 				RequestId: fmt.Sprintf("history-%d", index), Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
 				Base: base, Source: []byte{byte(index)}, Title: strings.Repeat("🦉", contracts.MaxArtifactTitleChars),
 				Summary: strings.Repeat("📜", contracts.MaxArtifactSummaryChars),
 			}, &result)
-		return result.GetRevision()
+		return &result
 	}
 	const count = 130
-	versions := make([]*leapmuxv1.ArtifactRevision, count)
+	versions := make([]*leapmuxv1.ArtifactRevisionView, count)
 	var base *leapmuxv1.ArtifactAddress
 	for i := range versions {
 		versions[i] = publish(i, base)
-		base = versions[i].GetAddress()
-		require.EqualValues(t, i+1, versions[i].GetOrdinal())
+		base = testArtifactAddress(versions[i])
+		require.EqualValues(t, i+1, versions[i].GetRevision().GetOrdinal())
 	}
-	source := versions[0].GetAddress()
+	source := testArtifactAddress(versions[0])
 	list := func(before uint64, limit uint32, budget int) *leapmuxv1.ListArtifactRevisionsResponse {
 		t.Helper()
 		payload, err := proto.Marshal(&leapmuxv1.ListArtifactRevisionsRequest{
@@ -68,12 +68,12 @@ func TestArtifactHistoryUsesExclusiveCursorAndEncodedBudget(t *testing.T) {
 	}
 	first := list(0, 0, 0)
 	require.Len(t, first.GetRevisions(), 25)
-	assert.EqualValues(t, count, first.GetRevisions()[0].GetOrdinal())
+	assert.EqualValues(t, count, first.GetRevisions()[0].GetRevision().GetOrdinal())
 	assert.EqualValues(t, count-24, first.GetNextBeforeOrdinal())
 	capped := list(0, 250, 0)
 	require.Len(t, capped.GetRevisions(), 100)
 	assert.EqualValues(t, count-99, capped.GetNextBeforeOrdinal())
-	assert.EqualValues(t, count-100, list(capped.GetNextBeforeOrdinal(), 1, 0).GetRevisions()[0].GetOrdinal())
+	assert.EqualValues(t, count-100, list(capped.GetNextBeforeOrdinal(), 1, 0).GetRevisions()[0].GetRevision().GetOrdinal())
 	ended := list(1, 1, 0)
 	assert.Empty(t, ended.GetRevisions())
 	assert.Zero(t, ended.GetNextBeforeOrdinal())
@@ -85,8 +85,8 @@ func TestArtifactHistoryUsesExclusiveCursorAndEncodedBudget(t *testing.T) {
 		assert.Less(t, len(page.GetRevisions()), 100)
 		for _, revision := range page.GetRevisions() {
 			require.Greater(t, next, 0)
-			assert.EqualValues(t, next, revision.GetOrdinal())
-			assert.True(t, proto.Equal(versions[next-1].GetAddress().GetRef(), revision.GetAddress().GetRef()))
+			assert.EqualValues(t, next, revision.GetRevision().GetOrdinal())
+			assert.True(t, proto.Equal(versions[next-1].GetRevision().GetRef(), revision.GetRevision().GetRef()))
 			next--
 		}
 		cursor = page.GetNextBeforeOrdinal()
@@ -102,25 +102,25 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
 	reader := artifactTestCaller(t, svc)
-	publish := func(requestID string, base *leapmuxv1.ArtifactAddress) *leapmuxv1.ArtifactRevision {
+	publish := func(requestID string, base *leapmuxv1.ArtifactAddress) *leapmuxv1.ArtifactRevisionView {
 		t.Helper()
-		var result leapmuxv1.ArtifactPublication
+		var result leapmuxv1.ArtifactRevisionView
 		callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 			&leapmuxv1.PublishArtifactRequest{RequestId: requestID, Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
 				Title: "Report", Source: []byte(requestID), Base: base}, &result)
-		return result.GetRevision()
+		return &result
 	}
 	first := publish("initial", nil)
-	second := publish("update", first.GetAddress())
+	second := publish("update", testArtifactAddress(first))
 	other := publish("unrelated", nil)
-	pin := pinArtifactForTest(t, svc, dispatcher, reader, "history-viewer", first.GetAddress())
+	pin := pinArtifactForTest(t, svc, dispatcher, reader, "history-viewer", testArtifactAddress(first))
 	seedArtifactAgent(t, svc, "fork")
 	tx, err := svc.DB.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	require.NoError(t, cloneAgentTranscript(t.Context(), svc.Queries.WithTx(tx), publisher.SourceTabID, "fork"))
 	require.NoError(t, tx.Commit())
-	forkFirst, err := svc.Queries.GetMessageByAgentIDAndSeq(t.Context(), db.GetMessageByAgentIDAndSeqParams{AgentID: "fork", Seq: first.GetOriginMessageSeq()})
+	forkFirst, err := svc.Queries.GetMessageByAgentIDAndSeq(t.Context(), db.GetMessageByAgentIDAndSeqParams{AgentID: "fork", Seq: first.GetOrigin().GetMessageSeq()})
 	require.NoError(t, err)
 	_, err = svc.DB.ExecContext(t.Context(), "UPDATE messages SET created_at = ? WHERE id = ?",
 		sqltime.NewSQLiteTime(time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC)), forkFirst.ID)
@@ -133,27 +133,27 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 			&leapmuxv1.ListArtifactRevisionsRequest{Address: address}, &result)
 		return &result
 	}
-	assert.Len(t, list(reader, first.GetAddress()).GetRevisions(), 2)
-	local := list(publisher, first.GetAddress()).GetRevisions()
+	assert.Len(t, list(reader, testArtifactAddress(first)).GetRevisions(), 2)
+	local := list(publisher, testArtifactAddress(first)).GetRevisions()
 	require.Len(t, local, 1)
-	assert.EqualValues(t, 1, local[0].GetOrdinal())
+	assert.EqualValues(t, 1, local[0].GetRevision().GetOrdinal())
 	localTab := list(publisher, pin).GetRevisions()
 	require.Len(t, localTab, 1)
-	assert.Equal(t, first.GetOriginMessageId(), localTab[0].GetOriginMessageId())
+	assert.Equal(t, first.GetOrigin().GetMessageId(), localTab[0].GetOrigin().GetMessageId())
 	source := readArtifactTestSource(t, dispatcher, publisher, pin)
-	assert.True(t, proto.Equal(pin, source.GetRevision().GetAddress()))
-	assert.Equal(t, first.GetOriginMessageId(), source.GetOrigin().GetMessageId())
-	assert.Equal(t, publisher.SourceTabID, source.GetOrigin().GetAgentId())
-	forkAddress := &leapmuxv1.ArtifactAddress{Ref: first.GetAddress().GetRef(), Source: artifactMessageSource(forkFirst.ID)}
+	assert.True(t, proto.Equal(pin, testArtifactAddress(source.GetView())))
+	assert.Equal(t, first.GetOrigin().GetMessageId(), source.GetView().GetOrigin().GetMessageId())
+	assert.Equal(t, publisher.SourceTabID, source.GetView().GetOrigin().GetAgentId())
+	forkAddress := &leapmuxv1.ArtifactAddress{Ref: first.GetRevision().GetRef(), Source: artifactMessageSource(forkFirst.ID)}
 	fromClone := list(reader, forkAddress).GetRevisions()
 	require.Len(t, fromClone, 2)
-	assert.Equal(t, "fork", fromClone[1].GetOriginAgentId())
-	assert.Equal(t, forkFirst.ID, fromClone[1].GetOriginMessageId())
-	assert.Equal(t, forkFirst.Seq, fromClone[1].GetOriginMessageSeq())
+	assert.Equal(t, "fork", fromClone[1].GetOrigin().GetAgentId())
+	assert.Equal(t, forkFirst.ID, fromClone[1].GetOrigin().GetMessageId())
+	assert.Equal(t, forkFirst.Seq, fromClone[1].GetOrigin().GetMessageSeq())
 
-	wrongFamily := &leapmuxv1.ArtifactAddress{Ref: other.GetAddress().GetRef(), Source: first.GetAddress().GetSource()}
-	otherVersion := &leapmuxv1.ArtifactAddress{Ref: second.GetAddress().GetRef(), Source: first.GetAddress().GetSource()}
-	otherPinnedVersion := &leapmuxv1.ArtifactAddress{Ref: second.GetAddress().GetRef(), Source: pin.GetSource()}
+	wrongFamily := &leapmuxv1.ArtifactAddress{Ref: other.GetRevision().GetRef(), Source: first.GetSource()}
+	otherVersion := &leapmuxv1.ArtifactAddress{Ref: second.GetRevision().GetRef(), Source: first.GetSource()}
+	otherPinnedVersion := &leapmuxv1.ArtifactAddress{Ref: second.GetRevision().GetRef(), Source: pin.GetSource()}
 	assert.Equal(t, []byte("update"), readArtifactTestSource(t, dispatcher, reader, otherPinnedVersion).GetChunk())
 	foreign := reader
 	foreign.UserID = userid.MustNew("other-owner")
@@ -164,7 +164,7 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 		address *leapmuxv1.ArtifactAddress
 	}{
 		{reader, wrongFamily}, {publisher, forkAddress}, {publisher, otherVersion},
-		{publisher, otherPinnedVersion}, {foreign, first.GetAddress()}, {noRead, first.GetAddress()},
+		{publisher, otherPinnedVersion}, {foreign, testArtifactAddress(first)}, {noRead, testArtifactAddress(first)},
 	} {
 		for _, rpc := range []struct {
 			procedure string
@@ -193,9 +193,7 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 	tabOnly := list(reader, pin).GetRevisions()
 	require.Len(t, tabOnly, 2)
 	for _, revision := range tabOnly {
-		assert.Empty(t, revision.GetOriginAgentId())
-		assert.Empty(t, revision.GetOriginMessageId())
-		assert.Zero(t, revision.GetOriginMessageSeq())
+		assert.Nil(t, revision.GetOrigin())
 	}
 	assert.Equal(t, []byte("initial"), readArtifactTestSource(t, dispatcher, reader, pin).GetChunk())
 }
