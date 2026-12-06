@@ -25,6 +25,7 @@ export interface MarkdownRenderRequest {
   id: number
   text: string
   artifactBlocks?: boolean
+  sourceLines?: boolean
   /** The syntax theme pair to render under; see TokenizeRequest for why per-request. */
   syntax: SyntaxThemePair
 }
@@ -91,7 +92,7 @@ export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise
     // immediately on the next attempt.
     const ready = await ensureHighlightsWasm()
     if (!ready) {
-      const output = renderPlainOrSource(msg.text, msg.artifactBlocks)
+      const output = renderPlainOrSource(msg.text, msg)
       document = output.document
       // Permanent WASM unavailability (no SIMD or CSP rejection) never recovers,
       // so return `retryable: false` to prevent retry storms. Transient fetch
@@ -105,7 +106,7 @@ export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise
       const output = renderWithPlainFallback(
         processorFor(msg.syntax, () => createMarkdownProcessor(themes)),
         msg.text,
-        msg.artifactBlocks,
+        msg,
       )
       document = output.document
     }
@@ -115,7 +116,7 @@ export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise
     // needs neither, so render plain and mark retryable when the body parsed.
     // A body that shows its source because the parser failed is not retryable:
     // the highlighted processor shares that parser.
-    const output = renderPlainOrSource(msg.text, msg.artifactBlocks)
+    const output = renderPlainOrSource(msg.text, msg)
     document = output.document
     retryable = output.parsed
   }

@@ -8,6 +8,13 @@ import { dismissActiveTooltip, HIDE_DELAY_MS, SHOW_DELAY_MS } from '~/components
 import { ReadFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import {
+  FRAGMENT_LINK_ATTRIBUTE,
+  MARKDOWN_ANCHOR_ATTRIBUTE,
+  MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
+  MARKDOWN_DOCUMENT_ATTRIBUTE,
+  MARKDOWN_LINE_SELECTED_ATTRIBUTE,
+} from '~/lib/linkFragments'
+import {
   LOCAL_IMAGE_ATTRIBUTE,
   LOCAL_IMAGE_CLICKABLE_ATTRIBUTE,
   LOCAL_IMAGE_ERROR_CLASS,
@@ -1744,5 +1751,218 @@ describe('MarkdownText rich segments (mermaid and carousel)', () => {
     await settleWorkerReplies()
     expect(screen.getByTestId('mermaid-expand-dialog')).not.toBeNull()
     nestedView.unmount()
+  })
+})
+
+describe('in-document fragment links', () => {
+  it('jumps across Mermaid segments without a MarkdownLocalLinkProvider, supports keyboard activation, and shows a # tooltip', async () => {
+    const onAnchorJump = vi.fn()
+    const md = [
+      '# Top',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '',
+      'Back to [Top](#top) or [Missing](#L42).',
+    ].join('\n')
+    const onUnresolvedFragment = vi.fn()
+    const { container } = render(() => (
+      <MarkdownText
+        text={md}
+        context={{ onAnchorJump, onUnresolvedFragment }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    vi.useFakeTimers()
+    try {
+      const topLink = container.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#top"]`)!
+      const topHeading = container.querySelector<HTMLElement>(`h1[${MARKDOWN_ANCHOR_ATTRIBUTE}="top"]`)!
+      expect(topLink.getAttribute('role')).toBe('button')
+      expect(topLink.getAttribute('tabindex')).toBe('0')
+      expect(topLink.querySelector(`[${MARKDOWN_LINK_ICON_ATTRIBUTE}="fragment"]`)).not.toBeNull()
+
+      // Hover tooltip shows #top even without MarkdownLocalLinkProvider.
+      topLink.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('#top')
+      topLink.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }))
+      vi.advanceTimersByTime(HIDE_DELAY_MS)
+      dismissActiveTooltip()
+
+      // Click jumps to heading and notifies onAnchorJump.
+      fireEvent.click(topLink)
+      expect(topHeading.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+      expect(onAnchorJump).toHaveBeenCalledWith('top')
+
+      // Keyboard Enter activates unresolved fragment callback.
+      const missingLink = container.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#L42"]`)!
+      fireEvent.keyDown(missingLink, { key: 'Enter' })
+      expect(onUnresolvedFragment).toHaveBeenCalledWith('L42')
+
+      // Space also activates.
+      onUnresolvedFragment.mockClear()
+      fireEvent.keyDown(missingLink, { key: ' ' })
+      expect(onUnresolvedFragment).toHaveBeenCalledWith('L42')
+    }
+    finally {
+      dismissActiveTooltip()
+      vi.useRealTimers()
+    }
+  })
+
+  it('suppresses the # icon on GFM footnote superscripts and backref arrows while jumping both ways', async () => {
+    const md = 'Body text[^1].\n\n[^1]: Footnote content.'
+    const { container } = render(() => <MarkdownText text={md} />)
+    await settleWorkerReplies()
+
+    const fnRef = container.querySelector<HTMLElement>(`sup [${FRAGMENT_LINK_ATTRIBUTE}="#user-content-fn-1"]`)!
+    const fnLi = container.querySelector<HTMLElement>(`li[${MARKDOWN_ANCHOR_ATTRIBUTE}="user-content-fn-1"]`)!
+    const backref = container.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#user-content-fnref-1"][data-footnote-backref]`)!
+
+    expect(fnRef.querySelector(`[${MARKDOWN_LINK_ICON_ATTRIBUTE}]`)).toBeNull()
+    expect(backref.querySelector(`[${MARKDOWN_LINK_ICON_ATTRIBUTE}]`)).toBeNull()
+
+    fireEvent.click(fnRef)
+    expect(fnLi.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+
+    fireEvent.click(backref)
+    expect(fnLi.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(false)
+    expect(fnRef.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+  })
+
+  it('excludes fragment-wrapped local images from data-local-image-clickable so clicking jumps to the anchor', async () => {
+    const onActivate = vi.fn()
+    const localCtx = makeLocalLinkContext({ onActivate })
+    const md = '# Top\n\n[![Diagram](./img.png)](#top)'
+    const { container } = render(() => (
+      <MarkdownLocalLinkProvider value={localCtx}>
+        <MarkdownText text={md} />
+      </MarkdownLocalLinkProvider>
+    ))
+    await settleWorkerReplies()
+
+    const imgSpan = container.querySelector<HTMLElement>(`[${LOCAL_IMAGE_ATTRIBUTE}="./img.png"]`)!
+    expect(imgSpan.hasAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE)).toBe(false)
+
+    fireEvent.click(imgSpan)
+    expect(onActivate).not.toHaveBeenCalled()
+    expect(container.querySelector(`h1[${MARKDOWN_ANCHOR_ATTRIBUTE}="top"]`)?.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+  })
+
+  it('isolates carousel slide anchors and strips outer document callbacks inside carousel slides', async () => {
+    const onAnchorJump = vi.fn()
+    const onUnresolvedFragment = vi.fn()
+    const md = [
+      'Jump to [Outer Sec](#sec).',
+      '',
+      '````carousel',
+      '## Sec',
+      '',
+      'Slide 1 [missing](#nope)',
+      '<!-- slide -->',
+      '## Sec',
+      '',
+      'Slide 2 [jump](#sec)',
+      '````',
+      '',
+      '## Sec',
+      '',
+      'Outer body.',
+    ].join('\n')
+
+    const { container } = render(() => (
+      <MarkdownText
+        text={md}
+        context={{ onAnchorJump, onUnresolvedFragment }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    // Outer #sec skips slide headings and targets the outer heading.
+    const outerLink = container.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#sec"]`)!
+    fireEvent.click(outerLink)
+    const outerHeading = [
+      ...container.querySelectorAll<HTMLElement>(`h2[${MARKDOWN_ANCHOR_ATTRIBUTE}="sec"]`),
+    ].find(el => el.closest('[data-carousel-block]') === null)!
+    expect(outerHeading.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+    expect(onAnchorJump).toHaveBeenCalledTimes(1)
+
+    // Clicking an unresolved fragment inside Slide 1 never invokes outer onUnresolvedFragment.
+    const slide1Missing = container.querySelector<HTMLElement>('[data-carousel-slide="0"] [data-fragment-link="#nope"]')!
+    fireEvent.click(slide1Missing)
+    expect(onUnresolvedFragment).not.toHaveBeenCalled()
+
+    // Clicking #sec inside Slide 2 stays inside Slide 2 and never invokes outer onAnchorJump.
+    onAnchorJump.mockClear()
+    const slide2 = container.querySelector<HTMLElement>('[data-carousel-slide="1"]')!
+    const slide2Link = slide2.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#sec"]`)!
+    const slide2Heading = slide2.querySelector<HTMLElement>(`h2[${MARKDOWN_ANCHOR_ATTRIBUTE}="sec"]`)!
+    expect(slide2.querySelector(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`)).not.toBeNull()
+    fireEvent.click(slide2Link)
+    expect(slide2Heading.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+    expect(onAnchorJump).not.toHaveBeenCalled()
+
+    // Open expanded carousel dialog (`CarouselExpandedDialog`): slides stay isolated and strip outer callbacks.
+    const expandBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Expand slides"]')!
+    fireEvent.click(expandBtn)
+    const dialog = document.body.querySelector<HTMLElement>('[data-testid="carousel-expand-dialog"]')!
+    expect(dialog).not.toBeNull()
+    const expandedDocs = dialog.querySelectorAll<HTMLElement>(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`)
+    expect(expandedDocs.length).toBeGreaterThanOrEqual(2)
+    const expandedSlide1 = expandedDocs[0]!
+    const expandedSlide2 = expandedDocs[1]!
+
+    fireEvent.click(expandedSlide1.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#nope"]`)!)
+    expect(onUnresolvedFragment).not.toHaveBeenCalled()
+
+    fireEvent.click(expandedSlide2.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#sec"]`)!)
+    expect(expandedSlide2.querySelector(`h2[${MARKDOWN_ANCHOR_ATTRIBUTE}="sec"]`)?.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+    expect(expandedSlide1.querySelector(`h2[${MARKDOWN_ANCHOR_ATTRIBUTE}="sec"]`)?.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(false)
+    expect(onAnchorJump).not.toHaveBeenCalled()
+  })
+
+  it('suppresses fragment interactivity in premeasureMode and nonInteractive, clears stale selection, and fires onContentApplied on Mermaid-only docs', async () => {
+    const preView = render(() => (
+      <MarkdownText text={'# Top\n\n[Jump](#top)'} context={{ premeasureMode: true }} />
+    ))
+    await settleWorkerReplies()
+    const preLink = preView.container.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#top"]`)!
+    expect(preLink.hasAttribute('tabindex')).toBe(false)
+    fireEvent.click(preLink)
+    expect(preView.container.querySelector(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).toBeNull()
+    preView.unmount()
+
+    const nonIntView = render(() => (
+      <MarkdownText text={'# Top\n\n[Jump](#top)'} nonInteractive />
+    ))
+    await settleWorkerReplies()
+    const nonIntLink = nonIntView.container.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#top"]`)!
+    expect(nonIntLink.hasAttribute('role')).toBe(false)
+    expect(nonIntLink.hasAttribute('tabindex')).toBe(false)
+    nonIntView.unmount()
+
+    // Clears previous data-md-line-selected on anchor jump.
+    const jumpView = render(() => <MarkdownText text={'# Top\n\nParagraph\n\n[Jump](#top)'} />)
+    await settleWorkerReplies()
+    const para = jumpView.container.querySelector('p')!
+    para.setAttribute(MARKDOWN_LINE_SELECTED_ATTRIBUTE, '')
+    fireEvent.click(jumpView.container.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#top"]`)!)
+    expect(para.hasAttribute(MARKDOWN_LINE_SELECTED_ATTRIBUTE)).toBe(false)
+    jumpView.unmount()
+
+    // Fires onContentApplied even for a Mermaid-only document with zero MarkdownHtmlBody segments.
+    const onContentApplied = vi.fn()
+    const mermaidView = render(() => (
+      <MarkdownText
+        text={'```mermaid\nflowchart LR\n  A --> B\n```'}
+        context={{ onContentApplied }}
+      />
+    ))
+    await settleWorkerReplies()
+    expect(onContentApplied).toHaveBeenCalled()
+    mermaidView.unmount()
   })
 })

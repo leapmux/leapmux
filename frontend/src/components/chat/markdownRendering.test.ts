@@ -284,3 +284,13 @@ describe('markdownDocumentForContext', () => {
     expect(markdownDocumentForContext('**x**', context, body)).toEqual(X_DOC)
   })
 })
+
+describe('markdownCacheNamespace', () => {
+  it('returns distinct namespaces across (artifactBlocks, sourceLines) while preserving zero-arg callers', () => {
+    const base = markdownCacheNamespace()
+    expect(markdownCacheNamespace({ artifactBlocks: false, sourceLines: false })).toBe(base)
+    expect(markdownCacheNamespace({ artifactBlocks: true })).toBe(`${base}-reviewable`)
+    expect(markdownCacheNamespace({ sourceLines: true })).toBe(`${base}-source-lines`)
+    expect(markdownCacheNamespace({ artifactBlocks: true, sourceLines: true })).toBe(`${base}-reviewable-source-lines`)
+  })
+})

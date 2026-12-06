@@ -67,6 +67,15 @@ export const plainCodeGutterCellRule: StyleRule = {
   color: 'var(--code-muted-foreground)',
   paddingLeft: '2ch',
   paddingRight: '1ch',
+  selectors: {
+    '&[data-selected-line]': {
+      backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
+      boxShadow: 'inset 3px 0 0 var(--primary)',
+    },
+    '[data-selectable-gutter] &:not([data-elision-row])': {
+      cursor: 'pointer',
+    },
+  },
 }
 
 export const plainCodeGutterNumber = style({
@@ -89,6 +98,11 @@ export const plainCodeContentCellRule: StyleRule = {
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',
   overflowWrap: 'anywhere',
+  selectors: {
+    '&[data-selected-line]': {
+      backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
+    },
+  },
 }
 
 /** Inline marker matching Pierre's `[data-expand-line]` button box on lines cut at `PIERRE_TOKENIZE_MAX_LINE_LENGTH`. */

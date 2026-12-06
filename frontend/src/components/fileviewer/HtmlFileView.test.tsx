@@ -1,25 +1,80 @@
+import type { HtmlPreviewAnchorHandle } from '~/components/artifacts/ArtifactHtmlPreview'
+import type { FileNavigationTarget } from '~/lib/linkFragments'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { batch, createEffect, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
-import { HtmlFileView } from './HtmlFileView'
 
-vi.mock('~/components/artifacts/ArtifactHtmlPreview', () => ({
-  ArtifactHtmlPreview: (props: { bytes: Uint8Array, visible: boolean }) => (
-    <output>
-      {props.visible
-        ? new TextDecoder().decode(props.bytes)
-        : 'Hidden preview'}
-    </output>
-  ),
+const showWarnToastMock = vi.fn()
+vi.mock('~/components/common/Toast', () => ({
+  showWarnToast: (...args: unknown[]) => showWarnToastMock(...args),
 }))
-vi.mock('./TextFileView', () => ({
-  TextFileView: (props: { content: Uint8Array }) => <pre aria-label="File source">{new TextDecoder().decode(props.content)}</pre>,
-}))
+
+let latestOnAnchorHandle: ((handle: HtmlPreviewAnchorHandle) => void) | undefined
+let latestTextTarget: FileNavigationTarget | undefined
+let latestTextConsume: ((nonce: number) => void) | undefined
+
+vi.mock('~/components/artifacts/ArtifactHtmlPreview', async () => {
+  const actual = await vi.importActual<typeof import('~/components/artifacts/ArtifactHtmlPreview')>('~/components/artifacts/ArtifactHtmlPreview')
+  return {
+    ...actual,
+    ArtifactHtmlPreview: (props: {
+      bytes: Uint8Array
+      visible: boolean
+      onAnchorHandle?: (handle: HtmlPreviewAnchorHandle) => void
+    }) => {
+      createEffect(() => {
+        latestOnAnchorHandle = props.onAnchorHandle
+      })
+      return (
+        <output>
+          {props.visible
+            ? new TextDecoder().decode(props.bytes)
+            : 'Hidden preview'}
+        </output>
+      )
+    },
+  }
+})
+
+vi.mock('./TextFileView', async () => {
+  const actual = await vi.importActual<typeof import('./TextFileView')>('./TextFileView')
+  return {
+    ...actual,
+    TextFileView: (props: {
+      content: Uint8Array
+      navigationTarget?: FileNavigationTarget | undefined
+      onNavigationConsumed?: ((nonce: number) => void) | undefined
+    }) => {
+      createEffect(() => {
+        latestTextTarget = props.navigationTarget
+        latestTextConsume = props.onNavigationConsumed
+      })
+      return (
+        <pre
+          aria-label="File source"
+          data-nav-target={props.navigationTarget
+            ? JSON.stringify(props.navigationTarget)
+            : ''}
+        >
+          {new TextDecoder().decode(props.content)}
+        </pre>
+      )
+    },
+  }
+})
+
+const { HtmlFileView } = await import('./HtmlFileView')
 
 const bytes = new TextEncoder().encode('<p>Preview fixture</p>')
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  showWarnToastMock.mockReset()
+  latestOnAnchorHandle = undefined
+  latestTextTarget = undefined
+  latestTextConsume = undefined
+})
 
 describe('HtmlFileView', () => {
   it('starts in Source and lets the user preview the complete selected bytes', () => {
@@ -43,5 +98,280 @@ describe('HtmlFileView', () => {
     expect(screen.getByRole('radio', { name: 'Source' })).toBeChecked()
     expect(screen.getByLabelText('File source')).toHaveTextContent('Preview fixture')
     expect(screen.getByRole('status')).toHaveTextContent('HTML preview requires a complete file')
+  })
+
+  it('resolves id and name attributes before line numbers in Source mode and forwards line fallbacks', () => {
+    const html = new TextEncoder().encode([
+      '<div>top</div>',
+      '<h2 id="summary">Summary</h2>',
+      '<a name="legacy">Legacy</a>',
+      '<p id="L2">Real L2 anchor</p>',
+    ].join('\n'))
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'summary', nonce: 1 })
+    const onConsumed = vi.fn()
+
+    render(() => (
+      <HtmlFileView
+        bytes={html}
+        totalSize={html.length}
+        filePath="/work/doc.html"
+        visible
+        navigationTarget={target()}
+        onNavigationConsumed={onConsumed}
+      />
+    ))
+
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 2, endLine: 2 },
+        nonce: 1,
+      }),
+    )
+    latestTextConsume?.(1)
+    expect(onConsumed).toHaveBeenCalledWith(1)
+
+    setTarget({ fragment: 'legacy', nonce: 2 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 3, endLine: 3 },
+        nonce: 2,
+      }),
+    )
+
+    // Real id="L2" on line 4 beats line number 2.
+    setTarget({ fragment: 'L2', nonce: 3 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 4, endLine: 4 },
+        nonce: 3,
+      }),
+    )
+
+    // Non-matching fragment forwards unchanged to TextFileView for line-range fallback.
+    setTarget({ fragment: 'L1-L3', nonce: 4 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({ fragment: 'L1-L3', nonce: 4 }),
+    )
+
+    // Single-quoted and unquoted HTML id/name attributes also resolve in Source mode.
+    const mixedQuotes = new TextEncoder().encode([
+      '<div id=\'single-quoted\'>one</div>',
+      '<section id=bare-id>two</section>',
+    ].join('\n'))
+    const [mixedTarget, setMixedTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'single-quoted', nonce: 5 })
+    cleanup()
+    render(() => (
+      <HtmlFileView
+        bytes={mixedQuotes}
+        totalSize={mixedQuotes.length}
+        filePath="/work/mixed.html"
+        visible
+        navigationTarget={mixedTarget()}
+      />
+    ))
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 1, endLine: 1 },
+        nonce: 5,
+      }),
+    )
+    setMixedTarget({ fragment: 'bare-id', nonce: 6 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 2, endLine: 2 },
+        nonce: 6,
+      }),
+    )
+
+    // Custom data-id / data-name attributes must not shadow real id/name attributes or line numbers.
+    const dataAttrs = new TextEncoder().encode([
+      '<div data-id="L2" data-name="summary">custom</div>',
+      '<p>line two</p>',
+      '<section id="summary">real summary</section>',
+    ].join('\n'))
+    const [dataTarget, setDataTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'L2', nonce: 7 })
+    cleanup()
+    render(() => (
+      <HtmlFileView
+        bytes={dataAttrs}
+        totalSize={dataAttrs.length}
+        filePath="/work/data.html"
+        visible
+        navigationTarget={dataTarget()}
+      />
+    ))
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({ fragment: 'L2', nonce: 7 }),
+    )
+    setDataTarget({ fragment: 'summary', nonce: 8 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 3, endLine: 3 },
+        nonce: 8,
+      }),
+    )
+
+    // Already-decoded fragments starting with '#' or containing literal '%XX' must not be double-stripped or double-decoded.
+    const literalFragHtml = new TextEncoder().encode([
+      '<div>top</div>',
+      '<section id="summary">plain summary</section>',
+      '<div id="#L2">literal hash L2</div>',
+      '<p id="a%20b">literal percent</p>',
+    ].join('\n'))
+    const [literalTarget, setLiteralTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: '#L2', nonce: 9 })
+    cleanup()
+    render(() => (
+      <HtmlFileView
+        bytes={literalFragHtml}
+        totalSize={literalFragHtml.length}
+        filePath="/work/literal.html"
+        visible
+        navigationTarget={literalTarget()}
+      />
+    ))
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 3, endLine: 3 },
+        nonce: 9,
+      }),
+    )
+    setLiteralTarget({ fragment: '#summary', nonce: 10 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({ fragment: '#summary', nonce: 10 }),
+    )
+    setLiteralTarget({ fragment: 'a%20b', nonce: 11 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 4, endLine: 4 },
+        nonce: 11,
+      }),
+    )
+    // Comments, scripts, prose, and non-anchor `name` attributes must not shadow real anchors, while HTML entities decode.
+    const parse5Html = new TextEncoder().encode([
+      '<!-- id="summary" -->',
+      '<script>const id = "L2"</script>',
+      '<meta name="summary" content="x">',
+      '<p>Use id="summary" in HTML</p>',
+      '<section id="summary">real summary</section>',
+      '<div id="a&amp;b">entity anchor</div>',
+    ].join('\n'))
+    const [parse5Target, setParse5Target] = createSignal<FileNavigationTarget | undefined>({ fragment: 'summary', nonce: 12 })
+    cleanup()
+    render(() => (
+      <HtmlFileView
+        bytes={parse5Html}
+        totalSize={parse5Html.length}
+        filePath="/work/parse5.html"
+        visible
+        navigationTarget={parse5Target()}
+      />
+    ))
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 5, endLine: 5 },
+        nonce: 12,
+      }),
+    )
+    setParse5Target({ fragment: 'L2', nonce: 13 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({ fragment: 'L2', nonce: 13 }),
+    )
+    setParse5Target({ fragment: 'a&b', nonce: 14 })
+    expect(screen.getByLabelText('File source')).toHaveAttribute(
+      'data-nav-target',
+      JSON.stringify({
+        lineRange: { startLine: 6, endLine: 6 },
+        nonce: 14,
+      }),
+    )
+  })
+
+  it('resets stale preview handle on hide/show, jumps to ready #id, switches immediately on pure lineRange or source-only <a name>, and guards duplicate nonces', () => {
+    const html = new TextEncoder().encode('<section id="summary">Summary</section>\n<a name="legacy">Legacy</a>\n<p>Line three</p>')
+    const [visible, setVisible] = createSignal(true)
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
+    const onConsumed = vi.fn((_nonce: number) => setTarget(undefined))
+
+    render(() => (
+      <HtmlFileView
+        bytes={html}
+        totalSize={html.length}
+        filePath="/work/doc.html"
+        visible={visible()}
+        navigationTarget={target()}
+        onNavigationConsumed={onConsumed}
+      />
+    ))
+
+    // Switch to Preview and emit an initial ready handle.
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    const staleScrollToId = vi.fn(() => true)
+    latestOnAnchorHandle?.({ status: 'ready', scrollToId: staleScrollToId })
+
+    // Hide, then re-show in the same batch as a fresh navigationTarget:
+    // the stale handle must NOT be invoked before a fresh ready handle arrives.
+    setVisible(false)
+    batch(() => {
+      setVisible(true)
+      setTarget({ fragment: 'summary', nonce: 1 })
+    })
+    expect(staleScrollToId).not.toHaveBeenCalled()
+    expect(onConsumed).not.toHaveBeenCalled()
+
+    // Fresh ready handle resolves `#summary` and consumes without switching to Source.
+    const freshScrollToId = vi.fn((frag: string) => frag === 'summary')
+    latestOnAnchorHandle?.({ status: 'ready', scrollToId: freshScrollToId })
+    expect(freshScrollToId).toHaveBeenCalledWith('summary', expect.any(Number))
+    expect(onConsumed).toHaveBeenCalledWith(1)
+    expect(screen.getByRole('radio', { name: 'Preview' })).toBeChecked()
+
+    // Missing fragment warns and consumes while staying in Preview.
+    setTarget({ fragment: 'missing', nonce: 2 })
+    expect(showWarnToastMock).toHaveBeenCalledWith('Anchor "#missing" not found')
+    expect(onConsumed).toHaveBeenCalledWith(2)
+    expect(screen.getByRole('radio', { name: 'Preview' })).toBeChecked()
+
+    // Source-only `<a name="legacy">` switches to Source instead of warning `Anchor not found`.
+    setTarget({ fragment: 'legacy', nonce: 3 })
+    expect(showWarnToastMock).toHaveBeenCalledTimes(1)
+    expect(onConsumed).not.toHaveBeenCalledWith(3)
+    expect(screen.getByRole('radio', { name: 'Source' })).toBeChecked()
+    expect(latestTextTarget).toEqual({
+      lineRange: { startLine: 2, endLine: 2 },
+      nonce: 3,
+    })
+
+    // Pure `lineRange` target in Preview switches to Source immediately even while handle is `'loading'`.
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    setTarget({
+      lineRange: { startLine: 3, endLine: 3 },
+      nonce: 4,
+    })
+    expect(screen.getByRole('radio', { name: 'Source' })).toBeChecked()
+    expect(latestTextTarget).toEqual({
+      lineRange: { startLine: 3, endLine: 3 },
+      nonce: 4,
+    })
+
+    // Line-range fragment miss switches to Source WITHOUT consuming prematurely and forwards to TextFileView.
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    latestOnAnchorHandle?.({ status: 'ready', scrollToId: freshScrollToId })
+    setTarget({ fragment: 'L2', nonce: 5 })
+    expect(onConsumed).not.toHaveBeenCalledWith(5)
+    expect(screen.getByRole('radio', { name: 'Source' })).toBeChecked()
+    expect(latestTextTarget).toEqual({ fragment: 'L2', nonce: 5 })
   })
 })

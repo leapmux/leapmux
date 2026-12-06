@@ -211,4 +211,93 @@ describe('markdownSegments', () => {
     for (const bad of badValues)
       expect(isValidRenderedMarkdown(bad, 10)).toBe(false)
   })
+
+  it('validates optional lineStart/lineEnd on rich segments and anchors on RenderedMarkdown', () => {
+    const validHtml: RenderedMarkdown = {
+      kind: 'html',
+      html: '<h1 data-md-anchor="title">Title</h1>',
+      anchors: { title: 1, l123: 10 },
+    }
+    expect(isValidRenderedMarkdown(validHtml, 100)).toBe(true)
+    expect(isValidRenderedMarkdown(validHtml, renderedMarkdownCharLength(validHtml))).toBe(true)
+    expect(isValidRenderedMarkdown(validHtml, renderedMarkdownCharLength(validHtml) - 1)).toBe(false)
+
+    const validRich: RenderedMarkdown = {
+      kind: 'rich',
+      anchors: { overview: 1 },
+      segments: [
+        {
+          kind: 'mermaid',
+          source: 'graph LR\nA-->B',
+          sourceHtml: '<pre><code>graph</code></pre>',
+          open: false,
+          lineStart: 3,
+          lineEnd: 6,
+        },
+      ],
+    }
+    expect(isValidRenderedMarkdown(validRich, 1_000)).toBe(true)
+
+    expect(isValidRenderedMarkdown({
+      kind: 'html',
+      html: '<p>x</p>',
+      anchors: { constructor: 1, prototype: 2 },
+    }, 1_000)).toBe(true)
+
+    const protoAnchors = JSON.parse('{"kind":"html","html":"<p>x</p>","anchors":{"__proto__":1}}')
+    const invalidCases: unknown[] = [
+      protoAnchors,
+      {
+        kind: 'html',
+        html: '<p>x</p>',
+        anchors: { foo: 0 },
+      },
+      {
+        kind: 'html',
+        html: '<p>x</p>',
+        anchors: { foo: 1.5 },
+      },
+      { kind: 'html', html: '<p>x</p>', anchors: 'bad' },
+      {
+        kind: 'rich',
+        segments: [
+          {
+            kind: 'mermaid',
+            source: 'a',
+            sourceHtml: 'b',
+            open: false,
+            lineStart: 5,
+            lineEnd: 4,
+          },
+        ],
+      },
+      {
+        kind: 'rich',
+        segments: [
+          {
+            kind: 'mermaid',
+            source: 'a',
+            sourceHtml: 'b',
+            open: false,
+            lineStart: 0,
+            lineEnd: 4,
+          },
+        ],
+      },
+      {
+        kind: 'rich',
+        segments: [
+          {
+            kind: 'mermaid',
+            source: 'a',
+            sourceHtml: 'b',
+            open: false,
+            lineStart: 2,
+          },
+        ],
+      },
+    ]
+    for (const bad of invalidCases)
+      expect(isValidRenderedMarkdown(bad, 1_000)).toBe(false)
+  })
 })

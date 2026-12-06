@@ -1,5 +1,11 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import {
+  FRAGMENT_LINK_ATTRIBUTE,
+  MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
+  MARKDOWN_DOCUMENT_ATTRIBUTE,
+  MARKDOWN_LINE_SELECTED_ATTRIBUTE,
+} from '~/lib/linkFragments'
+import {
   LOCAL_IMAGE_CLASS,
   LOCAL_IMAGE_CLICKABLE_ATTRIBUTE,
   LOCAL_IMAGE_ERROR_CLASS,
@@ -24,11 +30,11 @@ export const markdownContent = style({
 
 export const markdownHtmlSegment = style({})
 
-globalStyle(`${markdownHtmlSegment}:first-child > :first-child`, {
+globalStyle(`:not([data-markdown-document="unwrapped"]) > ${markdownHtmlSegment}:first-child > :first-child, [data-markdown-document="unwrapped"]:first-child > ${markdownHtmlSegment}:first-child > :first-child`, {
   marginTop: 0,
 })
 
-globalStyle(`${markdownHtmlSegment}:last-child > :last-child`, {
+globalStyle(`:not([data-markdown-document="unwrapped"]) > ${markdownHtmlSegment}:last-child > :last-child, [data-markdown-document="unwrapped"]:last-child > ${markdownHtmlSegment}:last-child > :last-child`, {
   marginBottom: 0,
 })
 
@@ -191,24 +197,92 @@ globalStyle(`.${BLOCKED_IMAGE_LABEL_CLASS}, .${LOCAL_IMAGE_FALLBACK_CLASS}`, {
 // MarkdownLocalLinkProvider (`data-local-links-active` on the body wrapper).
 // Outside any provider the attribute is absent and `[data-local-link]` stays
 // visually indistinguishable from ordinary text.
-globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]`, {
+globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}], [${FRAGMENT_LINK_ATTRIBUTE}][role="button"]`, {
   color: 'var(--primary)',
   textDecoration: 'underline',
   cursor: 'pointer',
   borderRadius: 'var(--radius-small)',
 })
 
-globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:hover`, {
+globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:hover, [${FRAGMENT_LINK_ATTRIBUTE}][role="button"]:hover`, {
   backgroundColor: 'color-mix(in srgb, var(--primary) 12%, transparent)',
 })
 
 globalStyle(
-  `[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:focus-visible, [${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] .${LOCAL_IMAGE_CLASS}[${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}]:focus-visible`,
+  `[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:focus-visible, [${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] .${LOCAL_IMAGE_CLASS}[${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}]:focus-visible, [${FRAGMENT_LINK_ATTRIBUTE}][role="button"]:focus-visible`,
   {
     outline: '2px solid var(--ring)',
     outlineOffset: '2px',
   },
 )
+
+const markdownHighlightTarget = `:is([${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_ATTRIBUTE}])`
+const markdownTopLevelHost = `:is([${MARKDOWN_DOCUMENT_ATTRIBUTE}], ${markdownHtmlSegment})`
+const markdownHighlightTint = 'color-mix(in srgb, var(--primary) 14%, transparent)'
+const markdownHighlightBar = 'inset 3px 0 0 var(--primary)'
+const markdownHighlightBleedStart = 'var(--md-highlight-bleed-start, calc(var(--space-2) + 3px))'
+const markdownHighlightBleedEnd = 'var(--md-highlight-bleed-end, var(--space-2))'
+const markdownHighlightRadius = 'var(--md-highlight-radius, var(--radius-small))'
+
+globalStyle(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`, {
+  backgroundColor: markdownHighlightTint,
+  boxShadow: markdownHighlightBar,
+  borderRadius: markdownHighlightRadius,
+})
+
+// Top-level prose and block elements bleed into the host container's inline
+// padding (edge-to-edge in FileViewer Preview/Split) with matching inline
+// padding so the 3px left accent bar sits flush with the container edge without
+// shifting text horizontally or disturbing vertical margins.
+globalStyle(
+  `${markdownTopLevelHost} > :is(h1, h2, h3, h4, h5, h6, p, pre, hr, div)${markdownHighlightTarget}`,
+  {
+    marginInlineStart: `calc(${markdownHighlightBleedStart} * -1)`,
+    paddingInlineStart: markdownHighlightBleedStart,
+    marginInlineEnd: `calc(${markdownHighlightBleedEnd} * -1)`,
+    paddingInlineEnd: markdownHighlightBleedEnd,
+    backgroundColor: markdownHighlightTint,
+    borderRadius: markdownHighlightRadius,
+  },
+)
+
+// Top-level list items draw a full-bleed band via `::before` so their
+// `::marker` stays in place while the highlight and 3px accent bar reach both
+// container edges.
+globalStyle(`${markdownTopLevelHost} > :is(ul, ol) > li${markdownHighlightTarget}`, {
+  position: 'relative',
+  backgroundColor: 'transparent',
+  boxShadow: 'none',
+})
+
+globalStyle(`${markdownTopLevelHost} > :is(ul, ol) > li${markdownHighlightTarget}::before`, {
+  content: '""',
+  position: 'absolute',
+  insetBlock: 0,
+  insetInlineStart: `calc((${markdownHighlightBleedStart} + var(--space-6)) * -1)`,
+  insetInlineEnd: `calc(${markdownHighlightBleedEnd} * -1)`,
+  backgroundColor: markdownHighlightTint,
+  boxShadow: markdownHighlightBar,
+  borderRadius: markdownHighlightRadius,
+  pointerEvents: 'none',
+})
+
+// Nested prose blocks (such as paragraphs inside blockquotes or nested lists)
+// bleed locally so the 3px accent bar clears the first glyph without pulling
+// out past their parent container's border or list marker.
+globalStyle(`:is(blockquote, li) :is(h1, h2, h3, h4, h5, h6, p, li)${markdownHighlightTarget}`, {
+  marginInlineStart: 'calc((var(--space-2) + 3px) * -1)',
+  paddingInlineStart: 'calc(var(--space-2) + 3px)',
+  marginInlineEnd: 'calc(var(--space-2) * -1)',
+  paddingInlineEnd: 'var(--space-2)',
+})
+
+// Inline anchor targets (such as GFM footnote references) use a soft pill
+// halo instead of a left accent bar.
+globalStyle(`span${markdownHighlightTarget}`, {
+  boxShadow: `0 0 0 2px ${markdownHighlightTint}`,
+  borderRadius: 'var(--radius-small)',
+})
 
 // Prepended Lucide icons on rendered Markdown links (injected on the main thread
 // by ~/components/chat/markdownLinkIcons). Unscoped so callers that override

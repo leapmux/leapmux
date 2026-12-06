@@ -70,7 +70,7 @@ Clicking a file opens it as a tab in the focused tile (or activates the existing
 
 | Content type | How it displays |
 | --- | --- |
-| **Text & code** | Line-numbered, syntax-highlighted view up to **256 KiB** (larger files show the first 256 KiB with a truncation notice). Syntax highlighting is skipped for files exceeding **1,000 lines or 20,000 characters** (such as minified bundles), while keeping plain text readable. |
+| **Text & code** | Line-numbered, syntax-highlighted view up to **1 MiB** (larger files show the first 1 MiB with a truncation notice). Syntax highlighting is skipped for files exceeding **1,000 lines or 20,000 characters** (such as minified bundles), while keeping plain text readable. |
 | **Markdown** (`.md`, `.markdown`, `.mdx`) | Top-right toggle between **Rendered**, **Side-by-side** (with synchronized scrolling), and **Source**. |
 | **Images** (`.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.webp`, `.svg`, `.ico`, `.avif`) | Zoomable viewer (25%–500%, fit to view, actual size, continuous Ctrl+wheel zoom, checkerboard behind transparency) up to **5.25 MiB** (`5,505,024` bytes). SVGs also offer **Rendered / Side-by-side / Source**. |
 | **Binary or oversize** | Fallback card with **Download** / **Save** actions and an optional **Show anyway** 16-byte offset/hex/ASCII inspector (hidden for empty files). |

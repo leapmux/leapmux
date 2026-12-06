@@ -40,12 +40,16 @@ vi.mock('~/api/platformBridge', () => ({
   },
 }))
 
-vi.mock('~/components/artifacts/ArtifactHtmlPreview', () => ({
-  ArtifactHtmlPreview: (props: { bytes: Uint8Array }) => {
-    onCleanup(retirePreview)
-    return <p role="status">{new TextDecoder().decode(props.bytes)}</p>
-  },
-}))
+vi.mock('~/components/artifacts/ArtifactHtmlPreview', async () => {
+  const actual = await vi.importActual<typeof import('~/components/artifacts/ArtifactHtmlPreview')>('~/components/artifacts/ArtifactHtmlPreview')
+  return {
+    ...actual,
+    ArtifactHtmlPreview: (props: { bytes: Uint8Array }) => {
+      onCleanup(retirePreview)
+      return <p role="status">{new TextDecoder().decode(props.bytes)}</p>
+    },
+  }
+})
 
 function workingPreview(markup: string, modTime: string) {
   const content = new TextEncoder().encode(markup)

@@ -1,21 +1,135 @@
+import type { DefaultTreeAdapterTypes } from 'parse5'
+import type { HtmlPreviewAnchorHandle } from '~/components/artifacts/ArtifactHtmlPreview'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
-import { createSignal, Show } from 'solid-js'
-import { ArtifactHtmlPreview } from '~/components/artifacts/ArtifactHtmlPreview'
+import type { FileNavigationTarget } from '~/lib/linkFragments'
+import { parse as parseHtml } from 'parse5'
+import { createEffect, createMemo, createRenderEffect, createSignal, Show } from 'solid-js'
+import { ArtifactHtmlPreview, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from '~/components/artifacts/ArtifactHtmlPreview'
 import { PillGroup } from '~/components/common/PillGroup'
+import { showWarnToast } from '~/components/common/Toast'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { formatBytes } from '~/lib/formatBytes'
+import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
+import { floatingToolbarClearancePx } from '~/styles/tokens'
 import * as styles from './FileViewer.css'
 import { TextFileView } from './TextFileView'
+
+/**
+ * Resolve the 1-based source line of a real HTML `id` attribute (any element)
+ * or `<a name="...">` attribute via `parse5` so comments, `<script>`, `<style>`,
+ * text prose, and `data-id` attributes are never mistaken for anchors and HTML
+ * character references in attribute values decode naturally.
+ */
+function findHtmlSourceAnchorLine(bytes: Uint8Array, fragment: string): number | null {
+  if (!fragment)
+    return null
+  const text = new TextDecoder().decode(bytes)
+  const document = parseHtml(text, { sourceCodeLocationInfo: true })
+  const stack: DefaultTreeAdapterTypes.ChildNode[] = [...document.childNodes].reverse()
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    if ('attrs' in node && Array.isArray(node.attrs)) {
+      const isAnchorTag = node.tagName === 'a'
+      for (const attr of node.attrs) {
+        if ((attr.name === 'id' || (isAnchorTag && attr.name === 'name')) && attr.value === fragment) {
+          const line = node.sourceCodeLocation?.attrs?.[attr.name]?.startLine
+            ?? node.sourceCodeLocation?.startLine
+          if (line !== undefined && line >= 1)
+            return line
+        }
+      }
+    }
+    if ('content' in node && node.content && Array.isArray(node.content.childNodes)) {
+      for (let i = node.content.childNodes.length - 1; i >= 0; i--)
+        stack.push(node.content.childNodes[i]!)
+    }
+    if ('childNodes' in node && Array.isArray(node.childNodes)) {
+      for (let i = node.childNodes.length - 1; i >= 0; i--)
+        stack.push(node.childNodes[i]!)
+    }
+  }
+  return null
+}
 
 export function HtmlFileView(props: {
   bytes: Uint8Array
   totalSize: number
   filePath: string
   visible: boolean
+  isTruncated?: boolean | undefined
+  navigationTarget?: FileNavigationTarget | undefined
+  onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
 }) {
   const [mode, setMode] = createSignal<'source' | 'preview'>('source')
+  const [anchorHandle, setAnchorHandle] = createSignal<HtmlPreviewAnchorHandle>(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
   const eligible = () => props.totalSize <= MAX_ARTIFACT_MARKUP_BYTES && props.bytes.length === props.totalSize
+  const previewActive = () => mode() === 'preview' && eligible() && props.visible
+  let lastHandledNonce = 0
+
+  // Reset synchronously before downstream effects whenever preview is hidden/inactive
+  // OR `props.bytes` changes so a batched update + navigationTarget never reads a stale
+  // `'ready'` handle pointing at a disposed or prior-content ShadowRoot.
+  createRenderEffect(() => {
+    void props.bytes
+    void previewActive()
+    setAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
+  })
+
+  // Preview-mode navigation: switch immediately on pure line targets, wait for handle
+  // readiness for fragments, jump to matching `#id`, fall back to Source on failed preview,
+  // source-only anchors (`<a name>`), or line targets, else warn & consume.
+  createEffect(() => {
+    if (!previewActive())
+      return
+    const target = props.navigationTarget
+    if (!target || target.nonce === lastHandledNonce)
+      return
+    if (!target.fragment && target.lineRange) {
+      setMode('source')
+      return
+    }
+    const handle = anchorHandle()
+    if (handle.status === 'loading')
+      return
+    if (target.fragment && handle.status === 'ready' && handle.scrollToId(target.fragment, floatingToolbarClearancePx)) {
+      lastHandledNonce = target.nonce
+      props.onNavigationConsumed?.(target.nonce)
+      return
+    }
+    if (target.fragment && (handle.status === 'failed' || findHtmlSourceAnchorLine(props.bytes, target.fragment) !== null)) {
+      setMode('source')
+      return
+    }
+    const lineRange = resolveNavigationLineRange(target)
+    if (lineRange !== null) {
+      setMode('source')
+      return
+    }
+    showWarnToast(formatAnchorNotFoundMessage(target.fragment))
+    lastHandledNonce = target.nonce
+    props.onNavigationConsumed?.(target.nonce)
+  })
+
+  // Source-mode navigation: real `id` / `<a name>` attributes beat line-range fallback.
+  const sourceNavigationTarget = createMemo<FileNavigationTarget | undefined>(() => {
+    if (mode() === 'preview' && eligible())
+      return undefined
+    const target = props.navigationTarget
+    if (!target || target.nonce === lastHandledNonce)
+      return undefined
+    if (target.fragment) {
+      const anchorLine = findHtmlSourceAnchorLine(props.bytes, target.fragment)
+      if (anchorLine !== null) {
+        return {
+          lineRange: { startLine: anchorLine, endLine: anchorLine },
+          nonce: target.nonce,
+        }
+      }
+    }
+    return target
+  })
+
   return (
     <div>
       <div class={styles.htmlControls}>
@@ -42,10 +156,26 @@ export function HtmlFileView(props: {
       <Show
         when={mode() === 'preview' && eligible()}
         fallback={(
-          <TextFileView content={props.bytes} totalSize={props.totalSize} filePath={props.filePath} selectionDestination={props.selectionDestination} />
+          <TextFileView
+            content={props.bytes}
+            totalSize={props.totalSize}
+            filePath={props.filePath}
+            visible={props.visible}
+            isTruncated={props.isTruncated}
+            navigationTarget={sourceNavigationTarget()}
+            onNavigationConsumed={(nonce) => {
+              lastHandledNonce = nonce
+              props.onNavigationConsumed?.(nonce)
+            }}
+            selectionDestination={props.selectionDestination}
+          />
         )}
       >
-        <ArtifactHtmlPreview bytes={props.bytes} visible={props.visible} />
+        <ArtifactHtmlPreview
+          bytes={props.bytes}
+          visible={props.visible}
+          onAnchorHandle={setAnchorHandle}
+        />
       </Show>
     </div>
   )

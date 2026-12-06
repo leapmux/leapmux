@@ -79,11 +79,11 @@ describe('renderMarkdown shared token-style classes', () => {
     const previous = plainRenderedMarkdown('<p>Parse with the earlier block limit</p>')
     await putArtifact(markdownArtifactNs('reviewable-blocks-v2'), text, { d: previous, s: {} })
 
-    expect(requestMarkdownDocument(text, undefined, true)).toBeUndefined()
+    expect(requestMarkdownDocument(text, undefined, { artifactBlocks: true })).toBeUndefined()
     const fresh = plainRenderedMarkdown('<p>Parse from the current worker</p>')
     await replyTo(text, { document: fresh, styles: {} })
     await vi.waitFor(() => {
-      expect(requestMarkdownDocument(text, undefined, true)).toEqual(fresh)
+      expect(requestMarkdownDocument(text, undefined, { artifactBlocks: true })).toEqual(fresh)
     })
   })
 

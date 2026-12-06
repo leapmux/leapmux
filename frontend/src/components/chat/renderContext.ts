@@ -25,6 +25,8 @@ export interface MarkdownRenderContext {
   sourceViewInParent?: boolean
   artifactPart?: number | undefined
   artifactBlocks?: boolean | undefined
+  /** Opt-in: emit `data-md-line-start`/`data-md-line-end` and `anchors` line map for file previews. */
+  sourceLines?: boolean | undefined
   /**
    * Per-row/content-version render-derivation cache shared by visible + premeasure
    * mounts. Carries `| undefined` because a mounted row context can resolve its
@@ -80,6 +82,22 @@ export interface MarkdownRenderContext {
   setBlockUiState?: ((blockKey: string, value: string) => void) | undefined
   /** Prefix prepended to per-block UI state keys across sibling Markdown bodies in one row. */
   blockKeyPrefix?: string | undefined
+  /** Invoked when a fragment link has no matching `data-md-anchor` inside the rendered document (already decoded without leading `#`). */
+  onUnresolvedFragment?: ((fragment: string) => void) | undefined
+  /** Invoked before scrolling when a fragment link jumps to a matching `data-md-anchor` inside the rendered document. */
+  onAnchorJump?: ((anchor: string) => void) | undefined
+  /** Invoked after rendered Markdown content (flat HTML or rich segments) is applied to the DOM. */
+  onContentApplied?: (() => void) | undefined
+  /** Top clearance in pixels kept above an anchor target when scrolling inside a container with a floating toolbar. */
+  anchorScrollClearancePx?: number | undefined
+}
+
+/** Document-scoped MarkdownRenderContext hooks that must not leak into isolated carousel slides. */
+export const ISOLATED_DOCUMENT_CONTEXT_OVERRIDES: Partial<MarkdownRenderContext> = {
+  onContentApplied: undefined,
+  onAnchorJump: undefined,
+  onUnresolvedFragment: undefined,
+  anchorScrollClearancePx: undefined,
 }
 
 /**

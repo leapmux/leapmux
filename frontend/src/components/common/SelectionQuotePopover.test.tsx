@@ -1,4 +1,6 @@
+import type { SelectedLineExcerpt } from './SelectionQuotePopover'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { deferred, flush } from '~/test-support/async'
 import { stubRect } from '~/test-support/clipStub'
@@ -827,5 +829,260 @@ describe('selection quote popover', () => {
       requestFrame.mockRestore()
       cancelFrame.mockRestore()
     }
+  })
+
+  describe('selectedLineExcerpt', () => {
+    it('stays closed when undefined, formats Quote and Copy identically to drag-selection, and leaves textSelectionActive false', async () => {
+      const writeText = vi.fn(() => Promise.resolve())
+      const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText },
+      })
+      const onInsert = vi.fn()
+      const onClear = vi.fn()
+      const onSelectionActiveChange = vi.fn()
+      const [excerpt, setExcerpt] = createSignal<SelectedLineExcerpt | undefined>(undefined)
+
+      try {
+        render(() => (
+          <SelectionQuotePopover
+            sourceFilePath="sample.ts"
+            destination={destination(onInsert)}
+            selectedLineExcerpt={excerpt()}
+            onSelectionActiveChange={onSelectionActiveChange}
+          >
+            <div data-testid="code-body">body</div>
+          </SelectionQuotePopover>
+        ))
+
+        // Quiet navigation (`undefined`): popover stays closed.
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+
+        // Manual gutter selection opens popover without triggering textSelectionActive or eagerly reading text.
+        const getText = vi.fn(() => 'const a = 1\nconst b = 2\nreturn a + b')
+        setExcerpt({
+          startLine: 10,
+          endLine: 12,
+          getText,
+          language: 'ts',
+          anchorRect: () => new DOMRect(20, 120, 300, 20),
+          onClear,
+        })
+        expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+        expect(onSelectionActiveChange).not.toHaveBeenCalledWith(true)
+        expect(getText).not.toHaveBeenCalled()
+
+        // Pressing Tab while wrapper has focus moves keyboard focus into the popover in `'lines'` mode.
+        const codeBody = screen.getByTestId('code-body')
+        codeBody.tabIndex = 0
+        codeBody.focus()
+        fireEvent.keyDown(document, { key: 'Tab' })
+        expect(screen.getByTestId('quote-selection-popover').contains(document.activeElement)).toBe(true)
+
+        // Quote formats identically to drag-selection and clears selection.
+        fireEvent.click(screen.getByTestId('quote-selection-button'))
+        expect(getText).toHaveBeenCalledTimes(1)
+        expect(onInsert).toHaveBeenCalledWith(
+          'From @sample.ts (Line 10-12):\n\n> ```ts\n> const a = 1\n> const b = 2\n> return a + b\n> ```\n\n',
+        )
+        expect(onClear).toHaveBeenCalledTimes(1)
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+
+        // Copy writes fenced code to clipboard and calls onClear.
+        setExcerpt(undefined)
+        setExcerpt({
+          startLine: 10,
+          endLine: 12,
+          getText: () => 'const a = 1\nconst b = 2\nreturn a + b',
+          language: 'ts',
+          anchorRect: () => new DOMRect(20, 120, 300, 20),
+          onClear,
+        })
+        fireEvent.click(screen.getByTestId('copy-selection-button'))
+        await flush()
+        expect(writeText).toHaveBeenCalledWith(
+          'From @sample.ts (Line 10-12):\n\n```ts\nconst a = 1\nconst b = 2\nreturn a + b\n```',
+        )
+        expect(onClear).toHaveBeenCalledTimes(2)
+      }
+      finally {
+        if (clipboardDescriptor)
+          Object.defineProperty(navigator, 'clipboard', clipboardDescriptor)
+        else
+          Reflect.deleteProperty(navigator, 'clipboard')
+      }
+    })
+
+    it('preserves clampFrame across trailing mouseup, ignores empty selectionchange, protects in-wrapper Shadow DOM gutter clicks, and dismisses on outside/other-tile/Escape/active=false', () => {
+      const rafCallbacks: FrameRequestCallback[] = []
+      const cancelFrame = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      const requestFrame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+        rafCallbacks.push(cb)
+        return rafCallbacks.length
+      })
+      const vv = createMockVisualViewport(800)
+      vv.width = 1000
+      const origVisualViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+      Object.defineProperty(window, 'visualViewport', {
+        configurable: true,
+        value: vv,
+      })
+      const onClear = vi.fn()
+      const [active, setActive] = createSignal(true)
+      const [excerpt, setExcerpt] = createSignal<SelectedLineExcerpt | undefined>(undefined)
+      let currentRect = new DOMRect(40, 200, 300, 20)
+
+      try {
+        const view = render(() => (
+          <div>
+            <SelectionQuotePopover
+              active={active()}
+              sourceFilePath="sample.ts"
+              destination={destination(vi.fn())}
+              selectedLineExcerpt={excerpt()}
+            >
+              <div data-testid="inner-slot" />
+            </SelectionQuotePopover>
+            <div data-testid="other-tile">
+              <div data-gutter="" data-testid="other-gutter">1</div>
+            </div>
+          </div>
+        ))
+        onTestFinished(() => view.unmount())
+
+        const innerSlot = screen.getByTestId('inner-slot')
+        const { shadow } = mountPierreShadow(
+          innerSlot,
+          '<pre><code data-code><div data-gutter><div data-column-number="10">10</div></div><div data-content><div data-line>a</div></div></code></pre>',
+        )
+        const shadowGutter = shadow.querySelector('[data-column-number="10"]') as HTMLElement
+        const preserveGutter = (path: readonly EventTarget[]) =>
+          path.some(node => node instanceof Element && node.closest('[data-gutter], [data-column-number]') !== null)
+
+        setExcerpt({
+          startLine: 10,
+          endLine: 10,
+          getText: () => 'a',
+          language: 'ts',
+          anchorRect: () => currentRect,
+          preserveOnMouseDown: preserveGutter,
+          onClear,
+        })
+        const popover = screen.getByTestId('quote-selection-popover')
+        stubRect(popover, {
+          left: 0,
+          top: 0,
+          width: 120,
+          height: 32,
+        })
+
+        // Trailing mouseup with empty selection must NOT cancel clampFrame.
+        cancelFrame.mockClear()
+        fireEvent.mouseUp(innerSlot)
+        expect(cancelFrame).not.toHaveBeenCalled()
+
+        // Empty selectionchange must NOT dismiss `'lines'` mode.
+        mockSelection({
+          isCollapsed: true,
+          anchorNode: null,
+          focusNode: null,
+          toString: () => '',
+        })
+        fireEvent(document, new Event('selectionchange'))
+        expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+
+        // Visual viewport resize re-anchors using anchorRect() (flush rAF hubCoalescer).
+        currentRect = new DOMRect(40, 320, 300, 20)
+        vv.dispatch('resize')
+        while (rafCallbacks.length > 0)
+          rafCallbacks.shift()!(16)
+        expect(Number.parseFloat(popover.style.top)).toBeGreaterThan(250)
+
+        // Mousedown on Shadow DOM gutter INSIDE wrapperRef preserves popover & selection (Shift+click).
+        shadowGutter.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true, shiftKey: true }))
+        expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+        expect(onClear).not.toHaveBeenCalled()
+
+        // Mousedown on a non-gutter code line INSIDE wrapperRef dismisses and calls onClear.
+        const shadowLine = shadow.querySelector('[data-line]') as HTMLElement
+        shadowLine.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }))
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+        expect(onClear).toHaveBeenCalledTimes(1)
+
+        // Re-open, then mousedown on a gutter OUTSIDE wrapperRef (another tile) dismisses and calls onClear.
+        setExcerpt(undefined)
+        setExcerpt({
+          startLine: 10,
+          endLine: 10,
+          getText: () => 'a',
+          language: 'ts',
+          anchorRect: () => currentRect,
+          preserveOnMouseDown: preserveGutter,
+          onClear,
+        })
+        expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+        fireEvent.mouseDown(screen.getByTestId('other-gutter'))
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+        expect(onClear).toHaveBeenCalledTimes(2)
+
+        // Re-open, verify open native dialog blocks Escape from clearing `'lines'`, then Escape clears once dialog closes.
+        setExcerpt(undefined)
+        setExcerpt({
+          startLine: 10,
+          endLine: 10,
+          getText: () => 'a',
+          language: 'ts',
+          anchorRect: () => currentRect,
+          preserveOnMouseDown: preserveGutter,
+          onClear,
+        })
+        expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+        const modal = document.createElement('dialog')
+        modal.setAttribute('open', '')
+        document.body.appendChild(modal)
+        try {
+          fireEvent.keyDown(document, { key: 'Escape' })
+          expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+          expect(onClear).toHaveBeenCalledTimes(2)
+        }
+        finally {
+          modal.remove()
+        }
+        fireEvent.keyDown(document, { key: 'Escape' })
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+        expect(onClear).toHaveBeenCalledTimes(3)
+
+        // Re-open, then active={false} hides popover and tears down document mousedown listener.
+        setExcerpt(undefined)
+        setExcerpt({
+          startLine: 10,
+          endLine: 10,
+          getText: () => 'a',
+          language: 'ts',
+          anchorRect: () => currentRect,
+          preserveOnMouseDown: preserveGutter,
+          onClear,
+        })
+        expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+        setActive(false)
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+        fireEvent.mouseDown(document.body)
+        expect(onClear).toHaveBeenCalledTimes(3)
+
+        setActive(true)
+        expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+        setExcerpt(undefined)
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+      }
+      finally {
+        if (origVisualViewport)
+          Object.defineProperty(window, 'visualViewport', origVisualViewport)
+        else
+          Reflect.deleteProperty(window, 'visualViewport')
+        requestFrame.mockRestore()
+        cancelFrame.mockRestore()
+      }
+    })
   })
 })

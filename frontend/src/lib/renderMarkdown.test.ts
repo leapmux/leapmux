@@ -81,7 +81,7 @@ describe('renderMarkdown syntax theme invalidation', () => {
     })
     // The render lands first, which re-runs the consumer by itself.
     await settleWorkerReplies()
-    expect(requestMarkdownDocument(text)).toEqual(plainRenderedMarkdown('<h1>heading</h1>'))
+    expect(requestMarkdownDocument(text)).toEqual(plainRenderedMarkdown('<h1 data-md-anchor="heading">heading</h1>'))
     const before = runs
     expect(before).toBeGreaterThan(0)
 
@@ -157,6 +157,25 @@ describe('renderMarkdown cache and gfm', () => {
   it('returns an empty body as empty HTML without caching it', () => {
     expect(requestMarkdownDocument('')).toEqual(plainRenderedMarkdown(''))
     expect(_getMarkdownCacheSize()).toBe(0)
+  })
+
+  it('isolates cache keys across all four (artifactBlocks, sourceLines) combinations without prefix collision', async () => {
+    const body = 'sfoo'
+    expect(requestMarkdownDocument(body, undefined, { artifactBlocks: false, sourceLines: false })).toBeUndefined()
+    expect(requestMarkdownDocument(body, undefined, { artifactBlocks: true, sourceLines: false })).toBeUndefined()
+    expect(requestMarkdownDocument(body, undefined, { artifactBlocks: false, sourceLines: true })).toBeUndefined()
+    expect(requestMarkdownDocument(body, undefined, { artifactBlocks: true, sourceLines: true })).toBeUndefined()
+    await settleWorkerReplies()
+
+    expect(_getMarkdownCacheSize()).toBe(4)
+    const plain = requestMarkdownDocument(body, undefined, { artifactBlocks: false, sourceLines: false })
+    const withLines = requestMarkdownDocument(body, undefined, { artifactBlocks: false, sourceLines: true })
+    expect(plain?.kind === 'html'
+      ? plain.html
+      : '').toBe('<p>sfoo</p>')
+    expect(withLines?.kind === 'html'
+      ? withLines.html
+      : '').toBe('<p data-md-line-start="1" data-md-line-end="1">sfoo</p>')
   })
 
   it('answers a body whose parse overflows the stack with its escaped source, parsing it once', async () => {
@@ -243,5 +262,57 @@ describe('renderMarkdown rich document persistence', () => {
     const injected = readInjectedSyntaxRules()
     for (const cls of usedClasses)
       expect(injected).toContain(`.${cls}{`)
+  })
+
+  it('persists and warm-starts all four (artifactBlocks, sourceLines) combinations under isolated IndexedDB namespaces', async () => {
+    const body = '# sfoo\n\n| A | B |\n| - | - |\n| 1 | 2 |'
+    const combos: Array<{
+      artifactBlocks: boolean
+      sourceLines: boolean
+      suffix: string | undefined
+    }> = [
+      { artifactBlocks: false, sourceLines: false, suffix: undefined },
+      { artifactBlocks: true, sourceLines: false, suffix: 'reviewable-blocks-v3' },
+      { artifactBlocks: false, sourceLines: true, suffix: 'source-lines' },
+      { artifactBlocks: true, sourceLines: true, suffix: 'reviewable-blocks-v3:source-lines' },
+    ]
+
+    for (const combo of combos)
+      expect(requestMarkdownDocument(body, undefined, combo)).toBeUndefined()
+    await vi.waitFor(() => {
+      for (const combo of combos)
+        expect(requestMarkdownDocument(body, undefined, combo)).toBeDefined()
+    })
+
+    const expectedDocs = combos.map(combo => requestMarkdownDocument(body, undefined, combo)!)
+    // Distinct shapes: sourceLines=true carries anchors, artifactBlocks=true splits out a table segment.
+    expect(expectedDocs[0]!.kind).toBe('html')
+    expect(expectedDocs[0]!.anchors).toBeUndefined()
+    expect(expectedDocs[1]!.kind).toBe('rich')
+    expect(expectedDocs[1]!.anchors).toBeUndefined()
+    expect(expectedDocs[2]!.kind).toBe('html')
+    expect(expectedDocs[2]!.anchors).toEqual({ sfoo: 1 })
+    expect(expectedDocs[3]!.kind).toBe('rich')
+    expect(expectedDocs[3]!.anchors).toEqual({ sfoo: 1 })
+
+    await vi.waitFor(async () => {
+      for (let i = 0; i < combos.length; i++) {
+        const stored = await getArtifact(markdownArtifactNs(combos[i]!.suffix), body) as { d: unknown } | undefined
+        expect(stored?.d).toEqual(expectedDocs[i])
+      }
+    })
+
+    // Clear in-memory caches and warm-start each flag combination independently without calling the worker.
+    _resetMarkdownCache()
+    const workerRequests = recordWorkerRequests('lib/markdownWorker.ts')
+    for (const combo of combos)
+      expect(requestMarkdownDocument(body, undefined, combo)).toBeUndefined()
+    await vi.waitFor(() => {
+      for (let i = 0; i < combos.length; i++) {
+        const combo = combos[i]!
+        expect(requestMarkdownDocument(body, undefined, combo)).toEqual(expectedDocs[i])
+      }
+    })
+    expect(workerRequests).toEqual([])
   })
 })

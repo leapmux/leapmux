@@ -263,6 +263,11 @@ export const markdownContainer = style({
   padding: `${floatingToolbarClearance} var(--space-4) var(--space-4)`,
   overflow: 'auto',
   height: '100%',
+  vars: {
+    '--md-highlight-bleed-start': 'var(--space-4)',
+    '--md-highlight-bleed-end': 'var(--space-4)',
+    '--md-highlight-radius': '0px',
+  },
 })
 
 // Side-by-side split view
@@ -285,6 +290,11 @@ export const splitDivider = style({
 
 export const splitPaneMarkdown = style({
   padding: 'var(--space-4)',
+  vars: {
+    '--md-highlight-bleed-start': 'var(--space-4)',
+    '--md-highlight-bleed-end': 'var(--space-4)',
+    '--md-highlight-radius': '0px',
+  },
 })
 
 export const splitPaneSource = style({})

@@ -37,7 +37,7 @@ import * as styles from './CarouselBlock.css'
 import { markdownContent, markdownHtmlSegment } from './markdownEditor/markdownContent.css'
 import { MarkdownLocalLinkProvider, useMarkdownLocalLinks, withMarkdownLocalLinkBeforeActivate } from './markdownLocalLinks'
 import { MarkdownSegmentList } from './MarkdownSegmentList'
-import { overlayRenderContext } from './renderContext'
+import { ISOLATED_DOCUMENT_CONTEXT_OVERRIDES, overlayRenderContext } from './renderContext'
 import { createRenderReadinessScope, useRenderReadiness, useReplacingReadiness } from './renderReadiness'
 import * as cardStyles from './richMarkdownCard.css'
 
@@ -519,10 +519,12 @@ function CarouselExpandedDialog(props: CarouselExpandedDialogProps): JSX.Element
     new Set(Array.from({ length: DIALOG_INITIAL_HYDRATED_SLIDES }, (_, i) => i)),
   )
 
-  // Strip parent row readiness and override `rowOffscreen` to `false` so
-  // foreground modal diagrams always render at high priority.
+  // Strip parent row readiness, outer document fragment callbacks, and override
+  // `rowOffscreen` to `false` so foreground modal diagrams always render at high
+  // priority and slide fragment clicks stay isolated to their own slide.
   const dialogContext = createMemo(() =>
     overlayRenderContext<MarkdownRenderContext>(props.context, {
+      ...ISOLATED_DOCUMENT_CONTEXT_OVERRIDES,
       readiness: undefined,
       rowOffscreen: () => false,
     }),
@@ -668,7 +670,7 @@ function CarouselExpandedDialog(props: CarouselExpandedDialogProps): JSX.Element
                         Go to slide
                       </button>
                     </div>
-                    <div class={styles.slideBody}>
+                    <div class={styles.slideBody} data-markdown-document="">
                       <MarkdownSegmentList
                         segments={slide().segments}
                         blockKeyPrefix={`${props.blockKey}:s${slideIndex}:`}
@@ -750,11 +752,13 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
 
   const initialSlideContext = createMemo(() =>
     overlayRenderContext<MarkdownRenderContext>(props.context, {
+      ...ISOLATED_DOCUMENT_CONTEXT_OVERRIDES,
       readiness: heightLatch.initialSlideReadiness,
     }),
   )
   const otherSlideContext = createMemo(() =>
     overlayRenderContext<MarkdownRenderContext>(props.context, {
+      ...ISOLATED_DOCUMENT_CONTEXT_OVERRIDES,
       readiness: undefined,
     }),
   )
@@ -939,7 +943,7 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
                   data-carousel-slide-inner={String(index)}
                   ref={el => heightLatch.registerSlideInner(index, el)}
                 >
-                  <div class={styles.slideBody}>
+                  <div class={styles.slideBody} data-markdown-document="">
                     <MarkdownSegmentList
                       segments={slide().segments}
                       blockKeyPrefix={`${props.blockKey}:s${index}:`}
@@ -981,20 +985,26 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
  * full-deck search dialog.
  */
 export function CarouselBlock(props: CarouselBlockProps): JSX.Element {
+  const singleSlideContext = createMemo(() =>
+    overlayRenderContext<MarkdownRenderContext>(props.context, ISOLATED_DOCUMENT_CONTEXT_OVERRIDES),
+  )
+
   return (
     <Switch>
       <Match when={!props.open && props.slides.length === 0}>
         {null}
       </Match>
       <Match when={!props.open && props.slides.length === 1}>
-        <MarkdownSegmentList
-          segments={props.slides[0]!.segments}
-          blockKeyPrefix={`${props.blockKey}:s0:`}
-          htmlSegmentClass={markdownHtmlSegment}
-          context={props.context}
-          disableLinkTooltips={props.disableLinkTooltips}
-          nonInteractive={props.nonInteractive}
-        />
+        <div data-markdown-document="unwrapped">
+          <MarkdownSegmentList
+            segments={props.slides[0]!.segments}
+            blockKeyPrefix={`${props.blockKey}:s0:`}
+            htmlSegmentClass={markdownHtmlSegment}
+            context={singleSlideContext()}
+            disableLinkTooltips={props.disableLinkTooltips}
+            nonInteractive={props.nonInteractive}
+          />
+        </div>
       </Match>
       <Match when={props.open || props.slides.length >= 2}>
         <CarouselDeck

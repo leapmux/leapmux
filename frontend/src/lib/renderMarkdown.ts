@@ -1,3 +1,4 @@
+import type { MarkdownRenderOptions } from './markdownProcessor'
 import type { RenderedMarkdown } from './markdownSegments'
 import type { MarkdownRenderResult } from './markdownWorkerClient'
 import type { WorkerDemand } from './workerDemand'
@@ -169,9 +170,26 @@ export function _getMarkdownCacheChars(): number {
   return markdownCache.totalCost
 }
 
-/** Use separate cache keys for ordinary Markdown and Markdown with artifact slots. */
-function markdownRenderKey(text: string, artifactBlocks: boolean): string {
-  return `${artifactBlocks ? 'a' : 'm'}${text}`
+/** Use distinct fixed-width 1-char prefixes so no flag combination can collide for any body text. */
+function markdownRenderKey(text: string, options?: MarkdownRenderOptions): string {
+  const artifactBlocks = options?.artifactBlocks === true
+  const sourceLines = options?.sourceLines === true
+  const prefix = artifactBlocks
+    ? (sourceLines ? 'b' : 'a')
+    : (sourceLines ? 's' : 'm')
+  return `${prefix}${text}`
+}
+
+function markdownArtifactSuffix(options?: MarkdownRenderOptions): string | undefined {
+  const artifactBlocks = options?.artifactBlocks === true
+  const sourceLines = options?.sourceLines === true
+  if (artifactBlocks && sourceLines)
+    return 'reviewable-blocks-v3:source-lines'
+  if (artifactBlocks)
+    return 'reviewable-blocks-v3'
+  if (sourceLines)
+    return 'source-lines'
+  return undefined
 }
 
 /**
@@ -179,8 +197,11 @@ function markdownRenderKey(text: string, artifactBlocks: boolean): string {
  * worker-completion invalidations or dispatching a render. Selection-preserving
  * chat renders use this to keep already-displayed DOM stable.
  */
-export function getCachedMarkdownDocument(text: string, artifactBlocks = false): RenderedMarkdown | undefined {
-  return markdownCache.get(markdownRenderKey(text, artifactBlocks)) // hit re-fronts to MRU end
+export function getCachedMarkdownDocument(
+  text: string,
+  options?: MarkdownRenderOptions,
+): RenderedMarkdown | undefined {
+  return markdownCache.get(markdownRenderKey(text, options)) // hit re-fronts to MRU end
 }
 
 /**
@@ -189,8 +210,8 @@ export function getCachedMarkdownDocument(text: string, artifactBlocks = false):
  *
  * The caller has checked the cache.
  */
-function ensureRender(text: string, artifactBlocks: boolean): WorkerDemand {
-  const key = markdownRenderKey(text, artifactBlocks)
+function ensureRender(text: string, options?: MarkdownRenderOptions): WorkerDemand {
+  const key = markdownRenderKey(text, options)
   const existing = inFlight.get(key)
   if (existing !== undefined)
     return existing
@@ -203,7 +224,7 @@ function ensureRender(text: string, artifactBlocks: boolean): WorkerDemand {
   // exactly what the clear removed and no later read would re-dispatch,
   // because a cache hit never does.
   const dispatchPair = syntaxThemePair()
-  const suffix = artifactBlocks ? 'reviewable-blocks-v3' : undefined
+  const suffix = markdownArtifactSuffix(options)
   const dispatchNs = markdownArtifactNs(suffix)
   const complete = (result: MarkdownRenderResult | null): void => {
     // Inject the reply's shared token-style rules FIRST, whatever becomes of its
@@ -276,7 +297,7 @@ function ensureRender(text: string, artifactBlocks: boolean): WorkerDemand {
   // `persist` runs after `complete`, which injected the reply's own rules: the
   // dictionary that it stores needs them.
   const dispatchToWorker = (): void => {
-    void new Promise<MarkdownRenderResult | null>(resolve => resolve(renderMarkdownInWorker(text, dispatchPair, render.isLow, artifactBlocks)))
+    void new Promise<MarkdownRenderResult | null>(resolve => resolve(renderMarkdownInWorker(text, dispatchPair, render.isLow, options)))
       .then((result) => {
         complete(result)
         persist(result)
@@ -325,7 +346,11 @@ function ensureRender(text: string, artifactBlocks: boolean): WorkerDemand {
  * band pass it so viewport rows render first (see createWorkerPriorityGate). A
  * caller that passes none raises the body to full priority.
  */
-export function requestMarkdownDocument(text: string, isLowPriority?: () => boolean, artifactBlocks = false): RenderedMarkdown | undefined {
+export function requestMarkdownDocument(
+  text: string,
+  isLowPriority?: () => boolean,
+  options?: MarkdownRenderOptions,
+): RenderedMarkdown | undefined {
   // An empty body renders to nothing, so it needs no worker round trip.
   if (text === '')
     return EMPTY_RENDERED_MARKDOWN
@@ -335,11 +360,11 @@ export function requestMarkdownDocument(text: string, isLowPriority?: () => bool
   // registered, including on the cache-hit path.
   markdownVersion.read()
 
-  const cached = getCachedMarkdownDocument(text, artifactBlocks) // hit re-fronts to MRU end
+  const cached = getCachedMarkdownDocument(text, options) // hit re-fronts to MRU end
   if (cached !== undefined)
     return cached
 
-  ensureRender(text, artifactBlocks).note(isLowPriority)
+  ensureRender(text, options).note(isLowPriority)
   return undefined
 }
 
@@ -349,8 +374,8 @@ export function requestMarkdownDocument(text: string, isLowPriority?: () => bool
  * Subscribes to nothing and returns nothing. A consumer that requests the same
  * body before it lands raises its priority (see createWorkerDemand).
  */
-export function prefetchMarkdownDocument(text: string, artifactBlocks = false): void {
-  if (text === '' || markdownCache.has(markdownRenderKey(text, artifactBlocks)))
+export function prefetchMarkdownDocument(text: string, options?: MarkdownRenderOptions): void {
+  if (text === '' || markdownCache.has(markdownRenderKey(text, options)))
     return
-  ensureRender(text, artifactBlocks)
+  ensureRender(text, options)
 }

@@ -123,6 +123,41 @@ export function isTypingContext(): boolean {
   return isTypingElement(active)
 }
 
+const OPEN_DIALOG_SELECTOR = '[role="dialog"]:not([aria-hidden="true"]), [role="alertdialog"]:not([aria-hidden="true"]), dialog[open]:not([aria-hidden="true"])'
+
+function hasOpenPopover(): boolean {
+  try {
+    return document.querySelector(':popover-open') !== null
+  }
+  catch {
+    return false
+  }
+}
+
+function isEditableOrDialogElement(node: EventTarget | null): boolean {
+  if (!(node instanceof Element))
+    return false
+  if (isTypingElement(node))
+    return true
+  return node.closest(`${CONTENT_EDITABLE_SELECTOR}, ${OPEN_DIALOG_SELECTOR}`) !== null
+}
+
+/** True when an Escape keydown should be left to a typing element, open dialog, or open top-layer popover. */
+export function isEscapeBlockedByFocus(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented)
+    return true
+  if (isEditableOrDialogElement(event.target))
+    return true
+  if (isTypingContext())
+    return true
+  let active: Element | null = document.activeElement
+  while (active?.shadowRoot?.activeElement)
+    active = active.shadowRoot.activeElement
+  if (isEditableOrDialogElement(active))
+    return true
+  return document.querySelector(OPEN_DIALOG_SELECTOR) !== null || hasOpenPopover()
+}
+
 /**
  * Whether `el` holds free text, so an on-screen keyboard comes up for it and
  * the platform's text substitutions have something to act on.

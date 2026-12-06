@@ -1,10 +1,13 @@
+import type { HtmlPreviewAnchorHandle, HtmlPreviewProps } from './ArtifactHtmlPreview'
 import type { PreviewDiagnostic } from '~/lib/artifactHtmlProtocol'
 import type { readPreviewTree } from '~/lib/artifactHtmlValidation'
-import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { createArtifactHtmlWorkerClient } from '~/lib/artifactHtmlWorkerClient'
+import { escapeCssSelector, scrollElementIntoViewWithClearance } from '~/lib/linkFragments'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
+import { FAILED_HTML_PREVIEW_ANCHOR_HANDLE, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from './ArtifactHtmlPreview'
 import { previewRegion } from './artifactHtmlPreview.css'
 import { mountArtifactHtmlProjection } from './artifactHtmlProjection'
 import { artifactScroll, artifactStack, artifactToolbar } from './artifacts.css'
@@ -13,7 +16,7 @@ type Tree = NonNullable<ReturnType<typeof readPreviewTree>>
 
 let nextPreviewId = 0
 
-export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: boolean }) {
+export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const [mount, setMount] = createSignal<HTMLDivElement>()
   const [tree, setTree] = createSignal<Tree>()
   const [diagnostic, setDiagnostic] = createSignal<PreviewDiagnostic>()
@@ -27,6 +30,15 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
   let client: ReturnType<typeof createArtifactHtmlWorkerClient> | undefined
   let projection: ReturnType<typeof mountArtifactHtmlProjection> | undefined
 
+  // Read `props.onAnchorHandle` untracked so callback reference changes never tear down the worker.
+  const emitAnchorHandle = (handle: HtmlPreviewAnchorHandle) => {
+    untrack(() => props.onAnchorHandle)?.(handle)
+  }
+
+  onCleanup(() => {
+    emitAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
+  })
+
   createEffect(() => {
     const bytes = props.bytes
     const element = mount()
@@ -36,10 +48,12 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
     setLogs([])
     setImageUnavailable(false)
     setPhase('initializing')
+    emitAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
     if (!props.visible || element === undefined)
       return
     if (bytes.length > MAX_ARTIFACT_MARKUP_BYTES) {
       setDiagnostic({ reason: 'This document exceeds the HTML preview size limit. Open Source or download the original.' })
+      emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
       return
     }
     let markup: string
@@ -48,6 +62,7 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
     }
     catch {
       setDiagnostic({ reason: 'HTML preview requires UTF-8 text.' })
+      emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
       return
     }
     const shadow = element.shadowRoot ?? element.attachShadow({ mode: 'open' })
@@ -62,6 +77,18 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
           setTree(value)
           setDiagnostic(value.diagnostic)
           showTree(value)
+          emitAnchorHandle({
+            status: 'ready',
+            scrollToId(fragment: string, clearancePx = 0): boolean {
+              if (!fragment)
+                return false
+              const el = shadow.querySelector<HTMLElement>(`[id="${escapeCssSelector(fragment)}"]`)
+              if (!el || !el.isConnected)
+                return false
+              scrollElementIntoViewWithClearance(el, clearancePx)
+              return true
+            },
+          })
         },
         onPatches: patches => projection?.patch(patches),
         onLog: lines => setLogs(existing => [
@@ -78,6 +105,8 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
           const previous = tree()
           if (previous)
             showTree(previous)
+          else
+            emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
           setDiagnostic(problem)
           setPhase('stopped')
         },
@@ -86,6 +115,7 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
     catch {
       setDiagnostic({ reason: 'The isolated preview is unavailable on this surface.' })
       setPhase('stopped')
+      emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
     }
     const query = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
     const updateMotion = () => {
@@ -100,6 +130,7 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
       client = undefined
       projection?.dispose()
       projection = undefined
+      emitAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
     })
   })
 

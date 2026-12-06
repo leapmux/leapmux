@@ -8,6 +8,7 @@ import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
+import { formatBytes } from '~/lib/formatBytes'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { holdComputedDiffs, requestedDiffInputs, resetHeldComputedDiffs } from '~/test-support/heldComputedDiffs'
@@ -98,7 +99,8 @@ const { FileViewer } = await import('~/components/fileviewer/FileViewer')
 
 const MAX = FILE_READ_LIMIT_BYTES
 /** The read limit as the status bar and the diff notices state it. */
-const CUT_SIZE = '256.0 KB'
+const CUT_SIZE = formatBytes(FILE_READ_LIMIT_BYTES)
+const TRUNCATED_TEXT = `Truncated at ${CUT_SIZE}`
 
 // The log of diff requests belongs to the whole file: a test in any describe can
 // fill it, so each test starts with an empty one.
@@ -135,8 +137,10 @@ function cutWorkingRead(text: string) {
   return readResp(bytes.subarray(0, MAX), bytes.length)
 }
 
-/** The lines of a tracked file of 280,000 bytes: 8,000 lines of 35 bytes each, with the newline. */
-const LONG_FILE_LINES = 8000
+/** The lines of a tracked file of 1,085,000 bytes: 31,000 lines of 35 bytes each, with the newline. */
+const LONG_FILE_LINES = 31_000
+/** Complete 35-byte lines that fit inside one read limit. */
+const LONG_FILE_COMPLETE_LINES = Math.floor(MAX / 35)
 
 /** Lines `from` to `to - 1` of the long file, without their newlines. */
 function longFileLines(from: number, to: number): string[] {
@@ -158,7 +162,7 @@ describe('FileViewer dispatch with unsupported view', () => {
   })
 
   it('opens an image larger than the text preview limit', async () => {
-    const bytes = new Uint8Array(1024 * 1024)
+    const bytes = new Uint8Array(MAX + 1024)
     readFileImpl.mockResolvedValue(readResp(bytes))
     render(() => <FileViewer workerId="w1" filePath="/repo/screenshot.png" />)
     await waitFor(() => expect(screen.getByTestId('image-view')).toBeInTheDocument())
@@ -193,7 +197,7 @@ describe('FileViewer dispatch with unsupported view', () => {
     expect(screen.queryByText(/cannot be displayed inline/i)).not.toBeInTheDocument()
   })
 
-  it('renders TextFileView (truncated) for a >256 KiB text file with the existing status bar warning', async () => {
+  it('renders TextFileView (truncated) for a text file exceeding the read limit with the existing status bar warning', async () => {
     const partial = new TextEncoder().encode('a'.repeat(1024))
     const fullSize = MAX_FILE_IMAGE_BYTES + 1
     statFileImpl.mockResolvedValue(statResp(fullSize))
@@ -205,7 +209,7 @@ describe('FileViewer dispatch with unsupported view', () => {
     expect(screen.queryByText(/cannot be displayed inline/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/too large to preview/i)).not.toBeInTheDocument()
     // Existing truncation warning still appears.
-    expect(screen.getByText(/Truncated at 256(\.0)? KB/i)).toBeInTheDocument()
+    expect(screen.getByText(TRUNCATED_TEXT)).toBeInTheDocument()
   })
 
   it('renders the unsupported view for a small .zip file WITHOUT calling readFile', async () => {
@@ -224,7 +228,7 @@ describe('FileViewer dispatch with unsupported view', () => {
     // The image path now collapses statFile + readFile into a single
     // readFile call with metaOnlyIfTruncated=true. For an oversize
     // image, the server skips the bytes and returns just totalSize —
-    // we never download the 256 KiB we'd refuse to render anyway.
+    // we never download the 1 MiB preview slice we'd refuse to render anyway.
     readFileImpl.mockResolvedValue(readResp(new Uint8Array(0), MAX_FILE_IMAGE_BYTES + 1))
 
     render(() => <FileViewer workerId="w1" filePath="/repo/huge.png" />)
@@ -756,10 +760,10 @@ describe('FileViewer ref and diff reads', () => {
   })
 })
 
-// The HEAD and staged versions stop where the working copy does, at 256 KiB, and
+// The HEAD and staged versions stop where the working copy does, at the read limit, and
 // the status bar says so for the version that the current mode shows.
 describe('FileViewer truncated git versions', () => {
-  const TRUNCATED = /Truncated at 256(\.0)? KB/i
+  const TRUNCATED = TRUNCATED_TEXT
 
   beforeEach(() => {
     statFileImpl.mockReset()
@@ -1239,7 +1243,7 @@ describe('FileViewer equal versions', () => {
   })
 
   it('states that two cut versions have the same text up to where the viewer stops reading', async () => {
-    const changedPastTheCut = longFile().replace('line 007900 of a long tracked file', 'line 007900 was changed')
+    const changedPastTheCut = longFile().replace('line 030500 of a long tracked file', 'line 030500 was changed')
     readFileImpl.mockResolvedValue(cutWorkingRead(changedPastTheCut))
     readGitFileImpl.mockResolvedValue(cutGitRead(longFile()))
     render(() => (
@@ -1259,7 +1263,7 @@ describe('FileViewer equal versions', () => {
   })
 })
 
-// The worker cuts each git read at 256 KiB, and the viewer reads 256 KiB of the
+// The worker cuts each git read at the read limit, and the viewer reads the same limit of the
 // working copy. A change that moves bytes before the cut makes the two reads end
 // at different lines, so the end of each read is not a change of the file. The
 // diff stops where the viewer stops reading one of the versions, and says so.
@@ -1325,8 +1329,8 @@ describe('FileViewer diff of versions past the read limit', () => {
   })
 
   it('draws no replacement character for a cut inside a multi-byte UTF-8 character', async () => {
-    const body = `${'ü'.repeat(16)}\n`.repeat(8000)
-    // The HEAD read ends one byte into a two-byte character; the working read
+    const body = `${'ü'.repeat(16)}\n`.repeat(Math.ceil(MAX / 33) + 1)
+    // The working read ends one byte into a two-byte character; the HEAD read
     // ends between two characters.
     const { container, removed, added } = await drawnWorkingDiff('/repo/umlauts.txt', cutGitRead(`x\n${body}`), cutWorkingRead(`yy\n${body}`))
 
@@ -1336,11 +1340,12 @@ describe('FileViewer diff of versions past the read limit', () => {
   })
 
   it('keeps the removal of the lines that a shorter working copy lost', async () => {
-    // The working copy is whole: it ends 89 lines before the HEAD read does.
-    const working = longFile(0, 7400)
+    // The working copy is whole: it ends 59 lines before the HEAD read does.
+    const workingLineCount = 29_900
+    const working = longFile(0, workingLineCount)
     const { removed, added } = await drawnWorkingDiff('/repo/long.txt', cutGitRead(longFile()), readResp(new TextEncoder().encode(working)))
 
-    expect(removed).toEqual(longFileLines(7400, 7489))
+    expect(removed).toEqual(longFileLines(workingLineCount, LONG_FILE_COMPLETE_LINES))
     expect(added).toEqual([])
     expect(screen.getByText(STOP_NOTICE)).toBeInTheDocument()
   })
@@ -1409,7 +1414,7 @@ describe('FileViewer sniffed raster images', () => {
     expect(readFileImpl).toHaveBeenCalledTimes(1)
   })
 
-  it('fetches the complete image when an extensionless PNG exceeds 256 KiB but fits within MAX_FILE_IMAGE_BYTES', async () => {
+  it('fetches the complete image when an extensionless PNG exceeds the text read limit but fits within MAX_FILE_IMAGE_BYTES', async () => {
     const firstChunk = new Uint8Array(MAX)
     firstChunk.set(pngHeader)
     const fullSize = MAX + 1024

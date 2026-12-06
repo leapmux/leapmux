@@ -1,3 +1,4 @@
+import type { MarkdownRenderOptions } from './markdownProcessor'
 import type { RenderedMarkdown } from './markdownSegments'
 import type { MarkdownRenderRequest, MarkdownRenderResponse } from './markdownWorker'
 import type { SyntaxThemePair } from './syntaxThemes'
@@ -138,8 +139,10 @@ export function renderMarkdownInWorker(
   text: string,
   pair: SyntaxThemePair,
   isLowPriority?: () => boolean,
-  artifactBlocks = false,
+  options?: MarkdownRenderOptions,
 ): Promise<MarkdownRenderResult | null> {
+  const artifactBlocks = options?.artifactBlocks === true
+  const sourceLines = options?.sourceLines === true
   const { client, gate } = laneFor(text)
   return gate.enqueue(() => {
     if (!themeStillCurrent(pair))
@@ -151,6 +154,9 @@ export function renderMarkdownInWorker(
       syntax: pair,
       ...(artifactBlocks
         ? { artifactBlocks }
+        : {}),
+      ...(sourceLines
+        ? { sourceLines }
         : {}),
     }), {
       timeBudgetMs: markdownRenderBudgetMs(text),

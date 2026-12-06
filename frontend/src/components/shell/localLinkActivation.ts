@@ -1,5 +1,6 @@
-import type { LocalLinkResolveOptions } from '~/lib/localLinks'
-import { resolveLocalLinkCandidates } from '~/lib/localLinks'
+import type { FileNavigationRequest } from '~/lib/linkFragments'
+import type { LocalLinkCandidate, LocalLinkResolveOptions } from '~/lib/localLinks'
+import { parseLocalLinkHref, resolveLocalLinkCandidatesWithMeta } from '~/lib/localLinks'
 import { isLocalPathFallbackRpcError, localPathRpcErrorMessage } from '~/lib/localPathRpc'
 import { lruGet, lruSet } from '~/lib/mapLru'
 import { join, parentDirectory, relativeUnder } from '~/lib/paths'
@@ -17,7 +18,7 @@ export interface LocalLinkActivationDeps {
     info?: { path: string, isDir: boolean } | undefined
     canonicalPath?: string | undefined
   }>
-  openFile: (path: string, at: { workerId: string, workingDir: string }) => void
+  openFile: (path: string, at: { workerId: string, workingDir: string }, target?: FileNavigationRequest) => void
   revealDirectory: (target: { path: string, canonicalPath?: string }) => void
   showWarning: (message: string, cause?: unknown) => void
 }
@@ -26,6 +27,7 @@ interface StatMatch {
   info: { path: string, isDir: boolean }
   canonicalPath: string
   matchedCandidate: string
+  usedLineStripped: boolean
 }
 
 type ProbeStatResult
@@ -35,15 +37,15 @@ type ProbeStatResult
 async function probeStatCandidates(
   statFile: LocalLinkActivationDeps['statFile'],
   workerId: string,
-  candidates: readonly string[],
+  candidates: readonly LocalLinkCandidate[],
 ): Promise<ProbeStatResult> {
   const settled = candidates.length === 1
-    ? [await statFile(workerId, { path: candidates[0]! }).then(
+    ? [await statFile(workerId, { path: candidates[0]!.path }).then(
         value => ({ status: 'fulfilled' as const, value }),
         reason => ({ status: 'rejected' as const, reason }),
       )]
     : await Promise.allSettled(
-        candidates.map(candidate => statFile(workerId, { path: candidate })),
+        candidates.map(candidate => statFile(workerId, { path: candidate.path })),
       )
 
   let lastError: unknown
@@ -58,7 +60,8 @@ async function probeStatCandidates(
           match: {
             info: resp.info,
             canonicalPath: resp.canonicalPath ?? '',
-            matchedCandidate: candidate,
+            matchedCandidate: candidate.path,
+            usedLineStripped: candidate.usedLineStripped,
           },
         }
       }
@@ -158,8 +161,9 @@ export function createLocalLinkActivator(deps: LocalLinkActivationDeps): {
     // newly focused tile supersedes any earlier in-flight activation.
     const seq = ++activationSeq
 
-    const candidates = resolveLocalLinkCandidates(rawHref, source)
-    if (!source.workerId || candidates.length === 0) {
+    const parsed = parseLocalLinkHref(rawHref)
+    const candidates = resolveLocalLinkCandidatesWithMeta(rawHref, source)
+    if (!source.workerId || !parsed || candidates.length === 0) {
       deps.showWarning(`Cannot resolve local path: ${rawHref}`)
       return
     }
@@ -182,10 +186,23 @@ export function createLocalLinkActivator(deps: LocalLinkActivationDeps): {
     if (!matched.info.isDir) {
       const filePath = matched.info.path || matched.matchedCandidate
       const workingDir = source.workingDir || parentDirectory(filePath, flavor)
-      deps.openFile(filePath, {
-        workerId: source.workerId,
-        workingDir,
-      })
+      const target: FileNavigationRequest | undefined = parsed.fragment !== undefined
+        ? { fragment: parsed.fragment }
+        : (matched.usedLineStripped && parsed.colonLineRange !== undefined
+            ? { lineRange: parsed.colonLineRange }
+            : undefined)
+      if (target !== undefined) {
+        deps.openFile(filePath, {
+          workerId: source.workerId,
+          workingDir,
+        }, target)
+      }
+      else {
+        deps.openFile(filePath, {
+          workerId: source.workerId,
+          workingDir,
+        })
+      }
       return
     }
 

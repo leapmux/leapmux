@@ -1,9 +1,11 @@
-import type { SupportedLanguages } from '@pierre/diffs'
+import type { SelectedLineRange, SupportedLanguages } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../model/readFileResult'
 import type { MarkdownRenderContext } from '../renderContext'
+import type { TextDisplayLimits } from '../safeTextDisplay'
+import type { LineRange } from '~/lib/linkFragments'
 import type { PierreFileContents } from '~/lib/pierreSurface'
-import { createEffect, createMemo, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, For, onCleanup, Show, untrack } from 'solid-js'
 import { stripAnsiPrefix } from '~/lib/ansiControls'
 import { joinClassNames } from '~/lib/classNames'
 import { guessLanguage } from '~/lib/languageMap'
@@ -30,6 +32,7 @@ import { shouldPauseSyntaxHighlighting } from '../renderContext'
 import { LIMITED_TEXT_DISPLAY_NOTICE, limitTextLinesForDisplay } from '../safeTextDisplay'
 import { toolResultPrompt } from '../toolStyles.css'
 import { createPierrePrePaintHost, usePierreSurfaceLifecycle } from '../usePierreSurfaceLifecycle'
+import { useReadResultScrollToLine } from './useReadResultScrollToLine'
 
 interface ReadDomMetadata {
   lines: readonly NumberedFileLine[]
@@ -120,6 +123,55 @@ function reconcilePierreFileDom(
   }
 }
 
+/** Map a Pierre 1-based visual row selection to normalized logical `NumberedFileLine.num` bounds, skipping elision rows (`num === null`). */
+export function normalizePierreLineSelection(
+  lines: readonly NumberedFileLine[],
+  range: SelectedLineRange | null,
+): LineRange | null {
+  if (range === null)
+    return null
+  const lo = Math.min(range.start, range.end)
+  const hi = Math.max(range.start, range.end)
+  if (lo < 1)
+    return null
+  let firstNum: number | null = null
+  let lastNum: number | null = null
+  const maxIdx = Math.min(hi, lines.length)
+  for (let row = lo; row <= maxIdx; row++) {
+    const num = lines[row - 1]?.num ?? null
+    if (num === null)
+      continue
+    if (firstNum === null)
+      firstNum = num
+    lastNum = num
+  }
+  if (firstNum === null || lastNum === null)
+    return null
+  return firstNum <= lastNum
+    ? { startLine: firstNum, endLine: lastNum }
+    : { startLine: lastNum, endLine: firstNum }
+}
+
+/** Map a logical `LineRange` to Pierre's 1-based visual row bounds, skipping elision rows. */
+export function mapLineRangeToPierreRows(
+  lines: readonly NumberedFileLine[],
+  range: LineRange,
+): SelectedLineRange | null {
+  let startRow: number | null = null
+  let endRow: number | null = null
+  for (let i = 0; i < lines.length; i++) {
+    const num = lines[i]!.num
+    if (num === null || num < range.startLine || num > range.endLine)
+      continue
+    if (startRow === null)
+      startRow = i + 1
+    endRow = i + 1
+  }
+  if (startRow === null || endRow === null)
+    return null
+  return { start: startRow, end: endRow }
+}
+
 function PierreReadBody(props: {
   file: PierreFileContents
   lines: readonly NumberedFileLine[]
@@ -128,13 +180,20 @@ function PierreReadBody(props: {
   paused: () => boolean
   selecting: () => boolean
   prePaint: boolean
+  selectedLines: () => LineRange | null | undefined
+  selectableLines: () => boolean
+  onUserSelectLines: (range: LineRange | null) => void
+  onHostRef: (el: HTMLElement | undefined) => void
   onPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
   onInitialRenderSettled: () => void
 }): JSX.Element {
   const host = createPierrePrePaintHost(() => props.prePaint)
+  untrack(() => props.onHostRef(host))
+  onCleanup(() => props.onHostRef(undefined))
 
   const metadataByCacheKey = new Map<string, ReadDomMetadata>()
   let lastReconciled: ({ key: string } & ReadDomMetadata) | null = null
+  let appliedSelectedLines = false
 
   const rememberMetadata = (key: string, meta: ReadDomMetadata): void => {
     metadataByCacheKey.set(key, meta)
@@ -147,6 +206,26 @@ function PierreReadBody(props: {
     }
   }
 
+  // Keep a single stable callback reference across reactive option reads so
+  // `areOptionsEqual` in `pierreSurface.ts` never triggers redundant full re-renders.
+  const handleLineSelectionEnd = (range: SelectedLineRange | null) => {
+    props.onUserSelectLines(normalizePierreLineSelection(untrack(() => props.lines), range))
+  }
+
+  const syncSelectedLines = (inst: { setSelectedLines: (range: SelectedLineRange | null) => void }, range: LineRange | null | undefined) => {
+    const mapped = range
+      ? mapLineRangeToPierreRows(untrack(() => props.lines), range)
+      : null
+    if (mapped) {
+      appliedSelectedLines = true
+      inst.setSelectedLines(mapped)
+    }
+    else if (appliedSelectedLines) {
+      appliedSelectedLines = false
+      inst.setSelectedLines(null)
+    }
+  }
+
   const { createPierreFileSurface } = untrack(pierreSurfaceModule)!
   const surface = createPierreFileSurface({
     container: () => host,
@@ -155,6 +234,12 @@ function PierreReadBody(props: {
       overflow: 'wrap',
       disableLineNumbers: false,
       disableFileHeader: true,
+      ...(props.selectableLines()
+        ? {
+            enableLineSelection: true,
+            onLineSelectionEnd: handleLineSelectionEnd,
+          }
+        : {}),
     }),
     paused: () => props.paused(),
     selecting: () => props.selecting(),
@@ -168,6 +253,7 @@ function PierreReadBody(props: {
         lastReconciled = { key: renderedKey, ...meta }
         rememberMetadata(renderedKey, meta)
       }
+      syncSelectedLines(inst, untrack(props.selectedLines))
       props.onPainted(
         !inst.hasError() && inst.hasPre() && meta !== undefined
           ? renderedKey
@@ -175,6 +261,14 @@ function PierreReadBody(props: {
         fileContainer.getAttribute('data-pierre-highlighted') === 'true',
       )
     },
+  })
+
+  // Keep programmatic line selection synchronized with Pierre's Shadow DOM.
+  createEffect(() => {
+    const range = props.selectedLines()
+    const inst = surface.instance()
+    if (inst)
+      syncSelectedLines(inst, range)
   })
 
   // Keep gutter numbers, elision flags, and preview markers in sync when
@@ -223,12 +317,70 @@ function PlainReadBody(props: {
   outputPreview: boolean
   isAnsi: boolean
   cutLongLines: boolean
+  selectedLines?: LineRange | null | undefined
+  selectableLines?: boolean | undefined
+  onGutterClick?: ((lineNum: number, shiftKey: boolean) => void) | undefined
 }): JSX.Element {
+  const rowCellsByLineNum = new Map<number, { gutter?: HTMLElement, content?: HTMLElement }>()
+  let markedNodes: HTMLElement[] = []
+
+  // Update `data-selected-line` in O(changed lines) rather than subscribing 2*N
+  // per-row computations to `props.selectedLines` on up to 16,384-line files.
+  createEffect(() => {
+    const range = props.selectedLines
+    const currentLines = props.lines
+    for (const node of markedNodes)
+      node.removeAttribute('data-selected-line')
+    markedNodes = []
+    if (!range || currentLines.length === 0)
+      return
+    for (const line of currentLines) {
+      if (line.num === null || line.num < range.startLine || line.num > range.endLine)
+        continue
+      const pair = rowCellsByLineNum.get(line.num)
+      if (!pair)
+        continue
+      if (pair.gutter) {
+        pair.gutter.setAttribute('data-selected-line', '')
+        markedNodes.push(pair.gutter)
+      }
+      if (pair.content) {
+        pair.content.setAttribute('data-selected-line', '')
+        markedNodes.push(pair.content)
+      }
+    }
+  })
+
+  onCleanup(() => {
+    markedNodes = []
+    rowCellsByLineNum.clear()
+  })
+
+  const handleGridClick = (event: MouseEvent) => {
+    if (!props.selectableLines || !(event.target instanceof Element))
+      return
+    const gutter = event.target.closest<HTMLElement>('[data-gutter]')
+    if (!gutter || gutter.hasAttribute('data-elision-row'))
+      return
+    const rawNum = gutter.getAttribute('data-gutter-line-num')
+    if (!rawNum)
+      return
+    const lineNum = Number(rawNum)
+    if (!Number.isSafeInteger(lineNum) || lineNum < 1)
+      return
+    event.preventDefault()
+    props.onGutterClick?.(lineNum, event.shiftKey)
+  }
+
   return (
     <div
       class={plainCodeGrid}
       data-plain-read-grid=""
+      data-selectable-gutter={props.selectableLines
+        ? ''
+        : undefined}
       style={{ '--diffs-min-number-column-width': props.lineNumWidth }}
+      onClick={handleGridClick}
     >
       <For each={props.lines}>
         {(line) => {
@@ -243,11 +395,37 @@ function PlainReadBody(props: {
               : undefined,
           ))
           const isElision = line.num === null
+          const registerCell = (role: 'gutter' | 'content', el: HTMLDivElement) => {
+            if (line.num === null)
+              return
+            const lineNum = line.num
+            let pair = rowCellsByLineNum.get(lineNum)
+            if (!pair) {
+              pair = {}
+              rowCellsByLineNum.set(lineNum, pair)
+            }
+            pair[role] = el
+            const currentRange = untrack(() => props.selectedLines)
+            if (currentRange && lineNum >= currentRange.startLine && lineNum <= currentRange.endLine) {
+              el.setAttribute('data-selected-line', '')
+              markedNodes.push(el)
+            }
+            onCleanup(() => {
+              const existing = rowCellsByLineNum.get(lineNum)
+              if (existing && existing[role] === el) {
+                delete existing[role]
+                if (!existing.gutter && !existing.content)
+                  rowCellsByLineNum.delete(lineNum)
+              }
+            })
+          }
           return (
             <div class={plainCodeRow} data-plain-row="">
               <div
+                ref={el => registerCell('gutter', el)}
                 class={joinClassNames(codeViewLineNumber, isElision ? codeViewElision : undefined)}
                 data-gutter=""
+                data-gutter-line-num={line.num ?? undefined}
                 data-elision-row={isElision
                   ? ''
                   : undefined}
@@ -259,6 +437,7 @@ function PlainReadBody(props: {
                 </span>
               </div>
               <div
+                ref={el => registerCell('content', el)}
                 class={joinClassNames(codeViewContent, isElision ? codeViewElision : undefined)}
                 data-plain-line=""
                 data-line-num={line.num ?? undefined}
@@ -294,10 +473,21 @@ export function ReadResultView(props: {
   context?: MarkdownRenderContext
   /** When true, each line's content carries data-tool-output-preview. Set only for returned tool output. */
   outputPreview?: boolean
+  displayLimits?: TextDisplayLimits | undefined
+  selectedLines?: LineRange | null | undefined
+  selectableLines?: boolean | undefined
+  onUserSelectLines?: ((range: LineRange | null, anchorRect: () => DOMRect | null) => void) | undefined
+  scrollToLine?: { line: number, nonce: number } | undefined
+  scrollClearancePx?: number | undefined
+  onProgrammaticScroll?: (() => void) | undefined
 }): JSX.Element {
-  const display = createMemo(() => limitTextLinesForDisplay<NumberedFileLine>(props.lines))
+  const display = createMemo(() => limitTextLinesForDisplay<NumberedFileLine>(props.lines, props.displayLimits))
   const lines = () => display().lines
   const displayLimited = () => display().limited
+
+  let containerEl: HTMLDivElement | undefined
+  let pierreHostEl: HTMLElement | undefined
+  let plainAnchorLine: number | null = null
 
   const guessedLang = createMemo(() => (props.filePath
     ? guessLanguage(props.filePath)
@@ -328,6 +518,78 @@ export function ReadResultView(props: {
     needsHighlightBeforeReveal: needsAnsiHighlightBeforeReveal,
   })
 
+  const resolveLineElement = (lineNum: number): HTMLElement | null => {
+    if (pierre.revealed() && pierreHostEl?.shadowRoot) {
+      const pierreLine = pierreHostEl.shadowRoot.querySelector<HTMLElement>(
+        `[data-line][data-line-num="${lineNum}"]`,
+      )
+      if (pierreLine?.isConnected)
+        return pierreLine
+    }
+    const plainLine = containerEl?.querySelector<HTMLElement>(
+      `[data-plain-line][data-line-num="${lineNum}"]`,
+    )
+    return plainLine?.isConnected
+      ? plainLine
+      : null
+  }
+
+  const makeAnchorRect = (lineNum: number): (() => DOMRect | null) => {
+    let cachedEl: HTMLElement | null = null
+    let cachedRevealed = false
+    return () => {
+      const revealed = pierre.revealed()
+      if (!cachedEl || !cachedEl.isConnected || cachedRevealed !== revealed) {
+        cachedEl = resolveLineElement(lineNum)
+        cachedRevealed = revealed
+      }
+      if (!cachedEl || !cachedEl.isConnected)
+        return null
+      return cachedEl.getBoundingClientRect()
+    }
+  }
+
+  // Keep `plainAnchorLine` aligned when selection is cleared externally or lines reload.
+  createEffect(() => {
+    const _currentLines = lines()
+    const currentSelection = props.selectedLines
+    if (currentSelection == null)
+      plainAnchorLine = null
+    else if (plainAnchorLine !== null && (plainAnchorLine < currentSelection.startLine || plainAnchorLine > currentSelection.endLine))
+      plainAnchorLine = currentSelection.startLine
+  })
+
+  const handlePierreUserSelect = (range: LineRange | null) => {
+    if (range === null) {
+      plainAnchorLine = null
+      props.onUserSelectLines?.(null, () => null)
+      return
+    }
+    plainAnchorLine = range.startLine
+    props.onUserSelectLines?.(range, makeAnchorRect(range.endLine))
+  }
+
+  const handlePlainGutterClick = (lineNum: number, shiftKey: boolean) => {
+    const current = props.selectedLines
+    if (shiftKey && (plainAnchorLine !== null || current != null)) {
+      const anchor = plainAnchorLine ?? current!.startLine
+      const next: LineRange = {
+        startLine: Math.min(anchor, lineNum),
+        endLine: Math.max(anchor, lineNum),
+      }
+      props.onUserSelectLines?.(next, makeAnchorRect(next.endLine))
+      return
+    }
+    if (!shiftKey && current != null && current.startLine === lineNum && current.endLine === lineNum) {
+      plainAnchorLine = null
+      props.onUserSelectLines?.(null, () => null)
+      return
+    }
+    plainAnchorLine = lineNum
+    const next: LineRange = { startLine: lineNum, endLine: lineNum }
+    props.onUserSelectLines?.(next, makeAnchorRect(lineNum))
+  }
+
   const fileContents = createMemo<PierreFileContents | undefined>(() => {
     if (!pierre.active())
       return undefined
@@ -341,8 +603,20 @@ export function ReadResultView(props: {
     }
   })
 
+  useReadResultScrollToLine({
+    scrollToLine: () => props.scrollToLine,
+    hasLines: () => lines().length > 0,
+    showPlain: pierre.showPlain,
+    revealed: pierre.revealed,
+    paintedKey: pierre.paintedKey,
+    targetKey: () => fileContents()?.cacheKey,
+    scrollClearancePx: () => props.scrollClearancePx ?? 0,
+    resolveLineElement,
+    onProgrammaticScroll: () => props.onProgrammaticScroll?.(),
+  })
+
   return (
-    <div class={codeViewContainer} data-code-view="" data-file-path={props.filePath}>
+    <div ref={containerEl} class={codeViewContainer} data-code-view="" data-file-path={props.filePath}>
       <Show when={lines().length > 0}>
         <Show when={pierre.showPlain()}>
           <PlainReadBody
@@ -351,6 +625,9 @@ export function ReadResultView(props: {
             outputPreview={props.outputPreview === true}
             isAnsi={isAnsiFile()}
             cutLongLines={!pierre.unavailable()}
+            selectedLines={props.selectedLines}
+            selectableLines={props.selectableLines}
+            onGutterClick={handlePlainGutterClick}
           />
         </Show>
         <Show when={fileContents()}>
@@ -363,6 +640,12 @@ export function ReadResultView(props: {
               paused={() => shouldPauseSyntaxHighlighting(props.context)}
               selecting={() => props.context?.textSelectionActive?.() === true}
               prePaint={!pierre.revealed()}
+              selectedLines={() => props.selectedLines}
+              selectableLines={() => props.selectableLines === true}
+              onUserSelectLines={handlePierreUserSelect}
+              onHostRef={(el) => {
+                pierreHostEl = el
+              }}
               onPainted={pierre.markPainted}
               onInitialRenderSettled={pierre.markInitialRenderSettled}
             />

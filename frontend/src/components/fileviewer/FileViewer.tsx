@@ -6,6 +6,7 @@ import type { SelectionDestination } from '~/components/common/selectionDestinat
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { FileViewMode } from '~/lib/fileType'
+import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { SelectedGitBlob } from '~/lib/readGitBlob'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
 import { Code } from '@connectrpc/connect'
@@ -30,6 +31,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { detectFileViewModeFromExt, isHtmlExt, isImageExt, isLikelyBinaryExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
+import { resolveNavigationLineRange } from '~/lib/linkFragments'
 import { basename, detectFlavor, extname } from '~/lib/paths'
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
 import { readWorkerFile } from '~/lib/readWorkerFile'
@@ -122,10 +124,10 @@ function limitedVersion(resp: { content: Uint8Array, totalSize: bigint }): Versi
  * Build the binary-file diff message from the file's git-status entry.
  *
  * We can't byte-compare directly — `readFile` only delivers the first
- * 256 KiB of the working copy and we'd report a false "identical" on
- * anything that diverges later. Git already tracks this comparison
- * accurately for the index/working tree and is the authoritative
- * source.
+ * `FILE_READ_LIMIT_BYTES` (1 MiB) of the working copy and we'd report a
+ * false "identical" on anything that diverges later. Git already tracks
+ * this comparison accurately for the index/working tree and is the
+ * authoritative source.
  *
  * Returns `null` when there's no status entry (file is not in the
  * repo, or unchanged from HEAD) — callers treat that as "no diff to
@@ -207,9 +209,11 @@ export const FileViewer: Component<{
    *     defined (a file with no git diff has nothing to render);
    *   - for binary files, the diff verdict (identical/differs/added/
    *     deleted) is derived from this entry instead of attempted byte
-   *     comparison (our readFile only sees the first 256 KiB).
+   *     comparison (our readFile only sees the first FILE_READ_LIMIT_BYTES).
    */
   gitFileStatus?: GitFileStatusEntry
+  navigationTarget?: FileNavigationTarget | undefined
+  onNavigationConsumed?: ((nonce: number) => void) | undefined
   onFileViewModeChange?: (mode: TabFileViewMode) => void
   onFileDiffBaseChange?: (base: FileDiffBase) => void
 }> = (props) => {
@@ -240,6 +244,26 @@ export const FileViewer: Component<{
   const filePathValue = createMemo(() => props.filePath)
   const fileViewModeValue = createMemo(() => props.fileViewMode)
 
+  const [lastConsumedNonce, setLastConsumedNonce] = createSignal(0)
+  createComputed(on(() => [
+    workerIdValue(),
+    filePathValue(),
+  ] as const, () => {
+    setLastConsumedNonce(0)
+  }, { defer: true }))
+
+  const pendingNavigationTarget = createMemo<FileNavigationTarget | undefined>(() => {
+    const target = props.navigationTarget
+    return target && target.nonce > lastConsumedNonce()
+      ? target
+      : undefined
+  })
+
+  const handleNavigationConsumed = (nonce: number): void => {
+    setLastConsumedNonce(prev => Math.max(prev, nonce))
+    props.onNavigationConsumed?.(nonce)
+  }
+
   const flavor = createMemo(() => detectFlavor(props.filePath))
   // Single source of truth for the file extension. Every is*Ext check
   // and every detectFileViewMode call below reads through this memo, so
@@ -251,8 +275,9 @@ export const FileViewer: Component<{
   // lifted up here so the toggle row and the FileActionsMenu can share
   // a single top-right floating slot. The tab store is the source of
   // truth — emit through `onDisplayModeChange` and read back from
-  // `props.displayMode` on the next tick.
-  const displayMode = (): FileDisplayMode => (props.displayMode as FileDisplayMode | undefined) ?? 'render'
+  // `props.displayMode` on the next tick. Memoized like `fileViewModeValue`
+  // above so unrelated tab metadata patches never re-notify child viewers.
+  const displayMode = createMemo<FileDisplayMode>(() => (props.displayMode as FileDisplayMode | undefined) ?? 'render')
 
   // Derived: an image file (by extension or magic-byte sniffing) too large to
   // preview inline. For extension-identified images no bytes are fetched up
@@ -415,7 +440,7 @@ export const FileViewer: Component<{
 
         // Extensionless or misnamed raster image sniffed from the probe chunk:
         // enforce MAX_FILE_IMAGE_BYTES and fetch the complete image if it
-        // exceeds the initial 256 KiB chunk limit.
+        // exceeds the initial FILE_READ_LIMIT_BYTES (1 MiB) chunk limit.
         if (!isImageExt(fileExt) && detectedMode === 'image') {
           if (finalTotalSize > MAX_FILE_IMAGE_BYTES) {
             batch(() => {
@@ -931,6 +956,40 @@ export const FileViewer: Component<{
     shownScrollKey = undefined
   }, { defer: true }))
 
+  let savedScrollFrame: number | undefined
+  const cancelSavedScrollFrame = (): void => {
+    if (savedScrollFrame !== undefined) {
+      cancelAnimationFrame(savedScrollFrame)
+      savedScrollFrame = undefined
+    }
+  }
+  onCleanup(cancelSavedScrollFrame)
+
+  // Cancel any pending saved-scroll rAF as soon as a fresh navigation target arrives.
+  createEffect(() => {
+    if (pendingNavigationTarget() !== undefined)
+      cancelSavedScrollFrame()
+  })
+
+  // Binary and raster-image views cannot resolve anchors or lines: consume pending
+  // targets silently for non-line fragments and warn only for explicit line targets.
+  createEffect(() => {
+    if (!isWorkingMode() || loading() || error())
+      return
+    const target = pendingNavigationTarget()
+    if (!target)
+      return
+    const isBinaryOrRaster = shouldShowUnsupported()
+      || showAnyway()
+      || (viewMode() === 'image' && !isSvgExt(ext()))
+    if (!isBinaryOrRaster)
+      return
+    const explicitLine = resolveNavigationLineRange(target)
+    if (explicitLine !== null)
+      showWarnToast(`Cannot jump to line ${explicitLine.startLine} in a binary or image file`)
+    handleNavigationConsumed(target.nonce)
+  })
+
   // Restore saved scroll position or scroll to first diff entry, once the
   // mode's content is ready: versions loaded and Pierre diff painted.
   createEffect(on(
@@ -950,9 +1009,17 @@ export const FileViewer: Component<{
       shownScrollKey = key
 
       const savedScroll = readScrollEntry(key)
+      if (isWorkingMode() && pendingNavigationTarget() !== undefined) {
+        cancelSavedScrollFrame()
+        if (savedScroll != null)
+          sessionStorageRemove(key)
+        return
+      }
       if (savedScroll != null) {
         sessionStorageRemove(key)
-        requestAnimationFrame(() => {
+        cancelSavedScrollFrame()
+        savedScrollFrame = requestAnimationFrame(() => {
+          savedScrollFrame = undefined
           if (contentRef)
             contentRef.scrollTop = savedScroll
         })
@@ -962,8 +1029,12 @@ export const FileViewer: Component<{
       if (!diffMode || hunkCount === 0)
         return
 
-      requestAnimationFrame(() => {
-        const container = contentRef!
+      cancelSavedScrollFrame()
+      savedScrollFrame = requestAnimationFrame(() => {
+        savedScrollFrame = undefined
+        if (!contentRef)
+          return
+        const container = contentRef
         const diffElements = queryDiffChangeElements(container)
         if (diffElements.length === 0)
           return
@@ -1071,7 +1142,7 @@ export const FileViewer: Component<{
                 {version => (
                   <Show
                     when={isHtmlExt(ext())}
-                    fallback={<TextFileView content={version.bytes} filePath={filePathValue()} totalSize={version.bytes.length} selectionDestination={props.selectionDestination} />}
+                    fallback={<TextFileView content={version.bytes} filePath={filePathValue()} totalSize={version.bytes.length} visible={props.visible !== false} selectionDestination={props.selectionDestination} />}
                   >
                     <HtmlFileView bytes={version.bytes} totalSize={Number(version.selection.totalSize)} filePath={filePathValue()} visible={props.visible !== false} selectionDestination={props.selectionDestination} />
                   </Show>
@@ -1137,11 +1208,26 @@ export const FileViewer: Component<{
                       content={content()!}
                       filePath={filePathValue()}
                       totalSize={totalSize()}
+                      visible={props.visible !== false}
+                      isTruncated={isTruncated()}
+                      navigationTarget={pendingNavigationTarget()}
+                      onNavigationConsumed={handleNavigationConsumed}
                       selectionDestination={props.selectionDestination}
                     />
                   </Match>
                   <Match when={viewMode() === 'html' && content()} keyed>
-                    {bytes => <HtmlFileView bytes={bytes} totalSize={totalSize()} filePath={filePathValue()} visible={props.visible !== false} selectionDestination={props.selectionDestination} />}
+                    {bytes => (
+                      <HtmlFileView
+                        bytes={bytes}
+                        totalSize={totalSize()}
+                        filePath={filePathValue()}
+                        visible={props.visible !== false}
+                        isTruncated={isTruncated()}
+                        navigationTarget={pendingNavigationTarget()}
+                        onNavigationConsumed={handleNavigationConsumed}
+                        selectionDestination={props.selectionDestination}
+                      />
+                    )}
                   </Match>
                   <Match when={viewMode() === 'markdown' && content()}>
                     <MarkdownFileView
@@ -1149,6 +1235,11 @@ export const FileViewer: Component<{
                       filePath={filePathValue()}
                       totalSize={totalSize()}
                       mode={displayMode()}
+                      visible={props.visible !== false}
+                      isTruncated={isTruncated()}
+                      navigationTarget={pendingNavigationTarget()}
+                      onRequestDisplayMode={props.onDisplayModeChange}
+                      onNavigationConsumed={handleNavigationConsumed}
                       selectionDestination={props.selectionDestination}
                     />
                   </Match>
@@ -1158,6 +1249,11 @@ export const FileViewer: Component<{
                       filePath={filePathValue()}
                       totalSize={totalSize()}
                       mode={displayMode()}
+                      visible={props.visible !== false}
+                      isTruncated={isTruncated()}
+                      navigationTarget={pendingNavigationTarget()}
+                      onRequestDisplayMode={props.onDisplayModeChange}
+                      onNavigationConsumed={handleNavigationConsumed}
                       selectionDestination={props.selectionDestination}
                     />
                   </Match>

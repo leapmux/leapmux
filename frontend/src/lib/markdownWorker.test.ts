@@ -119,7 +119,23 @@ describe('markdownWorker', () => {
 
     expect(responses).toHaveLength(1)
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 3, retryable: false })
-    expect(expectHtmlDoc(responses[0]?.document)).toContain('<h1>Title</h1>')
+    expect(expectHtmlDoc(responses[0]?.document)).toContain('<h1 data-md-anchor="title">Title</h1>')
+  })
+
+  it('emits source-line attributes and anchor maps when sourceLines is true', async () => {
+    const { handle, responses } = await loadWorker()
+
+    await handle({
+      ...renderRequest(4, '# Title'),
+      sourceLines: true,
+    })
+
+    expect(responses).toHaveLength(1)
+    expect(responses[0]?.document).toEqual({
+      kind: 'html',
+      html: '<h1 data-md-anchor="title" data-md-line-start="1" data-md-line-end="1">Title</h1>',
+      anchors: { title: 1 },
+    })
   })
 
   it('answers a body that overflows the parser with its escaped source, processing it once', async () => {

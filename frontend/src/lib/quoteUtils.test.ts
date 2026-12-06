@@ -127,6 +127,11 @@ describe('nodeToMarkdown', () => {
       .toBe('[`app.ts`](./src/app.ts)')
   })
 
+  it('converts fragment link spans to [text](#fragment)', () => {
+    expect(nodeToMarkdown(html('<span data-fragment-link="#foo" role="button">Section</span>')))
+      .toBe('[Section](#foo)')
+  })
+
   it('ignores prepended decorative link icon svgs inside anchors and local link spans', () => {
     expect(nodeToMarkdown(html(
       '<a href="https://example.com"><svg class="markdown-link-icon" aria-hidden="true"><path d="M0 0"></path></svg>docs</a>',
