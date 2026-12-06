@@ -3,7 +3,7 @@ import type { ActionModalStep } from './SetupActionDialog'
 import type { DestinationHistory, MemberResult } from './setupHistory'
 import type { BackupComparison } from './SetupResults'
 import type { ReviewedDestination } from './SetupReview'
-import type { Overrides } from './sharedChoices'
+import type { DirectOverrides, Overrides } from './sharedChoices'
 import type { SetupDestination } from '~/api/developerTools'
 import type { InspectSetupResponse, SetupIntent, SetupPredecessor, SetupReceipt, SetupRepair, SetupResource, SetupResultItem } from '~/generated/proto/leapmux/v1/setup_pb'
 import type { SetupBatch, SetupMember } from '~/lib/developerToolsReceipts'
@@ -26,7 +26,7 @@ import { SetupHistoryDialog } from './SetupHistoryDialog'
 import { isUninstallMode, optionCaseToTool } from './setupPresentation'
 import { SetupErrorAlert } from './SetupPrimitives'
 import { SetupStatus } from './SetupStatus'
-import { directFields, initialTask, projectChoices, projectDirectEdit, selectedDirectResourceRevisions, selectedResourceRevisions } from './sharedChoices'
+import { EMPTY_DIRECT_OVERRIDES, initialTask, projectChoices, projectDirectEdit, pruneDirectOverrides, selectedDirectResourceRevisions, selectedResourceRevisions } from './sharedChoices'
 
 type ReturnView = 'status' | 'results'
 interface ModalState { kind: 'uninstall' | 'review' | 'results' | 'history' }
@@ -165,22 +165,6 @@ function markConfirmedBatch(
   return next
 }
 
-function pruneObsoleteOverrides(hosts: InspectSetupResponse[], overrides: Overrides): Overrides {
-  const keys = Object.keys(overrides)
-  if (!keys.length || !hosts.length)
-    return overrides
-  const rows = directFields(hosts, overrides)
-  let changed = false
-  const next: Record<string, boolean> = {}
-  for (const key of keys) {
-    if (rows.get(key)?.eligible.length)
-      next[key] = overrides[key]!
-    else
-      changed = true
-  }
-  return changed ? next : overrides
-}
-
 export function DeveloperToolsControl() {
   const auth = useAuth()
   return <Show keyed when={auth.workerTrustScope()}>{scope => scope.userId && !scope.signal.aborted && <DeveloperToolsSession />}</Show>
@@ -190,7 +174,7 @@ function DeveloperToolsSession() {
   const [modal, setModal] = createSignal<ModalState>()
   const [destinations, setDestinations] = createSignal<SetupDestination[]>([])
   const [selection, setSelection] = createSignal<string[]>([])
-  const [directOverrides, setDirectOverrides] = createSignal<Overrides>({})
+  const [directOverrides, setDirectOverrides] = createSignal<DirectOverrides>(EMPTY_DIRECT_OVERRIDES)
   const [directDecisions, setDirectDecisions] = createSignal<ScopedDecisions>()
   const [draft, setDraft] = createSignal<ReviewDraft>()
   const [openTool, setOpenTool] = createSignal<SetupTool>()
@@ -350,7 +334,7 @@ function DeveloperToolsSession() {
       ? [d.inventory]
       : []))
     if (readyHosts.length > 0)
-      setDirectOverrides(prev => pruneObsoleteOverrides(readyHosts, prev))
+      setDirectOverrides(prev => pruneDirectOverrides(readyHosts, prev))
     setDirectDecisions((prev) => {
       if (!prev)
         return undefined
@@ -562,20 +546,20 @@ function DeveloperToolsSession() {
     })
   }
 
-  function changeDirectOverrides(next: Overrides) {
+  function changeDirectOverrides(next: DirectOverrides) {
     batch(() => {
       setDirectOverrides(next)
       const decisions = directDecisions()
       const host = decisions && mainActive().find(d => matchesReviewScope(d, decisions.scope))?.inventory
       if (decisions && host) {
-        setDirectDecisions(retainDecisions(decisions, host, next, selection().length === 1, selectedDirectResourceRevisions))
+        setDirectDecisions(retainDecisions(decisions, host, next.values, selection().length === 1, selectedDirectResourceRevisions))
       }
     })
   }
 
   function discardDirect() {
     batch(() => {
-      setDirectOverrides({})
+      setDirectOverrides(EMPTY_DIRECT_OVERRIDES)
       setDirectDecisions(undefined)
       setError('')
     })
@@ -806,7 +790,7 @@ function DeveloperToolsSession() {
       kind: 'direct',
       returnTo: returnFrom('status', trigger),
       selection: selection(),
-      overrides: directOverrides(),
+      overrides: directOverrides().values,
       decisions: directDecisions(),
     }
     runWithProtectedRefresh(mainActive(), current)
@@ -1105,7 +1089,7 @@ function DeveloperToolsSession() {
         throw new Error('Resolve the previous operations in Setup history before applying this review.')
       const replies = await applyReviewedMembers(rows, batches, signal, () => setSkipped(excluded))
       batch(() => {
-        setDirectOverrides({})
+        setDirectOverrides(EMPTY_DIRECT_OVERRIDES)
         setDirectDecisions(undefined)
         finishDraft()
         setResults(replies)

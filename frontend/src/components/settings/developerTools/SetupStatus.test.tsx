@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'solid-js'
-import type { Overrides } from './sharedChoices'
+import type { DirectOverrides } from './sharedChoices'
 import type { SetupDestination } from '~/api/developerTools'
 import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
@@ -19,7 +19,7 @@ import {
 } from '~/generated/proto/leapmux/v1/setup_pb'
 import { setupHost } from '~/test-support/developerTools'
 import { SetupStatus } from './SetupStatus'
-import { projectDirectEdit } from './sharedChoices'
+import { EMPTY_DIRECT_OVERRIDES, projectDirectEdit } from './sharedChoices'
 
 afterEach(cleanup)
 
@@ -49,7 +49,7 @@ type SetupStatusProps = ComponentProps<typeof SetupStatus>
 
 function TestSetupStatus(props: Partial<SetupStatusProps> & { selected: SetupDestination[] }) {
   const merged = mergeProps({
-    overrides: {} as Overrides,
+    overrides: EMPTY_DIRECT_OVERRIDES,
     busy: false,
     onChangeOverrides: vi.fn(),
     onDiscard: vi.fn(),
@@ -296,7 +296,7 @@ describe('SetupStatus', () => {
       dest('linux', linux),
       dest('windows', windows),
     ]
-    const [values, setValues] = createSignal<Overrides>({})
+    const [values, setValues] = createSignal<DirectOverrides>(EMPTY_DIRECT_OVERRIDES)
     render(() => (
       <TestSetupStatus
         selected={destinations}
@@ -319,7 +319,7 @@ describe('SetupStatus', () => {
 
   it('returns Undo focus to the shell checkbox that disabled startup files', () => {
     const host = setupHost('build', true, true)
-    const [values, setValues] = createSignal<Overrides>({})
+    const [values, setValues] = createSignal<DirectOverrides>(EMPTY_DIRECT_OVERRIDES)
     render(() => (
       <TestSetupStatus
         selected={[
@@ -373,7 +373,7 @@ describe('SetupStatus', () => {
         selectedByDefault: profile.profileId !== 'system-login',
       }))
     }
-    const [values, setValues] = createSignal<Overrides>({})
+    const [values, setValues] = createSignal<DirectOverrides>(EMPTY_DIRECT_OVERRIDES)
     render(() => (
       <TestSetupStatus
         selected={[
@@ -390,10 +390,10 @@ describe('SetupStatus', () => {
     expect(screen.getByRole('checkbox', { name: /bash · login/ })).not.toBeChecked()
     fireEvent.click(local)
     expect(family.indeterminate).toBe(true)
-    expect(projectDirectEdit(host, untrack(values)).changes.map(change => change.key?.option.value)).toEqual(['local-interactive'])
+    expect(projectDirectEdit(host, untrack(values).values).changes.map(change => change.key?.option.value)).toEqual(['local-interactive'])
     fireEvent.click(family)
     expect(family).toBeChecked()
-    expect(projectDirectEdit(host, untrack(values)).changes.map(change => change.key?.option.value)).toEqual(['system-login'])
+    expect(projectDirectEdit(host, untrack(values).values).changes.map(change => change.key?.option.value)).toEqual(['system-login'])
     fireEvent.click(screen.getByRole('button', { name: 'Undo Update Bash startup file' }))
     expect(family.indeterminate).toBe(true)
     expect(family).toHaveFocus()
@@ -480,7 +480,7 @@ describe('SetupStatus', () => {
       dest('build', hosts[1]!),
     ]
     const [selected, setSelected] = createSignal(allDests)
-    const [values, setValues] = createSignal<Overrides>({})
+    const [values, setValues] = createSignal<DirectOverrides>(EMPTY_DIRECT_OVERRIDES)
     render(() => (
       <TestSetupStatus
         selected={selected()}
@@ -488,7 +488,7 @@ describe('SetupStatus', () => {
         onChangeOverrides={setValues}
       />
     ))
-    const changes = (host: typeof hosts[number], overrides: Overrides) => projectDirectEdit(host, overrides).changes.map(c => [c.key?.option.value, c.selected])
+    const changes = (host: typeof hosts[number], overrides: DirectOverrides) => projectDirectEdit(host, overrides.values).changes.map(c => [c.key?.option.value, c.selected])
     fireEvent.click(screen.getByRole('checkbox', { name: /^User/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /^System/ }))
     const skillsSection = within(screen.getByRole('region', { name: 'Agent Skills' }))
@@ -794,7 +794,7 @@ describe('SetupStatus', () => {
       }),
     )
 
-    const [overrides, setOverrides] = createSignal<Overrides>({})
+    const [overrides, setOverrides] = createSignal<DirectOverrides>(EMPTY_DIRECT_OVERRIDES)
     const readyDest: SetupDestination = {
       route: 'desktop',
       label: 'desktop',
@@ -822,7 +822,7 @@ describe('SetupStatus', () => {
         backToBatch={onBack}
         onChangeOverrides={setOverrides}
         onDiscard={() => {
-          setOverrides({})
+          setOverrides(EMPTY_DIRECT_OVERRIDES)
           onDiscard()
         }}
         onReviewDirect={onReviewDirect}
@@ -1129,7 +1129,7 @@ describe('SetupStatus', () => {
       }),
     ]
 
-    const [overrides, setOverrides] = createSignal<Overrides>({})
+    const [overrides, setOverrides] = createSignal<DirectOverrides>(EMPTY_DIRECT_OVERRIDES)
     const onVerify = vi.fn()
     render(() => (
       <TestSetupStatus
@@ -1169,5 +1169,60 @@ describe('SetupStatus', () => {
     expect(within(skillRegion).queryByText('/home/dev/.agents/skills/leapmux/SKILL.md')).toBeNull()
     fireEvent.click(screen.getByRole('checkbox', { name: /^User/ }))
     expect(within(skillRegion).queryByText('/home/dev/.agents/skills/leapmux/SKILL.md')).toBeNull()
+  })
+
+  it('clears auto-selected Shared agents and hides the sticky bar when the only checked skill is unchecked on a fresh host', () => {
+    const fresh = create(InspectSetupResponseSchema, {
+      destinationId: 'fresh-dev',
+      options: [
+        create(SetupOptionSchema, {
+          key: {
+            option: { case: 'tool', value: SetupTool.SKILLS },
+          },
+          applicable: true,
+          selectedByDefault: true,
+        }),
+        create(SetupOptionSchema, {
+          key: {
+            option: { case: 'skillTarget', value: 'agents' },
+          },
+          applicable: true,
+          selectedByDefault: true,
+        }),
+        create(SetupOptionSchema, {
+          key: {
+            option: { case: 'skillName', value: 'leapmux-review' },
+          },
+          applicable: true,
+          selectedByDefault: true,
+        }),
+      ],
+    })
+    const [overrides, setOverrides] = createSignal<DirectOverrides>(EMPTY_DIRECT_OVERRIDES)
+    render(() => (
+      <TestSetupStatus
+        selected={[
+          dest('fresh-dev', fresh),
+        ]}
+        overrides={overrides()}
+        onChangeOverrides={setOverrides}
+      />
+    ))
+
+    const skill = screen.getByRole<HTMLInputElement>('checkbox', { name: /^leapmux-review/ })
+    const agents = screen.getByRole<HTMLInputElement>('checkbox', { name: /^Shared agents/ })
+    expect(skill.checked).toBe(false)
+    expect(agents.checked).toBe(false)
+    expect(screen.queryByRole('region', { name: 'Pending changes' })).toBeNull()
+
+    fireEvent.click(skill)
+    expect(skill.checked).toBe(true)
+    expect(agents.checked).toBe(true)
+    expect(within(screen.getByRole('region', { name: 'Pending changes' })).getByText('2 pending changes')).toBeVisible()
+
+    fireEvent.click(skill)
+    expect(skill.checked).toBe(false)
+    expect(agents.checked).toBe(false)
+    expect(screen.queryByRole('region', { name: 'Pending changes' })).toBeNull()
   })
 })

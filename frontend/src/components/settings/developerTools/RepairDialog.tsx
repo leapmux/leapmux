@@ -3,7 +3,7 @@ import type { SetupIntent, SetupResource } from '~/generated/proto/leapmux/v1/se
 import { create } from '@bufbuild/protobuf'
 import Laptop from 'lucide-solid/icons/laptop'
 import Server from 'lucide-solid/icons/server'
-import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { setupClient } from '~/api/developerTools'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
@@ -33,10 +33,6 @@ export function RepairDialog(props: {
   const keepOnlyRecovery = () => props.intent?.mode === SetupMode.UNINSTALL_COMPLETION
     && (props.intent.predecessors?.length ?? 0) > 0
   let safe!: HTMLButtonElement
-
-  onMount(() => {
-    queueMicrotask(() => safe.focus())
-  })
 
   createEffect(() => {
     const { resource, destination, intent: baseIntent } = props
@@ -90,7 +86,7 @@ export function RepairDialog(props: {
   })
 
   return (
-    <Dialog title="Resolve file conflict" wide onClose={props.onClose}>
+    <Dialog title="Resolve file conflict" wide initialFocus={() => safe} onClose={props.onClose}>
       <section class={styles.dialogBody}>
         <div class={styles.machineIdentity}>
           <Icon icon={props.destination.workerId ? Server : Laptop} size="sm" aria-hidden="true" />

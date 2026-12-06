@@ -5,7 +5,7 @@ import type { Overrides } from './sharedChoices'
 import type { SetupDestination } from '~/api/developerTools'
 import type { DialogCloseHandler } from '~/components/common/Dialog'
 import type { InspectSetupResponse, SetupChange, SetupIntent, SetupResource, SetupResultItem } from '~/generated/proto/leapmux/v1/setup_pb'
-import { createEffect, Match, on, onMount, Show, Switch } from 'solid-js'
+import { createEffect, Match, on, Show, Switch } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
@@ -60,7 +60,6 @@ export function SetupActionDialog(props: {
     queueMicrotask(() => headingEl?.focus())
   }
 
-  onMount(focusHeading)
   createEffect(on(() => [props.step, props.reviewRows] as const, focusHeading, { defer: true }))
 
   const uninstallMode = () => props.uninstall?.mode ?? SetupMode.UNINSTALL_SKILLS
@@ -85,6 +84,7 @@ export function SetupActionDialog(props: {
       busy={props.busy}
       headingTabIndex={-1}
       headingRef={(el) => { headingEl = el }}
+      initialFocus={() => headingEl}
       onClose={props.onClose}
     >
       <section class={styles.dialogBody}>

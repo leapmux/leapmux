@@ -105,6 +105,8 @@ describe('RepairDialog', () => {
         decide={decide}
       />
     ))
+    // initialFocus sets focus synchronously on mount before the comparison resolves.
+    expect(screen.getByRole('button', { name: 'Keep my copy' })).toHaveFocus()
     await screen.findByText(/-custom/)
     expect(screen.getByRole('button', { name: 'Keep my copy' })).toHaveFocus()
     const replace = screen.getByRole('button', { name: /Back up and replace/ })

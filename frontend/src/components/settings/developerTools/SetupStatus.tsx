@@ -1,4 +1,4 @@
-import type { Overrides } from './sharedChoices'
+import type { DirectOverrides, Overrides } from './sharedChoices'
 import type { SetupDestination } from '~/api/developerTools'
 import type { InspectSetupResponse, SetupResource } from '~/generated/proto/leapmux/v1/setup_pb'
 import Blocks from 'lucide-solid/icons/blocks'
@@ -40,14 +40,14 @@ function directoryLabel(dir: SetupDirectory): string {
 
 export function SetupStatus(props: {
   selected: SetupDestination[]
-  overrides: Overrides
+  overrides: DirectOverrides
   hasScopedDecisions?: boolean | undefined
   openTool?: SetupTool | undefined
   discovering?: boolean | undefined
   busy: boolean
   suggestionsBusy?: boolean | undefined
   backToBatch?: (() => void) | undefined
-  onChangeOverrides: (next: Overrides) => void
+  onChangeOverrides: (next: DirectOverrides) => void
   onDiscard: () => void
   onReviewDirect: (trigger: HTMLButtonElement) => void
   onReviewRecommended: (task: Overrides, trigger: HTMLButtonElement) => void
@@ -64,8 +64,9 @@ export function SetupStatus(props: {
     ? readyDestinations()[0]
     : undefined))
 
-  const rows = createMemo(() => directFields(inventories(), props.overrides))
-  const pendingCount = createMemo(() => pendingChangeCount(inventories(), props.overrides, rows()))
+  const overrideValues = () => props.overrides.values
+  const rows = createMemo(() => directFields(inventories(), overrideValues()))
+  const pendingCount = createMemo(() => pendingChangeCount(inventories(), overrideValues(), rows()))
   const recommended = createMemo(() => hasRecommendedSetup(inventories()))
 
   function toggleDirect(ids: string[], value?: boolean) {
@@ -76,7 +77,7 @@ export function SetupStatus(props: {
 
   function selectAllInGroup(ids: string[]) {
     const toggleable = ids.filter(id => (rows().get(id)?.eligible.length ?? 0) > 0)
-    const shouldEnable = toggleable.some(id => rows().get(id)!.eligible.some(({ host, field }) => !effectiveDirect(host, field, props.overrides)))
+    const shouldEnable = toggleable.some(id => rows().get(id)!.eligible.some(({ host, field }) => !effectiveDirect(host, field, overrideValues())))
     toggleDirect(toggleable, shouldEnable)
   }
 
@@ -279,7 +280,7 @@ export function SetupStatus(props: {
                   }
                   const activeEntries = () => row().activeEntries
                   const eligible = () => row().eligible
-                  const selectedCount = () => activeEntries().filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
+                  const selectedCount = () => activeEntries().filter(({ host, field }) => effectiveDirect(host, field, overrideValues())).length
                   const mixed = () => selectedCount() > 0 && selectedCount() < activeEntries().length
                   const checked = () => activeEntries().length > 0 && selectedCount() === activeEntries().length
                   const pathHint = () => sharedResolvedPath(row().entries, inventories().length > 1)
@@ -309,7 +310,7 @@ export function SetupStatus(props: {
                         hostsCount={inventories().length}
                         disabled={props.busy || eligible().length === 0}
                         busy={props.busy}
-                        changed={Object.hasOwn(props.overrides, id)}
+                        changed={Object.hasOwn(overrideValues(), id)}
                         badge={dirBadge()}
                         onToggle={value => toggleDirect([id], value)}
                         trailing={(
@@ -434,7 +435,7 @@ export function SetupStatus(props: {
             destinations={readyDestinations()}
             hosts={inventories()}
             rows={rows()}
-            overrides={props.overrides}
+            overrides={overrideValues()}
             busy={props.busy}
             defaultOpenDetails={props.openTool === SetupTool.COMPLETION}
             onToggle={toggleDirect}
@@ -469,7 +470,7 @@ export function SetupStatus(props: {
             showSelectAll={skillTargetIds().filter(id => (rows().get(id)?.eligible.length ?? 0) > 0).length > 1}
             getRow={(id) => {
               const row = rows().get(id)!
-              const selectedCount = row.eligible.filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
+              const selectedCount = row.eligible.filter(({ host, field }) => effectiveDirect(host, field, overrideValues())).length
               const mixed = selectedCount > 0 && selectedCount < row.eligible.length
               return {
                 label: row.field.label,
@@ -479,7 +480,7 @@ export function SetupStatus(props: {
                 selectedCount,
                 eligibleCount: row.eligible.length,
                 disabled: !row.eligible.length,
-                changed: Object.hasOwn(props.overrides, id),
+                changed: Object.hasOwn(overrideValues(), id),
                 reasons: [...row.reasons],
                 warnings: formatApplicableWarnings(row.entries, inventories().length > 1),
               }
@@ -499,7 +500,7 @@ export function SetupStatus(props: {
                 ? row.field.label
                 : skillNameFromId(id)
               const eligible = row?.eligible ?? []
-              const selectedCount = eligible.filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
+              const selectedCount = eligible.filter(({ host, field }) => effectiveDirect(host, field, overrideValues())).length
               const mixed = selectedCount > 0 && selectedCount < eligible.length
               const skillRes = allSkillResources().filter(r => r.key?.option.case === 'skillName' && r.key.option.value === skillName)
               return {
@@ -510,7 +511,7 @@ export function SetupStatus(props: {
                 selectedCount,
                 eligibleCount: eligible.length,
                 disabled: !eligible.length,
-                changed: Object.hasOwn(props.overrides, id),
+                changed: Object.hasOwn(overrideValues(), id),
                 badge: aggregateSkillBadge(skillRes),
                 reasons: row
                   ? [...row.reasons]
@@ -582,7 +583,7 @@ export function SetupStatus(props: {
           <Show when={startupUpdatesRow()}>
             {(row) => {
               const eligible = () => row().eligible
-              const selectedCount = () => eligible().filter(({ host, field }) => effectiveDirect(host, field, props.overrides)).length
+              const selectedCount = () => eligible().filter(({ host, field }) => effectiveDirect(host, field, overrideValues())).length
               const mixed = () => selectedCount() > 0 && selectedCount() < eligible().length
               const checked = () => eligible().length > 0 && selectedCount() === eligible().length
               return (
@@ -601,7 +602,7 @@ export function SetupStatus(props: {
                           hostsCount={inventories().length}
                           disabled={props.busy || eligible().length === 0}
                           busy={props.busy}
-                          changed={Object.hasOwn(props.overrides, 'startupUpdates:')}
+                          changed={Object.hasOwn(overrideValues(), 'startupUpdates:')}
                           onToggle={value => toggleDirect(['startupUpdates:'], value)}
                         />
                       </div>

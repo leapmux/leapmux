@@ -47,6 +47,15 @@ export interface Field {
   problem?: string
 }
 export type Overrides = Readonly<Record<string, boolean>>
+export interface DirectOverrides {
+  readonly values: Overrides
+  /** Skill targets auto-selected when enabling a skill on a host with no active targets. */
+  readonly autoSelected: ReadonlySet<string>
+}
+export const EMPTY_DIRECT_OVERRIDES: DirectOverrides = {
+  values: {},
+  autoSelected: new Set(),
+}
 
 export function fieldsFor(host: InspectSetupResponse): Field[] {
   const profiles = new Map(host.installedShells.map(p => [p.profileId, p]))
@@ -458,21 +467,57 @@ export function directFields(hosts: InspectSetupResponse[], overrides: Overrides
   return byId
 }
 
+function pruneUnusedAutoTargets(
+  hostData: readonly { fields: Field[], index: HostDirectIndex }[],
+  next: Record<string, boolean>,
+  nextAuto: Set<string>,
+): boolean {
+  let changed = false
+  for (const targetId of [...nextAuto]) {
+    if (next[targetId] !== true) {
+      nextAuto.delete(targetId)
+      changed = true
+      continue
+    }
+    const stillNeeded = hostData.some(({ fields, index }) => {
+      const hasApplicableTarget = fields.some(f => f.id === targetId && f.option.applicable)
+      if (!hasApplicableTarget)
+        return false
+      const hasBaselineTarget = fields.some(f => f.option.key?.option.case === 'skillTarget'
+        && f.option.applicable
+        && directBaselineWithIndex(f, index))
+      if (hasBaselineTarget)
+        return false
+      return fields.some(f => f.option.key?.option.case === 'skillName'
+        && f.option.applicable
+        && effectiveDirectWithIndex(f, next, index))
+    })
+    if (!stillNeeded) {
+      delete next[targetId]
+      nextAuto.delete(targetId)
+      changed = true
+    }
+  }
+  return changed
+}
+
 export function applyDirectOverrides(
   hosts: InspectSetupResponse[],
-  overrides: Overrides,
+  state: DirectOverrides,
   ids: readonly string[],
   value: boolean | undefined,
-): Overrides {
+): DirectOverrides {
   if (!ids.length)
-    return overrides
+    return state
   const hostData = hosts.map(host => ({
     host,
     fields: fieldsFor(host),
     index: indexHostDirect(host),
   }))
-  const next: Record<string, boolean> = { ...overrides }
+  const next: Record<string, boolean> = { ...state.values }
+  const nextAuto = new Set<string>(state.autoSelected)
   const enabledSkillIds: string[] = []
+  let disabledSkill = false
 
   for (const id of ids) {
     const eligible: { field: Field, index: HostDirectIndex }[] = []
@@ -486,12 +531,18 @@ export function applyDirectOverrides(
           eligible.push({ field, index })
       }
     }
+    if (fieldCase === 'skillTarget')
+      nextAuto.delete(id)
     if (value === undefined || !eligible.length || eligible.every(({ field, index }) => directBaselineWithIndex(field, index) === value))
       delete next[id]
     else
       next[id] = value
-    if (value === true && fieldCase === 'skillName')
-      enabledSkillIds.push(id)
+    if (fieldCase === 'skillName') {
+      if (value === true)
+        enabledSkillIds.push(id)
+      else
+        disabledSkill = true
+    }
   }
 
   // Turning a skill ON when selected hosts have zero active targets auto-selects an applicable default target
@@ -522,16 +573,65 @@ export function applyDirectOverrides(
         if (anySavedFalse)
           continue
         next[targetId] = true
+        nextAuto.add(targetId)
         break
       }
     }
   }
 
-  return next
+  // Clear auto-selected targets once no host needing them retains an active skill.
+  if (disabledSkill && nextAuto.size > 0)
+    pruneUnusedAutoTargets(hostData, next, nextAuto)
+
+  // Keep autoSelected strictly aligned with active true overrides.
+  for (const targetId of [...nextAuto]) {
+    if (next[targetId] !== true)
+      nextAuto.delete(targetId)
+  }
+
+  return { values: next, autoSelected: nextAuto }
 }
 
-export function applyDirectOverride(hosts: InspectSetupResponse[], overrides: Overrides, id: string, value: boolean | undefined): Overrides {
-  return applyDirectOverrides(hosts, overrides, [id], value)
+export function applyDirectOverride(hosts: InspectSetupResponse[], state: DirectOverrides, id: string, value: boolean | undefined): DirectOverrides {
+  return applyDirectOverrides(hosts, state, [id], value)
+}
+
+export function pruneDirectOverrides(hosts: InspectSetupResponse[], state: DirectOverrides): DirectOverrides {
+  const keys = Object.keys(state.values)
+  if ((!keys.length && !state.autoSelected.size) || !hosts.length)
+    return state
+  const rows = directFields(hosts, state.values)
+  let changed = false
+  let prunedSkill = false
+  const next: Record<string, boolean> = {}
+  for (const key of keys) {
+    if (rows.get(key)?.eligible.length) {
+      next[key] = state.values[key]!
+    }
+    else {
+      changed = true
+      if (rows.get(key)?.field.option.key?.option.case === 'skillName' || key.startsWith('skillName:'))
+        prunedSkill = true
+    }
+  }
+  const nextAuto = new Set<string>()
+  for (const targetId of state.autoSelected) {
+    if (next[targetId] === true)
+      nextAuto.add(targetId)
+    else
+      changed = true
+  }
+  if (prunedSkill && nextAuto.size > 0) {
+    const hostData = hosts.map(host => ({
+      fields: fieldsFor(host),
+      index: indexHostDirect(host),
+    }))
+    if (pruneUnusedAutoTargets(hostData, next, nextAuto))
+      changed = true
+  }
+  return changed
+    ? { values: next, autoSelected: nextAuto }
+    : state
 }
 
 export function pendingChangeCount(

@@ -12,13 +12,16 @@ import {
 import { setupHost } from '~/test-support/developerTools'
 import {
   applyDirectOverride,
+  applyDirectOverrides,
   directBaseline,
   effectiveChoice,
+  EMPTY_DIRECT_OVERRIDES,
   fieldsFor,
   initialTask,
   pendingChangeCount,
   projectChoices,
   projectDirectEdit,
+  pruneDirectOverrides,
   selectedDirectResourceRevisions,
   setOverride,
   sharedFields,
@@ -392,34 +395,45 @@ describe('directBaseline', () => {
 describe('pendingChangeCount', () => {
   it('auto-selects default agents target only when needed and excludes reverted or inapplicable edits', () => {
     const host = richHost('auto')
-    const enabledSkill = applyDirectOverride([host], {}, 'skillName:leapmux-review', true)
-    expect(enabledSkill).toEqual({
+    const enabledSkill = applyDirectOverride([host], EMPTY_DIRECT_OVERRIDES, 'skillName:leapmux-review', true)
+    expect(enabledSkill.values).toEqual({
       'skillName:leapmux-review': true,
       'skillTarget:agents': true,
     })
-    expect(pendingChangeCount([host], enabledSkill)).toBe(2)
+    expect([
+      ...enabledSkill.autoSelected,
+    ]).toEqual(['skillTarget:agents'])
+    expect(pendingChangeCount([host], enabledSkill.values)).toBe(2)
 
     // Already having an active target (claude) does not auto-select agents.
-    const withClaude = applyDirectOverride([host], { 'skillTarget:claude': true }, 'skillName:leapmux-review', true)
-    expect(withClaude['skillTarget:agents']).toBeUndefined()
+    const withClaude = applyDirectOverride([host], {
+      values: { 'skillTarget:claude': true },
+      autoSelected: new Set(),
+    }, 'skillName:leapmux-review', true)
+    expect(withClaude.values['skillTarget:agents']).toBeUndefined()
+    expect(withClaude.autoSelected.size).toBe(0)
 
     // Respects explicit user opt-out in the current edit session.
-    const explicitOff = applyDirectOverride([host], { 'skillTarget:agents': false }, 'skillName:leapmux-review', true)
-    expect(explicitOff['skillTarget:agents']).toBe(false)
+    const explicitOff = applyDirectOverride([host], {
+      values: { 'skillTarget:agents': false },
+      autoSelected: new Set(),
+    }, 'skillName:leapmux-review', true)
+    expect(explicitOff.values['skillTarget:agents']).toBe(false)
+    expect(explicitOff.autoSelected.size).toBe(0)
 
     // Does not auto-select agents when another selected host has savedChoice: false.
     const optedOutHost = richHost('other')
     optedOutHost.options.find(o => o.key?.option.case === 'skillTarget' && o.key.option.value === 'agents')!.savedChoice = false
-    const multi = applyDirectOverride([host, optedOutHost], {}, 'skillName:leapmux-review', true)
-    expect(multi['skillTarget:agents']).toBeUndefined()
+    const multi = applyDirectOverride([host, optedOutHost], EMPTY_DIRECT_OVERRIDES, 'skillName:leapmux-review', true)
+    expect(multi.values['skillTarget:agents']).toBeUndefined()
 
     // Does not auto-select inapplicable agents target and excludes inapplicable/problem/disabled fields from count.
     const noAgents = richHost('no-agents')
     noAgents.options.find(o => o.key?.option.case === 'skillTarget' && o.key.option.value === 'agents')!.applicable = false
-    const inapplicable = applyDirectOverride([noAgents], {}, 'skillName:leapmux-review', true)
-    expect(inapplicable['skillTarget:agents']).toBeUndefined()
+    const inapplicable = applyDirectOverride([noAgents], EMPTY_DIRECT_OVERRIDES, 'skillName:leapmux-review', true)
+    expect(inapplicable.values['skillTarget:agents']).toBeUndefined()
     expect(pendingChangeCount([noAgents], { 'skillTarget:agents': true })).toBe(0)
-    expect(pendingChangeCount([noAgents], { 'skillTarget:agents': true, ...inapplicable })).toBe(1)
+    expect(pendingChangeCount([noAgents], { 'skillTarget:agents': true, ...inapplicable.values })).toBe(1)
 
     // Excludes disabled-shell startupProfileId and NEEDS_REVIEW problem overrides from count.
     const zshProfileFieldId = fieldsFor(host).find(f => f.option.key?.option.case === 'startupProfileId' && f.shell === SetupShell.ZSH)!.id
@@ -439,9 +453,112 @@ describe('pendingChangeCount', () => {
     const problemZshFieldId = fieldsFor(problemHost).find(f => f.option.key?.option.case === 'startupProfileId' && f.shell === SetupShell.ZSH)!.id
     expect(pendingChangeCount([problemHost], { [`completion:${SetupShell.ZSH}`]: true, [problemZshFieldId]: false })).toBe(1)
 
-    // Reverting returns count to 0.
-    const reverted = applyDirectOverride([host], applyDirectOverride([host], enabledSkill, 'skillName:leapmux-review', undefined), 'skillTarget:agents', undefined)
-    expect(pendingChangeCount([host], reverted)).toBe(0)
+    // Turning off or undoing the only checked skill auto-clears the auto-selected target so pending changes return to 0.
+    const unchecked = applyDirectOverride([host], enabledSkill, 'skillName:leapmux-review', false)
+    expect(unchecked.values).toEqual({})
+    expect(unchecked.autoSelected.size).toBe(0)
+    expect(pendingChangeCount([host], unchecked.values)).toBe(0)
+
+    const undone = applyDirectOverride([host], enabledSkill, 'skillName:leapmux-review', undefined)
+    expect(undone.values).toEqual({})
+    expect(undone.autoSelected.size).toBe(0)
+    expect(pendingChangeCount([host], undone.values)).toBe(0)
+  })
+
+  it('keeps auto-selected target while another skill remains checked and clears it once the last skill is turned off', () => {
+    const host = richHost('two-skills')
+    const one = applyDirectOverride([host], EMPTY_DIRECT_OVERRIDES, 'skillName:leapmux', true)
+    const two = applyDirectOverride([host], one, 'skillName:leapmux-review', true)
+    expect(two.values).toEqual({
+      'skillName:leapmux': true,
+      'skillName:leapmux-review': true,
+      'skillTarget:agents': true,
+    })
+
+    const afterFirstOff = applyDirectOverride([host], two, 'skillName:leapmux', false)
+    expect(afterFirstOff.values).toEqual({
+      'skillName:leapmux-review': true,
+      'skillTarget:agents': true,
+    })
+    expect(afterFirstOff.autoSelected.has('skillTarget:agents')).toBe(true)
+
+    const afterLastOff = applyDirectOverride([host], afterFirstOff, 'skillName:leapmux-review', false)
+    expect(afterLastOff.values).toEqual({})
+    expect(afterLastOff.autoSelected.size).toBe(0)
+    expect(pendingChangeCount([host], afterLastOff.values)).toBe(0)
+  })
+
+  it('preserves explicit target selections when skills are toggled back off', () => {
+    const host = richHost('explicit-target')
+    // Case 1: User checks Shared agents first, then toggles a skill on and back off.
+    const pickedTarget = applyDirectOverride([host], EMPTY_DIRECT_OVERRIDES, 'skillTarget:agents', true)
+    expect(pickedTarget.autoSelected.size).toBe(0)
+    const withSkill = applyDirectOverride([host], pickedTarget, 'skillName:leapmux-review', true)
+    const skillOff = applyDirectOverride([host], withSkill, 'skillName:leapmux-review', false)
+    expect(skillOff.values).toEqual({ 'skillTarget:agents': true })
+    expect(pendingChangeCount([host], skillOff.values)).toBe(1)
+
+    // Case 2: Skill auto-selects Shared agents, user adds Claude Code explicitly, then turns skill off -> only Shared agents clears.
+    const auto = applyDirectOverride([host], EMPTY_DIRECT_OVERRIDES, 'skillName:leapmux-review', true)
+    const plusClaude = applyDirectOverride([host], auto, 'skillTarget:claude', true)
+    const cleared = applyDirectOverride([host], plusClaude, 'skillName:leapmux-review', false)
+    expect(cleared.values).toEqual({ 'skillTarget:claude': true })
+    expect(cleared.autoSelected.size).toBe(0)
+
+    // Case 3: Select all skills on then off clears the auto-selected target cleanly.
+    const allSkills = ['skillName:leapmux', 'skillName:leapmux-review']
+    const allOn = applyDirectOverrides([host], EMPTY_DIRECT_OVERRIDES, allSkills, true)
+    expect(allOn.values['skillTarget:agents']).toBe(true)
+    const allOff = applyDirectOverrides([host], allOn, allSkills, false)
+    expect(allOff.values).toEqual({})
+    expect(allOff.autoSelected.size).toBe(0)
+
+    // Case 4: Manually undoing an auto-selected target and re-checking it promotes it to explicit.
+    const undoneTarget = applyDirectOverride([host], auto, 'skillTarget:agents', undefined)
+    expect(undoneTarget.autoSelected.size).toBe(0)
+    const recheckedTarget = applyDirectOverride([host], undoneTarget, 'skillTarget:agents', true)
+    expect(recheckedTarget.autoSelected.size).toBe(0)
+    const afterSkillRemoved = applyDirectOverride([host], recheckedTarget, 'skillName:leapmux-review', false)
+    expect(afterSkillRemoved.values).toEqual({ 'skillTarget:agents': true })
+
+    // Case 5: Empty ids list returns the exact input state reference.
+    expect(applyDirectOverrides([host], auto, [], false)).toBe(auto)
+  })
+
+  it('auto-clears target in multi-machine edits when remaining active skills live only on hosts with baseline targets', () => {
+    const fresh = richHost('fresh-multi')
+    const configured = richHost('configured-multi')
+    configured.options.find(o => o.key?.option.case === 'tool' && o.key.option.value === SetupTool.SKILLS)!.savedChoice = true
+    configured.options.find(o => o.key?.option.case === 'skillTarget' && o.key.option.value === 'claude')!.savedChoice = true
+    configured.options.find(o => o.key?.option.case === 'skillName' && o.key.option.value === 'leapmux')!.savedChoice = true
+    configured.options.find(o => o.key?.option.case === 'skillName' && o.key.option.value === 'leapmux-review')!.savedChoice = false
+
+    const enabled = applyDirectOverride([fresh, configured], EMPTY_DIRECT_OVERRIDES, 'skillName:leapmux-review', true)
+    expect(enabled.values['skillTarget:agents']).toBe(true)
+    expect(enabled.autoSelected.has('skillTarget:agents')).toBe(true)
+
+    const disabled = applyDirectOverride([fresh, configured], enabled, 'skillName:leapmux-review', false)
+    expect(disabled.values).toEqual({})
+    expect(disabled.autoSelected.size).toBe(0)
+  })
+
+  it('prunes auto-selected targets when host refresh invalidates their skills or the target itself', () => {
+    const host = richHost('prune-auto')
+    const enabled = applyDirectOverride([host], EMPTY_DIRECT_OVERRIDES, 'skillName:leapmux-review', true)
+    expect(pruneDirectOverrides([], enabled)).toBe(enabled)
+    expect(pruneDirectOverrides([host], EMPTY_DIRECT_OVERRIDES)).toBe(EMPTY_DIRECT_OVERRIDES)
+
+    const refreshedNoSkill = richHost('prune-auto')
+    refreshedNoSkill.options.find(o => o.key?.option.case === 'skillName' && o.key.option.value === 'leapmux-review')!.applicable = false
+    const prunedSkill = pruneDirectOverrides([refreshedNoSkill], enabled)
+    expect(prunedSkill.values).toEqual({})
+    expect(prunedSkill.autoSelected.size).toBe(0)
+
+    const refreshedNoTarget = richHost('prune-auto')
+    refreshedNoTarget.options.find(o => o.key?.option.case === 'skillTarget' && o.key.option.value === 'agents')!.applicable = false
+    const prunedTarget = pruneDirectOverrides([refreshedNoTarget], enabled)
+    expect(prunedTarget.values).toEqual({ 'skillName:leapmux-review': true })
+    expect(prunedTarget.autoSelected.size).toBe(0)
   })
 })
 
@@ -503,8 +620,8 @@ describe('projectDirectEdit', () => {
 
   it('enables a single skill on a fresh host while explicitly deselecting other default skills and omitting COMMANDS/COMPLETION', () => {
     const host = richHost('skills')
-    const overrides = applyDirectOverride([host], {}, 'skillName:leapmux-review', true)
-    const intent = projectDirectEdit(host, overrides)
+    const overrides = applyDirectOverride([host], EMPTY_DIRECT_OVERRIDES, 'skillName:leapmux-review', true)
+    const intent = projectDirectEdit(host, overrides.values)
     expect(intent.tools).toEqual([SetupTool.SKILLS])
     expect(intent.changes.map(c => [c.key?.option.case, c.key?.option.value, c.selected])).toEqual([
       ['skillName', 'leapmux', false],
