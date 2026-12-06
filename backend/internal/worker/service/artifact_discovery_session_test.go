@@ -46,8 +46,10 @@ func TestArtifactDiscoveryOldStartAndCloseCannotTouchReplacementSession(t *testi
 		Start: &leapmuxv1.StartArtifactDiscovery{MessageId: row.ID, Sha256: digest[:], Size: uint64(len(payload))},
 	}}
 
+	const workerID = "worker-test"
+	const mode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
 	keys := serviceTestKeys(t)
-	manager := channel.NewManager("worker-test", keys, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+	manager := channel.NewManager(workerID, keys, mode,
 		func(*leapmuxv1.ConnectRequest) error { return nil }, nil, 0, 0)
 	t.Cleanup(manager.CloseAll)
 	var holdClose atomic.Bool
@@ -71,7 +73,7 @@ func TestArtifactDiscoveryOldStartAndCloseCannotTouchReplacementSession(t *testi
 		t.Helper()
 		signingKey, err := keys.SlhdsaPublicKeyBytes()
 		require.NoError(t, err)
-		handshake, first, err := noiseutil.ClassicalInitiatorHandshake1("worker-test", keys.X25519Public, keys.MlkemPublicKeyBytes(), signingKey)
+		handshake, first, err := noiseutil.InitiatorHandshake1(workerID, mode, keys.P521PublicKeyBytes(), keys.MlkemPublicKeyBytes(), signingKey)
 		require.NoError(t, err)
 		t.Cleanup(handshake.Clear)
 		opened := manager.HandleOpen(&leapmuxv1.ChannelOpenRequest{
