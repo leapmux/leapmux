@@ -1,0 +1,568 @@
+import type { FileNavigationTarget } from '~/lib/linkFragments'
+import type { FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
+import { cleanup, render, waitFor } from '@solidjs/testing-library'
+import { createSignal, untrack } from 'solid-js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EXPANDED_TEXT_DISPLAY_LINE_LIMIT } from '~/components/chat/safeTextDisplay'
+import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
+import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
+import { formatBytes } from '~/lib/formatBytes'
+import { _resetHighlightsWasmForTest, _setHighlightsWasmAvailableForTest } from '~/lib/highlightsEngine'
+import {
+  MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
+  MARKDOWN_LINE_SELECTED_ATTRIBUTE,
+} from '~/lib/linkFragments'
+import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
+import { _resetMarkdownCache } from '~/lib/renderMarkdown'
+import { createTabMetadataStore } from '~/stores/tabMetadata.store'
+import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { resetHeldComputedDiffs } from '~/test-support/heldComputedDiffs'
+import { pngBytes } from '~/test-support/imageBytes'
+import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
+import { queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
+import { readResp, statResp } from '~/test-support/workerRpcMocks'
+
+const statFileImpl = vi.fn()
+const readFileImpl = vi.fn()
+const readGitFileImpl = vi.fn(async (..._args: unknown[]) => ({
+  exists: false,
+  content: new Uint8Array(),
+  totalSize: 0n,
+  blobOid: '',
+}))
+
+function textResp(text: string) {
+  return readResp(new TextEncoder().encode(text))
+}
+
+vi.mock('~/api/workerRpc', () => ({
+  workerFile: {
+    statFile: (...args: unknown[]) => statFileImpl(...args),
+    readFile: (...args: unknown[]) => readFileImpl(...args),
+  },
+  workerGit: {
+    readGitFile: (...args: unknown[]) => readGitFileImpl(...args).then(resp => resp),
+  },
+}))
+
+vi.mock('~/lib/fileDownload', () => ({
+  downloadFileFromWorker: vi.fn(() => Promise.resolve()),
+  saveFileAs: vi.fn(),
+  saveFileToDownloads: vi.fn(),
+}))
+
+const showWarnToastMock = vi.fn()
+vi.mock('~/components/common/Toast', () => ({
+  showWarnToast: (...args: unknown[]) => showWarnToastMock(...args),
+}))
+
+vi.mock('~/context/PreferencesContext', () => ({
+  usePreferences: () => ({
+    revealAfterDownload: () => false,
+    setRevealAfterDownload: () => {},
+  }),
+}))
+
+vi.mock('~/api/platformBridge', () => ({
+  desktopHub: () => null,
+  isTauriApp: () => false,
+  platformBridge: {
+    revealInFileManager: () => Promise.resolve(),
+    ...platformBridgeFileSaveStubs(),
+  },
+}))
+
+vi.mock('~/components/chat/diff/diffWorkerClient', async () => (await import('~/test-support/heldComputedDiffs')).heldDiffWorkerClient())
+
+const { FileViewer } = await import('~/components/fileviewer/FileViewer')
+
+beforeEach(() => {
+  statFileImpl.mockReset()
+  readFileImpl.mockReset()
+  readGitFileImpl.mockReset()
+  readGitFileImpl.mockResolvedValue({
+    exists: false,
+    content: new Uint8Array(),
+    totalSize: 0n,
+    blobOid: '',
+  })
+  showWarnToastMock.mockReset()
+  resetPierreWorkerPoolForTests()
+  resetHeldComputedDiffs()
+  _resetMarkdownCache()
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('FileViewer navigation — anchor precedence', () => {
+  it('prefers real headings over line numbers in Preview and Source, ignores fenced code comments, and warns display-limit for out-of-window source anchors', async () => {
+    const md = [
+      '# Intro',
+      '',
+      'Line 3',
+      'Line 4',
+      'Line 5',
+      '',
+      '## L3',
+      '',
+      'Heading body.',
+    ].join('\n')
+    readFileImpl.mockResolvedValueOnce(textResp(md))
+
+    const [displayMode, setDisplayMode] = createSignal<FileDisplayMode>('render')
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'L3', nonce: 1 })
+
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/doc.md"
+        displayMode={displayMode()}
+        onDisplayModeChange={m => setDisplayMode(m as FileDisplayMode)}
+        navigationTarget={target()}
+      />
+    ))
+    await settleWorkerReplies()
+
+    // Preview mode: real `## L3` heading beats line 3.
+    await waitFor(() => {
+      expect(view.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('L3')
+    })
+    expect(untrack(displayMode)).toBe('render')
+
+    // Source mode: real `## L3` heading on line 7 beats line 3.
+    setDisplayMode('source')
+    await settleWorkerReplies()
+    setTarget({ fragment: 'L3', nonce: 2 })
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryComposed(view.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('7')
+    })
+    view.unmount()
+
+    // Fenced `# L3` is NOT a real heading, so `#L3` falls back to line 3.
+    const fencedMd = [
+      '```sh',
+      '# L3',
+      'echo hi',
+      '```',
+      '',
+      'After fence.',
+    ].join('\n')
+    readFileImpl.mockResolvedValueOnce(textResp(fencedMd))
+    const fencedView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/fenced.md"
+        displayMode="source"
+        navigationTarget={{ fragment: 'L3', nonce: 3 }}
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryComposed(fencedView.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('3')
+    })
+    fencedView.unmount()
+
+    // Source-mode real anchor past `displayedCount` (16,384) warns display-limit instead of falling through to line 5.
+    // Disable Shiki WASM for this 17,000-line fixture so jsdom doesn't spend >30s building 16,384 highlighted Shadow DOM spans;
+    // the Markdown worker and TextFileView/ReadResultView display-limit checks still run in full.
+    _setHighlightsWasmAvailableForTest(false)
+    try {
+      const filler = Array.from({ length: EXPANDED_TEXT_DISPLAY_LINE_LIMIT + 615 }).fill('')
+      filler.push('## L5')
+      const hugeMd = filler.join('\n')
+      readFileImpl.mockResolvedValueOnce(textResp(hugeMd))
+      const hugeView = render(() => (
+        <FileViewer
+          workerId="w1"
+          filePath="/repo/huge.md"
+          displayMode="source"
+          navigationTarget={{ fragment: 'L5', nonce: 4 }}
+        />
+      ))
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(showWarnToastMock).toHaveBeenCalledWith(
+          `Line ${EXPANDED_TEXT_DISPLAY_LINE_LIMIT + 616} is past the displayed preview (${EXPANDED_TEXT_DISPLAY_LINE_LIMIT} lines displayed)`,
+        )
+      })
+      expect(hugeView.container.querySelector('[data-selected-line]')).toBeNull()
+      hugeView.unmount()
+    }
+    finally {
+      _resetHighlightsWasmForTest()
+    }
+  })
+})
+
+describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
+  it('waits for held Markdown worker, highlights prose, Mermaid-only, and Carousel blocks in Preview, and falls back to Source for unrendered lines', async () => {
+    const md = [
+      '[ref-def]: https://example.com',
+      '',
+      'Prose paragraph line three.',
+      '',
+      '```mermaid',
+      'graph TD',
+      '  A --> B',
+      '```',
+      '',
+      '````carousel',
+      'Slide one',
+      '<!-- slide -->',
+      'Slide two',
+      '````',
+    ].join('\n')
+    readFileImpl.mockResolvedValueOnce(textResp(md))
+
+    const hold = holdWorkerReplies('lib/markdownWorker.ts')
+    const [displayMode, setDisplayMode] = createSignal<FileDisplayMode>('render')
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'L3', nonce: 1 })
+
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/rich.md"
+        displayMode={displayMode()}
+        onDisplayModeChange={m => setDisplayMode(m as FileDisplayMode)}
+        navigationTarget={target()}
+      />
+    ))
+
+    try {
+      // Wait for file read to finish while Markdown worker is still held: must NOT warn or switch mode prematurely.
+      await waitFor(() => {
+        expect(readFileImpl).toHaveBeenCalledTimes(1)
+      })
+      expect(showWarnToastMock).not.toHaveBeenCalled()
+      expect(untrack(displayMode)).toBe('render')
+
+      await hold.release()
+      await settleWorkerReplies()
+
+      // Prose paragraph on line 3 highlighted in Preview.
+      await waitFor(() => {
+        const selected = view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)
+        expect(selected).toHaveLength(1)
+        expect(selected[0]?.textContent).toContain('Prose paragraph line three.')
+      })
+
+      // Mermaid block (lines 5–8) highlighted in Preview.
+      setTarget({ fragment: 'L6', nonce: 2 })
+      await waitFor(() => {
+        const selected = view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)
+        expect(selected).toHaveLength(1)
+        expect(selected[0]?.getAttribute('data-md-line-start')).toBe('5')
+        expect(selected[0]?.getAttribute('data-md-line-end')).toBe('8')
+      })
+
+      // Carousel block (lines 10–14) highlighted in Preview.
+      setTarget({ fragment: 'L12', nonce: 3 })
+      await waitFor(() => {
+        const selected = view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)
+        expect(selected).toHaveLength(1)
+        expect(selected[0]?.getAttribute('data-md-line-start')).toBe('10')
+        expect(selected[0]?.getAttribute('data-md-line-end')).toBe('14')
+      })
+
+      // Unrendered link reference definition + blank line (lines 1–2) falls back to Source and selects lines 1–2.
+      setTarget({ fragment: 'L1-L2', nonce: 4 })
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(untrack(displayMode)).toBe('source')
+        expect(queryAllComposed(view.container, '[data-line][data-selected-line]').map(el => el.getAttribute('data-line-num'))).toEqual([
+          '1',
+          '2',
+        ])
+      })
+    }
+    finally {
+      await hold.release()
+      view.unmount()
+    }
+
+    // Mermaid-only Markdown file still resolves and highlights in Preview.
+    const mermaidOnly = [
+      '```mermaid',
+      'graph LR',
+      '  X --> Y',
+      '```',
+    ].join('\n')
+    readFileImpl.mockResolvedValueOnce(textResp(mermaidOnly))
+    const [mermaidMode, setMermaidMode] = createSignal<FileDisplayMode>('render')
+    const mermaidView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/diagram.md"
+        displayMode={mermaidMode()}
+        onDisplayModeChange={m => setMermaidMode(m as FileDisplayMode)}
+        navigationTarget={{ fragment: 'L2', nonce: 5 }}
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      const selected = mermaidView.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)
+      expect(selected).toHaveLength(1)
+      expect(selected[0]?.getAttribute('data-md-line-start')).toBe('1')
+      expect(selected[0]?.getAttribute('data-md-line-end')).toBe('4')
+    })
+    expect(untrack(mermaidMode)).toBe('render')
+    mermaidView.unmount()
+  })
+})
+
+describe('FileViewer navigation — bounds & truncation', () => {
+  it('clamps endLine, distinguishes out-of-range, byte-truncated, and display-limited toasts, and handles raster images cleanly', async () => {
+    const twentyLines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n')
+    readFileImpl.mockResolvedValueOnce(textResp(twentyLines))
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'L15-L30', nonce: 1 })
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/notes.txt"
+        navigationTarget={target()}
+      />
+    ))
+    await settleWorkerReplies()
+
+    // Clamps L15-L30 to 15..20.
+    await waitFor(() => {
+      expect(queryAllComposed(view.container, '[data-line][data-selected-line]').map(el => el.getAttribute('data-line-num'))).toEqual([
+        '15',
+        '16',
+        '17',
+        '18',
+        '19',
+        '20',
+      ])
+    })
+
+    // Out-of-range line shows out-of-range toast.
+    setTarget({ fragment: 'L50', nonce: 2 })
+    await waitFor(() => {
+      expect(showWarnToastMock).toHaveBeenCalledWith('Line 50 is out of range (file has 20 lines)')
+    })
+    view.unmount()
+
+    // Byte-truncated file shows truncation toast.
+    showWarnToastMock.mockClear()
+    const truncBytes = new TextEncoder().encode(twentyLines)
+    readFileImpl.mockResolvedValueOnce({
+      content: truncBytes,
+      totalSize: BigInt(FILE_READ_LIMIT_BYTES + 1024),
+      modTime: '',
+    })
+    const truncView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/big.log"
+        navigationTarget={{ fragment: 'L30000', nonce: 3 }}
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(showWarnToastMock).toHaveBeenCalledWith(
+        `Line 30000 is past the loaded preview (20 lines loaded; file truncated at ${formatBytes(FILE_READ_LIMIT_BYTES)})`,
+      )
+    })
+    truncView.unmount()
+
+    // Non-truncated >16,384-line file shows display-limited toast.
+    showWarnToastMock.mockClear()
+    const manyShortLines = Array.from({ length: EXPANDED_TEXT_DISPLAY_LINE_LIMIT + 1000 }).fill('a').join('\n')
+    readFileImpl.mockResolvedValueOnce(textResp(manyShortLines))
+    const manyView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/many.txt"
+        navigationTarget={{ fragment: 'L17000', nonce: 4 }}
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(showWarnToastMock).toHaveBeenCalledWith(
+        `Line 17000 is past the displayed preview (${EXPANDED_TEXT_DISPLAY_LINE_LIMIT} lines displayed)`,
+      )
+    })
+    manyView.unmount()
+
+    // Raster PNG warns on explicit line range (`#L5`) and consumes non-line fragment (`#foo`) silently.
+    showWarnToastMock.mockClear()
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-png')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const png = new Uint8Array(pngBytes(8, 8))
+    readFileImpl.mockResolvedValueOnce({
+      content: png,
+      totalSize: BigInt(png.length),
+      modTime: '',
+    })
+    const [pngTarget, setPngTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'L5', nonce: 5 })
+    const pngView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/photo.png"
+        navigationTarget={pngTarget()}
+      />
+    ))
+    await waitFor(() => {
+      expect(showWarnToastMock).toHaveBeenCalledWith('Cannot jump to line 5 in a binary or image file')
+    })
+
+    showWarnToastMock.mockClear()
+    setPngTarget({ fragment: 'foo', nonce: 6 })
+    await Promise.resolve()
+    expect(showWarnToastMock).not.toHaveBeenCalled()
+    pngView.unmount()
+
+    // Binary file warns on explicit line range too.
+    showWarnToastMock.mockClear()
+    statFileImpl.mockResolvedValueOnce(statResp(2048))
+    const binView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/archive.zip"
+        navigationTarget={{ fragment: 'L2', nonce: 7 }}
+      />
+    ))
+    await waitFor(() => {
+      expect(showWarnToastMock).toHaveBeenCalledWith('Cannot jump to line 2 in a binary or image file')
+    })
+    binView.unmount()
+
+    // Empty text file warns out-of-range on `#L1`, and non-line fragment on `.txt` warns anchor not found.
+    showWarnToastMock.mockClear()
+    readFileImpl.mockResolvedValueOnce(textResp(''))
+    const [emptyTarget, setEmptyTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'L1', nonce: 8 })
+    const emptyView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/empty.txt"
+        navigationTarget={emptyTarget()}
+      />
+    ))
+    await waitFor(() => {
+      expect(showWarnToastMock).toHaveBeenCalledWith('Line 1 is out of range (file has 0 lines)')
+    })
+    showWarnToastMock.mockClear()
+    setEmptyTarget({ fragment: 'missing-anchor', nonce: 9 })
+    await waitFor(() => {
+      expect(showWarnToastMock).toHaveBeenCalledWith('Anchor "#missing-anchor" not found')
+    })
+    emptyView.unmount()
+  })
+})
+
+describe('FileViewer navigation — lifecycle & scroll isolation', () => {
+  it('does not re-fetch bytes on navigationTarget update, suppresses saved scroll restore, and does not replay consumed nonces across diff remount', async () => {
+    const fileContent = Array.from({ length: 30 }, (_, i) => `const row_${i + 1} = ${i + 1}`).join('\n')
+    readFileImpl.mockResolvedValue(textResp(fileContent))
+    readGitFileImpl.mockResolvedValue({
+      exists: true,
+      content: new TextEncoder().encode(fileContent),
+      totalSize: BigInt(fileContent.length),
+      blobOid: 'abc123',
+    })
+    const scrollKey = `${PREFIX_FILE_SCROLL}w1:/repo/app.ts:working`
+    sessionStorageSet(scrollKey, 999)
+
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'L10', nonce: 1 })
+    const [fileViewMode, setFileViewMode] = createSignal<TabFileViewMode>('working')
+
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/app.ts"
+        fileViewMode={fileViewMode()}
+        gitFileStatus={{
+          path: '/repo/app.ts',
+          stagedStatus: GitFileStatusCode.UNSPECIFIED,
+          unstagedStatus: GitFileStatusCode.MODIFIED,
+        } as never}
+        navigationTarget={target()}
+      />
+    ))
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(queryComposed(view.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('10')
+    })
+    expect(readFileImpl).toHaveBeenCalledTimes(1)
+    // Saved scroll entry was cleared and did NOT overwrite the jump with 999.
+    const contentEl = view.container.querySelector<HTMLDivElement>('[data-testid="file-viewer-content"]')!
+    expect(contentEl.scrollTop).not.toBe(999)
+    expect(sessionStorageGet<number>(scrollKey)).toBeUndefined()
+
+    // Switch to unified-diff and back to working: nonce 1 is already consumed and must NOT replay.
+    setFileViewMode('unified-diff')
+    await Promise.resolve()
+    setFileViewMode('working')
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryComposed(view.container, '[data-line][data-line-num="10"]')).not.toBeNull()
+    })
+    expect(queryComposed(view.container, '[data-line][data-selected-line]')).toBeNull()
+    expect(readFileImpl).toHaveBeenCalledTimes(1)
+
+    // Sending nonce 2 jumps cleanly without re-fetching bytes.
+    setTarget({ fragment: 'L20', nonce: 2 })
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryComposed(view.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('20')
+    })
+    expect(readFileImpl).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it('re-jumps to a second fragment when tabMetadata store patches fileTarget on an existing Markdown tab', async () => {
+    const md = [
+      '# Doc A',
+      '',
+      '## Foo',
+      '',
+      'Foo body.',
+      '',
+      '## Bar',
+      '',
+      'Bar body.',
+    ].join('\n')
+    readFileImpl.mockResolvedValue(textResp(md))
+
+    const metadata = createTabMetadataStore()
+    const [visible, setVisible] = createSignal(true)
+    metadata.patch('tab-a', {
+      fileTarget: { fragment: 'foo', nonce: 1 },
+    })
+    const optionalProp = <K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } => (value === undefined
+      ? {}
+      : { [key]: value } as { [P in K]?: V })
+
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/a.md"
+        visible={visible()}
+        {...optionalProp('navigationTarget', metadata.get('tab-a')?.fileTarget)}
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(view.container.querySelector(`h2[data-md-anchor="foo"][${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).not.toBeNull()
+    })
+
+    // Hide tab, then re-show and patch fileTarget to `#bar` nonce 2 in one batch.
+    setVisible(false)
+    metadata.patch('tab-a', {
+      fileTarget: { fragment: 'bar', nonce: 2 },
+    })
+    setVisible(true)
+
+    await waitFor(() => {
+      expect(view.container.querySelector(`h2[data-md-anchor="bar"][${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).not.toBeNull()
+    })
+    view.unmount()
+  })
+})

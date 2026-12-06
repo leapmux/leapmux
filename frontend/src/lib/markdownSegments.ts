@@ -28,6 +28,8 @@ export interface MarkdownTableSegment {
   kind: 'table'
   sourceHtml: string
   artifact: MarkdownArtifactCandidate
+  lineStart?: number
+  lineEnd?: number
 }
 
 export interface MarkdownMermaidSegment {
@@ -36,6 +38,8 @@ export interface MarkdownMermaidSegment {
   sourceHtml: string
   open: boolean
   artifact?: MarkdownArtifactCandidate
+  lineStart?: number
+  lineEnd?: number
 }
 
 export type MarkdownRichSlot = MarkdownMermaidSegment | MarkdownCarouselSegment | MarkdownTableSegment
@@ -61,6 +65,8 @@ export interface MarkdownCarouselSegment {
   slides: readonly MarkdownCarouselSlide[]
   open: boolean
   artifact?: MarkdownArtifactCandidate
+  lineStart?: number
+  lineEnd?: number
 }
 
 export type MarkdownSegment
@@ -70,8 +76,8 @@ export type MarkdownSegment
     | MarkdownTableSegment
 
 export type RenderedMarkdown
-  = | { kind: 'html', html: string }
-    | { kind: 'rich', segments: readonly MarkdownSegment[] }
+  = | { kind: 'html', html: string, anchors?: Readonly<Record<string, number>> }
+    | { kind: 'rich', segments: readonly MarkdownSegment[], anchors?: Readonly<Record<string, number>> }
 
 const FORBIDDEN_SLOT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -102,11 +108,21 @@ function segmentCharLength(segment: MarkdownSegment): number {
   return total
 }
 
+function anchorsCharLength(anchors: Readonly<Record<string, number>> | undefined): number {
+  if (!anchors)
+    return 0
+  let total = 0
+  for (const key of Object.keys(anchors))
+    total += key.length
+  return total
+}
+
 /** Total character count (UTF-16 code units) across all strings stored in `doc`. */
 export function renderedMarkdownCharLength(doc: RenderedMarkdown): number {
+  const anchorChars = anchorsCharLength(doc.anchors)
   if (doc.kind === 'html')
-    return doc.html.length
-  let total = 0
+    return doc.html.length + anchorChars
+  let total = anchorChars
   for (const segment of doc.segments)
     total += segmentCharLength(segment)
   return total
@@ -180,8 +196,38 @@ function isValidCandidate(value: unknown, state: ValidationState): value is Mark
   return state.chars <= state.maxChars
 }
 
+function isValidOptionalLineRange(value: Record<string, unknown>): boolean {
+  if (value.lineStart === undefined && value.lineEnd === undefined)
+    return true
+  return typeof value.lineStart === 'number'
+    && typeof value.lineEnd === 'number'
+    && Number.isSafeInteger(value.lineStart)
+    && Number.isSafeInteger(value.lineEnd)
+    && value.lineStart >= 1
+    && value.lineEnd >= value.lineStart
+}
+
+function isValidOptionalAnchors(value: unknown, state: ValidationState): boolean {
+  if (value === undefined)
+    return true
+  if (!isPlainRecord(value))
+    return false
+  for (const [key, line] of Object.entries(value)) {
+    if (FORBIDDEN_SLOT_KEYS.has(key))
+      return false
+    if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1)
+      return false
+    state.chars += key.length
+    if (state.chars > state.maxChars)
+      return false
+  }
+  return true
+}
+
 function isValidTableSegment(value: unknown, state: ValidationState): value is MarkdownTableSegment {
   if (!isPlainRecord(value) || value.kind !== 'table' || typeof value.sourceHtml !== 'string')
+    return false
+  if (!isValidOptionalLineRange(value))
     return false
   state.chars += value.sourceHtml.length
   return isValidCandidate(value.artifact, state)
@@ -191,6 +237,8 @@ function isValidMermaidSegment(value: unknown, state: ValidationState): value is
   if (!isPlainRecord(value) || value.kind !== 'mermaid')
     return false
   if (typeof value.source !== 'string' || typeof value.sourceHtml !== 'string' || typeof value.open !== 'boolean')
+    return false
+  if (!isValidOptionalLineRange(value))
     return false
   state.chars += value.source.length + value.sourceHtml.length
   return state.chars <= state.maxChars && (value.artifact === undefined || isValidCandidate(value.artifact, state))
@@ -206,6 +254,8 @@ function isValidCarouselSegment(
   if (carouselDepth >= CAROUSEL_MAX_DEPTH)
     return false
   if (typeof value.open !== 'boolean' || !Array.isArray(value.slides))
+    return false
+  if (!isValidOptionalLineRange(value))
     return false
   if (value.artifact !== undefined && !isValidCandidate(value.artifact, state))
     return false
@@ -289,8 +339,12 @@ function isValidSegment(
 export function isValidRenderedMarkdown(value: unknown, maxChars: number): value is RenderedMarkdown {
   if (!isPlainRecord(value) || maxChars < 0)
     return false
-  if (value.kind === 'html')
-    return typeof value.html === 'string' && value.html.length <= maxChars
+  if (value.kind === 'html') {
+    if (typeof value.html !== 'string' || value.html.length > maxChars)
+      return false
+    const state: ValidationState = { chars: value.html.length, maxChars }
+    return isValidOptionalAnchors(value.anchors, state)
+  }
   if (value.kind === 'rich') {
     if (!Array.isArray(value.segments))
       return false
@@ -299,7 +353,7 @@ export function isValidRenderedMarkdown(value: unknown, maxChars: number): value
       if (!isValidSegment(segment, 0, state))
         return false
     }
-    return true
+    return isValidOptionalAnchors(value.anchors, state)
   }
   return false
 }

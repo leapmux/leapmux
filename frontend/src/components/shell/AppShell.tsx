@@ -1645,10 +1645,10 @@ export const AppShell: Component = () => {
 
   const localLinkActivator = createLocalLinkActivator({
     statFile: (workerId, req) => workerFile.statFile(workerId, req),
-    openFile: (path, at) => {
+    openFile: (path, at, target) => {
       if (isMobileLayout())
         mobileOverlayState.closeAll()
-      tabOps.handleFileOpen(path, undefined, at)
+      tabOps.handleFileOpen(path, undefined, at, target)
     },
     revealDirectory: ({ path, canonicalPath }) => {
       const filesSection = sectionStore.state.sections.find(s => s.sectionType === SectionType.FILES)

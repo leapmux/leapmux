@@ -1,5 +1,10 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import {
+  FRAGMENT_LINK_ATTRIBUTE,
+  MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
+  MARKDOWN_LINE_SELECTED_ATTRIBUTE,
+} from '~/lib/linkFragments'
+import {
   LOCAL_IMAGE_CLASS,
   LOCAL_IMAGE_CLICKABLE_ATTRIBUTE,
   LOCAL_IMAGE_ERROR_CLASS,
@@ -203,12 +208,29 @@ globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:hover`,
 })
 
 globalStyle(
-  `[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:focus-visible, [${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] .${LOCAL_IMAGE_CLASS}[${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}]:focus-visible`,
+  `[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:focus-visible, [${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] .${LOCAL_IMAGE_CLASS}[${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}]:focus-visible, [${FRAGMENT_LINK_ATTRIBUTE}][role="button"]:focus-visible`,
   {
     outline: '2px solid var(--ring)',
     outlineOffset: '2px',
   },
 )
+
+globalStyle(`[${FRAGMENT_LINK_ATTRIBUTE}][role="button"]`, {
+  color: 'var(--primary)',
+  textDecoration: 'underline',
+  cursor: 'pointer',
+  borderRadius: 'var(--radius-small)',
+})
+
+globalStyle(`[${FRAGMENT_LINK_ATTRIBUTE}][role="button"]:hover`, {
+  backgroundColor: 'color-mix(in srgb, var(--primary) 12%, transparent)',
+})
+
+globalStyle(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`, {
+  backgroundColor: 'color-mix(in srgb, var(--primary) 12%, transparent)',
+  boxShadow: 'inset 3px 0 0 var(--primary)',
+  borderRadius: 'var(--radius-small)',
+})
 
 // Prepended Lucide icons on rendered Markdown links (injected on the main thread
 // by ~/components/chat/markdownLinkIcons). Unscoped so callers that override

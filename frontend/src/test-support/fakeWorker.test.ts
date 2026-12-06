@@ -90,7 +90,7 @@ describe('AnsweringWorker', () => {
   it('answers the Markdown client through the real Markdown worker', async () => {
     const result = await renderMarkdownInWorker('# Title', syntaxThemePair())
 
-    expect(result?.document).toEqual({ kind: 'html', html: '<h1>Title</h1>' })
+    expect(result?.document).toEqual({ kind: 'html', html: '<h1 data-md-anchor="title">Title</h1>' })
   })
 
   it('answers the Mermaid client through the real Mermaid worker', async () => {

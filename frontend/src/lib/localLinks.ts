@@ -1,5 +1,7 @@
+import type { LineRange } from './linkFragments'
 import type { PathFlavor } from './paths'
 import { isImageExtension } from './fileType'
+import { decodeFragment, parseColonLineSuffix } from './linkFragments'
 import {
   cleanPath,
   filesystemRoot,
@@ -31,8 +33,17 @@ export interface ParsedLocalLink {
   raw: string
   path: string
   pathWithoutLineSuffix?: string
+  fragment?: string
+  rawFragment?: string
+  colonLineRange?: LineRange
+  colonLineSuffix?: string
   fromFileUri: boolean
   isTilde: boolean
+}
+
+export interface LocalLinkCandidate {
+  path: string
+  usedLineStripped: boolean
 }
 
 export interface LocalLinkResolveOptions {
@@ -51,8 +62,8 @@ const FILE_URI_DRIVE_RELATIVE_RE = /^\/?[A-Z]:(?![\\/])/i
 // authorities such as `x://evil.example/a` via `/(?!\/)`.
 const WIN_DRIVE_ABSOLUTE_RE = /^[A-Z]:(?:\\|\/(?!\/))/i
 const WIN_DRIVE_RELATIVE_RE = /^[A-Z]:(?![\\/])/i
-const LINE_SUFFIX_RE = /:\d+(?::\d+|-\d+)?$/
-const FIRST_SEGMENT_LINE_RE = /^\d+(?::\d+|-\d+)?$/
+const LINE_SUFFIX_RE = /:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/
+const FIRST_SEGMENT_LINE_RE = /^\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/
 const LEADING_SLASHES_RE = /^\/+/
 const LEADING_ANY_SEPS_RE = /^[\\/]+/
 
@@ -91,18 +102,49 @@ function firstSegmentOf(value: string): string {
   return value.slice(0, end)
 }
 
-/** Build the parsed link record, extracting an optional `:line` / `:line:col` / `:line-end` suffix. */
-function buildParsedLink(raw: string, path: string, fromFileUri: boolean): ParsedLocalLink {
+/** Extract raw and decoded non-empty `#fragment` from a trimmed href BEFORE percent-decoding the path. */
+function extractFragment(trimmed: string): { rawFragment: string, fragment: string } | null | undefined {
+  const hashIndex = trimmed.indexOf('#')
+  if (hashIndex < 0)
+    return undefined
+  const rawFragment = trimmed.slice(hashIndex + 1)
+  if (rawFragment.length === 0)
+    return undefined
+  const fragment = decodeFragment(rawFragment)
+  if (!fragment || hasControlChar(fragment))
+    return null
+  return { rawFragment, fragment }
+}
+
+/** Build the parsed link record, preserving an optional fragment and `:line` / `:line:col` / `:line-end` / `:line:col-endLine:endCol` suffix. */
+function buildParsedLink(
+  raw: string,
+  path: string,
+  fromFileUri: boolean,
+  extractedFragment: { rawFragment: string, fragment: string } | undefined,
+): ParsedLocalLink {
   const isTilde = !fromFileUri && (path === '~' || path.startsWith('~/') || path.startsWith('~\\'))
   const lineMatch = LINE_SUFFIX_RE.exec(path)
   const pathWithoutLineSuffix = lineMatch && lineMatch.index > 0
     ? path.slice(0, lineMatch.index)
+    : undefined
+  const colonLineSuffix = pathWithoutLineSuffix !== undefined && lineMatch
+    ? lineMatch[0]
+    : undefined
+  const colonLineRange = colonLineSuffix !== undefined
+    ? parseColonLineSuffix(colonLineSuffix) ?? undefined
     : undefined
   return {
     raw,
     path,
     ...(pathWithoutLineSuffix !== undefined
       ? { pathWithoutLineSuffix }
+      : {}),
+    ...(extractedFragment !== undefined
+      ? { fragment: extractedFragment.fragment, rawFragment: extractedFragment.rawFragment }
+      : {}),
+    ...(colonLineRange !== undefined && colonLineSuffix !== undefined
+      ? { colonLineRange, colonLineSuffix }
       : {}),
     fromFileUri,
     isTilde,
@@ -123,6 +165,10 @@ export function parseLocalLinkHref(rawHref: string): ParsedLocalLink | null {
   if (trimmed.startsWith('#') || trimmed.startsWith('?'))
     return null
   if (DOUBLE_SLASH_START_RE.test(trimmed))
+    return null
+
+  const extractedFragment = extractFragment(trimmed)
+  if (extractedFragment === null)
     return null
 
   if (FILE_SCHEME_RE.test(trimmed)) {
@@ -161,7 +207,7 @@ export function parseLocalLinkHref(rawHref: string): ParsedLocalLink | null {
       return null
     if (LEADING_SLASH_WIN_DRIVE_RE.test(decoded))
       decoded = decoded.slice(1)
-    return buildParsedLink(rawHref, decoded, true)
+    return buildParsedLink(rawHref, decoded, true, extractedFragment)
   }
 
   const stripped = stripQueryAndFragment(trimmed)
@@ -194,7 +240,7 @@ export function parseLocalLinkHref(rawHref: string): ParsedLocalLink | null {
     }
   }
 
-  return buildParsedLink(rawHref, decoded, false)
+  return buildParsedLink(rawHref, decoded, false, extractedFragment)
 }
 
 /** True when `rawHref` classifies as a safe local filesystem path or local `file:` URI. */
@@ -275,47 +321,77 @@ function resolvePathVariant(
 
 /**
  * Resolve a raw local link href or image src into deduplicated absolute candidate paths
- * in probe order.
+ * in probe order, recording whether each candidate came from stripping a trailing `:line` suffix.
  */
-export function resolveLocalLinkCandidates(rawHref: string, opts: LocalLinkResolveOptions): string[] {
+export function resolveLocalLinkCandidatesWithMeta(
+  rawHref: string,
+  opts: LocalLinkResolveOptions,
+): LocalLinkCandidate[] {
   const parsed = parseLocalLinkHref(rawHref)
   if (!parsed)
     return []
 
-  const variants = parsed.pathWithoutLineSuffix !== undefined
+  const variants: Array<{ value: string, usedLineStripped: boolean }> = parsed.pathWithoutLineSuffix !== undefined
     ? (opts.flavor === 'win32'
-        ? [parsed.pathWithoutLineSuffix, parsed.path]
-        : [parsed.path, parsed.pathWithoutLineSuffix])
-    : [parsed.path]
+        ? [
+            { value: parsed.pathWithoutLineSuffix, usedLineStripped: true },
+            { value: parsed.path, usedLineStripped: false },
+          ]
+        : [
+            { value: parsed.path, usedLineStripped: false },
+            { value: parsed.pathWithoutLineSuffix, usedLineStripped: true },
+          ])
+    : [
+        { value: parsed.path, usedLineStripped: false },
+      ]
 
   const seen = new Set<string>()
-  const out: string[] = []
+  const out: LocalLinkCandidate[] = []
   for (const variant of variants) {
-    for (const candidate of resolvePathVariant(variant, parsed, opts)) {
+    for (const candidate of resolvePathVariant(variant.value, parsed, opts)) {
       if (seen.has(candidate))
         continue
       seen.add(candidate)
-      out.push(candidate)
+      out.push({ path: candidate, usedLineStripped: variant.usedLineStripped })
     }
   }
   return out
 }
 
 /**
+ * Resolve a raw local link href or image src into deduplicated absolute candidate paths
+ * in probe order.
+ */
+export function resolveLocalLinkCandidates(rawHref: string, opts: LocalLinkResolveOptions): string[] {
+  return resolveLocalLinkCandidatesWithMeta(rawHref, opts).map(candidate => candidate.path)
+}
+
+/**
  * Primary display path for hovering a local link or standalone local image.
- * Prefers the line-stripped path for `file:line` references when resolvable.
+ * Prefers the line-stripped path for `file:line` references when resolvable, and
+ * preserves `#fragment` (taking precedence over `:line`) or `:line` suffix in the tooltip.
  */
 export function tooltipPathForLocalLink(rawHref: string, opts: LocalLinkResolveOptions): string | undefined {
   const parsed = parseLocalLinkHref(rawHref)
   if (!parsed)
     return undefined
-  const variants = parsed.pathWithoutLineSuffix !== undefined
-    ? [parsed.pathWithoutLineSuffix, parsed.path]
-    : [parsed.path]
+  const variants: Array<{ value: string, usedLineStripped: boolean }> = parsed.pathWithoutLineSuffix !== undefined
+    ? [
+        { value: parsed.pathWithoutLineSuffix, usedLineStripped: true },
+        { value: parsed.path, usedLineStripped: false },
+      ]
+    : [
+        { value: parsed.path, usedLineStripped: false },
+      ]
   for (const variant of variants) {
-    const first = resolvePathVariant(variant, parsed, opts)[0]
-    if (first !== undefined)
+    const first = resolvePathVariant(variant.value, parsed, opts)[0]
+    if (first !== undefined) {
+      if (parsed.fragment !== undefined)
+        return `${first}#${parsed.fragment}`
+      if (variant.usedLineStripped && parsed.colonLineSuffix !== undefined)
+        return `${first}${parsed.colonLineSuffix}`
       return first
+    }
   }
   return undefined
 }

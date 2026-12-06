@@ -20,6 +20,14 @@ import { unified } from 'unified'
 import { SKIP, visit } from 'unist-util-visit'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { resolveHighlightsLang, tokenizeLines } from './highlightsCore'
+import {
+  createHeadingSlugger,
+  FRAGMENT_LINK_ATTRIBUTE,
+  isFragmentOnlyHref,
+  MARKDOWN_ANCHOR_ATTRIBUTE,
+  MARKDOWN_LINE_END_ATTRIBUTE,
+  MARKDOWN_LINE_START_ATTRIBUTE,
+} from './linkFragments'
 import { isLocalLinkHref, LOCAL_LINK_ATTRIBUTE } from './localLinks'
 import { createMarkdownParser } from './markdownParse'
 import { CAROUSEL_MAX_DEPTH, plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from './markdownSegments'
@@ -52,14 +60,34 @@ const HTTP_URL_RE = /^https?:\/\//
 /** Internal HAST property verifying a slot element was created by this render pass. */
 const RICH_SLOT_TOKEN_PROP = 'dataMdRichSlotToken'
 
+const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+const SOURCE_LINE_BLOCK_TAGS = new Set([
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'p',
+  'li',
+  'blockquote',
+  'pre',
+  'table',
+  'tr',
+  'hr',
+])
+const FORBIDDEN_ANCHOR_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 type RichSlotRecord
-  = | { kind: 'mermaid', source: string, open: boolean, artifact?: MarkdownArtifactCandidate }
-    | { kind: 'carousel', slides: MarkdownCarouselSlide[], open: boolean, artifact?: MarkdownArtifactCandidate }
-    | { kind: 'table', artifact: MarkdownArtifactCandidate }
+  = | { kind: 'mermaid', source: string, open: boolean, artifact?: MarkdownArtifactCandidate, lineStart?: number, lineEnd?: number }
+    | { kind: 'carousel', slides: MarkdownCarouselSlide[], open: boolean, artifact?: MarkdownArtifactCandidate, lineStart?: number, lineEnd?: number }
+    | { kind: 'table', artifact: MarkdownArtifactCandidate, lineStart?: number, lineEnd?: number }
 
 interface RichFileData {
   carouselDepth?: number
   artifactBlocks?: boolean
+  sourceLines?: boolean
+  anchors?: Record<string, number>
   richSlotToken?: string
   richSlotMeta?: Map<string, RichSlotRecord>
   richSegments?: MarkdownSegment[]
@@ -90,8 +118,25 @@ let nextSlotTokenId = 0
 function documentFromFile(file: unknown): RenderedMarkdown {
   if (file !== null && typeof file === 'object' && 'data' in file) {
     const data = (file as VFile).data as RichFileData | undefined
-    if (Array.isArray(data?.richSegments))
-      return { kind: 'rich', segments: data.richSegments }
+    const anchors = data?.anchors !== undefined && Object.keys(data.anchors).length > 0
+      ? data.anchors
+      : undefined
+    if (Array.isArray(data?.richSegments)) {
+      return {
+        kind: 'rich',
+        segments: data.richSegments,
+        ...(anchors === undefined
+          ? {}
+          : { anchors }),
+      }
+    }
+    if (anchors !== undefined) {
+      return {
+        kind: 'html',
+        html: String(file),
+        anchors,
+      }
+    }
   }
   return plainRenderedMarkdown(String(file))
 }
@@ -252,6 +297,16 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
       return { meta, token }
     }
 
+    const lineRangeFor = (node: Code | Table): { lineStart?: number, lineEnd?: number } => {
+      if (data.sourceLines !== true || depth !== 0)
+        return {}
+      const startLine = node.position?.start.line
+      const endLine = node.position?.end.line
+      if (startLine === undefined || endLine === undefined || startLine < 1 || endLine < startLine)
+        return {}
+      return { lineStart: startLine, lineEnd: endLine }
+    }
+
     visit(tree, (node, index, parent) => {
       if ((node.type !== 'code' && node.type !== 'table') || !parent || index === undefined)
         return undefined
@@ -262,7 +317,11 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
           return undefined
         const state = ensureMeta()
         const slotId = String(state.meta.size)
-        state.meta.set(slotId, { kind: 'table', artifact })
+        state.meta.set(slotId, {
+          kind: 'table',
+          artifact,
+          ...lineRangeFor(node),
+        })
         parent.children[index] = createRichSlotWrapper(slotId, state.token, [node])
         return [SKIP, index + 1]
       }
@@ -284,6 +343,7 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
           ...(artifact === undefined
             ? {}
             : { artifact }),
+          ...lineRangeFor(node),
         })
         parent.children[index] = createRichSlotWrapper(slotId, state.token, [node])
         return [SKIP, index + 1]
@@ -314,6 +374,7 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
           ...(artifact === undefined
             ? {}
             : { artifact }),
+          ...lineRangeFor(node),
         })
         parent.children[index] = createRichSlotWrapper(slotId, state.token, [])
         return [SKIP, index + 1]
@@ -342,7 +403,11 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
           return undefined
         const state = ensureMeta()
         const slotId = String(state.meta.size)
-        state.meta.set(slotId, { kind: 'table', artifact })
+        state.meta.set(slotId, {
+          kind: 'table',
+          artifact,
+          ...lineRangeFor(node),
+        })
         parent.children[index] = createRichSlotWrapper(slotId, state.token, [node])
         return [SKIP, index + 1]
       }
@@ -478,10 +543,108 @@ function rehypeHighlights(themes: { light: Theme, dark: Theme }) {
 }
 
 /**
+ * Rehype plugin that assigns document-scoped `data-md-anchor` attributes to
+ * headings (`h1`–`h6`) and GFM footnote targets/references, strips raw global
+ * `id` attributes (including `footnote-label` and dangling `aria-describedby`),
+ * and records an opt-in `anchors` line map when `sourceLines === true`.
+ *
+ * Must run BEFORE `rehypeMarkdownLinks` so footnote reference `<a>` elements
+ * already carry `data-md-anchor` before being converted to fragment `<span>`s.
+ */
+function rehypeHeadingAnchors() {
+  return (tree: Root, file: VFile) => {
+    const slugger = createHeadingSlugger()
+    const data = file.data as RichFileData
+    const recordAnchors = data.sourceLines === true && (data.carouselDepth ?? 0) === 0
+
+    const recordAnchor = (key: string, node: Element) => {
+      if (!recordAnchors || FORBIDDEN_ANCHOR_KEYS.has(key))
+        return
+      const line = node.position?.start.line
+      if (line === undefined || line < 1)
+        return
+      data.anchors ??= {}
+      if (!Object.hasOwn(data.anchors, key))
+        data.anchors[key] = line
+    }
+
+    visit(tree, 'element', (node, _index, parent) => {
+      const describedBy = node.properties?.ariaDescribedBy
+      if (Array.isArray(describedBy)) {
+        const filtered = describedBy.filter(item => item !== 'footnote-label')
+        if (filtered.length === 0)
+          delete node.properties.ariaDescribedBy
+        else if (filtered.length !== describedBy.length)
+          node.properties.ariaDescribedBy = filtered
+      }
+      else if (describedBy === 'footnote-label') {
+        delete node.properties.ariaDescribedBy
+      }
+
+      if (
+        node.tagName === 'h2'
+        && node.properties?.id === 'footnote-label'
+        && parent?.type === 'element'
+        && parent.tagName === 'section'
+        && parent.properties?.dataFootnotes !== undefined
+      ) {
+        delete node.properties.id
+        return
+      }
+
+      if (HEADING_TAGS.has(node.tagName)) {
+        if (node.properties && 'id' in node.properties)
+          delete node.properties.id
+        const slug = slugger.slug(extractElementText(node))
+        if (slug !== '') {
+          node.properties ??= {}
+          node.properties[MARKDOWN_ANCHOR_ATTRIBUTE] = slug
+          recordAnchor(slug, node)
+        }
+        return
+      }
+
+      const id = node.properties?.id
+      if (typeof id === 'string' && id.startsWith('user-content-fn')) {
+        node.properties[MARKDOWN_ANCHOR_ATTRIBUTE] = id
+        delete node.properties.id
+        recordAnchor(id, node)
+      }
+    })
+  }
+}
+
+/**
+ * Rehype plugin that stamps opt-in `data-md-line-start` / `data-md-line-end`
+ * source-line bounds on rendered top-level document block elements when
+ * `sourceLines === true` (never inside recursive carousel slides).
+ */
+function rehypeSourceLines() {
+  return (tree: Root, file: VFile) => {
+    const data = file.data as RichFileData
+    if (data.sourceLines !== true || (data.carouselDepth ?? 0) !== 0)
+      return
+    visit(tree, 'element', (node) => {
+      if (!SOURCE_LINE_BLOCK_TAGS.has(node.tagName))
+        return undefined
+      const startLine = node.position?.start.line
+      const endLine = node.position?.end.line
+      if (startLine !== undefined && endLine !== undefined && startLine >= 1 && endLine >= startLine) {
+        node.properties ??= {}
+        node.properties[MARKDOWN_LINE_START_ATTRIBUTE] = String(startLine)
+        node.properties[MARKDOWN_LINE_END_ATTRIBUTE] = String(endLine)
+      }
+      return undefined
+    })
+  }
+}
+
+/**
  * Rehype plugin that handles Markdown links:
  * 1. Lowercase `http(s)://` links are hardened with `target="_blank"`, safe `rel`, and `data-untrusted-link`.
  * 2. Safe local file/directory links (`isLocalLinkHref`) become context-independent `<span data-local-link="...">` markers.
- * 3. Every other link is unwrapped to its children.
+ * 3. Safe fragment-only links (`isFragmentOnlyHref`) become `<span data-fragment-link="...">` markers while preserving footnote anchors/backref markers.
+ * 4. Every other link is unwrapped to its children.
  *
  * Also the single source of the link-hardening rule for the placeholder anchors
  * rehypeBlockRemoteImages emits, which is why it runs AFTER that plugin.
@@ -514,8 +677,23 @@ function rehypeMarkdownLinks() {
         }
         return undefined
       }
+      if (typeof href === 'string' && isFragmentOnlyHref(href)) {
+        const existingAnchor = node.properties?.[MARKDOWN_ANCHOR_ATTRIBUTE]
+        const hasFootnoteBackref = node.properties?.dataFootnoteBackref !== undefined
+        node.tagName = 'span'
+        node.properties = {
+          [FRAGMENT_LINK_ATTRIBUTE]: href.trim(),
+          ...(typeof existingAnchor === 'string' && existingAnchor.length > 0
+            ? { [MARKDOWN_ANCHOR_ATTRIBUTE]: existingAnchor }
+            : {}),
+          ...(hasFootnoteBackref
+            ? { dataFootnoteBackref: '' }
+            : {}),
+        }
+        return undefined
+      }
       if (parent && typeof index === 'number') {
-        // Non-http(s), non-local link — unwrap: replace <a> with its children
+        // Non-http(s), non-local, non-fragment link — unwrap: replace <a> with its children
         parent.children.splice(index, 1, ...node.children)
         return index
       }
@@ -603,11 +781,15 @@ function rehypeCollectRichSegments() {
     const buildSegment = (slotEl: Element): MarkdownRichSlot => {
       const slotId = String(slotEl.properties![RICH_SLOT_ATTRIBUTE])
       const record = meta.get(slotId)!
+      const lineProps = record.lineStart !== undefined && record.lineEnd !== undefined
+        ? { lineStart: record.lineStart, lineEnd: record.lineEnd }
+        : {}
       if (record.kind === 'table') {
         return {
           kind: 'table',
           artifact: record.artifact,
           sourceHtml: stringifyHastNodes(slotEl.children),
+          ...lineProps,
         }
       }
       if (record.kind === 'mermaid') {
@@ -620,6 +802,7 @@ function rehypeCollectRichSegments() {
           ...(record.artifact === undefined
             ? {}
             : { artifact: record.artifact }),
+          ...lineProps,
         }
       }
       return {
@@ -629,6 +812,7 @@ function rehypeCollectRichSegments() {
         ...(record.artifact === undefined
           ? {}
           : { artifact: record.artifact }),
+        ...lineProps,
       }
     }
 
@@ -666,12 +850,21 @@ function rehypeCollectRichSegments() {
         const nestedSlot = asOwnedRichSlot(el, token)
         if (nestedSlot) {
           const slotId = String(nestedSlot.properties![RICH_SLOT_ATTRIBUTE])
+          const record = meta.get(slotId)
           pendingNestedSlots[slotId] = buildSegment(nestedSlot)
           // Clear child nodes and internal ownership token so the serialized
           // HTML holds only an empty `<div data-md-rich-slot="i"></div>` mount
           // target with no duplicate `<pre>` above the portaled component.
           nestedSlot.children = []
-          nestedSlot.properties = { [RICH_SLOT_ATTRIBUTE]: slotId }
+          nestedSlot.properties = {
+            [RICH_SLOT_ATTRIBUTE]: slotId,
+            ...(record?.lineStart !== undefined && record.lineEnd !== undefined
+              ? {
+                  [MARKDOWN_LINE_START_ATTRIBUTE]: String(record.lineStart),
+                  [MARKDOWN_LINE_END_ATTRIBUTE]: String(record.lineEnd),
+                }
+              : {}),
+          }
           return SKIP
         }
         if (isHighlightedPre(el))
@@ -704,7 +897,9 @@ function rehypeCollectRichSegments() {
 function withHardeningTail<P extends Processor<any, any, Root, any, any>>(pipeline: P) {
   return pipeline
     .use(rehypeBlockRemoteImages)
+    .use(rehypeHeadingAnchors)
     .use(rehypeMarkdownLinks)
+    .use(rehypeSourceLines)
     .use(rehypeStripNativeTitles)
     .use(rehypeCollectRichSegments)
     .use(rehypeStringify)
@@ -763,15 +958,26 @@ export interface MarkdownRenderOutput {
  * on one line in V8) overflows the stack in every processor alike. Retrying with
  * another processor cannot help, so the body shows as its source instead.
  */
-export function renderPlainOrSource(text: string, artifactBlocks = false): MarkdownRenderOutput {
+function processorInput(text: string, artifactBlocks: boolean, sourceLines: boolean): string | { value: string, data: Record<string, unknown> } {
+  if (!artifactBlocks && !sourceLines)
+    return text
+  return {
+    value: text,
+    data: {
+      ...(artifactBlocks
+        ? { artifactBlocks }
+        : {}),
+      ...(sourceLines
+        ? { sourceLines }
+        : {}),
+    },
+  }
+}
+
+export function renderPlainOrSource(text: string, artifactBlocks = false, sourceLines = false): MarkdownRenderOutput {
   try {
     return {
-      document: documentFromFile(plainMarkdownProcessor.processSync(artifactBlocks
-        ? {
-            value: text,
-            data: { artifactBlocks },
-          }
-        : text)),
+      document: documentFromFile(plainMarkdownProcessor.processSync(processorInput(text, artifactBlocks, sourceLines))),
       parsed: true,
     }
   }
@@ -817,15 +1023,11 @@ export function renderWithPlainFallback(
   processor: ReturnType<typeof createMarkdownProcessor>,
   text: string,
   artifactBlocks = false,
+  sourceLines = false,
 ): MarkdownRenderOutput {
   try {
     return {
-      document: documentFromFile(processor.processSync(artifactBlocks
-        ? {
-            value: text,
-            data: { artifactBlocks },
-          }
-        : text)),
+      document: documentFromFile(processor.processSync(processorInput(text, artifactBlocks, sourceLines))),
       parsed: true,
     }
   }
@@ -838,6 +1040,6 @@ export function renderWithPlainFallback(
       return sourceAfterParseFailure(text, error)
     if (import.meta.env.DEV)
       console.warn('[markdownProcessor] highlighted render failed; falling back to plain:', error)
-    return renderPlainOrSource(text, artifactBlocks)
+    return renderPlainOrSource(text, artifactBlocks, sourceLines)
   }
 }

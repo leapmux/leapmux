@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { limitTextForDisplay } from './safeTextDisplay'
+import {
+  EXPANDED_TEXT_DISPLAY_CHAR_LIMIT,
+  EXPANDED_TEXT_DISPLAY_LINE_LIMIT,
+  limitTextForDisplay,
+  limitTextLinesForDisplay,
+  TEXT_DISPLAY_LINE_CHAR_LIMIT,
+} from './safeTextDisplay'
 
 describe('safe text display', () => {
   it('keeps a small value unchanged', () => {
@@ -51,5 +57,40 @@ describe('safe text display', () => {
 
     expect(result.text).not.toContain('\uFFFD')
     expect(() => new TextEncoder().encode(result.text)).not.toThrow()
+  })
+})
+
+describe('limitTextLinesForDisplay', () => {
+  it('accepts up to the default 16,384-line cap and limits past it', () => {
+    expect(EXPANDED_TEXT_DISPLAY_LINE_LIMIT).toBe(16_384)
+    expect(EXPANDED_TEXT_DISPLAY_CHAR_LIMIT).toBe(1024 * 1024)
+
+    const atLimit = Array.from({ length: EXPANDED_TEXT_DISPLAY_LINE_LIMIT }, (_, index) => ({
+      num: index + 1,
+      text: 'a',
+    }))
+    const within = limitTextLinesForDisplay(atLimit)
+    expect(within.limited).toBe(false)
+    expect(within.lines).toHaveLength(EXPANDED_TEXT_DISPLAY_LINE_LIMIT)
+
+    const pastLimit = [
+      ...atLimit,
+      { num: EXPANDED_TEXT_DISPLAY_LINE_LIMIT + 1, text: 'a' },
+    ]
+    const capped = limitTextLinesForDisplay(pastLimit)
+    expect(capped.limited).toBe(true)
+    expect(capped.lines).toHaveLength(EXPANDED_TEXT_DISPLAY_LINE_LIMIT)
+  })
+
+  it('limits lines past the default 1 MiB character budget', () => {
+    const lineText = 'x'.repeat(TEXT_DISPLAY_LINE_CHAR_LIMIT)
+    const lines = Array.from({ length: 260 }, (_, index) => ({
+      num: index + 1,
+      text: lineText,
+    }))
+    const result = limitTextLinesForDisplay(lines)
+    expect(result.limited).toBe(true)
+    expect(result.text.length).toBeLessThanOrEqual(EXPANDED_TEXT_DISPLAY_CHAR_LIMIT)
+    expect(result.lines.length).toBeLessThan(lines.length)
   })
 })

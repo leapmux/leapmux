@@ -2,13 +2,13 @@ import { snapUtf16CutBackward, snapUtf16CutForward } from '~/lib/utf16Cut'
 import { hasMoreLinesThan } from './results/collapse'
 
 /** Maximum source characters that one expanded body retains. */
-export const EXPANDED_TEXT_DISPLAY_CHAR_LIMIT = 64 * 1024
+export const EXPANDED_TEXT_DISPLAY_CHAR_LIMIT = 1024 * 1024
 
 /** Maximum source characters that one displayed line retains. */
 export const TEXT_DISPLAY_LINE_CHAR_LIMIT = 4 * 1024
 
 /** Maximum source rows that one expanded text body retains. */
-export const EXPANDED_TEXT_DISPLAY_LINE_LIMIT = 1_000
+export const EXPANDED_TEXT_DISPLAY_LINE_LIMIT = 16_384
 
 const CONTENT_OMISSION = '\n… content omitted from display …\n'
 const LINES_OMISSION = '… lines omitted from display …'

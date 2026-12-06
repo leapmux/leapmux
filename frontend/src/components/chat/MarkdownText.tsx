@@ -53,6 +53,7 @@ function RichMarkdownBody(props: {
   return (
     <div
       class={props.class ?? markdownContent}
+      data-markdown-document=""
       data-tool-output-preview={props.outputPreview === true
         ? ''
         : undefined}
@@ -146,6 +147,14 @@ export function MarkdownText(props: {
   const drawsOwnSkeleton = useRenderReadiness(() => props.context, docPending)
   useReplacingReadiness(() => props.context, docReplacing)
 
+  // Fires after `MarkdownHtmlBody`'s synchronous `createRenderEffect` (`applyCachedHtml`)
+  // and `RichMarkdownBody`'s synchronous mount for every document shape (including
+  // Mermaid-only / Carousel-only documents with zero `MarkdownHtmlBody` segments).
+  createEffect(() => {
+    if (doc() !== undefined)
+      props.context?.onContentApplied?.()
+  })
+
   return (
     <Show
       when={!docPending()}
@@ -167,6 +176,7 @@ export function MarkdownText(props: {
             outputPreview={props.outputPreview}
             disableLinkTooltips={props.disableLinkTooltips}
             nonInteractive={props.nonInteractive}
+            isDocumentRoot={true}
           />
         </Match>
         <Match when={doc()?.kind === 'rich'}>

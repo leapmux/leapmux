@@ -1,6 +1,8 @@
+import type { HtmlPreviewAnchorHandle } from './ArtifactHtmlPreview'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { parseArtifactHtml } from '~/lib/artifactHtmlParser'
 import { isTypingContext } from '~/lib/textInputBehavior'
 import { ArtifactHtmlPreviewSurface } from './ArtifactHtmlPreviewSurface'
@@ -245,5 +247,75 @@ describe('ArtifactHtmlPreview', () => {
         checked: index === values.length - 1,
       })),
     })
+  })
+
+  it('emits onAnchorHandle lifecycle states and scrolls matching Shadow DOM ids with clearance', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const scroller = document.createElement('div')
+    scroller.style.overflowY = 'auto'
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1600, configurable: true })
+    Object.defineProperty(scroller, 'clientHeight', { value: 300, configurable: true })
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300)
+    document.body.appendChild(scroller)
+
+    try {
+      const encoder = new TextEncoder()
+      const [bytes, setBytes] = createSignal(encoder.encode('<section id="summary">Summary body</section>'))
+      const [visible, setVisible] = createSignal(true)
+      const statuses: Array<HtmlPreviewAnchorHandle['status']> = []
+      let latestHandle: HtmlPreviewAnchorHandle | undefined
+
+      const view = render(() => (
+        <ArtifactHtmlPreviewSurface
+          bytes={bytes()}
+          visible={visible()}
+          onAnchorHandle={(handle) => {
+            statuses.push(handle.status)
+            latestHandle = handle
+          }}
+        />
+      ), { container: scroller })
+
+      await waitFor(() => {
+        expect(latestHandle?.status).toBe('ready')
+      })
+      expect(statuses[0]).toBe('loading')
+
+      const summary = previewRoot().querySelector<HTMLElement>('#summary')!
+      summary.getBoundingClientRect = () => new DOMRect(0, 420, 300, 30)
+      scroller.scrollTop = 0
+
+      expect(latestHandle!.scrollToId('summary', 48)).toBe(true)
+      expect(scroller.scrollTop).toBe(372)
+      expect(latestHandle!.scrollToId('missing', 48)).toBe(false)
+
+      // Hiding resets the handle back to loading.
+      setVisible(false)
+      expect(latestHandle?.status).toBe('loading')
+      expect(latestHandle!.scrollToId('summary')).toBe(false)
+
+      // Re-showing with oversize bytes emits failed.
+      setBytes(new Uint8Array(MAX_ARTIFACT_MARKUP_BYTES + 1))
+      setVisible(true)
+      await waitFor(() => {
+        expect(latestHandle?.status).toBe('failed')
+      })
+
+      // Invalid UTF-8 also emits failed.
+      setBytes(new Uint8Array([
+        0xFF,
+        0xFE,
+      ]))
+      await waitFor(() => {
+        expect(latestHandle?.status).toBe('failed')
+      })
+
+      // Unmount resets to loading.
+      view.unmount()
+      expect(latestHandle?.status).toBe('loading')
+    }
+    finally {
+      scroller.remove()
+    }
   })
 })

@@ -359,13 +359,13 @@ test.describe('Git File Status', () => {
 })
 
 test.describe('git file versions past the read limit', () => {
-  /** 8,000 lines of 35 bytes each, with the newline: 280,000 bytes, past the read limit of 262,144 bytes. */
-  const longLines = Array.from({ length: 8000 }, (_, index) => `line ${String(index).padStart(6, '0')} of a long tracked file`)
+  /** 31,000 lines of 35 bytes each, with the newline: 1,085,000 bytes, past the read limit of 1,048,576 bytes. */
+  const longLines = Array.from({ length: 31_000 }, (_, index) => `line ${String(index).padStart(6, '0')} of a long tracked file`)
   const linesText = (lines: string[]) => `${lines.join('\n')}\n`
-  const stopNotice = /^The diff stops where the viewer stops reading one of the versions\. It reads only the first 256(\.0)? KB of each version\.$/
+  const stopNotice = /^The diff stops where the viewer stops reading one of the versions\. It reads only the first 1(\.0)? MB of each version\.$/
 
   /**
-   * The viewer reads at most 256 KiB of the working copy, and of the HEAD and staged versions too: the worker cuts a
+   * The viewer reads at most 1 MiB of the working copy, and of the HEAD and staged versions too: the worker cuts a
    * git read at the limit and reports the whole size. The status bar says so for the version that the mode shows.
    */
   test('says that a long HEAD version is truncated, in diff and HEAD modes', async ({ page, leapmuxServer }) => {
@@ -373,17 +373,17 @@ test.describe('git file versions past the read limit', () => {
     try {
       initGitRepo(dir)
       commitFile(dir, 'long.txt', linesText(longLines), 'initial')
-      // 7,400 lines of the working copy hold 258,984 bytes. The viewer reads the working copy whole, so only the
+      // 29,900 lines of the working copy hold 1,046,484 bytes. The viewer reads the working copy whole, so only the
       // HEAD read can raise the truncation in diff mode.
       writeFileSync(join(dir, 'long.txt'), linesText([
         'changed first line',
-        ...longLines.slice(1, 7400),
+        ...longLines.slice(1, 29_900),
       ]))
 
       await showWorkspaceWithAgents(page, leapmuxServer, 'Long Git File', { workingDir: dir })
       await openFileInDiffMode(page, 'changed', 'long.txt')
 
-      const truncated = page.getByText(/Truncated at 256(\.0)? KB/i).filter({ visible: true })
+      const truncated = page.getByText(/Truncated at 1(\.0)? MB/i).filter({ visible: true })
       await expect(visibleText(page, 'changed first line')).toBeVisible()
       await expect(truncated).toBeVisible()
       await expect(page.getByTestId('diff-stop-notice').filter({ visible: true })).toHaveText(stopNotice)
@@ -419,8 +419,8 @@ test.describe('git file versions past the read limit', () => {
       await expect(visibleText(page, 'inserted line 000')).toBeVisible()
       await expect(visibleText(page, 'inserted line 099')).toBeVisible()
       await expect(page.getByTestId('diff-stop-notice').filter({ visible: true })).toHaveText(stopNotice)
-      // The last complete line of the HEAD read, which the working read leaves out.
-      await expect(visibleText(page, 'line 007488 of a long tracked file')).toHaveCount(0)
+      // The last complete line of the HEAD read (Math.floor(1_048_576 / 35) - 1 = 29_958), which the working read leaves out.
+      await expect(visibleText(page, 'line 029958 of a long tracked file')).toHaveCount(0)
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

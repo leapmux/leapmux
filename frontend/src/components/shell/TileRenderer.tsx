@@ -1507,6 +1507,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     {...optionalProp('fileViewMode', ft()?.fileViewMode)}
                     {...optionalProp('fileDiffBase', ft()?.fileDiffBase)}
                     {...optionalProp('gitFileStatus', gitEntry())}
+                    navigationTarget={metadata.get(fileTabId)?.fileTarget}
                     hasStagedAndUnstaged={hasStagedAndUnstaged()}
                     onFileViewModeChange={mode => metadata.patch(fileTabId, { fileViewMode: mode })}
                     onFileDiffBaseChange={base => metadata.patch(fileTabId, { fileDiffBase: base })}

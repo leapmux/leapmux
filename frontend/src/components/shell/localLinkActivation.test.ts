@@ -101,10 +101,16 @@ describe('createLocalLinkActivator', () => {
       '/repo/docs/app.ts:42',
       '/repo/docs/app.ts',
     ])
-    expect(openFile).toHaveBeenCalledWith('/repo/docs/app.ts', {
-      workerId: 'w-1',
-      workingDir: '/repo',
-    })
+    expect(openFile).toHaveBeenCalledWith(
+      '/repo/docs/app.ts',
+      {
+        workerId: 'w-1',
+        workingDir: '/repo',
+      },
+      {
+        lineRange: { startLine: 42, endLine: 42 },
+      },
+    )
 
     // Repo-root fallback on PermissionDenied for `/LICENSE.md`.
     statFile.mockReset()
@@ -480,5 +486,58 @@ describe('createLocalLinkActivator', () => {
       path: '/tmp/repo/\\weird',
       canonicalPath: '/private/tmp/repo/\\weird',
     })
+  })
+
+  it('forwards fragments, distinguishes literal POSIX :line filenames from stripped fallbacks, and prioritizes fragments over colon suffixes', async () => {
+    const { deps, statFile, openFile } = makeDeps()
+    const activator = createLocalLinkActivator(deps)
+
+    // Plain file link calls openFile with exactly 2 arguments.
+    statFile.mockResolvedValueOnce({
+      info: { path: '/repo/docs/a.md', isDir: false },
+    })
+    await activator.activate('./a.md', makeSource())
+    expect(openFile.mock.calls.at(-1)).toEqual([
+      '/repo/docs/a.md',
+      { workerId: 'w-1', workingDir: '/repo' },
+    ])
+
+    // Fragment link forwards decoded fragment as 3rd argument.
+    statFile.mockResolvedValueOnce({
+      info: { path: '/repo/docs/a.md', isDir: false },
+    })
+    await activator.activate('./a.md#foo%20bar', makeSource())
+    expect(openFile.mock.calls.at(-1)).toEqual([
+      '/repo/docs/a.md',
+      { workerId: 'w-1', workingDir: '/repo' },
+      { fragment: 'foo bar' },
+    ])
+
+    // Literal POSIX filename containing `:42` matches candidate 0 (`usedLineStripped: false`) and passes 2 args.
+    statFile
+      .mockResolvedValueOnce({
+        info: { path: '/repo/docs/app.ts:42', isDir: false },
+      })
+      .mockResolvedValueOnce({
+        info: { path: '/repo/docs/app.ts', isDir: false },
+      })
+    await activator.activate('./app.ts:42', makeSource())
+    expect(openFile.mock.calls.at(-1)).toEqual([
+      '/repo/docs/app.ts:42',
+      { workerId: 'w-1', workingDir: '/repo' },
+    ])
+
+    // Fragment takes precedence over colon line suffix when both appear.
+    statFile
+      .mockRejectedValueOnce(new ChannelError('rpc', 'not found', { code: Code.NotFound }))
+      .mockResolvedValueOnce({
+        info: { path: '/repo/docs/app.ts', isDir: false },
+      })
+    await activator.activate('./app.ts:42#L10', makeSource())
+    expect(openFile.mock.calls.at(-1)).toEqual([
+      '/repo/docs/app.ts',
+      { workerId: 'w-1', workingDir: '/repo' },
+      { fragment: 'L10' },
+    ])
   })
 })

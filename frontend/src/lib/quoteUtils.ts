@@ -1,3 +1,4 @@
+import { FRAGMENT_LINK_ATTRIBUTE } from './linkFragments'
 import {
   LOCAL_IMAGE_ALT_ATTRIBUTE,
   LOCAL_IMAGE_ATTRIBUTE,
@@ -102,7 +103,7 @@ const CODE_CONTAINER_SELECTOR = 'pre, [data-plain-read-grid], [data-plain-diff-t
 const BACKTICK_RUN_RE = /`+/g
 const DIFF_SELECTOR = 'pre[data-diff], [data-plain-diff-type]'
 
-function fenceCode(text: string, language = ''): string {
+export function fenceCode(text: string, language = ''): string {
   let fenceLength = 3
   for (const run of text.matchAll(BACKTICK_RUN_RE))
     fenceLength = Math.max(fenceLength, run[0].length + 1)
@@ -371,6 +372,9 @@ export function nodeToMarkdown(node: Node): string {
       const localLink = el.getAttribute(LOCAL_LINK_ATTRIBUTE)
       if (localLink)
         return `[${childMd()}](${localLink})`
+      const fragmentLink = el.getAttribute(FRAGMENT_LINK_ATTRIBUTE)
+      if (fragmentLink)
+        return `[${childMd()}](${fragmentLink})`
       return childMd()
     }
     case 'img': {

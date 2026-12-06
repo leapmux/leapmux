@@ -4,11 +4,12 @@ import FileIcon from 'lucide-solid/icons/file'
 import FileImageIcon from 'lucide-solid/icons/file-image'
 import FolderClosed from 'lucide-solid/icons/folder-closed'
 import Globe from 'lucide-solid/icons/globe'
+import Hash from 'lucide-solid/icons/hash'
 import { render } from 'solid-js/web'
 import { isMarkdownImageElement } from '~/lib/rehypeBlockRemoteImages'
 import { markdownLinkIconClass } from './markdownEditor/markdownContent.css'
 
-export type MarkdownLinkIconKind = LocalLinkKind | 'remote'
+export type MarkdownLinkIconKind = LocalLinkKind | 'remote' | 'fragment'
 
 /** Data attribute recording the classified kind on each prepended link icon SVG. */
 export const MARKDOWN_LINK_ICON_ATTRIBUTE = 'data-markdown-link-icon'
@@ -18,6 +19,7 @@ const ICON_COMPONENTS: Record<MarkdownLinkIconKind, LucideIcon> = {
   directory: FolderClosed,
   image: FileImageIcon,
   remote: Globe,
+  fragment: Hash,
 }
 
 const prototypeCache = new Map<MarkdownLinkIconKind, SVGSVGElement>()
