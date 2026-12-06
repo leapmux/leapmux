@@ -359,7 +359,16 @@ export function ArtifactTabView(props: {
           <div class={artifactHeaderLeading}>
             <h2 class={artifactHeaderTitle}>{title()}</h2>
             <Show when={revision()}>
-              {metadata => <ArtifactVersionMenu workerId={props.workerId} address={props.address} current={metadata().ordinal} visible={props.visible} open={props.onRevision} />}
+              {metadata => (
+                <ArtifactVersionMenu
+                  workerId={props.workerId}
+                  address={props.address}
+                  current={metadata().ordinal}
+                  currentTitle={metadata().title}
+                  visible={props.visible}
+                  open={props.onRevision}
+                />
+              )}
             </Show>
           </div>
           <div class={artifactHeaderControls}>
