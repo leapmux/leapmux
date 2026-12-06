@@ -21,25 +21,50 @@ func TestAntigravityDiscoversAutoForAnEligibleAccountAndSandbox(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		sandbox       bool
+		configFails   bool
+		appDataDir    string
+		useAbsDir     bool
+		noHomeDir     bool
 		offered       bool
 		refusesAuto   bool
 		refusesDelete bool
 		wantError     string
+		wantSentinel  error
 		methods       []string
 	}{
-		{name: "sandbox unavailable", wantError: "no terminal sandbox"},
-		{name: "account does not offer Auto", sandbox: true, wantError: "account does not offer Auto", methods: []string{"session/new", "session/close", "DeleteCascadeTrajectory"}},
-		{name: "account refuses Auto", sandbox: true, offered: true, refusesAuto: true, wantError: "Auto is unavailable", methods: []string{"session/new", "session/set_mode", "session/close", "DeleteCascadeTrajectory"}},
-		{name: "cleanup fails", sandbox: true, offered: true, refusesDelete: true, wantError: "retire the Antigravity permission capability session", methods: []string{"session/new", "session/set_mode", "session/close", "DeleteCascadeTrajectory"}},
-		{name: "confirmed", sandbox: true, offered: true, methods: []string{"session/new", "session/set_mode", "session/close", "DeleteCascadeTrajectory"}},
+		{name: "server configuration fails", configFails: true, wantError: "check terminal sandbox availability"},
+		{name: "sandbox unavailable", appDataDir: "antigravity-cli", wantError: "no terminal sandbox", wantSentinel: agent.ErrPermissionPresetUnavailable},
+		{name: "empty settings directory", sandbox: true, appDataDir: "", wantError: "did not report its settings directory", wantSentinel: agent.ErrPermissionPresetUnavailable},
+		{name: "whitespace settings directory", sandbox: true, appDataDir: " ", wantError: "did not report its settings directory", wantSentinel: agent.ErrPermissionPresetUnavailable},
+		{name: "invalid relative settings directory", sandbox: true, appDataDir: "../outside", wantError: "invalid settings directory", wantSentinel: agent.ErrPermissionPresetUnavailable},
+		{name: "dot settings directory", sandbox: true, appDataDir: ".", wantError: "invalid settings directory", wantSentinel: agent.ErrPermissionPresetUnavailable},
+		{name: "relative settings directory without home dir", sandbox: true, appDataDir: "antigravity-cli", noHomeDir: true, wantError: "home directory is unavailable", wantSentinel: agent.ErrPermissionPresetUnavailable},
+		{name: "account does not offer Auto", sandbox: true, appDataDir: "antigravity-cli", wantError: "account does not offer Auto", wantSentinel: agent.ErrPermissionPresetUnavailable, methods: []string{"session/new", "session/close", "DeleteCascadeTrajectory"}},
+		{name: "account refuses Auto", sandbox: true, appDataDir: "antigravity-cli", offered: true, refusesAuto: true, wantError: "Auto is unavailable", wantSentinel: agent.ErrPermissionPresetUnavailable, methods: []string{"session/new", "session/set_mode", "session/close", "DeleteCascadeTrajectory"}},
+		{name: "cleanup fails", sandbox: true, appDataDir: "antigravity-cli", offered: true, refusesDelete: true, wantError: "retire the Antigravity permission capability session", methods: []string{"session/new", "session/set_mode", "session/close", "DeleteCascadeTrajectory"}},
+		{name: "confirmed with relative appDataDir", sandbox: true, appDataDir: "antigravity-cli", offered: true, methods: []string{"session/new", "session/set_mode", "session/close", "DeleteCascadeTrajectory"}},
+		{name: "confirmed with absolute appDataDir", sandbox: true, useAbsDir: true, offered: true, methods: []string{"session/new", "session/set_mode", "session/close", "DeleteCascadeTrajectory"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, _ := testAgent(t)
-			appDataDir := t.TempDir()
+			homeDir := t.TempDir()
+			if !tc.noHomeDir {
+				a.homeDir = homeDir
+			}
+			appDataDir := tc.appDataDir
+			wantPath := filepath.Join(homeDir, ".gemini", appDataDir, "settings.json")
+			if tc.useAbsDir {
+				appDataDir = t.TempDir()
+				wantPath = filepath.Join(appDataDir, "settings.json")
+			}
 			calls := make(chan string, 10)
 			a.rpc = testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case languageServerService + "GetServerConfiguration":
+					if tc.configFails {
+						http.Error(w, "config failed", http.StatusInternalServerError)
+						return
+					}
 					_, _ = fmt.Fprintf(w, `{"config":{"sandboxAvailable":%t,"appDataDir":%q}}`, tc.sandbox, appDataDir)
 				case languageServerService + "DeleteCascadeTrajectory":
 					var request map[string]string
@@ -94,15 +119,53 @@ func TestAntigravityDiscoversAutoForAnEligibleAccountAndSandbox(t *testing.T) {
 			path, err := a.discoverAutoSettingsPath(t.Context())
 			if tc.wantError == "" {
 				require.NoError(t, err)
-				assert.Equal(t, filepath.Join(appDataDir, "settings.json"), path)
+				assert.Equal(t, wantPath, path)
 			} else {
 				require.ErrorContains(t, err, tc.wantError)
+				if tc.wantSentinel != nil {
+					assert.ErrorIs(t, err, tc.wantSentinel)
+				} else {
+					assert.NotErrorIs(t, err, agent.ErrPermissionPresetUnavailable)
+				}
 				assert.Empty(t, path)
 			}
 			for _, want := range tc.methods {
 				assert.Equal(t, want, receiveTestValue(t, calls))
 			}
 			assert.Empty(t, calls)
+		})
+	}
+}
+
+func TestResolveAutoSettingsPath(t *testing.T) {
+	home := t.TempDir()
+	absDir := t.TempDir()
+
+	for _, tc := range []struct {
+		name       string
+		homeDir    string
+		appDataDir string
+		wantPath   string
+		wantError  string
+	}{
+		{name: "trims surrounding whitespace around relative dir", homeDir: home, appDataDir: "  antigravity-cli  ", wantPath: filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")},
+		{name: "cleans trailing separator on relative dir", homeDir: home, appDataDir: "antigravity-cli/", wantPath: filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")},
+		{name: "accepts nested relative dir", homeDir: home, appDataDir: filepath.Join("nested", "antigravity-cli"), wantPath: filepath.Join(home, ".gemini", "nested", "antigravity-cli", "settings.json")},
+		{name: "accepts absolute dir even without home dir", homeDir: "", appDataDir: absDir, wantPath: filepath.Join(absDir, "settings.json")},
+		{name: "rejects relative home dir for relative appDataDir", homeDir: "relative-home", appDataDir: "antigravity-cli", wantError: "home directory is unavailable"},
+		{name: "rejects nested parent traversal", homeDir: home, appDataDir: filepath.Join("nested", "..", "..", "outside"), wantError: "invalid settings directory"},
+		{name: "rejects dot with trailing separator", homeDir: home, appDataDir: "./", wantError: "invalid settings directory"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveAutoSettingsPath(tc.homeDir, tc.appDataDir)
+			if tc.wantError == "" {
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantPath, got)
+			} else {
+				require.ErrorContains(t, err, tc.wantError)
+				assert.ErrorIs(t, err, agent.ErrPermissionPresetUnavailable)
+				assert.Empty(t, got)
+			}
 		})
 	}
 }

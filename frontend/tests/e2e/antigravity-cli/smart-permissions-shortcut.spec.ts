@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -24,6 +24,14 @@ for (const autoAvailable of [true, false]) {
       providerAgent: ANTIGRAVITY_AGENT,
       prepare: (directory) => {
         const receipt = join(directory, 'tool-config.json')
+        const home = join(directory, 'home')
+        const settingsDir = join(home, '.gemini', 'antigravity-cli')
+        mkdirSync(settingsDir, { recursive: true })
+        writeFileSync(join(settingsDir, 'settings.json'), JSON.stringify({
+          permissions: {
+            allow: ['command(git)'],
+          },
+        }))
         writeNodeLauncher(directory, PROVIDER_EXECUTABLES[AgentProvider.ANTIGRAVITY_CLI][0], {
           node: process.execPath,
           script: fileURLToPath(new URL('./autoPermissionPeer.mjs', import.meta.url)),
@@ -32,6 +40,8 @@ for (const autoAvailable of [true, false]) {
           setup: receipt,
           env: {
             ...nativeStartupShellEnvironment(join(directory, 'shell'), directory, hubSpawnEnv(leapmuxServer.agentEnv)),
+            HOME: home,
+            USERPROFILE: home,
             AGY_SMART_TEST_RECEIPT: receipt,
             AGY_SMART_TEST_AUTO: String(autoAvailable),
           },
@@ -71,6 +81,13 @@ for (const autoAvailable of [true, false]) {
             enterpriseConfig: auto
               ? { enforceOutsideWorkspaceFileReview: true }
               : { enforceWorkspaceValidation: true },
+            ...(auto
+              ? {
+                  effectiveGrants: {
+                    allow: expect.arrayContaining(['command(git)']),
+                  },
+                }
+              : {}),
           },
           autoAllowAllInteractions: false,
         })
