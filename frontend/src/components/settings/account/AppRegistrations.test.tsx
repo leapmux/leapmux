@@ -298,6 +298,15 @@ describe('accountAppRegistrations', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Register' }))
 
       expect(await screen.findByTestId('new-client-secret')).toHaveTextContent('the-secret-value')
+      expect(screen.getByRole('button', { name: 'Copy app secret' })).toBeInTheDocument()
+      expect([
+        ...screen.getByTestId('new-client-secret').querySelectorAll('[data-key-material-group]'),
+      ].map(group => group.getAttribute('data-key-material-group'))).toEqual([
+        'a',
+        'b',
+        'a',
+        'b',
+      ])
       expect(screen.getByText(/Copy this app secret now/)).toBeInTheDocument()
       expect(screen.getByText(/cannot show it again/)).toBeInTheDocument()
       // The form has NOT closed, so the value cannot be lost by a re-render

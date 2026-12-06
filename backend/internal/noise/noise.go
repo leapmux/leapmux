@@ -1,9 +1,8 @@
 // Package noise implements a hybrid post-quantum Noise_NK handshake and session
 // management for end-to-end encrypted channels between Frontend and Worker.
 //
-// The protocol combines classical X25519 + ChaCha20-Poly1305 + BLAKE2b with
+// The protocol combines classical P-521 + ChaCha20-Poly1305 + BLAKE2b with
 // post-quantum ML-KEM-1024 (FIPS 203) and SLH-DSA-SHAKE-256f (FIPS 205).
-// Security is maintained even if either the classical or PQ algorithm is broken.
 package noise
 
 import (
@@ -12,6 +11,7 @@ import (
 	"crypto/hmac"
 	"crypto/mlkem"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash"
@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 
 	"github.com/cloudflare/circl/sign/slhdsa"
 	"golang.org/x/crypto/blake2b"
@@ -28,18 +29,13 @@ import (
 )
 
 const (
-	hashLen = 64                            // BLAKE2b output length
-	dhLen   = contracts.X25519PublicKeySize // X25519 key length
-	keyLen  = 32                            // ChaCha20-Poly1305 key length
+	hashLen = 64 // BLAKE2b output length.
+	dhLen   = contracts.P521PublicKeySize
+	keyLen  = 32 // ChaCha20-Poly1305 key length.
+	modeLen = contracts.HandshakeModeSize
 
-	classicMessage1Size     = dhLen + contracts.MlkemCiphertextSize + 2*chacha20poly1305.Overhead
-	postQuantumMessage1Size = classicMessage1Size + contracts.MlkemPublicKeySize + chacha20poly1305.Overhead
-	classicMessage2Size     = dhLen + chacha20poly1305.Overhead
-	postQuantumMessage2Size = classicMessage2Size + contracts.MlkemCiphertextSize + chacha20poly1305.Overhead + contracts.SlhdsaSignatureSize
-
-	// EphemeralPublicKeySize is the size of an X25519 ephemeral public key, as
-	// carried by the in-band rekey's dh_pub field. Equals dhLen.
-	EphemeralPublicKeySize = dhLen
+	postQuantumMessage1Size = modeLen + dhLen + contracts.MlkemPublicKeySize + contracts.MlkemCiphertextSize + 3*chacha20poly1305.Overhead
+	postQuantumMessage2Size = modeLen + dhLen + contracts.MlkemCiphertextSize + 2*chacha20poly1305.Overhead + contracts.SlhdsaSignatureSize
 
 	// RekeyGraceWindow is how long a previous receive CipherState stays live
 	// for decryption after a successful in-band rekey. This unblocks traffic
@@ -58,11 +54,10 @@ const (
 
 // ---- Composite Keypair ----
 
-// CompositeKeypair holds X25519, ML-KEM-1024, and SLH-DSA-SHAKE-256f key material.
+// CompositeKeypair holds P521, ML-KEM-1024, and SLH-DSA-SHAKE-256f key material.
 type CompositeKeypair struct {
-	// X25519
-	X25519Public  []byte
-	X25519Private []byte
+	// P-521 stays opaque and immutable. Accessors return owned encodings.
+	p521PrivateKey *ecdh.PrivateKey
 
 	// ML-KEM-1024
 	MlkemDecapsulationKey *mlkem.DecapsulationKey1024
@@ -70,6 +65,22 @@ type CompositeKeypair struct {
 	// SLH-DSA-SHAKE-256f
 	SlhdsaPublicKey  slhdsa.PublicKey
 	SlhdsaPrivateKey slhdsa.PrivateKey
+}
+
+// P521PublicKeyBytes returns an owned uncompressed SEC 1 public point.
+func (ck *CompositeKeypair) P521PublicKeyBytes() []byte {
+	if ck == nil || ck.p521PrivateKey == nil {
+		return nil
+	}
+	return ck.p521PrivateKey.PublicKey().Bytes()
+}
+
+// P521PrivateKeyBytes returns an owned fixed-width private scalar.
+func (ck *CompositeKeypair) P521PrivateKeyBytes() []byte {
+	if ck == nil || ck.p521PrivateKey == nil {
+		return nil
+	}
+	return ck.p521PrivateKey.Bytes()
 }
 
 // MlkemPublicKeyBytes returns the ML-KEM-1024 encapsulation key bytes.
@@ -82,18 +93,18 @@ func (ck *CompositeKeypair) SlhdsaPublicKeyBytes() ([]byte, error) {
 	return ck.SlhdsaPublicKey.MarshalBinary()
 }
 
-// Fingerprint returns a 4-word composite fingerprint of all public keys.
+// Fingerprint returns the SHA-256 digest of the complete public key bundle.
 func (ck *CompositeKeypair) Fingerprint() string {
 	slhdsaPub, _ := ck.SlhdsaPublicKeyBytes()
-	return CompositeKeyFingerprint(ck.X25519Public, ck.MlkemPublicKeyBytes(), slhdsaPub)
+	return CompositeKeyFingerprint(ck.P521PublicKeyBytes(), ck.MlkemPublicKeyBytes(), slhdsaPub)
 }
 
-// GenerateCompositeKeypair generates X25519 + ML-KEM-1024 + SLH-DSA-SHAKE-256f key material.
+// GenerateCompositeKeypair generates P521 + ML-KEM-1024 + SLH-DSA-SHAKE-256f key material.
 func GenerateCompositeKeypair() (*CompositeKeypair, error) {
-	// X25519
-	x25519Priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	// P-521
+	p521Priv, err := ecdh.P521().GenerateKey(rand.Reader)
 	if err != nil {
-		return nil, fmt.Errorf("generate X25519 key: %w", err)
+		return nil, fmt.Errorf("generate P-521 key: %w", err)
 	}
 
 	// ML-KEM-1024
@@ -109,8 +120,7 @@ func GenerateCompositeKeypair() (*CompositeKeypair, error) {
 	}
 
 	return &CompositeKeypair{
-		X25519Public:          x25519Priv.PublicKey().Bytes(),
-		X25519Private:         x25519Priv.Bytes(),
+		p521PrivateKey:        p521Priv,
 		MlkemDecapsulationKey: mlkemDK,
 		SlhdsaPublicKey:       slhdsaPub,
 		SlhdsaPrivateKey:      slhdsaPriv,
@@ -118,11 +128,11 @@ func GenerateCompositeKeypair() (*CompositeKeypair, error) {
 }
 
 // RestoreCompositeKeypair reconstructs a CompositeKeypair from the PRIVATE
-// halves of its key material: the X25519 scalar, the ML-KEM-1024 decapsulation
+// halves of its key material: the P521 scalar, the ML-KEM-1024 decapsulation
 // seed, and the SLH-DSA private key.
 //
 // Only the private halves are taken because each public half is derivable from
-// them: the X25519 public point from the scalar, the ML-KEM encapsulation key
+// them: the P521 public point from the scalar, the ML-KEM encapsulation key
 // from the seed, and the SLH-DSA public key from the private key, which embeds
 // it. A stored public half would be a second copy that can drift from the
 // private half it belongs to — and once the Hub pins that copy, the drift is
@@ -138,10 +148,10 @@ func GenerateCompositeKeypair() (*CompositeKeypair, error) {
 // key must match the embedded one. This costs one top-tree computation, about a
 // twentieth of a signature. It cannot detect a corrupt SK.prf, which is harmless
 // because every signature carries its own randomizer R.
-func RestoreCompositeKeypair(x25519Priv, mlkemSeed, slhdsaPrivBytes []byte) (*CompositeKeypair, error) {
-	x25519Pub, err := X25519PublicFromSeed(x25519Priv)
+func RestoreCompositeKeypair(p521Priv, mlkemSeed, slhdsaPrivBytes []byte) (*CompositeKeypair, error) {
+	p521Key, err := ParseP521PrivateKey(p521Priv)
 	if err != nil {
-		return nil, fmt.Errorf("restore X25519 public key: %w", err)
+		return nil, fmt.Errorf("restore P-521 private key: %w", err)
 	}
 
 	mlkemDK, err := mlkem.NewDecapsulationKey1024(mlkemSeed)
@@ -169,30 +179,19 @@ func RestoreCompositeKeypair(x25519Priv, mlkemSeed, slhdsaPrivBytes []byte) (*Co
 	}
 
 	return &CompositeKeypair{
-		X25519Public:          x25519Pub,
-		X25519Private:         x25519Priv,
+		p521PrivateKey:        p521Key,
 		MlkemDecapsulationKey: mlkemDK,
 		SlhdsaPublicKey:       slhdsaPub,
 		SlhdsaPrivateKey:      slhdsaPriv,
 	}, nil
 }
 
-// ValidateStaticPublicKeys reports whether three static public keys can serve a
-// handshake. It checks the size of each key, and the two keys that a size check
-// cannot clear:
-//
-//   - The X25519 key must not be a low-order point, which every DH refuses.
-//   - The ML-KEM key must parse, because a key whose coefficients are out of
-//     range is one every channel handshake refuses.
-//
-// The size is the whole check of the SLH-DSA key. Its parser only splits the
-// bytes into a seed and a root, so every value of the right size parses.
-func ValidateStaticPublicKeys(x25519Pub, mlkemPub, slhdsaPub []byte) error {
-	if len(x25519Pub) != contracts.X25519PublicKeySize {
-		return fmt.Errorf("worker x25519 public key is %d bytes, want %d", len(x25519Pub), contracts.X25519PublicKeySize)
-	}
-	if err := refuseLowOrderX25519(x25519Pub); err != nil {
-		return err
+// ValidateStaticPublicKeys checks the P-521 point and the ML-KEM coefficients.
+// The SLH-DSA parser splits the bytes into a seed and a root, so its only
+// structural requirement is the correct size.
+func ValidateStaticPublicKeys(p521Pub, mlkemPub, slhdsaPub []byte) error {
+	if _, err := ParseP521PublicKey(p521Pub); err != nil {
+		return fmt.Errorf("worker %w", err)
 	}
 	if len(mlkemPub) != contracts.MlkemPublicKeySize {
 		return fmt.Errorf("worker mlkem public key is %d bytes, want %d", len(mlkemPub), contracts.MlkemPublicKeySize)
@@ -202,36 +201,6 @@ func ValidateStaticPublicKeys(x25519Pub, mlkemPub, slhdsaPub []byte) error {
 	}
 	if len(slhdsaPub) != contracts.SlhdsaPublicKeySize {
 		return fmt.Errorf("worker slhdsa public key is %d bytes, want %d", len(slhdsaPub), contracts.SlhdsaPublicKeySize)
-	}
-	return nil
-}
-
-// lowOrderProbe returns the private key that refuseLowOrderX25519 multiplies a
-// public key with. It is generated once and guards nothing: its DH output is
-// discarded.
-var lowOrderProbe = sync.OnceValues(func() (*ecdh.PrivateKey, error) {
-	return ecdh.X25519().GenerateKey(rand.Reader)
-})
-
-// refuseLowOrderX25519 refuses an X25519 public key that is a low-order point.
-// A DH with such a key outputs all zeros whatever the private key is, because
-// X25519 clamps every private key to a multiple of the cofactor 8. Every Noise
-// handshake with the key then fails at its DH, so a pinned low-order key leaves
-// the Worker unreachable until it registers again. crypto/ecdh refuses the
-// all-zero output, so one trial DH with any private key detects the point.
-func refuseLowOrderX25519(pub []byte) error {
-	probe, err := lowOrderProbe()
-	if err != nil {
-		return fmt.Errorf("generate the key that checks the worker x25519 public key: %w", err)
-	}
-	key, err := ecdh.X25519().NewPublicKey(pub)
-	if err != nil {
-		return fmt.Errorf("worker x25519 public key is not an X25519 key: %w", err)
-	}
-	secret, err := probe.ECDH(key)
-	clear(secret)
-	if err != nil {
-		return fmt.Errorf("worker x25519 public key is a low-order point that no handshake can use: %w", err)
 	}
 	return nil
 }
@@ -431,22 +400,19 @@ func (cs *CipherState) NeedsRekey() bool {
 //
 // The derivation applies the handshake's two HKDF stages to the transport key:
 //
-//	ck1 = HKDF(k, dhSecret)      // fresh X25519 ECDH(e_i, e_r)
-//	ck2 = HKDF(ck1, pqSecret)    // static || ephemeral ML-KEM secret (nil in classic mode)
+//	ck1 = HKDF(k, dhSecret)      // fresh P-521 ECDH(e_i, e_r)
+//	ck2 = HKDF(ck1, pqSecret)    // static || ephemeral ML-KEM secret
 //	k'  = ck2[0:32]
 //
 // Keyed off this CipherState's own k, so the two transport directions stay
 // distinct (Send and Receive start from different keys and produce different
-// k'). dhSecret must be the raw X25519 shared secret. On a post-quantum channel,
-// pqSecret is the 64-byte concatenation of the static and ephemeral ML-KEM
-// secrets; it is nil on a classic channel. Both inputs are zeroed here.
+// k'). The inputs are the raw P-521 shared x-coordinate and the concatenated
+// static and ephemeral ML-KEM secrets. This function clears both inputs.
 //
-// Forward secrecy: because k' mixes fresh DH + ML-KEM entropy, compromise of
-// the current epoch key does NOT let an attacker derive the next. The Hub still
-// never learns keys (E2EE relay); the rekey frames carrying the ephemeral
-// pubkeys / ML-KEM ciphertext ride inside the existing AEAD-encrypted channel,
-// so they are authenticated by the current cipher and need no SLH-DSA
-// signature. See issue #321.
+// Fresh entropy prevents passive observation of the rekey and disclosure of
+// the current traffic key from sufficing to derive the next key. The old
+// traffic key authenticates rekey frames, so active compromise of that key
+// also compromises that authentication.
 func (cs *CipherState) rekeyWithSecret(dhSecret, pqSecret []byte, retainPrev bool) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
@@ -456,8 +422,6 @@ func (cs *CipherState) rekeyWithSecret(dhSecret, pqSecret []byte, retainPrev boo
 		return
 	}
 
-	// Both modes run the same two-stage ratchet. The second stage takes an
-	// empty input on classic channels.
 	chainingKey, unused := noiseHKDF(cs.k[:], dhSecret)
 	zeroBytes(unused[:])
 	newKey, unused := noiseHKDF(chainingKey[:], pqSecret)
@@ -563,106 +527,92 @@ func (s *Session) Zero() {
 
 // HandshakeState holds intermediate state between handshake messages.
 type HandshakeState struct {
-	ss          *symmetricState
-	x25519Seed  []byte
-	mlkemSeed   []byte
-	slhdsaPub   []byte
-	postQuantum bool
+	ss         *symmetricState
+	p521Scalar []byte
+	mlkemSeed  []byte
+	slhdsaPub  []byte
+	mode       leapmuxv1.EncryptionMode
 }
 
-// GenerateEphemeralX25519Seed generates a fresh X25519 ephemeral private key as
-// the raw 32-byte seed the CALLER owns and can actually zero. Handshakes and
-// in-band rekeys hold this seed because crypto/ecdh's *PrivateKey keeps an
-// internal copy of the scalar that the API gives no way to
-// wipe — Zero(priv.Bytes()) only zeroes a throwaway copy, leaving the real
-// scalar on the heap until GC. Holding the seed directly makes "wipe the
-// ephemeral once both directions have rotated" genuinely true instead of
-// aspirational, which matters: the fresh-DH entropy is the forward-secrecy
-// guarantee of #321. Pair with X25519PublicFromSeed to derive the wire DhPub.
-// The caller must zero the returned seed when done.
-func GenerateEphemeralX25519Seed() ([]byte, error) {
-	_, seed, err := generateEphemeralX25519Key()
-	return seed, err
+// GenerateEphemeralP521Key returns a key backed by the system CSPRNG.
+// The caller can clear a copy from Bytes. crypto/ecdh owns the opaque key's
+// internal scalar. Discard the key as soon as the public point and DH results
+// have been derived.
+func GenerateEphemeralP521Key() (*ecdh.PrivateKey, error) {
+	return ecdh.P521().GenerateKey(rand.Reader)
 }
 
-func generateEphemeralX25519Key() (*ecdh.PrivateKey, []byte, error) {
-	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, nil, err
+// ParseP521PrivateKey decodes a fixed-width, nonzero P-521 scalar below the
+// group order. The caller retains ownership of the input bytes.
+func ParseP521PrivateKey(scalar []byte) (*ecdh.PrivateKey, error) {
+	if len(scalar) != contracts.P521PrivateKeySize {
+		return nil, fmt.Errorf("P-521 private key is %d bytes, want %d", len(scalar), contracts.P521PrivateKeySize)
 	}
-	return priv, priv.Bytes(), nil
+	key, err := ecdh.P521().NewPrivateKey(scalar)
+	if err != nil {
+		return nil, fmt.Errorf("invalid P-521 private key: %w", err)
+	}
+	return key, nil
 }
 
-// X25519PublicFromSeed reconstructs the public point from a raw 32-byte seed
-// transiently, returning just the encoded public key. The reconstructed
-// *ecdh.PrivateKey is discarded on return; the caller still owns (and must
-// zero) the seed. Used by the rekey path to fill the RekeyRequest/RekeyAck
-// dh_pub field from a seed held as a caller-owned slice.
-func X25519PublicFromSeed(seed []byte) ([]byte, error) {
-	priv, err := ecdh.X25519().NewPrivateKey(seed)
-	if err != nil {
-		return nil, fmt.Errorf("noise: invalid X25519 seed: %w", err)
+// ParseP521PublicKey validates an uncompressed SEC 1 P-521 point.
+func ParseP521PublicKey(encoded []byte) (*ecdh.PublicKey, error) {
+	if len(encoded) != dhLen {
+		return nil, fmt.Errorf("P-521 public key is %d bytes, want %d", len(encoded), dhLen)
 	}
-	return priv.PublicKey().Bytes(), nil
+	if encoded[0] != 4 {
+		return nil, errors.New("P-521 public key must start with the uncompressed SEC 1 prefix")
+	}
+	key, err := ecdh.P521().NewPublicKey(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("invalid P-521 public key: %w", err)
+	}
+	return key, nil
 }
 
-// DH performs an X25519 scalar multiplication between a local private key (raw
-// 32-byte seed) and a remote public key (raw 32-byte point), returning the
-// shared secret. It reconstructs the crypto/ecdh key objects from raw bytes,
-// the same shape every handshake and rekey site uses, so there is one place to
-// get the error handling and key parsing right. The caller must zero the
-// returned secret when done.
-func DH(localPriv, remotePub []byte) ([]byte, error) {
-	priv, err := ecdh.X25519().NewPrivateKey(localPriv)
+// P521PublicFromScalar reconstructs the public point from a fixed-width scalar.
+func P521PublicFromScalar(scalar []byte) ([]byte, error) {
+	key, err := ParseP521PrivateKey(scalar)
 	if err != nil {
-		return nil, fmt.Errorf("noise: invalid X25519 private key: %w", err)
+		return nil, err
 	}
-	return dhWithPrivateKey(priv, remotePub)
+	return key.PublicKey().Bytes(), nil
 }
 
-func dhWithPrivateKey(priv *ecdh.PrivateKey, remotePub []byte) ([]byte, error) {
-	pub, err := ecdh.X25519().NewPublicKey(remotePub)
+// DH returns the raw shared x-coordinate. The caller clears it after use.
+func DH(localScalar, remotePoint []byte) ([]byte, error) {
+	remote, err := ParseP521PublicKey(remotePoint)
 	if err != nil {
-		return nil, fmt.Errorf("noise: invalid X25519 public key: %w", err)
+		return nil, err
 	}
-	secret, err := priv.ECDH(pub)
+	local, err := ParseP521PrivateKey(localScalar)
 	if err != nil {
-		return nil, fmt.Errorf("noise: X25519 DH failed: %w", err)
+		return nil, err
 	}
-	return secret, nil
+	return local.ECDH(remote)
 }
 
-// RekeyMaterial is the fresh key-agreement output an in-band rekey carries
-// between the two peers. It is the bridge between the rekey wire fields and
-// CipherState.rekeyWithSecret.
+// RekeyMaterial holds the validated fresh P-521 keys and both concatenated
+// ML-KEM secrets for one rekey.
 type RekeyMaterial struct {
-	// LocalEphemeralPriv is this side's fresh X25519 ephemeral private key.
-	// Held only until both directions have rotated, then zeroed.
-	LocalEphemeralPriv []byte
-	// PeerEphemeralPub is the peer's fresh X25519 ephemeral public key.
-	PeerEphemeralPub []byte
-	// PQSharedSecret concatenates the static and ephemeral ML-KEM secrets on a
-	// post-quantum channel. It is nil on a classic channel.
-	PQSharedSecret []byte
+	LocalEphemeralPriv *ecdh.PrivateKey
+	PeerEphemeralPub   *ecdh.PublicKey
+	PQSharedSecret     []byte
 }
 
-// DeriveRekeySecrets computes the (dhSecret, pqSecret) pair both peers feed into
-// CipherState.rekeyWithSecret. dhSecret is the X25519 ECDH of the two fresh
-// ephemerals. pqSecret is the 64-byte static || ephemeral ML-KEM secret on a
-// post-quantum channel, or nil on a classic channel. Both inputs come from the
-// same RekeyMaterial on each side, so the two directions mix identical entropy —
-// direction-distinctness comes from each CipherState's own starting key. The
-// caller must zero the returned secrets once both directions have rotated.
+// DeriveRekeySecrets returns the raw P-521 x-coordinate and the 64-byte hybrid
+// ML-KEM input. The caller clears both after rotating both directions.
 func DeriveRekeySecrets(m RekeyMaterial) (dhSecret, pqSecret []byte, err error) {
-	if len(m.LocalEphemeralPriv) != dhLen {
-		return nil, nil, fmt.Errorf("noise: rekey ephemeral private key wrong size: got %d, want %d", len(m.LocalEphemeralPriv), dhLen)
+	if m.LocalEphemeralPriv == nil || m.PeerEphemeralPub == nil ||
+		m.LocalEphemeralPriv.Curve() != ecdh.P521() || m.PeerEphemeralPub.Curve() != ecdh.P521() {
+		return nil, nil, errors.New("noise: rekey requires validated P-521 keys")
 	}
-	if len(m.PeerEphemeralPub) != dhLen {
-		return nil, nil, fmt.Errorf("noise: rekey peer ephemeral public key wrong size: got %d, want %d", len(m.PeerEphemeralPub), dhLen)
+	if len(m.PQSharedSecret) != 2*keyLen {
+		return nil, nil, errors.New("noise: rekey requires both ML-KEM secrets")
 	}
-	dhSecret, err = DH(m.LocalEphemeralPriv, m.PeerEphemeralPub)
+	dhSecret, err = m.LocalEphemeralPriv.ECDH(m.PeerEphemeralPub)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("noise: rekey P-521 agreement: %w", err)
 	}
 	return dhSecret, m.PQSharedSecret, nil
 }
@@ -676,16 +626,12 @@ type RekeyPQOffer struct {
 }
 
 // OfferRekeyPQ creates the static encapsulation and ephemeral key of a
-// post-quantum rekey. An empty Worker key returns an empty offer for a classic
-// channel.
+// post-quantum rekey.
 func OfferRekeyPQ(workerMlkemPub []byte) (*RekeyPQOffer, error) {
 	return offerRekeyPQ(systemEntropy, workerMlkemPub)
 }
 
 func offerRekeyPQ(rnd entropy, workerMlkemPub []byte) (*RekeyPQOffer, error) {
-	if len(workerMlkemPub) == 0 {
-		return &RekeyPQOffer{}, nil
-	}
 	workerKey, err := mlkem.NewEncapsulationKey1024(workerMlkemPub)
 	if err != nil {
 		return nil, fmt.Errorf("noise: parse worker ML-KEM encapsulation key: %w", err)
@@ -710,11 +656,8 @@ func offerRekeyPQ(rnd entropy, workerMlkemPub []byte) (*RekeyPQOffer, error) {
 // zeroes the offer on every exit. The caller zeroes the returned secret.
 func (o *RekeyPQOffer) Accept(ephemeralCiphertext []byte) (pqSecret []byte, err error) {
 	defer o.Zero()
-	if o == nil || (len(o.staticSharedSecret) == 0 && len(o.ephemeralSeed) == 0) {
-		if len(ephemeralCiphertext) != 0 {
-			return nil, fmt.Errorf("noise: classic rekey Ack carries an ML-KEM ciphertext")
-		}
-		return nil, nil
+	if o == nil {
+		return nil, errors.New("noise: missing rekey offer")
 	}
 	if len(o.staticSharedSecret) != keyLen {
 		return nil, fmt.Errorf("noise: rekey offer has no valid static ML-KEM secret")
@@ -750,7 +693,7 @@ func (o *RekeyPQOffer) Zero() {
 }
 
 // AnswerRekeyPQ decapsulates the static secret and encapsulates to the
-// initiator's ephemeral key. A nil decapsulation key means a classic channel.
+// initiator's ephemeral key.
 func AnswerRekeyPQ(dk *mlkem.DecapsulationKey1024, staticCiphertext, ephemeralPublicKey []byte) (pqSecret, ephemeralCiphertext []byte, err error) {
 	return answerRekeyPQ(systemEntropy, dk, staticCiphertext, ephemeralPublicKey)
 }
@@ -771,13 +714,10 @@ type RekeyPQRequest struct {
 }
 
 // ParseRekeyPQRequest validates the request's shape before the caller applies
-// rekey rate policy. A nil Worker key requires empty ML-KEM fields.
+// rekey rate policy.
 func ParseRekeyPQRequest(dk *mlkem.DecapsulationKey1024, staticCiphertext, ephemeralPublicKey []byte) (RekeyPQRequest, error) {
 	if dk == nil {
-		if len(staticCiphertext) != 0 || len(ephemeralPublicKey) != 0 {
-			return RekeyPQRequest{}, errors.New("noise: classic rekey request carries ML-KEM material")
-		}
-		return RekeyPQRequest{}, nil
+		return RekeyPQRequest{}, errors.New("noise: rekey requires a Worker ML-KEM key")
 	}
 	if len(staticCiphertext) != contracts.MlkemCiphertextSize {
 		return RekeyPQRequest{}, fmt.Errorf("noise: rekey static ML-KEM ciphertext is %d bytes, want %d", len(staticCiphertext), contracts.MlkemCiphertextSize)
@@ -798,8 +738,8 @@ func (r RekeyPQRequest) Answer() (pqSecret, ephemeralCiphertext []byte, err erro
 }
 
 func (r RekeyPQRequest) answer(rnd entropy) (pqSecret, ephemeralCiphertext []byte, err error) {
-	if r.workerKey == nil {
-		return nil, nil, nil
+	if r.workerKey == nil || r.ephemeralKey == nil {
+		return nil, nil, errors.New("noise: rekey request has no validated ML-KEM keys")
 	}
 	staticSharedSecret, err := r.workerKey.Decapsulate(r.staticCiphertext)
 	if err != nil {
@@ -817,14 +757,14 @@ func (r RekeyPQRequest) answer(rnd entropy) (pqSecret, ephemeralCiphertext []byt
 // ---- Channel Handshake ----
 
 type entropy struct {
-	x25519Key   func() (*ecdh.PrivateKey, []byte, error)
+	p521Key     func() (*ecdh.PrivateKey, error)
 	mlkemKey    func() (*mlkem.DecapsulationKey1024, []byte, error)
 	encapsulate func(ek *mlkem.EncapsulationKey1024) (sharedKey, ciphertext []byte)
 	signRandom  io.Reader
 }
 
 var systemEntropy = entropy{
-	x25519Key: generateEphemeralX25519Key,
+	p521Key: GenerateEphemeralP521Key,
 	mlkemKey: func() (*mlkem.DecapsulationKey1024, []byte, error) {
 		key, err := mlkem.GenerateKey1024()
 		if err != nil {
@@ -838,15 +778,49 @@ var systemEntropy = entropy{
 	signRandom: rand.Reader,
 }
 
-func handshakePrologue(workerID string) ([]byte, error) {
-	if workerID == "" {
-		return nil, fmt.Errorf("noise: Worker id is required for the channel handshake")
+// ProtocolNameForMode returns the suite label of a supported wire mode.
+func ProtocolNameForMode(mode leapmuxv1.EncryptionMode) (string, error) {
+	switch mode {
+	case leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM:
+		return contracts.NoisePostQuantumProtocolName, nil
+	default:
+		return "", fmt.Errorf("noise: unsupported encryption mode %d", mode)
 	}
-	return []byte(contracts.NoiseHandshakeContextLabel + "\x00" + workerID), nil
 }
 
-func mixStaticKeys(ss *symmetricState, x25519Pub, mlkemPub, slhdsaPub []byte) {
-	ss.mixHash(x25519Pub)
+func modePrefix(mode leapmuxv1.EncryptionMode) []byte {
+	return binary.BigEndian.AppendUint32(nil, uint32(mode))
+}
+
+func checkHandshakeMode(message []byte, expected leapmuxv1.EncryptionMode) error {
+	if len(message) < modeLen {
+		return errors.New("noise: missing handshake encryption mode")
+	}
+	value := binary.BigEndian.Uint32(message[:modeLen])
+	if value > uint32(1<<31-1) {
+		return fmt.Errorf("noise: invalid handshake encryption mode %d", value)
+	}
+	mode := leapmuxv1.EncryptionMode(value)
+	if _, err := ProtocolNameForMode(mode); err != nil {
+		return err
+	}
+	if mode != expected {
+		return fmt.Errorf("noise: handshake encryption mode %d does not match %d", mode, expected)
+	}
+	return nil
+}
+
+func handshakePrologue(workerID string, mode leapmuxv1.EncryptionMode) ([]byte, error) {
+	if workerID == "" {
+		return nil, errors.New("noise: Worker id is required for the channel handshake")
+	}
+	prologue := []byte(contracts.NoiseHandshakeContextLabel + "\x00")
+	prologue = append(prologue, modePrefix(mode)...)
+	return append(prologue, workerID...), nil
+}
+
+func mixStaticKeys(ss *symmetricState, p521Pub, mlkemPub, slhdsaPub []byte) {
+	ss.mixHash(p521Pub)
 	ss.mixHash(mlkemPub)
 	ss.mixHash(slhdsaPub)
 }
@@ -855,41 +829,30 @@ func handshakeSignatureInput(handshakeHash []byte) []byte {
 	return append([]byte(contracts.NoiseHandshakeSignatureLabel+"\x00"), handshakeHash...)
 }
 
-// ResponderHandshake performs the post-quantum responder handshake.
-func ResponderHandshake(compositeKey *CompositeKeypair, workerID string, message1 []byte) (response []byte, session *Session, err error) {
-	return responderHandshake(systemEntropy, compositeKey, workerID, message1)
+// ResponderHandshake completes the exchange in the Worker's configured mode.
+func ResponderHandshake(compositeKey *CompositeKeypair, workerID string, mode leapmuxv1.EncryptionMode, message1 []byte) (response []byte, session *Session, err error) {
+	return responderHandshake(systemEntropy, compositeKey, workerID, mode, message1)
 }
 
-func responderHandshake(rnd entropy, compositeKey *CompositeKeypair, workerID string, message1 []byte) (response []byte, session *Session, err error) {
-	return runResponderHandshake(rnd, true, compositeKey, workerID, message1)
-}
-
-// ClassicalResponderHandshake performs the classic responder handshake, which
-// authenticates the Worker's static ML-KEM key without an SLH-DSA signature or
-// an ephemeral ML-KEM exchange.
-func ClassicalResponderHandshake(compositeKey *CompositeKeypair, workerID string, message1 []byte) (response []byte, session *Session, err error) {
-	return classicalResponderHandshake(systemEntropy, compositeKey, workerID, message1)
-}
-
-func classicalResponderHandshake(rnd entropy, compositeKey *CompositeKeypair, workerID string, message1 []byte) (response []byte, session *Session, err error) {
-	return runResponderHandshake(rnd, false, compositeKey, workerID, message1)
-}
-
-func runResponderHandshake(rnd entropy, postQuantum bool, compositeKey *CompositeKeypair, workerID string, message1 []byte) (response []byte, session *Session, err error) {
-	expectedLen := classicMessage1Size
-	responseLen := classicMessage2Size
-	protocolName := contracts.NoiseClassicProtocolName
-	if postQuantum {
-		expectedLen = postQuantumMessage1Size
-		responseLen = postQuantumMessage2Size
-		protocolName = contracts.NoisePostQuantumProtocolName
-	}
-	if len(message1) != expectedLen {
-		return nil, nil, fmt.Errorf("noise: message1 wrong size: got %d, want %d", len(message1), expectedLen)
-	}
-	prologue, err := handshakePrologue(workerID)
+func responderHandshake(rnd entropy, compositeKey *CompositeKeypair, workerID string, mode leapmuxv1.EncryptionMode, message1 []byte) (response []byte, session *Session, err error) {
+	protocolName, err := ProtocolNameForMode(mode)
 	if err != nil {
 		return nil, nil, err
+	}
+	if err := checkHandshakeMode(message1, mode); err != nil {
+		return nil, nil, err
+	}
+	if len(message1) != postQuantumMessage1Size {
+		return nil, nil, fmt.Errorf("noise: message1 wrong size: got %d, want %d", len(message1), postQuantumMessage1Size)
+	}
+	prologue, err := handshakePrologue(workerID, mode)
+	if err != nil {
+		return nil, nil, err
+	}
+	initiatorEphemeral := message1[modeLen : modeLen+dhLen]
+	initiatorKey, err := ParseP521PublicKey(initiatorEphemeral)
+	if err != nil {
+		return nil, nil, fmt.Errorf("noise: parse message1 ephemeral: %w", err)
 	}
 	slhdsaPub, err := compositeKey.SlhdsaPublicKeyBytes()
 	if err != nil {
@@ -898,28 +861,26 @@ func runResponderHandshake(rnd entropy, postQuantum bool, compositeKey *Composit
 	ss := newSymmetricState(protocolName)
 	defer ss.clear()
 	ss.mixHash(prologue)
-	mixStaticKeys(ss, compositeKey.X25519Public, compositeKey.MlkemPublicKeyBytes(), slhdsaPub)
+	mixStaticKeys(ss, compositeKey.P521PublicKeyBytes(), compositeKey.MlkemPublicKeyBytes(), slhdsaPub)
 
-	offset := 0
-	initiatorEphemeral := message1[offset : offset+dhLen]
-	offset += dhLen
+	offset := modeLen + dhLen
 	ss.mixHash(initiatorEphemeral)
-	dhES, err := DH(compositeKey.X25519Private, initiatorEphemeral)
+	if compositeKey.p521PrivateKey == nil {
+		return nil, nil, errors.New("noise: responder has no P-521 private key")
+	}
+	dhES, err := compositeKey.p521PrivateKey.ECDH(initiatorKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("noise: es DH(responder static, initiator ephemeral): %w", err)
 	}
 	ss.mixKey(dhES)
 	zeroBytes(dhES)
 
-	var ephemeralKeyBytes []byte
-	if postQuantum {
-		encryptedKeyLen := contracts.MlkemPublicKeySize + chacha20poly1305.Overhead
-		ephemeralKeyBytes, err = ss.decryptAndHash(message1[offset : offset+encryptedKeyLen])
-		if err != nil {
-			return nil, nil, fmt.Errorf("noise: decrypt message1 ephemeral ML-KEM key: %w", err)
-		}
-		offset += encryptedKeyLen
+	encryptedKeyLen := contracts.MlkemPublicKeySize + chacha20poly1305.Overhead
+	ephemeralKeyBytes, err := ss.decryptAndHash(message1[offset : offset+encryptedKeyLen])
+	if err != nil {
+		return nil, nil, fmt.Errorf("noise: decrypt message1 ephemeral ML-KEM key: %w", err)
 	}
+	offset += encryptedKeyLen
 
 	encryptedStaticLen := contracts.MlkemCiphertextSize + chacha20poly1305.Overhead
 	staticCiphertext, err := ss.decryptAndHash(message1[offset : offset+encryptedStaticLen])
@@ -936,93 +897,77 @@ func runResponderHandshake(rnd entropy, postQuantum bool, compositeKey *Composit
 	if _, err := ss.decryptAndHash(message1[offset:]); err != nil {
 		return nil, nil, fmt.Errorf("noise: decrypt message1 payload: %w", err)
 	}
-	var ephemeralMlkemKey *mlkem.EncapsulationKey1024
-	if postQuantum {
-		ephemeralMlkemKey, err = mlkem.NewEncapsulationKey1024(ephemeralKeyBytes)
-		if err != nil {
-			return nil, nil, fmt.Errorf("noise: parse message1 ephemeral ML-KEM key: %w", err)
-		}
+	ephemeralMlkemKey, err := mlkem.NewEncapsulationKey1024(ephemeralKeyBytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("noise: parse message1 ephemeral ML-KEM key: %w", err)
 	}
 
-	responderKey, responderSeed, err := rnd.x25519Key()
-	zeroBytes(responderSeed)
+	responderKey, err := rnd.p521Key()
 	if err != nil {
 		return nil, nil, fmt.Errorf("noise: generate responder ephemeral: %w", err)
 	}
 	responderEphemeral := responderKey.PublicKey().Bytes()
 	ss.mixHash(responderEphemeral)
-	dhEE, err := dhWithPrivateKey(responderKey, initiatorEphemeral)
+	dhEE, err := responderKey.ECDH(initiatorKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("noise: ee DH(responder ephemeral, initiator ephemeral): %w", err)
 	}
 	ss.mixKey(dhEE)
 	zeroBytes(dhEE)
 
-	message2 := append(make([]byte, 0, responseLen), responderEphemeral...)
-	if postQuantum {
-		ephemeralSharedSecret, ephemeralCiphertext := rnd.encapsulate(ephemeralMlkemKey)
-		encryptedCiphertext, err := ss.encryptAndHash(ephemeralCiphertext)
-		if err != nil {
-			zeroBytes(ephemeralSharedSecret)
-			return nil, nil, fmt.Errorf("noise: encrypt message2 ephemeral ML-KEM ciphertext: %w", err)
-		}
-		ss.mixKey(ephemeralSharedSecret)
+	message2 := binary.BigEndian.AppendUint32(make([]byte, 0, postQuantumMessage2Size), uint32(mode))
+	message2 = append(message2, responderEphemeral...)
+	ephemeralSharedSecret, ephemeralCiphertext := rnd.encapsulate(ephemeralMlkemKey)
+	encryptedCiphertext, err := ss.encryptAndHash(ephemeralCiphertext)
+	if err != nil {
 		zeroBytes(ephemeralSharedSecret)
-		message2 = append(message2, encryptedCiphertext...)
+		return nil, nil, fmt.Errorf("noise: encrypt message2 ephemeral ML-KEM ciphertext: %w", err)
 	}
+	ss.mixKey(ephemeralSharedSecret)
+	zeroBytes(ephemeralSharedSecret)
+	message2 = append(message2, encryptedCiphertext...)
 	encryptedPayload, err := ss.encryptAndHash(nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("noise: encrypt message2 payload: %w", err)
 	}
 	message2 = append(message2, encryptedPayload...)
-	if postQuantum {
-		signature, err := compositeKey.SlhdsaPrivateKey.Sign(rnd.signRandom, handshakeSignatureInput(ss.h[:]), nil)
-		if err != nil {
-			return nil, nil, fmt.Errorf("noise: SLH-DSA sign: %w", err)
-		}
-		message2 = append(message2, signature...)
+	signature, err := compositeKey.SlhdsaPrivateKey.Sign(rnd.signRandom, handshakeSignatureInput(ss.h[:]), nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("noise: SLH-DSA sign: %w", err)
 	}
+	message2 = append(message2, signature...)
 	send, receive := ss.split()
 	return message2, &Session{Send: send, Receive: receive}, nil
 }
 
-// InitiatorHandshake1 creates the first post-quantum handshake message.
-func InitiatorHandshake1(workerID string, remoteX25519Pub, remoteMlkemPub, remoteSlhdsaPub []byte) (*HandshakeState, []byte, error) {
-	return initiatorHandshake1(systemEntropy, workerID, remoteX25519Pub, remoteMlkemPub, remoteSlhdsaPub)
+// InitiatorHandshake1 creates the first message in the selected mode.
+func InitiatorHandshake1(workerID string, mode leapmuxv1.EncryptionMode, remoteP521Pub, remoteMlkemPub, remoteSlhdsaPub []byte) (*HandshakeState, []byte, error) {
+	return initiatorHandshake1(systemEntropy, workerID, mode, remoteP521Pub, remoteMlkemPub, remoteSlhdsaPub)
 }
 
-func initiatorHandshake1(rnd entropy, workerID string, remoteX25519Pub, remoteMlkemPub, remoteSlhdsaPub []byte) (*HandshakeState, []byte, error) {
-	return runInitiatorHandshake1(rnd, true, workerID, remoteX25519Pub, remoteMlkemPub, remoteSlhdsaPub)
-}
-
-// ClassicalInitiatorHandshake1 creates the first classic handshake message.
-func ClassicalInitiatorHandshake1(workerID string, remoteX25519Pub, remoteMlkemPub, remoteSlhdsaPub []byte) (*HandshakeState, []byte, error) {
-	return classicalInitiatorHandshake1(systemEntropy, workerID, remoteX25519Pub, remoteMlkemPub, remoteSlhdsaPub)
-}
-
-func classicalInitiatorHandshake1(rnd entropy, workerID string, remoteX25519Pub, remoteMlkemPub, remoteSlhdsaPub []byte) (*HandshakeState, []byte, error) {
-	return runInitiatorHandshake1(rnd, false, workerID, remoteX25519Pub, remoteMlkemPub, remoteSlhdsaPub)
-}
-
-func runInitiatorHandshake1(rnd entropy, postQuantum bool, workerID string, remoteX25519Pub, remoteMlkemPub, remoteSlhdsaPub []byte) (state *HandshakeState, message1 []byte, err error) {
-	prologue, err := handshakePrologue(workerID)
+func initiatorHandshake1(rnd entropy, workerID string, mode leapmuxv1.EncryptionMode, remoteP521Pub, remoteMlkemPub, remoteSlhdsaPub []byte) (state *HandshakeState, message1 []byte, err error) {
+	protocolName, err := ProtocolNameForMode(mode)
 	if err != nil {
 		return nil, nil, err
 	}
-	messageLen := classicMessage1Size
-	protocolName := contracts.NoiseClassicProtocolName
-	if postQuantum {
-		messageLen = postQuantumMessage1Size
-		protocolName = contracts.NoisePostQuantumProtocolName
+	prologue, err := handshakePrologue(workerID, mode)
+	if err != nil {
+		return nil, nil, err
+	}
+	workerKey, err := ParseP521PublicKey(remoteP521Pub)
+	if err != nil {
+		return nil, nil, fmt.Errorf("noise: parse Worker P-521 key: %w", err)
+	}
+	workerMlkemKey, err := mlkem.NewEncapsulationKey1024(remoteMlkemPub)
+	if err != nil {
+		return nil, nil, fmt.Errorf("noise: parse Worker ML-KEM encapsulation key: %w", err)
 	}
 	state = &HandshakeState{
-		ss:          newSymmetricState(protocolName),
-		postQuantum: postQuantum,
+		ss:        newSymmetricState(protocolName),
+		mode:      mode,
+		slhdsaPub: append([]byte(nil), remoteSlhdsaPub...),
 	}
 	stateToClear := state
-	if postQuantum {
-		state.slhdsaPub = append([]byte(nil), remoteSlhdsaPub...)
-	}
 	defer func() {
 		if err != nil {
 			stateToClear.Clear()
@@ -1031,40 +976,35 @@ func runInitiatorHandshake1(rnd entropy, postQuantum bool, workerID string, remo
 		}
 	}()
 	state.ss.mixHash(prologue)
-	mixStaticKeys(state.ss, remoteX25519Pub, remoteMlkemPub, remoteSlhdsaPub)
+	mixStaticKeys(state.ss, remoteP521Pub, remoteMlkemPub, remoteSlhdsaPub)
 
-	var initiatorKey *ecdh.PrivateKey
-	initiatorKey, state.x25519Seed, err = rnd.x25519Key()
+	initiatorKey, err := rnd.p521Key()
 	if err != nil {
 		return nil, nil, fmt.Errorf("noise: generate initiator ephemeral: %w", err)
 	}
+	state.p521Scalar = initiatorKey.Bytes()
 	initiatorEphemeral := initiatorKey.PublicKey().Bytes()
 	state.ss.mixHash(initiatorEphemeral)
-	dhES, err := dhWithPrivateKey(initiatorKey, remoteX25519Pub)
+	dhES, err := initiatorKey.ECDH(workerKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("noise: es DH(initiator ephemeral, responder static): %w", err)
 	}
 	state.ss.mixKey(dhES)
 	zeroBytes(dhES)
 
-	message1 = append(make([]byte, 0, messageLen), initiatorEphemeral...)
-	if postQuantum {
-		var ephemeralKey *mlkem.DecapsulationKey1024
-		ephemeralKey, state.mlkemSeed, err = rnd.mlkemKey()
-		if err != nil {
-			return nil, nil, fmt.Errorf("noise: generate initiator ephemeral ML-KEM key: %w", err)
-		}
-		encryptedKey, err := state.ss.encryptAndHash(ephemeralKey.EncapsulationKey().Bytes())
-		if err != nil {
-			return nil, nil, fmt.Errorf("noise: encrypt message1 ephemeral ML-KEM key: %w", err)
-		}
-		message1 = append(message1, encryptedKey...)
-	}
-
-	workerMlkemKey, err := mlkem.NewEncapsulationKey1024(remoteMlkemPub)
+	message1 = binary.BigEndian.AppendUint32(make([]byte, 0, postQuantumMessage1Size), uint32(mode))
+	message1 = append(message1, initiatorEphemeral...)
+	var ephemeralKey *mlkem.DecapsulationKey1024
+	ephemeralKey, state.mlkemSeed, err = rnd.mlkemKey()
 	if err != nil {
-		return nil, nil, fmt.Errorf("noise: parse Worker ML-KEM encapsulation key: %w", err)
+		return nil, nil, fmt.Errorf("noise: generate initiator ephemeral ML-KEM key: %w", err)
 	}
+	encryptedKey, err := state.ss.encryptAndHash(ephemeralKey.EncapsulationKey().Bytes())
+	if err != nil {
+		return nil, nil, fmt.Errorf("noise: encrypt message1 ephemeral ML-KEM key: %w", err)
+	}
+	message1 = append(message1, encryptedKey...)
+
 	staticSharedSecret, staticCiphertext := rnd.encapsulate(workerMlkemKey)
 	encryptedCiphertext, err := state.ss.encryptAndHash(staticCiphertext)
 	if err != nil {
@@ -1092,56 +1032,51 @@ func (hs *HandshakeState) Finish(message2 []byte) (*Session, error) {
 	if hs.ss == nil {
 		return nil, fmt.Errorf("noise: handshake state is already cleared")
 	}
-	expectedLen := classicMessage2Size
-	if hs.postQuantum {
-		expectedLen = postQuantumMessage2Size
+	if err := checkHandshakeMode(message2, hs.mode); err != nil {
+		return nil, err
 	}
-	if len(message2) != expectedLen {
-		return nil, fmt.Errorf("noise: message2 wrong size: got %d, want %d", len(message2), expectedLen)
+	if len(message2) != postQuantumMessage2Size {
+		return nil, fmt.Errorf("noise: message2 wrong size: got %d, want %d", len(message2), postQuantumMessage2Size)
 	}
 
-	offset := 0
+	offset := modeLen
 	responderEphemeral := message2[offset : offset+dhLen]
 	offset += dhLen
 	hs.ss.mixHash(responderEphemeral)
-	dhEE, err := DH(hs.x25519Seed, responderEphemeral)
+	dhEE, err := DH(hs.p521Scalar, responderEphemeral)
 	if err != nil {
 		return nil, fmt.Errorf("noise: ee DH(initiator ephemeral, responder ephemeral): %w", err)
 	}
 	hs.ss.mixKey(dhEE)
 	zeroBytes(dhEE)
-	if hs.postQuantum {
-		encryptedCiphertextLen := contracts.MlkemCiphertextSize + chacha20poly1305.Overhead
-		ephemeralCiphertext, err := hs.ss.decryptAndHash(message2[offset : offset+encryptedCiphertextLen])
-		if err != nil {
-			return nil, fmt.Errorf("noise: decrypt message2 ephemeral ML-KEM ciphertext: %w", err)
-		}
-		offset += encryptedCiphertextLen
-		ephemeralKey, err := mlkem.NewDecapsulationKey1024(hs.mlkemSeed)
-		if err != nil {
-			return nil, fmt.Errorf("noise: restore initiator ephemeral ML-KEM key: %w", err)
-		}
-		ephemeralSharedSecret, err := ephemeralKey.Decapsulate(ephemeralCiphertext)
-		if err != nil {
-			return nil, fmt.Errorf("noise: decapsulate message2 ephemeral ML-KEM secret: %w", err)
-		}
-		hs.ss.mixKey(ephemeralSharedSecret)
-		zeroBytes(ephemeralSharedSecret)
+	encryptedCiphertextLen := contracts.MlkemCiphertextSize + chacha20poly1305.Overhead
+	ephemeralCiphertext, err := hs.ss.decryptAndHash(message2[offset : offset+encryptedCiphertextLen])
+	if err != nil {
+		return nil, fmt.Errorf("noise: decrypt message2 ephemeral ML-KEM ciphertext: %w", err)
 	}
+	offset += encryptedCiphertextLen
+	ephemeralKey, err := mlkem.NewDecapsulationKey1024(hs.mlkemSeed)
+	if err != nil {
+		return nil, fmt.Errorf("noise: restore initiator ephemeral ML-KEM key: %w", err)
+	}
+	ephemeralSharedSecret, err := ephemeralKey.Decapsulate(ephemeralCiphertext)
+	if err != nil {
+		return nil, fmt.Errorf("noise: decapsulate message2 ephemeral ML-KEM secret: %w", err)
+	}
+	hs.ss.mixKey(ephemeralSharedSecret)
+	zeroBytes(ephemeralSharedSecret)
 	encryptedPayloadLen := chacha20poly1305.Overhead
 	if _, err := hs.ss.decryptAndHash(message2[offset : offset+encryptedPayloadLen]); err != nil {
 		return nil, fmt.Errorf("noise: decrypt message2 payload: %w", err)
 	}
 	offset += encryptedPayloadLen
-	if hs.postQuantum {
-		slhdsaPub := slhdsa.PublicKey{ID: slhdsa.SHAKE_256f}
-		if err := slhdsaPub.UnmarshalBinary(hs.slhdsaPub); err != nil {
-			return nil, fmt.Errorf("noise: parse SLH-DSA public key: %w", err)
-		}
-		signature := message2[offset:]
-		if !slhdsa.Verify(&slhdsaPub, slhdsa.NewMessage(handshakeSignatureInput(hs.ss.h[:])), signature, nil) {
-			return nil, fmt.Errorf("noise: SLH-DSA signature verification failed")
-		}
+	slhdsaPub := slhdsa.PublicKey{ID: slhdsa.SHAKE_256f}
+	if err := slhdsaPub.UnmarshalBinary(hs.slhdsaPub); err != nil {
+		return nil, fmt.Errorf("noise: parse SLH-DSA public key: %w", err)
+	}
+	signature := message2[offset:]
+	if !slhdsa.Verify(&slhdsaPub, slhdsa.NewMessage(handshakeSignatureInput(hs.ss.h[:])), signature, nil) {
+		return nil, fmt.Errorf("noise: SLH-DSA signature verification failed")
 	}
 	cs1, cs2 := hs.ss.split()
 	return &Session{Send: cs2, Receive: cs1}, nil
@@ -1181,7 +1116,7 @@ func (hs *HandshakeState) Clear() {
 		hs.ss.clear()
 		hs.ss = nil
 	}
-	zeroBytes(hs.x25519Seed)
+	zeroBytes(hs.p521Scalar)
 	zeroBytes(hs.mlkemSeed)
 }
 

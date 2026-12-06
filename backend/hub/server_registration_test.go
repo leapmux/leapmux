@@ -107,7 +107,7 @@ func TestGetWorkerRegistrationReturnsTheOwnerStatusAndKeys(t *testing.T) {
 	assert.True(t, got.AuthTokenAccepted)
 	assert.Equal(t, owner.ID, got.Owner)
 	assert.Equal(t, leapmuxv1.WorkerStatus_WORKER_STATUS_ACTIVE, got.Status)
-	assert.Equal(t, keys.GetX25519(), got.PublicKeys.GetX25519())
+	assert.Equal(t, keys.GetP521(), got.PublicKeys.GetP521())
 	assert.Equal(t, keys.GetMlkem(), got.PublicKeys.GetMlkem())
 	assert.Equal(t, keys.GetSlhdsa(), got.PublicKeys.GetSlhdsa())
 

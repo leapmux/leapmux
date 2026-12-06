@@ -47,7 +47,7 @@ Pick a discovered alias under **From ~/.ssh/config**, or type a target directly 
 
 {{< screenshot src="ssh-host-key-verify" alt="LeapMux Verify SSH host key dialog displaying the remote host, ssh-ed25519 key type, SHA-256 fingerprint, and Cancel and Trust & connect buttons" caption="On first contact with an unknown host, confirm the SHA-256 fingerprint out of band before trusting it in known_hosts." >}}
 
-On first contact with an unknown host, LeapMux pauses and opens **Verify SSH host key** with the host, key type, and `SHA256:` fingerprint. Confirm the fingerprint against your server administrator or cloud console, then click **Trust & connect** to record that exact fingerprint in the gateway Worker's OpenSSH `known_hosts` file and finish connecting.
+On first contact with an unknown host, LeapMux pauses and opens **Verify SSH host key** with the host, key type, and `SHA256:` fingerprint. Confirm the fingerprint against your server administrator or cloud console, then click **Trust & connect** to record the exact OpenSSH key type and Base64 public key in the gateway Worker's `known_hosts` file and finish connecting.
 
 When **Verify SSH host key** opens during **Test connection**, the button reads **Trust & test** — clicking it records the key and re-runs the connection test while leaving the form open.
 
@@ -215,7 +215,7 @@ In **LeapMux Desktop** (with **Interactive SSH authentication** enabled and Open
 
 When a host key changes, verify the new fingerprint independently with the server administrator before running `ssh-keygen -R <host>` **on the gateway machine** (pass `-f <file>` if using a custom `UserKnownHostsFile` or `LEAPMUX_SSH_KNOWN_HOSTS`). Note that `ProxyJump` bastion keys cannot be trusted through LeapMux's host-key dialog — trust the bastion directly in OpenSSH on the gateway first.
 
-LeapMux stores **zero SSH secrets** in `ssh_hosts` (only connection settings and file paths; OpenSSH keeps private keys and `known_hosts` on the gateway, and opt-in saved credentials stay in your OS keyring). Every SSH host still passes **two independent TOFU checks**: OpenSSH host-key verification (`SHA256:` in `known_hosts`) and LeapMux's `Noise_NK` Worker-key pin (4-word fingerprint in IndexedDB or `pins.json`). For the dual-TOFU sequence diagram, interactive authentication isolation, SSH bridge allowlist, `extra_ssh_options` policy, and blast-radius threat model, see [Security & Authentication — SSH hosts and gateways](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).
+LeapMux stores **zero SSH secrets** in `ssh_hosts` (only connection settings and file paths; OpenSSH keeps private keys and `known_hosts` on the gateway, and opt-in saved credentials stay in your OS keyring). Every SSH host still passes **two independent identity checks**: OpenSSH verifies the key type and Base64 public key stored in `known_hosts`, while the UI displays its derived `SHA256:` fingerprint; LeapMux verifies its signed Worker channel and durable key pin. For the dual-TOFU sequence diagram, interactive authentication isolation, SSH bridge allowlist, `extra_ssh_options` policy, and blast-radius threat model, see [Security & Authentication — SSH hosts and gateways](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).
 
 ## Related chapters
 

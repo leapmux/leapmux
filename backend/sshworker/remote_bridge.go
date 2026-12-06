@@ -337,8 +337,13 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 	if env.TransportMode == "" {
 		env.TransportMode = BridgeTransportBridge
 	}
-	if env.EncryptionMode == "" {
-		env.EncryptionMode = DefaultEncryptionMode
+	mode, err := workerconfig.ParseEncryptionMode(env.EncryptionMode)
+	if err != nil {
+		return writeSingleShotIfNeeded(env, stdout, err)
+	}
+	env.EncryptionMode, err = workerconfig.EncryptionModeName(mode)
+	if err != nil {
+		return writeSingleShotIfNeeded(env, stdout, err)
 	}
 	if env.Ephemeral && !env.StopWorker && env.TransportMode == BridgeTransportDirect {
 		return writeSingleShotIfNeeded(env, stdout, errors.New("ephemeral mode is not supported with direct transport"))

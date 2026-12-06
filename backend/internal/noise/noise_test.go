@@ -24,12 +24,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/blake2b"
 	"golang.org/x/crypto/chacha20poly1305"
-	"golang.org/x/crypto/curve25519"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 const testWorkerID = "worker-test"
+const testMode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
 
 var updateVectors = flag.Bool("update-vectors", false, "write the Noise conformance vectors")
 
@@ -44,7 +45,14 @@ func slhdsaPublicKey(t *testing.T, key *CompositeKeypair) []byte {
 // these libraries. A size that differed from theirs would refuse every valid
 // worker or admit a value that the handshake cannot use.
 func TestSizeContractsMatchTheCryptographyLibraries(t *testing.T) {
-	assert.Equal(t, curve25519.PointSize, contracts.X25519PublicKeySize)
+	key, err := GenerateEphemeralP521Key()
+	require.NoError(t, err)
+	assert.Len(t, key.PublicKey().Bytes(), contracts.P521PublicKeySize)
+	assert.Len(t, key.Bytes(), contracts.P521PrivateKeySize)
+	secret, err := key.ECDH(key.PublicKey())
+	require.NoError(t, err)
+	defer Zero(secret)
+	assert.Len(t, secret, contracts.P521SharedSecretSize)
 	assert.Equal(t, mlkem.EncapsulationKeySize1024, contracts.MlkemPublicKeySize)
 	assert.Equal(t, mlkem.CiphertextSize1024, contracts.MlkemCiphertextSize)
 	assert.Equal(t, slhdsa.SHAKE_256f.Scheme().PublicKeySize(), contracts.SlhdsaPublicKeySize)
@@ -59,9 +67,31 @@ func TestGeneratedKeysHaveTheContractSizes(t *testing.T) {
 	slhdsaPub, err := key.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
 
-	assert.Len(t, key.X25519Public, contracts.X25519PublicKeySize)
+	assert.Len(t, key.P521PublicKeyBytes(), contracts.P521PublicKeySize)
 	assert.Len(t, key.MlkemPublicKeyBytes(), contracts.MlkemPublicKeySize)
 	assert.Len(t, slhdsaPub, contracts.SlhdsaPublicKeySize)
+}
+
+func TestCompositeKeypairOwnsP521Material(t *testing.T) {
+	key, err := GenerateCompositeKeypair()
+	require.NoError(t, err)
+	originalPublic := key.P521PublicKeyBytes()
+	originalPrivate := key.P521PrivateKeyBytes()
+
+	publicView := key.P521PublicKeyBytes()
+	privateView := key.P521PrivateKeyBytes()
+	publicView[1] ^= 0xff
+	privateView[len(privateView)-1] ^= 0xff
+
+	assert.Equal(t, originalPublic, key.P521PublicKeyBytes())
+	assert.Equal(t, originalPrivate, key.P521PrivateKeyBytes())
+
+	slhdsaPrivate, err := key.SlhdsaPrivateKey.MarshalBinary()
+	require.NoError(t, err)
+	restored, err := RestoreCompositeKeypair(originalPrivate, key.MlkemDecapsulationKey.Bytes(), slhdsaPrivate)
+	require.NoError(t, err)
+	clear(originalPrivate)
+	assert.NotEqual(t, originalPrivate, restored.P521PrivateKeyBytes(), "restore must detach from the caller's scalar")
 }
 
 func TestHandshakeRoundtrip(t *testing.T) {
@@ -70,12 +100,12 @@ func TestHandshakeRoundtrip(t *testing.T) {
 	require.NoError(t, err)
 
 	// Initiator (Frontend) starts handshake.
-	hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
+	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 	require.NoError(t, err)
 	assert.NotEmpty(t, msg1)
 
 	// Worker (Responder) processes msg1 and returns msg2.
-	msg2, workerSession, err := ResponderHandshake(workerKey, testWorkerID, msg1)
+	msg2, workerSession, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 	require.NoError(t, err)
 	assert.NotEmpty(t, msg2)
 	assert.NotNil(t, workerSession)
@@ -113,10 +143,10 @@ func TestMultipleMessages(t *testing.T) {
 	workerKey, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
 
-	hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
+	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 	require.NoError(t, err)
 
-	msg2, workerSession, err := ResponderHandshake(workerKey, testWorkerID, msg1)
+	msg2, workerSession, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 	require.NoError(t, err)
 
 	initiatorSession, err := hs.Finish(msg2)
@@ -144,11 +174,11 @@ func TestWrongMlkemKey(t *testing.T) {
 	require.NoError(t, err)
 	wrongKey, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, wrongKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
+	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), wrongKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 	require.NoError(t, err)
 	defer hs.Clear()
 
-	msg2, session, err := ResponderHandshake(workerKey, testWorkerID, msg1)
+	msg2, session, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 	require.Error(t, err, "the pre-message hash must reject a different ML-KEM key")
 	assert.Nil(t, msg2)
 	assert.Nil(t, session)
@@ -161,17 +191,17 @@ func TestInvalidSlhdsaSignature(t *testing.T) {
 	t.Run("a wrong public key fails at message 1", func(t *testing.T) {
 		wrongKey, err := GenerateCompositeKeypair()
 		require.NoError(t, err)
-		hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, wrongKey))
+		hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, wrongKey))
 		require.NoError(t, err)
 		defer hs.Clear()
-		_, _, err = ResponderHandshake(workerKey, testWorkerID, msg1)
+		_, _, err = ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 		require.Error(t, err)
 	})
 
 	t.Run("a forged signature fails verification", func(t *testing.T) {
-		hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
+		hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 		require.NoError(t, err)
-		msg2, _, err := ResponderHandshake(workerKey, testWorkerID, msg1)
+		msg2, _, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 		require.NoError(t, err)
 		msg2[len(msg2)-1] ^= 0xFF
 		_, err = hs.Finish(msg2)
@@ -184,10 +214,10 @@ func TestEmptyMessage(t *testing.T) {
 	workerKey, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
 
-	hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
+	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 	require.NoError(t, err)
 
-	msg2, workerSession, err := ResponderHandshake(workerKey, testWorkerID, msg1)
+	msg2, workerSession, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 	require.NoError(t, err)
 
 	initiatorSession, err := hs.Finish(msg2)
@@ -206,10 +236,10 @@ func TestPlaintextSizeLimit(t *testing.T) {
 	workerKey, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
 
-	hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
+	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 	require.NoError(t, err)
 
-	msg2, _, err := ResponderHandshake(workerKey, testWorkerID, msg1)
+	msg2, _, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 	require.NoError(t, err)
 
 	session, err := hs.Finish(msg2)
@@ -231,10 +261,10 @@ func TestNeedsRekey(t *testing.T) {
 	workerKey, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
 
-	hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
+	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 	require.NoError(t, err)
 
-	msg2, _, err := ResponderHandshake(workerKey, testWorkerID, msg1)
+	msg2, _, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 	require.NoError(t, err)
 
 	session, err := hs.Finish(msg2)
@@ -429,7 +459,13 @@ type rekeyRatchetFixture struct {
 		Name                  string `json:"name"`
 		KeyHex                string `json:"keyHex"`
 		DhSecretHex           string `json:"dhSecretHex"`
-		PQSecretHex           string `json:"pqSecretHex,omitempty"`
+		InitiatorScalarHex    string `json:"initiator_scalar_hex"`
+		InitiatorPointHex     string `json:"initiator_point_hex"`
+		ResponderScalarHex    string `json:"responder_scalar_hex"`
+		ResponderPointHex     string `json:"responder_point_hex"`
+		StaticSecretHex       string `json:"static_secret_hex"`
+		EphemeralSecretHex    string `json:"ephemeral_secret_hex"`
+		OldFrameHex           string `json:"oldFrameHex"`
 		WarmupPlaintext       string `json:"warmupPlaintext"`
 		Plaintext             string `json:"plaintext"`
 		ExpectedCiphertextHex string `json:"expectedCiphertextHex"`
@@ -450,18 +486,45 @@ func TestCipherStateRekeyMatchesHKDF(t *testing.T) {
 			keyBytes, err := hex.DecodeString(v.KeyHex)
 			require.NoError(t, err)
 			require.Len(t, keyBytes, keyLen)
-			dhBytes, err := hex.DecodeString(v.DhSecretHex)
-			require.NoError(t, err)
-			require.Len(t, dhBytes, dhLen)
-			var pqSecret []byte
-			if v.PQSecretHex != "" {
-				pqSecret, err = hex.DecodeString(v.PQSecretHex)
+			if *updateVectors {
+				scalarA, scalarB := vectorScalar(byte(1+i)), vectorScalar(byte(11+i))
+				if i == 0 {
+					clear(scalarA)
+					scalarA[len(scalarA)-1] = 1
+					scalarB = slices.Clone(scalarA)
+				}
+				v.InitiatorScalarHex = hex.EncodeToString(scalarA)
+				v.ResponderScalarHex = hex.EncodeToString(scalarB)
+				pointA, err := P521PublicFromScalar(scalarA)
 				require.NoError(t, err)
-				require.Len(t, pqSecret, 2*keyLen)
+				pointB, err := P521PublicFromScalar(scalarB)
+				require.NoError(t, err)
+				v.InitiatorPointHex = hex.EncodeToString(pointA)
+				v.ResponderPointHex = hex.EncodeToString(pointB)
+				dh, err := DH(scalarA, pointB)
+				require.NoError(t, err)
+				v.DhSecretHex = hex.EncodeToString(dh)
+				v.StaticSecretHex = hex.EncodeToString(patternedBytes(32, byte(i)))
+				v.EphemeralSecretHex = hex.EncodeToString(patternedBytes(32, byte(32+i)))
 			}
+			dhBytes := decodeVectorHex(t, v.DhSecretHex)
+			require.Len(t, dhBytes, contracts.P521SharedSecretSize)
+			initScalar, initPoint := decodeVectorHex(t, v.InitiatorScalarHex), decodeVectorHex(t, v.InitiatorPointHex)
+			respScalar, respPoint := decodeVectorHex(t, v.ResponderScalarHex), decodeVectorHex(t, v.ResponderPointHex)
+			left, err := DH(initScalar, respPoint)
+			require.NoError(t, err)
+			right, err := DH(respScalar, initPoint)
+			require.NoError(t, err)
+			require.Equal(t, dhBytes, left)
+			require.Equal(t, dhBytes, right)
+			staticSecret := decodeVectorHex(t, v.StaticSecretHex)
+			ephemeralSecret := decodeVectorHex(t, v.EphemeralSecretHex)
+			require.Len(t, staticSecret, keyLen)
+			require.Len(t, ephemeralSecret, keyLen)
+			pqSecret := append(staticSecret, ephemeralSecret...)
 			var key [keyLen]byte
 			copy(key[:], keyBytes)
-			var dhSecret [dhLen]byte
+			var dhSecret [contracts.P521SharedSecretSize]byte
 			copy(dhSecret[:], dhBytes)
 
 			ck1, _ := noiseHKDF(key[:], dhSecret[:])
@@ -470,10 +533,24 @@ func TestCipherStateRekeyMatchesHKDF(t *testing.T) {
 			copy(want[:], expectedK[:keyLen])
 
 			cs := &CipherState{k: key}
+			defer cs.zero()
+			oldSender := &CipherState{k: key}
+			defer oldSender.zero()
+			_, err = oldSender.Encrypt(nil, []byte(v.WarmupPlaintext))
+			require.NoError(t, err)
+			oldFrame, err := oldSender.Encrypt(nil, []byte("in flight during rekey"))
+			require.NoError(t, err)
+			if *updateVectors {
+				v.OldFrameHex = hex.EncodeToString(oldFrame)
+			}
+			require.Equal(t, v.OldFrameHex, hex.EncodeToString(oldFrame))
 			_, err = cs.Encrypt(nil, []byte(v.WarmupPlaintext))
 			require.NoError(t, err)
 			cs.rekeyWithSecret(dhSecret[:], pqSecret, true)
 			assert.Equal(t, want, cs.k)
+			oldPlaintext, err := cs.Decrypt(nil, oldFrame)
+			require.NoError(t, err)
+			assert.Equal(t, "in flight during rekey", string(oldPlaintext))
 
 			ct, err := cs.Encrypt(nil, []byte(v.Plaintext))
 			require.NoError(t, err)
@@ -497,111 +574,17 @@ func TestCipherStateRekeyMatchesHKDF(t *testing.T) {
 func TestTamperedMlkemCiphertextCausesAEADFailure(t *testing.T) {
 	workerKey, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
+	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 	require.NoError(t, err)
 	defer hs.Clear()
 
-	const staticCiphertextOffset = dhLen + contracts.MlkemPublicKeySize + chacha20poly1305.Overhead
+	const staticCiphertextOffset = modeLen + dhLen + contracts.MlkemPublicKeySize + chacha20poly1305.Overhead
 	msg1[staticCiphertextOffset] ^= 0xFF
-	msg2, session, err := ResponderHandshake(workerKey, testWorkerID, msg1)
-	require.Error(t, err, "the encrypted static ciphertext must authenticate at message 1")
+	msg2, session, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
+	require.ErrorContains(t, err, "decrypt message1 static ML-KEM ciphertext",
+		"the encrypted static ciphertext must authenticate at message 1")
 	assert.Nil(t, msg2)
 	assert.Nil(t, session)
-}
-
-func TestClassicalHandshakeRoundtrip(t *testing.T) {
-	// A classic handshake authenticates the Worker's static ML-KEM key.
-	workerKey, err := GenerateCompositeKeypair()
-	require.NoError(t, err)
-
-	// Initiator starts classical handshake.
-	hs, msg1, err := ClassicalInitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
-	require.NoError(t, err)
-	assert.Equal(t, 1632, len(msg1), "classical message1 should be 1632 bytes")
-
-	// Worker processes msg1 and returns msg2.
-	msg2, workerSession, err := ClassicalResponderHandshake(workerKey, testWorkerID, msg1)
-	require.NoError(t, err)
-	assert.Equal(t, 48, len(msg2), "classical message2 should be 48 bytes")
-	assert.NotNil(t, workerSession)
-
-	// Initiator completes handshake.
-	initiatorSession, err := hs.Finish(msg2)
-	require.NoError(t, err)
-	assert.NotNil(t, initiatorSession)
-
-	// Test bidirectional encryption.
-	t.Run("initiator_to_responder", func(t *testing.T) {
-		plaintext := []byte("hello from initiator (classical)")
-		ciphertext, err := initiatorSession.Encrypt(nil, plaintext)
-		require.NoError(t, err)
-		assert.NotEqual(t, plaintext, ciphertext)
-
-		decrypted, err := workerSession.Decrypt(nil, ciphertext)
-		require.NoError(t, err)
-		assert.Equal(t, plaintext, decrypted)
-	})
-
-	t.Run("responder_to_initiator", func(t *testing.T) {
-		plaintext := []byte("hello from responder (classical)")
-		ciphertext, err := workerSession.Encrypt(nil, plaintext)
-		require.NoError(t, err)
-		assert.NotEqual(t, plaintext, ciphertext)
-
-		decrypted, err := initiatorSession.Decrypt(nil, ciphertext)
-		require.NoError(t, err)
-		assert.Equal(t, plaintext, decrypted)
-	})
-}
-
-func TestClassicalMultipleMessages(t *testing.T) {
-	workerKey, err := GenerateCompositeKeypair()
-	require.NoError(t, err)
-
-	hs, msg1, err := ClassicalInitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
-	require.NoError(t, err)
-
-	msg2, workerSession, err := ClassicalResponderHandshake(workerKey, testWorkerID, msg1)
-	require.NoError(t, err)
-
-	initiatorSession, err := hs.Finish(msg2)
-	require.NoError(t, err)
-
-	for i := 0; i < 100; i++ {
-		msg := []byte(fmt.Sprintf("classical message %d from initiator", i))
-		ct, err := initiatorSession.Encrypt(nil, msg)
-		require.NoError(t, err)
-		pt, err := workerSession.Decrypt(nil, ct)
-		require.NoError(t, err)
-		assert.Equal(t, msg, pt)
-
-		msg = []byte(fmt.Sprintf("classical message %d from responder", i))
-		ct, err = workerSession.Encrypt(nil, msg)
-		require.NoError(t, err)
-		pt, err = initiatorSession.Decrypt(nil, ct)
-		require.NoError(t, err)
-		assert.Equal(t, msg, pt)
-	}
-}
-
-func TestClassicalWrongKey(t *testing.T) {
-	workerKey, err := GenerateCompositeKeypair()
-	require.NoError(t, err)
-
-	wrongKey, err := GenerateCompositeKeypair()
-	require.NoError(t, err)
-
-	// Initiator targets workerKey, but responder uses wrongKey's private key.
-	// The DH will produce different shared secrets, so decrypt fails.
-	hs, msg1, err := ClassicalInitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
-	require.NoError(t, err)
-
-	msg2, _, err := ClassicalResponderHandshake(wrongKey, testWorkerID, msg1)
-	// Responder decryption of message1 fails because DH(wrongPriv, initiatorEphemeral)
-	// produces a different key than DH(correctPriv, initiatorEphemeral).
-	require.Error(t, err)
-	_ = msg2
-	_ = hs
 }
 
 func TestNonceLimitsConst(t *testing.T) {
@@ -619,111 +602,65 @@ func TestMessageSizes(t *testing.T) {
 	workerKey, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
 
-	hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
+	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 	require.NoError(t, err)
-	assert.Equal(t, 3216, len(msg1), "post-quantum message1 size")
-	msg2, _, err := ResponderHandshake(workerKey, testWorkerID, msg1)
+	assert.Equal(t, 3321, len(msg1), "post-quantum message1 size")
+	msg2, _, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 	require.NoError(t, err)
-	assert.Equal(t, 51488, len(msg2), "post-quantum message2 size")
+	assert.Equal(t, 51593, len(msg2), "post-quantum message2 size")
 	hs.Clear()
 
-	classicState, msg1, err := ClassicalInitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
-	require.NoError(t, err)
-	assert.Equal(t, 1632, len(msg1), "classic message1 size")
-	msg2, _, err = ClassicalResponderHandshake(workerKey, testWorkerID, msg1)
-	require.NoError(t, err)
-	assert.Equal(t, 48, len(msg2), "classic message2 size")
-	classicState.Clear()
 }
 
 func TestHandshakeStateZeroedAfterHybrid(t *testing.T) {
 	workerKey, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	hs, msg1, err := InitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
+	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 	require.NoError(t, err)
 	assert.NotNil(t, hs.ss)
-	assert.NotEmpty(t, hs.x25519Seed)
+	assert.NotEmpty(t, hs.p521Scalar)
 	assert.NotEmpty(t, hs.mlkemSeed)
 
-	msg2, _, err := ResponderHandshake(workerKey, testWorkerID, msg1)
+	msg2, _, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 	require.NoError(t, err)
 	_, err = hs.Finish(msg2)
 	require.NoError(t, err)
 
 	assert.Nil(t, hs.ss)
-	assert.Equal(t, make([]byte, dhLen), hs.x25519Seed)
+	assert.Equal(t, make([]byte, contracts.P521PrivateKeySize), hs.p521Scalar)
 	assert.Equal(t, make([]byte, 64), hs.mlkemSeed)
 }
 
-func TestHandshakeStateZeroedAfterClassical(t *testing.T) {
-	workerKey, err := GenerateCompositeKeypair()
+func generatedScalar(t *testing.T) []byte {
+	t.Helper()
+	key, err := GenerateEphemeralP521Key()
 	require.NoError(t, err)
-	hs, msg1, err := ClassicalInitiatorHandshake1(testWorkerID, workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
-	require.NoError(t, err)
-	assert.NotNil(t, hs.ss)
-	assert.Empty(t, hs.mlkemSeed)
-
-	msg2, _, err := ClassicalResponderHandshake(workerKey, testWorkerID, msg1)
-	require.NoError(t, err)
-	_, err = hs.Finish(msg2)
-	require.NoError(t, err)
-
-	assert.Nil(t, hs.ss)
-	assert.Equal(t, make([]byte, dhLen), hs.x25519Seed)
+	return key.Bytes()
 }
 
-// TestGenerateEphemeralX25519SeedRoundTrip pins the seed-based ephemeral API
-// the in-band rekey introduced so the fresh X25519 secret can be held as a
-// caller-owned []byte (and genuinely zeroed) rather than an opaque
-// *ecdh.PrivateKey whose internal scalar crypto/ecdh gives no way to wipe.
-// Two paired (seed → pub) sides must derive the same shared secret via
-// DeriveRekeySecrets — the core property both rekey peers rely on.
-func TestGenerateEphemeralX25519SeedRoundTrip(t *testing.T) {
-	initSeed, err := GenerateEphemeralX25519Seed()
+func TestP521SharedSecretKeepsItsLeadingZero(t *testing.T) {
+	scalar := make([]byte, contracts.P521PrivateKeySize)
+	scalar[len(scalar)-1] = 1
+	point, err := P521PublicFromScalar(scalar)
 	require.NoError(t, err)
-	require.Len(t, initSeed, dhLen, "ephemeral seed must be 32 bytes")
-	respSeed, err := GenerateEphemeralX25519Seed()
+	secret, err := DH(scalar, point)
 	require.NoError(t, err)
+	defer Zero(secret)
+	require.Len(t, secret, contracts.P521SharedSecretSize)
+	assert.Zero(t, secret[0], "the generator has a leading zero in its fixed-width x-coordinate")
+	assert.Equal(t, point[1:1+contracts.P521SharedSecretSize], secret)
+}
 
-	initPub, err := X25519PublicFromSeed(initSeed)
-	require.NoError(t, err)
-	require.Len(t, initPub, dhLen, "ephemeral public key must be 32 bytes")
-	respPub, err := X25519PublicFromSeed(respSeed)
-	require.NoError(t, err)
-
-	// Each side derives the shared DH secret from its own seed + the peer's pub.
-	initDH, initPQ, err := DeriveRekeySecrets(RekeyMaterial{
-		LocalEphemeralPriv: initSeed,
-		PeerEphemeralPub:   respPub,
-	})
-	require.NoError(t, err)
-	require.Nil(t, initPQ, "classic rekey material yields a nil PQ secret")
-	respDH, _, err := DeriveRekeySecrets(RekeyMaterial{
-		LocalEphemeralPriv: respSeed,
-		PeerEphemeralPub:   initPub,
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, initDH, respDH, "both sides must derive the same X25519 shared secret")
-	assert.Len(t, initDH, dhLen, "shared secret must be 32 bytes")
-	// The shared secret is not all-zero (X25519 of two random keys is non-trivial).
-	nonZero := false
-	for _, b := range initDH {
-		if b != 0 {
-			nonZero = true
-			break
-		}
+func TestParseP521PrivateKeyRejectsInvalidScalars(t *testing.T) {
+	for _, raw := range [][]byte{
+		nil,
+		make([]byte, contracts.P521PrivateKeySize-1),
+		make([]byte, contracts.P521PrivateKeySize),
+		bytes.Repeat([]byte{0xff}, contracts.P521PrivateKeySize),
+	} {
+		_, err := P521PublicFromScalar(raw)
+		require.ErrorContains(t, err, "P-521 private key")
 	}
-	assert.True(t, nonZero, "shared secret must be non-zero")
-}
-
-// TestGenerateEphemeralX25519SeedRejectsBadSeed pins that X25519PublicFromSeed
-// surfaces a parse error (rather than silently deriving a key from garbage) —
-// the rekey paths rely on this to fail closed on a malformed seed.
-func TestX25519PublicFromSeedRejectsBadSeed(t *testing.T) {
-	_, err := X25519PublicFromSeed([]byte("too-short"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "X25519 seed")
 }
 
 // RestoreCompositeKeypair takes only the private halves and derives each public
@@ -736,14 +673,14 @@ func TestRestoreCompositeKeypairRoundTripsAPrivateOnlyTriple(t *testing.T) {
 	require.NoError(t, err)
 
 	restored, err := RestoreCompositeKeypair(
-		generated.X25519Private,
+		generated.P521PrivateKeyBytes(),
 		generated.MlkemDecapsulationKey.Bytes(),
 		slhdsaPriv,
 	)
 	require.NoError(t, err)
 
-	assert.Equal(t, generated.X25519Public, restored.X25519Public, "the public point is derived from the scalar")
-	assert.Equal(t, generated.X25519Private, restored.X25519Private)
+	assert.Equal(t, generated.P521PublicKeyBytes(), restored.P521PublicKeyBytes(), "the public point is derived from the scalar")
+	assert.Equal(t, generated.P521PrivateKeyBytes(), restored.P521PrivateKeyBytes())
 	assert.Equal(t, generated.MlkemPublicKeyBytes(), restored.MlkemPublicKeyBytes())
 	generatedSlhdsa, err := generated.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
@@ -771,34 +708,34 @@ func TestRestoreCompositeKeypairRefusesBadKeyMaterial(t *testing.T) {
 	alteredRoot[3*n] ^= 0xFF
 
 	for name, tc := range map[string]struct {
-		x25519Priv []byte
+		p521Priv   []byte
 		mlkemSeed  []byte
 		slhdsaPriv []byte
 		want       string
 	}{
-		"a short X25519 private key": {
-			x25519Priv: generated.X25519Private[:31], mlkemSeed: mlkemSeed, slhdsaPriv: slhdsaPriv,
-			want: "X25519",
+		"a short P521 private key": {
+			p521Priv: generated.P521PrivateKeyBytes()[:contracts.P521PrivateKeySize-1], mlkemSeed: mlkemSeed, slhdsaPriv: slhdsaPriv,
+			want: "P-521",
 		},
 		"an ML-KEM seed of 63 bytes": {
-			x25519Priv: generated.X25519Private, mlkemSeed: mlkemSeed[:63], slhdsaPriv: slhdsaPriv,
+			p521Priv: generated.P521PrivateKeyBytes(), mlkemSeed: mlkemSeed[:63], slhdsaPriv: slhdsaPriv,
 			want: "ML-KEM",
 		},
 		"an SLH-DSA private key of 127 bytes": {
-			x25519Priv: generated.X25519Private, mlkemSeed: mlkemSeed, slhdsaPriv: slhdsaPriv[:127],
+			p521Priv: generated.P521PrivateKeyBytes(), mlkemSeed: mlkemSeed, slhdsaPriv: slhdsaPriv[:127],
 			want: "SLH-DSA",
 		},
 		"an SLH-DSA secret seed that does not match its embedded public key": {
-			x25519Priv: generated.X25519Private, mlkemSeed: mlkemSeed, slhdsaPriv: alteredSeed,
+			p521Priv: generated.P521PrivateKeyBytes(), mlkemSeed: mlkemSeed, slhdsaPriv: alteredSeed,
 			want: "does not match its public key",
 		},
 		"an SLH-DSA PK.root that does not match the seeds": {
-			x25519Priv: generated.X25519Private, mlkemSeed: mlkemSeed, slhdsaPriv: alteredRoot,
+			p521Priv: generated.P521PrivateKeyBytes(), mlkemSeed: mlkemSeed, slhdsaPriv: alteredRoot,
 			want: "does not match its public key",
 		},
 	} {
 		t.Run("refuses "+name, func(t *testing.T) {
-			ck, err := RestoreCompositeKeypair(tc.x25519Priv, tc.mlkemSeed, tc.slhdsaPriv)
+			ck, err := RestoreCompositeKeypair(tc.p521Priv, tc.mlkemSeed, tc.slhdsaPriv)
 			require.Error(t, err)
 			assert.Nil(t, ck)
 			assert.Contains(t, err.Error(), tc.want)
@@ -807,54 +744,51 @@ func TestRestoreCompositeKeypairRefusesBadKeyMaterial(t *testing.T) {
 }
 
 // staticPublicKeys returns the three static public keys of a fresh keypair.
-func staticPublicKeys(t *testing.T) (x25519Pub, mlkemPub, slhdsaPub []byte) {
+func staticPublicKeys(t *testing.T) (p521Pub, mlkemPub, slhdsaPub []byte) {
 	t.Helper()
 	ck, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
 	slhdsaPub, err = ck.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	return ck.X25519Public, ck.MlkemPublicKeyBytes(), slhdsaPub
+	return ck.P521PublicKeyBytes(), ck.MlkemPublicKeyBytes(), slhdsaPub
 }
 
 // A key of the right size can still be one that every handshake refuses, and a
 // pin can never change afterwards. Each of the two checks past the size check
 // has its own case, because a size check alone passes both.
 func TestValidateStaticPublicKeys(t *testing.T) {
-	x25519Pub, mlkemPub, slhdsaPub := staticPublicKeys(t)
+	p521Pub, mlkemPub, slhdsaPub := staticPublicKeys(t)
 
 	t.Run("accepts a generated set", func(t *testing.T) {
-		require.NoError(t, ValidateStaticPublicKeys(x25519Pub, mlkemPub, slhdsaPub))
+		require.NoError(t, ValidateStaticPublicKeys(p521Pub, mlkemPub, slhdsaPub))
 	})
 
-	// orderEightPoint is a point of order 8 on Curve25519, encoded as an X25519
-	// public key: every X25519 private key multiplies it to the all-zero output.
-	orderEightPoint, err := hex.DecodeString("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800")
-	require.NoError(t, err)
 	// Every 12-bit coefficient of this key is 0xFFF, above the 3329 modulus.
 	outOfRangeMlkem := bytes.Repeat([]byte{0xFF}, contracts.MlkemPublicKeySize)
 
 	for _, tc := range []struct {
 		name    string
-		x25519  []byte
+		p521    []byte
 		mlkem   []byte
 		slhdsa  []byte
 		wantErr string
 	}{
-		{"an absent x25519 key", nil, mlkemPub, slhdsaPub, "worker x25519 public key is 0 bytes"},
-		{"a short x25519 key", x25519Pub[:31], mlkemPub, slhdsaPub, "worker x25519 public key is 31 bytes"},
-		{"a long x25519 key", append(slices.Clone(x25519Pub), 0), mlkemPub, slhdsaPub, "worker x25519 public key is 33 bytes"},
-		{"an absent mlkem key", x25519Pub, nil, slhdsaPub, "worker mlkem public key is 0 bytes"},
-		{"a short mlkem key", x25519Pub, mlkemPub[:1567], slhdsaPub, "worker mlkem public key is 1567 bytes"},
-		{"a long mlkem key", x25519Pub, append(slices.Clone(mlkemPub), 0), slhdsaPub, "worker mlkem public key is 1569 bytes"},
-		{"an absent slhdsa key", x25519Pub, mlkemPub, nil, "worker slhdsa public key is 0 bytes"},
-		{"a short slhdsa key", x25519Pub, mlkemPub, slhdsaPub[:63], "worker slhdsa public key is 63 bytes"},
-		{"a long slhdsa key", x25519Pub, mlkemPub, append(slices.Clone(slhdsaPub), 0), "worker slhdsa public key is 65 bytes"},
-		{"32 zero bytes as the x25519 key", make([]byte, contracts.X25519PublicKeySize), mlkemPub, slhdsaPub, "low-order point"},
-		{"an x25519 key of order 8", orderEightPoint, mlkemPub, slhdsaPub, "low-order point"},
-		{"mlkem coefficients out of range", x25519Pub, outOfRangeMlkem, slhdsaPub, "not a valid ML-KEM-1024 encapsulation key"},
+		{"an absent p521 key", nil, mlkemPub, slhdsaPub, "worker P-521 public key is 0 bytes"},
+		{"a short p521 key", p521Pub[:dhLen-1], mlkemPub, slhdsaPub, "worker P-521 public key is 132 bytes"},
+		{"a long p521 key", append(slices.Clone(p521Pub), 0), mlkemPub, slhdsaPub, "worker P-521 public key is 134 bytes"},
+		{"an absent mlkem key", p521Pub, nil, slhdsaPub, "worker mlkem public key is 0 bytes"},
+		{"a short mlkem key", p521Pub, mlkemPub[:1567], slhdsaPub, "worker mlkem public key is 1567 bytes"},
+		{"a long mlkem key", p521Pub, append(slices.Clone(mlkemPub), 0), slhdsaPub, "worker mlkem public key is 1569 bytes"},
+		{"an absent slhdsa key", p521Pub, mlkemPub, nil, "worker slhdsa public key is 0 bytes"},
+		{"a short slhdsa key", p521Pub, mlkemPub, slhdsaPub[:63], "worker slhdsa public key is 63 bytes"},
+		{"a long slhdsa key", p521Pub, mlkemPub, append(slices.Clone(slhdsaPub), 0), "worker slhdsa public key is 65 bytes"},
+		{"invalid point prefix", make([]byte, contracts.P521PublicKeySize), mlkemPub, slhdsaPub, "uncompressed SEC 1 prefix"},
+		{"off-curve point", append([]byte{4}, make([]byte, contracts.P521PublicKeySize-1)...), mlkemPub, slhdsaPub, "invalid P-521 public key"},
+		{"noncanonical x coordinate", append([]byte{4, 2}, p521Pub[2:]...), mlkemPub, slhdsaPub, "invalid P-521 public key"},
+		{"mlkem coefficients out of range", p521Pub, outOfRangeMlkem, slhdsaPub, "not a valid ML-KEM-1024 encapsulation key"},
 	} {
 		t.Run("refuses "+tc.name, func(t *testing.T) {
-			err := ValidateStaticPublicKeys(tc.x25519, tc.mlkem, tc.slhdsa)
+			err := ValidateStaticPublicKeys(tc.p521, tc.mlkem, tc.slhdsa)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
 		})
@@ -880,11 +814,11 @@ func TestValidateStaticPublicKeysAcceptsWhatTheHandshakeParses(t *testing.T) {
 	require.NoError(t, err)
 	slhdsaPub, err := worker.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	require.NoError(t, ValidateStaticPublicKeys(worker.X25519Public, worker.MlkemPublicKeyBytes(), slhdsaPub))
+	require.NoError(t, ValidateStaticPublicKeys(worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), slhdsaPub))
 
-	hs, msg1, err := InitiatorHandshake1(testWorkerID, worker.X25519Public, worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
+	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
 	require.NoError(t, err)
-	msg2, _, err := ResponderHandshake(worker, testWorkerID, msg1)
+	msg2, _, err := ResponderHandshake(worker, testWorkerID, testMode, msg1)
 	require.NoError(t, err)
 	_, err = hs.Finish(msg2)
 	require.NoError(t, err)
@@ -893,25 +827,21 @@ func TestValidateStaticPublicKeysAcceptsWhatTheHandshakeParses(t *testing.T) {
 func TestStaticKeyHolderCannotReplayARecordedSession(t *testing.T) {
 	worker, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	responderSeed, err := GenerateEphemeralX25519Seed()
+	responderKey, err := GenerateEphemeralP521Key()
 	require.NoError(t, err)
 	rnd := systemEntropy
-	rnd.x25519Key = func() (*ecdh.PrivateKey, []byte, error) {
-		seed := slices.Clone(responderSeed)
-		key, err := ecdh.X25519().NewPrivateKey(seed)
-		return key, seed, err
-	}
+	rnd.p521Key = func() (*ecdh.PrivateKey, error) { return responderKey, nil }
 
-	hs, message1, err := InitiatorHandshake1(testWorkerID, worker.X25519Public, worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
+	hs, message1, err := InitiatorHandshake1(testWorkerID, testMode, worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
 	require.NoError(t, err)
-	message2, _, err := responderHandshake(rnd, worker, testWorkerID, message1)
+	message2, _, err := responderHandshake(rnd, worker, testWorkerID, testMode, message1)
 	require.NoError(t, err)
 	recordedSession, err := hs.Finish(message2)
 	require.NoError(t, err)
 	ciphertext, err := recordedSession.Encrypt(nil, []byte("recorded message"))
 	require.NoError(t, err)
 
-	_, replayedSession, err := responderHandshake(rnd, worker, testWorkerID, message1)
+	_, replayedSession, err := responderHandshake(rnd, worker, testWorkerID, testMode, message1)
 	require.NoError(t, err)
 	_, err = replayedSession.Decrypt(nil, ciphertext)
 	require.Error(t, err, "fresh post-quantum entropy must make a replayed responder session differ")
@@ -943,114 +873,23 @@ func TestStaticKeyHolderCannotDeriveARekeySecret(t *testing.T) {
 	assert.NotEqual(t, responderSecret[keyLen:], secondResponderSecret[keyLen:], "the static key alone must not determine the ephemeral half")
 }
 
-func TestStaticX25519KeyAloneCannotAnswerAClassicHandshake(t *testing.T) {
-	worker, err := GenerateCompositeKeypair()
-	require.NoError(t, err)
-	answer := func(t *testing.T, message1 []byte, useMlkemKey bool) []byte {
-		t.Helper()
-		ss := newSymmetricState(contracts.NoiseClassicProtocolName)
-		defer ss.clear()
-		prologue, err := handshakePrologue(testWorkerID)
-		require.NoError(t, err)
-		ss.mixHash(prologue)
-		mixStaticKeys(ss, worker.X25519Public, worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
-		initiatorEphemeral := message1[:dhLen]
-		ss.mixHash(initiatorEphemeral)
-		dhES, err := DH(worker.X25519Private, initiatorEphemeral)
-		require.NoError(t, err)
-		ss.mixKey(dhES)
-		zeroBytes(dhES)
-
-		encryptedStaticLen := contracts.MlkemCiphertextSize + chacha20poly1305.Overhead
-		staticCiphertext, err := ss.decryptAndHash(message1[dhLen : dhLen+encryptedStaticLen])
-		require.NoError(t, err)
-		staticSecret := make([]byte, keyLen)
-		if useMlkemKey {
-			staticSecret, err = worker.MlkemDecapsulationKey.Decapsulate(staticCiphertext)
-			require.NoError(t, err)
-		}
-		defer zeroBytes(staticSecret)
-		ss.mixKey(staticSecret)
-		ss.mixHash(message1[dhLen+encryptedStaticLen:])
-
-		responderSeed, err := GenerateEphemeralX25519Seed()
-		require.NoError(t, err)
-		defer zeroBytes(responderSeed)
-		responderEphemeral, err := X25519PublicFromSeed(responderSeed)
-		require.NoError(t, err)
-		ss.mixHash(responderEphemeral)
-		dhEE, err := DH(responderSeed, initiatorEphemeral)
-		require.NoError(t, err)
-		ss.mixKey(dhEE)
-		zeroBytes(dhEE)
-		encryptedPayload, err := ss.encryptAndHash(nil)
-		require.NoError(t, err)
-		return append(responderEphemeral, encryptedPayload...)
-	}
-
-	for _, tc := range []struct {
-		name        string
-		useMlkemKey bool
-		wantError   bool
-	}{
-		{name: "control answer uses the static ML-KEM key", useMlkemKey: true},
-		{name: "X25519 alone cannot construct the payload tag", wantError: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			hs, message1, err := ClassicalInitiatorHandshake1(testWorkerID, worker.X25519Public, worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
-			require.NoError(t, err)
-			message2 := answer(t, message1, tc.useMlkemKey)
-			session, err := hs.Finish(message2)
-			if tc.wantError {
-				require.Error(t, err, "the static ML-KEM key must also authenticate the classic responder")
-				assert.Nil(t, session)
-				return
-			}
-			require.NoError(t, err)
-			assert.NotNil(t, session)
-		})
-	}
-}
-
-func startHandshakeForMode(t *testing.T, key *CompositeKeypair, workerID string, postQuantum bool) (*HandshakeState, []byte) {
+func startTestHandshake(t testing.TB, key *CompositeKeypair, workerID string) (*HandshakeState, []byte) {
 	t.Helper()
-	if postQuantum {
-		hs, message1, err := InitiatorHandshake1(workerID, key.X25519Public, key.MlkemPublicKeyBytes(), slhdsaPublicKey(t, key))
-		require.NoError(t, err)
-		return hs, message1
-	}
-	hs, message1, err := ClassicalInitiatorHandshake1(workerID, key.X25519Public, key.MlkemPublicKeyBytes(), slhdsaPublicKey(t, key))
+	signingKey, err := key.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	return hs, message1
-}
-
-func answerHandshakeForMode(t *testing.T, key *CompositeKeypair, workerID string, message1 []byte, postQuantum bool) ([]byte, *Session) {
-	t.Helper()
-	if postQuantum {
-		message2, session, err := ResponderHandshake(key, workerID, message1)
-		require.NoError(t, err)
-		return message2, session
-	}
-	message2, session, err := ClassicalResponderHandshake(key, workerID, message1)
+	state, message, err := InitiatorHandshake1(workerID, testMode, key.P521PublicKeyBytes(), key.MlkemPublicKeyBytes(), signingKey)
 	require.NoError(t, err)
-	return message2, session
+	t.Cleanup(state.Clear)
+	return state, message
 }
 
 func TestHandshakeBindsTheWorkerID(t *testing.T) {
 	worker, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	for _, postQuantum := range []bool{false, true} {
-		hs, message1 := startHandshakeForMode(t, worker, "worker-a", postQuantum)
-		var session *Session
-		if postQuantum {
-			_, session, err = ResponderHandshake(worker, "worker-b", message1)
-		} else {
-			_, session, err = ClassicalResponderHandshake(worker, "worker-b", message1)
-		}
-		require.Error(t, err)
-		assert.Nil(t, session)
-		hs.Clear()
-	}
+	_, message := startTestHandshake(t, worker, "worker-a")
+	_, session, err := ResponderHandshake(worker, "worker-b", testMode, message)
+	require.Error(t, err)
+	assert.Nil(t, session)
 }
 
 func TestHandshakeBindsEveryStaticKey(t *testing.T) {
@@ -1058,84 +897,88 @@ func TestHandshakeBindsEveryStaticKey(t *testing.T) {
 	require.NoError(t, err)
 	other, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	for _, postQuantum := range []bool{false, true} {
-		for _, keyIndex := range []int{0, 1, 2} {
-			x25519Pub := worker.X25519Public
-			mlkemPub := worker.MlkemPublicKeyBytes()
-			slhdsaPub := slhdsaPublicKey(t, worker)
-			switch keyIndex {
-			case 0:
-				x25519Pub = other.X25519Public
-			case 1:
-				mlkemPub = other.MlkemPublicKeyBytes()
-			case 2:
-				slhdsaPub = slhdsaPublicKey(t, other)
-			}
-			var hs *HandshakeState
-			var message1 []byte
-			if postQuantum {
-				hs, message1, err = InitiatorHandshake1(testWorkerID, x25519Pub, mlkemPub, slhdsaPub)
-			} else {
-				hs, message1, err = ClassicalInitiatorHandshake1(testWorkerID, x25519Pub, mlkemPub, slhdsaPub)
-			}
-			require.NoError(t, err)
-			var session *Session
-			if postQuantum {
-				_, session, err = ResponderHandshake(worker, testWorkerID, message1)
-			} else {
-				_, session, err = ClassicalResponderHandshake(worker, testWorkerID, message1)
-			}
-			require.Error(t, err, "static key %d must be bound in mode %t", keyIndex, postQuantum)
-			assert.Nil(t, session)
-			hs.Clear()
-		}
+	original := [][]byte{worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker)}
+	substitutions := [][]byte{other.P521PublicKeyBytes(), other.MlkemPublicKeyBytes(), slhdsaPublicKey(t, other)}
+	for index, substituted := range substitutions {
+		keys := slices.Clone(original)
+		keys[index] = substituted
+		state, message, err := InitiatorHandshake1(testWorkerID, testMode, keys[0], keys[1], keys[2])
+		require.NoError(t, err)
+		defer state.Clear()
+		_, session, err := ResponderHandshake(worker, testWorkerID, testMode, message)
+		require.Error(t, err, "static key %d must be bound", index)
+		assert.Nil(t, session)
 	}
 }
 
 func TestHandshakeRefusesAnEmptyWorkerID(t *testing.T) {
 	worker, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	for _, postQuantum := range []bool{false, true} {
-		var hs *HandshakeState
-		var message1 []byte
-		if postQuantum {
-			hs, message1, err = InitiatorHandshake1("", worker.X25519Public, worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
-		} else {
-			hs, message1, err = ClassicalInitiatorHandshake1("", worker.X25519Public, worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
-		}
-		require.Error(t, err)
-		assert.Nil(t, hs)
-		assert.Nil(t, message1)
-
-		hs, message1 = startHandshakeForMode(t, worker, testWorkerID, postQuantum)
-		if postQuantum {
-			_, _, err = ResponderHandshake(worker, "", message1)
-		} else {
-			_, _, err = ClassicalResponderHandshake(worker, "", message1)
-		}
-		require.Error(t, err)
-		hs.Clear()
-	}
+	_, _, err = InitiatorHandshake1("", testMode, worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
+	require.ErrorContains(t, err, "Worker id")
+	_, message := startTestHandshake(t, worker, testWorkerID)
+	_, _, err = ResponderHandshake(worker, "", testMode, message)
+	require.ErrorContains(t, err, "Worker id")
 }
 
-func TestHandshakeRefusesAMessageOfTheOtherMode(t *testing.T) {
+func TestHandshakeRefusesInvalidModeBeforeCrypto(t *testing.T) {
 	worker, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	pqState, pqMessage1 := startHandshakeForMode(t, worker, testWorkerID, true)
-	classicState, classicMessage1 := startHandshakeForMode(t, worker, testWorkerID, false)
-	_, session, err := ResponderHandshake(worker, testWorkerID, classicMessage1)
-	require.Error(t, err)
-	assert.Nil(t, session)
-	_, session, err = ClassicalResponderHandshake(worker, testWorkerID, pqMessage1)
-	require.Error(t, err)
-	assert.Nil(t, session)
-
-	pqMessage2, _ := answerHandshakeForMode(t, worker, testWorkerID, pqMessage1, true)
-	classicMessage2, _ := answerHandshakeForMode(t, worker, testWorkerID, classicMessage1, false)
-	_, err = pqState.Finish(classicMessage2)
-	require.Error(t, err)
-	_, err = classicState.Finish(pqMessage2)
-	require.Error(t, err)
+	_, message := startTestHandshake(t, worker, testWorkerID)
+	for _, mode := range []leapmuxv1.EncryptionMode{0, -1, 100} {
+		t.Run("public wrappers mode "+strconv.FormatInt(int64(mode), 10), func(t *testing.T) {
+			_, _, initiatorErr := InitiatorHandshake1(testWorkerID, mode, nil, nil, nil)
+			require.EqualError(t, initiatorErr, fmt.Sprintf("noise: unsupported encryption mode %d", mode))
+			_, _, responderErr := ResponderHandshake(nil, testWorkerID, mode, nil)
+			require.EqualError(t, responderErr, fmt.Sprintf("noise: unsupported encryption mode %d", mode))
+		})
+	}
+	for length := 0; length < modeLen; length++ {
+		t.Run(fmt.Sprintf("responder prefix length %d", length), func(t *testing.T) {
+			_, session, err := ResponderHandshake(nil, testWorkerID, testMode, message[:length])
+			require.ErrorContains(t, err, "handshake encryption mode")
+			assert.Nil(t, session)
+		})
+	}
+	for _, mode := range []uint32{0, 2, 100, 0x80000000, 0xffffffff} {
+		t.Run("responder mode "+strconv.FormatUint(uint64(mode), 10), func(t *testing.T) {
+			altered := slices.Clone(message)
+			binary.BigEndian.PutUint32(altered[:modeLen], mode)
+			clear(altered[modeLen:])
+			altered[modeLen] = 0x04 // An off-curve point cannot mask the mode error.
+			_, session, err := ResponderHandshake(nil, testWorkerID, testMode, altered)
+			require.ErrorContains(t, err, "encryption mode")
+			assert.Nil(t, session)
+		})
+	}
+	finish := func(t *testing.T, alter func([]byte) []byte) {
+		t.Helper()
+		state, request := startTestHandshake(t, worker, testWorkerID)
+		response, workerSession, err := ResponderHandshake(worker, testWorkerID, testMode, request)
+		require.NoError(t, err)
+		defer workerSession.Zero()
+		initiator, err := state.Finish(alter(response))
+		require.ErrorContains(t, err, "encryption mode")
+		assert.Nil(t, initiator)
+		assert.Nil(t, state.ss)
+		assert.Equal(t, make([]byte, contracts.P521PrivateKeySize), state.p521Scalar)
+		assert.Equal(t, make([]byte, mlkem.SeedSize), state.mlkemSeed)
+	}
+	for length := 0; length < modeLen; length++ {
+		t.Run(fmt.Sprintf("initiator prefix length %d", length), func(t *testing.T) {
+			finish(t, func(response []byte) []byte { return response[:length] })
+		})
+	}
+	for _, mode := range []uint32{0, 2, 100, 0x80000000, 0xffffffff} {
+		t.Run("initiator mode "+strconv.FormatUint(uint64(mode), 10), func(t *testing.T) {
+			finish(t, func(response []byte) []byte {
+				binary.BigEndian.PutUint32(response[:modeLen], mode)
+				clear(response[modeLen : modeLen+dhLen])
+				response[modeLen] = 0x04
+				return response
+			})
+		})
+	}
 }
 
 func TestProtocolNameStartsTheHandshakeHash(t *testing.T) {
@@ -1144,31 +987,27 @@ func TestProtocolNameStartsTheHandshakeHash(t *testing.T) {
 	assert.Equal(t, []byte(name64), newSymmetricState(name64).h[:])
 	hashed := blake2b.Sum512([]byte(name65))
 	assert.Equal(t, hashed[:], newSymmetricState(name65).h[:])
-	classicHash := newSymmetricState(contracts.NoiseClassicProtocolName).h
-	postQuantumHash := newSymmetricState(contracts.NoisePostQuantumProtocolName).h
-	assert.NotEqual(t, classicHash, postQuantumHash)
+	label, err := ProtocolNameForMode(testMode)
+	require.NoError(t, err)
+	assert.Equal(t, blake2b.Sum512([]byte(label)), newSymmetricState(label).h)
 }
 
-func TestResponderRefusesAnInvalidEphemeralMlkemKey(t *testing.T) {
-	worker, err := GenerateCompositeKeypair()
-	require.NoError(t, err)
+func testOfferWithPrologue(t *testing.T, worker *CompositeKeypair, prologue []byte, ephemeralMlkem []byte) []byte {
+	t.Helper()
 	ss := newSymmetricState(contracts.NoisePostQuantumProtocolName)
 	defer ss.clear()
-	prologue, err := handshakePrologue(testWorkerID)
-	require.NoError(t, err)
 	ss.mixHash(prologue)
-	mixStaticKeys(ss, worker.X25519Public, worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
-	seed, err := GenerateEphemeralX25519Seed()
-	require.NoError(t, err)
+	mixStaticKeys(ss, worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
+	seed := generatedScalar(t)
 	defer zeroBytes(seed)
-	ephemeral, err := X25519PublicFromSeed(seed)
+	ephemeral, err := P521PublicFromScalar(seed)
 	require.NoError(t, err)
 	ss.mixHash(ephemeral)
-	dhES, err := DH(seed, worker.X25519Public)
+	dhES, err := DH(seed, worker.P521PublicKeyBytes())
 	require.NoError(t, err)
 	ss.mixKey(dhES)
 	zeroBytes(dhES)
-	encryptedKey, err := ss.encryptAndHash(bytes.Repeat([]byte{0xFF}, contracts.MlkemPublicKeySize))
+	encryptedKey, err := ss.encryptAndHash(ephemeralMlkem)
 	require.NoError(t, err)
 	workerKey, err := mlkem.NewEncapsulationKey1024(worker.MlkemPublicKeyBytes())
 	require.NoError(t, err)
@@ -1179,7 +1018,39 @@ func TestResponderRefusesAnInvalidEphemeralMlkemKey(t *testing.T) {
 	zeroBytes(staticSecret)
 	payload, err := ss.encryptAndHash(nil)
 	require.NoError(t, err)
-	message1 := bytes.Join([][]byte{ephemeral, encryptedKey, encryptedCiphertext, payload}, nil)
+	return bytes.Join([][]byte{modePrefix(testMode), ephemeral, encryptedKey, encryptedCiphertext, payload}, nil)
+
+}
+
+func TestHandshakeAuthenticatesTheModeInThePrologue(t *testing.T) {
+	worker, err := GenerateCompositeKeypair()
+	require.NoError(t, err)
+	ephemeral, err := mlkem.GenerateKey1024()
+	require.NoError(t, err)
+	prologue, err := handshakePrologue(testWorkerID, testMode)
+	require.NoError(t, err)
+	require.Equal(t, []byte("leapmux.channel.handshake.v2\x00\x00\x00\x00\x01"+testWorkerID), prologue)
+	changed := slices.Clone(prologue)
+	changed[len("leapmux.channel.handshake.v2\x00")+3] = 2
+	offer := testOfferWithPrologue(t, worker, changed, ephemeral.EncapsulationKey().Bytes())
+	require.Equal(t, []byte{0, 0, 0, 1}, offer[:4])
+	rnd := systemEntropy
+	rnd.p521Key = func() (*ecdh.PrivateKey, error) {
+		t.Fatal("the responder must refuse before generating its ephemeral key")
+		return nil, nil
+	}
+	reply, session, err := responderHandshake(rnd, worker, testWorkerID, testMode, offer)
+	require.ErrorContains(t, err, "decrypt message1")
+	assert.Nil(t, reply)
+	assert.Nil(t, session)
+}
+
+func TestResponderRefusesAnInvalidEphemeralMlkemKey(t *testing.T) {
+	worker, err := GenerateCompositeKeypair()
+	require.NoError(t, err)
+	prologue, err := handshakePrologue(testWorkerID, testMode)
+	require.NoError(t, err)
+	message1 := testOfferWithPrologue(t, worker, prologue, bytes.Repeat([]byte{0xFF}, contracts.MlkemPublicKeySize))
 
 	for _, tc := range []struct {
 		name   string
@@ -1187,7 +1058,7 @@ func TestResponderRefusesAnInvalidEphemeralMlkemKey(t *testing.T) {
 		want   string
 	}{
 		{name: "key parse follows all authentication", offset: -1, want: "parse message1 ephemeral ML-KEM key"},
-		{name: "static ciphertext authentication precedes key parse", offset: dhLen + contracts.MlkemPublicKeySize + chacha20poly1305.Overhead, want: "decrypt message1 static ML-KEM ciphertext"},
+		{name: "static ciphertext authentication precedes key parse", offset: modeLen + dhLen + contracts.MlkemPublicKeySize + chacha20poly1305.Overhead, want: "decrypt message1 static ML-KEM ciphertext"},
 		{name: "payload authentication precedes key parse", offset: len(message1) - 1, want: "decrypt message1 payload"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1195,7 +1066,7 @@ func TestResponderRefusesAnInvalidEphemeralMlkemKey(t *testing.T) {
 			if tc.offset >= 0 {
 				corrupted[tc.offset] ^= 0xFF
 			}
-			_, session, err := ResponderHandshake(worker, testWorkerID, corrupted)
+			_, session, err := ResponderHandshake(worker, testWorkerID, testMode, corrupted)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 			assert.Nil(t, session)
@@ -1206,109 +1077,71 @@ func TestResponderRefusesAnInvalidEphemeralMlkemKey(t *testing.T) {
 func TestFinishClearsTheStateOnEveryExit(t *testing.T) {
 	worker, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	for _, postQuantum := range []bool{false, true} {
-		cases := []struct {
-			name    string
-			mutate  func([]byte) []byte
-			wantErr bool
-		}{
-			{name: "short message", mutate: func(msg []byte) []byte { return slices.Clone(msg[:16]) }, wantErr: true},
-			{name: "forged payload tag", mutate: func(msg []byte) []byte {
-				msg = slices.Clone(msg)
-				offset := dhLen
-				if postQuantum {
-					offset += contracts.MlkemCiphertextSize + chacha20poly1305.Overhead
-				}
-				msg[offset] ^= 0xFF
-				return msg
-			}, wantErr: true},
-			{name: "low-order responder ephemeral", mutate: func(msg []byte) []byte {
-				msg = slices.Clone(msg)
-				clear(msg[:dhLen])
-				return msg
-			}, wantErr: true},
-			{name: "success"},
-		}
-		if postQuantum {
-			cases = append(cases, struct {
-				name    string
-				mutate  func([]byte) []byte
-				wantErr bool
-			}{name: "forged signature", mutate: func(msg []byte) []byte {
-				msg = slices.Clone(msg)
-				msg[len(msg)-1] ^= 0xFF
-				return msg
-			}, wantErr: true})
-		}
-		for _, tc := range cases {
-			t.Run(fmt.Sprintf("postQuantum=%t/%s", postQuantum, tc.name), func(t *testing.T) {
-				hs, message1 := startHandshakeForMode(t, worker, testWorkerID, postQuantum)
-				message2, _ := answerHandshakeForMode(t, worker, testWorkerID, message1, postQuantum)
-				if tc.mutate != nil {
-					message2 = tc.mutate(message2)
-				}
-				session, err := hs.Finish(message2)
-				if tc.wantErr {
-					require.Error(t, err)
-					assert.Nil(t, session)
-				} else {
-					require.NoError(t, err)
-					assert.NotNil(t, session)
-				}
-				assert.Nil(t, hs.ss)
-				assert.Equal(t, make([]byte, dhLen), hs.x25519Seed)
-				if postQuantum {
-					assert.Equal(t, make([]byte, 64), hs.mlkemSeed)
-				}
-				_, err = hs.Finish(message2)
+	for _, tc := range []struct {
+		name   string
+		offset int
+		short  bool
+	}{
+		{name: "short message", short: true},
+		{name: "forged payload tag", offset: postQuantumMessage2Size - contracts.SlhdsaSignatureSize - 1},
+		{name: "invalid responder point", offset: modeLen},
+		{name: "forged signature", offset: postQuantumMessage2Size - 1},
+		{name: "success", offset: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, message := startTestHandshake(t, worker, testWorkerID)
+			reply, workerSession, err := ResponderHandshake(worker, testWorkerID, testMode, message)
+			require.NoError(t, err)
+			defer workerSession.Zero()
+			if tc.short {
+				reply = reply[:modeLen-1]
+			} else if tc.offset >= 0 {
+				reply[tc.offset] ^= 0xff
+			}
+			session, err := state.Finish(reply)
+			if tc.short || tc.offset >= 0 {
 				require.Error(t, err)
-			})
-		}
+				assert.Nil(t, session)
+			} else {
+				require.NoError(t, err)
+				session.Zero()
+			}
+			assert.Nil(t, state.ss)
+			assert.Equal(t, make([]byte, contracts.P521PrivateKeySize), state.p521Scalar)
+			assert.Equal(t, make([]byte, mlkem.SeedSize), state.mlkemSeed)
+			_, err = state.Finish(reply)
+			require.Error(t, err)
+		})
 	}
 }
 
 func TestHandshake1ClearsItsSecretsOnAFailure(t *testing.T) {
 	worker, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	for _, postQuantum := range []bool{false, true} {
-		for _, invalidKey := range []string{"mlkem", "x25519"} {
-			var kept [][]byte
-			rnd := systemEntropy
-			rnd.x25519Key = func() (*ecdh.PrivateKey, []byte, error) {
-				seed := bytes.Repeat([]byte{1}, dhLen)
-				kept = append(kept, seed)
-				key, err := ecdh.X25519().NewPrivateKey(seed)
-				return key, seed, err
-			}
-			rnd.mlkemKey = func() (*mlkem.DecapsulationKey1024, []byte, error) {
-				seed := bytes.Repeat([]byte{2}, mlkem.SeedSize)
-				kept = append(kept, seed)
-				key, err := mlkem.NewDecapsulationKey1024(seed)
-				return key, seed, err
-			}
-			x25519Pub := worker.X25519Public
-			mlkemPub := worker.MlkemPublicKeyBytes()
-			if invalidKey == "x25519" {
-				x25519Pub = make([]byte, dhLen)
-			} else {
-				mlkemPub = bytes.Repeat([]byte{0xFF}, contracts.MlkemPublicKeySize)
-			}
-			var hs *HandshakeState
-			var message1 []byte
-			if postQuantum {
-				hs, message1, err = initiatorHandshake1(rnd, testWorkerID, x25519Pub, mlkemPub, slhdsaPublicKey(t, worker))
-			} else {
-				hs, message1, err = classicalInitiatorHandshake1(rnd, testWorkerID, x25519Pub, mlkemPub, slhdsaPublicKey(t, worker))
-			}
-			require.Error(t, err)
-			assert.Nil(t, hs)
-			assert.Nil(t, message1)
-			require.NotEmpty(t, kept)
-			for _, secret := range kept {
-				assert.Equal(t, make([]byte, len(secret)), secret)
-			}
-		}
+	signingKey := slhdsaPublicKey(t, worker)
+	rnd := systemEntropy
+	rnd.p521Key = func() (*ecdh.PrivateKey, error) {
+		t.Fatal("invalid mode or static keys must fail before ephemeral generation")
+		return nil, nil
 	}
+	_, _, err = initiatorHandshake1(rnd, testWorkerID, 0, worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), signingKey)
+	require.ErrorContains(t, err, "encryption mode")
+	_, _, err = initiatorHandshake1(rnd, testWorkerID, testMode, make([]byte, dhLen), worker.MlkemPublicKeyBytes(), signingKey)
+	require.ErrorContains(t, err, "P-521")
+	_, _, err = initiatorHandshake1(rnd, testWorkerID, testMode, worker.P521PublicKeyBytes(), nil, signingKey)
+	require.ErrorContains(t, err, "ML-KEM")
+
+	rnd = systemEntropy
+	injected := errors.New("entropy lookup failed")
+	seed := bytes.Repeat([]byte{9}, mlkem.SeedSize)
+	rnd.mlkemKey = func() (*mlkem.DecapsulationKey1024, []byte, error) {
+		return nil, seed, injected
+	}
+	state, message, err := initiatorHandshake1(rnd, testWorkerID, testMode, worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), signingKey)
+	require.ErrorIs(t, err, injected)
+	assert.Nil(t, state)
+	assert.Nil(t, message)
+	assert.Equal(t, make([]byte, len(seed)), seed)
 }
 
 func TestOfferRekeyPQClearsItsSecretsOnAFailure(t *testing.T) {
@@ -1389,41 +1222,29 @@ func TestRekeyPQRefusesMalformedInput(t *testing.T) {
 	var nilOffer *RekeyPQOffer
 	_, err = nilOffer.Accept([]byte{1})
 	require.Error(t, err)
-	emptyOffer, err := OfferRekeyPQ(nil)
-	require.NoError(t, err)
-	require.NotNil(t, emptyOffer)
-	_, err = emptyOffer.Accept([]byte{1})
+	_, err = OfferRekeyPQ(nil)
 	require.Error(t, err)
-
-	pqSecret, ciphertext, err := AnswerRekeyPQ(nil, nil, nil)
-	require.NoError(t, err)
-	assert.Nil(t, pqSecret)
-	assert.Nil(t, ciphertext)
-	pqSecret, err = nilOffer.Accept(nil)
-	require.NoError(t, err)
-	assert.Nil(t, pqSecret)
-	pqSecret, err = emptyOffer.Accept(nil)
-	require.NoError(t, err)
-	assert.Nil(t, pqSecret)
+	_, _, err = AnswerRekeyPQ(nil, nil, nil)
+	require.Error(t, err)
+	_, err = nilOffer.Accept(nil)
+	require.Error(t, err)
 	nilOffer.Zero()
-	emptyOffer.Zero()
-	emptyOffer.Zero()
 }
 
 type noiseKeyPairVector struct {
-	X25519Hex string `json:"x25519Hex"`
+	P521Hex   string `json:"p521_hex"`
 	MlkemHex  string `json:"mlkemHex"`
 	SlhdsaHex string `json:"slhdsaHex"`
 }
 
 type noisePrivateVector struct {
-	X25519Hex    string `json:"x25519Hex"`
+	P521Hex      string `json:"p521_scalar_hex"`
 	MlkemSeedHex string `json:"mlkemSeedHex"`
 	SlhdsaHex    string `json:"slhdsaHex"`
 }
 
 type noiseEntropyVector struct {
-	X25519SeedHex             string `json:"x25519SeedHex,omitempty"`
+	P521ScalarHex             string `json:"p521_scalar_hex,omitempty"`
 	MlkemKeygenSeedHex        string `json:"mlkemKeygenSeedHex,omitempty"`
 	MlkemEncapsulationSeedHex string `json:"mlkemEncapsulationSeedHex,omitempty"`
 	SignRandomHex             string `json:"signRandomHex,omitempty"`
@@ -1437,18 +1258,18 @@ type noiseFrameVector struct {
 }
 
 type noiseHandshakeVector struct {
-	Name             string             `json:"name"`
-	Mode             string             `json:"mode"`
-	WorkerID         string             `json:"workerId"`
-	ChannelID        string             `json:"channelId"`
-	ResponderPrivate noisePrivateVector `json:"responderPrivate"`
-	ResponderPublic  noiseKeyPairVector `json:"responderPublic"`
-	InitiatorEntropy noiseEntropyVector `json:"initiatorEntropy"`
-	ResponderEntropy noiseEntropyVector `json:"responderEntropy"`
-	Message1Hex      string             `json:"message1Hex"`
-	Message2Hex      string             `json:"message2Hex"`
-	InitiatorFrames  []noiseFrameVector `json:"initiatorFrames"`
-	ResponderFrames  []noiseFrameVector `json:"responderFrames"`
+	Name             string                   `json:"name"`
+	EncryptionMode   leapmuxv1.EncryptionMode `json:"encryptionMode"`
+	WorkerID         string                   `json:"workerId"`
+	ChannelID        string                   `json:"channelId"`
+	ResponderPrivate noisePrivateVector       `json:"responderPrivate"`
+	ResponderPublic  noiseKeyPairVector       `json:"responderPublic"`
+	InitiatorEntropy noiseEntropyVector       `json:"initiatorEntropy"`
+	ResponderEntropy noiseEntropyVector       `json:"responderEntropy"`
+	Message1Hex      string                   `json:"message1Hex"`
+	Message2Hex      string                   `json:"message2Hex"`
+	InitiatorFrames  []noiseFrameVector       `json:"initiatorFrames"`
+	ResponderFrames  []noiseFrameVector       `json:"responderFrames"`
 }
 
 type noiseHandshakeFixture struct {
@@ -1464,6 +1285,12 @@ func patternedBytes(size int, offset byte) []byte {
 	return out
 }
 
+func vectorScalar(offset byte) []byte {
+	scalar := patternedBytes(contracts.P521PrivateKeySize, offset)
+	scalar[0] = 0
+	return scalar
+}
+
 func deterministicPrivateVector(t *testing.T, offset byte) noisePrivateVector {
 	t.Helper()
 	_, privateKey, err := slhdsa.GenerateKey(bytes.NewReader(patternedBytes(96, offset+2)), slhdsa.SHAKE_256f)
@@ -1471,7 +1298,7 @@ func deterministicPrivateVector(t *testing.T, offset byte) noisePrivateVector {
 	privateBytes, err := privateKey.MarshalBinary()
 	require.NoError(t, err)
 	return noisePrivateVector{
-		X25519Hex:    hex.EncodeToString(patternedBytes(dhLen, offset)),
+		P521Hex:      hex.EncodeToString(vectorScalar(offset)),
 		MlkemSeedHex: hex.EncodeToString(patternedBytes(64, offset+1)),
 		SlhdsaHex:    hex.EncodeToString(privateBytes),
 	}
@@ -1480,23 +1307,20 @@ func deterministicPrivateVector(t *testing.T, offset byte) noisePrivateVector {
 func sourceHandshakeVectors(t *testing.T) noiseHandshakeFixture {
 	t.Helper()
 	fixture := noiseHandshakeFixture{Readme: "Cross-language Noise channel handshake and transport-frame vectors. Go owns these files; the TypeScript suite replays the same private keys, entropy, messages, and frame associated data."}
-	for _, mode := range []string{"classic", "post_quantum"} {
-		offset := byte(1)
-		if mode == "post_quantum" {
-			offset = 31
-		}
+	const modeName = "post-quantum"
+	for _, offset := range []byte{1, 31} {
 		v := noiseHandshakeVector{
-			Name:             mode,
-			Mode:             mode,
-			WorkerID:         "worker-" + mode,
-			ChannelID:        "channel-" + mode,
+			Name:             fmt.Sprintf("%s-%d", modeName, offset),
+			EncryptionMode:   testMode,
+			WorkerID:         "worker-é-" + modeName,
+			ChannelID:        "channel-" + modeName,
 			ResponderPrivate: deterministicPrivateVector(t, offset),
 			InitiatorEntropy: noiseEntropyVector{
-				X25519SeedHex:             hex.EncodeToString(patternedBytes(dhLen, offset+3)),
+				P521ScalarHex:             hex.EncodeToString(vectorScalar(offset + 3)),
 				MlkemEncapsulationSeedHex: hex.EncodeToString(patternedBytes(32, offset+4)),
 			},
 			ResponderEntropy: noiseEntropyVector{
-				X25519SeedHex: hex.EncodeToString(patternedBytes(dhLen, offset+5)),
+				P521ScalarHex: hex.EncodeToString(vectorScalar(offset + 5)),
 			},
 			InitiatorFrames: []noiseFrameVector{
 				{CorrelationID: "9007199254740993", Flags: 1, Plaintext: "from the initiator"},
@@ -1508,11 +1332,9 @@ func sourceHandshakeVectors(t *testing.T) noiseHandshakeFixture {
 				{CorrelationID: "7", Plaintext: "after the empty response"},
 			},
 		}
-		if mode == "post_quantum" {
-			v.InitiatorEntropy.MlkemKeygenSeedHex = hex.EncodeToString(patternedBytes(64, offset+6))
-			v.ResponderEntropy.MlkemEncapsulationSeedHex = hex.EncodeToString(patternedBytes(32, offset+7))
-			v.ResponderEntropy.SignRandomHex = hex.EncodeToString(patternedBytes(32, offset+8))
-		}
+		v.InitiatorEntropy.MlkemKeygenSeedHex = hex.EncodeToString(patternedBytes(64, offset+6))
+		v.ResponderEntropy.MlkemEncapsulationSeedHex = hex.EncodeToString(patternedBytes(32, offset+7))
+		v.ResponderEntropy.SignRandomHex = hex.EncodeToString(patternedBytes(32, offset+8))
 		fixture.Vectors = append(fixture.Vectors, v)
 	}
 	return fixture
@@ -1527,15 +1349,13 @@ func decodeVectorHex(t *testing.T, value string) []byte {
 
 func vectorEntropy(t *testing.T, v noiseEntropyVector) entropy {
 	t.Helper()
-	x25519Seed := decodeVectorHex(t, v.X25519SeedHex)
+	p521Scalar := decodeVectorHex(t, v.P521ScalarHex)
 	mlkemSeed := decodeVectorHex(t, v.MlkemKeygenSeedHex)
 	encapsulationSeed := decodeVectorHex(t, v.MlkemEncapsulationSeedHex)
 	signRandom := decodeVectorHex(t, v.SignRandomHex)
 	return entropy{
-		x25519Key: func() (*ecdh.PrivateKey, []byte, error) {
-			seed := slices.Clone(x25519Seed)
-			key, err := ecdh.X25519().NewPrivateKey(seed)
-			return key, seed, err
+		p521Key: func() (*ecdh.PrivateKey, error) {
+			return ParseP521PrivateKey(p521Scalar)
 		},
 		mlkemKey: func() (*mlkem.DecapsulationKey1024, []byte, error) {
 			seed := slices.Clone(mlkemSeed)
@@ -1565,21 +1385,20 @@ func vectorFrameAssociatedData(t *testing.T, channelID string, frame noiseFrameV
 func replayHandshakeVector(t *testing.T, v noiseHandshakeVector) noiseHandshakeVector {
 	t.Helper()
 	worker, err := RestoreCompositeKeypair(
-		decodeVectorHex(t, v.ResponderPrivate.X25519Hex),
+		decodeVectorHex(t, v.ResponderPrivate.P521Hex),
 		decodeVectorHex(t, v.ResponderPrivate.MlkemSeedHex),
 		decodeVectorHex(t, v.ResponderPrivate.SlhdsaHex),
 	)
 	require.NoError(t, err)
 	v.ResponderPublic = noiseKeyPairVector{
-		X25519Hex: hex.EncodeToString(worker.X25519Public),
+		P521Hex:   hex.EncodeToString(worker.P521PublicKeyBytes()),
 		MlkemHex:  hex.EncodeToString(worker.MlkemPublicKeyBytes()),
 		SlhdsaHex: hex.EncodeToString(slhdsaPublicKey(t, worker)),
 	}
-	require.Contains(t, []string{"classic", "post_quantum"}, v.Mode)
-	postQuantum := v.Mode == "post_quantum"
-	hs, message1, err := runInitiatorHandshake1(vectorEntropy(t, v.InitiatorEntropy), postQuantum, v.WorkerID, worker.X25519Public, worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
+	require.Equal(t, testMode, v.EncryptionMode)
+	hs, message1, err := initiatorHandshake1(vectorEntropy(t, v.InitiatorEntropy), v.WorkerID, testMode, worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), slhdsaPublicKey(t, worker))
 	require.NoError(t, err)
-	message2, responder, err := runResponderHandshake(vectorEntropy(t, v.ResponderEntropy), postQuantum, worker, v.WorkerID, message1)
+	message2, responder, err := responderHandshake(vectorEntropy(t, v.ResponderEntropy), worker, v.WorkerID, testMode, message1)
 	require.NoError(t, err)
 	defer responder.Zero()
 	initiator, err := hs.Finish(message2)
@@ -1719,4 +1538,48 @@ func writeNoiseVectorFile(t *testing.T, path string, value any) {
 	require.NoError(t, err)
 	data = append(data, '\n')
 	require.NoError(t, os.WriteFile(path, data, 0o644))
+}
+
+func BenchmarkSignedHybridHandshake(b *testing.B) {
+	worker, err := GenerateCompositeKeypair()
+	require.NoError(b, err)
+	signingKey, err := worker.SlhdsaPublicKeyBytes()
+	require.NoError(b, err)
+	b.ReportAllocs()
+	for b.Loop() {
+		state, offer, err := InitiatorHandshake1(testWorkerID, testMode, worker.P521PublicKeyBytes(), worker.MlkemPublicKeyBytes(), signingKey)
+		require.NoError(b, err)
+		reply, workerSession, err := ResponderHandshake(worker, testWorkerID, testMode, offer)
+		require.NoError(b, err)
+		client, err := state.Finish(reply)
+		require.NoError(b, err)
+		workerSession.Zero()
+		client.Zero()
+	}
+}
+
+func BenchmarkSignedHybridRekeyAgreement(b *testing.B) {
+	worker, err := GenerateCompositeKeypair()
+	require.NoError(b, err)
+	b.ReportAllocs()
+	for b.Loop() {
+		initiator, err := GenerateEphemeralP521Key()
+		require.NoError(b, err)
+		responder, err := GenerateEphemeralP521Key()
+		require.NoError(b, err)
+		offer, err := OfferRekeyPQ(worker.MlkemPublicKeyBytes())
+		require.NoError(b, err)
+		peerSecret, ct, err := AnswerRekeyPQ(worker.MlkemDecapsulationKey, offer.StaticCiphertext, offer.EphemeralPublicKey)
+		require.NoError(b, err)
+		secret, err := offer.Accept(ct)
+		require.NoError(b, err)
+		clientDH, _, err := DeriveRekeySecrets(RekeyMaterial{LocalEphemeralPriv: initiator, PeerEphemeralPub: responder.PublicKey(), PQSharedSecret: secret})
+		require.NoError(b, err)
+		workerDH, _, err := DeriveRekeySecrets(RekeyMaterial{LocalEphemeralPriv: responder, PeerEphemeralPub: initiator.PublicKey(), PQSharedSecret: peerSecret})
+		require.NoError(b, err)
+		Zero(clientDH)
+		Zero(workerDH)
+		Zero(secret)
+		Zero(peerSecret)
+	}
 }

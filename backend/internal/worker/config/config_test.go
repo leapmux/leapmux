@@ -11,10 +11,21 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/cli/clitest"
+	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLoadWithOptionsNormalizesBeforeEnvironmentLayerPrecedence(t *testing.T) {
+	cfg, err := LoadWithOptions(nil, LoadOptions{Environment: internalconfig.EnvironmentLayers{
+		{"LEAPMUX_WORKER_MAX_MESSAGE_SIZE=5", "LEAPMUX_WORKER_max_message_size=1000000000"},
+		{"LEAPMUX_WORKER_MAX_MESSAGE_SIZE=7"},
+		{"LEAPMUX_WORKER_max_message_size=9"},
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, 9, cfg.MaxMessageSize)
+}
 
 func TestLoad(t *testing.T) {
 	home, err := os.UserHomeDir()
@@ -372,6 +383,15 @@ func helpSectionOf(t *testing.T, output, flagLine string) string {
 }
 
 func TestValidate(t *testing.T) {
+	t.Run("invalid encryption mode leaves no data directory", func(t *testing.T) {
+		for _, mode := range []string{"classic", "post-quantm", " "} {
+			dataDir := filepath.Join(t.TempDir(), "not-created")
+			cfg := &Config{DataDir: dataDir, EncryptionMode: mode}
+			assert.ErrorContains(t, cfg.Validate(), "encryption mode")
+			assert.NoDirExists(t, dataDir)
+		}
+	})
+
 	t.Run("valid config creates data dir", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		dataDir := filepath.Join(tmpDir, "data")

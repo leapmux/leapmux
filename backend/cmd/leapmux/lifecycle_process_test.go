@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/filelock"
+	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -650,7 +653,7 @@ func TestStopControlsForegroundProcess(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, atomicfile.WriteFileDurable(filepath.Join(dataDir, "state.json"), stateBytes, 0o600))
 
-	cmd := exec.Command(os.Args[0], "daemon", "worker", "run", "--data-dir", dataDir, "--log-level", "info")
+	cmd := exec.Command(os.Args[0], "daemon", "worker", "run", "--data-dir", dataDir, "--log-level", "warn")
 	cmd.Env = append(os.Environ(), runMainEnv+"=1")
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -686,22 +689,30 @@ func TestStopControlsForegroundProcess(t *testing.T) {
 		t.Fatalf("the runtime did not exit after the stop: %s", output.String())
 	}
 	assert.False(t, lockHeld(paths), "the runtime lock released before the stop verb returned")
-	state, err := cfg.LoadState()
+	runtimeConfig := workerconfig.Config{DataDir: dataDir}
+	state, err := runtimeConfig.LoadState()
 	require.NoError(t, err)
+	require.NotNil(t, state, "the stopped Worker must retain its persisted identity")
 	keys, err := state.CompositeKeypair()
 	require.NoError(t, err)
+	signingKey, err := keys.SlhdsaPublicKeyBytes()
+	require.NoError(t, err)
+	bundle := bytes.Join([][]byte{keys.P521PublicKeyBytes(), keys.MlkemPublicKeyBytes(), signingKey}, nil)
+	digest := sha256.Sum256(bundle)
 	fingerprintLogs := 0
 	for _, line := range strings.Split(output.String(), "\n") {
 		var record map[string]any
 		if json.Unmarshal([]byte(line), &record) != nil {
 			continue
 		}
-		fingerprint, exists := record["key_fingerprint"]
+		fingerprint, exists := record["key_sha256"]
 		if !exists {
 			continue
 		}
 		fingerprintLogs++
-		assert.Equal(t, keys.Fingerprint(), fingerprint)
+		assert.Equal(t, "worker initialized", record["msg"])
+		assert.Equal(t, hex.EncodeToString(digest[:]), fingerprint)
+		assert.Equal(t, hex.EncodeToString(bundle), record["public_key_hex"])
 		assert.Equal(t, state.WorkerID, record["worker_id"])
 	}
 	assert.Equal(t, 1, fingerprintLogs, "each worker runtime must log its actual key fingerprint once")

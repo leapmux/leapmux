@@ -22,19 +22,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/filelock"
+	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 // pinFields gives the persisted entry and its raw decoder the same JSON fields.
 type pinFields[Key, Timestamp any] struct {
-	X25519PublicKey Key       `json:"x25519_public_key"`
+	P521PublicKey   Key       `json:"p521_public_key"`
 	MlkemPublicKey  Key       `json:"mlkem_public_key"`
 	SlhdsaPublicKey Key       `json:"slhdsa_public_key"`
 	FirstSeenAt     Timestamp `json:"first_seen_at"`
@@ -134,6 +138,10 @@ func Open(opts Options) (*Store, error) {
 
 // withState keeps the sibling lock open from the read through the operation.
 func (s *Store) withState(ctx context.Context, useState func(*onDiskFile) error) (result error) {
+	return s.withLockedState(ctx, s.readState, useState)
+}
+
+func (s *Store) withLockedState(ctx context.Context, readState func() (*onDiskFile, error), useState func(*onDiskFile) error) (result error) {
 	if err := s.acquireTransaction(ctx); err != nil {
 		return err
 	}
@@ -155,11 +163,50 @@ func (s *Store) withState(ctx context.Context, useState func(*onDiskFile) error)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	state, err := s.readState()
+	state, err := readState()
 	if err != nil {
 		return err
 	}
 	return useState(state)
+}
+
+func (s *Store) readStateForRemoval(workerID string) (*onDiskFile, error) {
+	return s.readStateWithSemanticValidation(func(candidate string) bool { return candidate != workerID })
+}
+
+func (s *Store) readRemovalCandidates() (*onDiskFile, error) {
+	return s.readStateWithSemanticValidation(func(string) bool { return false })
+}
+
+func (s *Store) readStateWithSemanticValidation(validateSemantic func(string) bool) (*onDiskFile, error) {
+	data, err := os.ReadFile(s.opts.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return &onDiskFile{Pins: pinMap{}}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read pins: %w", err)
+	}
+	var raw struct {
+		Pins            json.RawMessage `json:"pins"`
+		RemovalRevision json.RawMessage `json:"removal_revision"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("parse pins in %s: %w", s.opts.Path, err)
+	}
+	if len(raw.Pins) == 0 || bytes.Equal(bytes.TrimSpace(raw.Pins), []byte("null")) {
+		return nil, fmt.Errorf("parse pins in %s: missing or null \"pins\" object", s.opts.Path)
+	}
+	pins, err := decodePinMap(raw.Pins, validateSemantic)
+	if err != nil {
+		return nil, fmt.Errorf("parse pins in %s: %w", s.opts.Path, err)
+	}
+	var revision removalRevision
+	if len(raw.RemovalRevision) != 0 {
+		if err := json.Unmarshal(raw.RemovalRevision, &revision); err != nil {
+			return nil, fmt.Errorf("parse pins in %s: %w", s.opts.Path, err)
+		}
+	}
+	return &onDiskFile{Pins: pins, RemovalRevision: revision}, nil
 }
 
 func (s *Store) acquireTransaction(ctx context.Context) error {
@@ -257,14 +304,17 @@ func (s *Store) writeState(ctx context.Context, encode func() ([]byte, error)) e
 // the previously observed pin (if any) must not have disappeared or
 // changed. A nil commit is returned only for a stateless immutable
 // pin policy; this store always returns a commit.
-func (s *Store) Resolve(ctx context.Context, workerID string, publicKey, mlkemPublicKey, slhdsaPublicKey []byte) (func(context.Context) error, error) {
+func (s *Store) Resolve(ctx context.Context, workerID string, keys *leapmuxv1.WorkerPublicKeys) (func(context.Context) error, error) {
 	if workerID == "" {
 		return nil, errors.New("worker_id required")
 	}
+	if err := workerkeys.Validate(keys); err != nil {
+		return nil, err
+	}
 	presented := Entry{
-		X25519PublicKey: base64.StdEncoding.EncodeToString(publicKey),
-		MlkemPublicKey:  base64.StdEncoding.EncodeToString(mlkemPublicKey),
-		SlhdsaPublicKey: base64.StdEncoding.EncodeToString(slhdsaPublicKey),
+		P521PublicKey:   base64.StdEncoding.EncodeToString(keys.GetP521()),
+		MlkemPublicKey:  base64.StdEncoding.EncodeToString(keys.GetMlkem()),
+		SlhdsaPublicKey: base64.StdEncoding.EncodeToString(keys.GetSlhdsa()),
 	}
 	var commit func(context.Context) error
 	err := s.withState(ctx, func(state *onDiskFile) error {
@@ -302,17 +352,17 @@ func (s *Store) keyMismatchError(workerID, detail, pinnedFingerprint string, pre
 }
 
 func (e *Entry) fingerprint() string {
-	x25519, xErr := decodeBase64Key(e.X25519PublicKey)
+	p521, xErr := decodeBase64Key(e.P521PublicKey)
 	mlkem, mErr := decodeBase64Key(e.MlkemPublicKey)
 	slhdsa, sErr := decodeBase64Key(e.SlhdsaPublicKey)
 	if xErr != nil || mErr != nil || sErr != nil {
 		return "<unreadable>"
 	}
-	return noise.CompositeKeyFingerprint(x25519, mlkem, slhdsa)
+	return noise.CompositeKeyFingerprint(p521, mlkem, slhdsa)
 }
 
 func (e *Entry) matchesKeys(other Entry) bool {
-	return e.X25519PublicKey == other.X25519PublicKey &&
+	return e.P521PublicKey == other.P521PublicKey &&
 		e.MlkemPublicKey == other.MlkemPublicKey &&
 		e.SlhdsaPublicKey == other.SlhdsaPublicKey
 }
@@ -355,7 +405,7 @@ func (s *Store) Remove(ctx context.Context, workerID string) error {
 	if workerID == "" {
 		return errors.New("worker_id required")
 	}
-	return s.withState(ctx, func(state *onDiskFile) error {
+	remove := func(state *onDiskFile) error {
 		if _, ok := state.Pins[workerID]; !ok {
 			return nil
 		}
@@ -365,7 +415,30 @@ func (s *Store) Remove(ctx context.Context, workerID string) error {
 		delete(state.Pins, workerID)
 		state.RemovalRevision++
 		return s.writeState(ctx, state.marshal)
+	}
+	err := s.withState(ctx, remove)
+	if err == nil {
+		return nil
+	}
+	var unreadable *unreadablePinError
+	if !errors.As(err, &unreadable) || unreadable.workerID != workerID {
+		return err
+	}
+	return s.withLockedState(ctx, func() (*onDiskFile, error) {
+		return s.readStateForRemoval(workerID)
+	}, remove)
+}
+
+// RemovalCandidates returns structurally readable Worker ids for the explicit
+// repair path. Trust reads remain strict, and Remove still validates every row
+// that survives the selected deletion.
+func (s *Store) RemovalCandidates(ctx context.Context) ([]string, error) {
+	var ids []string
+	err := s.withLockedState(ctx, s.readRemovalCandidates, func(state *onDiskFile) error {
+		ids = slices.Sorted(maps.Keys(state.Pins))
+		return nil
 	})
+	return ids, err
 }
 
 // Snapshot returns a copy of the current pin map.

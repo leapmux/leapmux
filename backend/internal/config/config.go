@@ -120,6 +120,17 @@ func (f *FlagProvider) Read() (map[string]interface{}, error) {
 	return maps.Unflatten(out, Delim), nil
 }
 
+// SelectDataDirectory decodes only the merged instance selector.
+func SelectDataDirectory(k *koanf.Koanf, configPath, defaultConfigDir string) (string, error) {
+	var selection struct {
+		DataDir string `koanf:"data_dir"`
+	}
+	if err := Unmarshal(k, &selection); err != nil {
+		return "", fmt.Errorf("unmarshal config: %w", err)
+	}
+	return ResolveDataDir(selection.DataDir, configPath, defaultConfigDir), nil
+}
+
 // ResolveDataDir resolves a relative data_dir against the config file's directory.
 // If the config file was not loaded (doesn't exist), resolves against defaultConfigDir.
 func ResolveDataDir(dataDir, configFilePath, defaultConfigDir string) string {
@@ -166,7 +177,7 @@ func ExpandHome(path string) string {
 // list, which the env provider splits into a []string. It does not affect the
 // config file (whose lists are already lists) or the flags (whose repeatable
 // form appends one value at a time).
-func Load(k *koanf.Koanf, defaults map[string]interface{}, configFilePath, envPrefix string, envListKeys map[string]bool, fp *FlagProvider) error {
+func Load(k *koanf.Koanf, defaults map[string]interface{}, configFilePath, envPrefix string, envListKeys map[string]bool, fp *FlagProvider, layers EnvironmentLayers) error {
 	// 1. Defaults.
 	if err := k.Load(confmapProvider(defaults), nil); err != nil {
 		return err
@@ -180,9 +191,15 @@ func Load(k *koanf.Koanf, defaults map[string]interface{}, configFilePath, envPr
 		}
 	}
 
-	// 3. Env vars.
-	if err := k.Load(envProvider(envPrefix, envListKeys), nil); err != nil {
-		return err
+	// 3. Environment layers. Each source normalizes before the next source
+	// merges, so source precedence cannot depend on raw name spelling.
+	if layers == nil {
+		layers = EnvironmentLayers{nil}
+	}
+	for _, input := range layers {
+		if err := k.Load(envProvider(envPrefix, envListKeys, input), nil); err != nil {
+			return err
+		}
 	}
 
 	// 4. CLI flags (only explicitly-set).

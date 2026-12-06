@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { trustWorkerOnFirstContact, verifyWorkerKey, WorkerKeyPinMissingError, WorkerKeyPinPresentError } from './verifyWorkerKey'
 
-const review = vi.hoisted(() => vi.fn<(workerId: string, scope: WorkerTrustScope, signal?: AbortSignal) => Promise<TunnelKeyApproval>>())
+const review = vi.hoisted(() => vi.fn<typeof import('~/api/workerRpc').refreshWorkerTrustForTunnel>())
 const firstContact = vi.hoisted(() => vi.fn<(workerId: string, scope: WorkerTrustScope, signal?: AbortSignal) => Promise<TunnelKeyApproval>>())
 vi.mock('~/api/workerRpc', () => ({
   establishWorkerTrustForTunnel: firstContact,
@@ -29,15 +29,15 @@ describe('verifyWorkerKey', () => {
       workerId: 'w1',
       expectedUserId: 'user',
       identityGeneration: 1,
-      publicKeyHex: 'approved',
       pinSnapshot: {
         pin: { publicKeyHex: 'approved', firstSeen: 1 },
         removalRevision: 0,
       },
     }
     review.mockResolvedValueOnce(approval)
-    await expect(verifyWorkerKey('w1', scope)).resolves.toBe(approval)
-    expect(review).toHaveBeenCalledExactlyOnceWith('w1', scope, undefined)
+    const signal = new AbortController().signal
+    await expect(verifyWorkerKey('w1', scope, signal, 'previous')).resolves.toBe(approval)
+    expect(review).toHaveBeenCalledExactlyOnceWith('w1', scope, signal, 'previous')
   })
 
   it('explains how to confirm the fingerprint after a rejection', async () => {
@@ -65,7 +65,6 @@ describe('verifyWorkerKey', () => {
       workerId: 'w1',
       expectedUserId: 'user',
       identityGeneration: 1,
-      publicKeyHex: 'approved',
       pinSnapshot: {
         pin: { publicKeyHex: 'approved', firstSeen: 1 },
         removalRevision: 0,

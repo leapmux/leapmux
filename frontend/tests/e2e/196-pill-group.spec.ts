@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { openPreferencesAs } from './helpers/preferences'
-import { resolvedColor } from './helpers/ui'
+import { expectKeyMaterialPresentation, openSettingsAt, resolvedColor } from './helpers/ui'
 
 async function openThemeModes(page: Page, token: string): Promise<Locator> {
   const dialog = await openPreferencesAs(page, token, 'appearance')
@@ -287,5 +287,30 @@ test.describe('pill group segmented control', () => {
     expect(layout.groupLeft).toBeGreaterThanOrEqual(0)
     expect(layout.groupRight).toBeLessThanOrEqual(layout.viewportWidth)
     expect(layout.maxButtonOverflow).toBeLessThanOrEqual(1)
+  })
+
+  test('shows a grouped confidential app secret in dark mode', async ({ page, leapmuxServer }) => {
+    const modeGroup = await openThemeModes(page, leapmuxServer.adminToken)
+    await selectMode(modeGroup, 'Dark')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+
+    const dialog = await openSettingsAt(page, 'apps')
+    const registrations = dialog.locator('[data-setting-id="apps.registrations"]')
+    await registrations.getByRole('button', { name: 'Register an app' }).click()
+    await registrations.getByRole('radio', { name: /^Confidential/ }).click()
+    await registrations.getByLabel('Name').fill('Key material browser check')
+    await registrations.getByLabel('Redirect addresses, one per line').fill('https://example.com/callback')
+    await registrations.getByLabel('workspace:read').check()
+    await registrations.getByRole('button', { name: 'Register' }).click()
+
+    const secret = registrations.getByTestId('new-client-secret')
+    await expect(secret).toBeVisible()
+    const secretValue = await secret.textContent()
+    expect(secretValue).toBeTruthy()
+    await expectKeyMaterialPresentation(secret, secretValue!)
+    await expect(registrations.getByRole('button', { name: 'Copy app secret' })).toBeVisible()
+
+    await page.emulateMedia({ forcedColors: 'active' })
+    await expectKeyMaterialPresentation(secret, secretValue!, { authoredColors: false })
   })
 })

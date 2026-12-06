@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -53,7 +54,8 @@ type Instance struct {
 	// UserID identifies the solo account that first-password setup created.
 	UserID string
 	// WorkerID identifies the solo Worker, which is online when Start returns.
-	WorkerID string
+	WorkerID            string
+	WorkerDataDirectory string
 	// HTTPClient carries the session cookie of the solo account, so a request
 	// through it authenticates as UserID.
 	HTTPClient *http.Client
@@ -62,7 +64,7 @@ type Instance struct {
 // Start starts a solo Hub+Worker instance for integration testing.
 //
 // It calls t.Setenv, so a test that calls it cannot run in parallel.
-func Start(t *testing.T) Instance {
+func Start(t testing.TB) Instance {
 	t.Helper()
 
 	// Use a short path under /tmp to stay within the 104-byte macOS Unix
@@ -158,14 +160,15 @@ func Start(t *testing.T) Instance {
 	channelClient := leapmuxv1connect.NewChannelServiceClient(rpc)
 	resp, keyErr := channelClient.GetWorkerHandshakeParams(ctx, &leapmuxv1.GetWorkerHandshakeParamsRequest{WorkerId: wID})
 	require.NoError(t, keyErr)
-	require.NotEmpty(t, resp.GetKeys().GetX25519(), "an online worker's handshake parameters carry its key")
+	require.NotEmpty(t, resp.GetKeys().GetP521(), "an online worker's handshake parameters carry its key")
 
 	return Instance{
-		HubURL:         hubURL,
-		LocalListenURL: localListenURL,
-		UserID:         userID,
-		WorkerID:       wID,
-		HTTPClient:     &http.Client{Jar: jar},
+		WorkerDataDirectory: filepath.Join(dataDir, "worker"),
+		HubURL:              hubURL,
+		LocalListenURL:      localListenURL,
+		UserID:              userID,
+		WorkerID:            wID,
+		HTTPClient:          &http.Client{Jar: jar},
 	}
 }
 

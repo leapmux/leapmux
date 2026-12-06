@@ -14,6 +14,7 @@ import { LocateTabResponseSchema } from '../../../src/generated/proto/leapmux/v1
 import { accountStorageKey, getTtlForKey, KEY_BROWSER_PREFS, PREFIX_EDITOR_DRAFT, PREFIX_FILES_SORT_ORDER, storageAccountFor } from '../../../src/lib/browserStorage'
 import { isObject } from '../../../src/lib/jsonPick'
 import { markdownToPlainText } from '../../../src/lib/markdownPlainText'
+import { contrast, cssColor4ToSrgb } from '../../../src/styles/colorMath'
 import { callHub, SESSION_COOKIE_NAME, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './api'
 import { solveCaptchaViaUI } from './captcha'
 import { cssAttributeValue } from './cssAttribute'
@@ -36,6 +37,110 @@ export async function expectAnyVisible(...locators: Locator[]) {
     const visibility = await Promise.all(locators.map(locator => isMaybeVisible(locator)))
     return visibility.some(Boolean)
   }).toBe(true)
+}
+
+/** Verify the shared key-material grouping, selection, and color contract. */
+export async function expectKeyMaterialPresentation(
+  value: Locator,
+  expectedValue: string,
+  options: { authoredColors?: boolean } = {},
+): Promise<void> {
+  const presentation = await value.evaluate((element) => {
+    const parts = Array.from(element.querySelectorAll<HTMLElement>('span'))
+    if (parts.length < 2)
+      throw new Error('key material needs at least two rendered parts')
+
+    const resolvedVariable = (name: string): string => {
+      const probe = document.createElement('span')
+      probe.style.color = `var(${name})`
+      element.append(probe)
+      const color = getComputedStyle(probe).color
+      probe.remove()
+      return color
+    }
+    let surface: Element | null = element
+    let background = ''
+    while (surface !== null) {
+      const candidate = getComputedStyle(surface).backgroundColor
+      if (candidate !== 'rgba(0, 0, 0, 0)' && candidate !== 'transparent') {
+        background = candidate
+        break
+      }
+      surface = surface.parentElement
+    }
+    if (!background)
+      throw new Error('key material has no opaque ancestor surface')
+
+    const selection = window.getSelection()
+    if (!selection)
+      throw new Error('key material cannot read the document selection')
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    const selected = selection.toString()
+    selection.removeAllRanges()
+
+    return {
+      text: element.textContent ?? '',
+      selected,
+      parts: parts.map(part => ({
+        text: part.textContent ?? '',
+        group: part.getAttribute('data-key-material-group'),
+        color: getComputedStyle(part).color,
+        gap: Number.parseFloat(getComputedStyle(part).marginInlineEnd),
+      })),
+      expectedForeground: resolvedVariable('--foreground'),
+      expectedGroupA: resolvedVariable('--lm-key-material-group-a'),
+      expectedGroupB: resolvedVariable('--lm-key-material-group-b'),
+      background,
+    }
+  })
+
+  expect(presentation.text).toBe(expectedValue)
+  expect(presentation.selected).toBe(expectedValue)
+
+  const contentParts = presentation.parts.filter(part => part.group !== null)
+  expect(contentParts.length).toBeGreaterThanOrEqual(2)
+  for (const [index, part] of contentParts.entries()) {
+    const expectedGroup = index % 2 === 0
+      ? 'a'
+      : 'b'
+    expect(part.group).toBe(expectedGroup)
+    expect(Array.from(part.text).length).toBeGreaterThan(0)
+    expect(Array.from(part.text).length).toBeLessThanOrEqual(4)
+    if (options.authoredColors !== false) {
+      const expectedColor = expectedGroup === 'a'
+        ? presentation.expectedGroupA
+        : presentation.expectedGroupB
+      expect(part.color).toBe(expectedColor)
+    }
+  }
+
+  for (const part of presentation.parts.filter(part => part.group === null)) {
+    expect(part.text === 'SHA256:' || /^\s+$/u.test(part.text)).toBe(true)
+    if (options.authoredColors !== false)
+      expect(part.color).toBe(presentation.expectedForeground)
+  }
+
+  for (const [index, part] of presentation.parts.entries()) {
+    const next = presentation.parts[index + 1]
+    const needsGap = /\S$/u.test(part.text) && /^\S/u.test(next?.text ?? '')
+    if (needsGap)
+      expect(part.gap).toBeGreaterThan(0)
+    else
+      expect(part.gap).toBe(0)
+  }
+
+  if (options.authoredColors === false)
+    return
+
+  expect(presentation.expectedGroupA).not.toBe(presentation.expectedGroupB)
+  const background = cssColor4ToSrgb(presentation.background) ?? presentation.background
+  for (const foregroundValue of [presentation.expectedGroupA, presentation.expectedGroupB]) {
+    const foreground = cssColor4ToSrgb(foregroundValue) ?? foregroundValue
+    expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5)
+  }
 }
 
 // ──────────────────────────────────────────────

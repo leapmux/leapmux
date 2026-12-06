@@ -16,17 +16,17 @@ import {
   RekeyAckSchema,
   RekeyRejectSchema,
 } from '~/generated/proto/leapmux/v1/channel_pb'
-import { blankClassicHandshakeState, blankHybridHandshakeState, createTestSession } from '~/test-support/channelSessionDoubles'
+import { blankHybridHandshakeState, createTestSession } from '~/test-support/channelSessionDoubles'
 import { allZero, handshakeStateIsZero } from '~/test-support/noiseVectors'
 import { frameAssociatedData, unframeBytes } from './channelFraming'
 import { FIRST_REKEY_CORRELATION_ID } from './channelSession'
 import { createChannelSessionEndpoint } from './channelSessionEndpoint'
 import { isDebugEnabled, setDebugEnabled } from './logger'
-import { generateRekeyEphemeral } from './noise-hybrid'
+import { generateP521Ephemeral } from './noise'
 import { yieldToEventLoop } from './workSlices'
 
 const keys = {
-  x25519PublicKey: new Uint8Array(32),
+  p521PublicKey: new Uint8Array(32),
   mlkemPublicKey: ml_kem1024.keygen().publicKey,
   slhdsaPublicKey: new Uint8Array(64),
 }
@@ -173,17 +173,17 @@ function workerAcksRekey(h: Harness): void {
   const answer = request.mlkemEphemeralPub.length === 0
     ? null
     : ml_kem1024.encapsulate(request.mlkemEphemeralPub)
-  h.pair.responder.receive.rekeyWithSecret(new Uint8Array(32), null, true)
+  h.pair.responder.receive.rekeyWithSecret(new Uint8Array(32), new Uint8Array(64), true)
   const ciphertext = h.pair.responder.send.encrypt(frameAssociatedData('ch-1', message.correlationId, ChannelMessageFlags.UNSPECIFIED), toBinary(InnerMessageSchema, create(InnerMessageSchema, {
     kind: {
       case: 'rekeyAck',
       value: create(RekeyAckSchema, {
-        dhPub: generateRekeyEphemeral().publicKey,
+        dhPub: generateP521Ephemeral().publicKey,
         mlkemEphemeralCt: answer?.cipherText ?? new Uint8Array(0),
       }),
     },
   })))
-  h.pair.responder.send.rekeyWithSecret(new Uint8Array(32), null, false)
+  h.pair.responder.send.rekeyWithSecret(new Uint8Array(32), new Uint8Array(64), false)
   h.endpoint.handleCommand({
     type: 'inbound',
     channelId: 'ch-1',
@@ -230,7 +230,7 @@ describe('createChannelSessionEndpoint handshake', () => {
       keys,
     })
 
-    expect(h.handshake1).toHaveBeenCalledExactlyOnceWith('worker-1', keys)
+    expect(h.handshake1).toHaveBeenCalledExactlyOnceWith('worker-1', EncryptionMode.POST_QUANTUM, keys)
     expect(h.posted).toHaveLength(1)
     const [{ event, transfer }] = h.posted as [Posted]
     expect(event).toMatchObject({ type: 'handshakeBegun', requestId: 4 })
@@ -332,33 +332,61 @@ describe('createChannelSessionEndpoint handshake', () => {
     expect(state?.workerMlkemPub.byteLength).toBe(1568)
   })
 
-  it('keeps no ML-KEM key for a classic session', async () => {
-    const h = endpointHarness({
-      classicHandshake1: () => ({
-        message1: new Uint8Array(48),
-        handshakeState: blankClassicHandshakeState(),
-      }),
-      classicHandshake2: () => createTestSession().initiator,
+  it('sends on an established channel while another handshake waits for verification', async () => {
+    const established = [
+      createTestSession(),
+      createTestSession(),
+    ]
+    let finishCount = 0
+    let releaseVerification!: (valid: boolean) => void
+    const verification = new Promise<boolean>((resolve) => {
+      releaseVerification = resolve
     })
-
+    const verificationStarted = vi.fn()
+    const h = endpointHarness({
+      handshake2: async (_state, _payload, verify) => {
+        const current = finishCount++
+        if (current === 1)
+          await verify(new Uint8Array(1), new Uint8Array(1), new Uint8Array(1))
+        return established[current]!.initiator
+      },
+      verifySlhDsa: async () => {
+        verificationStarted()
+        return verification
+      },
+    })
+    await openSession(h, 'ch-established', 1)
     h.endpoint.handleCommand({
       type: 'beginHandshake',
-      workerId: 'worker-1',
-      requestId: 1,
-      mode: EncryptionMode.CLASSIC,
+      workerId: 'worker-2',
+      requestId: 3,
+      mode: EncryptionMode.POST_QUANTUM,
       keys,
     })
     h.endpoint.handleCommand({
       type: 'finishHandshake',
-      requestId: 2,
-      handshakeId: 1,
-      channelId: 'ch-1',
-      payload: new Uint8Array(48),
-      maxReassembledMessageSize: 100,
+      requestId: 4,
+      handshakeId: 3,
+      channelId: 'ch-opening',
+      payload: new Uint8Array(8),
+      maxReassembledMessageSize: 1 << 20,
     })
-    await yieldToEventLoop()
+    await vi.waitFor(() => expect(verificationStarted).toHaveBeenCalledOnce())
 
-    expect(h.endpoint.sessionState('ch-1')?.workerMlkemPub.byteLength).toBe(0)
+    h.endpoint.handleCommand({
+      type: 'send',
+      channelId: 'ch-established',
+      correlationId: 1,
+      plaintext: new Uint8Array([7]),
+      startsRequest: true,
+    })
+    expect(eventsOf(h.posted, 'wire').map(event => event.channelId)).toContain('ch-established')
+
+    releaseVerification(true)
+    await vi.waitFor(() => expect(eventsOf(h.posted, 'requestDone')).toContainEqual({
+      type: 'requestDone',
+      requestId: 4,
+    }))
   })
 
   it('answers requestFailed with the cause for a failing handshake 2, registers nothing, and zeroes the state', async () => {
@@ -818,6 +846,16 @@ describe('createChannelSessionEndpoint ensureReady', () => {
 })
 
 describe('createChannelSessionEndpoint lifecycle', () => {
+  it('closes the worker even when verifier cleanup throws', () => {
+    const h = endpointHarness({
+      onDispose: () => {
+        throw new Error('verifier cleanup failed')
+      },
+    })
+    h.endpoint.handleCommand({ type: 'shutdown' })
+    expect(h.closeSelf).toHaveBeenCalledOnce()
+  })
+
   it('posts no event for close, after which an inbound frame for that channel does nothing', async () => {
     const h = endpointHarness()
     await openSession(h)

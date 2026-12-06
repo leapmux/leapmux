@@ -139,7 +139,7 @@ CREATE TABLE workers (
     -- whose keys differ, so a stolen auth token cannot attach other keys to
     -- this worker. No query updates them: new keys need a new registration,
     -- which creates a new row.
-    x25519_public_key BYTEA NOT NULL,
+    p521_public_key BYTEA NOT NULL,
     mlkem_public_key  BYTEA NOT NULL,
     slhdsa_public_key BYTEA NOT NULL,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),

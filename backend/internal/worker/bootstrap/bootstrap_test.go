@@ -341,39 +341,22 @@ func wireForTestWithKeypair(
 	return w, client, key
 }
 
-// TestWire_AdvertisesPostQuantumKeysInEveryMode is the regression for a
-// silent identity change.
-//
-// The keys describe the worker, not the session's cipher: the handshake
-// picks its mode from EncryptionMode alone. The Hub refuses a hello with an
-// incomplete key set, because it pins the complete set the worker registered
-// with, so withholding the post-quantum keys in classic mode would stop the
-// worker from connecting at all.
-func TestWire_AdvertisesPostQuantumKeysInEveryMode(t *testing.T) {
-	for _, mode := range []leapmuxv1.EncryptionMode{
-		leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
-		leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
-	} {
-		t.Run(mode.String(), func(t *testing.T) {
-			_, client, key := wireForTestWithKeypair(t, mode, func(*Params) {})
-			slhdsa, err := key.SlhdsaPublicKeyBytes()
-			require.NoError(t, err)
+// The Hub requires the complete registered identity. The mode is advertised
+// independently so the client can select the handshake before pin resolution.
+func TestWire_AdvertisesCompleteIdentityAndMode(t *testing.T) {
+	mode := leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
+	_, client, key := wireForTestWithKeypair(t, mode, func(*Params) {})
+	slhdsa, err := key.SlhdsaPublicKeyBytes()
+	require.NoError(t, err)
 
-			require.NotNil(t, client.PublicKeys)
-			assert.Equal(t, key.X25519Public, client.PublicKeys.GetX25519())
-			assert.Equal(t, key.MlkemPublicKeyBytes(), client.PublicKeys.GetMlkem())
-			assert.Equal(t, slhdsa, client.PublicKeys.GetSlhdsa())
-			assert.Len(t, client.PublicKeys.GetX25519(), contracts.X25519PublicKeySize)
-			assert.Len(t, client.PublicKeys.GetMlkem(), contracts.MlkemPublicKeySize)
-			assert.Len(t, client.PublicKeys.GetSlhdsa(), contracts.SlhdsaPublicKeySize)
-			assert.NotEmpty(t, client.PublicKeys.GetMlkem(),
-				"ML-KEM key must be advertised: the Hub refuses a hello with an incomplete key set")
-			assert.NotEmpty(t, client.PublicKeys.GetSlhdsa(),
-				"SLH-DSA key must be advertised: the Hub refuses a hello with an incomplete key set")
-			assert.Equal(t, mode, client.EncryptionMode,
-				"the mode, not key presence, is what selects the handshake")
-		})
-	}
+	require.NotNil(t, client.PublicKeys)
+	assert.Equal(t, key.P521PublicKeyBytes(), client.PublicKeys.GetP521())
+	assert.Equal(t, key.MlkemPublicKeyBytes(), client.PublicKeys.GetMlkem())
+	assert.Equal(t, slhdsa, client.PublicKeys.GetSlhdsa())
+	assert.Len(t, client.PublicKeys.GetP521(), contracts.P521PublicKeySize)
+	assert.Len(t, client.PublicKeys.GetMlkem(), contracts.MlkemPublicKeySize)
+	assert.Len(t, client.PublicKeys.GetSlhdsa(), contracts.SlhdsaPublicKeySize)
+	assert.Equal(t, mode, client.EncryptionMode)
 }
 
 // A keypair Wire cannot describe as a complete key set is a wiring mistake, and
@@ -533,7 +516,7 @@ func TestWire_RunsTheReconcilerOnARefusedTab(t *testing.T) {
 func TestWire_PropagatesMaxMessageSize(t *testing.T) {
 	const configured = 2 << 20
 	var workerKey *noiseutil.CompositeKeypair
-	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) {
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
 		p.MaxMessageSize = configured
 		p.WorkerID = "worker-test"
 		workerKey = p.CompositeKey
@@ -545,7 +528,7 @@ func TestWire_PropagatesMaxMessageSize(t *testing.T) {
 
 	slhdsaPub, err := workerKey.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	_, msg1, err := noiseutil.ClassicalInitiatorHandshake1("worker-test", workerKey.X25519Public, workerKey.MlkemPublicKeyBytes(), slhdsaPub)
+	_, msg1, err := noiseutil.InitiatorHandshake1("worker-test", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
 	resp := w.Service.Channels.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 		ChannelId:        "ch-wired-max",
@@ -880,7 +863,7 @@ func TestStopPeriodicLoops_StopsWaitingAtTheDeadline(t *testing.T) {
 // handler join all end at the one deadline that worker.Run starts.
 func TestWire_HandsTheShutdownDeadlineToTheService(t *testing.T) {
 	deadline := drain.NewDeadline(quartz.NewReal(), time.Minute)
-	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) {
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
 		p.ShutdownDeadline = deadline
 	})
 	assert.Same(t, deadline, w.Service.ShutdownDeadline)
@@ -1199,7 +1182,7 @@ func TestWire_FirstIdentityBuildsInventoryWithoutSeed(t *testing.T) {
 		_ = stream.ReadUntilClosed(ctx)
 	})
 	var client *hub.Client
-	wiring, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) {
+	wiring, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
 		client = newTestHubClient(t, url)
 		p.Client = client
 	})
@@ -1222,7 +1205,7 @@ func TestWire_FirstIdentityBuildsInventoryWithoutSeed(t *testing.T) {
 }
 
 func TestWire_InventoryTransactionAcquisitionIsCancellable(t *testing.T) {
-	w, client := wireForTest(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC)
+	w, client := wireForTest(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM)
 	require.True(t, client.OnWorkerIdentity(&leapmuxv1.WorkerIdentity{RegisteredBy: "user-1"}))
 	w.Service.DB.SetMaxOpenConns(1)
 	connection, err := w.Service.DB.Conn(t.Context())
@@ -1259,7 +1242,7 @@ func TestWire_ShutdownJoinsInventoryBeforeFlush(t *testing.T) {
 		_ = stream.ReadUntilClosed(ctx)
 	})
 	var client *hub.Client
-	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) { client = newTestHubClient(t, url); p.Client = client })
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) { client = newTestHubClient(t, url); p.Client = client })
 	t.Cleanup(client.Stop)
 	started, joined := make(chan struct{}), make(chan struct{})
 	client.TabSyncProvider = func(ctx context.Context) (*leapmuxv1.WorkerTabInventory, error) {
@@ -1289,7 +1272,7 @@ func TestWire_ShutdownJoinsInventoryBeforeFlush(t *testing.T) {
 
 func TestNewControlIPCFactory_PlacesSocketsInTheDataDir(t *testing.T) {
 	var dataDir string
-	w, _, _ := wireForTestWithKeypair(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) { dataDir = p.DataDir })
+	w, _, _ := wireForTestWithKeypair(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) { dataDir = p.DataDir })
 	factory, ok := w.Service.ControlIPC.(*controlipc.Factory)
 	require.True(t, ok)
 	assert.Equal(t, filepath.Join(dataDir, "run", "control"), factory.SocketDir)
@@ -1350,11 +1333,11 @@ func TestWire_ForwardsEncryptionModeToSshSupervisor(t *testing.T) {
 	script := "#!/bin/sh\n" +
 		"case \"$1\" in\n" +
 		"  -G)\n" +
-		"    printf 'hostname classicbox.internal\\nport 22\\nuser alice\\n'\n" +
+		"    printf 'hostname modebox.internal\\nport 22\\nuser alice\\n'\n" +
 		"    exit 0\n" +
 		"    ;;\n" +
 		"  -v)\n" +
-		"    printf \"debug1: Authenticating to classicbox.internal:22 as 'alice'\\ndebug1: Host 'classicbox.internal' is known and matches the ED25519 host key.\\nPermission denied (publickey).\\n\" >&2\n" +
+		"    printf \"debug1: Authenticating to modebox.internal:22 as 'alice'\\ndebug1: Host 'modebox.internal' is known and matches the ED25519 host key.\\nPermission denied (publickey).\\n\" >&2\n" +
 		"    exit 255\n" +
 		"    ;;\n" +
 		"esac\n" +
@@ -1365,7 +1348,7 @@ func TestWire_ForwardsEncryptionModeToSshSupervisor(t *testing.T) {
 		"esac\n" +
 		"case \"$*\" in\n" +
 		"  *\"/bin/sh -s\"*)\n" +
-		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=classicbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
+		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=modebox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
 		"    while IFS= read -r line; do\n" +
 		"      case \"$line\" in\n" +
 		"        'EXEC_BRIDGE '*)\n" +
@@ -1385,7 +1368,7 @@ func TestWire_ForwardsEncryptionModeToSshSupervisor(t *testing.T) {
 		"    exit 1\n" +
 		"    ;;\n" +
 		"esac\n" +
-		"printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=classicbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n'\n" +
+		"printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=modebox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n'\n" +
 		"exit 0\n"
 	testutil.WriteExecutable(t, fakeSSH, script)
 
@@ -1394,13 +1377,13 @@ func TestWire_ForwardsEncryptionModeToSshSupervisor(t *testing.T) {
 	t.Setenv(sshworker.EnvSSHKnownHosts, "")
 	t.Setenv(sshworker.EnvSSHWorkerBinary, "")
 
-	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) {
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
 		p.SshEnabled = true
 		p.SeedRegisteredBy = "user-1"
 	})
 
 	createPayload, err := proto.Marshal(&leapmuxv1.CreateSshHostRequest{
-		Config: &leapmuxv1.SshHostConfig{Target: "classicbox.internal"},
+		Config: &leapmuxv1.SshHostConfig{Target: "modebox.internal"},
 	})
 	require.NoError(t, err)
 	createW := &captureResponseWriter{}
@@ -1427,6 +1410,5 @@ func TestWire_ForwardsEncryptionModeToSshSupervisor(t *testing.T) {
 	require.NoError(t, err, "fake ssh bridge must receive BootstrapEnvelope on stdin")
 	var env sshworker.BootstrapEnvelope
 	require.NoError(t, json.Unmarshal(rawEnv, &env))
-	assert.Equal(t, "classic", env.EncryptionMode,
-		"gateway Worker configured with --encryption-mode classic must forward classic to remote SSH Workers")
+	assert.Equal(t, "post-quantum", env.EncryptionMode)
 }

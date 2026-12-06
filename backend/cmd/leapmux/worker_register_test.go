@@ -407,6 +407,22 @@ func TestWorkerRegisterSavesCredentials(t *testing.T) {
 	require.Error(t, runWorkerRegister(args))
 }
 
+func TestWorkerRegisterRejectsUnsupportedEncryptionModeBeforeWriting(t *testing.T) {
+	for _, mode := range []string{"classic", "post-quantm"} {
+		t.Run(mode, func(t *testing.T) {
+			env := startRegisterEnv(t)
+			t.Setenv("LEAPMUX_WORKER_ENCRYPTION_MODE", mode)
+			dataDir := filepath.Join(t.TempDir(), "must-not-exist")
+			err := runWorkerRegister([]string{
+				"--hub", env.url, "--registration-key", env.key,
+				"--data-dir", dataDir,
+			})
+			assert.ErrorContains(t, err, "encryption mode")
+			assert.NoDirExists(t, dataDir)
+		})
+	}
+}
+
 // A Hub URL that the transport cannot use is refused before anything is
 // written. A pending record for the bad URL would block the corrected
 // command as a conflicting attempt.

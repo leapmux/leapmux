@@ -1,4 +1,3 @@
-/// <reference types="vitest/globals" />
 import type { AddTunnelTarget } from './AddTunnelDialog'
 import type { TunnelKeyApproval } from '~/api/workerRpc'
 import type { WorkerTrustScope } from '~/context/AuthContext'
@@ -10,6 +9,8 @@ import { TunnelKeyApprovalExpiredError, TunnelKeyPinMissingError } from '~/api/w
 import { TunnelProvider } from '~/context/TunnelContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { deferred, settle } from '~/test-support/async'
+/// <reference types="vitest/globals" />
+import { testKeyPinHex } from '~/test-support/keyPins'
 import { testTunnelKeyApproval as approve } from '~/test-support/workerTrust'
 import { AddTunnelDialog } from './AddTunnelDialog'
 import { WorkerKeyPinMissingError, WorkerKeyPinPresentError } from './verifyWorkerKey'
@@ -111,7 +112,7 @@ function fillPortForward() {
 }
 
 function submit() {
-  fireEvent.submit(screen.getByTestId('tunnel-create').closest('form')!)
+  fireEvent.submit(screen.getByTestId('add-tunnel-dialog').querySelector('form')!)
 }
 
 beforeEach(() => {
@@ -428,8 +429,8 @@ describe('AddTunnelDialog key trust', () => {
   const mismatch = {
     kind: 'workerKeyMismatch',
     keyMismatch: {
-      expectedFingerprint: 'deep-idea-obey-tack',
-      presentedFingerprint: 'calm-lion-fern-arch',
+      expectedPublicKeyHex: testKeyPinHex('10'),
+      presentedPublicKeyHex: testKeyPinHex('11'),
     },
   } as const
 
@@ -444,14 +445,18 @@ describe('AddTunnelDialog key trust', () => {
 
     await vi.runOnlyPendingTimersAsync()
     expect(screen.getByTestId('tunnel-key-mismatch')).toHaveTextContent('The Hub reported a different Worker key.')
-    expect(screen.getByTestId('tunnel-expected-fingerprint')).toHaveTextContent('deep-idea-obey-tack')
-    expect(screen.getByTestId('tunnel-presented-fingerprint')).toHaveTextContent('calm-lion-fern-arch')
+    expect(screen.getByTestId('tunnel-verify-key').closest('footer')).toContainElement(screen.getByTestId('tunnel-cancel'))
     expect(onCreated).not.toHaveBeenCalled()
-    expect(screen.getByTestId('tunnel-create')).toBeDisabled()
+    expect(screen.queryByTestId('tunnel-create')).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId('tunnel-verify-key'))
     await vi.advanceTimersByTimeAsync(0)
     expect(screen.getByTestId('tunnel-create')).toBeEnabled()
-    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith('w1', target.scope, expect.any(AbortSignal))
+    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith(
+      'w1',
+      target.scope,
+      expect.any(AbortSignal),
+      mismatch.keyMismatch.expectedPublicKeyHex,
+    )
     expect(add).toHaveBeenCalledOnce()
     submit()
     await vi.advanceTimersByTimeAsync(0)
@@ -469,6 +474,7 @@ describe('AddTunnelDialog key trust', () => {
         targetPort: 8443,
         bindAddr: '::1',
         bindPort: 9443,
+        replacesTunnelId: 'stopped-tunnel',
       },
       approval: approve(scope),
     }
@@ -487,7 +493,7 @@ describe('AddTunnelDialog key trust', () => {
     submit()
     expect(await screen.findByTestId('tunnel-create-error')).toHaveTextContent('Verify the Worker key again.')
     expect(add).toHaveBeenCalledExactlyOnceWith(replacement.config, scope, replacement.approval)
-    expect(screen.getByTestId('tunnel-create')).toBeDisabled()
+    expect(screen.queryByTestId('tunnel-create')).not.toBeInTheDocument()
     submit()
     expect(add).toHaveBeenCalledOnce()
   })
@@ -526,6 +532,7 @@ describe('AddTunnelDialog key trust', () => {
       'w1',
       scope,
       expect.any(AbortSignal),
+      'verified',
     ))
     await vi.advanceTimersByTimeAsync(1_000)
     expect(screen.getByTestId('tunnel-create')).toBeEnabled()
@@ -566,7 +573,7 @@ describe('AddTunnelDialog key trust', () => {
 
     expect(await screen.findByTestId('tunnel-trust-first-contact')).toBeInTheDocument()
     expect(screen.getByTestId('target-addr')).toHaveValue('edited.internal')
-    expect(screen.getByTestId('tunnel-create')).toBeDisabled()
+    expect(screen.queryByTestId('tunnel-create')).not.toBeInTheDocument()
   })
 
   it('switches first contact to stored-key review when another tab pins the Worker', async () => {
@@ -582,6 +589,7 @@ describe('AddTunnelDialog key trust', () => {
         bindPort: 9443,
       },
       firstContactRequired: true as const,
+      expectedPublicKeyHex: mismatch.keyMismatch.expectedPublicKeyHex,
     }
     const add = vi.fn().mockResolvedValue({
       kind: 'created',
@@ -603,6 +611,12 @@ describe('AddTunnelDialog key trust', () => {
 
     fireEvent.click(screen.getByTestId('tunnel-verify-key'))
     await vi.waitFor(() => expect(screen.getByTestId('tunnel-create')).toBeEnabled())
+    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith(
+      'w1',
+      scope,
+      expect.any(AbortSignal),
+      replacement.expectedPublicKeyHex,
+    )
     submit()
     await vi.waitFor(() => expect(add).toHaveBeenCalledExactlyOnceWith(
       { ...replacement.config, targetAddr: 'edited.internal' },
@@ -683,14 +697,19 @@ describe('AddTunnelDialog key trust', () => {
     submit()
 
     fireEvent.click(await screen.findByTestId('tunnel-verify-key'))
-    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith('w1', target.scope, expect.any(AbortSignal))
+    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith(
+      'w1',
+      target.scope,
+      expect.any(AbortSignal),
+      mismatch.keyMismatch.expectedPublicKeyHex,
+    )
     authState.setUserId?.('user-2')
     verification.resolve(approve(target.scope))
     await settle()
 
     expect(onClose).toHaveBeenCalledOnce()
     expect(add).toHaveBeenCalledOnce()
-    expect(screen.getByTestId('tunnel-create')).toBeDisabled()
+    expect(screen.queryByTestId('tunnel-create')).not.toBeInTheDocument()
   })
 })
 

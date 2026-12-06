@@ -5,13 +5,13 @@ import type { SessionWorkerHandlers, SessionWorkerPort } from './channelSessionC
 import type { ChannelSessionEndpointOptions } from './channelSessionEndpoint'
 import type { InProcessSessionHost } from './channelSessionInProcess'
 import type { KeyPinConfirmFn } from './keyPinStore'
-import type { HandshakeState, Session } from './noise'
+import type { Session } from './noise'
 import type { HybridHandshakeState } from './noise-hybrid'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { afterEach, expect, vi } from 'vitest'
-import { DEFAULT_MAX_MESSAGE_SIZE, MLKEM_PUBLIC_KEY_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS, SLHDSA_PUBLIC_KEY_SIZE, X25519_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
+import { DEFAULT_MAX_MESSAGE_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS } from '~/generated/contracts/wire'
 import {
   ChannelMessageFlags,
   ChannelMessageSchema,
@@ -23,7 +23,7 @@ import {
   RekeyRejectSchema,
 } from '~/generated/proto/leapmux/v1/channel_pb'
 import { deferred } from '~/test-support/async'
-import { blankClassicHandshakeState, blankHybridHandshakeState, createTestSession } from '~/test-support/channelSessionDoubles'
+import { blankHybridHandshakeState, createTestSession } from '~/test-support/channelSessionDoubles'
 import { makeIdentitySession } from '~/test-support/identitySession'
 import { testWorkerKeyBundle } from '~/test-support/keyPins'
 import { storageAccountFor, TEST_HUB } from './browserStorage'
@@ -32,7 +32,7 @@ import { frameAssociatedData, frameBytes, unframeBytes } from './channelFraming'
 import { createInProcessSessionHost } from './channelSessionInProcess'
 import { FIRST_REQUEST_ID } from './channelSessionProtocol'
 import { clearAllKeyPins, KeyPinStore } from './keyPinStore'
-import { generateRekeyEphemeral } from './noise-hybrid'
+import { generateP521Ephemeral } from './noise'
 import { yieldToEventLoop } from './workSlices'
 
 /** Accepting TOFU store for tests that pin on first use / accept a changed key. */
@@ -421,11 +421,7 @@ export function createMockTransport(
       // Return dummy keys. The real handshake is bypassed
       // since we mock initiatorHandshake1/2.
       return {
-        keys: {
-          x25519PublicKey: new Uint8Array(X25519_PUBLIC_KEY_SIZE),
-          mlkemPublicKey: new Uint8Array(MLKEM_PUBLIC_KEY_SIZE),
-          slhdsaPublicKey: new Uint8Array(SLHDSA_PUBLIC_KEY_SIZE),
-        },
+        keys: testWorkerKeyBundle(),
         encryptionMode: EncryptionMode.POST_QUANTUM,
       }
     },
@@ -463,7 +459,7 @@ export function createMockTransport(
 
 // ---- Mock handshake functions (injected via ChannelManager DI) ----
 
-export function mockHandshake1(_workerId: string, _keys: WorkerKeyBundle): { handshakeState: HybridHandshakeState, message1: Uint8Array } {
+export function mockHandshake1(_workerId: string, _mode: EncryptionMode, _keys: WorkerKeyBundle): { handshakeState: HybridHandshakeState, message1: Uint8Array } {
   return {
     handshakeState: blankHybridHandshakeState(),
     message1: new Uint8Array(3216),
@@ -513,7 +509,6 @@ export class ChannelManagerTestHarness {
         idleRekeyIntervalMs: 0,
       },
       installWakeListener: false,
-      keyPins: acceptingKeyPins(),
     })
   }
 
@@ -580,7 +575,7 @@ export class ChannelManagerTestHarness {
     // Fresh-DH rekey: the test double ignores the secret bytes, but production
     // derives them from the request's dhPub + a responder ephemeral. Use a real
     // responder ephemeral pubkey in the Ack so the initiator's production DH
-    // derivation (over real X25519) succeeds.
+    // derivation (over real P-521) succeeds.
     const request = inner.kind.case === 'rekeyRequest'
       ? inner.kind.value
       : undefined
@@ -589,9 +584,9 @@ export class ChannelManagerTestHarness {
     const pqAnswer = request.mlkemEphemeralPub.length === 0
       ? null
       : ml_kem1024.encapsulate(request.mlkemEphemeralPub)
-    const responderEph = generateRekeyEphemeral()
+    const responderEph = generateP521Ephemeral()
     const placeholderSecret = new Uint8Array(32)
-    pair.responder.receive.rekeyWithSecret(placeholderSecret, null, true)
+    pair.responder.receive.rekeyWithSecret(placeholderSecret, new Uint8Array(64), true)
     const envelope = create(InnerMessageSchema, {
       kind: {
         case: 'rekeyAck',
@@ -602,7 +597,7 @@ export class ChannelManagerTestHarness {
       },
     })
     const ciphertext = pair.responder.send.encrypt(frameAssociatedData(sentMsg.channelId, sentMsg.correlationId, sentMsg.flags), toBinary(InnerMessageSchema, envelope))
-    pair.responder.send.rekeyWithSecret(placeholderSecret, null, false)
+    pair.responder.send.rekeyWithSecret(placeholderSecret, new Uint8Array(64), false)
     ws.simulateMessage(encodeWireMessage(sentMsg.channelId, ciphertext, {
       id: Number(sentMsg.correlationId),
     }))
@@ -819,7 +814,7 @@ export function makeMockTransport(onCreateWs: () => AutoOpenMockWebSocket): Chan
   return {
     getWorkerHandshakeParams: vi.fn().mockResolvedValue({
       keys: testWorkerKeyBundle(),
-      encryptionMode: EncryptionMode.CLASSIC,
+      encryptionMode: EncryptionMode.POST_QUANTUM,
     }),
     openChannel: vi.fn().mockResolvedValue({
       channelId: 'ch-1',
@@ -873,15 +868,14 @@ export function makeIdentityCipherManager(
 ): ChannelManager {
   return newTestChannelManager(transport, {
     session: {
-      classicHandshake1: (_workerId: string, _keys: WorkerKeyBundle) => ({
+      handshake1: () => ({
         message1: new Uint8Array(48),
-        handshakeState: blankClassicHandshakeState(),
+        handshakeState: blankHybridHandshakeState(),
       }),
-      classicHandshake2: (_hs: HandshakeState, _payload: Uint8Array) => makeIdentitySession(),
+      handshake2: async () => makeIdentitySession(),
       idleRekeyIntervalMs: 0,
     },
     installWakeListener: false,
-    keyPins: acceptingKeyPins(),
     ...opts,
   })
 }

@@ -20,10 +20,12 @@ import { FIRST_REQUEST_ID } from './channelSessionProtocol'
 import { formatErrorMessage } from './errors'
 import { KeyPinMissingReviewError, KeyPinPresentFirstContactError, KeyPinRejectedError } from './keyPinStore'
 import { maxReassembledMessageSize } from './reassembler'
+import { waitWithAbort } from './waitWithAbort'
+import { validateWorkerHandshakeMode } from './workerKeyBundle'
 
 /** Transport slice the open path needs (matches ChannelTransport). */
 export interface ChannelOpenTransport {
-  getWorkerHandshakeParams: (workerId: string) => Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }>
+  getWorkerHandshakeParams: (workerId: string, signal?: AbortSignal) => Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }>
   openChannel: (workerId: string, handshakePayload: Uint8Array) => Promise<{ channelId: string, handshakePayload: Uint8Array, userId: string, maxMessageSize?: number }>
   closeChannel: (channelId: string) => Promise<void>
 }
@@ -36,6 +38,7 @@ export interface ChannelOpenTransport {
 export interface ChannelOpenSession {
   /** Start the session worker ahead of the handshake, so that it loads while the open waits for the Hub. */
   prepare: () => void
+  validateWorkerKeys: (keys: WorkerKeyBundle) => Promise<void>
   beginHandshake: (workerId: string, mode: EncryptionMode, keys: WorkerKeyBundle) => Promise<SessionHandshake>
   finishHandshake: (handshake: SessionHandshake, params: FinishHandshakeParams) => Promise<void>
   abandonHandshake: (handshake: SessionHandshake) => void
@@ -70,7 +73,7 @@ export interface ChannelOpenDeps<T extends OpeningChannel> {
   pool: ChannelPool<T>
   testPayloadBudget?: number
   testReassembledCeiling?: number
-  verifySession: (channel: T) => Promise<void>
+  verifySession: (channel: T, signal: AbortSignal) => Promise<void>
   evictGhost: (channel: T, reason: ChannelError) => void
 }
 
@@ -81,14 +84,31 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
    * Open path without pool reuse / single-flight — only called as the factory
    * inside ChannelPool.getOrOpenChannel / dedupeOpen (which already own the lock).
    */
-  async openUncached(workerId: string, scope: ChannelOpenScope, mode: ChannelOpenMode): Promise<string> {
+  async openUncached(
+    workerId: string,
+    scope: ChannelOpenScope,
+    mode: ChannelOpenMode,
+    reviewExpectedPublicKeyHex?: string,
+    channelScope: ChannelOpenScope = scope,
+  ): Promise<string> {
     scope.assertCurrent()
     const retirement = new AbortController()
     const signal = AbortSignal.any([scope.signal, retirement.signal])
     // Load the session worker while the Hub round trips below run.
     this.deps.session.prepare()
     // 1. Get Worker's handshake params (keys + live encryption mode) in one RPC.
-    const { keys: keyBundle, encryptionMode } = await this.deps.transport.getWorkerHandshakeParams(workerId)
+    const { keys: announcedKeys, encryptionMode } = await waitWithAbort(
+      this.deps.transport.getWorkerHandshakeParams(workerId, signal),
+      signal,
+    )
+    scope.assertCurrent()
+    validateWorkerHandshakeMode(workerId, encryptionMode)
+    const keyBundle: WorkerKeyBundle = {
+      p521PublicKey: announcedKeys.p521PublicKey.slice(),
+      mlkemPublicKey: announcedKeys.mlkemPublicKey.slice(),
+      slhdsaPublicKey: announcedKeys.slhdsaPublicKey.slice(),
+    }
+    await waitWithAbort(this.deps.session.validateWorkerKeys(keyBundle), signal)
     scope.assertCurrent()
 
     // 2. Key pinning (TOFU model) — resolve the pin now, record it once the channel
@@ -102,6 +122,9 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
           ? {}
           : { identitySignal: scope.identity.signal }),
         review: mode === 'review',
+        ...(reviewExpectedPublicKeyHex === undefined
+          ? {}
+          : { reviewExpectedPublicKeyHex }),
         firstContactReview: mode === 'first-contact-review',
         assertCurrent: scope.assertCurrent,
       })
@@ -205,7 +228,7 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
           channelId: result.channelId,
           workerId,
           userId: result.userId,
-          scope,
+          scope: channelScope,
           retirement,
           closeOnHub,
           publicKeyHex: pin.publicKeyHex,
@@ -229,7 +252,7 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
         }
 
         // 5. Prove the session and commit its pin before offering it to callers.
-        await this.deps.verifySession(opening)
+        await this.deps.verifySession(opening, signal)
         assertOpening()
         try {
           opening.committedPin = await pin.commit()
@@ -292,7 +315,8 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
     if (
       (mode === 'review'
         && (err instanceof KeyPinRejectedError || err instanceof KeyPinMissingReviewError))
-      || (mode === 'first-contact-review' && err instanceof KeyPinPresentFirstContactError)
+      || (mode === 'first-contact-review'
+        && (err instanceof KeyPinPresentFirstContactError || err instanceof KeyPinRejectedError))
     ) {
       throw err
     }

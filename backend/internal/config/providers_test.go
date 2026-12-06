@@ -71,7 +71,7 @@ func TestEnvProvider(t *testing.T) {
 			for key, value := range tt.environment {
 				t.Setenv(key, value)
 			}
-			got, err := envProvider(prefix, tt.listKeys).Read()
+			got, err := envProvider(prefix, tt.listKeys, nil).Read()
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})

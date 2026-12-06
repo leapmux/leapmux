@@ -134,12 +134,18 @@ func TestWorkerSetupChannelLogsMetadataAndDiagnosticErrors(t *testing.T) {
 		}
 		return nil
 	}
-	manager := channel.NewManager(workerID, keys, pb.EncryptionMode_ENCRYPTION_MODE_CLASSIC, send, nil, 0, 0)
+	manager := channel.NewManager(workerID, keys, pb.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, send, nil, 0, 0)
 	t.Cleanup(manager.CloseAll)
 	manager.SetDispatcher(dispatcher)
 	publicKey, err := keys.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	handshake, first, err := noiseutil.ClassicalInitiatorHandshake1(workerID, keys.X25519Public, keys.MlkemPublicKeyBytes(), publicKey)
+	handshake, first, err := noiseutil.InitiatorHandshake1(
+		workerID,
+		pb.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+		keys.P521PublicKeyBytes(),
+		keys.MlkemPublicKeyBytes(),
+		publicKey,
+	)
 	require.NoError(t, err)
 	opened := manager.HandleOpen(&pb.ChannelOpenRequest{
 		ChannelId: channelID, UserId: "user-1", HandshakePayload: first,

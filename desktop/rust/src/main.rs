@@ -423,8 +423,8 @@ struct BuildInfoResponse {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TunnelKeyMismatchResponse {
-    expected_fingerprint: String,
-    presented_fingerprint: String,
+    expected_public_key_hex: String,
+    presented_public_key_hex: String,
 }
 
 #[derive(Serialize)]
@@ -476,6 +476,7 @@ struct TunnelConfigInput {
     expected_worker_keys_hex: String,
     expected_user_id: String,
     channel_epoch: String,
+    replaces_tunnel_id: Option<String>,
 }
 
 // --- Sidecar process ---
@@ -2146,6 +2147,7 @@ fn create_tunnel_request(config: TunnelConfigInput) -> proto::request::Method {
             expected_worker_keys_hex: config.expected_worker_keys_hex,
             expected_user_id: config.expected_user_id,
             channel_epoch: config.channel_epoch,
+            replaces_tunnel_id: config.replaces_tunnel_id.unwrap_or_default(),
         }),
     })
 }
@@ -2271,8 +2273,8 @@ fn proto_to_tunnel_info(info: proto::TunnelInfo) -> TunnelInfoResponse {
 
 fn proto_to_tunnel_mismatch(mismatch: proto::TunnelWorkerKeyMismatch) -> TunnelKeyMismatchResponse {
     TunnelKeyMismatchResponse {
-        expected_fingerprint: mismatch.expected_fingerprint,
-        presented_fingerprint: mismatch.presented_fingerprint,
+        expected_public_key_hex: mismatch.expected_public_key_hex,
+        presented_public_key_hex: mismatch.presented_public_key_hex,
     }
 }
 
@@ -4227,6 +4229,7 @@ mod tests {
                     expected_worker_keys_hex: "010203".into(),
                     expected_user_id: "user-a".into(),
                     channel_epoch: "epoch-a".into(),
+                    replaces_tunnel_id: String::new(),
                 }),
             })
         );
@@ -4270,6 +4273,7 @@ mod tests {
                 expected_worker_keys_hex: "010203".into(),
                 expected_user_id: "user-a".into(),
                 channel_epoch: "epoch-a".into(),
+                replaces_tunnel_id: None,
             };
             let fut = session.create_tunnel(config);
             tokio::pin!(fut);
@@ -4324,8 +4328,8 @@ mod tests {
 
     fn tunnel_mismatch() -> proto::TunnelWorkerKeyMismatch {
         proto::TunnelWorkerKeyMismatch {
-            expected_fingerprint: "able-arch-bird-clay".into(),
-            presented_fingerprint: "fern-golf-harp-iris".into(),
+            expected_public_key_hex: "04".repeat(1765),
+            presented_public_key_hex: "1b".repeat(1765),
         }
     }
 
@@ -4343,8 +4347,8 @@ mod tests {
 
     fn tunnel_mismatch_json() -> serde_json::Value {
         json!({
-            "expectedFingerprint": "able-arch-bird-clay",
-            "presentedFingerprint": "fern-golf-harp-iris"
+            "expectedPublicKeyHex": "04".repeat(1765),
+            "presentedPublicKeyHex": "1b".repeat(1765)
         })
     }
 

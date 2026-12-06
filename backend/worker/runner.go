@@ -5,6 +5,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/logging"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/bootstrap"
@@ -68,7 +70,7 @@ type RunConfig struct {
 	// startup handshake at once (0 = 4, or the CPU core count when that is
 	// lower). It does not limit how many agents run.
 	AgentStartupConcurrency int
-	EncryptionMode          leapmuxv1.EncryptionMode // Encryption mode (classic, post-quantum)
+	EncryptionMode          leapmuxv1.EncryptionMode // Supported encryption mode for the Worker hello and channel handshakes.
 	UseLoginShell           bool                     // Wrap claude invocation in user's login shell
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
@@ -232,8 +234,12 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	if cfg.WorkerID == "" {
 		return errors.New("worker: RunConfig.WorkerID is required: the channel handshake hashes the Worker id")
 	}
-	if cfg.EncryptionMode == leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED {
-		return errors.New("worker: RunConfig.EncryptionMode is required: the Hub refuses a Worker hello with no encryption mode")
+	if _, err := noiseutil.ProtocolNameForMode(cfg.EncryptionMode); err != nil {
+		return fmt.Errorf("worker: invalid RunConfig.EncryptionMode: %w", err)
+	}
+	publicKeyBundle, err := workerkeys.Encode(publicKeys)
+	if err != nil {
+		return fmt.Errorf("worker: encode the public key bundle: %w", err)
 	}
 	if err := channelwire.ValidateConfiguredMaxMessageSize(cfg.MaxMessageSize); err != nil {
 		return fmt.Errorf("worker: validate runtime configuration: %w", err)
@@ -279,12 +285,15 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 			return fmt.Errorf("hub URL %q: %w", cfg.HubURL, err)
 		}
 	}
-	slog.Info("worker initialized",
+	if err := logging.InfoAlways(ctx, "worker initialized",
 		"worker_id", cfg.WorkerID,
 		"hub", hubEndpoint.URL(),
-		"key_fingerprint", workerkeys.Fingerprint(publicKeys),
+		"public_key_hex", hex.EncodeToString(publicKeyBundle),
+		"key_sha256", noiseutil.KeyFingerprint(publicKeyBundle),
 		"encryption_mode", cfg.EncryptionMode,
-	)
+	); err != nil {
+		return fmt.Errorf("write Worker key comparison record: %w", err)
+	}
 	client := hub.New(hubEndpoint)
 	// wiring is nil on every return before Wire succeeds, and WaitHandlers
 	// tolerates nil. The closure is required: `defer wiring.WaitHandlers()`

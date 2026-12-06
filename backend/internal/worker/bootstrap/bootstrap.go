@@ -34,6 +34,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -379,19 +380,10 @@ func Wire(p Params) *Wiring {
 
 	// Only now is the manager reachable from the connect loop.
 	p.Client.SetChannelMgr(channelMgr)
+	// Advertise the channel mode and the complete registered key bundle in
+	// the Worker hello.
 	p.Client.EncryptionMode = p.EncryptionMode
 	p.Client.PublicKeys = keys
-	// All three keys go out regardless of mode, because they are the
-	// worker's IDENTITY, not this session's cipher choice. What selects
-	// the handshake is EncryptionMode above, read on its own by
-	// startInitiatorHandshake (backend/tunnel/channel.go), so a classic
-	// worker advertising them still gets the classic handshake.
-	//
-	// Sending them only in post-quantum mode -- which the CLI did, and which
-	// unifying the two entry points spread to solo/desktop -- makes a classic
-	// worker's WorkerHello carry empty ML-KEM and SLH-DSA keys. The Hub refuses
-	// such a hello with InvalidArgument, because it pins the complete key set
-	// the worker registered with, so the worker could not connect at all.
 
 	// The Hub owns workers.registered_by and re-delivers it on every
 	// connect, so the worker never caches it. It arrives before any
@@ -819,12 +811,11 @@ func payloadTabIDsByType(ctx context.Context, queries *db.Queries, owner userid.
 	return ids, nil
 }
 
-// encryptionModeString maps a proto EncryptionMode to the CLI flag value used
-// when spawning remote SSH Workers. Any mode other than classic stays on
-// post-quantum so an unspecified value never downgrades encryption.
+// encryptionModeString maps the validated Worker mode to the SSH launch flag.
 func encryptionModeString(mode leapmuxv1.EncryptionMode) string {
-	if mode == leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC {
-		return "classic"
+	name, err := workerconfig.EncryptionModeName(mode)
+	if err != nil {
+		panic(err)
 	}
-	return sshworker.DefaultEncryptionMode
+	return name
 }

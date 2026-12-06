@@ -35,7 +35,6 @@ export function testTunnelKeyApproval(scope: WorkerTrustScope, workerId = 'w1', 
     workerId,
     expectedUserId: scope.userId!,
     identityGeneration: scope.generation,
-    publicKeyHex,
     pinSnapshot: {
       pin: { publicKeyHex, firstSeen: 1 },
       removalRevision: 0,

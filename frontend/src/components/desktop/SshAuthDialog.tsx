@@ -11,6 +11,7 @@ import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
+import { KeyMaterialValue } from '~/components/common/KeyMaterial'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
 import { Spinner } from '~/components/common/Spinner'
@@ -98,13 +99,8 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
     return host || hop
   })
 
-  const keySummary = createMemo(() => {
-    const path = (props.prompt.keyPath || props.prompt.promptText).trim()
-    const fp = props.prompt.keyFingerprint.trim()
-    if (path && fp)
-      return `${path} (${fp})`
-    return path
-  })
+  const keyPath = () => (props.prompt.keyPath || props.prompt.promptText).trim()
+  const keyFingerprint = () => props.prompt.keyFingerprint.trim()
 
   const inputLabel = createMemo(() => {
     if (isKeyPassphrase())
@@ -191,11 +187,23 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
               <span class={styles.contextValue}>{hostSummary()}</span>
             </div>
           </Show>
-          <Show when={isKeyPassphrase() && keySummary()}>
+          <Show when={isKeyPassphrase() && keyPath()}>
             <div class={styles.contextRow}>
               <Icon icon={KeyRound} size="sm" />
               <span class={styles.contextLabel}>Key:</span>
-              <span class={styles.contextValue}>{keySummary()}</span>
+              <span class={styles.contextValue}>
+                {keyPath()}
+                <Show when={keyFingerprint()}>
+                  {fingerprint => (
+                    <>
+                      {' '}
+                      (
+                      <KeyMaterialValue value={fingerprint()} />
+                      )
+                    </>
+                  )}
+                </Show>
+              </span>
             </div>
           </Show>
         </div>

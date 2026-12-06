@@ -10,7 +10,7 @@ import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartP
 import type { DialogState, UpdatableDialogState } from '~/hooks/createDialogState'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
-import type { KeyPinDecision } from '~/lib/keyPinStore'
+import type { KeyPinDecision, KeyPinExpectedSource } from '~/lib/keyPinStore'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { createSectionStore } from '~/stores/section.store'
@@ -36,8 +36,9 @@ import { isDefinitiveTabCreationError } from './useTabCreation'
 
 export interface KeyPinConfirmState {
   workerId: string
-  expectedFingerprint: string
-  actualFingerprint: string
+  expectedPublicKeyHex: string
+  actualPublicKeyHex: string
+  expectedSource: KeyPinExpectedSource
   resolve: (decision: KeyPinDecision) => void
 }
 
@@ -523,8 +524,9 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
         {state => (
           <KeyPinMismatchDialog
             workerId={state.workerId}
-            expectedFingerprint={state.expectedFingerprint}
-            actualFingerprint={state.actualFingerprint}
+            expectedPublicKeyHex={state.expectedPublicKeyHex}
+            actualPublicKeyHex={state.actualPublicKeyHex}
+            expectedSource={state.expectedSource}
             resolve={state.resolve}
           />
         )}

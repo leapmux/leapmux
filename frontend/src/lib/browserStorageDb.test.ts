@@ -1293,13 +1293,13 @@ describe('the pin gateway', () => {
     {
       description: 'an uppercase key',
       record: {
-        publicKeyHex: testKeyPinHex('AA'),
+        publicKeyHex: testKeyPinHex('aa').toUpperCase(),
       },
     },
     {
       description: 'a nonhex key of the correct length',
       record: {
-        publicKeyHex: testKeyPinHex('gg'),
+        publicKeyHex: `gg${testKeyPinHex('aa').slice(2)}`,
       },
     },
     {

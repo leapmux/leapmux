@@ -72,8 +72,9 @@ type errorSend struct {
 
 // channelSession tracks an active encrypted channel.
 type channelSession struct {
-	ChannelID string
-	UserID    userid.UserID
+	encryptionMode leapmuxv1.EncryptionMode
+	ChannelID      string
+	UserID         userid.UserID
 	// Scopes is what the credential that opened this channel was GRANTED, as
 	// the Hub announced it at the handshake. It is fixed for the life of the
 	// session: the Hub cannot renegotiate a channel it cannot read, so a
@@ -142,8 +143,10 @@ type CloseCallback func(channelID string)
 type Manager struct {
 	mu                   sync.RWMutex
 	sessions             map[string]*channelSession // channelID -> session
+	pendingOpens         map[string]uint64          // channelID -> reserved attempt
+	nextOpenAttempt      uint64
 	workerID             string
-	compositeKey         *noiseutil.CompositeKeypair // Worker's composite keypair (X25519 + ML-KEM + SLH-DSA)
+	compositeKey         *noiseutil.CompositeKeypair // Worker's composite keypair.
 	encryptionMode       leapmuxv1.EncryptionMode    // Encryption mode
 	sendFn               SendFunc                    // Function to send messages to Hub
 	trySendFn            TrySendFunc                 // Non-blocking send for the receive goroutine
@@ -166,6 +169,14 @@ type Manager struct {
 	// onReleasedAllMaxMessageSizes, when set, is called from CloseAll to
 	// clear every open-channel ref in one shot.
 	onReleasedAllMaxMessageSizes func()
+	responderHandshake           func(*noiseutil.CompositeKeypair, string, leapmuxv1.EncryptionMode, []byte) ([]byte, *noiseutil.Session, error)
+}
+
+// OpenAttempt is one reserved channel id. Its opaque generation prevents a
+// canceled attempt from publishing over a close, disconnect, or successor.
+type OpenAttempt struct {
+	channelID  string
+	generation uint64
 }
 
 // NewManager creates a new channel Manager.
@@ -193,6 +204,7 @@ func NewManager(
 	}
 	return &Manager{
 		sessions:             make(map[string]*channelSession),
+		pendingOpens:         make(map[string]uint64),
 		workerID:             workerID,
 		compositeKey:         compositeKey,
 		encryptionMode:       encryptionMode,
@@ -200,7 +212,48 @@ func NewManager(
 		trySendFn:            trySendFn,
 		maxMessageSize:       maxMessageSize,
 		maxIncompleteChunked: maxIncompleteChunked,
+		responderHandshake:   noiseutil.ResponderHandshake,
 	}
+}
+
+// ReserveOpen claims channelID before expensive handshake work starts.
+func (m *Manager) ReserveOpen(channelID string) (OpenAttempt, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.sessions[channelID]; exists {
+		return OpenAttempt{}, false
+	}
+	if _, exists := m.pendingOpens[channelID]; exists {
+		return OpenAttempt{}, false
+	}
+	for {
+		m.nextOpenAttempt++
+		if m.nextOpenAttempt == 0 {
+			continue
+		}
+		collision := false
+		for _, generation := range m.pendingOpens {
+			if generation == m.nextOpenAttempt {
+				collision = true
+				break
+			}
+		}
+		if !collision {
+			break
+		}
+	}
+	attempt := OpenAttempt{channelID: channelID, generation: m.nextOpenAttempt}
+	m.pendingOpens[channelID] = attempt.generation
+	return attempt, true
+}
+
+// CancelOpen invalidates attempt without touching a successor with the same id.
+func (m *Manager) CancelOpen(attempt OpenAttempt) {
+	m.mu.Lock()
+	if m.pendingOpens[attempt.channelID] == attempt.generation {
+		delete(m.pendingOpens, attempt.channelID)
+	}
+	m.mu.Unlock()
 }
 
 // SetDispatcher sets the inner RPC dispatcher for handling decrypted requests.
@@ -243,11 +296,8 @@ func (m *Manager) Dispatcher() *Dispatcher {
 	return m.dispatcher
 }
 
-// rejectChannelReopen logs and builds the response for a channel id that is
-// already active. HandleOpen rejects a re-open twice -- once on the RLock fast
-// path and once under m.mu.Lock as the authority -- so centralizing the log
-// line and the error string here keeps the two rejections from drifting to
-// describe the same condition differently.
+// rejectChannelReopen logs and builds the response for a channel id that an
+// active session or a reserved attempt already owns.
 func rejectChannelReopen(channelID string) *leapmuxv1.ChannelOpenResponse {
 	slog.Warn("rejecting channel re-open: channel id already active",
 		"channel_id", channelID,
@@ -277,20 +327,29 @@ func (m *Manager) rejectInvalidHubMaxMessageSize(channelID string, hubMax any, e
 // HandleOpen processes a ChannelOpenRequest from the Hub.
 // It performs the Noise_NK responder handshake and returns the response.
 func (m *Manager) HandleOpen(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.ChannelOpenResponse {
-	// Fast-reject duplicate channel ids BEFORE running the (potentially
-	// expensive post-quantum) responder handshake. Without this, a peer
-	// that repeats the same ChannelOpenRequest amplifies worker CPU
-	// consumption — each retry burns a full ML-KEM handshake only to
-	// fail on the cheap duplicate check inside m.mu below. A TOCTOU
-	// race against a sibling HandleOpen for the same channel id is
-	// possible but harmless: the second checked-and-failed insertion
-	// is rejected under m.mu.Lock below, just with one wasted
-	// handshake instead of N.
-	m.mu.RLock()
-	_, dup := m.sessions[req.GetChannelId()]
-	m.mu.RUnlock()
-	if dup {
+	attempt, ok := m.ReserveOpen(req.GetChannelId())
+	if !ok {
 		return rejectChannelReopen(req.GetChannelId())
+	}
+	return m.HandleOpenAttempt(req, attempt)
+}
+
+// HandleOpenAttempt performs one reserved handshake and publishes only while
+// attempt still owns its channel id.
+func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt OpenAttempt) *leapmuxv1.ChannelOpenResponse {
+	defer m.CancelOpen(attempt)
+	if attempt.channelID != req.GetChannelId() {
+		return channelwire.NewChannelOpenError(req.GetChannelId(), "channel open reservation does not match the request", leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_CHANNEL_ALREADY_ACTIVE)
+	}
+	m.mu.RLock()
+	current := m.pendingOpens[attempt.channelID] == attempt.generation
+	m.mu.RUnlock()
+	if !current {
+		return channelwire.NewChannelOpenError(
+			req.GetChannelId(),
+			"channel open was canceled before handshake",
+			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_CHANNEL_ALREADY_ACTIVE,
+		)
 	}
 
 	// The Hub establishes channel identity and names it here, so an empty user id is
@@ -360,23 +419,12 @@ func (m *Manager) HandleOpen(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.Chann
 		}
 	}
 
-	var handshakeResp []byte
-	var session *noiseutil.Session
-
-	switch m.encryptionMode {
-	case leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC:
-		handshakeResp, session, err = noiseutil.ClassicalResponderHandshake(
-			m.compositeKey,
-			m.workerID,
-			req.GetHandshakePayload(),
-		)
-	default:
-		handshakeResp, session, err = noiseutil.ResponderHandshake(
-			m.compositeKey,
-			m.workerID,
-			req.GetHandshakePayload(),
-		)
-	}
+	handshakeResp, session, err := m.responderHandshake(
+		m.compositeKey,
+		m.workerID,
+		m.encryptionMode,
+		req.GetHandshakePayload(),
+	)
 
 	if err != nil {
 		slog.Error("channel handshake failed",
@@ -390,15 +438,22 @@ func (m *Manager) HandleOpen(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.Chann
 		)
 	}
 
-	var rekeyKey *mlkem.DecapsulationKey1024
-	if m.encryptionMode != leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC {
-		rekeyKey = m.compositeKey.MlkemDecapsulationKey
-	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	sendLifetime, stopSends := context.WithCancel(ctx)
 
 	m.mu.Lock()
+	if m.pendingOpens[req.GetChannelId()] != attempt.generation {
+		m.mu.Unlock()
+		stopSends()
+		cancel()
+		session.Zero()
+		return channelwire.NewChannelOpenError(
+			req.GetChannelId(),
+			"channel open was canceled before publication",
+			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_CHANNEL_ALREADY_ACTIVE,
+		)
+	}
+	delete(m.pendingOpens, req.GetChannelId())
 	// Reject re-open of an already-active channel id rather than
 	// trying to swap the session in place. A swap-then-cancel sequence
 	// has two unsafe windows:
@@ -443,7 +498,8 @@ func (m *Manager) HandleOpen(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.Chann
 		stopSends:             stopSends,
 		reassembly:            newReassembler(reassembledMax, m.maxIncompleteChunked),
 		lastRekeyAt:           time.Now(),
-		rekeyDecapsulationKey: rekeyKey,
+		encryptionMode:        m.encryptionMode,
+		rekeyDecapsulationKey: m.compositeKey.MlkemDecapsulationKey,
 	}
 	sess.sender.streams = &sess.streams
 	m.sessions[req.GetChannelId()] = sess
@@ -631,12 +687,15 @@ func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
 // request can be rejected by rate policy. An accepted request rotates receive
 // before the Ack and rotates send under the same frame permit as the Ack.
 func (sess *channelSession) handleRekeyRequest(requestID uint64, req *leapmuxv1.RekeyRequest) bool {
-	initiatorPub := req.GetDhPub()
-	if len(initiatorPub) != noiseutil.EphemeralPublicKeySize {
-		slog.Error("rekey request missing valid ephemeral key, closing channel",
+	if sess.encryptionMode != leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM {
+		return false
+	}
+	initiatorPub, err := noiseutil.ParseP521PublicKey(req.GetDhPub())
+	if err != nil {
+		slog.Error("invalid rekey public point",
 			"channel_id", sess.ChannelID,
 			"correlation_id", requestID,
-			"dh_pub_len", len(initiatorPub),
+			"error", err,
 		)
 		return false
 	}
@@ -681,7 +740,7 @@ func (sess *channelSession) handleRekeyRequest(requestID uint64, req *leapmuxv1.
 	defer noiseutil.Zero(pqSecret)
 
 	// Generate the responder's fresh ephemeral and complete the DH agreement.
-	ephemeralSeed, err := noiseutil.GenerateEphemeralX25519Seed()
+	ephemeralKey, err := noiseutil.GenerateEphemeralP521Key()
 	if err != nil {
 		slog.Error("rekey ephemeral generation failed; closing channel",
 			"channel_id", sess.ChannelID,
@@ -690,27 +749,13 @@ func (sess *channelSession) handleRekeyRequest(requestID uint64, req *leapmuxv1.
 		)
 		return false
 	}
-	responderPub, pubErr := noiseutil.X25519PublicFromSeed(ephemeralSeed)
-	if pubErr != nil {
-		slog.Error("rekey ephemeral pubkey derivation failed; closing channel",
-			"channel_id", sess.ChannelID,
-			"correlation_id", requestID,
-			"error", pubErr,
-		)
-		noiseutil.Zero(ephemeralSeed)
-		return false
-	}
+	responderPub := ephemeralKey.PublicKey().Bytes()
 
 	dhSecret, pq, dhErr := noiseutil.DeriveRekeySecrets(noiseutil.RekeyMaterial{
-		LocalEphemeralPriv: ephemeralSeed,
+		LocalEphemeralPriv: ephemeralKey,
 		PeerEphemeralPub:   initiatorPub,
 		PQSharedSecret:     pqSecret,
 	})
-	// DeriveRekeySecrets has consumed the ephemeral seed into the DH; wipe it
-	// now so the fresh secret does not linger in memory past the agreement.
-	// This is a real wipe: the seed is a caller-owned []byte, not an opaque
-	// *ecdh.PrivateKey whose internal copy crypto/ecdh gives no way to zero.
-	noiseutil.Zero(ephemeralSeed)
 	if dhErr != nil {
 		slog.Error("rekey DH derivation failed; closing channel",
 			"channel_id", sess.ChannelID,
@@ -846,6 +891,7 @@ func (m *Manager) closeFailedSession(sess *channelSession) {
 // HandleClose removes a channel session and invokes the close callback.
 func (m *Manager) HandleClose(channelID string) {
 	m.mu.Lock()
+	delete(m.pendingOpens, channelID)
 	sess, ok := m.sessions[channelID]
 	delete(m.sessions, channelID)
 	m.mu.Unlock()
@@ -879,6 +925,7 @@ func (m *Manager) CloseAll() {
 	m.mu.Lock()
 	sessions := m.sessions
 	m.sessions = make(map[string]*channelSession)
+	m.pendingOpens = make(map[string]uint64)
 	m.mu.Unlock()
 
 	for _, sess := range sessions {

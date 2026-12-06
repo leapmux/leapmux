@@ -79,12 +79,12 @@ func newEncryptedNotificationTransport(t *testing.T) *encryptedNotificationTrans
 		}
 		return nil
 	}
-	manager := channel.NewManager("worker-test", keys, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+	manager := channel.NewManager("worker-test", keys, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 		send, func(request *leapmuxv1.ConnectRequest) bool { return send(request) == nil }, contracts.MaxPlaintextPerChunk, 0)
 	t.Cleanup(manager.CloseAll)
 	slhdsaPub, err := keys.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	handshake, first, err := noiseutil.ClassicalInitiatorHandshake1("worker-test", keys.X25519Public, keys.MlkemPublicKeyBytes(), slhdsaPub)
+	handshake, first, err := noiseutil.InitiatorHandshake1("worker-test", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, keys.P521PublicKeyBytes(), keys.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
 	opened := manager.HandleOpen(&leapmuxv1.ChannelOpenRequest{ChannelId: "notification-transport", UserId: "user-1",
 		HandshakePayload: first, MaxMessageSize: uint64(2 * contracts.MaxPlaintextPerChunk), GrantedScopes: testChannelGrant})

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/tofupins"
 )
 
@@ -43,14 +44,20 @@ func NewPinStore(hubURL string) (*PinStore, error) {
 }
 
 // Resolve implements tunnel.KeyPinStore.
-func (s *PinStore) Resolve(ctx context.Context, workerID string, public, mlkem, slhdsa []byte) (func(context.Context) error, error) {
-	return s.inner.Resolve(ctx, workerID, public, mlkem, slhdsa)
+func (s *PinStore) Resolve(ctx context.Context, workerID string, keys *leapmuxv1.WorkerPublicKeys) (func(context.Context) error, error) {
+	return s.inner.Resolve(ctx, workerID, keys)
 }
 
 // Remove clears a pin so the next OpenChannel records a new TOFU pin.
 // Idempotent.
 func (s *PinStore) Remove(ctx context.Context, workerID string) error {
 	return s.inner.Remove(ctx, workerID)
+}
+
+// RemovalCandidates returns structurally readable ids for the explicit repair
+// command. List remains strict and exposes no semantically invalid pin.
+func (s *PinStore) RemovalCandidates(ctx context.Context) ([]string, error) {
+	return s.inner.RemovalCandidates(ctx)
 }
 
 // PinListEntry is one row of the sorted List result.

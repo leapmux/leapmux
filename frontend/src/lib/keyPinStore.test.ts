@@ -26,11 +26,11 @@ describe('keyPinStore', () => {
     await clearAllKeyPins()
   })
 
-  it('first-use resolve returns a commit that writes the pin', async () => {
-    const store = new KeyPinStore({
-      confirmKeyPin: async () => 'reject',
-    })
+  it('automatically accepts first contact and leaves the pin absent until commit', async () => {
+    const confirmKeyPin = vi.fn(async () => 'reject' as const)
+    const store = new KeyPinStore({ confirmKeyPin })
     const commit = await store.resolve('w1', bundle(1))
+    expect(confirmKeyPin).not.toHaveBeenCalled()
     expect((await readKeyPinState()).pins).toEqual({})
     await commit.commit()
     const state = await readKeyPinState()
@@ -117,7 +117,7 @@ describe('keyPinStore', () => {
 
     const commit = await store.resolve('w1', bundle(9))
     expect(confirmKeyPin).toHaveBeenCalledOnce()
-    expect(confirmKeyPin).toHaveBeenCalledWith('w1', expect.any(String), expect.any(String), expect.any(AbortSignal))
+    expect(confirmKeyPin).toHaveBeenCalledWith('w1', expect.any(String), expect.any(String), expect.any(AbortSignal), 'browser-pin')
     // Deferred-commit fence: the pin stays on the old key until the caller
     // proves the session and runs commit (open-time Ping contract).
     expect((await readWorkerKeyPin('w1')).pin?.publicKeyHex).toBe(before)

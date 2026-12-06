@@ -36,7 +36,7 @@ import (
 type rollbackChannelService struct {
 	leapmuxv1connect.UnimplementedChannelServiceHandler
 
-	// keys is the worker key set the handshake parameters announce. Its X25519
+	// keys is the worker key set the handshake parameters announce. Its P521
 	// key is real, so the initiator's message 1 builds.
 	keys *leapmuxv1.WorkerPublicKeys
 
@@ -59,7 +59,7 @@ func (s *rollbackChannelService) GetWorkerHandshakeParams(
 	s.mu.Unlock()
 	return &leapmuxv1.GetWorkerHandshakeParamsResponse{
 		Keys:           s.keys,
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}, nil
 }
 
@@ -127,92 +127,28 @@ func channelServiceServer(t *testing.T, service leapmuxv1connect.ChannelServiceH
 	return server
 }
 
-// HandshakeState carries its mode from message 1 to Finish.
-func TestStartInitiatorHandshakeFinishesInItsOwnMode(t *testing.T) {
+func TestStartInitiatorHandshakeFinishesWithTheSelectedMode(t *testing.T) {
 	key, err := noiseutil.GenerateCompositeKeypair()
 	require.NoError(t, err)
-	slhdsaPub, err := key.SlhdsaPublicKeyBytes()
+	const mode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
+	params := &leapmuxv1.GetWorkerHandshakeParamsResponse{
+		Keys:           workerKeysOf(t, key),
+		EncryptionMode: mode,
+	}
+	state, offer, err := startInitiatorHandshake("worker-test", params)
 	require.NoError(t, err)
-	const workerID = "worker-test"
-	for name, tc := range map[string]struct {
-		mode        leapmuxv1.EncryptionMode
-		postQuantum bool
-	}{
-		"classic":      {mode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC},
-		"post-quantum": {mode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, postQuantum: true},
-		"unspecified is post-quantum, not a downgrade": {mode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED, postQuantum: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			params := &leapmuxv1.GetWorkerHandshakeParamsResponse{
-				Keys:           &leapmuxv1.WorkerPublicKeys{X25519: key.X25519Public, Mlkem: key.MlkemPublicKeyBytes(), Slhdsa: slhdsaPub},
-				EncryptionMode: tc.mode,
-			}
-			hs, msg1, err := startInitiatorHandshake(workerID, params)
-			require.NoError(t, err)
-			var msg2 []byte
-			var workerSession *noiseutil.Session
-			if tc.postQuantum {
-				msg2, workerSession, err = noiseutil.ResponderHandshake(key, workerID, msg1)
-			} else {
-				msg2, workerSession, err = noiseutil.ClassicalResponderHandshake(key, workerID, msg1)
-			}
-			require.NoError(t, err)
-			session, err := hs.Finish(msg2)
-			require.NoError(t, err)
-			ciphertext, err := session.Encrypt(nil, []byte("ping"))
-			require.NoError(t, err)
-			plaintext, err := workerSession.Decrypt(nil, ciphertext)
-			require.NoError(t, err)
-			assert.Equal(t, "ping", string(plaintext))
-
-			var otherInitiator *noiseutil.HandshakeState
-			var otherMessage1 []byte
-			if tc.postQuantum {
-				otherInitiator, otherMessage1, err = noiseutil.ClassicalInitiatorHandshake1(workerID, key.X25519Public, key.MlkemPublicKeyBytes(), slhdsaPub)
-				require.NoError(t, err)
-				msg2, _, err = noiseutil.ClassicalResponderHandshake(key, workerID, otherMessage1)
-			} else {
-				otherInitiator, otherMessage1, err = noiseutil.InitiatorHandshake1(workerID, key.X25519Public, key.MlkemPublicKeyBytes(), slhdsaPub)
-				require.NoError(t, err)
-				msg2, _, err = noiseutil.ResponderHandshake(key, workerID, otherMessage1)
-			}
-			require.NoError(t, err)
-			defer otherInitiator.Clear()
-			otherState, _, err := startInitiatorHandshake(workerID, params)
-			require.NoError(t, err)
-			_, err = otherState.Finish(msg2)
-			require.Error(t, err)
-		})
-	}
-}
-
-// The channel keeps the ML-KEM key for an in-band rekey only when the handshake
-// was post-quantum, and it takes that key from the worker's key set.
-func TestMlkemPubForRekeyFollowsTheHandshakeMode(t *testing.T) {
-	keys := &leapmuxv1.WorkerPublicKeys{X25519: []byte("x"), Mlkem: []byte("mlkem"), Slhdsa: []byte("slhdsa")}
-	for name, tc := range map[string]struct {
-		params *leapmuxv1.GetWorkerHandshakeParamsResponse
-		want   []byte
-	}{
-		"classic keeps no key": {
-			params: &leapmuxv1.GetWorkerHandshakeParamsResponse{Keys: keys, EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC},
-		},
-		"post-quantum keeps the ML-KEM key": {
-			params: &leapmuxv1.GetWorkerHandshakeParamsResponse{Keys: keys, EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM},
-			want:   []byte("mlkem"),
-		},
-		"unspecified reads as post-quantum, as the handshake does": {
-			params: &leapmuxv1.GetWorkerHandshakeParamsResponse{Keys: keys},
-			want:   []byte("mlkem"),
-		},
-		"absent keys keep no key": {
-			params: &leapmuxv1.GetWorkerHandshakeParamsResponse{EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, mlkemPubForRekey(tc.params))
-		})
-	}
+	defer state.Clear()
+	reply, worker, err := noiseutil.ResponderHandshake(key, "worker-test", mode, offer)
+	require.NoError(t, err)
+	defer worker.Zero()
+	client, err := state.Finish(reply)
+	require.NoError(t, err)
+	defer client.Zero()
+	ciphertext, err := client.Encrypt(nil, []byte("ping"))
+	require.NoError(t, err)
+	plaintext, err := worker.Decrypt(nil, ciphertext)
+	require.NoError(t, err)
+	assert.Equal(t, "ping", string(plaintext))
 }
 
 // pinnedKeysChannelService answers the handshake parameters with a full key set
@@ -222,12 +158,17 @@ type pinnedKeysChannelService struct {
 	leapmuxv1connect.UnimplementedChannelServiceHandler
 	keys       *leapmuxv1.WorkerPublicKeys
 	openCalled chan struct{}
+	mode       *leapmuxv1.EncryptionMode
 }
 
 func (s *pinnedKeysChannelService) GetWorkerHandshakeParams(context.Context, *leapmuxv1.GetWorkerHandshakeParamsRequest) (*leapmuxv1.GetWorkerHandshakeParamsResponse, error) {
+	mode := leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
+	if s.mode != nil {
+		mode = *s.mode
+	}
 	return &leapmuxv1.GetWorkerHandshakeParamsResponse{
 		Keys:           s.keys,
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: mode,
 	}, nil
 }
 
@@ -250,11 +191,11 @@ type recordingKeyPin struct {
 	err       error
 	commitErr error
 
-	mu                    sync.Mutex
-	workerID              string
-	x25519, mlkem, slhdsa []byte
-	commitCalled          bool
-	pinPublished          bool
+	mu                  sync.Mutex
+	workerID            string
+	p521, mlkem, slhdsa []byte
+	commitCalled        bool
+	pinPublished        bool
 
 	commitStarted chan struct{} // closes when the commit body begins
 	publishedNow  chan struct{} // closes once the commit has published the pin
@@ -262,9 +203,12 @@ type recordingKeyPin struct {
 	afterWrite    chan struct{} // holds the commit after the write
 }
 
-func (p *recordingKeyPin) Resolve(_ context.Context, workerID string, publicKey, mlkemPublicKey, slhdsaPublicKey []byte) (func(context.Context) error, error) {
+func (p *recordingKeyPin) Resolve(_ context.Context, workerID string, keys *leapmuxv1.WorkerPublicKeys) (func(context.Context) error, error) {
 	p.mu.Lock()
-	p.workerID, p.x25519, p.mlkem, p.slhdsa = workerID, publicKey, mlkemPublicKey, slhdsaPublicKey
+	p.workerID = workerID
+	p.p521 = append([]byte(nil), keys.GetP521()...)
+	p.mlkem = append([]byte(nil), keys.GetMlkem()...)
+	p.slhdsa = append([]byte(nil), keys.GetSlhdsa()...)
 	refuse := p.err
 	p.mu.Unlock()
 	if refuse != nil {
@@ -317,10 +261,10 @@ func holdOrCancel(commitCtx context.Context, hold <-chan struct{}) {
 }
 
 // resolved reports the keys Resolve recorded, whatever the answer was.
-func (p *recordingKeyPin) resolved() (workerID string, x25519, mlkem, slhdsa []byte) {
+func (p *recordingKeyPin) resolved() (workerID string, p521, mlkem, slhdsa []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.workerID, p.x25519, p.mlkem, p.slhdsa
+	return p.workerID, p.p521, p.mlkem, p.slhdsa
 }
 
 // wasCommitted reports whether the commit ran.
@@ -356,9 +300,9 @@ func TestOpenChannelVerifiesEachWorkerKeyAgainstThePin(t *testing.T) {
 			KeyPin:          pin,
 		})
 		require.Error(t, err, "the fake refuses OpenChannel")
-		workerID, x25519, mlkem, slhdsa := pin.resolved()
+		workerID, p521, mlkem, slhdsa := pin.resolved()
 		assert.Equal(t, "worker-1", workerID)
-		assert.Equal(t, keys.GetX25519(), x25519)
+		assert.Equal(t, keys.GetP521(), p521)
 		assert.Equal(t, keys.GetMlkem(), mlkem)
 		assert.Equal(t, keys.GetSlhdsa(), slhdsa)
 		assert.False(t, pin.wasCommitted(),
@@ -412,7 +356,7 @@ func TestOpenChannelVerifiesEachWorkerKeyAgainstThePin(t *testing.T) {
 		service := &rollbackChannelService{keys: keys}
 		server := channelServiceServer(t, service)
 		path := filepath.Join(t.TempDir(), "pins.json")
-		pins, err := tofupins.Open(tofupins.Options{Path: path, DirMode: 0o700, FileMode: 0o600})
+		pins, err := tofupins.Open(tofupins.Options{Path: path, FileMode: 0o600})
 		require.NoError(t, err)
 
 		ch, err := OpenChannel(t.Context(), server.URL, "worker-1", &OpenChannelOptions{
@@ -449,10 +393,28 @@ func TestOpenChannelVerifiesEachWorkerKeyAgainstThePin(t *testing.T) {
 	})
 }
 
+func TestOpenChannelRejectsUnsupportedModeBeforeThePin(t *testing.T) {
+	key, err := noiseutil.GenerateCompositeKeypair()
+	require.NoError(t, err)
+	keys := workerKeysOf(t, key)
+	for _, mode := range []leapmuxv1.EncryptionMode{0, 100} {
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			service := &pinnedKeysChannelService{keys: keys, mode: &mode, openCalled: make(chan struct{}, 1)}
+			server := channelServiceServer(t, service)
+			pin := &recordingKeyPin{}
+			_, err := OpenChannel(t.Context(), server.URL, "worker-1", &OpenChannelOptions{LifetimeContext: t.Context(), KeyPin: pin})
+			assert.ErrorContains(t, err, "encryption mode")
+			workerID, _, _, _ := pin.resolved()
+			assert.Empty(t, workerID)
+			assert.Zero(t, len(service.openCalled), "unsupported mode must stop before channel registration")
+		})
+	}
+}
+
 // The hub's key set is checked before any pin decision. A set that is absent,
-// partial or wrongly sized refuses the open: the pin store never compares it or
-// records it as a first-contact pin, and the hub registers no channel. A pin
-// store is optional, so the check must not depend on one.
+// partial, wrongly sized, or off-curve refuses the open: the pin store never
+// compares it or records it as a first-contact pin, and the Hub registers no
+// channel. A pin store is optional, so the check must not depend on one.
 func TestOpenChannelRefusesAnIncompleteKeySetBeforeThePin(t *testing.T) {
 	key, err := noiseutil.GenerateCompositeKeypair()
 	require.NoError(t, err)
@@ -462,17 +424,29 @@ func TestOpenChannelRefusesAnIncompleteKeySetBeforeThePin(t *testing.T) {
 		wantErr string
 	}{
 		"absent keys":  {keys: nil, wantErr: "the worker public keys are missing"},
-		"an empty set": {keys: &leapmuxv1.WorkerPublicKeys{}, wantErr: "worker x25519 public key is 0 bytes"},
-		"a short x25519 key": {
-			keys:    &leapmuxv1.WorkerPublicKeys{X25519: valid.GetX25519()[1:], Mlkem: valid.GetMlkem(), Slhdsa: valid.GetSlhdsa()},
-			wantErr: "worker x25519 public key is 31 bytes",
+		"an empty set": {keys: &leapmuxv1.WorkerPublicKeys{}, wantErr: "worker P-521 public key is 0 bytes"},
+		"a short p521 key": {
+			keys:    &leapmuxv1.WorkerPublicKeys{P521: valid.GetP521()[1:], Mlkem: valid.GetMlkem(), Slhdsa: valid.GetSlhdsa()},
+			wantErr: "worker P-521 public key is 132 bytes",
+		},
+		"a bad p521 prefix": {
+			keys:    &leapmuxv1.WorkerPublicKeys{P521: make([]byte, contracts.P521PublicKeySize), Mlkem: valid.GetMlkem(), Slhdsa: valid.GetSlhdsa()},
+			wantErr: "P-521 public key must start with the uncompressed SEC 1 prefix",
+		},
+		"an off-curve p521 key": {
+			keys: func() *leapmuxv1.WorkerPublicKeys {
+				point := make([]byte, contracts.P521PublicKeySize)
+				point[0] = 0x04
+				return &leapmuxv1.WorkerPublicKeys{P521: point, Mlkem: valid.GetMlkem(), Slhdsa: valid.GetSlhdsa()}
+			}(),
+			wantErr: "invalid P-521 public key",
 		},
 		"no mlkem key": {
-			keys:    &leapmuxv1.WorkerPublicKeys{X25519: valid.GetX25519(), Slhdsa: valid.GetSlhdsa()},
+			keys:    &leapmuxv1.WorkerPublicKeys{P521: valid.GetP521(), Slhdsa: valid.GetSlhdsa()},
 			wantErr: "worker mlkem public key is 0 bytes",
 		},
 		"a long slhdsa key": {
-			keys:    &leapmuxv1.WorkerPublicKeys{X25519: valid.GetX25519(), Mlkem: valid.GetMlkem(), Slhdsa: append(append([]byte(nil), valid.GetSlhdsa()...), 0)},
+			keys:    &leapmuxv1.WorkerPublicKeys{P521: valid.GetP521(), Mlkem: valid.GetMlkem(), Slhdsa: append(append([]byte(nil), valid.GetSlhdsa()...), 0)},
 			wantErr: "worker slhdsa public key is 65 bytes",
 		},
 	}
@@ -507,7 +481,7 @@ const (
 	pinHubChannelID = "pin-hub-channel"
 )
 
-// pinFlowHub is a fake Hub that completes a real classical Noise handshake and
+// pinFlowHub is a fake Hub that completes a real signed hybrid Noise handshake and
 // relays the channel WebSocket, so an open runs through its Ping and its pin
 // commit. The test drives the peer end of the relay itself with readRequest and
 // writeMessage.
@@ -559,12 +533,12 @@ func startPinFlowHub(t *testing.T) (*pinFlowHub, string) {
 func (h *pinFlowHub) GetWorkerHandshakeParams(context.Context, *leapmuxv1.GetWorkerHandshakeParamsRequest) (*leapmuxv1.GetWorkerHandshakeParamsResponse, error) {
 	return &leapmuxv1.GetWorkerHandshakeParamsResponse{
 		Keys:           h.keys,
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}, nil
 }
 
 func (h *pinFlowHub) OpenChannel(_ context.Context, req *leapmuxv1.OpenChannelRequest) (*leapmuxv1.OpenChannelResponse, error) {
-	msg2, session, err := noiseutil.ClassicalResponderHandshake(h.key, pinHubWorkerID, req.GetHandshakePayload())
+	msg2, session, err := noiseutil.ResponderHandshake(h.key, pinHubWorkerID, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, req.GetHandshakePayload())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}

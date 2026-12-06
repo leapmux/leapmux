@@ -266,18 +266,16 @@ export function decodeProxyResponse(bytes: ArrayBuffer | Uint8Array): ProxyHttpR
 
 /**
  * The Worker keys the Hub announced differ from the expectation the caller
- * pinned. The two fingerprints are the human-comparison form of the key sets
- * (the same four-word fingerprint the Worker logs); the Worker's log is the
- * comparison source. Mirrors TunnelWorkerKeyMismatch in
+ * pinned. Carry both complete public key bundles for display.
+ * Mirrors TunnelWorkerKeyMismatch in
  * proto/leapmux/desktop/v1/frame.proto.
  */
 export interface TunnelKeyMismatch {
-  expectedFingerprint: string
-  presentedFingerprint: string
+  expectedPublicKeyHex: string
+  presentedPublicKeyHex: string
 }
 
-/** Editable fields for a new tunnel. The bridge supplies trust and the native epoch. */
-export interface TunnelConfig {
+interface TunnelFields {
   workerId: string
   type: 'port_forward' | 'socks5'
   targetAddr: string
@@ -286,7 +284,13 @@ export interface TunnelConfig {
   bindPort: number
 }
 
-export interface TunnelInfo extends TunnelConfig {
+/** Editable fields for a new tunnel. The bridge supplies trust and the native epoch. */
+export interface TunnelConfig extends TunnelFields {
+  /** A stopped mismatch row removed atomically after successful recreation. */
+  replacesTunnelId?: string
+}
+
+export interface TunnelInfo extends TunnelFields {
   id: string
   /** Set only on a stopped row: the Worker key mismatch that stopped the tunnel. */
   keyMismatch?: TunnelKeyMismatch
@@ -295,7 +299,7 @@ export interface TunnelInfo extends TunnelConfig {
 /**
  * A create's outcome: the created row, or the Worker key mismatch that
  * refused it. A mismatch is a RESULT, not a failure — it carries the two
- * fingerprints the caller compares and acts on. Any other refusal rejects.
+ * complete bundles the caller compares and acts on. Any other refusal rejects.
  * Mirrors the CreateTunnelResponse oneof.
  */
 export type CreateTunnelResult

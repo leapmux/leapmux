@@ -7,7 +7,7 @@ import { expect } from 'vitest'
 import { frameAssociatedData } from '~/lib/channelFraming'
 
 export interface EntropyVector {
-  x25519SeedHex?: string
+  p521_scalar_hex?: string
   mlkemKeygenSeedHex?: string
   mlkemEncapsulationSeedHex?: string
 }
@@ -20,10 +20,10 @@ interface FrameVector {
 }
 
 interface HandshakeVector {
-  mode: 'classic' | 'post_quantum'
+  encryptionMode: number
   workerId: string
   channelId: string
-  responderPublic: { x25519Hex: string, mlkemHex: string, slhdsaHex: string }
+  responderPublic: { p521_hex: string, mlkemHex: string, slhdsaHex: string }
   initiatorEntropy: EntropyVector
   message1Hex: string
   message2Hex: string
@@ -35,12 +35,15 @@ export function readNoiseVectors<T>(name: string): T {
   return JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), `../../../testdata/${name}`), 'utf8')) as T
 }
 
-export function handshakeVector(mode: HandshakeVector['mode']): HandshakeVector {
-  const fixture = readNoiseVectors<{ vectors: HandshakeVector[] }>('noise_handshake_vectors.json')
-  const vector = fixture.vectors.find(vector => vector.mode === mode)
-  if (!vector)
-    throw new Error(`missing Noise handshake vector for ${mode}`)
-  return vector
+export function handshakeVectors(): HandshakeVector[] {
+  return readNoiseVectors<{ vectors: HandshakeVector[] }>('noise_handshake_vectors.json').vectors
+}
+
+export function handshakeVector(): HandshakeVector {
+  const first = handshakeVectors()[0]
+  if (!first)
+    throw new Error('missing signed Noise handshake vectors')
+  return first
 }
 
 export function entropy(vector: EntropyVector, kept?: Uint8Array[]): NoiseEntropy {
@@ -53,7 +56,7 @@ export function entropy(vector: EntropyVector, kept?: Uint8Array[]): NoiseEntrop
     return bytes
   }
   return {
-    x25519Seed: () => draw('x25519SeedHex'),
+    p521Scalar: () => draw('p521_scalar_hex'),
     mlkemKeygenSeed: () => draw('mlkemKeygenSeedHex'),
     mlkemEncapsulationSeed: () => draw('mlkemEncapsulationSeedHex'),
   }
@@ -61,7 +64,7 @@ export function entropy(vector: EntropyVector, kept?: Uint8Array[]): NoiseEntrop
 
 export function vectorKeys(vector: HandshakeVector, mlkem = hexToBytes(vector.responderPublic.mlkemHex)) {
   return {
-    x25519PublicKey: hexToBytes(vector.responderPublic.x25519Hex),
+    p521PublicKey: hexToBytes(vector.responderPublic.p521_hex),
     mlkemPublicKey: mlkem,
     slhdsaPublicKey: hexToBytes(vector.responderPublic.slhdsaHex),
   }

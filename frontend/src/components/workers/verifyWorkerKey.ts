@@ -19,9 +19,14 @@ export class WorkerKeyPinPresentError extends Error {
 }
 
 /** Prove the current Worker announcement after explicit review and return the exact approval. */
-export async function verifyWorkerKey(workerId: string, scope: WorkerTrustScope, signal?: AbortSignal): Promise<TunnelKeyApproval> {
+export async function verifyWorkerKey(
+  workerId: string,
+  scope: WorkerTrustScope,
+  signal?: AbortSignal,
+  expectedPublicKeyHex?: string,
+): Promise<TunnelKeyApproval> {
   try {
-    return await refreshWorkerTrustForTunnel(workerId, scope, signal)
+    return await refreshWorkerTrustForTunnel(workerId, scope, signal, expectedPublicKeyHex)
   }
   catch (err) {
     if (err instanceof KeyPinMissingReviewError)
@@ -36,9 +41,14 @@ export async function verifyWorkerKey(workerId: string, scope: WorkerTrustScope,
   }
 }
 
-export async function trustWorkerOnFirstContact(workerId: string, scope: WorkerTrustScope, signal?: AbortSignal): Promise<TunnelKeyApproval> {
+export async function trustWorkerOnFirstContact(
+  workerId: string,
+  scope: WorkerTrustScope,
+  signal?: AbortSignal,
+  expectedPublicKeyHex?: string,
+): Promise<TunnelKeyApproval> {
   try {
-    return await establishWorkerTrustForTunnel(workerId, scope, signal)
+    return await establishWorkerTrustForTunnel(workerId, scope, signal, expectedPublicKeyHex)
   }
   catch (err) {
     if (err instanceof KeyPinPresentFirstContactError)

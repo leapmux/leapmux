@@ -82,7 +82,7 @@ The following settings remain **active in solo mode**: `public_url`, `open_app_r
 
 | Config key | CLI flag | Default | Meaning |
 | --- | --- | --- | --- |
-| `encryption_mode` | `--encryption-mode` | `post-quantum` | E2EE mode for the bundled Worker: `classic` or `post-quantum`. |
+| `encryption_mode` | `--encryption-mode` | `post-quantum` | Supported E2EE mode for the bundled Worker. |
 | `use_login_shell` | `--use-login-shell` | `true` | Wrap the bundled Worker's agent invocation in the user's login shell. |
 | `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Maximum in-flight chunked sequences per channel (`0` = 4 default). |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | Maximum agents restarted simultaneously after a restart (`0` = 4, or CPU count when lower). |
@@ -98,7 +98,7 @@ Environment variable prefix: `LEAPMUX_WORKER_`. Each key's CLI flag is `--` foll
 | `name` | `--name` | *(empty → hostname)* | Worker display name. |
 | `data_dir` | `--data-dir` | `.` | Data directory; relative paths resolve against the config directory. |
 | `log_level` | `--log-level` | `info` | Log level: `debug`, `info`, `warn`, `error`. |
-| `encryption_mode` | `--encryption-mode` | `post-quantum` | E2EE handshake mode: `post-quantum` (`pq`, `post_quantum`, empty, or unrecognized values fail safe to `post-quantum`) or `classic`. See [Cryptography & Key Architecture](/docs/admin/cryptography/). |
+| `encryption_mode` | `--encryption-mode` | `post-quantum` | Supported E2EE handshake mode. Aliases are `pq` and `post_quantum`. An empty value selects the default. An unrecognized value fails validation. See [Cryptography & Key Architecture](/docs/admin/cryptography/). |
 | `use_login_shell` | `--use-login-shell` | `true` | Wrap agent invocation in your login shell. |
 | `ssh_enabled` | `--ssh-enabled` | `true` | Allow this standalone Worker to supervise OpenSSH connections and serve SSH host management over E2EE (`LEAPMUX_WORKER_SSH_ENABLED`). Applies to standalone Workers only; Solo/Dev bundled Workers and Desktop Distributed's local Worker always enable SSH, and SSH-bootstrapped remote Workers always pass `--ssh-enabled=false`. |
 

@@ -135,6 +135,39 @@ func TestLoadEnvironment(t *testing.T) {
 	assert.Equal(t, "true", spec.RuntimeEnvironment["OTHER"])
 }
 
+func TestEnvironmentSourcesPreserveModeAliasesUntilTheRawMerge(t *testing.T) {
+	for _, prefix := range []string{"LEAPMUX_WORKER_", "LEAPMUX_HUB_"} {
+		t.Run(prefix, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "runtime.yaml")
+			fileMode := prefix + "encryption_MODE"
+			savedMode := prefix + "ENCRYPTION_MODE"
+			require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, "%s: classic\nTOKEN: from-file\n", fileMode), 0o600))
+			spec := LaunchSpec{
+				EnvironmentFile:    &path,
+				RuntimeEnvironment: map[string]string{savedMode: "post-quantum", "TOKEN": "from-saved"},
+			}
+			inherited := []string{prefix + "encryption_mode=invalid", "TOKEN=from-shell", "EMPTY="}
+			for _, caseInsensitive := range []bool{false, true} {
+				sources, err := spec.loadEnvironmentSources(caseInsensitive)
+				require.NoError(t, err)
+				if caseInsensitive {
+					assert.Equal(t, map[string]string{savedMode: "classic", "TOKEN": "from-file"}, sources.File)
+				} else {
+					assert.Equal(t, map[string]string{fileMode: "classic", "TOKEN": "from-file"}, sources.File)
+				}
+				assert.Equal(t, map[string]string{savedMode: "post-quantum", "TOKEN": "from-saved"}, sources.Saved)
+				effective := overlayEnvironment(inherited, sources.Merge(), caseInsensitive)
+				if caseInsensitive {
+					assert.Equal(t, []string{savedMode + "=post-quantum", "TOKEN=from-saved", "EMPTY="}, effective)
+				} else {
+					assert.Equal(t, []string{prefix + "encryption_mode=invalid", "TOKEN=from-saved", "EMPTY=", savedMode + "=post-quantum", fileMode + "=classic"}, effective)
+				}
+			}
+			assert.Equal(t, []string{prefix + "encryption_mode=invalid", "TOKEN=from-shell", "EMPTY="}, inherited)
+		})
+	}
+}
+
 func TestSavedRuntimeRejectsNullArgument(t *testing.T) {
 	spec := testSpec()
 	spec.RuntimeArguments = []string{"--name", "a\x00b"}

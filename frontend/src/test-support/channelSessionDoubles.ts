@@ -1,7 +1,8 @@
-import type { HandshakeState, Session } from '~/lib/noise'
+import type { Session } from '~/lib/noise'
 import type { HybridHandshakeState } from '~/lib/noise-hybrid'
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js'
-import { X25519_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
+import { P521_PRIVATE_KEY_SIZE, P521_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
+import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { SymmetricState } from '~/lib/noise'
 
 // Test doubles of the channel session's Noise state: a cipher-state pair with the
@@ -108,25 +109,12 @@ export function createTestSession(): { initiator: Session, responder: Session } 
 export function blankHybridHandshakeState(): HybridHandshakeState {
   return {
     ss: new SymmetricState('test'),
+    mode: EncryptionMode.POST_QUANTUM,
     e: {
-      privateKey: new Uint8Array(X25519_PUBLIC_KEY_SIZE),
-      publicKey: new Uint8Array(X25519_PUBLIC_KEY_SIZE),
+      privateKey: new Uint8Array(P521_PRIVATE_KEY_SIZE),
+      publicKey: new Uint8Array(P521_PUBLIC_KEY_SIZE),
     },
     mlkemEphemeralSecretKey: new Uint8Array(3168),
     slhdsaPublicKey: new Uint8Array(64),
-  }
-}
-
-/**
- * A classic handshake state of the real shape. Every secret is zero, except the
- * chaining key and the hash (see blankHybridHandshakeState).
- */
-export function blankClassicHandshakeState(): HandshakeState {
-  return {
-    ss: new SymmetricState('test'),
-    e: {
-      privateKey: new Uint8Array(X25519_PUBLIC_KEY_SIZE),
-      publicKey: new Uint8Array(X25519_PUBLIC_KEY_SIZE),
-    },
   }
 }

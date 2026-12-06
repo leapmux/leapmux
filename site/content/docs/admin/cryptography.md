@@ -1,6 +1,6 @@
 ---
 title: "Cryptography & Key Architecture"
-description: "Hybrid post-quantum Noise_NK handshake (ML-KEM-1024 + X25519 + SLH-DSA), transport hardening, hourly in-band rekey, Worker key storage, and TOFU pinning."
+description: "Hybrid post-quantum Noise_NK handshake (ML-KEM-1024 + P-521 + SLH-DSA), transport hardening, hourly in-band rekey, Worker key storage, and TOFU pinning."
 type: docs
 weight: 12
 ---
@@ -9,11 +9,11 @@ This page specifies the cryptographic protocol, transport hardening, key lifecyc
 
 ## Hybrid post-quantum `Noise_NK` handshake
 
-Frontend↔Worker traffic uses a **hybrid post-quantum `Noise_NK` handshake**. Combining classical and post-quantum primitives preserves confidentiality and authentication even if either primitive family is broken.
+Frontend↔Worker traffic uses a signed hybrid post-quantum `Noise_NK` handshake. P-521 and ML-KEM-1024 contribute key material. SLH-DSA-SHAKE-256f authenticates the Worker transcript.
 
 Channel setup runs in two stages:
 
-1. **Handshake over Hub-relayed unary RPCs:** the Frontend fetches the Worker's pinned composite public keys and encryption mode from the Hub, verifies them against its local pin, and runs the `Noise_NK` handshake through Hub-relayed unary RPCs. The Hub forwards opaque handshake messages without decrypting them.
+1. **Handshake over Hub-relayed unary RPCs:** the Frontend fetches the Worker's pinned composite public keys and encryption mode from the Hub, checks its local pin if present and runs the `Noise_NK` handshake through Hub-relayed unary RPCs. The Hub forwards opaque handshake messages without decrypting them.
 2. **Multiplexed WebSocket transport:** once session keys exist, the Frontend attaches the channel to `/ws/channel` and round-trips an encrypted liveness `Ping` before returning the channel to the pool.
 
 ```mermaid
@@ -23,54 +23,38 @@ sequenceDiagram
     participant W as Worker (Static Keys)
 
     F->>H: 1. Fetch Worker composite public keys and mode
-    H-->>F: Static keys (X25519 + ML-KEM-1024 + SLH-DSA) + mode
-    Note over F: Check TOFU pin (abort or prompt on mismatch)
-    F->>H: 2. OpenChannel (Noise_NK msg 1 via unary RPC)
+    H-->>F: Static keys (P-521 + ML-KEM-1024 + SLH-DSA) + mode
+    Note over F: Check existing pin
+    F->>H: 2. OpenChannel (mode ID + Noise_NK message 1)
     Note over H: Authenticates caller, binds user identity
     H->>W: ChannelOpened (caller user ID + opaque msg 1)
-    W-->>H: Opaque msg 2 (with SLH-DSA signature in PQ mode)
+    W-->>H: Echoed mode ID + signed Noise_NK message 2
     H-->>F: OpenChannel response (caller user ID + opaque msg 2)
     Note over F,W: Session keys derived — attach channel to /ws/channel
     F->>W: 3. Encrypted Ping (relayed over WebSocket)
     W-->>F: Encrypted Pong (proves bidirectional decryption)
-    Note over F: Pin key on first contact — ready for traffic
+    Note over F: Commit the proved key before application traffic
 ```
 
 ### Primitives and protocol labels
 
 | Role | Classical | Post-quantum |
 | --- | --- | --- |
-| Key exchange | X25519 ECDH | ML-KEM-1024 (FIPS 203) |
-| Forward secrecy | Ephemeral X25519 exchange | Ephemeral ML-KEM-1024 exchange (`post-quantum` mode) |
+| Key exchange | P-521 ECDH | ML-KEM-1024 (FIPS 203) |
+| Forward secrecy | Ephemeral P-521 exchange | Ephemeral ML-KEM-1024 exchange |
 | Worker static-key authentication | Noise `NK` pre-message + static ML-KEM-1024 encapsulation | Static ML-KEM-1024 encapsulation + `SLH-DSA-SHAKE-256f` (FIPS 205) signature over the handshake hash |
 | Transport encryption | ChaCha20-Poly1305 AEAD | — |
 | Hashing and key derivation | BLAKE2b | — |
 
-Exact Noise protocol labels:
+The suite label is `Noise_NKhfs+skem+sig_P521+MLKEM1024+SLHDSASHAKE256f_ChaChaPoly_BLAKE2b`. P-521 public points use 133-byte uncompressed SEC 1 encoding. The key derivation uses the 66-byte raw shared x-coordinate. The handshake mixes two P-521 and two ML-KEM shared secrets into the session keys.
 
-- **Post-quantum (default):** `Noise_NKhfs+skem+sig_25519+MLKEM1024+SLHDSASHAKE256f_ChaChaPoly_BLAKE2b`
-- **Classic:** `Noise_NK+skem_25519+MLKEM1024_ChaChaPoly_BLAKE2b`
+### Transcript and mode
 
-In the `NK` pattern, the responder (Worker) proves a known static key verified by the initiator (Frontend), while the initiator stays anonymous at the Noise layer.
+The Hub advertises the supported mode from the live Worker connection. The initiator places its selected mode ID in the first four bytes of the handshake payload. The Worker requires its configured ID and echoes that ID at the start of its response. Both fields use an unsigned big-endian representation. The peers refuse missing, unknown, and mismatched mode IDs without fallback.
 
-### Security properties against an observing Hub
+The handshake transcript hashes the suite label, a versioned prologue, and all three static public keys. The prologue contains the mode ID and exact Worker ID. The Worker signs the transcript hash in a separate signature domain. The initiator verifies that signature before using its session. Every transport frame authenticates its channel ID, correlation ID, and flags.
 
-- The handshake hash binds the protocol label, Worker ID, and all three static public keys — another Worker or key set cannot complete the handshake.
-- In `post-quantum` mode, the Worker signs the handshake hash with its `SLH-DSA` private key; any verification failure aborts and zeroes handshake state.
-- `post-quantum` mode mixes four shared secrets into session keys (two X25519 + two ML-KEM-1024); `classic` mode mixes three (two X25519 + one static ML-KEM-1024).
-- In `post-quantum` mode, later compromise of Worker static keys cannot decrypt previously recorded sessions even against an attacker who breaks X25519.
-- Every transport frame authenticates its channel ID, correlation ID, and flags; tampering tears down the channel without exposing plaintext.
-
-### Encryption modes
-
-Configure the Worker mode with `--encryption-mode` (`encryption_mode` in YAML, `LEAPMUX_WORKER_ENCRYPTION_MODE` in the environment):
-
-| Mode | Security properties |
-| --- | --- |
-| `post-quantum` (**default**) | Hybrid X25519 + ML-KEM-1024 + SLH-DSA signature + post-quantum forward secrecy. Aliases `pq`, `post_quantum`, empty, and unrecognized values fail safe here. |
-| `classic` | Static ML-KEM-1024 authentication without the SLH-DSA signature or post-quantum forward secrecy. Smaller handshake messages; recorded sessions stay secret only while static keys stay secret. |
-
-Both modes register and advertise all three static public keys. The Hub advertises the Worker's live mode so both peers run the same handshake; falsifying the mode causes handshake failure rather than silent downgrade.
+Set `--encryption-mode` or `encryption_mode` in YAML. Standalone Workers read `LEAPMUX_WORKER_ENCRYPTION_MODE`. The bundled Worker in solo and dev reads `LEAPMUX_HUB_ENCRYPTION_MODE`. The supported mode and default is `post-quantum`. The configuration accepts `pq` and `post_quantum` as aliases. A literal empty configuration value selects the default. Other values fail validation.
 
 ### User identity binding and liveness ping
 
@@ -95,15 +79,14 @@ Without decrypting payloads, the Hub caps reassembled messages at the negotiated
 
 In-band rekey rotates transport keys on a live channel without interrupting chats, terminals, CLI calls, or desktop tunnels:
 
-- Both modes mix a fresh ephemeral X25519 exchange into the next key epoch.
-- `post-quantum` mode also encapsulates to the Worker's static ML-KEM-1024 key and exchanges a fresh ephemeral ML-KEM-1024 keypair, mixing both ML-KEM secrets into the next epoch.
-- The rekey travels inside the active encrypted channel (authenticated by the current cipher) with a ~10-second key-overlap window so in-flight frames decrypt cleanly.
-- Frontends re-check key age on channel use, on a 1-minute idle timer, and on wake from suspend.
-- Rekey refreshes transport keys only; Hub credential expiration and revocation still terminate channels from the outside.
+- Each rekey mixes a fresh P-521 agreement, a fresh encapsulation to the Worker's static ML-KEM-1024 key, and a fresh ephemeral ML-KEM-1024 exchange. Two HKDF applications derive each direction's next key from its current key and those contributions.
+- The current traffic key authenticates the rekey frames. The receive direction retains the prior key for about 10 seconds for frames already in flight.
+- Fresh key agreement protects the next epoch against passive disclosure of the current traffic key while the fresh secrets stay private. An attacker who controls the current traffic key can forge rekey frames.
+- Frontends recheck key age during use, while idle, and on wake from suspend. Hub credential expiration and revocation still close channels.
 
 ## Worker identity keys and storage
 
-`leapmux daemon worker register` generates the Worker's long-term composite keypair (`X25519` + `ML-KEM-1024` + `SLH-DSA-SHAKE-256f`) locally:
+`leapmux daemon worker register` generates the Worker's long-term composite keypair (`P-521` + `ML-KEM-1024` + `SLH-DSA-SHAKE-256f`) locally:
 
 - **`<data_dir>/pending-registration.json` (mode `0600`):** holds the Hub URL, registration key, and private keys while registration is unfinished; deleted on completion.
 - **`<data_dir>/state.json` (mode `0600`):** holds the Hub URL, Worker ID, Hub auth token, and private keys in unencrypted JSON. Protect and back it up as a secret.
@@ -114,34 +97,36 @@ Separately from channel E2EE, the Hub encrypts sensitive database columns at res
 
 ## Pinning verification and audit
 
-### Three independent TOFU pin stores
+### Compare Worker public keys
 
-| Client | Store location | Lifetime and management |
+The Worker console prints `worker_id`, `public_key_hex`, and `key_sha256` in the `worker initialized` record. For an SSH-hosted Worker, read that record on the remote host in `<remote-data-dir>/worker.log`.
+
+The full key is lowercase hexadecimal for the 133-byte P-521 point, 1,568-byte ML-KEM-1024 public key, and 64-byte SLH-DSA public key, in that order. The SHA-256 digest is 64 lowercase hexadecimal digits calculated over those raw bytes. The comparison dialog groups characters visually. Selecting or copying a value preserves its exact text.
+
+### First contact and key replacement
+
+| Client | Local trust | What happens on a key change |
 | --- | --- | --- |
-| **Browser / Desktop Frontend** | Per-account IndexedDB trust store (`leapmux-trust`; desktop isolates per Hub) | Retained 1 year, refreshed on use. Manage under **Preferences → Advanced → Trusted worker keys**. |
-| **Worker → sibling Worker** | `<data_dir>/cross_worker_pins.json` | Aborts on mismatch until cleared with `leapmux daemon worker cross-worker-pins remove <worker-id>`. |
-| **`leapmux` CLI** | `<config-dir>/<scheme>_<hub-host>/pins.json` | Aborts on mismatch until cleared with `leapmux worker pins remove <worker>`. |
+| **Browser and Desktop** | Per-account IndexedDB trust store | Compare the announced public key and SHA-256 digest with the Worker console. Choose **Accept** only after they match. |
+| **Worker to sibling Worker** | `<data_dir>/cross_worker_pins.json` | The initiating Worker refuses the key and reports the presented SHA-256 digest. |
+| **`leapmux` CLI** | `<config-dir>/<scheme>_<hub-host>/pins.json` | The CLI refuses the key and reports the presented SHA-256 digest. |
 
-### Four-word fingerprints and mismatch handling
+Clients automatically pin an unpinned Worker after the signature and encrypted Ping succeed. All browser pins for an account expire together after a year without access to that account's pin store. To remove a browser pin, open **Preferences → Advanced → Trusted worker keys**. For the CLI and sibling Worker pin commands, see [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning).
 
-Fingerprints are **4 dash-joined English words** derived from a hash of the Worker's composite public key (for example `deep-idea-obey-tack`), drawn from a shared 256-word list so you can compare them aloud out of band.
-
-Every Worker logs `key_fingerprint` in its `worker initialized` startup line. To inspect the desktop app's bundled Worker log on macOS or Linux, launch the desktop binary from a terminal (`"/Applications/LeapMux Desktop.app/Contents/MacOS/LeapMux Desktop"` on macOS, or the AppImage or `/usr/lib/leapmux-desktop/leapmux-desktop` on Linux `.deb` installs) and inspect `desktop-sidecar:` stderr output.
-
-On a mismatch, the Frontend halts and shows **Worker public key changed** with **Expected** and **Actual** fingerprints and **Reject** / **Accept** buttons (dismissing fails closed). Reject by default and accept only after out-of-band confirmation against the Worker's startup log. If you click **Reject**, the Frontend refuses that Worker for the rest of the session without prompting again — even if you clear the pin in Preferences — until you reload the page or restart LeapMux Desktop.
+A browser that loads code from the Hub relies on the integrity of that code. The Hub authenticates the caller and determines the access scope of each channel.
 
 ### Tunnel key trust
 
 Desktop tunnels share the account's browser pin rather than keeping a separate trust store:
 
-1. **First contact:** without a pin, **Create** opens a browser channel to verify the peer holds the matching private keys and responds before recording the pin and creating the tunnel.
+1. **First contact:** without a pin, **Create** opens a browser channel and pins the Worker after it proves its key.
 2. **Shared trust:** new tunnels reuse the browser pin; running tunnels keep their initial key expectation.
-3. **Mismatch on reconnect:** if the Hub announces a different key, the tunnel stops before dialing and displays both fingerprints.
+3. **Mismatch on reconnect:** if the Hub announces a different key, the tunnel stops before dialing and offers a key review. The review shows the expected and announced full keys and SHA-256 digests.
 4. **Exact-key confirmation:** **Verify Worker key** opens a browser channel to review the changed key for that exact Worker and session, returning to a prefilled form that still requires an explicit **Create** click.
 
 ### Differential conformance
 
-Both the Go implementation (Hub, Worker, CLI) and the TypeScript Frontend replay shared differential conformance test vectors covering handshake transcripts, key derivation, and both classic and post-quantum in-band rekey sequences.
+Both the Go implementation (Hub, Worker, CLI) and the TypeScript Frontend replay shared differential conformance test vectors covering handshake transcripts, key derivation, and in-band rekey.
 
 ## See also
 

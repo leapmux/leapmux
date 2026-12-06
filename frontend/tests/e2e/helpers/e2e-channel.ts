@@ -50,7 +50,7 @@ class FetchChannelTransport implements ChannelTransport {
     const params = fromJson(GetWorkerHandshakeParamsResponseSchema, await resp.json())
     return {
       keys: {
-        x25519PublicKey: params.keys?.x25519 ?? new Uint8Array(),
+        p521PublicKey: params.keys?.p521 ?? new Uint8Array(),
         mlkemPublicKey: params.keys?.mlkem ?? new Uint8Array(),
         slhdsaPublicKey: params.keys?.slhdsa ?? new Uint8Array(),
       },
@@ -150,9 +150,8 @@ export async function createTestChannelManager(hubUrl: string, cookie: string): 
     // OpenAgent can spend 30 seconds starting a subprocess before replying.
     rpcTimeoutFn: () => 60_000,
     workerTrustScope: () => identity,
-    // Auto-accept key changes in e2e tests (fresh server instances each time).
     keyPins: new KeyPinStore({
-      confirmKeyPin: async () => 'accept',
+      confirmKeyPin: async () => 'reject',
     }),
   })
 }

@@ -43,7 +43,7 @@ func TestRejectedStandaloneWorkerReleasesDirectory(t *testing.T) {
 					case "missing keys":
 						state.KeyMaterial = config.KeyMaterial{}
 					case "invalid keys":
-						state.X25519PrivateKey = "not-valid-base64!"
+						state.P521PrivateKey = "not-valid-base64!"
 					case "invalid endpoint":
 						state.HubURL = "unsupported:hub"
 					}

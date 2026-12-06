@@ -476,7 +476,7 @@ func startTestEventsChannelHub(t *testing.T, register func(*channel.Dispatcher))
 			_ = w.SendResponse(channelwire.NewPayloadResponse(nil))
 		})
 	register(dispatcher)
-	h.manager = channel.NewManager("worker-A", key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+	h.manager = channel.NewManager("worker-A", key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 		h.sendToClient, func(msg *leapmuxv1.ConnectRequest) bool { return h.sendToClient(msg) == nil }, 0, 0)
 	h.manager.SetDispatcher(dispatcher)
 	t.Cleanup(h.manager.CloseAll)
@@ -545,7 +545,7 @@ func (h *testEventsChannelHub) relayFrames(w http.ResponseWriter, r *http.Reques
 func (h *testEventsChannelHub) GetWorkerHandshakeParams(context.Context, *leapmuxv1.GetWorkerHandshakeParamsRequest) (*leapmuxv1.GetWorkerHandshakeParamsResponse, error) {
 	return &leapmuxv1.GetWorkerHandshakeParamsResponse{
 		Keys:           h.keys,
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}, nil
 }
 

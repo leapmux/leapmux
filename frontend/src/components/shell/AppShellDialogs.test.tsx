@@ -1,4 +1,3 @@
-/// <reference types="vitest/globals" />
 import type { ComponentProps } from 'solid-js'
 import type { AppShellDialogStates } from './AppShellDialogs'
 import type { TabBusyProbe } from './tabBusyProbe'
@@ -21,6 +20,8 @@ import { createSectionStore } from '~/stores/section.store'
 import { emitAddTab } from '~/stores/tabOps'
 import { installTestBridge } from '~/test-support/crdtBridge'
 import { makeInspectResp, makeWorktreeRemovalResp } from '~/test-support/gitBranchFixtures'
+/// <reference types="vitest/globals" />
+import { testKeyPinHex } from '~/test-support/keyPins'
 import { pickMenuValue } from '~/test-support/menu'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
@@ -481,8 +482,9 @@ describe('AppShellDialogs branch dialogs', () => {
     const resolve = vi.fn(() => dialogs.keyPinConfirm.close())
     dialogs.keyPinConfirm.open({
       workerId: 'w1',
-      expectedFingerprint: 'aa:bb',
-      actualFingerprint: 'cc:dd',
+      expectedPublicKeyHex: testKeyPinHex('10'),
+      actualPublicKeyHex: testKeyPinHex('11'),
+      expectedSource: 'browser-pin',
       resolve,
     })
 

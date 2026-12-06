@@ -29,6 +29,7 @@ import { DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
 import { blendedCodeTint, blendedTint, CODE_BLOCK_TINT_PERCENT, CODE_CARD_TINT_PERCENT, opaqueCodeTint } from '~/styles/codePalette'
 import { DIAGRAM_ROOT_STATIC_VARS, DIAGRAM_SURFACE_VARS, diagramVarsForVariant } from '~/styles/diagramPalette'
 import { DIFF_TINT } from '~/styles/diffTint'
+import { keyMaterialVarsForVariant } from '~/styles/keyMaterialPalette'
 import { declareAppLayers } from '~/styles/layers'
 import { ALL_VARIANTS, DARK_VARIANTS, LIGHT_VARIANTS, resolveVariant } from '~/styles/themes'
 import { defaultTheme } from '~/styles/themes/default'
@@ -292,6 +293,7 @@ globalStyle('html', {
     ...DIAGRAM_ROOT_STATIC_VARS,
     ...DIAGRAM_SURFACE_VARS,
     ...diagramVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
+    ...keyMaterialVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
 
     // Crisp fast transition curve shared with the documentation site.
     '--transition-fast': `${DESIGN_TOKENS.motion.fastMs}ms ${DESIGN_TOKENS.motion.easingFast}`,
@@ -353,6 +355,7 @@ for (const variant of LIGHT_VARIANTS) {
         ...LIGHT_ELEVATION_VARS,
         ...DIAGRAM_SURFACE_VARS,
         ...diagramVarsForVariant(variant),
+        ...keyMaterialVarsForVariant(variant),
       },
     },
   )
@@ -368,6 +371,7 @@ for (const variant of DARK_VARIANTS) {
         ...DARK_ELEVATION_VARS,
         ...DIAGRAM_SURFACE_VARS,
         ...diagramVarsForVariant(variant),
+        ...keyMaterialVarsForVariant(variant),
       },
     },
   )

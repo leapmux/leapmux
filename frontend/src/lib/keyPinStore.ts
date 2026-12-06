@@ -30,17 +30,19 @@ import {
   storageAccountId,
   updateKeyPinState,
 } from './browserStorage'
-import { concatBytes } from './bytes'
 import { waitWithAbort } from './waitWithAbort'
+import { encodeWorkerKeyBundle } from './workerKeyBundle'
 
 export type KeyPinDecision = 'accept' | 'reject'
+export type KeyPinExpectedSource = 'browser-pin' | 'tunnel-expectation'
 
 /** Prompt invoked when a previously-pinned worker public key changes. */
 export type KeyPinConfirmFn = (
   workerId: string,
-  expectedFingerprint: string,
-  actualFingerprint: string,
+  expectedPublicKeyHex: string,
+  actualPublicKeyHex: string,
   signal: AbortSignal,
+  expectedSource: KeyPinExpectedSource,
 ) => Promise<KeyPinDecision>
 
 /** The public-key material resolve compares against the stored pin. */
@@ -138,6 +140,7 @@ export interface KeyPinStoreOpts {
 interface KeyPinResolveOpts extends KeyPinStorageScope {
   identitySignal?: AbortSignal
   review?: boolean
+  reviewExpectedPublicKeyHex?: string
   firstContactReview?: boolean
   assertCurrent?: () => void
 }
@@ -192,14 +195,14 @@ export class KeyPinStore {
   async resolve(
     workerId: string,
     keyBundle: KeyPinKeyBundle,
-    { accountId = storageAccountId(), signal, identitySignal, review, firstContactReview, assertCurrent }: KeyPinResolveOpts = {},
+    { accountId = storageAccountId(), signal, identitySignal, review, reviewExpectedPublicKeyHex, firstContactReview, assertCurrent }: KeyPinResolveOpts = {},
   ): Promise<ResolvedKeyPin> {
     const registration = this.confirmation
     const storageScope = signal === undefined
       ? { accountId }
       : { accountId, signal }
     assertCurrent?.()
-    const compositeKeyBytes = concatBytes(keyBundle.x25519PublicKey, keyBundle.mlkemPublicKey, keyBundle.slhdsaPublicKey)
+    const compositeKeyBytes = encodeWorkerKeyBundle(keyBundle)
     const publicKeyHex = bytesToHex(compositeKeyBytes)
     const { pin, removalRevision } = await readWorkerKeyPin(workerId, storageScope)
     assertCurrent?.()
@@ -224,7 +227,7 @@ export class KeyPinStore {
               },
               expectRevision: removalRevision,
               expectPin: pin,
-              ...(firstContactReview
+              ...(firstContactReview || (pin === null && reviewExpectedPublicKeyHex !== undefined)
                 ? { requireAbsent: true }
                 : {}),
             }
@@ -244,13 +247,24 @@ export class KeyPinStore {
     if (pin === null) {
       if (review && !firstContactReview)
         throw new KeyPinMissingReviewError()
-      return result
+      if (reviewExpectedPublicKeyHex === undefined)
+        return result
     }
 
-    if (firstContactReview)
+    if (pin !== null && firstContactReview)
       throw new KeyPinPresentFirstContactError()
 
-    if (pin.publicKeyHex === publicKeyHex)
+    // A desktop tunnel may still expect an older key after another tab replaces
+    // the browser pin. Review that key when the durable pin matches the live key.
+    const explicitReview = review || firstContactReview
+    const durablePublicKeyHex = pin?.publicKeyHex
+    const expectedPublicKeyHex = explicitReview && (durablePublicKeyHex === undefined || durablePublicKeyHex === publicKeyHex)
+      ? reviewExpectedPublicKeyHex ?? durablePublicKeyHex ?? publicKeyHex
+      : durablePublicKeyHex ?? publicKeyHex
+    const expectedSource: KeyPinExpectedSource = reviewExpectedPublicKeyHex !== undefined && expectedPublicKeyHex === reviewExpectedPublicKeyHex
+      ? 'tunnel-expectation'
+      : 'browser-pin'
+    if (expectedPublicKeyHex === publicKeyHex)
       return result
 
     const promptSignal = signal === undefined
@@ -268,16 +282,15 @@ export class KeyPinStore {
         registration.rejectedWorkers.set(identitySignal, refused)
     }
     const rejectedWorkers = refused
-    if (!review && rejectedWorkers.has(workerId))
+    if (!explicitReview && rejectedWorkers.has(workerId))
       throw new KeyPinRejectedError()
 
-    const { keyFingerprintHex } = await waitWithAbort(import('./fingerprint'), promptSignal)
     await this.enqueueConfirm(promptSignal, async () => {
       assertCurrent?.()
-      if (!review && rejectedWorkers.has(workerId))
+      if (!explicitReview && rejectedWorkers.has(workerId))
         throw new KeyPinRejectedError()
       const decision = await waitWithAbort(
-        registration.confirm(workerId, keyFingerprintHex(pin.publicKeyHex), keyFingerprintHex(publicKeyHex), promptSignal),
+        registration.confirm(workerId, expectedPublicKeyHex, publicKeyHex, promptSignal, expectedSource),
         promptSignal,
       )
       promptSignal.throwIfAborted()

@@ -1,5 +1,6 @@
 import type { SessionCommand } from './channelSessionProtocol'
 import { createChannelSessionEndpoint } from './channelSessionEndpoint'
+import { createSlhDsaVerifierClient } from './slhDsaVerifierClient'
 
 // ---------------------------------------------------------------------------
 // Channel session worker
@@ -10,14 +11,18 @@ import { createChannelSessionEndpoint } from './channelSessionEndpoint'
 // main thread never holds a cipher key. One worker serves every channel of the
 // tab, and lives until the main thread shuts it down or the page goes away.
 //
-// This module must import neither channelSessionClient.ts nor channel.ts, or
-// the worker bundle would hold a `new Worker(...)` of its own and the main
-// thread's RPC layer.
+// This module imports neither channelSessionClient.ts nor channel.ts, so it
+// contains no main-thread RPC layer. Its one nested worker verifies public
+// SLH-DSA inputs and never receives a cipher key or handshake secret.
 // ---------------------------------------------------------------------------
 
+const verifier = createSlhDsaVerifierClient()
 const endpoint = createChannelSessionEndpoint({
   post: (event, transfer) => globalThis.postMessage(event, { transfer }),
   closeSelf: () => globalThis.close(),
+}, {
+  verifySlhDsa: verifier.verify,
+  onDispose: verifier.close,
 })
 
 globalThis.onmessage = (event: MessageEvent<SessionCommand>) => {

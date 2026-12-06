@@ -2,18 +2,17 @@ import type { ChannelSessionOpts, SessionChannel } from './channelSession'
 import type { HandshakeState, Session } from './noise'
 import type { HybridHandshakeState, RekeyPQOffer } from './noise-hybrid'
 import { fromBinary } from '@bufbuild/protobuf'
-import { x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_REJECT_BACKOFF_MS, MAX_CHUNK_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS } from '~/generated/contracts/wire'
+import { DEFAULT_REJECT_BACKOFF_MS, MAX_CHUNK_SIZE, P521_PUBLIC_KEY_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS } from '~/generated/contracts/wire'
 import { ChannelMessageFlags, ChannelMessageSchema, EncryptionMode, InnerMessageSchema } from '~/generated/proto/leapmux/v1/channel_pb'
-import { blankClassicHandshakeState, blankHybridHandshakeState } from '~/test-support/channelSessionDoubles'
+import { blankHybridHandshakeState } from '~/test-support/channelSessionDoubles'
 import { handshakeStateIsZero } from '~/test-support/noiseVectors'
 import { ChannelError } from './channelError'
 import { frameAssociatedData, unframeBytes } from './channelFraming'
 import { ChannelSession, createSessionChannel, FIRST_REKEY_CORRELATION_ID } from './channelSession'
-import { CipherState } from './noise'
-import { generateRekeyEphemeral } from './noise-hybrid'
+import { CipherState, generateP521Ephemeral, p521SharedSecret } from './noise'
+import { offerRekeyPQ } from './noise-hybrid'
 import { verifySlhDsaHere } from './slhDsaVerifyHere'
 import { yieldToEventLoop } from './workSlices'
 
@@ -61,7 +60,8 @@ function makeChannel(overrides?: Partial<SessionChannel>): SessionChannel {
       channelId: 'ch-1',
       session: overrides?.session ?? mockCipher(),
       maxReassembledMessageSize: 1024,
-      workerMlkemPub: new Uint8Array(0),
+      mode: EncryptionMode.POST_QUANTUM,
+      workerMlkemPub: new Uint8Array(1568),
     }),
     ...overrides,
   }
@@ -140,17 +140,17 @@ function expectOfferZero(offer: RekeyPQOffer): void {
   expect(allZero(offer.ephemeralSecretKey)).toBe(true)
 }
 
-/** Put non-zero bytes into every secret of a classic handshake state, so that a test can see them zeroed. */
-function fillClassicSecrets(state: HandshakeState): void {
+/** Put non-zero bytes into every secret of a signed hybrid handshake state, so that a test can see them zeroed. */
+function fillBaseSecrets(state: HandshakeState): void {
   state.e.privateKey.fill(0x11)
   state.ss.ck.fill(0x22)
   state.ss.h.fill(0x33)
   state.ss.k.fill(0x44)
 }
 
-/** Put non-zero bytes into every secret of a hybrid handshake state (see fillClassicSecrets). */
+/** Put non-zero bytes into every secret of a hybrid handshake state (see fillBaseSecrets). */
 function fillHybridSecrets(state: HybridHandshakeState): void {
-  fillClassicSecrets(state)
+  fillBaseSecrets(state)
   state.mlkemEphemeralSecretKey.fill(0x55)
 }
 
@@ -160,49 +160,22 @@ function hybridSecretsZero(state: HybridHandshakeState): boolean {
 }
 
 const keys = {
-  x25519PublicKey: new Uint8Array([1]),
+  p521PublicKey: new Uint8Array([1]),
   mlkemPublicKey: new Uint8Array([2]),
   slhdsaPublicKey: new Uint8Array([3]),
 }
 
 describe('ChannelSession beginHandshake', () => {
-  it('uses classic Noise for CLASSIC mode', async () => {
-    const message1 = new Uint8Array([9, 9])
-    const finished = mockCipher()
-    const state = blankClassicHandshakeState()
-    const classicHandshake1 = vi.fn((_workerId: string, _keys: unknown) => ({ message1, handshakeState: state }))
-    const classicHandshake2 = vi.fn((_hs: HandshakeState, _payload: Uint8Array) => finished)
-    const hybrid1 = vi.fn(() => ({
-      message1,
-      handshakeState: blankHybridHandshakeState(),
-    }))
-    const { session } = harness({ classicHandshake1, classicHandshake2, handshake1: hybrid1 })
-
-    const pending = session.beginHandshake('worker-1', EncryptionMode.CLASSIC, keys)
-    expect(classicHandshake1).toHaveBeenCalledWith('worker-1', keys)
-    expect(hybrid1).not.toHaveBeenCalled()
-    expect(pending.message1).toBe(message1)
-
-    const payload = new Uint8Array([4, 5])
-    await expect(pending.finish(payload)).resolves.toBe(finished)
-    expect(classicHandshake2).toHaveBeenCalledWith(state, payload)
-  })
-
   it('uses hybrid Noise for post-quantum mode, and verifies on the worker thread', async () => {
     const message1 = new Uint8Array([8, 8])
     const finished = mockCipher()
     const state = blankHybridHandshakeState()
-    const handshake1 = vi.fn((_workerId: string, _keys: unknown) => ({ message1, handshakeState: state }))
+    const handshake1 = vi.fn((_workerId: string, _mode: EncryptionMode, _keys: unknown) => ({ message1, handshakeState: state }))
     const handshake2 = vi.fn(async (_hs: HybridHandshakeState, _payload: Uint8Array, _verify: unknown) => finished)
-    const classic1 = vi.fn(() => ({
-      message1,
-      handshakeState: blankClassicHandshakeState(),
-    }))
-    const { session } = harness({ handshake1, handshake2, classicHandshake1: classic1 })
+    const { session } = harness({ handshake1, handshake2 })
 
     const pending = session.beginHandshake('worker-1', EncryptionMode.POST_QUANTUM, keys)
-    expect(handshake1).toHaveBeenCalledWith('worker-1', keys)
-    expect(classic1).not.toHaveBeenCalled()
+    expect(handshake1).toHaveBeenCalledWith('worker-1', EncryptionMode.POST_QUANTUM, keys)
     expect(pending.message1).toBe(message1)
 
     const payload = new Uint8Array([6, 7])
@@ -211,19 +184,11 @@ describe('ChannelSession beginHandshake', () => {
     expect(handshake2).toHaveBeenCalledWith(state, payload, verifySlhDsaHere)
   })
 
-  it('treats UNSPECIFIED like post-quantum (hybrid path)', () => {
-    const handshake1 = vi.fn((_workerId: string, _keys: unknown) => ({
-      message1: new Uint8Array([1]),
-      handshakeState: blankHybridHandshakeState(),
-    }))
-    const classic1 = vi.fn(() => ({
-      message1: new Uint8Array([1]),
-      handshakeState: blankClassicHandshakeState(),
-    }))
-    const { session } = harness({ handshake1, classicHandshake1: classic1 })
-    session.beginHandshake('worker-1', EncryptionMode.UNSPECIFIED, keys)
-    expect(handshake1).toHaveBeenCalledOnce()
-    expect(classic1).not.toHaveBeenCalled()
+  it.each([EncryptionMode.UNSPECIFIED, 100])('refuses unsupported mode %i before starting the handshake', (mode) => {
+    const handshake1 = vi.fn()
+    const { session } = harness({ handshake1 })
+    expect(() => session.beginHandshake('worker-1', mode, keys)).toThrow(/encryption mode/)
+    expect(handshake1).not.toHaveBeenCalled()
   })
 
   it('propagates a hybrid handshake-2 failure from the finish, and zeroes the state', async () => {
@@ -244,24 +209,6 @@ describe('ChannelSession beginHandshake', () => {
     expect(hybridSecretsZero(state)).toBe(true)
   })
 
-  it('propagates a classic handshake-2 failure from the finish, and zeroes the state', async () => {
-    const state = blankClassicHandshakeState()
-    fillClassicSecrets(state)
-    const { session } = harness({
-      classicHandshake1: () => ({
-        message1: new Uint8Array([1]),
-        handshakeState: state,
-      }),
-      classicHandshake2: () => {
-        throw new Error('bad classic handshake-2')
-      },
-    })
-    const pending = session.beginHandshake('worker-1', EncryptionMode.CLASSIC, keys)
-
-    await expect(pending.finish(new Uint8Array([1]))).rejects.toThrow('bad classic handshake-2')
-    expect(handshakeStateIsZero(state)).toBe(true)
-  })
-
   it('zeroes the state after a finish that succeeds', async () => {
     const state = blankHybridHandshakeState()
     fillHybridSecrets(state)
@@ -276,32 +223,6 @@ describe('ChannelSession beginHandshake', () => {
     await session.beginHandshake('worker-1', EncryptionMode.POST_QUANTUM, keys).finish(new Uint8Array([1]))
 
     expect(hybridSecretsZero(state)).toBe(true)
-  })
-
-  it('zeroes the classic and the hybrid handshake state in abandon, once', () => {
-    const classic = blankClassicHandshakeState()
-    const hybrid = blankHybridHandshakeState()
-    fillClassicSecrets(classic)
-    fillHybridSecrets(hybrid)
-    const { session } = harness({
-      classicHandshake1: () => ({
-        message1: new Uint8Array([1]),
-        handshakeState: classic,
-      }),
-      handshake1: () => ({
-        message1: new Uint8Array([2]),
-        handshakeState: hybrid,
-      }),
-    })
-
-    const classicPending = session.beginHandshake('worker-1', EncryptionMode.CLASSIC, keys)
-    const hybridPending = session.beginHandshake('worker-1', EncryptionMode.POST_QUANTUM, keys)
-    classicPending.abandon()
-    hybridPending.abandon()
-    expect(() => hybridPending.abandon()).not.toThrow()
-
-    expect(handshakeStateIsZero(classic)).toBe(true)
-    expect(hybridSecretsZero(hybrid)).toBe(true)
   })
 
   it('refuses to finish a handshake that was abandoned, and never runs handshake 2', async () => {
@@ -699,13 +620,15 @@ describe('ChannelSession handleRekeyOutcome', () => {
     const ch = makeChannel({ session: cipher })
     const wait = vi.fn()
     ch.rekeyWait = wait
-    // Use a real ephemeral so the DH derivation (over real X25519) succeeds.
-    const eph = generateRekeyEphemeral()
-    ch.rekeyMaterial = { ePriv: eph.privateKey, pq: null }
+    // Use a real ephemeral so the DH derivation (over real P-521) succeeds.
+    const eph = generateP521Ephemeral()
+    const pq = offerRekeyPQ(ch.workerMlkemPub)
+    const answer = ml_kem1024.encapsulate(pq.ephemeralPublicKey)
+    ch.rekeyMaterial = { ePriv: eph.privateKey, pq }
     const { session } = harness()
     session.handleRekeyOutcome(ch, true, 0, undefined, {
       dhPub: eph.publicKey,
-      mlkemEphemeralCt: new Uint8Array(0),
+      mlkemEphemeralCt: answer.cipherText,
     })
     // The send direction keeps no grace window. It is expressed structurally
     // now via rekeyWithSecret(..., false) (which zeroes the replaced key rather
@@ -714,8 +637,8 @@ describe('ChannelSession handleRekeyOutcome', () => {
     // neither direction calls clearPrev (the production path no longer needs
     // it). A future edit that re-introduces a clearPrev call — or passes the
     // wrong retainPrev — fails here.
-    expect(cipher.send.rekeyWithSecret).toHaveBeenCalledWith(expect.any(Uint8Array), null, false)
-    expect(cipher.receive.rekeyWithSecret).toHaveBeenCalledWith(expect.any(Uint8Array), null, true)
+    expect(cipher.send.rekeyWithSecret).toHaveBeenCalledWith(expect.any(Uint8Array), expect.any(Uint8Array), false)
+    expect(cipher.receive.rekeyWithSecret).toHaveBeenCalledWith(expect.any(Uint8Array), expect.any(Uint8Array), true)
     expect(cipher.send.clearPrev).not.toHaveBeenCalled()
     expect(cipher.receive.clearPrev).not.toHaveBeenCalled()
     expect(wait).toHaveBeenCalledWith(true, 0)
@@ -730,14 +653,14 @@ describe('ChannelSession handleRekeyOutcome', () => {
 
   it('zeroes the fresh secrets on reject', () => {
     // Pins the F-1 forward-secrecy fix: a RekeyReject must still wipe the
-    // in-flight fresh X25519 ephemeral + ML-KEM shared secret, not leave them
+    // in-flight fresh P-521 ephemeral + ML-KEM shared secret, not leave them
     // lingering in the heap until GC. clearRekeySlot can't reach them (it reads
     // the already-nulled field), so the wipe must happen in this function.
     const cipher = mockCipher()
     const ch = makeChannel({ session: cipher })
     const wait = vi.fn()
     ch.rekeyWait = wait
-    const ePriv = generateRekeyEphemeral().privateKey.slice() // owned copy we can re-read
+    const ePriv = generateP521Ephemeral().privateKey.slice() // owned copy we can re-read
     const pq = filledPQOffer()
     ch.rekeyMaterial = { ePriv, pq }
     const { session } = harness()
@@ -748,78 +671,6 @@ describe('ChannelSession handleRekeyOutcome', () => {
     expectOfferZero(pq)
     // Reject must not rotate keys.
     expect(cipher.send.rekeyWithSecret).not.toHaveBeenCalled()
-  })
-
-  it('ends the session and zeroes the fresh secrets on an accept with a bad responder key', () => {
-    // The attacker-controlled-Ack path: an Ack whose responder ephemeral is the
-    // wrong size must end the session AND wipe the fresh secrets.
-    const cipher = mockCipher()
-    const ch = makeChannel({ session: cipher })
-    ch.rekeyWait = vi.fn()
-    ch.rekeyRequestId = 9
-    // ensureRekeyed installs rekeyAbort (the close/teardown funnel) whenever it
-    // arms a waiter; mirror that here so the bad-pub path's rekeyAbort?.() call
-    // has a real target. Like the real funnel, it clears the slot, so the
-    // dispose that ends the session finds nothing more to abort.
-    const rekeyAbort = vi.fn(() => {
-      ch.rekeyAbort = null
-      ch.rekeyWait = null
-      ch.rekeyRequestId = null
-    })
-    ch.rekeyAbort = rekeyAbort
-    const ePriv = generateRekeyEphemeral().privateKey.slice()
-    const pq = filledPQOffer()
-    ch.rekeyMaterial = { ePriv, pq }
-    const { session, ended } = harness()
-
-    session.handleRekeyOutcome(ch, true, 0, 9, {
-      dhPub: new Uint8Array(7),
-      mlkemEphemeralCt: new Uint8Array(0),
-    }) // wrong-size dh_pub
-
-    expect(ended).toHaveLength(1)
-    expect(ended[0]).toMatchObject({
-      source: 'transport',
-      message: 'rekey ack key agreement failed',
-      disconnected: false,
-    })
-    // The teardown funnels through rekeyAbort (clearRekeySlot + reject) rather
-    // than hand-nulling rekeyWait.
-    expect(rekeyAbort).toHaveBeenCalledOnce()
-    expect(allZero(ePriv)).toBe(true)
-    expectOfferZero(pq)
-    expect(cipher.send.destroy).toHaveBeenCalledOnce()
-  })
-
-  it('ends the session and zeroes the ephemeral key when the responder key is low-order', () => {
-    const cipher = mockCipher()
-    const ch = makeChannel({ session: cipher })
-    ch.rekeyWait = vi.fn()
-    ch.rekeyRequestId = 9
-    const rekeyAbort = vi.fn(() => {
-      ch.rekeyAbort = null
-      ch.rekeyWait = null
-      ch.rekeyRequestId = null
-    })
-    ch.rekeyAbort = rekeyAbort
-    const ePriv = generateRekeyEphemeral().privateKey.slice()
-    ch.rekeyMaterial = { ePriv, pq: null }
-    const { session, ended } = harness()
-
-    session.handleRekeyOutcome(ch, true, 0, 9, {
-      dhPub: new Uint8Array(32),
-      mlkemEphemeralCt: new Uint8Array(0),
-    })
-
-    expect(ended).toHaveLength(1)
-    expect(ended[0]).toMatchObject({
-      source: 'transport',
-      message: 'rekey ack key agreement failed',
-      disconnected: false,
-    })
-    expect(rekeyAbort).toHaveBeenCalledOnce()
-    expect(allZero(ePriv)).toBe(true)
-    expect(cipher.send.destroy).toHaveBeenCalledOnce()
   })
 
   it('ignores mismatched correlation ids', () => {
@@ -1036,12 +887,13 @@ describe('ChannelSession post-quantum rekey', () => {
     const offer = material.pq!
     expect(request.mlkemStaticCt).toEqual(offer.staticCipherText)
     expect(request.mlkemEphemeralPub).toEqual(offer.ephemeralPublicKey)
-    const responder = generateRekeyEphemeral()
+    const responder = generateP521Ephemeral()
     const answer = ml_kem1024.encapsulate(request.mlkemEphemeralPub)
-    const expectedDH = x25519.getSharedSecret(material.ePriv.slice(), responder.publicKey)
+    const expectedDH = p521SharedSecret(responder.privateKey, request.dhPub)
+    const expectedStaticPQ = ml_kem1024.decapsulate(request.mlkemStaticCt, worker.secretKey)
     const expectedPQ = ml_kem1024.decapsulate(answer.cipherText, offer.ephemeralSecretKey)
     const expectedPQPair = new Uint8Array([
-      ...offer.staticSharedSecret,
+      ...expectedStaticPQ,
       ...expectedPQ,
     ])
 
@@ -1055,7 +907,12 @@ describe('ChannelSession post-quantum rekey', () => {
     expect(receivePQ).toEqual(expectedPQPair)
     expectOfferZero(offer)
     expect(allZero(material.ePriv)).toBe(true)
+    responder.privateKey.fill(0)
+    expectedDH.fill(0)
+    expectedStaticPQ.fill(0)
     expectedPQ.fill(0)
+    expectedPQPair.fill(0)
+    answer.sharedSecret.fill(0)
   })
 
   it('ends the session and zeroes the offer for a wrong-size Ack ciphertext', async () => {
@@ -1067,7 +924,7 @@ describe('ChannelSession post-quantum rekey', () => {
     const { id } = requestFrom(frames)
     const material = ch.rekeyMaterial!
     const offer = material.pq!
-    const responder = generateRekeyEphemeral()
+    const responder = generateP521Ephemeral()
     session.handleRekeyOutcome(ch, true, 0, id, {
       dhPub: responder.publicKey,
       mlkemEphemeralCt: new Uint8Array(1567),
@@ -1083,9 +940,13 @@ describe('ChannelSession post-quantum rekey', () => {
     expect(allZero(material.ePriv)).toBe(true)
   })
 
-  it('zeroes the offer when a low-order responder key makes derivation fail', async () => {
+  it.each([
+    { description: 'short', size: 32, cause: /P-521 public key is 32 bytes, want 133/ },
+    { description: 'off-curve', size: P521_PUBLIC_KEY_SIZE, cause: /bad point: is not on curve/ },
+  ])('refuses a $description P-521 Ack point and wipes the offer', async ({ size, cause }) => {
     const worker = workerKey()
-    const ch = agedChannel({ workerMlkemPub: worker.publicKey })
+    const cipher = mockCipher()
+    const ch = agedChannel({ workerMlkemPub: worker.publicKey, session: cipher })
     const { session, frames, ended } = harness()
     const pending = session.ensureRekeyed(ch)
     await yieldToEventLoop()
@@ -1093,25 +954,53 @@ describe('ChannelSession post-quantum rekey', () => {
     const material = ch.rekeyMaterial!
     const offer = material.pq!
     const answer = ml_kem1024.encapsulate(request.mlkemEphemeralPub)
-    session.handleRekeyOutcome(ch, true, 0, id, {
-      dhPub: new Uint8Array(32),
-      mlkemEphemeralCt: answer.cipherText,
-    })
-    await expect(pending).rejects.toMatchObject({ source: 'transport' })
+    const dhPub = new Uint8Array(size)
+    dhPub[0] = 4
+    const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      session.handleRekeyOutcome(ch, true, 0, id, {
+        dhPub,
+        mlkemEphemeralCt: answer.cipherText,
+      })
+      await expect(pending).rejects.toMatchObject({ source: 'transport' })
+      expect(diagnostics).toHaveBeenCalledWith(
+        '[channel]',
+        'rekey ack key agreement failed, closing channel',
+        expect.objectContaining({
+          error: expect.stringMatching(cause),
+        }),
+      )
+    }
+    finally {
+      diagnostics.mockRestore()
+      answer.sharedSecret.fill(0)
+    }
     expect(ended).toHaveLength(1)
-    expect(ended[0]).toMatchObject({ source: 'transport', disconnected: false })
+    expect(ended[0]).toMatchObject({
+      source: 'transport',
+      message: 'rekey ack key agreement failed',
+      disconnected: false,
+    })
+    expect(ch.rekeyWait).toBeNull()
+    expect(ch.rekeyAbort).toBeNull()
+    expect(ch.rekeyRequestId).toBeNull()
+    expect(ch.rekeyMaterial).toBeNull()
+    expect(cipher.send.rekeyWithSecret).not.toHaveBeenCalled()
+    expect(cipher.receive.rekeyWithSecret).not.toHaveBeenCalled()
+    expect(cipher.send.destroy).toHaveBeenCalledOnce()
+    expect(cipher.receive.destroy).toHaveBeenCalledOnce()
     expectOfferZero(offer)
     expect(allZero(material.ePriv)).toBe(true)
   })
 
-  it('ends a classic channel when the Ack carries an ML-KEM ciphertext', async () => {
+  it('ends a channel when the Ack carries a truncated ML-KEM ciphertext', async () => {
     const ch = agedChannel()
     const { session, frames, ended } = harness()
     const pending = session.ensureRekeyed(ch)
     await yieldToEventLoop()
     const { id } = requestFrom(frames)
     const material = ch.rekeyMaterial!
-    const responder = generateRekeyEphemeral()
+    const responder = generateP521Ephemeral()
     session.handleRekeyOutcome(ch, true, 0, id, {
       dhPub: responder.publicKey,
       mlkemEphemeralCt: new Uint8Array(1),

@@ -665,6 +665,9 @@ func IntExtraFlag(name, koanfKey, category, usage string, def int) ExtraFlagDef 
 	return newExtraFlag(intFlag(name, koanfKey, category, usage, def))
 }
 
+// EnvironmentPrefix selects Hub settings from the process environment.
+const EnvironmentPrefix = "LEAPMUX_HUB_"
+
 // LoadOptions parameterizes differences between hub and solo/dev mode config loading.
 type LoadOptions struct {
 	DefaultListen     string         // default TCP listen address (hub: ":4327", solo: "127.0.0.1:4327")
@@ -673,6 +676,7 @@ type LoadOptions struct {
 	CLIFlags          []string       // if non-nil, only register these flags (solo exposes a subset)
 	ExtraFlags        []ExtraFlagDef // additional flags not in the hub's allFlags list
 	SoloMode          bool           // set on resulting Config
+	Environment       internalconfig.EnvironmentLayers
 }
 
 // Load parses hub configuration from defaults, config file, env vars, and CLI flags.
@@ -842,23 +846,11 @@ func (f *Flags) Register(fs *pflag.FlagSet) {
 // configuration: the defaults, then the config file, then the environment,
 // then the flags that the command line set.
 func (f *Flags) Load(fs *pflag.FlagSet) (*Config, error) {
-	opts, configDir, listen := f.opts, f.configDir, f.listen
-	configFlag := fs.Lookup("config")
-	if configFlag == nil {
-		return nil, fmt.Errorf("load config: config flag is not registered; call Register before Load")
+	k, configPath, err := f.loadSources(fs)
+	if err != nil {
+		return nil, err
 	}
-	configPath := configFlag.Value.String()
-
-	k := koanf.New(internalconfig.Delim)
-	fp := internalconfig.NewFlagProvider(fs, f.fieldMap)
-
-	// `listen` is the one environment variable that holds a delimited list:
-	// LEAPMUX_HUB_LISTEN is the comma-delimited form of the repeatable flag.
-	envListKeys := map[string]bool{"listen": true}
-
-	if err := internalconfig.Load(k, f.defaults, configPath, "LEAPMUX_HUB_", envListKeys, fp); err != nil {
-		return nil, fmt.Errorf("load config: %w", err)
-	}
+	opts := f.opts
 
 	var cfg Config
 	if err := internalconfig.Unmarshal(k, &cfg); err != nil {
@@ -885,8 +877,8 @@ func (f *Flags) Load(fs *pflag.FlagSet) (*Config, error) {
 	}
 
 	// Resolve relative data_dir against config file directory.
-	cfg.DataDir = internalconfig.ResolveDataDir(cfg.DataDir, configPath, configDir)
-	cfg.defaultTCP = listen
+	cfg.DataDir = internalconfig.ResolveDataDir(cfg.DataDir, configPath, f.configDir)
+	cfg.defaultTCP = f.listen
 	cfg.SoloMode = opts.SoloMode
 
 	// Populate typed extra flag values.
@@ -902,6 +894,53 @@ func (f *Flags) Load(fs *pflag.FlagSet) (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// SelectDataDirectory resolves an instance without decoding its runtime settings.
+func (f *Flags) SelectDataDirectory(fs *pflag.FlagSet) (string, error) {
+	k, configPath, err := f.loadSources(fs)
+	if err != nil {
+		return "", err
+	}
+	return internalconfig.SelectDataDirectory(k, configPath, f.configDir)
+}
+
+// SelectExtraString resolves one extra launch option without decoding the
+// unrelated Hub configuration.
+func (f *Flags) SelectExtraString(fs *pflag.FlagSet, key, fallback string) (string, error) {
+	k, _, err := f.loadSources(fs)
+	if err != nil {
+		return "", err
+	}
+	decoded, err := decodeExtraValue(key, k.Get(key), fallback)
+	if err != nil {
+		return "", err
+	}
+	value, ok := decoded.(string)
+	if !ok {
+		return "", fmt.Errorf("invalid string value for %s", key)
+	}
+	return value, nil
+}
+
+func (f *Flags) loadSources(fs *pflag.FlagSet) (*koanf.Koanf, string, error) {
+	configFlag := fs.Lookup("config")
+	if configFlag == nil {
+		return nil, "", fmt.Errorf("load config: config flag is not registered; call Register before Load")
+	}
+	configPath := configFlag.Value.String()
+
+	k := koanf.New(internalconfig.Delim)
+	fp := internalconfig.NewFlagProvider(fs, f.fieldMap)
+
+	// `listen` is the one environment variable that holds a delimited list:
+	// LEAPMUX_HUB_LISTEN is the comma-delimited form of the repeatable flag.
+	envListKeys := map[string]bool{"listen": true}
+
+	if err := internalconfig.Load(k, f.defaults, configPath, EnvironmentPrefix, envListKeys, fp, f.opts.Environment); err != nil {
+		return nil, "", fmt.Errorf("load config: %w", err)
+	}
+	return k, configPath, nil
 }
 
 func decodeExtraValue(key string, raw, def any) (any, error) {

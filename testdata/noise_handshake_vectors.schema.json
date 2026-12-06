@@ -17,9 +17,9 @@
     "privateKeys": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["x25519Hex", "mlkemSeedHex", "slhdsaHex"],
+      "required": ["p521_scalar_hex", "mlkemSeedHex", "slhdsaHex"],
       "properties": {
-        "x25519Hex": { "$ref": "#/$defs/hex64" },
+        "p521_scalar_hex": { "type": "string", "pattern": "^[0-9a-f]{132}$" },
         "mlkemSeedHex": { "$ref": "#/$defs/hex128" },
         "slhdsaHex": { "type": "string", "pattern": "^[0-9a-f]{256}$" }
       }
@@ -27,9 +27,9 @@
     "publicKeys": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["x25519Hex", "mlkemHex", "slhdsaHex"],
+      "required": ["p521_hex", "mlkemHex", "slhdsaHex"],
       "properties": {
-        "x25519Hex": { "$ref": "#/$defs/hex64" },
+        "p521_hex": { "type": "string", "pattern": "^04[0-9a-f]{264}$" },
         "mlkemHex": { "type": "string", "pattern": "^[0-9a-f]{3136}$" },
         "slhdsaHex": { "$ref": "#/$defs/hex128" }
       }
@@ -38,7 +38,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "x25519SeedHex": { "$ref": "#/$defs/hex64" },
+        "p521_scalar_hex": { "type": "string", "pattern": "^[0-9a-f]{132}$" },
         "mlkemKeygenSeedHex": { "$ref": "#/$defs/hex128" },
         "mlkemEncapsulationSeedHex": { "$ref": "#/$defs/hex64" },
         "signRandomHex": { "$ref": "#/$defs/hex64" }
@@ -66,7 +66,7 @@
       "additionalProperties": false,
       "required": [
         "name",
-        "mode",
+        "encryptionMode",
         "workerId",
         "channelId",
         "responderPrivate",
@@ -80,58 +80,18 @@
       ],
       "properties": {
         "name": { "type": "string", "minLength": 1 },
-        "mode": { "enum": ["classic", "post_quantum"] },
+        "encryptionMode": { "type": "integer", "const": 1 },
         "workerId": { "type": "string", "minLength": 1 },
         "channelId": { "type": "string" },
         "responderPrivate": { "$ref": "#/$defs/privateKeys" },
         "responderPublic": { "$ref": "#/$defs/publicKeys" },
-        "initiatorEntropy": { "$ref": "#/$defs/entropy" },
-        "responderEntropy": { "$ref": "#/$defs/entropy" },
-        "message1Hex": { "type": "string" },
-        "message2Hex": { "type": "string" },
+        "initiatorEntropy": { "$ref": "#/$defs/entropy", "type": "object", "properties": { "p521_scalar_hex": true, "mlkemKeygenSeedHex": true, "mlkemEncapsulationSeedHex": true }, "required": ["p521_scalar_hex", "mlkemKeygenSeedHex", "mlkemEncapsulationSeedHex"] },
+        "responderEntropy": { "$ref": "#/$defs/entropy", "type": "object", "properties": { "p521_scalar_hex": true, "mlkemEncapsulationSeedHex": true, "signRandomHex": true }, "required": ["p521_scalar_hex", "mlkemEncapsulationSeedHex", "signRandomHex"] },
+        "message1Hex": { "type": "string", "pattern": "^00000001[0-9a-f]{6634}$" },
+        "message2Hex": { "type": "string", "pattern": "^00000001[0-9a-f]{103178}$" },
         "initiatorFrames": { "$ref": "#/$defs/frames" },
         "responderFrames": { "$ref": "#/$defs/frames" }
-      },
-      "allOf": [
-        {
-          "if": { "properties": { "mode": { "const": "classic" } } },
-          "then": {
-            "properties": {
-              "initiatorEntropy": {
-                "type": "object",
-                "properties": { "x25519SeedHex": true, "mlkemEncapsulationSeedHex": true },
-                "required": ["x25519SeedHex", "mlkemEncapsulationSeedHex"]
-              },
-              "responderEntropy": {
-                "type": "object",
-                "properties": { "x25519SeedHex": true },
-                "required": ["x25519SeedHex"]
-              },
-              "message1Hex": { "type": "string", "pattern": "^[0-9a-f]{3264}$" },
-              "message2Hex": { "type": "string", "pattern": "^[0-9a-f]{96}$" }
-            }
-          }
-        },
-        {
-          "if": { "properties": { "mode": { "const": "post_quantum" } } },
-          "then": {
-            "properties": {
-              "initiatorEntropy": {
-                "type": "object",
-                "properties": { "x25519SeedHex": true, "mlkemKeygenSeedHex": true, "mlkemEncapsulationSeedHex": true },
-                "required": ["x25519SeedHex", "mlkemKeygenSeedHex", "mlkemEncapsulationSeedHex"]
-              },
-              "responderEntropy": {
-                "type": "object",
-                "properties": { "x25519SeedHex": true, "mlkemEncapsulationSeedHex": true, "signRandomHex": true },
-                "required": ["x25519SeedHex", "mlkemEncapsulationSeedHex", "signRandomHex"]
-              },
-              "message1Hex": { "type": "string", "pattern": "^[0-9a-f]{6432}$" },
-              "message2Hex": { "type": "string", "pattern": "^[0-9a-f]{102976}$" }
-            }
-          }
-        }
-      ]
+      }
     },
     "hex64": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "hex128": { "type": "string", "pattern": "^[0-9a-f]{128}$" }

@@ -12,9 +12,39 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/noise"
 )
+
+// BundleSize is the size of the canonical concatenation of public keys.
+const BundleSize = contracts.P521PublicKeySize + contracts.MlkemPublicKeySize + contracts.SlhdsaPublicKeySize
+
+// Encode validates and serializes the keys in canonical bundle order.
+func Encode(keys *leapmuxv1.WorkerPublicKeys) ([]byte, error) {
+	if err := Validate(keys); err != nil {
+		return nil, err
+	}
+	return noise.EncodeCompositePublicKey(keys.GetP521(), keys.GetMlkem(), keys.GetSlhdsa()), nil
+}
+
+// ParseBundle validates the canonical representation and owns the returned bytes.
+func ParseBundle(encoded []byte) (*leapmuxv1.WorkerPublicKeys, error) {
+	if len(encoded) != BundleSize {
+		return nil, fmt.Errorf("the Worker key bundle is %d bytes, want %d", len(encoded), BundleSize)
+	}
+	const pointEnd = contracts.P521PublicKeySize
+	const mlkemEnd = pointEnd + contracts.MlkemPublicKeySize
+	keys := &leapmuxv1.WorkerPublicKeys{
+		P521:   bytes.Clone(encoded[:pointEnd]),
+		Mlkem:  bytes.Clone(encoded[pointEnd:mlkemEnd]),
+		Slhdsa: bytes.Clone(encoded[mlkemEnd:]),
+	}
+	if err := Validate(keys); err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
 
 // Validate reports whether keys is a complete set of static public keys.
 //
@@ -27,7 +57,7 @@ func Validate(keys *leapmuxv1.WorkerPublicKeys) error {
 	if keys == nil {
 		return errors.New("the worker public keys are missing")
 	}
-	return noise.ValidateStaticPublicKeys(keys.GetX25519(), keys.GetMlkem(), keys.GetSlhdsa())
+	return noise.ValidateStaticPublicKeys(keys.GetP521(), keys.GetMlkem(), keys.GetSlhdsa())
 }
 
 // Of returns the wire public keys of a composite keypair.
@@ -46,7 +76,7 @@ func Of(ck *noise.CompositeKeypair) (*leapmuxv1.WorkerPublicKeys, error) {
 		return nil, fmt.Errorf("marshal the worker's slhdsa public key: %w", err)
 	}
 	keys := &leapmuxv1.WorkerPublicKeys{
-		X25519: ck.X25519Public,
+		P521:   ck.P521PublicKeyBytes(),
 		Mlkem:  ck.MlkemPublicKeyBytes(),
 		Slhdsa: slhdsa,
 	}
@@ -62,13 +92,12 @@ func Of(ck *noise.CompositeKeypair) (*leapmuxv1.WorkerPublicKeys, error) {
 // Equal compares the three fields, not the messages: proto.Equal also compares
 // unknown fields.
 func Equal(a, b *leapmuxv1.WorkerPublicKeys) bool {
-	return bytes.Equal(a.GetX25519(), b.GetX25519()) &&
+	return bytes.Equal(a.GetP521(), b.GetP521()) &&
 		bytes.Equal(a.GetMlkem(), b.GetMlkem()) &&
 		bytes.Equal(a.GetSlhdsa(), b.GetSlhdsa())
 }
 
-// Fingerprint returns the four-word fingerprint of the set, the same one the
-// Worker logs when it starts.
+// Fingerprint returns the lowercase hexadecimal SHA-256 digest of the bundle.
 func Fingerprint(keys *leapmuxv1.WorkerPublicKeys) string {
-	return noise.CompositeKeyFingerprint(keys.GetX25519(), keys.GetMlkem(), keys.GetSlhdsa())
+	return noise.CompositeKeyFingerprint(keys.GetP521(), keys.GetMlkem(), keys.GetSlhdsa())
 }

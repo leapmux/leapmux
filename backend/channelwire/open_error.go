@@ -8,9 +8,9 @@ import (
 
 // ConnectCodeFromChannelOpenError maps a worker ChannelOpenErrorCode to the
 // Connect status the Hub should return to the client. Known non-transient
-// rejects fail closed as InvalidArgument / FailedPrecondition; unspecified
-// or unknown codes stay Internal so a missing ErrorCode cannot silently
-// masquerade as a client-fixable fault.
+// rejects fail closed with their specific Connect status. Unspecified or
+// unknown codes stay Internal so a missing ErrorCode cannot silently masquerade
+// as a client-fixable fault.
 func ConnectCodeFromChannelOpenError(code leapmuxv1.ChannelOpenErrorCode) connect.Code {
 	switch code {
 	case leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_INVALID_MAX_MESSAGE_SIZE:
@@ -22,6 +22,8 @@ func ConnectCodeFromChannelOpenError(code leapmuxv1.ChannelOpenErrorCode) connec
 		return connect.CodeInternal
 	case leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED:
 		return connect.CodeInvalidArgument
+	case leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RESOURCE_EXHAUSTED:
+		return connect.CodeResourceExhausted
 	default:
 		return connect.CodeInternal
 	}

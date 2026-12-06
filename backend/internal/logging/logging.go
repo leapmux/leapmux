@@ -3,6 +3,7 @@
 package logging
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"strings"
@@ -42,6 +43,14 @@ func SetLevel(l slog.Level) {
 // GetLevel returns the current global log level.
 func GetLevel() slog.Level {
 	return Level.Level()
+}
+
+// InfoAlways writes one required informational record through the configured
+// handler even when the diagnostic threshold suppresses ordinary INFO logs.
+func InfoAlways(ctx context.Context, message string, args ...any) error {
+	record := slog.NewRecord(time.Now(), slog.LevelInfo, message, 0)
+	record.Add(args...)
+	return slog.Default().Handler().Handle(ctx, record)
 }
 
 // ParseLevel converts a string like "debug", "info", "warn", "error"

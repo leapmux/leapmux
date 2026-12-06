@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -349,7 +350,7 @@ type KeyPinStore interface {
 	// Only a stateless immutable pin policy may return a nil commit.
 	// A matching stateful resolve returns a revalidation callback even
 	// inside a timestamp throttle.
-	Resolve(ctx context.Context, workerID string, publicKey, mlkemPublicKey, slhdsaPublicKey []byte) (commit func(context.Context) error, err error)
+	Resolve(ctx context.Context, workerID string, keys *leapmuxv1.WorkerPublicKeys) (commit func(context.Context) error, err error)
 }
 
 // OpenChannel opens a new E2EE channel to the specified worker via Hub.
@@ -406,24 +407,9 @@ func (o *OpenChannelOptions) authedCtx(ctx context.Context) context.Context {
 	return ctx
 }
 
-// startInitiatorHandshake reads the announced mode once. Every mode but
-// CLASSIC uses the post-quantum handshake, so an unknown future mode fails
-// closed instead of silently downgrading.
 func startInitiatorHandshake(workerID string, params *leapmuxv1.GetWorkerHandshakeParamsResponse) (*noiseutil.HandshakeState, []byte, error) {
 	keys := params.GetKeys()
-	if params.GetEncryptionMode() == leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC {
-		return noiseutil.ClassicalInitiatorHandshake1(workerID, keys.GetX25519(), keys.GetMlkem(), keys.GetSlhdsa())
-	}
-	return noiseutil.InitiatorHandshake1(workerID, keys.GetX25519(), keys.GetMlkem(), keys.GetSlhdsa())
-}
-
-// mlkemPubForRekey returns nil on a classic channel, whose rekey has no ML-KEM
-// exchange. The same announced mode selects the handshake and the rekey.
-func mlkemPubForRekey(params *leapmuxv1.GetWorkerHandshakeParamsResponse) []byte {
-	if params.GetEncryptionMode() == leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC {
-		return nil
-	}
-	return params.GetKeys().GetMlkem()
+	return noiseutil.InitiatorHandshake1(workerID, params.GetEncryptionMode(), keys.GetP521(), keys.GetMlkem(), keys.GetSlhdsa())
 }
 
 func OpenChannel(ctx context.Context, hubURL, workerID string, opts *OpenChannelOptions) (*Channel, error) {
@@ -447,6 +433,9 @@ func OpenChannel(ctx context.Context, hubURL, workerID string, opts *OpenChannel
 	if err != nil {
 		return nil, fmt.Errorf("get worker handshake params: %w", err)
 	}
+	if _, err := noiseutil.ProtocolNameForMode(paramsResp.GetEncryptionMode()); err != nil {
+		return nil, fmt.Errorf("get worker handshake params: %w", err)
+	}
 	// Refuse an absent, partial or wrongly sized key set before any pin
 	// decision. On first contact the pin store records whatever it is handed,
 	// so an incomplete set would become the pin that every later open is
@@ -464,8 +453,8 @@ func OpenChannel(ctx context.Context, hubURL, workerID string, opts *OpenChannel
 	// Ping failure records no pin. https://github.com/leapmux/leapmux/issues/661
 	var pinCommit func(context.Context) error
 	if pinStore != nil {
-		keys := paramsResp.GetKeys()
-		commit, err := pinStore.Resolve(ctx, workerID, keys.GetX25519(), keys.GetMlkem(), keys.GetSlhdsa())
+		keys := proto.Clone(paramsResp.GetKeys()).(*leapmuxv1.WorkerPublicKeys)
+		commit, err := pinStore.Resolve(ctx, workerID, keys)
 		if err != nil {
 			return nil, fmt.Errorf("worker key pin: %w", err)
 		}
@@ -576,13 +565,9 @@ func OpenChannel(ctx context.Context, hubURL, workerID string, opts *OpenChannel
 		closeFinished:  make(chan struct{}),
 		closeDone:      make(chan struct{}),
 		rekey: rekeyController{
-			lastRekeyAt: time.Now(),
-			// Retain the worker's static ML-KEM key so a later in-band rekey can
-			// encapsulate a fresh PQ ciphertext without a second
-			// GetWorkerHandshakeParams round trip. nil in classic mode; its
-			// presence is also the single source of truth for "is this a PQ
-			// channel".
-			workerMlkemPub: mlkemPubForRekey(paramsResp),
+			lastRekeyAt:    time.Now(),
+			mode:           paramsResp.GetEncryptionMode(),
+			workerMlkemPub: slices.Clone(paramsResp.GetKeys().GetMlkem()),
 		},
 	}
 

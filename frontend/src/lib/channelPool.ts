@@ -13,7 +13,6 @@ import type { StorageAccount } from './browserStorage'
  */
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import { ChannelError } from './channelError'
-import { createInflightCache } from './inflightCache'
 import { createLogger } from './logger'
 
 const log = createLogger('channel')
@@ -28,12 +27,46 @@ export interface ChannelOpenScope {
 
 export type ChannelOpenMode = 'ordinary' | 'review' | 'first-contact-review'
 
-function createWorkerOpenFlights() {
+interface OpenFlight {
+  promise: Promise<string>
+  shareSameMode: boolean
+}
+
+function createWorkerOpenFlights(): Record<'ordinary' | 'review' | 'firstContactReview', Map<string, OpenFlight>> {
   return {
-    ordinary: createInflightCache<string, string>(),
-    review: createInflightCache<string, string>(),
-    firstContactReview: createInflightCache<string, string>(),
+    ordinary: new Map(),
+    review: new Map(),
+    firstContactReview: new Map(),
   }
+}
+
+function runOpenFlight(
+  flights: Map<string, OpenFlight>,
+  workerId: string,
+  shareSameMode: boolean,
+  factory: () => Promise<string>,
+): Promise<string> {
+  let resolve!: (value: string | PromiseLike<string>) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<string>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  const flight = { promise, shareSameMode }
+  flights.set(workerId, flight)
+  void (async () => {
+    try {
+      resolve(await factory())
+    }
+    catch (error) {
+      reject(error)
+    }
+    finally {
+      if (flights.get(workerId) === flight)
+        flights.delete(workerId)
+    }
+  })()
+  return promise
 }
 
 /**
@@ -133,6 +166,7 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
     scope: ChannelOpenScope,
     factory: () => Promise<string>,
     mode: ChannelOpenMode = 'ordinary',
+    shareSameMode = true,
   ): Promise<string> {
     scope.assertCurrent()
     let flights = this.openingChannels.get(scope)
@@ -146,13 +180,22 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
     const flightMode = mode === 'first-contact-review'
       ? 'firstContactReview'
       : mode
+    const sameMode = flights[flightMode].get(workerId)
+    if (sameMode !== undefined) {
+      if (shareSameMode && sameMode.shareSameMode)
+        return sameMode.promise
+      return sameMode.promise.then(
+        () => this.dedupeOpen(workerId, scope, factory, mode, shareSameMode),
+        () => this.dedupeOpen(workerId, scope, factory, mode, shareSameMode),
+      )
+    }
     const previous = Object.entries(flights)
       .filter(([candidate]) => candidate !== flightMode)
       .map(([, cache]) => cache.get(workerId))
-      .filter((flight): flight is Promise<string> => flight !== undefined)
-    return flights[flightMode].run(workerId, async () => {
+      .filter((flight): flight is OpenFlight => flight !== undefined)
+    return runOpenFlight(flights[flightMode], workerId, shareSameMode, async () => {
       if (previous.length > 0) {
-        await Promise.all(previous.map(flight => flight.catch(() => undefined)))
+        await Promise.all(previous.map(flight => flight.promise.catch(() => undefined)))
         scope.assertCurrent()
       }
       return factory()
@@ -214,7 +257,7 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
       scope.assertCurrent()
       const pending = this.openingChannels.get(scope)?.ordinary.get(workerId)
       if (pending !== undefined) {
-        const channelId = await pending
+        const channelId = await pending.promise
         scope.assertCurrent()
         return channelId
       }
@@ -222,7 +265,7 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
       for (const [channelId, ch] of this.channels) {
         // `state === 'verified'` and not merely "not closed": an open in progress has
         // already put its channel here so the verification Ping's reply can route, but
-        // that session is unproven. Skipping it drops through to openingChannels.run
+        // that session is unproven. Skipping it drops through to the open flight
         // below, which dedups this caller onto the very same in-flight open -- so a
         // racer waits for the ping instead of being handed the channel the ping might
         // yet reject.

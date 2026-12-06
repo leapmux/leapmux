@@ -60,6 +60,17 @@ type channelTestEnv struct {
 	server          *httptest.Server
 	// clock drives the connector's hello deadline.
 	clock *quartz.Mock
+	reach *countingReachAuthorizer
+}
+
+type countingReachAuthorizer struct {
+	delegate workermgr.ReachAuthorizer
+	calls    atomic.Int64
+}
+
+func (a *countingReachAuthorizer) AuthorizeWorkerReach(ctx context.Context, user *auth.UserInfo, workerID string) error {
+	a.calls.Add(1)
+	return a.delegate.AuthorizeWorkerReach(ctx, user, workerID)
 }
 
 func setupChannelTestServer(t *testing.T) *channelTestEnv {
@@ -77,7 +88,8 @@ func setupChannelTestServer(t *testing.T) *channelTestEnv {
 	cfg := testConfig()
 	set := servicetest.NewSettingsManager(t, st)
 	clock := testutil.NewQuartzMock(t)
-	wMgr := workermgr.New(service.NewWorkerReachAuthorizer(st))
+	reach := &countingReachAuthorizer{delegate: service.NewWorkerReachAuthorizer(st)}
+	wMgr := workermgr.New(reach)
 	cMgr := channelmgr.New(0)
 	pendingReqs := workermgr.NewPendingRequests(func() time.Duration { return settings.DefaultTimeouts.APITimeout() })
 
@@ -124,20 +136,11 @@ func setupChannelTestServer(t *testing.T) *channelTestEnv {
 		mux:             mux,
 		server:          server,
 		clock:           clock,
+		reach:           reach,
 	}
 }
 
-// classicHello is a valid classic-mode WorkerHello whose X25519 key is filled
-// with fill, so two connections' keys are told apart.
-func classicHello(fill byte) *leapmuxv1.WorkerHello {
-	return &leapmuxv1.WorkerHello{
-		Keys:           workerkeystest.Keys(fill),
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
-	}
-}
-
-// postQuantumHello is a valid post-quantum WorkerHello whose keys are filled
-// with fill.
+// postQuantumHello returns a valid hello with a key bundle derived from fill.
 func postQuantumHello(fill byte) *leapmuxv1.WorkerHello {
 	return &leapmuxv1.WorkerHello{
 		Keys:           workerkeystest.Keys(fill),
@@ -153,9 +156,11 @@ func helloRequest(hello *leapmuxv1.WorkerHello) *leapmuxv1.ConnectRequest {
 // the keys and the mode of want.
 func (e *channelTestEnv) requireHandshake(t *testing.T, ctx context.Context, token, workerID string, want *leapmuxv1.WorkerHello) {
 	t.Helper()
+	before := e.reach.calls.Load()
 	resp, err := e.channelClient.GetWorkerHandshakeParams(authedReq(ctx,
 		&leapmuxv1.GetWorkerHandshakeParamsRequest{WorkerId: workerID}, token))
 	require.NoError(t, err)
+	assert.Equal(t, before+1, e.reach.calls.Load(), "one request must select and authorize one live connection")
 	assert.True(t, proto.Equal(want.GetKeys(), resp.GetKeys()), "the keys must be the selected connection's")
 	assert.Equal(t, want.GetEncryptionMode(), resp.GetEncryptionMode(), "the mode must be the selected connection's")
 }
@@ -219,10 +224,19 @@ func TestGetWorkerHandshakeParams(t *testing.T) {
 	token := env.adminToken(t)
 
 	workerID := env.createWorker(t, token)
-	hello := postQuantumHello(0x5a)
-	registerOnlineWorker(t, env, workerID, hello)
+	original := postQuantumHello(0x5a)
+	registerOnlineWorker(t, env, workerID, original)
+	env.requireHandshake(t, ctx, token, workerID, original)
 
-	env.requireHandshake(t, ctx, token, workerID, hello)
+	replacement := postQuantumHello(0x6b)
+	// Only the registry fixture can install an unsupported mode. Distinct
+	// modes let this test detect a response built from two connections.
+	replacement.EncryptionMode = leapmuxv1.EncryptionMode(99)
+	conn := workermgrtest.NewConnWithHello(t, workerID, replacement, func(*leapmuxv1.ConnectResponse) error { return nil })
+	replaced, err := env.workerMgr.Register(conn)
+	require.NoError(t, err)
+	require.True(t, replaced)
+	env.requireHandshake(t, ctx, token, workerID, replacement)
 }
 
 // workerStreams registers a Worker and returns the HTTP server used to dial
@@ -255,19 +269,14 @@ func connectWorker(t *testing.T, ctx context.Context, server *httptest.Server, a
 	return stream
 }
 
-// The keys and the encryption mode a client hands to the Noise handshake must
-// come from ONE worker connection. A connection whose hello has not arrived is
-// not registered, so the answer stays the previous connection's whole pair --
-// here until the replacement sends its hello.
-//
-// Both connections present the one key set the Worker registered, because the
-// Hub pins it; the mode is what tells them apart.
 func TestGetWorkerHandshakeParamsAnswersTheRegisteredConnectionUntilAReplacementSendsItsHello(t *testing.T) {
 	t.Parallel()
 	env, ctx, token, workerID, authToken, server := workerStreamsWithFill(t, 0xa1)
 
-	helloA := classicHello(0xa1)
+	helloA := postQuantumHello(0xa1)
 	connectWorker(t, ctx, server, authToken, helloA)
+	firstConn := env.workerMgr.ConnForTrustedPath(workerID)
+	require.NotNil(t, firstConn)
 	env.requireHandshake(t, ctx, token, workerID, helloA)
 
 	// Connection B opens and withholds its hello. The hello timer proves B's
@@ -275,17 +284,20 @@ func TestGetWorkerHandshakeParamsAnswersTheRegisteredConnectionUntilAReplacement
 	newTimer, stopTimer := testutil.NewTimerTraps(t, env.clock, "worker-hello")
 	streamB := dialWorker(t, ctx, server, authToken)
 	testutil.WaitForTimer(t, ctx, newTimer)
+	require.Same(t, firstConn, env.workerMgr.ConnForTrustedPath(workerID))
 	env.requireHandshake(t, ctx, token, workerID, helloA)
 
-	// After B's hello, B is registered and the answer is B's whole pair. The
-	// trap also holds the hello timer's stop, which B reaches as it leaves the
-	// wait; release it.
+	// Both streams must advertise the registered bundle and supported mode.
+	// Observe the connection change once B receives its greeting.
 	helloB := postQuantumHello(0xa1)
 	require.NoError(t, streamB.Send(helloRequest(helloB)))
 	stopTimer.MustWait(ctx).MustRelease(ctx)
 	identityB, err := streamB.Receive()
 	require.NoError(t, err)
 	require.NotNil(t, identityB.GetWorkerIdentity())
+	replacementConn := env.workerMgr.ConnForTrustedPath(workerID)
+	require.NotNil(t, replacementConn)
+	assert.NotSame(t, firstConn, replacementConn)
 	env.requireHandshake(t, ctx, token, workerID, helloB)
 }
 
@@ -297,8 +309,10 @@ func TestGetWorkerHandshakeParamsAnswersFromTheSelectedConnection(t *testing.T) 
 	t.Parallel()
 	env, ctx, token, workerID, authToken, server := workerStreamsWithFill(t, 0xa1)
 
-	helloA := classicHello(0xa1)
+	helloA := postQuantumHello(0xa1)
 	connectWorker(t, ctx, server, authToken, helloA)
+	firstConn := env.workerMgr.ConnForTrustedPath(workerID)
+	require.NotNil(t, firstConn)
 
 	// Gate B between its hello and its registration: receiveHello stops its
 	// hello timer as it returns, and the trap parks it there.
@@ -308,11 +322,15 @@ func TestGetWorkerHandshakeParamsAnswersFromTheSelectedConnection(t *testing.T) 
 	require.NoError(t, streamB.Send(helloRequest(helloB)))
 	testutil.WaitForTimer(t, ctx, newTimer)
 	stop := stopTimer.MustWait(ctx)
+	require.Same(t, firstConn, env.workerMgr.ConnForTrustedPath(workerID))
 	env.requireHandshake(t, ctx, token, workerID, helloA)
 	stop.MustRelease(ctx)
 	identityB, err := streamB.Receive()
 	require.NoError(t, err)
 	require.NotNil(t, identityB.GetWorkerIdentity())
+	replacementConn := env.workerMgr.ConnForTrustedPath(workerID)
+	require.NotNil(t, replacementConn)
+	assert.NotSame(t, firstConn, replacementConn)
 	env.requireHandshake(t, ctx, token, workerID, helloB)
 }
 
@@ -321,26 +339,30 @@ func TestGetWorkerHandshakeParamsIgnoresARefusedReplacement(t *testing.T) {
 	t.Parallel()
 	env, ctx, token, workerID, authToken, server := workerStreamsWithFill(t, 0xa1)
 
-	helloA := classicHello(0xa1)
+	helloA := postQuantumHello(0xa1)
 	connectWorker(t, ctx, server, authToken, helloA)
+	firstConn := env.workerMgr.ConnForTrustedPath(workerID)
+	require.NotNil(t, firstConn)
 
 	// A malformed hello: refused before the pin is even compared.
-	bad := classicHello(0xc3)
-	bad.Keys.X25519 = bad.Keys.X25519[:16]
+	bad := postQuantumHello(0xc3)
+	bad.Keys.P521 = bad.Keys.P521[:16]
 	streamC := dialWorker(t, ctx, server, authToken)
 	require.NoError(t, streamC.Send(helloRequest(bad)))
 	_, err := streamC.Receive()
 	require.Error(t, err)
 	requireWorkerClose(t, err, websocket.StatusProtocolError, channelwire.WorkerCloseReasonInvalidMessage)
+	require.Same(t, firstConn, env.workerMgr.ConnForTrustedPath(workerID))
 	env.requireHandshake(t, ctx, token, workerID, helloA)
 
 	// A complete key set that is not the pinned one: refused by the pin.
-	other := classicHello(0xc3)
+	other := postQuantumHello(0xc3)
 	streamD := dialWorker(t, ctx, server, authToken)
 	require.NoError(t, streamD.Send(helloRequest(other)))
 	_, err = streamD.Receive()
 	require.Error(t, err)
 	requireWorkerClose(t, err, websocket.StatusPolicyViolation, channelwire.WorkerCloseReasonKeysDiffer)
+	require.Same(t, firstConn, env.workerMgr.ConnForTrustedPath(workerID))
 	env.requireHandshake(t, ctx, token, workerID, helloA)
 }
 
@@ -350,31 +372,28 @@ func TestConnectRefusesAnUnusableFirstMessage(t *testing.T) {
 	t.Parallel()
 	env, ctx, token, workerID, authToken, server := workerStreams(t)
 
-	short := classicHello(0x01)
-	short.Keys.X25519 = short.Keys.X25519[:31]
-	unspecified := classicHello(0x02)
+	short := postQuantumHello(0x01)
+	short.Keys.P521 = short.Keys.P521[:31]
+	unspecified := postQuantumHello(0x02)
 	unspecified.EncryptionMode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED
 	pqNoMlkem := postQuantumHello(0x03)
 	pqNoMlkem.Keys.Mlkem = nil
 	pqNoSlhdsa := postQuantumHello(0x04)
 	pqNoSlhdsa.Keys.Slhdsa = nil
-	classicBadMlkem := classicHello(0x05)
-	classicBadMlkem.Keys.Mlkem = bytes.Repeat([]byte{0x05}, 100)
-	// A classic-mode hello that omits the post-quantum keys: the key set must be
-	// complete whatever the mode.
-	classicWithoutPQ := classicHello(0x06)
-	classicWithoutPQ.Keys.Mlkem = nil
-	classicWithoutPQ.Keys.Slhdsa = nil
+	shortMlkem := postQuantumHello(0x05)
+	shortMlkem.Keys.Mlkem = bytes.Repeat([]byte{0x05}, 100)
+	unknown := postQuantumHello(0x06)
+	unknown.EncryptionMode = leapmuxv1.EncryptionMode(99)
 
 	for name, first := range map[string]*leapmuxv1.ConnectRequest{
-		"a tab inventory":                               {Payload: &leapmuxv1.ConnectRequest_WorkerTabInventory{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Complete: true}}},
-		"a hello with no keys":                          helloRequest(&leapmuxv1.WorkerHello{EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC}),
-		"an unspecified mode":                           helloRequest(unspecified),
-		"a short x25519 key":                            helloRequest(short),
-		"a post-quantum hello with no mlkem":            helloRequest(pqNoMlkem),
-		"a post-quantum hello with no slhdsa":           helloRequest(pqNoSlhdsa),
-		"a classic hello with a short mlkem":            helloRequest(classicBadMlkem),
-		"a classic hello without the post-quantum keys": helloRequest(classicWithoutPQ),
+		"a tab inventory":                     {Payload: &leapmuxv1.ConnectRequest_WorkerTabInventory{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Complete: true}}},
+		"a hello with no keys":                helloRequest(&leapmuxv1.WorkerHello{EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM}),
+		"an unspecified mode":                 helloRequest(unspecified),
+		"a short p521 key":                    helloRequest(short),
+		"a post-quantum hello with no mlkem":  helloRequest(pqNoMlkem),
+		"a post-quantum hello with no slhdsa": helloRequest(pqNoSlhdsa),
+		"a short mlkem key":                   helloRequest(shortMlkem),
+		"an unknown mode":                     helloRequest(unknown),
 	} {
 		t.Run(name, func(t *testing.T) {
 			stream := dialWorker(t, ctx, server, authToken)
@@ -429,7 +448,7 @@ func TestConnectProcessesAMessageThatFollowsTheHelloAtOnce(t *testing.T) {
 	_, ctx, _, _, authToken, server := workerStreamsWithFill(t, 0x22)
 
 	stream := dialWorker(t, ctx, server, authToken)
-	require.NoError(t, stream.Send(helloRequest(classicHello(0x22))))
+	require.NoError(t, stream.Send(helloRequest(postQuantumHello(0x22))))
 	require.NoError(t, stream.Send(&leapmuxv1.ConnectRequest{
 		RequestId: "r1", Payload: &leapmuxv1.ConnectRequest_WorkerTabInventory{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Complete: true}},
 	}))
@@ -448,8 +467,8 @@ func TestConnectRefusesASecondHello(t *testing.T) {
 	t.Parallel()
 	_, ctx, _, _, authToken, server := workerStreamsWithFill(t, 0x21)
 
-	stream := connectWorker(t, ctx, server, authToken, classicHello(0x21))
-	require.NoError(t, stream.Send(helloRequest(classicHello(0x21))))
+	stream := connectWorker(t, ctx, server, authToken, postQuantumHello(0x21))
+	require.NoError(t, stream.Send(helloRequest(postQuantumHello(0x21))))
 	for {
 		_, err := stream.Receive()
 		if err != nil {
@@ -870,6 +889,11 @@ func TestOpenChannel_MapsWorkerErrorCodes(t *testing.T) {
 			name: "handshake failed",
 			code: leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED,
 			want: connect.CodeInvalidArgument,
+		},
+		{
+			name: "worker handshake capacity exhausted",
+			code: leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RESOURCE_EXHAUSTED,
+			want: connect.CodeResourceExhausted,
 		},
 		{
 			name: "unspecified stays internal",
@@ -1458,22 +1482,6 @@ func TestGetWorkerHandshakeParams_Unauthenticated(t *testing.T) {
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 }
 
-func TestGetWorkerHandshakeParams_Classic(t *testing.T) {
-	t.Parallel()
-
-	env := setupChannelTestServer(t)
-	ctx := context.Background()
-	token := env.adminToken(t)
-
-	workerID := env.createWorker(t, token)
-	hello := classicHello(0x6b)
-	registerOnlineWorker(t, env, workerID, hello)
-
-	env.requireHandshake(t, ctx, token, workerID, hello)
-}
-
-// --- Handshake scenario tests with different encryption modes ---
-
 func TestOpenChannel_PostQuantumHandshake(t *testing.T) {
 	t.Parallel()
 	env := setupChannelTestServer(t)
@@ -1484,19 +1492,6 @@ func TestOpenChannel_PostQuantumHandshake(t *testing.T) {
 	requireWorkerConnectionRegistration(t, env.workerMgr, conn)
 	env.openChannelUntilForwarded(t, token, &leapmuxv1.OpenChannelRequest{
 		WorkerId: workerID, HandshakePayload: []byte("pq-handshake-msg1"),
-	}, sent)
-}
-
-func TestOpenChannel_ClassicHandshake(t *testing.T) {
-	t.Parallel()
-	env := setupChannelTestServer(t)
-	token := env.adminToken(t)
-	workerID := env.createWorker(t, token)
-	sent, capture := captureChannelOpenFrames()
-	conn := workermgrtest.NewConnWithHello(t, workerID, classicHello(0x7b), capture)
-	requireWorkerConnectionRegistration(t, env.workerMgr, conn)
-	env.openChannelUntilForwarded(t, token, &leapmuxv1.OpenChannelRequest{
-		WorkerId: workerID, HandshakePayload: []byte("classic-handshake-msg1"),
 	}, sent)
 }
 

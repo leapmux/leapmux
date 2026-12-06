@@ -171,7 +171,7 @@ func seedWorkerPlanRows(t *testing.T, database *sql.DB, owner, prefix string, co
 -- row shape. The key columns are NOT NULL and MySQL's strict mode refuses an
 -- INSERT that omits them, so they carry an empty value.
 INSERT INTO workers (id, auth_token_hash, registered_by, created_at, deleted_at,
-                     x25519_public_key, mlkem_public_key, slhdsa_public_key)
+                     p521_public_key, mlkem_public_key, slhdsa_public_key)
 WITH digits AS (SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4
     UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)
 SELECT CONCAT(?, LPAD(numbers.n, 6, '0')), UNHEX(SHA2(CONCAT('token-', ?, numbers.n), 256)), ?, ?, ?, '', '', ''
@@ -229,7 +229,7 @@ ORDER BY ORDINAL_POSITION`)
 	require.NoError(t, rows.Err())
 	assert.Equal(t, []string{
 		"id", "auth_token_hash", "registered_by",
-		"x25519_public_key", "mlkem_public_key", "slhdsa_public_key",
+		"p521_public_key", "mlkem_public_key", "slhdsa_public_key",
 		"created_at", "last_seen_at", "auto_registered",
 		"registration_attempt_id", "registration_key_hash", "deleted_at",
 	}, columns, "state indexes must not add visible worker columns")

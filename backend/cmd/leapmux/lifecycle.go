@@ -365,13 +365,21 @@ func runLifecycleForeground(line lifecycleCommandLine, invocation runInvocation)
 	}
 	execution := lifecycle.ExecutionForeground
 	if managed != nil {
-		restore, err := applyManagedEnvironment(*managed)
+		launch, err := servicelaunch.LaunchSpecFromService(*managed)
+		if err != nil {
+			return err
+		}
+		values, input, err := managedEnvironment(launch)
+		if err != nil {
+			return err
+		}
+		restore, err := applyManagedEnvironment(*managed, values)
 		if err != nil {
 			return err
 		}
 		defer func() { result = errors.Join(result, restore()) }()
 		execution = lifecycle.ExecutionService
-		configuration, _, err = loadLifecycleCommand(mode, "run", effective)
+		configuration, _, err = loadLifecycleCommandWithEnvironment(mode, "run", effective, input)
 		if err != nil {
 			return err
 		}

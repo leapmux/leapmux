@@ -108,12 +108,14 @@ export const WIRE_GO_NAMES = {
   wsSubprotocolChannelRelay: 'WSSubprotocolChannelRelay',
   softNonceLimit: 'SoftNonceLimit',
   hardNonceLimit: 'HardNonceLimit',
-  x25519PublicKeySizeBytes: 'X25519PublicKeySize',
+  p521PublicKeySizeBytes: 'P521PublicKeySize',
+  p521PrivateKeySizeBytes: 'P521PrivateKeySize',
+  p521SharedSecretSizeBytes: 'P521SharedSecretSize',
+  handshakeModeSizeBytes: 'HandshakeModeSize',
   mlkemPublicKeySizeBytes: 'MlkemPublicKeySize',
   mlkemCiphertextSizeBytes: 'MlkemCiphertextSize',
   slhdsaPublicKeySizeBytes: 'SlhdsaPublicKeySize',
   slhdsaSignatureSizeBytes: 'SlhdsaSignatureSize',
-  classicProtocolName: 'NoiseClassicProtocolName',
   postQuantumProtocolName: 'NoisePostQuantumProtocolName',
   handshakeContextLabel: 'NoiseHandshakeContextLabel',
   handshakeSignatureLabel: 'NoiseHandshakeSignatureLabel',
@@ -148,12 +150,14 @@ export const WIRE_TS_NAMES = {
   wsSubprotocolChannelRelay: 'WS_SUBPROTOCOL_CHANNEL_RELAY',
   softNonceLimit: 'SOFT_NONCE_LIMIT',
   hardNonceLimit: 'HARD_NONCE_LIMIT',
-  x25519PublicKeySizeBytes: 'X25519_PUBLIC_KEY_SIZE',
+  p521PublicKeySizeBytes: 'P521_PUBLIC_KEY_SIZE',
+  p521PrivateKeySizeBytes: 'P521_PRIVATE_KEY_SIZE',
+  p521SharedSecretSizeBytes: 'P521_SHARED_SECRET_SIZE',
+  handshakeModeSizeBytes: 'HANDSHAKE_MODE_SIZE',
   mlkemPublicKeySizeBytes: 'MLKEM_PUBLIC_KEY_SIZE',
   mlkemCiphertextSizeBytes: 'MLKEM_CIPHERTEXT_SIZE',
   slhdsaPublicKeySizeBytes: 'SLHDSA_PUBLIC_KEY_SIZE',
   slhdsaSignatureSizeBytes: 'SLHDSA_SIG_SIZE',
-  classicProtocolName: 'NOISE_CLASSIC_PROTOCOL_NAME',
   postQuantumProtocolName: 'NOISE_POST_QUANTUM_PROTOCOL_NAME',
   handshakeContextLabel: 'NOISE_HANDSHAKE_CONTEXT_LABEL',
   handshakeSignatureLabel: 'NOISE_HANDSHAKE_SIGNATURE_LABEL',
@@ -189,12 +193,14 @@ function flattenWire(w, d) {
     wsSubprotocolChannelRelay: w.ws.subprotocols.channelRelay,
     softNonceLimit: w.noise.softNonceLimit,
     hardNonceLimit: w.noise.hardNonceLimit,
-    x25519PublicKeySizeBytes: w.noise.x25519PublicKeySizeBytes,
+    p521PublicKeySizeBytes: w.noise.p521PublicKeySizeBytes,
+    p521PrivateKeySizeBytes: w.noise.p521PrivateKeySizeBytes,
+    p521SharedSecretSizeBytes: w.noise.p521SharedSecretSizeBytes,
+    handshakeModeSizeBytes: w.noise.handshakeModeSizeBytes,
     mlkemPublicKeySizeBytes: w.noise.mlkemPublicKeySizeBytes,
     mlkemCiphertextSizeBytes: w.noise.mlkemCiphertextSizeBytes,
     slhdsaPublicKeySizeBytes: w.noise.slhdsaPublicKeySizeBytes,
     slhdsaSignatureSizeBytes: w.noise.slhdsaSignatureSizeBytes,
-    classicProtocolName: w.noise.classicProtocolName,
     postQuantumProtocolName: w.noise.postQuantumProtocolName,
     handshakeContextLabel: w.noise.handshakeContextLabel,
     handshakeSignatureLabel: w.noise.handshakeSignatureLabel,
@@ -215,8 +221,13 @@ export function checkWire(w) {
   mustBe(w.noise.softNonceLimit < 2 ** 32, 'wire.json', 'noise.softNonceLimit must stay inside the uint32 nonce space')
   mustBe(w.noise.hardNonceLimit <= 2 ** 32 - 1, 'wire.json', 'noise.hardNonceLimit must stay inside the uint32 nonce space (the counter wraps past 2^32-1)')
   mustBe(w.noise.softNonceLimit < w.noise.hardNonceLimit, 'wire.json', 'noise.softNonceLimit must be < noise.hardNonceLimit (the soft trigger fires before the wrap bound)')
-  mustBe(w.noise.classicProtocolName !== w.noise.postQuantumProtocolName, 'wire.json', 'noise.classicProtocolName and noise.postQuantumProtocolName must differ')
-  mustBe(w.noise.handshakeContextLabel !== w.noise.handshakeSignatureLabel, 'wire.json', 'noise.handshakeContextLabel and noise.handshakeSignatureLabel must differ')
+  const { p521PublicKeySizeBytes, p521PrivateKeySizeBytes, p521SharedSecretSizeBytes, handshakeModeSizeBytes } = w.noise
+  mustBe(p521PrivateKeySizeBytes > 0 && p521PrivateKeySizeBytes === p521SharedSecretSizeBytes, 'wire.json', 'noise P-521 scalar and shared x-coordinate must have the same positive size')
+  mustBe(p521PublicKeySizeBytes === 1 + 2 * p521SharedSecretSizeBytes, 'wire.json', 'noise.p521PublicKeySizeBytes must fit an uncompressed point')
+  mustBe(handshakeModeSizeBytes === 4, 'wire.json', 'noise.handshakeModeSizeBytes must fit the uint32 mode ID')
+  mustBe(w.noise.postQuantumProtocolName?.includes('_P521+MLKEM1024+SLHDSASHAKE256f_'), 'wire.json', 'noise.postQuantumProtocolName must identify the P-521 signed hybrid suite')
+  const domains = [w.noise.handshakeContextLabel, w.noise.handshakeSignatureLabel]
+  mustBe(domains.every(label => typeof label === 'string' && label.length > 0) && new Set(domains).size === domains.length, 'wire.json', 'noise domain labels must be present and distinct')
   mustBe(w.framing.lengthPrefixBytes === 4, 'wire.json', 'framing.lengthPrefixBytes must be 4 -- both framers (Go WriteFramedBytes/ReadFramedBytes, TS frameBytes/unframeBytes) write a big-endian uint32; the constant documents the width, it does not parameterize it')
   // Name-table coverage: a key listed in a table but missing from flattenWire
   // renders as the literal "undefined" in generated code, and a flattened key
@@ -7949,9 +7960,14 @@ const ${WIRE_GO_NAMES.hardNonceLimit} = uint64(${flat.hardNonceLimit})
 // The algorithms fix them. Both languages check what the worker sends against
 // these.
 const (
-\t// ${WIRE_GO_NAMES.x25519PublicKeySizeBytes} is the size of an X25519 public key: the worker's static
-\t// identity key that a registration pins.
-\t${WIRE_GO_NAMES.x25519PublicKeySizeBytes} = ${flat.x25519PublicKeySizeBytes}
+\t// ${WIRE_GO_NAMES.p521PublicKeySizeBytes} is the size of an uncompressed P-521 public point.
+\t${WIRE_GO_NAMES.p521PublicKeySizeBytes} = ${flat.p521PublicKeySizeBytes}
+\t// ${WIRE_GO_NAMES.p521PrivateKeySizeBytes} is the size of a P-521 private scalar.
+\t${WIRE_GO_NAMES.p521PrivateKeySizeBytes} = ${flat.p521PrivateKeySizeBytes}
+\t// ${WIRE_GO_NAMES.p521SharedSecretSizeBytes} is the size of the raw P-521 ECDH x-coordinate.
+\t${WIRE_GO_NAMES.p521SharedSecretSizeBytes} = ${flat.p521SharedSecretSizeBytes}
+\t// ${WIRE_GO_NAMES.handshakeModeSizeBytes} is the size of the big-endian mode ID on each handshake payload.
+\t${WIRE_GO_NAMES.handshakeModeSizeBytes} = ${flat.handshakeModeSizeBytes}
 \t// ${WIRE_GO_NAMES.mlkemPublicKeySizeBytes} is the size of an ML-KEM-1024 encapsulation key.
 \t${WIRE_GO_NAMES.mlkemPublicKeySizeBytes} = ${flat.mlkemPublicKeySizeBytes}
 \t// ${WIRE_GO_NAMES.mlkemCiphertextSizeBytes} is the size of an ML-KEM-1024 ciphertext.
@@ -7962,10 +7978,9 @@ const (
 \t${WIRE_GO_NAMES.slhdsaSignatureSizeBytes} = ${flat.slhdsaSignatureSizeBytes}
 )
 
-// Noise protocol names and domain-separation labels for channel handshakes.
+// Names and domain-separation labels for channel handshakes.
 const (
 ${goConstBlock([
-  'classicProtocolName',
   'postQuantumProtocolName',
   'handshakeContextLabel',
   'handshakeSignatureLabel',
@@ -8031,15 +8046,17 @@ ${line('hardNonceLimit')}
 
 // The sizes of the worker's Noise keys and of its handshake signature, in bytes,
 // and of the AEAD tag on each Noise message. The algorithms fix them.
-${line('x25519PublicKeySizeBytes')}
+${line('p521PublicKeySizeBytes')}
+${line('p521PrivateKeySizeBytes')}
+${line('p521SharedSecretSizeBytes')}
+${line('handshakeModeSizeBytes')}
 ${line('mlkemPublicKeySizeBytes')}
 ${line('mlkemCiphertextSizeBytes')}
 ${line('slhdsaPublicKeySizeBytes')}
 ${line('slhdsaSignatureSizeBytes')}
 ${line('noiseAeadTagSizeBytes')}
 
-// Noise protocol names and domain-separation labels for channel handshakes.
-${line('classicProtocolName')}
+// Names and domain-separation labels for channel handshakes.
 ${line('postQuantumProtocolName')}
 ${line('handshakeContextLabel')}
 ${line('handshakeSignatureLabel')}

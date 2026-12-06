@@ -59,6 +59,20 @@ func TestWorkerRuntimeRejectsInvalidMessageSizeBeforePublication(t *testing.T) {
 	}
 }
 
+func TestWorkerRuntimeRejectsUnsupportedEncryptionMode(t *testing.T) {
+	for _, mode := range []string{"classic", "post-quantm"} {
+		for _, source := range []string{"flags", "environment", "configuration", "managed"} {
+			t.Run(source+"/"+mode, func(t *testing.T) {
+				args, root := workerValidationArguments(t, source, "encryption-mode", mode)
+				err := runForeground("worker", runInvocation{Context: testutil.DeadlineContext(t)}, args...)
+				assert.ErrorContains(t, err, "encryption mode")
+				assert.NoFileExists(t, lifecycle.PathsOf(root).RuntimeRecord)
+				assert.NoFileExists(t, lifecycle.PathsOf(root).ControlToken)
+			})
+		}
+	}
+}
+
 // The registration key is a flag of `leapmux worker register` and nothing
 // else. A runtime command refuses the flag before it publishes anything. In
 // the environment or the config file the key is no configuration key at all:

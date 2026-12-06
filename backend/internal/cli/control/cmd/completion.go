@@ -24,6 +24,9 @@ import (
 
 // completionTimeout limits the time a shell waits on Hub or pin-store reads.
 const completionTimeout = 750 * time.Millisecond
+const completionTimeoutTimerTag = "shell-completion-timeout"
+
+var completionTimeoutContext = context.WithTimeout
 
 const (
 	minShortenIDLen = 16
@@ -42,7 +45,7 @@ func completionContext(cmd *cobra.Command) (context.Context, context.CancelFunc)
 	if cmd != nil && cmd.Context() != nil {
 		parent = cmd.Context()
 	}
-	return context.WithTimeout(parent, completionTimeout)
+	return completionTimeoutContext(parent, completionTimeout)
 }
 
 func formatCompletionCandidate(value, desc string) string {
@@ -610,15 +613,22 @@ func completeTargetsWithOptions(cmd *cobra.Command, kind resolve.Kind, toComplet
 	}
 	ctx, cancel := completionContext(cmd)
 	defer cancel()
+	candidates = append(candidates, completeTargetMetadata(ctx, c, kind, toComplete, self, opts.allowSelf)...)
+	slices.Sort(candidates)
+	return candidates, cobra.ShellCompDirectiveNoFileComp
+}
+
+func completeTargetMetadata(ctx context.Context, c control.Peer, kind resolve.Kind, toComplete, self string, allowSelf bool) []string {
 	listing := targetListing(c, resolveDeps(c))
+	var candidates []string
 	addID := func(id, shortestTok, desc string) {
-		if id == "" || (!strings.HasPrefix(id, toComplete) && !strings.HasPrefix(shortestTok, toComplete)) || (!opts.allowSelf && id == self) {
+		if id == "" || (!strings.HasPrefix(id, toComplete) && !strings.HasPrefix(shortestTok, toComplete)) || (!allowSelf && id == self) {
 			return
 		}
 		candidates = append(candidates, formatCompletionCandidate(completionIDToken(id, shortestTok, toComplete), desc))
 	}
 	addPrefixed := func(id, prefix, rawLabel string) {
-		if !opts.allowSelf && id == self {
+		if !allowSelf && id == self {
 			return
 		}
 		cleanLabel := termsanitize.SingleLine(rawLabel)
@@ -652,7 +662,7 @@ func completeTargetsWithOptions(cmd *cobra.Command, kind resolve.Kind, toComplet
 			needTitles = make([]*leapmuxv1.WorkspaceTab, 0, len(matching))
 			for _, t := range matching {
 				id := t.GetTab().GetTabId()
-				if strings.HasPrefix(id, toComplete) && (opts.allowSelf || id != self) {
+				if strings.HasPrefix(id, toComplete) && (allowSelf || id != self) {
 					needTitles = append(needTitles, t)
 				}
 			}
@@ -709,7 +719,7 @@ func completeTargetsWithOptions(cmd *cobra.Command, kind resolve.Kind, toComplet
 			needNames = make([]*leapmuxv1.Worker, 0, len(workers))
 			for _, w := range workers {
 				id := w.GetId()
-				if strings.HasPrefix(id, toComplete) && (opts.allowSelf || id != self) {
+				if strings.HasPrefix(id, toComplete) && (allowSelf || id != self) {
 					needNames = append(needNames, w)
 				}
 			}
@@ -725,8 +735,7 @@ func completeTargetsWithOptions(cmd *cobra.Command, kind resolve.Kind, toComplet
 			addPrefixed(id, "name:", name)
 		}
 	}
-	slices.Sort(candidates)
-	return candidates, cobra.ShellCompDirectiveNoFileComp
+	return candidates
 }
 
 func completionSelfID(kind resolve.Kind) string {

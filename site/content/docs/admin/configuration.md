@@ -54,7 +54,8 @@ LeapMux strips the `LEAPMUX_HUB_` or `LEAPMUX_WORKER_` prefix and lowercases the
 | `LEAPMUX_HUB_LOG_LEVEL` | `log_level` |
 | `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` | `encryption_key_path` |
 | `LEAPMUX_WORKER_NAME` | `name` |
-| `LEAPMUX_WORKER_ENCRYPTION_MODE` | `encryption_mode` |
+| `LEAPMUX_WORKER_ENCRYPTION_MODE` | `encryption_mode` for a standalone Worker |
+| `LEAPMUX_HUB_ENCRYPTION_MODE` | `encryption_mode` for a bundled Worker in solo or dev |
 
 Because nested `storage.*` keys use dotted paths (`storage.type`, `storage.postgres.dsn`, `storage.sqlite.path`), configure storage in the **YAML config file** or with **CLI flags** (`--storage-type`, `--storage-postgres-dsn`) rather than environment variables.
 

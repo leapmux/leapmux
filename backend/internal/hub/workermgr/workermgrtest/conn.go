@@ -14,15 +14,12 @@ import (
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
-// TestHello returns the WorkerHello the fixtures here build every Conn with: a
-// classic-mode worker presenting the COMPLETE key set, because the Hub refuses a
-// hello that carries only some of the three keys whatever its mode. The bytes
-// come from workerkeystest, so a test can register a row with the same set. A
-// test that registers a Conn of its own passes it to workermgr.NewConn.
+// TestHello returns a post-quantum WorkerHello with the complete key bundle.
+// A test can register a Worker with the same bundle from workerkeystest.
 func TestHello() *leapmuxv1.WorkerHello {
 	return &leapmuxv1.WorkerHello{
 		Keys:           workerkeystest.Keys(workerkeystest.SeededWorkerFill),
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}
 }
 

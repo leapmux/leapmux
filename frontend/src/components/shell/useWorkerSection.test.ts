@@ -317,7 +317,7 @@ describe('useWorkerSection', () => {
     }
     const stopped = {
       ...live,
-      keyMismatch: { expectedFingerprint: 'expected', presentedFingerprint: 'presented' },
+      keyMismatch: { expectedPublicKeyHex: 'expected', presentedPublicKeyHex: 'presented' },
     }
     mockListTunnels
       .mockResolvedValueOnce({
@@ -643,7 +643,7 @@ describe('useWorkerSection', () => {
 
     const disposeFirst = mountPrompt()
     const first = mockSetConfirmKeyPin.mock.lastCall![0] as KeyPinConfirmFn
-    const stale = first('worker', 'first', 'second', outgoing.signal)
+    const stale = first('worker', 'first', 'second', outgoing.signal, 'browser-pin')
     const cancelled = expect(stale).rejects.toMatchObject({ name: 'AbortError' })
     const outgoingDialog = dialog.value()!
     expect(outgoingDialog.workerId).toBe('worker')
@@ -655,7 +655,7 @@ describe('useWorkerSection', () => {
     const disposeSecond = mountPrompt()
     try {
       const second = mockSetConfirmKeyPin.mock.lastCall![0] as KeyPinConfirmFn
-      const pending = second('worker', 'first', 'third', successor.signal)
+      const pending = second('worker', 'first', 'third', successor.signal, 'browser-pin')
       const current = dialog.value()!
       outgoingDialog.resolve('accept')
       expect(dialog.value()).toBe(current)

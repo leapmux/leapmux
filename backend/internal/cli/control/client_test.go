@@ -189,13 +189,10 @@ func TestNewClientFromEnv_LocalStreamingAttachesAuth(t *testing.T) {
 	}
 }
 
-// fakeChannelHub is a minimal ChannelService that answers the two calls an
-// OpenChannel makes before the identity cross-check: the handshake params
-// (a real X25519 static key, CLASSIC mode, so the initiator's message 1
-// builds) and the open itself, which reports whatever identity the test
-// configured. Everything past the cross-check is
-// deliberately left to fail -- the handshake payload is junk -- so the test
-// can tell "rejected on identity" apart from "got past identity".
+// fakeChannelHub serves the keys and mode the client needs to build its
+// signed hybrid handshake offer. The open response reports the configured
+// user ID and carries an invalid handshake reply. The test checks whether the
+// client refuses the identity before it checks the handshake reply.
 type fakeChannelHub struct {
 	leapmuxv1connect.UnimplementedChannelServiceHandler
 	staticPub  []byte
@@ -205,14 +202,13 @@ type fakeChannelHub struct {
 func (f *fakeChannelHub) GetWorkerHandshakeParams(
 	context.Context, *leapmuxv1.GetWorkerHandshakeParamsRequest,
 ) (*leapmuxv1.GetWorkerHandshakeParamsResponse, error) {
-	// A complete key set, as the hub announces one: the channel refuses an
-	// incomplete set before any pin decision. Only the X25519 key takes part in
-	// a CLASSIC handshake, so the other two keep the fixture bytes.
+	// The client validates the complete key set before it checks the pin.
+	// Use the test's P-521 key with valid ML-KEM and SLH-DSA fixture keys.
 	keys := workerkeystest.Keys(workerkeystest.SeededWorkerFill)
-	keys.X25519 = f.staticPub
+	keys.P521 = f.staticPub
 	return &leapmuxv1.GetWorkerHandshakeParamsResponse{
 		Keys:           keys,
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}, nil
 }
 
@@ -248,7 +244,7 @@ func bearerHeader(c *control.HubClient) string {
 func startFakeChannelHub(t *testing.T, cliUserID, hubUserID string) *control.HubClient {
 	t.Helper()
 
-	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	priv, err := ecdh.P521().GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
 	mux := http.NewServeMux()
@@ -336,7 +332,7 @@ func (h *workerSideChannelHub) managerForWorker(workerID string) *channel.Manage
 	if manager := h.managers[workerID]; manager != nil {
 		return manager
 	}
-	manager := channel.NewManager(workerID, h.key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, h.sendToClient, h.trySendToClient, 0, 0)
+	manager := channel.NewManager(workerID, h.key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, h.sendToClient, h.trySendToClient, 0, 0)
 	manager.SetDispatcher(h.dispatcher)
 	h.managers[workerID] = manager
 	return manager
@@ -414,7 +410,7 @@ func (h *workerSideChannelHub) GetWorkerHandshakeParams(
 ) (*leapmuxv1.GetWorkerHandshakeParamsResponse, error) {
 	return &leapmuxv1.GetWorkerHandshakeParamsResponse{
 		Keys:           h.keys,
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}, nil
 }
 

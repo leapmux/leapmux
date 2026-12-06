@@ -32,7 +32,7 @@ func setupTestSessions(t *testing.T) (*noiseutil.Session, *noiseutil.Session) {
 	hs, msg1, err := startTestHandshake(t, ck)
 	require.NoError(t, err)
 
-	msg2, workerSession, err := noiseutil.ResponderHandshake(ck, testWorkerID, msg1)
+	msg2, workerSession, err := noiseutil.ResponderHandshake(ck, testWorkerID, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, msg1)
 	require.NoError(t, err)
 
 	initiatorSession, err := hs.Finish(msg2)

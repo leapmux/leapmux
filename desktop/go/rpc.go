@@ -604,10 +604,10 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			ExpectedUserID:        cfg.ExpectedUserId,
 			ExpectedWorkerKeysHex: cfg.ExpectedWorkerKeysHex,
 			ChannelEpoch:          cfg.ChannelEpoch,
+			ReplacesTunnelID:      cfg.ReplacesTunnelId,
 		})
 		if err != nil {
-			// A typed Worker key mismatch is a RESULT, not an error response:
-			// it carries the two fingerprints the caller compares and acts on.
+			// The Create result carries both complete Worker key bundles for review.
 			if mismatch := keyMismatchOf(err); mismatch != nil {
 				s.writeResponse(&desktoppb.Response{
 					Id: id,
@@ -1001,8 +1001,8 @@ func tunnelInfoToProto(info *TunnelInfo) *desktoppb.TunnelInfo {
 // shapes from drifting.
 func tunnelKeyMismatchToProto(m *TunnelKeyMismatch) *desktoppb.TunnelWorkerKeyMismatch {
 	return &desktoppb.TunnelWorkerKeyMismatch{
-		ExpectedFingerprint:  m.ExpectedFingerprint,
-		PresentedFingerprint: m.PresentedFingerprint,
+		ExpectedPublicKeyHex:  m.ExpectedPublicKeyHex,
+		PresentedPublicKeyHex: m.PresentedPublicKeyHex,
 	}
 }
 

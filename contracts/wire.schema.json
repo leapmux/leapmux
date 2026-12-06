@@ -195,12 +195,14 @@
       "required": [
         "softNonceLimit",
         "hardNonceLimit",
-        "x25519PublicKeySizeBytes",
+        "p521PublicKeySizeBytes",
+        "p521PrivateKeySizeBytes",
+        "p521SharedSecretSizeBytes",
+        "handshakeModeSizeBytes",
         "mlkemPublicKeySizeBytes",
         "mlkemCiphertextSizeBytes",
         "slhdsaPublicKeySizeBytes",
         "slhdsaSignatureSizeBytes",
-        "classicProtocolName",
         "postQuantumProtocolName",
         "handshakeContextLabel",
         "handshakeSignatureLabel"
@@ -217,10 +219,25 @@
           "maximum": 4294967295,
           "description": "The uint32 wrap bound: the last nonce value the counter may hold before a rekey is mandatory. 2^32-1; the generator checks hardNonceLimit > softNonceLimit."
         },
-        "x25519PublicKeySizeBytes": {
+        "p521PublicKeySizeBytes": {
           "type": "integer",
-          "minimum": 1,
-          "description": "Size of an X25519 public key: the worker's static identity key that a registration pins, and a rekey ephemeral key. It is also DHLEN of the Noise spec, and an X25519 private key has the same size. The algorithm fixes it, so this is not a tunable: backend/internal/noise tests it against the cryptography library."
+          "const": 133,
+          "description": "Size of an uncompressed SEC 1 P-521 public point."
+        },
+        "p521PrivateKeySizeBytes": {
+          "type": "integer",
+          "const": 66,
+          "description": "Size of a fixed-width P-521 private scalar."
+        },
+        "p521SharedSecretSizeBytes": {
+          "type": "integer",
+          "const": 66,
+          "description": "Size of the raw P-521 ECDH shared x-coordinate."
+        },
+        "handshakeModeSizeBytes": {
+          "type": "integer",
+          "const": 4,
+          "description": "Size of the big-endian mode ID at the start of each handshake payload."
         },
         "mlkemPublicKeySizeBytes": {
           "type": "integer",
@@ -242,11 +259,6 @@
           "minimum": 1,
           "description": "Size of an SLH-DSA-SHAKE-256f signature, which authenticates the handshake transcript. The algorithm fixes it, so this is not a tunable: backend/internal/noise tests it against the cryptography library."
         },
-        "classicProtocolName": {
-          "type": "string",
-          "pattern": "^Noise_[A-Za-z0-9+]+_[A-Za-z0-9+]+_[A-Za-z0-9]+_[A-Za-z0-9]+$",
-          "description": "Noise protocol name for classic channel handshakes. The name identifies the handshake pattern and cryptographic algorithms, and starts the handshake hash."
-        },
         "postQuantumProtocolName": {
           "type": "string",
           "pattern": "^Noise_[A-Za-z0-9+]+_[A-Za-z0-9+]+_[A-Za-z0-9]+_[A-Za-z0-9]+$",
@@ -255,7 +267,7 @@
         "handshakeContextLabel": {
           "type": "string",
           "pattern": "^[a-z0-9.]+$",
-          "description": "Versioned domain-separation label in the channel handshake prologue, followed by a zero byte and the Worker id."
+          "description": "Versioned domain-separation label in the channel handshake prologue, followed by a zero byte, the mode ID, and the Worker ID."
         },
         "handshakeSignatureLabel": {
           "type": "string",

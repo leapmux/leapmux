@@ -66,13 +66,16 @@ type TunnelConfig struct {
 	// expectation, fails before a listener is bound or a channel opened.
 	ExpectedUserID        string
 	ExpectedWorkerKeysHex string
-	expectedWorkerKeyPin  tunnelpkg.KeyPinStore
+	expectedWorkerKeyPin  *tunnelpkg.ExpectedWorkerKeyPin
 	credentialKey         [32]byte
 	// ChannelEpoch is the channel epoch the caller read from a tunnel
 	// listing. The create is admitted against that exact epoch: a submission
 	// fenced on a listing that a reset has since invalidated is refused before
 	// a listener is bound or a channel opened.
 	ChannelEpoch string
+	// ReplacesTunnelID is a stopped mismatch row removed only after this create
+	// has bound and registered its successor.
+	ReplacesTunnelID string
 }
 
 // validateAndNormalize checks the config's required fields and fills in the
@@ -143,14 +146,11 @@ type TunnelInfo struct {
 	KeyMismatch *TunnelKeyMismatch `json:"keyMismatch,omitempty"`
 }
 
-// TunnelKeyMismatch is the Worker key mismatch that refused a create or
-// stopped a tunnel: the fingerprints of the expected key set and of the set
-// the Hub announced. The fingerprints are the human-comparison form (the same
-// four-word fingerprint the Worker logs); the Worker's log is the comparison
-// source.
+// TunnelKeyMismatch holds the complete expected and announced Worker bundles
+// when the sidecar refuses or stops a tunnel.
 type TunnelKeyMismatch struct {
-	ExpectedFingerprint  string `json:"expectedFingerprint"`
-	PresentedFingerprint string `json:"presentedFingerprint"`
+	ExpectedPublicKeyHex  string `json:"expectedPublicKeyHex"`
+	PresentedPublicKeyHex string `json:"presentedPublicKeyHex"`
 }
 
 // keyMismatchOf returns the Worker key mismatch err reports, or nil when err
@@ -163,8 +163,8 @@ func keyMismatchOf(err error) *TunnelKeyMismatch {
 		return nil
 	}
 	return &TunnelKeyMismatch{
-		ExpectedFingerprint:  mismatch.ExpectedFingerprint,
-		PresentedFingerprint: mismatch.PresentedFingerprint,
+		ExpectedPublicKeyHex:  mismatch.ExpectedPublicKeyHex(),
+		PresentedPublicKeyHex: mismatch.PresentedPublicKeyHex(),
 	}
 }
 
@@ -380,9 +380,14 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 	if err := m.awaitAdmission(operationCtx, lifetimeCtx, admittedEpoch); err != nil {
 		return nil, err
 	}
+	m.mu.Lock()
+	replacement, err := m.replacementTunnelLocked(cfg)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	expect := channelExpectation{
 		userID:        cfg.ExpectedUserID,
-		keysHex:       cfg.ExpectedWorkerKeysHex,
 		pin:           cfg.expectedWorkerKeyPin,
 		credentialKey: cfg.credentialKey,
 	}
@@ -401,6 +406,16 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 	if err := m.checkAdmissionLocked(operationCtx, lifetimeCtx, admittedEpoch); err != nil {
 		m.mu.Unlock()
 		return nil, err
+	}
+	if replacement != nil {
+		current, replacementErr := m.replacementTunnelLocked(cfg)
+		if replacementErr != nil || current != replacement {
+			m.mu.Unlock()
+			if replacementErr != nil {
+				return nil, replacementErr
+			}
+			return nil, fmt.Errorf("the stopped tunnel changed while its replacement was opening")
+		}
 	}
 	listener, err := m.listen("tcp", bindAddr)
 	if err != nil {
@@ -438,6 +453,10 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 		admittedEpoch: admittedEpoch,
 	}
 	m.tunnels[tunnelID] = t
+	if replacement != nil {
+		replacement.state = tunnelRemoving
+		delete(m.tunnels, replacement.info.ID)
+	}
 	m.mu.Unlock()
 
 	if cfg.Type == tunnelTypeSocks5 {
@@ -455,6 +474,20 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 		m.onChanged()
 	}
 	return &info, nil
+}
+
+func (m *TunnelManager) replacementTunnelLocked(cfg TunnelConfig) (*tunnel, error) {
+	if cfg.ReplacesTunnelID == "" {
+		return nil, nil
+	}
+	replaced := m.tunnels[cfg.ReplacesTunnelID]
+	if replaced == nil || replaced.state != tunnelStoppingForMismatch || replaced.info.KeyMismatch == nil {
+		return nil, fmt.Errorf("the tunnel being replaced is no longer stopped by a Worker key mismatch")
+	}
+	if replaced.info.WorkerID != cfg.WorkerID || replaced.expect.userID != cfg.ExpectedUserID {
+		return nil, fmt.Errorf("the tunnel being replaced belongs to another Worker or user")
+	}
+	return replaced, nil
 }
 
 // awaitAdmission waits for any older epoch to finish cleanup. The lock
@@ -753,8 +786,8 @@ func (m *TunnelManager) stopWithKeyMismatch(t *tunnel, mismatch *TunnelKeyMismat
 
 	slog.Error("tunnel stopped: the hub announced unexpected worker keys",
 		"tunnel_id", t.info.ID,
-		"expected_fingerprint", mismatch.ExpectedFingerprint,
-		"presented_fingerprint", mismatch.PresentedFingerprint)
+		"expected_public_key_hex", mismatch.ExpectedPublicKeyHex,
+		"presented_public_key_hex", mismatch.PresentedPublicKeyHex)
 	if m.onChanged != nil {
 		m.onChanged()
 	}

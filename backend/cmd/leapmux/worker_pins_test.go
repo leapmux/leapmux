@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
+	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -41,7 +43,7 @@ func TestCrossWorkerPins_GetAndRemove(t *testing.T) {
 	store, err := crossworker.NewPinStore(dataDir)
 	require.NoError(t, err)
 	for _, workerID := range []string{"sibling-b", "sibling-a"} {
-		commit, err := store.Resolve(t.Context(), workerID, []byte{1}, []byte{2}, []byte{3})
+		commit, err := store.Resolve(t.Context(), workerID, workerkeystest.LabeledKeyParts("daemon pin", "daemon pin", "daemon pin"))
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
@@ -65,7 +67,7 @@ func TestCrossWorkerPins_GetAndRemove(t *testing.T) {
 	o = pins("list")
 	require.Equal(t, cli.ExitOK, o.code, o.stderr)
 	assert.Contains(t, o.stdout, "WORKER ID")
-	assert.NotContains(t, o.stdout, "X25519", "the table leaves out the keys")
+	assert.NotContains(t, o.stdout, "P521", "the table leaves out the keys")
 
 	o = pins("list", "-q")
 	require.Equal(t, cli.ExitOK, o.code, o.stderr)
@@ -74,7 +76,7 @@ func TestCrossWorkerPins_GetAndRemove(t *testing.T) {
 	o = pins("get", "sibling-a", "--json")
 	require.Equal(t, cli.ExitOK, o.code, o.stderr)
 	assert.Contains(t, o.stdout, `"worker_id":"sibling-a"`)
-	assert.Contains(t, o.stdout, `"x25519_public_key"`)
+	assert.Contains(t, o.stdout, `"p521_public_key"`)
 
 	o = pins("get", "sibling-a", "-q")
 	require.Equal(t, cli.ExitOK, o.code, o.stderr)
@@ -102,6 +104,42 @@ func TestCrossWorkerPins_GetAndRemove(t *testing.T) {
 	assert.Empty(t, stored)
 }
 
+func TestCrossWorkerPinsRemoveRepairsASelectedOffCurvePin(t *testing.T) {
+	dataDir := t.TempDir()
+	store, err := crossworker.NewPinStore(dataDir)
+	require.NoError(t, err)
+	for _, workerID := range []string{"sibling-broken", "sibling-good"} {
+		keys := workerkeystest.LabeledKeys(workerID)
+		commit, err := store.Resolve(t.Context(), workerID, keys)
+		require.NoError(t, err)
+		require.NoError(t, commit(t.Context()))
+	}
+	path := filepath.Join(dataDir, "cross_worker_pins.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var document struct {
+		Pins map[string]map[string]any `json:"pins"`
+	}
+	require.NoError(t, json.Unmarshal(data, &document))
+	offCurve := make([]byte, len(workerkeystest.LabeledKeys("point").P521))
+	offCurve[0] = 4
+	document.Pins["sibling-broken"]["p521_public_key"] = base64.StdEncoding.EncodeToString(offCurve)
+	data, err = json.Marshal(document)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+
+	config := filepath.Join(dataDir, "absent-worker.yaml")
+	result := runTestCLI(t,
+		"daemon", "worker", "cross-worker-pins", "remove", "sibling-broken",
+		"--data-dir", dataDir, "--config", config, "--json")
+	require.Equal(t, cli.ExitOK, result.code, result.stderr)
+	assert.JSONEq(t, `{"data":{"removed":"sibling-broken"}}`, result.stdout)
+	remaining, err := store.Snapshot(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, remaining, "sibling-good")
+	assert.NotContains(t, remaining, "sibling-broken")
+}
+
 func TestCrossWorkerPinsExplicitDataDirIgnoresMalformedDefaultConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -115,7 +153,7 @@ func TestCrossWorkerPinsExplicitDataDirIgnoresMalformedDefaultConfig(t *testing.
 	dataDir := filepath.Join(home, "explicit-worker-data")
 	store, err := crossworker.NewPinStore(dataDir)
 	require.NoError(t, err)
-	commit, err := store.Resolve(t.Context(), "sibling-z", []byte{1}, []byte{2}, []byte{3})
+	commit, err := store.Resolve(t.Context(), "sibling-z", workerkeystest.LabeledKeyParts("daemon pin", "daemon pin", "daemon pin"))
 	require.NoError(t, err)
 	require.NoError(t, commit(t.Context()))
 
@@ -141,14 +179,14 @@ func TestCrossWorkerPinsEmptyStoreTextGetAndExplicitConfig(t *testing.T) {
 		dataDir := t.TempDir()
 		store, err := crossworker.NewPinStore(dataDir)
 		require.NoError(t, err)
-		commit, err := store.Resolve(t.Context(), "sibling-text", []byte{1, 2, 3}, []byte{4, 5, 6}, []byte{7, 8, 9})
+		commit, err := store.Resolve(t.Context(), "sibling-text", workerkeystest.LabeledKeyParts("daemon pin", "daemon pin", "daemon pin"))
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 
 		o := runTestCLI(t, "daemon", "worker", "cross-worker-pins", "get", "sibling-text", "--data-dir", dataDir)
 		require.Equal(t, cli.ExitOK, o.code, o.stderr)
 		assert.Contains(t, o.stdout, "sibling-text")
-		assert.Contains(t, o.stdout, "x25519_public_key")
+		assert.Contains(t, o.stdout, "p521_public_key")
 	})
 
 	t.Run("explicit malformed config still fails even when data-dir is also given", func(t *testing.T) {

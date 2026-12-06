@@ -1,6 +1,6 @@
 /**
  * Per-channel Noise session for the E2EE channel, in the channel session worker:
- * handshake (classic / hybrid), encrypt/chunk send, decrypt, in-band rekey policy
+ * signed hybrid handshake, encrypt/chunk send, decrypt, in-band rekey policy
  * (age / soft-nonce / hard ceiling / reject backoff), and RekeyRequest ↔
  * Ack/Reject correlation. The session endpoint (channelSessionEndpoint.ts) drives
  * one ChannelSession for every channel of the tab; the main thread never holds a
@@ -8,8 +8,9 @@
  *
  * See https://github.com/leapmux/leapmux/issues/292.
  */
-import type { HandshakeState, Session } from './noise'
+import type { Session } from './noise'
 import type { HybridHandshakeState, RekeyPQOffer } from './noise-hybrid'
+import type { SlhDsaVerify } from './slhDsaVerifyHere'
 import type { WorkerKeyBundle } from './workerKeyBundle'
 import type { RekeyAck } from '~/generated/proto/leapmux/v1/channel_pb'
 import { create, toBinary } from '@bufbuild/protobuf'
@@ -19,7 +20,6 @@ import {
   SESSION_KEY_HARD_CEILING_MS,
   SESSION_KEY_MAX_AGE_MS,
   SESSION_VERIFY_TIMEOUT_MS,
-  X25519_PUBLIC_KEY_SIZE,
 } from '~/generated/contracts/wire'
 import {
   ChannelMessageFlags,
@@ -33,13 +33,12 @@ import { frameAssociatedData, frameBytes } from './channelFraming'
 import { formatErrorMessage } from './errors'
 import { createLogger } from './logger'
 import { monotonicNow } from './monotonicNow'
-import { initiatorHandshake1 as classicHandshake1, initiatorHandshake2 as classicHandshake2, clearClassicalHandshakeState } from './noise'
+import { generateP521Ephemeral, parseP521PublicKey } from './noise'
 import {
   acceptRekeyPQ,
   clearHandshakeState,
   clearRekeyPQOffer,
   deriveRekeySecrets,
-  generateRekeyEphemeral,
   initiatorHandshake1,
   initiatorHandshake2,
   offerRekeyPQ,
@@ -97,7 +96,7 @@ export interface HeldSend {
 
 interface RekeyMaterial {
   ePriv: Uint8Array
-  pq: RekeyPQOffer | null
+  pq: RekeyPQOffer
 }
 
 function clearRekeyMaterial(material: RekeyMaterial | null): void {
@@ -160,13 +159,8 @@ export interface SessionChannel {
   rekeyRequestId: number | null
   /** Chains concurrent ensureRekeyed callers on this channel. */
   rekeyChain: Promise<void>
-  /**
-   * Worker's static ML-KEM-1024 encapsulation key, retained from
-   * getWorkerHandshakeParams so an in-band rekey can encapsulate a fresh PQ
-   * ciphertext without a second round trip. Empty on classic-mode channels;
-   * its length is the single source of truth for "is this a PQ channel" in the
-   * rekey path (offerRekeyPQ returns null for length === 0).
-   */
+  /** The mode authenticated by the handshake and its Worker ML-KEM key. */
+  mode: EncryptionMode
   workerMlkemPub: Uint8Array
   /**
    * Initiator-side fresh key-agreement material for one in-flight rekey: the
@@ -182,6 +176,7 @@ export interface SessionChannelInit {
   channelId: string
   session: Session
   maxReassembledMessageSize: number
+  mode: EncryptionMode
   workerMlkemPub: Uint8Array
 }
 
@@ -206,6 +201,7 @@ export function createSessionChannel(init: SessionChannelInit): SessionChannel {
     rekeyAbort: null,
     rekeyRequestId: null,
     rekeyChain: Promise.resolve(),
+    mode: init.mode,
     workerMlkemPub: init.workerMlkemPub,
     rekeyMaterial: null,
   }
@@ -225,8 +221,7 @@ export interface ChannelSessionDeps {
 export interface ChannelSessionOpts {
   handshake1?: typeof initiatorHandshake1
   handshake2?: typeof initiatorHandshake2
-  classicHandshake1?: typeof classicHandshake1
-  classicHandshake2?: typeof classicHandshake2
+  verifySlhDsa?: SlhDsaVerify
 }
 
 /** The ChannelError that ends a session after `err` failed an encrypt or a send. */
@@ -277,15 +272,13 @@ export class ChannelSession {
   private deps: ChannelSessionDeps
   private handshake1: typeof initiatorHandshake1
   private handshake2: typeof initiatorHandshake2
-  private classicHS1: typeof classicHandshake1
-  private classicHS2: typeof classicHandshake2
+  private verifySlhDsa: SlhDsaVerify
 
   constructor(deps: ChannelSessionDeps, opts?: ChannelSessionOpts) {
     this.deps = deps
     this.handshake1 = opts?.handshake1 ?? initiatorHandshake1
     this.handshake2 = opts?.handshake2 ?? initiatorHandshake2
-    this.classicHS1 = opts?.classicHandshake1 ?? classicHandshake1
-    this.classicHS2 = opts?.classicHandshake2 ?? classicHandshake2
+    this.verifySlhDsa = opts?.verifySlhDsa ?? verifySlhDsaHere
   }
 
   /**
@@ -298,20 +291,13 @@ export class ChannelSession {
    * session runs in a Web Worker, so the verification holds up no page work.
    */
   beginHandshake(workerId: string, mode: EncryptionMode, keys: WorkerKeyBundle): PendingHandshake {
-    if (mode === EncryptionMode.CLASSIC) {
-      const hs = this.classicHS1(workerId, keys)
-      const state: HandshakeState = hs.handshakeState
-      return pendingHandshake(
-        hs.message1,
-        payload => this.classicHS2(state, payload),
-        () => clearClassicalHandshakeState(state),
-      )
-    }
-    const hs = this.handshake1(workerId, keys)
+    if (mode !== EncryptionMode.POST_QUANTUM)
+      throw new Error(`noise: unsupported initiator encryption mode ${mode}`)
+    const hs = this.handshake1(workerId, mode, keys)
     const state: HybridHandshakeState = hs.handshakeState
     return pendingHandshake(
       hs.message1,
-      payload => this.handshake2(state, payload, verifySlhDsaHere),
+      payload => this.handshake2(state, payload, this.verifySlhDsa),
       () => clearHandshakeState(state),
     )
   }
@@ -489,15 +475,16 @@ export class ChannelSession {
   }
 
   private rotateRekey(ch: SessionChannel, material: RekeyMaterial | null, ack: Pick<RekeyAck, 'dhPub' | 'mlkemEphemeralCt'> | undefined): void {
-    if (material === null || ack === undefined || ack.dhPub.length !== X25519_PUBLIC_KEY_SIZE)
+    if (material === null || ack === undefined)
       throw new Error('rekey ack has no valid responder ephemeral key')
-    const offer = material.pq
-    material.pq = null
-    const pqSecret = acceptRekeyPQ(offer, ack.mlkemEphemeralCt)
+    if (ch.mode !== EncryptionMode.POST_QUANTUM)
+      throw new Error(`noise: unsupported rekey encryption mode ${ch.mode}`)
+    parseP521PublicKey(ack.dhPub)
+    const pqSecret = acceptRekeyPQ(material.pq, ack.mlkemEphemeralCt)
     try {
       const { dhSecret } = deriveRekeySecrets(material.ePriv, ack.dhPub, pqSecret)
       const dhForRecv = dhSecret.slice()
-      const pqForRecv = pqSecret?.slice() ?? null
+      const pqForRecv = pqSecret.slice()
       try {
         ch.session.send.rekeyWithSecret(dhSecret, pqSecret, false)
         ch.session.receive.rekeyWithSecret(dhForRecv, pqForRecv, true)
@@ -505,11 +492,11 @@ export class ChannelSession {
       finally {
         dhSecret.fill(0)
         dhForRecv.fill(0)
-        pqForRecv?.fill(0)
+        pqForRecv.fill(0)
       }
     }
     finally {
-      pqSecret?.fill(0)
+      pqSecret.fill(0)
     }
   }
 
@@ -633,7 +620,7 @@ export class ChannelSession {
         // Wipe the in-flight fresh key-agreement material. The success path
         // zeroes it in handleRekeyOutcome before resolving; the timeout and
         // dispose paths reach here instead, and must not leave the fresh
-        // X25519 ephemeral or post-quantum offer lingering in the heap.
+        // P-521 ephemeral or post-quantum offer lingering in the heap.
         const pending = ch.rekeyMaterial
         ch.rekeyMaterial = null
         clearRekeyMaterial(pending)
@@ -651,24 +638,25 @@ export class ChannelSession {
     })
     ch.rekeyRequestId = requestId
 
-    // Generate the fresh X25519 key and PQ offer, then send the request past the
+    // Generate the fresh P-521 key and PQ offer, then send the request past the
     // held lane. Every failure wipes the material and ends the session.
-    let preparing: RekeyMaterial | null = null
+    let privateKey: Uint8Array | undefined
     try {
-      const eph = generateRekeyEphemeral()
-      preparing = { ePriv: eph.privateKey, pq: null }
+      if (ch.mode !== EncryptionMode.POST_QUANTUM)
+        throw new Error(`noise: unsupported rekey encryption mode ${ch.mode}`)
+      const ephemeral = generateP521Ephemeral()
+      privateKey = ephemeral.privateKey
       const pq = offerRekeyPQ(ch.workerMlkemPub)
-      preparing.pq = pq
-      ch.rekeyMaterial = preparing
-      preparing = null
+      ch.rekeyMaterial = { ePriv: privateKey, pq }
+      privateKey = undefined
 
       const envelope = create(InnerMessageSchema, {
         kind: {
           case: 'rekeyRequest',
           value: create(RekeyRequestSchema, {
-            dhPub: eph.publicKey,
-            mlkemStaticCt: pq?.staticCipherText ?? new Uint8Array(0),
-            mlkemEphemeralPub: pq?.ephemeralPublicKey ?? new Uint8Array(0),
+            dhPub: ephemeral.publicKey,
+            mlkemStaticCt: pq.staticCipherText,
+            mlkemEphemeralPub: pq.ephemeralPublicKey,
           }),
         },
       })
@@ -681,7 +669,7 @@ export class ChannelSession {
       // wipes rekeyMaterial; the locals are zeroed here in case generation
       // failed before the material was stashed.
       ch.rekeyClear?.()
-      clearRekeyMaterial(preparing)
+      privateKey?.fill(0)
       const failure = sendFailureError(err)
       this.deps.endSession(ch, failure)
       throw failure

@@ -465,7 +465,7 @@ func (h *sshGatewayHarness) managerForWorker(workerID string) *channel.Manager {
 	if m := h.managers[workerID]; m != nil {
 		return m
 	}
-	m := channel.NewManager(workerID, h.key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, h.sendToClient, h.trySendToClient, 0, 0)
+	m := channel.NewManager(workerID, h.key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, h.sendToClient, h.trySendToClient, 0, 0)
 	if gw, ok := h.gateways[workerID]; ok {
 		m.SetDispatcher(gw.buildDispatcherWithSysInfo(func(ctx context.Context) {
 			h.mu.Lock()
@@ -561,7 +561,7 @@ func (h *sshGatewayHarness) GetWorkerHandshakeParams(ctx context.Context, req *l
 	}
 	return &leapmuxv1.GetWorkerHandshakeParamsResponse{
 		Keys:           h.keys,
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}, nil
 }
 

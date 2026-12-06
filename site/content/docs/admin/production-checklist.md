@@ -124,7 +124,7 @@ leapmux daemon worker register --hub https://hub.example.com --registration-key 
 leapmux daemon worker start --startup=boot
 ```
 
-Verify that each Worker connects and compare its 4-word `key_fingerprint` startup log on first connection. See [Managing Workers](/docs/admin/managing-workers/).
+Verify that each Worker connects. Check the public key and SHA-256 digest in the Worker startup log. See [Managing Workers](/docs/admin/managing-workers/).
 
 ### Set up monitoring and backups
 

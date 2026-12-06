@@ -260,14 +260,35 @@ describe('checkWire', () => {
     )
   })
 
-  it('rejects equal protocol names', () => {
-    expectContractError(
-      () => checkWire({
-        ...WIRE,
-        noise: { ...WIRE.noise, postQuantumProtocolName: WIRE.noise.classicProtocolName },
-      }),
-      'noise.classicProtocolName and noise.postQuantumProtocolName must differ',
-    )
+  it.each([
+    [
+      { p521PrivateKeySizeBytes: undefined },
+      'P-521 scalar and shared x-coordinate',
+    ],
+    [
+      { p521SharedSecretSizeBytes: 32 },
+      'P-521 scalar and shared x-coordinate',
+    ],
+    [
+      { p521PublicKeySizeBytes: 67 },
+      'noise.p521PublicKeySizeBytes',
+    ],
+    [
+      { handshakeModeSizeBytes: 2 },
+      'noise.handshakeModeSizeBytes',
+    ],
+    [
+      { postQuantumProtocolName: 'Noise_NK_25519_ChaChaPoly_BLAKE2b' },
+      'noise.postQuantumProtocolName',
+    ],
+  ])('refuses invalid or missing cryptography fields %j', (noise, expected) => {
+    expectContractError(() => checkWire({
+      ...WIRE,
+      noise: {
+        ...WIRE.noise,
+        ...noise,
+      },
+    }), expected)
   })
 
   it('rejects equal handshake labels', () => {
@@ -276,7 +297,7 @@ describe('checkWire', () => {
         ...WIRE,
         noise: { ...WIRE.noise, handshakeSignatureLabel: WIRE.noise.handshakeContextLabel },
       }),
-      'handshakeContextLabel and noise.handshakeSignatureLabel must differ',
+      'noise domain labels must be present and distinct',
     )
   })
 })
@@ -615,12 +636,18 @@ describe('emitters', () => {
 
   it('emits the Noise sizes for both languages, driven by the name tables', () => {
     const go = emitGoWire(WIRE, deriveWire(WIRE))
-    expect(go).toContain('X25519PublicKeySize = 32')
+    expect(go).toContain('P521PublicKeySize = 133')
+    expect(go).toContain('P521PrivateKeySize = 66')
+    expect(go).toContain('P521SharedSecretSize = 66')
+    expect(go).toContain('HandshakeModeSize = 4')
     expect(go).toContain('MlkemPublicKeySize = 1568')
     expect(go).toContain('SlhdsaPublicKeySize = 64')
     expect(go).toContain('SlhdsaSignatureSize = 49856')
     const ts = emitTsWire(WIRE, deriveWire(WIRE))
-    expect(ts).toContain('export const X25519_PUBLIC_KEY_SIZE = 32 as const')
+    expect(ts).toContain('export const P521_PUBLIC_KEY_SIZE = 133 as const')
+    expect(ts).toContain('export const P521_PRIVATE_KEY_SIZE = 66 as const')
+    expect(ts).toContain('export const P521_SHARED_SECRET_SIZE = 66 as const')
+    expect(ts).toContain('export const HANDSHAKE_MODE_SIZE = 4 as const')
     expect(ts).toContain('export const MLKEM_PUBLIC_KEY_SIZE = 1568 as const')
     expect(ts).toContain('export const SLHDSA_PUBLIC_KEY_SIZE = 64 as const')
     expect(ts).toContain('export const SLHDSA_SIG_SIZE = 49856 as const')

@@ -367,6 +367,14 @@ const (
 // together.
 func (c *Client) trySendControl(msg *leapmuxv1.ConnectRequest) controlSendOutcome {
 	w := c.currentWriter()
+	return c.trySendControlOn(w, c.cancelConn, msg)
+}
+
+func (c *Client) trySendControlOn(
+	w *sendq.Writer[*leapmuxv1.ConnectRequest],
+	cancel context.CancelCauseFunc,
+	msg *leapmuxv1.ConnectRequest,
+) controlSendOutcome {
 	if w == nil {
 		slog.Debug("dropped a hub control frame: the connection is gone")
 		return controlConnectionEnding
@@ -382,7 +390,9 @@ func (c *Client) trySendControl(msg *leapmuxv1.ConnectRequest) controlSendOutcom
 	// without any other trace. Logged because the disconnect it causes
 	// would otherwise look spontaneous from the outside.
 	slog.Warn("hub connect stream control queue saturated; resetting connection")
-	c.cancelConn(errControlQueueSaturated)
+	if cancel != nil {
+		cancel(errControlQueueSaturated)
+	}
 	return controlSaturated
 }
 
@@ -486,6 +496,13 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 	c.writer = writer
 	c.connCancel = cancelCause
 	c.mu.Unlock()
+	var openExecutor *channelOpenExecutor
+	if c.channelMgr != nil {
+		openExecutor = newChannelOpenExecutor(connCtx, c.channelMgr, func(msg *leapmuxv1.ConnectRequest) controlSendOutcome {
+			return c.trySendControlOn(writer, cancelCause, msg)
+		})
+		defer openExecutor.stop()
+	}
 	defer func() {
 		c.streamAdmitted.Store(false)
 		c.mu.Lock()
@@ -536,7 +553,7 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 			return fmt.Errorf("receive: %w", receiveEndError(err, ctx, connCtx))
 		}
 
-		c.handleMessage(msg)
+		c.handleStreamMessage(msg, openExecutor)
 		if msg.GetWorkerIdentity() != nil && c.identityReceived.Load() && !inventoryStarted {
 			inventoryStarted = true
 			upload = c.startTabSync(connCtx, writer)
@@ -545,6 +562,10 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 }
 
 func (c *Client) handleMessage(msg *leapmuxv1.ConnectResponse) {
+	c.handleStreamMessage(msg, nil)
+}
+
+func (c *Client) handleStreamMessage(msg *leapmuxv1.ConnectResponse, openExecutor *channelOpenExecutor) {
 	switch payload := msg.GetPayload().(type) {
 	case *leapmuxv1.ConnectResponse_Deregister:
 		c.handleDeregister(msg.GetRequestId(), payload.Deregister)
@@ -553,7 +574,11 @@ func (c *Client) handleMessage(msg *leapmuxv1.ConnectResponse) {
 		c.handleHubShuttingDown(payload.HubShuttingDown)
 
 	case *leapmuxv1.ConnectResponse_ChannelOpen:
-		c.handleChannelOpen(msg.GetRequestId(), payload.ChannelOpen)
+		if openExecutor == nil {
+			c.handleChannelOpen(msg.GetRequestId(), payload.ChannelOpen)
+		} else {
+			openExecutor.enqueue(msg.GetRequestId(), payload.ChannelOpen)
+		}
 
 	case *leapmuxv1.ConnectResponse_ChannelMessage:
 		c.handleChannelMessage(payload.ChannelMessage)

@@ -502,13 +502,11 @@ message SidecarLogEvent {
 // the tunnel list to learn what changed.
 message TunnelsChangedEvent {}
 
-// TunnelWorkerKeyMismatch reports that the Worker keys the Hub announced differ
-// from the expectation the caller pinned. The two fingerprints are the
-// human-comparison form of the key sets; the Worker's log is the comparison
-// source.
+// TunnelWorkerKeyMismatch carries the two complete Worker public key bundles
+// so the client can show each key beside its SHA-256 digest.
 message TunnelWorkerKeyMismatch {
-  string expected_fingerprint = 1;
-  string presented_fingerprint = 2;
+  string expected_public_key_hex = 1;
+  string presented_public_key_hex = 2;
 }
 
 // --- Shared types ---
@@ -566,14 +564,19 @@ message TunnelConfig {
   string bind_addr = 5;
   int32 bind_port = 6;
   // The Worker identity this create admits. expected_worker_keys_hex is the
-  // exact composite hex (x25519 || mlkem || slhdsa public keys) the Hub must
-  // announce for the worker; expected_user_id is the user the channel must
+  // 3530-character lowercase hex encoding of P-521 || ML-KEM-1024 ||
+  // SLH-DSA public keys (133, 1568, and 64 bytes respectively). The Hub must
+  // announce those keys for the Worker. expected_user_id is the user the channel must
   // authenticate as. The sidecar refuses a create that omits either or whose
   // expectation is unusable. channel_epoch is the native-issued epoch the
   // caller read from a tunnel listing.
   string expected_worker_keys_hex = 7;
   string expected_user_id = 8;
   string channel_epoch = 9;
+  // A stopped mismatch row that this successful create replaces. Empty for a
+  // new tunnel. The sidecar removes the stopped row only after the new listener
+  // is bound and registered.
+  string replaces_tunnel_id = 10;
 }
 
 message TunnelInfo {

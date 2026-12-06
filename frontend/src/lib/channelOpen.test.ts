@@ -1,9 +1,11 @@
 import type { OpeningChannel } from './channelOpen'
 import type { ChannelOpenScope } from './channelPool'
 import type { SessionHandshake } from './channelSessionClient'
+import type { WorkerKeyBundle } from './workerKeyBundle'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAX_MESSAGE_SIZE, MAX_CHUNK_SIZE, MAX_CONFIGURABLE_MESSAGE_SIZE } from '~/generated/contracts/wire'
 import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
+import { testWorkerKeyBundle } from '~/test-support/keyPins'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { storageAccountId } from './browserStorage'
 import { ChannelError } from './channelError'
@@ -12,11 +14,7 @@ import { ChannelPool } from './channelPool'
 import { KeyPinStore } from './keyPinStore'
 import { maxReassembledMessageSize } from './reassembler'
 
-const keys = {
-  x25519PublicKey: new Uint8Array(32),
-  mlkemPublicKey: new Uint8Array(1568),
-  slhdsaPublicKey: new Uint8Array(64),
-}
+const keys = testWorkerKeyBundle()
 
 interface OpenResult {
   channelId: string
@@ -45,6 +43,7 @@ function openHarness(overrides?: {
     prepare: vi.fn(() => {
       steps.push('prepare')
     }),
+    validateWorkerKeys: vi.fn(async (_keys: WorkerKeyBundle) => {}),
     beginHandshake: vi.fn(async () => {
       steps.push('beginHandshake')
       return handshake
@@ -91,7 +90,7 @@ function openHarness(overrides?: {
   const open = new ChannelOpen<OpeningChannel>({
     transport,
     keyPins: new KeyPinStore({
-      confirmKeyPin: async () => 'accept',
+      confirmKeyPin: async () => 'reject',
     }),
     session,
     relay,

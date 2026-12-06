@@ -126,6 +126,13 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
+	launch, err := servicelaunch.LaunchSpecFromService(spec)
+	if err != nil {
+		return lifecycleActionResult{}, err
+	}
+	if err := validateNativeConfiguration(launch); err != nil {
+		return lifecycleActionResult{}, err
+	}
 	held, err := lifecycle.ProbeRuntimeLock(lifecycle.PathsOf(configuration.dataDirectory))
 	if err != nil {
 		return lifecycleActionResult{}, err
@@ -155,6 +162,9 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 			Status:  "unchanged",
 			Startup: selection.startup,
 		}, nil
+	}
+	if err := validateNativeConfiguration(launch); err != nil {
+		return lifecycleActionResult{}, err
 	}
 	// An interrupt never stops a change halfway: the change completes, and
 	// the command ends after it.
@@ -307,12 +317,15 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
+	launch, err := servicelaunch.LaunchSpecFromService(spec)
+	if err != nil {
+		return lifecycleActionResult{}, err
+	}
+	if err := validateNativeConfiguration(launch); err != nil {
+		return lifecycleActionResult{}, err
+	}
 	needsConfiguration := selection.saved == nil || !selection.saved.Equal(spec)
 	if !needsConfiguration {
-		launch, convertErr := servicelaunch.LaunchSpecFromService(spec)
-		if convertErr != nil {
-			return lifecycleActionResult{}, convertErr
-		}
 		native, inspectErr := controller.Manager.Inspect(ctx, launch)
 		if inspectErr != nil {
 			return lifecycleActionResult{}, inspectErr
@@ -336,6 +349,9 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 				Startup: selection.startup,
 			}, nil
 		}
+	}
+	if err := validateNativeConfiguration(launch); err != nil {
+		return lifecycleActionResult{}, err
 	}
 	previous, previousErr := lifecycle.ReadRuntimeRecord(lifecycle.PathsOf(configuration.dataDirectory).RuntimeRecord)
 	if previousErr != nil && !errors.Is(previousErr, os.ErrNotExist) {
@@ -376,10 +392,6 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 		if err := controller.Apply(context.WithoutCancel(ctx), spec); err != nil {
 			return lifecycleActionResult{}, err
 		}
-	}
-	launch, err := servicelaunch.LaunchSpecFromService(spec)
-	if err != nil {
-		return lifecycleActionResult{}, err
 	}
 	if _, err := launch.LoadEnvironment(); err != nil {
 		return lifecycleActionResult{}, err

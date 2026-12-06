@@ -108,20 +108,34 @@ type Config struct {
 	SshEnabled              bool   `koanf:"ssh_enabled" json:"ssh_enabled"`
 }
 
-// EncryptionModeProto returns the protobuf EncryptionMode value.
-func (c *Config) EncryptionModeProto() leapmuxv1.EncryptionMode {
+// DefaultEncryptionMode is the canonical configuration value of the default suite.
+const DefaultEncryptionMode = "post-quantum"
+
+// EncryptionModeProto resolves the configured mode or returns a validation error.
+func (c *Config) EncryptionModeProto() (leapmuxv1.EncryptionMode, error) {
 	return ParseEncryptionMode(c.EncryptionMode)
 }
 
-// ParseEncryptionMode parses a string encryption mode to its protobuf enum value.
-func ParseEncryptionMode(s string) leapmuxv1.EncryptionMode {
+// ParseEncryptionMode resolves configuration values and their supported aliases.
+func ParseEncryptionMode(s string) (leapmuxv1.EncryptionMode, error) {
+	if s == "" {
+		s = DefaultEncryptionMode
+	}
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "classic":
-		return leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC
-	case "post-quantum", "post_quantum", "pq", "":
-		return leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
+	case DefaultEncryptionMode, "post_quantum", "pq":
+		return leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, nil
 	default:
-		return leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
+		return 0, fmt.Errorf("unsupported encryption mode %q", s)
+	}
+}
+
+// EncryptionModeName returns the canonical configuration value for a wire mode.
+func EncryptionModeName(mode leapmuxv1.EncryptionMode) (string, error) {
+	switch mode {
+	case leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM:
+		return DefaultEncryptionMode, nil
+	default:
+		return "", fmt.Errorf("unsupported encryption mode %d", mode)
 	}
 }
 
@@ -150,8 +164,8 @@ var ErrUnusableRegisteredKeypair = errors.New(
 // it would be a second copy that can drift from the private half it belongs to
 // -- and a drifted copy is permanent once the Hub pins it.
 type KeyMaterial struct {
-	// X25519PrivateKey is the raw 32-byte X25519 scalar.
-	X25519PrivateKey string `json:"x25519_private_key,omitempty"`
+	// P521PrivateKey is the fixed-width 66-byte P-521 scalar.
+	P521PrivateKey string `json:"p521_private_key,omitempty"`
 	// MlkemPrivateKey is the 64-byte ML-KEM-1024 decapsulation seed.
 	MlkemPrivateKey string `json:"mlkem_private_key,omitempty"`
 	// SlhdsaPrivateKey is the SLH-DSA private key, which embeds its public key.
@@ -160,7 +174,7 @@ type KeyMaterial struct {
 
 // HasKeypair reports whether all three private halves are present.
 func (k KeyMaterial) HasKeypair() bool {
-	return k.X25519PrivateKey != "" && k.MlkemPrivateKey != "" && k.SlhdsaPrivateKey != ""
+	return k.P521PrivateKey != "" && k.MlkemPrivateKey != "" && k.SlhdsaPrivateKey != ""
 }
 
 // GenerateKeypair generates a fresh composite keypair and stores its private
@@ -175,8 +189,13 @@ func (k *KeyMaterial) GenerateKeypair() (*noiseutil.CompositeKeypair, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal slhdsa private key: %w", err)
 	}
-	k.X25519PrivateKey = base64.StdEncoding.EncodeToString(ck.X25519Private)
-	k.MlkemPrivateKey = base64.StdEncoding.EncodeToString(ck.MlkemDecapsulationKey.Bytes())
+	defer clear(slhdsaPriv)
+	p521Priv := ck.P521PrivateKeyBytes()
+	defer clear(p521Priv)
+	mlkemSeed := ck.MlkemDecapsulationKey.Bytes()
+	defer clear(mlkemSeed)
+	k.P521PrivateKey = base64.StdEncoding.EncodeToString(p521Priv)
+	k.MlkemPrivateKey = base64.StdEncoding.EncodeToString(mlkemSeed)
 	k.SlhdsaPrivateKey = base64.StdEncoding.EncodeToString(slhdsaPriv)
 	return ck, nil
 }
@@ -184,19 +203,22 @@ func (k *KeyMaterial) GenerateKeypair() (*noiseutil.CompositeKeypair, error) {
 // CompositeKeypair decodes the saved private halves and restores the keypair,
 // public halves included.
 func (k KeyMaterial) CompositeKeypair() (*noiseutil.CompositeKeypair, error) {
-	x25519Priv, err := decode64("x25519_private_key", k.X25519PrivateKey)
+	p521Priv, err := decode64("p521_private_key", k.P521PrivateKey)
 	if err != nil {
 		return nil, err
 	}
+	defer clear(p521Priv)
 	mlkemSeed, err := decode64("mlkem_private_key", k.MlkemPrivateKey)
 	if err != nil {
 		return nil, err
 	}
+	defer clear(mlkemSeed)
 	slhdsaPriv, err := decode64("slhdsa_private_key", k.SlhdsaPrivateKey)
 	if err != nil {
 		return nil, err
 	}
-	return noiseutil.RestoreCompositeKeypair(x25519Priv, mlkemSeed, slhdsaPriv)
+	defer clear(slhdsaPriv)
+	return noiseutil.RestoreCompositeKeypair(p521Priv, mlkemSeed, slhdsaPriv)
 }
 
 // decode64 decodes one base64 field of the saved key material and states the
@@ -258,12 +280,16 @@ func (s *State) EnsureCompositeKeypair() (*noiseutil.CompositeKeypair, bool, err
 	return ck, true, nil
 }
 
+// EnvironmentPrefix selects Worker settings from the process environment.
+const EnvironmentPrefix = "LEAPMUX_WORKER_"
+
 // LoadOptions selects the flags of a command.
 type LoadOptions struct {
 	// CLIFlags, when non-nil, lists the only worker flags the command accepts
 	// and shows; config is always registered. The config file and
 	// LEAPMUX_WORKER_* variables still reach every key.
-	CLIFlags []string
+	CLIFlags    []string
+	Environment internalconfig.EnvironmentLayers
 }
 
 // Load parses worker configuration from defaults, config file, env vars, and CLI flags.
@@ -332,7 +358,7 @@ var workerFlagDefs = []flagDef{
 	{name: "name", koanfKey: "name", group: "Worker options", usage: "worker display name (default: hostname)", value: ""},
 	{name: "data-dir", koanfKey: "data_dir", group: "Worker options", usage: "data directory, which LEAPMUX_WORKER_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", value: "."},
 	{name: "log-level", koanfKey: "log_level", group: "Worker options", usage: "log level (debug, info, warn, error)", value: defaultLogLevel},
-	{name: "encryption-mode", koanfKey: "encryption_mode", group: "Worker options", usage: "encryption mode (classic, post-quantum)", value: "post-quantum"},
+	{name: "encryption-mode", koanfKey: "encryption_mode", group: "Worker options", usage: "encryption mode (post-quantum)", value: DefaultEncryptionMode},
 	{name: "use-login-shell", koanfKey: "use_login_shell", group: "Worker options", usage: "wrap each agent invocation in the user's login shell", value: true},
 	{name: "ssh-enabled", koanfKey: "ssh_enabled", group: "Worker options", usage: "allow this Worker to supervise remote SSH hosts", value: true},
 	{name: "max-incomplete-chunked", koanfKey: "max_incomplete_chunked", group: "Timeout and limit options", usage: fmt.Sprintf("maximum in-flight chunked sequences per channel (0 = %d)", contracts.DefaultMaxIncompleteChunked), value: 0},
@@ -360,6 +386,50 @@ func (f *Flags) Register(fs *pflag.FlagSet) {
 // configuration: the defaults, then the config file, then the environment,
 // then the flags that the command line set.
 func (f *Flags) Load(fs *pflag.FlagSet) (*Config, error) {
+	k, configPath, err := f.loadSources(fs)
+	if err != nil {
+		return nil, err
+	}
+
+	var cfg Config
+	if err := internalconfig.Unmarshal(k, &cfg); err != nil {
+		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+
+	// Resolve the timeouts before anything reads one.
+	cfg.applyDurationDefaults()
+
+	// Resolve relative data_dir against config file directory.
+	cfg.DataDir = internalconfig.ResolveDataDir(cfg.DataDir, configPath, defaultConfigDir)
+
+	return &cfg, nil
+}
+
+// SelectDataDirectory resolves an instance without decoding its runtime settings.
+func (f *Flags) SelectDataDirectory(fs *pflag.FlagSet) (string, error) {
+	k, configPath, err := f.loadSources(fs)
+	if err != nil {
+		return "", err
+	}
+	return internalconfig.SelectDataDirectory(k, configPath, defaultConfigDir)
+}
+
+// SelectEncryptionMode resolves only the launch mode for native preflight.
+func (f *Flags) SelectEncryptionMode(fs *pflag.FlagSet) (leapmuxv1.EncryptionMode, error) {
+	k, _, err := f.loadSources(fs)
+	if err != nil {
+		return leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED, err
+	}
+	var selection struct {
+		EncryptionMode string `koanf:"encryption_mode"`
+	}
+	if err := internalconfig.Unmarshal(k, &selection); err != nil {
+		return leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED, fmt.Errorf("unmarshal config: %w", err)
+	}
+	return ParseEncryptionMode(selection.EncryptionMode)
+}
+
+func (f *Flags) loadSources(fs *pflag.FlagSet) (*koanf.Koanf, string, error) {
 	configPath := fs.Lookup("config").Value.String()
 
 	fieldMap := make(map[string]string, len(workerFlagDefs))
@@ -377,26 +447,17 @@ func (f *Flags) Load(fs *pflag.FlagSet) (*Config, error) {
 
 	// The worker has no list-typed environment variable: every key it reads
 	// holds one value.
-	if err := internalconfig.Load(k, defaults, configPath, "LEAPMUX_WORKER_", nil, fp); err != nil {
-		return nil, fmt.Errorf("load config: %w", err)
+	if err := internalconfig.Load(k, defaults, configPath, EnvironmentPrefix, nil, fp, f.opts.Environment); err != nil {
+		return nil, "", fmt.Errorf("load config: %w", err)
 	}
-
-	var cfg Config
-	if err := internalconfig.Unmarshal(k, &cfg); err != nil {
-		return nil, fmt.Errorf("unmarshal config: %w", err)
-	}
-
-	// Resolve the timeouts before anything reads one.
-	cfg.applyDurationDefaults()
-
-	// Resolve relative data_dir against config file directory.
-	cfg.DataDir = internalconfig.ResolveDataDir(cfg.DataDir, configPath, defaultConfigDir)
-
-	return &cfg, nil
+	return k, configPath, nil
 }
 
 // Validate checks the configuration and ensures required directories exist.
 func (c *Config) Validate() error {
+	if err := c.ValidateRuntime(); err != nil {
+		return err
+	}
 	// Default name to hostname if not explicitly set.
 	if c.Name == "" {
 		hostname, _ := os.Hostname()
@@ -409,16 +470,15 @@ func (c *Config) Validate() error {
 	if err := atomicfile.MkdirAllDurable(c.DataDir); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
 	}
-	if err := channelwire.ValidateConfiguredMaxMessageSize(c.MaxMessageSize); err != nil {
-		return err
-	}
-
 	return nil
 }
 
 // ValidateRuntime checks execution settings without reading credentials or
 // creating directories.
 func (c *Config) ValidateRuntime() error {
+	if _, err := c.EncryptionModeProto(); err != nil {
+		return err
+	}
 	return channelwire.ValidateConfiguredMaxMessageSize(c.MaxMessageSize)
 }
 

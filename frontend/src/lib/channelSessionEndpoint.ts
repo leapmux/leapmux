@@ -2,8 +2,9 @@ import type { ChannelSessionOpts, PendingHandshake, SessionChannel } from './cha
 import type { SessionCommand, SessionEvent } from './channelSessionProtocol'
 import type { Session } from './noise'
 import type { WorkerKeyBundle } from './workerKeyBundle'
+import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
+import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { IDLE_REKEY_INTERVAL_MS } from '~/generated/contracts/wire'
-import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { assertNever } from './assertNever'
 import { ownedBytes } from './bytes'
 import { ChannelError } from './channelError'
@@ -12,6 +13,7 @@ import { ChannelSessionInbound } from './channelSessionInbound'
 import { sessionErrorOf } from './channelSessionProtocol'
 import { formatErrorMessage } from './errors'
 import { createLogger, setDebugEnabled } from './logger'
+import { parseP521PublicKey } from './noise'
 
 // ---------------------------------------------------------------------------
 // Channel session endpoint
@@ -37,6 +39,8 @@ export interface ChannelSessionEndpointOptions extends ChannelSessionOpts {
    * Set to 0 to disable the idle timer (tests that only exercise send-path rekey).
    */
   idleRekeyIntervalMs?: number
+  /** Release resources owned by an injected verifier when the endpoint ends. */
+  onDispose?: () => void
 }
 
 export interface ChannelSessionEndpointDeps {
@@ -222,13 +226,8 @@ export function createChannelSessionEndpoint(
       channelId: command.channelId,
       session: established,
       maxReassembledMessageSize: command.maxReassembledMessageSize,
-      // Retain the worker's static ML-KEM key so a later in-band rekey can
-      // encapsulate a fresh PQ ciphertext without a second
-      // getWorkerHandshakeParams round trip. Empty in classic mode; its length
-      // is the single source of truth for PQ-ness in the rekey path.
-      workerMlkemPub: open.mode === EncryptionMode.CLASSIC
-        ? new Uint8Array(0)
-        : open.keys.mlkemPublicKey,
+      mode: open.mode,
+      workerMlkemPub: open.keys.mlkemPublicKey,
     }))
     startIdleRekeyTimer()
     post({ type: 'requestDone', requestId: command.requestId })
@@ -276,6 +275,21 @@ export function createChannelSessionEndpoint(
     switch (command.type) {
       case 'configure':
         setDebugEnabled(command.debug)
+        return
+      case 'validateWorkerKeys':
+        try {
+          parseP521PublicKey(command.keys.p521PublicKey)
+        }
+        catch (err) {
+          throw new ChannelError('transport', `Invalid Worker P-521 public key: ${formatErrorMessage(err)}`, { disconnected: false })
+        }
+        try {
+          ml_kem1024.prepare(command.keys.mlkemPublicKey).clean()
+        }
+        catch (err) {
+          throw new ChannelError('transport', `Invalid Worker ML-KEM public key: ${formatErrorMessage(err)}`, { disconnected: false })
+        }
+        post({ type: 'requestDone', requestId: command.requestId })
         return
       case 'beginHandshake': {
         const pending = session.beginHandshake(command.workerId, command.mode, command.keys)
@@ -358,6 +372,14 @@ export function createChannelSessionEndpoint(
       open.pending.abandon()
     handshakes.clear()
     stopIdleRekeyTimerIfEmpty()
+    try {
+      options.onDispose?.()
+    }
+    catch (err) {
+      log.warn('closing the channel verifier failed', {
+        error: formatErrorMessage(err),
+      })
+    }
   }
 
   return {

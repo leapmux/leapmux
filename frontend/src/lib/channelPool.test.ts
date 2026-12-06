@@ -342,6 +342,23 @@ describe('channelPool', () => {
     expect(pool.get('existing')?.channelId).toBe('existing')
   })
 
+  it('does not share a non-shareable same-mode review with a later caller', async () => {
+    const pool = new ChannelPool()
+    const first = deferred<string>()
+    const firstFactory = vi.fn(() => first.promise)
+    const secondFactory = vi.fn(async () => 'second')
+
+    const a = pool.dedupeOpen('w1', defaultScope, firstFactory, 'review', false)
+    const b = pool.dedupeOpen('w1', defaultScope, secondFactory, 'review')
+    expect(firstFactory).toHaveBeenCalledOnce()
+    expect(secondFactory).not.toHaveBeenCalled()
+
+    first.resolve('first')
+    await expect(a).resolves.toBe('first')
+    await expect(b).resolves.toBe('second')
+    expect(secondFactory).toHaveBeenCalledOnce()
+  })
+
   it('reflects the map state in isOpen', () => {
     const pool = new ChannelPool()
     expect(pool.isOpen('c1')).toBe(false)

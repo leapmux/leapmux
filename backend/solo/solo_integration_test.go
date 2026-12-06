@@ -404,7 +404,7 @@ func localWorkerManagementClient(t *testing.T, listenURL string) leapmuxv1connec
 }
 
 // requireRegisteredFingerprint reads a launch's "worker initialized" JSON line
-// and returns its key_fingerprint.
+// and returns its key_sha256.
 func requireRegisteredFingerprint(t *testing.T, out string) string {
 	t.Helper()
 	for _, line := range strings.Split(out, "\n") {
@@ -419,8 +419,8 @@ func requireRegisteredFingerprint(t *testing.T, out string) string {
 		if record["msg"] != "worker initialized" {
 			continue
 		}
-		fingerprint, _ := record["key_fingerprint"].(string)
-		require.NotEmpty(t, fingerprint, "the registration log line must carry key_fingerprint")
+		fingerprint, _ := record["key_sha256"].(string)
+		require.NotEmpty(t, fingerprint, "the registration log line must carry key_sha256")
 		return fingerprint
 	}
 	t.Fatalf("no \"worker initialized\" line in the captured stderr:\n%s", out)

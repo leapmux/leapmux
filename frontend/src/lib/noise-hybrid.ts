@@ -1,21 +1,22 @@
 import type { HandshakeState, NoiseEntropy, Session } from './noise'
 import type { SlhDsaVerify } from './slhDsaVerifyHere'
 import type { WorkerKeyBundle } from './workerKeyBundle'
-import { x25519 } from '@noble/curves/ed25519.js'
+import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import {
   AEAD_TAG_SIZE,
+  HANDSHAKE_MODE_SIZE,
   MLKEM_CIPHERTEXT_SIZE,
   NOISE_HANDSHAKE_SIGNATURE_LABEL,
-  NOISE_POST_QUANTUM_PROTOCOL_NAME,
+  P521_PUBLIC_KEY_SIZE,
   SLHDSA_SIG_SIZE,
-  X25519_PUBLIC_KEY_SIZE,
 } from '~/generated/contracts/wire'
 import { concatBytes } from './bytes'
-import { clearClassicalHandshakeState, encapsulateMlkem, encryptStaticMlkem, mixX25519, prepareInitiatorHandshake, systemEntropy } from './noise'
+import { checkHandshakeMode, clearHandshakeSecrets, encapsulateMlkem, encryptStaticMlkem, mixP521, modePrefix, p521SharedSecret, prepareInitiatorHandshake, systemEntropy } from './noise'
 
 const EMPTY = new Uint8Array(0)
-const MESSAGE_2_PAYLOAD_OFFSET = X25519_PUBLIC_KEY_SIZE + MLKEM_CIPHERTEXT_SIZE + AEAD_TAG_SIZE
+const MESSAGE_2_CIPHERTEXT_OFFSET = HANDSHAKE_MODE_SIZE + P521_PUBLIC_KEY_SIZE
+const MESSAGE_2_PAYLOAD_OFFSET = MESSAGE_2_CIPHERTEXT_OFFSET + MLKEM_CIPHERTEXT_SIZE + AEAD_TAG_SIZE
 const MESSAGE_2_SIGNATURE_OFFSET = MESSAGE_2_PAYLOAD_OFFSET + AEAD_TAG_SIZE
 const MESSAGE_2_SIZE = MESSAGE_2_SIGNATURE_OFFSET + SLHDSA_SIG_SIZE
 
@@ -35,18 +36,18 @@ function generateMlkemKey(entropy: NoiseEntropy): { publicKey: Uint8Array, secre
 }
 
 /** Build post-quantum message 1 with production randomness. */
-export function initiatorHandshake1(workerId: string, keys: WorkerKeyBundle): {
+export function initiatorHandshake1(workerId: string, mode: EncryptionMode, keys: WorkerKeyBundle): {
   handshakeState: HybridHandshakeState
   message1: Uint8Array
 } {
-  return initiatorHandshake1WithEntropy(systemEntropy, workerId, keys)
+  return initiatorHandshake1WithEntropy(systemEntropy, workerId, mode, keys)
 }
 
-export function initiatorHandshake1WithEntropy(entropy: NoiseEntropy, workerId: string, keys: WorkerKeyBundle): {
+export function initiatorHandshake1WithEntropy(entropy: NoiseEntropy, workerId: string, mode: EncryptionMode, keys: WorkerKeyBundle): {
   handshakeState: HybridHandshakeState
   message1: Uint8Array
 } {
-  const handshakeState = prepareInitiatorHandshake(entropy, workerId, keys, NOISE_POST_QUANTUM_PROTOCOL_NAME)
+  const handshakeState = prepareInitiatorHandshake(entropy, workerId, mode, keys)
   const { ss, e } = handshakeState
   let ephemeralSecretKey: Uint8Array | null = null
   try {
@@ -57,16 +58,15 @@ export function initiatorHandshake1WithEntropy(entropy: NoiseEntropy, workerId: 
     const payload = ss.encryptAndHash(EMPTY)
     return {
       handshakeState: {
-        ss,
-        e,
+        ...handshakeState,
         mlkemEphemeralSecretKey: ephemeralSecretKey,
         slhdsaPublicKey: keys.slhdsaPublicKey.slice(),
       },
-      message1: concatBytes(e.publicKey, encryptedKey, encryptedStatic, payload),
+      message1: concatBytes(modePrefix(mode), e.publicKey, encryptedKey, encryptedStatic, payload),
     }
   }
   catch (err) {
-    clearClassicalHandshakeState(handshakeState)
+    clearHandshakeSecrets(handshakeState)
     ephemeralSecretKey?.fill(0)
     throw err
   }
@@ -74,17 +74,8 @@ export function initiatorHandshake1WithEntropy(entropy: NoiseEntropy, workerId: 
 
 /** Zero every secret of a hybrid handshake state. Idempotent. */
 export function clearHandshakeState(state: HybridHandshakeState): void {
-  clearClassicalHandshakeState(state)
+  clearHandshakeSecrets(state)
   state.mlkemEphemeralSecretKey.fill(0)
-}
-
-/** Generate a fresh X25519 ephemeral keypair for an in-band rekey. */
-export function generateRekeyEphemeral(): { privateKey: Uint8Array, publicKey: Uint8Array } {
-  const privateKey = x25519.utils.randomSecretKey()
-  return {
-    privateKey,
-    publicKey: x25519.getPublicKey(privateKey),
-  }
 }
 
 export interface RekeyPQOffer {
@@ -94,13 +85,11 @@ export interface RekeyPQOffer {
   ephemeralSecretKey: Uint8Array
 }
 
-export function offerRekeyPQ(workerMlkemPub: Uint8Array): RekeyPQOffer | null {
+export function offerRekeyPQ(workerMlkemPub: Uint8Array): RekeyPQOffer {
   return offerRekeyPQWithEntropy(systemEntropy, workerMlkemPub)
 }
 
-export function offerRekeyPQWithEntropy(entropy: NoiseEntropy, workerMlkemPub: Uint8Array): RekeyPQOffer | null {
-  if (workerMlkemPub.length === 0)
-    return null
+export function offerRekeyPQWithEntropy(entropy: NoiseEntropy, workerMlkemPub: Uint8Array): RekeyPQOffer {
   let staticSharedSecret: Uint8Array | null = null
   try {
     const staticResult = encapsulateMlkem(entropy, workerMlkemPub)
@@ -119,13 +108,8 @@ export function offerRekeyPQWithEntropy(entropy: NoiseEntropy, workerMlkemPub: U
   }
 }
 
-/** Complete an offer and zero it on every exit. Null is the classic offer. */
-export function acceptRekeyPQ(offer: RekeyPQOffer | null, ephemeralCipherText: Uint8Array): Uint8Array | null {
-  if (offer === null) {
-    if (ephemeralCipherText.length !== 0)
-      throw new Error('noise: classic rekey Ack carries an ML-KEM ciphertext')
-    return null
-  }
+/** Complete an offer and clear its material on every exit. */
+export function acceptRekeyPQ(offer: RekeyPQOffer, ephemeralCipherText: Uint8Array): Uint8Array {
   try {
     if (ephemeralCipherText.length !== MLKEM_CIPHERTEXT_SIZE)
       throw new Error(`noise: rekey ephemeral ML-KEM ciphertext is ${ephemeralCipherText.length} bytes, want ${MLKEM_CIPHERTEXT_SIZE}`)
@@ -142,27 +126,23 @@ export function acceptRekeyPQ(offer: RekeyPQOffer | null, ephemeralCipherText: U
   }
 }
 
-export function clearRekeyPQOffer(offer: RekeyPQOffer | null): void {
-  if (offer === null)
-    return
+export function clearRekeyPQOffer(offer: RekeyPQOffer): void {
   offer.staticCipherText.fill(0)
   offer.ephemeralPublicKey.fill(0)
   offer.staticSharedSecret.fill(0)
   offer.ephemeralSecretKey.fill(0)
 }
 
-/** Derive the fresh X25519 and optional 64-byte post-quantum rekey inputs. */
+/** Derive the fresh P-521 and paired ML-KEM inputs. */
 export function deriveRekeySecrets(
   localEphemeralPriv: Uint8Array,
   peerEphemeralPub: Uint8Array,
-  pqSharedSecret: Uint8Array | null,
-): { dhSecret: Uint8Array, pqSecret: Uint8Array | null } {
-  if (localEphemeralPriv.length !== X25519_PUBLIC_KEY_SIZE)
-    throw new Error(`noise: rekey ephemeral private key wrong size (${localEphemeralPriv.length} !== ${X25519_PUBLIC_KEY_SIZE})`)
-  if (peerEphemeralPub.length !== X25519_PUBLIC_KEY_SIZE)
-    throw new Error(`noise: rekey peer ephemeral public key wrong size (${peerEphemeralPub.length} !== ${X25519_PUBLIC_KEY_SIZE})`)
+  pqSharedSecret: Uint8Array,
+): { dhSecret: Uint8Array, pqSecret: Uint8Array } {
+  if (pqSharedSecret.length !== 64)
+    throw new Error('noise: rekey requires both ML-KEM secrets')
   return {
-    dhSecret: x25519.getSharedSecret(localEphemeralPriv, peerEphemeralPub),
+    dhSecret: p521SharedSecret(localEphemeralPriv, peerEphemeralPub),
     pqSecret: pqSharedSecret,
   }
 }
@@ -171,13 +151,14 @@ export function deriveRekeySecrets(
 export async function initiatorHandshake2(state: HybridHandshakeState, message2: Uint8Array, verify: SlhDsaVerify): Promise<Session> {
   const { ss, e } = state
   try {
+    checkHandshakeMode(message2, state.mode)
     if (message2.length !== MESSAGE_2_SIZE)
       throw new Error(`noise-hybrid: message2 wrong size (${message2.length} !== ${MESSAGE_2_SIZE})`)
-    const responderEphemeral = message2.slice(0, X25519_PUBLIC_KEY_SIZE)
+    const responderEphemeral = message2.subarray(HANDSHAKE_MODE_SIZE, MESSAGE_2_CIPHERTEXT_OFFSET)
     ss.mixHash(responderEphemeral)
-    mixX25519(ss, e.privateKey, responderEphemeral)
+    mixP521(ss, e.privateKey, responderEphemeral)
 
-    const ephemeralCiphertext = ss.decryptAndHash(message2.slice(X25519_PUBLIC_KEY_SIZE, MESSAGE_2_PAYLOAD_OFFSET))
+    const ephemeralCiphertext = ss.decryptAndHash(message2.subarray(MESSAGE_2_CIPHERTEXT_OFFSET, MESSAGE_2_PAYLOAD_OFFSET))
     const ephemeralSharedSecret = ml_kem1024.decapsulate(ephemeralCiphertext, state.mlkemEphemeralSecretKey)
     try {
       ss.mixKey(ephemeralSharedSecret)

@@ -117,50 +117,31 @@ The sidebar status reflects whether **your browser** currently holds a live end-
 **Fix**
 Open an agent or terminal on the Worker to open the E2EE channel. Use the refresh button in the **Worker** selector to clear a stale offline display. If the Worker is genuinely offline at the Hub, opening a channel fails with an error reporting that the Worker is offline — bring the Worker process back online.
 
-## Worker public key changed (TOFU pin mismatch)
+## Worker public key changed
 
-LeapMux pins each Worker's static public key on first connection (trust-on-first-use). A mismatch alerts you if a Hub substitutes a Worker key on a channel your client opens. See [Security & Authentication](/docs/admin/security-and-auth/).
+The browser blocks Worker traffic when the live public keys differ from the stored pin.
 
-### Browser shows "Worker public key changed"
+{{< screenshot src="worker-key-mismatch" alt="Worker public key changed dialog showing the expected and announced full public keys and SHA-256 digests" caption="Compare the announced key and digest with the Worker console before accepting." >}}
 
-{{< screenshot src="worker-key-mismatch" alt="LeapMux Worker public key changed dialog showing the Worker ID, Expected and Actual four-word fingerprints, and Reject and Accept buttons" caption="Reject the connection and verify the Actual fingerprint against the Worker's startup log before clicking Accept." >}}
+Choose **Reject** while you investigate. On the Worker host, find `public_key_hex` and `key_sha256` in the `worker initialized` record. Compare them with the announced key and digest in the dialog. Reload the browser page, or restart LeapMux Desktop, and reopen the Worker to show the comparison again. Choose **Accept** and confirm when both values match. The replacement commits after the Worker proves its key. A stopped desktop tunnel can retry directly with **Verify Worker key**.
 
-**Symptom**
-A dialog titled **"Worker public key changed"** displays **Expected** and **Actual** 4-word fingerprints and blocks opening tabs on that Worker.
+The CLI and sibling Workers report a `presented` SHA-256 digest when they refuse a changed key. Compare it with `key_sha256` in the `worker initialized` record for the same `worker_id` on the target host. Run the remove command only after the digests match.
 
-**Cause**
-A registered Worker cannot change its keys under the same Worker ID, so one of the two keys did not come from that Worker. (Wiping `state.json` registers a new Worker ID and does not trigger this dialog.)
+For a direct CLI connection, run these commands on the machine that made the connection. Use the same Hub as the refused connection.
 
-**Fix**
-- Click **Reject** (or close the dialog) and investigate before connecting.
-- Click **Accept** only after verifying out of band that the **Actual** fingerprint matches the fingerprint logged by your Worker at startup.
-
-{{< callout type="warning" >}}
-Clicking **Accept** overwrites the pinned key permanently. Confirm the fingerprint on the Worker host first.
-{{< /callout >}}
-
-### CLI or cross-Worker connection aborts on key mismatch
-
-**Symptom**
-A `leapmux` CLI command or cross-Worker operation aborts with pinned and presented fingerprints.
-
-**Cause**
-Non-browser clients enforce TOFU pinning without an interactive dialog. The CLI keeps pins per Hub host, and each Worker keeps cross-Worker pins for sibling Workers.
-
-**Fix**
-After verifying out of band that the presented fingerprint matches the Worker's startup log, clear the stale pin and reconnect:
-
-```bash
-# Control CLI pin store
+```sh
 leapmux worker pins list
+leapmux worker pins get <worker>
 leapmux worker pins remove <worker>
-
-# Worker cross-Worker pin store (local files only; Worker need not run)
-leapmux daemon worker cross-worker-pins list
-leapmux daemon worker cross-worker-pins remove <worker-id>
 ```
 
-Browser pins can be managed under **Preferences → Advanced → Trusted worker keys**.
+For a sibling Worker connection, run these commands on the initiating Worker host. Select its instance with `--data-dir` or `--config` when needed. Use the full ID from the list for `<worker-id>`.
+
+```sh
+leapmux daemon worker cross-worker-pins list
+leapmux daemon worker cross-worker-pins get <worker-id>
+leapmux daemon worker cross-worker-pins remove <worker-id>
+```
 
 ## SSH hosts and gateways
 
@@ -193,7 +174,7 @@ When an SSH host fails to connect, check whether the error occurred on the **gat
 **Connect SSH host** or reconnecting a saved SSH host opens **"SSH host key changed"** (or the CLI exits with `permission_denied` and an `ssh-keygen -R` hint).
 
 **Cause**
-OpenSSH on the gateway Worker (or local CLI) received a host key that does not match the entry recorded in `known_hosts` — either because the server was rebuilt/re-keyed or because of an interception attempt. This is separate from **"Worker public key changed"** (which checks LeapMux's 4-word `Noise_NK` Worker pin).
+OpenSSH on the gateway Worker (or local CLI) received a host key that does not match the entry recorded in `known_hosts` — either because the server was rebuilt/re-keyed or because of an interception attempt. This is separate from **"Worker public key changed"**.
 
 **Fix**
 1. Verify the presented `SHA256:` fingerprint out of band with your server administrator or cloud console.

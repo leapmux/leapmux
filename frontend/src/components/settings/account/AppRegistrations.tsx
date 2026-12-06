@@ -8,6 +8,7 @@ import { appClient } from '~/api/clients'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
+import { KeyMaterial } from '~/components/common/KeyMaterial'
 import { PillGroup } from '~/components/common/PillGroup'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusLine } from '~/components/common/StatusLine'
@@ -15,7 +16,6 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { useAuth } from '~/context/AuthContext'
 import { isGrantableScope } from '~/generated/contracts/scopes'
 import { AppClientType, AppVisibility } from '~/generated/proto/leapmux/v1/app_pb'
-import { useCopyButton } from '~/hooks/useCopyButton'
 import { formatErrorMessage } from '~/lib/errors'
 import { fetchAllPages } from '~/lib/fetchAllPages'
 import * as styles from './credentialList.css'
@@ -210,8 +210,6 @@ const RegisterAppForm: Component<{
   // operator copied the secret) can hand it to the listing exactly like the
   // no-secret path does.
   const [created, setCreated] = createSignal<App | null>(null)
-  const { copied, copy } = useCopyButton(() => secret())
-
   const submit = async () => {
     props.setBusy(true)
     try {
@@ -284,14 +282,13 @@ const RegisterAppForm: Component<{
         <p>
           Copy this app secret now. The hub stores only its hash and cannot show it again.
         </p>
-        <div class="hstack gap-2">
-          <code data-testid="new-client-secret">{secret()}</code>
-          <button type="button" onClick={() => void copy()}>
-            {copied()
-              ? 'Copied'
-              : 'Copy'}
-          </button>
-        </div>
+        <KeyMaterial
+          label="App secret"
+          copyLabel="Copy app secret"
+          value={secret()}
+          testId="new-client-secret"
+          scrollable
+        />
         <div class={actionsFooter}>
           <button type="button" onClick={() => created() && props.onRegistered('App registered.', created()!)}>Done</button>
         </div>

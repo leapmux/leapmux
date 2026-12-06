@@ -230,7 +230,7 @@ func (h *hubChannelHarness) managerForWorker(workerID string) *channel.Manager {
 	if manager := h.workers[workerID]; manager != nil {
 		return manager
 	}
-	manager := channel.NewManager(workerID, h.key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, h.sendToClient, h.trySendToClient, 0, 0)
+	manager := channel.NewManager(workerID, h.key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, h.sendToClient, h.trySendToClient, 0, 0)
 	manager.SetDispatcher(h.dispatcher)
 	h.workers[workerID] = manager
 	return manager
@@ -306,7 +306,7 @@ func (h *hubChannelHarness) GetWorkerHandshakeParams(context.Context, *leapmuxv1
 	}
 	return &leapmuxv1.GetWorkerHandshakeParamsResponse{
 		Keys:           h.keys,
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}, nil
 }
 

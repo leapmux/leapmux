@@ -26,8 +26,10 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
 func TestControlCompletionCompletesScopeFlagValues(t *testing.T) {
@@ -77,7 +79,7 @@ func TestControlCompletionCompletesLocalWorkerPins(t *testing.T) {
 	const hub = "https://pins.example.invalid"
 	pins, err := control.NewPinStore(hub)
 	require.NoError(t, err)
-	commit, err := pins.Resolve(t.Context(), "spare-worker", []byte("x25519"), []byte("mlkem"), []byte("slhdsa"))
+	commit, err := pins.Resolve(t.Context(), "spare-worker", workerkeystest.LabeledKeyParts("p521", "mlkem", "slhdsa"))
 	require.NoError(t, err)
 	require.NoError(t, commit(t.Context()))
 	for _, verb := range []string{"get", "remove"} {
@@ -263,7 +265,7 @@ func TestCompletion_NilCommandContextDoesNotPanic(t *testing.T) {
 		const hub = "https://pins-nilctx.example.invalid"
 		pins, err := control.NewPinStore(hub)
 		require.NoError(t, err)
-		commit, err := pins.Resolve(t.Context(), "spare-worker", []byte("x25519"), []byte("mlkem"), []byte("slhdsa"))
+		commit, err := pins.Resolve(t.Context(), "spare-worker", workerkeystest.LabeledKeyParts("p521", "mlkem", "slhdsa"))
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 
@@ -527,12 +529,14 @@ func TestShortestUniquePrefixes_AndCompletionIDToken(t *testing.T) {
 }
 
 type targetMetadataDispatcher struct {
-	tabTitles     map[string]string
-	hasWorkerName bool
-	workerName    string
+	tabTitles       map[string]string
+	hasWorkerName   bool
+	workerName      string
+	holdUntilCancel bool
+	entered         chan<- struct{}
 }
 
-func (d targetMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+func (d targetMetadataDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
 	switch req.GetMethod() {
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		var listReq leapmuxv1.ListAgentsRequest
@@ -548,6 +552,16 @@ func (d targetMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Call
 		payload, _ := proto.Marshal(&leapmuxv1.ListAgentsResponse{Agents: agents})
 		_ = w.SendResponse(channelwire.NewPayloadResponse(payload))
 	case leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure:
+		if d.entered != nil {
+			select {
+			case d.entered <- struct{}{}:
+			default:
+			}
+		}
+		if d.holdUntilCancel {
+			<-ctx.Done()
+			return
+		}
 		name := "Box"
 		if d.hasWorkerName {
 			name = d.workerName
@@ -557,6 +571,71 @@ func (d targetMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Call
 	default:
 		_ = w.SendError(12, req.GetMethod())
 	}
+}
+
+func TestControlCompletionShellEntrypointUsesItsBudget(t *testing.T) {
+	clock := testutil.NewQuartzMock(t)
+	previousTimeoutContext := completionTimeoutContext
+	completionTimeoutContext = func(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+		return withClockTimeout(parent, clock, timeout, completionTimeoutTimerTag)
+	}
+	defer func() { completionTimeoutContext = previousTimeoutContext }()
+
+	t.Run("returns signed metadata before the frozen deadline", func(t *testing.T) {
+		workerID := fullTestID("worker-alpha")
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: workerID, Online: true}}}
+		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{hasWorkerName: true, workerName: "Box"})
+		out := runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, "worker")
+		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		assert.Contains(t, out.Stdout, cli.ShortID(workerID)+"\tBox\n")
+	})
+
+	t.Run("falls back when signed metadata reaches the deadline", func(t *testing.T) {
+		workerID := fullTestID("worker-alpha")
+		entered := make(chan struct{}, 1)
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: workerID, Online: true}}}
+		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{holdUntilCancel: true, entered: entered})
+		for _, test := range []struct {
+			word     string
+			want     string
+			unwanted string
+		}{
+			{word: "worker", want: cli.ShortID(workerID) + "\n", unwanted: "\t"},
+			{word: "name:", unwanted: "worker-alpha"},
+		} {
+			done := make(chan cliOutcome, 1)
+			go func() {
+				done <- runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, test.word)
+			}()
+			ctx := testutil.DeadlineContext(t)
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("signed metadata request did not start")
+			}
+			clock.Advance(completionTimeout - time.Nanosecond).MustWait(ctx)
+			select {
+			case <-done:
+				t.Fatal("completion expired before its 750 ms budget")
+			default:
+			}
+			clock.Advance(time.Nanosecond).MustWait(ctx)
+			out := <-done
+			require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+			assert.Contains(t, out.Stdout, test.want)
+			assert.NotContains(t, out.Stdout, test.unwanted)
+		}
+	})
+}
+
+// completeSignedMetadata exercises the live Hub and signed Worker calls with
+// the test deadline. The shell applies its shorter completion budget.
+func completeSignedMetadata(t *testing.T, hubURL string, kind resolve.Kind, word string, allowSelf bool) string {
+	t.Helper()
+	client, err := control.NewClientFromEnv(hubURL)
+	require.NoError(t, err)
+	candidates := completeTargetMetadata(testutil.DeadlineContext(t), client, kind, word, completionSelfID(kind), allowSelf)
+	return strings.Join(candidates, "\n") + "\n"
 }
 
 func TestControlCompletion_SkipsUnrelatedWorkersBeforeE2EEFetch(t *testing.T) {
@@ -578,15 +657,14 @@ func TestControlCompletion_SkipsUnrelatedWorkersBeforeE2EEFetch(t *testing.T) {
 		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{})
 
 		// Non-matching ID prefix opens zero E2EE channels.
-		out := runTree(t, NewCommand(), "", "__complete", "tab", "get", "--hub", harness.url, "zzz-none")
-		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		out := completeSignedMetadata(t, harness.url, resolve.KindTab, "zzz-none", true)
+		assert.Empty(t, strings.TrimSpace(out))
 		assert.Equal(t, 0, harness.channelOpens())
 
 		// Matching one tab opens only its hosting worker's channel.
-		out = runTree(t, NewCommand(), "", "__complete", "tab", "get", "--hub", harness.url, "tab-alpha")
-		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
-		assert.Contains(t, out.Stdout, "tab-alpha-1\tTitle tab-alpha-1\n")
-		assert.NotContains(t, out.Stdout, "tab-beta-1")
+		out = completeSignedMetadata(t, harness.url, resolve.KindTab, "tab-alpha", true)
+		assert.Contains(t, out, "tab-alpha-1\tTitle tab-alpha-1\n")
+		assert.NotContains(t, out, "tab-beta-1")
 		assert.Equal(t, 1, harness.channelOpens())
 	})
 
@@ -625,20 +703,18 @@ func TestControlCompletion_SkipsUnrelatedWorkersBeforeE2EEFetch(t *testing.T) {
 		}
 		harness := startHubChannelHarness(t, hub, disp)
 
-		out := runTree(t, NewCommand(), "", "__complete", "tab", "get", "--hub", harness.url, "ti")
-		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		out := completeSignedMetadata(t, harness.url, resolve.KindTab, "ti", true)
 		assert.Equal(t, 2, harness.channelOpens())
-		assert.Contains(t, out.Stdout, "title:Title tab-alpha-1\t"+cli.ShortID("tab-alpha-1")+"\n")
-		assert.Contains(t, out.Stdout, "title:Title tab-beta-1\t"+cli.ShortID("tab-beta-1")+"\n")
-		assert.NotContains(t, out.Stdout, cli.ShortID("tab-empty-1"))
-		assert.NotContains(t, out.Stdout, cli.ShortID("tab-ctrl-1"))
-		assert.NotContains(t, out.Stdout, "title:\t")
+		assert.Contains(t, out, "title:Title tab-alpha-1\t"+cli.ShortID("tab-alpha-1")+"\n")
+		assert.Contains(t, out, "title:Title tab-beta-1\t"+cli.ShortID("tab-beta-1")+"\n")
+		assert.NotContains(t, out, cli.ShortID("tab-empty-1"))
+		assert.NotContains(t, out, cli.ShortID("tab-ctrl-1"))
+		assert.NotContains(t, out, "title:\t")
 
-		out = runTree(t, NewCommand(), "", "__complete", "tab", "get", "--hub", harness.url, "title:Title tab-alpha")
-		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		out = completeSignedMetadata(t, harness.url, resolve.KindTab, "title:Title tab-alpha", true)
 		assert.Equal(t, 4, harness.channelOpens())
-		assert.Contains(t, out.Stdout, "title:Title tab-alpha-1\t"+cli.ShortID("tab-alpha-1")+"\n")
-		assert.NotContains(t, out.Stdout, "title:Title tab-beta-1")
+		assert.Contains(t, out, "title:Title tab-alpha-1\t"+cli.ShortID("tab-alpha-1")+"\n")
+		assert.NotContains(t, out, "title:Title tab-beta-1")
 	})
 
 	t.Run("tabs omit self when allowSelf is false with title prefix", func(t *testing.T) {
@@ -660,11 +736,10 @@ func TestControlCompletion_SkipsUnrelatedWorkersBeforeE2EEFetch(t *testing.T) {
 		t.Setenv(controlenv.TabIDVariable, "tab-alpha-1")
 		t.Setenv(controlenv.TabTypeVariable, "agent")
 
-		out := runTree(t, NewCommand(), "", "__complete", "agent", "wait", "--hub", harness.url, "title:")
-		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
-		assert.Contains(t, out.Stdout, "title:Title tab-beta-1\t"+cli.ShortID("tab-beta-1")+"\n")
-		assert.NotContains(t, out.Stdout, "title:Title tab-alpha-1")
-		assert.NotContains(t, out.Stdout, "self\n")
+		out := completeSignedMetadata(t, harness.url, resolve.KindAgent, "title:", false)
+		assert.Contains(t, out, "title:Title tab-beta-1\t"+cli.ShortID("tab-beta-1")+"\n")
+		assert.NotContains(t, out, "title:Title tab-alpha-1")
+		assert.NotContains(t, out, "self\n")
 	})
 
 	t.Run("workers filter by ID prefix before WorkerNames", func(t *testing.T) {
@@ -677,15 +752,14 @@ func TestControlCompletion_SkipsUnrelatedWorkersBeforeE2EEFetch(t *testing.T) {
 		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{})
 
 		// Non-matching ID prefix opens zero E2EE channels.
-		out := runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, "zzz-none")
-		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		out := completeSignedMetadata(t, harness.url, resolve.KindWorker, "zzz-none", true)
+		assert.Empty(t, strings.TrimSpace(out))
 		assert.Equal(t, 0, harness.channelOpens())
 
 		// Matching one worker opens only that worker's channel.
-		out = runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, "worker-alpha")
-		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
-		assert.Contains(t, out.Stdout, "worker-alpha\tBox\n")
-		assert.NotContains(t, out.Stdout, "worker-beta")
+		out = completeSignedMetadata(t, harness.url, resolve.KindWorker, "worker-alpha", true)
+		assert.Contains(t, out, "worker-alpha\tBox\n")
+		assert.NotContains(t, out, "worker-beta")
 		assert.Equal(t, 1, harness.channelOpens())
 	})
 
@@ -702,17 +776,15 @@ func TestControlCompletion_SkipsUnrelatedWorkersBeforeE2EEFetch(t *testing.T) {
 		}
 		harness := startHubChannelHarness(t, hub, disp)
 
-		out := runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, "na")
-		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		out := completeSignedMetadata(t, harness.url, resolve.KindWorker, "na", true)
 		assert.Equal(t, 2, harness.channelOpens())
-		assert.Contains(t, out.Stdout, "name:Box One\t"+cli.ShortID("worker-alpha")+"\n")
-		assert.Contains(t, out.Stdout, "name:Box One\t"+cli.ShortID("worker-beta")+"\n")
+		assert.Contains(t, out, "name:Box One\t"+cli.ShortID("worker-alpha")+"\n")
+		assert.Contains(t, out, "name:Box One\t"+cli.ShortID("worker-beta")+"\n")
 
-		out = runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, "name:Box")
-		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		out = completeSignedMetadata(t, harness.url, resolve.KindWorker, "name:Box", true)
 		assert.Equal(t, 4, harness.channelOpens())
-		assert.Contains(t, out.Stdout, "name:Box One\t"+cli.ShortID("worker-alpha")+"\n")
-		assert.Contains(t, out.Stdout, "name:Box One\t"+cli.ShortID("worker-beta")+"\n")
+		assert.Contains(t, out, "name:Box One\t"+cli.ShortID("worker-alpha")+"\n")
+		assert.Contains(t, out, "name:Box One\t"+cli.ShortID("worker-beta")+"\n")
 
 		for _, tc := range []struct {
 			name  string
@@ -731,11 +803,10 @@ func TestControlCompletion_SkipsUnrelatedWorkersBeforeE2EEFetch(t *testing.T) {
 				}
 				blankHarness := startHubChannelHarness(t, blankHub, blankDisp)
 
-				blankOut := runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", blankHarness.url, "na")
-				require.Equal(t, cli.ExitOK, blankOut.Code, blankOut.Stderr)
+				blankOut := completeSignedMetadata(t, blankHarness.url, resolve.KindWorker, "na", true)
 				assert.Equal(t, 1, blankHarness.channelOpens())
-				assert.NotContains(t, blankOut.Stdout, "name:")
-				assert.NotContains(t, blankOut.Stdout, cli.ShortID("worker-blank"))
+				assert.NotContains(t, blankOut, "name:")
+				assert.NotContains(t, blankOut, cli.ShortID("worker-blank"))
 			})
 		}
 	})
@@ -1231,7 +1302,7 @@ func TestCompletionWorkerID_SshPrecedenceReadOnlyAndNoLocalLeak(t *testing.T) {
 		candidates, directive := completeViaWorkerFlag(cmd, nil, "")
 		assert.Equal(t, cobra.ShellCompDirectiveNoFileComp, directive)
 		assert.NotContains(t, candidates, "self")
-		joined := strings.Join(candidates, "\n")
+		joined := completeSignedMetadata(t, h.url, resolve.KindWorker, "", false)
 		assert.Contains(t, joined, "local-so\tLocal GW")
 		assert.Contains(t, joined, "name:Local GW")
 	})

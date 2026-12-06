@@ -43,7 +43,7 @@ func TestConnect_DisconnectLogCarriesReasonWhenWorkerClosesStream(t *testing.T) 
 	defer cancel()
 	stream := dialWorker(t, ctx, env.server, regResp.GetAuthToken())
 	// The worker sends its hello before the Hub greets it.
-	require.NoError(t, stream.Send(helloRequest(classicHello(0x31))))
+	require.NoError(t, stream.Send(helloRequest(postQuantumHello(0x31))))
 	_, err = stream.Receive() // the WorkerIdentity greeting
 	require.NoError(t, err)
 	require.NoError(t, stream.Close()) // the worker hangs up cleanly

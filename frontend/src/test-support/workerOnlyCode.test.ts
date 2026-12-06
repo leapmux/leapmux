@@ -30,8 +30,9 @@ const WORKER_ONLY_GROUPS: readonly WorkerOnlyGroup[] = [
   {
     // The Noise session of every channel runs in the channel session worker
     // (src/lib/channelSessionWorker.ts): the handshake, the cipher states, the
-    // encryption, the decryption and the rekey. The main thread keeps the socket
-    // and the RPC layer, and must never hold a cipher key.
+    // encryption, the decryption and the rekey. A nested verifier worker receives
+    // only public signature inputs. The main thread keeps the socket and the RPC
+    // layer, and must never hold a cipher key.
     name: 'the channel session',
     modules: [
       'src/lib/noise.ts',
@@ -41,6 +42,9 @@ const WORKER_ONLY_GROUPS: readonly WorkerOnlyGroup[] = [
       'src/lib/channelSessionEndpoint.ts',
       'src/lib/channelSessionInProcess.ts',
       'src/lib/slhDsaVerifyHere.ts',
+      'src/lib/slhDsaVerifierClient.ts',
+      'src/lib/slhDsaVerifierProtocol.ts',
+      'src/lib/slhDsaVerifierWorker.ts',
     ],
     packages: ['@noble/ciphers', '@noble/curves', '@noble/post-quantum'],
   },
@@ -157,6 +161,7 @@ describe('the worker bundles', () => {
     ])
 
     expect(worker.modules.has('src/lib/channelSessionEndpoint.ts')).toBe(true)
+    expect(worker.modules.has('src/lib/slhDsaVerifierClient.ts')).toBe(true)
     expect(worker.modules.has('src/lib/channelSessionClient.ts')).toBe(false)
     expect(worker.modules.has('src/lib/channel.ts')).toBe(false)
   })

@@ -74,8 +74,13 @@ Worker's new keys, remove its pin. The next verified connection pins the new key
 			},
 		}, func(ctx context.Context, inv *cli.Invocation, store *tofupins.Store) (any, error) {
 			id := inv.Arg("worker-id")
-			if _, err := lookupCrossWorkerPin(ctx, store, id); err != nil {
+			candidates, err := store.RemovalCandidates(ctx)
+			if err != nil {
 				return nil, err
+			}
+			if !slices.Contains(candidates, id) {
+				return nil, cli.Newf(cli.CodeNotFound, "no pin for the sibling Worker %q", id).
+					WithHint("run \"leapmux daemon worker cross-worker-pins list\" for the pinned Workers")
 			}
 			if err := store.Remove(ctx, id); err != nil {
 				return nil, fmt.Errorf("remove the pin of %s: %w", id, err)
@@ -153,7 +158,7 @@ type crossWorkerPin struct {
 	WorkerID        string    `json:"worker_id" table:"WORKER ID"`
 	FirstSeenAt     time.Time `json:"first_seen_at" table:"FIRST SEEN,dim"`
 	LastUsedAt      time.Time `json:"last_used_at" table:"LAST USED,dim"`
-	X25519PublicKey string    `json:"x25519_public_key"`
+	P521PublicKey   string    `json:"p521_public_key"`
 	MlkemPublicKey  string    `json:"mlkem_public_key"`
 	SlhdsaPublicKey string    `json:"slhdsa_public_key"`
 }
@@ -167,7 +172,7 @@ func newCrossWorkerPin(id string, entry tofupins.Entry) crossWorkerPin {
 		WorkerID:        id,
 		FirstSeenAt:     entry.FirstSeenAt,
 		LastUsedAt:      entry.LastUsedAt,
-		X25519PublicKey: entry.X25519PublicKey,
+		P521PublicKey:   entry.P521PublicKey,
 		MlkemPublicKey:  entry.MlkemPublicKey,
 		SlhdsaPublicKey: entry.SlhdsaPublicKey,
 	}

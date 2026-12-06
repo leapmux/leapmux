@@ -143,7 +143,7 @@ CREATE TABLE workers (
     -- whose keys differ, so a stolen auth token cannot attach other keys to
     -- this worker. No query updates them: new keys need a new registration,
     -- which creates a new row.
-    x25519_public_key BLOB NOT NULL,
+    p521_public_key BLOB NOT NULL,
     mlkem_public_key  BLOB NOT NULL,
     slhdsa_public_key BLOB NOT NULL,
     created_at    DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),

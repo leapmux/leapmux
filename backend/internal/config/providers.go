@@ -22,6 +22,24 @@ func yamlParser() koanf.Parser {
 	return yaml.Parser()
 }
 
+// EnvKey maps a raw environment variable name to a config key.
+func EnvKey(name, prefix string) string {
+	suffix, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return ""
+	}
+	return strings.ToLower(suffix)
+}
+
+// EnvironmentInput holds the effective environment for config loading.
+// A nil input reads the process environment.
+type EnvironmentInput []string
+
+// EnvironmentLayers holds environment sources in increasing precedence.
+// Nil reads the process environment as one layer. A non-nil empty value reads
+// no environment. Each layer normalizes its keys before the next layer merges.
+type EnvironmentLayers []EnvironmentInput
+
 // envProvider reads the environment as koanf keys. Keys in listKeys take a
 // comma-delimited value and become a []string, which is the one shape a
 // list-typed field can unmarshal from: koanf's env provider stores whatever
@@ -30,11 +48,16 @@ func yamlParser() koanf.Parser {
 //
 // A list key's VALUE that must contain a comma belongs in the config file or a
 // repeated flag, where it needs no separator at all.
-func envProvider(prefix string, listKeys map[string]bool) koanf.Provider {
+func envProvider(prefix string, listKeys map[string]bool, input EnvironmentInput) koanf.Provider {
+	var environ func() []string
+	if input != nil {
+		environ = func() []string { return input }
+	}
 	return env.Provider(Delim, env.Opt{
-		Prefix: prefix,
+		Prefix:      prefix,
+		EnvironFunc: environ,
 		TransformFunc: func(s string, value string) (string, any) {
-			key := strings.ToLower(strings.TrimPrefix(s, prefix))
+			key := EnvKey(s, prefix)
 			if listKeys[key] {
 				return key, SplitListValue(value)
 			}

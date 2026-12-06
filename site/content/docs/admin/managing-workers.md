@@ -164,43 +164,24 @@ Deregistration immediately marks the Worker `deleted` and rejects its bearer tok
 
 ## TOFU key pinning
 
-LeapMux end-to-end encrypts Frontend↔Worker traffic using hybrid post-quantum `Noise_NK` (`--encryption-mode`, default `post-quantum`; see [Cryptography & Key Architecture](/docs/admin/cryptography/) for handshake and encryption-mode details). Each Worker generates a composite static keypair at registration, and the Hub pins the public keys permanently to the Worker ID.
+Each Worker generates a composite P-521, ML-KEM-1024, and SLH-DSA identity during registration. The Hub associates the bundle with the Worker ID. Browser and Desktop clients automatically pin it after the first successful signed handshake and encrypted Ping.
 
-Clients also apply **trust on first use (TOFU)** pinning to detect a Hub substituting a different Worker key after first contact:
+The `worker initialized` record on the Worker console prints the full key as `public_key_hex` and its SHA-256 digest as `key_sha256`.
 
-```mermaid
-sequenceDiagram
-    participant F as Client (Browser / CLI)
-    participant H as Hub (Relay)
-    participant W as Worker
+{{< screenshot src="worker-key-mismatch" alt="Worker public key changed dialog showing the expected and announced full public keys and SHA-256 digests" caption="Compare the announced key and digest with the Worker console before accepting." >}}
 
-    Note over F,W: First connection (TOFU)
-    F->>H: Open channel to Worker
-    H-->>F: Advertise static public key K1
-    F<<->>W: Noise_NK handshake verifies K1
-    Note over F: Pin K1 locally
+If the browser presents a changed key, choose **Reject** until you can check the Worker host. Compare the announced key and SHA-256 digest with the console record. Reload the browser page, or restart LeapMux Desktop, and reopen the Worker to show the comparison again. Choose **Accept** and confirm only when both values match. The pin changes after the Worker proves the key. A stopped desktop tunnel can retry directly with **Verify Worker key**.
 
-    Note over F,W: Later connection (key mismatch)
-    F->>H: Open channel to Worker
-    H-->>F: Advertise key K2 (K2 != K1)
-    Note over F: Halt handshake — prompt user or abort CLI
-```
+The CLI and sibling Workers refuse an unexpected key. Compare the `presented` SHA-256 digest in the refusal with `key_sha256` for the same `worker_id` on the target Worker's console. Remove the old pin only after the digests match. The client pins the new key after a successful signed handshake and encrypted Ping.
 
-Three independent pin stores exist (desktop app tunnels reuse the browser's per-account pin; see [Security & Authentication](/docs/admin/security-and-auth/#worker-identity-and-tofu-pinning)):
+| Pin store | List pinned Workers | Inspect a stored pin | Remove a stale pin after verification |
+| --- | --- | --- | --- |
+| Direct CLI on the machine that made the connection | `leapmux worker pins list` | `leapmux worker pins get <worker>` | `leapmux worker pins remove <worker>` |
+| Sibling pins on the initiating Worker host | `leapmux daemon worker cross-worker-pins list` | `leapmux daemon worker cross-worker-pins get <worker-id>` | `leapmux daemon worker cross-worker-pins remove <worker-id>` |
 
-| Client | Pin store | How to reset a pin after out-of-band verification |
-| --- | --- | --- |
-| **Browser / Desktop Frontend** | Per-account IndexedDB trust store (refreshed on use for 1 year) | Review the **Worker public key changed** dialog, or remove the pin under **Preferences → Advanced → Trusted worker keys**. |
-| **Worker → sibling Worker** | `<data_dir>/cross_worker_pins.json` | `leapmux daemon worker cross-worker-pins remove <worker-id>` |
-| **`leapmux` CLI** | `<config-dir>/<scheme>_<hub-host>/pins.json` | `leapmux worker pins remove <worker>` |
+For the direct CLI, use the same Hub as the refused connection. Pass `--hub <url>` when it used a different Hub from your CLI default. For sibling pins, select the initiating Worker instance with `--data-dir` or `--config` when needed. Use the full ID from the list for `<worker-id>`. Manage browser and Desktop pins under **Preferences → Advanced → Trusted worker keys**.
 
-{{< callout type="warning" >}}
-A Worker never changes its keys while keeping the same Worker ID. Treat every key mismatch as a security incident: reject it and confirm the 4-word `Actual` fingerprint out of band against `key_fingerprint` in the Worker's startup log before accepting or removing a pin.
-{{< /callout >}}
-
-{{< screenshot src="worker-key-mismatch" alt="LeapMux Worker public key changed dialog showing the Worker ID, Expected and Actual four-word fingerprints, and Reject and Accept buttons" caption="If a Hub presents a different public key for a pinned Worker ID, the browser halts the handshake and compares Expected and Actual four-word fingerprints." >}}
-
-Non-browser clients (`leapmux` CLI and cross-worker channels) abort immediately on mismatch and print the exact local pin-removal command; pin commands operate locally without requiring a running Worker. See [CLI Guide](/docs/using/cli-guide/#worker-connections-key-pins-and-tunnels). For SSH-hosted Workers, OpenSSH host-key verification (`known_hosts`, SHA-256) operates as a separate first layer before this Worker-key check; see [Security & Authentication — SSH hosts and gateways](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).
+See [Cryptography & Key Architecture](/docs/admin/cryptography/#pinning-verification-and-audit) for trust stores and tunnel admission. SSH-hosted Workers also use OpenSSH host-key verification through the gateway's `known_hosts` file.
 
 ## Administrator CLI reference
 
