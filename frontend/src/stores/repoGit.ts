@@ -77,6 +77,7 @@ export interface RepoGitView {
   isWorktree: boolean | undefined
   originUrl: string | undefined
   toplevel: string | undefined
+  repoRoot: string | undefined
   files: GitFileStatusEntry[] | undefined
   errorHint: string | undefined
   isGitRepo: boolean
@@ -208,6 +209,7 @@ const EMPTY_VIEW: RepoGitView = {
   isWorktree: undefined,
   originUrl: undefined,
   toplevel: undefined,
+  repoRoot: undefined,
   files: undefined,
   errorHint: undefined,
   isGitRepo: false,
@@ -223,6 +225,9 @@ export function protoToRepoGitPatch(
   return {
     workerId,
     toplevel: status.toplevel,
+    ...(status.repoRoot
+      ? { repoRoot: status.repoRoot }
+      : {}),
     branch: status.branch,
     originUrl: status.originUrl,
     isWorktree: status.isWorktree,
@@ -638,6 +643,7 @@ export function repoGitView(
     isWorktree: state.isWorktree,
     originUrl: state.originUrl || undefined,
     toplevel: state.toplevel || undefined,
+    repoRoot: state.repoRoot || undefined,
     files: state.files,
     errorHint: state.errorHint || undefined,
     isGitRepo: Boolean(state.toplevel),

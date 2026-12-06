@@ -65,7 +65,7 @@ export const SECTION_DEFAULT_SIZES: Partial<Record<SectionType, number>> = {
   [SectionType.TODOS]: 0.2,
   [SectionType.BACKGROUND_TASKS]: 0.25,
   [SectionType.WORKERS]: 0.15,
-  [SectionType.NEEDS_ATTENTION]: 0.2,
+  [SectionType.NEEDS_ATTENTION]: 0.25,
 }
 
 /**

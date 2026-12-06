@@ -114,6 +114,9 @@ func TestGetToplevelInfo(t *testing.T) {
 		gotResolved, err := filepath.EvalSymlinks(info.Toplevel)
 		require.NoError(t, err)
 		assert.Equal(t, expected, gotResolved)
+		gotRepoRoot, err := filepath.EvalSymlinks(info.RepoRoot)
+		require.NoError(t, err)
+		assert.Equal(t, expected, gotRepoRoot, "RepoRoot must match the main repo root")
 	})
 
 	t.Run("linked worktree: IsWorktree=true, Toplevel is the worktree dir", func(t *testing.T) {
@@ -130,6 +133,11 @@ func TestGetToplevelInfo(t *testing.T) {
 		gotResolved, err := filepath.EvalSymlinks(info.Toplevel)
 		require.NoError(t, err)
 		assert.Equal(t, expected, gotResolved, "Toplevel must point at the worktree dir, not the main repo root")
+		expectedRepoRoot, err := filepath.EvalSymlinks(repoDir)
+		require.NoError(t, err)
+		gotRepoRoot, err := filepath.EvalSymlinks(info.RepoRoot)
+		require.NoError(t, err)
+		assert.Equal(t, expectedRepoRoot, gotRepoRoot, "RepoRoot must point at the main repo root shared with the worktree")
 	})
 
 	t.Run("non-git directory: zero value", func(t *testing.T) {
@@ -191,6 +199,11 @@ func TestGetGitStatus_IsWorktree(t *testing.T) {
 		require.NotNil(t, status)
 		assert.False(t, status.GetIsWorktree())
 		assert.NotEmpty(t, status.GetToplevel())
+		expected, err := filepath.EvalSymlinks(dir)
+		require.NoError(t, err)
+		gotRepoRoot, err := filepath.EvalSymlinks(status.GetRepoRoot())
+		require.NoError(t, err)
+		assert.Equal(t, expected, gotRepoRoot, "GitRepoStatus.RepoRoot must point to the main repo root")
 	})
 
 	t.Run("populates IsWorktree=true for a linked worktree", func(t *testing.T) {
@@ -201,6 +214,50 @@ func TestGetGitStatus_IsWorktree(t *testing.T) {
 		status := GetGitStatus(context.Background(), wtDir)
 		require.NotNil(t, status)
 		assert.True(t, status.GetIsWorktree(), "GitRepoStatus.IsWorktree must mirror the worktree disposition so DeleteBranchDialog can hint without re-probing")
+		expectedRepoRoot, err := filepath.EvalSymlinks(repoDir)
+		require.NoError(t, err)
+		gotRepoRoot, err := filepath.EvalSymlinks(status.GetRepoRoot())
+		require.NoError(t, err)
+		assert.Equal(t, expectedRepoRoot, gotRepoRoot, "GitRepoStatus.RepoRoot must resolve to the shared main repo root for linked worktrees")
+	})
+}
+
+func TestRepoRootFromWorktreePaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("main checkout returns toplevel", func(t *testing.T) {
+		got := repoRootFromWorktreePaths(WorktreePaths{
+			TopLevel:  "/work/app",
+			GitDir:    "/work/app/.git",
+			CommonDir: "/work/app/.git",
+		})
+		assert.Equal(t, "/work/app", got)
+	})
+
+	t.Run("linked worktree resolves parent of .git common dir", func(t *testing.T) {
+		got := repoRootFromWorktreePaths(WorktreePaths{
+			TopLevel:  "/work/app-hotfix",
+			GitDir:    "/work/app/.git/worktrees/app-hotfix",
+			CommonDir: "/work/app/.git",
+		})
+		assert.Equal(t, "/work/app", got)
+	})
+
+	t.Run("linked worktree of bare repo returns bare common dir", func(t *testing.T) {
+		got := repoRootFromWorktreePaths(WorktreePaths{
+			TopLevel:  "/work/app-wt",
+			GitDir:    "/repos/app.git/worktrees/app-wt",
+			CommonDir: "/repos/app.git",
+		})
+		assert.Equal(t, "/repos/app.git", got)
+	})
+
+	t.Run("empty common dir falls back to toplevel", func(t *testing.T) {
+		got := repoRootFromWorktreePaths(WorktreePaths{
+			TopLevel: "/work/app",
+			GitDir:   "/work/app/.git",
+		})
+		assert.Equal(t, "/work/app", got)
 	})
 }
 

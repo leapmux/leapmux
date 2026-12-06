@@ -54,6 +54,8 @@ describe('NeedsAttentionSection', () => {
 
     const rows = screen.getAllByTestId('needs-attention-row')
     expect(rows).toHaveLength(2)
+    expect(within(rows[0]!).queryByTestId('needs-attention-reason')).toBeNull()
+    expect(rows[0]!).toHaveAttribute('aria-label', 'Agent a1 — Needs permission (Backend · app/main)')
     expect(within(rows[0]!).queryByTestId('needs-attention-dismiss')).toBeNull()
     expect(within(rows[1]!).getByTestId('needs-attention-dismiss')).toBeInTheDocument()
 

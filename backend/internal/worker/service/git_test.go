@@ -413,6 +413,8 @@ func TestMergeGitFileStatusFromPathInfo_CorrectsWorktreeDisposition(t *testing.T
 		"path-info must override a false-positive IsWorktree from GetGitStatus")
 	assert.Equal(t, branchOrShortSHA(mainInfo), mergedMain.GetBranch(),
 		"path-info must override a stale branch from GetGitStatus")
+	assert.Equal(t, pathutil.NormalizeNative(mainInfo.RepoRoot), mergedMain.GetRepoRoot(),
+		"path-info must backfill RepoRoot on main-tree status")
 
 	// Simulate GetGitStatus omitting worktree on a linked-worktree probe.
 	wrongWt := &leapmuxv1.GitRepoStatus{Branch: "stale"}
@@ -421,6 +423,8 @@ func TestMergeGitFileStatusFromPathInfo_CorrectsWorktreeDisposition(t *testing.T
 		"path-info must set IsWorktree when GetGitStatus omitted it")
 	assert.Equal(t, "wt-merge", mergedWt.GetBranch(),
 		"path-info must override a stale branch on a worktree probe")
+	assert.Equal(t, pathutil.NormalizeNative(wtInfo.RepoRoot), mergedWt.GetRepoRoot(),
+		"path-info must backfill shared main RepoRoot on linked-worktree status")
 }
 
 func TestMergeGitFileStatusFromPathInfo_DoesNotMutateInput(t *testing.T) {

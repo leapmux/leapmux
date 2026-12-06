@@ -167,4 +167,7 @@ message GitRepoStatus {
   string origin_url = 12;
   string toplevel = 13;
   bool is_worktree = 14;
+  // Main repository root shared across linked worktrees (equal to toplevel for
+  // the primary working tree, or the common bare git directory for a bare repo).
+  string repo_root = 15;
 }

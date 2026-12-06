@@ -860,6 +860,7 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
         <RowLabelWithStats
           label={props.place().displayLabel}
           tooltipLabel={props.place().dir}
+          showWhen="always"
           stats={undefined}
         />
         <RolledUpNotificationDot

@@ -3612,6 +3612,7 @@ func mergeGitFileStatusFromPathInfo(
 		status = proto.Clone(status).(*leapmuxv1.GitRepoStatus)
 	}
 	status.Toplevel = pathutil.NormalizeNative(pathutil.Canonicalize(info.TopLevel))
+	status.RepoRoot = pathutil.NormalizeNative(info.RepoRoot)
 	status.Branch = branchOrShortSHA(info)
 	status.OriginUrl = strings.TrimSpace(originURL)
 	status.IsWorktree = info.IsWorktree
