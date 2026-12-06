@@ -65,12 +65,12 @@ Open **Preferences → Developer tools**. **Chat & Composer → Agent skills** o
 
 {{< screenshot src="preferences-agent-skills" alt="Agent Skills entry in Preferences linking to Developer tools" caption="Return to Developer tools to change an existing skill selection." >}}
 
-1. Select the destinations and open **Review setup**.
-2. Choose **Agent Skills**, the skills, and their target directories. Selecting only Claude's directory writes only there. The review identifies existing copies when two harnesses discover the same skill.
-3. Choose whether to update skills at Worker startup. Each Worker refreshes every selected skill in every selected directory. Unchecking a skill or directory keeps its installed files.
-4. Choose **Review changes**, check the directories and files for each machine, and choose **Apply selected**.
+1. Choose a machine from the machine selector (or choose **Select multiple machines…** to configure several machines together).
+2. Under **Agent Skills**, toggle the target directories (**Install to**) and skills (**Skills**) directly in place. Selecting only **Claude Code** writes only there. The review identifies existing copies when two harnesses discover the same skill.
+3. Choose whether to enable **Keep skills updated when Worker starts**. Each Worker refreshes every selected skill in every selected directory. Unchecking a skill or directory keeps its installed files.
+4. Choose **Review & Apply…**, check the directories and files for each machine in the **Review changes** dialog, and choose **Apply changes**.
 
-To remove a particular installed copy, return to **Current status**, select one destination, expand **Agent Skills**, and choose **Review uninstall**. Select the skill and directory to remove. If the directory is in the Worker’s saved selection, the skill leaves that selection across all directories, even when startup refresh is off. Copies in other directories stay installed. The review shows both effects before Apply.
+To remove a particular installed copy, choose **Uninstall skills…** under **Maintenance & preferences**. Select the skill and directory to remove and choose **Review removal…**. If the directory is in the Worker’s saved selection, the skill leaves that selection across all directories, even when startup refresh is off. Copies in other directories stay installed. The review shows both effects before Apply.
 
 {{< /tab >}}
 

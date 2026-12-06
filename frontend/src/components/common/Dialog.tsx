@@ -25,6 +25,9 @@ interface DialogProps {
   'busy'?: boolean
   'class'?: string
   'data-testid'?: string
+  'headingRef'?: ((el: HTMLHeadingElement) => void) | undefined
+  'headingTabIndex'?: number | undefined
+  'initialFocus'?: (() => HTMLElement | null | undefined) | undefined
   'onClose': DialogCloseHandler
   'children': JSX.Element
 }
@@ -168,11 +171,11 @@ export const Dialog: Component<DialogProps> = (props) => {
 
   onMount(() => {
     dialogRef.showModal()
-    // Absorb initial focus on the body container (tabindex=-1) so that
+    // Absorb initial focus on the body container (tabindex=-1) by default so that
     // neither the close button nor any form control gains focus on open.
-    // This prevents Enter from closing the dialog and avoids painting a
-    // focus ring / auto-scrolling to reveal a form field below the fold.
-    bodyRef.focus()
+    // Callers can override this explicitly via `initialFocus` (e.g., to focus
+    // a heading or safe default button).
+    ;(props.initialFocus?.() ?? bodyRef).focus()
     dialogRef.addEventListener('keydown', handleKeyDown)
     dialogRef.addEventListener('cancel', handleCancel)
   })
@@ -233,7 +236,7 @@ export const Dialog: Component<DialogProps> = (props) => {
       }}
     >
       <header class={styles.header}>
-        <h2>{props.title}</h2>
+        <h2 ref={el => props.headingRef?.(el)} tabIndex={props.headingTabIndex}>{props.title}</h2>
         <IconButton
           icon={X}
           size="sm"

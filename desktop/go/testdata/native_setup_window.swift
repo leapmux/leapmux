@@ -292,9 +292,7 @@ if !AXIsProcessTrusted() {
     // Only the authenticated workspace title bar renders this control.
     _ = awaitElement("Toggle left sidebar", kAXButtonRole, prefix: true)
     selectDeveloperToolsMenu()
-    // The shared form exposes the tool choices as checkboxes in WebKit.
-    // The status page puts its shortcuts inside collapsed disclosures.
-    press(awaitControl("Review setup") { enabledButton("Review setup") }, "Review setup")
+    // Direct-edit mode exposes tool choices directly as checkboxes in WebKit.
     func selectChoice(_ label: String, checked: Bool) {
         func checkbox() -> AXUIElement? {
             findMatching(root) {
@@ -319,14 +317,18 @@ if !AXIsProcessTrusted() {
     for choice in choices {
         selectChoice(choice.label, checked: choice.selected)
     }
-    press(awaitControl("Review changes") { enabledButton("Review changes") }, "Review changes")
+    press(awaitControl("Review & Apply…") { enabledButton("Review & Apply…") }, "Review & Apply…")
     _ = awaitElement(skill)
     guard !FileManager.default.fileExists(atPath: skill) else { fail("Preview already created the reviewed file.") }
-    press(awaitControl("Apply selected") { enabledButton("Apply selected") }, "Apply selected")
-    _ = awaitElement("Results by destination")
+    press(awaitControl("Apply changes") { enabledButton("Apply changes") }, "Apply changes")
+    _ = awaitElement("Setup results")
     _ = awaitElement(skill)
     guard let content = try? String(contentsOfFile: skill, encoding: .utf8), content.contains("name: leapmux-review") else {
         fail("The packaged WebView did not install the reviewed skill.")
+    }
+    press(awaitControl("Done") { enabledButton("Done") }, "Done")
+    _ = awaitControl("closed Setup results") {
+        find(root, label: "Setup results", role: nil) == nil ? root : nil
     }
     // Preferences keeps the workspace controls outside the modal inaccessible.
     let closePreferences = awaitControl("Close Preferences") {

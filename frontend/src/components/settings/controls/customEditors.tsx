@@ -1,5 +1,7 @@
 import type { Component } from 'solid-js'
 import type { CustomEditorComponent, CustomEditorId } from '../types'
+import ArrowRight from 'lucide-solid/icons/arrow-right'
+import { Icon } from '~/components/common/Icon'
 import { openPreferences } from '~/components/shell/UserMenuState'
 import { AccountConnectedApps } from '../account/AccountConnectedApps'
 import { AccountEmail } from '../account/AccountEmail'
@@ -107,7 +109,13 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   /** Highlighted code. Separate from the terminal: different surface, different habits. */
   syntaxTheme: SyntaxThemeControl,
   /** Curated LeapMux Agent Skills installed and auto-synced on connected Workers. */
-  agentSkills: () => <button type="button" class="outline" onClick={() => openPreferences('developer-tools')}>Open Developer tools</button>,
+  agentSkills: () => (
+    <button type="button" class="outline" onClick={() => openPreferences('developer-tools')}>
+      Open Developer tools
+      {' '}
+      <Icon icon={ArrowRight} size="xs" aria-hidden="true" />
+    </button>
+  ),
   developerTools: DeveloperToolsControl,
   /** Opt-in local Worker toggle and status row for Desktop Distributed mode. */
   desktopLocalWorker: LocalWorkerSettingRow,

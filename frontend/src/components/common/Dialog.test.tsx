@@ -593,4 +593,90 @@ describe('dialog', () => {
     expect(onClose).not.toHaveBeenCalled()
     expect(dialog.hasAttribute('data-closing')).toBe(false)
   })
+
+  it('leaves the header heading without tabindex by default and supports opting in via headingRef and headingTabIndex', () => {
+    const defaultRender = render(() => (
+      <Dialog title="Default title" onClose={vi.fn()}>
+        <p>Content</p>
+      </Dialog>
+    ))
+    const defaultHeading = defaultRender.getByRole('heading', { level: 2, name: 'Default title' })
+    expect(defaultHeading.hasAttribute('tabindex')).toBe(false)
+    defaultRender.unmount()
+
+    let captured: HTMLHeadingElement | undefined
+    const optedIn = render(() => (
+      <Dialog
+        title="Focusable title"
+        headingTabIndex={-1}
+        headingRef={(el) => { captured = el }}
+        onClose={vi.fn()}
+      >
+        <p>Content</p>
+      </Dialog>
+    ))
+    const focusableHeading = optedIn.getByRole('heading', { level: 2, name: 'Focusable title' })
+    expect(captured).toBe(focusableHeading)
+    expect(focusableHeading.getAttribute('tabindex')).toBe('-1')
+    captured!.focus()
+    expect(document.activeElement).toBe(focusableHeading)
+  })
+
+  it('does not throw when a dynamic headingRef prop evaluates to undefined', () => {
+    const [attach] = createSignal(false)
+    const refCb = vi.fn()
+    expect(() => render(() => (
+      <Dialog
+        title="Dynamic ref"
+        headingRef={attach()
+          ? refCb
+          : undefined}
+        onClose={vi.fn()}
+      >
+        <p>Content</p>
+      </Dialog>
+    ))).not.toThrow()
+    expect(refCb).not.toHaveBeenCalled()
+  })
+
+  it('focuses the element returned by initialFocus on mount and falls back to the body container when it returns null or undefined', () => {
+    let targetBtn: HTMLButtonElement | undefined
+    const explicit = render(() => (
+      <Dialog
+        title="Explicit focus"
+        initialFocus={() => targetBtn}
+        onClose={vi.fn()}
+      >
+        <button type="button">First</button>
+        <button ref={(el) => { targetBtn = el }} type="button">Safe</button>
+      </Dialog>
+    ))
+    expect(document.activeElement).toBe(targetBtn)
+    explicit.unmount()
+
+    const fallback = render(() => (
+      <Dialog
+        title="Fallback focus"
+        initialFocus={() => undefined}
+        onClose={vi.fn()}
+      >
+        <button type="button">First</button>
+      </Dialog>
+    ))
+    const body = fallback.container.querySelector('dialog > div[tabindex="-1"]')!
+    expect(document.activeElement).toBe(body)
+    fallback.unmount()
+
+    const nullFallback = render(() => (
+      <Dialog
+        title="Null fallback focus"
+        initialFocus={() => null}
+        onClose={vi.fn()}
+      >
+        <button type="button">First</button>
+      </Dialog>
+    ))
+    const nullBody = nullFallback.container.querySelector('dialog > div[tabindex="-1"]')!
+    expect(document.activeElement).toBe(nullBody)
+  })
 })
