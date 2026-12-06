@@ -2097,10 +2097,19 @@ describe('generate', () => {
 
     const go = emitGoArtifacts(contract)
     const ts = emitTsArtifacts(contract)
-    expect(go).toContain('const MaxArtifactSourceBytes = 4194304')
-    expect(ts).toContain('export const MAX_ARTIFACT_SOURCE_BYTES = 4194304 as const')
-    expect(go.match(/^const /gm)).toHaveLength(14)
-    expect(ts.match(/^export const /gm)).toHaveLength(14)
+    const limits = Object.entries(contract).filter(([key]) => key !== '_readme').sort()
+    const goLimits = Array.from(go.matchAll(/^const ([A-Z]\w+) = (\d+)$/gm), ([, name, value]) => [
+      name[0].toLowerCase() + name.slice(1),
+      Number(value),
+    ])
+    const tsLimits = Array.from(ts.matchAll(/^export const ([A-Z][A-Z0-9_]+) = (\d+) as const$/gm), ([, name, value]) => [
+      name.toLowerCase().replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
+      Number(value),
+    ])
+    expect(go.match(/^const /gm)).toHaveLength(limits.length)
+    expect(ts.match(/^export const /gm)).toHaveLength(limits.length)
+    expect(goLimits.sort()).toEqual(limits)
+    expect(tsLimits.sort()).toEqual(limits)
   })
 
   it('preserves the canonical supplement type of each provider', () => {
