@@ -21,8 +21,7 @@ func (svc *Service) revokeArtifactViewerLocked(ctx context.Context, owner userid
 	if err != nil {
 		return err
 	}
-	svc.applyTabCloseEffects(ctx, key, retirement)
-	return nil
+	return svc.applyTabCloseEffects(ctx, key, retirement)
 }
 
 type artifactViewerProofCheck func(context.Context, []string, func(*leapmuxv1.CheckArtifactViewerRevocationsResponse) error) error

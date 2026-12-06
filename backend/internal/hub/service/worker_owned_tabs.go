@@ -51,6 +51,7 @@ func (s *WorkerConnectorService) ListOwnedTabsForWorker(
 		OwnerUserId: registeredBy.String(),
 	}, nil
 }
+
 // CheckArtifactViewerRevocations returns only positive proofs for the exact
 // Worker and owner identified by the bearer.
 func (s *WorkerConnectorService) CheckArtifactViewerRevocations(

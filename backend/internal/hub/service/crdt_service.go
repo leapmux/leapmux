@@ -147,6 +147,7 @@ func (s *CRDTService) tabWorkerRetired(ctx context.Context, workerID string) (bo
 	}
 	return false, err
 }
+
 // GetMaterialized returns a one-shot snapshot of the per-user CRDT
 // projection. This is the unary equivalent of the `/ws/userevents`
 // initial UserMaterialized event -- useful for CLI callers that submit one

@@ -783,6 +783,11 @@ func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
 		state.tab(tabID, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
 	}
 	hub.materialized = state.st
+	var submitted []*leapmuxv1.OpBatch
+	hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+		submitted = append(submitted, batch)
+		return &leapmuxv1.BatchResult{}, nil
+	}
 	harness := startHubChannelHarness(t, hub, &childCloseWorker{})
 	data := runControl(t, "tab", "close", "viewer-first", "viewer-second", "--hub", harness.url).Data(t)
 	closed, ok := data["closed"].([]any)
@@ -798,7 +803,15 @@ func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
 	submits := slices.DeleteFunc(hub.called(), func(procedure string) bool {
 		return procedure != leapmuxv1connect.UserCRDTSubmitOpsProcedure
 	})
-	require.Len(t, submits, 2)
+	require.Len(t, submits, 1)
+	require.Len(t, submitted, 1)
+	var tombstoned []string
+	for _, op := range submitted[0].GetOps() {
+		if id := op.GetTombstoneTab().GetTab().GetTabId(); id != "" {
+			tombstoned = append(tombstoned, id)
+		}
+	}
+	assert.ElementsMatch(t, []string{first, second}, tombstoned)
 	require.Zero(t, harness.channelOpens())
 }
 

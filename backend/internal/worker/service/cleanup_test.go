@@ -681,12 +681,12 @@ func TestCleanupRetainsRetiringProcessCheckoutReferences(t *testing.T) {
 				require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))
 				return &response
 			}
-			runCleanup(ctx, svc.Queries, svc.InputQueue)
+			runCleanup(ctx, svc.DB, svc.InputQueue, time.Now())
 			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, remove().GetReviewedOutcome())
 			require.DirExists(t, checkout.WorkingDir)
 
 			finish()
-			runCleanup(ctx, svc.Queries, svc.InputQueue)
+			runCleanup(ctx, svc.DB, svc.InputQueue, time.Now())
 			if test.kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
 				_, err = svc.Queries.GetAgentByID(ctx, test.id)
 			} else {

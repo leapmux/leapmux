@@ -277,7 +277,7 @@ func (m *Manager) RetireNativeAgentTabs(ctx context.Context, workerID string, ro
 				ops = append(ops, makeTabTombstone(tab))
 			}
 		}
-		operationErr = m.commitInventoryRepair(ctx, ops)
+		operationErr = m.commitInventoryRepair(ctx, ops, false)
 	})
 	if err != nil {
 		return err

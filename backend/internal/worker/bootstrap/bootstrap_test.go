@@ -1473,7 +1473,7 @@ func TestWire_InventoryContinuesAfterFencedCreationWhileLocalTeardownWaits(t *te
 				_ = stream.ReadUntilClosed(ctx)
 			})
 			client := newTestHubClient(t, url)
-			wiring, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) {
+			wiring, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
 				p.Client = client
 			})
 			svc := wiring.Service
@@ -1687,7 +1687,7 @@ func TestStartBackgroundLoops_ResumesHostedQueueWhileUnrelatedTabTeardownWaits(t
 	require.NoError(t, err)
 	keys, err := noiseutil.GenerateCompositeKeypair()
 	require.NoError(t, err)
-	channels := channel.NewManager(worker, keys, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, client.Send, nil, 0, 0)
+	channels := channel.NewManager(worker, keys, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, client.Send, nil, 0, 0)
 	t.Cleanup(channels.CloseAll)
 	svc := service.New(service.Config{
 		DB: sqlDB, WorkerID: worker, SeedRegisteredBy: owner, DataDir: t.TempDir(),

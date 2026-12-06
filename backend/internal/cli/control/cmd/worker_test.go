@@ -908,5 +908,6 @@ func TestGuardBulkCloseSkipsOfflineArtifactViewer(t *testing.T) {
 	state := newStateBuilder().tabOnWorker(id, "tile", fullTestID("offline-worker"), leapmuxv1.TabType_TAB_TYPE_ARTIFACT).st
 	cc := &crdtCall{ctx: t.Context(), c: client, bs: &CRDTBootstrap{State: state}}
 	refs := []crdt.TabRef{{TabID: id, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT}}
-	require.NoError(t, guardBulkCloseTabs(nil, cc, refs, false))
+	_, err = guardBulkCloseTabs(nil, cc, refs, false, true)
+	require.NoError(t, err)
 }
