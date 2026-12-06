@@ -68,6 +68,7 @@ const mockGetMaterialized = vi.fn(() => Promise.resolve({
 vi.mock('~/api/clients', () => ({
   userCRDTClient: {
     getMaterialized: () => mockGetMaterialized(),
+    closeArtifactViewer: vi.fn(),
   },
   workerClient: {
     getWorker: (...args: unknown[]) => mockGetWorker(...args),

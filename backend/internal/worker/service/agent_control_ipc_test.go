@@ -605,7 +605,7 @@ func TestRemintControlIPCAcceptsAnAbsentDelegationRelease(t *testing.T) {
 	ipc := agentIPCWithoutDelegation{agentIPCRecorder: &agentIPCRecorder{}}
 	svc, _, _ := setupTestService(t, withRemoteIPC(&ipc))
 	seedOpenAgent(t, svc, "agent-1", true)
-	_, owned, err := svc.remintControlIPC(tabKindAgent, "agent-1", "restart", svc.RegisteredBy(), func() ([]string, func(), error) {
+	_, owned, err := svc.remintControlIPC(tabKindAgent, "agent-1", "restart", svc.RegisteredBy(), "test-launch", func() ([]string, func(), error) {
 		return svc.ControlIPC.AgentSpawning(AgentSpawnInfo{
 			UserID: svc.RegisteredBy(), WorkerID: svc.WorkerID, TabID: "agent-1",
 		})

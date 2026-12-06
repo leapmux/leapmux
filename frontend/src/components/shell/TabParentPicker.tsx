@@ -27,6 +27,7 @@ const tabTypes = {
   [TabType.TERMINAL]: 'Terminal',
   [TabType.FILE]: 'File',
   [TabType.IMAGE]: 'Image',
+  [TabType.ARTIFACT]: 'Artifact',
 }
 
 function tabName(tab: Tab): string {

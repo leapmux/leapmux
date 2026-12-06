@@ -454,8 +454,7 @@ func (svc *Service) rejectTabCreation(ctx context.Context, row db.TabCreation, m
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	svc.applyTabCloseEffects(ctx, key, retirement)
-	return changed, nil
+	return changed, svc.applyTabCloseEffects(ctx, key, retirement)
 }
 
 const tabCreationRetryTimerTag = "tab-creation-retry"

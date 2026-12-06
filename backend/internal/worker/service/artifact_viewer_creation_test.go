@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -62,7 +63,7 @@ func TestArtifactViewerCreationRecoversAfterDisconnectAndWorkerRestart(t *testin
 			attempted := make(chan string, 2)
 			cfg.PublishTab = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 				if published && publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-					result, err := hub.manager.PublishTab(ctx, hub.workerID, publication)
+					result, err := hub.manager.PublishTab(ctx, hub.workerID, publication, nil)
 					if err != nil || result.GetPublished() == nil {
 						return result, err
 					}
@@ -320,16 +321,18 @@ func TestArtifactViewerCancellationRecoversAfterWorkerRestart(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	cfg.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication) error {
-		close(canceling)
-		<-ctx.Done()
-		return ctx.Err()
+	var cancelOnce sync.Once
+	cfg.CancelTabPublication = func(ctx context.Context, publication *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		outcome, err := hub.manager.CancelTabPublication(ctx, hub.workerID, publication, mode)
+		cancelOnce.Do(func() { close(canceling) })
+		return outcome, err
 	}
 	svc, dispatcher := newRecoveryService(t, cfg)
 	owner := artifactTestCaller(t, svc)
 	address := publishViewerFixture(t, svc)
 	const id = "cancel-viewer"
 	ctx := creationOutcomeContext(t)
+	releaseCleanup := holdPayloadDeletionForCancellation(t, ctx, svc)
 	const register = leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure
 	const closeTab = leapmuxv1connect.WorkerTabServiceCloseTabProcedure
 	request := artifactViewerCreation(hub.intent(id), address)
@@ -407,13 +410,15 @@ func TestArtifactViewerCancellationRecoversAfterWorkerRestart(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("close did not persist cancellation")
 	}
+	key := db.GetTabCreationParams{UserID: owner.UserID.String(), WorkerID: svc.WorkerID, TabID: id}
+	awaitAdmittedCreationCancellation(t, ctx, svc, key)
 	svc.Shutdown()
 	<-registered
 	<-closeResult
+	releaseCleanup()
 	require.NoError(t, database.Close())
 
 	fresh, freshDispatcher := newRecoveryService(t, hub.config(openRecoveryDatabase(t, path), directory))
-	key := db.GetTabCreationParams{UserID: owner.UserID.String(), WorkerID: svc.WorkerID, TabID: id}
 	row, err := fresh.Queries.GetTabCreation(ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, creationCancelRequested, row.State)
