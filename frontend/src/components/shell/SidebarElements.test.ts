@@ -206,6 +206,10 @@ function trackedOpts() {
     onDirectoryRevealHandled: noop,
     onExpandSectionRef: noop,
     onActivateLocalLink: noop,
+    get showArtifacts() {
+      reads.push('showArtifacts')
+      return false
+    },
     get artifactWorkers() {
       reads.push('artifactWorkers')
       return []

@@ -355,6 +355,7 @@ export function buildSectionDef(
       title: section.name,
       railIcon: getSectionIcon(section),
       railTitle: section.name,
+      visible: ctx.showArtifacts,
       defaultOpen: true,
       collapsible: true,
       draggable: true,

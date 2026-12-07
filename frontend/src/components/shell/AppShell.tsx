@@ -26,7 +26,7 @@ import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, 
 import { isTauriApp, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
-import { createOpenArtifactTabsIndex, createWorkspaceArtifactWorkers } from '~/components/artifacts/artifactCatalog'
+import { createOpenArtifactTabsIndex, createWorkspaceArtifactsPresence, createWorkspaceArtifactWorkers } from '~/components/artifacts/artifactCatalog'
 import { artifactLinkAddress, clearArtifactContinuation, isArtifactLinkHash, parseArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
@@ -1931,6 +1931,12 @@ export const AppShell: Component = () => {
     },
   )
 
+  const showArtifacts = createWorkspaceArtifactsPresence({
+    workspaceId: workspace.activeWorkspaceId,
+    workers: activeWorkspaceArtifactWorkers,
+    openArtifacts: activeWorkspaceOpenArtifacts,
+  })
+
   const tileRenderer = createTileRenderer({
     agentComposerActionStates,
     mruEditorDeps,
@@ -2253,6 +2259,7 @@ export const AppShell: Component = () => {
     onDirectoryRevealHandled: handleDirectoryRevealHandled,
     onExpandSectionRef: registerExpandSection,
     onActivateLocalLink: handleActivateLocalLink,
+    get showArtifacts() { return showArtifacts() },
     get artifactWorkers() { return activeWorkspaceArtifactWorkers() },
     get openArtifacts() { return activeWorkspaceOpenArtifacts() },
     get activeArtifactTarget() { return activeArtifactTarget() },

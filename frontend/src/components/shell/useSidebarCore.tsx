@@ -189,6 +189,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get activeTabReady() { return props.activeTabReady },
     filesSectionHandle,
     setFilesSectionHandle,
+    get showArtifacts() { return props.showArtifacts },
     get artifactWorkers() { return props.artifactWorkers },
     get openArtifacts() { return props.openArtifacts },
     get activeArtifactTarget() { return props.activeArtifactTarget },

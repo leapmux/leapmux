@@ -190,11 +190,10 @@ func createUserInTx(ctx context.Context, st store.Store, opt createUserTxParams)
 // returns the created user row.
 //
 // The write itself lives in createUserInTx, the one transaction shared by
-// every account-creation flavor: a user can never exist without the
-// sections. That is what lets ListSections stay a pure read: seeding them
-// there instead was a read-modify-write that nothing serialized, so two
-// concurrent reads for one user each saw an empty list and each wrote a full
-// set, and the sidebar rendered two of every section.
+// every account-creation flavor, so every new user starts with the complete
+// default sidebar immediately. ListSections only backfills defaults that are
+// missing for pre-existing users (idempotently under
+// idx_workspace_sections_user_default_type), staying a pure read once present.
 func CreateUser(ctx context.Context, st store.Store, p CreateUserParams) (*store.User, error) {
 	// The admin pending-email promotion and the competing-pending-email
 	// clear both live in createUserInTx, so every sign-up flavor gets them.

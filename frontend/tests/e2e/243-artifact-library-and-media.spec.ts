@@ -163,6 +163,11 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
 
 test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, and Undo restore', async ({ page, authenticatedWorkspace, modelScript }) => {
   void authenticatedWorkspace
+
+  // Artifacts sidebar section stays hidden until this workspace has an artifact.
+  const artifactsHeader = page.getByTestId('section-header-artifacts')
+  await expect(artifactsHeader).toHaveCount(0)
+
   const step = await modelScript.queue(
     {
       toolCalls: [
@@ -177,8 +182,7 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, and Undo re
   await modelScript.waitForSteps(step + 2)
   await waitForAgentIdle(page)
 
-  // Built-in Artifacts section appears in the Right Sidebar.
-  const artifactsHeader = page.getByTestId('section-header-artifacts')
+  // Built-in Artifacts section appears in the Right Sidebar once artifacts exist.
   await expect(artifactsHeader).toBeVisible()
   const sidebarSection = page.getByTestId('artifacts-sidebar-section')
   await expect(sidebarSection).toBeVisible()

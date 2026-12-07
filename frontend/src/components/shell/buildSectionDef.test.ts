@@ -76,6 +76,7 @@ function context(over: Partial<SectionDefContext> = {}): SectionDefContext {
     activeBackgroundTasksFailed: false,
     showNeedsAttention: false,
     attentionItems: [],
+    showArtifacts: true,
   }
   return Object.defineProperties(base, Object.getOwnPropertyDescriptors(over)) as unknown as SectionDefContext
 }
@@ -422,6 +423,7 @@ describe('artifacts section', () => {
 
     const definition = buildSectionDef(sectionOf(SectionType.ARTIFACTS, 'Artifacts'), ctx)
     expect(definition.testId).toBe('section-header-artifacts')
+    expect(definition.visible).toBe(true)
     expect(definition.defaultOpen).toBe(true)
 
     const rail = render(() => definition.railBadge?.())
@@ -462,5 +464,19 @@ describe('artifacts section', () => {
     const { getByTestId } = render(() => definition.headerActions?.())
     expect(getByTestId('sidebar-artifacts-expand')).toBeDisabled()
     expect(getByTestId('sidebar-artifacts-refresh')).toBeDisabled()
+  })
+
+  it('gates visibility through ctx.showArtifacts', () => {
+    const hidden = buildSectionDef(
+      sectionOf(SectionType.ARTIFACTS, 'Artifacts'),
+      context({ showArtifacts: false }),
+    )
+    expect(hidden.visible).toBe(false)
+
+    const shown = buildSectionDef(
+      sectionOf(SectionType.ARTIFACTS, 'Artifacts'),
+      context({ showArtifacts: true }),
+    )
+    expect(shown.visible).toBe(true)
   })
 })

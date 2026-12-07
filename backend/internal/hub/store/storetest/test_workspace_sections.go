@@ -405,8 +405,8 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 		}
 
 		require.NoError(t, create("wsec-dupe-1", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS))
-		require.Error(t, create("wsec-dupe-2", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS),
-			"a second section of the same default type must be rejected")
+		require.ErrorIs(t, create("wsec-dupe-2", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS), store.ErrConflict,
+			"a second section of the same default type must be rejected as ErrConflict")
 
 		// A DIFFERENT default type is fine, and so is a second user's.
 		require.NoError(t, create("wsec-dupe-3", leapmuxv1.SectionType_SECTION_TYPE_FILES))

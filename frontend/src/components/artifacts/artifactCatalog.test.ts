@@ -1,6 +1,6 @@
 import type { ArtifactTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { createRoot, createSignal } from 'solid-js'
+import { batch, createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
@@ -21,13 +21,14 @@ import {
   compareIsoTimestamps,
   createArtifactCatalogController,
   createOpenArtifactTabsIndex,
+  createWorkspaceArtifactsPresence,
   createWorkspaceArtifactWorkers,
   fetchArtifactCatalogPage,
   hideCatalogArtifacts,
   openArtifactBadgeLabel,
   unhideCatalogArtifacts,
 } from './artifactCatalog'
-import { onArtifactHistoryChange } from './artifactHistory'
+import { invalidateArtifactHistory, onArtifactHistoryChange } from './artifactHistory'
 
 function makeSummary(id: string, title: string, createdAt = '2026-01-01T00:00:00Z') {
   return create(ArtifactSummarySchema, {
@@ -457,5 +458,277 @@ describe('artifactCatalog', () => {
       expect(index()).toBe(firstMap)
     })
     dispose()
+  })
+})
+
+describe('createWorkspaceArtifactsPresence', () => {
+  it('skips probing when no workspace or scope exists, and flips reactively on artifact history changes', async () => {
+    const a1 = makeSummary('a1', 'Plan', '2026-01-02T00:00:00Z')
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, { artifacts: [] }))
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [a1],
+      }))
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, { artifacts: [] }))
+
+    const [workspaceId, setWorkspaceId] = createSignal<string | null>('ws-1')
+    const [workers, setWorkers] = createSignal<readonly {
+      workerId: string
+      agentIds?: readonly string[]
+      workingDirs?: readonly string[]
+      openArtifactIds?: readonly string[]
+    }[]>([
+      // Empty scope (e.g. fallback worker before any tab opens) must not probe.
+      {
+        workerId: 'w-1',
+        agentIds: [],
+        workingDirs: [],
+        openArtifactIds: [],
+      },
+    ])
+    const [openArtifacts] = createSignal(new Map())
+
+    let dispose!: () => void
+    let visible!: () => boolean
+    createRoot((d) => {
+      dispose = d
+      visible = createWorkspaceArtifactsPresence({ workspaceId, workers, openArtifacts })
+    })
+
+    try {
+      await Promise.resolve()
+      expect(visible()).toBe(false)
+      expect(listSpy).not.toHaveBeenCalled()
+
+      // Adding a scoped target probes with limit: 1 and SCOPED.
+      setWorkers([
+        {
+          workerId: 'w-1',
+          agentIds: ['ag-1'],
+          workingDirs: ['/repo'],
+        },
+      ])
+      await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(1))
+      expect(listSpy).toHaveBeenLastCalledWith(
+        'w-1',
+        expect.objectContaining({
+          scope: ArtifactListScope.SCOPED,
+          agentIds: ['ag-1'],
+          workingDirs: ['/repo'],
+          includeHidden: false,
+          limit: 1,
+        }),
+        expect.any(Object),
+      )
+      expect(visible()).toBe(false)
+
+      // Live artifact publish invalidates history -> re-probes -> flips visible.
+      invalidateArtifactHistory('w-1', 'a1')
+      await vi.waitFor(() => expect(visible()).toBe(true))
+      expect(listSpy).toHaveBeenCalledTimes(2)
+
+      // Hiding the last artifact invalidates history -> re-probes -> hides again.
+      invalidateArtifactHistory('w-1', 'a1')
+      await vi.waitFor(() => expect(visible()).toBe(false))
+      expect(listSpy).toHaveBeenCalledTimes(3)
+
+      // Clearing workspaceId aborts/resets without probing.
+      setWorkspaceId(null)
+      await Promise.resolve()
+      expect(visible()).toBe(false)
+      expect(listSpy).toHaveBeenCalledTimes(3)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('stays visible on intra-workspace target updates, resets immediately on workspace switch, and honors open artifact tabs', async () => {
+    setStorageAccountForTests('acct-a')
+    const a1 = makeSummary('a1', 'Report', '2026-01-02T00:00:00Z')
+    let resolveSecond!: (v: ReturnType<typeof create<typeof ListArtifactsResponseSchema>>) => void
+    let resolveWs2!: (v: ReturnType<typeof create<typeof ListArtifactsResponseSchema>>) => void
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [a1],
+      }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve }))
+      .mockRejectedValueOnce(new Error('transient worker glitch'))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveWs2 = resolve }))
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [a1],
+      }))
+
+    const [workspaceId, setWorkspaceId] = createSignal<string | null>('ws-1')
+    const [workers, setWorkers] = createSignal<readonly {
+      workerId: string
+      agentIds?: readonly string[]
+      workingDirs?: readonly string[]
+    }[]>([
+      {
+        workerId: 'w-1',
+        agentIds: ['ag-1'],
+        workingDirs: ['/repo'],
+      },
+    ])
+    const [openArtifacts, setOpenArtifacts] = createSignal<ReadonlyMap<string, any>>(new Map())
+
+    let dispose!: () => void
+    let visible!: () => boolean
+    createRoot((d) => {
+      dispose = d
+      visible = createWorkspaceArtifactsPresence({ workspaceId, workers, openArtifacts })
+    })
+
+    try {
+      await vi.waitFor(() => expect(visible()).toBe(true))
+
+      // Opening another tab in the SAME workspace updates targets without flickering false.
+      setWorkers([
+        {
+          workerId: 'w-1',
+          agentIds: ['ag-1', 'ag-2'],
+          workingDirs: ['/repo'],
+        },
+      ])
+      await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2))
+      expect(visible()).toBe(true)
+
+      resolveSecond(create(ListArtifactsResponseSchema, {
+        artifacts: [a1],
+      }))
+      await Promise.resolve()
+      expect(visible()).toBe(true)
+
+      // Transient refresh error on the same workspace does not yank the section away.
+      invalidateArtifactHistory('w-1')
+      await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(3))
+      await Promise.resolve()
+      expect(visible()).toBe(true)
+
+      // Switching to a DIFFERENT workspace resets visibility immediately before probe resolves.
+      batch(() => {
+        setWorkspaceId('ws-2')
+        setWorkers([
+          {
+            workerId: 'w-1',
+            agentIds: ['ag-9'],
+            workingDirs: ['/other'],
+          },
+        ])
+      })
+      await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(4))
+      expect(visible()).toBe(false)
+
+      resolveWs2(create(ListArtifactsResponseSchema, { artifacts: [] }))
+      await Promise.resolve()
+      expect(visible()).toBe(false)
+
+      // An open artifact viewer tab forces visibility immediately even with 0 catalog hits.
+      setOpenArtifacts(new Map([
+        [
+          artifactEntryKey('w-1', 'a-hidden'),
+          {
+            tabs: [],
+            tabForRevision: () => undefined,
+          },
+        ],
+      ]))
+      expect(visible()).toBe(true)
+
+      // Closing the open tab returns to false.
+      setOpenArtifacts(new Map())
+      expect(visible()).toBe(false)
+
+      // Account switch clears previously confirmed scoped presence immediately.
+      invalidateArtifactHistory('w-1')
+      await vi.waitFor(() => expect(visible()).toBe(true))
+      setStorageAccountForTests('acct-b')
+      expect(visible()).toBe(false)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('fans out across multiple workers with partial failures and ignores stale probe responses after workspace switch', async () => {
+    const a1 = makeSummary('a1', 'Remote Plan', '2026-01-02T00:00:00Z')
+    let resolveStale!: (v: ReturnType<typeof create<typeof ListArtifactsResponseSchema>>) => void
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
+      // Multi-worker fan-out in ws-1: w-1 fails, w-2 returns an artifact -> visible.
+      .mockRejectedValueOnce(new Error('w1 offline'))
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [a1],
+      }))
+      // Switch to ws-2: slow probe that will be superseded before it resolves.
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveStale = resolve
+      }))
+      // Switch to ws-3: empty workspace.
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, { artifacts: [] }))
+
+    const [workspaceId, setWorkspaceId] = createSignal<string | null>('ws-1')
+    const [workers, setWorkers] = createSignal<readonly {
+      workerId: string
+      agentIds?: readonly string[]
+      workingDirs?: readonly string[]
+    }[]>([
+      {
+        workerId: 'w-1',
+        agentIds: ['ag-1'],
+      },
+      {
+        workerId: 'w-2',
+        workingDirs: ['/srv/repo'],
+      },
+    ])
+    const [openArtifacts] = createSignal(new Map())
+
+    let dispose!: () => void
+    let visible!: () => boolean
+    createRoot((d) => {
+      dispose = d
+      visible = createWorkspaceArtifactsPresence({ workspaceId, workers, openArtifacts })
+    })
+
+    try {
+      await vi.waitFor(() => expect(visible()).toBe(true))
+      expect(listSpy).toHaveBeenCalledTimes(2)
+
+      // Switch to ws-2 (probe hangs), then immediately switch to ws-3 (empty).
+      batch(() => {
+        setWorkspaceId('ws-2')
+        setWorkers([
+          {
+            workerId: 'w-1',
+            agentIds: ['ag-2'],
+          },
+        ])
+      })
+      await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(3))
+      expect(visible()).toBe(false)
+
+      batch(() => {
+        setWorkspaceId('ws-3')
+        setWorkers([
+          {
+            workerId: 'w-1',
+            agentIds: ['ag-3'],
+          },
+        ])
+      })
+      await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(4))
+
+      // Late resolution from the aborted ws-2 probe must NOT flip ws-3 visible.
+      resolveStale(create(ListArtifactsResponseSchema, {
+        artifacts: [a1],
+      }))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(visible()).toBe(false)
+    }
+    finally {
+      dispose()
+    }
   })
 })

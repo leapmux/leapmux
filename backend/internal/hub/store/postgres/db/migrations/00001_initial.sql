@@ -238,10 +238,9 @@ CREATE INDEX idx_workspace_sections_user_id ON workspace_sections(user_id);
 -- uniqueness applies to every OTHER type only.
 --
 -- Structural, not procedural: CreateUser writes the defaults in the same
--- transaction as the user row and nothing backfills them, so a second signup
--- path that forgot to seed -- or a read path that seeded during the read, which
--- is what this replaced -- used to produce a sidebar with two of every pane,
--- indistinguishable from one another.
+-- transaction as the user row, and ListSections idempotently backfills any
+-- missing defaults for older accounts. This unique index keeps concurrent
+-- backfill calls from producing duplicate panes of the same built-in type.
 CREATE UNIQUE INDEX idx_workspace_sections_user_default_type
     ON workspace_sections(user_id, section_type) WHERE section_type <> 1;
 

@@ -1,16 +1,17 @@
 // Package sections owns the default sidebar sections every user starts with.
 //
-// It sits below the service layer on purpose. The sections are written in the
-// SAME transaction as the user row and nothing backfills them afterwards
-// (ListSections is a pure read), so every path that creates a user MUST seed
-// them or that user gets an empty sidebar forever. Keeping the definition and
-// the write here lets the production path and the test fixtures share one
-// implementation -- the fixtures live in a package the service layer imports,
-// so they cannot call back into it.
+// It sits below the service layer on purpose. CreateUser writes the defaults
+// in the same transaction as the user row via InitDefaults, and ListSections
+// calls EnsureDefaults to backfill any built-in section added after a user was
+// created. Keeping the definition and both writers here lets the production
+// path and test fixtures share one implementation -- the fixtures live in a
+// package the service layer imports, so they cannot call back into it.
 package sections
 
 import (
 	"context"
+	"errors"
+	"sort"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
@@ -50,9 +51,9 @@ const Count = len(defaults)
 
 // InitDefaults writes the default sections for one user.
 //
-// Call it inside the transaction that writes the user row, so the set lands
-// exactly once per user and no read path ever has to create it. It takes the
-// store rather than a service, because seeding needs nothing else.
+// Call it inside the transaction that writes the user row, so a brand-new user
+// starts with the full set in one transaction. It takes the store rather than
+// a service, because seeding needs nothing else.
 func InitDefaults(ctx context.Context, st store.Store, userID userid.UserID) error {
 	// Each sidebar is ranked independently, starting at First() and chaining
 	// After() down the list -- the same left/right split the literals encoded by
@@ -78,4 +79,143 @@ func InitDefaults(ctx context.Context, st store.Store, userID userid.UserID) err
 		}
 	}
 	return nil
+}
+
+// EnsureDefaults inserts any built-in default sections missing from existing
+// for userID, returning true when at least one default section was missing
+// (whether this call inserted it or raced with a concurrent caller that did).
+//
+// Call it outside a transaction: each Create is independent so a concurrent
+// duplicate hits idx_workspace_sections_user_default_type, returns
+// store.ErrConflict, and is ignored without aborting a Postgres transaction.
+// When every default section already exists in existing, EnsureDefaults writes
+// nothing and returns (false, nil).
+func EnsureDefaults(
+	ctx context.Context,
+	st store.Store,
+	userID userid.UserID,
+	existing []store.WorkspaceSection,
+) (bool, error) {
+	present := make(map[leapmuxv1.SectionType]store.WorkspaceSection, len(existing))
+	for _, sec := range existing {
+		if sec.SectionType != leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM {
+			present[sec.SectionType] = sec
+		}
+	}
+
+	missingAny := false
+	for _, def := range defaults {
+		if _, ok := present[def.sectionType]; !ok {
+			missingAny = true
+			break
+		}
+	}
+	if !missingAny {
+		return false, nil
+	}
+
+	positionsBySidebar := make(map[leapmuxv1.Sidebar][]string, 2)
+	for _, sec := range existing {
+		positionsBySidebar[sec.Sidebar] = append(positionsBySidebar[sec.Sidebar], sec.Position)
+	}
+	for sb := range positionsBySidebar {
+		sort.Strings(positionsBySidebar[sb])
+	}
+
+	for i, def := range defaults {
+		if _, ok := present[def.sectionType]; ok {
+			continue
+		}
+
+		position := backfillPosition(def.sidebar, i, present, positionsBySidebar[def.sidebar])
+		if err := st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
+			ID:          id.Generate(),
+			UserID:      userID,
+			Name:        def.name,
+			Position:    position,
+			SectionType: def.sectionType,
+			Sidebar:     def.sidebar,
+		}); err != nil && !errors.Is(err, store.ErrConflict) {
+			return false, err
+		}
+
+		present[def.sectionType] = store.WorkspaceSection{
+			SectionType: def.sectionType,
+			Sidebar:     def.sidebar,
+			Position:    position,
+		}
+		positionsBySidebar[def.sidebar] = insertSorted(positionsBySidebar[def.sidebar], position)
+	}
+
+	return true, nil
+}
+
+// backfillPosition chooses a non-colliding lexorank on sidebar for defaults[idx].
+// It anchors after the nearest preceding default still on sidebar, or before the
+// nearest following default still on sidebar, or appends to sidebar when neither
+// anchor exists.
+func backfillPosition(
+	sidebar leapmuxv1.Sidebar,
+	idx int,
+	present map[leapmuxv1.SectionType]store.WorkspaceSection,
+	sortedPositions []string,
+) string {
+	var prevPos string
+	for j := idx - 1; j >= 0; j-- {
+		if defaults[j].sidebar != sidebar {
+			continue
+		}
+		if sec, ok := present[defaults[j].sectionType]; ok && sec.Sidebar == sidebar {
+			prevPos = sec.Position
+			break
+		}
+	}
+	if prevPos != "" {
+		// Narrow to the smallest existing position strictly after prevPos so
+		// the new rank never collides with a custom or reordered section.
+		var upper string
+		for _, pos := range sortedPositions {
+			if pos > prevPos {
+				upper = pos
+				break
+			}
+		}
+		return lexorank.Mid(prevPos, upper)
+	}
+
+	var nextPos string
+	for j := idx + 1; j < len(defaults); j++ {
+		if defaults[j].sidebar != sidebar {
+			continue
+		}
+		if sec, ok := present[defaults[j].sectionType]; ok && sec.Sidebar == sidebar {
+			nextPos = sec.Position
+			break
+		}
+	}
+	if nextPos != "" {
+		var lower string
+		for _, pos := range sortedPositions {
+			if pos < nextPos {
+				lower = pos
+			} else {
+				break
+			}
+		}
+		return lexorank.Mid(lower, nextPos)
+	}
+
+	var last string
+	if len(sortedPositions) > 0 {
+		last = sortedPositions[len(sortedPositions)-1]
+	}
+	return lexorank.Mid(last, "")
+}
+
+func insertSorted(sorted []string, pos string) []string {
+	idx := sort.SearchStrings(sorted, pos)
+	sorted = append(sorted, "")
+	copy(sorted[idx+1:], sorted[idx:])
+	sorted[idx] = pos
+	return sorted
 }

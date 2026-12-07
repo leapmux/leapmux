@@ -62,8 +62,10 @@ func CreateTestAdmin(t *testing.T, st store.Store) {
 }
 
 // seedDefaultSections gives each fixture user the same sidebar as a production user.
-// Production account creation writes default sections with the user. ListSections never creates them.
-// Fixtures must create these sections also, or sidebar tests use a state that production never creates.
+// Production account creation writes default sections with the user, and
+// ListSections backfills any missing defaults for older accounts.
+// Fixtures seed these sections up front so tests that read the store directly
+// see the same initial state as CreateUser.
 // This package cannot call service.CreateUser because the service tests import it.
 // Both paths call sections.InitDefaults to prevent an import cycle.
 func seedDefaultSections(t *testing.T, st store.Store, userID string) {

@@ -310,6 +310,139 @@ export function createOpenArtifactTabsIndex(
   })
 }
 
+function hasWorkspaceArtifactScope(target: ArtifactCatalogWorkerTarget): boolean {
+  return Boolean(
+    (target.agentIds && target.agentIds.length > 0)
+    || (target.workingDirs && target.workingDirs.length > 0)
+    || (target.openArtifactIds && target.openArtifactIds.length > 0),
+  )
+}
+
+/**
+ * Tracks whether the active workspace has at least one visible artifact (either
+ * an open artifact viewer tab or a workspace-scoped saved artifact on any of
+ * its online Workers).
+ *
+ * Lives above `CollapsibleSidebar` so the Artifacts sidebar section can gate
+ * its visibility before `<ArtifactsSection>` mounts, while staying reactive to
+ * live Worker artifact events and workspace switches without flickering on
+ * intra-workspace tab changes.
+ */
+export function createWorkspaceArtifactsPresence(options: {
+  workspaceId: Accessor<string | null>
+  workers: Accessor<readonly ArtifactCatalogWorkerTarget[]>
+  openArtifacts: Accessor<ReadonlyMap<string, OpenArtifactTabInfo>>
+}): Accessor<boolean> {
+  const [hasScopedArtifacts, setHasScopedArtifacts] = createSignal(false)
+  const [refreshTick, setRefreshTick] = createSignal(0)
+  const triggerRefresh = () => setRefreshTick(n => n + 1)
+
+  const scopedTargets = createMemo<readonly ArtifactCatalogWorkerTarget[]>(
+    () => options.workers().filter(hasWorkspaceArtifactScope),
+    [],
+    { equals: sameWorkerTargets },
+  )
+
+  const workerIds = createMemo(
+    () => scopedTargets().map(w => w.workerId),
+    [],
+    { equals: shallowEqualArrays },
+  )
+
+  let requestController: AbortController | undefined
+  let generation = 0
+  let lastWorkspaceId: string | null | undefined
+
+  const abortInFlight = () => {
+    requestController?.abort()
+    requestController = undefined
+  }
+
+  const reset = () => {
+    generation++
+    abortInFlight()
+    lastWorkspaceId = undefined
+    setHasScopedArtifacts(false)
+  }
+
+  onCleanup(abortInFlight)
+  onCleanup(onStorageAccountChange(reset))
+
+  createEffect(() => {
+    const ids = workerIds()
+    if (ids.length === 0)
+      return
+    const unsubs = ids.map(workerId => onArtifactHistoryChange(workerId, undefined, triggerRefresh))
+    onCleanup(() => {
+      for (const unsub of unsubs)
+        unsub()
+    })
+  })
+
+  createEffect(() => {
+    const wsId = options.workspaceId()
+    const targets = scopedTargets()
+    void refreshTick()
+
+    const workspaceChanged = wsId !== lastWorkspaceId
+    lastWorkspaceId = wsId
+
+    if (!wsId || targets.length === 0) {
+      generation++
+      abortInFlight()
+      setHasScopedArtifacts(false)
+      return
+    }
+
+    if (workspaceChanged)
+      setHasScopedArtifacts(false)
+
+    abortInFlight()
+    const controller = new AbortController()
+    requestController = controller
+    const token = ++generation
+
+    void Promise.allSettled(
+      targets.map(target =>
+        fetchArtifactCatalogPage(target.workerId, {
+          scope: ArtifactListScope.SCOPED,
+          agentIds: target.agentIds && target.agentIds.length > 0
+            ? target.agentIds
+            : undefined,
+          workingDirs: target.workingDirs && target.workingDirs.length > 0
+            ? target.workingDirs
+            : undefined,
+          artifactIds: target.openArtifactIds && target.openArtifactIds.length > 0
+            ? target.openArtifactIds
+            : undefined,
+          includeHidden: false,
+          limit: 1,
+        }, { signal: controller.signal }),
+      ),
+    ).then((results) => {
+      if (controller.signal.aborted || generation !== token)
+        return
+      if (requestController === controller)
+        requestController = undefined
+      let successes = 0
+      let found = false
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          successes++
+          if (result.value.items.length > 0)
+            found = true
+        }
+      }
+      if (successes > 0)
+        setHasScopedArtifacts(found)
+      else if (workspaceChanged)
+        setHasScopedArtifacts(false)
+    })
+  })
+
+  return createMemo(() => options.openArtifacts().size > 0 || hasScopedArtifacts())
+}
+
 export function openArtifactBadgeLabel(
   info: OpenArtifactTabInfo | undefined,
   latestRevisionId: string | undefined,

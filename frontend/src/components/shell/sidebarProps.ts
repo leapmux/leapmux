@@ -58,6 +58,7 @@ export interface SidebarSharedRequiredProps {
   activeBackgroundTasksFailed: boolean
   showNeedsAttention: boolean
   attentionItems: readonly AttentionItem[]
+  showArtifacts: boolean
   /** Whether the active tab's working dir is on disk and safe to query. */
   activeTabReady: boolean
   workers: Worker[]

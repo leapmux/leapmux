@@ -73,9 +73,7 @@ func setupSectionTest(t *testing.T) *sectionTestEnv {
 	hash, _ := password.Hash("testpass")
 
 	// Route through CreateUser, the production path, because that is what seeds
-	// the default sections. ListSections only reads: a user made with a bare
-	// Users().Create has no sections at all, and every assertion below would be
-	// measuring the wrong thing.
+	// the default sections up front in the same transaction as the user row.
 	user, err := service.CreateUser(context.Background(), st, service.CreateUserParams{
 		Username:              "testuser",
 		PasswordHash:          hash,
@@ -198,29 +196,18 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 		"each sidebar is ranked independently, so both start at the same first rank")
 }
 
-// ListSections must not write. It used to seed the defaults itself with a
-// check-then-insert that no transaction and no uniqueness constraint
-// serialized, so concurrent callers each saw an empty list and each wrote a
-// full set -- and the sidebar rendered two of every section, with the
-// duplicates indistinguishable from one another.
-//
-// The test starts from a user with NO sections, which is the ONLY state the old
-// code's `if len(sections) == 0` seeding branch reacted to. Leaving the
-// CreateUser-seeded rows in place would make every caller take the non-empty
-// path, so the old implementation would pass this test unchanged -- the
-// concurrency would prove nothing. Starting empty makes the assertion "no
-// section appeared" fail against the old code (which writes 6 to 48 rows here)
-// and hold against a pure read.
-func TestSectionService_ListSections_NeverWrites(t *testing.T) {
+// ListSections idempotently backfills any missing built-in default sections for
+// pre-existing users (for example, accounts created before a new built-in
+// section was introduced). Under concurrent calls, the schema's
+// idx_workspace_sections_user_default_type unique index guarantees exactly one
+// row per default section type and zero errors.
+func TestSectionService_ListSections_BackfillsMissingDefaultsConcurrently(t *testing.T) {
 	t.Parallel()
 
 	env := setupSectionTest(t)
 	ctx := context.Background()
 
-	// A SECOND user, created straight through the store, so it has no sections.
-	// A default section cannot be deleted (the query filters section_type = 1,
-	// custom only), so bypassing the seeding is the only way to reach the state
-	// the old code's `if len(sections) == 0` branch reacted to.
+	// Create a bare user straight through the store so it starts with zero sections.
 	hash, err := password.Hash("testpass")
 	require.NoError(t, err)
 	bareID := id.Generate()
@@ -240,31 +227,126 @@ func TestSectionService_ListSections_NeverWrites(t *testing.T) {
 
 	const callers = 8
 	start := make(chan struct{})
-	errs := make(chan error, callers)
+	type callResult struct {
+		resp *leapmuxv1.ListSectionsResponse
+		err  error
+	}
+	results := make(chan callResult, callers)
 	var wg sync.WaitGroup
 	for range callers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			<-start
-			_, callErr := env.client.ListSections(authedReq(ctx,
+			resp, callErr := env.client.ListSections(authedReq(ctx,
 				&leapmuxv1.ListSectionsRequest{}, bareToken))
-			errs <- callErr
+			results <- callResult{resp: resp, err: callErr}
 		}()
 	}
 	close(start)
 	wg.Wait()
-	close(errs)
-	// Every call must SUCCEED. Without this, a run in which all eight failed
-	// would still satisfy the row-count assertion below.
-	for callErr := range errs {
-		require.NoError(t, callErr)
+	close(results)
+
+	for res := range results {
+		require.NoError(t, res.err)
+		assert.Len(t, res.resp.GetSections(), 8, "every concurrent caller must observe the full default set")
 	}
 
-	// Read the store directly: the RPC response is derived from it, so a written
-	// row is only provable here.
-	assert.Empty(t, mustListSections(t, env, userID),
-		"ListSections is a pure read; it must create nothing")
+	stored := mustListSections(t, env, userID)
+	assert.Len(t, stored, 8, "concurrent ListSections must backfill each default section exactly once")
+}
+
+// Existing users who already have older default sections plus custom sections
+// get only the newly introduced default section(s) inserted in place, keeping
+// their existing section IDs and custom sections intact.
+func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *testing.T) {
+	t.Parallel()
+
+	env := setupSectionTest(t)
+	ctx := context.Background()
+
+	hash, err := password.Hash("testpass")
+	require.NoError(t, err)
+	legacyID := id.Generate()
+	require.NoError(t, env.store.Users().Create(ctx, store.CreateUserParams{
+		ID:                    legacyID,
+		Username:              "legacy-user",
+		PasswordHash:          hash,
+		DisplayName:           "Legacy",
+		FirstCredentialExempt: true,
+	}))
+	owner := userid.MustNew(legacyID)
+
+	// Seed every default EXCEPT Artifacts and Needs attention, plus one custom section.
+	preExisting := []store.CreateWorkspaceSectionParams{
+		{ID: "sec-inprog", UserID: owner, Name: "In progress", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
+		{ID: "sec-arch", UserID: owner, Name: "Archived", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
+		{ID: "sec-workers", UserID: owner, Name: "Workers", Position: "nnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKERS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
+		{ID: "sec-custom", UserID: owner, Name: "Custom", Position: "nnnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
+		{ID: "sec-files", UserID: owner, Name: "Files", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_FILES, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
+		{ID: "sec-todos", UserID: owner, Name: "Goals & To-dos", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_TODOS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
+		{ID: "sec-bgtasks", UserID: owner, Name: "Background tasks", Position: "nnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_BACKGROUND_TASKS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
+	}
+	for _, p := range preExisting {
+		require.NoError(t, env.store.WorkspaceSections().Create(ctx, p))
+	}
+
+	sess, _ := hubtestutil.LoginWithoutWindow(t, env.store, hubtestutil.TestSecretHasher(), "legacy-user", "testpass", auth.DefaultSessionDuration)
+	resp, err := env.client.ListSections(authedReq(ctx, &leapmuxv1.ListSectionsRequest{}, sess.Token))
+	require.NoError(t, err)
+
+	got := resp.GetSections()
+	require.Len(t, got, 9, "all 8 default sections plus the 1 custom section")
+
+	byType := make(map[leapmuxv1.SectionType]*leapmuxv1.Section, len(got))
+	for _, s := range got {
+		byType[s.GetSectionType()] = s
+	}
+	assert.Equal(t, "sec-inprog", byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS].GetId())
+	assert.Equal(t, "sec-custom", byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM].GetId())
+	assert.Equal(t, "sec-files", byType[leapmuxv1.SectionType_SECTION_TYPE_FILES].GetId())
+
+	art := byType[leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS]
+	require.NotNil(t, art)
+	assert.Equal(t, "Artifacts", art.GetName())
+	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, art.GetSidebar())
+	assert.Greater(t, art.GetPosition(), "n")
+	assert.Less(t, art.GetPosition(), "nn")
+
+	na := byType[leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION]
+	require.NotNil(t, na)
+	assert.Equal(t, "Needs attention", na.GetName())
+	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, na.GetSidebar())
+	assert.Less(t, na.GetPosition(), "n")
+}
+
+// Prefix-filtered ListSections only reads the matching subset, so it must not
+// backfill missing defaults when a caller is looking up a specific section ID.
+func TestSectionService_ListSections_PrefixFilterDoesNotBackfill(t *testing.T) {
+	t.Parallel()
+
+	env := setupSectionTest(t)
+	ctx := context.Background()
+
+	hash, err := password.Hash("testpass")
+	require.NoError(t, err)
+	bareID := id.Generate()
+	require.NoError(t, env.store.Users().Create(ctx, store.CreateUserParams{
+		ID:                    bareID,
+		Username:              "prefix-unseeded",
+		PasswordHash:          hash,
+		DisplayName:           "Prefix Unseeded",
+		FirstCredentialExempt: true,
+	}))
+	sess, _ := hubtestutil.LoginWithoutWindow(t, env.store, hubtestutil.TestSecretHasher(), "prefix-unseeded", "testpass", auth.DefaultSessionDuration)
+
+	resp, err := env.client.ListSections(authedReq(ctx, &leapmuxv1.ListSectionsRequest{
+		IdPrefix: "sec-does-not-exist",
+	}, sess.Token))
+	require.NoError(t, err)
+	assert.Empty(t, resp.GetSections())
+	assert.Empty(t, mustListSections(t, env, userid.MustNew(bareID)),
+		"prefix-filtered ListSections must not backfill default sections")
 }
 
 // mustListSections reads one user's sections straight from the store, which is
