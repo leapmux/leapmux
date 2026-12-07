@@ -181,3 +181,54 @@ export const OpenChildFileDialog: Component<{
     </Dialog>
   )
 }
+
+export const OpenChildArtifactDialog: Component<{
+  title?: string | undefined
+  tabs: () => readonly Tab[]
+  defaultParentId?: string | undefined
+  onOpen: (parentTabId: string, observer: FileOpenObserver) => Promise<boolean>
+  onCancel: () => void
+}> = (props) => {
+  const draft = createTabParentDraft(() => ({
+    initialPlacement: 'child',
+    defaultParentId: props.defaultParentId,
+    tabs: props.tabs,
+  }))
+  const [error, setError] = createSignal('')
+  const [pending, setPending] = createSignal(false)
+  const canSubmit = () => !pending() && !draft.issue()
+  const submit = async () => {
+    if (!canSubmit())
+      return
+    setPending(true)
+    setError('')
+    const observer: FileOpenObserver = {
+      onParentInvalid: draft.invalidate,
+      onError: cause => setError(formatErrorMessage(cause, 'Cannot open the artifact.')),
+    }
+    try {
+      await props.onOpen(draft.parentTabId() ?? '', observer)
+    }
+    catch (err) {
+      setError(formatErrorMessage(err, 'Cannot open the artifact.'))
+    }
+    finally {
+      setPending(false)
+    }
+  }
+  return (
+    <Dialog title="Open artifact as child tab" onClose={props.onCancel} busy={pending()}>
+      <Show when={props.title}>
+        {label => <p>{label()}</p>}
+      </Show>
+      <TabParentPicker draft={draft} hidePlacement disabled={pending()} />
+      <Show when={error()}>{message => <p role="alert">{message()}</p>}</Show>
+      <footer class={actionsFooter}>
+        <button type="button" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
+        <button type="button" disabled={!canSubmit()} onClick={() => void submit()}>
+          Open artifact
+        </button>
+      </footer>
+    </Dialog>
+  )
+}

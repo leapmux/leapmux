@@ -7,7 +7,7 @@ import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { NewChildTabDialog, OpenChildFileDialog } from './ChildTabDialogs'
+import { NewChildTabDialog, OpenChildArtifactDialog, OpenChildFileDialog } from './ChildTabDialogs'
 
 const parent = {
   type: TabType.TERMINAL,
@@ -70,5 +70,36 @@ describe('OpenChildFileDialog', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Staged diff' }))
     fireEvent.click(submit)
     expect(open).toHaveBeenCalledExactlyOnceWith('/repo/subdirectory/README.md', 'staged', 'worker', '/repo/subdirectory', expect.objectContaining({ parentTabId: parent.id }))
+  })
+})
+
+describe('OpenChildArtifactDialog', () => {
+  it('submits the selected parent tab and surfaces rejection errors', async () => {
+    const open = vi.fn()
+      .mockRejectedValueOnce(new Error('parent closed'))
+      .mockResolvedValueOnce(true)
+    const cancel = vi.fn()
+    render(() => (
+      <OpenChildArtifactDialog
+        title="Release Checklist"
+        tabs={() => [parent]}
+        defaultParentId={parent.id}
+        onOpen={open}
+        onCancel={cancel}
+      />
+    ))
+
+    expect(screen.getByText('Release Checklist')).toBeVisible()
+    const submit = screen.getByRole('button', { name: 'Open artifact' })
+    expect(submit).toBeEnabled()
+
+    fireEvent.click(submit)
+    expect(await screen.findByRole('alert')).toHaveTextContent('parent closed')
+
+    fireEvent.click(submit)
+    expect(open).toHaveBeenLastCalledWith(parent.id, expect.objectContaining({
+      onParentInvalid: expect.any(Function),
+      onError: expect.any(Function),
+    }))
   })
 })

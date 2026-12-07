@@ -21,13 +21,15 @@ import { createDroppable, useDragDropContext } from '@thisbeyond/solid-dnd'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Folder from 'lucide-solid/icons/folder'
 import Loader from 'lucide-solid/icons/loader'
-import Sparkles from 'lucide-solid/icons/sparkles'
+import PanelTop from 'lucide-solid/icons/panel-top'
 import WifiOff from 'lucide-solid/icons/wifi-off'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, Match, on, Show, Switch, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
-import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
+import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
+import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { NotificationDot } from '~/components/common/NotificationDot'
 import { TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
@@ -54,6 +56,7 @@ import { bindBranchActions, WORKER_OFFLINE_BRANCH_REASON, WORKER_OFFLINE_NEW_TAB
 import { BranchContextMenu } from './BranchContextMenu'
 import { repoOriginUrlFromKey } from './branchKeys'
 import { FolderContextMenu } from './FolderContextMenu'
+import { menuItem } from './workspaceMenuItem'
 import { bindNewTabActions } from './workspaceStartActions'
 import * as css from './workspaceTabTree.css'
 import {
@@ -616,17 +619,23 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
       : {}
   }
   const sourceAgent = createMemo(() => sel.sourceAgentOf(props.tab))
+  const provenanceAgent = createMemo(() => {
+    const agent = sourceAgent()
+    if (!agent || agent.id === props.tab.parentTabId)
+      return undefined
+    return agent
+  })
   const childContext = createMemo(() => sel.childContext(props.tab))
   return (
     <TabLeaf
       tab={props.tab}
       childContext={childContext()}
-      provenanceLabel={sourceAgent()
-        ? tabDisplayLabel(sourceAgent()!)
+      provenanceLabel={provenanceAgent()
+        ? tabDisplayLabel(provenanceAgent()!)
         : undefined}
-      onJumpToSourceAgent={sourceAgent()
+      onJumpToSourceAgent={provenanceAgent()
         ? () => {
-            const agent = sourceAgent()
+            const agent = provenanceAgent()
             if (agent)
               sel.revealNested(agent, true)
           }
@@ -880,18 +889,45 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
 
 const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) => {
   const sel = useRowSelection()
+  const [rowEl, setRowEl] = createContextMenuAnchor()
   const count = () => props.place().nodes.length
+  const closeAll = () => {
+    const tabs = props.place().nodes.map(n => n.tab)
+    if (tabs.length > 0)
+      sel.tabItemOps()?.onCloseTabs?.(tabs)
+  }
 
   return (
     <PlaceRowShell
       placeKey={props.place().key}
       nodes={props.place().nodes}
       testId="tab-tree-viewers-group"
-      icon={<Sparkles size={14} class={css.groupIcon} />}
+      onRowEl={setRowEl}
+      icon={<PanelTop size={14} class={css.groupIcon} />}
       label={<RowLabelWithStats label={props.place().displayLabel} stats={undefined} />}
       trailing={(
         <Show when={sel.isCollapsed(props.place().key)}>
           <span class={css.collapsedCountBadge}>{count()}</span>
+        </Show>
+      )}
+      actions={(
+        <Show when={!sel.archived() && sel.tabItemOps()?.onCloseTabs !== undefined}>
+          <div class={sidebarActions}>
+            <DropdownMenu
+              trigger={rowContextMenuTrigger({ 'data-testid': 'viewers-row-menu-trigger' })}
+              contextMenuFor={rowEl}
+              data-testid="viewers-context-menu"
+            >
+              {menuItem(
+                <>
+                  <Icon icon={X} size="sm" />
+                  Close all viewers
+                </>,
+                closeAll,
+                'viewers-close-all',
+              )}
+            </DropdownMenu>
+          </div>
         </Show>
       )}
     />

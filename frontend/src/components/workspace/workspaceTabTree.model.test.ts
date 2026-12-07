@@ -164,7 +164,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ])
     expect(checkoutsOf(tree)[0]?.displayLabel).toBe('repo-a / main')
     expect(directoriesOf(tree)[0]?.displayLabel).toBe('~/notes')
-    expect(viewersOf(tree)[0]?.displayLabel).toBe('Artifacts')
+    expect(viewersOf(tree)[0]?.displayLabel).toBe('Viewers')
     expect(pendingsOf(tree)[0]?.displayLabel).toBe('Pending')
   })
 
@@ -382,13 +382,37 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     })
   })
 
-  it('adapts ViewersPlace title across Artifacts, Images, and Artifacts & Images', () => {
-    const art = makeArtifact({ id: 'art-1', workerId: 'w1', title: 'Report' })
-    const img = makeImage({ id: 'img-1', workerId: 'w1', title: 'Screenshot' })
+  it('uses fixed Viewers title and pins Artifacts Library first inside ViewersPlace', () => {
+    const art = makeArtifact({
+      id: 'art-1',
+      workerId: 'w1',
+      title: 'Report',
+      position: 'a',
+    })
+    const img = makeImage({
+      id: 'img-1',
+      workerId: 'w1',
+      title: 'Screenshot',
+      position: 'b',
+    })
+    const lib: Tab = {
+      id: 'lib-1',
+      type: TabType.ARTIFACTS,
+      workspaceId: 'ws-1',
+      workerId: 'w1',
+      workingDir: '/repo',
+      position: 'z',
+    }
 
-    expect(viewersOf(buildTree([art], repoGitStore))[0]?.displayLabel).toBe('Artifacts')
-    expect(viewersOf(buildTree([img], repoGitStore))[0]?.displayLabel).toBe('Images')
-    expect(viewersOf(buildTree([art, img], repoGitStore))[0]?.displayLabel).toBe('Artifacts & Images')
+    expect(viewersOf(buildTree([art], repoGitStore))[0]?.displayLabel).toBe('Viewers')
+    expect(viewersOf(buildTree([img], repoGitStore))[0]?.displayLabel).toBe('Viewers')
+    const combined = buildTree([art, img, lib], repoGitStore)
+    const viewers = viewersOf(combined)
+    expect(viewers).toHaveLength(1)
+    expect(viewers[0]?.displayLabel).toBe('Viewers')
+    // ARTIFACTS tab must not leak into DirectoryPlace despite carrying workingDir, and pins first.
+    expect(combined.places.filter(p => p.kind === 'directory')).toHaveLength(0)
+    expect(viewers[0]?.nodes.map(n => n.tab.id)).toEqual(['lib-1', 'art-1', 'img-1'])
   })
 
   it('labels offline pending places with the worker name when worker is known offline', () => {

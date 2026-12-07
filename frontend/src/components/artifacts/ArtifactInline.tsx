@@ -230,7 +230,11 @@ export function ArtifactInline(props: {
           <ArtifactActions
             variant="card"
             address={address()}
+            title={props.publication.title}
             open={props.context?.open}
+            openAsChild={props.context && !props.context.workspaceArchived
+              ? props.context.openAsChild
+              : undefined}
             html={props.publication.artifactKind === ArtifactKind.HTML}
             promotion={props.context && !props.context.workspaceArchived
               ? {

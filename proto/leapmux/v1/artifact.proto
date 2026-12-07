@@ -224,6 +224,7 @@ message ListArtifactsRequest {
   string cursor = 7;
   uint32 limit = 8;
   ArtifactListScope scope = 9;
+  repeated string artifact_ids = 10;
 }
 message ListArtifactsResponse {
   repeated ArtifactSummary artifacts = 1;

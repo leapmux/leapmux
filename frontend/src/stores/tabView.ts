@@ -473,6 +473,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           type: TabType.ARTIFACT,
           artifactAddress: m.artifactAddress,
           artifactOriginAgentId: m.artifactOriginAgentId,
+          artifactRevisionOrdinal: m.artifactRevisionOrdinal,
           workingDir: undefined,
           gitToplevel: undefined,
         } satisfies Complete<ArtifactTab>

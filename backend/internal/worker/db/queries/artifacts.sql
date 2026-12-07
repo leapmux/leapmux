@@ -60,7 +60,7 @@ WHERE f.owner_user_id = sqlc.arg(owner_user_id)
         OR instr(LOWER(f.source_path), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
     )
     AND (
-        (CAST(sqlc.arg(enforce_scope) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_agents) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_working_dirs) AS INTEGER) = 0)
+        (CAST(sqlc.arg(enforce_scope) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_agents) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_working_dirs) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_artifact_ids) AS INTEGER) = 0)
         OR (
             CAST(sqlc.arg(filter_agents) AS INTEGER) = 1
             AND f.author_agent_id <> ''
@@ -70,6 +70,10 @@ WHERE f.owner_user_id = sqlc.arg(owner_user_id)
             CAST(sqlc.arg(filter_working_dirs) AS INTEGER) = 1
             AND f.working_dir <> ''
             AND f.working_dir IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(working_dirs_json) AS TEXT)) AS je)
+        )
+        OR (
+            CAST(sqlc.arg(filter_artifact_ids) AS INTEGER) = 1
+            AND f.id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(artifact_ids_json) AS TEXT)) AS je)
         )
     )
     AND (

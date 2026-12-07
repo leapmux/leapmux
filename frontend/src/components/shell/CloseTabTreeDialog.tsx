@@ -8,6 +8,7 @@ import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Dialog } from '~/components/common/Dialog'
 import { PillGroup } from '~/components/common/PillGroup'
 import { BranchStatusInfo } from '~/components/workspace/BranchStatusInfo'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LastTabCloseTarget, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
@@ -119,6 +120,11 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
             {tab => <li>{tabDisplayLabel(props.lookupTab?.(tab.type, tab.id) ?? tab)}</li>}
           </For>
         </ul>
+        <Show when={props.review.tabs.some(tab => tab.type === TabType.ARTIFACT)}>
+          <p class={styles.note} data-testid="close-tab-tree-artifact-note">
+            Artifact tabs close as viewers; saved artifacts remain in the Artifacts catalog.
+          </p>
+        </Show>
         <For each={props.review.busy}>
           {tab => (
             <section aria-label={`Activity for ${tab.title}`}>

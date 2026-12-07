@@ -388,21 +388,34 @@ describe('workers section header actions', () => {
 })
 
 describe('artifacts section', () => {
-  it('wires expand-to-tab and refresh header actions and forwards reactive props', () => {
+  it('wires locate, expand-to-tab, refresh, badges, and multi-worker props', () => {
     const onOpenArtifactsLibrary = vi.fn()
     const refresh = vi.fn()
+    const locateArtifact = vi.fn()
     const onOpenArtifact = vi.fn()
+    const onOpenArtifactAsChild = vi.fn()
     const onRevealArtifactOrigin = vi.fn()
+    const workers = [
+      {
+        workerId: 'w-1',
+        workerName: 'Local',
+        agentIds: ['a-1'],
+        workingDirs: ['/repo'],
+      },
+    ]
     const ctx = context({
-      workerId: 'w-1',
+      workerId: '',
       workingDir: '/repo',
       activeWorkspaceId: 'ws-1',
       workspaceArchived: false,
-      workspaceAgentIds: ['a-1'],
-      workspaceWorkingDirs: ['/repo'],
-      artifactsSectionHandle: () => ({ refresh }),
+      artifactWorkers: workers,
+      activeArtifactTarget: { workerId: 'w-1', artifactId: 'art-1' },
+      artifactsSectionHandle: () => ({ refresh, locateArtifact }),
       setArtifactsSectionHandle: vi.fn(),
+      artifactsCount: () => 3,
+      setArtifactsCount: vi.fn(),
       onOpenArtifact,
+      onOpenArtifactAsChild,
       onOpenArtifactsLibrary,
       onRevealArtifactOrigin,
     })
@@ -411,18 +424,24 @@ describe('artifacts section', () => {
     expect(definition.testId).toBe('section-header-artifacts')
     expect(definition.defaultOpen).toBe(true)
 
+    const rail = render(() => definition.railBadge?.())
+    expect(rail.container.textContent).toBe('3')
+    const folded = render(() => definition.foldedBadge?.())
+    expect(folded.container.textContent).toBe('3')
+
     const { getByTestId } = render(() => definition.headerActions?.())
+    getByTestId('sidebar-artifacts-locate').click()
     getByTestId('sidebar-artifacts-expand').click()
     getByTestId('sidebar-artifacts-refresh').click()
+    expect(locateArtifact).toHaveBeenCalledWith('w-1', 'art-1')
     expect(onOpenArtifactsLibrary).toHaveBeenCalledWith('w-1', '/repo')
     expect(refresh).toHaveBeenCalledOnce()
 
     render(() => definition.content())
-    expect(captured.artifactsProps?.workerId).toBe('w-1')
+    expect(captured.artifactsProps?.workers).toEqual(workers)
     expect(captured.artifactsProps?.workspaceId).toBe('ws-1')
-    expect(captured.artifactsProps?.workspaceAgentIds).toEqual(['a-1'])
-    expect(captured.artifactsProps?.workspaceWorkingDirs).toEqual(['/repo'])
     expect(captured.artifactsProps?.onOpenArtifact).toBe(onOpenArtifact)
+    expect(captured.artifactsProps?.onOpenArtifactAsChild).toBe(onOpenArtifactAsChild)
     expect(captured.artifactsProps?.onRevealOrigin).toBe(onRevealArtifactOrigin)
   })
 })

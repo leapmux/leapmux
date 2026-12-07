@@ -512,6 +512,15 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		return nil, err
 	}
 
+	artifactIDs := deduplicateNonEmpty(req.GetArtifactIds())
+	if artifactIDs == nil {
+		artifactIDs = []string{}
+	}
+	artifactIDsJSON, err := json.Marshal(artifactIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	var enforceScope int64
 	switch req.GetScope() {
 	case leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_UNSPECIFIED,
@@ -523,7 +532,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		return nil, artifactInvalid("artifact list scope specifies an unknown scope")
 	}
 
-	var includeHidden, filterKinds, filterAgents, filterWorkingDirs, excludeArchived int64
+	var includeHidden, filterKinds, filterAgents, filterWorkingDirs, filterArtifactIDs, excludeArchived int64
 	if req.GetIncludeHidden() {
 		includeHidden = 1
 	}
@@ -535,6 +544,9 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 	}
 	if len(workingDirs) > 0 {
 		filterWorkingDirs = 1
+	}
+	if len(artifactIDs) > 0 {
+		filterArtifactIDs = 1
 	}
 	if !direct {
 		excludeArchived = 1
@@ -573,8 +585,10 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 			EnforceScope:      enforceScope,
 			FilterAgents:      filterAgents,
 			FilterWorkingDirs: filterWorkingDirs,
+			FilterArtifactIds: filterArtifactIDs,
 			AgentIdsJson:      string(agentIDsJSON),
 			WorkingDirsJson:   string(workingDirsJSON),
+			ArtifactIdsJson:   string(artifactIDsJSON),
 			ExcludeArchived:   excludeArchived,
 			HasCursor:         hasCursor,
 			CursorCreatedAt:   cursorTime,
@@ -600,8 +614,10 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 				EnforceScope:      enforceScope,
 				FilterAgents:      filterAgents,
 				FilterWorkingDirs: filterWorkingDirs,
+				FilterArtifactIds: filterArtifactIDs,
 				AgentIdsJson:      string(agentIDsJSON),
 				WorkingDirsJson:   string(workingDirsJSON),
+				ArtifactIdsJson:   string(artifactIDsJSON),
 				ExcludeArchived:   excludeArchived,
 				HasCursor:         scanHasCursor,
 				CursorCreatedAt:   scanCursorTime,

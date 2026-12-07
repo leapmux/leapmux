@@ -139,12 +139,12 @@ describe('tabDisplayLabel', () => {
       expect(tabDisplayLabel(terminal())).toBe('Terminal')
     })
 
-    it('returns "Artifacts" for an unnamed artifacts library tab', () => {
+    it('returns "Artifacts Library" for an unnamed artifacts library tab', () => {
       expect(tabDisplayLabel({
         type: TabType.ARTIFACTS,
         id: 'lib-1',
         workspaceId: 'ws-1',
-      })).toBe('Artifacts')
+      })).toBe('Artifacts Library')
       expect(tabDisplayLabel({
         type: TabType.ARTIFACTS,
         id: 'lib-2',

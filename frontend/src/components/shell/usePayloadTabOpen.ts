@@ -1,4 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { FileOpenObserver } from './ChildTabDialogs'
 import type { TabContext } from './tabContext'
 import type { PayloadTabCreation, TabCreationCoordinator } from './useTabCreation'
@@ -31,6 +32,8 @@ interface UsePayloadTabOpenDeps {
   floatingWindowStore?: ReturnType<typeof createFloatingWindowStore> | undefined
   getCurrentTabContext: () => TabContext
   getActiveWorkspaceId: () => string | undefined
+  isWorkspaceArchived?: ((workspaceId: string) => boolean) | undefined
+  onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
 }
 
 export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
@@ -43,6 +46,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     floatingWindowStore,
     getCurrentTabContext,
     getActiveWorkspaceId,
+    isWorkspaceArchived,
+    onArchivedPreview,
   } = deps
 
   interface PendingPayloadAttempt {
@@ -195,7 +200,12 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     return entry.completion
   }
 
-  const findArtifactViewer = (address: ArtifactAddress, workerId: string, workspaceId: string) => {
+  const findArtifactViewer = (
+    address: ArtifactAddress,
+    workerId: string,
+    workspaceId: string,
+    parentTabId?: string,
+  ) => {
     const ref = address.ref
     if (!ref?.artifactId || !ref.revisionId)
       return undefined
@@ -203,25 +213,44 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       tab.type === TabType.ARTIFACT
       && tab.workerId === workerId
       && tab.artifactAddress?.ref?.artifactId === ref.artifactId
-      && tab.artifactAddress.ref.revisionId === ref.revisionId)
+      && tab.artifactAddress.ref.revisionId === ref.revisionId
+      && (parentTabId === undefined || (tab.parentTabId ?? '') === parentTabId))
   }
 
-  const handleArtifactOpen = (address: ArtifactAddress, at: { workerId: string, tileId: string, workspaceId: string }, mode?: ArtifactViewMode): Promise<boolean> => {
+  const handleArtifactOpen = (
+    address: ArtifactAddress,
+    at: { workerId: string, tileId: string, workspaceId: string, parentTabId?: string | undefined },
+    mode?: ArtifactViewMode,
+    observer?: FileOpenObserver,
+  ): Promise<boolean> => {
     const revisionId = address.ref?.revisionId
     if (!revisionId || !at.workerId || !at.tileId || !at.workspaceId)
       return Promise.resolve(false)
-    const matching = findArtifactViewer(address, at.workerId, at.workspaceId)
+    const matching = findArtifactViewer(address, at.workerId, at.workspaceId, at.parentTabId)
     if (matching !== undefined) {
       if (mode !== undefined)
         metadata.patch(matching.id, { artifactViewMode: mode })
       selection.setActive(matching)
       if (matching.tileId)
         focusTile(layoutStore, floatingWindowStore, matching.tileId, matching.workspaceId)
+      observer?.onObserved?.()
+      return Promise.resolve(true)
+    }
+    if (at.parentTabId === undefined && isWorkspaceArchived?.(at.workspaceId) && onArchivedPreview) {
+      onArchivedPreview({
+        kind: 'artifact',
+        workerId: at.workerId,
+        workspaceId: at.workspaceId,
+        address,
+        mode,
+      })
+      observer?.onObserved?.()
       return Promise.resolve(true)
     }
     return persistPayloadTab({
       key: revisionId,
       workerId: at.workerId,
+      parentTabId: at.parentTabId,
       payload: artifactTabPayload(address),
       label: 'Cannot open the artifact',
       ...(mode === undefined
@@ -229,7 +258,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         : {
             metadataPatch: { artifactViewMode: mode },
           }),
-      origin: at,
+      observer,
+      origin: { workspaceId: at.workspaceId, tileId: at.tileId },
     })
   }
 
@@ -241,8 +271,10 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     if (!workerId)
       return Promise.resolve(false)
     const targetWorkspaceId = at?.workspaceId ?? getActiveWorkspaceId() ?? ''
+    // Deduplicate to at most one Artifacts Library tab per workspace; the library
+    // fans out across all online Workers in that workspace.
     const existing = view.forWorkspace(targetWorkspaceId).find(
-      t => t.type === TabType.ARTIFACTS && t.workerId === workerId,
+      t => t.type === TabType.ARTIFACTS,
     )
     if (existing) {
       selection.setActive(existing)
@@ -252,7 +284,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     }
     const targetTileId = at?.tileId ?? layoutStore.focusedTileId() ?? ''
     return persistPayloadTab({
-      key: `artifacts-library:${workerId}`,
+      key: 'artifacts-library',
       workerId,
       payload: artifactLibraryTabPayload(workingDir),
       label: 'Cannot open the Artifacts Library',
@@ -349,9 +381,22 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       const existingTab = view.forWorkspace(workspaceId).find(
         (tab): tab is FileTab => tab.type === TabType.FILE && tab.filePath === path && tab.workerId === ctx.workerId,
       )
-      return existingTab
-        ? Promise.resolve(selectOpenFile(existingTab, nextTarget, observer))
-        : persistPayloadTab(open)
+      if (existingTab)
+        return Promise.resolve(selectOpenFile(existingTab, nextTarget, observer))
+      if (workspaceId && isWorkspaceArchived?.(workspaceId) && onArchivedPreview) {
+        onArchivedPreview({
+          kind: 'file',
+          workerId: ctx.workerId,
+          workspaceId,
+          filePath: path,
+          workingDir: ctx.workingDir,
+          openSource,
+          navigationTarget: nextTarget,
+        })
+        observer?.onObserved?.()
+        return Promise.resolve(true)
+      }
+      return persistPayloadTab(open)
     }
 
     const initialView = observer?.viewIdentity?.()
@@ -458,7 +503,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     if (!ctx.workerId)
       return
 
-    const existingTab = view.forWorkspace(getActiveWorkspaceId() ?? '').find(
+    const workspaceId = getActiveWorkspaceId() ?? ''
+    const existingTab = view.forWorkspace(workspaceId).find(
       t => t.type === TabType.IMAGE
         && t.imageAgentId === image.agentId
         && t.imageSeq === image.seq
@@ -469,6 +515,18 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       selection.setActive(existingTab)
       if (existingTab.tileId)
         focusTile(layoutStore, floatingWindowStore, existingTab.tileId, existingTab.workspaceId)
+      return
+    }
+    if (workspaceId && isWorkspaceArchived?.(workspaceId) && onArchivedPreview) {
+      onArchivedPreview({
+        kind: 'image',
+        workerId: ctx.workerId,
+        workspaceId,
+        agentId: image.agentId,
+        seq: image.seq,
+        imageIndex: image.imageIndex,
+        title: image.title,
+      })
       return
     }
 

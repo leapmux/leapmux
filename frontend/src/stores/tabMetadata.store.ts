@@ -231,6 +231,7 @@ export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & 
   artifactAddress?: ArtifactAddress | undefined
   artifactViewMode?: ArtifactViewMode | undefined
   artifactOriginAgentId?: string | undefined
+  artifactRevisionOrdinal?: bigint | undefined
 }
 
 /** Narrowing helpers for callers that only hold a `FileViewMode`-ish value. */

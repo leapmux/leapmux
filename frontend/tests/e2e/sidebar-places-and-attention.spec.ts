@@ -82,10 +82,8 @@ test.describe('unified flat places and needs attention section', () => {
       prompt: 'Show a summary table.',
       answer: 'Here is the summary\n\n```csv\nMetric,Value\nChecks,42\n```',
     })
-    await assistantBubbles(page)
-      .filter({ hasText: 'Here is the summary' })
-      .getByRole('button', { name: 'Open in tab' })
-      .click()
+    const summaryBubble = assistantBubbles(page).filter({ hasText: 'Here is the summary' })
+    await summaryBubble.getByRole('button', { name: 'Turn into artifact' }).click()
     const artifactTab = page.getByRole('tab', { name: 'CSV table Close tab', selected: true, exact: true })
     await expect(artifactTab).toBeVisible()
     const artifactTabId = (await artifactTab.getAttribute('data-tab-id'))!
@@ -120,9 +118,9 @@ test.describe('unified flat places and needs attention section', () => {
     await expect(dirRow.getByTestId('folder-copy-path')).toBeVisible()
     await page.keyboard.press('Escape')
 
-    // Artifact viewer lands in the Viewers Place (`Artifacts`) with soft provenance.
+    // Artifact viewer lands in the Viewers Place (`Viewers`) with soft provenance.
     const viewersRow = viewersGroupRow(subtree)
-    await expect(viewersRow).toContainText('Artifacts')
+    await expect(viewersRow).toContainText('Viewers')
     const artifactLeaf = subtree.locator(`[data-testid="tab-tree-leaf"][data-tab-id="${artifactTabId}"]:visible`)
     await expect(artifactLeaf).toBeVisible()
     await expect(artifactLeaf.getByTestId('tab-tree-provenance')).toBeVisible()

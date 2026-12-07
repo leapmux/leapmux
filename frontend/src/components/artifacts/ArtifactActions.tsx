@@ -4,6 +4,7 @@ import type { ArtifactRevisionPickerTarget, PendingArtifactCandidate } from './A
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
+import CornerDownRight from 'lucide-solid/icons/corner-down-right'
 import Download from 'lucide-solid/icons/download'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
@@ -35,7 +36,9 @@ export type ArtifactPromotion
 export function ArtifactActions(props: {
   variant?: 'card' | 'occurrence'
   address?: ArtifactAddress | undefined
+  title?: string | undefined
   open?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
+  openAsChild?: ((address: ArtifactAddress, title?: string, mode?: ArtifactViewMode) => void) | undefined
   onTurnIntoArtifact?: (() => void) | undefined
   saving?: boolean | undefined
   html?: boolean
@@ -139,6 +142,16 @@ export function ArtifactActions(props: {
             <Icon icon={ExternalLink} size="xs" />
             <span>Preview</span>
           </button>
+        </Show>
+        <Show when={props.openAsChild !== undefined}>
+          <IconButton
+            icon={CornerDownRight}
+            size={isOccurrence()
+              ? 'sm'
+              : 'md'}
+            title="Open as child tab…"
+            onClick={() => props.address && props.openAsChild?.(props.address, props.title, props.html ? 'preview' : undefined)}
+          />
         </Show>
       </Show>
       <Show when={props.address === undefined && props.onTurnIntoArtifact !== undefined}>

@@ -118,6 +118,82 @@ export const libraryRowSelected = style({
   backgroundColor: 'var(--accent)',
 })
 
+export const libraryRowActive = style({
+  boxShadow: 'inset 2px 0 0 var(--primary)',
+  backgroundColor: 'color-mix(in srgb, var(--primary) 8%, transparent)',
+})
+
+export const libraryMobileList = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+})
+
+export const libraryMobileCard = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+  padding: 'var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+})
+
+export const libraryMobileCardHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+})
+
+export const libraryMobileCardMeta = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  fontSize: '11px',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+})
+
+export const libraryOpenBadge = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '4px',
+  height: '18px',
+  padding: '0 6px',
+  borderRadius: 'var(--radius-full)',
+  backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
+  color: 'var(--primary)',
+  fontSize: '11px',
+  fontWeight: 500,
+  marginLeft: 'var(--space-1)',
+  flexShrink: 0,
+})
+
+export const libraryWorkerBadge = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  height: '18px',
+  padding: '0 6px',
+  borderRadius: 'var(--radius-full)',
+  backgroundColor: 'var(--muted)',
+  color: 'var(--muted-foreground)',
+  fontSize: '11px',
+  flexShrink: 0,
+})
+
+export const previewDialogBody = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minHeight: '60vh',
+  height: '75vh',
+  minWidth: 0,
+  overflow: 'hidden',
+})
+
 export const libraryTitleButton = style([
   controlReset,
   {
@@ -261,6 +337,49 @@ export const sectionRowTitle = style({
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
+  minWidth: 0,
+})
+
+export const sectionRowTitleRow = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  minWidth: 0,
+})
+
+export const sectionRowActive = style({
+  backgroundColor: 'var(--accent)',
+  boxShadow: 'inset 2px 0 0 var(--primary)',
+})
+
+export const sectionRowLocated = style({
+  outline: '2px solid var(--primary)',
+  outlineOffset: '-1px',
+})
+
+export const sectionRowOpenBadge = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  height: '16px',
+  padding: '0 5px',
+  borderRadius: 'var(--radius-full)',
+  backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
+  color: 'var(--primary)',
+  fontSize: '10px',
+  fontWeight: 600,
+  flexShrink: 0,
+})
+
+export const sectionRowWorkerBadge = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  height: '16px',
+  padding: '0 5px',
+  borderRadius: 'var(--radius-full)',
+  backgroundColor: 'var(--muted)',
+  color: 'var(--muted-foreground)',
+  fontSize: '10px',
+  flexShrink: 0,
 })
 
 export const sectionRowMeta = style({

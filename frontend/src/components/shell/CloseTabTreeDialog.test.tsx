@@ -296,6 +296,48 @@ describe('CloseTabTreeDialog', () => {
     expect(within(keep()).getByRole('radio', { name: 'Delete worktree' })).toHaveAttribute('aria-checked', 'true')
     expect(within(dialog).getByRole('button', { name: 'Close 1 tab and delete 1 worktree' })).toBeEnabled()
   })
+
+  it('shows a non-destructive reassurance note when closing a tree containing artifact tabs', () => {
+    const review: CloseTabTreeReview = {
+      tabs: [
+        {
+          type: TabType.AGENT,
+          id: 'ag-1',
+          title: 'Planner',
+          workspaceId: 'ws',
+        },
+        {
+          type: TabType.ARTIFACT,
+          id: 'art-1',
+          title: 'Architecture Plan',
+          workspaceId: 'ws',
+        },
+      ],
+      busy: [],
+      checkouts: [],
+      hints: [],
+    }
+    const { unmount } = render(() => (
+      <CloseTabTreeDialog review={review} onCancel={vi.fn()} onCloseTabs={vi.fn()} onPush={vi.fn()} />
+    ))
+    expect(screen.getByTestId('close-tab-tree-artifact-note')).toHaveTextContent(
+      'Artifact tabs close as viewers; saved artifacts remain in the Artifacts catalog.',
+    )
+    unmount()
+
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          ...review,
+          tabs: [review.tabs[0]!],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn()}
+        onPush={vi.fn()}
+      />
+    ))
+    expect(screen.queryByTestId('close-tab-tree-artifact-note')).toBeNull()
+  })
 })
 
 describe('RemoveStaleTabDialog', () => {

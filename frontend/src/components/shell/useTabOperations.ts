@@ -1,3 +1,4 @@
+import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { BusyTabConfirmState } from './BusyTabCloseDialog'
 import type { TabBusyProbe, TabBusyReason } from './tabBusyProbe'
 import type { CommitTabTopologyDeps } from './tabCloseTopology'
@@ -69,6 +70,8 @@ interface UseTabOperationsOpts {
   workerOnlineState: (workerId: string) => boolean | undefined
   /** Answers "would closing this tab interrupt running work". */
   busyProbe: Pick<TabBusyProbe, 'probe' | 'checkMany'>
+  isWorkspaceArchived?: ((workspaceId: string) => boolean) | undefined
+  onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
 }
 
 export function useTabOperations(opts: UseTabOperationsOpts) {
@@ -420,6 +423,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     floatingWindowStore,
     getCurrentTabContext,
     getActiveWorkspaceId,
+    isWorkspaceArchived: opts.isWorkspaceArchived,
+    onArchivedPreview: opts.onArchivedPreview,
   })
 
   /**

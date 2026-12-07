@@ -584,4 +584,60 @@ describe('ArtifactInline', () => {
     expect(await screen.findByText('Overscan 7')).toBeVisible()
     expect(request).toHaveBeenCalledOnce()
   })
+
+  it('exposes Open as child tab… on inline cards when openAsChild is provided and hides it when workspaceArchived', () => {
+    const open = vi.fn()
+    const openAsChild = vi.fn()
+    const { unmount } = render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactKind: ArtifactKind.HTML,
+          inline: false,
+          title: 'Interactive Report',
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-child',
+          messageSeq: 2n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          open,
+          openAsChild,
+          visible: () => true,
+        }}
+      />
+    ))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open as child tab…' }))
+    expect(openAsChild).toHaveBeenCalledWith(expect.anything(), 'Interactive Report', 'preview')
+    unmount()
+
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactKind: ArtifactKind.HTML,
+          inline: false,
+          title: 'Archived Report',
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-child-arch',
+          messageSeq: 3n,
+          workspaceArchived: true,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          open,
+          openAsChild,
+          visible: () => true,
+        }}
+      />
+    ))
+    expect(screen.queryByRole('button', { name: 'Open as child tab…' })).toBeNull()
+  })
 })

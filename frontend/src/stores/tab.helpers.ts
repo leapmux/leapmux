@@ -791,7 +791,7 @@ export function tabDisplayLabel(tab: Tab): string {
   if (tab.type === TabType.ARTIFACT)
     return 'Artifact'
   if (tab.type === TabType.ARTIFACTS)
-    return 'Artifacts'
+    return 'Artifacts Library'
   return tab.type === TabType.AGENT
     ? 'Agent'
     : 'Terminal'

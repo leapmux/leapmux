@@ -1,6 +1,7 @@
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { SectionActions } from './sectionUtils'
 import type { ManagedSshHost } from '~/api/sshHosts'
+import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/components/artifacts/artifactCatalog'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
@@ -98,10 +99,12 @@ export interface SidebarSharedOptionalProps {
   /** Activate a local link clicked inside sidebar Markdown (Goals & To-dos). */
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
   // Artifacts section
-  workspaceAgentIds?: readonly string[] | undefined
-  workspaceWorkingDirs?: readonly string[] | undefined
+  artifactWorkers?: readonly ArtifactCatalogWorkerTarget[] | undefined
+  openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
+  activeArtifactTarget?: { workerId: string, artifactId: string } | undefined
   workspaceArchived?: boolean | undefined
-  onOpenArtifact?: ((address: ArtifactAddress) => void) | undefined
+  onOpenArtifact?: ((workerId: string, address: ArtifactAddress) => void) | undefined
+  onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
   onOpenArtifactsLibrary?: ((workerId: string, workingDir: string) => void) | undefined
   onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void) | undefined
 }

@@ -1,3 +1,4 @@
+import type { ArchivedPreviewState } from '~/components/shell/ArchivedPreviewDialog'
 import type { TabBusyReason } from '~/components/shell/tabBusyProbe'
 import type { TabCreationCoordinator } from '~/components/shell/useTabCreation'
 import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
@@ -10,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCRDTClient } from '~/api/clients'
 import { useTabOperations } from '~/components/shell/useTabOperations'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCheckoutDiscovery, InspectTabsCloseResponseSchema, LastTabCloseTarget, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -102,9 +104,11 @@ vi.mock('~/api/workerRpc', () => ({
       const [workerId, request] = args as [string, import('~/generated/proto/leapmux/v1/worker_private_pb').RegisterTabPayloadRequest]
       const type = request.payload?.kind.case === 'file'
         ? TabType.FILE
-        : request.payload?.kind.case === 'artifactLibrary'
-          ? TabType.ARTIFACTS
-          : TabType.IMAGE
+        : request.payload?.kind.case === 'artifact'
+          ? TabType.ARTIFACT
+          : request.payload?.kind.case === 'artifactLibrary'
+            ? TabType.ARTIFACTS
+            : TabType.IMAGE
       return {
         ...result,
         publication: activePublisher.publishCreation(type, workerId, request.creation),
@@ -191,6 +195,8 @@ function setup(
     busyReason?: TabBusyReason | null
     getActiveWorkspaceId?: () => string | undefined
     creation?: TabCreationCoordinator
+    isWorkspaceArchived?: (workspaceId: string) => boolean
+    onArchivedPreview?: (preview: ArchivedPreviewState) => void
   } = {},
 ) {
   // Override the global test bridge with a known tile id so the
@@ -247,6 +253,8 @@ function setup(
     },
     workerOnlineState,
     creation,
+    isWorkspaceArchived: opts.isWorkspaceArchived,
+    onArchivedPreview: opts.onArchivedPreview,
   })
 
   return {
@@ -4001,11 +4009,15 @@ describe('useTabOperations artifacts library tab', () => {
             expect(tabs).toHaveLength(1)
             expect(mockRegisterTabPayload).toHaveBeenCalledOnce()
 
-            // Repeat open for the same workspace + worker focuses the existing tab instead of registering a second one.
+            // Repeat open for the same workspace (even from another worker) focuses the single existing tab.
             await ops.handleOpenArtifactsLibrary('w-1', {
               workspaceId: 'ws-test',
               tileId: 'tile-1',
             }, '/repo')
+            await ops.handleOpenArtifactsLibrary('w-2', {
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+            }, '/repo-2')
             await settle()
             expect(view.forWorkspace('ws-test').filter(t => t.type === TabType.ARTIFACTS)).toHaveLength(1)
             expect(mockRegisterTabPayload).toHaveBeenCalledOnce()
@@ -4017,6 +4029,157 @@ describe('useTabOperations artifacts library tab', () => {
             expect(mockCloseTab).toHaveBeenCalledWith('w-1', expect.objectContaining({
               tab: expect.objectContaining({ tabType: TabType.ARTIFACTS, tabId: tabs[0]!.id }),
             }))
+            resolve()
+          }
+          catch (err) {
+            reject(err)
+          }
+          finally {
+            dispose()
+          }
+        })()
+      })
+    })
+  })
+
+  it('registers an explicit child artifact tab with parentTabId without colliding with top-level dedup', async () => {
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        void (async () => {
+          try {
+            const { ops, view } = setup()
+            mockRegisterTabPayload.mockClear()
+
+            const address = create(ArtifactAddressSchema, {
+              ref: { artifactId: 'art-1', revisionId: 'rev-1' },
+              source: {
+                reference: { case: 'library', value: true },
+              },
+            })
+            await ops.handleArtifactOpen(address, {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+            })
+            await settle()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
+
+            // Explicit child open under parent 'agent-1' registers a separate child viewer with parentTabId.
+            await ops.handleArtifactOpen(address, {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+              parentTabId: 'agent-1',
+            })
+            await settle()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
+            const artifactTabs = view.forWorkspace('ws-test').filter(t => t.type === TabType.ARTIFACT)
+            expect(artifactTabs).toHaveLength(2)
+            expect(artifactTabs.map(t => t.parentTabId || '')).toEqual(['', 'agent-1'])
+            resolve()
+          }
+          catch (err) {
+            reject(err)
+          }
+          finally {
+            dispose()
+          }
+        })()
+      })
+    })
+  })
+
+  it('routes unopened files, chat images, and artifacts to archived preview dialogs while focusing already-open tabs', async () => {
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        void (async () => {
+          try {
+            const onArchivedPreview = vi.fn()
+            const { ops, addFile, selection, metadata } = setup(undefined, undefined, {
+              isWorkspaceArchived: wsId => wsId === 'ws-test',
+              onArchivedPreview,
+            })
+            mockRegisterTabPayload.mockClear()
+
+            // Unopened file -> archived file preview dialog (zero registerTabPayload calls).
+            await ops.handleFileOpen('/repo/README.md', 'changed', { workerId: 'w-1', workingDir: '/repo' })
+            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+            expect(onArchivedPreview).toHaveBeenLastCalledWith(expect.objectContaining({
+              kind: 'file',
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              filePath: '/repo/README.md',
+              openSource: 'changed',
+            }))
+
+            // Already-open file -> focuses existing tab instead of opening preview dialog.
+            addFile('open-file-1', '/repo/open.ts')
+            onArchivedPreview.mockClear()
+            await ops.handleFileOpen('/repo/open.ts', undefined, { workerId: 'w-1', workingDir: '/repo' })
+            expect(onArchivedPreview).not.toHaveBeenCalled()
+            expect(selection.activeTabForWorkspace('ws-test')?.id).toBe('open-file-1')
+
+            // Unopened transcript image -> archived image preview dialog; absolute filePath routes to file preview.
+            ops.handleChatImageOpen({
+              agentId: 'agent-a',
+              seq: 9n,
+              index: 0,
+              title: 'Mockup',
+              workerId: 'w-1',
+              workingDir: '/repo',
+            })
+            expect(onArchivedPreview).toHaveBeenLastCalledWith({
+              kind: 'image',
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              agentId: 'agent-a',
+              seq: 9n,
+              imageIndex: 0,
+              title: 'Mockup',
+            })
+            ops.handleChatImageOpen({
+              agentId: 'agent-a',
+              seq: 10n,
+              index: 0,
+              filePath: '/repo/screenshot.png',
+              title: 'Disk screenshot',
+              workerId: 'w-1',
+              workingDir: '/repo',
+            })
+            expect(onArchivedPreview).toHaveBeenLastCalledWith(expect.objectContaining({
+              kind: 'file',
+              filePath: '/repo/screenshot.png',
+            }))
+
+            // Unopened artifact -> archived artifact preview dialog; already-open artifact focuses its tab.
+            const address = create(ArtifactAddressSchema, {
+              ref: { artifactId: 'art-arch', revisionId: 'rev-arch' },
+              source: {
+                reference: { case: 'library', value: true },
+              },
+            })
+            await ops.handleArtifactOpen(address, { workerId: 'w-1', workspaceId: 'ws-test', tileId: 'tile-1' }, 'source')
+            expect(onArchivedPreview).toHaveBeenLastCalledWith({
+              kind: 'artifact',
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              address,
+              mode: 'source',
+            })
+
+            emitAddTab({
+              type: TabType.ARTIFACT,
+              id: 'open-art-1',
+              tileId: 'tile-1',
+              position: 'z',
+              workerId: 'w-1',
+            })
+            metadata.patch('open-art-1', { artifactAddress: address })
+            onArchivedPreview.mockClear()
+            await ops.handleArtifactOpen(address, { workerId: 'w-1', workspaceId: 'ws-test', tileId: 'tile-1' })
+            expect(onArchivedPreview).not.toHaveBeenCalled()
+            expect(selection.activeTabForWorkspace('ws-test')?.id).toBe('open-art-1')
+            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
             resolve()
           }
           catch (err) {

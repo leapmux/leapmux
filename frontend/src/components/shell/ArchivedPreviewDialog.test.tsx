@@ -1,0 +1,196 @@
+import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
+import type { FileViewer } from '~/components/fileviewer/FileViewer'
+import { create } from '@bufbuild/protobuf'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { workerArtifact } from '~/api/workerRpc'
+import {
+  ArtifactAddressSchema,
+  ArtifactKind,
+  ArtifactRepresentation,
+  GetArtifactResponseSchema,
+  ListArtifactRevisionsResponseSchema,
+} from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArchivedPreviewDialog } from './ArchivedPreviewDialog'
+
+const capturedFileViewerProps: Array<Parameters<typeof FileViewer>[0]> = []
+
+vi.mock('~/components/fileviewer/FileViewer', () => ({
+  FileViewer: (props: Parameters<typeof FileViewer>[0]) => {
+    capturedFileViewerProps.push(props)
+    return <div data-testid="mock-file-viewer">{props.filePath}</div>
+  },
+}))
+
+vi.mock('~/components/chat/ChatImageViewer', () => ({
+  ChatImageViewer: (props: {
+    workerId: string
+    agentId: string
+    seq: bigint
+    imageIndex: number
+    title?: string
+    messages?: MessageContextResolver | undefined
+  }) => (
+    <div data-testid="mock-chat-image-viewer" data-has-messages={props.messages ? 'yes' : 'no'}>
+      {`${props.workerId}:${props.agentId}:${props.seq}:${props.imageIndex}:${props.title ?? ''}`}
+    </div>
+  ),
+}))
+
+afterEach(() => {
+  capturedFileViewerProps.length = 0
+  vi.restoreAllMocks()
+})
+
+describe('ArchivedPreviewDialog', () => {
+  it('renders read-only FileViewer with live-disk notice and staged diff mode', () => {
+    render(() => (
+      <ArchivedPreviewDialog
+        preview={{
+          kind: 'file',
+          workerId: 'w-1',
+          workspaceId: 'ws-arch',
+          filePath: '/repo/src/main.ts',
+          workingDir: '/repo',
+          openSource: 'staged',
+        }}
+        onClose={vi.fn()}
+      />
+    ))
+
+    expect(screen.getByTestId('archived-file-preview-dialog')).toBeVisible()
+    expect(screen.getByTestId('archived-file-preview-notice')).toHaveTextContent('Live file on disk (read-only) — archived workspace')
+    expect(screen.getByTestId('mock-file-viewer')).toHaveTextContent('/repo/src/main.ts')
+    expect(capturedFileViewerProps[0]).toMatchObject({
+      workerId: 'w-1',
+      workspaceId: 'ws-arch',
+      filePath: '/repo/src/main.ts',
+      workspaceArchived: true,
+      allowMention: false,
+      fileViewMode: 'unified-diff',
+      fileDiffBase: 'head-vs-staged',
+    })
+  })
+
+  it('renders ChatImageViewer for transcript images in an archived workspace', () => {
+    const resolver = {} as MessageContextResolver
+    const messageContext = vi.fn(() => resolver)
+
+    render(() => (
+      <ArchivedPreviewDialog
+        preview={{
+          kind: 'image',
+          workerId: 'w-1',
+          workspaceId: 'ws-arch',
+          agentId: 'ag-1',
+          seq: 12n,
+          imageIndex: 1,
+          title: 'Screenshot',
+        }}
+        messageContext={messageContext}
+        onClose={vi.fn()}
+      />
+    ))
+
+    expect(screen.getByTestId('archived-image-preview-dialog')).toBeVisible()
+    expect(screen.getByTestId('mock-chat-image-viewer')).toHaveTextContent('w-1:ag-1:12:1:Screenshot')
+    expect(messageContext).toHaveBeenCalledWith('w-1', 'ag-1')
+  })
+
+  it('switches artifact revisions in-place and closes modal before revealing origin message', async () => {
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'a-1', revisionId: 'r-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const rev2 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'a-1', revisionId: 'r-2' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const getSpy = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_wId, req) => {
+      const revId = req.address?.ref?.revisionId ?? 'r-2'
+      const chunk = new TextEncoder().encode(`# ${revId}`)
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: { artifactId: 'a-1', revisionId: revId },
+            title: revId === 'r-1'
+              ? 'Plan v1'
+              : 'Plan v2',
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: revId === 'r-1'
+              ? 1n
+              : 2n,
+            sourceSize: BigInt(chunk.length),
+          },
+          source: {
+            reference: { case: 'library', value: true },
+          },
+          origin: { agentId: 'ag-1', messageId: 'msg-1', messageSeq: 5n },
+        },
+        representation: ArtifactRepresentation.SOURCE,
+        totalSize: BigInt(chunk.length),
+        chunk,
+      })
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        {
+          revision: {
+            ref: { artifactId: 'a-1', revisionId: 'r-2' },
+            title: 'Plan v2',
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 2n,
+          },
+          source: {
+            reference: { case: 'library', value: true },
+          },
+        },
+        {
+          revision: {
+            ref: { artifactId: 'a-1', revisionId: 'r-1' },
+            title: 'Plan v1',
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 1n,
+          },
+          source: {
+            reference: { case: 'library', value: true },
+          },
+        },
+      ],
+    }))
+
+    const onClose = vi.fn()
+    const onRevealOrigin = vi.fn()
+    render(() => (
+      <ArchivedPreviewDialog
+        preview={{
+          kind: 'artifact',
+          workerId: 'w-1',
+          workspaceId: 'ws-arch',
+          address: rev2,
+          title: 'Plan v2',
+        }}
+        onClose={onClose}
+        onRevealOrigin={onRevealOrigin}
+      />
+    ))
+
+    await screen.findByTestId('artifact-preview-dialog')
+    await waitFor(() => expect(getSpy).toHaveBeenCalledWith('w-1', expect.objectContaining({ address: rev2 }), expect.anything()))
+
+    // Switch revision to v1 in-place via ArtifactVersionMenu without closing the modal.
+    fireEvent.click(await screen.findByText('Version 2'))
+    fireEvent.click(await screen.findByRole('button', { name: /Version 1/u }))
+    await waitFor(() => expect(getSpy).toHaveBeenCalledWith('w-1', expect.objectContaining({ address: rev1 }), expect.anything()))
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Back to message closes the preview dialog first and then reveals the origin.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
+    await waitFor(() => expect(onRevealOrigin).toHaveBeenCalledWith('w-1', 'ag-1', 5n, 'msg-1'))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+})

@@ -5,11 +5,14 @@ import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import {
   ArtifactKind,
+  ArtifactRepresentation,
   ArtifactSummarySchema,
+  GetArtifactResponseSchema,
   HideArtifactResponseSchema,
   ListArtifactsResponseSchema,
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
 import { ArtifactsLibraryTabView } from './ArtifactsLibraryTabView'
@@ -109,16 +112,22 @@ describe('ArtifactsLibraryTabView', () => {
     vi.spyOn(systemInfo, 'browserLinkOrigin').mockReturnValue('https://hub.example.test')
     const copySpy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
     const onOpenArtifact = vi.fn()
+    const onOpenArtifactAsChild = vi.fn()
     const onRevealOrigin = vi.fn()
 
     render(() => (
       <ArtifactsLibraryTabView
-        workerId="worker-1"
+        workers={[
+          {
+            workerId: 'worker-1',
+            agentIds: ['agent-1'],
+            workingDirs: ['/repo'],
+          },
+        ]}
         workspaceId="ws-1"
-        workspaceAgentIds={['agent-1']}
-        workspaceWorkingDirs={['/repo']}
         visible
         onOpenArtifact={onOpenArtifact}
+        onOpenArtifactAsChild={onOpenArtifactAsChild}
         onRevealOrigin={onRevealOrigin}
       />
     ))
@@ -176,9 +185,12 @@ describe('ArtifactsLibraryTabView', () => {
     rows = screen.getAllByRole('row').slice(1)
     expect(rows[0]).toHaveTextContent('Gamma Spec')
 
-    // Secondary row actions: Open, Back to message, Copy revision link, single-row Hide/Restore.
+    // Secondary row actions: Open, Open as child tab…, Back to message, Copy revision link, single-row Hide/Restore.
     fireEvent.click(screen.getByRole('button', { name: 'Alpha Plan' }))
-    expect(onOpenArtifact).toHaveBeenCalledOnce()
+    expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything())
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open as child tab…' })[0]!)
+    expect(onOpenArtifactAsChild).toHaveBeenCalledOnce()
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
     expect(onRevealOrigin).toHaveBeenCalledWith('worker-1', 'agent-1', 7n, 'msg-a1')
@@ -261,9 +273,13 @@ describe('ArtifactsLibraryTabView', () => {
 
     render(() => (
       <ArtifactsLibraryTabView
-        workerId="worker-1"
+        workers={[
+          {
+            workerId: 'worker-1',
+            agentIds: ['ag-1'],
+          },
+        ]}
         workspaceId="ws-1"
-        workspaceAgentIds={['ag-1']}
         workspaceArchived
         visible
         onOpenArtifact={vi.fn()}
@@ -278,5 +294,47 @@ describe('ArtifactsLibraryTabView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh artifacts' }))
     await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(3))
     await screen.findByText(/No artifacts saved yet\./u)
+  })
+
+  it('renders stacked mobile cards on narrow viewports and previews unopened rows when archived', async () => {
+    vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => true)
+    const laptopItem = summary({ id: 'a-mob', title: 'Mobile Plan', kind: ArtifactKind.MARKDOWN })
+    const serverItem = summary({ id: 'a-srv', title: 'Server Trace', kind: ArtifactKind.MARKDOWN })
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async workerId => create(ListArtifactsResponseSchema, {
+      artifacts: [
+        workerId === 'w-1'
+          ? laptopItem
+          : serverItem,
+      ],
+      nextCursor: '',
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: laptopItem.latest,
+      representation: ArtifactRepresentation.PREVIEW,
+      totalSize: 10n,
+      chunk: new TextEncoder().encode('# Mobile'),
+    }))
+    const onOpenArtifact = vi.fn()
+
+    render(() => (
+      <ArtifactsLibraryTabView
+        workers={[
+          { workerId: 'w-1', workerName: 'Laptop' },
+          { workerId: 'w-2', workerName: 'Server' },
+        ]}
+        workspaceId="ws-mob"
+        workspaceArchived
+        visible
+        onOpenArtifact={onOpenArtifact}
+      />
+    ))
+
+    await screen.findByTestId('artifacts-library-mobile-list')
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Filter by worker' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mobile Plan' }))
+    expect(onOpenArtifact).not.toHaveBeenCalled()
+    await screen.findByTestId('artifact-preview-dialog')
   })
 })

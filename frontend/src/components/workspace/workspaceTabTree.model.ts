@@ -56,10 +56,12 @@ export function formatCheckoutLabel(shortRepo: string, branchName: string | null
  *
  * Terminals use `shellStartDir || workingDir` so interactive `cd` never moves
  * a terminal out of its folder Place. Files fall back to their parent directory.
- * Inline viewers (`IMAGE`, `ARTIFACT`) have no directory.
+ * Inline viewers (`IMAGE`, `ARTIFACT`, `ARTIFACTS`) have no directory.
  */
 function isViewerPlaceTab(tab: Tab): boolean {
-  return tab.type === TabType.ARTIFACT || tab.type === TabType.IMAGE
+  return tab.type === TabType.ARTIFACT
+    || tab.type === TabType.IMAGE
+    || tab.type === TabType.ARTIFACTS
 }
 
 export function effectiveTabDirectory(tab: Tab): string {
@@ -225,7 +227,7 @@ export interface DirectoryPlace extends DirectoryDescriptor {
 export interface ViewersPlace {
   kind: 'viewers'
   key: 'viewers'
-  displayLabel: 'Artifacts' | 'Images' | 'Artifacts & Images'
+  displayLabel: 'Viewers'
   nodes: TabNode[]
 }
 
@@ -789,18 +791,17 @@ export function buildTree(
   // --- Finalize Viewers Place ---
   const viewerPlaces: ViewersPlace[] = []
   if (viewerNodes.length > 0) {
-    const hasArtifact = viewerNodes.some(n => n.tab.type === TabType.ARTIFACT)
-    const hasImage = viewerNodes.some(n => n.tab.type === TabType.IMAGE)
-    const displayLabel = hasArtifact && hasImage
-      ? 'Artifacts & Images'
-      : hasArtifact
-        ? 'Artifacts'
-        : 'Images'
+    const orderedViewerNodes = viewerNodes.length > 1
+      ? [
+          ...viewerNodes.filter(n => n.tab.type === TabType.ARTIFACTS),
+          ...viewerNodes.filter(n => n.tab.type !== TabType.ARTIFACTS),
+        ]
+      : viewerNodes
     viewerPlaces.push({
       kind: 'viewers',
       key: 'viewers',
-      displayLabel,
-      nodes: viewerNodes,
+      displayLabel: 'Viewers',
+      nodes: orderedViewerNodes,
     })
   }
 

@@ -960,6 +960,21 @@ func TestListArtifactsEnforcesExplicitScope(t *testing.T) {
 	require.Len(t, matchedScoped.GetArtifacts(), 1)
 	assert.Equal(t, published.GetRevision().GetRef().GetArtifactId(), matchedScoped.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId())
 
+	// ARTIFACT_LIST_SCOPE_SCOPED with matching artifact_ids keeps open viewer artifacts
+	// visible even when no live agent_ids or working_dirs match (both ASCII and Unicode paths),
+	// while ignoring empty, duplicate, and unmatched IDs.
+	for _, q := range []string{"", "日本語"} {
+		var matchedByID leapmuxv1.ListArtifactsResponse
+		callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
+			&leapmuxv1.ListArtifactsRequest{
+				Scope:       leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_SCOPED,
+				ArtifactIds: []string{"", published.GetRevision().GetRef().GetArtifactId(), published.GetRevision().GetRef().GetArtifactId(), "missing-id"},
+				Query:       q,
+			}, &matchedByID)
+		require.Len(t, matchedByID.GetArtifacts(), 1, "query=%q", q)
+		assert.Equal(t, published.GetRevision().GetRef().GetArtifactId(), matchedByID.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId())
+	}
+
 	// ARTIFACT_LIST_SCOPE_ALL returns all owned artifacts.
 	var allResp leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,

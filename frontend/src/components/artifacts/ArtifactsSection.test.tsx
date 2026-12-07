@@ -1,18 +1,24 @@
+import type { ArtifactTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import {
+  ArtifactAddressSchema,
   ArtifactKind,
   ArtifactListScope,
+  ArtifactRepresentation,
   ArtifactSummarySchema,
+  GetArtifactResponseSchema,
   HideArtifactResponseSchema,
   ListArtifactsResponseSchema,
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
+import { artifactEntryKey } from './artifactCatalog'
 import { ArtifactsSection } from './ArtifactsSection'
 
 afterEach(() => {
@@ -49,15 +55,21 @@ describe('ArtifactsSection', () => {
     vi.spyOn(systemInfo, 'browserLinkOrigin').mockReturnValue('https://hub.example.test')
     const copySpy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
     const onOpenArtifact = vi.fn()
+    const onOpenArtifactAsChild = vi.fn()
     const onRevealOrigin = vi.fn()
 
     render(() => (
       <ArtifactsSection
-        workerId="worker-1"
+        workers={[
+          {
+            workerId: 'worker-1',
+            agentIds: ['ag-1'],
+            workingDirs: ['/repo'],
+          },
+        ]}
         workspaceId="ws-1"
-        workspaceAgentIds={['ag-1']}
-        workspaceWorkingDirs={['/repo']}
         onOpenArtifact={onOpenArtifact}
+        onOpenArtifactAsChild={onOpenArtifactAsChild}
         onRevealOrigin={onRevealOrigin}
       />
     ))
@@ -65,11 +77,16 @@ describe('ArtifactsSection', () => {
     const rowBtn = await screen.findByRole('button', { name: /^Design Spec/u })
     fireEvent.click(rowBtn)
     expect(onOpenArtifact).toHaveBeenCalledOnce()
+    expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything())
 
-    // Row actions menu: Open, Back to message, Copy revision link, and Hide.
+    // Row actions menu: Open, Open as child tab…, Back to message, Copy revision link, Download, and Hide.
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }))
     expect(onOpenArtifact).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open as child tab…' }))
+    expect(onOpenArtifactAsChild).toHaveBeenCalledWith('worker-1', expect.anything(), 'Design Spec')
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Back to message' }))
@@ -147,9 +164,13 @@ describe('ArtifactsSection', () => {
 
     render(() => (
       <ArtifactsSection
-        workerId="worker-1"
+        workers={[
+          {
+            workerId: 'worker-1',
+            agentIds: ['ag-1'],
+          },
+        ]}
         workspaceId="ws-1"
-        workspaceAgentIds={['ag-1']}
         workspaceArchived
       />
     ))
@@ -159,9 +180,12 @@ describe('ArtifactsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await screen.findByRole('button', { name: /^First Diagram/u })
 
-    // Archived workspace omits Hide from the row actions menu.
+    // Archived workspace omits Hide and Open as child tab… from the row actions menu.
     fireEvent.click(screen.getByRole('button', { name: 'Actions for First Diagram' }))
     expect(screen.queryByRole('menuitem', { name: 'Hide' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Open as child tab…' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Preview' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'Download' })).toBeVisible()
 
     // Cursor Load more appends the next page without dropping page 1.
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
@@ -208,10 +232,10 @@ describe('ArtifactsSection', () => {
 
     render(() => (
       <ArtifactsSection
-        workerId="worker-1"
+        workers={[
+          { workerId: 'worker-1', agentIds: [], workingDirs: [] },
+        ]}
         workspaceId="ws-empty"
-        workspaceAgentIds={[]}
-        workspaceWorkingDirs={[]}
       />
     ))
 
@@ -231,5 +255,152 @@ describe('ArtifactsSection', () => {
       agentIds: [],
       workingDirs: [],
     }), expect.anything())
+  })
+
+  it('shows open/active badges, focuses open tabs when archived, and previews unopened rows in a read-only dialog', async () => {
+    const openSummary = create(ArtifactSummarySchema, {
+      latest: {
+        revision: {
+          ref: { artifactId: 'a-open', revisionId: 'r-open' },
+          title: 'Open Report',
+          kind: ArtifactKind.MARKDOWN,
+          ordinal: 1n,
+          createdAt: '2026-01-02T00:00:00Z',
+        },
+        source: {
+          reference: { case: 'library', value: true },
+        },
+      },
+      revisionCount: 1n,
+    })
+    const closedSummary = create(ArtifactSummarySchema, {
+      latest: {
+        revision: {
+          ref: { artifactId: 'a-closed', revisionId: 'r-closed' },
+          title: 'Archived Notes',
+          kind: ArtifactKind.MARKDOWN,
+          ordinal: 1n,
+          createdAt: '2026-01-01T00:00:00Z',
+        },
+        source: {
+          reference: { case: 'library', value: true },
+        },
+      },
+      revisionCount: 1n,
+    })
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [openSummary, closedSummary],
+      nextCursor: '',
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: closedSummary.latest,
+      representation: ArtifactRepresentation.PREVIEW,
+      totalSize: 12n,
+      chunk: new TextEncoder().encode('# Hello arch'),
+    }))
+    const onOpenArtifact = vi.fn()
+    const openTab: ArtifactTab = {
+      id: 'tab-open',
+      type: TabType.ARTIFACT,
+      workspaceId: 'ws-arch',
+      workerId: 'worker-1',
+      artifactAddress: create(ArtifactAddressSchema, {
+        ref: { artifactId: 'a-open', revisionId: 'r-open' },
+      }),
+    }
+    const openMap = new Map([
+      [
+        artifactEntryKey('worker-1', 'a-open'),
+        {
+          tabs: [openTab],
+          activeTab: openTab,
+          revisionIds: new Set(['r-open']),
+          tabForRevision: (rev: string) => rev === 'r-open'
+            ? openTab
+            : undefined,
+        },
+      ],
+    ])
+
+    render(() => (
+      <ArtifactsSection
+        workers={[
+          { workerId: 'worker-1', workerName: 'Local' },
+        ]}
+        workspaceId="ws-arch"
+        workspaceArchived
+        openArtifacts={openMap}
+        onOpenArtifact={onOpenArtifact}
+      />
+    ))
+
+    const openBtn = await screen.findByRole('button', { name: /^Open Report/u })
+    expect(openBtn.closest('[data-artifact-sidebar-row]')?.getAttribute('data-active')).toBe('true')
+    expect(screen.getByText('Open')).toBeVisible()
+
+    // Clicking an already-open artifact in an archived workspace focuses its existing tab.
+    fireEvent.click(openBtn)
+    expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything())
+
+    // Clicking an unopened artifact in an archived workspace opens the read-only preview modal instead.
+    fireEvent.click(screen.getByRole('button', { name: /^Archived Notes/u }))
+    expect(onOpenArtifact).toHaveBeenCalledTimes(1)
+    await screen.findByTestId('artifact-preview-dialog')
+  })
+
+  it('locates an active artifact by clearing filters and switching scope, and reports entry counts', async () => {
+    const targetSummary = create(ArtifactSummarySchema, {
+      latest: {
+        revision: {
+          ref: { artifactId: 'a-target', revisionId: 'r-target' },
+          title: 'Target Spec',
+          kind: ArtifactKind.MARKDOWN,
+          ordinal: 1n,
+          createdAt: '2026-01-03T00:00:00Z',
+        },
+        source: {
+          reference: { case: 'library', value: true },
+        },
+      },
+      revisionCount: 1n,
+    })
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_wId, req) => {
+      if (req.scope === ArtifactListScope.ALL) {
+        return create(ListArtifactsResponseSchema, {
+          artifacts: [targetSummary],
+          nextCursor: '',
+        })
+      }
+      return create(ListArtifactsResponseSchema, {
+        artifacts: [],
+        nextCursor: '',
+      })
+    })
+
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    const onCountChange = vi.fn()
+    render(() => (
+      <ArtifactsSection
+        workers={[
+          {
+            workerId: 'worker-1',
+            agentIds: ['ag-1'],
+          },
+        ]}
+        workspaceId="ws-loc"
+        onCountChange={onCountChange}
+        ref={(h) => {
+          handle = h
+        }}
+      />
+    ))
+
+    await screen.findByText('No artifacts yet.')
+    expect(handle).toBeDefined()
+
+    handle!.locateArtifact('worker-1', 'a-target')
+    const rowBtn = await screen.findByRole('button', { name: /^Target Spec/u })
+    expect(rowBtn).toBeVisible()
+    await waitFor(() => expect(onCountChange).toHaveBeenCalledWith(1))
   })
 })

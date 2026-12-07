@@ -66,6 +66,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
   // actions) re-evaluate when the handle is assigned after FilesSection mounts.
   const [filesSectionHandle, setFilesSectionHandle] = createSignal<FilesSectionHandle | undefined>()
   const [artifactsSectionHandle, setArtifactsSectionHandle] = createSignal<ArtifactsSectionHandle | undefined>()
+  const [artifactsCount, setArtifactsCount] = createSignal(0)
 
   createEffect(() => {
     const handle = filesSectionHandle()
@@ -188,12 +189,16 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get activeTabReady() { return props.activeTabReady },
     filesSectionHandle,
     setFilesSectionHandle,
-    get workspaceAgentIds() { return props.workspaceAgentIds },
-    get workspaceWorkingDirs() { return props.workspaceWorkingDirs },
+    get artifactWorkers() { return props.artifactWorkers },
+    get openArtifacts() { return props.openArtifacts },
+    get activeArtifactTarget() { return props.activeArtifactTarget },
     get workspaceArchived() { return props.workspaceArchived },
     artifactsSectionHandle,
     setArtifactsSectionHandle,
+    artifactsCount,
+    setArtifactsCount,
     get onOpenArtifact() { return props.onOpenArtifact },
+    get onOpenArtifactAsChild() { return props.onOpenArtifactAsChild },
     get onOpenArtifactsLibrary() { return props.onOpenArtifactsLibrary },
     get onRevealArtifactOrigin() { return props.onRevealArtifactOrigin },
     get showGoalsAndTodos() { return props.showGoalsAndTodos },

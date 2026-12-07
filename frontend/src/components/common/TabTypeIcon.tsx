@@ -5,6 +5,7 @@ import CornerDownRight from 'lucide-solid/icons/corner-down-right'
 import FileChartColumn from 'lucide-solid/icons/file-chart-column'
 import FileText from 'lucide-solid/icons/file-text'
 import ImageIcon from 'lucide-solid/icons/image'
+import Library from 'lucide-solid/icons/library'
 import Terminal from 'lucide-solid/icons/terminal'
 import { Match, Show, Switch } from 'solid-js'
 import { AgentProviderIcon } from '~/components/common/AgentProviderIcon'
@@ -74,8 +75,11 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
       <Match when={props.tab.type === TabType.IMAGE}>
         <Icon icon={ImageIcon} size={tokenSize()} {...classProps()} />
       </Match>
-      <Match when={props.tab.type === TabType.ARTIFACT || props.tab.type === TabType.ARTIFACTS}>
+      <Match when={props.tab.type === TabType.ARTIFACT}>
         <Icon icon={FileChartColumn} size={tokenSize()} {...classProps()} />
+      </Match>
+      <Match when={props.tab.type === TabType.ARTIFACTS}>
+        <Icon icon={Library} size={tokenSize()} {...classProps()} />
       </Match>
       <Match when={props.tab.type === TabType.TERMINAL}>
         <Icon icon={Terminal} size={tokenSize()} {...classProps()} />

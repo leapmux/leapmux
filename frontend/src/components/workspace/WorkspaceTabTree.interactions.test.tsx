@@ -2462,6 +2462,48 @@ describe('WorkspaceTabTree unified flat places', () => {
     expect(onTabClick).toHaveBeenCalledWith(TabType.AGENT, 'a1')
   })
 
+  it('suppresses redundant provenance when an artifact tab is nested under its own source agent and supports Close all viewers', async () => {
+    const onCloseTabs = vi.fn()
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          {
+            ...makeTab(TabType.AGENT, 'a1', 'Planner'),
+            workerId: 'w1',
+            workingDir: '/tmp/scratch',
+          } as Tab,
+          {
+            ...makeTab(TabType.ARTIFACT, 'art-child', 'child-plan.md'),
+            parentTabId: 'a1',
+            artifactOriginAgentId: 'a1',
+          } as Tab,
+          {
+            ...makeTab(TabType.ARTIFACT, 'art-top', 'top-plan.md'),
+            artifactOriginAgentId: 'a1',
+          } as Tab,
+        ]}
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        tabItemOps={{ onCloseTabs }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-viewers-child"
+      />
+    ))
+
+    // Only the top-level artifact in Viewers renders provenance; the direct child under Planner omits it.
+    const provenances = screen.getAllByTestId('tab-tree-provenance')
+    expect(provenances).toHaveLength(1)
+    expect(provenances[0]).toHaveTextContent('· Planner')
+
+    // Viewers place header exposes Close all viewers action.
+    fireEvent.click(screen.getByTestId('viewers-row-menu-trigger'))
+    fireEvent.click(screen.getByTestId('viewers-close-all'))
+    expect(onCloseTabs).toHaveBeenCalledOnce()
+    expect(onCloseTabs.mock.calls[0]?.[0].map((t: Tab) => t.id)).toEqual(['art-top'])
+  })
+
   it('renders a cross-context ChildContextPill on child tabs in another checkout', () => {
     seedRepo('w1', '/repo/main', { branch: 'main', originUrl: 'https://github.com/o/app.git' })
     seedRepo('w1', '/repo/feat', { branch: 'feat', originUrl: 'https://github.com/o/app.git' })

@@ -30,7 +30,7 @@ const tabTypes = {
   [TabType.FILE]: 'File',
   [TabType.IMAGE]: 'Image',
   [TabType.ARTIFACT]: 'Artifact',
-  [TabType.ARTIFACTS]: 'Artifacts',
+  [TabType.ARTIFACTS]: 'Artifacts Library',
 } satisfies Record<TabType, string>
 
 function parentDetails(tabs: readonly Tab[]) {

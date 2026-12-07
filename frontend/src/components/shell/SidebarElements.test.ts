@@ -206,19 +206,24 @@ function trackedOpts() {
     onDirectoryRevealHandled: noop,
     onExpandSectionRef: noop,
     onActivateLocalLink: noop,
-    get workspaceAgentIds() {
-      reads.push('workspaceAgentIds')
+    get artifactWorkers() {
+      reads.push('artifactWorkers')
       return []
     },
-    get workspaceWorkingDirs() {
-      reads.push('workspaceWorkingDirs')
-      return []
+    get openArtifacts() {
+      reads.push('openArtifacts')
+      return new Map()
+    },
+    get activeArtifactTarget() {
+      reads.push('activeArtifactTarget')
+      return undefined
     },
     get workspaceArchived() {
       reads.push('workspaceArchived')
       return false
     },
     onOpenArtifact: noop,
+    onOpenArtifactAsChild: noop,
     onOpenArtifactsLibrary: noop,
     onRevealArtifactOrigin: noop,
   } as unknown as SidebarElementsOpts

@@ -241,6 +241,7 @@ interface ChatViewProps {
   artifactWorkspaceArchived?: boolean | undefined
   artifactWorkerId?: string | undefined
   onOpenArtifact?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
+  onOpenArtifactAsChild?: ((address: ArtifactAddress, title?: string, mode?: ArtifactViewMode) => void) | undefined
   /**
    * Stable agent id. Forwarded to ThinkingIndicator so the random
    * spinner verb persists across re-mounts caused by layout-tree
@@ -934,6 +935,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         failed: () => queue.state(workerId, entry.message)?.status === 'failed',
         retry: () => offerArtifact(entry, false, true),
         open: props.onOpenArtifact,
+        openAsChild: props.onOpenArtifactAsChild,
         visible: artifactVisible,
         mounted: artifactMounted,
       }

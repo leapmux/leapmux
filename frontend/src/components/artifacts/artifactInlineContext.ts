@@ -14,6 +14,7 @@ export interface ArtifactInlineContext {
   failed: () => boolean
   retry: () => void
   open?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
+  openAsChild?: ((address: ArtifactAddress, title?: string, mode?: ArtifactViewMode) => void) | undefined
   /** Whether the row is currently intersecting the viewport (governs playback and viewport-scoped discovery). */
   visible: () => boolean
   /**

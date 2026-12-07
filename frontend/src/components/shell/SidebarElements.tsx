@@ -86,6 +86,9 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
     get onFileOpenAsChild() {
       return opts.isActiveWorkspaceArchived ? undefined : opts.onFileOpenAsChild
     },
+    get onOpenArtifactAsChild() {
+      return opts.isActiveWorkspaceArchived ? undefined : opts.onOpenArtifactAsChild
+    },
     get onOpenTerminal() {
       return opts.isActiveWorkspaceArchived ? undefined : openTerminal
     },

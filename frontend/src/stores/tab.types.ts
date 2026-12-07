@@ -220,6 +220,7 @@ export interface ArtifactTab extends BaseTab {
   type: TabType.ARTIFACT
   artifactAddress?: ArtifactAddress | undefined
   artifactOriginAgentId?: string | undefined
+  artifactRevisionOrdinal?: bigint | undefined
 }
 
 /** Whether `tab` is an ordinary live tab that may own child tabs (AGENT or TERMINAL only). */
@@ -281,6 +282,7 @@ export function isPayloadBackedTabType(type: TabType): boolean {
 
 export interface TabItemOps {
   onClose?: (tab: Tab) => void
+  onCloseTabs?: (tabs: readonly Tab[]) => void
   onRename?: (tab: Tab, title: string) => void
   onChooseParent?: (tab: Tab) => void
   onDetach?: (tab: Tab) => void

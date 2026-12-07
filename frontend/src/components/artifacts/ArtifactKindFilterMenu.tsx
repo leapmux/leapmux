@@ -1,4 +1,5 @@
 import type { JSX } from 'solid-js'
+import type { ArtifactCatalogWorkerTarget } from './artifactCatalog'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { For } from 'solid-js'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
@@ -44,6 +45,54 @@ export function ArtifactKindFilterMenu(props: ArtifactKindFilterMenuProps): JSX.
             label={artifactKindLabel(kind)}
             checked={props.value === kind}
             onSelect={() => props.onChange(kind)}
+          />
+        )}
+      </For>
+    </DropdownMenu>
+  )
+}
+
+export interface ArtifactWorkerFilterMenuProps {
+  workers: readonly ArtifactCatalogWorkerTarget[]
+  value: string
+  onChange: (workerId: string) => void
+}
+
+export function ArtifactWorkerFilterMenu(props: ArtifactWorkerFilterMenuProps): JSX.Element {
+  const currentLabel = () => {
+    if (!props.value)
+      return 'All workers'
+    const match = props.workers.find(w => w.workerId === props.value)
+    return match?.workerName || props.value
+  }
+
+  return (
+    <DropdownMenu
+      trigger={trigger => (
+        <button
+          type="button"
+          class={styles.librarySelect}
+          aria-label="Filter by worker"
+          {...trigger}
+        >
+          <span>{currentLabel()}</span>
+          <Icon icon={ChevronDown} size="xs" aria-hidden="true" />
+        </button>
+      )}
+    >
+      <DropdownMenuCheckableItem
+        kind="radio"
+        label="All workers"
+        checked={props.value === ''}
+        onSelect={() => props.onChange('')}
+      />
+      <For each={props.workers}>
+        {worker => (
+          <DropdownMenuCheckableItem
+            kind="radio"
+            label={worker.workerName || worker.workerId}
+            checked={props.value === worker.workerId}
+            onSelect={() => props.onChange(worker.workerId)}
           />
         )}
       </For>

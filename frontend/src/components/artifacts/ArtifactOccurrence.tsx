@@ -216,7 +216,11 @@ export function ArtifactOccurrence(props: {
     <ArtifactActions
       variant="occurrence"
       address={address()}
+      title={title()}
       open={props.context?.open}
+      openAsChild={props.context && !props.context.workspaceArchived
+        ? props.context.openAsChild
+        : undefined}
       onTurnIntoArtifact={canSave() && address() === undefined
         ? () => { void turnIntoArtifact() }
         : undefined}
