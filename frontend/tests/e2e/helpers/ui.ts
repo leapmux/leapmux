@@ -1065,25 +1065,18 @@ export async function waitForAgentIdle(page: Page) {
 
 /**
  * Locate the app-menu trigger for the active layout.
- * Desktop uses app-menu-trigger in the title bar. Phones use collapsed-new-tab-button in the tab bar.
+ * Desktop renders app-menu-trigger in the title bar; mobile renders it at the far left of the tab bar.
  * AppShell renders these only after AuthGuard permits access. Their presence also identifies the authenticated shell for login and startup tests.
  */
 export function appMenuTrigger(page: Page): Locator {
-  return page.getByTestId('app-menu-trigger').first().or(page.getByTestId('collapsed-new-tab-button')).first()
+  return page.getByTestId('app-menu-trigger').first()
 }
 
-/**
- * Open the app menu for the active layout. Wait for either trigger before selecting one.
- * isVisible does not wait. Checking it immediately after navigation could select the hidden phone trigger before the desktop title bar mounts.
- */
+/** Open the app menu for the active layout. */
 async function openAppMenu(page: Page) {
-  const appMenu = page.getByTestId('app-menu-trigger').first()
-  const collapsed = page.getByTestId('collapsed-new-tab-button')
-  await appMenuTrigger(page).waitFor({ state: 'visible' })
-  if (await appMenu.isVisible())
-    await appMenu.click()
-  else
-    await collapsed.click()
+  const trigger = appMenuTrigger(page)
+  await trigger.waitFor({ state: 'visible' })
+  await trigger.click()
 }
 
 /**

@@ -6,7 +6,7 @@ import { openAgentViaAPI } from './helpers/api'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto } from './helpers/touch'
-import { chatScrollContainer, composerEditor, stableBox, workspaceRow } from './helpers/ui'
+import { appMenuTrigger, chatScrollContainer, composerEditor, openAppAs, stableBox, workspaceRow } from './helpers/ui'
 
 /**
  * The mobile tab UI and the touch drag model.
@@ -236,6 +236,25 @@ test.describe('mobile drawers (phone)', () => {
     expect(geometry, 'the workspace chevron, title, and grip').not.toBeNull()
     expect(geometry!.chevron.right).toBeLessThanOrEqual(geometry!.title.left)
     expect(geometry!.title.right).toBeLessThanOrEqual(geometry!.grip.left)
+  })
+
+  test('exposes the app menu on mobile when the account has no workspaces or tabs', async ({ page, leapmuxServer }) => {
+    await openAppAs(page, leapmuxServer.adminToken)
+
+    await expect(page.getByTestId('no-workspace-empty-state')).toBeVisible()
+    await expect(page.getByTestId('collapsed-new-tab-button')).toBeHidden()
+    await expect(page.getByTestId('tab-chip')).toBeHidden()
+
+    const trigger = appMenuTrigger(page)
+    await expect(trigger).toBeVisible()
+    await trigger.tap()
+
+    const menu = page.getByTestId('app-menu')
+    await expect(menu.getByRole('menuitem', { name: /Preferences/ })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'Log out' })).toBeVisible()
+
+    await menu.getByRole('menuitem', { name: /Preferences/ }).tap()
+    await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeVisible()
   })
 
   test('the drawer starts below the tab bar, leaving the Files header actions reachable', async ({ page, authenticatedWorkspace }) => {
