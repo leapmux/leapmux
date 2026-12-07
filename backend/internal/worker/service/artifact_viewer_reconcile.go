@@ -24,6 +24,10 @@ func (svc *Service) revokeArtifactViewerLocked(ctx context.Context, owner userid
 	return svc.applyTabCloseEffects(ctx, key, retirement)
 }
 
+// errArtifactViewerReconcileOwner refuses reconciliation before the Hub
+// delivers a Worker owner. A zero owner would match every blank-owner row.
+var errArtifactViewerReconcileOwner = errors.New("artifact viewer reconciliation requires a Worker owner")
+
 type artifactViewerProofCheck func(context.Context, []string, func(*leapmuxv1.CheckArtifactViewerRevocationsResponse) error) error
 
 const artifactViewerProofTimeout = 15 * time.Second
@@ -73,11 +77,15 @@ func (svc *Service) StartArtifactViewerReconciler(ctx context.Context, check art
 
 func (svc *Service) reconcileArtifactViewers(ctx context.Context, check artifactViewerProofCheck) error {
 	owner := svc.owner.Load()
-	if owner == nil || owner.id.IsZero() {
-		return errors.New("artifact viewer reconciliation requires a Worker owner")
+	if owner == nil {
+		return errArtifactViewerReconcileOwner
+	}
+	ownerID, ok := userid.OwnerFilter(owner.id)
+	if !ok {
+		return errArtifactViewerReconcileOwner
 	}
 	tabIDs, err := svc.Queries.ListArtifactViewerTabIDs(ctx, db.ListArtifactViewerTabIDsParams{
-		UserID: owner.id.String(), TabType: int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
+		UserID: ownerID, TabType: int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
 	})
 	if err != nil {
 		return err

@@ -23,6 +23,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
@@ -320,14 +321,17 @@ func persistArtifactObservation(
 	originalMessageID, originalAgentID, workingDir string, message db.Message, matches []string,
 	fingerprint []byte, candidate discoveryCandidate, now sqltime.SQLiteTime,
 ) (*leapmuxv1.ArtifactRevisionView, bool, error) {
+	ownerID, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return nil, false, errArtifactAccess
+	}
 	lookup := db.GetArtifactDiscoveryIdentityParams{OriginalMessageID: originalMessageID, BlockLocator: candidate.locator}
 	identity, err := q.GetArtifactDiscoveryIdentity(ctx, lookup)
-	owner := caller.UserID.String()
 	var row db.GetArtifactRevisionMetadataRow
 	created := false
 	switch {
 	case err == nil:
-		row, err = q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: identity.RevisionID})
+		row, err = q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: ownerID, ID: identity.RevisionID})
 		if err != nil {
 			return nil, false, err
 		}
@@ -335,7 +339,7 @@ func persistArtifactObservation(
 			return nil, false, errors.New("discovery identity does not match its snapshot")
 		}
 	case errors.Is(err, sql.ErrNoRows):
-		row, err = createArtifactObservation(ctx, q, owner, originalMessageID, originalAgentID, workingDir, candidate, now)
+		row, err = createArtifactObservation(ctx, q, caller.UserID, originalMessageID, originalAgentID, workingDir, candidate, now)
 		if err != nil {
 			return nil, false, err
 		}
@@ -355,12 +359,16 @@ func persistArtifactObservation(
 }
 
 func createArtifactObservation(
-	ctx context.Context, q *db.Queries, owner, originalMessageID, originalAgentID, workingDir string,
+	ctx context.Context, q *db.Queries, owner userid.UserID, originalMessageID, originalAgentID, workingDir string,
 	candidate discoveryCandidate, now sqltime.SQLiteTime,
 ) (db.GetArtifactRevisionMetadataRow, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return db.GetArtifactRevisionMetadataRow{}, errArtifactAccess
+	}
 	familyID, revisionID, snapshotID := id.Generate(), id.Generate(), id.Generate()
 	family := db.CreateArtifactFamilyParams{
-		ID: familyID, OwnerUserID: owner, AuthorAgentID: originalAgentID,
+		ID: familyID, OwnerUserID: ownerID, AuthorAgentID: originalAgentID,
 		WorkingDir: workingDir, CreatedAt: now,
 	}
 	if err := q.CreateArtifactFamily(ctx, family); err != nil {
@@ -379,7 +387,7 @@ func createArtifactObservation(
 	}); err != nil {
 		return db.GetArtifactRevisionMetadataRow{}, err
 	}
-	return q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: revisionID})
+	return q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: ownerID, ID: revisionID})
 }
 
 func artifactMessageSource(messageID string) *leapmuxv1.ArtifactSource {
@@ -404,7 +412,8 @@ func createArtifactSnapshot(ctx context.Context, q *db.Queries, snapshotID strin
 const maxListMessageArtifactsBatch = 100
 
 func (svc *Service) listMessageArtifacts(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListMessageArtifactsRequest, sender channel.ResponseWriter) (*leapmuxv1.ListMessageArtifactsResponse, error) {
-	if !isDirectArtifactCaller(caller) || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
+	ownerID, ok := userid.OwnerFilter(caller.UserID)
+	if !ok || !isDirectArtifactCaller(caller) || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
 		return nil, errArtifactAccess
 	}
 	ids := deduplicateNonEmpty(req.GetMessageIds())
@@ -421,7 +430,7 @@ func (svc *Service) listMessageArtifacts(ctx context.Context, caller channel.Cal
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
 	rows, err := q.ListSavedMessageArtifacts(ctx, db.ListSavedMessageArtifactsParams{
-		OwnerUserID: caller.UserID.String(),
+		OwnerUserID: ownerID,
 		MessageIds:  ids,
 	})
 	if err != nil {

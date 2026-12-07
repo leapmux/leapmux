@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -77,4 +78,38 @@ func TestArtifactViewerPinRequiresActualKindAndCurrentProof(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 	require.Equal(t, []byte{0, 255}, remaining.GetChunk())
+}
+
+// Reconciliation reads the viewers of the Worker owner. Before the Hub
+// delivers an owner, or with a blank one, it must read no row and ask the Hub
+// nothing.
+func TestArtifactViewerReconcileRequiresAnOwner(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		owner   func(svc *Service) *workerOwner
+		refuses bool
+	}{
+		{name: "no owner", owner: func(*Service) *workerOwner { return nil }, refuses: true},
+		{name: "blank owner", owner: func(*Service) *workerOwner { return &workerOwner{} }, refuses: true},
+		// Control: a delivered owner with no viewers reconciles without error.
+		{name: "delivered owner", owner: func(svc *Service) *workerOwner { return svc.owner.Load() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			svc.owner.Store(tc.owner(svc))
+			checked := false
+			err := svc.reconcileArtifactViewers(t.Context(), func(context.Context, []string, func(*leapmuxv1.CheckArtifactViewerRevocationsResponse) error) error {
+				checked = true
+				return nil
+			})
+			require.False(t, checked, "no viewer is due, so the Hub is never asked")
+			if tc.refuses {
+				require.ErrorIs(t, err, errArtifactViewerReconcileOwner)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }

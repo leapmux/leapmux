@@ -1,0 +1,17 @@
+diff --git a/lib/jsdom/utils.js b/lib/jsdom/utils.js
+index f644f527134fb9ce5ae74e397660f9b4873b241e..64de54a5b49d1384e1df06c0f484f25e5f9331c8 100644
+--- a/lib/jsdom/utils.js
++++ b/lib/jsdom/utils.js
+@@ -25,8 +25,7 @@ exports.mixin = (target, source) => {
+   }
+ };
+ 
+-try {
+-  exports.Canvas = require("@napi-rs/canvas");
+-} catch {
+-  exports.Canvas = null;
+-}
++// LeapMux: the test DOM has no canvas backend. pdfjs-dist installs
++// @napi-rs/canvas as an optional dependency. With this native addon in each
++// Vitest worker thread, the Vitest process crashed on Windows.
++exports.Canvas = null;

@@ -1023,7 +1023,7 @@ func TestWaitForReadinessRoutesTimeoutAndFailureToProvidedWriter(t *testing.T) {
 }
 
 func TestDecliningPromptApplyReportsUnchangedInJSON(t *testing.T) {
-	t.Setenv(lifecycleNoPromptEnv, "")
+	cli.ClearNonInteractiveEnv(t)
 	originalInteractive := isInteractiveInput
 	isInteractiveInput = func() bool { return true }
 	t.Cleanup(func() { isInteractiveInput = originalInteractive })
@@ -1441,6 +1441,7 @@ func TestNativeConfigurationPreflightValidatesEverySelectedSetting(t *testing.T)
 }
 
 func TestNativeEnableRevalidatesAfterInteractiveConsent(t *testing.T) {
+	cli.ClearNonInteractiveEnv(t)
 	spec := managedModeTestSpec(t, lifecycle.RoleWorker)
 	require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("encryption_mode: post_quantum\nlog_level: info\n"), 0o600))
 	manager := &nativeStartRecorder{t: t}

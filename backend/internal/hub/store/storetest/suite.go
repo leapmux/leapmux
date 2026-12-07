@@ -37,6 +37,7 @@ func (s *Suite) Run(t *testing.T) {
 	t.Run("workspace_tab_index", s.testWorkspaceTabIndex)
 	t.Run("worker_tab_publications", s.testWorkerTabPublications)
 	t.Run("artifact_viewer_lifetimes", s.testArtifactViewerLifetimes)
+	t.Run("artifact_viewer_lifetimes_refuse_zero_owner", s.testArtifactViewerLifetimesRefuseZeroOwner)
 	t.Run("lifecycle_outbox_pending_owners", s.testPendingLifecycleOwners)
 	t.Run("user_op_batches", s.testUserOpBatches)
 	t.Run("layout_events", s.testLayoutEvents)

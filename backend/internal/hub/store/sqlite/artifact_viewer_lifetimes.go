@@ -19,10 +19,11 @@ func artifactViewerLifetime(row gendb.ArtifactViewerLifetime) store.ArtifactView
 }
 
 func (s *artifactViewerLifetimeStore) Get(ctx context.Context, owner userid.UserID, tabID string) (store.ArtifactViewerLifetime, error) {
-	if owner.IsZero() || tabID == "" {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok || tabID == "" {
 		return store.ArtifactViewerLifetime{}, store.ErrInvalidArgument
 	}
-	row, err := s.conn.q.GetArtifactViewerLifetime(ctx, gendb.GetArtifactViewerLifetimeParams{UserID: owner.String(), TabID: tabID})
+	row, err := s.conn.q.GetArtifactViewerLifetime(ctx, gendb.GetArtifactViewerLifetimeParams{UserID: ownerID, TabID: tabID})
 	return artifactViewerLifetime(row), s.conn.queryError(err)
 }
 
@@ -30,10 +31,11 @@ func (s *artifactViewerLifetimeStore) Lock(ctx context.Context, owner userid.Use
 	if !s.conn.inTx() {
 		return store.ArtifactViewerLifetime{}, store.ErrLockingReadOutsideTransaction
 	}
-	if owner.IsZero() || tabID == "" {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok || tabID == "" {
 		return store.ArtifactViewerLifetime{}, store.ErrInvalidArgument
 	}
-	row, err := s.conn.q.LockArtifactViewerLifetime(ctx, gendb.LockArtifactViewerLifetimeParams{UserID: owner.String(), TabID: tabID})
+	row, err := s.conn.q.LockArtifactViewerLifetime(ctx, gendb.LockArtifactViewerLifetimeParams{UserID: ownerID, TabID: tabID})
 	return artifactViewerLifetime(row), s.conn.queryError(err)
 }
 
@@ -53,11 +55,12 @@ func (s *artifactViewerLifetimeStore) Move(ctx context.Context, owner userid.Use
 	if !s.conn.inTx() {
 		return store.ErrLockingReadOutsideTransaction
 	}
-	if owner.IsZero() || tabID == "" || workspaceID == "" {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok || tabID == "" || workspaceID == "" {
 		return store.ErrInvalidArgument
 	}
 	return s.conn.queryError(s.conn.q.MoveArtifactViewerLifetime(ctx, gendb.MoveArtifactViewerLifetimeParams{
-		UserID: owner.String(), TabID: tabID, WorkspaceID: workspaceID,
+		UserID: ownerID, TabID: tabID, WorkspaceID: workspaceID,
 	}))
 }
 
@@ -65,11 +68,12 @@ func (s *artifactViewerLifetimeStore) Revoke(ctx context.Context, owner userid.U
 	if !s.conn.inTx() {
 		return store.ErrLockingReadOutsideTransaction
 	}
-	if owner.IsZero() || tabID == "" {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok || tabID == "" {
 		return store.ErrInvalidArgument
 	}
 	return s.conn.queryError(s.conn.q.RevokeArtifactViewerLifetime(ctx, gendb.RevokeArtifactViewerLifetimeParams{
-		UserID: owner.String(), TabID: tabID,
+		UserID: ownerID, TabID: tabID,
 	}))
 }
 
@@ -77,32 +81,34 @@ func (s *artifactViewerLifetimeStore) RevokeWorkspace(ctx context.Context, owner
 	if !s.conn.inTx() {
 		return nil, store.ErrLockingReadOutsideTransaction
 	}
-	if owner.IsZero() || workspaceID == "" {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok || workspaceID == "" {
 		return nil, store.ErrInvalidArgument
 	}
 	rows, err := s.conn.q.LockActiveArtifactViewersInWorkspace(ctx, gendb.LockActiveArtifactViewersInWorkspaceParams{
-		UserID: owner.String(), WorkspaceID: workspaceID,
+		UserID: ownerID, WorkspaceID: workspaceID,
 	})
 	if err != nil {
 		return nil, s.conn.queryError(err)
 	}
 	viewers, err := store.RevokeLockedArtifactViewers(rows, func() error {
 		return s.conn.q.RevokeArtifactViewersInWorkspace(ctx, gendb.RevokeArtifactViewersInWorkspaceParams{
-			UserID: owner.String(), WorkspaceID: workspaceID,
+			UserID: ownerID, WorkspaceID: workspaceID,
 		})
 	}, artifactViewerLifetime)
 	return viewers, s.conn.queryError(err)
 }
 
 func (s *artifactViewerLifetimeStore) ListRevoked(ctx context.Context, owner userid.UserID, workerID string, tabIDs []string) ([]string, error) {
-	if owner.IsZero() || workerID == "" {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok || workerID == "" {
 		return nil, store.ErrInvalidArgument
 	}
 	if len(tabIDs) == 0 {
 		return nil, nil
 	}
 	rows, err := s.conn.q.ListRevokedArtifactViewers(ctx, gendb.ListRevokedArtifactViewersParams{
-		UserID: owner.String(), WorkerID: workerID, TabIds: tabIDs,
+		UserID: ownerID, WorkerID: workerID, TabIds: tabIDs,
 	})
 	return rows, s.conn.queryError(err)
 }

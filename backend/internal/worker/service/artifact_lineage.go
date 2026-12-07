@@ -11,6 +11,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -30,12 +31,15 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	if err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, artifactLaunch{}); err != nil {
 		return nil, err
 	}
-	owner := caller.UserID.String()
-	original, err := loadArtifactRevisionMetadata(ctx, q, owner, base.GetRef())
+	ownerID, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return nil, errArtifactAccess
+	}
+	original, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID, base.GetRef())
 	if err != nil {
 		return nil, err
 	}
-	candidate, occurrence, err := loadLinkCandidateOccurrence(ctx, q, owner, req)
+	candidate, occurrence, err := loadLinkCandidateOccurrence(ctx, q, caller.UserID, req)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +55,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 			return nil, artifactLinkConflict()
 		}
 	case errors.Is(err, sql.ErrNoRows):
-		if err := checkArtifactViewerWorkspace(ctx, q, owner, base); err != nil {
+		if err := checkArtifactViewerWorkspace(ctx, q, caller.UserID, base); err != nil {
 			return nil, err
 		}
 		if err := checkLinkCandidateEligibility(ctx, q, occurrence); err != nil {
@@ -64,7 +68,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	default:
 		return nil, err
 	}
-	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: link.PromotedRevisionID})
+	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: ownerID, ID: link.PromotedRevisionID})
 	if err != nil {
 		return nil, err
 	}
@@ -77,13 +81,17 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	return artifactMessageView(row, occurrence.AgentID, occurrence.ID, occurrence.Seq), nil
 }
 
-func loadLinkCandidateOccurrence(ctx context.Context, q *db.Queries, owner string, req *leapmuxv1.LinkArtifactRevisionRequest) (db.GetArtifactRevisionMetadataRow, db.GetArtifactMessageAccessRow, error) {
+func loadLinkCandidateOccurrence(ctx context.Context, q *db.Queries, owner userid.UserID, req *leapmuxv1.LinkArtifactRevisionRequest) (db.GetArtifactRevisionMetadataRow, db.GetArtifactMessageAccessRow, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return db.GetArtifactRevisionMetadataRow{}, db.GetArtifactMessageAccessRow{}, errArtifactAccess
+	}
 	candidate, err := loadArtifactRevisionMetadata(ctx, q, owner, req.GetCandidate())
 	if err != nil {
 		return candidate, db.GetArtifactMessageAccessRow{}, err
 	}
 	row, err := q.GetArtifactMessageAccess(ctx, db.GetArtifactMessageAccessParams{
-		OwnerUserID: owner, ArtifactID: candidate.ArtifactFamily.ID, RevisionID: candidate.ArtifactRevision.ID,
+		OwnerUserID: ownerID, ArtifactID: candidate.ArtifactFamily.ID, RevisionID: candidate.ArtifactRevision.ID,
 		MessageID: req.GetCandidateMessageId(),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -117,6 +125,12 @@ func checkLinkCandidateEligibility(ctx context.Context, q *db.Queries, occurrenc
 
 func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Queries, base, candidate db.GetArtifactRevisionMetadataRow, occurrence db.GetArtifactMessageAccessRow) (db.ArtifactRevisionLink, error) {
 	family := base.ArtifactFamily
+	// The base row came from an owner-filtered read, so its owner is stored
+	// data. A blank one must reach no row.
+	owner, ok := userid.New(family.OwnerUserID)
+	if !ok {
+		return db.ArtifactRevisionLink{}, errArtifactAccess
+	}
 	head, err := q.GetArtifactHead(ctx, family.ID)
 	if err != nil {
 		return db.ArtifactRevisionLink{}, err
@@ -132,14 +146,14 @@ func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Quer
 		}
 		family.ID = id.Generate()
 		if err := q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
-			ID: family.ID, OwnerUserID: family.OwnerUserID, AuthorAgentID: occurrence.AgentID,
+			ID: family.ID, OwnerUserID: owner.String(), AuthorAgentID: occurrence.AgentID,
 			WorkingDir: workingDir, DerivedFromRevisionID: head.ID, CreatedAt: now,
 		}); err != nil {
 			return db.ArtifactRevisionLink{}, err
 		}
 	} else {
 		if _, err := q.UnhideArtifactFamily(ctx, db.UnhideArtifactFamilyParams{
-			OwnerUserID: family.OwnerUserID, ID: family.ID,
+			OwnerUserID: owner.String(), ID: family.ID,
 		}); err != nil {
 			return db.ArtifactRevisionLink{}, err
 		}

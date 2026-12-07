@@ -530,3 +530,18 @@ func TestTabCreation_AnnouncesGitSetupPhaseBeforeExecution(t *testing.T) {
 		})
 	}
 }
+
+// The creation row is stored data. A blank owner must reach no row, because ""
+// would match every blank-owner creation instead of none. Both rejection paths
+// refuse it: the plain one and the artifact one that also retires the viewer.
+func TestRejectTabCreationRefusesABlankStoredOwner(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT} {
+		changed, err := svc.rejectTabCreation(t.Context(), db.TabCreation{
+			WorkerID: svc.WorkerID, TabID: "blank-owner-creation", TabType: int64(kind),
+		}, "refused", nil)
+		require.ErrorIs(t, err, errCreationOwnerMissing, kind.String())
+		require.Zero(t, changed, kind.String())
+	}
+}

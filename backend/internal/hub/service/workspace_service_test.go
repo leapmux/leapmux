@@ -980,3 +980,34 @@ func TestWorkspaceDeletionRevokesAViewerOmittedFromTheTabIndex(t *testing.T) {
 	require.Equal(t, []string{"omitted-viewer"}, proved)
 	require.Equal(t, []string{worker.ID}, nudge.snapshot())
 }
+
+// DeleteWorkspace locks the workspace and checks its owner itself. A zero
+// caller owns nothing and another user owns none of this workspace, so both
+// must be refused before the deletion revokes a viewer or touches a row.
+func TestDeleteWorkspaceRefusesZeroAndForeignCallers(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx := t.Context()
+	owner := storetest.SeedUser(t, st, "delete-guard-owner")
+	stranger := storetest.SeedUser(t, st, "delete-guard-stranger")
+	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "guarded")
+	svc := service.NewWorkspaceService(st, nil, nil)
+
+	for _, caller := range []userid.UserID{{}, userid.MustNew(stranger.ID)} {
+		_, err := svc.DeleteWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: caller}), &leapmuxv1.DeleteWorkspaceRequest{
+			WorkspaceId: workspaceID,
+		})
+		require.Error(t, err)
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+		_, err = st.Workspaces().GetByID(ctx, workspaceID)
+		require.NoError(t, err, "a refused deletion must leave the workspace in place")
+	}
+
+	// Control: the owner deletes it, so the refusals above are about the caller.
+	_, err := svc.DeleteWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(owner.ID)}), &leapmuxv1.DeleteWorkspaceRequest{
+		WorkspaceId: workspaceID,
+	})
+	require.NoError(t, err)
+	_, err = st.Workspaces().GetByID(ctx, workspaceID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+}

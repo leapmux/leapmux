@@ -423,15 +423,21 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 // rejectTabCreation runs under the creation lock. Artifact rejection records
 // the definitive Hub result and removes the unpublished viewer in one commit.
 func (svc *Service) rejectTabCreation(ctx context.Context, row db.TabCreation, message string, payload []byte) (int64, error) {
+	// The row is stored data. A blank owner must reach no row, because "" would
+	// match every blank-owner creation instead of none.
+	owner, ok := userid.New(row.UserID)
+	if !ok {
+		return 0, errCreationOwnerMissing
+	}
 	kind := leapmuxv1.TabType(row.TabType)
 	if kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
 		return svc.Queries.SaveTabCreationRejection(ctx, db.SaveTabCreationRejectionParams{
 			State: creationRejected, FailureMessage: message, PublicationResult: payload,
-			UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending,
+			UserID: owner.String(), WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending,
 		})
 	}
 	params := db.RejectTabCreationParams{
-		State: creationRejected, FailureMessage: message, UserID: row.UserID,
+		State: creationRejected, FailureMessage: message, UserID: owner.String(),
 		WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending,
 	}
 

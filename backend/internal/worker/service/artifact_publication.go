@@ -21,6 +21,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -210,7 +211,7 @@ func (svc *Service) runArtifactPublication(
 			return nil, err
 		}
 	}
-	receipt, err := loadArtifactPublication(ctx, svc.Queries, caller.UserID.String(), in.callerScope, req.GetRequestId(), in.digest)
+	receipt, err := loadArtifactPublication(ctx, svc.Queries, caller.UserID, in.callerScope, req.GetRequestId(), in.digest)
 	if err != nil || receipt != nil {
 		return receipt, err
 	}
@@ -306,13 +307,12 @@ func (svc *Service) readDirectPublicationInput(ctx context.Context, caller chann
 	if err != nil {
 		return artifactPublicationInput{}, err
 	}
-	owner := caller.UserID.String()
 	// Resolve the effective kind for digest computation before checking the
 	// idempotency receipt without requiring a still-open base TabId so an
 	// idempotent retry replays even if the original viewer tab was closed.
 	if kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
 		if base := req.GetBase(); base != nil {
-			if row, rowErr := loadArtifactRevisionMetadata(ctx, svc.Queries, owner, base.GetRef()); rowErr == nil {
+			if row, rowErr := loadArtifactRevisionMetadata(ctx, svc.Queries, caller.UserID, base.GetRef()); rowErr == nil {
 				kind = row.Kind
 			}
 		} else if canonicalSourcePath != "" {
@@ -323,7 +323,7 @@ func (svc *Service) readDirectPublicationInput(ctx context.Context, caller chann
 			}
 		}
 	}
-	callerScope := "user:" + owner
+	callerScope := "user:" + caller.UserID.String()
 	digest, err := artifactPublicationDigest(req, kind, fileName, canonicalSourcePath, canonicalWorkingDir, source)
 	if err != nil {
 		return artifactPublicationInput{}, err
@@ -350,7 +350,7 @@ func (svc *Service) loadAuthorizedBaseRevision(
 	if err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, launch); err != nil {
 		return db.GetArtifactRevisionMetadataRow{}, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
 	}
-	row, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), base.GetRef())
+	row, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID, base.GetRef())
 	if err != nil {
 		return db.GetArtifactRevisionMetadataRow{}, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
 	}
@@ -404,11 +404,15 @@ func writeArtifactSnapshotAndRevision(
 func recordArtifactPublicationReceiptAndLoad(
 	ctx context.Context,
 	q *db.Queries,
-	owner string,
+	owner userid.UserID,
 	prepared preparedArtifactPublication,
 	revisionID string,
 	agentID, messageID sql.NullString,
 ) (db.GetArtifactRevisionMetadataRow, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return db.GetArtifactRevisionMetadataRow{}, errArtifactAccess
+	}
 	if err := q.CreateArtifactPublicationReceipt(ctx, db.CreateArtifactPublicationReceiptParams{
 		CallerScope:   prepared.callerScope,
 		RequestID:     prepared.requestID,
@@ -419,7 +423,7 @@ func recordArtifactPublicationReceiptAndLoad(
 	}); err != nil {
 		return db.GetArtifactRevisionMetadataRow{}, err
 	}
-	return q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: revisionID})
+	return q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: ownerID, ID: revisionID})
 }
 
 func (svc *Service) commitArtifactPublicationTx(
@@ -435,7 +439,7 @@ func (svc *Service) commitArtifactPublicationTx(
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
-	receipt, err := loadArtifactPublication(ctx, q, caller.UserID.String(), prepared.callerScope, prepared.requestID, prepared.digest)
+	receipt, err := loadArtifactPublication(ctx, q, caller.UserID, prepared.callerScope, prepared.requestID, prepared.digest)
 	if err != nil || receipt != nil {
 		return receipt, false, err
 	}
@@ -761,7 +765,10 @@ func (svc *Service) persistArtifactPublication(
 ) (*leapmuxv1.ArtifactRevisionView, error) {
 	envelope := prepared.envelope
 	now := sqltime.NewSQLiteTime(svc.Clock.Now())
-	owner := caller.UserID.String()
+	ownerID, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return nil, errArtifactAccess
+	}
 	derivedFrom := ""
 	appendExisting := false
 	if base := prepared.base; base != nil {
@@ -784,7 +791,7 @@ func (svc *Service) persistArtifactPublication(
 	}
 	if !appendExisting {
 		if err := q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
-			ID: envelope.ArtifactID, OwnerUserID: owner,
+			ID: envelope.ArtifactID, OwnerUserID: ownerID,
 			AuthorAgentID: mode.authorAgentID, AuthorTerminalID: mode.authorTerminalID,
 			SourcePath: prepared.sourcePath, WorkingDir: prepared.workingDir,
 			RetainedInLibrary: mode.retainedInLibrary, DerivedFromRevisionID: derivedFrom, CreatedAt: now,
@@ -794,14 +801,14 @@ func (svc *Service) persistArtifactPublication(
 	} else {
 		if mode.retainedInLibrary == 1 {
 			if err := q.MarkArtifactFamilyRetainedInLibrary(ctx, db.MarkArtifactFamilyRetainedInLibraryParams{
-				OwnerUserID: owner, ID: envelope.ArtifactID,
+				OwnerUserID: ownerID, ID: envelope.ArtifactID,
 				SourcePath: prepared.sourcePath, WorkingDir: prepared.workingDir,
 			}); err != nil {
 				return nil, err
 			}
 		}
 		if _, err := q.UnhideArtifactFamily(ctx, db.UnhideArtifactFamilyParams{
-			OwnerUserID: owner, ID: envelope.ArtifactID,
+			OwnerUserID: ownerID, ID: envelope.ArtifactID,
 		}); err != nil {
 			return nil, err
 		}
@@ -825,7 +832,7 @@ func (svc *Service) persistArtifactPublication(
 			return nil, err
 		}
 		row, err := recordArtifactPublicationReceiptAndLoad(
-			ctx, q, owner, prepared, revision.ID,
+			ctx, q, caller.UserID, prepared, revision.ID,
 			sql.NullString{String: caller.SourceTabID, Valid: true},
 			sql.NullString{String: messageID, Valid: true},
 		)
@@ -835,7 +842,7 @@ func (svc *Service) persistArtifactPublication(
 		return artifactMessageView(row, caller.SourceTabID, messageID, seq), nil
 	}
 	row, err := recordArtifactPublicationReceiptAndLoad(
-		ctx, q, owner, prepared, revision.ID,
+		ctx, q, caller.UserID, prepared, revision.ID,
 		sql.NullString{}, sql.NullString{},
 	)
 	if err != nil {
@@ -844,7 +851,11 @@ func (svc *Service) persistArtifactPublication(
 	return artifactLibraryView(row), nil
 }
 
-func loadArtifactPublication(ctx context.Context, q *db.Queries, owner, callerScope, requestID string, digest []byte) (*leapmuxv1.ArtifactRevisionView, error) {
+func loadArtifactPublication(ctx context.Context, q *db.Queries, owner userid.UserID, callerScope, requestID string, digest []byte) (*leapmuxv1.ArtifactRevisionView, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return nil, errArtifactAccess
+	}
 	receipt, err := q.GetArtifactPublicationReceipt(ctx, db.GetArtifactPublicationReceiptParams{
 		CallerScope: callerScope, RequestID: requestID,
 	})
@@ -857,7 +868,7 @@ func loadArtifactPublication(ctx context.Context, q *db.Queries, owner, callerSc
 	if !bytes.Equal(receipt.RequestSha256, digest) {
 		return nil, &artifactRequestError{code: codes.AlreadyExists, message: "the request ID already identifies a different publication"}
 	}
-	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: receipt.RevisionID})
+	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: ownerID, ID: receipt.RevisionID})
 	if err != nil {
 		return nil, err
 	}

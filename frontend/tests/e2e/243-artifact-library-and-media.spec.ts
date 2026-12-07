@@ -6,6 +6,7 @@ import process from 'node:process'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { test as base } from './fixtures'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -57,6 +58,17 @@ const executable = process.platform === 'win32'
 
 function artifactViewer(page: Page, name: string): Locator {
   return visibleOnly(page.getByRole('region', { name, exact: true }))
+}
+
+/** The `data` payload of `leapmux artifact list --json`. */
+interface ArtifactListing {
+  artifacts: Array<{
+    artifactId: string
+    kind: string
+    title: string
+    revision: number
+    hidden?: boolean
+  }>
 }
 
 const test = base.extend({
@@ -161,7 +173,7 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   await expect(pdfTab.getByText('2 / 2')).toBeVisible()
 })
 
-test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, and Undo restore', async ({ page, authenticatedWorkspace, modelScript }) => {
+test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, Undo restore, and the CLI', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
   void authenticatedWorkspace
 
   // Artifacts sidebar section stays hidden until this workspace has an artifact.
@@ -240,6 +252,60 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, and Undo re
   await expect(undoBtn).toBeVisible()
   await undoBtn.click()
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toBeVisible()
+
+  // The CLI lists, hides, and restores the same artifact, and the sidebar follows each change.
+  // The suite shares one Worker, so each listing keeps only this test's artifact ID.
+  const diagramRow = sidebarSection.locator('[data-artifact-sidebar-row]').filter({
+    has: page.getByRole('button', { name: /^Sidebar Diagram/u }),
+  })
+  const diagramId = await diagramRow.getAttribute('data-artifact-sidebar-row')
+  if (!diagramId)
+    throw new Error('The Sidebar Diagram row has no artifact ID.')
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const worker = ['--worker', leapmuxServer.workerId]
+  const listDiagram = async (...flags: string[]) => {
+    const listing = await runCLI(cli, [
+      'artifact',
+      'list',
+      ...worker,
+      '--query',
+      'Sidebar Diagram',
+      ...flags,
+    ]) as ArtifactListing
+    return listing.artifacts.filter(item => item.artifactId === diagramId)
+  }
+  const listed = await listDiagram('--kind', 'svg')
+  expect(listed).toEqual([
+    expect.objectContaining({ kind: 'svg', title: 'Sidebar Diagram', revision: 1 }),
+  ])
+  expect(listed[0]).not.toHaveProperty('hidden')
+  expect(await listDiagram('--kind', 'markdown')).toEqual([])
+
+  expect(await runCLI(cli, [
+    'artifact',
+    'hide',
+    diagramId,
+    ...worker,
+  ])).toEqual({ artifactId: diagramId, hidden: true })
+  await expect(diagramRow).toHaveCount(0)
+  expect(await listDiagram()).toEqual([])
+  expect(await listDiagram('--all')).toEqual([
+    expect.objectContaining({ title: 'Sidebar Diagram', hidden: true }),
+  ])
+
+  expect(await runCLI(cli, [
+    'artifact',
+    'hide',
+    diagramId,
+    '--undo',
+    ...worker,
+  ])).toEqual({ artifactId: diagramId, hidden: false })
+  await expect(diagramRow).toBeVisible()
+  const restored = await listDiagram()
+  expect(restored).toEqual([
+    expect.objectContaining({ title: 'Sidebar Diagram' }),
+  ])
+  expect(restored[0]).not.toHaveProperty('hidden')
 })
 
 test('promotes files from FileViewer as v1, v2, and Add as version…, and exports standalone HTML from Source tab', async ({ page, authenticatedWorkspace, modelScript }) => {

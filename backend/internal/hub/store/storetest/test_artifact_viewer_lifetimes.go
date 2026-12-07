@@ -167,3 +167,54 @@ func (s *Suite) testArtifactViewerLifetimes(t *testing.T) {
 		})
 	}
 }
+
+// testArtifactViewerLifetimesRefuseZeroOwner pins the owner guard of every
+// lifetime read and write. A zero owner unwraps to "", and "" MATCHES every
+// blank-owner row instead of none, so each method must refuse it before it
+// binds the owner column.
+func (s *Suite) testArtifactViewerLifetimesRefuseZeroOwner(t *testing.T) {
+	st := s.NewStore(t)
+	owner := userid.MustNew(SeedUser(t, st, "zero-viewer-owner").ID)
+	stranger := userid.MustNew(SeedUser(t, st, "zero-viewer-stranger").ID)
+	worker := SeedWorker(t, st, owner.String())
+	workspace := SeedWorkspace(t, st, owner.String(), "Viewers")
+	viewer := store.ArtifactViewerLifetime{TabID: "zero-owner-viewer", WorkerID: worker.ID, WorkspaceID: workspace}
+	zero := userid.UserID{}
+
+	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
+		lifetimes := tx.ArtifactViewerLifetimes()
+		_, err := lifetimes.Get(ctx, zero, viewer.TabID)
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
+		_, err = lifetimes.Lock(ctx, zero, viewer.TabID)
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
+		require.ErrorIs(t, lifetimes.Create(ctx, zero, viewer), store.ErrInvalidArgument)
+		require.ErrorIs(t, lifetimes.Move(ctx, zero, viewer.TabID, workspace), store.ErrInvalidArgument)
+		require.ErrorIs(t, lifetimes.Revoke(ctx, zero, viewer.TabID), store.ErrInvalidArgument)
+		_, err = lifetimes.RevokeWorkspace(ctx, zero, workspace)
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
+		_, err = lifetimes.ListRevoked(ctx, zero, worker.ID, []string{viewer.TabID})
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
+
+		// Control: the real owner reaches every query, so the refusals above
+		// are about the id rather than a broken method.
+		require.NoError(t, lifetimes.Create(ctx, owner, viewer))
+		_, err = lifetimes.Lock(ctx, owner, viewer.TabID)
+		require.NoError(t, err)
+		require.NoError(t, lifetimes.Revoke(ctx, owner, viewer.TabID))
+		return nil
+	}))
+
+	got, err := st.ArtifactViewerLifetimes().Get(ctx, owner, viewer.TabID)
+	require.NoError(t, err)
+	require.True(t, got.Revoked)
+	proofs, err := st.ArtifactViewerLifetimes().ListRevoked(ctx, owner, worker.ID, []string{viewer.TabID})
+	require.NoError(t, err)
+	require.Equal(t, []string{viewer.TabID}, proofs)
+
+	// Another user's id reads none of the owner's rows.
+	_, err = st.ArtifactViewerLifetimes().Get(ctx, stranger, viewer.TabID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	proofs, err = st.ArtifactViewerLifetimes().ListRevoked(ctx, stranger, worker.ID, []string{viewer.TabID})
+	require.NoError(t, err)
+	require.Empty(t, proofs)
+}

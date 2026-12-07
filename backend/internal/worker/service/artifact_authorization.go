@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -32,11 +33,15 @@ func (svc *Service) authorizeArtifactViewerCreation(ctx context.Context, q *db.Q
 	if err := svc.authorizeArtifactAddressWithOptions(ctx, q, caller, address, artifactLaunch{}, true, true); err != nil {
 		return err
 	}
-	_, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), address.GetRef())
+	_, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID, address.GetRef())
 	return err
 }
 
-func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner string, address *leapmuxv1.ArtifactAddress) error {
+func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner userid.UserID, address *leapmuxv1.ArtifactAddress) error {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return errArtifactAccess
+	}
 	source := address.GetSource()
 	switch path := source.GetReference().(type) {
 	case *leapmuxv1.ArtifactSource_Library:
@@ -48,7 +53,7 @@ func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner stri
 		if path.TabId == "" {
 			return errArtifactAccess
 		}
-		payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: path.TabId})
+		payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID, TabID: path.TabId})
 		if err != nil {
 			return artifactNotFoundOrErr(err)
 		}
@@ -61,7 +66,7 @@ func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner stri
 			return errArtifactAccess
 		}
 		row, err := q.GetArtifactMessageAccess(ctx, db.GetArtifactMessageAccessParams{
-			OwnerUserID: owner, ArtifactID: address.GetRef().GetArtifactId(), MessageID: path.MessageId,
+			OwnerUserID: ownerID, ArtifactID: address.GetRef().GetArtifactId(), MessageID: path.MessageId,
 		})
 		if err != nil {
 			return artifactNotFoundOrErr(err)
@@ -225,14 +230,17 @@ func (svc *Service) authorizeArtifactAddressWithOptions(
 			return err
 		}
 	}
-	owner := caller.UserID.String()
+	ownerID, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return errArtifactAccess
+	}
 	switch path := source.GetReference().(type) {
 	case *leapmuxv1.ArtifactSource_Library:
 		if !path.Library {
 			return errArtifactAccess
 		}
 		family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
-			OwnerUserID: owner, ID: ref.ArtifactId,
+			OwnerUserID: ownerID, ID: ref.ArtifactId,
 		})
 		if err != nil {
 			return artifactNotFoundOrErr(err)
@@ -246,7 +254,7 @@ func (svc *Service) authorizeArtifactAddressWithOptions(
 			return errArtifactAccess
 		}
 		row, err := q.GetArtifactMessageAccess(ctx, db.GetArtifactMessageAccessParams{
-			OwnerUserID: owner, ArtifactID: ref.ArtifactId, MessageID: path.MessageId,
+			OwnerUserID: ownerID, ArtifactID: ref.ArtifactId, MessageID: path.MessageId,
 		})
 		if err != nil {
 			return artifactNotFoundOrErr(err)
@@ -263,7 +271,7 @@ func (svc *Service) authorizeArtifactAddressWithOptions(
 				return err
 			}
 			family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
-				OwnerUserID: owner, ID: ref.ArtifactId,
+				OwnerUserID: ownerID, ID: ref.ArtifactId,
 			})
 			if err != nil {
 				return artifactNotFoundOrErr(err)
@@ -276,13 +284,13 @@ func (svc *Service) authorizeArtifactAddressWithOptions(
 			return errArtifactAccess
 		}
 		_, err := q.GetArtifactTabAccess(ctx, db.GetArtifactTabAccessParams{
-			UserID: owner, ArtifactID: ref.ArtifactId, TabID: path.TabId,
+			UserID: ownerID, ArtifactID: ref.ArtifactId, TabID: path.TabId,
 		})
 		if err != nil {
 			return artifactNotFoundOrErr(err)
 		}
 		if requireUnarchivedSource || !direct {
-			payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: path.TabId})
+			payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID, TabID: path.TabId})
 			if err != nil {
 				return artifactNotFoundOrErr(err)
 			}
@@ -292,7 +300,7 @@ func (svc *Service) authorizeArtifactAddressWithOptions(
 		}
 		if !direct {
 			family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
-				OwnerUserID: owner, ID: ref.ArtifactId,
+				OwnerUserID: ownerID, ID: ref.ArtifactId,
 			})
 			if err != nil {
 				return artifactNotFoundOrErr(err)
@@ -312,16 +320,24 @@ func artifactNotFoundOrErr(err error) error {
 	return err
 }
 
-func loadArtifactRevision(ctx context.Context, q *db.Queries, owner string, ref *leapmuxv1.ArtifactRef) (db.GetArtifactRevisionRow, error) {
-	row, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: owner, ID: ref.GetRevisionId()})
+func loadArtifactRevision(ctx context.Context, q *db.Queries, owner userid.UserID, ref *leapmuxv1.ArtifactRef) (db.GetArtifactRevisionRow, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return db.GetArtifactRevisionRow{}, errArtifactAccess
+	}
+	row, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: ownerID, ID: ref.GetRevisionId()})
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ArtifactRevision.ArtifactID != ref.GetArtifactId()) {
 		return db.GetArtifactRevisionRow{}, errArtifactNotFound
 	}
 	return row, err
 }
 
-func loadArtifactRevisionMetadata(ctx context.Context, q *db.Queries, owner string, ref *leapmuxv1.ArtifactRef) (db.GetArtifactRevisionMetadataRow, error) {
-	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: ref.GetRevisionId()})
+func loadArtifactRevisionMetadata(ctx context.Context, q *db.Queries, owner userid.UserID, ref *leapmuxv1.ArtifactRef) (db.GetArtifactRevisionMetadataRow, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return db.GetArtifactRevisionMetadataRow{}, errArtifactAccess
+	}
+	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: ownerID, ID: ref.GetRevisionId()})
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ArtifactRevision.ArtifactID != ref.GetArtifactId()) {
 		return db.GetArtifactRevisionMetadataRow{}, errArtifactNotFound
 	}

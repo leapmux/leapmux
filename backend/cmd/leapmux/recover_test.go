@@ -456,6 +456,7 @@ func TestCLI_PasswordReset_PreservesOtherUserSessions(t *testing.T) {
 }
 
 func TestCLI_PasswordReset_MissingPassword(t *testing.T) {
+	cli.ClearNonInteractiveEnv(t)
 	dir := setupTestDataDir(t)
 	user := createTestUser(t, dir, "alice")
 
@@ -862,6 +863,7 @@ func TestCLI_BootstrapCreateAdmin_RefusesAWeakPassword(t *testing.T) {
 // A non-terminal stdin cannot be prompted, and reading a password from a
 // pipe would put it somewhere a pipe can be recorded.
 func TestCLI_BootstrapCreateAdmin_RefusesAMissingPasswordOffATerminal(t *testing.T) {
+	cli.ClearNonInteractiveEnv(t)
 	dir := setupTestDataDir(t)
 	err := runRecover(t, "create-admin", "firstadmin", "--data-dir", dir)
 	require.Error(t, err)

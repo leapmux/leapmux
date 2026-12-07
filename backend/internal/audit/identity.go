@@ -42,6 +42,9 @@ var identityComparisonSites = map[string]string{
 	"internal/hub/service.issuedByAnotherPerson": "TestIssuedByAnotherPerson_BlankIdKeepsTheAlarm",
 	// The package's other resource-ownership predicate.
 	"internal/hub/service.requireOwnedSection": "TestMoveSectionDeniesZeroCallerOnBlankOwnedSection",
+	// Deletion locks the workspace row for the artifact viewer revocation and
+	// checks its owner inside that lock, so it does not use the loader above.
+	"internal/hub/service.(*WorkspaceService).DeleteWorkspace": "TestDeleteWorkspaceRefusesZeroAndForeignCallers",
 	// Decides whether a request may see one registered app. A PRIVATE app is
 	// visible to its owner alone, so a zero caller must resolve none: an
 	// unauthenticated stage (the device-code first hop) reaches hub-wide apps
@@ -101,6 +104,10 @@ var identityComparisonSites = map[string]string{
 	// scoped to hub/service. Its Matches has no prologue in front of it, so the
 	// empty-vs-empty refusal is the only thing guarding a blank registrant.
 	"internal/hub/store.GetOwnedWorker": "TestGetOwnedWorker_EmptyUserIDDenied",
+	// Every viewer placement, move and workspace deletion locks its workspaces
+	// here. A zero owner locks nothing, and another user's workspace reads as
+	// absent.
+	"internal/hub/store.LockArtifactViewerWorkspaces": "TestLockArtifactViewerWorkspacesRefusesZeroAndForeignOwners",
 
 	// ---- hub/auth: grant polarity ----
 
@@ -173,6 +180,21 @@ var identityComparisonSites = map[string]string{
 	// authorize nobody.
 	"internal/worker/service.(*reviewedGitSelections).read":          "TestReviewedGitSelectionsRejectZeroOwners",
 	"internal/worker/service.(*Service).closeRetiredTabWithPreproof": "TestTabRetirementWorkspaceCleanupRequiresProofBeforeRevoking",
+	// The artifact gates admit only the Worker owner, on top of the dispatcher's
+	// owner gate. The publication commits compare again because the owner can
+	// change between admission and commit. A zero id on either side refuses.
+	"internal/worker/service.(*Service).authorizeArtifactCallerIdentity": "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	"internal/worker/service.(*Service).publishArtifactRevision":         "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	"internal/worker/service.(*Service).directArtifactPrincipal":         "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	"internal/worker/service.(*Service).terminalArtifactPrincipal":       "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	"internal/worker/service.(*Service).commitAgentArtifactPublication":  "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	"internal/worker/service.(*Service).discoverArtifacts":               "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	"internal/worker/service.(*Service).listMessageArtifacts":            "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	"internal/worker/service.(*Service).stageArtifactDiscovery":          "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	// A staged discovery transfer belongs to the caller that started it.
+	"internal/worker/service.(*artifactDiscoveryTransfers).authorizedStageLocked": "TestArtifactDiscoveryStageRefusesZeroAndForeignOwners",
+	// A viewer revocation proof must name this Worker's current owner.
+	"internal/worker/service.(*Service).applyArtifactViewerProofs": "TestArtifactViewerProofRefusesZeroAndForeignOwners",
 
 	// Cursor history uses the owner fixed when this journal generation starts.
 	"internal/worker/eventjournal.(*Journal).OwnedBy": "TestJournalOwnerRejectsZeroDifferentAndRevokedIdentities",

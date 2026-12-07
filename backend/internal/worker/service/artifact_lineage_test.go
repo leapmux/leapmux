@@ -59,9 +59,9 @@ func TestArtifactLinkKeepsTheCandidateAndReplaysExactOccurrence(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Timing\n02", string(loaded.GetChunk()))
 	}
-	first, err := loadArtifactRevision(t.Context(), svc.Queries, caller.UserID.String(), candidate.GetRevision().GetRef())
+	first, err := loadArtifactRevision(t.Context(), svc.Queries, caller.UserID, candidate.GetRevision().GetRef())
 	require.NoError(t, err)
-	second, err := loadArtifactRevision(t.Context(), svc.Queries, caller.UserID.String(), linked.GetRevision().GetRef())
+	second, err := loadArtifactRevision(t.Context(), svc.Queries, caller.UserID, linked.GetRevision().GetRef())
 	require.NoError(t, err)
 	assert.Equal(t, first.ArtifactRevision.SnapshotID, second.ArtifactRevision.SnapshotID)
 	replay, err := svc.linkArtifactRevision(t.Context(), caller, request, nil)

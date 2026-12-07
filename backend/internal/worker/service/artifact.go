@@ -19,6 +19,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -123,15 +124,19 @@ func revisionMeta(row db.ArtifactRevision, kind leapmuxv1.ArtifactKind,
 func batchArtifactOrigins(
 	ctx context.Context,
 	q *db.Queries,
-	owner string,
+	owner userid.UserID,
 	revisionIDs []string,
 	source *leapmuxv1.ArtifactSource,
 ) (map[string]*leapmuxv1.ArtifactOrigin, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return nil, errArtifactAccess
+	}
 	if len(revisionIDs) == 0 {
 		return nil, nil
 	}
 	rows, err := q.ListArtifactRevisionOrigins(ctx, db.ListArtifactRevisionOriginsParams{
-		OwnerUserID: owner,
+		OwnerUserID: ownerID,
 		RevisionIds: revisionIDs,
 	})
 	if err != nil {
@@ -172,11 +177,15 @@ func matchesArtifactQuery(row db.ListArtifactFamiliesRow, queryLower string) boo
 		strings.Contains(strings.ToLower(row.ArtifactFamily.SourcePath), queryLower)
 }
 
-func findArtifactOrigin(ctx context.Context, q *db.Queries, owner string, ref *leapmuxv1.ArtifactRef, source *leapmuxv1.ArtifactSource) (*leapmuxv1.ArtifactOrigin, error) {
+func findArtifactOrigin(ctx context.Context, q *db.Queries, owner userid.UserID, ref *leapmuxv1.ArtifactRef, source *leapmuxv1.ArtifactSource) (*leapmuxv1.ArtifactOrigin, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return nil, errArtifactAccess
+	}
 	preferredMessageID := source.GetMessageId()
 	if preferredMessageID != "" {
 		row, err := q.GetArtifactMessageAccess(ctx, db.GetArtifactMessageAccessParams{
-			OwnerUserID: owner, ArtifactID: ref.GetArtifactId(),
+			OwnerUserID: ownerID, ArtifactID: ref.GetArtifactId(),
 			MessageID:  preferredMessageID,
 			RevisionID: ref.GetRevisionId(),
 		})
@@ -188,7 +197,7 @@ func findArtifactOrigin(ctx context.Context, q *db.Queries, owner string, ref *l
 		}
 	}
 	row, err := q.FindArtifactRevisionOrigin(ctx, db.FindArtifactRevisionOriginParams{
-		OwnerUserID: owner, RevisionID: ref.GetRevisionId(),
+		OwnerUserID: ownerID, RevisionID: ref.GetRevisionId(),
 	})
 	if err == nil {
 		return &leapmuxv1.ArtifactOrigin{AgentId: row.AgentID, MessageId: row.ID, MessageSeq: row.Seq}, nil
@@ -211,11 +220,11 @@ func (svc *Service) getArtifact(ctx context.Context, caller channel.Caller, req 
 	if err := svc.authorizeArtifactAddressFor(ctx, q, caller, address, launch); err != nil {
 		return nil, err
 	}
-	row, err := loadArtifactRevision(ctx, q, caller.UserID.String(), address.GetRef())
+	row, err := loadArtifactRevision(ctx, q, caller.UserID, address.GetRef())
 	if err != nil {
 		return nil, err
 	}
-	origin, err := findArtifactOrigin(ctx, q, caller.UserID.String(), address.GetRef(), address.GetSource())
+	origin, err := findArtifactOrigin(ctx, q, caller.UserID, address.GetRef(), address.GetSource())
 	if err != nil {
 		return nil, err
 	}
@@ -334,8 +343,12 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	if err := svc.authorizeArtifactAddressWithOptions(ctx, q, caller, address, launch, requireRevision, false); err != nil {
 		return nil, err
 	}
+	ownerID, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return nil, errArtifactAccess
+	}
 	if requireRevision {
-		if _, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), ref); err != nil {
+		if _, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID, ref); err != nil {
 			return nil, err
 		}
 	}
@@ -348,7 +361,7 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 		before = 0
 	}
 	rows, err := q.ListAccessibleArtifactRevisions(ctx, db.ListAccessibleArtifactRevisionsParams{
-		OwnerUserID: caller.UserID.String(), ArtifactID: ref.GetArtifactId(), BeforeOrdinal: int64(before),
+		OwnerUserID: ownerID, ArtifactID: ref.GetArtifactId(), BeforeOrdinal: int64(before),
 		RevisionID: "", PageSize: int64(limit) + 1,
 	})
 	if err != nil {
@@ -359,7 +372,7 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	for i, row := range pageRows {
 		revIDs[i] = row.ArtifactRevision.ID
 	}
-	origins, err := batchArtifactOrigins(ctx, q, caller.UserID.String(), revIDs, source)
+	origins, err := batchArtifactOrigins(ctx, q, caller.UserID, revIDs, source)
 	if err != nil {
 		return nil, err
 	}
@@ -619,10 +632,13 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 			return nil, err
 		}
 	}
-	owner := caller.UserID.String()
+	ownerID, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return nil, errArtifactAccess
+	}
 	var rows []db.ListArtifactFamiliesRow
 	needRows := int(limit) + 1
-	baseParams := filter.listParams(owner, hasCursor, cursorTime, cursorID, int64(needRows))
+	baseParams := filter.listParams(ownerID, hasCursor, cursorTime, cursorID, int64(needRows))
 	if !filter.unicodeFilterInGo {
 		rows, err = q.ListArtifactFamilies(ctx, baseParams)
 		if err != nil {
@@ -666,7 +682,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 	for i := range pageRows {
 		revIDs[i] = pageRows[i].ArtifactRevision.ID
 	}
-	origins, err := batchArtifactOrigins(ctx, q, owner, revIDs, artifactLibrarySource())
+	origins, err := batchArtifactOrigins(ctx, q, caller.UserID, revIDs, artifactLibrarySource())
 	if err != nil {
 		return nil, err
 	}
@@ -731,9 +747,12 @@ func (svc *Service) setArtifactLibraryHidden(ctx context.Context, caller channel
 			return err
 		}
 	}
-	owner := caller.UserID.String()
+	ownerID, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return errArtifactAccess
+	}
 	family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
-		OwnerUserID: owner, ID: artifactID,
+		OwnerUserID: ownerID, ID: artifactID,
 	})
 	if err != nil {
 		return artifactNotFoundOrErr(err)
@@ -747,14 +766,14 @@ func (svc *Service) setArtifactLibraryHidden(ctx context.Context, caller channel
 		now := svc.Clock.Now()
 		if _, err := q.HideArtifactFamily(ctx, db.HideArtifactFamilyParams{
 			HiddenFromLibraryAt: sqltime.NewSQLiteNullTime(&now),
-			OwnerUserID:         owner,
+			OwnerUserID:         ownerID,
 			ID:                  family.ID,
 		}); err != nil {
 			return err
 		}
 	} else {
 		if _, err := q.UnhideArtifactFamily(ctx, db.UnhideArtifactFamilyParams{
-			OwnerUserID: owner,
+			OwnerUserID: ownerID,
 			ID:          family.ID,
 		}); err != nil {
 			return err
