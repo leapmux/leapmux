@@ -23,6 +23,8 @@ Before spawning agents:
 
 Write each assignment under `.leapmux/tmp/` and pass it with `--file`. Before launching the children, start or reuse the coordinator's request watcher described in the **leapmux** skill.
 
+Always open every delegated agent as a child tab by passing `--child` (`leapmux agent open` defaults to top-level). From an external shell, pass `--parent id:<coordinator>` instead. Include the same child flag for every additional agent and fallback replacement.
+
 ```sh
 mkdir -p .leapmux/tmp
 
@@ -56,7 +58,7 @@ A2=$(jq -er '.data.id' <<< "$OPEN2")
 W2=$(jq -er '.data.worker_id' <<< "$OPEN2")
 ```
 
-From an external shell, replace `--child` with `--parent id:<coordinator>`. Record each returned tab ID and Worker ID for this run. Run `leapmux agent get "id:$A1" --json` for the first agent and repeat for each other agent. Record its `working_dir` as the absolute checkout path on its Worker.
+Record each returned tab ID and Worker ID for this run. Run `leapmux agent get "id:$A1" --json` for the first agent and repeat for each other agent. Record its `working_dir` as the absolute checkout path on its Worker.
 
 Every delegated brief must state:
 

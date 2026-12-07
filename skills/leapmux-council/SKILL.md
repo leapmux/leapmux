@@ -26,6 +26,8 @@ Write one sharp, unbiased problem brief under `.leapmux/tmp/` (`mkdir -p .leapmu
 
 If you continue other work while the council runs, start or reuse the coordinator's request watcher described in the **leapmux** skill before launching the members.
 
+Always open every council member as a child tab by passing `--child` (`leapmux agent open` defaults to top-level). From an external shell, pass `--parent id:<coordinator>` instead. Include the same child flag for every additional member and fallback replacement.
+
 ```sh
 C1=$(leapmux agent open \
   --provider claude \
@@ -46,7 +48,7 @@ C2=$(leapmux agent open \
   -q)
 ```
 
-From an external shell, replace `--child` with `--parent id:<coordinator>`. Record the exact returned tab IDs for this run.
+Record the exact returned tab IDs for this run.
 
 ## 3. Wait with `--any` and Handle Prompts
 
@@ -62,7 +64,7 @@ leapmux agent requests children
   - **Approve** (`leapmux agent approve <id> <handle>`) inspection, diagnostic probes, tests, builds, linters, temporary or gitignored files, and benign contextual lookups (such as docs).
   - **Deny** (`leapmux agent deny <id> <handle> --message "Analysis-only session: do not modify tracked files or git state"`) edits to tracked files or mutating git commands.
   - **Answer** clarifying questions (`leapmux agent answer <id> <handle> ...`); **escalate** destructive, secret-touching, or external-mutating requests to the user.
-  - Replace a member with a fallback provider if launch fails.
+  - If launch fails, replace the member with a fallback provider using the same `--child` (or `--parent id:<coordinator>`) flag.
 - Once all council members are `idle`, read their outputs:
 
 ```sh

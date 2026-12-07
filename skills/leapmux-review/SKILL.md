@@ -29,6 +29,8 @@ Write the brief under `.leapmux/tmp/` (`mkdir -p .leapmux/tmp` first) and pass `
 
 If you continue other work while the reviewer runs, start or reuse the coordinator's request watcher described in the **leapmux** skill before launching the reviewer.
 
+Always open the reviewer as a child tab by passing `--child` (`leapmux agent open` defaults to top-level). From an external shell, pass `--parent id:<coordinator>` instead. Include the same child flag when relaunching with a fallback provider or opening another reviewer.
+
 For machine-consumable findings, pair `--wait` with `--output-schema`:
 
 ```sh
@@ -45,7 +47,7 @@ leapmux agent open \
   --file .leapmux/tmp/review-brief.md
 ```
 
-From an external shell, replace `--child` with `--parent id:<coordinator>`. Record the exact returned tab IDs for this run.
+Record the exact returned tab IDs for this run.
 
 Save the returned agent ID as `$REVIEWER`. If launch delivery is uncertain, resolve the launch receipt before using a tab ID. For prose analysis, omit `--output-schema` and inspect the settled reply directly.
 
