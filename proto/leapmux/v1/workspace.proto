@@ -225,6 +225,8 @@ message DeleteWorkspaceResponse {
   // strict SUBSET of the owned projection -- so a projection-hidden tab was
   // structurally unreachable rather than merely reclaimed late.
   repeated WorkerTabs worker_tabs = 1;
+  // The Hub committed the delete and still has lifecycle work to drain.
+  bool lifecycle_pending = 2;
 }
 
 // WorkerTabs groups one worker's tabs for a fan-out.
@@ -241,6 +243,7 @@ message WorkspaceTab {
   string tile_id = 3;
   string worker_id = 4;
   string workspace_id = 5;
+  string parent_tab_id = 6;
 }
 
 message ListTabsRequest {

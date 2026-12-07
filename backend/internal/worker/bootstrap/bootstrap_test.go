@@ -8,6 +8,8 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
+
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +20,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,12 +31,15 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/periodic"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
@@ -42,6 +49,9 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/internal/worker/hub/fakehubtest"
+	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/service"
+	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/drain"
 
@@ -56,6 +66,20 @@ func newTestHubClient(t *testing.T, url string) *hub.Client {
 	endpoint, err := hubtransport.New(url)
 	require.NoError(t, err, "hubtransport.New(%q)", url)
 	return hub.New(endpoint)
+}
+
+func TestFactoryLeavesDelegationUnsetWhenPinStoreCannotOpen(t *testing.T) {
+	t.Parallel()
+	dataDir := filepath.Join(t.TempDir(), "unavailable-directory")
+	require.NoError(t, os.WriteFile(dataDir, nil, 0o600))
+	_, handle := setupTestDBWithHandle(t)
+	factory := newControlIPCFactory(Params{
+		Ctx: t.Context(), Client: newTestHubClient(t, "http://127.0.0.1:0"), DB: handle,
+		WorkerID: "worker-1", DataDir: dataDir,
+	}, &service.Service{}, nil, t.Context(), nil)
+	t.Cleanup(func() { require.NoError(t, factory.Close()) })
+	assert.NotPanics(t, func() { factory.HoldDelegation(userid.MustNew("owner"))() })
+	assert.True(t, factory.Delegation == nil, "failed pin setup must leave a nil interface")
 }
 
 // testChannelGrant is the grant a channel-open fixture announces.
@@ -90,7 +114,7 @@ func setupTestDBWithHandle(t *testing.T) (*db.Queries, *sql.DB) {
 
 func TestBuildTabSync_Empty(t *testing.T) {
 	queries := setupTestDB(t)
-	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"))
+	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"), "worker-1")
 	require.NoError(t, err)
 
 	require.NotNil(t, sync)
@@ -114,11 +138,21 @@ func TestBuildTabSync_AgentsFromDB(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Close agent-2 to verify closed agents are still included.
+	for _, link := range []struct{ id, parent string }{
+		{"live-native-child", "agent-1"},
+		{"closed-root-native-child", "agent-2"},
+		{"closed-root-native-grandchild", "closed-root-native-child"},
+	} {
+		require.NoError(t, queries.CreateChildAgent(ctx, db.CreateChildAgentParams{
+			ID: link.id, ParentAgentID: sql.NullString{String: link.parent, Valid: true},
+			WorkingDir: "/tmp", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		}))
+	}
+	// A durably closed root is absent from the hosting inventory.
 	_, err = queries.CloseAgent(ctx, "agent-2")
 	require.NoError(t, err)
 
-	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"))
+	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"), "worker-1")
 	require.NoError(t, err)
 
 	require.NotNil(t, sync)
@@ -134,9 +168,10 @@ func TestBuildTabSync_AgentsFromDB(t *testing.T) {
 	require.NotNil(t, agent1Tab)
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, agent1Tab.GetTabType())
 
-	agent2Tab := tabMap["agent-2"]
-	require.NotNil(t, agent2Tab)
-	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, agent2Tab.GetTabType())
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, tabMap["live-native-child"].GetTabType())
+	assert.NotContains(t, tabMap, "agent-2")
+	assert.NotContains(t, tabMap, "closed-root-native-child")
+	assert.NotContains(t, tabMap, "closed-root-native-grandchild")
 }
 
 func TestBuildTabSync_TerminalsFromDB(t *testing.T) {
@@ -151,7 +186,7 @@ func TestBuildTabSync_TerminalsFromDB(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"))
+	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"), "worker-1")
 	require.NoError(t, err)
 
 	require.NotNil(t, sync)
@@ -181,7 +216,7 @@ func TestBuildTabSync_MixedAgentsAndTerminals(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"))
+	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"), "worker-1")
 	require.NoError(t, err)
 
 	require.NotNil(t, sync)
@@ -232,7 +267,7 @@ func TestBuildTabSync_ReportsFileTabsScopedToTheOwner(t *testing.T) {
 		WorkingDir: "",
 	}))
 
-	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"))
+	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"), "worker-1")
 	require.NoError(t, err)
 
 	reported := make(map[string]leapmuxv1.TabType)
@@ -250,7 +285,7 @@ func TestBuildTabSync_ReportsFileTabsScopedToTheOwner(t *testing.T) {
 // how foreign rows would be claimed by whoever connects next.
 func TestBuildTabSync_RefusesWithoutARegisteredOwner(t *testing.T) {
 	queries := setupTestDB(t)
-	_, err := BuildTabSync(t.Context(), queries, userid.UserID{})
+	_, err := BuildTabSync(t.Context(), queries, userid.UserID{}, "worker-1")
 	require.Error(t, err, "an unminted owner must refuse rather than report every row on the machine")
 }
 
@@ -273,7 +308,7 @@ func TestBuildTabSync_ReadFailureIsAnErrorNotAnEmptyReport(t *testing.T) {
 	_, execErr := sqlDB.Exec(`DROP TABLE terminals`)
 	require.NoError(t, execErr)
 
-	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"))
+	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"), "worker-1")
 
 	require.Error(t, err, "a failed read must be reported, not swallowed")
 	assert.Nil(t, sync, "no partial report may escape")
@@ -1160,7 +1195,7 @@ func TestBuildTabSync_UsesCallerCancellation(t *testing.T) {
 	queries := setupTestDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	inventory, err := BuildTabSync(ctx, queries, userid.MustNew("user-1"))
+	inventory, err := BuildTabSync(ctx, queries, userid.MustNew("user-1"), "worker-1")
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, inventory)
 }
@@ -1411,4 +1446,314 @@ func TestWire_ForwardsEncryptionModeToSshSupervisor(t *testing.T) {
 	var env sshworker.BootstrapEnvelope
 	require.NoError(t, json.Unmarshal(rawEnv, &env))
 	assert.Equal(t, "post-quantum", env.EncryptionMode)
+}
+
+func TestWire_InventoryContinuesAfterFencedCreationWhileLocalTeardownWaits(t *testing.T) {
+	for _, rejected := range []bool{false, true} {
+		name := "confirmed cancellation"
+		if rejected {
+			name = "rejected publication"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := testutil.DeadlineContext(t)
+			const owner, worker, fencedID, survivingID = "user-1", "worker-1", "fenced-tab", "surviving-tab"
+			reports := make(chan *leapmuxv1.WorkerTabInventory, 1)
+			url := fakehubtest.Start(t, func(ctx context.Context, stream *fakehubtest.Stream) {
+				if _, err := stream.Receive(ctx); !assert.NoError(t, err) {
+					return
+				}
+				if err := stream.Greet(ctx, owner); !assert.NoError(t, err) {
+					return
+				}
+				message, err := stream.Receive(ctx)
+				if !assert.NoError(t, err) {
+					return
+				}
+				reports <- message.GetWorkerTabInventory()
+				_ = stream.ReadUntilClosed(ctx)
+			})
+			client := newTestHubClient(t, url)
+			wiring, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+				p.Client = client
+			})
+			svc := wiring.Service
+			const fileType = leapmuxv1.TabType_TAB_TYPE_FILE
+			for _, id := range []string{fencedID, survivingID} {
+				dir := t.TempDir()
+				require.NoError(t, svc.Queries.UpsertWorkerTabPayload(ctx, db.UpsertWorkerTabPayloadParams{
+					UserID: owner, TabID: id, TabType: int64(fileType), WorkingDir: dir, Payload: mustMarshalFilePayload(filepath.Join(dir, "test.txt"), dir),
+				}))
+			}
+			publication := &leapmuxv1.TabPublication{
+				TabType: fileType, Creation: &leapmuxv1.TabCreation{TabId: fencedID},
+			}
+			payload, err := proto.Marshal(publication)
+			require.NoError(t, err)
+			state := int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_CANCEL_REQUESTED)
+			if rejected {
+				state = int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_REJECTED)
+			}
+			require.NoError(t, svc.Queries.InsertTabCreation(ctx, db.InsertTabCreationParams{
+				UserID: owner, WorkerID: worker, TabID: fencedID, TabType: int64(fileType),
+				RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: payload,
+				RuntimePayload: []byte{}, PublicationResult: []byte{}, State: state,
+			}))
+			if rejected {
+				receipt, marshalErr := proto.Marshal(&leapmuxv1.PublishTabResponse{
+					Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{}},
+				})
+				require.NoError(t, marshalErr)
+				_, err = svc.DB.ExecContext(ctx,
+					"UPDATE tab_creations SET teardown_pending = TRUE, publication_result = ? WHERE tab_id = ?", receipt, fencedID)
+			} else {
+				_, err = svc.DB.ExecContext(ctx, "UPDATE tab_creations SET cancel_mode = ?, cancel_action = ? WHERE tab_id = ?",
+					int64(leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE),
+					int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), fencedID)
+			}
+			require.NoError(t, err)
+			_, err = svc.DB.ExecContext(ctx, "CREATE TRIGGER hold_fenced_payload BEFORE DELETE ON worker_tab_payloads WHEN OLD.tab_id = 'fenced-tab' BEGIN SELECT RAISE(ABORT, 'local cleanup held'); END")
+			require.NoError(t, err)
+			t.Cleanup(func() { _, _ = svc.DB.Exec("DROP TRIGGER IF EXISTS hold_fenced_payload") })
+			fenceRequested := make(chan *leapmuxv1.TabPublication, 8)
+			releaseFence := make(chan struct{})
+			allowFence := sync.OnceFunc(func() { close(releaseFence) })
+			defer allowFence()
+			svc.CancelTabPublication = func(ctx context.Context, got *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+				select {
+				case fenceRequested <- got:
+				default:
+				}
+				if mode != leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE {
+					return 0, errors.New("unexpected cancellation mode")
+				}
+				select {
+				case <-releaseFence:
+					return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+				case <-ctx.Done():
+					return 0, ctx.Err()
+				}
+			}
+			connectCtx, cancelConnect := context.WithCancel(ctx)
+			defer cancelConnect()
+			connected := make(chan error, 1)
+			go func() { connected <- client.Connect(connectCtx, "token") }()
+			if !rejected {
+				select {
+				case got := <-fenceRequested:
+					require.True(t, proto.Equal(publication, got))
+				case <-ctx.Done():
+					t.Fatal("inventory did not request the exact fence")
+				}
+				select {
+				case <-reports:
+					t.Fatal("inventory completed before the Hub admitted the cancellation")
+				default:
+				}
+			}
+			allowFence()
+			select {
+			case report := <-reports:
+				require.NotNil(t, report)
+				assert.True(t, report.GetComplete())
+				require.Len(t, report.GetTabs(), 1)
+				assert.Equal(t, survivingID, report.GetTabs()[0].GetTabId())
+			case <-ctx.Done():
+				t.Fatal("the held local teardown prevented inventory upload")
+			}
+			_, err = svc.TabPayloads.Get(ctx, owner, fencedID)
+			require.NoError(t, err, "the local teardown was still held when the inventory reached the Hub")
+			_, err = svc.DB.ExecContext(ctx, "DROP TRIGGER hold_fenced_payload")
+			require.NoError(t, err)
+			ticker := time.NewTicker(25 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				var rows int
+				require.NoError(t, svc.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM worker_tab_payloads WHERE tab_id = ?", fencedID).Scan(&rows))
+				if rows == 0 {
+					break
+				}
+				if rejected {
+					_ = svc.DrainPendingTabTeardowns(ctx)
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("teardown did not finish after releasing the local fault")
+				case <-ticker.C:
+				}
+			}
+			cancelConnect()
+			require.ErrorIs(t, <-connected, context.Canceled)
+		})
+	}
+}
+
+type bootOwnedTabsConnector struct {
+	leapmuxv1connect.UnimplementedWorkerConnectorServiceHandler
+	owner string
+	tab   *leapmuxv1.TabIdent
+}
+
+func (c bootOwnedTabsConnector) ListOwnedTabsForWorker(context.Context, *leapmuxv1.ListOwnedTabsForWorkerRequest) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
+	return &leapmuxv1.ListOwnedTabsForWorkerResponse{
+		OwnerUserId: c.owner,
+		TabStates: []*leapmuxv1.WorkerTabState{{
+			Tab: c.tab, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE,
+		}},
+	}, nil
+}
+
+type bootRecoveryIPC struct {
+	minted chan service.AgentSpawnInfo
+}
+
+func (i bootRecoveryIPC) AgentSpawning(info service.AgentSpawnInfo) ([]string, func(), error) {
+	i.minted <- info
+	return nil, nil, nil
+}
+
+func (bootRecoveryIPC) TerminalSpawning(service.TerminalSpawnInfo) ([]string, func(), error) {
+	return nil, nil, nil
+}
+
+func (bootRecoveryIPC) HoldDelegation(userid.UserID) func() { return func() {} }
+
+type bootRecoveryAgent struct {
+	agent.Agent
+	input chan<- string
+}
+
+func (a bootRecoveryAgent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+	receipt, err := a.Agent.SendInput(content, attachments)
+	if err == nil {
+		a.input <- content
+	}
+	return receipt, err
+}
+
+func TestStartBackgroundLoops_ResumesHostedQueueWhileUnrelatedTabTeardownWaits(t *testing.T) {
+	ctx := testutil.DeadlineContext(t)
+	const owner, worker, liveID, retiredID = "user-1", "worker-1", "live-agent", "retired-agent"
+	tabType := leapmuxv1.TabType_TAB_TYPE_AGENT
+	liveTab := &leapmuxv1.TabIdent{TabType: tabType, TabId: liveID}
+	mux := http.NewServeMux()
+	connectServer := connect.NewServer()
+	leapmuxv1connect.RegisterWorkerConnectorServiceHandler(connectServer, bootOwnedTabsConnector{owner: owner, tab: liveTab})
+	connecthttp.Mount(mux, connectServer)
+	server := hubtransporttest.NewHTTP1Server(t, mux)
+	client := newTestHubClient(t, server.URL)
+	connectCtx, cancelConnect := context.WithCancel(ctx)
+	cancelConnect()
+	require.ErrorIs(t, client.Connect(connectCtx, "worker-token"), context.Canceled)
+
+	queries, sqlDB := setupTestDBWithHandle(t)
+	for _, id := range []string{liveID, retiredID} {
+		require.NoError(t, queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: id, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		}))
+		payload, err := proto.Marshal(&leapmuxv1.TabPublication{
+			TabType: tabType, Creation: &leapmuxv1.TabCreation{TabId: id},
+		})
+		require.NoError(t, err)
+		require.NoError(t, queries.InsertTabCreation(ctx, db.InsertTabCreationParams{
+			UserID: owner, WorkerID: worker, TabID: id, TabType: int64(tabType), RequestHash: make([]byte, 32),
+			RequestPayload: []byte{}, PublicationPayload: payload, RuntimePayload: []byte{}, PublicationResult: []byte{},
+			State: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_COMMITTED),
+		}))
+	}
+	_, err := queries.CloseAgent(ctx, retiredID)
+	require.NoError(t, err)
+	_, err = queries.SetTabTeardownPending(ctx, db.SetTabTeardownPendingParams{UserID: owner, WorkerID: worker, TabID: retiredID, TabType: int64(tabType)})
+	require.NoError(t, err)
+	const queued = "recover this hosted input"
+	_, err = inputqueue.NewStore(sqlDB, nil).Enqueue(ctx, inputqueue.NewItem{
+		ID: "queued-input", AgentID: liveID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: queued,
+	})
+	require.NoError(t, err)
+
+	nativeCleanupEntered := make(chan struct{})
+	releaseNativeCleanup := make(chan struct{})
+	allowCleanup := sync.OnceFunc(func() { close(releaseNativeCleanup) })
+	startedCleanup := sync.OnceFunc(func() { close(nativeCleanupEntered) })
+	registration := claude.Registration()
+	delivery := make(chan string, 4)
+	registration.Start = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+		running, err := claudetest.StartEcho(ctx, opts, sink)
+		if err != nil {
+			return nil, err
+		}
+		return bootRecoveryAgent{Agent: running, input: delivery}, nil
+	}
+	registry, err := agent.NewRegistry(registration)
+	require.NoError(t, err)
+	keys, err := noiseutil.GenerateCompositeKeypair()
+	require.NoError(t, err)
+	channels := channel.NewManager(worker, keys, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, client.Send, nil, 0, 0)
+	t.Cleanup(channels.CloseAll)
+	svc := service.New(service.Config{
+		DB: sqlDB, WorkerID: worker, SeedRegisteredBy: owner, DataDir: t.TempDir(),
+		Channels: channels, Send: client.Send, Agents: agent.NewManager(registry, nil), Terminals: terminal.NewManager(),
+		PublishTab: func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+			return nil, errors.New("the boot fixture has no pending publication")
+		},
+		CancelTabPublication: func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+			return 0, errors.New("the boot fixture has no pending cancellation")
+		},
+		ResolveTabPublication: func(_ context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
+			if publication.GetCreation().GetTabId() != liveID {
+				return nil, errors.New("only the live tab has a hosting receipt")
+			}
+			return &leapmuxv1.ResolveTabPublicationResponse{
+				Receipt: &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Published{
+					Published: &leapmuxv1.PublishedTab{Tab: liveTab},
+				}},
+				Presence:     leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_HOSTED,
+				ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE,
+			}, nil
+		},
+		CheckTabRetirement: func(_ context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+			if len(tabs) == 1 && tabs[0].GetTabId() == retiredID {
+				return tabs, nil
+			}
+			return nil, errors.New("unexpected retirement proof request")
+		},
+		RetireNativeAgentTabs: func(ctx context.Context, _ *leapmuxv1.TabIdent) error {
+			startedCleanup()
+			select {
+			case <-releaseNativeCleanup:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+	t.Cleanup(svc.Shutdown)
+	defer allowCleanup()
+	require.NoError(t, svc.InputQueue.RecoverState(ctx, nil))
+	ipc := bootRecoveryIPC{minted: make(chan service.AgentSpawnInfo, 2)}
+	svc.ControlIPC = ipc
+	params := Params{Ctx: ctx, Client: client, DB: sqlDB, WorkerID: worker, DataDir: svc.DataDir}
+	startBackgroundLoops(params, svc, &triggerRelay{})
+
+	select {
+	case <-nativeCleanupEntered:
+	case <-ctx.Done():
+		t.Fatal("the unrelated teardown did not reach the held native sweep")
+	}
+	select {
+	case info := <-ipc.minted:
+		assert.Equal(t, liveID, info.TabID)
+		assert.Equal(t, owner, info.UserID.String())
+		assert.Equal(t, worker, info.WorkerID)
+	case <-ctx.Done():
+		t.Fatal("unrelated teardown withheld IPC admission for the hosted agent")
+	}
+	select {
+	case data := <-delivery:
+		assert.Equal(t, queued, data)
+	case <-ctx.Done():
+		t.Fatal("unrelated teardown withheld the recovered queue")
+	}
+	pending, err := queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: owner, WorkerID: worker, TabID: retiredID})
+	require.NoError(t, err)
+	assert.True(t, pending.TeardownPending)
 }

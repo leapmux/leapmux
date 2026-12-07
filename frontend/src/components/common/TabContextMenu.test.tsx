@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { TabContextMenu } from './TabContextMenu'
 
@@ -108,5 +109,40 @@ describe('TabContextMenu', () => {
     render(() => <TabContextMenu contextMenuFor={() => row} onClose={() => {}} />)
 
     expect(captured.contextMenuFor?.()).toBe(row)
+  })
+
+  it('invokes updated hierarchy and provenance callbacks after reactive prop updates', () => {
+    const firstOpen = vi.fn()
+    const secondOpen = vi.fn()
+    const firstJump = vi.fn()
+    const secondJump = vi.fn()
+    const [openCb, setOpenCb] = createSignal(firstOpen)
+    const [jumpCb, setJumpCb] = createSignal(firstJump)
+
+    render(() => (
+      <TabContextMenu
+        onOpenChild={openCb()}
+        onJumpToSourceAgent={jumpCb()}
+        onClose={() => {}}
+      />
+    ))
+
+    setOpenCb(() => secondOpen)
+    setJumpCb(() => secondJump)
+
+    fireEvent.click(screen.getByText('New child tab…'))
+    fireEvent.click(screen.getByTestId('tab-menu-jump-source-agent'))
+
+    expect(firstOpen).not.toHaveBeenCalled()
+    expect(secondOpen).toHaveBeenCalledTimes(1)
+    expect(firstJump).not.toHaveBeenCalled()
+    expect(secondJump).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders a separator before close when only hierarchy or provenance items precede it', () => {
+    const { container } = render(() => (
+      <TabContextMenu onJumpToSourceAgent={() => {}} onClose={() => {}} />
+    ))
+    expect(container.querySelector('hr')).toBeInTheDocument()
   })
 })

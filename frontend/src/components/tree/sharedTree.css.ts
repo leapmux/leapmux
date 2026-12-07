@@ -1,10 +1,12 @@
 import { style } from '@vanilla-extract/css'
+import { clippedText } from '~/styles/shared.css'
 import { iconSize } from '~/styles/tokens'
 
 export const node = style({
   'display': 'flex',
   'alignItems': 'center',
   'gap': 'var(--space-1)',
+  'minWidth': 0,
   'padding': '2px var(--space-2)',
   // Every row reserves the height of a row-action button, whether or not it
   // draws one. The row has no height of its own, so the tallest child sets it,
@@ -61,6 +63,7 @@ export const CHILDREN_TRANSITION_MS = 150
 
 export const childrenWrapper = style({
   'display': 'grid',
+  'gridTemplateColumns': 'minmax(0, 1fr)',
   'gridTemplateRows': '0fr',
   'visibility': 'hidden',
   'transition': `grid-template-rows ${CHILDREN_TRANSITION_MS}ms cubic-bezier(0.4, 0, 0.2, 1), visibility ${CHILDREN_TRANSITION_MS}ms`,
@@ -79,12 +82,25 @@ export const childrenWrapperExpanded = style({
 export const childrenInner = style({
   overflow: 'clip',
   minHeight: 0,
+  minWidth: 0,
 })
 
 // Wraps a row's label + diff-stats badge so a single Tooltip target covers
-// both. Inner gap matches `node`'s flex gap.
+// both. Inner gap matches `node`'s flex gap. `minWidth: 0` + `overflow: hidden`
+// lets the label text shrink and ellipsize while keeping the diff-stats badge
+// visible beside it.
 export const labelWithStats = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
+  flex: '0 1 auto',
+  minWidth: 0,
+  overflow: 'hidden',
 })
+
+export const labelWithStatsText = style([
+  clippedText,
+  {
+    flex: '0 1 auto',
+  },
+])

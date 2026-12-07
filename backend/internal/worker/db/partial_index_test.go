@@ -308,6 +308,20 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 				require.ErrorIs(t, err, sql.ErrNoRows)
 			},
 		},
+		{
+			name:   "ListPendingTabTeardowns",
+			index:  "idx_tab_creations_teardown_pending",
+			seek:   "SEARCH tab_creations USING INDEX idx_tab_creations_teardown_pending",
+			forbid: "USE TEMP B-TREE FOR ORDER BY",
+			run: func(t *testing.T) {
+				rows, err := q.ListPendingTabTeardowns(t.Context(), queries.ListPendingTabTeardownsParams{
+					UserID:   "user-1",
+					WorkerID: "wrk-1",
+				})
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.run(t)

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -12,7 +14,7 @@ import (
 // ReapIf checks creation before consulting the absence clock or closing a tab.
 type TabReconciliationPass interface {
 	ApplyArchiveState(context.Context, leapmuxv1.WorkspaceArchiveState, userid.UserID, []*leapmuxv1.TabIdent) ([]string, error)
-	ReapIf(leapmuxv1.TabType, string, string, func() bool) bool
+	ReapIf(leapmuxv1.TabType, string, string, func() bool) (finished, closed bool)
 	Done()
 }
 
@@ -51,7 +53,7 @@ func (c *tabCreationCoordinator) pruneVersionsLocked() {
 		}
 	}
 }
-func (p *tabReconciliationPass) ReapIf(kind leapmuxv1.TabType, owner, tabID string, due func() bool) bool {
+func (p *tabReconciliationPass) ReapIf(kind leapmuxv1.TabType, owner, tabID string, due func() bool) (finished, closed bool) {
 	c := p.coordinator
 	svc := c.svc
 	keyOwner := owner
@@ -60,24 +62,31 @@ func (p *tabReconciliationPass) ReapIf(kind leapmuxv1.TabType, owner, tabID stri
 	}
 	ownerID, ownerOK := userid.New(keyOwner)
 	if !ownerOK {
-		return false
+		return false, false
 	}
-	unlock := c.lock(creationKey{ownerID.String(), tabID})
-	defer unlock()
-	c.mu.Lock()
-	newer := c.versions[newOwnedTabKey(kind, tabID, owner)] > p.generation
-	c.mu.Unlock()
-	if newer {
-		return false
+	if kind == leapmuxv1.TabType_TAB_TYPE_TERMINAL && svc.QuakeTerminals.Has(tabID) {
+		// A quake terminal lives only in memory, and its close is an in-memory
+		// teardown.
+		if due() {
+			svc.closeQuakeTerminal(tabID)
+		}
+		return true, false
 	}
-	pending, err := svc.Queries.HasPendingTabCreation(c.ctx, db.HasPendingTabCreationParams{UserID: ownerID.String(), WorkerID: svc.WorkerID, TabType: int64(kind), TabID: tabID, State: creationPending, State_2: creationCancelRequested})
-	if err != nil || pending {
-		return false
+	row, err := svc.readTabCreationIdentity(c.ctx, db.GetTabCreationParams{UserID: ownerID.String(), WorkerID: svc.WorkerID, TabID: tabID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, false
 	}
-	if due() {
-		svc.CloseTabForReconcile(kind, owner, tabID)
+	if err != nil || (row.State == creationPending && !row.TeardownPending) || row.State == creationCancelRequested {
+		return false, false
 	}
-	return true
+	tab := &leapmuxv1.TabIdent{TabType: kind, TabId: tabID}
+	_, disposition := svc.closeRetiredTabIf(c.ctx, ownerID.String(), tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, func() bool {
+		c.mu.Lock()
+		newer := c.versions[newOwnedTabKey(kind, tabID, owner)] > p.generation
+		c.mu.Unlock()
+		return !newer && due()
+	}, requireHubRetirement)
+	return disposition != retirementRetry, disposition == retirementComplete
 }
 
 func (p *tabReconciliationPass) ApplyArchiveState(ctx context.Context, state leapmuxv1.WorkspaceArchiveState, owner userid.UserID, tabs []*leapmuxv1.TabIdent) ([]string, error) {

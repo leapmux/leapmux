@@ -3,11 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"golang.org/x/sync/errgroup"
@@ -32,7 +35,7 @@ func (svc *Service) liveWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, er
 			key:        newOwnedTabKey(row.TabType, row.TabID, row.UserID),
 			workingDir: row.WorkingDir, linkDir: row.WorkingDir,
 		}
-		if row.TabType == leapmuxv1.TabType_TAB_TYPE_FILE || row.TabType == leapmuxv1.TabType_TAB_TYPE_IMAGE {
+		if row.TabType == leapmuxv1.TabType_TAB_TYPE_FILE {
 			payload, err := decodeTabPayload(row.Payload)
 			tab.err = err
 			if err == nil {
@@ -167,4 +170,226 @@ func (svc *Service) backfillWorktreeLinks(ctx context.Context, wt db.Worktree) {
 			slog.Warn("cannot link a live tab during worktree tracking", "tab_id", tab.key.tabID, "error", err)
 		}
 	}
+}
+
+// nearestWorktreeDirectory captures the closest existing ancestor of path,
+// while refusing unresolved symlinks and unreadable components.
+func nearestWorktreeDirectory(path string) (string, worktreeDirectoryID, error) {
+	if !filepath.IsAbs(path) {
+		return "", worktreeDirectoryID{}, errors.New("a worktree directory must be absolute")
+	}
+	for candidate := path; ; candidate = filepath.Dir(candidate) {
+		canonical, err := canonicalGitDirectory(candidate)
+		if err == nil {
+			identity, err := worktreeDirectoryIdentity(canonical)
+			if err != nil {
+				return "", worktreeDirectoryID{}, err
+			}
+			if !identity.known() {
+				return "", worktreeDirectoryID{}, errSelectedWorktreeUnproved
+			}
+			return canonical, identity, nil
+		}
+		if _, statErr := os.Lstat(candidate); !os.IsNotExist(err) || !os.IsNotExist(statErr) || filepath.Dir(candidate) == candidate {
+			return "", worktreeDirectoryID{}, err
+		}
+	}
+}
+
+func (p gitModePlan) verifyWorktreeAncestor() error {
+	if !p.WorktreeAncestorID.known() ||
+		!pathutil.SamePath(p.WorktreePath, pathutil.CanonicalizeAbsent(p.WorktreePath)) {
+		return errors.New("the Worker cannot verify the planned worktree directory")
+	}
+	actual, err := worktreeDirectoryIdentity(p.WorktreeAncestorPath)
+	if err != nil || !p.WorktreeAncestorID.matches(actual) {
+		return errors.New("an ancestor of the planned worktree changed before creation")
+	}
+	return nil
+}
+
+// worktreeContainment records aliases and any condition that makes a walk
+// unsafe. Even after a refusal, the caller can retain the known dependencies.
+type worktreeContainment struct {
+	matched map[string]bool
+	blocked error
+}
+
+func observeWorktreeContainment(ctx context.Context, top string, dirs, protected []string) (worktreeContainment, error) {
+	observation := worktreeContainment{matched: make(map[string]bool, len(dirs)+len(protected))}
+	top, err := canonicalGitDirectory(top)
+	if err != nil {
+		return observation, err
+	}
+	rootID, err := worktreeDirectoryIdentity(top)
+	if err != nil || !rootID.known() {
+		return observation, errors.Join(errSelectedWorktreeUnproved, err)
+	}
+	rootMount, err := worktreeMountID(top, rootID)
+	if err != nil {
+		return observation, err
+	}
+	candidates := make(map[worktreeDirectoryID][]string)
+	protectedDirs := make(map[string]bool, len(protected))
+	for _, dir := range protected {
+		protectedDirs[dir] = true
+	}
+	for _, paths := range [][]string{dirs, protected} {
+		for _, dir := range paths {
+			if _, done := observation.matched[dir]; done || dir == "" {
+				continue
+			}
+			ancestor, identity, err := nearestWorktreeDirectory(dir)
+			if err != nil {
+				return observation, err
+			}
+			contained := pathutil.HasPathPrefix(ancestor, top)
+			observation.matched[dir] = contained
+			if !contained {
+				candidates[identity] = append(candidates[identity], dir)
+			}
+			if protectedDirs[dir] && contained && !pathutil.SamePath(pathutil.CanonicalizeAbsent(dir), top) &&
+				(!rootID.matches(identity) || !pathutil.SamePath(pathutil.CanonicalizeAbsent(dir), ancestor)) {
+				observation.blocked = fmt.Errorf("this worktree contains another worktree at %s", dir)
+			}
+		}
+	}
+	if protected == nil && len(candidates) == 0 {
+		return observation, nil
+	}
+	seen := map[worktreeDirectoryID]bool{}
+	err = filepath.WalkDir(top, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if path != top && entry.Name() == ".git" {
+			if protected != nil && !pathutil.SamePath(filepath.Dir(path), top) {
+				observation.blocked = fmt.Errorf("this worktree contains another Git checkout at %s", filepath.Dir(path))
+			}
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		identity, mount, err := worktreeDirectoryIdentityAndMount(path)
+		if err != nil {
+			if errors.Is(err, errSelectedWorktreeUnproved) || identity.known() {
+				observation.blocked = fmt.Errorf("the Worker cannot verify the filesystem boundary at %s", path)
+				return filepath.SkipDir
+			}
+			return fmt.Errorf("cannot verify the checkout directory %s", path)
+		}
+		if !identity.known() {
+			return fmt.Errorf("cannot verify the checkout directory %s", path)
+		}
+		if mount != rootMount || seen[identity] {
+			observation.blocked = fmt.Errorf("the Worker cannot verify the filesystem boundary at %s", path)
+			return filepath.SkipDir
+		}
+		seen[identity] = true
+		for _, dir := range candidates[identity] {
+			observation.matched[dir] = true
+			if protectedDirs[dir] && path != top {
+				observation.blocked = fmt.Errorf("this worktree contains another worktree at %s", dir)
+			}
+		}
+		delete(candidates, identity)
+		if protected == nil && len(candidates) == 0 {
+			return filepath.SkipAll
+		}
+		if protected != nil && path != top && bareRepositoryAt(path) {
+			observation.blocked = fmt.Errorf("this worktree contains a bare repository at %s", path)
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return observation, err
+}
+
+func (svc *Service) inspectWorktreeLiveTabs(ctx context.Context, owner userid.UserID, path string) ([]*leapmuxv1.TabIdent, error) {
+	info, err := queryGitPathInfo(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsWorktree || !sameCheckoutDirectory(path, info.TopLevel) {
+		return nil, errSelectedWorktreeChanged
+	}
+	live, err := svc.liveWorktreeTabs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owned := make([]liveWorktreeTab, 0, len(live))
+	for _, tab := range live {
+		if tab.key.userID == worktreeTabUserID(tab.key.tabType, owner.String()) {
+			owned = append(owned, tab)
+		}
+	}
+	dirs, err := worktreeReferenceDirs(owned)
+	if err != nil {
+		return nil, err
+	}
+	observation, err := observeWorktreeContainment(ctx, info.TopLevel, dirs, nil)
+	if err := errors.Join(err, observation.blocked); err != nil {
+		return nil, err
+	}
+	var tabs []*leapmuxv1.TabIdent
+	for _, tab := range owned {
+		if observation.matched[tab.workingDir] || observation.matched[tab.linkDir] {
+			tabs = append(tabs, &leapmuxv1.TabIdent{TabId: tab.key.tabID, TabType: tab.key.tabType})
+		}
+	}
+	return tabs, nil
+}
+
+func (svc *Service) retiringWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, error) {
+	rows, err := svc.Queries.ListRetiringTabWorkingDirs(ctx, db.ListRetiringTabWorkingDirsParams{
+		WorkerID:             svc.WorkerID,
+		AgentTabType:         int64(leapmuxv1.TabType_TAB_TYPE_AGENT),
+		TerminalTabType:      int64(leapmuxv1.TabType_TAB_TYPE_TERMINAL),
+		CancelRequestedState: creationCancelRequested,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read tabs still stopping: %w", err)
+	}
+	tabs := make([]liveWorktreeTab, 0, len(rows))
+	for _, row := range rows {
+		kind := leapmuxv1.TabType(row.TabType)
+		tab := liveWorktreeTab{
+			key:        newOwnedTabKey(kind, row.TabID, row.UserID),
+			workingDir: row.WorkingDir, linkDir: row.WorkingDir,
+		}
+		if kind == leapmuxv1.TabType_TAB_TYPE_FILE {
+			payload, err := decodeTabPayload(row.Payload)
+			if err == nil {
+				var payloadKind leapmuxv1.TabType
+				payloadKind, err = tabPayloadType(payload)
+				if err == nil && payloadKind != kind {
+					err = errors.New("the retiring tab payload has a different type")
+				}
+			}
+			tab.err = err
+			if err == nil {
+				tab.workingDir, tab.linkDir = payload.GetWorkingDir(), tabPayloadLinkDir(payload)
+			}
+		}
+		tabs = append(tabs, tab)
+	}
+	return tabs, nil
+}
+
+func worktreeReferenceDirs(tabs []liveWorktreeTab) ([]string, error) {
+	dirs := make([]string, 0, 2*len(tabs))
+	for _, tab := range tabs {
+		if tab.err != nil {
+			return nil, tab.err
+		}
+		dirs = append(dirs, tab.workingDir, tab.linkDir)
+	}
+	return dirs, nil
 }

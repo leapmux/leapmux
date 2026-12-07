@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -15,6 +16,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/stretchr/testify/assert"
@@ -80,7 +82,7 @@ func TestCreationCancellation_OwnsCleanupAfterRecoveryCallerCancels(t *testing.T
 		publication, err := proto.Marshal(&leapmuxv1.TabPublication{Creation: creationIntent("caller-cancel"), TabType: leapmuxv1.TabType_TAB_TYPE_FILE})
 		require.NoError(t, err)
 		require.NoError(t, svc.Queries.InsertTabCreation(t.Context(), db.InsertTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "caller-cancel", TabType: int64(leapmuxv1.TabType_TAB_TYPE_FILE), RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: publication, RuntimePayload: []byte{}, PublicationResult: []byte{}, State: creationPending}))
-		changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: "caller-cancel", State_2: creationPending})
+		changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, CancelMode: sql.NullInt64{Int64: int64(cancelUnpublished), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: "caller-cancel", State_2: creationPending})
 		require.NoError(t, err)
 		require.Equal(t, int64(1), changed)
 		key := db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "caller-cancel"}
@@ -89,16 +91,16 @@ func TestCreationCancellation_OwnsCleanupAfterRecoveryCallerCancels(t *testing.T
 		release := make(chan struct{})
 		observed := make(chan error, 1)
 		var first sync.Once
-		svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication) error {
+		svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication, _ leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
 			first.Do(func() { observed <- ctx.Err() })
 			if err := ctx.Err(); err != nil {
-				return err
+				return 0, err
 			}
 			select {
 			case <-release:
-				return nil
+				return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
 			case <-ctx.Done():
-				return ctx.Err()
+				return 0, ctx.Err()
 			}
 		}
 		caller, cancel := context.WithCancel(t.Context())
@@ -131,18 +133,41 @@ func TestCreationCancellation_OwnsCleanupAfterRecoveryCallerCancels(t *testing.T
 	})
 }
 
+func holdPayloadDeletionForCancellation(t *testing.T, ctx context.Context, svc *Service) func() {
+	t.Helper()
+	_, err := svc.DB.ExecContext(ctx, "CREATE TRIGGER hold_canceled_payload BEFORE DELETE ON worker_tab_payloads BEGIN SELECT RAISE(ABORT, 'hold canceled payload'); END")
+	require.NoError(t, err)
+	release := sync.OnceFunc(func() {
+		_, err := svc.DB.ExecContext(ctx, "DROP TRIGGER hold_canceled_payload")
+		assert.NoError(t, err)
+	})
+	t.Cleanup(release)
+	return release
+}
+
+func awaitAdmittedCreationCancellation(t *testing.T, ctx context.Context, svc *Service, key db.GetTabCreationParams) {
+	t.Helper()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		row, err := svc.Queries.GetTabCreation(ctx, key)
+		require.NoError(c, err)
+		require.Equal(c, creationCancelRequested, row.State)
+		assert.True(c, row.CancelAdmitted)
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
 func TestCreationCancellation_CloseCallerDetachesWhileOwnedCleanupContinues(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
 	svc, dispatcher, _ := setupTestService(t)
 	ctx := creationOutcomeContext(t)
 	publicationEntered, cancellationEntered := make(chan struct{}), make(chan struct{})
-	releasePublication, releaseCancellation := make(chan struct{}), make(chan struct{})
+	releasePublication := make(chan struct{})
 	var publicationOnce, cancellationOnce sync.Once
 	var callers sync.WaitGroup
 	finishPublication := sync.OnceFunc(func() { close(releasePublication) })
-	finishCancellation := sync.OnceFunc(func() { close(releaseCancellation) })
-	defer func() { finishCancellation(); finishPublication(); svc.creations.stop(); callers.Wait() }()
+	defer func() { finishPublication(); svc.creations.stop(); callers.Wait() }()
+	releaseCleanup := holdPayloadDeletionForCancellation(t, ctx, svc)
+	defer releaseCleanup()
 	svc.PublishTab = func(ctx context.Context, _ *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 		publicationOnce.Do(func() { close(publicationEntered) })
 		select {
@@ -152,14 +177,11 @@ func TestCreationCancellation_CloseCallerDetachesWhileOwnedCleanupContinues(t *t
 			return nil, ctx.Err()
 		}
 	}
-	svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication) error {
+	var fences atomic.Int32
+	svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		fences.Add(1)
 		cancellationOnce.Do(func() { close(cancellationEntered) })
-		select {
-		case <-releaseCancellation:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
 	}
 	method, creation := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_FILE, "close-caller", directory)
 	creatorDone := make(chan struct{})
@@ -189,12 +211,10 @@ func TestCreationCancellation_CloseCallerDetachesWhileOwnedCleanupContinues(t *t
 		t.Fatal("the canceled CloseTab caller remained attached to owned cleanup")
 	}
 	key := db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "close-caller"}
-	row, err := svc.Queries.GetTabCreation(ctx, key)
-	require.NoError(t, err)
-	require.Equal(t, creationCancelRequested, row.State)
-	_, err = svc.TabPayloads.Get(ctx, "user-1", "close-caller")
+	awaitAdmittedCreationCancellation(t, ctx, svc, key)
+	_, err := svc.TabPayloads.Get(ctx, "user-1", "close-caller")
 	require.NoError(t, err, "caller cancellation must not stop or complete cleanup")
-	finishCancellation()
+	releaseCleanup()
 	finishPublication()
 	select {
 	case <-creatorDone:
@@ -202,10 +222,11 @@ func TestCreationCancellation_CloseCallerDetachesWhileOwnedCleanupContinues(t *t
 		t.Fatal("creator did not finish")
 	}
 	svc.creations.workers.Wait()
-	row, err = svc.Queries.GetTabCreation(ctx, key)
+	row, err := svc.Queries.GetTabCreation(ctx, key)
 	require.NoError(t, err)
 	assert.Equal(t, creationCanceled, row.State)
 	assert.True(t, row.CloseResponsePayload.Valid)
+	assert.EqualValues(t, 1, fences.Load(), "cleanup uses the durable fence after the CloseTab caller detaches")
 	_, err = svc.TabPayloads.Get(ctx, "user-1", "close-caller")
 	assert.ErrorIs(t, err, ErrTabPayloadNotFound)
 	replay := newTestWriter()
@@ -267,4 +288,39 @@ func TestCreationCancellation_OrdersPayloadRegistrationBeforeRevocation(t *testi
 			require.ErrorIs(t, err, ErrTabPayloadNotFound)
 		})
 	}
+}
+
+func TestCreationCancellation_RejectsImageWorktreeRemoval(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	ctx := testutil.DeadlineContext(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	svc.PublishTab = func(ctx context.Context, _ *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		close(entered)
+		select {
+		case <-release:
+			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, Message: "canceled"}}}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	method, req := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_IMAGE, "pending-image", t.TempDir())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatch(dispatcher, method, req, newTestWriter())
+	}()
+	defer func() { close(release); <-done }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("image registration did not reach publication")
+	}
+	w := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		Tab:            &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE, TabId: "pending-image"},
+		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+	}, w)
+	require.Len(t, w.rejections(), 1, "pending IMAGE close with WORKTREE_ACTION_REMOVE must be rejected")
 }

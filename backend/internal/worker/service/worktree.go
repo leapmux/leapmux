@@ -117,7 +117,9 @@ type gitModePlan struct {
 	CheckoutTarget string
 
 	// WorktreePath is the path of the new or selected worktree.
-	WorktreePath string
+	WorktreePath         string
+	WorktreeAncestorPath string
+	WorktreeAncestorID   worktreeDirectoryID
 	// SelectedWorktree identifies the checkout chosen by the existing-worktree mode.
 	SelectedWorktree *selectedWorktreeIdentity
 }
@@ -361,17 +363,24 @@ func (svc *Service) validateCreateWorktree(ctx context.Context, opts createWorkt
 	} else if !os.IsNotExist(err) {
 		return gitModePlan{}, fmt.Errorf(`worktree path "%s": %w`, worktreePath, err)
 	}
+	worktreePath = pathutil.CanonicalizeAbsent(worktreePath)
+	ancestor, ancestorID, err := nearestWorktreeDirectory(filepath.Dir(worktreePath))
+	if err != nil {
+		return gitModePlan{}, err
+	}
 
 	return gitModePlan{
-		Mode:              gitModeCreateWorktree,
-		WorkingDir:        workingDir,
-		PlannedWorkingDir: worktreePath,
-		RepoRoot:          repoRoot,
-		RepoGitDir:        info.CommonDir,
-		BranchName:        branch,
-		BaseBranch:        baseBranch,
-		StartPoint:        startPoint,
-		WorktreePath:      worktreePath,
+		Mode:                 gitModeCreateWorktree,
+		WorkingDir:           workingDir,
+		PlannedWorkingDir:    worktreePath,
+		RepoRoot:             repoRoot,
+		RepoGitDir:           info.CommonDir,
+		BranchName:           branch,
+		BaseBranch:           baseBranch,
+		StartPoint:           startPoint,
+		WorktreePath:         worktreePath,
+		WorktreeAncestorPath: ancestor,
+		WorktreeAncestorID:   ancestorID,
 	}, nil
 }
 
@@ -532,6 +541,11 @@ func (svc *Service) executeGitMode(ctx context.Context, plan gitModePlan) (gitMo
 }
 
 func (svc *Service) executeCreateWorktree(ctx context.Context, plan gitModePlan) (gitModeResult, error) {
+	releaseAdmission := svc.worktreeLifecycle.beginCreation(plan.WorktreePath, plan.WorktreeAncestorPath)
+	defer releaseAdmission()
+	if err := plan.verifyWorktreeAncestor(); err != nil {
+		return gitModeResult{}, err
+	}
 	rollback := &rollbackWorktree{
 		WorktreePath: plan.WorktreePath,
 		RepoRoot:     plan.RepoRoot,
@@ -626,6 +640,10 @@ func (svc *Service) executeCreateWorktree(ctx context.Context, plan gitModePlan)
 	// PathInfo fork that would re-derive them.
 	wtID, err := svc.ensureTrackedWorktreeWith(ctx, plan.WorktreePath, plan.RepoRoot, plan.RepoGitDir, plan.BranchName)
 	if err != nil {
+		if errors.Is(err, errTrackedWorktreeRepository) {
+			result.Rollback.CreatedWorktree = nil
+			return result, fmt.Errorf("the worktree was created and kept on disk: %w", err)
+		}
 		return result, fmt.Errorf("failed to track worktree: %w", err)
 	}
 	rollback.WorktreeID = wtID
@@ -653,7 +671,7 @@ func (svc *Service) executeUseWorktree(ctx context.Context, plan gitModePlan) (g
 		}
 		tracked, err := svc.Queries.GetWorktreeByPath(ctx, info.TopLevel)
 		if errors.Is(err, sql.ErrNoRows) {
-			tracked, err = svc.storeTrackedWorktree(ctx, info.TopLevel, info.RepoRoot, info.CommonDir, info.BranchName)
+			tracked, err = svc.storeTrackedWorktree(ctx, info.TopLevel, info.RepoRoot, info.CommonDir, info.BranchName, info)
 			inserted = &tracked
 		}
 		if err != nil {
@@ -661,6 +679,10 @@ func (svc *Service) executeUseWorktree(ctx context.Context, plan gitModePlan) (g
 		}
 		if tracked.DeletedAt.Valid || !pathutil.SamePath(tracked.WorktreePath, plan.WorktreePath) || !pathutil.SamePath(tracked.RepoGitDir, plan.RepoGitDir) {
 			return errSelectedWorktreeChanged
+		}
+		tracked, err = verifyTrackedWorktreeWithInfo(ctx, svc.Queries, tracked, info.TopLevel, info.CommonDir, info.BranchName, info)
+		if err != nil {
+			return err
 		}
 		result = gitModeResult{WorkingDir: plan.WorktreePath, WorktreeID: tracked.ID, RepoRoot: tracked.RepoRoot, RepoGitDir: tracked.RepoGitDir}
 		return nil
@@ -830,10 +852,14 @@ func (svc *Service) attachWorktreeIfPresent(ctx context.Context, result *gitMode
 		if err != nil {
 			return err
 		}
+		wt, err = verifyTrackedWorktreeWithInfo(ctx, svc.Queries, wt, info.TopLevel, info.CommonDir, info.BranchName, info)
+		if err != nil {
+			return err
+		}
 		result.WorktreeID = wt.ID
 		return nil
 	}
-	wtID, err := svc.ensureTrackedWorktree(ctx, info.TopLevel)
+	wtID, err := svc.ensureTrackedWorktreeWith(ctx, info.TopLevel, info.RepoRoot, info.CommonDir, info.BranchName)
 	if err != nil {
 		return fmt.Errorf("failed to track worktree %q: %w", info.TopLevel, err)
 	}
@@ -864,7 +890,7 @@ func (svc *Service) registerTabForWorktree(worktreeID string, tabType leapmuxv1.
 
 // registerTabForWorktreeAfterClose links a tab after its Git startup phase.
 // A close can finish before startup writes this link.
-// KEEP and REMOVE skip a link for a closed tab. Workspace deletion leaves a dead link for database cleanup.
+// A KEEP or REMOVE close skips the link for a closed tab.
 // The caller combines the stored closed state with the startup close disposition.
 // A read failure can leave a dead link, which the reconciler removes without deleting Git artifacts.
 func (svc *Service) registerTabForWorktreeAfterClose(worktreeID string, tabType leapmuxv1.TabType, tabID string, closedDuringStartup bool, disposition closeWorktreeDisposition) {
@@ -872,11 +898,9 @@ func (svc *Service) registerTabForWorktreeAfterClose(worktreeID string, tabType 
 		svc.registerTabForWorktree(worktreeID, tabType, tabID)
 		return
 	}
-	// A switch with no default so `exhaustive` fails the build if a fourth
+	// A switch with no default so `exhaustive` fails the build if a third
 	// disposition is added without deciding whether it wants the link.
 	switch disposition {
-	case strandWorktreeOnClose:
-		svc.registerTabForWorktree(worktreeID, tabType, tabID)
 	case keepWorktreeOnClose, removeWorktreeOnClose:
 		slog.Info("tab closed during startup; skipping worktree link",
 			"tab_type", tabType, "tab_id", tabID, "worktree_id", worktreeID)
@@ -897,20 +921,13 @@ func (svc *Service) ensureTrackedWorktree(ctx context.Context, worktreePath stri
 func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath, repoRoot, repoGitDir, branchName string) (string, error) {
 	canonicalPath := pathutil.Canonicalize(worktreePath)
 
-	existing, err := svc.Queries.GetWorktreeByPath(ctx, canonicalPath)
-	if err == nil {
-		ensureWorktreeTmpExcluded(canonicalPath)
-		return existing.ID, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
-
+	var queriedInfo *gitPathInfo
 	if repoRoot == "" || repoGitDir == "" || branchName == "" {
 		info, err := queryGitPathInfo(ctx, canonicalPath)
 		if err != nil {
 			return "", err
 		}
+		queriedInfo = info
 		if repoRoot == "" {
 			repoRoot = info.RepoRoot
 		}
@@ -921,8 +938,20 @@ func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath,
 			branchName = info.BranchName
 		}
 	}
+	existing, err := svc.Queries.GetWorktreeByPath(ctx, canonicalPath)
+	if err == nil {
+		existing, err := verifyTrackedWorktreeWithInfo(ctx, svc.Queries, existing, canonicalPath, repoGitDir, branchName, queriedInfo)
+		if err != nil {
+			return "", err
+		}
+		ensureWorktreeTmpExcluded(canonicalPath)
+		return existing.ID, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
 
-	stored, err := svc.storeTrackedWorktree(ctx, canonicalPath, repoRoot, repoGitDir, branchName)
+	stored, err := svc.storeTrackedWorktree(ctx, canonicalPath, repoRoot, repoGitDir, branchName, queriedInfo)
 	if err != nil {
 		return "", err
 	}
@@ -931,7 +960,7 @@ func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath,
 	return stored.ID, nil
 }
 
-func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, repoRoot, repoGitDir, branchName string) (db.Worktree, error) {
+func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, repoRoot, repoGitDir, branchName string, info *gitPathInfo) (db.Worktree, error) {
 	// CreateWorktree RETURNs the stored row rather than reporting success, so
 	// the id below is the one that actually won. The lookup above and this
 	// insert are two statements, and a concurrent caller can slip between them
@@ -948,8 +977,42 @@ func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, rep
 	if err != nil {
 		return db.Worktree{}, err
 	}
+	stored, err = verifyTrackedWorktreeWithInfo(ctx, svc.Queries, stored, canonicalPath, repoGitDir, branchName, info)
+	if err != nil {
+		return db.Worktree{}, err
+	}
 	ensureWorktreeTmpExcluded(canonicalPath)
 	return stored, nil
+}
+
+var errTrackedWorktreeRepository = errors.New("the tracking row belongs to a different Git repository")
+
+func verifyTrackedWorktree(ctx context.Context, q *db.Queries, row db.Worktree, checkout, commonDir, branch string) (db.Worktree, error) {
+	return verifyTrackedWorktreeWithInfo(ctx, q, row, checkout, commonDir, branch, nil)
+}
+
+func verifyTrackedWorktreeWithInfo(ctx context.Context, q *db.Queries, row db.Worktree, checkout, commonDir, branch string, info *gitPathInfo) (db.Worktree, error) {
+	if !pathutil.SamePath(row.RepoGitDir, commonDir) || !pathutil.SamePath(row.WorktreePath, checkout) {
+		return db.Worktree{}, errTrackedWorktreeRepository
+	}
+	if branch == "" || row.BranchName == branch {
+		return row, nil
+	}
+	if info == nil {
+		var err error
+		info, err = queryGitPathInfo(ctx, checkout)
+		if err != nil {
+			return db.Worktree{}, errors.New("the checkout changed before the Worker could verify its branch")
+		}
+	}
+	if !pathutil.SamePath(info.CommonDir, commonDir) || info.BranchName != branch {
+		return db.Worktree{}, errors.New("the checkout changed before the Worker could verify its branch")
+	}
+	if err := q.UpdateWorktreeBranchName(ctx, db.UpdateWorktreeBranchNameParams{ID: row.ID, BranchName: branch}); err != nil {
+		return db.Worktree{}, err
+	}
+	row.BranchName = branch
+	return row, nil
 }
 
 // worktreeRemoveArgs builds the argv for `git worktree remove`. It is the one
@@ -1100,14 +1163,6 @@ func (svc *Service) CleanupOrphanWorktreeLinks(ctx context.Context, wt db.Worktr
 	return svc.Queries.DeleteDeadWorktreeTabs(ctx, wt.ID)
 }
 
-func currentCheckoutTarget(ctx context.Context, workingDir string) (*rollbackBranch, error) {
-	info, err := queryGitPathInfo(ctx, workingDir)
-	if err != nil {
-		return nil, err
-	}
-	return rollbackBranchFromPathInfo(workingDir, info)
-}
-
 func rollbackBranchFromPathInfo(workingDir string, info *gitPathInfo) (*rollbackBranch, error) {
 	if info == nil {
 		return nil, errors.New("current checkout metadata is required")
@@ -1134,12 +1189,12 @@ func rollbackBranchFromPathInfo(workingDir string, info *gitPathInfo) (*rollback
 
 // rollbackGitModeAfterClose applies a confirmed close to a worktree that this request created.
 // Detection of an existing worktree supplies no rollback ownership.
-// KEEP and workspace deletion preserve the artifact, even when they interrupt startup.
+// KEEP preserves the artifact, even when the close interrupts startup.
 // Recheck the directory and live references because the close can precede worktree registration.
 func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition closeWorktreeDisposition) {
-	// A switch with no default so `exhaustive` fails the build if a fourth
-	// disposition is added without deciding what it means here -- the two
-	// no-op cases are spelled out rather than defaulted for that reason.
+	// A switch with no default so `exhaustive` fails the build if a third
+	// disposition is added without deciding what it means here -- the no-op
+	// case is spelled out rather than defaulted for that reason.
 	switch disposition {
 	case removeWorktreeOnClose:
 		created := result.Rollback.CreatedWorktree
@@ -1165,8 +1220,8 @@ func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition 
 		if err := svc.removeWorktreeFromDisk(wt); err != nil {
 			slog.Warn("confirmed created-worktree removal failed", "worktree_path", created.WorktreePath, "error", err)
 		}
-	case keepWorktreeOnClose, strandWorktreeOnClose:
-		// Both dispositions preserve Git artifacts. The reconciler cleans dead links only.
+	case keepWorktreeOnClose:
+		// KEEP preserves Git artifacts.
 	}
 }
 
@@ -1346,24 +1401,12 @@ func worktreeTabUserID(tabType leapmuxv1.TabType, userID string) string {
 	return ""
 }
 
-// unregisterTab drops a tab's worktree association row. Worktree
+// unregisterTabContext drops a tab's worktree association row. Worktree
 // deletion itself is driven by the close handler when the caller
 // passed WorktreeAction_REMOVE and no other tabs remain.
 //
-// The REMOVE-close path uses removeTabFromWorktreeContext
-// so it can guard the delete by worktree_id (defense-in-depth against a
-// stale association). Other callers don't have the worktree in hand and
-// would pay for a GetWorktreeForTab round-trip; the (tab_type, tab_id,
-// user_id) delete is enough, because a tab belongs to at most one worktree in
-// practice.
-//
 // userID is normalized through worktreeTabUserID, so AGENT/TERMINAL callers
 // may pass either the authenticated user or "".
-func (svc *Service) unregisterTab(tabType leapmuxv1.TabType, tabID, userID string) {
-	if err := svc.unregisterTabContext(bgCtx(), tabType, tabID, userID); err != nil {
-		slog.Warn("remove closed worktree tab link failed", "tab_type", tabType, "tab_id", tabID, "error", err)
-	}
-}
 func (svc *Service) unregisterTabContext(ctx context.Context, tabType leapmuxv1.TabType, tabID, userID string) error {
 	return svc.Queries.DeleteWorktreeTabsByTabID(ctx, db.DeleteWorktreeTabsByTabIDParams{TabType: tabType, TabID: tabID, UserID: worktreeTabUserID(tabType, userID)})
 }

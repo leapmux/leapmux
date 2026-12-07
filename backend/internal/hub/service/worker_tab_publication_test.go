@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
@@ -101,7 +102,7 @@ func TestWorkerTabPublication_ReceiptAndCRDTCommitAtomically(t *testing.T) {
 	request := storedPublicationRequest(workspace, "created")
 	request.Creation.Placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_FIRST
 	fail.Store(true)
-	response, err := manager.PublishTab(t.Context(), worker.ID, request)
+	response, err := manager.PublishTab(t.Context(), worker.ID, request, nil)
 	require.ErrorIs(t, err, errPublicationInsert)
 	assert.Nil(t, response)
 	assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "created")
@@ -118,14 +119,14 @@ func TestWorkerTabPublication_ReceiptAndCRDTCommitAtomically(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, after, len(before), "the batch also rolls back when the receipt fails")
 	fail.Store(false)
-	response, err = manager.PublishTab(t.Context(), worker.ID, request)
+	response, err = manager.PublishTab(t.Context(), worker.ID, request, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response.GetPublished())
 	registry.Shutdown(30 * time.Second)
 	restarted := publicationRegistry(t, st)
 	loaded, err := restarted.Get(t.Context(), owner.ID)
 	require.NoError(t, err)
-	replay, err := loaded.PublishTab(t.Context(), worker.ID, request)
+	replay, err := loaded.PublishTab(t.Context(), worker.ID, request, nil)
 	require.NoError(t, err)
 	assert.True(t, proto.Equal(response, replay))
 	assert.Contains(t, loaded.Materialized(crdt.SubscriberFilter{}).GetTabs(), "created")
@@ -174,4 +175,17 @@ func TestWorkerTabPublication_AuthenticatesFirstTabWithoutDelegation(t *testing.
 	require.NoError(t, err)
 	require.NotNil(t, denied.GetRejected())
 	assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "foreign")
+
+	// CheckTabRetirement enforces batch-size cap and tab-ID validation.
+	_, err = client.CheckTabRetirement(ctx, &leapmuxv1.CheckTabRetirementRequest{
+		Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: ""}},
+	})
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+
+	tooMany := make([]*leapmuxv1.TabIdent, contracts.MaxArtifactBatch+1)
+	for i := range tooMany {
+		tooMany[i] = &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "tab-cap"}
+	}
+	_, err = client.CheckTabRetirement(ctx, &leapmuxv1.CheckTabRetirementRequest{Tabs: tooMany})
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 }

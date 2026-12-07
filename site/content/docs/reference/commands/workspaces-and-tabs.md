@@ -161,7 +161,7 @@ leapmux workspace move 9f3kQ2aB --first
 
 ### `leapmux workspace delete`
 
-Delete a workspace and close every tab in it.
+Delete the workspace and retire every tab it owns at deletion time, including tabs that arrive after the safety checks. Hub retirement and Worker teardown may still be pending after the workspace is deleted.
 
 _Aliases: `rm` · Mutates state._
 
@@ -337,12 +337,16 @@ leapmux tab list [flags]
 | `--worker string` | list only the tabs hosted by this worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
 | `--type string` | list only the tabs of this type (one of: agent, terminal, file, image, artifact) |
 | `--state string` | list only the tabs in this state (such as idle, working, waiting_for_user, ready, exited) |
+| `--attention` | list only tabs that need user attention (pending requests, errors, exited) |
 
 ```sh
 leapmux tab list
 
 # List the agent tabs of the workspace that this tab lives in.
 leapmux tab list --workspace self --type agent
+
+# List only tabs waiting for user attention (pending requests, errors, exited).
+leapmux tab list --attention
 ```
 
 ### `leapmux tab get`
@@ -362,7 +366,7 @@ leapmux tab get 87a19d5f
 
 ### `leapmux tab close`
 
-Close one or more tabs and stop what runs in them.
+Close one or more tabs and stop what runs in them. Closing a parent also closes all of its child tabs. Use `--worktree` keep to close a subtree. Push and discard apply to a single tab only. An owner can use `--layout-only` to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.
 
 _Aliases: `rm` · Mutates state._
 
@@ -372,7 +376,8 @@ leapmux tab close <tab>... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worktree string` | what happens to the git worktree when this is its last tab; required in that case (one of: keep, push, discard) |
+| `--worktree string` | choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs (one of: keep, push, discard) |
+| `--layout-only` | remove one stale tab from the layout after its Worker is deregistered |
 | `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
 | `--allow-self` | close the tab even when it is this tab, which ends this command's own process |
 
@@ -383,6 +388,31 @@ leapmux tab close 87a19d5f
 
 # Close the last tab of a worktree and keep the worktree.
 leapmux tab close 87a19d5f --worktree keep
+```
+
+### `leapmux tab set-parent`
+
+Attach a tab to another tab in its workspace, or move it to the top level.
+
+_Mutates state._
+
+```text
+leapmux tab set-parent <tab> [parent-tab] [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `[parent-tab]` | A tab id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the tab that runs this command. |
+
+| Flag | Description |
+|---|---|
+| `--top-level` | clear the tab's parent |
+
+_Common: `<tab>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux tab set-parent id:5df1 id:039f
+leapmux tab set-parent id:5df1 --top-level
 ```
 
 ### `leapmux tab rename`
@@ -470,7 +500,6 @@ leapmux tab open-image <agent> <seq> [flags]
 |---|---|
 | `--index int` | 0-based image index within the message |
 | `--title string` | tab title (default: Image #&lt;seq&gt;) |
-| `--dir string` | working directory context of the tab (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
@@ -478,6 +507,9 @@ leapmux tab open-image <agent> <seq> [flags]
 | `--last` | put the new tab last on the destination tile (default) |
 | `--before string` | put the new tab right before this tab |
 | `--after string` | put the new tab right after this tab |
+| `--child` | open under the tab that ran the command |
+| `--parent string` | open under this tab |
+| `--top-level` | open without a parent tab |
 | `--focus` | reveal and focus the new tab in open LeapMux windows |
 | `--no-focus` | keep the new tab in the background without focusing it |
 
@@ -591,6 +623,7 @@ leapmux tree [flags]
 | `--all` | include finished unopened subagents |
 | `--archived` | include archived workspaces |
 | `--flat` | print a flat table of tabs instead of a hierarchy |
+| `--attention` | show only tabs that need user attention (pending requests, errors, exited) |
 
 ```sh
 leapmux tree
@@ -606,4 +639,7 @@ leapmux tree --archived
 
 # Print a flat table of every tab.
 leapmux tree --flat
+
+# Show only tabs needing user attention.
+leapmux tree --attention
 ```

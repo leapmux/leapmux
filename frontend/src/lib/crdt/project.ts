@@ -56,6 +56,8 @@ export interface RenderedTab {
   readonly displayMode?: number | undefined
   readonly fileViewMode?: number | undefined
   readonly fileDiffBase?: string | undefined
+  readonly parentTabId?: string | undefined
+  readonly nativeRootAgentId?: string | undefined
 }
 
 /** Immutable once returned, for the reason {@link RenderTree} gives. */
@@ -144,6 +146,8 @@ interface CachedTab {
   displayMode: TabRecord['displayMode']
   fileViewMode: TabRecord['fileViewMode']
   fileDiffBase: TabRecord['fileDiffBase']
+  parentTabId: TabRecord['parentTabId']
+  nativeRootAgentId: TabRecord['nativeRootAgentId']
   /**
    * The resolved workspace, which depends on the node topology rather than on the
    * tab's own registers: a floating window moving between workspaces, or a peer
@@ -408,6 +412,8 @@ export class ProjectionCache {
       && prev.displayMode === rec.displayMode
       && prev.fileViewMode === rec.fileViewMode
       && prev.fileDiffBase === rec.fileDiffBase
+      && prev.parentTabId === rec.parentTabId
+      && prev.nativeRootAgentId === rec.nativeRootAgentId
       && prev.workspaceId === workspaceId) {
       this.nextTabs.set(rec.tabId, prev)
       return prev.row
@@ -429,6 +435,8 @@ export class ProjectionCache {
       displayMode: rec.displayMode,
       fileViewMode: rec.fileViewMode,
       fileDiffBase: rec.fileDiffBase,
+      parentTabId: rec.parentTabId,
+      nativeRootAgentId: rec.nativeRootAgentId,
       workspaceId,
       row,
     })
@@ -734,7 +742,7 @@ const NO_WINDOWS: readonly RenderedFloatingWindow[] = []
  * Map every registered root node_id (workspace + floating window roots) to its
  * owning workspace_id.
  */
-function registeredRoots(state: UserCrdtState): Map<string, string> {
+export function registeredRoots(state: UserCrdtState): Map<string, string> {
   const roots = new Map<string, string>()
   // Ascending id order, FIRST claim wins -- on both sides.
   //
@@ -798,7 +806,7 @@ function registeredRoots(state: UserCrdtState): Map<string, string> {
  * registered, its NodeRecord simply has not materialised yet, and that
  * window is exactly what `tabView`'s hold-in-place exists for.
  */
-function resolveTileWorkspace(state: UserCrdtState, tileId: string, roots: ReadonlyMap<string, string>): { workspaceId: string, alive: boolean } {
+export function resolveTileWorkspace(state: UserCrdtState, tileId: string, roots: ReadonlyMap<string, string>): { workspaceId: string, alive: boolean } {
   if (tileId === '')
     return { workspaceId: '', alive: false }
   const visited = new Set<string>()
@@ -918,7 +926,7 @@ function buildTree(rec: NodeRecord, childIndex: Map<string, NodeRecord[]>, seen:
     // and the ancestor's -- and every consumer had to compensate: the view
     // aliased tab placements back onto the renamed id, `emitCloseTile` walked
     // up the collapse chain to migrate tabs to the topmost ancestor, and a
-    // path that forgot to (`emitRemoveGrid`) left tabs alive on a tile the
+    // grid close that skipped the migration left tabs alive on a tile the
     // tree no longer advertised, i.e. invisible. Rendering the child as
     // itself removes the second identity and all three compensations with it.
     //
@@ -1016,8 +1024,39 @@ function buildNodeTree(rec: NodeRecord, kind: NodeKind, rows: number, cols: numb
  * root map is shared with batch validation and subscriber broadcast filtering,
  * and narrowing it there would change both.
  */
-function ownershipHolds(state: UserCrdtState, workspaceId: string, chainAlive: boolean): boolean {
+export function ownershipHolds(state: UserCrdtState, workspaceId: string, chainAlive: boolean): boolean {
   return workspaceId !== '' && chainAlive && state.workspaces[workspaceId] !== undefined
+}
+
+/**
+ * Build a per-snapshot checker for whether a tile is a live leaf in an existing
+ * workspace. Computes `registeredRoots` once and caches each queried tile id.
+ */
+export function placedTileChecker(state: UserCrdtState): (tileId: string) => boolean {
+  const roots = registeredRoots(state)
+  const cache = new Map<string, boolean>()
+  return (tileId) => {
+    let placed = cache.get(tileId)
+    if (placed === undefined) {
+      if (!tileIsLeaf(state, tileId)) {
+        placed = false
+      }
+      else {
+        const { workspaceId, alive } = resolveTileWorkspace(state, tileId, roots)
+        placed = ownershipHolds(state, workspaceId, alive)
+      }
+      cache.set(tileId, placed)
+    }
+    return placed
+  }
+}
+
+/** Determine whether one tile is a live leaf in an existing workspace. */
+export function isPlacedTile(state: UserCrdtState, tileId: string): boolean {
+  if (!tileIsLeaf(state, tileId))
+    return false
+  const { workspaceId, alive } = resolveTileWorkspace(state, tileId, registeredRoots(state))
+  return ownershipHolds(state, workspaceId, alive)
 }
 
 /**
@@ -1164,6 +1203,8 @@ export function project(state: UserCrdtState, cache?: ProjectionCache): Projecti
       displayMode: t.displayMode?.value,
       fileViewMode: t.fileViewMode?.value,
       fileDiffBase: t.fileDiffBase?.value,
+      parentTabId: t.parentTabId?.value,
+      nativeRootAgentId: t.nativeRootAgentId?.value,
     })
     // Both views report the same `tile_id`, because the rendered tree now
     // advertises every leaf under its own node id -- see the SPLIT collapse in

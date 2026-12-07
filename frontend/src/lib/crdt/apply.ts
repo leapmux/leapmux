@@ -284,6 +284,14 @@ const tabRegisterHandlers: Record<string, TabFieldHandler> = {
     if (shouldWrite(rec.fileViewMode?.hlc, hlc))
       rec.fileViewMode = lwwInt32(value as number, hlc)
   },
+  parentTabId: (rec, hlc, value) => {
+    if (shouldWrite(rec.parentTabId?.hlc, hlc))
+      rec.parentTabId = lwwString(value as string, hlc)
+  },
+  nativeRootAgentId: (rec, hlc, value) => {
+    if (shouldWrite(rec.nativeRootAgentId?.hlc, hlc))
+      rec.nativeRootAgentId = lwwString(value as string, hlc)
+  },
   fileDiffBase: (rec, hlc, value) => {
     if (shouldWrite(rec.fileDiffBase?.hlc, hlc))
       rec.fileDiffBase = lwwString(value as string, hlc)
@@ -316,6 +324,8 @@ function applyTombstoneTab(state: UserCrdtState, tab: TabIdent, hlc: HLC): void 
       tabType: existing?.tabType ?? tabType,
       tabId,
       tombstoneAt: hlcClone(hlc),
+      nativeRootAgentId: existing?.nativeRootAgentId,
+      workerId: existing?.nativeRootAgentId ? existing.workerId : undefined,
     })
   }
 }

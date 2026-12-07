@@ -1,4 +1,4 @@
-import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode } from './tab.types'
+import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode, TabAttentionEvent, TabAttentionKind } from './tab.types'
 import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -7,7 +7,7 @@ import type { StorageAccount } from '~/lib/browserStorage'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import { equals, isMessage } from '@bufbuild/protobuf'
-import { batch, createEffect, createMemo, getOwner, onCleanup } from 'solid-js'
+import { batch, createEffect, createMemo, getOwner, on, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { AgentStartupPromptSchema, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -59,7 +59,13 @@ export interface SharedMeta {
   // `mergeDefined` SKIPS those by design (see its doc). Only a real value
   // ('', false) clears a stored field.
   title?: string | undefined
-  hasNotification?: boolean | undefined
+  /**
+   * Single source of truth for unseen tab attention and badge state.
+   * `tabView` derives `hasNotification` from this field (after suppressing
+   * Tier-3 `'completed'` and `'activity'` events on child/native tabs).
+   * Uses `null` as an explicit clearing value because `mergeDefined` skips `undefined`.
+   */
+  attentionEvent?: TabAttentionEvent | null | undefined
   /**
    * Set after a complete Worker snapshot answers for this tab.
    * AgentInfo and private payload snapshots are complete.
@@ -111,6 +117,7 @@ export interface AgentMeta {
   acceptsMessages?: boolean | undefined
   /** Backend-authoritative: whether the tab can interrupt this agent's turn. */
   acceptsInterrupt?: boolean | undefined
+  supportsFork?: boolean | undefined
   /** How the queue head reaches the agent while its turn runs (see AgentInfo.queue_head_dispatch). */
   queueHeadDispatch?: QueueHeadDispatch | undefined
   /** The root agent that owns this agent's process and notification streams. */
@@ -179,6 +186,8 @@ export interface FileMeta {
    */
   filePath?: string | undefined
   fileOpenSource?: FileOpenSource | undefined
+  /** A Worker-verified working checkout. An empty string identifies a directory outside Git. */
+  fileCheckoutRoot?: string | undefined
   /**
    * Viewer controls store per-client overrides here. The join falls back to
    * the canonical creation preferences when this client has no override.
@@ -221,6 +230,7 @@ export interface ImageMeta {
 export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & {
   artifactAddress?: ArtifactAddress | undefined
   artifactViewMode?: ArtifactViewMode | undefined
+  artifactOriginAgentId?: string | undefined
 }
 
 /** Narrowing helpers for callers that only hold a `FileViewMode`-ish value. */
@@ -243,8 +253,8 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
   const shared: TabMetadata = { hydrated: true }
   if (payload.kind === 'artifact')
     return { ...shared, artifactAddress: payload.address }
-  assignDefined(shared, 'workingDir', payload.workingDir || undefined)
   if (payload.kind === 'file') {
+    assignDefined(shared, 'workingDir', payload.workingDir || undefined)
     assignDefined(shared, 'filePath', payload.filePath || undefined)
     return shared
   }
@@ -700,6 +710,66 @@ export function createTabMetadataStore() {
 }
 
 export type TabMetadataStore = ReturnType<typeof createTabMetadataStore>
+
+const ATTENTION_SEVERITY: Record<TabAttentionKind, number> = {
+  input: 3,
+  error: 2,
+  exit: 2,
+  completed: 1,
+  activity: 1,
+}
+
+/**
+ * Record an unseen tab attention event without downgrading a higher-severity
+ * event (for example, keeping an earlier `input`, `error`, or `exit` event
+ * when a later `completed` or `activity` event arrives). Repeated `activity`
+ * events preserve the existing timestamp so background bells do not defeat
+ * metadata deduplication.
+ */
+export function recordTabAttentionEvent(
+  metadata: Pick<TabMetadataStore, 'get' | 'patch'>,
+  tabId: string,
+  event: TabAttentionEvent,
+): void {
+  const existing = metadata.get(tabId)?.attentionEvent ?? undefined
+  if (existing && ATTENTION_SEVERITY[existing.kind] > ATTENTION_SEVERITY[event.kind])
+    return
+  const next = existing && event.kind === 'activity' && existing.kind === 'activity'
+    ? existing
+    : event
+  metadata.patch(tabId, { attentionEvent: next })
+}
+
+/** Retire Tier-3 (`completed` / `activity`) badges when canonical placement makes a tab a child. */
+export function useClearChildCompletionNotifications(
+  confirmedState: () => UserCrdtState | null | undefined,
+  metadata: TabMetadataStore,
+): void {
+  const childTabIds = createMemo<readonly string[]>(() => {
+    const state = confirmedState()
+    if (!state)
+      return []
+    const ids: string[] = []
+    for (const tab of Object.values(state.tabs)) {
+      if (hlcIsZero(tab.tombstoneAt) && (tab.parentTabId?.value || tab.nativeRootAgentId))
+        ids.push(tab.tabId)
+    }
+    ids.sort()
+    return ids
+  }, [], { equals: shallowEqualArrays })
+
+  createEffect(on(childTabIds, (ids) => {
+    if (ids.length === 0)
+      return
+    batch(() => {
+      for (const tabId of ids) {
+        const kind = metadata.get(tabId)?.attentionEvent?.kind
+        if (kind === 'completed' || kind === 'activity')
+          metadata.patchExisting(tabId, { attentionEvent: null })
+      }
+    })
+  }))
+}
 
 /**
  * Drop metadata rows for tabs the CRDT no longer has.

@@ -188,18 +188,21 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 			tileID, len(tabsAffected))
 	}
 
+	topology := freezeTabClose(cc.bs.State, tabsAffected, structureNodeClose(tileID, tabsAffected))
+
 	// Safety phase: refuse to tear down the calling tab's own PTY
 	// unless --allow-self. Skipped for --with-tabs=move because that path
 	// migrates the tab's tile_id before tombstoning its old tile, so
 	// the tab (and its PTY) survive.
+	var review bulkTabCloseReview
 	if policy != withTabsMove {
-		if err := guardLayoutClose("tile "+tileID, tabsAffected, allowSelf); err != nil {
+		if err := guardLayoutClose("tile "+tileID, topology.all(), allowSelf); err != nil {
 			return nil, err
 		}
 		// Running work and dirty git checkouts, for the same reason and in the
 		// same place. Skipped for --with-tabs=move as well: migrating a tab
 		// keeps its agent, PTY, and worktree tabs alive.
-		if err := guardBulkCloseTabs(inv.Printer, cc, tabsAffected, allowBusy); err != nil {
+		if review, err = guardBulkCloseTabs(inv.Printer, cc, topology.ordinary, allowBusy, false); err != nil {
 			return nil, err
 		}
 	}
@@ -247,7 +250,8 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 		ops = buildCloseTileOpsWithHeir(cc.bs, tileID, "")
 	}
 
-	if err := cc.submitOps(ops); err != nil {
+	cleanup, err := submitTilePolicyOps(cc, policy, topology, ops, review.BusyOverride)
+	if err != nil {
 		return nil, err
 	}
 	out := tileCloseResult{
@@ -255,7 +259,7 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 	}
 	switch policy {
 	case withTabsClose:
-		out.TabsClosed = len(tabsAffected)
+		out.TabsClosed = len(topology.all())
 	case withTabsMove:
 		out.TabsMoved = len(tabsAffected)
 		out.HeirTileID = heirID
@@ -263,14 +267,18 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 		// withTabsUnspecified means the flag was absent, which handlers reject
 		// when tabs exist, so the zero counts above stand.
 	}
+	out.WorkerCleanup = cleanup
+	out.bulkTabCloseReview = review
 	return out, nil
 }
 
 type tileCloseResult struct {
-	TileID     string `json:"tile_id"`
-	TabsClosed int    `json:"tabs_closed"`
-	TabsMoved  int    `json:"tabs_moved"`
-	HeirTileID string `json:"heir_tile_id,omitempty"`
+	bulkTabCloseReview
+	WorkerCleanup []*tabCloseResult `json:"worker_cleanup,omitempty"`
+	TileID        string            `json:"tile_id"`
+	TabsClosed    int               `json:"tabs_closed"`
+	TabsMoved     int               `json:"tabs_moved"`
+	HeirTileID    string            `json:"heir_tile_id,omitempty"`
 }
 
 func (r tileCloseResult) QuietLines() []string { return []string{r.TileID} }
@@ -287,10 +295,12 @@ type tileMakeGridResult struct {
 func (r tileMakeGridResult) QuietLines() []string { return []string{r.GridTileID} }
 
 type tileRemoveGridResult struct {
-	GridTileID string `json:"grid_tile_id"`
-	TabsClosed int    `json:"tabs_closed"`
-	TabsMoved  int    `json:"tabs_moved"`
-	LeafTileID string `json:"leaf_tile_id,omitempty"`
+	bulkTabCloseReview
+	WorkerCleanup []*tabCloseResult `json:"worker_cleanup,omitempty"`
+	GridTileID    string            `json:"grid_tile_id"`
+	TabsClosed    int               `json:"tabs_closed"`
+	TabsMoved     int               `json:"tabs_moved"`
+	LeafTileID    string            `json:"leaf_tile_id,omitempty"`
 }
 
 func (r tileRemoveGridResult) QuietLines() []string {
@@ -512,12 +522,6 @@ func findInverseSplitCollapse(state *leapmuxv1.UserMaterialized, children map[st
 	}, true
 }
 
-// buildCloseTileOps produces the ops to close one tile and tombstone its tabs,
-// collapsing a redundant 2-child SPLIT parent when applicable.
-func buildCloseTileOps(bs *CRDTBootstrap, tileID string) []*leapmuxv1.CrdtOp {
-	return buildCloseTileOpsWithHeir(bs, tileID, "")
-}
-
 // buildCloseTileOpsWithHeir produces the ops to close one tile, mirroring the
 // frontend's `tileOps.ts:buildCloseTileOps`. When heirID is empty, live tabs
 // on tileID are tombstoned once. When heirID is non-empty, live tabs on tileID
@@ -576,7 +580,7 @@ func buildCloseTileOpsWithHeir(bs *CRDTBootstrap, tileID, heirID string) []*leap
 // workspace-root case needs (`root_node_id` is set-once, so callers
 // flip the root's kind to LEAF instead of tombstoning it). Mirrors
 // the frontend's `tileOps.ts:buildCloseSubtreeOps` so cascade closes
-// converge with the UI's removeGrid / floating-window-disposal flows.
+// converge with the UI's grid and floating-window close plans.
 func buildCloseSubtreeOps(bs *CRDTBootstrap, tileID, migrateTo string, keepRoot bool) []*leapmuxv1.CrdtOp {
 	state := bs.State
 	descendants := crdt.DescendantsLeavesFirst(state, tileID)
@@ -746,15 +750,18 @@ func runTileRemoveGrid(inv *cli.Invocation) (any, error) {
 			gridID, len(tabsInSubtree))
 	}
 
+	topology := freezeTabClose(cc.bs.State, tabsInSubtree, structureNodeClose(gridID, tabsInSubtree))
+
 	// Safety phase: refuse to tear down the calling tab's own PTY
 	// unless --allow-self. Skipped for --with-tabs=move because that path
 	// migrates every tab in the subtree onto the replacement leaf
 	// (or the root for a root grid), so the tab and its PTY survive.
+	var review bulkTabCloseReview
 	if policy != withTabsMove {
-		if err := guardLayoutClose("grid "+gridID, tabsInSubtree, allowSelf); err != nil {
+		if err := guardLayoutClose("grid "+gridID, topology.all(), allowSelf); err != nil {
 			return nil, err
 		}
-		if err := guardBulkCloseTabs(inv.Printer, cc, tabsInSubtree, allowBusy); err != nil {
+		if review, err = guardBulkCloseTabs(inv.Printer, cc, topology.ordinary, allowBusy, false); err != nil {
 			return nil, err
 		}
 	}
@@ -801,13 +808,23 @@ func runTileRemoveGrid(inv *cli.Invocation) (any, error) {
 			// Root: flip the (still-alive) NodeRecord's kind to LEAF.
 			ops = append(ops, opSetNodeKind(cc.bs, gridID, leapmuxv1.NodeKind_NODE_KIND_LEAF))
 		}
-		out.TabsClosed = len(tabsInSubtree)
+		out.TabsClosed = len(topology.all())
 	}
 
-	if err := cc.submitOps(ops); err != nil {
+	cleanup, err := submitTilePolicyOps(cc, policy, topology, ops, review.BusyOverride)
+	if err != nil {
 		return nil, err
 	}
+	out.WorkerCleanup = cleanup
+	out.bulkTabCloseReview = review
 	return out, nil
+}
+
+func submitTilePolicyOps(cc *crdtCall, policy withTabsPolicy, topology tabCloseTopology, ops []*leapmuxv1.CrdtOp, busyOverride bool) ([]*tabCloseResult, error) {
+	if policy == withTabsMove {
+		return nil, cc.submitOps(ops)
+	}
+	return submitStructuralTabClose(cc, topology, ops, busyOverride)
 }
 
 type tileSwapResult struct {

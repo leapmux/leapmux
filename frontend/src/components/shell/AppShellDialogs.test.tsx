@@ -2,16 +2,17 @@ import type { ComponentProps } from 'solid-js'
 import type { AppShellDialogStates } from './AppShellDialogs'
 import type { TabBusyProbe } from './tabBusyProbe'
 import type { AgentCreationSubmission, TerminalCreationSubmission } from './useTabCreation'
-import type { useTabOperations } from './useTabOperations'
+import type { ActiveCloseTree, useTabOperations } from './useTabOperations'
 import type { OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
 import { AgentInfoSchema } from '~/generated/proto/leapmux/v1/agent_pb'
-import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { GitMode } from '~/hooks/useGitModeState'
 import { repoKey } from '~/stores/repoGit'
@@ -19,7 +20,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { emitAddTab } from '~/stores/tabOps'
 import { installTestBridge } from '~/test-support/crdtBridge'
-import { makeInspectResp, makeWorktreeRemovalResp } from '~/test-support/gitBranchFixtures'
+import { makeInspectResp } from '~/test-support/gitBranchFixtures'
 /// <reference types="vitest/globals" />
 import { testKeyPinHex } from '~/test-support/keyPins'
 import { pickMenuValue } from '~/test-support/menu'
@@ -162,6 +163,10 @@ function makeDialogs(): AppShellDialogStates {
     changeBranch: createDialogState(),
     deleteBranch: createDialogState(),
     setGoal: createDialogState(),
+    reparentTab: createDialogState(),
+    newChildTab: createDialogState(),
+    openChildFile: createDialogState(),
+    forkAgent: createDialogState(),
   }
 }
 
@@ -175,15 +180,13 @@ function renderDialogs(
     acceptsEarlyMetadata: () => false,
     openAgent: vi.fn(async () => true),
     openTerminal: vi.fn(async () => true),
+    retryFileOpen: vi.fn(async () => true),
+    hasUnresolvedFileOpen: () => false,
     registerPayload: vi.fn(async () => true),
     openWorkspace: vi.fn(async () => true),
   }
-  const closeWorktreeTabs = vi.fn().mockResolvedValue({
-    removed: true,
-    failed: false,
-    stillReferenced: false,
-    unknown: false,
-  })
+  const closeReviewedWorktree = vi.fn().mockResolvedValue(true)
+  const closeWorktreeTabsKeeping = vi.fn().mockResolvedValue(true)
   // `placementTileId` answers where a new tab would land — `''` means no
   // projected tree. `hasPlaceableTab` asks exactly this, so one knob drives
   // every guard-reason case.
@@ -204,13 +207,13 @@ function renderDialogs(
   // of the click handler, which vitest reported as an unhandled error rather
   // than as a failing test.
   // `satisfies` type-checks the fields this fixture DOES fill, so a rename
-  // of `closeWorktreeTabs` or a change to the TabContext shape fails to
+  // of `closeWorktreeTabsKeeping` or a change to the TabContext shape fails to
   // compile. The one widening cast stays at the render call, because each
   // test makes only the branch dialogs' <Show> conditions truthy, so every
   // other dialog's props stay unread. The alternative constructs eight
   // operational stores (agentOps / termOps / view / metadata / …) that the
   // closed dialogs never ask for.
-  const tabOps = { closeWorktreeTabsAndReport: closeWorktreeTabs } satisfies Pick<ReturnType<typeof useTabOperations>, 'closeWorktreeTabsAndReport'>
+  const tabOps = { closeWorktreeTabsKeeping, closeReviewedWorktree } satisfies Pick<ReturnType<typeof useTabOperations>, 'closeWorktreeTabsKeeping' | 'closeReviewedWorktree'>
   const repoGitStore = createRepoGitStore()
   const props = {
     creation,
@@ -238,7 +241,7 @@ function renderDialogs(
     creation,
     dialogs,
     onBranchChanged,
-    closeWorktreeTabs,
+    closeReviewedWorktree,
     placementTileId,
     firstLeafIdFor,
   }
@@ -258,10 +261,6 @@ describe('AppShellDialogs branch dialogs', () => {
     vi.clearAllMocks()
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
     vi.mocked(workerGit.deleteBranch).mockResolvedValue({ $typeName: 'leapmux.v1.DeleteBranchResponse' })
-    // The worktree delete path preflights the removal before it hands the
-    // tab closes off. Nothing here tests a refusal, so answer "no known
-    // refusal" and let the delete proceed.
-    vi.mocked(workerGit.inspectWorktreeRemoval).mockResolvedValue(makeWorktreeRemovalResp())
   })
 
   // Regression: a delete of the checked-out branch left the deleted branch's
@@ -279,7 +278,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w1',
       gitToplevel: '/repo',
-      branchName: 'doomed',
       isWorktree: false,
       tabs: [
         makeTab(),
@@ -308,7 +306,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w1',
       gitToplevel: '/repo-worktrees/doomed',
-      branchName: 'doomed',
       isWorktree: true,
       tabs: [
         makeTab(),
@@ -328,7 +325,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w1',
       gitToplevel: '/repo',
-      branchName: 'doomed',
       isWorktree: false,
       tabs: [
         makeTab(),
@@ -340,7 +336,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w9',
       gitToplevel: '/second-repo',
-      branchName: 'doomed',
       isWorktree: false,
       tabs: [
         makeTab(),
@@ -362,7 +357,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w1',
       gitToplevel: '/repo',
-      branchName: 'doomed',
       isWorktree: false,
       tabs: [
         makeTab(),
@@ -374,7 +368,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w9',
       gitToplevel: '/second-repo',
-      branchName: 'doomed',
       isWorktree: false,
       tabs: [
         makeTab(),
@@ -394,14 +387,13 @@ describe('AppShellDialogs branch dialogs', () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
-    const { dialogs, closeWorktreeTabs, onBranchChanged } = renderDialogs()
+    const { dialogs, closeReviewedWorktree, onBranchChanged } = renderDialogs()
     const tabs = [
       makeTab(),
     ]
     dialogs.deleteBranch.open({
       workerId: 'w1',
       gitToplevel: '/repo',
-      branchName: 'doomed',
       isWorktree: true,
       tabs,
     })
@@ -411,8 +403,7 @@ describe('AppShellDialogs branch dialogs', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 
-    await waitFor(() => expect(closeWorktreeTabs).toHaveBeenCalledWith(tabs, WorktreeAction.REMOVE, true))
-    expect(closeWorktreeTabs.mock.calls[0]?.[0]).toBe(tabs)
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledWith('w1', '/wt', 'reviewed-worktree', undefined, expect.any(Function)))
     // The worktree path removes the tabs outright. There is no branch to
     // stamp, so the dialog must not tell the parent that a branch changed.
     await waitFor(() => expect(dialogs.deleteBranch.value()).toBeNull())
@@ -848,5 +839,112 @@ describe('AppShellDialogs section and bulk confirms', () => {
 
     expect(await screen.findByText(/Delete "Reviews"\? Its workspaces move to In progress\./))
       .toBeInTheDocument()
+  })
+})
+
+describe('AppShellDialogs close tree and child dialogs', () => {
+  it('renders RemoveStaleTabDialog for lost-worker-recovery and CloseTabTreeDialog for close', async () => {
+    const dialogs = makeDialogs()
+    const [closeTree, setCloseTree] = createSignal<ActiveCloseTree | null>(null)
+    const tab = {
+      ...makeTab(),
+      workspaceId: 'ws1',
+    }
+    const confirmRecovery = vi.fn<() => Promise<string | undefined>>().mockResolvedValue(undefined)
+    const cancelRecovery = vi.fn()
+    const props = {
+      dialogs,
+      activeWorkspace: () => ({ id: 'ws1' }),
+      isWorkspaceMutatable: () => true,
+      tabOps: { closeTree } as unknown as ReturnType<typeof useTabOperations>,
+      sectionStore: createSectionStore(),
+      loadSections: async () => {},
+    }
+    render(() => <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} />)
+
+    setCloseTree({
+      kind: 'lost-worker-recovery',
+      tabs: [tab],
+      hints: ['The tab’s Worker is unavailable.'],
+      confirm: confirmRecovery,
+      cancel: cancelRecovery,
+    })
+
+    expect(await screen.findByRole('dialog', { name: 'Remove stale tab' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tab from layout' }))
+    await waitFor(() => expect(confirmRecovery).toHaveBeenCalledOnce())
+
+    setCloseTree({
+      kind: 'close',
+      review: {
+        tabs: [tab],
+        busy: [],
+        checkouts: [],
+        hints: [],
+      },
+      confirm: vi.fn(async () => undefined),
+      push: vi.fn(async () => ''),
+      cancel: vi.fn(),
+    })
+
+    expect(await screen.findByRole('dialog', { name: 'Close tabs' })).toBeInTheDocument()
+  })
+
+  it('routes newChildTab into newAgent or warns when the parent tab left the workspace', async () => {
+    const dialogs = makeDialogs()
+    const parent: Tab = {
+      ...makeTab(),
+      workspaceId: 'ws1',
+    }
+    let liveParent: Tab | undefined = parent
+    const props = {
+      creation: {
+        acceptsEarlyMetadata: () => false,
+        openAgent: vi.fn(async () => true),
+        openTerminal: vi.fn(async () => true),
+        retryFileOpen: vi.fn(async () => true),
+        hasUnresolvedFileOpen: () => false,
+        registerPayload: vi.fn(async () => true),
+        openWorkspace: vi.fn(async () => true),
+      },
+      dialogs,
+      activeWorkspace: () => ({ id: 'ws1' }),
+      isWorkspaceMutatable: () => true,
+      layoutStore: {
+        firstLeafIdFor: () => 'tile-1',
+      },
+      getCurrentTabContext: () => ({
+        workerId: 'w1',
+        workingDir: '/repo',
+        homeDir: '/home/u',
+        gitToplevel: '/repo',
+      }),
+      tabView: {
+        get: () => liveParent,
+        forWorkspace: () => (liveParent
+          ? [liveParent]
+          : []),
+      },
+      sectionStore: createSectionStore(),
+      loadSections: async () => {},
+    }
+    render(() => <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} />)
+
+    dialogs.newChildTab!.open(parent)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    expect(dialogs.newChildTab!.value()).toBeNull()
+    expect(dialogs.newAgent.value()).toEqual({
+      parentTabId: parent.id,
+      workspaceId: 'ws1',
+      workerId: 'w1',
+      workingDir: '/repo',
+    })
+
+    // Parent disappeared from the workspace before clicking Continue.
+    liveParent = undefined
+    dialogs.newChildTab!.open(parent)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    expect(showWarnToast).toHaveBeenCalledWith('The parent tab is no longer in this workspace. Choose an open tab.')
+    expect(dialogs.newChildTab!.value()).toBe(parent)
   })
 })

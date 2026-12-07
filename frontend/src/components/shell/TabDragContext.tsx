@@ -1,18 +1,53 @@
-import type { JSX } from 'solid-js'
-import { createSignal, onCleanup, useContext } from 'solid-js'
+import type { Accessor, JSX } from 'solid-js'
+import { createMemo, createSignal, onCleanup, useContext } from 'solid-js'
 import { createStableContext } from '~/lib/createStableContext'
 import { clippedText } from '~/styles/shared.css'
 import { dragPreviewTooltip } from './AppShell.css'
 import { useOptionalSectionDrag } from './SectionDragContext'
-
-/** Prefix used for tab-bar zone droppable IDs. */
-export const TABBAR_ZONE_PREFIX = 'tabbar-zone:'
+import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX, TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 
 /** Prefix used for workspace drop target IDs in sidebar. */
 export const WORKSPACE_DROP_PREFIX = 'workspace-drop:'
 
-/** Prefix used for draggable sidebar tab tree leaves. Format: `sidebar-tab:{workspaceId}:{tabType}:{tabId}` */
-export const SIDEBAR_TAB_PREFIX = 'sidebar-tab:'
+function parentDropTarget(id: string): { workspaceId: string, parentId: string } | null {
+  if (id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)) {
+    const rest = id.slice(SIDEBAR_TOP_LEVEL_PREFIX.length)
+    const separator = rest.indexOf(':')
+    return {
+      workspaceId: separator > 0
+        ? rest.slice(0, separator)
+        : rest,
+      parentId: '',
+    }
+  }
+  if (!id.startsWith(SIDEBAR_PARENT_PREFIX))
+    return null
+  const value = id.slice(SIDEBAR_PARENT_PREFIX.length)
+  const separator = value.indexOf(':')
+  return separator > 0
+    ? {
+        workspaceId: value.slice(0, separator),
+        parentId: value.slice(separator + 1),
+      }
+    : null
+}
+
+export function createEligibleParentDropId(
+  rawDropId: Accessor<string | null>,
+  sourceWorkspaceId: Accessor<string | null>,
+  eligibility: Accessor<((parentId: string) => boolean) | undefined>,
+): Accessor<string | null> {
+  return createMemo(() => {
+    const raw = rawDropId()
+    const parent = raw
+      ? parentDropTarget(raw)
+      : null
+    const check = eligibility()
+    return parent && parent.workspaceId === sourceWorkspaceId() && check?.(parent.parentId)
+      ? raw
+      : null
+  })
+}
 
 /**
  * Read back a sidebar tab's draggable id: `sidebar-tab:{workspaceId}:{tabKey}`.
@@ -67,9 +102,15 @@ interface TabDragState {
   dragOverTileId: () => string | null
   /** Key of the tab being dragged. */
   draggedTabKey: () => string | null
+  sourceWorkspaceId?: () => string | null
+  parentDropId?: () => string | null
 }
 
 const TabDragContext = createStableContext<TabDragState>('shell/TabDragContext')
+
+export function useOptionalTabDrag(): TabDragState | undefined {
+  return useContext(TabDragContext)
+}
 
 export function useTabDrag(): TabDragState {
   const ctx = useContext(TabDragContext)
@@ -82,7 +123,10 @@ interface TabDragProviderProps {
   onIntraTileReorder: (tileId: string, fromKey: string, toKey: string) => void
   onCrossTileMove: (fromTileId: string, toTileId: string, tabKey: string, nearTabKey: string | null) => void
   onCrossWorkspaceMove?: (targetWorkspaceId: string, tabKey: string, sourceWorkspaceId?: string, targetTileId?: string) => void
+  onReparent?: (workspaceId: string, tabKey: string, parentId: string) => void
+  createReparentEligibility?: (workspaceId: string, tabKey: string) => ((parentId: string) => boolean) | undefined
   lookupTileIdForTab: (tabKey: string) => string | undefined
+  lookupWorkspaceIdForTab?: (tabKey: string) => string | undefined
   renderDragOverlay: (tabKey: string) => JSX.Element
   children: JSX.Element
 }
@@ -114,6 +158,15 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
   const [draggedTabKey, setDraggedTabKey] = createSignal<string | null>(null)
   /** Source workspace ID when dragging a sidebar tab from a non-active workspace. */
   const [dragSourceWorkspaceId, setDragSourceWorkspaceId] = createSignal<string | null>(null)
+  const [rawParentDropId, setRawParentDropId] = createSignal<string | null>(null)
+  const reparentEligibility = createMemo(() => {
+    const workspaceId = dragSourceWorkspaceId()
+    const key = draggedTabKey()
+    return workspaceId && key
+      ? props.createReparentEligibility?.(workspaceId, key)
+      : undefined
+  })
+  const parentDropId = createEligibleParentDropId(rawParentDropId, dragSourceWorkspaceId, reparentEligibility)
 
   // eslint-disable-next-line solid/reactivity -- sectionDrag is a context value passed once, never changes
   const { addExternalDragHandler, addExternalDragStartHandler, addExternalDragOverHandler, addExternalOverlayRenderer } = props.sectionDrag
@@ -141,7 +194,7 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
 
     const tileId = props.lookupTileIdForTab(id)
     setDraggedTabKey(id)
-    setDragSourceWorkspaceId(null)
+    setDragSourceWorkspaceId(props.lookupWorkspaceIdForTab?.(id) ?? null)
     setDragSourceTileId(tileId ?? null)
     setDragOverTileId(null)
   })
@@ -153,9 +206,12 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
       return
     if (!droppable) {
       setDragOverTileId(null)
+      setRawParentDropId(null)
       return
     }
     const droppableId = String(droppable.id)
+    const parent = parentDropTarget(droppableId)
+    setRawParentDropId(parent ? droppableId : null)
     if (droppableId.startsWith(TABBAR_ZONE_PREFIX)) {
       setDragOverTileId(droppableId.slice(TABBAR_ZONE_PREFIX.length))
     }
@@ -179,27 +235,41 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
     const tabKeyVal = draggedTabKey()
     const sourceTileId = dragSourceTileId()
     const sourceWsId = dragSourceWorkspaceId()
+    const canReparent = reparentEligibility()
 
     // Reset state
     setDraggedTabKey(null)
     setDragSourceTileId(null)
     setDragOverTileId(null)
     setDragSourceWorkspaceId(null)
+    setRawParentDropId(null)
 
     if (!draggable || !droppable || !tabKeyVal)
       return
 
     const droppableId = String(droppable.id)
+    const parent = parentDropTarget(droppableId)
+    if (parent) {
+      if (sourceWsId === parent.workspaceId && canReparent?.(parent.parentId))
+        props.onReparent?.(parent.workspaceId, tabKeyVal, parent.parentId)
+      return
+    }
 
-    // Cross-workspace drop (sidebar workspace item).
+    // Workspace row drop: detach to top level on same workspace, or cross-workspace move.
     if (droppableId.startsWith(WORKSPACE_DROP_PREFIX)) {
       const targetWsId = droppableId.slice(WORKSPACE_DROP_PREFIX.length)
-      props.onCrossWorkspaceMove?.(targetWsId, tabKeyVal, sourceWsId ?? undefined)
+      if (targetWsId === sourceWsId) {
+        if (canReparent?.(''))
+          props.onReparent?.(targetWsId, tabKeyVal, '')
+      }
+      else {
+        props.onCrossWorkspaceMove?.(targetWsId, tabKeyVal, sourceWsId ?? undefined)
+      }
       return
     }
 
     // Sidebar tab dropped onto tabbar zone or tabbar tab → move to active workspace.
-    if (sourceWsId) {
+    if (!sourceTileId && sourceWsId) {
       // Determine target tile from the drop target.
       let targetTileId: string | undefined
       if (droppableId.startsWith(TABBAR_ZONE_PREFIX)) {
@@ -278,6 +348,8 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
     dragSourceTileId,
     dragOverTileId,
     draggedTabKey,
+    sourceWorkspaceId: dragSourceWorkspaceId,
+    parentDropId,
   }
 
   return (

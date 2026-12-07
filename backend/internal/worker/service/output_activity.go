@@ -104,7 +104,9 @@ type agentActivity struct {
 	// spawns a subagent keeps the agent busy past its own end, so the count has
 	// to outlive the turn to reach the settle it belongs to. Cleared when a new
 	// turn starts and consumed by the edge.
-	settledToolUses *int32
+	settledToolUses    *int32
+	acceptedTurnEnd    bool
+	exitedBeforeSettle bool
 
 	// settleTimer runs the debounce window for a settle this entry derived but
 	// did not publish. See settleDelay.
@@ -330,6 +332,7 @@ func (st *agentActivity) voidHeldSettleLocked() {
 	st.cancelSettleLocked()
 	st.settlePending = false
 	st.settledToolUses = nil
+	st.acceptedTurnEnd = false
 }
 
 // deliverHeldSettle publishes the settle whose window just closed. `gen`
@@ -723,9 +726,10 @@ func (h *OutputHandler) retireActivity(agentID string, st *agentActivity) {
 // the count that lets a close guard name what it would interrupt, and (for a
 // virtual child agent) the status of its canonical background-task row.
 type AgentActivity struct {
-	State       leapmuxv1.AgentActivityState
-	ActiveTasks int32
-	TaskStatus  bgtask.Status
+	State                  leapmuxv1.AgentActivityState
+	ActiveTasks            int32
+	TaskStatus             bgtask.Status
+	PendingControlRequests int32
 }
 
 // Working reports whether a turn or a background task is in flight. The
@@ -855,9 +859,10 @@ func (h *OutputHandler) activitySnapshotFrom(agentID, rootAgentID string, rows [
 		in.hasOpenSpans = h.hasOpenRootSpans(rootAgentID)
 	}
 	return AgentActivity{
-		State:       activityStateLocked(st, in),
-		ActiveTasks: in.activeTasks,
-		TaskStatus:  in.taskStatus,
+		State:                  activityStateLocked(st, in),
+		ActiveTasks:            in.activeTasks,
+		TaskStatus:             in.taskStatus,
+		PendingControlRequests: int32(len(st.pendingControl)),
 	}
 }
 
@@ -1174,6 +1179,7 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 		return false
 	}
 	var toolUses *int32
+	var settleCause leapmuxv1.AgentSettleCause
 	working := leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING
 	settling := state != working && st.published == working
 	if settling && mode == settleHeld && settleCanResumeLocked(st, in) {
@@ -1198,8 +1204,18 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 		// Only the WORKING -> not-WORKING edge spends it. A move between IDLE and
 		// WAITING_FOR_USER is not a settle, and consuming the count there would
 		// silence the settle the turn is still heading for.
-		toolUses = st.settledToolUses
+		switch {
+		case state == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER:
+			settleCause = leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_INPUT_REQUIRED
+		case st.acceptedTurnEnd:
+			settleCause = leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_TURN_ENDED
+			toolUses = st.settledToolUses
+		case st.exitedBeforeSettle || !in.processAlive:
+			settleCause = leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_PROCESS_EXIT
+		}
 		st.settledToolUses = nil
+		st.acceptedTurnEnd = false
+		st.exitedBeforeSettle = false
 	}
 	st.published = state
 	st.hasPublished = true
@@ -1227,6 +1243,7 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 			ActivityChanged: &leapmuxv1.AgentActivityChanged{
 				State:       state,
 				NumToolUses: toolUses,
+				SettleCause: settleCause,
 			},
 		},
 	})
@@ -1243,7 +1260,7 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 // Recreating that entry would reset the token and admit an older turn publication.
 func (st *agentActivity) retirableLocked() bool {
 	return !st.turnActive && st.turnSeq == 0 && len(st.pendingControl) == 0 &&
-		st.settledToolUses == nil && !st.settlePending && st.settleTimer == nil && !st.stopRequestedLocked() && st.controlMutations == 0
+		st.settledToolUses == nil && !st.acceptedTurnEnd && !st.settlePending && st.settleTimer == nil && !st.stopRequestedLocked() && st.controlMutations == 0
 }
 
 // refreshActivityTree recomputes the root and every child that owns a registry
@@ -1415,10 +1432,10 @@ func (h *OutputHandler) recordTurnActive(agentID, rootAgentID string, state agen
 	}
 	scope := st.scope
 	st.setTurnActiveLocked(active)
-	if active && root {
-		// A fresh turn supersedes whatever the previous one left unspent, so a
-		// stale count cannot silence the alert for the turn now starting.
+	if active && (changed || root) {
 		st.settledToolUses = nil
+		st.acceptedTurnEnd = false
+		st.exitedBeforeSettle = false
 	}
 	st.mu.Unlock()
 	return turnActiveChange{activity: st, scope: scope, agentID: agentID, rootAgentID: rootAgentID,
@@ -1457,6 +1474,7 @@ func (h *OutputHandler) finishTurnActive(change turnActiveChange) {
 	change.activity.mu.Lock()
 	if change.activity.scope == change.scope && !change.activity.settlePending {
 		change.activity.settledToolUses = nil
+		change.activity.acceptedTurnEnd = false
 	}
 	change.activity.mu.Unlock()
 }
@@ -1546,13 +1564,17 @@ func (h *OutputHandler) TurnActive(agentID string) bool {
 func (h *OutputHandler) noteTurnEnded(agentID, rootAgentID string, count int32, ok bool) {
 	st := h.activityFor(agentID, rootAgentID)
 	st.mu.Lock()
-	if ok {
-		v := count
-		st.settledToolUses = &v
-	} else {
-		st.settledToolUses = nil
-	}
+	st.acceptTurnEndLocked(count, ok)
 	st.mu.Unlock()
+}
+
+// An accepted turn end may omit its tool count. The settle needs both facts.
+func (st *agentActivity) acceptTurnEndLocked(count int32, countKnown bool) {
+	st.acceptedTurnEnd = true
+	st.settledToolUses = nil
+	if countKnown {
+		st.settledToolUses = &count
+	}
 }
 
 // noteControlRequestAdded records a permission prompt the agent is now blocked
@@ -1615,7 +1637,7 @@ func (h *OutputHandler) recordControlRequestsRemoved(agentID, rootAgentID string
 // corrected it.
 func (h *OutputHandler) NoteAgentProcessExited(rootAgentID string, output agent.OutputEffectServices) {
 	clearedAgents := h.invalidateExitedProcessSessionInfo(rootAgentID, output)
-	h.resetAgentActivity(rootAgentID)
+	h.resetProcessActivity(rootAgentID, output, true)
 	// Process exit can hold a lifecycle lock. Drain transport work outside that lock.
 	if len(clearedAgents) > 0 {
 		if finish := h.beginActivityRefresh(rootAgentID); finish != nil {
@@ -1703,20 +1725,32 @@ func (h *OutputHandler) NoteAgentProcessStarted(rootAgentID string) {
 // The deferred refresh derives activity from the current inputs of the same tree.
 // If a turn starts before the refresh runs, it can publish that turn's activity.
 func (h *OutputHandler) resetAgentActivity(rootAgentID string) {
+	h.resetProcessActivity(rootAgentID, nil, false)
+}
+
+func (h *OutputHandler) resetProcessActivity(rootAgentID string, output agent.OutputEffectServices, exited bool) {
 	if rootAgentID == "" {
 		return
 	}
 	mutation := h.transcriptMutationMutex(rootAgentID)
 	mutation.Lock()
+	if value, registered := h.rootSinks.Load(rootAgentID); exited && output != nil &&
+		registered && output != agent.NewProviderServices(value.(*agentOutputSink)) {
+		mutation.Unlock()
+		return
+	}
 	st := h.activityFor(rootAgentID, rootAgentID)
 	st.mu.Lock()
 	st.setTurnActiveLocked(false)
 	st.turnSteerable = false
 	st.pendingControl = nil
-	// A process boundary is not a completed turn. Drop any unspent count so the
-	// settle it produces alerts unconditionally, the way an agent going INACTIVE
-	// always has.
-	st.settledToolUses = nil
+	// The exact exiting process can finish before its held settle reaches the
+	// client. Preserve the accepted completion for that transition.
+	st.exitedBeforeSettle = exited
+	if !exited {
+		st.settledToolUses = nil
+		st.acceptedTurnEnd = false
+	}
 	// The stop mark belongs to the process that carried it, so it dies with that
 	// process rather than exempting the next one's first stop.
 	publisher, _ := h.turnPublisher.Load(rootAgentID)

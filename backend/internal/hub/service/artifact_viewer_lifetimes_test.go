@@ -88,7 +88,7 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 			}
 			publish := func(workerID, tabID string, kind leapmuxv1.TabType) *leapmuxv1.PublishTabResponse {
 				t.Helper()
-				result, err := manager.PublishTab(ctx, workerID, publishRequest(tabID, kind))
+				result, err := manager.PublishTab(ctx, workerID, publishRequest(tabID, kind), nil)
 				require.NoError(t, err)
 				return result
 			}
@@ -156,7 +156,7 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 				placed, deletedWorkspace := make(chan placementResult, 1), make(chan error, 1)
 				placeViewer := func() {
 					if publishing {
-						response, err := manager.PublishTab(ctx, worker.ID, publishRequest(viewerID, artifactKind))
+						response, err := manager.PublishTab(ctx, worker.ID, publishRequest(viewerID, artifactKind), nil)
 						placed <- placementResult{accepted: response.GetPublished() != nil, err: err}
 						return
 					}

@@ -16,19 +16,16 @@ import { BranchSelect, partitionBranches } from '~/components/workspace/BranchSe
 import { resolveStampedBranch } from '~/components/workspace/branchStamp'
 import { BranchStatusInfo, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
-import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { useDeleteBranchInspect } from '~/hooks/useDeleteBranchInspect'
 import { useDialogSubmit } from '~/hooks/useDialogSubmit'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
 import { formatErrorMessage } from '~/lib/errors'
-import { createLogger } from '~/lib/logger'
 import { flavorFromOs } from '~/lib/paths'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, warningText } from '~/styles/shared.css'
-
-const log = createLogger('DeleteBranchDialog')
 
 type ActivityCheck
   = | { status: 'checking' }
@@ -61,13 +58,6 @@ interface DeleteBranchDialogProps {
    */
   gitToplevel: string
   /**
-   * Current branch on the row that opened the dialog. Carried in the
-   * ref purely so the sidebar can pass through what it already knows;
-   * the dialog reads its displayed branch from `inspectBranchDeletion`.
-   * `null` for the sidebar's "(no branch)" group.
-   */
-  branchName: string | null
-  /**
    * True iff `gitToplevel` resolves to a linked worktree, as the row that
    * opened the dialog understands it. It SEEDS the title, the submit label and
    * the status rows so the first paint does not say "branch" about a worktree;
@@ -76,23 +66,10 @@ interface DeleteBranchDialogProps {
   isWorktree: boolean
   /** Snapshot of tabs in the branch group at dialog-open time. */
   tabs: Tab[]
-  /**
-   * Close every tab in the group with `action`, and report what actually
-   * happened to the worktree when the closes settle. Routes through the
-   * parent's shared close pipeline so each tab runs the full cleanup
-   * (control-store, attachments, xterm instance disposal, per-tab
-   * close-failure toast, focus migration, empty-floating-window prune).
-   *
-   * It returns nothing, and the dialog does not await it. The work outlives
-   * this dialog by seconds, so the report belongs to the pipeline that owns
-   * the work and not to a closure rooted in a dismissed component. See
-   * `closeWorktreeTabsAndReport` in useTabOperations.
-   *
-   * `trackedAtInspect` is the dialog's inspect-time snapshot of whether
-   * LeapMux tracked the worktree; the reporter ranks it below every
-   * definitive worker outcome.
-   */
-  closeWorktreeTabs: (tabs: readonly Tab[], action: WorktreeAction, trackedAtInspect: boolean) => void
+  /** The reviewed tab subtrees that a worktree close will retire. */
+  affectedTabs?: readonly Tab[] | undefined
+  closeWorktreeTabsKeeping: () => Promise<boolean>
+  closeReviewedWorktree: (workerId: string, path: string, selectionId: string) => Promise<boolean>
 
   /**
    * What closing this group would interrupt, per tab.
@@ -126,9 +103,10 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // Each one holds the dialog open under the busy overlay for as long as
   // it can still act on what it learns:
   //
-  //   - the worktree path holds for its PREFLIGHT only. Then it hands the
-  //     tab closes off and dismisses. The removal that follows is long,
-  //     and it asks the user nothing.
+  //   - the worktree path holds for the whole reviewed close. The
+  //     coordinator proves the selection, commits the tab closes, waits
+  //     for the Worker cleanup, and removes the checkout. A refusal keeps
+  //     the dialog open.
   //   - the branch path holds for the whole DeleteBranch RPC. It fails
   //     when a dirty working tree stops the checkout, which no preflight
   //     states in advance. Only this dialog can report that failure, and
@@ -148,7 +126,6 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   const inspect = useDeleteBranchInspect({
     workerId: props.workerId,
     gitToplevel: props.gitToplevel,
-    branchName: props.branchName,
     onError: err => setError(formatErrorMessage(err, 'Failed to inspect branch')),
   })
   /* eslint-enable solid/reactivity */
@@ -208,7 +185,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // props.tabs is a snapshot frozen at dialog-open time per the
   // DeleteBranchDialogProps contract, so a one-shot read is correct.
   // eslint-disable-next-line solid/reactivity
-  const tabCounts = countTabs(props.tabs)
+  const tabCounts = countTabs(props.affectedTabs ?? props.tabs)
   // The dir the group shares, taken from any tab in it. `workingDir` is
   // client-side metadata on the joined tab, so this needs no worker row -- which
   // is what retires the old anchor-tab dance: an anchor's worker-side row could
@@ -241,7 +218,11 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
 
   const removalBlockedReason = createMemo(() => {
     const i = info()
-    return i?.isWorktree ? i.worktreeRemovalBlockedReason : ''
+    return i?.isWorktree
+      ? i.worktreeRemovalBlockedReason || (!i.removalSelectionId
+        ? 'The Worker could not prepare a deletion for this checkout.'
+        : '')
+      : ''
   })
 
   // Check activity only when the Worker confirms this action stops tabs.
@@ -251,7 +232,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     setActivityCheck({ status: 'failed', tabs, message: formatErrorMessage(err, fallback) || fallback })
   }
   const activityFetch = createGuardedFetch<void, TabActivityCheck>({
-    fetch: () => props.checkActivity(props.tabs),
+    fetch: () => props.checkActivity(props.affectedTabs ?? props.tabs),
     applySuccess: ({ busyTabs: tabs, errors }) => {
       if (errors.length > 0)
         reportActivityError(errors[0], tabs)
@@ -301,81 +282,24 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     return !isOnlyBranch() && switchTo() !== ''
   }
 
-  // The escape hatch for a refused removal. The tabs are still closable — only
-  // the removal is refused — so this offers exactly what the last-tab dialog's
-  // "Close anyway" offers: close the group and leave the worktree on disk.
-  // Without it the dialog is a dead end, and the user closes the group one tab
-  // at a time to reach the same state.
-  //
-  // The `trackedAtInspect` argument is inert for a KEEP: the reporter reads it
-  // only to rank an inspect-time snapshot against a REMOVAL outcome, and a KEEP
-  // asks for no removal.
   const handleCloseTabsKeepingWorktree = () => {
     if (!canCloseWorktreeTabs() || !removalBlockedReason())
       return
-    props.closeWorktreeTabs(props.tabs, WorktreeAction.KEEP, false)
-    props.onClose()
+    void run(async () => {
+      if (await props.closeWorktreeTabsKeeping())
+        props.onClose()
+    })
   }
 
-  // Worktree removal is coupled to the tab closes — the same path the
-  // last-tab-close dialog uses — rather than a dedicated worktree-removal
-  // RPC. The dialog PREFLIGHTS the removal, then hands the closes off and
-  // dismisses itself without awaiting them.
-  //
-  // It does not await, because the work behind those closes is long and
-  // asks the user nothing. Each agent close stops a subprocess, which
-  // waits out a 3-second grace before it kills the process tree. Then
-  // `git worktree remove` deletes the whole directory, which takes
-  // seconds on a tree that holds node_modules or target. An await held
-  // the dialog under its busy overlay for that whole time, and a slow
-  // delete then looked the same as a stopped one.
-  //
-  // The preflight is the cost of that. A dialog that already closed
-  // cannot render a refusal, so the refusals git states up front (a
-  // locked worktree, a path git removes never) are raised HERE, while the
-  // dialog is still open and the tabs are still alive. Everything the
-  // preflight cannot state still arrives as the outcome toast below.
-  const handleWorktreeDelete = (i: InspectBranchDeletionResponse) => {
+  const handleWorktreeDelete = (info: InspectBranchDeletionResponse) => {
     void run(async () => {
-      // Refuse before anything is destroyed. A blocked reason is a normal,
-      // predicted outcome, so it sets the banner and returns rather than
-      // travels as an exception -- the reader can tell it apart from a
-      // transport failure at the site.
-      //
-      // A REJECTED preflight is not a refusal. The worker returns an error
-      // when it cannot answer, and it fails open on exactly that error
-      // (see worktreeRemovalBlockedReason); this surface must agree, or one
-      // worker state refuses a delete on one surface and allows it on the
-      // other. The close then reports the real outcome, which is what it
-      // did before the preflight existed.
-      let blockedReason = ''
-      try {
-        const preflight = await workerGit.inspectWorktreeRemoval(props.workerId, {
-          path: props.gitToplevel,
-        })
-        blockedReason = preflight.blockedReason
-      }
-      catch (err) {
-        log.warn('worktree removal preflight failed; handing the closes off unqualified', err)
-      }
-      if (blockedReason) {
-        setError(blockedReason)
+      if (!info.removalSelectionId) {
+        setError('Review the checkout again before deleting it.')
         return
       }
-
-      // closeWorktreeTabs hands every tab to closeTabWithAction with
-      // WorktreeAction.REMOVE (local cleanup is synchronous, so the tabs
-      // vanish immediately) and reports the worker's verdict when it lands.
-      // The worker ref-counts worktree_tabs (type-agnostic — FILE tabs
-      // included) and runs `git worktree remove` + branch delete + DB
-      // soft-delete once the LAST referencing tab closes, serializing
-      // concurrent closes per worktree so there is no double-remove.
-      //
-      // `i.worktreeId` is read HERE, before the close, because it is the
-      // inspect-time snapshot the reporter ranks below the worker's own
-      // outcome.
-      props.closeWorktreeTabs(props.tabs, WorktreeAction.REMOVE, Boolean(i.worktreeId))
-      props.onClose()
+      const path = info.worktreePath || props.gitToplevel
+      if (await props.closeReviewedWorktree(props.workerId, path, info.removalSelectionId))
+        props.onClose()
     })
   }
 
@@ -415,9 +339,8 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       // stamp, and the sidebar kept the deleted branch's label until a page
       // reload.
       //
-      // handleWorktreeDelete deliberately does NOT follow it: its outcome
-      // toast lands after the close, because the work it reports on outlives
-      // the dialog. That callback therefore reads plain values only.
+      // handleWorktreeDelete also closes last. It awaits the reviewed
+      // close, and that callback shows its own toasts before it returns.
       try {
         props.onBranchChanged?.(resolveStampedBranch(target, i.branches))
       }
@@ -483,10 +406,10 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
             </ConfirmButton>
           </Show>
           {/* The spinner-in-submit pattern of DialogFormFooter, which this
-              custom footer cannot use. The label states what is actually
-              in flight, and the two paths wait for different things: the
-              worktree path checks whether git removes the worktree, the
-              branch path runs the delete itself.
+              custom footer cannot use. The label states what is in flight.
+              The worktree path proves the reviewed checkout, closes its
+              tabs, and removes the checkout. The branch path switches the
+              working directory and deletes the branch.
 
               The blocked reason goes to `blocked`, and never to a `title` or to
               an outer <Tooltip>: ConfirmButton owns its own tooltip, because its
@@ -510,9 +433,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
           >
             <Show when={submitting.loading()} fallback={deleteLabel()}>
               <Spinner />
-              {isWorktree()
-                ? 'Checking...'
-                : 'Deleting...'}
+              Deleting...
             </Show>
           </ConfirmButton>
         </>
@@ -587,7 +508,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                   when={isWorktree()}
                   fallback="Deleting removes the branch. This working directory switches to the branch you pick below."
                 >
-                  Deleting removes this directory and the branch.
+                  Deleting removes this worktree directory. Its branch stays available.
                 </Show>
               </div>
             </Show>
@@ -602,13 +523,6 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               <div id={blockedReasonId} class={warningText} data-testid="branch-delete-blocked-reason">
                 {removalBlockedReason()}
               </div>
-            </Show>
-            {/* The worker sets error_hint when a probe it needed did not
-                answer. An empty blocked reason is also what a clean worktree
-                sends, so without this the user cannot tell a removal git
-                accepts from one nobody checked. */}
-            <Show when={i().errorHint}>
-              <div class={warningText}>{i().errorHint}</div>
             </Show>
             {/* A push-then-refresh keeps `info()` non-null but kicks the
                 inspect RPC again. Without this indicator the dialog

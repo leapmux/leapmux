@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf'
+import Bell from 'lucide-solid/icons/bell'
 import ListTree from 'lucide-solid/icons/list-tree'
 import { describe, expect, it } from 'vitest'
 import { getSectionIcon, isMoveTargetSection, isWorkspaceMutatable, isWorkspaceSection, sectionTypeTestId } from '~/components/shell/sectionUtils'
@@ -34,6 +35,10 @@ describe('isMoveTargetSection', () => {
     // cross-workspace move must never offer it as a destination.
     expect(isMoveTargetSection(SectionType.BACKGROUND_TASKS)).toBe(false)
   })
+
+  it('returns false for NEEDS_ATTENTION (not a workspace move target)', () => {
+    expect(isMoveTargetSection(SectionType.NEEDS_ATTENTION)).toBe(false)
+  })
 })
 
 describe('isWorkspaceSection', () => {
@@ -55,6 +60,10 @@ describe('isWorkspaceSection', () => {
     // isWorkspaceSection-based filter would leak.
     expect(isWorkspaceSection(SectionType.BACKGROUND_TASKS)).toBe(false)
   })
+
+  it('returns false for NEEDS_ATTENTION', () => {
+    expect(isWorkspaceSection(SectionType.NEEDS_ATTENTION)).toBe(false)
+  })
 })
 
 describe('sectionTypeTestId', () => {
@@ -74,6 +83,10 @@ describe('sectionTypeTestId', () => {
     expect(sectionTypeTestId(SectionType.BACKGROUND_TASKS)).toBe('background_tasks')
   })
 
+  it('returns "needs_attention" for the needs-attention section', () => {
+    expect(sectionTypeTestId(SectionType.NEEDS_ATTENTION)).toBe('needs_attention')
+  })
+
   it('falls back to String(sectionType) for an unmapped value', () => {
     // The default case keeps an unknown enum value renderable rather than
     // throwing -- a forward-compatible new section type still produces a slug.
@@ -87,6 +100,11 @@ describe('getSectionIcon', () => {
     // Identity check: the switch returns the same lucide-solid component the
     // sidebar renders, so a rename of the imported icon would surface here.
     expect(getSectionIcon(section)).toBe(ListTree)
+  })
+
+  it('returns the Bell icon for the needs-attention section', () => {
+    const section = create(SectionSchema, { sectionType: SectionType.NEEDS_ATTENTION })
+    expect(getSectionIcon(section)).toBe(Bell)
   })
 
   it('returns Folder (the default) for an unmapped section type', () => {

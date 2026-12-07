@@ -447,6 +447,9 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                         {...(props.branchActions !== undefined
                           ? { branchActions: props.branchActions }
                           : {})}
+                        {...(props.startActions !== undefined
+                          ? { startActions: props.startActions }
+                          : {})}
                         repoGitStore={props.repoGitStore}
                       />
                     </div>

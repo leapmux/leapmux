@@ -15,6 +15,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/store"
@@ -31,6 +32,7 @@ import (
 
 var errPublicationLifecycleRead = errors.New("workspace lifecycle listing failed")
 var errPublicationReceiptRead = errors.New("publication receipt read failed")
+var errPublicationOwnedRead = errors.New("owned tab projection read failed")
 
 type publicationLifecycleGate struct {
 	enabled     atomic.Bool
@@ -59,13 +61,16 @@ type publicationLifecycleFaults struct {
 	failList      *atomic.Bool
 	lists         *atomic.Int32
 	failReceipt   *atomic.Bool
+	failOwned     *atomic.Bool
 	failConsumeID *atomic.Int64
 	gate          *publicationLifecycleGate
 }
 
 func (s publicationLifecycleFaults) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
 	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
-		return fn(publicationLifecycleFaults{Store: tx, failList: s.failList, lists: s.lists, failReceipt: s.failReceipt, gate: s.gate, failConsumeID: s.failConsumeID})
+		wrapped := s
+		wrapped.Store = tx
+		return fn(wrapped)
 	})
 }
 
@@ -75,6 +80,29 @@ func (s publicationLifecycleFaults) LifecycleOutbox() store.LifecycleOutboxStore
 
 func (s publicationLifecycleFaults) WorkerTabPublications() store.WorkerTabPublicationStore {
 	return publicationLifecycleReceipts{WorkerTabPublicationStore: s.Store.WorkerTabPublications(), fail: s.failReceipt}
+}
+
+func (s publicationLifecycleFaults) WorkspaceTabIndex() store.WorkspaceTabIndexStore {
+	return publicationLifecycleIndex{WorkspaceTabIndexStore: s.Store.WorkspaceTabIndex(), fail: s.failOwned}
+}
+
+type publicationLifecycleIndex struct {
+	store.WorkspaceTabIndexStore
+	fail *atomic.Bool
+}
+
+func (s publicationLifecycleIndex) GetOwned(ctx context.Context, key store.GetOwnedTabParams) (*store.WorkspaceTabRow, error) {
+	if s.fail.Load() {
+		return nil, errPublicationOwnedRead
+	}
+	return s.WorkspaceTabIndexStore.GetOwned(ctx, key)
+}
+
+func (s publicationLifecycleIndex) ListOwnedByIDs(ctx context.Context, p store.ListOwnedTabsByIDsParams) ([]store.WorkspaceTabRow, error) {
+	if s.fail.Load() {
+		return nil, errPublicationOwnedRead
+	}
+	return s.WorkspaceTabIndexStore.ListOwnedByIDs(ctx, p)
 }
 
 type publicationLifecycleReceipts struct {
@@ -87,6 +115,20 @@ func (s publicationLifecycleReceipts) Get(ctx context.Context, key store.WorkerT
 		return nil, errPublicationReceiptRead
 	}
 	return s.WorkerTabPublicationStore.Get(ctx, key)
+}
+
+func (s publicationLifecycleReceipts) GetByTabID(ctx context.Context, owner userid.UserID, tabID string) (*store.LocatedWorkerTabPublication, error) {
+	if s.fail.Load() {
+		return nil, errPublicationReceiptRead
+	}
+	return s.WorkerTabPublicationStore.GetByTabID(ctx, owner, tabID)
+}
+
+func (s publicationLifecycleReceipts) ListByTabIDs(ctx context.Context, owner userid.UserID, tabIDs []string) (map[string]*store.LocatedWorkerTabPublication, error) {
+	if s.fail.Load() {
+		return nil, errPublicationReceiptRead
+	}
+	return s.WorkerTabPublicationStore.ListByTabIDs(ctx, owner, tabIDs)
 }
 
 type publicationLifecycleRows struct {
@@ -116,6 +158,9 @@ func (s publicationLifecycleRows) MarkConsumed(ctx context.Context, p store.Mark
 }
 
 type publicationLifecycleFixture struct {
+	client             leapmuxv1connect.WorkerConnectorServiceClient
+	workerToken        string
+	crdt               *CRDTService
 	cancelPublication  func(context.Context, *leapmuxv1.TabPublication) error
 	resolvePublication func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error)
 	failConsumeID      atomic.Int64
@@ -129,6 +174,7 @@ type publicationLifecycleFixture struct {
 	lists              atomic.Int32
 	call               func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error)
 	failReceipt        atomic.Bool
+	failOwned          atomic.Bool
 	gate               publicationLifecycleGate
 }
 
@@ -137,11 +183,15 @@ func newPublicationLifecycleFixture(t *testing.T) *publicationLifecycleFixture {
 	f := &publicationLifecycleFixture{base: hubtestutil.OpenTestStore(t)}
 	owner := storetest.SeedUser(t, f.base, "publication-lifecycle-owner")
 	worker, workerToken := hubtestutil.CreateTestWorker(t, f.base, owner.ID)
-	f.owner, f.workerID = userid.MustNew(owner.ID), worker.ID
+	f.owner, f.workerID, f.workerToken = userid.MustNew(owner.ID), worker.ID, workerToken
 	f.gate.entered = make(chan struct{})
 	f.gate.ready = make(chan struct{})
-	f.wrapped = publicationLifecycleFaults{Store: f.base, failList: &f.failList, lists: &f.lists, failReceipt: &f.failReceipt, gate: &f.gate, failConsumeID: &f.failConsumeID}
+	f.wrapped = publicationLifecycleFaults{
+		Store: f.base, failList: &f.failList, lists: &f.lists, failReceipt: &f.failReceipt,
+		failOwned: &f.failOwned, gate: &f.gate, failConsumeID: &f.failConsumeID,
+	}
 	registry := publicationRegistry(t, f.wrapped)
+	f.crdt = NewCRDTService(f.wrapped, registry, nil, nil)
 	var err error
 	f.manager, err = registry.Get(t.Context(), owner.ID)
 	require.NoError(t, err)
@@ -157,6 +207,7 @@ func newPublicationLifecycleFixture(t *testing.T) *publicationLifecycleFixture {
 	t.Cleanup(httpServer.Close)
 	t.Cleanup(f.gate.release)
 	client := workerhub.NewConnectorClient(httpServer.Client(), httpServer.URL)
+	f.client = client
 	authorizedContext := func(ctx context.Context) (context.Context, context.CancelFunc) {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		ctx, info := connect.NewClientContext(ctx)
@@ -171,7 +222,7 @@ func newPublicationLifecycleFixture(t *testing.T) *publicationLifecycleFixture {
 	f.cancelPublication = func(ctx context.Context, publication *leapmuxv1.TabPublication) error {
 		ctx, cancel := authorizedContext(ctx)
 		defer cancel()
-		_, err := client.CancelTabPublication(ctx, &leapmuxv1.CancelTabPublicationRequest{Publication: publication})
+		_, err := client.CancelTabPublication(ctx, &leapmuxv1.CancelTabPublicationRequest{Publication: publication, Mode: leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_UNPUBLISHED_ONLY})
 		return err
 	}
 	f.resolvePublication = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
@@ -433,6 +484,54 @@ func TestWorkerTabPublication_ProgressesPastUnrelatedFailureAcrossPages(t *testi
 	assert.Equal(t, failedID, pending[0].ID)
 }
 
+func TestWorkspaceDeletionSnapshotExcludesNativeTranscripts(t *testing.T) {
+	t.Parallel()
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lifecycle_pending_%t", pending), func(t *testing.T) {
+			f := newPublicationLifecycleFixture(t)
+			rootWorkspace := f.createPendingWorkspace(t)
+			f.failList.Store(false)
+			rootRequest := firstLeafPublication(rootWorkspace, "native-root")
+			rootRequest.TabType = leapmuxv1.TabType_TAB_TYPE_AGENT
+			root := publishFixtureTab(t, f, f.workerToken, rootRequest)
+			deletedWorkspace := f.createPendingWorkspace(t)
+			f.failList.Store(false)
+			file := publishFixtureTab(t, f, f.workerToken, firstLeafPublication(deletedWorkspace, "owned-file"))
+			native, err := f.client.PlaceNativeAgentTab(publicationConnectorContext(t.Context(), f.workerToken), &leapmuxv1.PlaceNativeAgentTabRequest{
+				Creation: firstLeafPublication(deletedWorkspace, "native-view").GetCreation(), RootAgentId: root.GetTab().GetTabId(),
+				InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, native.GetTab())
+			owned, err := f.base.WorkspaceTabIndex().ListOwnedTabsByWorkspace(t.Context(), store.ListOwnedTabsByWorkspaceParams{
+				UserID: f.owner, WorkspaceID: deletedWorkspace,
+			})
+			require.NoError(t, err)
+			require.Len(t, owned, 2)
+			assert.Equal(t, native.GetTab().GetTabId(), owned[0].TabID)
+
+			f.failList.Store(pending)
+			ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: f.owner})
+			result, err := f.workspaces.DeleteWorkspace(ctx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: deletedWorkspace})
+			require.NoError(t, err)
+			assert.Equal(t, pending, result.GetLifecyclePending())
+			require.Len(t, result.GetWorkerTabs(), 1)
+			assert.Equal(t, f.workerID, result.GetWorkerTabs()[0].GetWorkerId())
+			cleanup := result.GetWorkerTabs()[0].GetTabs()
+			if assert.Len(t, cleanup, 1) {
+				assert.True(t, proto.Equal(file.GetTab(), cleanup[0]))
+			}
+			f.manager.WithStateRLock(func(state *leapmuxv1.UserCrdtState) {
+				hostedRoot := state.GetTabs()[root.GetTab().GetTabId()]
+				assert.NotNil(t, hostedRoot)
+				assert.True(t, crdt.HLCIsZero(hostedRoot.GetTombstoneAt()))
+				nativeView := state.GetTabs()[native.GetTab().GetTabId()]
+				assert.Equal(t, pending, nativeView != nil && crdt.HLCIsZero(nativeView.GetTombstoneAt()))
+			})
+		})
+	}
+}
+
 func TestWorkerTabPublication_CanonicalDependencyDoesNotAuthorizeDeletedWorkspace(t *testing.T) {
 	t.Parallel()
 	f := newPublicationLifecycleFixture(t)
@@ -477,6 +576,11 @@ func TestWorkerTabPublication_CanonicalDependencyPreservesArchivedState(t *testi
 	resolved, err := f.manager.ResolveTabPublication(t.Context(), f.workerID, request)
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, resolved.GetArchiveState())
+	proof, err := f.client.CheckTabRetirement(publicationConnectorContext(t.Context(), f.workerToken), &leapmuxv1.CheckTabRetirementRequest{
+		Tabs: []*leapmuxv1.TabIdent{response.GetPublished().GetTab()},
+	})
+	require.NoError(t, err)
+	require.Empty(t, proof.GetRetiredTabs(), "an archived tab stays hosted")
 }
 
 func TestWorkerTabPublication_RPCEnvelopesPreserveReceiptIdentity(t *testing.T) {
@@ -495,10 +599,221 @@ func TestWorkerTabPublication_RPCEnvelopesPreserveReceiptIdentity(t *testing.T) 
 	require.NoError(t, f.cancelPublication(t.Context(), publication))
 	resolved, err = f.resolvePublication(t.Context(), publication)
 	require.NoError(t, err)
-	assert.Equal(t, leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_ABSENT, resolved.GetPresence())
-	require.NotNil(t, resolved.GetReceipt().GetRejected())
+	assert.Equal(t, leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_HOSTED, resolved.GetPresence())
+	require.True(t, proto.Equal(published, resolved.GetReceipt()))
 	replayed, err := f.call(t.Context(), publication)
 	require.NoError(t, err)
 	assert.True(t, proto.Equal(resolved.GetReceipt(), replayed))
-	assert.NotContains(t, f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), publication.GetCreation().GetTabId())
+	assert.Contains(t, f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), publication.GetCreation().GetTabId())
+}
+
+func publicationConnectorContext(ctx context.Context, token string) context.Context {
+	ctx, info := connect.NewClientContext(ctx)
+	info.RequestHeader().Set("Authorization", "Bearer "+token)
+	return ctx
+}
+
+func (f *publicationLifecycleFixture) submit(t *testing.T, user *auth.UserInfo, batch *leapmuxv1.OpBatch) *leapmuxv1.BatchResult {
+	t.Helper()
+	batch.Epoch = f.manager.Materialized(crdt.SubscriberFilter{}).GetCurrentEpoch()
+	response, err := f.crdt.SubmitOps(auth.WithUser(t.Context(), user), &leapmuxv1.SubmitOpsRequest{
+		Batches: []*leapmuxv1.OpBatch{batch},
+	})
+	require.NoError(t, err)
+	require.Len(t, response.GetResults(), 1)
+	return response.GetResults()[0]
+}
+
+func (f *publicationLifecycleFixture) session() *auth.UserInfo {
+	return &auth.UserInfo{ID: f.owner, Credential: auth.SessionCredential("owner-session"), Scopes: authscope.UnscopedGrant()}
+}
+
+func publicationTombstone(tab *leapmuxv1.TabIdent) *leapmuxv1.CrdtOp {
+	return &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: tab}}}
+}
+
+func publicationCloseTarget(published *leapmuxv1.PublishedTab, state *leapmuxv1.UserMaterialized) *leapmuxv1.TabCloseTarget {
+	tab := state.GetTabs()[published.GetTab().GetTabId()]
+	return &leapmuxv1.TabCloseTarget{
+		Tab: published.GetTab(), WorkspaceId: published.GetWorkspaceId(), WorkerId: tab.GetWorkerId().GetValue(),
+		ParentTabId: tab.GetParentTabId().GetValue(), ParentHlc: tab.GetParentTabId().GetHlc(),
+	}
+}
+
+func TestWorkerTabCancellationRejectsConflictingReceiptDefinitively(t *testing.T) {
+	t.Parallel()
+	f := newPublicationLifecycleFixture(t)
+	ws := f.createPendingWorkspace(t)
+	f.failList.Store(false)
+	req := firstLeafPublication(ws, "existing-tab")
+	accepted, err := f.call(t.Context(), req)
+	require.NoError(t, err)
+	require.NotNil(t, accepted.GetPublished())
+
+	_, otherToken := hubtestutil.CreateTestWorker(t, f.base, f.owner.String())
+	otherCtx := publicationConnectorContext(t.Context(), otherToken)
+	_, err = f.client.CancelTabPublication(otherCtx, &leapmuxv1.CancelTabPublicationRequest{
+		Publication: req, Mode: leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE,
+	})
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	changed := proto.CloneOf(req)
+	changed.Creation.Placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_FIRST
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(f.cancelPublication(t.Context(), changed)))
+	f.failReceipt.Store(true)
+	assert.Equal(t, connect.CodeInternal, connect.CodeOf(f.cancelPublication(t.Context(), req)))
+	f.failReceipt.Store(false)
+	again, err := f.call(t.Context(), req)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(accepted, again))
+	assert.Contains(t, f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), req.GetCreation().GetTabId())
+}
+
+func TestWorkerTabRetirementRejectsInconsistentOwnedProjection(t *testing.T) {
+	t.Parallel()
+	f := newPublicationLifecycleFixture(t)
+	ws := f.createPendingWorkspace(t)
+	f.failList.Store(false)
+	accepted, err := f.call(t.Context(), firstLeafPublication(ws, "repair-candidate"))
+	require.NoError(t, err)
+	tab := accepted.GetPublished().GetTab()
+	require.NotNil(t, tab)
+	lookup := store.GetOwnedTabParams{UserID: f.owner, TabID: tab.GetTabId()}
+	original, err := f.base.WorkspaceTabIndex().GetOwned(t.Context(), lookup)
+	require.NoError(t, err)
+	check := func() (*leapmuxv1.CheckTabRetirementResponse, error) {
+		return f.client.CheckTabRetirement(publicationConnectorContext(t.Context(), f.workerToken),
+			&leapmuxv1.CheckTabRetirementRequest{Tabs: []*leapmuxv1.TabIdent{tab}})
+	}
+	hosted, err := check()
+	require.NoError(t, err)
+	require.Empty(t, hosted.GetRetiredTabs())
+
+	f.failOwned.Store(true)
+	_, err = check()
+	require.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+	require.ErrorContains(t, err, errPublicationOwnedRead.Error())
+	f.failOwned.Store(false)
+	otherWorker, otherWorkerToken := hubtestutil.CreateTestWorker(t, f.base, f.owner.String())
+	upsert := func(worker string, kind leapmuxv1.TabType) {
+		t.Helper()
+		require.NoError(t, f.base.WorkspaceTabIndex().BulkUpsert(t.Context(), []store.UpsertTabParams{{
+			UserID: f.owner, WorkspaceID: original.WorkspaceID, TabID: original.TabID, TabType: kind, WorkerID: worker,
+			TileID: original.TileID, Position: original.Position, ParentTabID: original.ParentTabID, Rendered: original.Rendered,
+		}}))
+	}
+	t.Run("same Worker with wrong type", func(t *testing.T) {
+		upsert(original.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+		_, err := check()
+		assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+	})
+	t.Run("wrong Worker", func(t *testing.T) {
+		upsert(otherWorker.ID, original.TabType)
+		_, err := check()
+		assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+	})
+	t.Run("missing row", func(t *testing.T) {
+		require.NoError(t, f.base.WorkspaceTabIndex().BulkDelete(t.Context(), []store.TabIndexKey{{UserID: f.owner, TabID: original.TabID}}))
+		_, err := check()
+		assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+	})
+
+	upsert(original.WorkerID, original.TabType)
+	result := f.submit(t, f.session(), &leapmuxv1.OpBatch{BatchId: "retire-exact-candidate", Ops: []*leapmuxv1.CrdtOp{publicationTombstone(tab)}})
+	require.NotNil(t, result.GetCommitted(), result)
+	retired, err := check()
+	require.NoError(t, err)
+	require.Len(t, retired.GetRetiredTabs(), 1)
+	assert.True(t, proto.Equal(tab, retired.GetRetiredTabs()[0]))
+
+	wrongType := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: tab.GetTabId()}
+	unknown := &leapmuxv1.TabIdent{TabType: tab.GetTabType(), TabId: "unknown"}
+	refused, err := f.client.CheckTabRetirement(publicationConnectorContext(t.Context(), f.workerToken),
+		&leapmuxv1.CheckTabRetirementRequest{Tabs: []*leapmuxv1.TabIdent{wrongType, unknown}})
+	require.NoError(t, err)
+	require.Empty(t, refused.GetRetiredTabs())
+	refused, err = f.client.CheckTabRetirement(publicationConnectorContext(t.Context(), otherWorkerToken),
+		&leapmuxv1.CheckTabRetirementRequest{Tabs: []*leapmuxv1.TabIdent{tab}})
+	require.NoError(t, err)
+	require.Empty(t, refused.GetRetiredTabs())
+
+	foreign := storetest.SeedUser(t, f.base, "retirement-other-owner")
+	_, foreignToken := hubtestutil.CreateTestWorker(t, f.base, foreign.ID)
+	foreignWorkspace, err := f.workspaces.CreateWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(foreign.ID)}),
+		&leapmuxv1.CreateWorkspaceRequest{Title: "Foreign workspace"})
+	require.NoError(t, err)
+	publishFixtureTab(t, f, foreignToken, firstLeafPublication(foreignWorkspace.GetWorkspaceId(), tab.GetTabId()))
+	refused, err = f.client.CheckTabRetirement(publicationConnectorContext(t.Context(), foreignToken),
+		&leapmuxv1.CheckTabRetirementRequest{Tabs: []*leapmuxv1.TabIdent{tab}})
+	require.NoError(t, err)
+	require.Empty(t, refused.GetRetiredTabs(), "the foreign owner's colliding ID is still hosted")
+}
+
+func publishFixtureTab(t *testing.T, f *publicationLifecycleFixture, token string, request *leapmuxv1.TabPublication) *leapmuxv1.PublishedTab {
+	t.Helper()
+	result, err := f.client.PublishTab(publicationConnectorContext(t.Context(), token), &leapmuxv1.PublishTabRequest{Publication: request})
+	require.NoError(t, err)
+	require.NotNil(t, result.GetPublished(), result)
+	return result.GetPublished()
+}
+
+func fixtureChildPublication(workspace, tabID, parentID string) *leapmuxv1.TabPublication {
+	request := firstLeafPublication(workspace, tabID)
+	request.Creation.Placement.ParentTabId = parentID
+	request.InitiatingAuthority = &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}}
+	return request
+}
+
+func TestWorkerRetiresOnlyNativeTranscriptsOfTheExactRetiredRoot(t *testing.T) {
+	t.Parallel()
+	f := newPublicationLifecycleFixture(t)
+	ws := f.createPendingWorkspace(t)
+	f.failList.Store(false)
+	roots := make([]*leapmuxv1.TabIdent, 0, 2)
+	for _, rootID := range []string{"retiring-root", "retained-root"} {
+		req := firstLeafPublication(ws, rootID)
+		req.TabType = leapmuxv1.TabType_TAB_TYPE_AGENT
+		roots = append(roots, publishFixtureTab(t, f, f.workerToken, req).GetTab())
+	}
+	makeNativeRequest := func(viewID, rootID string) *leapmuxv1.PlaceNativeAgentTabRequest {
+		return &leapmuxv1.PlaceNativeAgentTabRequest{
+			Creation: firstLeafPublication(ws, viewID).GetCreation(), RootAgentId: rootID,
+			InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}},
+		}
+	}
+	ctx := publicationConnectorContext(t.Context(), f.workerToken)
+	reviveRequest := makeNativeRequest("closed-view", roots[0].GetTabId())
+	view, err := f.client.PlaceNativeAgentTab(ctx, reviveRequest)
+	require.NoError(t, err)
+	reopen := f.submit(t, f.session(), &leapmuxv1.OpBatch{BatchId: "close-native-before-root", Ops: []*leapmuxv1.CrdtOp{publicationTombstone(view.GetTab())}})
+	require.NotNil(t, reopen.GetCommitted(), reopen)
+	activeView, err := f.client.PlaceNativeAgentTab(ctx, makeNativeRequest("active-view", roots[0].GetTabId()))
+	require.NoError(t, err)
+	keepView, err := f.client.PlaceNativeAgentTab(ctx, makeNativeRequest("retained-view", roots[1].GetTabId()))
+	require.NoError(t, err)
+
+	otherWorker := storetest.SeedWorker(t, f.base, f.owner.String())
+	for _, workerID := range []string{"", otherWorker.ID} {
+		result := f.submit(t, f.session(), &leapmuxv1.OpBatch{BatchId: id.Generate(), Ops: []*leapmuxv1.CrdtOp{
+			{Body: &leapmuxv1.CrdtOp_SetTabRegister{SetTabRegister: &leapmuxv1.SetTabRegisterOp{
+				Tab: activeView.GetTab(), Field: &leapmuxv1.SetTabRegisterOp_WorkerId{WorkerId: workerID},
+			}}},
+		}})
+		require.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, result.GetRejected().GetReason())
+	}
+
+	closed := f.submit(t, f.session(), &leapmuxv1.OpBatch{BatchId: "close-ordinary-root", Ops: []*leapmuxv1.CrdtOp{publicationTombstone(roots[0])}})
+	require.NotNil(t, closed.GetCommitted(), closed)
+	require.Contains(t, f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), activeView.GetTab().GetTabId())
+	for range 2 {
+		_, err := f.client.RetireNativeAgentTabs(ctx, &leapmuxv1.RetireNativeAgentTabsRequest{RetiredRoot: roots[0]})
+		require.NoError(t, err)
+	}
+	layout := f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
+	assert.NotContains(t, layout, activeView.GetTab().GetTabId())
+	assert.Contains(t, layout, keepView.GetTab().GetTabId())
+	for _, delayed := range []*leapmuxv1.PlaceNativeAgentTabRequest{reviveRequest, makeNativeRequest("new-late-view", roots[0].GetTabId())} {
+		_, err := f.client.PlaceNativeAgentTab(ctx, delayed)
+		require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+		assert.NotContains(t, f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), delayed.GetCreation().GetTabId())
+	}
 }

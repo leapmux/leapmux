@@ -1,7 +1,11 @@
 import type { JSX } from 'solid-js'
+import type { DirectoryTreeState } from '~/hooks/createDirectoryTreeState'
+import type { WorkerDialogContext } from '~/hooks/createWorkerDialogContext'
+import type { GitModeState } from '~/hooks/useGitModeState'
 import type { GitPathInfo } from '~/hooks/useGitPathInfo'
 import { Show } from 'solid-js'
 import { Spinner } from '~/components/common/Spinner'
+import { GitOptions } from './GitOptions'
 
 interface GitOptionsLoaderProps {
   gitInfo: GitPathInfo
@@ -45,5 +49,36 @@ export function GitOptionsLoader(props: GitOptionsLoaderProps): JSX.Element {
         {props.children()}
       </Show>
     </>
+  )
+}
+
+interface WorkerGitOptionsSectionProps {
+  worker: WorkerDialogContext
+  pathInfo: GitPathInfo
+  gitMode: GitModeState
+  tree: DirectoryTreeState
+}
+
+/**
+ * Standard worker-scoped `<GitOptionsLoader><GitOptions /></GitOptionsLoader>`
+ * block shared by `NewAgentDialog`, `NewTerminalDialog`, and `NewWorkspaceDialog`.
+ */
+export function WorkerGitOptionsSection(props: WorkerGitOptionsSectionProps): JSX.Element {
+  return (
+    <Show when={props.worker.workerId()}>
+      <GitOptionsLoader gitInfo={props.pathInfo}>
+        {() => (
+          <GitOptions
+            workerId={props.worker.workerId()}
+            selectedPath={props.worker.workingDir()}
+            homeDir={props.worker.getHomeDir()}
+            gitInfo={props.pathInfo}
+            gitMode={props.gitMode.gitMode}
+            refreshKey={props.tree.treeKey()}
+            onGitModeChange={props.gitMode.handleGitModeChange}
+          />
+        )}
+      </GitOptionsLoader>
+    </Show>
   )
 }

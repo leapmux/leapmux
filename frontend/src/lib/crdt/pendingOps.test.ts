@@ -2,10 +2,10 @@ import type { HydrationPayload } from './hydrate'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { WatchUserEvent } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { HubUserId } from '~/lib/browserStorage'
-import { create } from '@bufbuild/protobuf'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { HLCSchema, NodeKind, NodeRecordSchema, UserCrdtStateSchema, WorkspaceContentsRecordSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { HLCSchema, NodeKind, NodeRecordSchema, TabRecordSchema, UserCrdtStateSchema, WorkspaceContentsRecordSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import {
   BatchCommittedSchema,
   BatchRejectionReason,
@@ -19,7 +19,7 @@ import {
   WatchUserEventSchema,
 } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { HLCClock } from './hlc'
-import { newBatch, reviveTab, setFloatingX, setNodeKind, setTabTileId, tombstoneFloatingWindow, tombstoneNode, tombstoneTab } from './ops'
+import { newBatch, reviveTab, setFloatingX, setNodeKind, setTabParent, setTabTileId, tombstoneFloatingWindow, tombstoneNode, tombstoneTab } from './ops'
 import { MAX_OWN_ECHO_BATCH_IDS, PendingOpsManager, pruneTombstonesAtOrBelow } from './pendingOps'
 
 function makeMgr(notify?: () => void) {
@@ -517,6 +517,90 @@ describe('PendingOpsManager', () => {
     expect(mgr.state.pendingBatches[0]?.ops.length).toBe(1)
     const remaining = mgr.state.pendingBatches[0]?.ops[0]
     expect(remaining?.body.case).toBe('setNodeRegister')
+  })
+
+  it('hides the whole speculative move when its moved tab is redacted', () => {
+    mgr.state.confirmedState.nodes.destination = create(NodeRecordSchema, { nodeId: 'destination' })
+    mgr.state.confirmedState.tabs.moved = create(TabRecordSchema, {
+      tabId: 'moved',
+      tabType: TabType.AGENT,
+      tileId: { value: 'source' },
+      parentTabId: { value: '' },
+    })
+    mgr.state.confirmedState.tabs.child = create(TabRecordSchema, {
+      tabId: 'child',
+      tabType: TabType.AGENT,
+      parentTabId: { value: 'moved' },
+    })
+    const ctx = { originClientId: 'clientA', clock: mgr.clock }
+    const batch = newBatch([
+      setTabTileId(ctx, TabType.AGENT, 'moved', 'destination'),
+      setTabParent(ctx, TabType.AGENT, 'child', ''),
+    ])
+    const wire = toBinary(OpBatchSchema, batch)
+    mgr.recomputeSpeculative()
+    mgr.submit(batch)
+    expect(mgr.state.speculativeState.tabs.moved?.tileId?.value).toBe('destination')
+    expect(mgr.state.speculativeState.tabs.child?.parentTabId?.value).toBe('')
+
+    expect(mgr.consumeEntityRemoved(create(EntityRemovedSchema, {
+      entity: {
+        case: 'tab',
+        value: { tabId: 'moved', tabType: TabType.AGENT },
+      },
+    }))).toEqual({ droppedPending: false })
+
+    expect(mgr.state.speculativeState.tabs.moved).toBeUndefined()
+    expect(mgr.state.speculativeState.tabs.child?.parentTabId?.value).toBe('moved')
+    expect(mgr.state.pendingBatches.map(batch => toBinary(OpBatchSchema, batch))).toEqual([wire])
+
+    mgr.consumeBatchCommitted(batch.batchId, create(BatchCommittedSchema, {
+      committed: batch.ops.map((op, index) => create(CommittedOpSchema, {
+        opId: op.opId,
+        canonicalHlc: {
+          physical: 100n,
+          logical: BigInt(index),
+          clientId: 'hub',
+        },
+      })),
+    }))
+    expect(mgr.state.pendingBatches).toEqual([])
+    expect(mgr.state.confirmedState.tabs.moved).toBeUndefined()
+    expect(mgr.state.speculativeState.tabs.moved).toBeUndefined()
+    expect(mgr.state.speculativeState.tabs.child?.parentTabId?.value).toBe('moved')
+  })
+
+  it('hides an attachment whose new parent is redacted and does not apply it on restore', () => {
+    const child = create(TabRecordSchema, {
+      tabId: 'child',
+      tabType: TabType.AGENT,
+      parentTabId: { value: '' },
+    })
+    mgr.state.confirmedState.tabs.child = child
+    mgr.state.confirmedState.tabs.parent = create(TabRecordSchema, { tabId: 'parent', tabType: TabType.AGENT })
+    const batch = newBatch([
+      setTabParent({ originClientId: 'clientA', clock: mgr.clock }, TabType.AGENT, 'child', 'parent'),
+    ])
+    const wire = toBinary(OpBatchSchema, batch)
+    mgr.recomputeSpeculative()
+    mgr.submit(batch)
+    expect(mgr.state.speculativeState.tabs.child?.parentTabId?.value).toBe('parent')
+
+    mgr.consumeEntityRemoved(create(EntityRemovedSchema, {
+      entity: {
+        case: 'tab',
+        value: { tabId: 'parent', tabType: TabType.AGENT },
+      },
+    }))
+
+    expect(mgr.state.speculativeState.tabs.child?.parentTabId?.value).toBe('')
+    expect(mgr.state.pendingBatches.map(batch => toBinary(OpBatchSchema, batch))).toEqual([wire])
+    const reloaded = makeMgr()
+    reloaded.state.confirmedState.tabs.child = child
+    reloaded.recomputeSpeculative()
+    reloaded.submit(batch)
+    expect(reloaded.state.speculativeState.tabs.child?.parentTabId?.value).toBe('')
+    expect(reloaded.state.pendingBatches.map(batch => toBinary(OpBatchSchema, batch))).toEqual([wire])
   })
 
   it('notify is invoked after every state-mutating method', () => {

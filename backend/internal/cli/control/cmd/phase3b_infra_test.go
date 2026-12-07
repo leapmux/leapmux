@@ -37,6 +37,9 @@ func (h *phase3bHub) CallInner(_ context.Context, _ userid.UserID, procedure str
 	if err != nil {
 		return nil, err
 	}
+	if response, ok := msg.(*leapmuxv1.SubmitOpsResponse); ok {
+		return marshalBatchFixture(payload, response)
+	}
 	return proto.Marshal(msg)
 }
 

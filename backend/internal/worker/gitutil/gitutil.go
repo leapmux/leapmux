@@ -271,6 +271,7 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 		stashed     bool
 		originURL   string
 		toplevel    string
+		repoRoot    string
 		isWorktree  bool
 		needsBranch = status.Branch == ""
 	)
@@ -299,6 +300,7 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 		// without a separate probe.
 		info := readToplevelInfo(ctx, dir)
 		toplevel = info.Toplevel
+		repoRoot = info.RepoRoot
 		isWorktree = info.IsWorktree
 	}()
 	wg.Wait()
@@ -309,6 +311,7 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 	status.Stashed = stashed
 	status.OriginUrl = originURL
 	status.Toplevel = toplevel
+	status.RepoRoot = repoRoot
 	status.IsWorktree = isWorktree
 }
 
@@ -479,9 +482,10 @@ func GetToplevel(ctx context.Context, dir string) string {
 	return GetToplevelInfo(ctx, dir).Toplevel
 }
 
-// ToplevelInfo contains the selected checkout root and its linked disposition.
+// ToplevelInfo contains the selected checkout root, shared repository root, and linked disposition.
 type ToplevelInfo struct {
 	Toplevel   string
+	RepoRoot   string
 	IsWorktree bool
 }
 
@@ -494,12 +498,65 @@ func GetToplevelInfo(ctx context.Context, dir string) ToplevelInfo {
 	return readToplevelInfo(ctx, dir)
 }
 
+func repoRootFromWorktreePaths(paths WorktreePaths) string {
+	if paths.CommonDir == "" {
+		return paths.TopLevel
+	}
+	if filepath.Base(paths.CommonDir) == ".git" {
+		parent := filepath.Dir(paths.CommonDir)
+		if !pathutil.SamePath(paths.GitDir, paths.CommonDir) || pathutil.SamePath(parent, paths.TopLevel) {
+			return parent
+		}
+	}
+	return paths.CommonDir
+}
+
+func resolveRepoRoot(ctx context.Context, paths WorktreePaths) string {
+	if paths.CommonDir == "" {
+		return paths.TopLevel
+	}
+	// Fast path: standard .git layout avoids spawning `git worktree list` on
+	// the BatchGetGitStatus hot path.
+	if filepath.Base(paths.CommonDir) == ".git" {
+		parent := filepath.Dir(paths.CommonDir)
+		if !pathutil.SamePath(paths.GitDir, paths.CommonDir) || pathutil.SamePath(parent, paths.TopLevel) {
+			return parent
+		}
+	}
+	entries, err := (Repository{GitDir: paths.CommonDir}).Worktrees(ctx)
+	if err != nil {
+		return repoRootFromWorktreePaths(paths)
+	}
+	mainRoot, err := VerifiedMainWorktreeRoot(ctx, paths, entries, func(ctx context.Context, candidate string) (WorktreePaths, bool, error) {
+		probe, err := ProbeRepository(ctx, candidate)
+		if err != nil {
+			return WorktreePaths{}, false, err
+		}
+		if probe.Absent {
+			return WorktreePaths{}, false, nil
+		}
+		verified, err := QueryWorktreePaths(ctx, candidate)
+		if err != nil {
+			return WorktreePaths{}, false, err
+		}
+		return verified, true, nil
+	})
+	if err == nil && mainRoot != "" {
+		return mainRoot
+	}
+	return paths.CommonDir
+}
+
 func readToplevelInfo(ctx context.Context, dir string) ToplevelInfo {
 	paths, err := QueryWorktreePaths(ctx, dir)
 	if err != nil {
 		return ToplevelInfo{}
 	}
-	return ToplevelInfo{Toplevel: paths.TopLevel, IsWorktree: !pathutil.SamePath(paths.GitDir, paths.CommonDir)}
+	return ToplevelInfo{
+		Toplevel:   paths.TopLevel,
+		RepoRoot:   resolveRepoRoot(ctx, paths),
+		IsWorktree: !pathutil.SamePath(paths.GitDir, paths.CommonDir),
+	}
 }
 
 // WorktreePaths separates checkout and administrative paths.
@@ -609,19 +666,6 @@ func HasRefs(ctx context.Context, dir string, refs ...string) (map[string]bool, 
 		}
 	}
 	return found, nil
-}
-
-// HasAnyRef reports whether any ref exists under the given prefix
-// (e.g. "refs/remotes/origin/"). A trailing `/` on the prefix scopes
-// the probe to that namespace; an empty prefix matches every ref.
-// Returns a non-nil error only when `git for-each-ref` itself fails to
-// run — a successful command with empty output yields (false, nil).
-func HasAnyRef(ctx context.Context, dir, prefix string) (bool, error) {
-	out, runErr := Output(ctx, dir, "for-each-ref", "--count=1", "--format=%(refname)", prefix)
-	if runErr != nil {
-		return false, runErr
-	}
-	return strings.TrimSpace(out) != "", nil
 }
 
 // LookupRef probes whether `name` resolves as a local branch
@@ -826,4 +870,22 @@ func SplitNUL(data []byte) []string {
 		parts = parts[:len(parts)-1]
 	}
 	return parts
+}
+
+// NewReviewedGitCmd builds a command for an isolated reviewed push. Its process
+// environment excludes Git overrides, trace settings and routing overrides.
+func NewReviewedGitCmd(ctx context.Context, configHome string, args ...string) *exec.Cmd {
+	cmd := NewGitCmd(ctx, args...)
+	env := append([]string(nil), gitEnvPins...)
+	for _, name := range []string{"PATH", "SYSTEMROOT", "WINDIR", "TMPDIR", "TMP", "TEMP"} {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	cmd.Env = append(env,
+		"HOME="+configHome, "USERPROFILE="+configHome, "XDG_CONFIG_HOME="+configHome,
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_ALLOW_PROTOCOL=https",
+	)
+	return cmd
 }

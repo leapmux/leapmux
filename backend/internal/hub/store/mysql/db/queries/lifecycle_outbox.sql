@@ -15,3 +15,8 @@ UPDATE lifecycle_outbox SET consumed_at = ? WHERE id = ?;
 
 -- name: DeleteConsumedLifecycleOutboxBefore :execresult
 DELETE FROM lifecycle_outbox WHERE consumed_at IS NOT NULL AND consumed_at < ?;
+
+-- name: ListPendingLifecycleOwners :many
+SELECT DISTINCT user_id FROM lifecycle_outbox
+WHERE consumed_at IS NULL AND user_id > sqlc.arg(after_user_id)
+ORDER BY user_id LIMIT ?;

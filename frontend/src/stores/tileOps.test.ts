@@ -22,10 +22,12 @@ import {
   setNodeRatios,
   setNodeRowRatios,
   setNodeRows,
+  setTabParent,
   setTabPosition,
   setTabTileId,
 } from '~/lib/crdt/ops'
 import { buildChildIndex, project } from '~/lib/crdt/project'
+import { guardedTabCloseBatch, planTabClose } from '~/lib/crdt/tabHierarchy'
 import { after, first } from '~/lib/lexorank'
 import { buildCloseSubtreeOps, buildCloseTileOps } from './tileOps'
 
@@ -262,6 +264,42 @@ describe('close-tile rendered outcome', () => {
 })
 
 describe('buildCloseTileOps', () => {
+  it('migrates only the surviving sibling tabs in a guarded inverse split', () => {
+    const { state, ctx } = seedWorkspaceWithTab('user-1', 'w1', 'root-tile', 'parent')
+    applyBuiltOps(state, buildSplitTileOps(ctx, state, 'root-tile', SplitDirection.HORIZONTAL, 'left', 'right'))
+    applyBuiltOps(state, [
+      setTabParent(ctx, TabType.AGENT, 'parent', ''),
+      setTabTileId(ctx, TabType.TERMINAL, 'child', 'right'),
+      setTabPosition(ctx, TabType.TERMINAL, 'child', 'pos-1'),
+      setTabParent(ctx, TabType.TERMINAL, 'child', 'parent'),
+      setTabTileId(ctx, TabType.TERMINAL, 'survivor', 'right'),
+      setTabPosition(ctx, TabType.TERMINAL, 'survivor', 'pos-2'),
+      setTabParent(ctx, TabType.TERMINAL, 'survivor', ''),
+    ])
+
+    const layoutOps = buildCloseTileOps(ctx, state, 'left')
+    const selected = layoutOps.flatMap(({ body }) => body.case === 'tombstoneTab' && body.value.tab
+      ? [body.value.tab.tabId]
+      : [])
+    const topology = planTabClose(state, selected, false)
+    const batch = guardedTabCloseBatch(ctx, topology, layoutOps)
+    expect(batch.ops.map(opCase)).toEqual([
+      'tombstoneTab:parent',
+      'tombstoneTab:child',
+      'tombstoneNode:left',
+      'setTabTileId:survivor=root-tile',
+      'setTabPosition:survivor',
+      'tombstoneNode:right',
+      'setNodeKind:root-tile=LEAF',
+    ])
+
+    applyBuiltOps(state, batch.ops)
+    expect(project(state).renderedTabs.map(tab => [tab.tabId, tab.tileId])).toEqual([
+      ['survivor', 'root-tile'],
+    ])
+    expect(state.tabs.survivor?.parentTabId?.value).toBe('')
+  })
+
   it('keeps the surviving tab visible after split → split → close → close', () => {
     // Step 0: Workspace w1 with tab X on root tile A.
     const { state, ctx } = seedWorkspaceWithTab('user-1', 'w1', 'A', 'X')
@@ -485,8 +523,8 @@ describe('buildCloseTileOps', () => {
   })
 
   it('tombstones the closing tile\'s own tabs while migrating sibling tabs up the chain', () => {
-    // Both tile sides hold tabs when the close fires (the close-tile
-    // dialog's "close all tabs" branch). The closing tile's tabs
+    // Both tile sides hold tabs when the close fires (the "Close N tabs"
+    // confirmation of a tile close). The closing tile's tabs
     // tombstone, the sibling's tabs migrate up the collapsed chain,
     // and the rendered leaf id matches the surviving tabs' tileId.
     const state = newState('user-1')

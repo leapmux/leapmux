@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -30,9 +31,9 @@ type lifecycleMutation struct {
 // (CreateWorkspace, RenameWorkspace, DeleteWorkspace) repeats. The
 // caller supplies the per-handler mutation; this helper owns the tx,
 // the outbox insert, and the post-commit manager drain.
-func (s *WorkspaceService) runLifecycleMutation(ctx context.Context, m lifecycleMutation) error {
+func (s *WorkspaceService) runLifecycleMutation(ctx context.Context, m lifecycleMutation) (pending bool, err error) {
 	var userID string
-	err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+	err = s.store.RunInTransaction(ctx, func(tx store.Store) error {
 		gotUserID, payload, seedOps, err := m.Fn(tx)
 		if err != nil {
 			return err
@@ -41,13 +42,12 @@ func (s *WorkspaceService) runLifecycleMutation(ctx context.Context, m lifecycle
 		return emitLifecycleOutbox(ctx, tx, gotUserID, m.OpType, payload, seedOps)
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	// Wake any long-polling layout readers even if the prompt drain below fails
 	// so they observe the pending outbox row without waiting for a periodic timer.
 	s.registry.SignalLayoutEvents(userID)
-	s.drainLifecycleOutbox(ctx, userID)
-	return nil
+	return s.drainLifecycleOutbox(ctx, userID) != nil, nil
 }
 
 // emitLifecycleOutbox encodes `payload` (with optional seed ops) and
@@ -91,11 +91,11 @@ func emitLifecycleOutbox(
 // An inactive user's projection can
 // lag until another operation requests that drain.
 // Call this after the transaction commits so the manager observes its new row.
-func (s *WorkspaceService) drainLifecycleOutbox(ctx context.Context, userID string) {
+func (s *WorkspaceService) drainLifecycleOutbox(ctx context.Context, userID string) error {
 	if s.registry == nil || userID == "" {
-		return
+		return nil
 	}
-	_ = s.registry.DrainLifecycle(ctx, userID)
+	return s.registry.DrainLifecycle(ctx, userID)
 }
 
 // buildSeedRootOps returns the two ops a freshly-created workspace
@@ -207,4 +207,31 @@ func (a lifecycleOutboxAdapter) ConsumeLifecycleOutboxWithLayoutFact(ctx context
 		}
 		return tx.LifecycleOutbox().MarkConsumed(ctx, mark)
 	})
+}
+
+// NewWorkspaceLifecycleSweep returns the periodic consumer for workspaces
+// whose post-commit drain could not finish. The loop owns its paging cursor.
+func NewWorkspaceLifecycleSweep(outbox store.LifecycleOutboxStore, registry *crdt.Registry, pageLimit int32, logger *slog.Logger) func(context.Context) {
+	var afterUserID string
+	return func(ctx context.Context) {
+		owners, err := outbox.ListPendingLifecycleOwners(ctx, afterUserID, pageLimit)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Warn("list pending workspace lifecycle owners", "error", err)
+			}
+			return
+		}
+		for _, owner := range owners {
+			if ctx.Err() != nil {
+				return
+			}
+			afterUserID = owner
+			if err := registry.DrainLifecycle(ctx, owner); err != nil && ctx.Err() == nil {
+				logger.Warn("drain pending workspace lifecycle", "user_id", owner, "error", err)
+			}
+		}
+		if len(owners) < int(pageLimit) {
+			afterUserID = ""
+		}
+	}
 }

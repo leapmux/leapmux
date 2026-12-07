@@ -20,17 +20,23 @@ func TestWorktreeLifecycleAdmissionProtectsAncestorsAndAliases(t *testing.T) {
 	var lifecycle WorktreeLifecycle
 	release, err := lifecycle.admit(nested, alias)
 	require.NoError(t, err)
-	lock := lifecycle.directoryLock(pathutil.Canonicalize(root))
-	if lock.TryLock() {
-		lock.Unlock()
+	rootKey, rootEntry := lifecycle.retainDirectoryLock(pathutil.Canonicalize(root))
+	if rootEntry.mu.TryLock() {
+		rootEntry.mu.Unlock()
+		lifecycle.releaseDirectoryLock(rootKey, rootEntry)
 		t.Error("an admitted nested tab must prevent removal of its ancestor")
 	}
-	other := lifecycle.directoryLock(pathutil.Canonicalize(t.TempDir()))
-	require.True(t, other.TryLock(), "an unrelated worktree must remain available")
-	other.Unlock()
+	otherKey, otherEntry := lifecycle.retainDirectoryLock(pathutil.Canonicalize(t.TempDir()))
+	require.True(t, otherEntry.mu.TryLock(), "an unrelated worktree must remain available")
+	otherEntry.mu.Unlock()
+	lifecycle.releaseDirectoryLock(otherKey, otherEntry)
 	release()
-	require.True(t, lock.TryLock(), "admission must release every duplicate ancestor lock")
-	lock.Unlock()
+	require.True(t, rootEntry.mu.TryLock(), "admission must release every duplicate ancestor lock")
+	rootEntry.mu.Unlock()
+	lifecycle.releaseDirectoryLock(rootKey, rootEntry)
+	lifecycle.locksMu.Lock()
+	assert.Empty(t, lifecycle.locks, "released directory locks must be evicted from the map")
+	lifecycle.locksMu.Unlock()
 }
 
 func TestWorktreeLifecycleRefusesChangedDirectory(t *testing.T) {
@@ -42,9 +48,13 @@ func TestWorktreeLifecycleRefusesChangedDirectory(t *testing.T) {
 	release, err := lifecycle.admit(dir)
 	require.ErrorContains(t, err, "directory changed during admission")
 	assert.Nil(t, release)
-	lock := lifecycle.directoryLock(pathutil.CanonicalizeAbsent(dir))
-	require.True(t, lock.TryLock(), "refusal must release acquired locks")
-	lock.Unlock()
+	key, entry := lifecycle.retainDirectoryLock(pathutil.CanonicalizeAbsent(dir))
+	require.True(t, entry.mu.TryLock(), "refusal must release acquired locks")
+	entry.mu.Unlock()
+	lifecycle.releaseDirectoryLock(key, entry)
+	lifecycle.locksMu.Lock()
+	assert.Empty(t, lifecycle.locks, "refusal must evict all directory locks")
+	lifecycle.locksMu.Unlock()
 }
 
 func TestWorktreeLifecycleRefusesRetargetedSymlinkAndReleasesAllLocks(t *testing.T) {
@@ -67,14 +77,18 @@ func TestWorktreeLifecycleRefusesRetargetedSymlinkAndReleasesAllLocks(t *testing
 	assert.True(t, pathutil.SamePath(resolved, pathutil.Canonicalize(replacement)))
 	for _, dir := range []string{stable, original} {
 		for ancestor := pathutil.Canonicalize(dir); ; ancestor = filepath.Dir(ancestor) {
-			lock := lifecycle.directoryLock(ancestor)
-			require.True(t, lock.TryLock(), "refusal must release every lock: %s", ancestor)
-			lock.Unlock()
+			key, entry := lifecycle.retainDirectoryLock(ancestor)
+			require.True(t, entry.mu.TryLock(), "refusal must release every lock: %s", ancestor)
+			entry.mu.Unlock()
+			lifecycle.releaseDirectoryLock(key, entry)
 			if filepath.Dir(ancestor) == ancestor {
 				break
 			}
 		}
 	}
+	lifecycle.locksMu.Lock()
+	assert.Empty(t, lifecycle.locks, "refusal must evict all ancestor locks")
+	lifecycle.locksMu.Unlock()
 }
 
 func TestWorktreeLifecycleAllowsMissingMetadataPaths(t *testing.T) {

@@ -25,6 +25,10 @@ Each tile displays a **tab bar** along the top and shows one active tab at a tim
 
 ### Opening tabs
 
+New tabs open at the top level. In the New agent, New terminal, or Fork agent dialog, choose **Child tab** under **Placement**. Select an **agent** or **terminal** parent in the workspace (viewer tabs — files, images, and artifacts — can be children, never parents). The picker starts with the tab you were using when you opened the dialog. An agent or terminal tab's context menu also offers **New child tab…**.
+
+A child can use a different Worker, repository, branch, worktree, or working directory. The workspace sidebar keeps the child nested under its parent and displays an interactive checkout or folder pill on the child row instead of creating a duplicate checkout group. The child keeps its own checkout and tile.
+
 In any active (non-archived) workspace, open tabs from the tile's tab bar or keyboard:
 
 - **Recent agent buttons** — up to two buttons for your most recently used providers appear directly in the tab bar. Press `⌘N` / `Ctrl+N` to open an agent in the active tab's directory (or open **New workspace** when no workspace is active).
@@ -48,6 +52,8 @@ Use **Open in tab** on a saved artifact in Chat to inspect that revision in the 
 
 ### Closing tabs
 
+Closing a parent closes all of its descendant tabs. The confirmation lists the tabs and running work. It gives each affected last checkout its own choice and selects **Keep worktree** by default. Detach any child subtree you want to keep before you close its parent.
+
 Close a tab by clicking its **×** button, middle-clicking it, or pressing `⌘W` / `Ctrl+W` for the active tab.
 
 {{< callout type="info" >}}
@@ -61,11 +67,19 @@ Closing a tab can prompt for confirmation in two situations (only one dialog eve
 
 {{< screenshot src="busy-tab-close-dialog" alt="LeapMux Close tab confirmation dialog warning that the Retry jitter agent is still working and offering Cancel and Close anyway buttons" caption="Closing a tab with a running agent turn or foreground terminal command prompts for confirmation before stopping it." >}}
 
-If the tab's Worker is offline, LeapMux skips confirmation dialogs and closes the tab immediately. For an agent or terminal, the Worker stops the underlying process when it reconnects.
+If a single tab has no descendants and its Worker is offline, LeapMux closes the tab without a Worker activity check. The Worker stops the process when it reconnects. A parent close still shows the subtree confirmation and reports any unavailable checkout reviews.
 
-Closing an artifact tab releases that view's reference after the close is confirmed. A retained chat message or another view can still keep the revision available. An artifact tab has no worktree reference. See [Saved artifacts and HTML](/docs/admin/security-and-auth/#saved-artifacts-and-html).
+Closing an artifact or image tab releases that view's reference after the close is confirmed. A retained chat message or another view can still keep the revision available. Neither artifact nor image tabs hold a git worktree reference. See [Saved artifacts and HTML](/docs/admin/security-and-auth/#saved-artifacts-and-html).
 
 ### Moving and reordering tabs
+
+Inside each workspace, the left sidebar groups every root tab under a uniform flat **Place** header: git checkouts (`<repo> / <branch>`), non-git folders (`~/dir`), standalone viewers (**Artifacts**, **Images**, or **Artifacts & Images**), and pending or offline tabs. Every checkout row carries both branch actions and the **Repository** menu directly; workspace-wide **Collapse all groups** and **Expand all groups** live in the workspace menu.
+
+Drag a sidebar tab onto an agent or terminal tab row in the same workspace to attach it. Drop a child tab onto any Place header or the workspace row to move it back to the top level without shifting the tree layout. The context menu offers the same actions, and standalone artifact tabs also offer **Jump to source agent** when their originating agent is still open. Moving tabs across workspaces clears any links whose endpoints move apart.
+
+The sidebar also includes a built-in **Needs attention** section above **In progress** that automatically appears whenever any active workspace has an agent waiting on a permission/question/plan prompt, an error or exited terminal, or a completed root turn (and auto-hides once everything is addressed). Click any item to jump straight to that tab across workspaces, dismiss done items individually or with **Clear done**, or press `⇧⌘A` / `Ctrl+Shift+A` to cycle through tabs needing attention.
+
+The sidebar displays child agent tabs in **Background tasks** when their parent is active. Child turn completion stays quiet. Prompts, errors, and working status stay visible.
 
 Drag any tab to reorganize it:
 
@@ -106,7 +120,7 @@ Click **Make grid** to pick dimensions up to **20 × 20** using either the inter
 Drag any divider between panes to resize them; panes cannot shrink below **5%** of their container.
 
 - Closing an empty tile or grid removes it immediately.
-- Closing a tile or grid that contains tabs prompts you to either preserve the tabs (**Move tabs to neighbor** for a tile, **Convert to tile** for a grid) or **Close all tabs** (each tab goes through its normal close checks).
+- Closing a tile or grid that contains tabs opens the **Close tabs** dialog, which lists every tab that will close. **Move tabs** keeps them all: a tile's tabs move to the neighboring tile, and a grid's tabs move to a new tile that replaces the grid. **Close N tabs** closes them, and each tab goes through its normal close checks.
 - A workspace always keeps at least one tile; the last remaining tile in the main layout cannot be closed.
 
 ## Floating windows
@@ -120,7 +134,7 @@ Press `⇧⌘O` / `Ctrl+Shift+O` or click the pop-out button to lift the active 
 - **Resize:** Drag any edge or corner handle (minimum 5% of canvas width and height).
 - **Opacity:** Scroll the mouse wheel over the title bar to adjust transparency between 20% and 100% so you can read panes underneath.
 - **Nested layouts:** Floating windows support splits and grids inside them with no nesting limit.
-- **Close:** Clicking **×** on a non-empty floating window lets you **Move tabs to main** or **Close all tabs**.
+- **Close:** Clicking **×** on a non-empty floating window opens the **Close tabs** dialog. **Move tabs** moves every tab to the first tile of the main layout, and **Close N tabs** closes them.
 
 ## Empty tiles, sidebars, and mobile layout
 

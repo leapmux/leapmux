@@ -8,13 +8,15 @@ import (
 
 // RenderedTab is a tab that survives projection.
 type RenderedTab struct {
-	UserID      string
-	WorkspaceID string
-	TabType     leapmuxv1.TabType
-	TabID       string
-	WorkerID    string
-	TileID      string
-	Position    string
+	UserID            string
+	WorkspaceID       string
+	TabType           leapmuxv1.TabType
+	TabID             string
+	WorkerID          string
+	TileID            string
+	Position          string
+	ParentTabID       string
+	NativeRootAgentID string
 }
 
 // OwnedTab is every non-tombstoned tab. Worker reconciliation reads
@@ -306,13 +308,15 @@ func projectTabRow(
 		return nil, nil
 	}
 	row := &OwnedTab{
-		UserID:      state.GetUserId(),
-		WorkspaceID: wsID,
-		TabType:     t.GetTabType(),
-		TabID:       t.GetTabId(),
-		WorkerID:    t.GetWorkerId().GetValue(),
-		TileID:      tile,
-		Position:    t.GetPosition().GetValue(),
+		UserID:            state.GetUserId(),
+		WorkspaceID:       wsID,
+		TabType:           t.GetTabType(),
+		TabID:             t.GetTabId(),
+		WorkerID:          t.GetWorkerId().GetValue(),
+		TileID:            tile,
+		Position:          t.GetPosition().GetValue(),
+		ParentTabID:       t.GetParentTabId().GetValue(),
+		NativeRootAgentID: t.GetNativeRootAgentId().GetValue(),
 	}
 	if tileIsLeaf(state, tile) {
 		return row, row

@@ -7,6 +7,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentProvider, AgentStatus, AgentStatusChangeSchema, AvailableOptionGroupSchema, AvailableOptionSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { handleActivityChanged, handleAgentStatusChange } from '~/hooks/agentEvents'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
@@ -31,8 +32,12 @@ import { useTabHydrators } from './useTabHydrators'
 const mockListAgents = vi.fn()
 const mockListTerminals = vi.fn()
 const mockGetTabPayload = vi.fn()
+const mockGetGitInfo = vi.fn()
 
 vi.mock('~/api/workerRpc', () => ({
+  workerGit: {
+    getGitInfo: (...args: unknown[]) => mockGetGitInfo(...args),
+  },
   workerAgent: {
     listAgents: (...a: unknown[]) => mockListAgents(...a),
   },
@@ -49,6 +54,8 @@ beforeEach(() => {
   mockListAgents.mockResolvedValue({ agents: [], verdicts: [] })
   mockListTerminals.mockReset()
   mockListTerminals.mockResolvedValue({ terminals: [], verdicts: [] })
+  mockGetGitInfo.mockReset()
+  mockGetGitInfo.mockResolvedValue({ isGitRepo: false, checkoutDiscovery: GitCheckoutDiscovery.NO_WORKTREE })
   mockGetTabPayload.mockReset()
   mockGetTabPayload.mockResolvedValue({
     payload: {
@@ -474,7 +481,9 @@ describe('useTabHydrators', () => {
       await flush()
       expect(mockListAgents).toHaveBeenCalledTimes(1)
 
-      s.metadata.patch('a1', { hasNotification: true })
+      s.metadata.patch('a1', {
+        attentionEvent: { kind: 'completed', at: 1 },
+      })
       await flush()
       await flush()
 
@@ -922,7 +931,9 @@ describe('useTabHydrators', () => {
       expect(s.view.getTerminalTab('t1')?.title, 'the shell reported no title').toBeUndefined()
 
       // Any later change re-evaluates the candidate set. It must come up empty.
-      s.metadata.patch('t1', { hasNotification: true })
+      s.metadata.patch('t1', {
+        attentionEvent: { kind: 'activity', at: 1 },
+      })
       await flush()
       await flush()
 
@@ -1013,7 +1024,9 @@ describe('useTabHydrators', () => {
       await flush()
       expect(mockListTerminals).toHaveBeenCalledOnce()
 
-      s.metadata.patch('t1', { hasNotification: true })
+      s.metadata.patch('t1', {
+        attentionEvent: { kind: 'activity', at: 1 },
+      })
       await flush()
       await flush()
 
@@ -1515,6 +1528,33 @@ describe('useTabHydrators', () => {
       d()
     })
 
+    it('hydrates the working checkout from a file supplied by the private event stream', async () => {
+      const s = setup()
+      mockGetGitInfo.mockResolvedValue({
+        isGitRepo: true,
+        checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND,
+        repoRoot: '/main',
+        checkoutRoot: '/linked',
+      })
+      const dispose = createRoot((dispose) => {
+        s.add(TabType.FILE, 'f1')
+        s.metadata.patch('f1', { hydrated: true, workingDir: '/linked/src', filePath: '/different-repo/file.ts' })
+        s.mount()
+        return dispose
+      })
+
+      await settle()
+
+      expect(mockGetTabPayload).not.toHaveBeenCalled()
+      expect(mockGetGitInfo).toHaveBeenCalledExactlyOnceWith('w1', { path: '/linked/src' })
+      expect(s.view.getFileTab('f1')).toMatchObject({
+        workingDir: '/linked/src',
+        filePath: '/different-repo/file.ts',
+        gitToplevel: '/linked',
+      })
+      dispose()
+    })
+
     it('fetches the message reference for an image tab, so it can resolve at all', async () => {
       // Without the payload an IMAGE tab knows no agent, no seq and no index,
       // so it can show nothing whatsoever -- it needs this at least as much as
@@ -1548,7 +1588,7 @@ describe('useTabHydrators', () => {
       expect(i1 && isImageTab(i1) && i1.imageSeq).toBe(42n)
       expect(i1 && isImageTab(i1) && i1.imageIndex).toBe(1)
       expect(i1?.title).toBe('Read')
-      expect(i1?.workingDir).toBe('/repo')
+      expect(i1?.workingDir).toBeUndefined()
       d()
     })
 
@@ -1591,7 +1631,9 @@ describe('useTabHydrators', () => {
       await flush()
       expect(mockGetTabPayload).toHaveBeenCalledTimes(1)
 
-      s.metadata.patch('f1', { hasNotification: true })
+      s.metadata.patch('f1', {
+        attentionEvent: { kind: 'activity', at: 1 },
+      })
       await flush()
       await flush()
 

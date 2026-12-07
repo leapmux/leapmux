@@ -73,6 +73,7 @@ agent's settings for the axes that the preset sets.`,
 			fs.String("file", "", `read the first message from this file ("-" reads stdin)`)
 			fs.StringArray("attach", nil, "attach this file to the first message; repeat for more than one")
 			addRequestIDFlag(fs)
+			addLaunchReplayHashFlag(fs)
 			for _, name := range []string{"fresh", "message", "file", "attach", "request-id"} {
 				cli.SetFlagGroup(fs, name, "Session & Input")
 			}
@@ -221,11 +222,9 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		}
 	}
 
-	var (
-		result      *openAgentResult
-		startedOpen bool
-		opened      bool
-	)
+	var result *openAgentResult
+	var opened bool
+	launchReceipt := newAgentLaunchReceipt(s)
 	err = withWorkerChannel(timed.ctx, s.c, p.WorkerID, func(w workerCall) error {
 		if srcInfo == nil {
 			var infoErr error
@@ -239,13 +238,13 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 				return inputErr
 			}
 		}
-		startedOpen = true
 		var forkSource *leapmuxv1.AgentForkSource
 		if !fresh {
 			forkSource = &leapmuxv1.AgentForkSource{SourceAgentId: srcTarget.ID}
 		}
 		var openErr error
 		result, openErr = openAgentAndAddTab(timed.ctx, s.c, w, openAgentArgs{
+			ParentTabID:      p.ParentTabID,
 			WorkspaceID:      p.WorkspaceID,
 			WorkerID:         p.WorkerID,
 			TileID:           p.TileID,
@@ -260,6 +259,9 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 			Position:         p.Position,
 			RequestID:        flags.requestID,
 			RequestScope:     requestScopeAgentFork,
+			BeforeSend: func(request *leapmuxv1.OpenAgentRequest) error {
+				return launchReceipt.freeze(inv, request, p, flags, srcTarget.ID)
+			},
 		})
 		if openErr != nil {
 			if !fresh && connect.CodeOf(openErr) == connect.CodeFailedPrecondition {
@@ -281,24 +283,14 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		return nil
 	})
 	if err != nil {
-		if !startedOpen {
+		if launchReceipt.attemptID == "" {
 			return nil, err
 		}
-		receipt := retryReceipt{
-			RequestID:    flags.requestID,
-			Explicit:     flags.explicitRequestID,
-			RetryCommand: buildAgentForkRetryCmd(inv, flags.requestID),
-		}
-		if opened {
-			receipt.CreatedAgentID = result.Agent.GetId()
-			receipt.QueryCommand = buildAgentRequestStatusCmd(result.Agent.GetId(), flags.requestID)
-		}
-		return nil, wrapRetryReceipt(err, retryStageDuringSend, receipt)
+		return nil, launchReceipt.finishLaunchError(err, retryStageDuringSend, opened, flags)
 	}
 
 	return finishAgentLaunch(inv, s, p, result, flags, agentLaunchMeta{
-		verb:          "forked",
-		buildRetryCmd: buildAgentForkRetryCmd,
+		verb: "forked", receipt: launchReceipt,
 	})
 }
 
@@ -351,5 +343,9 @@ func (s *session) placementForFork(src tabTarget) (placement, error) {
 		p.WorkspaceID = exp.Inputs.WorkspaceID
 		p.TileID = ""
 	}
-	return p, nil
+	parent, err := s.launchParent()
+	if err != nil {
+		return placement{}, err
+	}
+	return s.chooseParentPlacement(p, exp, parent)
 }

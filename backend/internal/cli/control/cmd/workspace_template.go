@@ -907,7 +907,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 						}
 						openedCount.Add(1)
 					case "file":
-						creation, cerr := resolveTabCreation(gctx, s.c, id.Generate(), wsID, tileID, positionSpec{kind: positionLast})
+						creation, cerr := resolveTabCreation(gctx, s.c, id.Generate(), wsID, tileID, "", positionSpec{kind: positionLast})
 						if cerr != nil {
 							failedIdx = item.index
 							return cerr

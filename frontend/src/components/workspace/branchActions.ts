@@ -1,5 +1,5 @@
+import type { NewTabActions } from './workspaceStartActions'
 import type { BranchRef } from './workspaceTabTree.model'
-import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab } from '~/stores/tab.types'
@@ -35,46 +35,39 @@ export const WORKER_OFFLINE_BRANCH_REASON = workerOfflineReason('Changing a bran
 export const WORKER_OFFLINE_NEW_TAB_REASON = workerOfflineReason('Opening a tab')
 
 /**
- * Everything a branch context menu can do, already bound to ONE branch.
- *
- * The menu takes this form, so no item has to hold a branch of its own. Both
- * surfaces that render the menu -- the sidebar's per-branch row and the
- * composer's branch chip -- supply it, and both reach the same handlers in
- * `AppShell`, so the two menus cannot offer different actions.
- *
- * The four new-tab actions carry NO working directory or worker: the binding
- * supplies both from the branch, so a caller cannot open an agent at the wrong
- * checkout by forgetting to override the current tab's context.
+ * Branch-specific mutations bound to ONE branch: changing the checked-out
+ * branch / worktree or deleting it. Tab-creation actions live separately in
+ * {@link NewTabActions} so checkout rows and folder rows share one seam.
  */
-export interface BranchMenuActions {
+export interface BranchMutationActions {
   /** Open the Change branch dialog with `mode` already selected. */
   onChangeBranch: (mode: ChangeBranchMode) => void
   /** Open the Delete branch / Delete worktree dialog. */
   onDeleteBranch: () => void
-  /** Open an agent with this provider on the branch, without a dialog. */
-  onNewAgent: (provider: AgentProvider) => void
-  /** Open the New agent dialog, pre-filled with the branch's checkout. */
-  onNewAgentAdvanced: () => void
-  /** Open a terminal with this shell on the branch, without a dialog. */
-  onNewTerminalWithShell: (shell: string) => void
-  /** Open the New terminal dialog, pre-filled with the branch's checkout. */
-  onNewTerminalAdvanced: () => void
 }
 
 /**
- * The same actions before they know which branch they act on.
+ * Composed bound bundle for composer surfaces (`WorkingTreeChip`,
+ * `ComposerPlusMenu`) that pass both branch mutations and new-tab actions
+ * through one prop.
+ */
+export type BranchMenuActions = BranchMutationActions & NewTabActions
+
+/**
+ * Branch mutations before they know which branch they act on.
  *
- * This is the form the shell hands to the sidebar, which holds many branch rows
- * and one set of handlers. Each row binds it with {@link bindBranchActions}.
+ * This is the form the shell hands to the sidebar and tile renderer, which
+ * hold many branches and one set of handlers. Each row binds it with
+ * {@link bindBranchActions}.
  */
 export type BranchRefActions = {
-  [K in keyof BranchMenuActions]: BranchMenuActions[K] extends (...args: infer A) => void
+  [K in keyof BranchMutationActions]: BranchMutationActions[K] extends (...args: infer A) => void
     ? (ref: BranchRef, ...args: A) => void
     : never
 }
 
 /**
- * Bind every action to one branch.
+ * Bind branch mutations to one branch.
  *
  * `buildRef` stays LAZY and is called once per invoked action: building a ref
  * walks every tab of the workspace, and a sidebar with many branch rows would
@@ -88,7 +81,7 @@ export type BranchRefActions = {
 export function bindBranchActions(
   actions: BranchRefActions,
   buildRef: () => BranchRef | undefined,
-): BranchMenuActions {
+): BranchMutationActions {
   const run = (fn: (ref: BranchRef) => void) => {
     const ref = buildRef()
     if (ref)
@@ -97,10 +90,6 @@ export function bindBranchActions(
   return {
     onChangeBranch: mode => run(ref => actions.onChangeBranch(ref, mode)),
     onDeleteBranch: () => run(ref => actions.onDeleteBranch(ref)),
-    onNewAgent: provider => run(ref => actions.onNewAgent(ref, provider)),
-    onNewAgentAdvanced: () => run(ref => actions.onNewAgentAdvanced(ref)),
-    onNewTerminalWithShell: shell => run(ref => actions.onNewTerminalWithShell(ref, shell)),
-    onNewTerminalAdvanced: () => run(ref => actions.onNewTerminalAdvanced(ref)),
   }
 }
 

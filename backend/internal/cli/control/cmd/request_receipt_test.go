@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -13,12 +16,17 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
 func TestAgentRequestStatusResult_RenderTextFormatting(t *testing.T) {
@@ -268,63 +276,78 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 		)
 	})
 
-	t.Run("agent open and fork include output-schema, schema-retries, workspace, fresh, and prompt", func(t *testing.T) {
+	t.Run("agent open and fork include frozen placement, schema-retries, fresh, and prompt", func(t *testing.T) {
 		openInv := captureTestInvocation(t, "open [prompt]", func(fs *pflag.FlagSet) {
 			for _, name := range []string{
-				"provider", "model", "effort", "permission-mode", "title",
-				"message", "file", "resume", "dir", "worktree", "use-worktree",
+				"provider", "model", "effort", "permission-mode", "permissions", "prefer-permissions", "title",
+				"message", "resume", "dir", "worktree", "use-worktree",
 				"checkout", "new-branch", "base", "workspace", "tile", "worker",
-				"before", "after",
+				"before", "after", "parent",
 			} {
 				fs.String(name, "", "")
 			}
 			fs.StringArray("option", nil, "")
-			fs.StringArray("attach", nil, "")
 			for _, name := range []string{"first", "last", "focus", "no-focus", "wait", "all"} {
 				fs.Bool(name, false, "")
 			}
 			fs.Duration("timeout", 0, "")
 			addOutputSchemaFlags(fs)
-		}, "--workspace", "ws-1", "--wait", "--output-schema", `{"type":"object"}`, "--schema-retries", "3", "--", "-audit this")
+		}, "--wait", "--schema-retries", "3", "--", "-audit this")
 
-		openCmd := buildAgentOpenRetryCmd(openInv, "req-open")
-		assert.Contains(t, openCmd, "--workspace ws-1")
-		assert.Contains(t, openCmd, `--output-schema '{"type":"object"}'`)
+		frozenOpen := &launchReplayPlacement{
+			placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
+			dir:       "/repo",
+			provider:  "claude",
+			hash:      "deadbeef",
+		}
+		openCmd := formatAgentOpenRetryCmd(openInv, "req-open", frozenOpen)
+		assert.Contains(t, openCmd, "--provider claude")
+		assert.Contains(t, openCmd, "--workspace id:ws-1")
+		assert.Contains(t, openCmd, "--worker id:worker-1")
+		assert.Contains(t, openCmd, "--tile id:tile-1")
+		assert.Contains(t, openCmd, "--top-level")
+		assert.Contains(t, openCmd, "--dir /repo")
+		assert.Contains(t, openCmd, "--"+launchReplayHashFlag+" deadbeef")
 		assert.Contains(t, openCmd, "--schema-retries 3")
 		assert.Contains(t, openCmd, "--request-id req-open")
 		assert.True(t, strings.HasSuffix(openCmd, `-- '-audit this'`), "got: %s", openCmd)
 
 		forkInv := captureTestInvocation(t, "fork <agent> [prompt]", func(fs *pflag.FlagSet) {
 			for _, name := range []string{
-				"model", "effort", "permission-mode", "title",
-				"message", "file", "dir", "worktree", "use-worktree",
+				"model", "effort", "permission-mode", "permissions", "title",
+				"message", "dir", "worktree", "use-worktree",
 				"checkout", "new-branch", "base", "workspace", "tile", "worker",
-				"before", "after",
+				"before", "after", "parent",
 			} {
 				fs.String(name, "", "")
 			}
 			fs.StringArray("option", nil, "")
-			fs.StringArray("attach", nil, "")
 			for _, name := range []string{"first", "last", "focus", "no-focus", "wait", "all", "fresh"} {
 				fs.Bool(name, false, "")
 			}
 			fs.Duration("timeout", 0, "")
 			addOutputSchemaFlags(fs)
-		}, "ag-src", "continue plan", "--workspace", "ws-2", "--fresh", "--wait", "--output-schema", "schema.json", "--schema-retries", "1")
+		}, "ag-src", "continue plan", "--fresh", "--wait", "--schema-retries", "1")
 
-		forkCmd := buildAgentForkRetryCmd(forkInv, "req-fork")
-		assert.Contains(t, forkCmd, "leapmux agent fork ag-src")
-		assert.Contains(t, forkCmd, "--workspace ws-2")
+		frozenFork := &launchReplayPlacement{
+			placement: placement{WorkspaceID: "ws-2", WorkerID: "worker-2", ParentTabID: "parent-1"},
+			sourceID:  "ag-src",
+			dir:       "/repo",
+			hash:      "cafebabe",
+		}
+		forkCmd := formatAgentForkRetryCmd(forkInv, "req-fork", frozenFork)
+		assert.Contains(t, forkCmd, "leapmux agent fork id:ag-src")
+		assert.Contains(t, forkCmd, "--workspace id:ws-2")
+		assert.Contains(t, forkCmd, "--parent id:parent-1")
 		assert.Contains(t, forkCmd, "--fresh")
-		assert.Contains(t, forkCmd, "--output-schema schema.json")
 		assert.Contains(t, forkCmd, "--schema-retries 1")
 		assert.Contains(t, forkCmd, "--request-id req-fork")
 		assert.True(t, strings.HasSuffix(forkCmd, `'continue plan'`), "got: %s", forkCmd)
 	})
 
 	t.Run("nil invocation does not panic for open or fork retry builders", func(t *testing.T) {
-		assert.Equal(t, "leapmux agent open --request-id req-open", buildAgentOpenRetryCmd(nil, "req-open"))
-		assert.Equal(t, "leapmux agent fork --request-id req-fork", buildAgentForkRetryCmd(nil, "req-fork"))
+		assert.Equal(t, "leapmux agent open --request-id req-open", formatAgentOpenRetryCmd(nil, "req-open", nil))
+		assert.Equal(t, "leapmux agent fork --request-id req-fork", formatAgentForkRetryCmd(nil, "req-fork", nil))
 	})
 
 	t.Run("terminal run includes change and after-offset", func(t *testing.T) {
@@ -412,10 +435,29 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			name: "agent open",
 			leaf: func() *cobra.Command { return findSubcommand(t, newAgentCommand(), "open") },
 			excluded: map[string]string{
-				requestIDFlag: "emitted from the requestID parameter rather than the flag value",
+				requestIDFlag:        "emitted from the requestID parameter rather than the flag value",
+				launchReplayHashFlag: "calculated from the resolved request before dispatch",
+				"file":               "non-replayable input rejected by agentLaunchCanReplay",
+				"attach":             "non-replayable input rejected by agentLaunchCanReplay",
+				outputSchemaFlag:     "non-replayable input rejected by agentLaunchCanReplay",
+				"provider":           "emitted from the frozen resolved provider",
+				"workspace":          "emitted from the frozen resolved placement",
+				"worker":             "emitted from the frozen resolved placement",
+				"tile":               "emitted from the frozen resolved placement",
+				"dir":                "emitted from the frozen resolved working directory",
+				"before":             "emitted from the frozen resolved anchor position",
+				"after":              "emitted from the frozen resolved anchor position",
+				"parent":             "emitted from the frozen resolved parent",
+				"child":              "resolved into frozen --parent or --top-level",
+				"top-level":          "emitted from the frozen resolved parent",
 			},
 			build: func(inv *cli.Invocation) string {
-				return buildAgentOpenRetryCmd(inv, "req-open")
+				return formatAgentOpenRetryCmd(inv, "req-open", &launchReplayPlacement{
+					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
+					dir:       "/repo",
+					provider:  "claude",
+					hash:      "hash-open",
+				})
 			},
 		},
 		{
@@ -423,10 +465,28 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			leaf:           func() *cobra.Command { return findSubcommand(t, newAgentCommand(), "fork") },
 			positionalArgs: []string{"ag-src"},
 			excluded: map[string]string{
-				requestIDFlag: "emitted from the requestID parameter rather than the flag value",
+				requestIDFlag:        "emitted from the requestID parameter rather than the flag value",
+				launchReplayHashFlag: "calculated from the resolved request before dispatch",
+				"file":               "non-replayable input rejected by agentLaunchCanReplay",
+				"attach":             "non-replayable input rejected by agentLaunchCanReplay",
+				outputSchemaFlag:     "non-replayable input rejected by agentLaunchCanReplay",
+				"workspace":          "emitted from the frozen resolved placement",
+				"worker":             "emitted from the frozen resolved placement",
+				"tile":               "emitted from the frozen resolved placement",
+				"dir":                "emitted from the frozen resolved working directory",
+				"before":             "emitted from the frozen resolved anchor position",
+				"after":              "emitted from the frozen resolved anchor position",
+				"parent":             "emitted from the frozen resolved parent",
+				"child":              "resolved into frozen --parent or --top-level",
+				"top-level":          "emitted from the frozen resolved parent",
 			},
 			build: func(inv *cli.Invocation) string {
-				return buildAgentForkRetryCmd(inv, "req-fork")
+				return formatAgentForkRetryCmd(inv, "req-fork", &launchReplayPlacement{
+					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
+					sourceID:  "ag-src",
+					dir:       "/repo",
+					hash:      "hash-fork",
+				})
 			},
 		},
 		{
@@ -501,6 +561,462 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 					assert.Equal(t, exp.value, tokens[idx+1], "flag %s value mismatch in: %s", flagTok, got)
 				}
 			}
+		})
+	}
+}
+
+func TestAgentLaunchReceipt_RoutesRecoveryCommandsThroughTheOwningSession(t *testing.T) {
+	const command = "leapmux agent launch-status id:attempt-1 --worker id:worker-1"
+	for name, tc := range map[string]struct {
+		session *session
+		want    string
+	}{
+		"gives no route for a temporary Hub": {
+			session: &session{c: &control.HubClient{HubURL: "unix:/tmp/lmx-ephemeral/h.sock"}, ephemeral: true},
+		},
+		"keeps the route of a persistent Hub": {
+			session: &session{c: &control.HubClient{HubURL: "unix:/tmp/lmx-persistent/h.sock"}},
+			want:    "leapmux --hub unix:/tmp/lmx-persistent/h.sock agent launch-status id:attempt-1 --worker id:worker-1",
+		},
+		"keeps the route of a tab socket": {
+			session: &session{c: &control.WorkerIPCClient{SocketURL: "unix:/tmp/tab.sock"}},
+			want:    controlenv.SocketVariable + "=" + shellquote.POSIX.Arg("unix:/tmp/tab.sock") + " " + command,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, newAgentLaunchReceipt(tc.session).routeCommand(command))
+		})
+	}
+}
+
+func TestAgentLaunchReceipt_FreezeOfATemporaryHubGivesNoCommand(t *testing.T) {
+	p := placement{WorkspaceID: "ws-1", TileID: "root-1", WorkerID: "worker-1"}
+	request := &leapmuxv1.OpenAgentRequest{Creation: &leapmuxv1.TabCreation{
+		TabId:     "attempt-1",
+		Placement: &leapmuxv1.TabPlacement{WorkspaceId: "ws-1", Destination: &leapmuxv1.TabPlacement_TileId{TileId: "root-1"}},
+	}}
+	flags := &agentLaunchFlags{requestID: "request-1"}
+	temporary := func() agentLaunchReceipt {
+		return newAgentLaunchReceipt(&session{c: &control.HubClient{HubURL: "unix:/tmp/expired.sock"}, ephemeral: true})
+	}
+	freeze := func(t *testing.T, receipt *agentLaunchReceipt, args ...string) error {
+		inv := captureInvocationFromRealLeaf(t, findSubcommand(t, newAgentCommand(), "open"), args...)
+		return receipt.freeze(inv, request, p, flags, "")
+	}
+
+	t.Run("records the attempt and gives no retry command", func(t *testing.T) {
+		receipt := temporary()
+		require.NoError(t, freeze(t, &receipt, "--provider", "claude", "--message", "Run tests"))
+		assert.Equal(t, "attempt-1", receipt.attemptID)
+		assert.Equal(t, "worker-1", receipt.workerID)
+		assert.Empty(t, receipt.retryCommand)
+	})
+
+	t.Run("states why a refused replay gives no status command", func(t *testing.T) {
+		receipt := temporary()
+		err := freeze(t, &receipt, "--provider", "claude", "--file", "prompt.md", "--"+launchReplayHashFlag, "abc")
+		assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+		assert.Equal(t, []string{launchRouteEnded}, cli.FromError(err).Hints)
+	})
+
+	t.Run("states why a changed replay gives no status command", func(t *testing.T) {
+		receipt := temporary()
+		err := freeze(t, &receipt, "--provider", "claude", "--message", "Run tests", "--"+launchReplayHashFlag, "abc")
+		assert.Equal(t, cli.CodeConflict, cli.FromError(err).Code)
+		assert.Equal(t, []string{launchRouteEnded}, cli.FromError(err).Hints)
+	})
+
+	t.Run("keeps the status hint of a persistent Hub", func(t *testing.T) {
+		persistent := newAgentLaunchReceipt(&session{c: &control.HubClient{HubURL: "unix:/tmp/live.sock"}})
+		err := freeze(t, &persistent, "--provider", "claude", "--message", "Run tests", "--"+launchReplayHashFlag, "abc")
+		e := cli.FromError(err)
+		assert.Equal(t, cli.CodeConflict, e.Code)
+		assert.Equal(t, []string{"check status: leapmux --hub unix:/tmp/live.sock agent launch-status id:attempt-1 --worker id:worker-1"}, e.Hints)
+		assert.Empty(t, persistent.attemptID, "a refused replay sends no attempt")
+	})
+
+	t.Run("renders the retry command of a persistent Hub", func(t *testing.T) {
+		persistent := newAgentLaunchReceipt(&session{c: &control.HubClient{HubURL: "unix:/tmp/live.sock"}})
+		require.NoError(t, freeze(t, &persistent, "--provider", "claude", "--message", "Run tests"))
+		assert.Equal(t, "attempt-1", persistent.attemptID)
+		assert.True(t, strings.HasPrefix(persistent.retryCommand, "leapmux --hub unix:/tmp/live.sock agent open "), persistent.retryCommand)
+		assert.Contains(t, persistent.retryCommand, "--"+launchReplayHashFlag+" ")
+	})
+}
+
+func TestAgentLaunchReceipt_FinishErrorExplainsATemporaryHub(t *testing.T) {
+	lost := connect.NewError(connect.CodeUnavailable, "the launch reply was lost")
+	uncertain := wrapRetryReceipt(lost, retryStageDuringSend, retryReceipt{RequestID: "request-1"})
+	temporary := agentLaunchReceipt{attemptID: "attempt-1", ephemeral: true}
+	hintsOf := func(t *testing.T, err error) []string {
+		var status *cli.ExitStatus
+		require.NotErrorAs(t, err, &status, "the error must keep its envelope")
+		return cli.FromError(err).Hints
+	}
+
+	t.Run("returns the error of another session as it is", func(t *testing.T) {
+		assert.Same(t, uncertain, (agentLaunchReceipt{attemptID: "attempt-1"}).finishError(uncertain, false))
+	})
+
+	t.Run("reports the attempt of a launch that the Worker did not confirm", func(t *testing.T) {
+		err := temporary.finishError(uncertain, false)
+		assert.Equal(t, []string{
+			"disposition: outcome_unknown (request_id: request-1)",
+			"the attempted agent ID was attempt-1",
+			launchRouteEnded,
+		}, hintsOf(t, err))
+	})
+
+	t.Run("omits the attempt after the Worker confirmed the agent", func(t *testing.T) {
+		err := temporary.finishError(uncertain, true)
+		assert.Equal(t, []string{
+			"disposition: outcome_unknown (request_id: request-1)",
+			launchRouteEnded,
+		}, hintsOf(t, err))
+	})
+
+	t.Run("returns a launch that was not sent as it is", func(t *testing.T) {
+		notSent := wrapRetryReceipt(cli.Usagef("a launch replay requires the original inline inputs"), retryStageBeforeSend, retryReceipt{RequestID: "request-1"})
+		require.Equal(t, dispositionNotSent, cli.FromError(notSent).Receipt.Disposition)
+		assert.Same(t, notSent, temporary.finishError(notSent, false))
+	})
+
+	t.Run("keeps the cause, the receipt and the hints of the error", func(t *testing.T) {
+		refused := wrapRetryReceipt(&forkHintError{err: lost, hint: "wait for the source agent to finish"}, retryStageDuringSend, retryReceipt{RequestID: "request-1"})
+		err := temporary.finishError(refused, true)
+		var connectErr *connect.Error
+		assert.ErrorAs(t, err, &connectErr)
+		var failed *retryReceiptError
+		require.ErrorAs(t, err, &failed)
+		assert.Same(t, cli.FromError(refused).Receipt, failed.receipt)
+		assert.Equal(t, cli.CodeUnavailable, cli.FromError(err).Code)
+		assert.Equal(t, []string{
+			"disposition: outcome_unknown (request_id: request-1)",
+			launchRouteEnded,
+			"wait for the source agent to finish",
+		}, hintsOf(t, err))
+	})
+}
+
+// TestAgentLaunchOfATemporaryHubGivesNoRecoveryCommand drives the launch of
+// `agent open` against a Hub on a local socket, which is the transport of a
+// temporary Hub. The Worker records the launch and loses the reply. A session
+// that closes that Hub with the command gives no recovery command, and a
+// session that keeps it gives two commands that reach the attempt.
+func TestAgentLaunchOfATemporaryHubGivesNoRecoveryCommand(t *testing.T) {
+	for name, ephemeral := range map[string]bool{"temporary Hub": true, "persistent Hub": false} {
+		t.Run(name, func(t *testing.T) {
+			state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+			worker := &launchRecoveryWorker{}
+			harness := startLocalHubChannelHarness(t, &recordingHub{materialized: state, workers: workerRows("worker-A"), canonicalPlacement: true}, worker)
+			t.Setenv(controlenv.AgentProviderVariable, "claude")
+
+			inv := captureInvocationFromRealLeaf(t, findSubcommand(t, newAgentCommand(), "open"),
+				"--provider", "claude", "--workspace", "id:ws-1", "--tile", "id:root-1", "--worker", "id:worker-A",
+				"--dir", "/repo", "--request-id", "original-attempt")
+			flags, err := parseAgentLaunchFlags(inv)
+			require.NoError(t, err)
+			client, err := control.NewClient(harness.url)
+			require.NoError(t, err)
+			configurePeer(client, inv)
+			ctx, cancel := rpcDeadline(t.Context())
+			s := &session{inv: inv, c: client, ctx: ctx, cancel: cancel, located: newLocatedTabCache(), ephemeral: ephemeral}
+
+			_, _, err = launchAgent(inv, s, s, placement{WorkspaceID: "ws-1", TileID: "root-1", WorkerID: "worker-A"}, "/repo", flags)
+			opens, _ := worker.recorded()
+			require.Len(t, opens, 1, "exactly one launch must reach the Worker")
+			attempt := opens[0].GetCreation().GetTabId()
+			failed := cli.FromError(err)
+			require.Equal(t, cli.CodeUnavailable, failed.Code)
+			require.NotNil(t, failed.Receipt)
+			assert.Equal(t, "original-attempt", failed.Receipt.RequestID)
+			assert.Equal(t, dispositionOutcomeUnknown, failed.Receipt.Disposition)
+
+			var out, errOut, text bytes.Buffer
+			(&cli.Printer{Out: &out, Err: &errOut, Format: cli.FormatJSON}).Failure(failed)
+			(&cli.Printer{Out: &text, Err: &text, Format: cli.FormatText}).Failure(failed)
+
+			if ephemeral {
+				assert.Empty(t, failed.Receipt.QueryCommand)
+				assert.Empty(t, failed.Receipt.RetryCommand)
+				assert.Equal(t, []string{
+					"disposition: outcome_unknown (request_id: original-attempt)",
+					"the attempted agent ID was " + attempt,
+					launchRouteEnded,
+				}, failed.Hints)
+				assert.NotContains(t, out.String(), "query_command")
+				assert.NotContains(t, out.String(), "retry_command")
+				assert.NotContains(t, text.String(), "leapmux")
+				assert.Contains(t, text.String(), "hint: "+launchRouteEnded)
+				return
+			}
+
+			route := "leapmux --hub " + shellquote.POSIX.Arg(harness.url) + " "
+			assert.Equal(t, route+"agent launch-status id:"+attempt+" --worker id:worker-A", failed.Receipt.QueryCommand)
+			assert.True(t, strings.HasPrefix(failed.Receipt.RetryCommand, route+"agent open "), failed.Receipt.RetryCommand)
+			status := runControl(t, strings.Fields(failed.Receipt.QueryCommand)[1:]...).Data(t)
+			assert.Equal(t, "unknown", status["status"])
+			assert.Equal(t, attempt, status["attempt_id"])
+		})
+	}
+}
+
+// launchSessionOf returns a session of the tab-socket harness, with the
+// invocation and the launch flags of `agent open args...`. ephemeral states
+// that the session started a temporary Hub which closes with the command. Call
+// it after startAgentWorker set the socket of the harness.
+func launchSessionOf(t *testing.T, ephemeral bool, args ...string) (*session, *cli.Invocation, *agentLaunchFlags) {
+	t.Helper()
+	inv := captureInvocationFromRealLeaf(t, findSubcommand(t, newAgentCommand(), "open"), args...)
+	flags, err := parseAgentLaunchFlags(inv)
+	require.NoError(t, err)
+	client, err := control.NewClientFromEnv("")
+	require.NoError(t, err)
+	configurePeer(client, inv)
+	ctx, cancel := context.WithCancel(t.Context())
+	s := &session{inv: inv, c: client, ctx: ctx, cancel: cancel, located: newLocatedTabCache(), ephemeral: ephemeral}
+	t.Cleanup(s.Close)
+	return s, inv, flags
+}
+
+// waitedLaunch finishes the launch of agentID, which the Worker confirmed on
+// worker-A in ws-1 below parentID, by sending the message that the launch waits
+// for. The receipt is the one the launch froze before the Worker answered.
+func waitedLaunch(t *testing.T, s *session, inv *cli.Invocation, flags *agentLaunchFlags, agentID, parentID string) error {
+	t.Helper()
+	p := placement{WorkspaceID: "ws-1", TileID: "root-1", WorkerID: "worker-A", ParentTabID: parentID}
+	receipt := newAgentLaunchReceipt(s)
+	require.NoError(t, receipt.freeze(inv, &leapmuxv1.OpenAgentRequest{Creation: &leapmuxv1.TabCreation{
+		TabId:     agentID,
+		Placement: &leapmuxv1.TabPlacement{WorkspaceId: p.WorkspaceID, ParentTabId: parentID, Destination: &leapmuxv1.TabPlacement_TileId{TileId: p.TileID}},
+	}}, p, flags, ""))
+	_, err := finishAgentLaunch(inv, s, p, &openAgentResult{
+		Agent: &leapmuxv1.AgentInfo{Id: agentID, WorkerId: "worker-A"}, TileID: p.TileID, Position: "a1",
+	}, flags, agentLaunchMeta{verb: "opened", receipt: receipt})
+	return err
+}
+
+// unreadableQueueWorker is the activityWorker whose queue cannot be read once
+// the Worker received its second message. The second turn of a wait then fails.
+type unreadableQueueWorker struct {
+	*activityWorker
+	received int
+}
+
+func (w *unreadableQueueWorker) DispatchWith(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+	if req.GetMethod() == leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure {
+		w.mu.Lock()
+		w.received++
+		if w.received == 2 {
+			w.queueReadCode = codes.Unavailable
+		}
+		w.mu.Unlock()
+	}
+	w.activityWorker.DispatchWith(ctx, caller, req, rw)
+}
+
+// TestWaitedLaunchOfATemporaryHubGivesNoRecoveryCommand runs the waited
+// message of `agent open --wait` against the tab-socket harness, in a session
+// that closes its Hub with the command and in one that keeps it.
+func TestWaitedLaunchOfATemporaryHubGivesNoRecoveryCommand(t *testing.T) {
+	const schema = `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`
+	for name, ephemeral := range map[string]bool{"temporary Hub": true, "persistent Hub": false} {
+		t.Run(name, func(t *testing.T) {
+			launchArgs := func(extra ...string) []string {
+				return append([]string{"--provider", "claude", "--workspace", "ws-1", "--worker", "id:worker-A", "--wait", "--timeout", "30s", "--no-focus"}, extra...)
+			}
+			// socketRoute is the prefix that routes a command to the harness.
+			socketRoute := func() string {
+				return controlenv.SocketVariable + "=" + shellquote.POSIX.Arg(os.Getenv(controlenv.SocketVariable)) + " "
+			}
+
+			t.Run("reports a reply that fails the output schema", func(t *testing.T) {
+				id := fullTestID("ag-launch-schema")
+				w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
+				startAgentWorker(t, id, w)
+				s, inv, flags := launchSessionOf(t, ephemeral, launchArgs("--message", "Check build",
+					"--output-schema", schema, "--schema-retries", "0", "--request-id", "schema-zero")...)
+				route := socketRoute()
+				ctx := testutil.DeadlineContext(t)
+				settled := make(chan error, 1)
+				go func() {
+					select {
+					case in := <-w.enqueued:
+						w.setState(id, working)
+						w.deliver(in.GetInputId(), false, replyRow(0, "not valid json"))
+						w.setState(id, idle)
+						settled <- nil
+					case <-ctx.Done():
+						settled <- ctx.Err()
+					}
+				}()
+
+				failed := cli.FromError(waitedLaunch(t, s, inv, flags, id, ""))
+				require.NoError(t, receive(t, ctx, settled))
+				assert.Equal(t, cli.CodeConflict, failed.Code)
+				assert.Equal(t, cli.ExitWaitEnded, failed.ExitCode())
+				require.NotNil(t, failed.Receipt)
+				assert.Equal(t, "schema-zero", failed.Receipt.RequestID)
+				assert.Equal(t, dispositionInProgress, failed.Receipt.Disposition)
+				assert.Empty(t, failed.Receipt.RetryCommand)
+				if ephemeral {
+					assert.Empty(t, failed.Receipt.QueryCommand)
+					assert.Equal(t, []string{
+						"increase --schema-retries",
+						"disposition: in_progress (request_id: schema-zero)",
+						"agent " + id + " was already created",
+						launchRouteEnded,
+					}, failed.Hints)
+					return
+				}
+				assert.Equal(t, route+"leapmux agent request-status "+id+" schema-zero", failed.Receipt.QueryCommand)
+				assert.Contains(t, failed.Hints, "check status: "+route+"leapmux agent request-status "+id+" schema-zero")
+				assert.Contains(t, failed.Hints, "inspect the transcript with `leapmux agent messages "+cli.ShortID(id)+"` or increase --schema-retries")
+				assert.NotContains(t, failed.Hints, launchRouteEnded)
+			})
+
+			t.Run("reports an agent that waits for an answer after a corrective turn", func(t *testing.T) {
+				id := fullTestID("ag-launch-wait")
+				w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
+				startAgentWorker(t, id, w)
+				s, inv, flags := launchSessionOf(t, ephemeral, launchArgs("--message", "Check build",
+					"--output-schema", schema, "--schema-retries", "1", "--request-id", "schema-wait")...)
+				route := socketRoute()
+				var out, errOut bytes.Buffer
+				inv.Printer = &cli.Printer{Out: &out, Err: &errOut, Format: cli.FormatJSON}
+				ctx := testutil.DeadlineContext(t)
+				answered := make(chan error, 1)
+				go func() {
+					for _, turn := range []struct {
+						reply string
+						state leapmuxv1.AgentActivityState
+					}{{"not valid json", idle}, {"May I run the tool?", waiting}} {
+						select {
+						case in := <-w.enqueued:
+							w.setState(id, working)
+							w.deliver(in.GetInputId(), turn.state == waiting, replyRow(0, turn.reply))
+							w.setState(id, turn.state)
+						case <-ctx.Done():
+							answered <- ctx.Err()
+							return
+						}
+					}
+					answered <- nil
+				}()
+
+				var status *cli.ExitStatus
+				require.ErrorAs(t, waitedLaunch(t, s, inv, flags, id, "parent-1"), &status)
+				require.NoError(t, receive(t, ctx, answered))
+				assert.Equal(t, cli.ExitWaitEnded, status.Code)
+				data := envelopeData(t, out.Bytes())
+				assert.Equal(t, id, data["id"])
+				assert.Equal(t, "parent-1", data["parent_tab_id"])
+				receipt, ok := data["receipt"].(map[string]any)
+				require.True(t, ok, "a wait that did not settle prints its receipt: %s", out.String())
+				assert.Equal(t, "schema-wait:schema-retry:1", receipt["request_id"])
+				assert.Equal(t, dispositionInProgress, receipt["disposition"])
+				if ephemeral {
+					assert.NotContains(t, receipt, "query_command")
+					assert.Equal(t, "reply failed --output-schema validation (attempt 1/2); requesting correction\n"+
+						"agent "+id+" waits for an answer to a permission prompt\n"+
+						"disposition: in_progress (request_id: schema-wait:schema-retry:1)\n"+launchRouteEnded+"\n", errOut.String())
+					return
+				}
+				assert.Equal(t, route+"leapmux agent request-status "+id+" schema-wait:schema-retry:1", receipt["query_command"])
+				assert.Contains(t, errOut.String(), `list it with "`+route+`leapmux agent requests `+id+`"`)
+				assert.Contains(t, errOut.String(), "check status: "+route+"leapmux agent request-status "+id+" schema-wait:schema-retry:1")
+			})
+
+			t.Run("refuses a message to an agent that already waits", func(t *testing.T) {
+				id := fullTestID("ag-launch-busy")
+				w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: waiting})
+				startAgentWorker(t, id, w)
+				s, inv, flags := launchSessionOf(t, ephemeral, launchArgs("--message", "Run tests")...)
+				route := socketRoute()
+
+				failed := cli.FromError(waitedLaunch(t, s, inv, flags, id, ""))
+				assert.Equal(t, cli.CodeAgentWaiting, failed.Code)
+				assert.Equal(t, cli.ExitRefused, failed.ExitCode())
+				require.NotNil(t, failed.Receipt)
+				assert.Equal(t, flags.requestID, failed.Receipt.RequestID)
+				assert.Equal(t, dispositionInProgress, failed.Receipt.Disposition)
+				if ephemeral {
+					assert.Empty(t, failed.Receipt.QueryCommand)
+					assert.Empty(t, failed.Receipt.RetryCommand)
+					assert.Equal(t, []string{
+						"disposition: in_progress (request_id: " + flags.requestID + ")",
+						"agent " + id + " was already created",
+						launchRouteEnded,
+					}, failed.Hints)
+					return
+				}
+				assert.Equal(t, route+"leapmux agent request-status "+id+" "+flags.requestID, failed.Receipt.QueryCommand)
+				assert.True(t, strings.HasPrefix(failed.Receipt.RetryCommand, route+"leapmux agent open "), failed.Receipt.RetryCommand)
+				assert.Contains(t, failed.Hints, `list the prompt with "leapmux agent requests `+id+`", answer it, then send the message again`)
+			})
+
+			t.Run("reports a message that someone removed", func(t *testing.T) {
+				id := fullTestID("ag-launch-removed")
+				w := &retryWorker{activityWorker: newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: waiting})}
+				startAgentWorker(t, id, &removedInputWorker{w})
+				route := socketRoute()
+				s, inv, flags := launchSessionOf(t, ephemeral, launchArgs("--message", "Run tests", "--request-id", "removed-1")...)
+
+				failed := cli.FromError(waitedLaunch(t, s, inv, flags, id, ""))
+				assert.Equal(t, cli.CodeNotFound, failed.Code)
+				assert.Equal(t, cli.ExitWaitEnded, failed.ExitCode())
+				require.NotNil(t, failed.Receipt)
+				assert.Equal(t, "removed-1", failed.Receipt.RequestID)
+				assert.Equal(t, dispositionInProgress, failed.Receipt.Disposition)
+				if ephemeral {
+					assert.Equal(t, []string{
+						"disposition: in_progress (request_id: removed-1)",
+						"agent " + id + " was already created",
+						launchRouteEnded,
+					}, failed.Hints)
+					return
+				}
+				assert.Equal(t, route+"leapmux agent request-status "+id+" removed-1", failed.Receipt.QueryCommand)
+				assert.Contains(t, failed.Hints, "send the message again with a new --request-id")
+			})
+
+			t.Run("reports a failed corrective turn", func(t *testing.T) {
+				id := fullTestID("ag-launch-failed")
+				w := &unreadableQueueWorker{activityWorker: newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})}
+				startAgentWorker(t, id, w)
+				s, inv, flags := launchSessionOf(t, ephemeral, launchArgs("--message", "Check build",
+					"--output-schema", schema, "--schema-retries", "1", "--request-id", "schema-fail")...)
+				route := socketRoute()
+				ctx := testutil.DeadlineContext(t)
+				settled := make(chan error, 1)
+				go func() {
+					select {
+					case in := <-w.enqueued:
+						w.setState(id, working)
+						w.deliver(in.GetInputId(), false, replyRow(0, "not valid json"))
+						w.setState(id, idle)
+						settled <- nil
+					case <-ctx.Done():
+						settled <- ctx.Err()
+					}
+				}()
+
+				failed := cli.FromError(waitedLaunch(t, s, inv, flags, id, ""))
+				require.NoError(t, receive(t, ctx, settled))
+				require.NotNil(t, failed.Receipt)
+				assert.Equal(t, "schema-fail", failed.Receipt.RequestID)
+				assert.Equal(t, dispositionInProgress, failed.Receipt.Disposition)
+				if ephemeral {
+					assert.Equal(t, []string{
+						"disposition: in_progress (request_id: schema-fail)",
+						"agent " + id + " was already created",
+						launchRouteEnded,
+					}, failed.Hints)
+					return
+				}
+				assert.Equal(t, route+"leapmux agent request-status "+id+" schema-fail", failed.Receipt.QueryCommand)
+				assert.Contains(t, failed.Hints, "check active schema retry status: leapmux agent request-status "+id+" schema-fail:schema-retry:1")
+			})
 		})
 	}
 }
@@ -863,4 +1379,224 @@ func TestAgentRequestStatus_NotFoundFailedAndCompletedEmptyReplies(t *testing.T)
 		f := runControl(t, "agent", "request-status", fullTestID("ag-rs-ws"), "   ", "--hub", "https://stub.invalid").requireFailure(t, cli.CodeUsage)
 		assert.Contains(t, f.Message, "request-id is empty")
 	})
+}
+
+func TestAgentOpenReceiptFreezesResolvedPlacementAndProvider(t *testing.T) {
+	anchor := fullTestID("anchor")
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(anchor, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+	hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+	worker := &creationPublicationDispatcher{failOpen: true}
+	startSpawnIPC(t, hub, worker)
+	t.Setenv(controlenv.AgentProviderVariable, "claude")
+
+	args := []string{"agent", "open", "--workspace", "id:ws-1", "--worker", "id:worker-A", "--before", "id:" + anchor, "--dir", "/repo"}
+	failed := runControl(t, args...).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failed.Receipt)
+	assert.Contains(t, failed.Receipt.RetryCommand, "--provider claude")
+	assert.Contains(t, failed.Receipt.RetryCommand, "--tile id:root-1")
+	assert.Contains(t, failed.Receipt.RetryCommand, "--before id:"+anchor)
+	assert.Contains(t, failed.Receipt.QueryCommand, "--worker id:worker-A")
+	socket := controlenv.SocketVariable + "=" + shellquote.POSIX.Arg(os.Getenv(controlenv.SocketVariable))
+	assert.True(t, strings.HasPrefix(failed.Receipt.QueryCommand, socket+" leapmux agent launch-status "))
+	assert.True(t, strings.HasPrefix(failed.Receipt.RetryCommand, socket+" leapmux agent open "))
+	assert.NotContains(t, failed.Receipt.QueryCommand, os.Getenv(controlenv.TokenVariable))
+	assert.NotContains(t, failed.Receipt.RetryCommand, os.Getenv(controlenv.TokenVariable))
+
+	promptFile := filepath.Join(t.TempDir(), "prompt.txt")
+	require.NoError(t, os.WriteFile(promptFile, []byte("original input"), 0600))
+	failed = runControl(t, append(args, "--file", promptFile)...).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failed.Receipt)
+	assert.Empty(t, failed.Receipt.RetryCommand)
+	assert.NotEmpty(t, failed.Receipt.QueryCommand)
+}
+
+type launchRecoveryWorker struct {
+	mu      sync.Mutex
+	sources []*leapmuxv1.AgentInfo
+	opens   []*leapmuxv1.OpenAgentRequest
+	queries []string
+	admit   bool
+}
+
+func (w *launchRecoveryWorker) DispatchWith(_ context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
+	if caller.UserID.String() != hubChannelUser {
+		_ = sender.SendError(int32(codes.PermissionDenied), "unexpected caller")
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
+		writeProtoResponse(sender, &leapmuxv1.ListAgentsResponse{Agents: w.sources})
+	case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
+		var open leapmuxv1.OpenAgentRequest
+		if err := proto.Unmarshal(req.GetPayload(), &open); err != nil {
+			_ = sender.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		w.opens = append(w.opens, &open)
+		if len(w.opens) == 1 {
+			_ = sender.SendError(int32(codes.Unavailable), "the launch reply was lost")
+			return
+		}
+		writeProtoResponse(sender, &leapmuxv1.OpenAgentResponse{
+			Agent:       &leapmuxv1.AgentInfo{Id: open.GetCreation().GetTabId(), WorkerId: "worker-A"},
+			Publication: launchRecoveryPublication(&open),
+		})
+	case leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure:
+		var status leapmuxv1.GetAgentLaunchStatusRequest
+		if err := proto.Unmarshal(req.GetPayload(), &status); err != nil {
+			_ = sender.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		w.queries = append(w.queries, status.GetAttemptedAgentId())
+		response := &leapmuxv1.GetAgentLaunchStatusResponse{Status: leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_UNKNOWN}
+		if len(w.opens) > 0 && (w.admit || len(w.opens) > 1) && status.GetAttemptedAgentId() == w.opens[0].GetCreation().GetTabId() {
+			response.Status = leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_READY
+			response.Publication = launchRecoveryPublication(w.opens[0])
+		}
+		writeProtoResponse(sender, response)
+	default:
+		_ = sender.SendError(int32(codes.Unimplemented), req.GetMethod())
+	}
+}
+
+func (w *launchRecoveryWorker) recorded() ([]*leapmuxv1.OpenAgentRequest, []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.opens), slices.Clone(w.queries)
+}
+
+func launchRecoveryPublication(open *leapmuxv1.OpenAgentRequest) *leapmuxv1.PublishedTab {
+	creation := open.GetCreation()
+	placement := creation.GetPlacement()
+	return &leapmuxv1.PublishedTab{
+		Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: creation.GetTabId()},
+		WorkspaceId: placement.GetWorkspaceId(), TileId: placement.GetTileId(), ParentTabId: placement.GetParentTabId(), Position: "m",
+	}
+}
+
+func TestLaunchReceipt_UsesTheSameAttemptAcrossAmbientAndSourceChanges(t *testing.T) {
+	for _, verb := range []string{"open", "fork"} {
+		for _, test := range []struct {
+			name  string
+			admit bool
+		}{
+			{"before admission", false},
+			{"after admission", true},
+		} {
+			t.Run(verb+"/"+test.name, func(t *testing.T) {
+				source, parent := fullTestID("receipt-source"), fullTestID("receipt-parent")
+				state := newStateBuilder().workspace("ws-1", "root-1").splitNode("root-1", "", "m").
+					leafNode("source-tile", "root-1", "a").leafNode("parent-tile", "root-1", "b").
+					tabOnWorker(source, "source-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+					tabOnWorker(parent, "parent-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+				state.Tabs[source].ParentTabId = &leapmuxv1.LWWString{}
+				state.Tabs[parent].ParentTabId = &leapmuxv1.LWWString{}
+				rows := []*leapmuxv1.WorkspaceTab{
+					{Tab: identForTab(refForTab(state.Tabs[source])), WorkspaceId: "ws-1", TileId: "source-tile", WorkerId: "worker-A"},
+					{Tab: identForTab(refForTab(state.Tabs[parent])), WorkspaceId: "ws-1", TileId: "parent-tile", WorkerId: "worker-A"},
+				}
+				hub := &recordingHub{materialized: state, tabs: rows, workers: workerRows("worker-A"), canonicalPlacement: true}
+				worker := &launchRecoveryWorker{admit: test.admit, sources: []*leapmuxv1.AgentInfo{
+					{Id: source, Title: "review", WorkerId: "worker-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+					{Id: parent, Title: "review", WorkerId: "worker-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+				}}
+				otherWorker := &launchRecoveryWorker{sources: []*leapmuxv1.AgentInfo{
+					proto.CloneOf(worker.sources[0]), proto.CloneOf(worker.sources[1]),
+				}}
+				otherHub := startHubChannelHarness(t, &recordingHub{
+					materialized: proto.CloneOf(state), tabs: rows, workers: workerRows("worker-A"), canonicalPlacement: true,
+				}, otherWorker)
+				harness := startHubChannelHarness(t, hub, worker)
+				require.NoError(t, control.SaveCredentials(otherHub.url, control.CredentialFile{
+					HubURL: otherHub.url, AccessToken: "lmx_test_secret", UserID: hubChannelUser,
+				}))
+				t.Setenv("LEAPMUX_HUB", otherHub.url)
+				run := func(args ...string) cliOutcome {
+					return runControl(t, append(args, testHubArgs(harness.url)...)...)
+				}
+				run("agent", "open", "--provider", "claude", "--parent", "title:review", "--worker", "worker-A").
+					requireFailure(t, cli.CodeAmbiguousTarget)
+				opens, _ := worker.recorded()
+				require.Empty(t, opens)
+				args := []string{"agent", verb}
+				if verb == "fork" {
+					args = append(args, "id:"+source)
+				}
+				t.Setenv(controlenv.AgentProviderVariable, "claude")
+				args = append(args, "--workspace", "id:ws-1", "--worker", "id:worker-A",
+					"--parent", "id:"+parent, "--before", "id:"+parent, "--dir", "/repo", "--request-id", "original-attempt")
+				receipt := run(args...).requireFailure(t, cli.CodeUnavailable).Receipt
+				require.NotNil(t, receipt)
+				opens, _ = worker.recorded()
+				require.Len(t, opens, 1)
+				original := opens[0]
+				assert.Equal(t, parent, original.GetCreation().GetPlacement().GetParentTabId())
+				assert.Equal(t, "parent-tile", original.GetCreation().GetPlacement().GetTileId())
+				if verb == "fork" {
+					assert.Equal(t, source, original.GetForkSource().GetSourceAgentId())
+				}
+				statusArgs := strings.Fields(receipt.QueryCommand)
+				require.NotEmpty(t, statusArgs)
+				require.Equal(t, "leapmux", statusArgs[0])
+				status := runControl(t, statusArgs[1:]...).Data(t)
+				if test.admit {
+					assert.Equal(t, "ready", status["status"])
+				} else {
+					assert.Equal(t, "unknown", status["status"])
+					t.Setenv(controlenv.TabIDVariable, source)
+					t.Setenv(controlenv.AgentProviderVariable, "codex")
+					retryArgs := strings.Fields(receipt.RetryCommand)
+					require.NotEmpty(t, retryArgs)
+					require.Equal(t, "leapmux", retryArgs[0])
+					if verb == "fork" {
+						worker.mu.Lock()
+						worker.sources[0].Title = "changed"
+						worker.mu.Unlock()
+						runControl(t, slices.Clone(retryArgs[1:])...).requireFailure(t, cli.CodeConflict)
+						opens, _ = worker.recorded()
+						require.Len(t, opens, 1, "changed source settings must not reach creation")
+						worker.mu.Lock()
+						worker.sources[0].Title = "review"
+						worker.mu.Unlock()
+					}
+					created := runControl(t, slices.Clone(retryArgs[1:])...).Data(t)
+					assert.Equal(t, original.GetCreation().GetTabId(), created["id"])
+					opens, _ = worker.recorded()
+					require.Len(t, opens, 2)
+					assert.True(t, proto.Equal(original, opens[1]), "replayed Worker request differs")
+				}
+				state.Tabs[parent].TileId.Value = "source-tile"
+				state.Tabs[source].TombstoneAt = &leapmuxv1.HLC{Physical: 1}
+				status = runControl(t, statusArgs[1:]...).Data(t)
+				require.Equal(t, "ready", status["status"])
+				assert.Equal(t, original.GetCreation().GetTabId(), status["attempt_id"])
+				assert.Equal(t, parent, status["publication"].(map[string]any)["parent_tab_id"])
+				_, queries := worker.recorded()
+				assert.Equal(t, []string{original.GetCreation().GetTabId(), original.GetCreation().GetTabId()}, queries)
+				otherOpens, otherQueries := otherWorker.recorded()
+				assert.Empty(t, otherOpens)
+				assert.Empty(t, otherQueries)
+			})
+		}
+	}
+}
+
+func TestLaunchReceipt_RefusesChangedWaitedPromptBeforeOpening(t *testing.T) {
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+	hub := &recordingHub{materialized: state, workers: workerRows("worker-A"), canonicalPlacement: true}
+	worker := &launchRecoveryWorker{}
+	harness := startHubChannelHarness(t, hub, worker)
+	failure := runControl(t, "agent", "open", "--workspace", "id:ws-1", "--tile", "id:root-1",
+		"--provider", "claude", "--worker", "id:worker-A", "--dir", "/repo",
+		"--message", "original", "--wait", "--hub", harness.url).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failure.Receipt)
+	args := strings.Fields(failure.Receipt.RetryCommand)
+	require.NotEmpty(t, args)
+	runControl(t, append(args[1:], "--message", "changed")...).
+		requireFailure(t, cli.CodeConflict)
+	opens, _ := worker.recorded()
+	require.Len(t, opens, 1)
 }

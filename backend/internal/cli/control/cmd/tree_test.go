@@ -458,3 +458,89 @@ func TestAssembleTreeTabs_KeepsSelfTabWhenFinishedUnopened(t *testing.T) {
 	assert.Equal(t, agCrossWS, ws2Tabs[0].ID)
 	assert.Equal(t, "succeeded", ws2Tabs[0].State)
 }
+
+func TestWorkspaceTreeSummarySeparatesChildTabsFromNativeSubagents(t *testing.T) {
+	parent := treeTab{
+		ID: "parent", Type: "agent", Children: []treeTab{
+			{ID: "file", Type: "file", ParentTabID: "parent"},
+			{ID: "terminal", Type: "terminal", ParentTabID: "parent"},
+			{ID: "native", Type: "subagent"},
+		},
+	}
+	line := formatTreeTabLine(parent)
+	assert.Contains(t, line, "(2 child tabs)")
+	assert.Contains(t, line, "(1 subagent)")
+}
+
+func TestFilterTreeAttention_PrunesEmptyAndKeepsBlockedChildAncestor(t *testing.T) {
+	sections := []treeSection{
+		{
+			Name: "In progress",
+			Workspaces: []treeWorkspace{
+				{
+					ID: "ws-active", Title: "Active",
+					Tiles: []treeTile{
+						{
+							ID: "tile-1",
+							Tabs: []treeTab{
+								{
+									ID: "root-working", Type: "agent", State: "working",
+									Children: []treeTab{
+										{ID: "child-waiting", Type: "subagent", State: "waiting_for_user"},
+										{ID: "child-idle", Type: "agent", State: "idle"},
+									},
+								},
+								{ID: "idle-agent", Type: "agent", State: "idle"},
+								{ID: "exited-term", Type: "terminal", State: "exited"},
+							},
+						},
+						{
+							ID: "tile-quiet",
+							Tabs: []treeTab{
+								{ID: "quiet-term", Type: "terminal", State: "ready"},
+							},
+						},
+					},
+				},
+				{
+					ID: "ws-quiet", Title: "Quiet",
+					Tiles: []treeTile{{ID: "tile-q", Tabs: []treeTab{{ID: "q-1", Type: "agent", State: "idle"}}}},
+				},
+			},
+		},
+		{
+			Name: "Quiet section",
+			Workspaces: []treeWorkspace{
+				{ID: "ws-empty", Title: "Empty", Tiles: []treeTile{{ID: "tile-e", Tabs: []treeTab{{ID: "e-1", Type: "agent", State: "working"}}}}},
+			},
+		},
+	}
+	details := map[string]tabDetail{
+		"root-working":  {State: "working", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING}},
+		"child-waiting": {State: "waiting_for_user", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER, PendingControlRequests: 1}},
+		"child-idle":    {State: "idle", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE}},
+		"idle-agent":    {State: "idle", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE}},
+		"exited-term":   {State: "exited", Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED}},
+		"quiet-term":    {State: "ready", Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY}},
+		"q-1":           {State: "idle", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE}},
+		"e-1":           {State: "working", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING}},
+	}
+	pending := map[string][]string{
+		"child-waiting": {"req-1"},
+	}
+
+	got := filterTreeAttention(sections, details, pending)
+	require.Len(t, got, 1, "sections with no attention tabs must be pruned")
+	require.Len(t, got[0].Workspaces, 1, "workspaces with no attention tabs must be pruned")
+	assert.Equal(t, "ws-active", got[0].Workspaces[0].ID)
+	require.Len(t, got[0].Workspaces[0].Tiles, 1, "tiles with no attention tabs must be pruned")
+	tabs := got[0].Workspaces[0].Tiles[0].Tabs
+	require.Len(t, tabs, 2)
+	assert.Equal(t, "root-working", tabs[0].ID, "ancestor of blocked child must be retained for context")
+	assert.Empty(t, tabs[0].AttentionReason)
+	require.Len(t, tabs[0].Children, 1)
+	assert.Equal(t, "child-waiting", tabs[0].Children[0].ID)
+	assert.Equal(t, "request", tabs[0].Children[0].AttentionReason)
+	assert.Equal(t, "exited-term", tabs[1].ID)
+	assert.Equal(t, "exited", tabs[1].AttentionReason)
+}

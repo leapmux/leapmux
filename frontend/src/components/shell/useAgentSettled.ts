@@ -24,19 +24,8 @@ import { monotonicNow } from '~/lib/monotonicNow'
  *     multi-client tie than silently swallowing a turn-end for a
  *     focused user.
  *
- * A SUBAGENT tab rings nothing. Its settle is one step of the parent's work,
- * and the parent settles on its own once the whole piece of work is done --
- * which is the settle the user waits for. The tab still shows its dot, which
- * says "this transcript moved" without interrupting anybody, and
- * handleAgentSettled owns that one layer up.
- *
- * `isSubagent` answers `undefined` while this client does not know the lineage
- * yet -- a tab restored from the CRDT carries no parent link until the
- * listAgents reply lands. That case RINGS, because a swallowed completion is
- * worse than a spurious one, but it does not SPEND the cooldown. Spending it on
- * a settle that turns out to be a child's would silence the root's own settle
- * for the next minute, which is exactly the failure the subagent rule exists to
- * prevent.
+ * Completion sounds require canonical placement at the top level. A child
+ * tab or an agent with unresolved placement does not consume the cooldown.
  *
  * `isAgentClosing` is late-bound (the caller initializes it after
  * useTabOperations is constructed); the returned handler reads it on
@@ -56,8 +45,7 @@ export interface UseAgentSettledOpts {
   ownClientId: () => string
   isAgentClosing: (agentId: string) => boolean
   /**
-   * Whether this agent is a subagent transcript, or `undefined` while the
-   * lineage is not known yet. See isSubagentTab.
+   * Whether this tab is a child, or `undefined` while canonical placement is unresolved.
    */
   isSubagent: (agentId: string) => boolean | undefined
 }
@@ -82,7 +70,7 @@ export function useAgentSettled(opts: UseAgentSettledOpts): (agentId: string, nu
     // settle that follows within the same minute, which is the one the user
     // waits for.
     const subagent = opts.isSubagent(agentId)
-    if (subagent === true)
+    if (subagent !== false)
       return
     // Skip the audible notification for a trivial single-exchange turn.
     // UNDEFINED is not zero here: a settle that no turn end caused (a permission
@@ -102,11 +90,10 @@ export function useAgentSettled(opts: UseAgentSettledOpts): (agentId: string, nu
       return
     const sound = opts.preferences.turnEndSound()
     if (sound === 'ding-dong') {
-      // Only a KNOWN root spends the cooldown. `undefined` here is a tab whose
-      // lineage has not arrived; it can still turn out to be a child, and a
-      // child must never take the minute the root's own settle needs.
-      if (subagent === false)
-        lastSoundPlayedAt = now
+      // Only a known root reaches here (the early return above already excludes
+      // children and tabs whose lineage has not arrived), so only root settles
+      // spend the cooldown.
+      lastSoundPlayedAt = now
       turnEndAudio!.currentTime = 0
       turnEndAudio!.volume = opts.preferences.turnEndSoundVolume() / 100
       turnEndAudio!.play().catch(() => {})

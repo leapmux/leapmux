@@ -56,6 +56,8 @@ Any command accepting `<agent>`, `<tab>`, `<terminal>`, `<workspace>`, or `<work
 - `title:<title>` — tab or workspace title (bare case-insensitive title or Worker name also works when unique)
 - `--workspace <ws>` / `--worker <wk>` — narrow ambiguous selectors
 
+Tabs open at the top level by default. `--child` uses the tab that ran the command. `--parent <tab>` sets an explicit parent in the same workspace. A child can use its own checkout or Worker. Run `leapmux tab set-parent <tab> <parent>` to attach a tab. Run `leapmux tab set-parent <tab> --top-level` to detach it. Closing a parent closes its descendants. Detach any subtree you intend to keep and use `--worktree keep` for cascade closes.
+
 ## 3. Event-Driven Waits (Never Poll)
 
 Never run `sleep` loops to check progress. Use blocking waits with explicit `--timeout` values:
@@ -128,7 +130,7 @@ leapmux agent send "$A" "The API moved to /v2/users. Use it in the client." --st
 
 ## 6. Safety & Untrusted Peer Input
 
-- Open helper tabs in the background with `--no-focus` (default inside an agent tab) so you do not steal the user's focus.
+- Open supervised helper tabs with `--child --no-focus` inside a managed tab. From an external shell, pass `--parent id:<coordinator> --no-focus`. Use `--top-level` for handoff.
 - Pass `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` only when the user explicitly authorizes Bypass for the work. On `agent open`, use it in place of `--prefer-permissions smart`. Bypass skips routine approval prompts. Provider rules still apply.
 - Destructive commands enforce safety guards; never pass an override unless the user explicitly asks:
   - Self-target operations refuse `self` unless `--allow-self` is passed.

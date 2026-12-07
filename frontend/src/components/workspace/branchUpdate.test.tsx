@@ -112,17 +112,23 @@ describe('branchUpdate (change branch → sidebar reflects new label)', () => {
 
       const tree = createMemo(() => buildTree(tabs, store))
 
-      expect(tree().groups).toHaveLength(1)
-      expect(tree().groups[0]?.branches).toHaveLength(1)
-      expect(tree().groups[0]?.branches[0]?.branchName).toBe('A')
-      expect(tree().groups[0]?.branches[0]?.tabs.map(t => t.id).toSorted()).toEqual(['a1', 'a2'])
+      expect(tree().places).toHaveLength(1)
+      const firstBefore = tree().places[0]
+      expect(firstBefore?.kind).toBe('checkout')
+      if (firstBefore?.kind === 'checkout') {
+        expect(firstBefore.branchName).toBe('A')
+        expect(firstBefore.nodes.map(n => n.tab.id).toSorted()).toEqual(['a1', 'a2'])
+      }
 
       stampBranchOnRepo(store, { workerId: 'w1', gitToplevel: '/repo' }, 'B')
 
-      expect(tree().groups).toHaveLength(1)
-      expect(tree().groups[0]?.branches).toHaveLength(1)
-      expect(tree().groups[0]?.branches[0]?.branchName).toBe('B')
-      expect(tree().groups[0]?.branches[0]?.tabs.map(t => t.id).toSorted()).toEqual(['a1', 'a2'])
+      expect(tree().places).toHaveLength(1)
+      const firstAfter = tree().places[0]
+      expect(firstAfter?.kind).toBe('checkout')
+      if (firstAfter?.kind === 'checkout') {
+        expect(firstAfter.branchName).toBe('B')
+        expect(firstAfter.nodes.map(n => n.tab.id).toSorted()).toEqual(['a1', 'a2'])
+      }
 
       dispose()
     })

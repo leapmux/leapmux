@@ -186,6 +186,13 @@ func (op *creationOperation) checkpointPhase0(ctx context.Context, result gitMod
 func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *creationStartupIntent) (gitModeResult, bool, error) {
 	svc := op.coordinator.svc
 	plan := intent.Plan
+	if plan.Mode == gitModeCreateWorktree {
+		releaseAdmission := svc.worktreeLifecycle.beginCreation(plan.WorktreePath, plan.WorktreeAncestorPath)
+		defer releaseAdmission()
+		if err := plan.verifyWorktreeAncestor(); err != nil {
+			return gitModeResult{}, false, err
+		}
+	}
 	unlock := svc.lockGitIndex(plan.RepoGitDir)
 	defer unlock()
 	adoptCurrent := func() (gitModeResult, bool, error) {
@@ -424,37 +431,42 @@ func (svc *Service) checkpointCreationOutcome(op *creationOperation, outcome cre
 	default:
 		return false, errors.New("this tab kind has no startup outcome")
 	}
-	finalState := creationCommitted
 	if closed {
-		finalState = creationCanceled
-	} else {
-		if archived || outcome.kind == creationStartupIncomplete || outcome.kind == creationStartupInterrupted {
-			return false, nil
-		}
-		message := ""
-		switch outcome.kind {
-		case creationStartupSucceeded:
-		case creationStartupFailed:
-			message = outcome.message
-			if message == "" {
-				return false, errors.New("a failed startup has no explanation")
-			}
-		default:
-			return false, errors.New("the startup outcome is invalid")
-		}
-		switch op.publication.GetTabType() {
-		case leapmuxv1.TabType_TAB_TYPE_AGENT:
-			err = q.SetAgentStartupError(ctx, db.SetAgentStartupErrorParams{ID: record.TabID, StartupError: message})
-		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-			err = q.SetTerminalStartupError(ctx, db.SetTerminalStartupErrorParams{ID: record.TabID, StartupError: message})
-		default:
-			return false, errors.New("this tab kind has no startup outcome")
-		}
-		if err != nil {
+		if _, err := setCreationCancel(ctx, q, record, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, cancelLost, false); err != nil {
 			return false, err
 		}
+		if err := tx.Commit(); err != nil {
+			return false, err
+		}
+		svc.TriggerTabCreationRecovery()
+		return false, nil
 	}
-	changed, err := q.CompletePublishedTabCreation(ctx, db.CompletePublishedTabCreationParams{State: finalState, UserID: validatedOwner, WorkerID: record.WorkerID, TabID: record.TabID, State_2: creationPublished})
+	if archived || outcome.kind == creationStartupIncomplete || outcome.kind == creationStartupInterrupted {
+		return false, nil
+	}
+	message := ""
+	switch outcome.kind {
+	case creationStartupSucceeded:
+	case creationStartupFailed:
+		message = outcome.message
+		if message == "" {
+			return false, errors.New("a failed startup has no explanation")
+		}
+	default:
+		return false, errors.New("the startup outcome is invalid")
+	}
+	switch op.publication.GetTabType() {
+	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+		err = q.SetAgentStartupError(ctx, db.SetAgentStartupErrorParams{ID: record.TabID, StartupError: message})
+	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+		err = q.SetTerminalStartupError(ctx, db.SetTerminalStartupErrorParams{ID: record.TabID, StartupError: message})
+	default:
+		return false, errors.New("this tab kind has no startup outcome")
+	}
+	if err != nil {
+		return false, err
+	}
+	changed, err := q.CompletePublishedTabCreation(ctx, db.CompletePublishedTabCreationParams{State: creationCommitted, UserID: validatedOwner, WorkerID: record.WorkerID, TabID: record.TabID, State_2: creationPublished})
 	if err != nil {
 		return false, err
 	}
@@ -462,7 +474,7 @@ func (svc *Service) checkpointCreationOutcome(op *creationOperation, outcome cre
 		return false, errors.New("tab creation changed during its outcome checkpoint")
 	}
 	var wakeQueue bool
-	if finalState == creationCommitted && op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT {
+	if op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT {
 		wakeQueue, err = q.HasQueuedAgentInput(ctx, db.HasQueuedAgentInputParams{
 			AgentID: record.TabID, State: int64(leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED),
 		})
@@ -476,44 +488,71 @@ func (svc *Service) checkpointCreationOutcome(op *creationOperation, outcome cre
 	return wakeQueue, nil
 }
 
-// finishClosedResource resolves a known closed row without replaying creation.
+// finishClosedResource records loss and lets recovery join the startup after
+// its claim exits. The startup goroutine never waits for its own cleanup.
 func (op *creationOperation) finishClosedResource() error {
 	validatedOwner, ownerOK := userid.OwnerFilter(op.caller.UserID)
 	if !ownerOK {
 		return errCreationOwnerMissing
 	}
-	queryKey := op.dbKey()
-	queryKey.UserID = validatedOwner
 	c := op.coordinator
-	svc := c.svc
 	unlock := c.lock(op.key())
-	row, err := svc.Queries.GetTabCreation(c.ctx, queryKey)
-	if err != nil {
-		unlock()
-		return err
-	}
-	if row.State == creationPublished {
-		_, err = svc.Queries.CompletePublishedTabCreation(c.ctx, db.CompletePublishedTabCreationParams{State: creationCanceled, UserID: validatedOwner, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPublished})
-		unlock()
-		return err
-	}
-	if row.State == creationPending {
-		changed, writeErr := svc.Queries.RequestTabCreationCancel(c.ctx, db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, UserID: validatedOwner, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending})
-		if writeErr != nil {
-			unlock()
-			return writeErr
-		}
-		if changed == 1 {
-			row.State = creationCancelRequested
-			row.CancelAction = sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}
-		}
+	key := op.dbKey()
+	key.UserID = validatedOwner
+	row, err := c.svc.Queries.GetTabCreation(c.ctx, key)
+	if err == nil {
+		err = op.markLostResourceLocked(c.ctx, row)
 	}
 	unlock()
-	if row.State == creationCancelRequested {
-		_, err = svc.finishPendingCreationCancellation(c.ctx, row)
-		return err
+	return err
+}
+
+func (op *creationOperation) markLostResourceLocked(ctx context.Context, row db.TabCreation) error {
+	svc := op.coordinator.svc
+	switch row.State {
+	case creationPending, creationPublished:
+		if _, err := setCreationCancel(ctx, svc.Queries, row, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, cancelLost, false); err != nil {
+			return err
+		}
+	case creationCancelRequested:
+	default:
+		return nil
 	}
+	svc.TriggerTabCreationRecovery()
 	return nil
+}
+
+func (op *creationOperation) resourcePresent(ctx context.Context, q *db.Queries) (bool, error) {
+	ownerID, ownerOK := userid.New(op.key().owner)
+	if !ownerOK {
+		return false, errCreationOwnerMissing
+	}
+	validatedOwner := ownerID.String()
+	switch op.publication.GetTabType() {
+	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+		row, err := q.GetAgentByID(ctx, op.key().tabID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil && !row.ParentAgentID.Valid && !row.ClosedAt.Valid, err
+	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+		row, err := q.GetTerminal(ctx, op.key().tabID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil && !row.ClosedAt.Valid, err
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: validatedOwner, TabID: op.key().tabID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err == nil && row.TabType != int64(op.publication.GetTabType()) {
+			return false, errors.New("the stored payload has a different tab type")
+		}
+		return err == nil, err
+	default:
+		return false, errors.New("this tab kind has no durable resource")
+	}
 }
 
 func (op *creationOperation) resourceLive(ctx context.Context, q *db.Queries) (bool, error) {

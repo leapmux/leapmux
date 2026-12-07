@@ -5,8 +5,9 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { stubBranchRefActions } from '~/test-support/branchMenu'
+import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
 import { bindBranchActions, focusedBranchAction, WORKER_OFFLINE_BRANCH_REASON } from './branchActions'
+import { bindNewTabActions } from './workspaceStartActions'
 
 function tab(overrides: {
   id?: string
@@ -241,17 +242,9 @@ describe('bindBranchActions', () => {
 
     bound.onChangeBranch(GitMode.CreateWorktree)
     bound.onDeleteBranch()
-    bound.onNewAgent(AgentProvider.CODEX)
-    bound.onNewAgentAdvanced()
-    bound.onNewTerminalWithShell('/bin/zsh')
-    bound.onNewTerminalAdvanced()
 
     expect(actions.onChangeBranch).toHaveBeenCalledWith(ref, GitMode.CreateWorktree)
     expect(actions.onDeleteBranch).toHaveBeenCalledWith(ref)
-    expect(actions.onNewAgent).toHaveBeenCalledWith(ref, AgentProvider.CODEX)
-    expect(actions.onNewAgentAdvanced).toHaveBeenCalledWith(ref)
-    expect(actions.onNewTerminalWithShell).toHaveBeenCalledWith(ref, '/bin/zsh')
-    expect(actions.onNewTerminalAdvanced).toHaveBeenCalledWith(ref)
   })
 
   // Building a ref walks every tab of the workspace, and the sidebar mounts one
@@ -284,10 +277,57 @@ describe('bindBranchActions', () => {
     const bound = bindBranchActions(actions, () => undefined)
     bound.onChangeBranch(GitMode.SwitchBranch)
     bound.onDeleteBranch()
+    for (const fn of Object.values(actions))
+      expect(fn).not.toHaveBeenCalled()
+  })
+})
+
+describe('bindNewTabActions', () => {
+  const at = {
+    workspaceId: 'ws1',
+    workerId: 'w1',
+    workingDir: '/repo',
+  }
+
+  it('forwards location and arguments to each WorkspaceStartActions handler', () => {
+    const actions = stubWorkspaceStartActions()
+    const bound = bindNewTabActions(actions, () => at)
+
     bound.onNewAgent(AgentProvider.CODEX)
     bound.onNewAgentAdvanced()
     bound.onNewTerminalWithShell('/bin/zsh')
     bound.onNewTerminalAdvanced()
+
+    expect(actions.onNewAgentWithProviderAt).toHaveBeenCalledWith(at, AgentProvider.CODEX)
+    expect(actions.onNewAgentAt).toHaveBeenCalledWith(at)
+    expect(actions.onNewTerminalWithShellAt).toHaveBeenCalledWith(at, '/bin/zsh')
+    expect(actions.onNewTerminalAt).toHaveBeenCalledWith(at)
+  })
+
+  it('evaluates the target getter lazily at click time', () => {
+    const actions = stubWorkspaceStartActions()
+    let current = at
+    const getAt = vi.fn(() => current)
+    const bound = bindNewTabActions(actions, getAt)
+
+    expect(getAt).not.toHaveBeenCalled()
+    const moved = { ...at, workingDir: '/repo-2' }
+    current = moved
+    bound.onNewAgentAdvanced()
+
+    expect(getAt).toHaveBeenCalledOnce()
+    expect(actions.onNewAgentAt).toHaveBeenCalledWith(moved)
+  })
+
+  it('does nothing when the target getter answers undefined', () => {
+    const actions = stubWorkspaceStartActions()
+    const bound = bindNewTabActions(actions, () => undefined)
+
+    bound.onNewAgent(AgentProvider.CODEX)
+    bound.onNewAgentAdvanced()
+    bound.onNewTerminalWithShell('/bin/zsh')
+    bound.onNewTerminalAdvanced()
+
     for (const fn of Object.values(actions))
       expect(fn).not.toHaveBeenCalled()
   })

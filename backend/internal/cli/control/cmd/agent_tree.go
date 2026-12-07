@@ -457,7 +457,7 @@ func runAgentOpenTab(inv *cli.Invocation) (any, error) {
 	defer s.Close()
 
 	// Resolve <subagent> (exact ID, id:<id>, or unique prefix) and locate its
-	// owning Worker so ReviveTabOp includes the required worker_id register.
+	// owning Worker for the authenticated native placement request.
 	subagentID, workerID, verified, err := resolveSubagentTarget(s, subagentInput)
 	if err != nil {
 		return nil, err
@@ -534,8 +534,7 @@ func runAgentOpenTab(inv *cli.Invocation) (any, error) {
 			WithHint("pass --worker <worker> to specify the hosting worker")
 	}
 
-	// Verify the subagent exists on workerID (or already exists in CRDT) before
-	// submitting ReviveTabOp so a nonexistent ID cannot materialize a ghost tab.
+	// Verify an unresolved full ID on its Worker before requesting placement.
 	if !verified && existing == nil {
 		var checkResp leapmuxv1.ListAgentsResponse
 		if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{
@@ -556,41 +555,25 @@ func runAgentOpenTab(inv *cli.Invocation) (any, error) {
 		}
 	}
 
-	resolvedTileID, resolvedPos, err := resolvePositionSpec(cc.bs.State, tileID, "", positionSpec{kind: positionLast})
+	creation, err := resolveTabCreation(s.ctx, s.c, subagentID, wsID, tileID, "", positionSpec{kind: positionLast})
 	if err != nil {
 		return nil, err
 	}
-
-	ops := []*leapmuxv1.CrdtOp{
-		opReviveTab(cc.bs, leapmuxv1.TabType_TAB_TYPE_AGENT, subagentID),
-		opSetTabTileID(cc.bs, leapmuxv1.TabType_TAB_TYPE_AGENT, subagentID, resolvedTileID),
-		opSetTabWorkerID(cc.bs, leapmuxv1.TabType_TAB_TYPE_AGENT, subagentID, workerID),
-		opSetTabPosition(cc.bs, leapmuxv1.TabType_TAB_TYPE_AGENT, subagentID, resolvedPos),
-	}
-	if err := cc.submitOps(ops); err != nil {
+	var publication leapmuxv1.PublishedTab
+	if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerTabServiceOpenNativeAgentTabProcedure,
+		&leapmuxv1.OpenNativeAgentTabRequest{Creation: creation}, &publication); err != nil {
 		return nil, err
 	}
-	return agentOpenTabResult{
-		ID:          subagentID,
-		WorkspaceID: wsID,
-		TileID:      resolvedTileID,
-		WorkerID:    workerID,
-		Position:    resolvedPos,
-	}, nil
-}
-
-func opReviveTab(bs *CRDTBootstrap, tabType leapmuxv1.TabType, tabID string) *leapmuxv1.CrdtOp {
-	op := envelope(bs)
-	op.Body = &leapmuxv1.CrdtOp_ReviveTab{
-		ReviveTab: &leapmuxv1.ReviveTabOp{Tab: &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID}},
+	if publication.GetTab().GetTabId() != subagentID || publication.GetTab().GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT ||
+		publication.GetWorkspaceId() == "" || publication.GetTileId() == "" || publication.GetPosition() == "" ||
+		publication.GetParentTabId() != "" {
+		return nil, cli.Newf(cli.CodeInternal, "the Worker did not confirm the native transcript placement")
 	}
-	return op
-}
-
-func opSetTabWorkerID(bs *CRDTBootstrap, tabType leapmuxv1.TabType, tabID, workerID string) *leapmuxv1.CrdtOp {
-	op, inner := newSetTabRegisterOp(bs, tabType, tabID)
-	inner.Field = &leapmuxv1.SetTabRegisterOp_WorkerId{WorkerId: workerID}
-	return op
+	// The Worker returns the current placement when the transcript is already open.
+	return agentOpenTabResult{
+		ID: subagentID, WorkspaceID: publication.GetWorkspaceId(), WorkerID: workerID,
+		TileID: publication.GetTileId(), Position: publication.GetPosition(),
+	}, nil
 }
 
 // resolveSubagentTarget resolves an exact ID, "id:<id>" (exact ID or unique

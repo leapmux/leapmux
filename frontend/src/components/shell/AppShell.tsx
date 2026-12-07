@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import type { AppShellDialogStates, ChangeBranchState, DeleteBranchState, EmptyArchiveConfirmPayload, KeyPinConfirmState, NewTabTarget, NewWorkspacePayload, SectionConfirmPayload, WorkspaceConfirmPayload } from './AppShellDialogs'
+import type { AppShellDialogStates, ChangeBranchState, DeleteBranchState, EmptyArchiveConfirmPayload, ForkAgentState, KeyPinConfirmState, NewTabTarget, NewWorkspacePayload, OpenChildFileState, SectionConfirmPayload, WorkspaceConfirmPayload } from './AppShellDialogs'
 import type { SectionNamePayload } from './SectionNameDialog'
 import type { SectionActions } from './sectionUtils'
 import type { SidebarElementsOpts } from './SidebarElements'
@@ -7,6 +7,7 @@ import type { TabContext } from './tabContext'
 import type { ArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
+import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions, WorkspaceStartAt } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
@@ -16,7 +17,7 @@ import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import type { Tab } from '~/stores/tab.types'
+import type { FileOpenSource, Tab, TabItemOps } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
@@ -38,6 +39,8 @@ import { DeveloperToolsInvitation } from '~/components/desktop/DeveloperToolsInv
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
+import { buildAttentionQueue } from '~/components/workspace/attentionQueue'
+import { evictWorkspaceTreeCollapse } from '~/components/workspace/workspaceTabTreeCollapse'
 import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
@@ -56,10 +59,12 @@ import { useDesktopCapabilities } from '~/hooks/useLocalSolo'
 import { useShortcuts } from '~/hooks/useShortcuts'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
+import { isTabOnScreen } from '~/hooks/watchPlan'
 import { assertNever } from '~/lib/assertNever'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { KEY_ACTIVE_WORKSPACE, localStorageGet, onStorageAccountChange } from '~/lib/browserStorage'
 import { getCRDTBridge } from '~/lib/crdt'
+import { canNotifyOnTabCompletion, tabParentEligibility } from '~/lib/crdt/tabHierarchy'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
 import { hubOrigin } from '~/lib/hubSite'
@@ -80,7 +85,7 @@ import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
-import { createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
+import { childTabBackgroundTasks, createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
 import { hasGoalSurface, shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
 import { createControlStore } from '~/stores/control.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
@@ -90,9 +95,9 @@ import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
-import { agentTabToInfo, isSubagentTab, isTabReadyForGitStatus, rootAgentIdFor, tabKey } from '~/stores/tab.helpers'
-import { createTabMetadataStore, useMetadataSweep } from '~/stores/tabMetadata.store'
-import { hasLiveTabRecord } from '~/stores/tabOps'
+import { agentTabToInfo, isTabReadyForGitStatus, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
+import { createTabMetadataStore, useClearChildCompletionNotifications, useMetadataSweep } from '~/stores/tabMetadata.store'
+import { hasLiveTabRecord, setTabParent } from '~/stores/tabOps'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
 import { createTabTunnelStore } from '~/stores/tabTunnel.store'
@@ -100,6 +105,7 @@ import { createTabView } from '~/stores/tabView'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
+import { srOnly } from '~/styles/shared.css'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
 import { CustomTitlebar } from './CustomTitlebar'
@@ -325,6 +331,10 @@ export const AppShell: Component = () => {
   // shared `dialogs` record below once tabOps exists.
   const newAgentDialog = createDialogState<NewTabTarget>()
   const newTerminalDialog = createDialogState<NewTabTarget>()
+  const reparentDialog = createDialogState<Tab>()
+  const childTabDialog = createDialogState<Tab>()
+  const openChildFileDialog = createDialogState<OpenChildFileState>()
+  const forkDialog = createDialogState<ForkAgentState>()
   const newWorkspaceDialog = createDialogState<NewWorkspacePayload>()
   const confirmDeleteWsDialog = createDialogState<WorkspaceConfirmPayload>()
   const confirmArchiveWsDialog = createDialogState<WorkspaceConfirmPayload>()
@@ -352,13 +362,6 @@ export const AppShell: Component = () => {
     branchName: ref.branchName,
     isWorktree: ref.isWorktree,
     initialMode,
-  })
-  const openDeleteBranchDialog = (ref: BranchRef) => deleteBranchDialog.open({
-    workerId: ref.workerId,
-    gitToplevel: ref.gitToplevel,
-    branchName: ref.branchName,
-    isWorktree: ref.isWorktree,
-    tabs: ref.tabs,
   })
 
   // Every untrusted anchor the app renders, wherever it lands. `document.body`
@@ -492,6 +495,7 @@ export const AppShell: Component = () => {
 
   // Late-bound ref: set once useTabOperations is initialized (after useWorkspaceConnection).
   let isAgentClosing: (agentId: string) => boolean = () => false
+  const canNotifyOnCompletion = (agentId: string) => canNotifyOnTabCompletion(getCRDTBridge()?.confirmedState?.(), agentId)
   const handleAgentSettled = useAgentSettled({
     preferences: {
       turnEndSound: () => preferences.turnEndSound(),
@@ -502,21 +506,10 @@ export const AppShell: Component = () => {
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
     ownClientId,
     isAgentClosing: agentId => isAgentClosing(agentId),
-    // Three states, not two. A parent link says "child". Its ABSENCE says
-    // "root" only once the worker has answered for this tab: a tab restored
-    // from the CRDT carries no link until listAgents replies, and reading that
-    // as "root" is what would let a child spend the cooldown.
-    isSubagent: (agentId) => {
-      const tab = tabView.getAgentTab(agentId)
-      if (!tab)
-        return undefined
-      if (isSubagentTab(tab))
-        return true
-      return tabMetadata.get(agentId)?.hydrated === true
-        ? false
-        : undefined
-    },
+    isSubagent: agentId => !canNotifyOnCompletion(agentId),
   })
+
+  useClearChildCompletionNotifications(() => getCRDTBridge()?.confirmedState?.(), tabMetadata)
 
   // The turn-end refresh, restricted and coalesced: which turn end can show in
   // the tree this client shows, and how many refreshes a burst costs. See
@@ -549,6 +542,7 @@ export const AppShell: Component = () => {
     getActiveQuakeKeyId: () => activeQuakeKeyIdRef?.() ?? null,
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
     onAgentSettled: handleAgentSettled,
+    canNotifyOnCompletion,
     // Per TURN, not per settle: the working tree changed even when a subagent
     // keeps the agent busy afterwards. The gate decides which turn end can
     // show in the tree the user sees, and collapses a burst of them.
@@ -1023,6 +1017,10 @@ export const AppShell: Component = () => {
     setGoal: setGoalDialog,
     changeBranch: changeBranchDialog,
     deleteBranch: deleteBranchDialog,
+    reparentTab: reparentDialog,
+    newChildTab: childTabDialog,
+    openChildFile: openChildFileDialog,
+    forkAgent: forkDialog,
   }
   // Bind the closing-agent check now that tabOps is available.
   isAgentClosing = (agentId: string) =>
@@ -1258,6 +1256,7 @@ export const AppShell: Component = () => {
       selection,
     })
 
+  const [tabLocationStatus, setTabLocationStatus] = createSignal('')
   const { move: handleCrossWorkspaceMove } = useCrossWorkspaceMove({
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
     view: tabView,
@@ -1265,6 +1264,11 @@ export const AppShell: Component = () => {
     layoutStore,
     floatingWindowStore,
     focusTile,
+    announceDetachedLinks: (count) => {
+      setTabLocationStatus(count === 1
+        ? 'Moving the tab detached 1 parent link.'
+        : `Moving the tab detached ${count} parent links.`)
+    },
   })
 
   // Active agent to-dos for the right sidebar section. "Active" is
@@ -1289,11 +1293,20 @@ export const AppShell: Component = () => {
       return null
     return rootAgentIdFor((id: string) => tabView.getAgentTab(id), tab.id)
   })
-  const activeBackgroundTasks = createMemo(() =>
-    activeRootAgentId()
-      ? chatStore.backgroundTasks.get(activeRootAgentId()!)
-      : [],
-  )
+  const activeBackgroundTasks = createMemo(() => {
+    const active = activeTab()
+    const rootId = activeRootAgentId()
+    const native = rootId
+      ? chatStore.backgroundTasks.get(rootId)
+      : []
+    if (!active)
+      return native
+    const children = childTabBackgroundTasks(active.id, tabView.forWorkspace(active.workspaceId), id => agentActivityStore.publishedState(id))
+    return [
+      ...native,
+      ...children,
+    ]
+  })
   // Whether the worker could not answer for this root's registry. Keeps a
   // FAILURE distinguishable from an empty registry: the section is hidden when
   // empty, so without this a worker that cannot read the table takes the whole
@@ -1361,22 +1374,79 @@ export const AppShell: Component = () => {
       activeBackgroundTasksFailed(),
     ),
   )
+
+  const isTabVisible = (tab: Tab): boolean => {
+    const activeWsId = workspace.activeWorkspaceId()
+    if (!activeWsId || tab.workspaceId !== activeWsId)
+      return false
+    if (tab.tileId)
+      return isTabOnScreen(tab, activeWsId, tileId => selection.activeKeyForTile(tileId))
+    return selection.activeKeyForWorkspace(activeWsId) === tabKey(tab)
+  }
+
+  const attentionItems = createMemo(() => buildAttentionQueue({
+    workspaces: workspaceStore.state.workspaces,
+    isWorkspaceArchived,
+    getTabsForWorkspace: wsId => tabView.forWorkspace(wsId),
+    getControlRequests: agentId => controlStore.getRequests(agentId),
+    repoGitStore,
+    workerInfoFn: workerSection.workerInfoFn,
+    isTabVisible,
+  }))
+  const showNeedsAttention = createMemo(() => attentionItems().length > 0)
+
+  function handleSelectAttentionItem(item: AttentionItem) {
+    const live = tabView.get(item.key) ?? item.tab
+    revealTab(live)
+    if (live.type === TabType.AGENT) {
+      const requests = controlStore.getRequests(live.id)
+      const hasBlocking = requests.some(req => !req.nonBlocking)
+      const hasQuestion = requests.some(req => req.nonBlocking)
+      if (!hasBlocking && hasQuestion)
+        controlStore.setQuestionsOpen(live.id, true)
+    }
+  }
+
+  function handleDismissAttentionItem(item: AttentionItem) {
+    tabMetadata.patch(item.tab.id, { attentionEvent: null })
+  }
+
+  function handleClearDismissableAttention() {
+    batch(() => {
+      for (const item of attentionItems()) {
+        if (item.dismissable)
+          handleDismissAttentionItem(item)
+      }
+    })
+  }
   // Open a subagent tab from a Background tasks row. Built once here and shared
   // with the sidebar section + the ThinkingIndicator popover (via sidebarOpts).
-  const onOpenBackgroundTask = (item: { childAgentId?: string, parentAgentId?: string, title?: string }) => {
+  const onOpenBackgroundTask = (item: { childAgentId?: string, parentAgentId?: string, title?: string }, rootAgentId = activeRootAgentId()) => {
     if (!item.childAgentId)
       return
-    openSubagentTab(
+    void openSubagentTab(
       {
         view: tabView,
         layoutStore,
+        hasFloatingTile: tileId => floatingWindowStore.getWindowForTile(tileId) !== null,
         selection,
         metadata: tabMetadata,
         speculativeTabs: () => getCRDTBridge()?.speculativeState()?.tabs ?? {},
-        focusTileId: (tileId: string) => focusTile(tileId),
+        revealTab,
       },
-      item,
+      {
+        ...item,
+        ...(rootAgentId
+          ? { rootAgentId }
+          : {}),
+      },
     )
+  }
+
+  const onOpenChildTab = (tabId: string) => {
+    const child = tabView.getAgentTab(tabId)
+    if (child?.parentTabId !== undefined)
+      revealTab(child)
   }
 
   // Workspace selection switches in place — there is no per-workspace URL.
@@ -1537,39 +1607,40 @@ export const AppShell: Component = () => {
     run({ workerId: at.workerId, workingDir: at.workingDir })
   }
 
-  /** The branch flavour: a `BranchRef` is one checkout of one workspace. */
-  const atBranch = (ref: BranchRef, run: (target: NewTabTarget) => void) =>
-    atStartPoint({ workspaceId: ref.workspaceId, workerId: ref.workerId, workingDir: ref.gitToplevel }, run)
-
   /**
-   * The two tab-creation actions a workspace ROW offers, over the same seam as
-   * the branch ones above.
-   *
-   * Both open the DIALOG rather than starting a tab outright: a workspace spans
-   * N repositories on up to N workers, so an inline provider or shell list
-   * would have to fan out per repository on every menu open.
+   * Location-scoped tab-creation actions shared by workspace rows (dialog
+   * openers), checkout rows, and single-Worker folder rows (direct
+   * provider/shell launch plus dialog openers).
    */
   const workspaceStartActions: WorkspaceStartActions = {
     onNewAgentAt: at => atStartPoint(at, target => newAgentDialog.open(target)),
+    onNewAgentWithProviderAt: (at, provider) => atStartPoint(at, target => void agentOps.handleOpenAgent(provider, target)),
     onNewTerminalAt: at => atStartPoint(at, target => newTerminalDialog.open(target)),
+    onNewTerminalWithShellAt: (at, shell) => atStartPoint(at, target => void termOps.handleOpenTerminalWithShell(shell, target)),
   }
 
   /**
-   * Every branch context menu's actions, for both surfaces that render one:
-   * the sidebar's per-branch row and the composer's branch chip. Defined once,
-   * so an item added to the menu reaches both or neither.
+   * Branch mutations for both surfaces that render a branch menu: the
+   * sidebar's per-branch row and the composer's branch chip. Tab-creation
+   * items on those menus come from `workspaceStartActions` above.
    */
   const branchActions: BranchRefActions = {
     onChangeBranch: openChangeBranchDialog,
-    onDeleteBranch: openDeleteBranchDialog,
-    onNewAgent: (ref, provider) => atBranch(ref, target => void agentOps.handleOpenAgent(provider, target)),
-    onNewAgentAdvanced: ref => atBranch(ref, target => newAgentDialog.open(target)),
-    onNewTerminalWithShell: (ref, shell) => atBranch(ref, target => void termOps.handleOpenTerminalWithShell(shell, target)),
-    onNewTerminalAdvanced: ref => atBranch(ref, target => newTerminalDialog.open(target)),
+    onDeleteBranch: (ref) => {
+      const worktreeTabReview = tabOps.captureWorktreeTabReview(ref.tabs, undefined, !ref.isWorktree)
+      deleteBranchDialog.open({
+        workerId: ref.workerId,
+        gitToplevel: ref.gitToplevel,
+        isWorktree: ref.isWorktree,
+        tabs: ref.tabs,
+        ...(worktreeTabReview !== undefined && { worktreeTabReview }),
+      })
+    },
   }
 
   // Handle workspace deletion
   const handleDeleteWorkspace = (deletedId: string, nextWorkspaceId: string | null) => {
+    evictWorkspaceTreeCollapse(deletedId)
     // No selection cleanup here. `useSelectionSweep` reclaims the deleted
     // workspace's pointers off the projection, which covers the delete this
     // client issued AND one issued on another device -- the latter arrives as a
@@ -1643,12 +1714,29 @@ export const AppShell: Component = () => {
     getWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
   })
 
+  const chooseFileParent = (path: string, at: { workerId: string, workingDir: string }, openSource?: FileOpenSource) => {
+    const workspaceId = workspace.activeWorkspaceId()
+    if (!workspaceId || !isWorkspaceMutatableById(workspaceId))
+      return
+    openChildFileDialog.open({
+      path,
+      openSource,
+      workspaceId,
+      workerId: at.workerId,
+      workingDir: at.workingDir,
+      focusedTabId: activeTab()?.id,
+    })
+  }
+
   const localLinkActivator = createLocalLinkActivator({
     statFile: (workerId, req) => workerFile.statFile(workerId, req),
-    openFile: (path, at, target) => {
+    openFile: (path, at, target, placement) => {
       if (isMobileLayout())
         mobileOverlayState.closeAll()
-      tabOps.handleFileOpen(path, undefined, at, target)
+      if (placement === 'child')
+        chooseFileParent(path, at)
+      else
+        void tabOps.handleFileOpen(path, undefined, at, target)
     },
     revealDirectory: ({ path, canonicalPath }) => {
       const filesSection = sectionStore.state.sections.find(s => s.sectionType === SectionType.FILES)
@@ -1723,6 +1811,32 @@ export const AppShell: Component = () => {
       : prev))
   }
 
+  const [sidebarFocusRequest, setSidebarFocusRequest] = createSignal<TabItemOps['sidebarFocusRequest']>()
+  const moveTabInSidebar = async (tab: Tab, parentId: string) => {
+    if (!isWorkspaceMutatableById(tab.workspaceId))
+      return false
+    if (!await setTabParent(tab, parentId))
+      return false
+    const parent = parentId
+      ? tabView.forWorkspace(tab.workspaceId).find(tab => tab.id === parentId)
+      : undefined
+    selection.setActiveById(tab.type, tab.id)
+    setSidebarFocusRequest({
+      workspaceId: tab.workspaceId,
+      tabKey: tabKey(tab),
+    })
+    setTabLocationStatus(parent
+      ? `${tabDisplayLabel(tab)} moved under ${tabDisplayLabel(parent)}.`
+      : `${tabDisplayLabel(tab)} moved to the top level.`)
+    return true
+  }
+  const tabHierarchyActions = {
+    onChooseParent: tab => reparentDialog.open(tab),
+    onDetach: tab => void moveTabInSidebar(tab, ''),
+    onOpenChild: tab => childTabDialog.open(tab),
+    onFork: tab => forkDialog.open({ tab, focusedTabId: activeTab()?.id }),
+  } satisfies TabItemOps
+
   const tileRenderer = createTileRenderer({
     agentComposerActionStates,
     mruEditorDeps,
@@ -1751,10 +1865,11 @@ export const AppShell: Component = () => {
     tab: {
       handleTabSelect: tabOps.handleTabSelect,
       handleTabClose: tabOps.handleTabClose,
-      probeBusy: busyProbe.probeMany,
+      closeTabTree: tabOps.closeTabTree,
       setIsTabEditing: tabOps.setIsTabEditing,
       isTabEditing: tabOps.isTabEditing,
       closingTabKeys: tabOps.closingTabKeys,
+      hierarchyActions: tabHierarchyActions,
     },
     newTab: {
       newAgentLoadingProvider,
@@ -1783,6 +1898,7 @@ export const AppShell: Component = () => {
     onActivateLocalLink: handleActivateLocalLink,
     branch: {
       actions: branchActions,
+      startActions: workspaceStartActions,
       isWorkerKnownOnline: workerId => isWorkerKnownOnline(workerSection.workers(), workerId),
     },
   })
@@ -1807,6 +1923,23 @@ export const AppShell: Component = () => {
   })
   activeQuakeKeyIdRef = activeQuakeKeyId
 
+  function handleNextAttentionTab() {
+    const items = attentionItems()
+    if (items.length === 0)
+      return
+    const focused = tileRenderer.resolveFocusedTab()
+    const focusedKey = focused
+      ? tabKey(focused)
+      : null
+    const currentIdx = focusedKey
+      ? items.findIndex(item => item.key === focusedKey)
+      : -1
+    const next = currentIdx >= 0
+      ? items[(currentIdx + 1) % items.length]!
+      : items[0]!
+    handleSelectAttentionItem(next)
+  }
+
   useShortcuts({
     view: tabView,
     selection,
@@ -1829,6 +1962,7 @@ export const AppShell: Component = () => {
       }
     },
     toggleRightSidebar: () => toggleRightSidebarRef()?.(),
+    onNextAttentionTab: handleNextAttentionTab,
     activeTabType,
     resolveFocusedTab: tileRenderer.resolveFocusedTab,
     isActiveWorkspaceArchived,
@@ -1881,6 +2015,7 @@ export const AppShell: Component = () => {
     get fileTreePath() { return fileTreePath() },
     onFileSelect: setFileTreePath,
     onFileOpen: tabOps.handleFileOpen,
+    onFileOpenAsChild: (path, openSource) => chooseFileParent(path, getCurrentTabContext(), openSource),
     get isActiveWorkspaceArchived() { return isActiveWorkspaceArchived() },
     get showGoalsAndTodos() { return showGoalsAndTodos() },
     get activeTodos() { return activeTodos() },
@@ -1889,6 +2024,12 @@ export const AppShell: Component = () => {
     get activeBackgroundTasksFailed() { return activeBackgroundTasksFailed() },
     get activeGoal() { return activeGoalSurface() },
     onOpenBackgroundTask: item => onOpenBackgroundTask(item),
+    onOpenChildTab,
+    get showNeedsAttention() { return showNeedsAttention() },
+    get attentionItems() { return attentionItems() },
+    onSelectAttentionItem: handleSelectAttentionItem,
+    onDismissAttentionItem: handleDismissAttentionItem,
+    onClearDismissableAttention: handleClearDismissableAttention,
     termOps,
     gitStatusStore: repoGitStore,
     get turnEndTrigger() { return turnEndTrigger() },
@@ -1924,6 +2065,8 @@ export const AppShell: Component = () => {
     },
     tabItemOps: {
       onClose: tabOps.handleTabClose,
+      ...tabHierarchyActions,
+      get sidebarFocusRequest() { return sidebarFocusRequest() },
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),
       get closingKeys() { return tabOps.closingTabKeys() },
     },
@@ -2096,9 +2239,26 @@ export const AppShell: Component = () => {
             onIntraTileReorder={tileDrag.handleIntraTileReorder}
             onCrossTileMove={tileDrag.handleCrossTileMove}
             onCrossWorkspaceMove={handleCrossWorkspaceMove}
+            createReparentEligibility={(workspaceId, key) => {
+              const tab = tabView.get(key)
+              const state = crdtState()
+              if (!tab || !state || !isWorkspaceMutatableById(workspaceId) || tab.workspaceId !== workspaceId)
+                return undefined
+              const check = tabParentEligibility(state, tab.id)
+              return (parentId: string) => (parentId === ''
+                ? Boolean(tab.parentTabId)
+                : check(parentId))
+            }}
+            onReparent={(workspaceId, key, parentId) => {
+              const tab = tabView.get(key)
+              if (tab?.workspaceId === workspaceId)
+                void moveTabInSidebar(tab, parentId)
+            }}
             lookupTileIdForTab={tileDrag.lookupTileIdForTab}
+            lookupWorkspaceIdForTab={key => tabView.get(key)?.workspaceId}
             renderDragOverlay={tileDrag.renderDragOverlay}
           >
+            <div role="status" class={srOnly}>{tabLocationStatus()}</div>
             <ContextSelectionComposer.Provider value={tileRenderer.resolveSelectionDestination}>
               <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
                 <DesktopShellLayer />
@@ -2166,11 +2326,12 @@ export const AppShell: Component = () => {
                     </button>
                   </Dialog>
                 </Show>
-                <tileRenderer.CloseDialogs />
                 <tileRenderer.RecoveryDialog />
                 <tileRenderer.StartupPromptDialog />
 
                 <AppShellDialogs
+                  parentTabs={workspaceId => tabView.forWorkspace(workspaceId)}
+                  focusedTabId={() => activeTab()?.id}
                   creation={creation}
                   dialogs={dialogs}
                   // The dialog states a refusal in its own slot, in the provider's words, so this
@@ -2191,6 +2352,9 @@ export const AppShell: Component = () => {
                   sectionStore={sectionStore}
                   loadWorkspaces={loadWorkspaces}
                   repoGitStore={repoGitStore}
+                  tabView={tabView}
+                  onMoveTabParent={moveTabInSidebar}
+                  agentActivityState={agentId => agentActivityStore.publishedStateIfKnown(agentId)}
                 />
 
                 <workerSection.Dialogs />

@@ -27,7 +27,7 @@ func savedPayloadCancellation(t *testing.T, svc *Service, directory string) db.T
 	publication, err := proto.Marshal(&leapmuxv1.TabPublication{Creation: creationIntent(id), TabType: leapmuxv1.TabType_TAB_TYPE_FILE})
 	require.NoError(t, err)
 	require.NoError(t, svc.Queries.InsertTabCreation(t.Context(), db.InsertTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: id, TabType: int64(leapmuxv1.TabType_TAB_TYPE_FILE), RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: publication, RuntimePayload: []byte{}, PublicationResult: []byte{}, State: creationPending}))
-	changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: id, State_2: creationPending})
+	changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE), Valid: true}, CancelMode: sql.NullInt64{Int64: int64(cancelUnpublished), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: id, State_2: creationPending})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), changed)
 	row, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: id})
@@ -155,7 +155,7 @@ func TestCreationCancellation_UsesConfiguredPayloadEvents(t *testing.T) {
 			} else {
 				svc.TabPayloads.events = nil
 			}
-			svc.applyTabCloseEffects(t.Context(), newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_FILE, "payload", "user-1"), tabCloseRetirement{PayloadRevoked: true})
+			require.NoError(t, svc.applyTabCloseEffects(t.Context(), newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_FILE, "payload", "user-1"), tabCloseRetirement{PayloadRevoked: true}))
 			assert.Len(t, otherEvents, 0, "the Service bus must not replace the payload store's dependency")
 			if configured {
 				require.Len(t, configuredEvents, 1)
@@ -188,7 +188,7 @@ func TestCreationCancellation_RepeatsTeardownFromPreparedCheckpoint(t *testing.T
 	svc, _, _ := setupTestService(t)
 	directory := t.TempDir()
 	_ = savedAgentCreation(t, svc, creationStartupIntent{Plan: gitModePlan{Mode: gitModeUseCurrent, WorkingDir: directory, PlannedWorkingDir: directory}})
-	changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: "saved", State_2: creationPublished})
+	changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, CancelMode: sql.NullInt64{Int64: int64(cancelRetired), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: "saved", State_2: creationPublished})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), changed)
 	stops := 0
@@ -219,7 +219,7 @@ func TestCreationCancellation_OrdinaryCloseKeepsSuccessfulRemovalAfterTrackingFa
 	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: &leapmuxv1.TabPayload{WorkingDir: worktree.WorkingDir, Kind: &leapmuxv1.TabPayload_File{File: &leapmuxv1.FileTabPayload{FilePath: filepath.Join(worktree.WorkingDir, "file.txt")}}}}))
 	_, err := svc.DB.ExecContext(t.Context(), `CREATE TRIGGER fail_tracking_cleanup BEFORE UPDATE OF deleted_at ON worktrees BEGIN SELECT RAISE(ABORT, 'tracking cleanup failed'); END`)
 	require.NoError(t, err)
-	result := svc.closePayloadTabCommon("user-1", tabID, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+	result := svc.closePayloadTabCommon("user-1", tabID, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE)
 	_, err = os.Stat(worktree.WorkingDir)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.GetWorktreeRemoval())
@@ -264,7 +264,7 @@ func TestCreationCancellation_ReleasesMarkerAfterRefusedRemoval(t *testing.T) {
 				_, err = svc.runCreationCancellation(t.Context(), row)
 				require.NoError(t, err)
 			} else {
-				result := svc.closePayloadTabCommon(row.UserID, row.TabID, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+				result := svc.closePayloadTabCommon(row.UserID, row.TabID, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE)
 				assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, result.GetWorktreeRemoval())
 			}
 			files, err := filepath.Glob(filepath.Join(info.GitDir, "leapmux-removal-*"))
@@ -326,15 +326,21 @@ func TestCreationCancellation_NeverRepairsASavedMarker(t *testing.T) {
 	assert.DirExists(t, worktree.WorkingDir)
 }
 
-func TestCreationCancellation_CommittedPayloadCloseUsesTheStoredKind(t *testing.T) {
+func TestCreationCancellation_CommittedPayloadCloseRequiresTheStoredKind(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	row := savedPayloadCancellation(t, svc, t.TempDir())
-	_, err := svc.DB.ExecContext(t.Context(), `UPDATE tab_creations SET state = ?, cancel_action = NULL WHERE tab_id = ?`, creationCommitted, row.TabID)
+	_, err := svc.DB.ExecContext(t.Context(), `UPDATE tab_creations SET state = ?, cancel_action = NULL, cancel_mode = NULL WHERE tab_id = ?`, creationCommitted, row.TabID)
 	require.NoError(t, err)
 	w := newTestWriter()
 	caller := channel.NewCaller(userid.MustNew(row.UserID), mustScopes("worker:read file:read"))
 	svc.handleCloseTab(t.Context(), caller, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: row.TabID, TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE}}, w)
+	require.Len(t, w.rejections(), 1)
+	_, err = svc.TabPayloads.Get(t.Context(), row.UserID, row.TabID)
+	require.NoError(t, err)
+	w = newTestWriter()
+	svc.handleCloseTab(t.Context(), caller, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: row.TabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE}}, w)
+
 	assert.Empty(t, w.rejections())
 	require.Len(t, w.responsesSnapshot(), 1)
 	_, err = svc.TabPayloads.Get(t.Context(), row.UserID, row.TabID)

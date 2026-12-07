@@ -286,8 +286,17 @@ func Wire(p Params) *Wiring {
 		PublishTab: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 			return p.Client.PublishTab(ctx, p.AuthToken, request)
 		},
-		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication) error {
-			return p.Client.CancelTabPublication(ctx, p.AuthToken, request)
+		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+			return p.Client.CancelTabPublication(ctx, p.AuthToken, request, mode)
+		},
+		CheckTabRetirement: func(ctx context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+			return p.Client.CheckTabRetirement(ctx, p.AuthToken, tabs)
+		},
+		PlaceNativeAgentTab: func(ctx context.Context, request *leapmuxv1.PlaceNativeAgentTabRequest) (*leapmuxv1.PublishedTab, error) {
+			return p.Client.PlaceNativeAgentTab(ctx, p.AuthToken, request)
+		},
+		RetireNativeAgentTabs: func(ctx context.Context, root *leapmuxv1.TabIdent) error {
+			return p.Client.RetireNativeAgentTabs(ctx, p.AuthToken, root)
 		},
 		Channels:            channelMgr,
 		Send:                p.Client.Send,
@@ -446,7 +455,9 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 
 	var hubStreams controlipc.HubStreamer
 	var hubBridge controlipc.HubBridge
+	var delegationLifecycle controlipc.DelegationLifecycle
 	if delegation != nil {
+		delegationLifecycle = delegation
 		hubStreams = controlipc.NewHubEventStreamer(p.Client.Endpoint(), delegation)
 		// HubBridge mirrors HubStreamer for unary hub-bound RPCs
 		// (workspace/tab/tile/layout). Wired with the same delegation
@@ -465,7 +476,7 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		Streams:       svc,
 		LocalTunnels:  svc,
 		TabTunnels:    svc.TabTunnels,
-		Delegation:    delegation,
+		Delegation:    delegationLifecycle,
 		OwnerUsername: svc.OwnerUsername,
 		HubURL:        p.Client.Endpoint().URL(),
 		// The tab sockets close only after the service stopped, so a tunnel
@@ -536,7 +547,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	// Read one cancellable database snapshot. A failed read sends no completed
 	// inventory, because omission from a completed report permits deletion.
 	p.Client.TabSyncProvider = func(ctx context.Context) (*leapmuxv1.WorkerTabInventory, error) {
-		if err := svc.ResolvePendingTabCreations(ctx); err != nil {
+		if err := svc.PrepareTabInventory(ctx); err != nil {
 			return nil, err
 		}
 		tx, err := p.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -544,19 +555,17 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 			return nil, err
 		}
 		defer func() { _ = tx.Rollback() }()
-		inventory, err := BuildTabSync(ctx, queries.WithTx(tx), svc.RegisteredBy())
+		inventory, err := BuildTabSync(ctx, queries.WithTx(tx), svc.RegisteredBy(), svc.WorkerID)
 		if err != nil {
 			return nil, err
 		}
 		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
+		svc.TriggerTabCreationRecovery()
 		return inventory, nil
 	}
 
-	// Respawn the agent processes the previous worker process left behind. It
-	// runs once, in the background, and only after the reconciler reports a
-	// CONVERGED pass -- see the OnConverged hook below for the reason.
 	resumer := svc.AgentResumer()
 
 	// Periodic reconciler: applies authoritative archive state and drops local
@@ -570,24 +579,15 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		service.OrphanReconcilerOptions{
 			// Clean dead tab links. Preserve every Git directory and branch.
 			CleanupWorktreeLinks:   svc.CleanupOrphanWorktreeLinks,
+			DrainTabTeardowns:      svc.DrainPendingTabTeardowns,
 			BeginTabReconciliation: svc.BeginTabReconciliation,
 			ListOpenQuakeTerminals: svc.QuakeTerminals.ListOpen,
 
 			ResumeAgents: func(agentIDs []string) { resumer.Schedule(p.Ctx, agentIDs) },
-			// The resume sweep's start signal, and the reason it is this and not
-			// "the worker finished wiring". A converged pass is the first moment
-			// two things are BOTH true: the Hub delivered this worker's owner (no
-			// owner, no control socket for a resumed agent -- see
-			// remintAgentControlIPC), and no tab the CRDT deleted while the worker
-			// was down still waits to be reaped. Resuming earlier spawns CLIs for
-			// tabs that are about to be closed.
-			//
-			// Start is idempotent, so the hourly converged passes that follow cost
-			// one atomic read each. It also refuses without latching while the
-			// owner is missing, which is what makes a later pass the retry -- and
-			// the OnWorkerIdentity nudge below is what makes that later pass
-			// arrive in seconds rather than at the next hourly tick.
-			OnConverged: func() { svc.TriggerTabCreationRecovery(); resumer.Start(p.Ctx) },
+			// The resumer proves current hosting separately for every process
+			// and recovered queue. An unrelated pending teardown cannot delay it.
+			OnArchiveObserved: func() { resumer.Start(p.Ctx) },
+			OnConverged:       svc.TriggerTabCreationRecovery,
 		},
 	)
 	go reconciler.Run(p.Ctx)
@@ -638,13 +638,9 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	// Nudge the reconciler the moment the Hub identifies this worker's owner,
 	// and only then (see nudgeOnNewOwner).
 	//
-	// Without it the sweep's own precondition can outlive its retry. A converged
-	// pass is reachable before the owner arrives (the hub branch needs only the auth
-	// token, which Connect sets before it dials the stream that carries
-	// WorkerIdentity), and a converged pass DISARMS the retry backoff. So the
-	// sweep refuses for a zero owner, the reconciler stops retrying, and the next
-	// pass is the hourly tick -- an hour with every agent cold on a worker that
-	// is otherwise healthy.
+	// A pass can read the Hub before the Worker receives its owner. The
+	// resumer cannot admit those agents yet, so receiving the owner triggers
+	// another pass even when the previous pass completed.
 	applyIdentity := nudgeOnNewOwner(svc, reconciler.Trigger)
 	p.Client.OnWorkerIdentity = func(identity *leapmuxv1.WorkerIdentity) bool {
 		hasOwner := applyIdentity(identity)
@@ -721,14 +717,31 @@ func nudgeOnNewOwner(svc *service.Service, nudge func()) func(*leapmuxv1.WorkerI
 // The Hub can delete unchanged admission-time candidates omitted from a completed
 // report, so a missing tab type or a partial read could delete a user's tabs.
 // The client sends nothing after failure and retries on a later connection.
-func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID) (*leapmuxv1.WorkerTabInventory, error) {
+func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID, workerID string) (*leapmuxv1.WorkerTabInventory, error) {
 	// The report carries no user axis on the wire, so the hub attributes ALL of it
 	// to the connecting worker's registrant. Refusing an unminted owner is what
 	// keeps that attribution honest: without one we cannot tell whose file tabs
 	// these are, and reporting them anyway is how a foreign row would suppress a
 	// tombstone the real owner's tab was due.
-	if owner.IsZero() {
+	validatedOwner, ownerOK := userid.OwnerFilter(owner)
+	if !ownerOK {
 		return nil, errors.New("tab sync: no registered owner yet")
+	}
+
+	exclusions, err := queries.ListTabInventoryExclusions(ctx, db.ListTabInventoryExclusionsParams{
+		UserID: validatedOwner, WorkerID: workerID,
+		CancelRequestedState: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_CANCEL_REQUESTED),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list fenced tab creations: %w", err)
+	}
+	excluded := make(map[leapmuxv1.TabType]map[string]struct{})
+	for _, row := range exclusions {
+		kind := leapmuxv1.TabType(row.TabType)
+		if excluded[kind] == nil {
+			excluded[kind] = make(map[string]struct{})
+		}
+		excluded[kind][row.TabID] = struct{}{}
 	}
 
 	// ONE read of worker_tab_payloads, bucketed by kind, for every
@@ -761,9 +774,13 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID)
 		var err error
 		switch tabType {
 		case leapmuxv1.TabType_TAB_TYPE_AGENT:
-			// Active and closed alike: a closed row the hub no longer lists is what
-			// the reconciler converges, so omitting it would hide the divergence.
-			ids, err = queries.ListAllAgentIDs(ctx)
+			var agents []db.ListHostedAgentIDsForTabSyncRow
+			agents, err = queries.ListHostedAgentIDsForTabSync(ctx)
+			for _, row := range agents {
+				if _, fenced := excluded[tabType][row.RootID]; !fenced {
+					ids = append(ids, row.AgentID)
+				}
+			}
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			ids, err = queries.ListAllTerminalIDs(ctx)
 		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
@@ -788,6 +805,9 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID)
 			return nil, fmt.Errorf("list %s ids: %w", tabType, err)
 		}
 		for _, id := range ids {
+			if _, fenced := excluded[tabType][id]; fenced {
+				continue
+			}
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}

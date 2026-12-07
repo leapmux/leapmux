@@ -46,6 +46,8 @@ export function storeCrdtOutbox(batches: Iterable<OpBatch>): StorageWrite {
  * atomic batch; trimming it would violate server completeness rules.
  */
 export function outboxBatchIsStale(batch: OpBatch, state: UserCrdtState, currentEpoch: bigint): boolean {
+  if (batch.tabClosePlans.length || batch.structuralTabClosePlans.length)
+    return false
   const previousEpoch = currentEpoch - 1n
   if (batch.epoch <= 0n || (batch.epoch !== currentEpoch && batch.epoch !== previousEpoch))
     return true
@@ -105,6 +107,10 @@ function opIsStale(op: CrdtOp, state: UserCrdtState): boolean {
           return registerIsNewer(tab.fileViewMode?.hlc, clientHlc)
         case 'fileDiffBase':
           return registerIsNewer(tab.fileDiffBase?.hlc, clientHlc)
+        case 'parentTabId':
+          return registerIsNewer(tab.parentTabId?.hlc, clientHlc)
+        case 'nativeRootAgentId':
+          return registerIsNewer(tab.nativeRootAgentId?.hlc, clientHlc)
         default:
           return true
       }

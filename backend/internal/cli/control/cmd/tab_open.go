@@ -39,9 +39,12 @@ func addPlacementFlags(fs *pflag.FlagSet) {
 	fs.String("tile", "", "tile of the new tab (default: the tile of this tab)")
 	addWorkerFlag(fs)
 	addPositionFlags(fs, "put the new tab")
+	fs.Bool("child", false, "open under the tab that ran the command")
+	fs.String("parent", "", "open under this tab")
+	fs.Bool("top-level", false, "open without a parent tab")
 	fs.Bool("focus", false, "reveal and focus the new tab in open LeapMux windows")
 	fs.Bool("no-focus", false, "keep the new tab in the background without focusing it")
-	for _, name := range []string{"workspace", "tile", workerFlag, "first", "last", "before", "after", "focus", "no-focus"} {
+	for _, name := range []string{"workspace", "tile", workerFlag, "first", "last", "before", "after", "child", "parent", "top-level", "focus", "no-focus"} {
 		cli.SetFlagGroup(fs, name, "Placement")
 	}
 }
@@ -56,6 +59,11 @@ func validateFocusFlags(inv *cli.Invocation) error {
 // validatePositionFlags checks mutual exclusion among --first, --last,
 // --before, and --after before any network session is opened.
 func validatePositionFlags(inv *cli.Invocation) error {
+	if inv.Command.Flag("top-level") != nil {
+		if err := validateParentFlags(inv); err != nil {
+			return err
+		}
+	}
 	_, err := parsePositionSpec(
 		boolFlag(inv, "first"),
 		boolFlag(inv, "last"),
@@ -129,9 +137,10 @@ type placement struct {
 	WorkspaceID string
 	// TileID is empty when the tab lands on the first tile of the
 	// workspace.
-	TileID   string
-	WorkerID string
-	Position positionSpec
+	TileID      string
+	WorkerID    string
+	Position    positionSpec
+	ParentTabID string
 }
 
 // placementDefaults supplies fallback placement fields when explicit flags and
@@ -223,6 +232,10 @@ func (s *session) placementWithDefaults(defaults placementDefaults) (placement, 
 	if err != nil {
 		return placement{}, err
 	}
+	parent, err := s.launchParent()
+	if err != nil {
+		return placement{}, err
+	}
 	in := exp.Inputs
 	if !in.ExplicitWorkerID {
 		ambientAllowed := s.inv != nil && commandUsesAmbientWorker(s.inv.Command)
@@ -258,6 +271,8 @@ func (s *session) placementWithDefaults(defaults placementDefaults) (placement, 
 		} else if defaults.WorkspaceID != "" || defaults.TileID != "" {
 			in.WorkspaceID = defaults.WorkspaceID
 			in.TileID = defaults.TileID
+		} else if parent != nil {
+			in.WorkspaceID, in.TileID = parent.WorkspaceID, parent.TileID
 		} else {
 			defWS, err := s.defaultWorkspaceID()
 			if err != nil {
@@ -277,10 +292,15 @@ func (s *session) placementWithDefaults(defaults placementDefaults) (placement, 
 		in.TileID = defaults.TileID
 		got, err = resolve.Resolve(s.ctx, s.deps(), resolve.Need{WorkspaceID: true, Want: resolve.Wants{TileID: true, WorkerID: true}}, in)
 	}
+	if err != nil && parent != nil && in.TabID != "" {
+		in.TabID = ""
+		in.WorkspaceID, in.TileID = parent.WorkspaceID, parent.TileID
+		got, err = resolve.Resolve(s.ctx, s.deps(), resolve.Need{WorkspaceID: true, Want: resolve.Wants{TileID: true, WorkerID: true}}, in)
+	}
 	if err != nil {
 		return placement{}, err
 	}
-	return placement{WorkspaceID: got.WorkspaceID, TileID: got.TileID, WorkerID: got.WorkerID, Position: exp.Position}, nil
+	return s.chooseParentPlacement(placement{WorkspaceID: got.WorkspaceID, TileID: got.TileID, WorkerID: got.WorkerID, Position: exp.Position}, exp, parent)
 }
 
 // requireWorker refuses a placement without a Worker, for a tab that runs
@@ -362,6 +382,7 @@ type openedTab struct {
 	Position    string `json:"position"`
 	Path        string `json:"path,omitempty"`
 	RequestID   string `json:"request_id,omitempty"`
+	ParentTabID string `json:"parent_tab_id"`
 }
 
 // RenderText prints a concise one-line creation summary with short IDs.
@@ -474,6 +495,18 @@ type agentLaunchFlags struct {
 	focus                     bool
 }
 
+func validateWaitDependentFlags(inv *cli.Invocation, wait bool) error {
+	if wait {
+		return nil
+	}
+	for _, name := range []string{"all", "timeout", outputSchemaFlag, schemaRetriesFlag} {
+		if inv.Changed(name) {
+			return cli.Usagef("--%s needs --wait", name)
+		}
+	}
+	return nil
+}
+
 // parseAgentLaunchFlags validates launch flags before opening a connection.
 func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 	if err := validateFocusFlags(inv); err != nil {
@@ -483,12 +516,8 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		return nil, err
 	}
 	wait := boolFlag(inv, "wait")
-	if !wait {
-		for _, name := range []string{"all", "timeout", outputSchemaFlag, schemaRetriesFlag} {
-			if inv.Changed(name) {
-				return nil, cli.Usagef("--%s needs --wait", name)
-			}
-		}
+	if err := validateWaitDependentFlags(inv, wait); err != nil {
+		return nil, err
 	}
 	timeout, err := waitTimeoutFlag(inv)
 	if err != nil {
@@ -621,8 +650,8 @@ func revealTabBestEffort(ctx context.Context, w workerCall, focus bool, tabID st
 }
 
 type agentLaunchMeta struct {
-	verb          string
-	buildRetryCmd func(*cli.Invocation, string) string
+	verb    string
+	receipt agentLaunchReceipt
 }
 
 // finishAgentLaunch completes `agent open` or `agent fork` after the agent tab
@@ -640,6 +669,7 @@ func finishAgentLaunch(
 		ID:          result.Agent.GetId(),
 		Type:        resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_AGENT),
 		Title:       result.Agent.GetTitle(),
+		ParentTabID: p.ParentTabID,
 		WorkspaceID: p.WorkspaceID,
 		WorkerID:    p.WorkerID,
 		TileID:      result.TileID,
@@ -666,13 +696,13 @@ func finishAgentLaunch(
 			schema:    flags.schemaSpec,
 		})
 		if wErr != nil {
-			return nil, wrapRetryReceipt(wErr, msgStage, retryReceipt{
+			return nil, meta.receipt.finishError(wrapRetryReceipt(wErr, msgStage, retryReceipt{
 				RequestID:      flags.requestID,
 				Explicit:       flags.explicitRequestID,
 				CreatedAgentID: agentTarget.ID,
-				QueryCommand:   buildAgentRequestStatusCmd(agentTarget.ID, flags.requestID),
-				RetryCommand:   meta.buildRetryCmd(inv, flags.requestID),
-			})
+				QueryCommand:   meta.receipt.routeCommand(buildAgentRequestStatusCmd(agentTarget.ID, flags.requestID)),
+				RetryCommand:   meta.receipt.retryCommand,
+			}), true)
 		}
 		replyRes.RequestID = flags.requestID
 		if inv != nil && inv.Printer != nil && inv.Printer.Format == cli.FormatText {
@@ -683,9 +713,9 @@ func finishAgentLaunch(
 			_ = inv.Printer.Notice("%s agent %s", verb, cli.ShortID(result.Agent.GetId()))
 		}
 		if outcome == replyWaitSettled {
-			return agentLaunchReplyResult{agentReplyResult: replyRes}, nil
+			return agentLaunchReplyResult{agentReplyResult: replyRes, ParentTabID: tab.ParentTabID}, nil
 		}
-		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, outcome, flags.timeout)
+		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, tab.ParentTabID, outcome, flags.timeout, meta.receipt)
 	}
 	if flags.wait {
 		return waitNewAgentSettled(inv, s, agentTarget, flags.timeout, tab)
@@ -709,19 +739,33 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 
+	result, receipt, err := launchAgent(inv, s, callSession, p, dir, flags)
+	if err != nil {
+		return nil, err
+	}
+	return finishAgentLaunch(inv, s, p, result, flags, agentLaunchMeta{verb: "opened", receipt: receipt})
+}
+
+// launchAgent asks the Worker of session s to open an agent with the inputs of
+// `agent open`, and queues a first message that does not wait for its reply.
+// call limits the calls of the launch. It returns the agent that the Worker
+// confirmed and the receipt of the launch. A failed launch returns its error
+// with that receipt.
+func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string, flags *agentLaunchFlags) (*openAgentResult, agentLaunchReceipt, error) {
 	provider := defaultProviderInput(inv)
 	var (
 		result *openAgentResult
 		opened bool
 	)
 	stage := retryStageBeforeSend
-	err = withWorkerChannel(callSession.ctx, s.c, p.WorkerID, func(w workerCall) error {
-		resolvedProvider, err := resolveProvider(callSession.ctx, provider, w.Call)
+	receipt := newAgentLaunchReceipt(s)
+	err := withWorkerChannel(call.ctx, s.c, p.WorkerID, func(w workerCall) error {
+		resolvedProvider, err := resolveProvider(call.ctx, provider, w.Call)
 		if err != nil {
 			return err
 		}
-		stage = retryStageDuringSend
-		result, err = openAgentAndAddTab(callSession.ctx, s.c, w, openAgentArgs{
+		result, err = openAgentAndAddTab(call.ctx, s.c, w, openAgentArgs{
+			ParentTabID:               p.ParentTabID,
 			WorkspaceID:               p.WorkspaceID,
 			WorkerID:                  p.WorkerID,
 			TileID:                    p.TileID,
@@ -736,36 +780,31 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 			GitSetup:                  flags.setup,
 			Position:                  p.Position,
 			RequestID:                 flags.requestID,
+			BeforeSend: func(request *leapmuxv1.OpenAgentRequest) error {
+				if err := receipt.freeze(inv, request, p, flags, ""); err != nil {
+					return err
+				}
+				stage = retryStageDuringSend
+				return nil
+			},
 		})
 		if err != nil {
 			return err
 		}
 		opened = true
-		revealTabBestEffort(callSession.ctx, w, flags.focus, result.Agent.GetId())
+		revealTabBestEffort(call.ctx, w, flags.focus, result.Agent.GetId())
 		if flags.postOpenMsg && !flags.wait {
 			inputID := requestScopedID(flags.requestID, requestScopeAgentSend, result.Agent.GetId())
-			if err := w.Call(callSession.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, flags.msg.request(result.Agent.GetId(), inputID), nil); err != nil {
+			if err := w.Call(call.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, flags.msg.request(result.Agent.GetId(), inputID), nil); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		receipt := retryReceipt{
-			RequestID:    flags.requestID,
-			Explicit:     flags.explicitRequestID,
-			RetryCommand: buildAgentOpenRetryCmd(inv, flags.requestID),
-		}
-		if opened {
-			receipt.CreatedAgentID = result.Agent.GetId()
-			receipt.QueryCommand = buildAgentRequestStatusCmd(result.Agent.GetId(), flags.requestID)
-		}
-		return nil, wrapRetryReceipt(err, stage, receipt)
+		return nil, receipt, receipt.finishLaunchError(err, stage, opened, flags)
 	}
-	return finishAgentLaunch(inv, s, p, result, flags, agentLaunchMeta{
-		verb:          "opened",
-		buildRetryCmd: buildAgentOpenRetryCmd,
-	})
+	return result, receipt, nil
 }
 
 func waitNewAgentSettled(inv *cli.Invocation, s *session, agentTarget tabTarget, timeout time.Duration, tab openedTab) (any, error) {
@@ -836,6 +875,7 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 	err = withWorkerChannel(callSession.ctx, s.c, p.WorkerID, func(w workerCall) error {
 		var err error
 		result, err = openTerminalAndAddTab(callSession.ctx, s.c, w, openTerminalArgs{
+			ParentTabID:    p.ParentTabID,
 			WorkspaceID:    p.WorkspaceID,
 			WorkerID:       p.WorkerID,
 			TileID:         p.TileID,
@@ -864,12 +904,14 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 			WorkspaceID: p.WorkspaceID,
 			TileID:      result.TileID,
 		}
+		waitSpec.openParentTabID = &p.ParentTabID
 		return waitTerminalForTarget(inv, s, target, waitSpec)
 	}
 	return openedTab{
 		ID:          result.TerminalID,
 		Type:        resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_TERMINAL),
 		Title:       result.Title,
+		ParentTabID: p.ParentTabID,
 		WorkspaceID: p.WorkspaceID,
 		WorkerID:    p.WorkerID,
 		TileID:      result.TileID,
@@ -997,7 +1039,7 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	// tab with --ssh never leaks the local tab's working directory onto a
 	// remote SSH host. Explicit --dir values keep literal whitespace verbatim.
 	workingDir := s.explicitOrTabWorkingDir(workerID)
-	creation, err := resolveTabCreation(cc.ctx, cc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.Position)
+	creation, err := resolveTabCreation(cc.ctx, cc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.ParentTabID, p.Position)
 	if err != nil {
 		return nil, err
 	}
@@ -1021,6 +1063,7 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	return openedTab{
 		ID:          creation.GetTabId(),
 		Type:        resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_FILE),
+		ParentTabID: p.ParentTabID,
 		WorkspaceID: p.WorkspaceID,
 		WorkerID:    workerID,
 		TileID:      publication.GetTileId(),

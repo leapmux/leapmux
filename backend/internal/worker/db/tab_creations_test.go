@@ -29,6 +29,7 @@ func TestTabCreationQueries(t *testing.T) {
 			CancelRequestedState: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_CANCEL_REQUESTED),
 			PublishedState:       int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_PUBLISHED),
 			CanceledState:        int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_CANCELED),
+			RejectedState:        int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_REJECTED),
 		})
 	}
 	empty, err := list("owner", "worker")
@@ -70,6 +71,10 @@ func TestTabCreationQueries(t *testing.T) {
 			}
 		}
 	}
+	_, err = q.SetTabTeardownPending(t.Context(), queries.SetTabTeardownPendingParams{
+		UserID: "owner", WorkerID: "worker", TabID: "c-rejected-y-empty", TabType: int64(leapmuxv1.TabType_TAB_TYPE_FILE),
+	})
+	require.NoError(t, err)
 	expectedIDs := []string{
 		"a-pending-y-empty", "a-pending-z-null", "d-cancel-requested-y-empty", "d-cancel-requested-z-null", "e-canceled-y-empty", "f-published-y-empty", "f-published-z-null",
 		"a-pending-x-data", "d-cancel-requested-x-data", "e-canceled-x-data", "f-published-x-data",
@@ -88,6 +93,11 @@ func TestTabCreationQueries(t *testing.T) {
 				}
 				if owner == "" || owner == "missing-owner" || worker == "" || worker == "missing-worker" {
 					assert.Empty(t, actualIDs)
+				} else if owner == "owner" && worker == "worker" {
+					expected := append([]string(nil), expectedIDs[:2]...)
+					expected = append(expected, "c-rejected-y-empty")
+					expected = append(expected, expectedIDs[2:]...)
+					assert.Equal(t, expected, actualIDs)
 				} else {
 					assert.Equal(t, expectedIDs, actualIDs)
 				}

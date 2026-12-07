@@ -97,7 +97,10 @@ Choose either --prefer-permissions or --permissions.
 --request-id makes a retry safe. A second run with the same request id and
 the same arguments opens no second agent: it prints the agent that the first
 run opened, and it queues the --message no second time. A run with the same
-request id and other arguments fails with conflict.`,
+request id and other arguments fails with conflict. A retry must reach the
+same Hub and Worker. A command in standalone no-Hub mode starts a temporary
+Hub and closes it when the command exits, so no later command can check or
+repeat its launch.`,
 			Examples: []cli.Example{
 				{Comment: "Start an agent beside this tab and keep its id.", Command: `A=$(leapmux agent open --provider claude --message "Run the tests" -q)`},
 				{Comment: "Start a Codex agent with the Bypass permission preset.", Command: "leapmux agent open --provider codex --permissions bypass"},
@@ -126,6 +129,7 @@ request id and other arguments fails with conflict.`,
 				fs.StringArray("attach", nil, "attach this file to the first message; repeat it for more than one")
 				fs.String("resume", "", `resume this earlier session of the provider; "agent sessions" lists them`)
 				addRequestIDFlag(fs)
+				addLaunchReplayHashFlag(fs)
 				for _, name := range []string{"message", "file", "attach", "resume", "request-id"} {
 					cli.SetFlagGroup(fs, name, "Session & Input")
 				}
@@ -529,6 +533,7 @@ A message that another agent sent prints its sender after its source, and
 		cli.SetCommandGroup(newAgentSearchCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentForkCommand(), "Core"),
 		cli.SetCommandGroup(newAgentRequestStatusCommand(), "Transcript & Inspection"),
+		cli.SetCommandGroup(newAgentLaunchStatusLeaf(), "Transcript & Inspection"),
 		cli.SetCommandGroup(withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "providers",
 			Short: "List the providers and their registered permission presets on a worker",
@@ -650,12 +655,8 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 	if (steer || preempt) && inv.Changed("at") {
 		return nil, cli.Usagef("--steer and --preempt cannot be combined with --at")
 	}
-	if !wait {
-		for _, name := range []string{"all", "timeout", outputSchemaFlag, schemaRetriesFlag} {
-			if inv.Changed(name) {
-				return nil, cli.Usagef("--%s needs --wait", name)
-			}
-		}
+	if err := validateWaitDependentFlags(inv, wait); err != nil {
+		return nil, err
 	}
 	timeout, err := waitTimeoutFlag(inv)
 	if err != nil {

@@ -59,7 +59,7 @@ func TestWorktreeTabs_FileLinksAreOwnerScoped(t *testing.T) {
 
 	// user-b closes its tab. KEEP so the assertion is about the link, not
 	// the worktree-removal branch.
-	result := svc.closePayloadTabCommon("user-b", sharedTabID, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink)
+	result := svc.closePayloadTabCommon("user-b", sharedTabID, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
 	require.Equal(t, "", result.GetFailureMessage(), "FILE close must not report a failure")
 
 	count, err = svc.Queries.CountWorktreeTabs(ctx, wtID)
@@ -122,7 +122,7 @@ func TestUnregisterTab_AgentLinkIsOwnerBlind(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), count)
 
-	svc.unregisterTab(leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1", "user-a")
+	require.NoError(t, svc.unregisterTabContext(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1", "user-a"))
 
 	count, err = svc.Queries.CountWorktreeTabs(ctx, wtID)
 	require.NoError(t, err)
@@ -234,7 +234,7 @@ func TestWorktreeRemovalCountsAnotherOwnersIdenticalPayloadTab(t *testing.T) {
 	require.NoError(t, svc.Queries.AddWorktreeTab(context.Background(), db.AddWorktreeTabParams{
 		WorktreeID: wtID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: "shared", UserID: "owner-a",
 	}))
-	result := svc.closePayloadTabCommon("owner-a", "shared", leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+	result := svc.closePayloadTabCommon("owner-a", "shared", leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_STILL_REFERENCED, result.WorktreeRemoval)
 	_, err = svc.TabPayloads.Get(context.Background(), "owner-b", "shared")
 	require.NoError(t, err)

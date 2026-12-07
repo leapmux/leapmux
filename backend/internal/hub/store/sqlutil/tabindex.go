@@ -39,10 +39,9 @@ type BulkUpsertTabsConfig struct {
 
 // BulkUpsertTabs runs `INSERT INTO workspace_tab_owned ... VALUES (...)
 // ... <ConflictSuffix>` against `exec`, chunking the input to stay under
-// the dialect's bound-parameter limit. Each chunk uses 8 placeholders
-// per row (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id,
-// position, rendered) and casts TabType through int64, which both sqlite
-// and mysql accept for an integer column.
+// the dialect's parameter limit. Each row uses 10 placeholders. The
+// function binds TabType as int64, which SQLite and MySQL both accept
+// for an integer column.
 //
 // mapErr lets the caller convert dialect-specific errors into the
 // store-package errors.
@@ -53,17 +52,17 @@ func BulkUpsertTabs(ctx context.Context, exec DBExec, rows []store.UpsertTabPara
 	return ChunkRange(len(rows), cfg.ChunkRows, func(start, end int) error {
 		chunk := rows[start:end]
 		var sb strings.Builder
-		sb.Grow(160 + len(chunk)*24)
+		sb.Grow(160 + len(chunk)*30)
 		sb.WriteString("INSERT INTO ")
 		sb.WriteString(TabIndexTable)
-		sb.WriteString(" (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered) VALUES ")
-		args := make([]any, 0, len(chunk)*8)
+		sb.WriteString(" (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, native_root_agent_id, rendered) VALUES ")
+		args := make([]any, 0, len(chunk)*10)
 		for i, r := range chunk {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
-			sb.WriteString("(?, ?, ?, ?, ?, ?, ?, ?)")
-			args = append(args, r.UserID.String(), r.WorkspaceID, int64(r.TabType), r.TabID, r.WorkerID, r.TileID, r.Position, r.Rendered)
+			sb.WriteString("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+			args = append(args, r.UserID.String(), r.WorkspaceID, int64(r.TabType), r.TabID, r.WorkerID, r.TileID, r.Position, r.ParentTabID, r.NativeRootAgentID, r.Rendered)
 		}
 		sb.WriteString(cfg.ConflictSuffix)
 		if _, err := exec.ExecContext(ctx, sb.String(), args...); err != nil {

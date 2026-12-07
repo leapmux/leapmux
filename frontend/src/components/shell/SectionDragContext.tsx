@@ -1,7 +1,8 @@
 import type { JSX } from 'solid-js'
+import type { Droppable } from './sectionDragUtils'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import { closestCenter, DragDropProvider, DragOverlay } from '@thisbeyond/solid-dnd'
-import { createSignal, useContext } from 'solid-js'
+import { createSignal, onCleanup, useContext } from 'solid-js'
 import { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { createStableContext } from '~/lib/createStableContext'
 import { mid } from '~/lib/lexorank'
@@ -12,7 +13,11 @@ import {
   findClosestSectionDroppable,
   isNearIndicator as isNearIndicatorFn,
   SECTION_DRAG_PREFIX,
+  SIDEBAR_PARENT_PREFIX,
+  SIDEBAR_TAB_PREFIX,
+  SIDEBAR_TOP_LEVEL_PREFIX,
   SIDEBAR_ZONE_PREFIX,
+  TABBAR_ZONE_PREFIX,
 } from './sectionDragUtils'
 
 export { SECTION_DRAG_PREFIX, SIDEBAR_ZONE_PREFIX }
@@ -101,6 +106,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   // and for proximity-based indicator visibility.
   let lastPointerX: number | null = null
   let lastPointerY: number | null = null
+  let dragCancelled = false
 
   // The current droppable target (set by handleDragOver).
   // Used by the pointermove handler for proximity-based indicator visibility.
@@ -144,12 +150,28 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     // Tab drags (tabKey format: "type:id") — filter to tab-related droppables
     // only (other tabs, tab-bar zones, workspace drop targets).
     if (!dragId.startsWith(SECTION_DRAG_PREFIX) && !dragId.startsWith('ws-')) {
+      const isParentZone = (id: string) => id.startsWith(SIDEBAR_PARENT_PREFIX) || id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)
+      const x = lastPointerX
+      const y = lastPointerY
+      if (x !== null && y !== null) {
+        const hits = ({ layout }: Droppable) =>
+          x >= layout.left && x <= layout.right && y >= layout.top && y <= layout.bottom
+        const parent = droppables.find(drop => isParentZone(String(drop.id)) && hits(drop))
+        if (parent)
+          return parent
+        if (dragId.startsWith(SIDEBAR_TAB_PREFIX)) {
+          const tabBar = droppables.find(drop => String(drop.id).startsWith(TABBAR_ZONE_PREFIX) && hits(drop))
+          if (tabBar)
+            return tabBar
+        }
+      }
       const filtered = droppables.filter((d: any) => {
         const id = String(d.id)
         return !id.startsWith(SECTION_DRAG_PREFIX)
           && !id.startsWith(SIDEBAR_ZONE_PREFIX)
           && !id.startsWith('ws-')
           && !id.startsWith('section-')
+          && !isParentZone(id)
       })
       return closestCenter(draggable, filtered, context)
     }
@@ -216,6 +238,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   const handleDragStart = ({ draggable }: any) => {
     if (!draggable)
       return
+    dragCancelled = false
     const id = String(draggable.id)
     if (id.startsWith(SECTION_DRAG_PREFIX)) {
       setDraggedSectionId(id.slice(SECTION_DRAG_PREFIX.length))
@@ -228,13 +251,21 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     lastPointerX = null
     lastPointerY = null
     currentDropTarget = null
-    document.addEventListener('pointermove', onPointerMove)
+    document.addEventListener('pointermove', onPointerMove, true)
   }
+
+  onCleanup(() => {
+    document.removeEventListener('pointermove', onPointerMove, true)
+  })
 
   const handleDragOver = ({ draggable, droppable }: any) => {
     if (!draggable || !droppable) {
       currentDropTarget = null
       setDropIndicator(null)
+      if (draggable && !String(draggable.id).startsWith(SECTION_DRAG_PREFIX)) {
+        for (const handler of externalOverHandlers)
+          handler({ draggable, droppable })
+      }
       return
     }
 
@@ -288,10 +319,12 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   }
 
   const handleDragEnd = ({ draggable, droppable }: any) => {
+    if (dragCancelled)
+      droppable = null
     const dragId = String(draggable?.id ?? '')
     const lastIndicator = dropIndicator()
 
-    document.removeEventListener('pointermove', onPointerMove)
+    document.removeEventListener('pointermove', onPointerMove, true)
     currentDropTarget = null
     setDropIndicator(null)
 
@@ -411,7 +444,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     else {
       // Non-section drag — delegate to external handlers (workspace DnD, tab DnD)
       setDraggedSectionId(null)
-      if (draggable && droppable) {
+      if (draggable) {
         for (const handler of externalHandlers)
           handler({ draggable, droppable })
       }
@@ -446,7 +479,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
             and only presses that start on the row itself
             (~/lib/dragActivators.ts), so a swipe scrolls the list and a
             hold opens the 500ms context menu. */}
-        <GuardedPointerSensor />
+        <GuardedPointerSensor onCancel={() => { dragCancelled = true }} />
         {props.children}
         <DragOverlay class={dragOverlayAboveFloating}>
           {(draggable: any) => {

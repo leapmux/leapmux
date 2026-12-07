@@ -9,13 +9,12 @@ describe('tabPayloadView', () => {
     expect(tabPayloadView(payload)).toEqual({ kind: 'file', filePath: '/repo/a.ts', workingDir: '/repo' })
   })
 
-  it('decodes the image branch', () => {
+  it('decodes the image branch without a workingDir', () => {
     const payload = create(TabPayloadSchema, imageTabPayload({
       agentId: 'a1',
       seq: 42n,
       imageIndex: 1,
       title: 'Read',
-      workingDir: '/repo',
     }))
     expect(tabPayloadView(payload)).toEqual({
       kind: 'image',
@@ -23,7 +22,7 @@ describe('tabPayloadView', () => {
       seq: 42n,
       imageIndex: 1,
       title: 'Read',
-      workingDir: '/repo',
+      workingDir: '',
     })
   })
 

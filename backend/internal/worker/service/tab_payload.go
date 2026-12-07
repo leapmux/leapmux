@@ -22,8 +22,9 @@ import (
 // tabs under (user_id, tab_id). Clients receive the payload through
 // WatchWorkerPrivateEvents or GetTabPayload on the Worker E2EE channel.
 //
-// FILE and IMAGE payloads derive a worktree directory. ARTIFACT uses the
-// same payload storage and keeps its saved revision through a separate reference.
+// FILE payloads derive a worktree directory. IMAGE and ARTIFACT use the same
+// payload storage without pinning any directory or worktree; ARTIFACT keeps
+// its saved revision through a separate reference.
 type TabPayloadStore struct {
 	q         *db.Queries
 	events    *PrivateEventsBus
@@ -170,54 +171,23 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 
 // tabPayloadLinkDir is the directory whose worktree this tab ref-counts.
 //
-// It differs by kind because the question does. For a FILE tab the link is a
-// ref-count on a directory that can be deleted -- it decides whether `git
-// worktree remove` may rm-rf a tree while an editor is still mounted inside it
-// -- so only PHYSICAL CONTAINMENT answers it, and the file's own directory is
-// the answer. An IMAGE tab holds no file open; it shows bytes that already
-// arrived over the wire. What it does have is the branch group it was opened
-// in, so it ref-counts that, which is what keeps the last-tab-close prompt from
-// offering to delete a worktree that still has a visible tab on it.
+// Only FILE tabs hold a file on disk inside a directory that `git worktree
+// remove` could delete, so only FILE returns a link directory (the file's own
+// directory). IMAGE and ARTIFACT tabs read SQLite/saved rows and never pin a
+// worktree.
 func tabPayloadLinkDir(payload *leapmuxv1.TabPayload) string {
-	if payload.GetArtifact() != nil {
-		return ""
-	}
 	if file := payload.GetFile(); file != nil {
 		return filepath.Dir(file.GetFilePath())
 	}
-	return payload.GetWorkingDir()
+	return ""
 }
 
-// resolveTabPayloadWorkingDir picks the working dir a tab is stored with: the
-// originating tab's, or -- for a FILE tab only -- the file's own directory when
-// the caller has no originating tab to give. The UI always gives one; `leapmux
-// control tab open --type=file` gives the spawning tab's dir when it runs inside
-// one ($LEAPMUX_CONTROL_WORKING_DIR) and nothing when run from a plain shell,
-// which is the case the fallback exists for. An IMAGE tab has no file to fall
-// back to, so an unspecified one stays blank and simply joins no branch group.
-//
-// Normalizing HERE, once at write time, is what lets every reader --
-// getTabWorkingDir, linkTabToWorktree, the branch-sibling scan -- just read the
-// column. A fallback evaluated per read is the same rule stated in three places,
-// and three places is where they drift: the close path would then be able to
-// answer for a different directory than the link that decides whether that close
-// removes a worktree.
-//
-// It is literally the same normalizer agents.working_dir and terminals.working_dir
-// go through at their own write points (OpenAgent, OpenTerminal) -- only the
-// fallback differs, so that is the parameter. Without it a `--working-dir
-// '~/proj'` -- which the CLI forwards raw -- is stored literally, and `git -C
-// '~/proj'` cannot resolve it, dropping the tab straight back into the "not
-// readable as a git repository" degraded close this column exists to eliminate.
-// Three writers of the same fact have to agree on what it means, and sharing the
-// function is what makes them agree rather than a comment asking them to.
-//
-// The home directory comes from the process rather than from a Service field,
-// because a TabPayloadStore holds no Service. That is the same home expandTilde
-// resolved before this normalizer took an explicit one, so a `~/proj` still
-// expands exactly as it did.
+// resolveTabPayloadWorkingDir picks the working dir a tab is stored with.
+// IMAGE and ARTIFACT tabs have no working directory or worktree association,
+// so they always store "". FILE tabs normalize the caller's working dir with
+// the file's own directory as fallback.
 func resolveTabPayloadWorkingDir(payload *leapmuxv1.TabPayload) (string, error) {
-	if payload.GetArtifact() != nil {
+	if payload.GetArtifact() != nil || payload.GetImage() != nil {
 		return "", nil
 	}
 	raw := payload.GetWorkingDir()
@@ -225,13 +195,6 @@ func resolveTabPayloadWorkingDir(payload *leapmuxv1.TabPayload) (string, error) 
 	if file := payload.GetFile(); file != nil {
 		fallback = filepath.Dir(file.GetFilePath())
 	}
-	// Nothing stated and nothing to fall back to: an IMAGE tab opened before
-	// its originating tab's working dir was known. Store the blank rather than
-	// refusing -- the tab is perfectly resolvable without one, it simply joins
-	// no branch group, and refusing would make the open fail intermittently on
-	// a field that decides only where the tab is FILED. A FILE tab never
-	// reaches this: its fallback is the file's own directory, and the file path
-	// is required and absolute.
 	if strings.TrimSpace(raw) == "" && fallback == "" {
 		return "", nil
 	}
@@ -281,6 +244,12 @@ func (s *TabPayloadStore) linkTabToWorktreeUsing(ctx context.Context, q *db.Quer
 			slog.Warn("link tab to worktree: lookup failed",
 				"tab_id", tabID, "worktree_path", info.TopLevel, "error", err)
 		}
+		return
+	}
+	wt, err = verifyTrackedWorktree(ctx, q, wt, info.TopLevel, info.CommonDir, info.BranchName)
+	if err != nil {
+		slog.Warn("link tab to worktree: checkout association could not be verified",
+			"tab_id", tabID, "worktree_path", info.TopLevel, "error", err)
 		return
 	}
 	if err := q.AddWorktreeTab(ctx, db.AddWorktreeTabParams{

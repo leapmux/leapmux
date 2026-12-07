@@ -114,10 +114,10 @@ the wrong line. Use `--` and ASCII punctuation, never `—` or smart quotes.
 ### Selective local lint
 
 Run the lint and type-check targets for affected components. Use
-`task lint-backend`, `task lint-frontend`, or `task lint-desktop` as
-appropriate. Use file or package selectors where available and reuse
-checks that cover the same source state. Let build and test targets
-run any lint checks they require.
+`task lint-backend`, `task lint-frontend`, `task lint-proto`, or
+`task lint-desktop` as appropriate. Use file or package selectors where
+available and reuse checks that cover the same source state. Let build
+and test targets run any lint checks they require.
 
 Run full `task lint` before pushing or publishing. At other points,
 run it only when the user, an invoked skill, or the build tool
@@ -136,7 +136,8 @@ this scope during development, wrap-up, plan verification, rebases, and
 reviews. Start with the regression and each new or changed test. Select existing tests
 that exercise the changed behavior and its callers. For a shared helper,
 fixture, or contract, trace its consumers across packages and test runners
-and add the tests that exercise those paths.
+and add the tests that exercise those paths. Apply this rule when a plan
+or skill lists a full suite.
 
 Use explicit package, file, or test filters. Run an unfiltered test suite,
 including `task test`, `task test-no-docker`, `task test-backend`,
@@ -150,12 +151,25 @@ and select the tests with the runner.
 - Select Vitest files with `task test-frontend -- src/path/to/file.test.ts`.
   Use `-t` for a specific test name when appropriate.
 - Select Playwright specs with `task test-e2e -- tests/e2e/path/to/file.spec.ts`.
-  Use `--grep` for specific scenarios.
+  Use `--grep` for specific scenarios, and pass `--workers=1` for serial
+  execution.
 - Select script tests with `task test-scripts -- <test-files>`.
 
 Report the packages, files, or cases you ran and their results.
 
 ## Coding conventions
+
+### Best-effort operations
+
+Keep failure handling as simple as the workflow allows. Use transactional
+coordination where it protects a required invariant or prevents serious data
+loss.
+
+Treat Git operations as best effort. Prefer the existing Git commands and their
+safety checks. If a command fails, tell the user what completed and what failed
+or remains uncertain. Continue independent work. Add stronger safeguards when
+a concrete failure could cause serious data loss, such as deleting uncommitted
+files or an unrelated checkout.
 
 ### Enum columns store proto enum ordinals
 
@@ -615,6 +629,30 @@ Prefer `var(--space-N)` tokens to pixel literals for `gap`, `margin*` and
 (8px), `--space-3` = `0.75rem` (12px), …) — use the `--radius-*` ladder for
 `borderRadius`, and reserve pixel literals for fixed `width`/`height` (resizers,
 scrollbars) or absolute positioning offsets unrelated to the spacing scale.
+
+Common styling mistakes to catch in implementation and review:
+
+- **Never guess Tailwind-style token names or invent magic typography numbers.**
+  `@knadh/oat` defines `--text-1`..`--text-8` (`--text-6` / `--text-regular` =
+  `1rem`, `--text-7` = `0.875rem`, `--text-8` = `0.75rem`), one line-height
+  token (`--leading-normal` = `1.5`), `--font-normal` / `--font-medium` /
+  `--font-semibold` / `--font-bold`, and `--radius-small` / `--radius-medium` /
+  `--radius-large` / `--radius-full`. Undefined tokens like `--text-sm`,
+  `--text-xs`, or `--radius-sm` pass TypeScript and ESLint and silently fall
+  back to browser defaults (e.g. 16px text, zero radius). Always run
+  `task test-frontend -- src/test-support/noUndefinedCssVars.test.ts` after
+  editing `.css.ts` files.
+- **Align first-line indicators structurally, never with magic line-height
+  math.** To align a status dot or icon with the first line of a multi-line
+  row, use a CSS Grid (`grid-template-columns: auto minmax(0, 1fr) auto`) with
+  the indicator in row 1 (`align-self: center`) instead of hardcoding
+  `height: calc(var(--text-7) * 1.3)` or pixel `marginTop` offsets.
+- **Pin CSS Grid tracks to `minmax(0, 1fr)` around truncating rows.** A CSS
+  Grid container with no explicit column track defaults to `minmax(auto, 1fr)`
+  (`min-content` floor), which prevents inner flex labels from shrinking and
+  causes text/pills to clip past the sidebar edge instead of ellipsizing. Add
+  `grid-template-columns: minmax(0, 1fr)` on the grid wrapper and `min-width: 0`
+  on its child whenever rows inside must truncate.
 
 ### Imports
 

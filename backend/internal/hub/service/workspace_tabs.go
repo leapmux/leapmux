@@ -200,5 +200,6 @@ func workspaceTabToProto(row *store.WorkspaceTabRow) *leapmuxv1.WorkspaceTab {
 		TileId:      row.TileID,
 		WorkerId:    row.WorkerID,
 		WorkspaceId: row.WorkspaceID,
+		ParentTabId: row.ParentTabID,
 	}
 }

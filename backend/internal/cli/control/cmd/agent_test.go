@@ -809,6 +809,7 @@ func (d *launchWaitDispatcher) DispatchWith(ctx context.Context, _ channel.Calle
 			Publication: &leapmuxv1.PublishedTab{
 				Tab:         &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 				WorkspaceId: d.wsID,
+				ParentTabId: in.GetCreation().GetPlacement().GetParentTabId(),
 				TileId:      d.tileID,
 				Position:    "a1",
 			},
@@ -865,11 +866,11 @@ func TestAgentOpenAndFork_WaitQuietPrintsAgentIDAndTextEmitsNotice(t *testing.T)
 			TileId:      tileID,
 			WorkerId:    "worker-A",
 		}
+		state := newStateBuilder().workspace(wsID, tileID).leafNode(tileID, "", "m").
+			tabOnWorker(srcID, tileID, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+		state.Tabs[srcID].ParentTabId = &leapmuxv1.LWWString{}
 		hub := &recordingHub{
-			workers:      workerRows("worker-A"),
-			locateTab:    srcTab,
-			tabs:         []*leapmuxv1.WorkspaceTab{srcTab},
-			materialized: newStateBuilder().workspace(wsID, tileID).leafNode(tileID, "", "m").st,
+			workers: workerRows("worker-A"), locateTab: srcTab, tabs: []*leapmuxv1.WorkspaceTab{srcTab}, materialized: state,
 		}
 		disp := &launchWaitDispatcher{
 			wsID:   wsID,
@@ -933,6 +934,19 @@ func TestAgentOpenAndFork_WaitQuietPrintsAgentIDAndTextEmitsNotice(t *testing.T)
 		wantTextID := requestScopedID("fork-wait-text", requestScopeAgentFork, "worker-A")
 		assert.Contains(t, text.Stderr, "forked agent "+cli.ShortID(wantTextID))
 	})
+	t.Run("waited open and fork include the confirmed parent in JSON", func(t *testing.T) {
+		newEnv(t)
+		for _, args := range [][]string{
+			{"agent", "open", "--provider", "claude"},
+			{"agent", "fork", "id:" + srcID},
+		} {
+			data := runControl(t, append(args, "--parent", "id:"+srcID, "--worker", "worker-A",
+				"--message", "Run tests", "--wait", "--no-focus")...).Data(t)
+			assert.Equal(t, srcID, data["parent_tab_id"])
+			assert.Equal(t, []any{"All green."}, data["replies"])
+		}
+	})
+
 }
 
 func TestAgentOpen_PositionalPromptAndShortMessageFlag(t *testing.T) {

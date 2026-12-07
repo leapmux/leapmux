@@ -86,6 +86,11 @@ export function createAgentActivityStore() {
       return stateOf(agentId)
     },
 
+    /** Live level when the Worker has supplied one. */
+    publishedStateIfKnown(agentId: string): AgentActivityState | undefined {
+      return state.stateByAgent[agentId]
+    },
+
     /**
      * Apply a valid published level and report a transition out of WORKING.
      * The alert uses this return value.

@@ -37,7 +37,7 @@ import { buildCloseSubtreeOps, buildCloseTileOps, buildReplaceNonRootGridWithLea
  *    every descendant leaves-first, then the root, then the window.
  *  - updatePosition / updateGeometry / updateOpacity: single-op
  *    register writes.
- *  - splitTile / makeGrid / removeGrid / replaceGridWithLeaf inside
+ *  - splitTile / makeGrid / replaceGridWithLeaf inside
  *    a window mirror their main-tree counterparts.
  *
  * The floating-window store treats z-order (state.windows array
@@ -147,14 +147,9 @@ export function emitFwCloseTile(bridge: CRDTBridge, tileId: string): void {
   }, undefined as void)
 }
 
-/** removeGrid on an inner-tree grid. */
-export function emitFwRemoveGrid(bridge: CRDTBridge, gridId: string): void {
-  withBridgeAndState(bridge, (ctx, state) => {
-    bridge.enqueue(newBatch(buildCloseSubtreeOps(ctx, state, gridId, { tombstoneRoot: true })))
-  }, undefined as void)
-}
-
-/** replaceGridWithLeaf on an inner-tree grid. */
+/**
+ * replaceGridWithLeaf on an inner-tree grid.
+ */
 export function emitFwReplaceGridWithLeaf(bridge: CRDTBridge, gridId: string): string | null {
   return withBridgeAndState(bridge, (ctx, state) => {
     const parentId = parentOf(state, gridId)

@@ -127,7 +127,10 @@ func TestCreationOutcome_ReplaysOnlyACurrentlyHostedPublication(t *testing.T) {
 					receipt, err := fixturePublishTab(ctx, r)
 					return &leapmuxv1.ResolveTabPublicationResponse{Receipt: receipt, Presence: presence, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED}, err
 				}
-				svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication) error { cancellations.Add(1); return nil }
+				svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+					cancellations.Add(1)
+					return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+				}
 				retry := newTestWriter()
 				dispatch(dispatcher, method, request, retry)
 				if presence == leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_HOSTED {
@@ -194,11 +197,25 @@ func TestCreationOutcome_DistinguishesReplayReadFailureFromResourceClosure(t *te
 			require.Len(t, retry.rejections(), 1)
 			assert.Equal(t, int32(codes.Internal), retry.rejections()[0].code, "a database failure cannot prove that creation ended")
 			failRead.Store(false)
-			svc.closeTabForConvergence(kind, "user-1", "read-failure", dropWorktreeLink)
+			// The real CloseTab RPC proves the exact typed identity with the Hub
+			// before it tears the resource down.
+			tab := &leapmuxv1.TabIdent{TabType: kind, TabId: "read-failure"}
+			var proofs [][]*leapmuxv1.TabIdent
+			svc.CheckTabRetirement = func(_ context.Context, requested []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+				proofs = append(proofs, requested)
+				return requested, nil
+			}
+			result := closeTabThroughRPC(t, dispatcher, tab)
+			require.Equal(t, teardownConfirmed, result.GetTeardownState())
+			require.Len(t, proofs, 1, "the close must prove one identity with the Hub")
+			require.Len(t, proofs[0], 1)
+			assert.True(t, proto.Equal(tab, proofs[0][0]), "the proof must carry the exact typed identity")
 			closed := newTestWriter()
 			dispatch(dispatcher, method, request, closed)
 			require.Len(t, closed.rejections(), 1)
 			assert.Equal(t, int32(codes.Aborted), closed.rejections()[0].code)
+			assert.Equal(t, "the Worker no longer has the tab's resource", closed.rejections()[0].message,
+				"a closed resource is a definite outcome, unlike the read failure above")
 		})
 	}
 }
@@ -506,10 +523,11 @@ func TestCreationOutcome_LateRejectionPreservesAnAdmittedRemove(t *testing.T) {
 	repo := initRepo(t)
 	worktree := createWorktreeForTest(t, svc, repo, "late-rejection-remove")
 	publicationEntered, publicationRelease := make(chan struct{}), make(chan struct{})
-	cancellationEntered, cancellationRelease := make(chan struct{}), make(chan struct{})
-	var enteredPublish, enteredCancel, releasePublishOnce, releaseCancelOnce sync.Once
-	releasePublish := func() { releasePublishOnce.Do(func() { close(publicationRelease) }) }
-	releaseCancel := func() { releaseCancelOnce.Do(func() { close(cancellationRelease) }) }
+	var enteredPublish sync.Once
+	releasePublish := sync.OnceFunc(func() { close(publicationRelease) })
+	ctx := creationOutcomeContext(t)
+	releaseCleanup := holdPayloadDeletionForCancellation(t, ctx, svc)
+	defer releaseCleanup()
 	svc.PublishTab = func(ctx context.Context, _ *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 		enteredPublish.Do(func() { close(publicationEntered) })
 		select {
@@ -519,20 +537,15 @@ func TestCreationOutcome_LateRejectionPreservesAnAdmittedRemove(t *testing.T) {
 			return nil, ctx.Err()
 		}
 	}
-	svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication) error {
-		enteredCancel.Do(func() { close(cancellationEntered) })
-		select {
-		case <-cancellationRelease:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	var fences atomic.Int32
+	svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		fences.Add(1)
+		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
 	}
 	method, request := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_FILE, "late-rejection", worktree.WorkingDir)
 	created, creationDone := newTestWriter(), make(chan struct{})
 	go func() { defer close(creationDone); dispatch(dispatcher, method, request, created) }()
 	defer func() { releasePublish(); <-creationDone }()
-	ctx := creationOutcomeContext(t)
 	select {
 	case <-publicationEntered:
 	case <-ctx.Done():
@@ -543,15 +556,9 @@ func TestCreationOutcome_LateRejectionPreservesAnAdmittedRemove(t *testing.T) {
 		defer close(closeDone)
 		dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "late-rejection"}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, closed)
 	}()
-	defer func() { releaseCancel(); <-closeDone }()
-	select {
-	case <-cancellationEntered:
-	case <-ctx.Done():
-		t.Fatal("close did not reach its held cancellation acknowledgement")
-	}
-	row, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "late-rejection"})
-	require.NoError(t, err)
-	require.Equal(t, creationCancelRequested, row.State)
+	defer func() { releaseCleanup(); <-closeDone }()
+	key := db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "late-rejection"}
+	awaitAdmittedCreationCancellation(t, ctx, svc, key)
 	releasePublish()
 	select {
 	case <-creationDone:
@@ -560,7 +567,7 @@ func TestCreationOutcome_LateRejectionPreservesAnAdmittedRemove(t *testing.T) {
 	}
 	require.Len(t, created.rejections(), 1)
 	assert.Equal(t, int32(codes.Aborted), created.rejections()[0].code)
-	_, err = svc.TabPayloads.Get(ctx, "user-1", "late-rejection")
+	_, err := svc.TabPayloads.Get(ctx, "user-1", "late-rejection")
 	require.NoError(t, err, "late rejection must not perform KEEP cleanup while REMOVE owns teardown")
 	linked, err := svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{UserID: "user-1", TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: "late-rejection"})
 	require.NoError(t, err)
@@ -569,12 +576,13 @@ func TestCreationOutcome_LateRejectionPreservesAnAdmittedRemove(t *testing.T) {
 	dispatch(dispatcher, method, request, requested)
 	require.Len(t, requested.rejections(), 1)
 	assert.Equal(t, int32(codes.Aborted), requested.rejections()[0].code)
-	releaseCancel()
+	releaseCleanup()
 	select {
 	case <-closeDone:
 	case <-ctx.Done():
-		t.Fatal("REMOVE did not finish after cancellation acknowledgement")
+		t.Fatal("REMOVE did not finish after local cleanup resumed")
 	}
+	assert.EqualValues(t, 1, fences.Load())
 	require.Empty(t, closed.rejections())
 	require.Len(t, closed.responsesSnapshot(), 1)
 	result := &leapmuxv1.CloseTabResponse{}

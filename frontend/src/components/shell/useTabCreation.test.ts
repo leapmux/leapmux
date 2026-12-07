@@ -1,12 +1,14 @@
 import type { TabCreationOrigin } from './useTabCreation'
 import type { OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabCreation } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import type { OpenTerminalRequest } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentInfoSchema, AgentProvider, AgentStatus, AgentStatusChangeSchema, AvailableOptionGroupSchema, OpenAgentRequestSchema, OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitSetupSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { TabInsertion } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { handleAgentStatusChange } from '~/hooks/agentEvents'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
@@ -29,6 +31,7 @@ const mockOpenAgent = vi.fn()
 const mockOpenTerminal = vi.fn()
 const mockRegisterPayload = vi.fn()
 const mockCreateWorkspace = vi.fn()
+const mockGetMaterialized = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
     openAgent: (...args: unknown[]) => mockOpenAgent(...args),
@@ -41,6 +44,9 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 vi.mock('~/api/clients', () => ({
+  userCRDTClient: {
+    getMaterialized: (...args: unknown[]) => mockGetMaterialized(...args),
+  },
   workspaceClient: {
     createWorkspace: (...args: unknown[]) => mockCreateWorkspace(...args),
   },
@@ -52,6 +58,7 @@ beforeEach(() => {
   mockOpenTerminal.mockReset()
   mockRegisterPayload.mockReset()
   mockCreateWorkspace.mockReset()
+  mockGetMaterialized.mockReset()
 })
 afterEach(() => {
   for (const dispose of disposers.splice(0))
@@ -1180,6 +1187,139 @@ describe('useTabCreation captured origin', () => {
 })
 
 describe('useTabCreation captured placement', () => {
+  // A definitive input refusal ends its attempt. The same dialog then sends the
+  // corrected request under a new tab identity instead of replaying the refusal.
+  it.each([
+    { target: 'existing', code: Code.InvalidArgument, refusal: 'an invalid branch' },
+    { target: 'new', code: Code.InvalidArgument, refusal: 'an invalid branch' },
+    { target: 'existing', code: Code.NotFound, refusal: 'a missing worktree' },
+  ] as const)('uses corrected Agent inputs after $refusal is refused (workspace $target)', async ({ target, code, refusal }) => {
+    const s = setup()
+    const dialog = {}
+    const viewIdentity = () => dialog
+    if (target === 'new') {
+      seedWorkspace(s.harness, 'ws-new', 'new-root')
+      mockCreateWorkspace.mockResolvedValue({ workspaceId: 'ws-new' })
+    }
+    const open = (name: string) => {
+      const request = {
+        ...s.request,
+        gitSetup: create(GitSetupSchema, {
+          mode: {
+            case: 'createBranch',
+            value: { name },
+          },
+        }),
+      }
+      const input = { ...s.origin, request, viewIdentity }
+      return target === 'new'
+        ? s.coordinator.openWorkspace({ ...input, title: 'Workspace' })
+        : s.coordinator.openAgent(input)
+    }
+
+    mockOpenAgent.mockRejectedValueOnce(new ChannelError('rpc', refusal, { code }))
+    expect(await open('taken')).toBe(false)
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await open('available')).toBe(true)
+
+    expect(sentAgent(1).creation?.tabId).not.toBe(sentAgent(0).creation?.tabId)
+    expect(sentAgent(1).gitSetup?.mode).toMatchObject({
+      case: 'createBranch',
+      value: { name: 'available' },
+    })
+    expect(sentAgent(1).creation?.placement?.workspaceId).toBe(sentAgent(0).creation?.placement?.workspaceId)
+    expect(mockCreateWorkspace).toHaveBeenCalledTimes(target === 'new'
+      ? 1
+      : 0)
+    // A refused input says nothing about the parent, so the Hub is not asked to recheck it.
+    expect(mockGetMaterialized).not.toHaveBeenCalled()
+  })
+
+  it('uses corrected Terminal inputs after a definitive refusal', async () => {
+    const s = setup()
+    // One dialog keeps its view identity across both submissions.
+    const dialog = {}
+    const viewIdentity = () => dialog
+    const open = (name: string) => s.coordinator.openTerminal({
+      ...s.origin,
+      viewIdentity,
+      request: {
+        workingDir: '/repo',
+        cols: 80,
+        rows: 24,
+        gitSetup: create(GitSetupSchema, {
+          mode: {
+            case: 'createBranch',
+            value: { name },
+          },
+        }),
+      },
+    })
+
+    mockOpenTerminal.mockRejectedValueOnce(new ChannelError('rpc', 'Branch already exists.', { code: Code.InvalidArgument }))
+    expect(await open('taken')).toBe(false)
+    mockOpenTerminal.mockImplementationOnce(() => {
+      s.publisher.publish(TabType.TERMINAL, sentCreation('terminal', 1).tabId, { workerId: 'worker' })
+      return replyFor(s, 'terminal', 1)
+    })
+    expect(await open('available')).toBe(true)
+
+    const second = mockOpenTerminal.mock.calls[1]![1] as OpenTerminalRequest
+    expect(sentCreation('terminal', 1).tabId).not.toBe(sentCreation('terminal').tabId)
+    expect(second.gitSetup?.mode).toMatchObject({
+      case: 'createBranch',
+      value: { name: 'available' },
+    })
+    expect(mockGetMaterialized).not.toHaveBeenCalled()
+  })
+
+  it('replays the original dialog launch when the draft parent changes after a lost response', async () => {
+    const s = setup()
+    s.publisher.publish(TabType.AGENT, 'first', { workerId: 'worker' })
+    s.publisher.publish(TabType.AGENT, 'second', { workerId: 'worker' })
+    const dialog = {}
+    const viewIdentity = () => dialog
+    mockOpenAgent.mockRejectedValueOnce(new ChannelError('transport', 'lost response'))
+    mockOpenAgent.mockRejectedValueOnce(new ChannelError('rpc', 'rejected creation', { code: Code.Aborted }))
+
+    expect(await openKind(s, 'agent', { parentTabId: 'first', viewIdentity })).toBe(false)
+    const original = sentAgent()
+    expect(original.creation?.placement?.parentTabId).toBe('first')
+
+    expect(await openKind(s, 'agent', { parentTabId: 'second', viewIdentity })).toBe(false)
+    expect(mockOpenAgent).toHaveBeenCalledTimes(2)
+    expect(toBinary(OpenAgentRequestSchema, sentAgent(1))).toEqual(toBinary(OpenAgentRequestSchema, original))
+    s.dispose()
+  })
+
+  it.each([false, true])('rechecks a refused parent against the canonical workspace (refresh fails %s)', async (refreshFails) => {
+    const s = setup()
+    s.publisher.publish(TabType.AGENT, 'parent', { workerId: 'worker' })
+    const local = getCRDTBridge()!.speculativeState()!
+    const snapshot = { ...local, tabs: {} }
+    const refused = new ChannelError('rpc', 'The Worker refused this tab placement.', { code: Code.Aborted })
+    mockOpenAgent.mockRejectedValueOnce(refused)
+    if (refreshFails)
+      mockGetMaterialized.mockRejectedValueOnce(new Error('network unavailable'))
+    else
+      mockGetMaterialized.mockResolvedValueOnce({ state: snapshot })
+    const onParentInvalid = vi.fn()
+    expect(await openKind(s, 'agent', { parentTabId: 'parent', onParentInvalid })).toBe(false)
+    expect(mockGetMaterialized).toHaveBeenCalledOnce()
+    expect(mockGetMaterialized).toHaveBeenCalledWith({
+      workspaceIds: ['ws'],
+    })
+    expect(local.tabs.parent).toBeDefined()
+    if (refreshFails) {
+      expect(onParentInvalid).not.toHaveBeenCalled()
+      expect(s.onError).toHaveBeenCalledWith(new Error(`${refused.message} The current parent could not be checked.`))
+    }
+    else {
+      expect(onParentInvalid).toHaveBeenCalledExactlyOnceWith('parent')
+      expect(s.onError).toHaveBeenCalledExactlyOnceWith(refused)
+    }
+  })
+
   it('captures the selected reference and preserves it across an uncertain retry', async () => {
     const s = setup()
     s.publisher.publish(TabType.AGENT, 'first', { workerId: 'worker', position: 'a' })

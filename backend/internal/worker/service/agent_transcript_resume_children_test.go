@@ -109,7 +109,7 @@ func TestResumeCopiesNestedChildTranscriptsAndRegistry(t *testing.T) {
 		assert.True(t, oldChild.ClosedAt.Valid)
 	}
 
-	_, err = svc.Queries.DeleteClosedAgentsBefore(t.Context(), sqltime.SQLiteNullTimeOf(time.Now().Add(time.Hour)))
+	_, err = deleteClosedAgentsBefore(t.Context(), svc.Queries, sqltime.SQLiteNullTimeOf(time.Now().Add(time.Hour)))
 	require.NoError(t, err)
 	_, err = svc.Queries.GetAgentByID(t.Context(), "old-root")
 	require.ErrorIs(t, err, sql.ErrNoRows)

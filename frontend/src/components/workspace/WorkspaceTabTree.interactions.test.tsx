@@ -11,7 +11,7 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
-import { stubBranchRefActions } from '~/test-support/branchMenu'
+import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
 import { hoverForTooltip, unhoverTooltip } from '~/test-support/clipStub'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import * as iconButtonStyles from '../common/IconButton.css'
@@ -80,6 +80,7 @@ function seedRepo(
 const { draggableData } = vi.hoisted(() => ({ draggableData: [] as { title: string }[] }))
 
 vi.mock('@thisbeyond/solid-dnd', () => ({
+  useDragDropContext: () => null,
   createDraggable: (_id: string, data: { title: string }) => {
     draggableData.push(data)
     // The leaf registers its node through `.ref` and applies the transform
@@ -98,10 +99,6 @@ vi.mock('@thisbeyond/solid-dnd', () => ({
   // A no-op transform, which is what the leaf's `{ x: 0, y: 0 }` produces; the
   // real helper never answers undefined.
   maybeTransformStyle: () => ({}),
-}))
-
-vi.mock('~/components/shell/TabDragContext', () => ({
-  SIDEBAR_TAB_PREFIX: 'sidebar-tab:',
 }))
 
 // Stubbed rather than rendered: the real brand-mark SVGs say nothing a test can
@@ -428,9 +425,10 @@ describe('WorkspaceTabTree interactions', () => {
   })
 
   // The new-tab items act on the ROW's checkout, not on the focused tab's, so
-  // the ref has to reach them exactly as it reaches the branch dialogs.
+  // the checkout location reaches startActions.
   it('fires the new-tab items with the row identity', async () => {
     const branchActions = stubBranchRefActions()
+    const startActions = stubWorkspaceStartActions()
     renderTree(() => (
       <WorkspaceTabTree
         repoGitStore={repoGitStore}
@@ -443,6 +441,7 @@ describe('WorkspaceTabTree interactions', () => {
         isWorkerStreamOnline={() => true}
         workspaceId="ws-1"
         branchActions={branchActions}
+        startActions={startActions}
       />
     ))
     const branchRow = screen.getByTestId('tab-tree-branch-group')
@@ -451,12 +450,12 @@ describe('WorkspaceTabTree interactions', () => {
     await fireEvent.click(screen.getByText('New agent...'))
     await fireEvent.click(screen.getByText('New terminal...'))
 
-    for (const spy of [branchActions.onNewAgentAdvanced, branchActions.onNewTerminalAdvanced]) {
+    for (const spy of [startActions.onNewAgentAt, startActions.onNewTerminalAt]) {
       expect(spy).toHaveBeenCalledTimes(1)
       expect(callAt(spy.mock.calls)[0]).toMatchObject({
         workspaceId: 'ws-1',
         workerId: 'w1',
-        gitToplevel: '/home/user/Workspaces/r',
+        workingDir: '/home/user/Workspaces/r',
       })
     }
   })
@@ -759,10 +758,9 @@ describe('WorkspaceTabTree interactions', () => {
   })
 
   // A partially-wired caller has no test of its own any more, and cannot have
-  // one: `branchActions` is a single bundle whose six members are all required,
-  // so a caller that wires some of them does not compile. The two cases this
-  // replaces existed only because the menu took one prop per action, which let
-  // a half-wired caller render a menu whose other item silently did nothing.
+  // one: `branchActions` is a single bundle whose two branch-mutation members
+  // are both required (tab-creation lives separately in `startActions`), so a
+  // caller that wires only one branch mutation does not compile.
 
   it('passes the unified BranchRef shape (workspaceId + tabs + isWorktree) to both handlers', async () => {
     // Pin the BranchRef unification contract: both onChangeBranch and
@@ -1155,6 +1153,7 @@ describe('WorkspaceTabTree interactions', () => {
         isWorkerStreamOnline={() => true}
         workspaceId="ws-1"
         branchActions={stubBranchRefActions()}
+        startActions={stubWorkspaceStartActions()}
       />
     ))
     expect(screen.getAllByTestId('tab-tree-branch-group')).toHaveLength(4)
@@ -1183,12 +1182,9 @@ describe('WorkspaceTabTree interactions', () => {
     expect(screen.queryByText('Switch to branch...')).toBeNull()
   })
 
-  it('hides the row menu on the synthetic "(no branch)" group (detached HEAD)', () => {
-    // The "(no branch)" bucket has branchName=null. Both Change and
-    // Delete actions would fail at the worker — InspectBranchDeletion
-    // returns the short SHA as the branch label, then DeleteBranch
-    // tries `git branch -D <short-sha>` and git refuses. Hide the menu
-    // so the user never sees an action that is guaranteed to fail.
+  it('mounts the row menu on the synthetic "(no branch)" group with branch mutations disabled', async () => {
+    // Unborn / detached HEAD has branchName=null. Branch mutations stay
+    // disabled while New agent / terminal and Repository actions stay active.
     const toplevel = '/home/user/Workspaces/r'
     seedRepo('w1', toplevel, { branch: '' })
     const detachedTab: Tab = {
@@ -1212,12 +1208,15 @@ describe('WorkspaceTabTree interactions', () => {
         isWorkerStreamOnline={() => true}
         workspaceId="ws-1"
         branchActions={stubBranchRefActions()}
+        startActions={stubWorkspaceStartActions()}
       />
     ))
-    expect(screen.getAllByTestId('tab-tree-branch-group')).toHaveLength(1)
-    expect(branchRowMenus()).toHaveLength(0)
-    expect(screen.queryByText('Switch to branch...')).toBeNull()
-    expect(screen.queryByText('Delete branch...')).toBeNull()
+    const row = screen.getByTestId('tab-tree-branch-group')
+    expect(branchRowMenus()).toHaveLength(1)
+    await fireEvent.click(row.querySelector('button') as HTMLButtonElement)
+    expect(screen.getByText('Switch to branch...').closest('button')).toBeDisabled()
+    expect(screen.getByText('Delete branch...').closest('button')).toBeDisabled()
+    expect(screen.getByText('New agent...').closest('button')).not.toBeDisabled()
   })
 
   it('does not mount any row menu in archived mode', () => {
@@ -1424,10 +1423,9 @@ describe('WorkspaceTabTree interactions', () => {
   }
 
   it('reuses unaffected branch and tab DOM when one tab\'s git fields update', async () => {
-    // Regression guard for the stable-key restructure: outer For keys by
-    // repoKey strings and inner For keys by composite branch-key strings,
-    // so a fresh Tab object for one branch must not remount the sibling
-    // branch's row, the repo row, or the unaffected tab leaf.
+    // Regression guard for the stable-key restructure: the Place For keys by
+    // checkout placeKey strings, so a fresh Tab object for one checkout must
+    // not remount the sibling checkout's row or the unaffected tab leaf.
     const [tabs, setTabs] = createSignal<Tab[]>([
       gitTabWithBranch('a1', 'main'),
       gitTabWithBranch('a2', 'feature'),
@@ -1446,9 +1444,8 @@ describe('WorkspaceTabTree interactions', () => {
 
     const branchRows = screen.getAllByTestId('tab-tree-branch-group')
     expect(branchRows).toHaveLength(2)
-    // Order is sorted by branch name: "feature" before "main".
+    // Order is sorted by repo + branch name: "feature" before "main".
     const [featureBefore, mainBefore] = branchRows
-    const repoRowBefore = screen.getByTestId('tab-tree-repo-group')
     const tabLeavesBefore = screen.getAllByTestId('tab-tree-leaf')
     expect(tabLeavesBefore).toHaveLength(2)
 
@@ -1470,13 +1467,10 @@ describe('WorkspaceTabTree interactions', () => {
     expect(branchRowsAfter).toHaveLength(2)
     const [featureAfter, mainAfter] = branchRowsAfter
 
-    // Repo row is reused — only its stats memo re-runs.
-    expect(screen.getByTestId('tab-tree-repo-group')).toBe(repoRowBefore)
-    // The unchanged branch row keeps its DOM identity.
+    // The unchanged checkout row keeps its DOM identity.
     expect(featureAfter).toBe(featureBefore)
-    // The affected branch row may keep its DOM identity too (its stable
-    // string key matched), but its stats memo re-runs. This test does not
-    // assert remount-vs-reuse — only that the sibling stayed.
+    // The affected checkout row keeps its DOM identity too (its stable
+    // string key matched), while its stats memo re-runs.
     expect(mainAfter).toBe(mainBefore)
 
     // The unaffected tab leaf (a2, in the feature branch) keeps its DOM
@@ -1489,10 +1483,10 @@ describe('WorkspaceTabTree interactions', () => {
     expect(featureLeafAfter).toBe(featureLeafBefore)
   })
 
-  it('keeps unrelated repo group DOM mounted when a tab in another repo updates', async () => {
-    // Two repos, one tab each. Updating a tab in repo A must not
-    // disturb repo B's row identity — the outer For keys by repoKey
-    // strings so unrelated rows stay mounted across rebuilds.
+  it('keeps unrelated checkout group DOM mounted when a tab in another repo updates', async () => {
+    // Two repos, one checkout place each. Updating a tab in repo A must not
+    // disturb repo B's row identity — the For keys by placeKey strings so
+    // unrelated rows stay mounted across rebuilds.
     function repoTab(id: string, originUrl: string): Tab {
       const toplevel = `/repos/${id}`
       seedRepo('w1', toplevel, { branch: 'main', originUrl })
@@ -1524,9 +1518,9 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
 
-    const repoRowsBefore = screen.getAllByTestId('tab-tree-repo-group')
-    expect(repoRowsBefore).toHaveLength(2)
-    const [alphaBefore, betaBefore] = repoRowsBefore
+    const checkoutRowsBefore = screen.getAllByTestId('tab-tree-branch-group')
+    expect(checkoutRowsBefore).toHaveLength(2)
+    const [alphaBefore, betaBefore] = checkoutRowsBefore
 
     // Replace alpha's tab reference after its diff stats change; beta's tab
     // keeps its identity.
@@ -1543,9 +1537,9 @@ describe('WorkspaceTabTree interactions', () => {
       ]
     })
 
-    const repoRowsAfter = screen.getAllByTestId('tab-tree-repo-group')
-    expect(repoRowsAfter).toHaveLength(2)
-    const [alphaAfter, betaAfter] = repoRowsAfter
+    const checkoutRowsAfter = screen.getAllByTestId('tab-tree-branch-group')
+    expect(checkoutRowsAfter).toHaveLength(2)
+    const [alphaAfter, betaAfter] = checkoutRowsAfter
     expect(alphaAfter).toBe(alphaBefore)
     expect(betaAfter).toBe(betaBefore)
   })
@@ -1642,8 +1636,14 @@ describe('WorkspaceTabTree interactions', () => {
       diffUntracked: 0,
     })
     const after = buildTree([base], repoGitStore)
-    expect(before.groups[0]?.branches[0]?.diffAdded).toBe(0)
-    expect(after.groups[0]?.branches[0]?.diffAdded).toBe(5)
+    const beforePlace = before.places[0]
+    const afterPlace = after.places[0]
+    expect(beforePlace?.kind).toBe('checkout')
+    expect(afterPlace?.kind).toBe('checkout')
+    if (beforePlace?.kind === 'checkout' && afterPlace?.kind === 'checkout') {
+      expect(beforePlace.diffAdded).toBe(0)
+      expect(afterPlace.diffAdded).toBe(5)
+    }
   })
 
   // Regression: the inner / outer For row bodies used to do
@@ -1687,7 +1687,6 @@ describe('WorkspaceTabTree interactions', () => {
     // cleanly instead.
     setTabs([])
     expect(screen.queryAllByTestId('tab-tree-branch-group').length).toBe(0)
-    expect(screen.queryAllByTestId('tab-tree-repo-group').length).toBe(0)
   })
 
   // ----- Live rows behind the cached tree --------------------------------
@@ -1956,41 +1955,15 @@ describe('WorkspaceTabTree interactions', () => {
     expect(isExpanded(rowB)).toBe(true)
   })
 
-  // The repository row had no menu at all before: a user who wanted a
-  // repository's path, or wanted to open it, had to find a branch under it.
-  describe('the repository row menu', () => {
-    function openRepoMenu() {
-      const repoRow = screen.getByTestId('tab-tree-repo-group')
-      fireEvent.click(within(repoRow).getByTestId('repo-row-menu-trigger'))
+  // In the flat-place tree, every checkout row carries both branch actions and
+  // the shared Repository block directly on its context menu.
+  describe('the checkout row repository menu', () => {
+    function openCheckoutMenu() {
+      const row = screen.getByTestId('tab-tree-branch-group')
+      fireEvent.click(row.querySelector('button') as HTMLButtonElement)
     }
 
-    it('mounts one menu per repository row', () => {
-      seedRepo('w1', '/home/user/Workspaces/other', { branch: 'main', originUrl: 'https://github.com/o/other.git' })
-      const otherTab = {
-        ...gitTab('a2'),
-        gitToplevel: '/home/user/Workspaces/other',
-      } as Tab
-      renderTree(() => (
-        <WorkspaceTabTree
-          repoGitStore={repoGitStore}
-          tabs={[
-            gitTab('a1'),
-            otherTab,
-          ]}
-          activeTabKey={null}
-          onTabClick={() => {}}
-          isLocalWorkerFn={() => false}
-          isWorkerStreamOnline={() => true}
-          workspaceId="ws-1"
-          branchActions={stubBranchRefActions()}
-        />
-      ))
-
-      expect(screen.getAllByTestId('tab-tree-repo-group')).toHaveLength(2)
-      expect(screen.getAllByTestId('repo-row-menu-trigger')).toHaveLength(2)
-    })
-
-    it('offers the repository block for the row it belongs to', () => {
+    it('offers the repository block on the flattened checkout row', () => {
       renderTree(() => (
         <WorkspaceTabTree
           repoGitStore={repoGitStore}
@@ -2005,9 +1978,8 @@ describe('WorkspaceTabTree interactions', () => {
           branchActions={stubBranchRefActions()}
         />
       ))
-      openRepoMenu()
+      openCheckoutMenu()
 
-      expect(screen.getByTestId('repo-context-menu')).toBeInTheDocument()
       expect(screen.getByText('Repository')).toBeInTheDocument()
       expect(screen.getByRole('menuitem', { name: 'Copy repository path', hidden: true })).toBeInTheDocument()
     })
@@ -2029,7 +2001,7 @@ describe('WorkspaceTabTree interactions', () => {
           branchActions={stubBranchRefActions()}
         />
       ))
-      openRepoMenu()
+      openCheckoutMenu()
 
       expect(screen.getByRole('menuitem', { name: 'Reveal in file manager', hidden: true })).toBeInTheDocument()
     })
@@ -2049,7 +2021,7 @@ describe('WorkspaceTabTree interactions', () => {
           branchActions={stubBranchRefActions()}
         />
       ))
-      openRepoMenu()
+      openCheckoutMenu()
 
       expect(screen.queryByRole('menuitem', { name: 'Reveal in file manager', hidden: true })).not.toBeInTheDocument()
       // The path is still copyable: it is what a user pastes into an ssh
@@ -2057,34 +2029,10 @@ describe('WorkspaceTabTree interactions', () => {
       expect(screen.getByRole('menuitem', { name: 'Copy repository path', hidden: true })).toBeInTheDocument()
     })
 
-    // The prop's own doc says an omitted `isLocalWorkerFn` answers false, so a
-    // surface that forgets to thread it HIDES the local rows rather than
-    // offering one that would open the wrong directory. Nothing exercised that
-    // default: flipping it to `?? true` left the whole frontend suite green.
-    it('hides the local-only rows when no locality answer is supplied at all', () => {
-      renderTree(() => (
-        <WorkspaceTabTree
-          repoGitStore={repoGitStore}
-          tabs={[
-            gitTab('a1'),
-          ]}
-          activeTabKey={null}
-          onTabClick={() => {}}
-          isLocalWorkerFn={() => false}
-          isWorkerStreamOnline={() => true}
-          workspaceId="ws-1"
-          branchActions={stubBranchRefActions()}
-        />
-      ))
-      openRepoMenu()
-
-      expect(screen.queryByRole('menuitem', { name: 'Reveal in file manager', hidden: true })).not.toBeInTheDocument()
-    })
-
     // The kebab is one of two ways in. The other is the row itself, which the
     // tree wires through `contextMenuFor` -- and that wiring is what this
     // asserts: the same menu, from a gesture that never touches the trigger.
-    it('opens from a right-click on the row, without the kebab', async () => {
+    it('opens from a right-click on the checkout row, without the kebab', async () => {
       renderTree(() => (
         <WorkspaceTabTree
           repoGitStore={repoGitStore}
@@ -2099,19 +2047,12 @@ describe('WorkspaceTabTree interactions', () => {
           branchActions={stubBranchRefActions()}
         />
       ))
-      const repoRow = screen.getByTestId('tab-tree-repo-group')
+      const checkoutRow = screen.getByTestId('tab-tree-branch-group')
 
-      // Fake timers because the gesture defers the open by a tick -- see
-      // `attachContextMenuGesture`, which opens after the platform's own
-      // `contextmenu` so light dismiss cannot eat the menu it just opened.
       vi.useFakeTimers()
       try {
-        // The repository block is the oracle, not the collapse item:
-        // `DropdownMenu` renders its children eagerly, so the collapse item is
-        // in the DOM either way. The block hangs off the checkout projection,
-        // which the row builds only while the menu is open.
         expect(screen.queryByRole('menuitem', { name: 'Copy repository path', hidden: true })).not.toBeInTheDocument()
-        repoRow.dispatchEvent(new MouseEvent('contextmenu', {
+        checkoutRow.dispatchEvent(new MouseEvent('contextmenu', {
           clientX: 10,
           clientY: 10,
           bubbles: true,
@@ -2119,59 +2060,10 @@ describe('WorkspaceTabTree interactions', () => {
         }))
         vi.runAllTimers()
         expect(screen.getByRole('menuitem', { name: 'Copy repository path', hidden: true })).toBeInTheDocument()
-        expect(screen.getByTestId('repo-collapse-branches')).toBeInTheDocument()
       }
       finally {
         vi.useRealTimers()
       }
-    })
-
-    it('hides the menu on an archived workspace, like the branch row does', () => {
-      renderTree(() => (
-        <WorkspaceTabTree
-          repoGitStore={repoGitStore}
-          tabs={[
-            gitTab('a1'),
-          ]}
-          activeTabKey={null}
-          onTabClick={() => {}}
-          isLocalWorkerFn={() => false}
-          isWorkerStreamOnline={() => true}
-          workspaceId="ws-1"
-          archived
-          branchActions={stubBranchRefActions()}
-        />
-      ))
-
-      expect(screen.queryByTestId('repo-row-menu-trigger')).not.toBeInTheDocument()
-    })
-
-    it('collapses every branch row of its own repository', async () => {
-      renderTree(() => (
-        <WorkspaceTabTree
-          repoGitStore={repoGitStore}
-          tabs={[
-            gitTab('a1'),
-          ]}
-          activeTabKey={null}
-          onTabClick={() => {}}
-          isLocalWorkerFn={() => false}
-          isWorkerStreamOnline={() => true}
-          workspaceId="ws-1"
-          branchActions={stubBranchRefActions()}
-        />
-      ))
-      // The branch row's children start expanded, which is what the item folds.
-      expect(screen.getByTestId('tab-tree-leaf')).toBeVisible()
-
-      openRepoMenu()
-      const collapse = screen.getByTestId('repo-collapse-branches') as HTMLButtonElement
-      expect(collapse).not.toBeDisabled()
-      await fireEvent.click(collapse)
-
-      // Re-open: the item now has nothing left to fold.
-      openRepoMenu()
-      expect(screen.getByTestId('repo-collapse-branches')).toBeDisabled()
     })
   })
 })
@@ -2407,7 +2299,6 @@ describe('WorkspaceTabTree activity marker', () => {
   }
 
   const branchRow = () => screen.getByTestId('tab-tree-branch-group')
-  const repoRow = () => screen.getByTestId('tab-tree-repo-group')
 
   it('marks the tab row that carries a notification, and only that row', () => {
     renderTabs(() => [
@@ -2425,7 +2316,7 @@ describe('WorkspaceTabTree activity marker', () => {
     expect(within(quiet).queryByTestId(MARKER)).not.toBeInTheDocument()
   })
 
-  it('leaves the group headers unmarked while they are expanded', async () => {
+  it('leaves the group header unmarked while it is expanded', async () => {
     // The leaf row shows its own marker there, so a second dot on the header
     // would say the same thing twice.
     renderTabs(() => [
@@ -2434,7 +2325,6 @@ describe('WorkspaceTabTree activity marker', () => {
 
     expect(within(screen.getByTestId('tab-tree-leaf')).getByTestId(MARKER)).toBeInTheDocument()
     expect(within(branchRow()).queryByTestId(MARKER)).not.toBeInTheDocument()
-    expect(within(repoRow()).queryByTestId(MARKER)).not.toBeInTheDocument()
   })
 
   it('rolls the marker up to a collapsed branch header', async () => {
@@ -2445,18 +2335,6 @@ describe('WorkspaceTabTree activity marker', () => {
     await fireEvent.click(branchRow())
 
     expect(within(branchRow()).getByTestId(MARKER)).toBeInTheDocument()
-  })
-
-  it('rolls the marker up to a collapsed repo header', async () => {
-    renderTabs(() => [
-      repoTab('a1', true),
-    ], 'ws-marker-repo')
-
-    await fireEvent.click(repoRow())
-
-    // Collapsing the repo hides the branch row along with its own roll-up, so
-    // the repo header has to answer for every tab below it.
-    expect(within(repoRow()).getByTestId(MARKER)).toBeInTheDocument()
   })
 
   it('leaves a collapsed header unmarked when nothing under it is marked', async () => {
@@ -2506,5 +2384,211 @@ describe('WorkspaceTabTree activity marker', () => {
     setTabs([])
 
     expect(screen.queryByTestId(MARKER)).not.toBeInTheDocument()
+  })
+})
+
+describe('WorkspaceTabTree unified flat places', () => {
+  it('renders DirectoryPlaceRow with FolderContextMenu for non-git working directories', async () => {
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          {
+            ...makeTab(TabType.TERMINAL, 't1', 'zsh'),
+            workerId: 'w1',
+            workingDir: '/tmp/scratch',
+          } as Tab,
+        ]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-dir"
+      />
+    ))
+
+    const dirRow = screen.getByTestId('tab-tree-directory-group')
+    expect(dirRow.textContent).toContain('/tmp/scratch')
+
+    await fireEvent.click(within(dirRow).getByTestId('folder-row-menu-trigger'))
+    expect(screen.getByTestId('folder-context-menu')).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Copy path', hidden: true })).toBeInTheDocument()
+  })
+
+  it('renders ViewersPlaceRow with soft provenance and Jump to source agent', async () => {
+    const onTabClick = vi.fn()
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          {
+            ...makeTab(TabType.AGENT, 'a1', 'Planner'),
+            workerId: 'w1',
+            workingDir: '/tmp/scratch',
+          } as Tab,
+          {
+            ...makeTab(TabType.ARTIFACT, 'art1', 'plan.md'),
+            artifactOriginAgentId: 'a1',
+          } as Tab,
+        ]}
+        activeTabKey={null}
+        onTabClick={onTabClick}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-viewers"
+      />
+    ))
+
+    expect(screen.getByTestId('tab-tree-viewers-group')).toBeInTheDocument()
+    expect(screen.getByTestId('tab-tree-provenance')).toHaveTextContent('· Planner')
+
+    const artifactLeaf = screen.getAllByTestId('tab-tree-leaf').find(el => el.getAttribute('data-tab-id') === 'art1')!
+    vi.useFakeTimers()
+    try {
+      artifactLeaf.dispatchEvent(new MouseEvent('contextmenu', {
+        clientX: 10,
+        clientY: 10,
+        bubbles: true,
+        cancelable: true,
+      }))
+      vi.runAllTimers()
+      const jumpBtn = screen.getByTestId('tab-menu-jump-source-agent')
+      await fireEvent.click(jumpBtn)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+
+    expect(onTabClick).toHaveBeenCalledWith(TabType.AGENT, 'a1')
+  })
+
+  it('renders a cross-context ChildContextPill on child tabs in another checkout', () => {
+    seedRepo('w1', '/repo/main', { branch: 'main', originUrl: 'https://github.com/o/app.git' })
+    seedRepo('w1', '/repo/feat', { branch: 'feat', originUrl: 'https://github.com/o/app.git' })
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          {
+            ...makeTab(TabType.AGENT, 'a1', 'Root'),
+            workerId: 'w1',
+            gitToplevel: '/repo/main',
+          } as Tab,
+          {
+            ...makeTab(TabType.AGENT, 'a2', 'Child'),
+            workerId: 'w1',
+            gitToplevel: '/repo/feat',
+            parentTabId: 'a1',
+          } as Tab,
+        ]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-pill"
+      />
+    ))
+
+    // Root-anchored: only the root's checkout renders as a Place header.
+    expect(screen.getAllByTestId('tab-tree-branch-group')).toHaveLength(1)
+    const pill = screen.getByTestId('tab-tree-child-context-pill')
+    expect(pill.textContent).toContain('feat')
+  })
+
+  it('hides Open child tab in the context menu of viewer tabs', () => {
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          makeTab(TabType.IMAGE, 'img1', 'shot.png'),
+        ]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        tabItemOps={{
+          onOpenChild: vi.fn(),
+        }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-viewer-no-child"
+      />
+    ))
+
+    const leaf = screen.getByTestId('tab-tree-leaf')
+    vi.useFakeTimers()
+    try {
+      leaf.dispatchEvent(new MouseEvent('contextmenu', {
+        clientX: 10,
+        clientY: 10,
+        bubbles: true,
+        cancelable: true,
+      }))
+      vi.runAllTimers()
+      expect(screen.queryByTestId('tab-menu-open-child')).not.toBeInTheDocument()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('disables only branch mutations on an unborn HEAD checkout while keeping New agent enabled', async () => {
+    seedRepo('w1', '/repo/empty', { branch: '', originUrl: '' })
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          {
+            ...makeTab(TabType.AGENT, 'a1', 'Init'),
+            workerId: 'w1',
+            gitToplevel: '/repo/empty',
+          } as Tab,
+        ]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-unborn"
+        branchActions={stubBranchRefActions()}
+        startActions={stubWorkspaceStartActions()}
+      />
+    ))
+
+    const checkoutRow = screen.getByTestId('tab-tree-branch-group')
+    await fireEvent.click(checkoutRow.querySelector('button') as HTMLButtonElement)
+    expect(screen.getByText('Switch to branch...').closest('button')).toBeDisabled()
+    expect(screen.getByText('New agent...').closest('button')).not.toBeDisabled()
+  })
+
+  it('reactively updates a PendingPlace row when worker online status toggles without tab changes', () => {
+    const [online, setOnline] = createSignal(true)
+    const pendingTab = {
+      ...makeTab(TabType.AGENT, 'p1', 'Booting'),
+      workerId: 'w-flaky',
+    } as Tab
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[pendingTab]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => online()}
+        isWorkerKnownOnline={() => online()}
+        workerInfoFn={() => ({
+          name: 'RemoteBox',
+          os: 'linux',
+          arch: 'amd64',
+          homeDir: '/home/dev',
+          version: '1',
+          commitHash: '',
+          buildTime: '',
+          updatedAt: 1,
+        })}
+        workspaceId="ws-online-toggle"
+      />
+    ))
+
+    expect(screen.getByTestId('tab-tree-pending-group')).toHaveTextContent('Pending')
+    setOnline(false)
+    expect(screen.getByTestId('tab-tree-pending-group')).toHaveTextContent('Offline (RemoteBox)')
   })
 })

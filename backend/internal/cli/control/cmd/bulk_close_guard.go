@@ -16,15 +16,15 @@ import (
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
-// guardBulkCloseTabs checks active work and dirty or unpushed git checkouts for
-// every tab in a bulk close over ONE concurrent per-Worker E2EE channel pass.
-// Busy tabs take priority over dirty checkouts, and dirty checkouts take
-// priority over probe failures. Any verification failure fails closed unless
-// allowBusy is true.
-func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, allowBusy bool) error {
-	if allowBusy || len(tabs) == 0 {
-		return nil
-	}
+type bulkTabCloseReview struct {
+	Checkouts    []*leapmuxv1.TabCloseCheckoutReview `json:"checkouts,omitempty"`
+	BusyOverride bool                                `json:"busy_override,omitempty"`
+}
+
+// guardBulkCloseTabs reviews the complete ordinary close set on each Worker.
+// A Keep choice preserves dirty checkouts. The busy override allows the
+// operation to proceed after reviewing busy, dirty, or unavailable results.
+func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, allowBusy, keep bool) (bulkTabCloseReview, error) {
 	// Artifact viewers have no process or checkout. Keep them in the
 	// caller's canonical close batch without contacting their Workers.
 	probeTabs := slices.DeleteFunc(slices.Clone(tabs), func(tab crdt.TabRef) bool {
@@ -34,16 +34,13 @@ func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, 
 
 	var probeErrors []error
 	for _, t := range workerless {
-		if tabNeedsBusyProbe(t.TabType) {
-			probeErrors = append(probeErrors, cli.Newf(cli.CodeUnavailable, "tab %s has no Worker to verify its activity", t.TabID))
-		}
+		probeErrors = append(probeErrors, cli.Newf(cli.CodeUnavailable, "tab %s has no Worker for close inspection", t.TabID))
 	}
 
 	type workerGuardResult struct {
-		busy       []tabBusyReason
-		dirty      []tabBusyReason
-		advisories []string
-		probeErr   error
+		busy     []tabBusyReason
+		review   *leapmuxv1.InspectTabsCloseResponse
+		probeErr error
 	}
 	results := make([]workerGuardResult, len(order))
 	var g errgroup.Group
@@ -55,68 +52,84 @@ func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, 
 				if w.openErr != nil {
 					return w.openErr
 				}
-				var (
-					busy          []tabBusyReason
-					busyProbeErr  error
-					dirty         []tabBusyReason
-					advisories    []string
-					dirtyProbeErr error
-				)
+				result := &results[i]
+				var busyErr, reviewErr error
 				var wg errgroup.Group
 				wg.Go(func() error {
-					busy, busyProbeErr = inspectTabsBusyOnChannel(cc.ctx, w, refs)
+					result.busy, busyErr = inspectTabsBusyOnChannel(cc.ctx, w, refs)
 					return nil
 				})
 				wg.Go(func() error {
-					dirty, advisories, dirtyProbeErr = inspectTabsCloseDirtyOnChannel(cc.ctx, w, refs)
+					result.review, reviewErr = inspectTabsCloseOnChannel(cc.ctx, w, refs)
 					return nil
 				})
 				_ = wg.Wait()
-				results[i] = workerGuardResult{
-					busy:       busy,
-					dirty:      dirty,
-					advisories: advisories,
-					probeErr:   errors.Join(busyProbeErr, dirtyProbeErr),
-				}
+				result.probeErr = errors.Join(busyErr, reviewErr)
 				return nil
 			})
 			if chanErr != nil {
-				results[i].probeErr = fmt.Errorf("worker %s unreachable; cannot verify active tabs or uncommitted git changes: %w", cli.ShortID(workerID), chanErr)
+				results[i].probeErr = fmt.Errorf("cannot inspect tabs on Worker %s: %w", cli.ShortID(workerID), chanErr)
 			}
 			return nil
 		})
 	}
 	_ = g.Wait()
 
-	var allBusy []tabBusyReason
-	var allDirty []tabBusyReason
-	for _, r := range results {
-		allBusy = append(allBusy, r.busy...)
-		allDirty = append(allDirty, r.dirty...)
-		if r.probeErr != nil {
-			probeErrors = append(probeErrors, r.probeErr)
+	var review bulkTabCloseReview
+	var busy, dirty []tabBusyReason
+	for i, result := range results {
+		busy = append(busy, result.busy...)
+		probeErrors = append(probeErrors, result.probeErr)
+		review.Checkouts = append(review.Checkouts, result.review.GetCheckouts()...)
+		reasons, inspectionErr := dirtyCloseReasonsFromReview(result.review)
+		dirty = append(dirty, reasons...)
+		probeErrors = append(probeErrors, inspectionErr)
+		for _, checkout := range result.review.GetCheckouts() {
+			_ = printer.Notice("Checkout %s on Worker %s (%s)", checkoutLabel(checkout), cli.ShortID(order[i]), enumToken(checkout.GetDisposition()))
+			if hint := checkout.GetErrorHint(); hint != "" {
+				_ = printer.Notice("warning: %s", termsanitize.SingleLine(hint))
+			}
 		}
-	}
-	if len(allBusy) > 0 {
-		return errTabBusyRefused(allBusy)
-	}
-	if len(allDirty) > 0 {
-		return errTabBusyRefused(allDirty)
-	}
-	if err := busyCloseRefusal(nil, errors.Join(probeErrors...)); err != nil {
-		return err
-	}
-	for _, result := range results {
-		for _, advisory := range result.advisories {
+		// Per-tab advisories can also describe a failure unrelated to a checkout.
+		for _, advisory := range closeComparisonAdvisories(result.review.GetItems()) {
 			_ = printer.Notice("warning: %s", termsanitize.SingleLine(advisory))
 		}
 	}
-	return nil
+
+	var refusal error
+	switch {
+	case len(busy) > 0:
+		refusal = errTabBusyRefused(busy)
+	case !keep && len(dirty) > 0:
+		refusal = errTabBusyRefused(dirty)
+	default:
+		refusal = busyCloseRefusal(nil, errors.Join(probeErrors...))
+	}
+	if refusal != nil && allowBusy {
+		review.BusyOverride = true
+		_ = printer.Notice("warning: --allow-busy overrides the close review. %s", termsanitize.SingleLine(refusal.Error()))
+		refusal = nil
+	}
+	return review, refusal
+}
+
+func checkoutLabel(checkout *leapmuxv1.TabCloseCheckoutReview) string {
+	path := termsanitize.SingleLine(checkout.GetCheckoutPath())
+	branch := termsanitize.SingleLine(checkout.GetBranchName())
+	if branch == "" {
+		return path
+	}
+	return path + " (" + branch + ")"
 }
 
 // inspectTabsCloseOnChannel calls WorkerGitService.InspectTabsClose over an
-// already-open Worker channel for all tabs in refs.
+// already-open Worker channel for all tabs in refs without preparing reviewed
+// checkout actions.
 func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []crdt.TabRef) (*leapmuxv1.InspectTabsCloseResponse, error) {
+	return inspectTabsCloseWithOptions(ctx, w, refs, false)
+}
+
+func inspectTabsCloseWithOptions(ctx context.Context, w workerCall, refs []crdt.TabRef, prepareCheckoutActions bool) (*leapmuxv1.InspectTabsCloseResponse, error) {
 	idents := make([]*leapmuxv1.TabIdent, 0, len(refs))
 	for _, ref := range refs {
 		if ref.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
@@ -132,26 +145,12 @@ func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []crdt.Ta
 		return resp, nil
 	}
 	if err := w.Call(ctx, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, &leapmuxv1.InspectTabsCloseRequest{
-		Tabs: idents,
+		Tabs:                   idents,
+		PrepareCheckoutActions: prepareCheckoutActions,
 	}, resp); err != nil {
 		return nil, err
 	}
 	return resp, nil
-}
-
-// inspectTabsCloseDirtyOnChannel inspects all closing tabs on one Worker for
-// uncommitted changes, unpushed commits, or a missing upstream ref. RPC
-// errors and non-empty error_hint values are returned so callers fail closed.
-func inspectTabsCloseDirtyOnChannel(ctx context.Context, w workerCall, refs []crdt.TabRef) ([]tabBusyReason, []string, error) {
-	if len(refs) == 0 {
-		return nil, nil, nil
-	}
-	resp, err := inspectTabsCloseOnChannel(ctx, w, refs)
-	if err != nil {
-		return nil, nil, fmt.Errorf("inspect git status for closing tabs: %w", err)
-	}
-	dirty, err := dirtyCloseReasonsFromInspection(resp.GetItems())
-	return dirty, closeComparisonAdvisories(resp.GetItems()), err
 }
 
 func closeComparisonAdvisories(items []*leapmuxv1.TabCloseInspection) []string {
@@ -174,44 +173,33 @@ func closeComparisonAdvisories(items []*leapmuxv1.TabCloseInspection) []string {
 	return advisories
 }
 
-// dirtyCloseReasonsFromInspection converts InspectTabsClose items from one
-// Worker into deduplicated refusal reasons and probe errors. seenPath stays
-// local to this Worker so identical paths on distinct Workers are verified
-// independently.
-func dirtyCloseReasonsFromInspection(items []*leapmuxv1.TabCloseInspection) ([]tabBusyReason, error) {
+// dirtyCloseReasonsFromReview reads the complete set of checkouts. A tab can
+// appear in more than one checkout, so its summary can omit a last reference.
+func dirtyCloseReasonsFromReview(review *leapmuxv1.InspectTabsCloseResponse) ([]tabBusyReason, error) {
 	var dirty []tabBusyReason
 	var probeErrors []error
-	seenPath := map[string]bool{}
-	for _, item := range items {
-		if item == nil {
-			continue
-		}
-		tabID := item.GetTab().GetTabId()
+	for _, item := range review.GetItems() {
 		if hint := strings.TrimSpace(item.GetErrorHint()); hint != "" {
-			probeErrors = append(probeErrors, cli.Newf(cli.CodeUnavailable, "cannot verify git status for tab %s: %s", tabID, hint))
+			probeErrors = append(probeErrors, cli.Newf(cli.CodeUnavailable, "cannot verify Git status for tab %s: %s", item.GetTab().GetTabId(), hint))
+		}
+	}
+	for _, checkout := range review.GetCheckouts() {
+		disposition := checkout.GetDisposition()
+		path := checkout.GetCheckoutPath()
+		if disposition == leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_UNVERIFIED {
+			probeErrors = append(probeErrors, cli.Newf(cli.CodeUnavailable, "cannot verify Git status for checkout %s: %s", path, checkout.GetErrorHint()))
+		}
+		if disposition != leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED {
 			continue
 		}
-		if !item.GetShouldPrompt() {
-			continue
-		}
-		parts := dirtyStateParts(item.GetGitState())
-		if len(parts) == 0 {
-			continue
-		}
-		pathKey := item.GetWorktreePath()
-		if pathKey == "" {
-			pathKey = item.GetWorkingDir()
-		}
-		if pathKey != "" {
-			if seenPath[pathKey] {
-				continue
+		parts := dirtyStateParts(checkout.GetGitState())
+		if len(parts) > 0 {
+			var tabID string
+			if tabs := checkout.GetTabs(); len(tabs) > 0 {
+				tabID = tabs[0].GetTabId()
 			}
-			seenPath[pathKey] = true
+			dirty = append(dirty, tabBusyReason{tabID: tabID, detail: formatDirtyCheckoutDetail(checkout.GetBranchName(), path, parts)})
 		}
-		dirty = append(dirty, tabBusyReason{
-			tabID:  tabID,
-			detail: formatDirtyCheckoutDetail(item.GetBranchName(), pathKey, parts),
-		})
 	}
 	return dirty, errors.Join(probeErrors...)
 }

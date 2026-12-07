@@ -14,7 +14,8 @@ func registerCleanupHandlers(d ownerOnlyRegistrar, svc *Service) {
 }
 
 // handleCleanupWorkspace stops the processes and closes the rows for a deleted workspace.
-// It preserves Git directories and branches. The reconciler removes the remaining dead links.
+// It preserves Git directories and branches: every close passes WORKTREE_ACTION_KEEP and
+// drops the tab's worktree_tabs link.
 // The Hub supplies its owned tab set from inside the workspace deletion transaction.
 // This includes tabs that the rendered projection hides and tabs created before deletion commits.
 // The tracked handler lets shutdown wait until teardown completes.
@@ -23,19 +24,35 @@ func registerCleanupHandlers(d ownerOnlyRegistrar, svc *Service) {
 // apply. That grant already stops these processes within seconds through a layout
 // close, an archive or a delete, so a per-type check here would only delay them.
 func handleCleanupWorkspace(svc *Service) func(_ context.Context, caller channel.Caller, r *leapmuxv1.CleanupWorkspaceRequest, sender channel.ResponseWriter) {
-	return func(_ context.Context, caller channel.Caller, r *leapmuxv1.CleanupWorkspaceRequest, sender channel.ResponseWriter) {
+	return func(ctx context.Context, caller channel.Caller, r *leapmuxv1.CleanupWorkspaceRequest, sender channel.ResponseWriter) {
+		response := &leapmuxv1.CleanupWorkspaceResponse{}
+		eligible := make([]*leapmuxv1.TabIdent, 0, len(r.GetTabs()))
 		for _, tab := range r.GetTabs() {
 			tabID := tab.GetTabId()
 			if tabID == "" {
 				continue
 			}
-			// UNSPECIFIED action and the keep-the-link policy are pinned by
-			// closeTabForDeletedWorkspace, which also owns the per-type dispatch --
-			// so this loop cannot pair a REMOVE with a convergence close, and a new
-			// tab type is handled in one place rather than here as well.
-			svc.closeTabForDeletedWorkspace(tab.GetTabType(), caller.UserID.String(), tabID)
+			if tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+				// Inventory and workspace cleanup provide no artifact close proof.
+				continue
+			}
+			if tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT {
+				agent, err := svc.Queries.GetAgentLifecycleMeta(ctx, tabID)
+				if err == nil && agent.ParentAgentID.Valid {
+					continue
+				}
+			}
+			eligible = append(eligible, tab)
 		}
-
-		sendProtoResponse(sender, &leapmuxv1.CleanupWorkspaceResponse{})
+		for i, result := range svc.closeRetiredTabs(ctx, caller.UserID.String(), eligible, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP) {
+			switch result.GetTeardownState() {
+			case teardownConfirmed:
+			case teardownFailed:
+				response.FailedTabs = append(response.FailedTabs, eligible[i])
+			default:
+				response.PendingTabs = append(response.PendingTabs, eligible[i])
+			}
+		}
+		sendProtoResponse(sender, response)
 	}
 }

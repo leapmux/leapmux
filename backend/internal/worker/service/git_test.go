@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -410,6 +413,8 @@ func TestMergeGitFileStatusFromPathInfo_CorrectsWorktreeDisposition(t *testing.T
 		"path-info must override a false-positive IsWorktree from GetGitStatus")
 	assert.Equal(t, branchOrShortSHA(mainInfo), mergedMain.GetBranch(),
 		"path-info must override a stale branch from GetGitStatus")
+	assert.Equal(t, pathutil.NormalizeNative(mainInfo.RepoRoot), mergedMain.GetRepoRoot(),
+		"path-info must backfill RepoRoot on main-tree status")
 
 	// Simulate GetGitStatus omitting worktree on a linked-worktree probe.
 	wrongWt := &leapmuxv1.GitRepoStatus{Branch: "stale"}
@@ -418,6 +423,8 @@ func TestMergeGitFileStatusFromPathInfo_CorrectsWorktreeDisposition(t *testing.T
 		"path-info must set IsWorktree when GetGitStatus omitted it")
 	assert.Equal(t, "wt-merge", mergedWt.GetBranch(),
 		"path-info must override a stale branch on a worktree probe")
+	assert.Equal(t, pathutil.NormalizeNative(wtInfo.RepoRoot), mergedWt.GetRepoRoot(),
+		"path-info must backfill shared main RepoRoot on linked-worktree status")
 }
 
 func TestMergeGitFileStatusFromPathInfo_DoesNotMutateInput(t *testing.T) {
@@ -599,6 +606,27 @@ func TestDetachedHEAD_ShowsShortSHA(t *testing.T) {
 	assert.True(t, resp.GetIsGitRepo())
 	assert.Equal(t, fullSHA[:7], resp.GetCurrentBranch())
 	assert.NotEqual(t, "HEAD", resp.GetCurrentBranch())
+}
+
+func TestGetGitInfoSeparatesTheLinkedCheckoutFromItsRepository(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	repo := initRepo(t)
+	linked := createWorktreeForTest(t, svc, repo, "git-info-linked")
+	subdir := filepath.Join(linked.WorkingDir, "subdir")
+	require.NoError(t, os.Mkdir(subdir, 0o700))
+	for _, path := range []string{linked.WorkingDir, subdir} {
+		w := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, &leapmuxv1.GetGitInfoRequest{Path: path}, w)
+		require.Empty(t, w.errors)
+		require.Len(t, w.responses, 1)
+		var response leapmuxv1.GetGitInfoResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
+		require.True(t, response.GetIsWorktree())
+		require.Equal(t, pathutil.Canonicalize(repo), response.GetRepoRoot())
+		require.Equal(t, pathutil.Canonicalize(linked.WorkingDir), response.GetCheckoutRoot())
+		require.Equal(t, leapmuxv1.GitCheckoutDiscovery_GIT_CHECKOUT_DISCOVERY_WORKTREE_FOUND, response.GetCheckoutDiscovery())
+	}
 }
 
 func TestQueryGitPathInfo_RegularRepo(t *testing.T) {
@@ -802,7 +830,9 @@ func TestCurrentCheckoutTarget_AttachedBranch(t *testing.T) {
 	ctx := context.Background()
 	run(t, dir, "git", "checkout", "-b", "feature-x")
 
-	target, err := currentCheckoutTarget(ctx, dir)
+	info, err := queryGitPathInfo(ctx, dir)
+	require.NoError(t, err)
+	target, err := rollbackBranchFromPathInfo(dir, info)
 	require.NoError(t, err)
 	assert.Equal(t, dir, target.WorkingDir)
 	assert.Equal(t, "feature-x", target.OriginalBranch)
@@ -821,7 +851,9 @@ func TestCurrentCheckoutTarget_DetachedHEAD(t *testing.T) {
 	headSHA = strings.TrimSpace(headSHA)
 	run(t, dir, "git", "checkout", "--detach", headSHA)
 
-	target, err := currentCheckoutTarget(ctx, dir)
+	info, err := queryGitPathInfo(ctx, dir)
+	require.NoError(t, err)
+	target, err := rollbackBranchFromPathInfo(dir, info)
 	require.NoError(t, err)
 	assert.Empty(t, target.OriginalBranch)
 	assert.Equal(t, headSHA, target.OriginalCommit, "must use HeadSHA from queryGitPathInfo, no second rev-parse")
@@ -1372,12 +1404,12 @@ func TestInspectLastTabClose_WorktreeFileTabHoldsWorktree(t *testing.T) {
 		"file-tab-1",
 		"user-1",
 		leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-		dropWorktreeLink,
 		func() {},
 		func() (bool, error) {
 			err := svc.TabPayloads.RevokeRow(context.Background(), "user-1", "file-tab-1")
 			return err == nil, err
 		},
+		nil,
 	)
 	require.Equal(t, "", closeResult.GetFailureMessage(), "FILE close must not report a failure")
 	count, err = svc.Queries.CountWorktreeTabs(context.Background(), wtID)
@@ -1430,7 +1462,7 @@ func TestInspectLastTabClose_WorktreeDirDeletedClosesWithoutPrompt(t *testing.T)
 func TestInspectLastTabClose_WorktreeWithoutGitMetadataClosesWithoutPrompt(t *testing.T) {
 	t.Parallel()
 
-	svc, _, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t)
 	_, wtDir, agentID := setupLastTabOnWorktree(t, svc, "corrupt")
 
 	// Removing the .git pointer prevents the initial path probe from recognizing
@@ -1445,8 +1477,7 @@ func TestInspectLastTabClose_WorktreeWithoutGitMetadataClosesWithoutPrompt(t *te
 	assert.Nil(t, resp.GetGitState(), "path-probe failure must skip the snapshot")
 	assert.NotEmpty(t, resp.GetErrorHint(), "a degraded close must surface an error_hint so the user is warned")
 
-	batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent(agentID)}, "user-1")
-	require.NoError(t, err)
+	batch := inspectTabsCloseViaRPC(t, dispatcher, []*leapmuxv1.TabIdent{agentTabIdent(agentID)})
 	require.Len(t, batch.GetItems(), 1)
 	assert.False(t, batch.GetItems()[0].GetShouldPrompt())
 	assert.Nil(t, batch.GetItems()[0].GetGitState())
@@ -1568,7 +1599,7 @@ func TestNonRepositoryGitReadsSkipGit(t *testing.T) {
 			leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure,
 			&leapmuxv1.GetGitInfoRequest{Path: plainDir},
 			&leapmuxv1.GetGitInfoResponse{},
-			&leapmuxv1.GetGitInfoResponse{},
+			&leapmuxv1.GetGitInfoResponse{CheckoutDiscovery: leapmuxv1.GitCheckoutDiscovery_GIT_CHECKOUT_DISCOVERY_NO_WORKTREE},
 		},
 		{
 			leapmuxv1connect.WorkerGitServiceGetGitFileStatusProcedure,
@@ -1608,6 +1639,126 @@ func TestNonRepositoryGitReadsSkipGit(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist, "automatic Git reads launched a Git process")
 }
 
+// countGitTraceStarts counts the Git processes that trace2 recorded with
+// arguments ending in argv.
+func countGitTraceStarts(t *testing.T, trace string, argv ...string) int {
+	t.Helper()
+	content, err := os.ReadFile(trace)
+	require.NoError(t, err)
+	starts := 0
+	for line := range strings.SplitSeq(string(content), "\n") {
+		if line == "" {
+			continue
+		}
+		var event struct {
+			Event string   `json:"event"`
+			Argv  []string `json:"argv"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &event), "trace line: %s", line)
+		if event.Event != "start" || len(event.Argv) < len(argv) {
+			continue
+		}
+		if slices.Equal(event.Argv[len(event.Argv)-len(argv):], argv) {
+			starts++
+		}
+	}
+	return starts
+}
+
+// A reviewed deletion of a primary checkout runs one checkout discovery. The
+// branch list and the snapshot reuse it, so a dialog open pays for the
+// discovery once, and a stale hint on the request specifies nothing.
+func TestInspectReviewedBranchDeletionDiscoversPrimaryCheckoutOnce(t *testing.T) {
+	_, dispatcher, _ := setupTestService(t)
+	repo := initRepo(t)
+	live := strings.TrimSpace(run(t, repo, "git", "branch", "--show-current"))
+	run(t, repo, "git", "branch", "second-choice")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "dirty.txt"), []byte("dirty\n"), 0o600))
+
+	// Trace2 appends to one file per process. Set it after the fixture, so the
+	// trace holds only the commands of the request below.
+	trace := filepath.Join(t.TempDir(), "trace.json")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+	writer := newTestWriter()
+	dispatchWithContext(dispatcher, creationOutcomeContext(t), leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure,
+		&leapmuxv1.InspectBranchDeletionRequest{Path: repo, BranchNameHint: "stale-hint", PrepareWorktreeRemoval: true}, writer)
+	require.Empty(t, writer.rejections())
+	require.Len(t, writer.responsesSnapshot(), 1)
+	var response leapmuxv1.InspectBranchDeletionResponse
+	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))
+
+	assert.Equal(t, 1, countGitTraceStarts(t, trace, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD"),
+		"the reviewed route must reuse its first checkout discovery")
+	assert.False(t, response.GetIsWorktree())
+	assert.Equal(t, live, response.GetBranchName(), "the stale hint must not determine the branch")
+	local := make([]string, 0, 2)
+	for _, branch := range response.GetBranches() {
+		if !branch.GetIsRemote() {
+			local = append(local, branch.GetName())
+		}
+	}
+	assert.Equal(t, []string{live, "second-choice"}, local)
+	assert.True(t, response.GetGitState().GetHasUncommittedChanges(), "the dirty file must reach the dialog")
+	assert.Empty(t, response.GetRemovalSelectionId(), "a primary checkout issues no worktree removal selection")
+}
+
+// A supplied discovery already produced the snapshot from the authoritative
+// branch and path. A hint beside that discovery must not start a second
+// snapshot.
+func TestInspectBranchDeletionWithDiscoveryIgnoresTheHint(t *testing.T) {
+	svc, _, _ := setupTestService(t)
+	repo := initRepo(t)
+	live := strings.TrimSpace(run(t, repo, "git", "branch", "--show-current"))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "dirty.txt"), []byte("dirty\n"), 0o600))
+	ctx := t.Context()
+	info, err := queryGitPathInfo(ctx, repo)
+	require.NoError(t, err)
+
+	// Trace2 appends to one file per process. Set it after the fixture, so the
+	// trace holds only the commands of the call below.
+	trace := filepath.Join(t.TempDir(), "trace.json")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+
+	response, err := svc.inspectBranchDeletionWithPathInfo(ctx, repo, "stale-hint", info)
+	require.NoError(t, err)
+
+	assert.Equal(t, 1, countGitTraceStarts(t, trace, "status", "--porcelain"),
+		"a snapshot taken from the discovery must not run again for a hint")
+	assert.Equal(t, live, response.GetBranchName(), "the stale hint must not determine the branch")
+	assert.True(t, response.GetGitState().GetHasUncommittedChanges(), "the dirty file must reach the dialog")
+}
+
+// A reviewed deletion of a clean linked checkout reports the live branch, the
+// canonical checkout, its Git state, no branch picker, and the selection that
+// one later removal can consume.
+func TestReviewedLinkedCheckoutInspectionReportsTheLiveCheckout(t *testing.T) {
+	t.Parallel()
+	_, dispatcher, _ := setupTestService(t)
+	ctx := t.Context()
+	repo := initRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("tracked\n"), 0o600))
+	require.NoError(t, gitutil.Run(ctx, repo, "add", "tracked.txt"))
+	require.NoError(t, gitutil.Run(ctx, repo, "commit", "-m", "Add a tracked file"))
+	worktree := filepath.Join(t.TempDir(), "linked")
+	require.NoError(t, gitutil.Run(ctx, repo, "worktree", "add", "-b", "linked-choice", worktree))
+
+	writer := newTestWriter()
+	dispatchWithContext(dispatcher, creationOutcomeContext(t), leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure,
+		&leapmuxv1.InspectBranchDeletionRequest{Path: worktree, PrepareWorktreeRemoval: true}, writer)
+	require.Empty(t, writer.rejections())
+	require.Len(t, writer.responsesSnapshot(), 1)
+	var response leapmuxv1.InspectBranchDeletionResponse
+	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))
+
+	require.True(t, response.GetIsWorktree())
+	assert.Equal(t, "linked-choice", response.GetBranchName())
+	assert.Equal(t, pathutil.Canonicalize(worktree), response.GetWorktreePath())
+	assert.NotNil(t, response.GetGitState())
+	assert.False(t, response.GetGitState().GetHasUncommittedChanges(), "a clean checkout must not read as dirty")
+	assert.Empty(t, response.GetBranches(), "the worktree dialog renders no branch picker")
+	assert.NotEmpty(t, response.GetRemovalSelectionId())
+}
+
 func TestGitReadResponsesKeepDiscoveryDiagnostics(t *testing.T) {
 	t.Parallel()
 	_, dispatcher, _ := setupTestService(t)
@@ -1615,9 +1766,10 @@ func TestGitReadResponsesKeepDiscoveryDiagnostics(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(broken, ".git", "HEAD")))
 	for _, test := range []struct {
 		label, dir, diagnostic string
+		discovery              leapmuxv1.GitCheckoutDiscovery
 	}{
-		{"missing HEAD", broken, "not a git repository"},
-		{"administrative directory", filepath.Join(initRepo(t), ".git"), "this operation must be run in a work tree"},
+		{"missing HEAD", broken, "not a git repository", leapmuxv1.GitCheckoutDiscovery_GIT_CHECKOUT_DISCOVERY_INDETERMINATE},
+		{"administrative directory", filepath.Join(initRepo(t), ".git"), "this operation must be run in a work tree", leapmuxv1.GitCheckoutDiscovery_GIT_CHECKOUT_DISCOVERY_NO_WORKTREE},
 	} {
 		t.Run(test.label, func(t *testing.T) {
 			infoWriter := newTestWriter()
@@ -1628,6 +1780,7 @@ func TestGitReadResponsesKeepDiscoveryDiagnostics(t *testing.T) {
 				require.NoError(t, proto.Unmarshal(infoWriter.responses[0].GetPayload(), &response))
 				assert.False(t, response.GetIsGitRepo())
 				assert.Contains(t, response.GetErrorHint(), test.diagnostic)
+				assert.Equal(t, test.discovery, response.GetCheckoutDiscovery())
 			}
 
 			filesWriter := newTestWriter()
@@ -1647,7 +1800,7 @@ func TestInspectCloseReportsTrackedAncestorWithMissingGitMetadata(t *testing.T) 
 	t.Parallel()
 	for _, enclosing := range []bool{false, true} {
 		t.Run(fmt.Sprint(enclosing), func(t *testing.T) {
-			svc, _, _ := setupTestService(t)
+			svc, dispatcher, _ := setupTestService(t)
 			repo := initRepo(t)
 			parent := t.TempDir()
 			if enclosing {
@@ -1668,8 +1821,7 @@ func TestInspectCloseReportsTrackedAncestorWithMissingGitMetadata(t *testing.T) 
 			require.NoError(t, err)
 			assert.False(t, single.GetShouldPrompt())
 			assert.NotEmpty(t, single.GetErrorHint())
-			batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{tab}, "user-1")
-			require.NoError(t, err)
+			batch := inspectTabsCloseViaRPC(t, dispatcher, []*leapmuxv1.TabIdent{tab})
 			require.Len(t, batch.GetItems(), 1)
 			assert.False(t, batch.GetItems()[0].GetShouldPrompt())
 			assert.Contains(t, batch.GetItems()[0].GetErrorHint(), "the tracked worktree has no readable Git metadata")
@@ -1690,7 +1842,7 @@ func TestInspectCloseReportsTrackedWorktreeThroughPathAlias(t *testing.T) {
 	t.Parallel()
 	for _, aliasName := range []string{"CAFÉ", "Cafe\u0301"} {
 		t.Run(aliasName, func(t *testing.T) {
-			svc, _, _ := setupTestService(t)
+			svc, dispatcher, _ := setupTestService(t)
 			repo := initRepo(t)
 			checkout := filepath.Join(t.TempDir(), "Café")
 			run(t, repo, "git", "worktree", "add", "-b", "alias", checkout)
@@ -1719,8 +1871,7 @@ func TestInspectCloseReportsTrackedWorktreeThroughPathAlias(t *testing.T) {
 			single, err = svc.inspectLastTabClose(t.Context(), tab.GetTabType(), tab.GetTabId(), "user-1")
 			require.NoError(t, err)
 			assert.NotEmpty(t, single.GetErrorHint())
-			batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{tab}, "user-1")
-			require.NoError(t, err)
+			batch := inspectTabsCloseViaRPC(t, dispatcher, []*leapmuxv1.TabIdent{tab})
 			require.Len(t, batch.GetItems(), 1)
 			assert.Contains(t, batch.GetItems()[0].GetErrorHint(), "the tracked worktree has no readable Git metadata")
 		})
@@ -1729,7 +1880,7 @@ func TestInspectCloseReportsTrackedWorktreeThroughPathAlias(t *testing.T) {
 
 func TestInspectCloseReportsTrackedAncestorForAnUnlinkedFileTab(t *testing.T) {
 	t.Parallel()
-	svc, _, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t)
 	_, checkout, _ := setupLastTabOnWorktree(t, svc, "file-working-directory")
 	dir := filepath.Join(checkout, "nested")
 	require.NoError(t, os.Mkdir(dir, 0o700))
@@ -1748,15 +1899,14 @@ func TestInspectCloseReportsTrackedAncestorForAnUnlinkedFileTab(t *testing.T) {
 	single, err := svc.inspectLastTabClose(t.Context(), tab.GetTabType(), tab.GetTabId(), "user-1")
 	require.NoError(t, err)
 	assert.NotEmpty(t, single.GetErrorHint())
-	batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{tab}, "user-1")
-	require.NoError(t, err)
+	batch := inspectTabsCloseViaRPC(t, dispatcher, []*leapmuxv1.TabIdent{tab})
 	require.Len(t, batch.GetItems(), 1)
 	assert.Contains(t, batch.GetItems()[0].GetErrorHint(), "the tracked worktree has no readable Git metadata")
 }
 
 func TestInspectCloseReportsDamagedRepository(t *testing.T) {
 	t.Parallel()
-	svc, _, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t)
 	repo := initRepo(t)
 	tab := agentTabIdent("agent-damaged-repo")
 	createAgentForPath(t, svc, tab.GetTabId(), repo)
@@ -1771,11 +1921,24 @@ func TestInspectCloseReportsDamagedRepository(t *testing.T) {
 	assert.False(t, single.GetShouldPrompt())
 	assert.NotEmpty(t, single.GetErrorHint())
 
-	batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{tab}, "user-1")
-	require.NoError(t, err)
+	batch := inspectTabsCloseViaRPC(t, dispatcher, []*leapmuxv1.TabIdent{tab})
 	require.Len(t, batch.GetItems(), 1)
 	assert.False(t, batch.GetItems()[0].GetShouldPrompt())
-	assert.NotEmpty(t, batch.GetItems()[0].GetErrorHint())
+	assert.Contains(t, batch.GetItems()[0].GetErrorHint(), "not a git repository")
+}
+
+func TestCommitComparisonAdvisorySerializesMultibyteDiagnostic(t *testing.T) {
+	t.Parallel()
+	hint := commitComparisonAdvisory(errors.New(strings.Repeat("x", 158) + "é!"))
+	response := &leapmuxv1.InspectTabsCloseResponse{
+		Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{ErrorHint: hint}},
+	}
+	_, err := proto.Marshal(response)
+	require.NoError(t, err)
+	_, detail, found := strings.Cut(hint, ": ")
+	require.True(t, found)
+	assert.LessOrEqual(t, len(detail), maxDegradedHintDetail)
+	assert.True(t, strings.HasSuffix(detail, "…"))
 }
 
 // Regression guard for the partial-snapshot fix: when the DIFF half of the
@@ -1886,12 +2049,12 @@ func TestCloseTabCommon_FileLastTabRemoveWorktree(t *testing.T) {
 		"file-only-tab",
 		"user-1",
 		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-		dropWorktreeLink,
 		func() {},
 		func() (bool, error) {
 			err := svc.TabPayloads.RevokeRow(context.Background(), "user-1", "file-only-tab")
 			return err == nil, err
 		},
+		nil,
 	)
 	require.Equal(t, "", result.GetFailureMessage(), "REMOVE on last FILE tab must succeed; got: %s / %s", result.GetFailureMessage(), result.GetFailureDetail())
 
@@ -5064,7 +5227,9 @@ func TestParseDiffShortstat(t *testing.T) {
 // line, multi-line (first line only — a toast must stay one line), and
 // over-cap (truncated with an ellipsis so a noisy git stderr doesn't overflow
 // the toast). The cap is exercised at the boundary (exactly cap → unchanged,
-// cap+1 → truncated).
+// cap+1 → truncated). Every result is valid UTF-8: Git's stderr ends in a
+// multi-byte character or in invalid bytes, and a cut inside a rune does not
+// pass protobuf string validation.
 func TestTruncateGitHint(t *testing.T) {
 	t.Parallel()
 
@@ -5080,12 +5245,19 @@ func TestTruncateGitHint(t *testing.T) {
 		{"multi-line keeps first only", "fatal: bad object HEAD\nwarning: loquacious second line\nthird", ": fatal: bad object HEAD"},
 		{"trims surrounding whitespace", "  fatal: dubious ownership  ", ": fatal: dubious ownership"},
 		{"exactly cap is unchanged", strings.Repeat("x", cap), ": " + strings.Repeat("x", cap)},
-		{"over cap truncates with ellipsis", strings.Repeat("x", cap+1), ": " + strings.Repeat("x", cap-1) + "…"},
-		{"over cap with multi-line truncates the first line", strings.Repeat("y", cap+5) + "\nsecond", ": " + strings.Repeat("y", cap-1) + "…"},
+		{"over cap truncates with ellipsis", strings.Repeat("x", cap+1), ": " + strings.Repeat("x", cap-len("…")) + "…"},
+		{"over cap with multi-line truncates the first line", strings.Repeat("y", cap+5) + "\nsecond", ": " + strings.Repeat("y", cap-len("…")) + "…"},
+		{"a multi-byte rune that ends at the cap stays whole", strings.Repeat("x", 157) + "é!", ": " + strings.Repeat("x", 157) + "é!"},
+		{"a multi-byte rune across the cap is dropped whole", strings.Repeat("x", 158) + "é!", ": " + strings.Repeat("x", 157) + "…"},
+		{"invalid bytes become one replacement character", "fatal: bad \xff\xfe object", ": fatal: bad \uFFFD object"},
+		{"an invalid byte that crosses the cap is dropped", strings.Repeat("x", 158) + "\xff\nsecond", ": " + strings.Repeat("x", 157) + "…"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			assert.Equal(t, c.want, truncateGitHint(c.detail, cap))
+			got := truncateGitHint(c.detail, cap)
+			assert.Equal(t, c.want, got)
+			assert.True(t, utf8.ValidString(got), "the hint must be valid UTF-8")
+			assert.LessOrEqual(t, len(strings.TrimPrefix(got, ": ")), cap, "the detail stays within the cap")
 		})
 	}
 }
@@ -6169,9 +6341,8 @@ func TestEnsureTrackedWorktreeWith_ProbesToFillSingleMissingHint(t *testing.T) {
 	assert.Equal(t, "partial-branch", row.BranchName, "missing branchName must be filled by the probe")
 }
 
-// Warm path: an existing DB row short-circuits before any hint or probe
-// logic runs. Synthetic hints supplied here must NOT replace the row.
-func TestEnsureTrackedWorktreeWith_ReturnsExistingRowBeforeProbingOrHinting(t *testing.T) {
+// A stale tracking row cannot attach to the checkout of another repository.
+func TestEnsureTrackedWorktreeWith_RefusesConflictingRepositoryHints(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
@@ -6183,11 +6354,9 @@ func TestEnsureTrackedWorktreeWith_ReturnsExistingRowBeforeProbingOrHinting(t *t
 	firstID, err := svc.ensureTrackedWorktreeWith(context.Background(), wtDir, "", "", "")
 	require.NoError(t, err)
 
-	// Second call with bogus hints must return the same id and leave
-	// the row's fields unchanged.
-	secondID, err := svc.ensureTrackedWorktreeWith(context.Background(), wtDir, "/bogus", "/bogus/.git", "bogus-branch")
-	require.NoError(t, err)
-	assert.Equal(t, firstID, secondID, "warm path must reuse the existing row")
+	// The second call refuses the mismatched repository and preserves the existing row.
+	_, err = svc.ensureTrackedWorktreeWith(context.Background(), wtDir, "/bogus", "/bogus/.git", "bogus-branch")
+	require.ErrorIs(t, err, errTrackedWorktreeRepository)
 
 	row, err := svc.Queries.GetWorktreeByID(context.Background(), firstID)
 	require.NoError(t, err)
@@ -7118,7 +7287,7 @@ func assertUnconfirmedWorktreePreserved(t *testing.T, svc *Service, ctx context.
 			untracked[name] = content
 		}
 	}
-	result := svc.closeAgentTabCommon("user-1", tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+	result := svc.closeAgentTabCommon("user-1", tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, result.WorktreeRemoval)
 	if before != nil {
 		assert.DirExists(t, wt.WorktreePath)
@@ -7527,7 +7696,7 @@ func TestSubdirectorySymlinkUsesCanonicalGitTopLevel(t *testing.T) {
 		if !tc.prompt {
 			assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE, resp.Target)
 		}
-		closed := svc.closeAgentTabCommon("user-1", tc.id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink)
+		closed := svc.closeAgentTabCommon("user-1", tc.id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, nil)
 		assert.Empty(t, closed.FailureMessage)
 	}
 }

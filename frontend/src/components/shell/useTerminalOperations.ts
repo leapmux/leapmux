@@ -356,8 +356,8 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
   // Symmetric to handleAgentClose: store mutations run synchronously;
   // the worker close RPC and Hub unregister are fire-and-forget with
   // failure surfaced via toast.
-  const handleTerminalClose = (terminalId: string, worktreeAction: WorktreeAction = WorktreeAction.KEEP): Promise<CloseTabResponse | undefined> => {
-    const workerId = props.view.getTerminalTab(terminalId)?.workerId ?? ''
+  const handleTerminalClose = (terminalId: string, worktreeAction: WorktreeAction = WorktreeAction.KEEP, committedWorkerId?: string): Promise<CloseTabResponse | undefined> => {
+    const workerId = committedWorkerId ?? props.view.getTerminalTab(terminalId)?.workerId ?? ''
     unsentSizes.delete(terminalId)
     // Release the xterm immediately on local close, before removing the tab.
     //
@@ -371,7 +371,8 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     // buffer serialization thrown away. Capturing at all is pointless here:
     // the tab is destroyed, so the bytes have no future reader.
     disposeTerminalInstance(terminalId, { captureScreen: false })
-    emitRemoveTab(TabType.TERMINAL, terminalId)
+    if (committedWorkerId === undefined)
+      emitRemoveTab(TabType.TERMINAL, terminalId)
 
     // `emitRemoveTab` above emitted the TombstoneTab op via the CRDT
     // bridge; the hub broadcasts it to peer clients via /ws/userevents.
@@ -396,5 +397,3 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     handleTerminalClose,
   }
 }
-
-export type TerminalOperations = ReturnType<typeof useTerminalOperations>

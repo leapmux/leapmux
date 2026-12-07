@@ -100,6 +100,9 @@ leapmux terminal open [flags]
 | `--last` | put the new tab last on the destination tile (default) |
 | `--before string` | put the new tab right before this tab |
 | `--after string` | put the new tab right after this tab |
+| `--child` | open under the tab that ran the command |
+| `--parent string` | open under this tab |
+| `--top-level` | open without a parent tab |
 | `--focus` | reveal and focus the new tab in open LeapMux windows |
 | `--no-focus` | keep the new tab in the background without focusing it |
 
@@ -534,7 +537,7 @@ leapmux terminal quake send "ls -la" --key enter
 
 ### `leapmux terminal close`
 
-Close one or more terminal tabs and stop their shells.
+Close one or more terminal tabs and stop their shells. Closing a parent also closes all of its child tabs. Use `--worktree` keep to close a subtree. Push and discard apply to a single tab only. An owner can use `--layout-only` to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.
 
 _Aliases: `rm` · Mutates state._
 
@@ -544,7 +547,8 @@ leapmux terminal close <terminal>... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worktree string` | what happens to the git worktree when this is its last tab; required in that case (one of: keep, push, discard) |
+| `--worktree string` | choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs (one of: keep, push, discard) |
+| `--layout-only` | remove one stale tab from the layout after its Worker is deregistered |
 | `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
 | `--allow-self` | close the tab even when it is this tab, which ends this command's own process |
 

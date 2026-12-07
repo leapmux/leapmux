@@ -47,9 +47,9 @@ import { buildCloseSubtreeOps, buildCloseTileOps, buildReplaceNonRootGridWithLea
  *  - closeTile (non-root child) tombstones the leaf and every tab
  *    on it. The parent's projection collapses to a single child if
  *    appropriate; the next user mutation can in-place collapse.
- *  - removeGrid + replaceGridWithLeaf walk the descendants leaves-
- *    first and tombstone each, then handle the grid itself per the
- *    operation's contract.
+ *  - replaceGridWithLeaf walks the descendants leaves-first. Each
+ *    tab moves to the new leaf, and each node is tombstoned. The
+ *    grid itself is then handled per the root case below.
  *  - updateRatios / updateGridRatios are single-op writes.
  */
 
@@ -194,47 +194,18 @@ export function emitUpdateGridRatios(
 }
 
 /**
- * Emit a remove-grid op batch. The grid's entire subtree is
- * tombstoned (cells leaves-first, then the grid itself). All tabs
- * inside the subtree are tombstoned too — the close-tile contract
- * applies recursively.
- *
- * Root-grid case: the workspace's root NodeRecord can't be
- * tombstoned (the hub rejects `root_node_protected` and the whole
- * batch rolls back — leaving the user with an empty grid they can't
- * close, because every subsequent attempt hits the same rejection).
- * Mirror `emitReplaceGridWithLeaf`'s root branch instead: tombstone
- * the descendant cells (and any tabs that survived the close-flow's
- * tab-by-tab pass) and flip the root's kind back to LEAF in place.
- * After this the workspace tree is a bare root LEAF.
- */
-export function emitRemoveGrid(bridge: CRDTBridge, gridId: string): void {
-  withBridgeAndState(bridge, (ctx, state) => {
-    const isRoot = parentOf(state, gridId) === ''
-    // Walk leaves-first so tabs and inner cells tombstone before their
-    // ancestors. For the root case, leave the root NodeRecord alive
-    // and flip its kind back to LEAF instead of tombstoning.
-    const ops = buildCloseSubtreeOps(ctx, state, gridId, { tombstoneRoot: !isRoot })
-    if (isRoot)
-      ops.push(setNodeKind(ctx, gridId, NodeKind.LEAF))
-    bridge.enqueue(newBatch(ops))
-  }, undefined as void)
-}
-
-/**
- * Emit a replace-grid-with-leaf op batch. The grid's entire subtree
- * is tombstoned (cells + their tabs); a fresh leaf is created in the
- * grid's slot under the grid's parent. The grid's NodeRecord itself
- * is tombstoned. Returns the new leaf's id.
+ * Emit a replace-grid-with-leaf op batch. The grid's entire subtree is
+ * handled in one of two ways, and the grid's NodeRecord never survives
+ * as a GRID. Returns the new leaf's id.
  *
  * The new leaf inherits the grid's position register so the
  * projection slots it where the grid used to render; the parent's
  * `kind` doesn't change (still SPLIT or GRID, or null for a root).
  *
  * Root-grid case: when the grid is a workspace / floating-window
- * root, the operation is a no-op (the validator rejects
- * `root_node_protected`). Callers should handle root grids via the
- * floating-window-close path or skip the operation.
+ * root, the root NodeRecord cannot be tombstoned (the validator
+ * rejects `root_node_protected`), so the operation flips the root's
+ * kind back to LEAF in place and returns the root id itself.
  */
 export function emitReplaceGridWithLeaf(bridge: CRDTBridge, gridId: string): string | null {
   return withBridgeAndState(bridge, (ctx, state) => {

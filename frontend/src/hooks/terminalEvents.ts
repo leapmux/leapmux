@@ -19,6 +19,7 @@ import { isTabOnScreen } from '~/hooks/watchPlan'
 import { notifyOs } from '~/lib/osNotification'
 import { migrateErrorHintFromForResolvedRepo, upsertRepoGitFromProtoStatus } from '~/stores/repoGit'
 import { tabKey } from '~/stores/tab.helpers'
+import { recordTabAttentionEvent } from '~/stores/tabMetadata.store'
 
 /**
  * The metadata half of a terminal TAB's exit, in one place.
@@ -35,11 +36,33 @@ import { tabKey } from '~/stores/tab.helpers'
  * `ListTerminals` reply that was pending holds an older answer and must not
  * replace it. See `TabMetadataStore.liveStatusEpoch`.
  */
-export function markTerminalExited(metadata: TabMetadataStore, terminalId: string): void {
+export interface TerminalExitOptions {
+  /** True only for live `closed` events; false for catch-up `EXITED` replays. */
+  live?: boolean
+  exitCode?: number | undefined
+}
+
+export function markTerminalExited(
+  metadata: TabMetadataStore,
+  terminalId: string,
+  opts?: TerminalExitOptions,
+  badgeDeps?: TerminalBadgeDeps,
+): void {
   metadata.patchLiveStatus(terminalId, {
     terminalStatus: TerminalStatus.EXITED,
     startupMessage: '',
     contentReady: true,
+  })
+  if (!opts?.live)
+    return
+  if (badgeDeps && isWorkspaceActiveTerminal(terminalId, badgeDeps.selection, badgeDeps.getActiveWorkspaceId, badgeDeps.view, badgeDeps.isDetachedOnScreen))
+    return
+  recordTabAttentionEvent(metadata, terminalId, {
+    kind: 'exit',
+    at: Date.now(),
+    ...(opts.exitCode !== undefined
+      ? { exitCode: opts.exitCode }
+      : {}),
   })
 }
 
@@ -80,6 +103,7 @@ export function applyTerminalStatusChange(
   onExited: (terminalId: string) => void,
   /** Watch-stream worker id; used when the tab row is not joined yet. */
   streamWorkerId = '',
+  badgeDeps?: TerminalBadgeDeps,
 ): void {
   const workerId = existingTab?.workerId || streamWorkerId || ''
   const migrateHint = existingTab
@@ -125,13 +149,21 @@ export function applyTerminalStatusChange(
         })
       }
       break
-    case TerminalStatus.STARTUP_FAILED:
+    case TerminalStatus.STARTUP_FAILED: {
+      const liveFailure = existingTab?.status === TerminalStatus.STARTING
       metadata.patchLiveStatus(terminalId, {
         terminalStatus: TerminalStatus.STARTUP_FAILED,
         startupError: sc.startupError ?? '',
         startupMessage: '',
       })
+      if (liveFailure && (!badgeDeps || !isWorkspaceActiveTerminal(terminalId, badgeDeps.selection, badgeDeps.getActiveWorkspaceId, badgeDeps.view, badgeDeps.isDetachedOnScreen))) {
+        recordTabAttentionEvent(metadata, terminalId, {
+          kind: 'error',
+          at: Date.now(),
+        })
+      }
       break
+    }
     case TerminalStatus.EXITED:
       // The worker replays EXITED for a shell that exited before the watch
       // began, so a page that loads cold learns it here. It is the same
@@ -176,7 +208,7 @@ function isWorkspaceActiveTerminal(
   return selection.activeKeyForWorkspace(getActiveWorkspaceId() ?? '') === tabKey({ type: TabType.TERMINAL, id: terminalId })
 }
 
-interface TerminalBadgeDeps {
+export interface TerminalBadgeDeps {
   metadata: TabMetadataStore
   selection: TabSelectionStore
   getActiveWorkspaceId: () => string | null
@@ -213,7 +245,10 @@ function badgeTerminalIfNotOnScreen(terminalId: string, deps: TerminalBadgeDeps)
     // A tab in the directory for a quake terminal, the terminal itself
     // otherwise. See `detachedOwnerOf` for why its own row is the wrong target.
     const badgeTabId = deps.detachedOwnerOf?.(terminalId) ?? terminalId
-    deps.metadata.patch(badgeTabId, { hasNotification: true })
+    recordTabAttentionEvent(deps.metadata, badgeTabId, {
+      kind: 'activity',
+      at: Date.now(),
+    })
   }
   return active
 }

@@ -151,9 +151,13 @@ var harnessWorkerProcedures = []string{
 	leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure,
 	leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure,
 	leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure,
-	leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure,
 	leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure,
+	leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure,
 	leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+	leapmuxv1connect.WorkerTabServiceOpenNativeAgentTabProcedure,
+	leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure,
+	leapmuxv1connect.WorkerTabServiceCleanupWorkspaceProcedure,
+	leapmuxv1connect.WorkerGitServicePushBranchProcedure,
 	leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure,
 	leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure,
 	leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure,
@@ -349,6 +353,10 @@ func (h *hubChannelHarness) GetWorkspace(ctx context.Context, req *leapmuxv1.Get
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure, req, &leapmuxv1.GetWorkspaceResponse{})
 }
 
+func (h *hubChannelHarness) DeleteWorkspace(ctx context.Context, req *leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error) {
+	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure, req, &leapmuxv1.DeleteWorkspaceResponse{})
+}
+
 func (h *hubChannelHarness) LocateTab(ctx context.Context, req *leapmuxv1.LocateTabRequest) (*leapmuxv1.LocateTabResponse, error) {
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceLocateTabProcedure, req, &leapmuxv1.LocateTabResponse{})
 }
@@ -362,7 +370,19 @@ func (h *hubChannelHarness) GetMaterialized(ctx context.Context, req *leapmuxv1.
 }
 
 func (h *hubChannelHarness) SubmitOps(ctx context.Context, req *leapmuxv1.SubmitOpsRequest) (*leapmuxv1.SubmitOpsResponse, error) {
-	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.UserCRDTSubmitOpsProcedure, req, &leapmuxv1.SubmitOpsResponse{})
+	response, err := answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.UserCRDTSubmitOpsProcedure, req, &leapmuxv1.SubmitOpsResponse{})
+	if err != nil {
+		return nil, err
+	}
+	payload, err := proto.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := marshalBatchFixture(payload, response)
+	if err != nil {
+		return nil, err
+	}
+	return response, proto.Unmarshal(raw, response)
 }
 
 func (h *hubChannelHarness) GetWorker(ctx context.Context, req *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error) {

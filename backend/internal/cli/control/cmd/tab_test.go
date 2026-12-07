@@ -594,9 +594,8 @@ func TestDiscardRefusalMessage_EmptyReasonAllowsDiscard(t *testing.T) {
 }
 
 // closeDispatcher answers the worker-local inner RPCs `tab close` issues, and
-// records every method it was asked for. `inspect` is the InspectLastTabClose
-// verdict; every other method fails, so a test can prove which ones the command
-// reached.
+// records each method it receives. The same checkout supplies the batch
+// review and the legacy decision for the working directory.
 type closeDispatcher struct {
 	inspect *leapmuxv1.InspectLastTabCloseResponse
 	// agents and terminals specify the rows returned by the busy probes.
@@ -622,10 +621,15 @@ func (d *closeDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req 
 	}
 	var reply proto.Message
 	switch req.GetMethod() {
-	case leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure:
-		reply = d.inspect
 	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
-		reply = &leapmuxv1.InspectTabsCloseResponse{}
+		var input leapmuxv1.InspectTabsCloseRequest
+		if err := proto.Unmarshal(req.GetPayload(), &input); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		reply = singleCheckoutInspectionFixture(d.inspect, input.GetTabs(), input.GetPrepareCheckoutActions())
+	case leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure:
+		reply = &leapmuxv1.RemoveGitWorktreeResponse{ReviewedOutcome: leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED}
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		var input leapmuxv1.ListAgentsRequest
 		if err := proto.Unmarshal(req.GetPayload(), &input); err != nil {
@@ -686,6 +690,7 @@ func TestRunTabClose_BlockedDiscardRefusesBeforeTheTombstone(t *testing.T) {
 		ShouldPrompt:                 true,
 		Target:                       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
 		WorktreePath:                 "/tmp/wt",
+		WorkingDir:                   "/tmp/wt",
 		WorktreeRemovalBlockedReason: "This worktree is locked (held for review). Unlock it with `git worktree unlock` first.",
 	}}
 	hub := &recordingHub{
@@ -709,7 +714,7 @@ func TestRunTabClose_BlockedDiscardRefusesBeforeTheTombstone(t *testing.T) {
 
 	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure,
 		"the refusal must land BEFORE the CRDT tombstone, or the tab is destroyed and the refusal has nowhere to go")
-	assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure}, disp.called(),
+	assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure}, disp.called(),
 		"the command must stop after the inspect: no CloseTab, no worktree teardown")
 }
 
@@ -721,6 +726,7 @@ func TestRunTabClose_UnblockedDiscardProceedsToTheTombstone(t *testing.T) {
 		ShouldPrompt: true,
 		Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
 		WorktreePath: "/tmp/wt",
+		WorkingDir:   "/tmp/wt",
 	}}
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),
@@ -783,7 +789,7 @@ func TestRunTabClose_HubClientRunsTheCloseOverOneChannel(t *testing.T) {
 
 	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
 	assert.Equal(t, []string{
-		leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure,
+		leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure,
 		leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
 		leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 	}, disp.called())
@@ -820,6 +826,42 @@ func TestRunTabClose_HubClientTombstonesTheTabOfAnUnreachableWorker(t *testing.T
 
 	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
 	assert.Empty(t, disp.called(), "no call reached the worker")
+	assert.Zero(t, harness.channelOpens())
+}
+
+// The layout batch carries every native view of a closed ordinary tab, also
+// when the Worker is unreachable and no teardown can run.
+func TestRunTabClose_HubClientTombstonesNativeCompanionsOfAnUnreachableWorker(t *testing.T) {
+	const root = "agent-2"
+	native := fullTestID("open-native-view")
+	hub := tabCloseHub()
+	hub.materialized = newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(root, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		nativeTabOnWorker(native, root, "root-1", "worker-A").st
+	hub.materialized.Tabs[root].ParentTabId = &leapmuxv1.LWWString{}
+	var submitted []*leapmuxv1.OpBatch
+	hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+		submitted = append(submitted, batch)
+		return &leapmuxv1.BatchResult{}, nil
+	}
+	hub.refuseChannelOpen = connect.NewError(connect.CodeUnavailable, "worker is offline")
+	harness := startHubChannelHarness(t, hub, &closeDispatcher{})
+
+	data := runControl(t, append(tabCloseArgs(harness.url), "--worktree", "keep", "--allow-busy")...).Data(t)
+
+	// The layout close succeeded and the teardown did not run.
+	assert.Equal(t, "partial_failure", data["status"])
+	assert.Equal(t, true, data["tombstoned"])
+	assert.Equal(t, "pending", data["worker_teardown"])
+	assert.Equal(t, []any{native}, data["closed_subagent_ids"])
+	require.Len(t, submitted, 1)
+	var closed []string
+	for _, op := range submitted[0].GetOps() {
+		if id := op.GetTombstoneTab().GetTab().GetTabId(); id != "" {
+			closed = append(closed, id)
+		}
+	}
+	assert.ElementsMatch(t, []string{root, native}, closed)
 	assert.Zero(t, harness.channelOpens())
 }
 
@@ -907,39 +949,6 @@ func TestDispatchWorkerClose_ReportsNoSubagentsForOtherTabs(t *testing.T) {
 			assert.Empty(t, closeResp.GetDescendantAgentIds())
 		})
 	}
-}
-
-// The last-tab inspect identifies its tab by the full identity, type and id. The
-// worker reads an absent tab as an empty id and an unspecified type, and
-// answers that no prompt is needed, so an inspect without the identity would
-// skip the worktree prompt for every close.
-func TestInspectLastTabCloseBest_SendsTheTabIdentity(t *testing.T) {
-	var calls []recordedWorkerCall
-	resp, err := inspectLastTabCloseBest(
-		replyingWorkerCaller(&calls, &leapmuxv1.InspectLastTabCloseResponse{WorkingDir: "/src/wt"}),
-		leapmuxv1.TabType_TAB_TYPE_TERMINAL, "term-1",
-	)
-	require.NoError(t, err)
-	assert.Equal(t, "/src/wt", resp.GetWorkingDir(), "the worker's answer rides back out")
-
-	require.Len(t, calls, 1)
-	assert.Equal(t, leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure, calls[0].method)
-	req, ok := calls[0].in.(*leapmuxv1.InspectLastTabCloseRequest)
-	require.True(t, ok, "unexpected request type %T", calls[0].in)
-	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, req.GetTab().GetTabType())
-	assert.Equal(t, "term-1", req.GetTab().GetTabId())
-}
-
-// A failed inspect returns no response, so the caller cannot read a
-// half-filled answer as the worker's verdict.
-func TestInspectLastTabCloseBest_ReturnsNoResponseWhenTheCallFails(t *testing.T) {
-	boom := errors.New("worker unreachable")
-	resp, err := inspectLastTabCloseBest(func(_ string, _, out proto.Message) error {
-		proto.Merge(out, &leapmuxv1.InspectLastTabCloseResponse{WorkingDir: "/half"})
-		return boom
-	}, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1")
-	require.ErrorIs(t, err, boom)
-	assert.Nil(t, resp)
 }
 
 // A failed agent close reports no subagents. The command tombstones whatever
@@ -1142,27 +1151,6 @@ func TestCloseBatchOps_DropsAnUnopenedSubagentWithoutLosingTheTab(t *testing.T) 
 	assert.Equal(t, []string{"tombstoneTab:child-1", "tombstoneTab:root-1"}, cases)
 }
 
-// The second batch carries only what the first did not.
-//
-// A close learns the subtree twice: from the inspect, before the parent's
-// tombstone, and from CloseTab, after the teardown. The second answer is a
-// superset. Re-tombstoning an id the first batch retired would fail the WHOLE
-// second batch, because the hub cannot resolve a workspace for a record whose
-// tile id the first tombstone stripped.
-func TestExceptAlreadySubmitted_KeepsOnlyWhatTheFirstBatchMissed(t *testing.T) {
-	// `late` is a child the provider spawned while it drained, which the inspect
-	// (taken before any teardown) could not have seen.
-	assert.Equal(t,
-		[]string{"late"},
-		exceptAlreadySubmitted([]string{"child-1", "child-2", "late"}, []string{"child-1", "child-2"}))
-}
-
-// Nothing submitted yet means everything is still to submit -- the
-// worker-unreachable path, where the inspect reported no ids at all.
-func TestExceptAlreadySubmitted_KeepsEverythingWhenNothingWentFirst(t *testing.T) {
-	assert.Equal(t, []string{"child-1"}, exceptAlreadySubmitted([]string{"child-1"}, nil))
-}
-
 // No subagents means no batch at all -- submitting an empty one would spend a
 // round-trip to say nothing, and the command's success does not depend on it.
 func TestSubagentTombstoneOps_BuildsNothingForAnEmptyList(t *testing.T) {
@@ -1307,7 +1295,7 @@ func TestRunTabClose_NestedDiscardRefusesBeforeTombstone(t *testing.T) {
 			_ = runControl(t, args...)
 			if discard {
 				assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
-				assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure}, disp.called())
+				assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure}, disp.called())
 			} else {
 				assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
 			}
@@ -1441,4 +1429,115 @@ func TestRunTabList_EmptyWorkspaceEncodesEmptyJSONArray(t *testing.T) {
 	tabs, ok := data["tabs"].([]any)
 	require.True(t, ok, "tabs must decode as a JSON array, not null")
 	assert.Empty(t, tabs)
+}
+
+func TestTabSetParent_AttachesAndDetachesTheSameTab(t *testing.T) {
+	child, parent := fullTestID("reparent-file"), fullTestID("reparent-terminal")
+	state := newStateBuilder().workspace("ws-1", "root-1").splitNode("root-1", "", "m").
+		leafNode("left", "root-1", "a").leafNode("right", "root-1", "b").
+		tabOnWorker(child, "left", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
+		tabOnWorker(parent, "right", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st
+	state.Tabs[child].ParentTabId = &leapmuxv1.LWWString{}
+	state.Tabs[parent].ParentTabId = &leapmuxv1.LWWString{}
+	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+	var mu sync.Mutex
+	var parents []string
+	hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !assert.Len(t, batch.GetOps(), 1) {
+			return nil, assert.AnError
+		}
+		op := batch.GetOps()[0].GetSetTabRegister()
+		parentField, ok := op.GetField().(*leapmuxv1.SetTabRegisterOp_ParentTabId)
+		if !assert.True(t, ok) {
+			return nil, assert.AnError
+		}
+		assert.Equal(t, child, op.GetTab().GetTabId())
+		parents = append(parents, parentField.ParentTabId)
+		state.Tabs[child].ParentTabId.Value = parentField.ParentTabId
+		return &leapmuxv1.BatchResult{}, nil
+	}
+	startSpawnIPC(t, hub, nil)
+	runControl(t, "tab", "set-parent", "id:"+child).requireFailure(t, cli.CodeUsage)
+	attached := runControl(t, "tab", "set-parent", "id:"+child, "id:"+parent).Data(t)
+	assert.Equal(t, child, attached["id"])
+	assert.Equal(t, parent, attached["parent_tab_id"])
+	detached := runControl(t, "tab", "set-parent", "id:"+child, "--top-level").Data(t)
+	assert.Equal(t, child, detached["id"])
+	assert.Equal(t, "", detached["parent_tab_id"])
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, []string{parent, ""}, parents)
+	assert.Equal(t, "left", state.Tabs[child].GetTileId().GetValue())
+}
+
+func TestTabSetParentRejectsViewerParents(t *testing.T) {
+	child := fullTestID("term-child")
+	fileParent := fullTestID("file-parent")
+	imageParent := fullTestID("img-parent")
+	artifactParent := fullTestID("art-parent")
+
+	state := newStateBuilder().
+		workspace("ws-1", "root").
+		leafNode("root", "", "n").
+		tabOnWorker(child, "root", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabOnWorker(fileParent, "root", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
+		tabOnWorker(imageParent, "root", "worker-A", leapmuxv1.TabType_TAB_TYPE_IMAGE).
+		tabOnWorker(artifactParent, "root", "worker-A", leapmuxv1.TabType_TAB_TYPE_ARTIFACT).
+		st
+	for _, tabID := range []string{child, fileParent, imageParent, artifactParent} {
+		state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
+	}
+	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+	startSpawnIPC(t, hub, nil)
+
+	for _, viewerID := range []string{fileParent, imageParent, artifactParent} {
+		res := runControl(t, "tab", "set-parent", "id:"+child, "id:"+viewerID)
+		res.requireFailure(t, cli.CodeConflict)
+		assert.Contains(t, res.Stderr, "only agent and terminal tabs can be parents")
+	}
+}
+
+func TestTabListAttentionRejectsStateConflict(t *testing.T) {
+	res := runControl(t, "tab", "list", "--attention", "--state", "idle")
+	res.requireFailure(t, cli.CodeUsage)
+	assert.Contains(t, res.Stderr, "--attention conflicts with --state")
+}
+
+func TestTabAttentionReasonAndTierOrdering(t *testing.T) {
+	assert.Equal(t, "request", tabAttentionReason(tabDetail{State: "working"}, []string{"req-1"}))
+	assert.Equal(t, "request", tabAttentionReason(tabDetail{
+		State: "waiting_for_user",
+		Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER},
+	}, nil))
+	assert.Equal(t, "request", tabAttentionReason(tabDetail{
+		State: "idle",
+		Agent: &leapmuxv1.AgentInfo{
+			ActivityState:          leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE,
+			PendingControlRequests: 1,
+		},
+	}, nil), "child or post-turn pending control requests must surface even when activity_state is IDLE")
+	assert.Equal(t, "error", tabAttentionReason(tabDetail{
+		State: "idle",
+		Agent: &leapmuxv1.AgentInfo{Status: leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED},
+	}, nil))
+	assert.Equal(t, "error", tabAttentionReason(tabDetail{
+		State:    "startup_failed",
+		Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED},
+	}, nil))
+	assert.Equal(t, "exited", tabAttentionReason(tabDetail{
+		State:    "exited",
+		Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
+	}, nil))
+	assert.Equal(t, "", tabAttentionReason(tabDetail{
+		State: "idle",
+		Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+	}, nil))
+	assert.Equal(t, "", tabAttentionReason(tabDetail{
+		State: "working",
+		Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING},
+	}, nil))
+	assert.Less(t, attentionTier("request"), attentionTier("error"))
+	assert.Less(t, attentionTier("error"), attentionTier("exited"))
 }

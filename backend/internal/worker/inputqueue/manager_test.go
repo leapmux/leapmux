@@ -1099,7 +1099,7 @@ func TestManagerRecoverDrainsUnpausedQueuedInput(t *testing.T) {
 	dispatcher := &recordingDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
 
-	require.NoError(t, manager.Recover(ctx))
+	require.NoError(t, manager.Recover(ctx, approveRecoveredQueue))
 	require.Eventually(t, func() bool { return len(dispatcher.dispatches()) == 1 }, eventuallyWait, 10*time.Millisecond)
 }
 
@@ -1115,7 +1115,7 @@ func TestManagerRecoverStateWaitsForRecoveredDrain(t *testing.T) {
 
 	require.NoError(t, manager.RecoverState(ctx, nil))
 	assert.Never(t, func() bool { return len(dispatcher.dispatches()) > 0 }, 50*time.Millisecond, 5*time.Millisecond)
-	require.NoError(t, manager.DrainRecovered(ctx))
+	require.NoError(t, manager.DrainRecovered(ctx, approveRecoveredQueue))
 	require.Eventually(t, func() bool { return len(dispatcher.dispatches()) == 1 }, eventuallyWait, 10*time.Millisecond)
 }
 
@@ -1132,7 +1132,7 @@ func TestManagerRecoveredDrainSkipsAnAgentRemovedDuringReconciliation(t *testing
 	_, err = database.ExecContext(ctx, `DELETE FROM agents WHERE id = 'agent-1'`)
 	require.NoError(t, err)
 
-	require.NoError(t, manager.DrainRecovered(ctx))
+	require.NoError(t, manager.DrainRecovered(ctx, approveRecoveredQueue))
 	assert.Never(t, func() bool { return len(dispatcher.dispatches()) > 0 }, 50*time.Millisecond, 5*time.Millisecond)
 }
 
@@ -3564,3 +3564,5 @@ func (d *prepareOrderDispatcher) Dispatch(item DispatchItem) (DispatchResult, er
 	}
 	return d.recordingDispatcher.Dispatch(item)
 }
+
+func approveRecoveredQueue(context.Context, string) (bool, error) { return true, nil }

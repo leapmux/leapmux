@@ -551,6 +551,29 @@ describe('repoGitView', () => {
 
     expect(view.key).toBe('w1\x00/repo')
     expect(view.branchLabel).toBe('feature')
+    expect(view.repoRoot).toBeUndefined()
     expect(view.diffStats).toEqual({ added: 4, deleted: 0, untracked: 0 })
+  })
+
+  it('hydrates repoRoot from proto status and preserves it when a later proto omits repoRoot', () => {
+    const store = createRepoGitStore()
+    upsertRepoGitFromProtoStatus(store, 'w1', create(GitRepoStatusSchema, {
+      toplevel: '/work/app-wt',
+      repoRoot: '/work/app',
+      branch: 'hotfix',
+      isWorktree: true,
+    }))
+
+    expect(repoGitView({ workerId: 'w1', gitToplevel: '/work/app-wt' }, store).repoRoot).toBe('/work/app')
+
+    upsertRepoGitFromProtoStatus(store, 'w1', create(GitRepoStatusSchema, {
+      toplevel: '/work/app-wt',
+      branch: 'hotfix-2',
+      isWorktree: true,
+    }))
+
+    const view = repoGitView({ workerId: 'w1', gitToplevel: '/work/app-wt' }, store)
+    expect(view.branchLabel).toBe('hotfix-2')
+    expect(view.repoRoot).toBe('/work/app')
   })
 })

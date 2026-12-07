@@ -96,7 +96,7 @@ The command fails with invalid_argument when the provider offers no such preset,
 
 `--prefer-permissions` smart selects Smart when the provider can apply the complete preset. If the provider cannot select it, or an explicit option conflicts with it, the Worker uses the ordinary launch settings. Choose either `--prefer-permissions` or `--permissions`.
 
-`--request-id` makes a retry safe. A second run with the same request id and the same arguments opens no second agent: it prints the agent that the first run opened, and it queues the `--message` no second time. A run with the same request id and other arguments fails with conflict.
+`--request-id` makes a retry safe. A second run with the same request id and the same arguments opens no second agent: it prints the agent that the first run opened, and it queues the `--message` no second time. A run with the same request id and other arguments fails with conflict. A retry must reach the same Hub and Worker. A command in standalone no-Hub mode starts a temporary Hub and closes it when the command exits, so no later command can check or repeat its launch.
 
 _Mutates state._
 
@@ -135,6 +135,9 @@ leapmux agent open [prompt] [flags]
 | `--last` | put the new tab last on the destination tile (default) |
 | `--before string` | put the new tab right before this tab |
 | `--after string` | put the new tab right after this tab |
+| `--child` | open under the tab that ran the command |
+| `--parent string` | open under this tab |
+| `--top-level` | open without a parent tab |
 | `--focus` | reveal and focus the new tab in open LeapMux windows |
 | `--no-focus` | keep the new tab in the background without focusing it |
 
@@ -1318,6 +1321,9 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--last` | put the new tab last on the destination tile (default) |
 | `--before string` | put the new tab right before this tab |
 | `--after string` | put the new tab right after this tab |
+| `--child` | open under the tab that ran the command |
+| `--parent string` | open under this tab |
+| `--top-level` | open without a parent tab |
 | `--focus` | reveal and focus the new tab in open LeapMux windows |
 | `--no-focus` | keep the new tab in the background without focusing it |
 
@@ -1348,6 +1354,26 @@ _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-argu
 ```sh
 leapmux agent request-status 87a19d5f release-2026-11-19
 leapmux agent request-status 87a19d5f 550e8400-e29b-41d4-a716-446655440000 --json
+```
+
+### `leapmux agent launch-status`
+
+Check an exact agent open or fork attempt.
+
+```text
+leapmux agent launch-status <attempt-id> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<attempt-id>` | The full ID from the launch receipt. |
+
+| Flag | Description |
+|---|---|
+| `--worker string` | the Worker from the launch receipt |
+
+```sh
+leapmux agent launch-status id:019c1234-abcd-7000-8000-0123456789ab --worker id:worker-1234
 ```
 
 ### `leapmux agent providers`
@@ -1397,7 +1423,7 @@ S=$(leapmux agent sessions --provider claude -q | head -1)
 
 ### `leapmux agent close`
 
-Close one or more agent tabs and stop their processes.
+Close one or more agent tabs and stop their processes. Closing a parent also closes all of its child tabs. Use `--worktree` keep to close a subtree. Push and discard apply to a single tab only. An owner can use `--layout-only` to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.
 
 _Aliases: `rm` · Mutates state._
 
@@ -1407,7 +1433,8 @@ leapmux agent close <agent>... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worktree string` | what happens to the git worktree when this is its last tab; required in that case (one of: keep, push, discard) |
+| `--worktree string` | choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs (one of: keep, push, discard) |
+| `--layout-only` | remove one stale tab from the layout after its Worker is deregistered |
 | `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
 | `--allow-self` | close the tab even when it is this tab, which ends this command's own process |
 

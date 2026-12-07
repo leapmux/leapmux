@@ -52,6 +52,19 @@ func ValidateBatch(
 	principalID string,
 	auth AuthChecker,
 ) (ValidationResult, *leapmuxv1.UserCrdtState) {
+	return validateBatch(ctx, pre, &leapmuxv1.OpBatch{Ops: batch}, internal, principalID, auth, tabAdmission{})
+}
+
+func validateBatch(
+	ctx context.Context,
+	pre *leapmuxv1.UserCrdtState,
+	wireBatch *leapmuxv1.OpBatch,
+	internal bool,
+	principalID string,
+	auth AuthChecker,
+	admission tabAdmission,
+) (ValidationResult, *leapmuxv1.UserCrdtState) {
+	batch := wireBatch.GetOps()
 	result := ValidationResult{
 		AffectedEntities: map[EntityRef]EntityWorkspaceTransition{},
 	}
@@ -85,6 +98,24 @@ func ValidateBatch(
 			result.Reason = leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN
 			result.OffendingOpID = op.GetOpId()
 			return result, nil
+		}
+	}
+	var physicalTabs map[string]bool
+	if !internal {
+		reason, opID, err := validateTabAdmission(ctx, pre, wireBatch, admission)
+		if reason != 0 || err != nil {
+			result.Reason, result.OffendingOpID, result.Err = reason, opID, err
+			return result, nil
+		}
+		// Check the reviewed physical set before applying layout operations.
+		// A late arrival would otherwise appear stranded by the proposed close.
+		if plans := wireBatch.GetStructuralTabClosePlans(); len(plans) > 0 {
+			var exact bool
+			physicalTabs, exact = physicalCloseTabs(pre, plans)
+			if !exact {
+				result.Reason = tabSubtreeChanged
+				return result, nil
+			}
 		}
 	}
 
@@ -144,6 +175,11 @@ func ValidateBatch(
 	// lookups, so each downstream loop sees ref+workspace data inline.
 	preRoots := registeredRoots(pre)
 	postRoots := registeredRoots(working)
+	if plans := wireBatch.GetStructuralTabClosePlans(); !internal && len(plans) != 0 &&
+		!structuralCloseTargetsMatch(pre, working, preRoots, postRoots, plans) {
+		result.Reason = tabSubtreeChanged
+		return result, nil
+	}
 	resolved := make([]resolvedOp, len(batch))
 	preWSCache := map[EntityRef]string{}
 	postWSCache := map[EntityRef]string{}
@@ -255,6 +291,13 @@ func ValidateBatch(
 		if reason != leapmuxv1.BatchRejectionReason_BATCH_REJECTION_UNSPECIFIED {
 			result.Reason = reason
 			result.OffendingOpID = opID
+			return result, nil
+		}
+	}
+	if !internal {
+		reason, opID, err := validateTabHierarchy(ctx, pre, working, preRoots, postRoots, wireBatch, physicalTabs, admission, principalID, auth)
+		if reason != 0 || err != nil {
+			result.Reason, result.OffendingOpID, result.Err = reason, opID, err
 			return result, nil
 		}
 	}

@@ -4,6 +4,8 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"runtime"
@@ -591,9 +593,76 @@ func fixturePublishTab(_ context.Context, r *leapmuxv1.TabPublication) (*leapmux
 	if tile == "" {
 		tile = "fixture-tile"
 	}
-	return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Published{Published: &leapmuxv1.PublishedTab{Tab: &leapmuxv1.TabIdent{TabType: r.GetTabType(), TabId: r.GetCreation().GetTabId()}, WorkspaceId: placement.GetWorkspaceId(), TileId: tile, Position: "n"}}}, nil
+	return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Published{Published: &leapmuxv1.PublishedTab{Tab: &leapmuxv1.TabIdent{TabType: r.GetTabType(), TabId: r.GetCreation().GetTabId()}, WorkspaceId: placement.GetWorkspaceId(), TileId: tile, Position: "n", ParentTabId: placement.GetParentTabId()}}}, nil
 }
-func fixtureCancelTabPublication(context.Context, *leapmuxv1.TabPublication) error { return nil }
+func fixtureCancelTabPublication(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+	return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+}
+
+func fixtureRetiredTabs(_ context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+	return tabs, nil
+}
+
+func fixtureRetireNativeTabs(context.Context, *leapmuxv1.TabIdent) error { return nil }
+
+func fixturePlaceNativeAgentTab(context.Context, *leapmuxv1.PlaceNativeAgentTabRequest) (*leapmuxv1.PublishedTab, error) {
+	return nil, errors.New("the fixture has no native placement")
+}
+
+// fixtureTabCreationIdentity gives locally seeded resources the same persisted
+// identity that the publication fixture gives resources created over RPC.
+func fixtureTabCreationIdentity(svc *Service) func(context.Context, db.GetTabCreationParams) (db.TabCreation, error) {
+	var mu sync.Mutex
+	return func(ctx context.Context, key db.GetTabCreationParams) (db.TabCreation, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		row, err := svc.Queries.GetTabCreation(ctx, key)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return row, err
+		}
+		kind, err := fixtureTabResourceKind(ctx, svc, key)
+		if err != nil {
+			return row, err
+		}
+		publication := &leapmuxv1.TabPublication{
+			TabType: kind,
+			Creation: &leapmuxv1.TabCreation{
+				TabId: key.TabID,
+				Placement: &leapmuxv1.TabPlacement{
+					WorkspaceId: "fixture-workspace", Destination: &leapmuxv1.TabPlacement_TileId{TileId: "fixture-tile"},
+					Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+				},
+			},
+		}
+		encoded, err := proto.Marshal(publication)
+		if err != nil {
+			return row, err
+		}
+		if err := svc.Queries.InsertTabCreation(ctx, db.InsertTabCreationParams{
+			UserID: key.UserID, WorkerID: key.WorkerID, TabID: key.TabID, TabType: int64(kind),
+			RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: encoded,
+			RuntimePayload: []byte{}, PublicationResult: []byte{}, State: creationCommitted,
+		}); err != nil {
+			return row, err
+		}
+		return svc.Queries.GetTabCreation(ctx, key)
+	}
+}
+
+func fixtureTabResourceKind(ctx context.Context, svc *Service, key db.GetTabCreationParams) (leapmuxv1.TabType, error) {
+	if agent, err := svc.Queries.GetAgentByID(ctx, key.TabID); err == nil && !agent.ParentAgentID.Valid {
+		return leapmuxv1.TabType_TAB_TYPE_AGENT, nil
+	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if _, err := svc.Queries.GetTerminal(ctx, key.TabID); err == nil {
+		return leapmuxv1.TabType_TAB_TYPE_TERMINAL, nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	payload, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: key.UserID, TabID: key.TabID})
+	return leapmuxv1.TabType(payload.TabType), err
+}
 
 // fixtureCreationRequest supplies placement to older resource-focused fixtures.
 // Boundary tests use the underlying dispatcher and receive no adaptation.

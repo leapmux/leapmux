@@ -12,23 +12,25 @@ import (
 // The argument names in each leaf's Use line identify the target kinds for
 // help, validation, and completion.
 var targetArguments = map[string]resolve.Kind{
-	"tab":       resolve.KindTab,
-	"agent":     resolve.KindAgent,
-	"terminal":  resolve.KindTerminal,
-	"tile":      resolve.KindTile,
-	"workspace": resolve.KindWorkspace,
-	"worker":    resolve.KindWorker,
+	"tab":        resolve.KindTab,
+	"agent":      resolve.KindAgent,
+	"terminal":   resolve.KindTerminal,
+	"tile":       resolve.KindTile,
+	"workspace":  resolve.KindWorkspace,
+	"worker":     resolve.KindWorker,
+	"parent-tab": resolve.KindTab,
 }
 
 // extraTargetArguments lists positional target arguments that do not share a
 // canonical resolve.Kind name in targetArguments but must still reject blank
 // values locally before dialing.
 var extraTargetArguments = map[string]struct{}{
-	"input":   {},
-	"tile-a":  {},
-	"tile-b":  {},
-	"window":  {},
-	"section": {},
+	"input":      {},
+	"attempt-id": {},
+	"tile-a":     {},
+	"tile-b":     {},
+	"window":     {},
+	"section":    {},
 }
 
 func isTargetArgument(name string) bool {

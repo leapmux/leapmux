@@ -1,18 +1,21 @@
+import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { HubUserId } from '~/lib/browserStorage'
-import { create } from '@bufbuild/protobuf'
+import { clone, create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { IDBFactory } from 'fake-indexeddb'
-import { createRoot } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userCRDTClient, userCRDTUnloadClient } from '~/api/clients'
 import { showWarnToast } from '~/components/common/Toast'
-import { FloatingWindowRecordSchema, HLCSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { BatchRejectionReason, OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { FloatingWindowRecordSchema, HLCSchema, NodeRecordSchema, TabRecordSchema, UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { BatchRejectionReason, BatchResultSchema, EntityRemovedSchema, OpBatchSchema, TabClosePlanSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { flushStorageWrites, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { HLCClock } from '~/lib/crdt/hlc'
-import { newBatch, setFloatingX } from '~/lib/crdt/ops'
+import { newBatch, setFloatingX, setTabParent, setTabTileId, tombstoneTab } from '~/lib/crdt/ops'
 import { loadCrdtOutbox, storeCrdtOutbox } from '~/lib/crdt/outbox'
 import { PendingOpsManager } from '~/lib/crdt/pendingOps'
+import { deferred } from '~/test-support/async'
 import { createOpsSubmitter } from './useOpsSubmitter'
 
 // The submitter's only user-visible side effect on a permanent rejection is a
@@ -37,20 +40,21 @@ function batch(id: string) {
   return create(OpBatchSchema, { batchId: id, ops: [] })
 }
 
-function bootstrapPending(pending: PendingOpsManager, currentEpoch: bigint) {
+function bootstrapPending(pending: PendingOpsManager, currentEpoch: bigint, state?: UserCrdtState) {
+  const snapshot = state && clone(UserCrdtStateSchema, state)
   pending.bootstrap({
     userId: 'user',
-    nodes: {},
-    tabs: {},
-    floatingWindows: {},
-    workspaces: {},
+    nodes: snapshot?.nodes ?? {},
+    tabs: snapshot?.tabs ?? {},
+    floatingWindows: snapshot?.floatingWindows ?? {},
+    workspaces: snapshot?.workspaces ?? {},
     currentEpoch,
   })
 }
 
-function pendingAtEpoch(epoch: bigint) {
+function pendingAtEpoch(epoch: bigint, state?: UserCrdtState) {
   const pending = new PendingOpsManager('user' as HubUserId, new HLCClock('client'))
-  bootstrapPending(pending, epoch)
+  bootstrapPending(pending, epoch, state)
   return pending
 }
 
@@ -58,6 +62,70 @@ function durableBatch(pending: PendingOpsManager, id = 'durable-batch', windowId
   return newBatch([
     setFloatingX({ originClientId: 'client', clock: pending.clock }, windowId, 42),
   ], id)
+}
+
+function prepareGuardedClose(pending: PendingOpsManager, batchId = 'guarded-close') {
+  const parentHlc = create(HLCSchema, { physical: 12n, clientId: 'hub' })
+  const root = { tabId: 'root', tabType: TabType.AGENT }
+  const child = { tabId: 'child', tabType: TabType.TERMINAL }
+  const ctx = { clock: pending.clock, originClientId: 'client' }
+  const batch = newBatch([
+    tombstoneTab(ctx, root.tabType, root.tabId),
+    tombstoneTab(ctx, child.tabType, child.tabId),
+  ], batchId)
+  batch.tabClosePlans.push(create(TabClosePlanSchema, {
+    root: {
+      tab: root,
+      workspaceId: 'workspace',
+      workerId: 'root-worker',
+      parentHlc,
+    },
+    descendants: [
+      {
+        tab: child,
+        parentTabId: root.tabId,
+        workspaceId: 'workspace',
+        workerId: 'child-worker',
+        parentHlc,
+      },
+    ],
+  }))
+  pending.bootstrap({
+    userId: 'user',
+    nodes: {},
+    tabs: {
+      root: create(TabRecordSchema, { tabId: root.tabId, tabType: root.tabType }),
+      child: create(TabRecordSchema, { tabId: child.tabId, tabType: child.tabType }),
+    },
+    floatingWindows: {},
+    workspaces: {},
+    currentEpoch: pending.state.currentEpoch,
+  })
+  return batch
+}
+
+function guardedCommit(batch: OpBatch) {
+  return {
+    results: [
+      create(BatchResultSchema, {
+        batchId: batch.batchId,
+        outcome: {
+          case: 'committed',
+          value: {
+            epoch: batch.epoch,
+            committed: batch.ops.map((op, index) => ({
+              opId: op.opId,
+              canonicalHlc: {
+                physical: 100n,
+                logical: BigInt(index),
+                clientId: 'hub',
+              },
+            })),
+          },
+        },
+      }),
+    ],
+  }
 }
 
 interface FakePendingOpts {
@@ -729,7 +797,7 @@ describe('createOpsSubmitter (parked-retry supersession)', () => {
       const pending = makeFakePending()
       const submitOps = vi.fn()
         .mockRejectedValueOnce(new Error('network down'))
-        .mockResolvedValue({ results: [] })
+        .mockResolvedValue(committedResponse('b2'))
       const submitter = createOpsSubmitter({
         pending: () => pending as never,
         client: { submitOps } as never,
@@ -761,7 +829,8 @@ describe('createOpsSubmitter (parked-retry supersession)', () => {
       const pending = makeFakePending()
       const submitOps = vi.fn()
         .mockRejectedValueOnce(new Error('network down'))
-        .mockResolvedValue({ results: [] })
+        .mockResolvedValueOnce(committedResponse('b2'))
+        .mockResolvedValueOnce(committedResponse('b1'))
       const submitter = createOpsSubmitter({
         pending: () => pending as never,
         client: { submitOps } as never,
@@ -985,6 +1054,420 @@ describe('createOpsSubmitter durable outbox', () => {
     ])
   })
 
+  it('retries an unset guarded receipt and resolves the original waiter', async () => {
+    const pending = pendingAtEpoch(7n)
+    const candidate = prepareGuardedClose(pending)
+    const submitOps = vi.fn()
+      .mockResolvedValueOnce({
+        results: [
+          create(BatchResultSchema, { batchId: candidate.batchId }),
+        ],
+      })
+      .mockImplementationOnce(async ({ batches }: { batches: OpBatch[] }) => guardedCommit(batches[0]!))
+    const submitter = createOpsSubmitter({
+      pending: () => pending,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+    })
+
+    const outcome = vi.fn()
+    void submitter.enqueueAndWait(candidate).then(outcome)
+    await submitter.flush()
+
+    expect(outcome).not.toHaveBeenCalled()
+    expect(pending.state.speculativeState.tabs.root?.tombstoneAt).toBeUndefined()
+
+    await vi.advanceTimersByTimeAsync(100)
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(submitOps).toHaveBeenCalledTimes(2)
+    expect(outcome).toHaveBeenCalledExactlyOnceWith({ kind: 'committed' })
+    expect(pending.state.speculativeState.tabs.root?.tombstoneAt).toBeDefined()
+    expect(await loadCrdtOutbox()).toEqual([])
+  })
+
+  it.each([
+    {
+      name: 'a parent edit',
+      prepare: (pending: PendingOpsManager) => durableBatch(pending, 'parent-edit'),
+      // The edit shows at once. The failed reconnect must not take it away.
+      overlayAfterEnqueue: 42,
+      overlay: (pending: PendingOpsManager) => pending.state.speculativeState.floatingWindows['window-1']?.x?.value,
+    },
+    {
+      name: 'a guarded close',
+      prepare: (pending: PendingOpsManager) => prepareGuardedClose(pending),
+      // A close waits for the Hub's receipt and shows nothing before it.
+      overlayAfterEnqueue: undefined,
+      overlay: (pending: PendingOpsManager) => pending.state.speculativeState.tabs.root?.tombstoneAt,
+    },
+  ])('keeps $name pending when a sibling needs an epoch refresh and the reconnect fails', async ({ prepare, overlayAfterEnqueue, overlay }) => {
+    // The Hub answers with the stale sibling's rejection alone, and the reconnect
+    // that the rejection asks for fails. The batch without an answer keeps its
+    // transport retry, its durable copy and its waiter, because none of them
+    // depends on that reconnect.
+    const pending = pendingAtEpoch(7n)
+    const candidate = prepare(pending)
+    const stale = durableBatch(pending, 'stale-sibling', 'window-2')
+    stale.epoch = 6n
+    // Each body is read while its request is in flight. The pending manager
+    // writes the canonical HLC of a commit onto the operations of an ordinary
+    // batch, so a body that is read later differs from the body that was sent.
+    const bodies: Uint8Array[] = []
+    const submitOps = vi.fn()
+      .mockImplementationOnce(async ({ batches }: { batches: OpBatch[] }) => {
+        bodies.push(toBinary(OpBatchSchema, batches[0]!))
+        return rejectedResponse(stale.batchId, BatchRejectionReason.BATCH_REJECTION_STALE_EPOCH)
+      })
+      .mockImplementationOnce(async ({ batches }: { batches: OpBatch[] }) => {
+        bodies.push(toBinary(OpBatchSchema, batches[0]!))
+        return guardedCommit(batches[0]!)
+      })
+    const submitter = createOpsSubmitter({
+      pending: () => pending,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+      reconnect: async () => {
+        throw new Error('reconnect failed')
+      },
+    })
+
+    const settled = vi.fn()
+    void submitter.enqueueAndWait(candidate).then(settled)
+    submitter.enqueue(stale)
+    expect(overlay(pending)).toBe(overlayAfterEnqueue)
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(settled).not.toHaveBeenCalled()
+    expect(overlay(pending)).toBe(overlayAfterEnqueue)
+    expect(await loadCrdtOutbox()).toEqual([
+      expect.objectContaining({ batchId: candidate.batchId, epoch: 7n }),
+    ])
+
+    await vi.advanceTimersByTimeAsync(100)
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(submitOps).toHaveBeenCalledTimes(2)
+    const resent = submitOps.mock.calls[1]![0].batches as OpBatch[]
+    expect(resent.map(batch => batch.batchId)).toEqual([candidate.batchId])
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1]).toEqual(bodies[0])
+    expect(settled).toHaveBeenCalledExactlyOnceWith({ kind: 'committed' })
+    expect(await loadCrdtOutbox()).toEqual([])
+  })
+
+  it.each([
+    { reason: BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED, unresolved: false },
+    { reason: BatchRejectionReason.BATCH_REJECTION_STALE_EPOCH, unresolved: true },
+  ])('correlates guarded refusal $reason and retains only an unresolved close', async ({ reason, unresolved }) => {
+    const pending = pendingAtEpoch(7n)
+    const candidate = prepareGuardedClose(pending)
+    const submitted = deferred<OpBatch>()
+    const reply = deferred<ReturnType<typeof rejectedResponse>>()
+    const submitOps = vi.fn(({ batches }: { batches: OpBatch[] }) => {
+      submitted.resolve(batches[0]!)
+      return reply.promise
+    })
+    const submitter = createOpsSubmitter({
+      pending: () => pending,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+    })
+
+    const outcome = submitter.enqueueAndWait(candidate)
+    const inFlight = submitter.flush()
+    const sent = await submitted.promise
+    expect(pending.state.speculativeState.tabs.root?.tombstoneAt).toBeUndefined()
+    reply.resolve(rejectedResponse(sent.batchId, reason))
+    await inFlight
+    await flushStorageWrites()
+
+    if (unresolved) {
+      await expect(outcome).resolves.toEqual({ kind: 'unknown' })
+      expect(await loadCrdtOutbox()).toEqual([sent])
+    }
+    else {
+      await expect(outcome).resolves.toMatchObject({
+        kind: 'rejected',
+        rejection: { reason },
+      })
+      expect(await loadCrdtOutbox()).toEqual([])
+    }
+    expect(pending.state.pendingBatches).toEqual([])
+    expect(pending.state.speculativeState.tabs.root?.tombstoneAt).toBeUndefined()
+  })
+
+  it('settles the guarded waiter when an epoch rejection cannot be retried', async () => {
+    const pending = pendingAtEpoch(7n)
+    const candidate = prepareGuardedClose(pending)
+    const reason = BatchRejectionReason.BATCH_REJECTION_EPOCH_REQUIRED
+    const submitOps = vi.fn().mockResolvedValue(rejectedResponse(candidate.batchId, reason))
+    const submitter = createOpsSubmitter({
+      pending: () => pending,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+    })
+
+    const outcome = vi.fn()
+    void submitter.enqueueAndWait(candidate).then(outcome)
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(outcome).toHaveBeenCalledExactlyOnceWith({
+      kind: 'rejected',
+      rejection: expect.objectContaining({ reason }),
+    })
+    expect(pending.state.pendingBatches).toEqual([])
+    expect(await loadCrdtOutbox()).toEqual([])
+  })
+
+  it('settles the outgoing waiter before a late commit crosses accounts', async () => {
+    const pending = pendingAtEpoch(7n)
+    const candidate = prepareGuardedClose(pending)
+    const started = deferred<OpBatch>()
+    const reply = deferred<ReturnType<typeof guardedCommit>>()
+    const submitOps = vi.fn(({ batches }: { batches: OpBatch[] }) => {
+      started.resolve(batches[0]!)
+      return reply.promise
+    })
+    const [activeAccount, setActiveAccount] = createSignal(account)
+    const { submitter, dispose } = createRoot(dispose => ({
+      submitter: createOpsSubmitter({
+        pending: () => pending,
+        storageAccount: activeAccount,
+        client: { submitOps } as never,
+      }),
+      dispose,
+    }))
+
+    try {
+      const outcome = vi.fn()
+      void submitter.enqueueAndWait(candidate).then(outcome)
+      const inFlight = submitter.flush()
+      const sentBatch = await started.promise
+
+      setStorageAccountForTests('next-user')
+      setActiveAccount(storageAccountFor(TEST_HUB, 'next-user'))
+      await Promise.resolve()
+      const outcomeBeforeReply = outcome.mock.calls.slice()
+
+      reply.resolve(guardedCommit(sentBatch))
+      await inFlight
+
+      expect(outcomeBeforeReply).toEqual([
+        [
+          { kind: 'unknown' },
+        ],
+      ])
+      expect(outcome).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown' })
+      expect(pending.state.confirmedState.tabs.root?.tombstoneAt).toBeUndefined()
+      expect(await loadCrdtOutbox()).toEqual([])
+
+      setStorageAccountForTests('outbox-user')
+      expect(await loadCrdtOutbox()).toEqual([sentBatch])
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it.each(['open', 'reloaded'] as const)('recovers the receipt of a committed close with a lost reply on a %s page', async (page) => {
+    const pending = pendingAtEpoch(7n)
+    const candidate = prepareGuardedClose(pending)
+    const canonical = pendingAtEpoch(7n, pending.state.confirmedState)
+    const started = deferred<{ wire: Uint8Array, receipt: ReturnType<typeof guardedCommit> }>()
+    const reply = deferred<never>()
+    const canonicalCommit = vi.fn((wire: Uint8Array) => {
+      const request = fromBinary(OpBatchSchema, wire)
+      const receipt = guardedCommit(request)
+      const outcome = receipt.results[0]!.outcome
+      if (outcome.case !== 'committed')
+        throw new Error('a canonical commit needs a successful receipt')
+      canonical.submit(request)
+      canonical.consumeBatchCommitted(request.batchId, outcome.value)
+      return receipt
+    })
+    const retry = vi.fn(async ({ batches }: { batches: OpBatch[] }) => {
+      const { wire, receipt } = await started.promise
+      expect(batches.map(batch => toBinary(OpBatchSchema, batch))).toEqual([wire])
+      return receipt
+    })
+    const submitOps = vi.fn(({ batches }: { batches: OpBatch[] }) => {
+      if (canonicalCommit.mock.calls.length)
+        return retry({ batches })
+      expect(batches).toHaveLength(1)
+      const wire = toBinary(OpBatchSchema, batches[0]!)
+      started.resolve({
+        wire,
+        receipt: canonicalCommit(wire),
+      })
+      return reply.promise
+    })
+    const { first, dispose } = createRoot(dispose => ({
+      first: createOpsSubmitter({
+        pending: () => pending,
+        storageAccount: () => account,
+        client: { submitOps } as never,
+      }),
+      dispose,
+    }))
+
+    try {
+      const authorizeTeardown = vi.fn()
+      const outcome = first.enqueueAndWait(candidate)
+      void outcome.then((result) => {
+        if (result.kind === 'committed')
+          authorizeTeardown()
+      })
+      const inFlight = first.flush()
+      const { wire } = await started.promise
+      candidate.tabClosePlans[0]?.descendants.pop()
+      expect(canonical.state.confirmedState.tabs.root?.tombstoneAt?.physical).toBe(100n)
+      expect(canonical.state.confirmedState.tabs.child?.tombstoneAt?.physical).toBe(100n)
+      expect(pending.state.speculativeState.tabs.root?.tombstoneAt).toBeUndefined()
+      expect(authorizeTeardown).not.toHaveBeenCalled()
+      const removed = create(EntityRemovedSchema, {
+        entity: {
+          case: 'tab',
+          value: { tabId: 'child', tabType: TabType.TERMINAL },
+        },
+      })
+      expect(pending.consumeEntityRemoved(removed)).toEqual({ droppedPending: false })
+      expect(pending.state.pendingBatches.map(batch => toBinary(OpBatchSchema, batch))).toEqual([wire])
+      reply.reject(new Error('commit response lost'))
+      await inFlight
+      expect(authorizeTeardown).not.toHaveBeenCalled()
+
+      if (page === 'open') {
+        await vi.advanceTimersByTimeAsync(100)
+        await first.flush()
+        await expect(outcome).resolves.toEqual({ kind: 'committed' })
+        expect(authorizeTeardown).toHaveBeenCalledTimes(1)
+      }
+      else {
+        dispose()
+        await expect(outcome).resolves.toEqual({ kind: 'unknown' })
+
+        const reloaded = pendingAtEpoch(8n, canonical.state.confirmedState)
+        expect(reloaded.state.confirmedState.tabs.root?.tombstoneAt?.physical).toBe(100n)
+        expect(reloaded.state.confirmedState.tabs.child?.tombstoneAt?.physical).toBe(100n)
+        const resubmitter = createOpsSubmitter({
+          pending: () => reloaded,
+          storageAccount: () => account,
+          client: { submitOps: retry } as never,
+        })
+        await resubmitter.restoreOutbox()
+        expect(reloaded.state.pendingBatches.map(batch => toBinary(OpBatchSchema, batch))).toEqual([wire])
+        await resubmitter.flush()
+        expect(reloaded.state.pendingBatches).toEqual([])
+        expect(authorizeTeardown).not.toHaveBeenCalled()
+      }
+      await flushStorageWrites()
+      expect(canonicalCommit).toHaveBeenCalledTimes(1)
+      expect(retry).toHaveBeenCalledTimes(1)
+      expect(await loadCrdtOutbox()).toEqual([])
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('restores and sends the original parent move after a target was redacted', async () => {
+    const pending = pendingAtEpoch(7n)
+    pending.state.confirmedState.nodes.destination = create(NodeRecordSchema, { nodeId: 'destination' })
+    for (const tabId of ['moved', 'child']) {
+      pending.state.confirmedState.tabs[tabId] = create(TabRecordSchema, {
+        tabId,
+        tabType: TabType.AGENT,
+        tileId: { value: 'source' },
+        parentTabId: {
+          value: tabId === 'child'
+            ? 'moved'
+            : '',
+        },
+      })
+    }
+    const ctx = { originClientId: 'client', clock: pending.clock }
+    const candidate = newBatch([
+      setTabTileId(ctx, TabType.AGENT, 'moved', 'destination'),
+      setTabParent(ctx, TabType.AGENT, 'child', ''),
+    ])
+    const started = deferred<Uint8Array>()
+    const reply = deferred<never>()
+    const { first, dispose } = createRoot(dispose => ({
+      first: createOpsSubmitter({
+        pending: () => pending,
+        storageAccount: () => account,
+        client: {
+          submitOps({ batches }: { batches: OpBatch[] }) {
+            started.resolve(toBinary(OpBatchSchema, batches[0]!))
+            return reply.promise
+          },
+        } as never,
+      }),
+      dispose,
+    }))
+
+    first.enqueue(candidate)
+    const inFlight = first.flush()
+    const wire = await started.promise
+    pending.consumeEntityRemoved(create(EntityRemovedSchema, {
+      entity: {
+        case: 'tab',
+        value: { tabId: 'moved', tabType: TabType.AGENT },
+      },
+    }))
+    expect(pending.state.speculativeState.tabs.moved, 'no phantom tab').toBeUndefined()
+    expect(pending.state.speculativeState.tabs.child?.parentTabId?.value, 'no companion detach').toBe('moved')
+    reply.reject(new Error('move response lost'))
+    await inFlight
+    dispose()
+
+    const reloaded = pendingAtEpoch(8n, pending.state.confirmedState)
+    const retry = vi.fn(async ({ batches }: { batches: OpBatch[] }) => {
+      expect(batches.map(batch => toBinary(OpBatchSchema, batch))).toEqual([wire])
+      return rejectedResponse(candidate.batchId, BatchRejectionReason.BATCH_REJECTION_FORBIDDEN_WORKSPACE)
+    })
+    const resubmitter = createOpsSubmitter({
+      pending: () => reloaded,
+      storageAccount: () => account,
+      client: { submitOps: retry } as never,
+    })
+    await resubmitter.restoreOutbox()
+    expect(reloaded.state.speculativeState.tabs.moved).toBeUndefined()
+    expect(reloaded.state.speculativeState.tabs.child?.parentTabId?.value).toBe('moved')
+    await resubmitter.flush()
+    await flushStorageWrites()
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(await loadCrdtOutbox()).toEqual([])
+  })
+
+  it('keeps a guarded close unresolved when its dedup epoch has expired', async () => {
+    const pending = pendingAtEpoch(7n)
+    const candidate = prepareGuardedClose(pending)
+    candidate.epoch = 7n
+    expect(await storeCrdtOutbox([candidate]).durable).toBe(true)
+
+    const reloaded = pendingAtEpoch(9n)
+    const submitOps = vi.fn()
+    const submitter = createOpsSubmitter({
+      pending: () => reloaded,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+    })
+    await submitter.restoreOutbox()
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(submitOps).not.toHaveBeenCalled()
+    expect(reloaded.state.pendingBatches).toEqual([])
+    expect(await loadCrdtOutbox()).toEqual([candidate])
+    expect(showWarnToast).toHaveBeenCalledWith('Some tab close results could not be confirmed. Review the current workspace tabs.')
+  })
+
   it('drops a restored write when the canonical register is newer', async () => {
     const beforeReload = pendingAtEpoch(7n)
     const firstSubmitter = createOpsSubmitter({
@@ -1018,5 +1501,62 @@ describe('createOpsSubmitter durable outbox', () => {
     expect(submitOps).not.toHaveBeenCalled()
     expect(afterReload.state.pendingBatches).toEqual([])
     expect(await loadCrdtOutbox()).toEqual([])
+  })
+
+  it('settles a waiter when epoch-required rejection fails reconnect', async () => {
+    const pending = pendingAtEpoch(7n)
+    const batch = durableBatch(pending, 'epoch-req')
+    const submitOps = vi.fn().mockResolvedValueOnce(
+      rejectedResponse(batch.batchId, BatchRejectionReason.BATCH_REJECTION_EPOCH_REQUIRED),
+    )
+    const submitter = createOpsSubmitter({
+      pending: () => pending,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+      reconnect: async () => {
+        throw new Error('reconnect failed')
+      },
+    })
+
+    const settled = vi.fn()
+    void submitter.enqueueAndWait(batch).then(settled)
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      kind: 'rejected',
+      rejection: expect.objectContaining({ reason: BatchRejectionReason.BATCH_REJECTION_EPOCH_REQUIRED }),
+    }))
+    expect(pending.state.pendingBatches).toEqual([])
+  })
+
+  it('reverts and settles unhandled pending batches when response processing throws', async () => {
+    const pending = pendingAtEpoch(7n)
+    const first = durableBatch(pending, 'boom-first', 'window-1')
+    const second = durableBatch(pending, 'unhandled-second', 'window-2')
+    const origConsume = pending.consumeBatchCommitted.bind(pending)
+    vi.spyOn(pending, 'consumeBatchCommitted').mockImplementationOnce(() => {
+      throw new Error('processing failure')
+    }).mockImplementation(origConsume)
+    const submitOps = vi.fn().mockResolvedValueOnce({
+      results: [
+        ...guardedCommit(first).results,
+        ...guardedCommit(second).results,
+      ],
+    })
+    const submitter = createOpsSubmitter({
+      pending: () => pending,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+    })
+
+    const settledSecond = vi.fn()
+    submitter.enqueue(first)
+    void submitter.enqueueAndWait(second).then(settledSecond)
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(settledSecond).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown' })
+    expect(pending.state.pendingBatches).toEqual([])
   })
 })

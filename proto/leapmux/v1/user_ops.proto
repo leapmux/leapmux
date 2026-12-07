@@ -102,6 +102,8 @@ message SetTabRegisterOp {
     int32  display_mode   = 13;  // FILE only
     int32  file_view_mode = 14;  // FILE only
     string file_diff_base = 15;  // FILE only
+    string parent_tab_id = 16;
+    string native_root_agent_id = 17;
   }
 }
 message TombstoneTabOp { TabIdent tab = 1; }
@@ -173,6 +175,29 @@ message OpBatch {
   // Zero requires bootstrap; current and previous epochs are accepted.
   // Older epochs are stale, and negative or future epochs are invalid.
   int64           epoch    = 3;
+  repeated TabClosePlan tab_close_plans = 4;
+  repeated StructuralTabClosePlan structural_tab_close_plans = 5;
+}
+
+message TabClosePlan {
+  TabCloseTarget root = 1;
+  repeated TabCloseTarget descendants = 2;
+}
+
+message TabCloseTarget {
+  TabIdent tab = 1;
+  string parent_tab_id = 2;
+  string workspace_id = 3;
+  string worker_id = 4;
+  HLC parent_hlc = 5;
+}
+
+message StructuralTabClosePlan {
+  oneof target {
+    string node_id = 1;
+    string floating_window_id = 2;
+  }
+  repeated TabIdent physical_tabs = 3;
 }
 
 message SubmitOpsResponse {
@@ -225,6 +250,8 @@ enum BatchRejectionReason {
   // access grant). Caught at SubmitOps so a CRDT batch can't pin a
   // tab to a worker the user couldn't reach.
   BATCH_REJECTION_INVALID_WORKER_REF                = 18;
+  BATCH_REJECTION_TAB_PARENT_INVALID               = 19;
+  BATCH_REJECTION_TAB_SUBTREE_CHANGED               = 20;
 }
 
 message BatchRejection {

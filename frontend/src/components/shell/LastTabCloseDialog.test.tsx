@@ -8,7 +8,7 @@ import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
+import { LastTabCloseTarget, PushBranchResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred } from '~/test-support/async'
@@ -470,7 +470,7 @@ describe('LastTabCloseDialog', () => {
     const close = screen.getByRole('button', { name: 'Close anyway' })
     expect(removal).toBeDisabled()
     expect(close).toBeDisabled()
-    push.resolve({ $typeName: 'leapmux.v1.PushBranchResponse' })
+    push.resolve(create(PushBranchResponseSchema))
     await waitFor(() => expect(workerGit.inspectLastTabClose).toHaveBeenCalled())
     expect(removal).toBeDisabled()
     expect(close).toBeDisabled()

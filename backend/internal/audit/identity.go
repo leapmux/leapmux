@@ -117,12 +117,12 @@ var identityComparisonSites = map[string]string{
 	// WorkspacesReadableByUser -- are detected sites and must each be listed.
 	// Deleting one as "duplicating IsOwner" does not de-duplicate anything; it
 	// fails TestRepoInvariants with an unclassified-comparison error.
-	"internal/hub/auth.IsOwner":                      "TestZeroUserIDDenies",
-	"internal/hub/auth.WorkspaceCanAccess":           "TestZeroUserIDDenies",
-	"internal/hub/auth.WorkspaceReadableByUsers":     "TestZeroUserIDDenies",
-	"internal/hub/auth.WorkspacesReadableByUser":     "TestZeroUserIDDenies",
-	"internal/hub/auth.WorkerCanUse":                 "TestZeroUserIDDenies",
-	"internal/hub/auth.ResolveDelegationWorkerScope": "TestZeroUserIDDenies",
+	"internal/hub/auth.IsOwner":                   "TestZeroUserIDDenies",
+	"internal/hub/auth.WorkspaceCanAccess":        "TestZeroUserIDDenies",
+	"internal/hub/auth.WorkspaceReadableByUsers":  "TestZeroUserIDDenies",
+	"internal/hub/auth.WorkspacesReadableByUser":  "TestZeroUserIDDenies",
+	"internal/hub/auth.WorkerCanUse":              "TestZeroUserIDDenies",
+	"internal/hub/auth.ResolveStampedWorkerScope": "TestZeroUserIDDenies",
 
 	// ---- hub/auth: EVICTION polarity (false means "do not revoke") ----
 	//
@@ -164,7 +164,15 @@ var identityComparisonSites = map[string]string{
 	// comparison here for unary and streaming methods alike, and differs between
 	// them only in how it encodes the refusal, so this is the single place that
 	// makes the decision.
-	"internal/worker/service.callerIsWorkerOwner": "TestOwnerGateRefusesEmptyIdentities",
+	"internal/worker/service.callerIsWorkerOwner":              "TestOwnerGateRefusesEmptyIdentities",
+	"internal/worker/service.(*Service).agentLaunchStatus":     "TestAgentLaunchStatusUsesTheExactAdmittedTypeAndWorker",
+	"internal/worker/service.(*Service).inspectCloseCheckouts": "TestInspectTabsCloseRespectsOwnerAndFileReferencesInPrimaryCheckout",
+	// A reviewed Git selection grants one destructive action, so it must refuse
+	// a zero identity on either side: an unnamed caller must not consume a
+	// stored selection, and a selection that was stored for no owner must
+	// authorize nobody.
+	"internal/worker/service.(*reviewedGitSelections).read":          "TestReviewedGitSelectionsRejectZeroOwners",
+	"internal/worker/service.(*Service).closeRetiredTabWithPreproof": "TestTabRetirementWorkspaceCleanupRequiresProofBeforeRevoking",
 
 	// Cursor history uses the owner fixed when this journal generation starts.
 	"internal/worker/eventjournal.(*Journal).OwnedBy": "TestJournalOwnerRejectsZeroDifferentAndRevokedIdentities",

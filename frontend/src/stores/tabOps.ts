@@ -7,12 +7,13 @@ import {
   getCRDTBridge,
   hlcIsZero,
   newBatch,
-  reviveTab,
   setTabPosition,
   setTabTileId,
   setTabWorkerId,
   tombstoneTab,
 } from '~/lib/crdt'
+import { setTabParent as buildSetTabParent } from '~/lib/crdt/ops'
+import { canSetTabParent, clearSeparatedParents, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
 import { after, first, positionAtInsertIdx } from '~/lib/lexorank'
 import { tabKey } from './tab.helpers'
 
@@ -119,29 +120,6 @@ export function hasLiveTabRecord(id: string): boolean {
  */
 export function emitRemoveTabs(type: TabType, ids: readonly string[]): string | null {
   return emitOps(ctx => ids.map(id => tombstoneTab(ctx, type, id)))
-}
-
-/**
- * Re-open a previously-closed (tombstoned) tab: revive + re-placement in ONE
- * batch. The revive clears the tombstone; the companion Set ops re-complete the
- * record (tile/position/worker) so the batch passes the completeness check. A
- * revived tab is always on the parent's worker (children never own a process).
- */
-export function emitReviveTab(tab: {
-  type: TabType
-  id: string
-  tileId: string
-  position: string
-  workerId: string
-}): string | null {
-  return emitOps((ctx) => {
-    return [
-      reviveTab(ctx, tab.type, tab.id),
-      setTabTileId(ctx, tab.type, tab.id, tab.tileId),
-      setTabPosition(ctx, tab.type, tab.id, tab.position),
-      setTabWorkerId(ctx, tab.type, tab.id, tab.workerId),
-    ]
-  })
 }
 
 export function emitSetTabPosition(type: TabType, id: string, position: string): string | null {
@@ -269,11 +247,44 @@ export function emitMoveTabToWorkspace(
   id: string,
   tileId: string,
   position: string,
+  onDetachedLinks?: (count: number) => void,
 ): string | null {
-  return emitOps(ctx => [
+  const bridge = getCRDTBridge()
+  if (!bridge)
+    return null
+  const state = bridge.speculativeState()
+  const workspace = state
+    ? tabWorkspaces(state)(tileId)
+    : undefined
+  const ctx = ctxFromBridge(bridge)
+  const parentClears = state && workspace
+    ? clearSeparatedParents(ctx, state, new Map([
+        [id, workspace],
+      ]))
+    : []
+  const batch = newBatch([
     setTabTileId(ctx, type, id, tileId),
     setTabPosition(ctx, type, id, position),
+    ...parentClears,
   ])
+  if (!onDetachedLinks || parentClears.length === 0 || !bridge.commit)
+    return bridge.enqueue(batch)
+  void bridge.commit(batch, { reportRejection: true }).then((result) => {
+    if (result.kind === 'committed' && getCRDTBridge() === bridge)
+      onDetachedLinks(parentClears.length)
+  })
+  return batch.batchId
+}
+
+export async function setTabParent(tab: Tab, parentId: string): Promise<boolean> {
+  const bridge = getCRDTBridge()
+  const state = bridge?.speculativeState()
+  if (!bridge?.commit || !state || !canSetTabParent(state, tab.id, parentId))
+    return false
+  const result = await bridge.commit(newBatch([
+    buildSetTabParent(ctxFromBridge(bridge), tab.type, tab.id, parentId),
+  ]))
+  return result.kind === 'committed'
 }
 
 /** Position for a tab appended to the end of a tile's existing tabs. */

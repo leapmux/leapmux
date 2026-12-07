@@ -1,7 +1,7 @@
 /// <reference types="vitest/globals" />
 import type { ParentComponent } from 'solid-js'
 import type { BusyTab } from '~/components/shell/tabBusyProbe'
-import type { DeleteBranchResponse, GitBranchEntry, InspectBranchDeletionResponse, InspectWorktreeRemovalResponse } from '~/generated/proto/leapmux/v1/git_pb'
+import type { DeleteBranchResponse, GitBranchEntry, InspectBranchDeletionResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -10,10 +10,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerTerminal } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { createTabBusyProbe } from '~/components/shell/tabBusyProbe'
-import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { PushBranchResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { InspectTerminalProcessesResponseSchema, TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { deferred } from '~/test-support/async'
-import { makeInspectResp, makeWorktreeRemovalResp } from '~/test-support/gitBranchFixtures'
+import { makeInspectResp } from '~/test-support/gitBranchFixtures'
 import { menuOptionValues, pickMenuValue } from '~/test-support/menu'
 import { DeleteBranchDialog } from './DeleteBranchDialog'
 
@@ -72,12 +73,8 @@ function makeFileTab(id: string): Tab {
   } as Tab
 }
 
-// The close hand-off. It reports the outcome itself (see
-// closeWorktreeTabsAndReport in useTabOperations), so the dialog neither
-// awaits it nor reads a summary from it -- these tests assert WHAT the dialog
-// hands off, and the outcome mapping is pinned in closeResultToast.test.ts.
-function makeCloseWorktreeTabs() {
-  return vi.fn()
+function makeCloseWorktreeTabsKeeping() {
+  return vi.fn(async () => true)
 }
 
 function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> = {}, wrapper?: ParentComponent) {
@@ -87,13 +84,13 @@ function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> =
   const defaults = {
     workerId: 'w1',
     gitToplevel: '/repo',
-    branchName: 'doomed',
     // The row's seed. Every test here resolves the inspect RPC, and its
     // `isWorktree` overrules this the moment it lands -- see `seeds the title`
     // below, which is the one case that reads the seed on its own.
     isWorktree: false,
     tabs,
-    closeWorktreeTabs: makeCloseWorktreeTabs(),
+    closeWorktreeTabsKeeping: makeCloseWorktreeTabsKeeping(),
+    closeReviewedWorktree: vi.fn(async (_workerId: string, _path: string, _selectionId: string) => true),
     // Nothing running, unless a case says otherwise.
     checkActivity: async () => ({ busyTabs: [], errors: [] }),
     onClose: vi.fn(),
@@ -144,10 +141,7 @@ describe('DeleteBranchDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(workerGit.deleteBranch).mockResolvedValue({ $typeName: 'leapmux.v1.DeleteBranchResponse' })
-    vi.mocked(workerGit.pushBranch).mockResolvedValue({ $typeName: 'leapmux.v1.PushBranchResponse' })
-    // Default: git refuses nothing, so the worktree path proceeds. The
-    // blocked cases set their own reason.
-    vi.mocked(workerGit.inspectWorktreeRemoval).mockResolvedValue(makeWorktreeRemovalResp())
+    vi.mocked(workerGit.pushBranch).mockResolvedValue(create(PushBranchResponseSchema))
   })
 
   // The dialog names what it destroys. A worktree delete removes a whole
@@ -207,7 +201,7 @@ describe('DeleteBranchDialog', () => {
       renderDialog({ isWorktree: true })
 
       await waitFor(() => expect(screen.getByTestId('branch-delete-consequence').textContent)
-        .toBe('Deleting removes this directory and the branch.'))
+        .toBe('Deleting removes this worktree directory. Its branch stays available.'))
     })
 
     it('states what a branch delete does to the working directory', async () => {
@@ -313,7 +307,7 @@ describe('DeleteBranchDialog', () => {
   it('keeps Delete disabled when a Worker activity RPC fails', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({ isWorktree: true }))
     vi.mocked(workerTerminal.inspectTerminalProcesses).mockRejectedValueOnce(new Error('Terminal scan failed'))
-    const { closeWorktreeTabs } = renderDialog({
+    const { closeWorktreeTabsKeeping } = renderDialog({
       tabs: [
         makeTerminalTab('terminal'),
       ],
@@ -325,7 +319,7 @@ describe('DeleteBranchDialog', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Terminal scan failed')
     expect(deleteButton()).toBeDisabled()
-    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    expect(closeWorktreeTabsKeeping).not.toHaveBeenCalled()
     vi.mocked(workerTerminal.inspectTerminalProcesses).mockResolvedValueOnce(create(InspectTerminalProcessesResponseSchema))
     fireEvent.click(screen.getByRole('button', { name: 'Retry activity check' }))
     await waitFor(() => expect(deleteButton()).toBeEnabled())
@@ -338,12 +332,12 @@ describe('DeleteBranchDialog', () => {
       isWorktree: true,
       worktreeRemovalBlockedReason: 'Worktree is locked',
     }))
-    const { closeWorktreeTabs } = renderDialog({
+    const { closeWorktreeTabsKeeping } = renderDialog({
       checkActivity: async () => ({ busyTabs: await activity.promise, errors: [] }),
     })
     const keep = await screen.findByRole('button', { name: 'Close tabs, keep worktree' })
     expect(keep).toBeDisabled()
-    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    expect(closeWorktreeTabsKeeping).not.toHaveBeenCalled()
     activity.resolve([])
     await waitFor(() => expect(keep).toBeEnabled())
   })
@@ -371,15 +365,15 @@ describe('DeleteBranchDialog', () => {
     const info = makeInspectResp({ isWorktree: true, canPush: true, unpushedCommitCount: 1 })
     vi.mocked(workerGit.pushBranch).mockReturnValueOnce(push.promise)
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(info).mockReturnValueOnce(refresh.promise)
-    const { closeWorktreeTabs } = renderDialog()
+    const { closeWorktreeTabsKeeping } = renderDialog()
     await waitFor(() => expect(deleteButton()).toBeEnabled())
 
     fireEvent.click(screen.getByRole('button', { name: 'Push' }))
     expect(deleteButton()).toBeDisabled()
-    push.resolve({ $typeName: 'leapmux.v1.PushBranchResponse' })
+    push.resolve(create(PushBranchResponseSchema))
     await waitFor(() => expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(2))
     expect(deleteButton()).toBeDisabled()
-    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    expect(closeWorktreeTabsKeeping).not.toHaveBeenCalled()
     refresh.resolve(info)
     await waitFor(() => expect(deleteButton()).toBeEnabled())
   })
@@ -388,7 +382,7 @@ describe('DeleteBranchDialog', () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
-    const { closeWorktreeTabs } = renderDialog({
+    const { closeWorktreeTabsKeeping } = renderDialog({
       isWorktree: true,
       checkActivity: async () => { throw new Error('Activity check failed') },
     })
@@ -396,82 +390,75 @@ describe('DeleteBranchDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Activity check failed')
     expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
     expect(deleteButton()).toBeDisabled()
-    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    expect(closeWorktreeTabsKeeping).not.toHaveBeenCalled()
   })
 
-  it('worktree variant hands the whole tab group off with REMOVE', async () => {
-    // Worktree removal is coupled to the tab closes: the dialog passes the
-    // snapshot group, and the close pipeline runs each tab with
-    // WorktreeAction.REMOVE on the worker and reports the folded outcome.
-    // `trackedAtInspect` rides along, because only the dialog holds the
-    // inspect-time snapshot the reporter ranks below the worker's verdict.
-    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
-      makeInspectResp({ isWorktree: true, worktreePath: '/wt', worktreeId: 'wt-1' }),
-    )
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
-    const tabs = [
-      makeAgentTab('a1'),
-      makeAgentTab('a2'),
-      makeTerminalTab('t1'),
-    ]
-    const props = renderDialog({ tabs, closeWorktreeTabs })
-    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
-
-    await clickDelete()
-
-    await waitFor(() => expect(closeWorktreeTabs).toHaveBeenCalledTimes(1))
-    expect(closeWorktreeTabs).toHaveBeenCalledWith(tabs, WorktreeAction.REMOVE, true)
-    await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
-  })
-
-  it('worktree variant hands off trackedAtInspect=false for an untracked worktree', async () => {
-    // The mirror. An untracked worktree has no DB row, so REMOVE degrades to
-    // KEEP server-side and the directory stays. The reporter needs to know,
-    // or it reports "not removed" as if something had gone wrong.
-    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
-      makeInspectResp({ isWorktree: true, worktreePath: '/wt', worktreeId: '' }),
-    )
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
-    renderDialog({ closeWorktreeTabs })
-    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
-
-    await clickDelete()
-
-    await waitFor(() => expect(closeWorktreeTabs).toHaveBeenCalledWith(expect.anything(), WorktreeAction.REMOVE, false))
-  })
-
-  it('worktree variant: closes WITHOUT waiting for the tab closes to settle', async () => {
-    // The behaviour this preflight pays for. The removal behind these
-    // closes stops each agent subprocess, which takes a 3-second grace
-    // before the kill, and then deletes the whole worktree directory. It
-    // asks the user nothing, so the dialog hands it off and dismisses.
-    //
-    // The hand-off returns nothing at all, which is what makes the await
-    // impossible to reintroduce by accident: the dialog has no promise to
-    // hold. A resolved onClose proves it dismissed on its own.
+  it('forwards all tabs and the original checkout selection to the coordinator', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
-    const props = renderDialog({ closeWorktreeTabs })
-    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
+    const tabs = [
+      makeAgentTab('a1'),
+      makeFileTab('f1'),
+      makeTerminalTab('t1'),
+    ]
+    const affectedTabs = [
+      ...tabs,
+      makeAgentTab('child-in-another-checkout'),
+    ]
+    const props = renderDialog({ tabs, affectedTabs })
+    await waitFor(() => expect(deleteButton()).toBeEnabled())
 
+    expect(workerGit.inspectBranchDeletion).toHaveBeenCalledWith('w1', {
+      path: '/repo',
+      prepareWorktreeRemoval: true,
+    }, expect.anything())
+    expect(workerGit.inspectWorktreeRemoval).not.toHaveBeenCalled()
+    expect(props.closeReviewedWorktree).not.toHaveBeenCalled()
     await clickDelete()
 
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
-    expect(closeWorktreeTabs).toHaveBeenCalledTimes(1)
-    expect(showInfoToast).not.toHaveBeenCalled()
-    // The preflight must ask about THIS worktree. Every other assertion in
-    // this file accepts whatever path the dialog sends, because the mock
-    // ignores its arguments. A preflight aimed at the wrong directory then
-    // answers for a repository nobody deletes, and reads as a clean "no
-    // refusal" every time.
-    expect(workerGit.inspectWorktreeRemoval).toHaveBeenCalledWith('w1', {
-      path: '/repo',
-    })
+    expect(workerGit.inspectWorktreeRemoval).not.toHaveBeenCalled()
+    expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree')
+    expect(props.closeWorktreeTabsKeeping).not.toHaveBeenCalled()
   })
 
-  it('worktree variant: a blocked preflight keeps the dialog open and closes nothing', async () => {
+  it('uses the reviewed selection for an untracked checkout', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+      makeInspectResp({
+        isWorktree: true,
+        worktreePath: '/wt',
+        worktreeId: '',
+        removalSelectionId: 'untracked-selection',
+      }),
+    )
+    const { closeReviewedWorktree } = renderDialog()
+    await waitFor(() => expect(deleteButton()).toBeEnabled())
+
+    await clickDelete()
+
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'untracked-selection'))
+  })
+
+  it('waits for the reviewed close to report its outcome', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+      makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
+    )
+    const completion = deferred<boolean>()
+    const closeReviewedWorktree = vi.fn(() => completion.promise)
+    const props = renderDialog({ closeReviewedWorktree })
+    await waitFor(() => expect(deleteButton()).toBeEnabled())
+
+    await clickDelete()
+
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('button', { name: /Deleting/ })).toBeInTheDocument()
+    expect(props.onClose).not.toHaveBeenCalled()
+    completion.resolve(true)
+    await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
+  })
+
+  it('keeps the worktree dialog open when the coordinator refuses deletion', async () => {
     // The refusals git states up front are raised while the dialog is still
     // open, because a closed dialog can render none of them. Nothing may be
     // destroyed on this path: the tabs are the user's only route back to
@@ -479,45 +466,34 @@ describe('DeleteBranchDialog', () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
-    vi.mocked(workerGit.inspectWorktreeRemoval).mockResolvedValue(
-      makeWorktreeRemovalResp('This worktree is locked (held for review). Unlock it with `git worktree unlock` first.'),
-    )
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
-    const props = renderDialog({ closeWorktreeTabs })
+    const closeReviewedWorktree = vi.fn(async () => false)
+    const closeWorktreeTabsKeeping = makeCloseWorktreeTabsKeeping()
+    const props = renderDialog({ closeWorktreeTabsKeeping, closeReviewedWorktree })
     await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
 
     await clickDelete()
 
-    await waitFor(() => expect(screen.getAllByText(/held for review/).length).toBeGreaterThan(0))
-    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledOnce())
+    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+    expect(closeWorktreeTabsKeeping).not.toHaveBeenCalled()
     expect(props.onClose).not.toHaveBeenCalled()
     expect(showInfoToast).not.toHaveBeenCalled()
   })
 
-  it('worktree variant: a rejected preflight hands the closes off anyway', async () => {
-    // A rejection is NOT a refusal. The worker returns an error when its
-    // probe cannot answer, and it fails open on exactly that error --
-    // offering the removal unqualified rather than hiding one the user can
-    // still have. This surface must agree, or one worker state refuses the
-    // delete here and allows it in the last-tab dialog. The close then
-    // reports the real outcome, which is what it did before the preflight
-    // existed.
+  it('keeps the dialog open when the coordinator cannot verify deletion', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
-    vi.mocked(workerGit.inspectWorktreeRemoval).mockRejectedValue(new Error('git worktree list: exit status 128'))
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
-    const props = renderDialog({ closeWorktreeTabs })
-    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
+    const closeReviewedWorktree = vi.fn(async () => false)
+    const props = renderDialog({ closeReviewedWorktree })
+    await waitFor(() => expect(deleteButton()).toBeEnabled())
 
     await clickDelete()
 
-    await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
-    expect(closeWorktreeTabs).toHaveBeenCalledTimes(1)
-    // And the failure is not dressed up as a refusal: nothing renders the
-    // probe's error text at the user, because it says nothing about whether
-    // the removal succeeds.
-    expect(screen.queryByText(/exit status 128/)).not.toBeInTheDocument()
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledOnce())
+    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+    expect(props.closeWorktreeTabsKeeping).not.toHaveBeenCalled()
+    expect(props.onClose).not.toHaveBeenCalled()
   })
 
   it('worktree variant: a blocked reason on the OPEN inspect disables Delete up front', async () => {
@@ -532,8 +508,8 @@ describe('DeleteBranchDialog', () => {
         worktreeRemovalBlockedReason: 'This worktree is locked (held for review). Unlock it with `git worktree unlock` first.',
       }),
     )
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
-    renderDialog({ closeWorktreeTabs })
+    const closeWorktreeTabsKeeping = makeCloseWorktreeTabsKeeping()
+    renderDialog({ closeWorktreeTabsKeeping })
     await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
 
     const del = deleteButton()
@@ -542,9 +518,9 @@ describe('DeleteBranchDialog', () => {
     // Visible text, not the tooltip alone: a greyed-out destructive option
     // with no stated reason looks like a defect.
     expect(screen.getAllByText(/held for review/).length).toBeGreaterThan(0)
-    // Nothing was armed, so nothing reached the confirm-time re-check either.
+    // Nothing was armed, so the dialog proved no selection either.
     expect(workerGit.inspectWorktreeRemoval).not.toHaveBeenCalled()
-    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    expect(closeWorktreeTabsKeeping).not.toHaveBeenCalled()
   })
 
   it('worktree variant: a blocked reason offers the close-tabs escape hatch', async () => {
@@ -558,18 +534,17 @@ describe('DeleteBranchDialog', () => {
         worktreeRemovalBlockedReason: 'This worktree is locked. Unlock it with `git worktree unlock` first.',
       }),
     )
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
+    const closeWorktreeTabsKeeping = makeCloseWorktreeTabsKeeping()
     const tabs = [
       makeAgentTab('a1'),
     ]
-    const props = renderDialog({ tabs, closeWorktreeTabs })
+    const props = renderDialog({ tabs, closeWorktreeTabsKeeping })
     await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'Close tabs, keep worktree' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 
-    // KEEP, not REMOVE: the whole point is that git refuses the removal.
-    expect(closeWorktreeTabs).toHaveBeenCalledWith(tabs, WorktreeAction.KEEP, false)
+    await waitFor(() => expect(closeWorktreeTabsKeeping).toHaveBeenCalledExactlyOnceWith())
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
   })
 
@@ -588,24 +563,6 @@ describe('DeleteBranchDialog', () => {
     expect(screen.queryByRole('button', { name: 'Close tabs, keep worktree' })).not.toBeInTheDocument()
   })
 
-  it('worktree variant: states that the removal check was skipped', async () => {
-    // An empty blocked reason is also what a clean worktree sends, so a
-    // skipped check and an accepted removal look identical without this.
-    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
-      makeInspectResp({
-        isWorktree: true,
-        worktreePath: '/wt',
-        errorHint: 'could not check whether git will remove this worktree',
-      }),
-    )
-    renderDialog()
-    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
-
-    expect(screen.getByText(/could not check whether git will remove this worktree/)).toBeInTheDocument()
-    // A skipped check is not a refusal: the removal stays on offer.
-    expect((deleteButton()).disabled).toBe(false)
-  })
-
   it('non-worktree variant: a stray blocked reason cannot disable the in-place delete', async () => {
     // The in-place delete removes no worktree, so the removal verdict must
     // not restrict it. The worker sets the field only for a worktree, and
@@ -621,29 +578,9 @@ describe('DeleteBranchDialog', () => {
     expect((deleteButton()).disabled).toBe(false)
   })
 
-  it('worktree variant: the confirm button spins while the preflight runs', async () => {
-    // The preflight is a round trip, so the button states that it runs —
-    // this dialog's custom footer cannot use DialogFormFooter's own
-    // spinner-in-submit pattern.
-    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
-      makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
-    )
-    let release: (r: InspectWorktreeRemovalResponse) => void = () => {}
-    vi.mocked(workerGit.inspectWorktreeRemoval).mockReturnValue(new Promise((r) => {
-      release = r
-    }))
-    renderDialog()
-    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
-
-    await clickDelete()
-
-    await waitFor(() => expect(screen.getByRole('button', { name: /Checking/ })).toBeInTheDocument())
-    release(makeWorktreeRemovalResp())
-  })
-
-  it('non-worktree variant: runs no removal preflight', async () => {
-    // The in-place delete removes no worktree, so the preflight has nothing
-    // to answer — and it must not restrict a path it cannot describe.
+  it('non-worktree variant: sends no removal proof', async () => {
+    // The in-place delete removes no worktree, so the coordinator proves no
+    // selection for it. The dialog itself never proves one.
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
     renderDialog()
     await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
@@ -655,25 +592,20 @@ describe('DeleteBranchDialog', () => {
     expect(workerGit.inspectWorktreeRemoval).not.toHaveBeenCalled()
   })
 
-  it('worktree variant closes a FILE-only group through closeWorktreeTabs', async () => {
-    // A FILE-only branch group is removed identically: the worker
-    // ref-counts worktree_tabs type-agnostically (FILE rows count the same
-    // as AGENT/TERMINAL). The dialog does not special-case tab type — it
-    // hands the whole group to closeWorktreeTabs regardless.
+  it('passes both File tabs to the reviewed checkout close', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
     const tabs = [
       makeFileTab('f1'),
       makeFileTab('f2'),
     ]
-    const props = renderDialog({ tabs, closeWorktreeTabs })
-    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
+    const props = renderDialog({ tabs })
+    await waitFor(() => expect(deleteButton()).toBeEnabled())
 
     await clickDelete()
 
-    await waitFor(() => expect(closeWorktreeTabs).toHaveBeenCalledWith(tabs, WorktreeAction.REMOVE, true))
+    await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree'))
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
   })
 
@@ -692,8 +624,8 @@ describe('DeleteBranchDialog', () => {
   it('non-worktree variant: fires onBranchChanged with the chosen switch-to branch', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
     const onBranchChanged = vi.fn()
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
-    renderDialog({ onBranchChanged, closeWorktreeTabs })
+    const closeWorktreeTabsKeeping = makeCloseWorktreeTabsKeeping()
+    renderDialog({ onBranchChanged, closeWorktreeTabsKeeping })
     await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
     pickMenuValue('branch-select-menu', 'main')
 
@@ -703,7 +635,7 @@ describe('DeleteBranchDialog', () => {
     // The branch path switches the working dir and leaves the tabs running
     // on the new branch — unlike the worktree path, it must NOT close any
     // tab. Pins the worktree-vs-branch behavioral split from the branch side.
-    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    expect(closeWorktreeTabsKeeping).not.toHaveBeenCalled()
   })
 
   it('non-worktree variant: notifies onBranchChanged BEFORE onClose', async () => {
@@ -809,34 +741,18 @@ describe('DeleteBranchDialog', () => {
     expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(1)
   })
 
-  it('forwards props.branchName as branchNameHint on inspectBranchDeletion', async () => {
-    // The caller already has the branch label (it's the row that opened
-    // the menu). Passing it as a hint lets the worker parallelize the
-    // queryGitPathInfo and pushStatusForPath forks; pin the wire
-    // contract so a future refactor can't silently drop it.
+  it('asks the Worker to prepare the worktree removal and sends no branch hint', async () => {
+    // The Worker reads the branch from the checkout itself. A branch label
+    // from the row that opened the dialog could be stale, so the request
+    // carries the path only.
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
-    renderDialog({ branchName: 'doomed' })
+    renderDialog()
     await waitFor(() => expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(1))
     const inspectCall = vi.mocked(workerGit.inspectBranchDeletion).mock.calls[0]
     if (inspectCall === undefined)
       throw new Error('expected the inspect call to have fired')
     const [, req] = inspectCall
-    expect(req).toMatchObject({ path: '/repo', branchNameHint: 'doomed' })
-  })
-
-  it('sends empty branchNameHint for the sidebar "(no branch)" group', async () => {
-    // `branchName: null` (no current branch on the row, e.g. detached
-    // HEAD or freshly-initialised repo) must surface as an empty hint —
-    // the wire field is a `string`, not optional — so the worker falls
-    // back to the no-hint path.
-    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
-    renderDialog({ branchName: null })
-    await waitFor(() => expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(1))
-    const inspectCall = vi.mocked(workerGit.inspectBranchDeletion).mock.calls[0]
-    if (inspectCall === undefined)
-      throw new Error('expected the inspect call to have fired')
-    const [, req] = inspectCall
-    expect(req).toMatchObject({ branchNameHint: '' })
+    expect(req).toEqual({ path: '/repo', prepareWorktreeRemoval: true })
   })
 
   it('re-runs inspect once and re-populates the branch list on refreshInspect after push', async () => {
@@ -865,6 +781,7 @@ describe('DeleteBranchDialog', () => {
     })
     await waitFor(() => expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(1))
 
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Push' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Push' }))
     await waitFor(() => expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(2))
     // The newly-introduced remote ref is now in the picker.
@@ -883,22 +800,20 @@ describe('DeleteBranchDialog', () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
-    renderDialog()
+    renderDialog({ isWorktree: true })
     await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
-    // No <select> rendered for the worktree variant.
     expect(screen.queryByText(/Switch this working directory to:/)).toBeNull()
   })
 
-  it('worktree variant does NOT call onBranchChanged', async () => {
+  it('preserves the branch when deleting its worktree', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
     const onBranchChanged = vi.fn()
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
-    renderDialog({ onBranchChanged, closeWorktreeTabs })
+    const props = renderDialog({ onBranchChanged })
     await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
     await clickDelete()
-    await waitFor(() => expect(closeWorktreeTabs).toHaveBeenCalled())
+    await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalled())
     expect(onBranchChanged).not.toHaveBeenCalled()
   })
 
@@ -1099,30 +1014,6 @@ describe('DeleteBranchDialog', () => {
     expect(screen.queryByRole('button', { name: /Commit and Push|^Push$/ })).toBeNull()
   })
 
-  it('worktree variant: hands every tab including FILE to closeWorktreeTabs', async () => {
-    // The dialog must hand the WHOLE branch group to closeWorktreeTabs,
-    // FILE tabs included — the worker ref-counts FILE rows the same as
-    // AGENT/TERMINAL, and orphaning a FILE tab on a worktree that's about
-    // to vanish would point its editor at a deleted dir. The per-tab
-    // dispatch + FILE handling lives inside closeWorktreeTabs; the
-    // dialog's contract is just "pass the full group, don't filter".
-    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
-      makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
-    )
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
-    const tabs = [
-      makeAgentTab('a1'),
-      makeFileTab('f1'),
-      makeTerminalTab('t1'),
-    ]
-    renderDialog({ tabs, closeWorktreeTabs })
-    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
-    await clickDelete()
-    await waitFor(() => expect(closeWorktreeTabs).toHaveBeenCalledTimes(1))
-    // Specifically: the FILE tab is NOT skipped by the dialog.
-    expect(closeWorktreeTabs.mock.calls[0]?.[0].map((t: { id: string }) => t.id)).toEqual(['a1', 'f1', 't1'])
-  })
-
   it('push button sends the group\'s working dir to pushBranch', async () => {
     const inspectResp = makeInspectResp({ canPush: true, unpushedCommitCount: 2 })
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(inspectResp)
@@ -1142,13 +1033,13 @@ describe('DeleteBranchDialog', () => {
 
   it('cancel closes without firing any worker RPC', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
-    const closeWorktreeTabs = makeCloseWorktreeTabs()
-    renderDialog({ closeWorktreeTabs })
+    const closeWorktreeTabsKeeping = makeCloseWorktreeTabsKeeping()
+    renderDialog({ closeWorktreeTabsKeeping })
     await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(workerGit.deleteBranch).not.toHaveBeenCalled()
-    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    expect(closeWorktreeTabsKeeping).not.toHaveBeenCalled()
   })
 
   it('disables Cancel while DeleteBranch is in flight', async () => {
@@ -1359,7 +1250,7 @@ describe('DeleteBranchDialog', () => {
     vi.mocked(workerGit.inspectBranchDeletion)
       .mockResolvedValueOnce(makeInspectResp({ canPush: true, unpushedCommitCount: 2 }))
       .mockResolvedValueOnce(makeInspectResp({ canPush: false, unpushedCommitCount: 0 }))
-    vi.mocked(workerGit.pushBranch).mockResolvedValue({ $typeName: 'leapmux.v1.PushBranchResponse' })
+    vi.mocked(workerGit.pushBranch).mockResolvedValue(create(PushBranchResponseSchema))
 
     renderDialog({
       tabs: [
@@ -1415,7 +1306,7 @@ describe('DeleteBranchDialog', () => {
     vi.mocked(workerGit.inspectBranchDeletion)
       .mockResolvedValueOnce(makeInspectResp({ canPush: true, unpushedCommitCount: 1 }))
       .mockReturnValueOnce(new Promise<InspectBranchDeletionResponse>((r) => { resolveSecond = r }))
-    vi.mocked(workerGit.pushBranch).mockResolvedValue({ $typeName: 'leapmux.v1.PushBranchResponse' })
+    vi.mocked(workerGit.pushBranch).mockResolvedValue(create(PushBranchResponseSchema))
 
     renderDialog({
       tabs: [
@@ -1444,7 +1335,7 @@ describe('DeleteBranchDialog', () => {
     vi.mocked(workerGit.inspectBranchDeletion)
       .mockResolvedValueOnce(makeInspectResp({ canPush: true, unpushedCommitCount: 1 }))
       .mockRejectedValueOnce(new Error('worker offline'))
-    vi.mocked(workerGit.pushBranch).mockResolvedValue({ $typeName: 'leapmux.v1.PushBranchResponse' })
+    vi.mocked(workerGit.pushBranch).mockResolvedValue(create(PushBranchResponseSchema))
 
     renderDialog({
       tabs: [

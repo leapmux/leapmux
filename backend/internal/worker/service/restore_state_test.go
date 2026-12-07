@@ -216,7 +216,7 @@ func TestRestoreStatePausesQueueHeldByCrashedBackgroundTaskAndSkipsAutoDrain(t *
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent("root-1") })
 
-	require.NoError(t, svc.InputQueue.DrainRecovered(ctx))
+	require.NoError(t, svc.InputQueue.DrainRecovered(ctx, func(context.Context, string) (bool, error) { return true, nil }))
 	svc.InputQueue.StopAndWait()
 
 	var msgCount int

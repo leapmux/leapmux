@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 // Repository identifies common administrative storage, independent of a checkout.
@@ -119,4 +122,52 @@ func (repository Repository) IsBranchInUse(ctx context.Context, branch string) (
 		}
 	}
 	return false, nil
+}
+
+// VerifiedMainWorktreeRoot verifies the first worktree entry before publishing
+// it as the repository's main checkout root. A separate administrative
+// directory can occupy Git's non-bare first entry. queryCandidate inspects a
+// candidate differing from selected.TopLevel and reports (paths, ok, err),
+// where ok=false means the candidate is not a Git repository.
+func VerifiedMainWorktreeRoot(
+	ctx context.Context,
+	selected WorktreePaths,
+	entries []WorktreeEntry,
+	queryCandidate func(context.Context, string) (WorktreePaths, bool, error),
+) (string, error) {
+	if len(entries) == 0 {
+		return "", errors.New("git returned no main worktree candidate")
+	}
+	if entries[0].Bare {
+		return "", nil
+	}
+	candidate := pathutil.Canonicalize(entries[0].Path)
+	if pathutil.SamePath(candidate, selected.CommonDir) {
+		return "", nil
+	}
+	stat, err := os.Stat(candidate)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("inspect the main worktree candidate: %w", err)
+	}
+	if !stat.IsDir() {
+		return "", nil
+	}
+	paths := selected
+	if !pathutil.SamePath(selected.TopLevel, candidate) {
+		var ok bool
+		paths, ok, err = queryCandidate(ctx, candidate)
+		if err != nil {
+			return "", fmt.Errorf("verify the main worktree candidate: %w", err)
+		}
+		if !ok {
+			return "", nil
+		}
+	}
+	if !pathutil.SamePath(paths.TopLevel, candidate) || !pathutil.SamePath(paths.CommonDir, selected.CommonDir) || !pathutil.SamePath(paths.GitDir, paths.CommonDir) {
+		return "", nil
+	}
+	return candidate, nil
 }

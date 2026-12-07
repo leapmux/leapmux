@@ -38,6 +38,7 @@ func newTreeCommand() *cobra.Command {
 			{Comment: "Include finished unopened subagents.", Command: "leapmux tree --all"},
 			{Comment: "Include archived workspaces.", Command: "leapmux tree --archived"},
 			{Comment: "Print a flat table of every tab.", Command: "leapmux tree --flat"},
+			{Comment: "Show only tabs needing user attention.", Command: "leapmux tree --attention"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("workspace", "", `show only this workspace (an id, a prefix, "title:<title>" or "self")`)
@@ -45,6 +46,7 @@ func newTreeCommand() *cobra.Command {
 			fs.Bool("all", false, "include finished unopened subagents")
 			fs.Bool("archived", false, "include archived workspaces")
 			fs.Bool("flat", false, "print a flat table of tabs instead of a hierarchy")
+			fs.Bool("attention", false, "show only tabs that need user attention (pending requests, errors, exited)")
 		},
 		Run: runFleetTree,
 	})
@@ -62,9 +64,11 @@ type treeTab struct {
 	WorkerID        string    `json:"worker_id"`
 	WorkspaceID     string    `json:"workspace_id" table:"WORKSPACE,short"`
 	TileID          string    `json:"tile_id,omitempty"`
+	ParentTabID     string    `json:"parent_tab_id"`
 	Here            bool      `json:"here,omitempty"`
 	RunningCommands []string  `json:"running_commands,omitempty"`
 	PendingRequests []string  `json:"pending_requests,omitempty"`
+	AttentionReason string    `json:"attention_reason,omitempty"`
 	Children        []treeTab `json:"children,omitempty"`
 }
 
@@ -212,8 +216,19 @@ func formatTreeTabLine(tab treeTab) string {
 	if len(tab.RunningCommands) > 0 {
 		parts = append(parts, "(running: "+termsanitize.SingleLine(strings.Join(tab.RunningCommands, ", "))+")")
 	}
-	if len(tab.Children) > 0 {
-		parts = append(parts, fmt.Sprintf("(%s)", pluralize(len(tab.Children), "subagent")))
+	var childTabs, subagents int
+	for _, child := range tab.Children {
+		if child.ParentTabID == tab.ID {
+			childTabs++
+		} else {
+			subagents++
+		}
+	}
+	if childTabs > 0 {
+		parts = append(parts, fmt.Sprintf("(%s)", pluralize(childTabs, "child tab")))
+	}
+	if subagents > 0 {
+		parts = append(parts, fmt.Sprintf("(%s)", pluralize(subagents, "subagent")))
 	}
 	if tab.Here {
 		parts = append(parts, "◀ here")
@@ -252,17 +267,34 @@ func runFleetTree(inv *cli.Invocation) (any, error) {
 
 	flat := boolFlag(inv, "flat")
 	includeFinished := boolFlag(inv, "all")
+	attention := boolFlag(inv, "attention")
 	snap, err := fetchTreeSnapshot(s, inv, flat)
 	if err != nil {
 		return nil, err
 	}
 	assembled := assembleTreeTabs(snap.tabs, snap.wdata, callingTabID(), includeFinished)
 	if flat {
+		rows := assembled.flatRows
+		if attention {
+			filtered := make([]treeTab, 0, len(rows))
+			for _, row := range rows {
+				reason := tabAttentionReason(snap.wdata.details[row.ID], snap.wdata.pendingReqs[row.ID])
+				if reason == "" {
+					continue
+				}
+				row.AttentionReason = reason
+				filtered = append(filtered, row)
+			}
+			sort.SliceStable(filtered, func(i, j int) bool {
+				return attentionTier(filtered[i].AttentionReason) < attentionTier(filtered[j].AttentionReason)
+			})
+			rows = filtered
+		}
 		return struct {
 			Tabs []treeTab `json:"tabs"`
-		}{Tabs: assembled.flatRows}, nil
+		}{Tabs: rows}, nil
 	}
-	return groupTreeSections(
+	res := groupTreeSections(
 		snap.workspaces,
 		snap.sections,
 		snap.sectionIdx,
@@ -270,7 +302,11 @@ func runFleetTree(inv *cli.Invocation) (any, error) {
 		snap.floatingTiles,
 		snap.workerFilterID != "",
 		snap.archivedHidden,
-	), nil
+	)
+	if attention {
+		res.Sections = filterTreeAttention(res.Sections, snap.wdata.details, snap.wdata.pendingReqs)
+	}
+	return res, nil
 }
 
 // fetchTreeSnapshot gathers the Hub workspace/section lists, optional worker
@@ -515,6 +551,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 			WorkerID:        t.GetWorkerId(),
 			WorkspaceID:     t.GetWorkspaceId(),
 			TileID:          t.GetTileId(),
+			ParentTabID:     t.GetParentTabId(),
 			Here:            selfTab != "" && id == selfTab,
 			RunningCommands: wdata.termProcs[id],
 			PendingRequests: wdata.pendingReqs[id],
@@ -577,9 +614,17 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 	parentOf := map[string]string{}
 	nestedChild := map[string]bool{}
 	unopenedSubagent := map[string]bool{}
+	for _, id := range openedOrder {
+		parentID := tabByID[id].ParentTabID
+		if parent := tabByID[parentID]; parent != nil && parentID != id && parent.WorkspaceID == tabByID[id].WorkspaceID {
+			childIDsByParent[parentID] = append(childIDsByParent[parentID], id)
+			parentOf[id] = parentID
+			nestedChild[id] = true
+		}
+	}
 	var unopenedIDs []string
 	for aid, det := range wdata.details {
-		if det.Agent == nil {
+		if det.Agent == nil || nestedChild[aid] {
 			continue
 		}
 		parentID := det.Agent.GetParentAgentId()
@@ -779,4 +824,48 @@ func groupTreeSections(
 
 func gitRepoIsDirty(g *leapmuxv1.GitRepoStatus) bool {
 	return g.GetModified() || g.GetAdded() || g.GetDeleted() || g.GetRenamed() || g.GetTypeChanged() || g.GetUntracked() || g.GetConflicted()
+}
+
+// filterTreeAttention prunes sections, workspaces, tiles, and tab subtrees down
+// to tabs that need user attention, keeping ancestor nodes for matching
+// children or subagents so blocked nested tabs stay visible in context.
+func filterTreeAttention(sections []treeSection, details map[string]tabDetail, pending map[string][]string) []treeSection {
+	var pruneTabs func(tabs []treeTab) []treeTab
+	pruneTabs = func(tabs []treeTab) []treeTab {
+		var kept []treeTab
+		for _, tab := range tabs {
+			tab.Children = pruneTabs(tab.Children)
+			reason := tabAttentionReason(details[tab.ID], pending[tab.ID])
+			if reason != "" {
+				tab.AttentionReason = reason
+			}
+			if reason != "" || len(tab.Children) > 0 {
+				kept = append(kept, tab)
+			}
+		}
+		return kept
+	}
+
+	out := make([]treeSection, 0, len(sections))
+	for _, sec := range sections {
+		var keptWorkspaces []treeWorkspace
+		for _, ws := range sec.Workspaces {
+			var keptTiles []treeTile
+			for _, tile := range ws.Tiles {
+				tile.Tabs = pruneTabs(tile.Tabs)
+				if len(tile.Tabs) > 0 {
+					keptTiles = append(keptTiles, tile)
+				}
+			}
+			if len(keptTiles) > 0 {
+				ws.Tiles = keptTiles
+				keptWorkspaces = append(keptWorkspaces, ws)
+			}
+		}
+		if len(keptWorkspaces) > 0 {
+			sec.Workspaces = keptWorkspaces
+			out = append(out, sec)
+		}
+	}
+	return out
 }

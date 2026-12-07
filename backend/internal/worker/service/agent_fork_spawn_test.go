@@ -714,7 +714,7 @@ func TestRestoreAgentCreationForFork(t *testing.T) {
 			published := &leapmuxv1.PublishedTab{
 				Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 			}
-			publishedBytes, err := proto.Marshal(published)
+			publishedBytes, err := proto.Marshal(&leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Published{Published: published}})
 			require.NoError(t, err)
 			reqBytes, err := proto.Marshal(&leapmuxv1.OpenAgentRequest{
 				WorkingDir: targetDir, PermissionPreset: agent.PermissionPresetBypass,
@@ -1002,7 +1002,7 @@ func TestWorktreeCreationAutoExcludesLeapMuxTmp(t *testing.T) {
 
 		res, err := svc.executeGitMode(ctx, plan)
 		require.NoError(t, err)
-		assert.Equal(t, wtDir, res.WorkingDir)
+		assert.Equal(t, plan.WorktreePath, res.WorkingDir)
 
 		excludePath, ok := repopaths.GitInfoExcludePath(wtDir)
 		require.True(t, ok)

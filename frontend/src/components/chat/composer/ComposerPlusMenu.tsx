@@ -370,6 +370,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
             branchName={branch().name}
             checkoutPath={props.workingTree.directory}
             actions={branch().actions}
+            newTabActions={branch().actions}
             {...(props.branchDisabledReason === undefined
               ? {}
               : { disabledReason: props.branchDisabledReason })}

@@ -922,12 +922,38 @@ func (c *Client) PublishTab(ctx context.Context, token string, request *leapmuxv
 }
 
 // CancelTabPublication prevents late publication with this Worker's credential.
-func (c *Client) CancelTabPublication(ctx context.Context, token string, request *leapmuxv1.TabPublication) error {
+func (c *Client) CancelTabPublication(ctx context.Context, token string, request *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return 0, err
+	}
+	response, err := c.connector.CancelTabPublication(ctx, &leapmuxv1.CancelTabPublicationRequest{Publication: request, Mode: mode})
+	return response.GetOutcome(), err
+}
+
+func (c *Client) CheckTabRetirement(ctx context.Context, token string, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	response, err := c.connector.CheckTabRetirement(ctx, &leapmuxv1.CheckTabRetirementRequest{Tabs: tabs})
+	return response.GetRetiredTabs(), err
+}
+
+func (c *Client) PlaceNativeAgentTab(ctx context.Context, token string, request *leapmuxv1.PlaceNativeAgentTabRequest) (*leapmuxv1.PublishedTab, error) {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return c.connector.PlaceNativeAgentTab(ctx, request)
+}
+
+func (c *Client) RetireNativeAgentTabs(ctx context.Context, token string, root *leapmuxv1.TabIdent) error {
 	ctx, err := withWorkerCredential(ctx, token)
 	if err != nil {
 		return err
 	}
-	_, err = c.connector.CancelTabPublication(ctx, &leapmuxv1.CancelTabPublicationRequest{Publication: request})
+	_, err = c.connector.RetireNativeAgentTabs(ctx, &leapmuxv1.RetireNativeAgentTabsRequest{RetiredRoot: root})
 	return err
 }
 

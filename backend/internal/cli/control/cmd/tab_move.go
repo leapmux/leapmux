@@ -137,16 +137,22 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 		opSetTabTileID(cc.bs, tt, got.ID, resolvedTileID),
 		opSetTabPosition(cc.bs, tt, got.ID, resolvedPos),
 	}
+	clears := clearMovedTabParents(cc.bs, map[string]string{got.ID: nodeWorkspaceFromState(cc.bs.State, resolvedTileID)})
+	ops = append(ops, clears...)
 	if err := cc.submitOps(ops); err != nil {
 		return nil, err
 	}
-	return tabPlacement{ID: got.ID, Type: resolve.TabTypeWireName(tt), TileID: resolvedTileID, Position: resolvedPos}, nil
+	if len(clears) != 0 {
+		_ = inv.Printer.Notice("Cleared %d tab parent link(s) across workspaces", len(clears))
+	}
+	return tabPlacement{ID: got.ID, Type: resolve.TabTypeWireName(tt), TileID: resolvedTileID, Position: resolvedPos, ClearedParentLinks: len(clears)}, nil
 }
 
 // tabPlacement is where a command put a tab.
 type tabPlacement struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	TileID   string `json:"tile_id"`
-	Position string `json:"position"`
+	ID                 string `json:"id"`
+	Type               string `json:"type"`
+	TileID             string `json:"tile_id"`
+	Position           string `json:"position"`
+	ClearedParentLinks int    `json:"cleared_parent_links,omitempty"`
 }

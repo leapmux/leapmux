@@ -1471,12 +1471,7 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 			}
 		}
 		s.sessionInfoMu.Unlock()
-		if countKnown {
-			value := count
-			owner.activity.settledToolUses = &value
-		} else {
-			owner.activity.settledToolUses = nil
-		}
+		owner.activity.acceptTurnEndLocked(count, countKnown)
 		s.h.watcher.EnqueueAgentEvent(s.agentID, end)
 		published = true
 	} else if _, stored := content.WriteReceipt.StoredMessageSequence(); (stored || content.IdempotencyKey != "") && s.h.watcher.recordAgentFact != nil {

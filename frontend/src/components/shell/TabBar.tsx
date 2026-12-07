@@ -4,7 +4,7 @@ import type { TabPopAction } from '~/components/common/TabContextMenu'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { DragAxis, GuardedDragRow } from '~/lib/dragRow'
-import type { Tab, TerminalDisplayStatus } from '~/stores/tab.types'
+import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
 import Bot from 'lucide-solid/icons/bot'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
@@ -35,9 +35,11 @@ import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { canCloseTab, canRenameTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
+import { canParentTab, isAgentTab } from '~/stores/tab.types'
 import { menuSectionHeader } from '~/styles/shared.css'
+import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 import * as styles from './TabBar.css'
-import { TABBAR_ZONE_PREFIX, useTabDrag } from './TabDragContext'
+import { useTabDrag } from './TabDragContext'
 import { TabSheet } from './TabSheet'
 import { terminalStatusClassList } from './terminalStatus'
 import { TileActionsMenu } from './TileActionsMenu'
@@ -149,6 +151,7 @@ interface TabBarProps {
    * Built by `TileRenderer` from the same function that builds the tile-level one.
    */
   tabPop?: (tab: Tab) => TabPopAction | undefined
+  hierarchyActions?: TabItemOps | undefined
 }
 
 export const TabBar: Component<TabBarProps> = (props) => {
@@ -548,6 +551,26 @@ export const TabBar: Component<TabBarProps> = (props) => {
               }
             : {})}
           isClosing={isClosing()}
+          {...(() => {
+            const actions = props.hierarchyActions
+            const current = tab()
+            if (props.archived || !actions || current.parentTabId === undefined)
+              return {}
+            return {
+              ...(actions.onChooseParent && {
+                onChooseParent: () => actions.onChooseParent?.(current),
+              }),
+              ...(current.parentTabId && actions.onDetach && {
+                onDetach: () => actions.onDetach?.(current),
+              }),
+              ...(canParentTab(current) && actions.onOpenChild && {
+                onOpenChild: () => actions.onOpenChild?.(current),
+              }),
+              ...(isAgentTab(current) && actions.onFork && {
+                onFork: () => actions.onFork?.(current),
+              }),
+            }
+          })()}
           {...(() => {
             // Hoisted per evaluation so the spread narrows and stays reactive.
             const pop = props.tabPop?.(tab())

@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"regexp"
+	"slices"
 	"sync"
 	"testing"
 
@@ -67,7 +68,10 @@ func (d *creationPublicationDispatcher) DispatchWith(_ context.Context, _ channe
 		_ = w.SendError(int32(codes.Unavailable), "publication outcome remains unknown")
 		return
 	}
-	publication := &leapmuxv1.PublishedTab{Tab: &leapmuxv1.TabIdent{TabType: kind, TabId: creation.GetTabId()}, WorkspaceId: creation.GetPlacement().GetWorkspaceId(), TileId: "root-1", Position: "hub-rank"}
+	publication := &leapmuxv1.PublishedTab{
+		Tab: &leapmuxv1.TabIdent{TabType: kind, TabId: creation.GetTabId()}, WorkspaceId: creation.GetPlacement().GetWorkspaceId(),
+		TileId: "root-1", Position: "hub-rank", ParentTabId: creation.GetPlacement().GetParentTabId(),
+	}
 	switch d.invalidReceipt {
 	case "id":
 		publication.Tab.TabId = "different"
@@ -223,19 +227,49 @@ func TestTabCreationCLI_PublishesFilePresentationWithTheEncryptedPayload(t *test
 	for _, transport := range tabOpenTransports {
 		t.Run(transport.name, func(t *testing.T) {
 			dispatcher := &creationPublicationDispatcher{}
-			hub := &recordingHub{workers: workerRows("worker-A"), materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
+			parentID, otherID := fullTestID("file-parent"), fullTestID("other-file")
+			state := newStateBuilder().
+				workspace("ws-1", "root").splitNode("root", "", "m").
+				leafNode("first-tile", "root", "a").leafNode("parent-tile", "root", "b").
+				workspace("ws-2", "other-tile").leafNode("other-tile", "", "m").
+				tabOnWorker(parentID, "parent-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+				tabOnWorker(otherID, "other-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).st
+			state.Tabs[parentID].ParentTabId = &leapmuxv1.LWWString{}
+			state.Tabs[otherID].ParentTabId = &leapmuxv1.LWWString{}
+			hub := &recordingHub{
+				workers: workerRows("worker-A"), materialized: state, canonicalPlacement: true,
+				workspaces: []*leapmuxv1.Workspace{{Id: "ws-1"}, {Id: "ws-2"}},
+			}
 			hubFlag := transport.start(t, hub, dispatcher)
-			args := []string{"file", "open", "/private/report.txt", "--workspace", "ws-1", "--worker", "worker-A", "--tile", "root-1", "--dir", "/private", "--display-mode", "source", "--view-mode", "head", "--first"}
-			o := runControl(t, append(args, testHubArgs(hubFlag)...)...)
+			t.Setenv(controlenv.TabIDVariable, "")
+			base := append([]string{"file", "open", "/private/report.txt", "--worker", "worker-A"}, testHubArgs(hubFlag)...)
+			if hubFlag != "" {
+				runControl(t, append(slices.Clone(base), "--child")...).requireFailure(t, cli.CodeUsage)
+			}
+			for _, flags := range [][]string{
+				{"--parent", "id:" + parentID, "--workspace", "id:ws-2"},
+				{"--parent", "id:" + parentID, "--tile", "id:other-tile"},
+				{"--parent", "id:" + parentID, "--before", "id:" + otherID},
+				{"--parent", "id:" + parentID, "--tile", "id:first-tile", "--after", "id:" + parentID},
+			} {
+				runControl(t, append(slices.Clone(base), flags...)...).requireFailure(t, cli.CodeUsage)
+			}
+			require.Empty(t, dispatcher.recorded(), "invalid placement must not register a payload")
+			args := append(base, "--parent", "id:"+parentID, "--dir", "/private", "--display-mode", "source", "--view-mode", "head", "--first")
+			o := runControl(t, args...)
 			require.Len(t, o.lines(), 1, "exactly one envelope: %s", o.Stdout)
 			data := o.Data(t)
 			assert.Equal(t, "hub-rank", data["position"])
+			assert.Equal(t, parentID, data["parent_tab_id"])
 			assert.Equal(t, "/private/report.txt", data["path"])
 			calls := dispatcher.recorded()
 			require.Len(t, calls, 1)
 			request := calls[0].in.(*leapmuxv1.RegisterTabPayloadRequest)
 			assert.Equal(t, "/private/report.txt", request.GetPayload().GetFile().GetFilePath())
 			assert.Equal(t, "/private", request.GetPayload().GetWorkingDir())
+			assert.Equal(t, parentID, request.GetCreation().GetPlacement().GetParentTabId())
+			assert.Equal(t, "ws-1", request.GetCreation().GetPlacement().GetWorkspaceId())
+			assert.Equal(t, "parent-tile", request.GetCreation().GetPlacement().GetTileId())
 			assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, request.GetCreation().GetPlacement().GetInsertion())
 			assert.Equal(t, leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SOURCE, request.GetCreation().GetPresentation().GetDisplayMode())
 			assert.Equal(t, leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_HEAD, request.GetCreation().GetPresentation().GetFileViewMode())

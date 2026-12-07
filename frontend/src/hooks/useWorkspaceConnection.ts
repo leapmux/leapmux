@@ -217,6 +217,7 @@ export interface WorkspaceConnectionParams {
    * badge.
    */
   onAgentSettled?: (agentId: string, numToolUses?: number) => void
+  canNotifyOnCompletion?: (agentId: string) => boolean
   /**
    * Refresh git status and the directory tree after each turn ends.
    * onAgentSettled can occur later when a subagent still runs after that turn.
@@ -681,6 +682,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           view,
           getActiveWorkspaceId: params.getActiveWorkspaceId,
           agentActivityStore,
+          canNotifyOnCompletion: params.canNotifyOnCompletion,
           ...(params.onAgentSettled !== undefined
             ? { onAgentSettled: params.onAgentSettled }
             : {}),
@@ -752,13 +754,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
    * status. The sweep of `viewTerminalIds` releases them when the terminal
    * leaves the view.
    */
-  const applyShellExit = (terminalId: string) => {
-    if (params.quakeStore.isQuakeTerminal(terminalId))
-      params.quakeStore.handleShellExit(terminalId)
-    else
-      markTerminalExited(metadata, terminalId)
-  }
-
   /**
    * Find a quake terminal by ID and apply the same visibility rule as its watch entry.
    * The bell and notification handlers receive only that ID.
@@ -767,6 +762,22 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
   const isQuakeTerminalOnScreen = (terminalId: string): boolean => {
     const entry = params.quakeStore.entryForTerminal(terminalId)
     return entry !== undefined && isQuakeEntryOnScreen(entry)
+  }
+
+  const terminalBadgeDeps = {
+    metadata,
+    selection,
+    getActiveWorkspaceId: params.getActiveWorkspaceId,
+    view,
+    isDetachedOnScreen: isQuakeTerminalOnScreen,
+    detachedOwnerOf: params.quakeStore.badgeTabFor,
+  }
+
+  const applyShellExit = (terminalId: string, opts?: { live?: boolean, exitCode?: number | undefined }) => {
+    if (params.quakeStore.isQuakeTerminal(terminalId))
+      params.quakeStore.handleShellExit(terminalId)
+    else
+      markTerminalExited(metadata, terminalId, opts, terminalBadgeDeps)
   }
 
   const handleTerminalEvent = (termEvent: TerminalEvent, streamWorkerId: string) => {
@@ -826,7 +837,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       case 'closed':
         // A quake terminal closes, and its next open starts a fresh shell. A
         // terminal tab reads EXITED and offers a restart.
-        applyShellExit(terminalId)
+        applyShellExit(terminalId, { live: true, exitCode: termEvent.event.value.exitCode })
         break
       case 'statusChange':
         applyTerminalStatusChange(
@@ -835,29 +846,16 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           view.getTerminalTab(terminalId),
           terminalId,
           termEvent.event.value,
-          applyShellExit,
+          id => applyShellExit(id, { live: false }),
           streamWorkerId,
+          terminalBadgeDeps,
         )
         break
       case 'bell':
-        handleTerminalBell(terminalId, {
-          metadata,
-          selection,
-          getActiveWorkspaceId: params.getActiveWorkspaceId,
-          view,
-          isDetachedOnScreen: isQuakeTerminalOnScreen,
-          detachedOwnerOf: params.quakeStore.badgeTabFor,
-        })
+        handleTerminalBell(terminalId, terminalBadgeDeps)
         break
       case 'notification':
-        handleTerminalNotification(terminalId, termEvent.event.value, {
-          metadata,
-          selection,
-          getActiveWorkspaceId: params.getActiveWorkspaceId,
-          view,
-          isDetachedOnScreen: isQuakeTerminalOnScreen,
-          detachedOwnerOf: params.quakeStore.badgeTabFor,
-        })
+        handleTerminalNotification(terminalId, termEvent.event.value, terminalBadgeDeps)
         break
       case 'titleChanged':
         handleTerminalTitleChanged(terminalId, termEvent.event.value, metadata)

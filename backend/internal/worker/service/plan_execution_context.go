@@ -31,6 +31,9 @@ func (svc *Service) prepareApprovedPlanContext(item inputqueue.DispatchItem, inp
 	if input.source.ExecutionSessionID != "" {
 		return nil
 	}
+	if err := svc.requireCurrentHostedAgent(item.AgentID); err != nil {
+		return err
+	}
 	var sessionID string
 	if provider == nil {
 		err = agent.ErrAgentNotFound

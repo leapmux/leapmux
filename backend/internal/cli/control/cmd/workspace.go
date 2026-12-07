@@ -120,9 +120,11 @@ func newWorkspaceCommand() *cobra.Command {
 			Run:      runWorkspaceMove,
 		}),
 		cli.NewLeaf(cli.Leaf{
-			Use:         "delete <workspace>",
-			Aliases:     []string{"rm"},
-			Short:       "Delete a workspace and close every tab in it",
+			Use:     "delete <workspace>",
+			Aliases: []string{"rm"},
+			Short:   "Delete a workspace and close every tab it owns at deletion time",
+			Long: "Delete the workspace and retire every tab it owns at deletion time, including tabs that arrive after the safety checks. " +
+				"Hub retirement and Worker teardown may still be pending after the workspace is deleted.",
 			Mutates:     true,
 			Destructive: true,
 			Examples: []cli.Example{
@@ -484,18 +486,20 @@ func runWorkspaceMove(inv *cli.Invocation) (any, error) {
 // workspaceDeleteResult is the result of `workspace delete`.
 type workspaceDeleteResult struct {
 	ID string `json:"id"`
-	// Status is "ok" when every Worker cleaned up, and "partial" when at
-	// least one failed.
-	Status    string          `json:"status"`
-	WorkerIDs []string        `json:"worker_ids"`
-	Cleanup   []workerCleanup `json:"cleanup"`
+	// Status is "partial" when a Worker reports pending or failed cleanup.
+	Status           string          `json:"status"`
+	LifecyclePending bool            `json:"lifecycle_pending"`
+	WorkerIDs        []string        `json:"worker_ids"`
+	Cleanup          []workerCleanup `json:"cleanup"`
 }
 
 // workerCleanup is the outcome of one Worker's cleanup.
 type workerCleanup struct {
-	WorkerID string `json:"worker_id" table:"WORKER,short"`
-	Status   string `json:"status" table:"STATUS,state"`
-	Error    string `json:"error,omitempty" table:"ERROR"`
+	WorkerID    string   `json:"worker_id" table:"WORKER,short"`
+	Status      string   `json:"status" table:"STATUS,state"`
+	Error       string   `json:"error,omitempty" table:"ERROR"`
+	PendingTabs []string `json:"pending_tabs,omitempty"`
+	FailedTabs  []string `json:"failed_tabs,omitempty"`
 }
 
 // runWorkspaceDelete drops the workspace row and fans out CleanupWorkspace
@@ -525,7 +529,10 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 			return nil, err
 		}
 		wsTabs := liveTabsOfWorkspace(cc.bs.State, target.ID)
-		if err := guardBulkCloseTabs(inv.Printer, cc, wsTabs, false); err != nil {
+		wsTabs = slices.DeleteFunc(wsTabs, func(tab crdt.TabRef) bool {
+			return !ordinaryTabRecord(cc.bs.State.GetTabs()[tab.TabID])
+		})
+		if _, err := guardBulkCloseTabs(inv.Printer, cc, wsTabs, false, false); err != nil {
 			return nil, err
 		}
 	}
@@ -550,7 +557,10 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 	for _, wt := range resp.GetWorkerTabs() {
 		workerIDs = append(workerIDs, wt.GetWorkerId())
 	}
-	return workspaceDeleteResult{ID: target.ID, Status: status, WorkerIDs: workerIDs, Cleanup: entries}, nil
+	if resp.GetLifecyclePending() && status == "ok" {
+		status = "pending"
+	}
+	return workspaceDeleteResult{ID: target.ID, Status: status, LifecyclePending: resp.GetLifecyclePending(), WorkerIDs: workerIDs, Cleanup: entries}, nil
 }
 
 // cleanupCaller is the seam workspace-delete uses to fan out a
@@ -618,10 +628,25 @@ func runWorkspaceCleanupFanout(ctx context.Context, workerTabs []*leapmuxv1.Work
 	for i, wt := range workerTabs {
 		g.Go(func() error {
 			entry := workerCleanup{WorkerID: wt.GetWorkerId(), Status: "ok"}
-			if _, err := call(ctx, wt.GetWorkerId(), wt.GetTabs()); err != nil {
+			response, err := call(ctx, wt.GetWorkerId(), wt.GetTabs())
+			if err != nil {
 				entry.Status = "failed"
 				entry.Error = err.Error()
 				failed.Store(true)
+			} else {
+				for _, tab := range response.GetPendingTabs() {
+					entry.PendingTabs = append(entry.PendingTabs, tab.GetTabId())
+				}
+				for _, tab := range response.GetFailedTabs() {
+					entry.FailedTabs = append(entry.FailedTabs, tab.GetTabId())
+				}
+				if len(entry.FailedTabs) != 0 {
+					entry.Status = "failed"
+					failed.Store(true)
+				} else if len(entry.PendingTabs) != 0 {
+					entry.Status = "pending"
+					failed.Store(true)
+				}
 			}
 			entries[i] = entry
 			return nil

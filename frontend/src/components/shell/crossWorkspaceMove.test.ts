@@ -1,11 +1,17 @@
+import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import type { LayoutBatchOutcome } from '~/lib/crdt/bridge'
+import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SIDEBAR_TAB_PREFIX } from '~/components/shell/TabDragContext'
+import { SIDEBAR_TAB_PREFIX } from '~/components/shell/sectionDragUtils'
 import { useCrossWorkspaceMove } from '~/components/shell/useCrossWorkspaceMove'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabRecordSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { BatchRejectionReason, BatchRejectionSchema, EntityMaterializedSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { isFileTab } from '~/stores/tab.types'
 import { emitAddTab } from '~/stores/tabOps'
-import { flush } from '~/test-support/async'
+import { deferred, flush } from '~/test-support/async'
 import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
 import { createTestFloatingWindowStore, createTestLayoutStore, createTestTabStores } from '~/test-support/tabStores'
 
@@ -44,6 +50,7 @@ function setup(activeWsId: string = ACTIVE_WS) {
   stores.layoutStore.setFocusedTile(ACTIVE_TILE)
   const floatingWindowStore = createTestFloatingWindowStore()
   const focusTile = vi.fn()
+  const announceDetachedLinks = vi.fn()
 
   const { move } = useCrossWorkspaceMove({
     getActiveWorkspaceId: () => activeWsId,
@@ -52,6 +59,7 @@ function setup(activeWsId: string = ACTIVE_WS) {
     layoutStore: stores.layoutStore,
     floatingWindowStore,
     focusTile,
+    announceDetachedLinks,
   })
 
   let seq = 0
@@ -60,6 +68,7 @@ function setup(activeWsId: string = ACTIVE_WS) {
     harness,
     floatingWindowStore,
     focusTile,
+    announceDetachedLinks,
     move,
     add(type: TabType, id: string, tileId: string, meta: Record<string, unknown> = {}) {
       seq += 1
@@ -79,6 +88,91 @@ function setup(activeWsId: string = ACTIVE_WS) {
 describe('useCrossWorkspaceMove', () => {
   afterEach(() => {
     vi.clearAllMocks()
+  })
+
+  it.each(['committed', 'rejected'] as const)('announces multiple detached links only after a %s move', async (result) => {
+    await createRoot(async (dispose) => {
+      try {
+        const h = setup()
+        const pending = h.harness.pending
+        for (const tabId of ['parent', 'first-child', 'second-child']) {
+          pending.consumeEntityMaterialized(create(EntityMaterializedSchema, {
+            entity: {
+              case: 'tab',
+              value: create(TabRecordSchema, {
+                tabId,
+                tabType: TabType.AGENT,
+                tileId: { value: ACTIVE_TILE },
+                workerId: { value: 'w1' },
+                position: { value: tabId },
+                parentTabId: {
+                  value: tabId === 'parent'
+                    ? ''
+                    : 'parent',
+                },
+              }),
+            },
+          }))
+        }
+        await flush()
+        const reply = deferred<LayoutBatchOutcome>()
+        const commit = vi.fn(async (batch: OpBatch) => {
+          pending.submit(batch)
+          const outcome = await reply.promise
+          if (outcome.kind === 'rejected')
+            pending.consumeBatchRejected(batch.batchId, outcome.rejection)
+          return outcome
+        })
+        getCRDTBridge()!.commit = commit
+
+        h.move(TARGET_WS, key(TabType.AGENT, 'parent'))
+
+        expect(h.view.getById(TabType.AGENT, 'parent')?.workspaceId).toBe(TARGET_WS)
+        expect(h.view.getById(TabType.AGENT, 'first-child')?.parentTabId).toBe('')
+        expect(h.view.getById(TabType.AGENT, 'second-child')?.parentTabId).toBe('')
+        expect(h.focusTile).toHaveBeenCalledExactlyOnceWith(TARGET_TILE, TARGET_WS)
+        expect(h.announceDetachedLinks).not.toHaveBeenCalled()
+        expect(commit).toHaveBeenCalledTimes(1)
+        expect(pending.state.pendingBatches).toHaveLength(1)
+        const ops = pending.state.pendingBatches[0]?.ops.flatMap(({ body }) => body.case === 'setTabRegister'
+          ? [
+              [body.value.tab?.tabId, body.value.field.case, body.value.field.value],
+            ]
+          : [],
+        )
+        expect(ops).toEqual([
+          ['parent', 'tileId', TARGET_TILE],
+          [
+            'parent',
+            'position',
+            expect.any(String),
+          ],
+          ['first-child', 'parentTabId', ''],
+          ['second-child', 'parentTabId', ''],
+        ])
+
+        reply.resolve(result === 'committed'
+          ? { kind: 'committed' }
+          : {
+              kind: 'rejected',
+              rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_FORBIDDEN_WORKSPACE }),
+            })
+        await flush()
+
+        if (result === 'committed') {
+          expect(h.announceDetachedLinks).toHaveBeenCalledExactlyOnceWith(2)
+        }
+        else {
+          expect(h.announceDetachedLinks).not.toHaveBeenCalled()
+          expect(h.view.getById(TabType.AGENT, 'parent')?.workspaceId).toBe(ACTIVE_WS)
+          expect(h.view.getById(TabType.AGENT, 'first-child')?.parentTabId).toBe('parent')
+          expect(h.view.getById(TabType.AGENT, 'second-child')?.parentTabId).toBe('parent')
+        }
+      }
+      finally {
+        dispose()
+      }
+    })
   })
 
   it('moves a tab to the target workspace focused tile and activates it there', async () => {

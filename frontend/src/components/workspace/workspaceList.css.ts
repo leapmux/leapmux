@@ -93,23 +93,18 @@ export const sectionAddButton = style({
 })
 
 /**
- * The workspace tree's row container, which sizes to its WIDEST row.
+ * The workspace tree's row container, constrained to the sidebar width.
  *
- * `width: max-content` is deliberate: the tab tree indents each level, so a deep
- * branch runs past the sidebar, and the enclosing scroller must be able to
- * reveal it sideways.
- *
- * A section whose rows should CLIP must not use this container. The width makes
- * the row grow instead of the label shrinking, so the ellipsis never appears and
- * the whole section scrolls sideways -- which is what the workers list did while
- * it rendered in here. It has its own container now: `workerItems` in
- * `~/components/workers/workerSection.css.ts`.
+ * Keeping `width: 100%` (instead of `max-content`) lets long checkout labels,
+ * directory paths, and child context pills ellipsize cleanly inside the
+ * sidebar without shifting hover action buttons or introducing horizontal
+ * scrollbar jitter.
  */
 export const sectionItems = style({
   display: 'flex',
   flexDirection: 'column',
-  minWidth: '100%',
-  width: 'max-content',
+  width: '100%',
+  minWidth: 0,
 })
 
 // Composed on `node`, the ONE definition of a sidebar row's rhythm: the same

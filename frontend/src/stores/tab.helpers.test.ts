@@ -16,7 +16,7 @@ import { repoKey } from './repoGit'
 // failed a 5s test on a cold Vite cache. `./tab.helpers` already pulls
 // `./repoGit` into the static graph, so nothing here forces the dynamic form.
 import { createRepoGitStore } from './repoGit.store'
-import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSameRepo, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedAgentTabFields, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDisplayLabel, tabTooltipShowWhen, tabTooltipText, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, terminalProgressView, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
+import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedAgentTabFields, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDisplayLabel, tabTooltipShowWhen, tabTooltipText, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, terminalProgressView, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
 import { TERMINAL_DISCONNECTED } from './tab.types'
 import { createTabMetadataStore } from './tabMetadata.store'
 
@@ -138,84 +138,6 @@ describe('tabDisplayLabel', () => {
     it('returns "Terminal" for an unnamed terminal tab', () => {
       expect(tabDisplayLabel(terminal())).toBe('Terminal')
     })
-  })
-})
-
-// `isSameRepo` is the single source of truth for matching a
-// (workerId, repoToplevel) pair against a Tab-shaped value. It backs
-// both AppShell branch-changed call sites -- the singleton-refresh
-// decision and the metadata branch stamp;
-// every behavior listed here represents a contract those callers rely on.
-describe('isSameRepo', () => {
-  it('matches when workerId and gitToplevel both equal', () => {
-    expect(isSameRepo({ workerId: 'w1', gitToplevel: '/repo' }, { workerId: 'w1', gitToplevel: '/repo' })).toBe(true)
-  })
-
-  it('rejects when workerId differs (cross-worker leakage guard)', () => {
-    // A branch change on worker A must never trigger a stamp on a tab
-    // hosted by worker B even if both happen to share a repo path.
-    expect(isSameRepo({ workerId: 'wA', gitToplevel: '/repo' }, { workerId: 'wB', gitToplevel: '/repo' })).toBe(false)
-  })
-
-  it('rejects when gitToplevel differs (cross-repo guard)', () => {
-    expect(isSameRepo({ workerId: 'w1', gitToplevel: '/repo-a' }, { workerId: 'w1', gitToplevel: '/repo-b' })).toBe(false)
-  })
-
-  it('rejects an empty workerId instead of matching every unresolved tab', () => {
-    // A freshly-created tab may not have a workerId yet, and `?? ''` would
-    // then make an empty QUERY match every one of them regardless of worker —
-    // the symmetric half of the empty-toplevel wildcard below. The guard used
-    // to live at one call site (`stampBranchOnRepo`), so the predicate itself
-    // answered `('' === '')` -> true and every other caller was on its own.
-    expect(isSameRepo({ gitToplevel: '/repo' }, { workerId: '', gitToplevel: '/repo' })).toBe(false)
-    expect(isSameRepo({ workerId: '', gitToplevel: '/repo' }, { workerId: '', gitToplevel: '/repo' })).toBe(false)
-    expect(isSameRepo({ gitToplevel: '/repo' }, { workerId: 'w1', gitToplevel: '/repo' })).toBe(false)
-  })
-
-  // Regression guard, and the reason an empty `repoToplevel` is rejected
-  // outright: `?? ''` normalization would otherwise make the empty query a
-  // WILDCARD over every tab whose git identity hasn't resolved yet. A branch
-  // change on one un-stamped repo would then re-label tabs in a sibling
-  // un-stamped repo on the same worker — and since the stamp now spans every
-  // workspace rather than just the active one, across the whole account.
-  it('never matches an empty repoToplevel, even against an unresolved tab', () => {
-    expect(isSameRepo({ workerId: 'w1' }, { workerId: 'w1', gitToplevel: '' })).toBe(false)
-    expect(isSameRepo({ workerId: 'w1', gitToplevel: '' }, { workerId: 'w1', gitToplevel: '' })).toBe(false)
-    expect(isSameRepo({ workerId: 'w1' }, { workerId: 'w1', gitToplevel: '/repo' })).toBe(false)
-  })
-
-  it('rejects an empty repoToplevel before the workerId comparison', () => {
-    // Not reachable via a workerId mismatch — the guard has to fire on its
-    // own, or a same-worker query would still leak.
-    expect(isSameRepo({ workerId: 'w1', gitToplevel: '/repo' }, { workerId: 'w1', gitToplevel: '' })).toBe(false)
-  })
-
-  it('returns false for null / undefined input', () => {
-    expect(isSameRepo(null, { workerId: 'w1', gitToplevel: '/repo' })).toBe(false)
-    expect(isSameRepo(undefined, { workerId: 'w1', gitToplevel: '/repo' })).toBe(false)
-  })
-
-  it('returns false when only one side is unset (no accidental empty-empty matches)', () => {
-    expect(isSameRepo({ workerId: 'w1' }, { workerId: '', gitToplevel: '/repo' })).toBe(false)
-    expect(isSameRepo({ gitToplevel: '/repo' }, { workerId: 'w1', gitToplevel: '' })).toBe(false)
-  })
-
-  it('does not perform substring matching on gitToplevel', () => {
-    // Regression guard: `/repo` must not match `/repo-other` even
-    // though one is a prefix of the other.
-    expect(isSameRepo({ workerId: 'w1', gitToplevel: '/repo-other' }, { workerId: 'w1', gitToplevel: '/repo' })).toBe(false)
-    expect(isSameRepo({ workerId: 'w1', gitToplevel: '/repo' }, { workerId: 'w1', gitToplevel: '/repo-other' })).toBe(false)
-  })
-
-  it('accepts a full Tab object (the common production call shape)', () => {
-    const tab: Tab = {
-      type: TabType.AGENT,
-      workspaceId: 'ws-1',
-      id: 'a1',
-      workerId: 'w1',
-      gitToplevel: '/repo',
-    }
-    expect(isSameRepo(tab, { workerId: 'w1', gitToplevel: '/repo' })).toBe(true)
   })
 })
 
@@ -1377,6 +1299,16 @@ describe('descendantAgentTabs', () => {
 })
 
 describe('isSubagentTab', () => {
+  it('treats a canonical native transcript as read-only before hydration', () => {
+    const native = { type: TabType.AGENT, nativeRootAgentId: 'root' }
+    const child = { type: TabType.AGENT, parentTabId: 'root' }
+    expect(isSubagentTab(native)).toBe(true)
+    expect(isSteerableAgentTab(native)).toBe(false)
+    expect(agentTabSupportsInterrupt(native)).toBe(false)
+    expect(isSubagentTab(child)).toBe(false)
+    expect(isSteerableAgentTab(child)).toBe(true)
+  })
+
   it('returns true only for an agent tab that carries a parent link', () => {
     expect(isSubagentTab({ type: TabType.AGENT, parentAgentId: 'root' })).toBe(true)
     expect(isSubagentTab({ type: TabType.AGENT })).toBe(false)

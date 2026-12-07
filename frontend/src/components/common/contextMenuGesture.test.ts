@@ -521,6 +521,20 @@ describe('attachContextMenuGesture', () => {
   })
 
   describe('contextmenu', () => {
+    it.each([
+      { key: 'ContextMenu', shiftKey: false },
+      { key: 'F10', shiftKey: true },
+    ])('opens below the focused row for the $key shortcut', (shortcut) => {
+      row.tabIndex = 0
+      row.focus()
+      const event = new KeyboardEvent('keydown', { ...shortcut, bubbles: true, cancelable: true })
+      row.dispatchEvent(event)
+      vi.runAllTimers()
+
+      expect(event.defaultPrevented).toBe(true)
+      expect(onOpen).toHaveBeenCalledExactlyOnceWith({ clientX: 40, clientY: 122 })
+    })
+
     /** Windows dispatches `contextmenu` on button RELEASE, so no button is down. */
     function rightClick(x = 150): MouseEvent {
       const e = new MouseEvent('contextmenu', {

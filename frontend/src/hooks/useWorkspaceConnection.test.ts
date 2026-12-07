@@ -19,6 +19,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import {
   AgentEventSchema,
+  AgentSettleCause,
   WatchEventsRequestSchema,
   WatchEventsResponseSchema,
   WatchMode,
@@ -44,6 +45,7 @@ import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred } from '~/test-support/async'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
+import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 
 vi.mock('~/api/workerRpc', async (importOriginal) => {
@@ -133,6 +135,7 @@ let nextPosition = 0
  */
 function makeTabStores(workspaceId = WS) {
   const harness = installTestBridge({ workspaceId })
+  const publisher = createCanonicalTabPublisher(harness)
   const stores = createTestTabStores(workspaceId)
   return {
     ...stores,
@@ -143,12 +146,12 @@ function makeTabStores(workspaceId = WS) {
     /** Place an agent and write its metadata. Select its tab unless activate is false. */
     addAgent(id: string, meta: Record<string, unknown> = {}, opts: { tileId?: string, activate?: boolean } = {}) {
       nextPosition += 1
-      emitAddTab({
-        type: TabType.AGENT,
-        id,
+      const nativeRootAgentId = meta.rootAgentId ?? meta.parentAgentId
+      publisher.publish(TabType.AGENT, id, {
         tileId: opts.tileId ?? harness.rootTileId,
         position: `p${nextPosition}`,
         workerId: (meta.workerId as string | undefined) ?? '',
+        ...(typeof nativeRootAgentId === 'string' && typeof meta.parentAgentId === 'string' && { nativeRootAgentId }),
       })
       if (Object.keys(meta).length > 0)
         stores.metadata.patch(id, meta)
@@ -2379,6 +2382,30 @@ describe('extracted handleAgentEvent branch handlers', () => {
         ])
         expect(tabs.view.getAgentTab('a1')?.hasNotification).toBe(true)
         expect(tabs.view.getAgentTab('a2')?.hasNotification).not.toBe(true)
+        dispose()
+      })
+    })
+
+    it('uses confirmed placement for completion and still badges input requests', () => {
+      createRoot((dispose) => {
+        const tabs = makeTabStores()
+        tabs.addAgent('child')
+        tabs.addAgent('other')
+        tabs.selection.setActiveById(TabType.AGENT, 'other')
+        const onAgentSettled = vi.fn()
+        const stores = {
+          ...settledStores(tabs, onAgentSettled),
+          canNotifyOnCompletion: () => false,
+        }
+
+        expect(tabs.view.getAgentTab('child')?.parentTabId).toBe('')
+        handleAgentSettled('child', undefined, stores, AgentSettleCause.TURN_ENDED)
+        expect(tabs.view.getAgentTab('child')?.hasNotification).not.toBe(true)
+        expect(onAgentSettled).not.toHaveBeenCalled()
+
+        handleAgentSettled('child', undefined, stores, AgentSettleCause.INPUT_REQUIRED)
+        expect(tabs.view.getAgentTab('child')?.hasNotification).toBe(true)
+        expect(onAgentSettled).not.toHaveBeenCalled()
         dispose()
       })
     })

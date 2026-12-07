@@ -41,7 +41,7 @@ func TestCloseAgentBlocksNewStartBeforeTeardown(t *testing.T) {
 	}
 	closed := make(chan struct{})
 	go func() {
-		svc.closeAgentTabCommon("", agentID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink)
+		svc.closeAgentTabCommon("", agentID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, nil)
 		close(closed)
 	}()
 	select {
@@ -100,12 +100,30 @@ func TestAgentResumeCloseBeforeRegistrationStopsLateProcess(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the resume did not enter the held provider start")
 	}
-	svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", agentID)
+	// The real CloseTab RPC joins the startup that it cancels. It runs on its
+	// own goroutine because that startup is still held.
+	closeWriter := newTestWriter()
+	closeFinished := make(chan struct{})
+	go func() {
+		defer close(closeFinished)
+		dispatchCloseTab(dispatcher, &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agentID}, closeWriter)
+	}()
+	testutil.RequireEventually(t, func() bool {
+		row, err := svc.Queries.GetAgentByID(ctx, agentID)
+		return err == nil && row.ClosedAt.Valid
+	}, "the Worker did not record the admitted close")
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
 	require.True(t, row.ClosedAt.Valid, "close stamps the row before the provider registers")
 	release()
 	resumer.WaitForSweepForTest()
+	select {
+	case <-closeFinished:
+	case <-ctx.Done():
+		t.Fatal("the Worker did not join the late process")
+	}
+	assert.Equal(t, teardownConfirmed, readCloseTab(t, closeWriter).GetTeardownState())
+
 	assert.True(t, late.IsStopped(), "a process that registers after close cannot survive")
 	assert.False(t, svc.Agents.HasAgent(agentID))
 	// The catch-up replays on the session goroutine after the watch registers,
@@ -214,6 +232,8 @@ func TestCatchUpReplayDoesNotReportALateProcessOfAClosedTab(t *testing.T) {
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
 	startEntered := make(chan struct{})
 	releaseStart := make(chan struct{})
+	letStartGo := sync.OnceFunc(func() { close(releaseStart) })
+	defer letStartGo()
 	svc.startBackgroundAgentFn = func(startCtx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 		return svc.Agents.StartAgentWith(startCtx, opts, sink,
 			func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
@@ -231,9 +251,20 @@ func TestCatchUpReplayDoesNotReportALateProcessOfAClosedTab(t *testing.T) {
 	case <-ctx.Done():
 		require.FailNow(t, "the resume never entered its provider start")
 	}
-	svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", agentID)
+	// The real CloseTab RPC joins the startup that it cancels. It runs on its
+	// own goroutine because that startup is still held.
+	closeWriter := newTestWriter()
+	closeFinished := make(chan struct{})
+	go func() {
+		defer close(closeFinished)
+		dispatchCloseTab(dispatcher, &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agentID}, closeWriter)
+	}()
+	testutil.RequireEventually(t, func() bool {
+		row, err := svc.Queries.GetAgentByID(ctx, agentID)
+		return err == nil && row.ClosedAt.Valid
+	}, "the Worker did not record the admitted close")
 	require.True(t, requireAgentRow(t, svc, agentID).ClosedAt.Valid, "fixture check: the close stamped the row")
-	close(releaseStart)
+	letStartGo()
 	select {
 	case <-late.stopEntered:
 	case <-ctx.Done():
@@ -254,6 +285,12 @@ func TestCatchUpReplayDoesNotReportALateProcessOfAClosedTab(t *testing.T) {
 	}, inputQueueWait, 10*time.Millisecond, "the catch-up never completed")
 	letStopGo()
 	resumer.WaitForSweepForTest()
+	select {
+	case <-closeFinished:
+	case <-ctx.Done():
+		t.Fatal("the Worker did not join the late process")
+	}
+	assert.Equal(t, teardownConfirmed, readCloseTab(t, closeWriter).GetTeardownState())
 
 	for _, event := range watchedAgentEvents(watcher) {
 		if status := event.GetStatusChange(); status != nil {
@@ -279,7 +316,7 @@ func holdCloseBeforeTeardown(t *testing.T, svc *Service, agentID string) func() 
 	closed := make(chan struct{})
 	go func() {
 		defer close(closed)
-		svc.closeAgentTabCommon("", agentID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink)
+		svc.closeAgentTabCommon("", agentID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, nil)
 	}()
 	select {
 	case <-held:
@@ -432,8 +469,7 @@ func TestCloseAgentReleasesAdmissionAfterDatabaseFailure(t *testing.T) {
 	_, err := svc.DB.ExecContext(ctx, `CREATE TRIGGER reject_agent_close BEFORE UPDATE OF closed_at ON agents
 		WHEN NEW.id = 'agent-close-write-fault' BEGIN SELECT RAISE(ABORT, 'the close write failed'); END`)
 	require.NoError(t, err)
-	result := svc.closeAgentTabCommon("", agentID,
-		leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink)
+	result := svc.closeAgentTabCommon("", agentID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, nil)
 	_, err = svc.DB.ExecContext(ctx, "DROP TRIGGER reject_agent_close")
 	require.NoError(t, err)
 	require.Contains(t, result.GetFailureDetail(), "the close write failed")
@@ -458,8 +494,7 @@ func TestCloseAgentReleasesAdmissionAfterPanic(t *testing.T) {
 	}
 	func() {
 		defer func() { assert.Equal(t, "close teardown probe failed", recover()) }()
-		svc.closeAgentTabCommon("", agentID,
-			leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink)
+		svc.closeAgentTabCommon("", agentID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, nil)
 	}()
 	svc.beforeAgentCloseTeardownFn = nil
 
@@ -885,7 +920,6 @@ func TestFailStartup_KeepCloseLeavesWorktreeAlone(t *testing.T) {
 		wantRemoved bool
 	}{
 		{"keep close leaves it", "feat/fail-keep", keepWorktreeOnClose, false},
-		{"strand close leaves it for the reconciler", "feat/fail-strand", strandWorktreeOnClose, false},
 		{"remove close still rolls back", "feat/fail-remove", removeWorktreeOnClose, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1036,13 +1070,13 @@ func TestNestedRemoveDuringStartupCannotAuthorizeRollback(t *testing.T) {
 			if terminal {
 				createTerminalForPath(t, svc, "nested", nested)
 				h := svc.TerminalStartup.begin("nested", func() {})
-				svc.closeTerminalTabCommon("user-1", "nested", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+				svc.closeTerminalTabCommon("user-1", "nested", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
 				disposition, _ = svc.TerminalStartup.dispositionOf(h)
 				svc.TerminalStartup.finishEntry(h)
 			} else {
 				createAgentForPath(t, svc, "nested", nested)
 				h := svc.AgentStartup.begin("nested", func() {})
-				svc.closeAgentTabCommon("user-1", "nested", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+				svc.closeAgentTabCommon("user-1", "nested", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
 				disposition, _ = svc.AgentStartup.dispositionOf(h)
 				svc.AgentStartup.finishEntry(h)
 			}
@@ -1052,16 +1086,82 @@ func TestNestedRemoveDuringStartupCannotAuthorizeRollback(t *testing.T) {
 	}
 }
 
+// TestWorkspaceDeletionDuringStartupPreservesCreatedWorktree closes a tab
+// through the real CleanupWorkspace RPC while the startup that created its
+// worktree is still held. The close must race that startup as a KEEP close and
+// drop the tab's worktree link. The worktree and its branch must survive.
 func TestWorkspaceDeletionDuringStartupPreservesCreatedWorktree(t *testing.T) {
 	t.Parallel()
-	svc, _, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t)
 	repo := initRepo(t)
 	gm := createWorktreeForTest(t, svc, repo, "startup-workspace")
 	row := createAgentRowForTest(t, svc, gm.WorkingDir)
-	h := svc.AgentStartup.begin(row.ID, func() {})
-	svc.closeTabForDeletedWorkspace(leapmuxv1.TabType_TAB_TYPE_AGENT, "user-1", row.ID)
-	svc.failAgentStartup(&row, gm, context.Canceled, nil, h)
-	svc.AgentStartup.finishEntry(h)
+	publication, err := proto.Marshal(&leapmuxv1.TabPublication{Creation: creationIntent(row.ID), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT})
+	require.NoError(t, err)
+	require.NoError(t, svc.Queries.InsertTabCreation(t.Context(), db.InsertTabCreationParams{
+		UserID: "user-1", WorkerID: svc.WorkerID, TabID: row.ID, TabType: int64(leapmuxv1.TabType_TAB_TYPE_AGENT),
+		RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: publication,
+		RuntimePayload: []byte{}, PublicationResult: []byte{}, State: creationCommitted,
+	}))
+
+	// The Git phase of the startup wrote the tab's link to the checkout it created.
+	svc.registerTabForWorktree(gm.WorktreeID, leapmuxv1.TabType_TAB_TYPE_AGENT, row.ID)
+	links, err := svc.Queries.CountWorktreeTabs(t.Context(), gm.WorktreeID)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), links)
+
+	cancelled := make(chan struct{})
+	var cancelledOnce sync.Once
+	h := svc.AgentStartup.begin(row.ID, func() { cancelledOnce.Do(func() { close(cancelled) }) })
+	bindAgentWorktreeStartupForTest(svc, &gm, row.ID, h)
+	finishStartup := sync.OnceFunc(func() {
+		svc.failAgentStartup(&row, gm, context.Canceled, nil, h)
+		svc.AgentStartup.finishEntry(h)
+	})
+
+	// The cleanup joins the held startup, so it runs on its own goroutine.
+	cleanupWriter := newTestWriter()
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCleanupWorkspaceProcedure, &leapmuxv1.CleanupWorkspaceRequest{
+			Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: row.ID}},
+		}, cleanupWriter)
+	}()
+	// A failed assertion must not leave the handler joined to a startup that
+	// never ends. The startup ends first, and then the handler returns.
+	defer func() {
+		finishStartup()
+		select {
+		case <-cleanupDone:
+		case <-testutil.DeadlineContext(t).Done():
+		}
+	}()
+
+	// An early reply means that the cleanup never reached the startup. Waiting
+	// for its cancellation alone would then hang until the package deadline.
+	select {
+	case <-cancelled:
+	case <-cleanupDone:
+		t.Fatal("the cleanup returned before it cancelled the held startup")
+	case <-testutil.DeadlineContext(t).Done():
+		t.Fatal("the cleanup did not cancel the held startup")
+	}
+	disposition, raced := svc.AgentStartup.dispositionOf(h)
+	require.True(t, raced, "the startup must see its interruption as a close")
+	assert.Equal(t, keepWorktreeOnClose, disposition, "a workspace close must race the startup as KEEP")
+	finishStartup()
+	waitForStartupClose(t, cleanupDone)
+
+	response := readCleanupWorkspace(t, cleanupWriter)
+	assert.Empty(t, response.GetPendingTabs(), "the cleanup must finish every tab")
+	assert.Empty(t, response.GetFailedTabs(), "the cleanup must not fail a tab")
+	closed, err := svc.Queries.GetAgentByID(t.Context(), row.ID)
+	require.NoError(t, err)
+	assert.True(t, closed.ClosedAt.Valid, "the cleanup must close the tab row")
+	links, err = svc.Queries.CountWorktreeTabs(t.Context(), gm.WorktreeID)
+	require.NoError(t, err)
+	assert.Zero(t, links, "the cleanup must drop the tab's worktree link")
 	assert.DirExists(t, gm.WorkingDir)
 	assert.True(t, localBranchExists(t, repo, "startup-workspace"))
 }

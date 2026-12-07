@@ -1,0 +1,360 @@
+import type { CloseCheckout, CloseTabTreeReview } from './CloseTabTreeDialog'
+import type { BranchGitState } from '~/generated/proto/leapmux/v1/git_pb'
+import type { FileTab } from '~/stores/tab.types'
+import { create } from '@bufbuild/protobuf'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
+import { describe, expect, it, vi } from 'vitest'
+import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitCommitComparisonBasis, GitCommitComparisonFailure, LastTabCloseTarget, TabCloseCheckoutDisposition, TabCloseCheckoutReviewSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { deferred } from '~/test-support/async'
+import { CloseTabTreeDialog } from './CloseTabTreeDialog'
+import { RemoveStaleTabDialog } from './RemoveStaleTabDialog'
+
+function checkout(path: string, token: string): CloseCheckout {
+  return {
+    workerId: 'worker',
+    review: create(TabCloseCheckoutReviewSchema, {
+      target: LastTabCloseTarget.WORKTREE,
+      checkoutPath: path,
+      branchName: path.slice(1),
+      disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
+      removalSelectionId: token,
+    }),
+  }
+}
+
+describe('CloseTabTreeDialog', () => {
+  it('counts a File in both checkout rows and distinguishes identical paths on different Workers', () => {
+    const tab = {
+      type: TabType.FILE,
+      id: 'file',
+      workspaceId: 'ws',
+    } satisfies FileTab
+    const [liveTab, setLiveTab] = createSignal<FileTab>()
+    const working = checkout('/working', 'working-proof')
+    const linked = checkout('/linked', 'linked-proof')
+    const otherWorker = {
+      ...checkout('/working', 'other-proof'),
+      workerId: 'other-worker',
+    }
+    const dependency = create(TabIdentSchema, { tabId: tab.id, tabType: tab.type })
+    working.review.tabs = [dependency]
+    linked.review.tabs = [dependency]
+    otherWorker.review.tabs = [
+      create(TabIdentSchema, { tabId: 'other-file', tabType: TabType.FILE }),
+    ]
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [tab],
+          busy: [],
+          hints: [],
+          checkouts: [working, linked, otherWorker],
+        }}
+        lookupTab={(type, id) => type === tab.type && id === tab.id
+          ? liveTab()
+          : undefined}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn()}
+        onPush={vi.fn()}
+      />
+    ))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText('File', { exact: true })).toBeVisible()
+    setLiveTab({ ...tab, filePath: '/linked/README.md' })
+    expect(dialog.getAllByText('README.md')).toHaveLength(1)
+    expect(within(dialog.getByRole('group', { name: 'working · Worker worker' })).getByText('1 tab uses this checkout')).toBeVisible()
+    expect(within(dialog.getByRole('group', { name: 'linked' })).getByText('1 tab uses this checkout')).toBeVisible()
+    expect(within(dialog.getByRole('group', { name: 'working · Worker other-worker' })).getByText('1 tab uses this checkout')).toBeVisible()
+  })
+
+  it('explains a checkout whose reviewed push is unavailable', () => {
+    const review: CloseTabTreeReview = {
+      tabs: [],
+      busy: [],
+      hints: [],
+      checkouts: [
+        {
+          workerId: 'worker',
+          review: create(TabCloseCheckoutReviewSchema, {
+            target: LastTabCloseTarget.BRANCH,
+            branchName: 'main',
+            checkoutPath: '/repository',
+            reviewedPushUnavailableReason: 'This checkout has multiple Push destinations.',
+          }),
+        },
+      ],
+    }
+    render(() => <CloseTabTreeDialog review={review} onCancel={vi.fn()} onCloseTabs={vi.fn()} onPush={vi.fn()} />)
+
+    expect(screen.getByText('This checkout has multiple Push destinations.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Push reviewed commits…' })).not.toBeInTheDocument()
+  })
+
+  it('offers no reviewed push when the selection has no token', () => {
+    const row = checkout('/repo', '')
+    row.review.target = LastTabCloseTarget.BRANCH
+    row.review.reviewedPush = {
+      $typeName: 'leapmux.v1.TabCloseReviewedPush',
+      selectionId: '',
+      workingDir: '/repo',
+      sourceRef: 'refs/heads/main',
+      sourceCommit: 'abcdef',
+      destinationRef: 'refs/heads/main',
+      destinationLabel: 'https://example.test/repo',
+    }
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [],
+          busy: [],
+          checkouts: [row],
+          hints: [],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn()}
+        onPush={vi.fn()}
+      />
+    ))
+    expect(screen.queryByRole('button', { name: 'Push reviewed commits…' })).not.toBeInTheDocument()
+    expect(screen.getByText('Review the commit and Push destination again before pushing.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Close 0 tabs' })).toBeEnabled()
+  })
+
+  it('states an unverified worktree error once and keeps its removal refused', () => {
+    const row = checkout('/linked', '')
+    row.review.disposition = TabCloseCheckoutDisposition.UNVERIFIED
+    row.review.errorHint = 'Could not verify the linked checkout.'
+    row.review.worktreeRemovalBlockedReason = row.review.errorHint
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [],
+          busy: [],
+          checkouts: [row],
+          hints: [],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn()}
+        onPush={vi.fn()}
+      />
+    ))
+    const group = within(screen.getByRole('group', { name: 'linked' }))
+    const notes = (text: string) => group.getAllByText(text).filter(element => element.tagName === 'P')
+    // The refused option also carries the reason as its tooltip description.
+    expect(notes('Could not verify the linked checkout.')).toHaveLength(1)
+    expect(group.getByRole('radio', { name: 'Delete worktree' })).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('adds the removal refusal when it differs from the verification error', () => {
+    const row = checkout('/linked', '')
+    row.review.disposition = TabCloseCheckoutDisposition.UNVERIFIED
+    row.review.errorHint = 'Could not verify the linked checkout.'
+    row.review.worktreeRemovalBlockedReason = 'The selected checkout changed.'
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [],
+          busy: [],
+          checkouts: [row],
+          hints: [],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn()}
+        onPush={vi.fn()}
+      />
+    ))
+    const group = within(screen.getByRole('group', { name: 'linked' }))
+    const notes = (text: string) => group.getAllByText(text).filter(element => element.tagName === 'P')
+    expect(notes('Could not verify the linked checkout.')).toHaveLength(1)
+    expect(notes('The selected checkout changed.')).toHaveLength(1)
+  })
+
+  it('shows one comparison notice for a verified checkout that can still be deleted', () => {
+    const row = checkout('/linked', 'linked-proof')
+    row.review.gitState = {
+      $typeName: 'leapmux.v1.BranchGitState',
+      comparison: {
+        $typeName: 'leapmux.v1.GitCommitComparison',
+        basis: GitCommitComparisonBasis.UPSTREAM,
+        result: { case: 'unavailable', value: GitCommitComparisonFailure.NO_ORIGIN },
+      },
+    } as BranchGitState
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [],
+          busy: [],
+          checkouts: [row],
+          hints: [],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn()}
+        onPush={vi.fn()}
+      />
+    ))
+    const group = within(screen.getByRole('group', { name: 'linked' }))
+    expect(group.getAllByText('Commit comparison is unavailable because origin is not configured.')).toHaveLength(1)
+    expect(group.getByRole('radio', { name: 'Delete worktree' })).toBeEnabled()
+  })
+
+  it('shows an unverified regular checkout diagnostic within its review row', () => {
+    const row = checkout('/linked-file', '')
+    row.review.target = LastTabCloseTarget.BRANCH
+    row.review.disposition = TabCloseCheckoutDisposition.UNVERIFIED
+    row.review.errorHint = 'Could not verify the linked checkout.'
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [],
+          busy: [],
+          checkouts: [row],
+          hints: [],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn()}
+        onPush={vi.fn()}
+      />
+    ))
+    const group = within(screen.getByRole('group', { name: 'linked-file' }))
+    expect(group.getByText(row.review.errorHint)).toBeVisible()
+  })
+
+  it('keeps tabs live during a reviewed push and clears only the changed removal choice', async () => {
+    const branch: CloseCheckout = {
+      workerId: 'worker',
+      review: create(TabCloseCheckoutReviewSchema, {
+        target: LastTabCloseTarget.BRANCH,
+        checkoutPath: '/primary',
+        branchName: 'main',
+        disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
+        reviewedPush: {
+          selectionId: 'push-proof',
+          sourceRef: 'refs/heads/main',
+          sourceCommit: 'abcdef1234567890',
+          destinationLabel: 'repository',
+          destinationRef: 'refs/heads/main',
+        },
+      }),
+    }
+    const stable = checkout('/stable', 'stable-proof')
+    const [review, setReview] = createSignal<CloseTabTreeReview>({
+      tabs: [
+        {
+          type: TabType.AGENT,
+          id: 'agent',
+          title: 'Busy child',
+          workspaceId: 'ws',
+        },
+      ],
+      checkouts: [
+        branch,
+        checkout('/changed', 'old-proof'),
+        stable,
+      ],
+      hints: ['The Worker could not inspect terminal activity.'],
+      busy: [
+        {
+          tab: { type: TabType.AGENT, id: 'agent', workspaceId: 'ws' },
+          title: 'Busy child',
+          reason: { kind: 'agent-work', activeBackgroundTasks: [], activeChildAgents: [] },
+        },
+      ],
+    })
+    const reply = deferred<string>()
+    const close = vi.fn()
+    const push = vi.fn(() => reply.promise)
+    render(() => (
+      <CloseTabTreeDialog review={review()} onCancel={() => {}} onCloseTabs={close} onPush={push} />
+    ))
+    const dialog = screen.getByRole('dialog')
+    const changed = () => within(dialog).getByRole('group', { name: 'changed' })
+    const keep = () => within(dialog).getByRole('group', { name: 'stable' })
+    expect(within(dialog).getByRole('region', { name: 'Activity for Busy child' })).toBeVisible()
+    expect(within(dialog).getByText('The Worker could not inspect terminal activity.')).toBeVisible()
+    expect(within(dialog).getByText('Keep files')).toBeVisible()
+    fireEvent.click(within(changed()).getByRole('radio', { name: 'Delete worktree' }))
+    fireEvent.click(within(keep()).getByRole('radio', { name: 'Delete worktree' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Push reviewed commits…' }))
+    expect(within(dialog).getByText(/abcdef1234/)).toBeVisible()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Push commit' }))
+    expect(push).toHaveBeenCalledExactlyOnceWith(branch, branch.review.reviewedPush)
+    expect(within(dialog).getByRole('button', { name: /Close 1 tab/ })).toBeDisabled()
+    expect(close).not.toHaveBeenCalled()
+    setReview(previous => ({
+      ...previous,
+      checkouts: [
+        branch,
+        checkout('/changed', ''),
+        stable,
+      ],
+    }))
+    reply.resolve('The remote update could not be confirmed.')
+    await waitFor(() => expect(within(dialog).getByText('The remote update could not be confirmed.')).toBeVisible())
+    expect(within(changed()).getByRole('radio', { name: 'Keep worktree' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(keep()).getByRole('radio', { name: 'Delete worktree' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(dialog).getByRole('button', { name: 'Close 1 tab and delete 1 worktree' })).toBeEnabled()
+  })
+})
+
+describe('RemoveStaleTabDialog', () => {
+  it('renders the stale tab recovery prompt and surfaces errors from removal', async () => {
+    const tab = {
+      type: TabType.AGENT as const,
+      id: 'agent-stale',
+      title: 'Stale Agent',
+      workspaceId: 'ws',
+    }
+    const onRemove = vi.fn<() => Promise<string | undefined>>().mockResolvedValueOnce('The tab changed.')
+    const onCancel = vi.fn()
+    render(() => (
+      <RemoveStaleTabDialog
+        tabs={[tab]}
+        hints={['The tab’s Worker is unavailable. Remove this tab from the workspace layout.']}
+        onCancel={onCancel}
+        onRemove={onRemove}
+      />
+    ))
+    const dialog = screen.getByRole('dialog', { name: 'Remove stale tab' })
+    expect(within(dialog).getByText('Stale Agent')).toBeVisible()
+    expect(within(dialog).getByText(/Worker is unavailable/)).toBeVisible()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove tab from layout' }))
+    await waitFor(() => expect(within(dialog).getByText('The tab changed.')).toBeVisible())
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(onCancel).toHaveBeenCalledOnce()
+  })
+
+  it('prevents duplicate submits while pending, formats thrown errors, and resolves live labels via lookupTab', async () => {
+    const tab = {
+      type: TabType.AGENT as const,
+      id: 'agent-stale',
+      title: 'Old Title',
+      workspaceId: 'ws',
+    }
+    const pending = deferred<string | undefined>()
+    const onRemove = vi.fn<() => Promise<string | undefined>>(() => pending.promise)
+    const onCancel = vi.fn()
+    render(() => (
+      <RemoveStaleTabDialog
+        tabs={[tab]}
+        hints={[]}
+        lookupTab={() => ({ ...tab, title: 'Live Title' })}
+        onCancel={onCancel}
+        onRemove={onRemove}
+      />
+    ))
+    const dialog = screen.getByRole('dialog', { name: 'Remove stale tab' })
+    expect(within(dialog).getByText('Live Title')).toBeVisible()
+    const removeButton = within(dialog).getByRole('button', { name: 'Remove tab from layout' })
+    fireEvent.click(removeButton)
+    expect(removeButton).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    fireEvent.click(removeButton)
+    expect(onRemove).toHaveBeenCalledOnce()
+
+    pending.reject(new Error('network reset'))
+    await waitFor(() => expect(within(dialog).getByText('network reset')).toBeVisible())
+    expect(removeButton).toBeEnabled()
+  })
+})

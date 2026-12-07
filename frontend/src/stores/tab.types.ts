@@ -28,6 +28,14 @@ export type FileViewMode = 'working' | 'head' | 'staged' | 'unified-diff' | 'spl
 export type FileDiffBase = 'head-vs-working' | 'head-vs-staged'
 export type FileOpenSource = 'all' | 'changed' | 'staged' | 'unstaged'
 
+export type TabAttentionKind = 'input' | 'error' | 'exit' | 'completed' | 'activity'
+
+export interface TabAttentionEvent {
+  kind: TabAttentionKind
+  at: number
+  exitCode?: number | undefined
+}
+
 /**
  * Optional fields across these interfaces are `T | undefined` (the proto
  * convention): a tab row is ASSEMBLED from a metadata record whose absent
@@ -53,9 +61,12 @@ export interface BaseTab {
   workspaceId: string
   title?: string | undefined
   hasNotification?: boolean | undefined
+  attentionEvent?: TabAttentionEvent | undefined
   position?: string | undefined
   tileId?: string | undefined
   workerId?: string | undefined
+  parentTabId?: string | undefined
+  nativeRootAgentId?: string | undefined
   /**
    * Local-only monotonic activation counter. Higher = more recently
    * activated. Stamped by `tabSelection.setActive`, which is the only
@@ -125,6 +136,8 @@ export interface AgentTab extends BaseTab {
   acceptsMessages?: boolean | undefined
   /** Whether this agent's turn can be interrupted from its own tab (the worker's AgentInfo.accepts_interrupt). */
   acceptsInterrupt?: boolean | undefined
+  /** Whether the source provider can fork the agent's conversation history. */
+  supportsFork?: boolean | undefined
   /**
    * How the queue head reaches the agent while its turn runs: Steer, Preempt,
    * or neither. The worker computes it from the live provider, and the client
@@ -180,6 +193,8 @@ export interface FileTab extends BaseTab {
   fileViewMode?: FileViewMode | undefined
   fileDiffBase?: FileDiffBase | undefined
   fileOpenSource?: FileOpenSource | undefined
+  initialFileViewMode?: FileViewMode | undefined
+  initialFileDiffBase?: FileDiffBase | undefined
 }
 
 /**
@@ -204,6 +219,12 @@ export type ArtifactViewMode = 'preview' | 'data' | 'source'
 export interface ArtifactTab extends BaseTab {
   type: TabType.ARTIFACT
   artifactAddress?: ArtifactAddress | undefined
+  artifactOriginAgentId?: string | undefined
+}
+
+/** Whether `tab` is an ordinary live tab that may own child tabs (AGENT or TERMINAL only). */
+export function canParentTab(tab: Tab): boolean {
+  return tab.parentTabId !== undefined && (tab.type === TabType.AGENT || tab.type === TabType.TERMINAL)
 }
 
 /** A tab narrows by its type or through the per-kind guards below. */
@@ -241,7 +262,8 @@ export function isImageTab(t: Tab): t is ImageTab {
  * owns no process, so a close drops a viewer and stops nothing -- which is why
  * `LastTabCloseDialog` reads `willStop` from this predicate.
  *
- * File and image closes call Worker CloseTab, which can also remove a worktree.
+ * File closes call Worker CloseTab, which can also remove a worktree; image closes
+ * release the payload without touching any worktree.
  * Artifact closes use Hub confirmation for the exact viewer before the Worker
  * releases its saved reference. The UI blocks tab closes in archived workspaces.
  */
@@ -249,11 +271,13 @@ export function isPayloadBackedTabType(type: TabType): boolean {
   return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT
 }
 
-/** The tab field that links a tab to its repo-keyed git store entry. */
-export type GitTabFields = Pick<BaseTab, 'gitToplevel'>
-
 export interface TabItemOps {
   onClose?: (tab: Tab) => void
   onRename?: (tab: Tab, title: string) => void
+  onChooseParent?: (tab: Tab) => void
+  onDetach?: (tab: Tab) => void
+  onOpenChild?: (tab: Tab) => void
+  onFork?: (tab: Tab) => void
+  sidebarFocusRequest?: { workspaceId: string, tabKey: string } | undefined
   closingKeys?: Set<string>
 }

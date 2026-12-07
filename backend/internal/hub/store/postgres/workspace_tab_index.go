@@ -36,14 +36,16 @@ const bulkDeleteChunkRows = 8192
 // (see makeUpsertParamArrays + fill) so the per-chunk allocation cost
 // stays at zero after the first chunk.
 type upsertParamArrays struct {
-	userIDs      []string
-	workspaceIDs []string
-	tabTypes     []int32
-	tabIDs       []string
-	workerIDs    []string
-	tileIDs      []string
-	positions    []string
-	rendered     []bool
+	userIDs            []string
+	workspaceIDs       []string
+	tabTypes           []int32
+	tabIDs             []string
+	workerIDs          []string
+	tileIDs            []string
+	positions          []string
+	parentTabIDs       []string
+	nativeRootAgentIDs []string
+	rendered           []bool
 }
 
 // makeUpsertParamArrays allocates the column arrays once, sized for
@@ -51,14 +53,16 @@ type upsertParamArrays struct {
 // the existing backing arrays without reallocating.
 func makeUpsertParamArrays(capacity int) upsertParamArrays {
 	return upsertParamArrays{
-		userIDs:      make([]string, 0, capacity),
-		workspaceIDs: make([]string, 0, capacity),
-		tabTypes:     make([]int32, 0, capacity),
-		tabIDs:       make([]string, 0, capacity),
-		workerIDs:    make([]string, 0, capacity),
-		tileIDs:      make([]string, 0, capacity),
-		positions:    make([]string, 0, capacity),
-		rendered:     make([]bool, 0, capacity),
+		userIDs:            make([]string, 0, capacity),
+		workspaceIDs:       make([]string, 0, capacity),
+		tabTypes:           make([]int32, 0, capacity),
+		tabIDs:             make([]string, 0, capacity),
+		workerIDs:          make([]string, 0, capacity),
+		tileIDs:            make([]string, 0, capacity),
+		positions:          make([]string, 0, capacity),
+		parentTabIDs:       make([]string, 0, capacity),
+		nativeRootAgentIDs: make([]string, 0, capacity),
+		rendered:           make([]bool, 0, capacity),
 	}
 }
 
@@ -70,6 +74,8 @@ func (p *upsertParamArrays) fill(rows []store.UpsertTabParams) {
 	p.workerIDs = p.workerIDs[:0]
 	p.tileIDs = p.tileIDs[:0]
 	p.positions = p.positions[:0]
+	p.parentTabIDs = p.parentTabIDs[:0]
+	p.nativeRootAgentIDs = p.nativeRootAgentIDs[:0]
 	p.rendered = p.rendered[:0]
 	for _, r := range rows {
 		p.userIDs = append(p.userIDs, r.UserID.String())
@@ -79,6 +85,8 @@ func (p *upsertParamArrays) fill(rows []store.UpsertTabParams) {
 		p.workerIDs = append(p.workerIDs, r.WorkerID)
 		p.tileIDs = append(p.tileIDs, r.TileID)
 		p.positions = append(p.positions, r.Position)
+		p.parentTabIDs = append(p.parentTabIDs, r.ParentTabID)
+		p.nativeRootAgentIDs = append(p.nativeRootAgentIDs, r.NativeRootAgentID)
 		p.rendered = append(p.rendered, r.Rendered)
 	}
 }
@@ -149,28 +157,32 @@ func bulkDeleteTabs(bound []store.BoundTabIndexKey, exec func(k *keyArrays) erro
 
 func (s *workspaceTabIndexStore) UpsertOwned(ctx context.Context, p store.UpsertTabParams) error {
 	return mapErr(s.conn.q.UpsertOwnedTab(ctx, gendb.UpsertOwnedTabParams{
-		UserID:      p.UserID.String(),
-		WorkspaceID: p.WorkspaceID,
-		TabType:     p.TabType,
-		TabID:       p.TabID,
-		WorkerID:    p.WorkerID,
-		TileID:      p.TileID,
-		Position:    p.Position,
-		Rendered:    p.Rendered,
+		UserID:            p.UserID.String(),
+		WorkspaceID:       p.WorkspaceID,
+		TabType:           p.TabType,
+		TabID:             p.TabID,
+		WorkerID:          p.WorkerID,
+		TileID:            p.TileID,
+		Position:          p.Position,
+		ParentTabID:       p.ParentTabID,
+		NativeRootAgentID: p.NativeRootAgentID,
+		Rendered:          p.Rendered,
 	}))
 }
 
 func (s *workspaceTabIndexStore) BulkUpsert(ctx context.Context, rows []store.UpsertTabParams) error {
 	return bulkUpsertTabs(rows, func(p *upsertParamArrays) error {
 		return mapErr(s.conn.q.BulkUpsertOwnedTabs(ctx, gendb.BulkUpsertOwnedTabsParams{
-			UserIds:       p.userIDs,
-			WorkspaceIds:  p.workspaceIDs,
-			TabTypes:      p.tabTypes,
-			TabIds:        p.tabIDs,
-			WorkerIds:     p.workerIDs,
-			TileIds:       p.tileIDs,
-			Positions:     p.positions,
-			RenderedFlags: p.rendered,
+			UserIds:            p.userIDs,
+			WorkspaceIds:       p.workspaceIDs,
+			TabTypes:           p.tabTypes,
+			TabIds:             p.tabIDs,
+			WorkerIds:          p.workerIDs,
+			TileIds:            p.tileIDs,
+			Positions:          p.positions,
+			ParentTabIds:       p.parentTabIDs,
+			NativeRootAgentIds: p.nativeRootAgentIDs,
+			RenderedFlags:      p.rendered,
 		}))
 	})
 }
@@ -245,6 +257,21 @@ func (s *workspaceTabIndexStore) GetOwned(ctx context.Context, p store.GetOwnedT
 	}
 	out := tabRowFromDB(row)
 	return &out, nil
+}
+
+func (s *workspaceTabIndexStore) ListOwnedByIDs(ctx context.Context, p store.ListOwnedTabsByIDsParams) ([]store.WorkspaceTabRow, error) {
+	owner, ok := userid.OwnerFilter(p.UserID)
+	if !ok || len(p.TabIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.conn.q.ListOwnedTabsByIDs(ctx, gendb.ListOwnedTabsByIDsParams{
+		UserID: owner,
+		TabIds: p.TabIDs,
+	})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return store.MapSlice(rows, tabRowFromDB), nil
 }
 
 func (s *workspaceTabIndexStore) ListRenderedByWorkspaceIDs(ctx context.Context, p store.ListRenderedTabsByWorkspaceIDsParams) ([]store.WorkspaceTabRow, error) {
@@ -342,16 +369,13 @@ func (s *workspaceTabIndexStore) LocateAccessibleRendered(ctx context.Context, p
 	return &out, nil
 }
 
-// ownedTabRefFromDB converts one ListOwnedTabsByWorkspace row to the store's
-// (worker_id, tab_type, tab_id) triple. Named beside tabRowFromDB and used
-// through store.MapSlice for the same reason: the conversion is the one place the
-// generated column types meet the store's, so it should exist once per dialect
-// rather than being open-coded in the query method.
+// ownedTabRefFromDB converts a workspace snapshot row to the store type.
 func ownedTabRefFromDB(r gendb.ListOwnedTabsByWorkspaceRow) store.OwnedTabRef {
 	return store.OwnedTabRef{
-		WorkerID: r.WorkerID,
-		TabType:  r.TabType,
-		TabID:    r.TabID,
+		WorkerID:          r.WorkerID,
+		TabType:           r.TabType,
+		TabID:             r.TabID,
+		NativeRootAgentID: r.NativeRootAgentID,
 	}
 }
 
@@ -370,14 +394,16 @@ func ownedTabStateRowFromDB(r gendb.ListOwnedTabsByWorkerRow) store.WorkerTabSta
 // shape.
 func tabRowFromDB(r gendb.WorkspaceTabOwned) store.WorkspaceTabRow {
 	return store.WorkspaceTabRow{
-		UserID:      r.UserID,
-		WorkspaceID: r.WorkspaceID,
-		TabType:     r.TabType,
-		TabID:       r.TabID,
-		WorkerID:    r.WorkerID,
-		TileID:      r.TileID,
-		Position:    r.Position,
-		Rendered:    r.Rendered,
+		UserID:            r.UserID,
+		WorkspaceID:       r.WorkspaceID,
+		TabType:           r.TabType,
+		TabID:             r.TabID,
+		WorkerID:          r.WorkerID,
+		TileID:            r.TileID,
+		Position:          r.Position,
+		ParentTabID:       r.ParentTabID,
+		NativeRootAgentID: r.NativeRootAgentID,
+		Rendered:          r.Rendered,
 	}
 }
 

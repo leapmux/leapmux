@@ -62,9 +62,10 @@ type agentReplyResult struct {
 
 // agentLaunchReplyResult wraps agentReplyResult for `agent open --wait` and
 // `agent fork --wait` so `-q` prints the created agent ID instead of the
-// initial message input ID while keeping the JSON and text shapes identical.
+// initial message input ID. Its JSON also includes the confirmed parent.
 type agentLaunchReplyResult struct {
 	agentReplyResult
+	ParentTabID string `json:"parent_tab_id"`
 }
 
 func (r agentLaunchReplyResult) QuietLines() []string {
@@ -972,7 +973,7 @@ func (ws *replyWaitSession) sendAndWaitOne(
 	}
 	waiting := ws.state == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER
 	if waiting && !s.inv.Changed("request-id") {
-		return agentReplyResult{}, 0, retryStageBeforeSend, newInputWhileWaiting(t.ID)
+		return agentReplyResult{}, 0, retryStageBeforeSend, newInputWhileWaiting(s, t.ID)
 	}
 	baseline, err := ws.reader.latestSeq(ws.ctx)
 	if err != nil {
@@ -985,12 +986,17 @@ func (ws *replyWaitSession) sendAndWaitOne(
 		return agentReplyResult{}, 0, retryStageDuringSend, err
 	}
 	if ack.GetExistingInputMissing() {
-		return agentReplyResult{}, 0, retryStageBeforeSend, newInputWhileWaiting(t.ID)
+		return agentReplyResult{}, 0, retryStageBeforeSend, newInputWhileWaiting(s, t.ID)
 	}
 	if ack.GetAcceptedSeq() <= 0 && !queueHolds(ack.GetSnapshot(), inputID) {
-		return agentReplyResult{}, 0, retryStageDuringWait, cli.Newf(cli.CodeNotFound, "someone removed the message %s from the input queue of agent %s before the agent received it, so this retry queued nothing", inputID, t.ID).
-			WithHint("send the message again with a new --request-id").
+		removed := cli.Newf(cli.CodeNotFound, "someone removed the message %s from the input queue of agent %s before the agent received it, so this retry queued nothing", inputID, t.ID).
 			WithExitCode(cli.ExitWaitEnded)
+		// A session whose temporary Hub closes when the command exits cannot
+		// receive the message again.
+		if !s.ephemeral {
+			removed = removed.WithHint("send the message again with a new --request-id")
+		}
+		return agentReplyResult{}, 0, retryStageDuringWait, removed
 	}
 	if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
 		call := func(method string, in, out proto.Message) error { return ws.ch.CallOnce(ws.ctx, method, in, out) }
@@ -1063,9 +1069,16 @@ func sendAndWait(s *session, req sendAndWaitRequest) (agentReplyResult, replyWai
 	return ws.sendAndWaitOne(s, req.target, req.message, req.inputID, req.delivery, req.all, req.timeout)
 }
 
-func newInputWhileWaiting(agentID string) error {
-	return cli.Newf(cli.CodeAgentWaiting, "agent %s waits for an answer to a permission prompt, so the message would wait behind it", agentID).
-		WithHint("list the prompt with \"leapmux agent requests %s\", answer it, then send the message again", agentID)
+// newInputWhileWaiting refuses a new message to agentID while the agent waits
+// for an answer to a permission prompt. The hint gives the command that lists
+// the prompt. A session whose temporary Hub closes when the command exits adds
+// no hint, because no later command reaches that agent.
+func newInputWhileWaiting(s *session, agentID string) error {
+	refusal := cli.Newf(cli.CodeAgentWaiting, "agent %s waits for an answer to a permission prompt, so the message would wait behind it", agentID)
+	if s.ephemeral {
+		return refusal
+	}
+	return refusal.WithHint("list the prompt with \"leapmux agent requests %s\", answer it, then send the message again", agentID)
 }
 
 // enqueueAgentInput sends one EnqueueAgentInput request for the agent t,
@@ -1087,25 +1100,38 @@ func queueHolds(queue *leapmuxv1.AgentInputQueueSnapshot, inputID string) bool {
 
 // agentReplyEnded reports a wait for a reply that did not end with a settled
 // agent: it prints the result, says why on stderr, and returns exit status 6.
+// `agent send` reaches its agent again through the caller's own environment,
+// so its recovery commands take no route.
 func agentReplyEnded(p *cli.Printer, result agentReplyResult, outcome replyWaitOutcome, timeout time.Duration) error {
-	return renderAgentReplyEnded(p, result, outcome, timeout, func(r agentReplyResult) any { return r })
+	return renderAgentReplyEnded(p, result, outcome, timeout, func(r agentReplyResult) any { return r }, func(command string) string { return command })
 }
 
 // agentLaunchReplyEnded is agentReplyEnded for `agent open/fork --wait`,
 // wrapping the printed result in agentLaunchReplyResult so `-q` outputs the
-// created agent ID while JSON and text stay identical.
-func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, outcome replyWaitOutcome, timeout time.Duration) error {
-	return renderAgentReplyEnded(p, result, outcome, timeout, func(r agentReplyResult) any {
-		return agentLaunchReplyResult{agentReplyResult: r}
-	})
+// created agent ID and JSON includes the confirmed parent. A session whose
+// temporary Hub closes when the command exits gives no recovery command, so
+// the notice says why.
+func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, parentTabID string, outcome replyWaitOutcome, timeout time.Duration, receipt agentLaunchReceipt) error {
+	err := renderAgentReplyEnded(p, result, outcome, timeout, func(r agentReplyResult) any {
+		return agentLaunchReplyResult{agentReplyResult: r, ParentTabID: parentTabID}
+	}, receipt.routeCommand)
+	if receipt.ephemeral {
+		_ = p.Notice("%s", launchRouteEnded)
+	}
+	return err
 }
 
+// renderAgentReplyEnded prints the result of a wait that did not settle and
+// returns exit status 6. routeCommand renders a recovery command for the
+// transport that sent the message, and returns an empty string when no route
+// survives the command. Such a wait prints no recovery command.
 func renderAgentReplyEnded(
 	p *cli.Printer,
 	result agentReplyResult,
 	outcome replyWaitOutcome,
 	timeout time.Duration,
 	wrap func(agentReplyResult) any,
+	routeCommand func(string) string,
 ) error {
 	disp := dispositionInProgress
 	switch outcome {
@@ -1122,11 +1148,13 @@ func renderAgentReplyEnded(
 	if result.statusRequestID != "" {
 		queryRequestID = result.statusRequestID
 	}
+	statusCommand := ""
 	if queryRequestID != "" {
+		statusCommand = routeCommand(buildAgentRequestStatusCmd(result.ID, queryRequestID))
 		result.Receipt = &cli.RetryReceipt{
 			RequestID:    queryRequestID,
 			Disposition:  disp,
-			QueryCommand: buildAgentRequestStatusCmd(result.ID, queryRequestID),
+			QueryCommand: statusCommand,
 		}
 	}
 	if err := p.Result(wrap(result)); err != nil {
@@ -1134,7 +1162,11 @@ func renderAgentReplyEnded(
 	}
 	switch {
 	case outcome == replyWaitWaiting:
-		_ = p.Notice("agent %s waits for an answer to a permission prompt; list it with \"leapmux agent requests %s\"", result.ID, result.ID)
+		if command := routeCommand("leapmux agent requests " + result.ID); command != "" {
+			_ = p.Notice("agent %s waits for an answer to a permission prompt; list it with %q", result.ID, command)
+		} else {
+			_ = p.Notice("agent %s waits for an answer to a permission prompt", result.ID)
+		}
 	case outcome == replyWaitInterrupted:
 		_ = p.Notice("the turn for input %s was interrupted", result.InputID)
 	case outcome == replyWaitFailed:
@@ -1148,7 +1180,9 @@ func renderAgentReplyEnded(
 	}
 	if queryRequestID != "" {
 		_ = p.Notice("disposition: %s (request_id: %s)", disp, queryRequestID)
-		_ = p.Notice("check status: %s", buildAgentRequestStatusCmd(result.ID, queryRequestID))
+		if statusCommand != "" {
+			_ = p.Notice("check status: %s", statusCommand)
+		}
 	}
 	return &cli.ExitStatus{Code: cli.ExitWaitEnded}
 }

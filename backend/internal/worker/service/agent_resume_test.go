@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
@@ -644,6 +645,28 @@ func TestAgentResume_AFailedResumeStaysRetryable(t *testing.T) {
 		"the sweep must leave the row retryable, the way ensureAgentRunning's own failure path does")
 }
 
+func TestAgentResumeRetriesAnIndeterminateHostingProof(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	rec := newStartRecorder()
+	rec.install(svc)
+	seedOpenAgent(t, svc, "agent-1", true)
+	original := svc.ResolveTabPublication
+	var calls atomic.Int32
+	svc.ResolveTabPublication = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
+		if calls.Add(1) == 1 {
+			return nil, errors.New("Hub temporarily unavailable")
+		}
+		return original(ctx, publication)
+	}
+
+	r := runSweep(t, svc)
+	assert.Empty(t, rec.ids())
+	r.Start(t.Context())
+	r.WaitForSweepForTest()
+	assert.Equal(t, []string{"agent-1"}, rec.ids())
+}
+
 // TestAgentResume_ACloseCancelsAnInFlightResume pins the whole reason resumeOne
 // registers with AgentStartup.
 //
@@ -654,7 +677,7 @@ func TestAgentResume_AFailedResumeStaysRetryable(t *testing.T) {
 func TestAgentResume_ACloseCancelsAnInFlightResume(t *testing.T) {
 	t.Parallel()
 
-	svc, _, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t)
 	rec := newStartRecorder()
 	rec.block = make(chan struct{})
 	rec.install(svc)
@@ -665,7 +688,14 @@ func TestAgentResume_ACloseCancelsAnInFlightResume(t *testing.T) {
 	require.Eventually(t, func() bool { return rec.inFlight.Load() == 1 }, 5*time.Second, 5*time.Millisecond,
 		"the resume never reached its start")
 
-	svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", "agent-1")
+	// The real CloseTab RPC joins the resume that it cancels. It runs on its own
+	// goroutine because that resume is still blocked.
+	closeWriter := newTestWriter()
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		dispatchCloseTab(dispatcher, &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-1"}, closeWriter)
+	}()
 
 	assert.Eventually(t, func() bool {
 		c := rec.ctxFor("agent-1")
@@ -675,6 +705,13 @@ func TestAgentResume_ACloseCancelsAnInFlightResume(t *testing.T) {
 
 	close(rec.block)
 	r.WaitForSweepForTest()
+	select {
+	case <-closeDone:
+	case <-testutil.DeadlineContext(t).Done():
+		t.Fatal("the close did not finish after the resume ended")
+	}
+	result := readCloseTab(t, closeWriter)
+	assert.Equal(t, teardownConfirmed, result.GetTeardownState())
 }
 
 // TestEnsureAgentRunning_ReadsTheRowThroughTheFetchSeam pins that the cold-start
@@ -1268,5 +1305,157 @@ func TestAgentResume_StopBeforeTheSweepIsRunNeverBlocks(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Stop blocked on a resumer that never swept")
+	}
+}
+
+type bootAgentIPC struct {
+	fakeRemoteIPC
+	minted chan string
+}
+
+func (i *bootAgentIPC) AgentSpawning(info AgentSpawnInfo) ([]string, func(), error) {
+	i.minted <- info.TabID
+	return nil, func() {}, nil
+}
+
+func TestAgentResumeLeavesOldRegistrationAndNativeQueuesHeld(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	svc.readTabCreationIdentityFn = nil
+	ctx := testutil.DeadlineContext(t)
+	const staleRoot = "old-worker-root"
+	const staleChild = "old-worker-native"
+	const current = "current-worker-root"
+	seedOpenAgent(t, svc, staleRoot, true)
+	seedOpenAgent(t, svc, current, true)
+	require.NoError(t, svc.Queries.CreateChildAgent(ctx, db.CreateChildAgentParams{
+		ID: staleChild, ParentAgentID: sql.NullString{String: staleRoot, Valid: true},
+		WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+	for _, registration := range []struct{ worker, agent string }{{"previous-worker", staleRoot}, {svc.WorkerID, current}} {
+		descriptor, err := proto.Marshal(&leapmuxv1.TabPublication{Creation: creationIntent(registration.agent), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT})
+		require.NoError(t, err)
+		require.NoError(t, svc.Queries.InsertTabCreation(ctx, db.InsertTabCreationParams{
+			UserID: svc.RegisteredBy().String(), WorkerID: registration.worker, TabID: registration.agent,
+			TabType: int64(leapmuxv1.TabType_TAB_TYPE_AGENT), State: creationCommitted,
+			PublicationPayload: descriptor, RequestHash: make([]byte, 32),
+			RequestPayload: []byte{}, RuntimePayload: []byte{}, PublicationResult: []byte{},
+		}))
+	}
+	for _, id := range []string{staleRoot, staleChild, current} {
+		_, err := inputqueue.NewStore(svc.DB, nil).Enqueue(ctx, queueTextItem(id, id+" request"))
+		require.NoError(t, err)
+	}
+	require.NoError(t, svc.InputQueue.RecoverState(ctx, nil))
+
+	ipc := &bootAgentIPC{minted: make(chan string, 3)}
+	svc.ControlIPC = ipc
+	started := make(chan string, 3)
+	provider := newNativeRestartProbeAgent(current)
+	provider.restartRequired = false
+	start := func(ctx context.Context, options agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		started <- options.AgentID
+		if options.AgentID != current {
+			return nil, errors.New("the stale registration must not reach startup")
+		}
+		return svc.Agents.StartAgentWith(ctx, options, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			return provider, nil
+		})
+	}
+	svc.startAgentFn = start
+	svc.startBackgroundAgentFn = start
+	reconciler := NewOrphanReconciler(svc.Queries, func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
+		return &leapmuxv1.ListOwnedTabsForWorkerResponse{
+			OwnerUserId: svc.RegisteredBy().String(),
+			TabStates: []*leapmuxv1.WorkerTabState{{
+				Tab:          &leapmuxv1.TabIdent{TabId: current, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
+				ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE,
+			}},
+		}, nil
+	}, OrphanReconcilerOptions{
+		TabGrace: -1, BeginTabReconciliation: svc.BeginTabReconciliation, DrainTabTeardowns: svc.DrainPendingTabTeardowns,
+		ResumeAgents: func([]string) {},
+	})
+	require.True(t, reconciler.reconcileOnce(ctx))
+	runSweep(t, svc)
+	select {
+	case delivered := <-provider.sent:
+		assert.Equal(t, current+" request", delivered)
+	case <-ctx.Done():
+		t.Fatal("the healthy current Agent did not dispatch its recovered request")
+	}
+	require.Len(t, started, 1)
+	assert.Equal(t, current, <-started)
+	require.Len(t, ipc.minted, 1)
+	assert.Equal(t, current, <-ipc.minted)
+	for _, id := range []string{staleRoot, staleChild} {
+		row, err := svc.Queries.GetAgentByID(ctx, id)
+		require.NoError(t, err)
+		assert.False(t, row.ClosedAt.Valid)
+		queue, err := svc.InputQueue.Snapshot(ctx, id)
+		require.NoError(t, err)
+		assert.False(t, queue.Paused)
+		require.Len(t, queue.Items, 1)
+		assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, queue.Items[0].State)
+		assert.Equal(t, id+" request", queue.Items[0].TextPreview)
+		assert.False(t, svc.Agents.HasAgent(id))
+	}
+}
+
+func TestAgentResumeRetriesDrainRecoveredAfterTransientError(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	clock := testutil.NewQuartzMock(t)
+	svc.Clock = clock
+	ctx := testutil.DeadlineContext(t)
+	const agentID = "retry-recovered-agent"
+	seedOpenAgent(t, svc, agentID, true)
+	_, err := inputqueue.NewStore(svc.DB, nil).Enqueue(ctx, queueTextItem(agentID, "after transient failure"))
+	require.NoError(t, err)
+	require.NoError(t, svc.InputQueue.RecoverState(ctx, nil))
+
+	descriptor, err := proto.Marshal(&leapmuxv1.TabPublication{Creation: creationIntent(agentID), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT})
+	require.NoError(t, err)
+	var attempts atomic.Int32
+	svc.readTabCreationIdentityFn = func(ctx context.Context, params db.GetTabCreationParams) (db.TabCreation, error) {
+		if attempts.Add(1) == 1 {
+			return db.TabCreation{}, errors.New("temporary sqlite outage")
+		}
+		return db.TabCreation{
+			UserID:             params.UserID,
+			WorkerID:           params.WorkerID,
+			TabID:              params.TabID,
+			TabType:            int64(leapmuxv1.TabType_TAB_TYPE_AGENT),
+			State:              creationCommitted,
+			PublicationPayload: descriptor,
+		}, nil
+	}
+	provider := newNativeRestartProbeAgent(agentID)
+	provider.restartRequired = false
+	start := func(ctx context.Context, options agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		return svc.Agents.StartAgentWith(ctx, options, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			return provider, nil
+		})
+	}
+	svc.startAgentFn = start
+	svc.startBackgroundAgentFn = start
+
+	trap := clock.Trap().NewTimer()
+	defer trap.Close()
+
+	r := svc.AgentResumer()
+	t.Cleanup(func() { r.Stop(nil) })
+	r.Start(ctx)
+	r.WaitForSweepForTest()
+	require.GreaterOrEqual(t, attempts.Load(), int32(1))
+
+	// Advance mock clock to trigger retry after transient DrainRecovered failure.
+	testutil.WaitForTimer(t, ctx, trap)
+	clock.Advance(2 * time.Second)
+	select {
+	case msg := <-provider.sent:
+		assert.Equal(t, "after transient failure", msg)
+	case <-ctx.Done():
+		t.Fatal("recovered input queue never retried DrainRecovered after transient error")
 	}
 }

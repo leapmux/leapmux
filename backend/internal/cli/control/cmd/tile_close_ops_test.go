@@ -23,6 +23,10 @@ func testBootstrap(state *leapmuxv1.UserMaterialized) *CRDTBootstrap {
 	}
 }
 
+func buildCloseTileOps(bs *CRDTBootstrap, tileID string) []*leapmuxv1.CrdtOp {
+	return buildCloseTileOpsWithHeir(bs, tileID, "")
+}
+
 // opCase summarises an CrdtOp into a single string ("kind:nodeId" or
 // "field:tab-id:value") so tests can assert against an order-independent
 // set without unpacking the oneof at every assertion. Mirrors the

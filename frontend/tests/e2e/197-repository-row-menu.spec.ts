@@ -1,30 +1,30 @@
 import { execSync } from 'node:child_process'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { clickRepoMenuItem, loginViaToken, openRepoMenu, openWorkspace, repoGroupRow, repoMenuItem, sidebarLeaves, visibleOnly, workspaceChildren } from './helpers/ui'
+import {
+  branchGroupRow,
+  branchMenuItem,
+  clickWorkspaceMenuItem,
+  loginViaToken,
+  openBranchMenu,
+  openWorkspace,
+  openWorkspaceRowMenu,
+  sidebarLeaves,
+  visibleOnly,
+  workspaceChildren,
+  workspaceMenuItem,
+} from './helpers/ui'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
 
 /**
- * The repository row's menu.
+ * Repository actions on flattened checkout rows (`tab-tree-branch-group`) and
+ * group-collapse actions on the workspace context menu.
  *
- * Its item set and its two shapes -- flat for one checkout, one submenu per
- * checkout for several -- are unit-tested in
- * `src/components/workspace/RepoContextMenu.test.tsx`. What needs a real
- * browser here is the half vitest stubs: the kebab that only paints on hover,
- * the right-click gesture, a `popover` that really opens, and
- * `Collapse all branches` reaching the rows it names.
- *
- * A browser session is not a desktop-solo one, so no Worker is local and the
- * three local-only items -- `Reveal in file manager`, `Open in <app>` and the
- * `Open in…` submenu -- are hidden by design. This asserts the structure a
- * browser really shows.
- *
- * Every lookup goes through `repoMenuItem`, which is scoped to ONE row and
- * matches the name exactly. Both halves are required: `DropdownMenu` renders
- * its children eagerly, so every repository row on screen holds a hidden copy
- * of each item, and Playwright matches an accessible name by substring unless
- * told otherwise -- which would let `Copy repository URL` answer for
- * `Copy repository path`.
+ * In the unified flat-place sidebar tree, every git checkout is a Depth-1
+ * `CheckoutPlaceRow` carrying both branch mutations and the shared Repository
+ * block (`Copy repository URL`, `Copy repository path`, and local-only items
+ * hidden in browser sessions). Workspace-wide `Collapse all groups` /
+ * `Expand all groups` live on `WorkspaceContextMenu`.
  */
 
 /** A repository with an `origin`, so the menu's URL row has something to copy. */
@@ -36,8 +36,8 @@ function createRepoWithOrigin(dataDir: string, name: string): string {
   return repoDir
 }
 
-test.describe('repository row menu', () => {
-  test('the kebab and a right-click both open it, with the repository block and the collapse item', async ({
+test.describe('checkout row repository menu and workspace group collapse', () => {
+  test('opens the flattened checkout menu with the repository block from both the kebab and a right-click', async ({
     page,
     leapmuxServer,
   }) => {
@@ -56,50 +56,42 @@ test.describe('repository row menu', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    const repoRow = repoGroupRow(workspaceChildren(page, workspaceId))
-    await expect(repoRow).toBeVisible()
+    const checkoutRow = branchGroupRow(workspaceChildren(page, workspaceId))
+    await expect(checkoutRow).toBeVisible()
+    // Flattened checkout header displays `<shortRepo> / <branch>` with no separate repo header row.
+    await expect(checkoutRow).toContainText('repo-menu-branch')
+    await expect(workspaceChildren(page, workspaceId).locator('[data-testid="tab-tree-repo-group"]')).toHaveCount(0)
 
     // ── The kebab ───────────────────────────────────────────────────────────
-    await openRepoMenu(repoRow)
+    await openBranchMenu(page, checkoutRow, 'Copy repository path')
 
-    // One checkout, so the actions render flat -- a submenu holding the only
-    // choice is a click nobody should have to make.
     const menu = page.locator('menu[popover]:visible')
-    await expect(menu.getByText('Checkouts', { exact: true })).toHaveCount(0)
-
-    // The same three sections the branch row carries, in the same order.
     await expect(menu.getByText('Agents', { exact: true })).toBeVisible()
     await expect(menu.getByText('Terminals', { exact: true })).toBeVisible()
     await expect(menu.getByText('Repository', { exact: true })).toBeVisible()
 
-    await expect(repoMenuItem(repoRow, 'Copy repository URL')).toBeVisible()
-    await expect(repoMenuItem(repoRow, 'Copy repository path')).toBeVisible()
-    await expect(repoMenuItem(repoRow, 'Collapse all branches')).toBeVisible()
+    await expect(branchMenuItem(checkoutRow, 'Copy repository URL')).toBeVisible()
+    await expect(branchMenuItem(checkoutRow, 'Copy repository path')).toBeVisible()
 
     // Local-only, and no Worker is local in a browser session.
-    await expect(repoMenuItem(repoRow, 'Reveal in file manager')).toHaveCount(0)
-    await expect(repoMenuItem(repoRow, 'Open in…')).toHaveCount(0)
+    await expect(branchMenuItem(checkoutRow, 'Reveal in file manager')).toHaveCount(0)
+    await expect(branchMenuItem(checkoutRow, 'Open in…')).toHaveCount(0)
 
     // Close it, so the right-click below opens rather than dismisses.
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
 
     // ── The right-click ─────────────────────────────────────────────────────
-    const box = (await repoRow.boundingBox())!
+    const box = (await checkoutRow.boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.down({ button: 'right' })
     await page.mouse.up({ button: 'right' })
 
-    await expect(repoMenuItem(repoRow, 'Collapse all branches')).toBeVisible()
-    // Still up a moment later: the menu opens after the release, so the
-    // release's own light-dismiss pass cannot take it back down.
-    await expect(repoMenuItem(repoRow, 'Copy repository path')).toBeVisible()
+    await expect(branchMenuItem(checkoutRow, 'Copy repository URL')).toBeVisible()
+    await expect(branchMenuItem(checkoutRow, 'Copy repository path')).toBeVisible()
   })
 
-  // `Collapse all branches` is distinct from the row's own click, which folds
-  // the repository group itself. This one folds the branch rows inside it, and
-  // goes dim once there is nothing left to fold.
-  test('collapse all branches folds the branch rows and then goes dim', async ({
+  test('folds every place row via Collapse all groups and then disables itself', async ({
     page,
     leapmuxServer,
   }) => {
@@ -119,20 +111,17 @@ test.describe('repository row menu', () => {
     await openWorkspace(page, workspaceId)
 
     const subtree = workspaceChildren(page, workspaceId)
-    // A folded branch keeps its leaves in the DOM, hidden, so the count reads the visible leaves.
     const leaves = visibleOnly(sidebarLeaves(page, workspaceId))
     await expect(leaves.first()).toBeVisible()
 
-    const repoRow = repoGroupRow(subtree)
-    await clickRepoMenuItem(repoRow, 'Collapse all branches')
+    await clickWorkspaceMenuItem(page, workspaceId, 'Collapse all groups')
 
-    // The branch row survives -- it is the repository group that stays open --
-    // but the tabs under it are folded away.
+    // The checkout place header stays visible while its tabs fold away.
     await expect(subtree.locator('[data-testid="tab-tree-branch-group"]:visible')).toHaveCount(1)
     await expect(leaves).toHaveCount(0)
 
-    // Nothing left to fold, so the item states that instead of doing nothing.
-    await openRepoMenu(repoRow)
-    await expect(repoMenuItem(repoRow, 'Collapse all branches')).toBeDisabled()
+    await openWorkspaceRowMenu(page, workspaceId, 'Collapse all groups')
+    await expect(workspaceMenuItem(page, workspaceId, 'Collapse all groups')).toBeDisabled()
+    await expect(workspaceMenuItem(page, workspaceId, 'Expand all groups')).toBeEnabled()
   })
 })

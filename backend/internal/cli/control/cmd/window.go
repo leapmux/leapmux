@@ -536,10 +536,12 @@ func runWindowClose(inv *cli.Invocation) (any, error) {
 	slices.SortFunc(tabs, func(a, b crdt.TabRef) int {
 		return strings.Compare(a.TabID, b.TabID)
 	})
-	if err := guardLayoutClose("floating window "+fw.GetWindowId(), tabs, boolFlag(inv, allowSelfFlag)); err != nil {
+	topology := freezeTabClose(cc.bs.State, tabs, structureWindowClose(fw.GetWindowId(), tabs))
+	if err := guardLayoutClose("floating window "+fw.GetWindowId(), topology.all(), boolFlag(inv, allowSelfFlag)); err != nil {
 		return nil, err
 	}
-	if err := guardBulkCloseTabs(inv.Printer, cc, tabs, boolFlag(inv, "allow-busy")); err != nil {
+	review, err := guardBulkCloseTabs(inv.Printer, cc, topology.ordinary, boolFlag(inv, "allow-busy"), false)
+	if err != nil {
 		return nil, err
 	}
 	var ops []*leapmuxv1.CrdtOp
@@ -547,12 +549,15 @@ func runWindowClose(inv *cli.Invocation) (any, error) {
 		ops = append(ops, buildCloseSubtreeOps(cc.bs, fw.GetRootNodeId(), "", false)...)
 	}
 	ops = append(ops, opTombstoneWindow(cc.bs, fw.GetWindowId()))
-	if err := cc.submitOps(ops); err != nil {
+	cleanup, err := submitStructuralTabClose(cc, topology, ops, review.BusyOverride)
+	if err != nil {
 		return nil, err
 	}
 	return struct {
-		ID         string `json:"id"`
-		Closed     bool   `json:"closed"`
-		TabsClosed int    `json:"tabs_closed"`
-	}{ID: fw.GetWindowId(), Closed: true, TabsClosed: len(tabs)}, nil
+		bulkTabCloseReview
+		ID            string            `json:"id"`
+		Closed        bool              `json:"closed"`
+		TabsClosed    int               `json:"tabs_closed"`
+		WorkerCleanup []*tabCloseResult `json:"worker_cleanup,omitempty"`
+	}{bulkTabCloseReview: review, ID: fw.GetWindowId(), Closed: true, TabsClosed: len(topology.all()), WorkerCleanup: cleanup}, nil
 }

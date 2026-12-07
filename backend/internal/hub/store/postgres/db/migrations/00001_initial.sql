@@ -226,7 +226,7 @@ CREATE TABLE workspace_sections (
     -- SectionType and Sidebar ordinals (proto/leapmux/v1/section.proto).
     -- DEFAULT 1 is SECTION_TYPE_WORKSPACES_CUSTOM and SIDEBAR_LEFT.
     -- TestEnumColumnChecksMatchTheirProtoRanges checks both ranges.
-    section_type INTEGER NOT NULL DEFAULT 1 CHECK (section_type BETWEEN 1 AND 7),
+    section_type INTEGER NOT NULL DEFAULT 1 CHECK (section_type BETWEEN 1 AND 8),
     sidebar      INTEGER NOT NULL DEFAULT 1 CHECK (sidebar BETWEEN 1 AND 2),
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     -- The parent key of workspace_section_items' composite foreign key.
@@ -358,6 +358,8 @@ CREATE TABLE workspace_tab_owned (
     worker_id    TEXT COLLATE "C" NOT NULL,
     tile_id      TEXT COLLATE "C" NOT NULL,
     position     TEXT COLLATE "C" NOT NULL,
+    parent_tab_id TEXT COLLATE "C" NOT NULL DEFAULT '',
+    native_root_agent_id TEXT COLLATE "C" NOT NULL,
     -- No DEFAULT: SQL that omits it fails instead of storing "not rendered".
     rendered     BOOLEAN NOT NULL,
     PRIMARY KEY (user_id, tab_id),
@@ -687,13 +689,14 @@ CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 -- Durable results survive ordinary CRDT deduplication cleanup.
 CREATE TABLE worker_tab_publications (
     user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    worker_id TEXT COLLATE "C" NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    worker_id TEXT COLLATE "C" NOT NULL,
     tab_id TEXT COLLATE "C" NOT NULL,
     request_hash BYTEA NOT NULL CHECK (octet_length(request_hash) = 32),
     -- Encrypted payload carries 44 bytes of XChaCha20-Poly1305 envelope overhead
     -- (4-byte version + 24-byte nonce + 16-byte tag), so > 44 rejects empty plaintext.
     response_payload BYTEA NOT NULL CHECK (octet_length(response_payload) > 44),
-    PRIMARY KEY (user_id, worker_id, tab_id)
+    PRIMARY KEY (user_id, worker_id, tab_id),
+    UNIQUE (user_id, tab_id)
 );
 
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);

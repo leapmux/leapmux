@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -170,6 +171,21 @@ func Capture(ctx context.Context, dir string, args ...string) (stdout, stderr []
 	return out.Bytes(), diagnostic.Bytes(), err
 }
 
+// CaptureWithEnv runs git in dir with additional pinned environment assignments
+// and returns complete captured streams plus a CommandError on failure.
+func CaptureWithEnv(ctx context.Context, dir string, extraEnv []string, args ...string) (stdout, stderr []byte, err error) {
+	cmd := NewGitCmd(ctx, append([]string{"-C", dir}, args...)...)
+	cmd.Env = envutil.PinEnv(cmd.Env, extraEnv...)
+	var out, diagnostic bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &diagnostic
+	runErr, cleanupErr := runGitCommand(cmd)
+	err = finishGitCommand(ctx, runErr, cleanupErr, diagnostic.Bytes())
+	if err != nil {
+		err = wrapWithStderr(err, diagnostic)
+	}
+	return out.Bytes(), diagnostic.Bytes(), err
+}
+
 // DiffBytes disables repository executable helpers and preserves raw output.
 func DiffBytes(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	return Bytes(ctx, dir, append([]string{"diff", "--no-ext-diff", "--no-textconv"}, args...)...)
@@ -202,4 +218,13 @@ func RunCombinedWithStdin(ctx context.Context, dir string, stdin io.Reader, args
 	cmd.Stderr = &combinedBuf
 	runErr, cleanupErr := runGitCommand(cmd)
 	return combinedBuf.Bytes(), finishGitCommand(ctx, runErr, cleanupErr, combinedBuf.Bytes())
+}
+
+// CaptureReviewed runs an isolated Git command through the tracked process
+// runner. Callers decide which output is safe to report.
+func CaptureReviewed(cmd *exec.Cmd) (stdout, stderr []byte, err error) {
+	var out, diagnostic bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &diagnostic
+	runErr, cleanupErr := runGitCommand(cmd)
+	return out.Bytes(), diagnostic.Bytes(), errors.Join(runErr, cleanupErr)
 }

@@ -51,6 +51,7 @@ export interface FilesSectionProps {
   fileTreePath: string
   onFileSelect: (path: string) => void
   onFileOpen?: (path: string, openSource?: GitFilterTab) => void
+  onFileOpenAsChild?: ((path: string, openSource?: GitFilterTab) => void) | undefined
   allowMention?: boolean | undefined
   onOpenTerminal?: (dirPath: string) => void
   gitStatusStore: ReturnType<typeof createRepoGitStore>
@@ -359,6 +360,9 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
                     selectedPath={props.fileTreePath}
                     onSelect={props.onFileSelect}
                     onFileOpen={path => props.onFileOpen?.(path, activeFilter())}
+                    onFileOpenAsChild={props.onFileOpenAsChild
+                      ? path => props.onFileOpenAsChild?.(path, activeFilter())
+                      : undefined}
                     allowMention={props.allowMention}
                     {...(props.onOpenTerminal !== undefined
                       ? { onOpenTerminal: props.onOpenTerminal }

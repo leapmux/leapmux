@@ -78,13 +78,13 @@ func (h *recoveryPublicationHub) config(database *sql.DB, directory string) Conf
 	return Config{DB: database, WorkerID: h.workerID, SeedRegisteredBy: h.owner.String(), HomeDir: directory, DataDir: directory,
 		APITimeout: 30 * time.Second, AgentStartupTimeout: 30 * time.Second,
 		PublishTab: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
-			return h.manager.PublishTab(ctx, h.workerID, request)
+			return h.manager.PublishTab(ctx, h.workerID, request, nil)
 		},
 		ResolveTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
 			return h.manager.ResolveTabPublication(ctx, h.workerID, request)
 		},
-		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication) error {
-			return h.manager.CancelTabPublication(ctx, h.workerID, request)
+		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+			return h.manager.CancelTabPublication(ctx, h.workerID, request, mode)
 		},
 	}
 }
@@ -158,7 +158,7 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 			committed := make(chan struct{})
 			var once sync.Once
 			cfg.PublishTab = func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
-				response, err := hub.manager.PublishTab(ctx, hub.workerID, request)
+				response, err := hub.manager.PublishTab(ctx, hub.workerID, request, nil)
 				if err != nil || response.GetPublished() == nil {
 					return response, err
 				}
@@ -496,4 +496,309 @@ func TestCreationRestartDoesNotReleaseAClaimedTerminalCommandAgain(t *testing.T)
 	row, err := fresh.Queries.GetTerminal(ctx, intent.TabId)
 	require.NoError(t, err)
 	assert.Contains(t, row.StartupError, "cannot verify whether the initial command ran")
+}
+
+func publishRecoveryParent(t *testing.T, h *recoveryPublicationHub, id string) {
+	t.Helper()
+	receipt, err := h.manager.PublishTab(t.Context(), h.workerID, &leapmuxv1.TabPublication{
+		Creation: h.intent(id), TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+	}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, receipt.GetPublished())
+}
+
+func TestCreationRestart_ReusesChildPlacementAndCapturedAuthority(t *testing.T) {
+	t.Parallel()
+	hub := newRecoveryPublicationHub(t)
+	publishRecoveryParent(t, hub, "original-parent")
+	publishRecoveryParent(t, hub, "other-parent")
+	origin := storetest.SeedWorker(t, hub.store, hub.owner.String()).ID
+	directory := t.TempDir()
+	path := filepath.Join(directory, "child-replay.db")
+	ctx := creationOutcomeContext(t)
+	allowed := func(_ context.Context, workers ...string) (bool, error) {
+		return len(workers) == 2 && workers[0] == hub.workerID && workers[1] == hub.workerID, nil
+	}
+	intent := hub.intent("recover-child")
+	intent.Placement.ParentTabId = "original-parent"
+	method, request := recoveryCreationRequest(t, leapmuxv1.TabType_TAB_TYPE_FILE, intent, directory)
+	wire, err := proto.Marshal(request)
+	require.NoError(t, err)
+
+	oldDatabase := openRecoveryDatabase(t, path)
+	cfg := hub.config(oldDatabase, directory)
+	committed := make(chan *leapmuxv1.TabPublication, 1)
+	cfg.PublishTab = func(ctx context.Context, descriptor *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		if descriptor.GetInitiatingWorkerId() != origin {
+			return nil, errors.New("publication lost the requesting Worker's authority")
+		}
+		response, err := hub.manager.PublishTab(ctx, hub.workerID, descriptor, allowed)
+		if err != nil || response.GetPublished() == nil {
+			return response, err
+		}
+		committed <- proto.CloneOf(descriptor)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	old, oldDispatcher := newRecoveryService(t, cfg)
+	defer old.Shutdown()
+	caller := channel.NewCaller(hub.owner, authscope.NonAdminGrant())
+	caller.InitiatingWorkerID = origin
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		oldDispatcher.DispatchWith(ctx, caller, &leapmuxv1.InnerRpcRequest{Method: method, Payload: wire}, newTestWriter())
+	}()
+	var descriptor *leapmuxv1.TabPublication
+	select {
+	case descriptor = <-committed:
+	case <-ctx.Done():
+		t.Fatal("the old Worker did not publish the child before losing its reply")
+	}
+	key := db.GetTabCreationParams{UserID: hub.owner.String(), WorkerID: hub.workerID, TabID: intent.GetTabId()}
+	saved, err := old.Queries.GetTabCreation(ctx, key)
+	require.NoError(t, err)
+	originalBytes, err := proto.Marshal(descriptor)
+	require.NoError(t, err)
+	assert.Equal(t, originalBytes, saved.PublicationPayload)
+	assert.Equal(t, "original-parent", descriptor.GetCreation().GetPlacement().GetParentTabId())
+	assert.Equal(t, origin, descriptor.GetInitiatingWorkerId())
+	old.Shutdown()
+	<-first
+	require.NoError(t, oldDatabase.Close())
+
+	newDatabase := openRecoveryDatabase(t, path)
+	freshCfg := hub.config(newDatabase, directory)
+	publishing := make(chan *leapmuxv1.TabPublication, 1)
+	captured := make(chan struct{})
+	release := sync.OnceFunc(func() { close(captured) })
+	defer release()
+	var publications atomic.Int32
+	freshCfg.PublishTab = func(ctx context.Context, descriptor *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		publications.Add(1)
+		publishing <- proto.CloneOf(descriptor)
+		select {
+		case <-captured:
+			return hub.manager.PublishTab(ctx, hub.workerID, descriptor, allowed)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	fresh, freshDispatcher := newRecoveryService(t, freshCfg)
+	reply, replayed := newTestWriter(), make(chan struct{})
+	go func() {
+		defer close(replayed)
+		// Authentication now arrives through a direct channel with no stamped
+		// initiating Worker. The saved publication must still use the old origin.
+		dispatchRecoveryRequest(ctx, fresh, freshDispatcher, method, request, reply)
+	}()
+	select {
+	case resumed := <-publishing:
+		assert.True(t, proto.Equal(descriptor, resumed))
+	case <-ctx.Done():
+		t.Fatal("the incoming retry did not reach saved publication")
+	}
+	recovery := make(chan error, 1)
+	go func() { recovery <- fresh.ResolvePendingTabCreations(ctx) }()
+	release()
+	select {
+	case <-replayed:
+	case <-ctx.Done():
+		t.Fatal("the incoming retry did not finish")
+	}
+	require.NoError(t, <-recovery)
+	require.Empty(t, reply.rejections())
+	require.Len(t, reply.responsesSnapshot(), 1)
+	result := &leapmuxv1.RegisterTabPayloadResponse{}
+	require.NoError(t, proto.Unmarshal(reply.responsesSnapshot()[0].GetPayload(), result))
+	assert.Equal(t, "original-parent", result.GetPublication().GetParentTabId())
+	changed := proto.CloneOf(request.(*leapmuxv1.RegisterTabPayloadRequest))
+	changed.Creation.Placement.ParentTabId = "other-parent"
+	rejected := newTestWriter()
+	dispatchRecoveryRequest(ctx, fresh, freshDispatcher, method, changed, rejected)
+	require.Len(t, rejected.rejections(), 1)
+	assert.EqualValues(t, codes.FailedPrecondition, rejected.rejections()[0].code)
+	row, err := fresh.Queries.GetTabCreation(ctx, key)
+	require.NoError(t, err)
+	assert.Equal(t, originalBytes, row.PublicationPayload)
+	assert.Equal(t, creationCommitted, row.State)
+	assert.EqualValues(t, 1, publications.Load())
+	assert.Len(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), 3, "the replay must leave exactly one new child")
+}
+
+func TestCreationRestart_FencesPayloadLostBeforeFirstPublish(t *testing.T) {
+	t.Parallel()
+	hub := newRecoveryPublicationHub(t)
+	directory := t.TempDir()
+	database := openRecoveryDatabase(t, filepath.Join(directory, "missing-file.db"))
+	cfg := hub.config(database, directory)
+	var publications atomic.Int32
+	cfg.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		publications.Add(1)
+		return nil, errors.New("the missing resource must never reach publication")
+	}
+	svc, dispatcher := newRecoveryService(t, cfg)
+	const id = "missing-file"
+	_, err := database.ExecContext(t.Context(), `CREATE TRIGGER lose_creation_payload AFTER INSERT ON tab_creations
+		BEGIN DELETE FROM worker_tab_payloads WHERE user_id = NEW.user_id AND tab_id = NEW.tab_id; END`)
+	require.NoError(t, err)
+	method, request := recoveryCreationRequest(t, leapmuxv1.TabType_TAB_TYPE_FILE, hub.intent(id), directory)
+	writer := newTestWriter()
+	ctx := creationOutcomeContext(t)
+	dispatchRecoveryRequest(ctx, svc, dispatcher, method, request, writer)
+	require.Len(t, writer.rejections(), 1)
+	assert.EqualValues(t, codes.Aborted, writer.rejections()[0].code)
+	require.NoError(t, svc.ResolvePendingTabCreations(ctx))
+	row, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: hub.owner.String(), WorkerID: hub.workerID, TabID: id})
+	require.NoError(t, err)
+	assert.Equal(t, creationCanceled, row.State)
+	assert.Equal(t, int64(cancelLost), row.CancelMode.Int64)
+	assert.Zero(t, publications.Load())
+	assert.Empty(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs())
+	retry := newTestWriter()
+	dispatchRecoveryRequest(ctx, svc, dispatcher, method, request, retry)
+	require.Len(t, retry.rejections(), 1)
+	assert.EqualValues(t, codes.Aborted, retry.rejections()[0].code)
+}
+
+func TestCreationRestart_FencesImageLostWhileResumedPublishReplyIsHeld(t *testing.T) {
+	t.Parallel()
+	hub := newRecoveryPublicationHub(t)
+	directory := t.TempDir()
+	path := filepath.Join(directory, "missing-image.db")
+	oldDatabase := openRecoveryDatabase(t, path)
+	oldConfig := hub.config(oldDatabase, directory)
+	publish := oldConfig.PublishTab
+	committed := make(chan struct{})
+	oldConfig.PublishTab = func(ctx context.Context, descriptor *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		result, err := publish(ctx, descriptor)
+		if err == nil && result.GetPublished() != nil {
+			close(committed)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return result, err
+	}
+	old, oldDispatcher := newRecoveryService(t, oldConfig)
+	defer old.Shutdown()
+	const id = "resumed-image"
+	method, request := recoveryCreationRequest(t, leapmuxv1.TabType_TAB_TYPE_IMAGE, hub.intent(id), directory)
+	ctx := creationOutcomeContext(t)
+	oldDone := make(chan struct{})
+	go func() {
+		defer close(oldDone)
+		dispatchRecoveryRequest(ctx, old, oldDispatcher, method, request, newTestWriter())
+	}()
+	select {
+	case <-committed:
+	case <-ctx.Done():
+		t.Fatal("the initial publication did not commit")
+	}
+	old.Shutdown()
+	<-oldDone
+	require.NoError(t, oldDatabase.Close())
+
+	cfg := hub.config(openRecoveryDatabase(t, path), directory)
+	publishResumed := cfg.PublishTab
+	published := make(chan struct{})
+	reply := make(chan struct{})
+	release := sync.OnceFunc(func() { close(reply) })
+	defer release()
+	cfg.PublishTab = func(ctx context.Context, descriptor *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		receipt, err := publishResumed(ctx, descriptor)
+		if err == nil && receipt.GetPublished() != nil {
+			close(published)
+			select {
+			case <-reply:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return receipt, err
+	}
+	fresh, freshDispatcher := newRecoveryService(t, cfg)
+	recovered := make(chan error, 1)
+	go func() { recovered <- fresh.ResolvePendingTabCreations(ctx) }()
+	select {
+	case <-published:
+	case <-ctx.Done():
+		t.Fatal("the resumed publication did not reach its held committed reply")
+	}
+	affected, err := fresh.Queries.DeleteWorkerTabPayload(ctx, db.DeleteWorkerTabPayloadParams{UserID: hub.owner.String(), TabID: id})
+	require.NoError(t, err)
+	rows, err := affected.RowsAffected()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, rows)
+	release()
+	select {
+	case err := <-recovered:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("the lost resource did not converge")
+	}
+	row, err := fresh.Queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: hub.owner.String(), WorkerID: hub.workerID, TabID: id})
+	require.NoError(t, err)
+	assert.Equal(t, creationCanceled, row.State)
+	assert.Equal(t, int64(cancelLost), row.CancelMode.Int64)
+	_, err = fresh.TabPayloads.Get(ctx, hub.owner.String(), id)
+	require.ErrorIs(t, err, ErrTabPayloadNotFound)
+	retry := newTestWriter()
+	dispatchRecoveryRequest(ctx, fresh, freshDispatcher, method, request, retry)
+	require.Len(t, retry.rejections(), 1)
+	assert.EqualValues(t, codes.Aborted, retry.rejections()[0].code)
+}
+
+func TestCreationRecovery_LiveLostStartupReleasesItsClaimForIndependentCleanup(t *testing.T) {
+	t.Parallel()
+	hub := newRecoveryPublicationHub(t)
+	directory := t.TempDir()
+	database := openRecoveryDatabase(t, filepath.Join(directory, "lost-live-agent.db"))
+	cfg := hub.config(database, directory)
+	cancelPublication := cfg.CancelTabPublication
+	var attempts atomic.Int32
+	cfg.CancelTabPublication = func(ctx context.Context, descriptor *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		assert.Equal(t, cancelLost, mode)
+		outcome, err := cancelPublication(ctx, descriptor, mode)
+		if err == nil && attempts.Add(1) == 1 {
+			return 0, errors.New("the committed lost-resource fence reply was lost")
+		}
+		return outcome, err
+	}
+	svc, dispatcher := newRecoveryService(t, cfg)
+	const id = "lost-live-agent"
+	starting := make(chan struct{})
+	started := make(chan struct{})
+	release := sync.OnceFunc(func() { close(started) })
+	defer release()
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		close(starting)
+		<-started
+		return nil, errors.New("the test released the startup after row retirement")
+	}
+	ctx := creationOutcomeContext(t)
+	method, request := recoveryCreationRequest(t, leapmuxv1.TabType_TAB_TYPE_AGENT, hub.intent(id), directory)
+	reply := newTestWriter()
+	dispatchRecoveryRequest(ctx, svc, dispatcher, method, request, reply)
+	require.Empty(t, reply.rejections())
+	select {
+	case <-starting:
+	case <-ctx.Done():
+		t.Fatal("the live Agent did not reach its held startup")
+	}
+	done := svc.AgentStartup.creationCheckpointDone(id)
+	require.NotNil(t, done)
+	_, err := svc.Queries.CloseAgent(ctx, id)
+	require.NoError(t, err)
+	release()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("the startup checkpoint waited for its own lost-resource cleanup")
+	}
+	require.NoError(t, svc.ResolvePendingTabCreations(ctx))
+	row, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: hub.owner.String(), WorkerID: hub.workerID, TabID: id})
+	require.NoError(t, err)
+	assert.Equal(t, creationCanceled, row.State)
+	assert.Equal(t, int64(cancelLost), row.CancelMode.Int64)
+	assert.EqualValues(t, 2, attempts.Load())
 }

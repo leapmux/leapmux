@@ -41,8 +41,8 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 			last:   int32(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
 			insert: func(value any) error {
 				_, err := db.ExecContext(ctx,
-					`INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
-					 VALUES (?, ?, ?, ?, 'worker', 'tile', 'a', 0)`,
+					`INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, native_root_agent_id, rendered)
+					 VALUES (?, ?, ?, ?, 'worker', 'tile', 'a', '', 0)`,
 					user.ID, workspaceID, value, id.Generate())
 				return err
 			},
@@ -51,7 +51,7 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 			column: "workspace_sections.section_type",
 			// CUSTOM, the one type a user may hold more than once.
 			valid: int32(leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM),
-			last:  int32(leapmuxv1.SectionType_SECTION_TYPE_BACKGROUND_TASKS),
+			last:  int32(leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION),
 			insert: func(value any) error {
 				_, err := db.ExecContext(ctx,
 					`INSERT INTO workspace_sections (id, user_id, name, position, section_type, sidebar)

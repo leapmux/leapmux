@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import type { TabParentOptions } from './TabParentPicker'
 import type { TerminalCreationSubmission } from './useTabCreation'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import { createMemo, Show } from 'solid-js'
@@ -6,8 +7,7 @@ import { DialogColumns, DialogTopRow, DialogTopSection } from '~/components/comm
 import { BlockedReasonNotice } from '~/components/shell/BlockedReasonNotice'
 import { isTerminalCreateDisabled } from '~/components/shell/dialogValidation'
 import { DirectorySelector } from '~/components/shell/DirectorySelector'
-import { GitOptions } from '~/components/shell/GitOptions'
-import { GitOptionsLoader } from '~/components/shell/GitOptionsLoader'
+import { WorkerGitOptionsSection } from '~/components/shell/GitOptionsLoader'
 import { ShellSelector } from '~/components/shell/ShellSelector'
 import { TitleInput } from '~/components/shell/TitleInput'
 import { WorkerCreationDialogShell } from '~/components/shell/WorkerCreationDialogShell'
@@ -21,8 +21,10 @@ import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { formatErrorMessage } from '~/lib/errors'
 import { randomTerminalTitle } from '~/lib/tabTitles'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
+import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
 
 interface NewTerminalDialogProps {
+  parentOptions?: TabParentOptions | undefined
   defaultWorkerId?: string
   defaultWorkingDir?: string
   /**
@@ -45,6 +47,7 @@ interface NewTerminalDialogProps {
 }
 
 export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
+  const parentDraft = createTabParentDraft(() => props.parentOptions)
   const { submit: { submitting, error, setError, formHandler }, worker, gitMode, pathInfo } = useWorkerDialog({
     submit: { fallback: 'Failed to create terminal' },
     worker: {
@@ -77,6 +80,8 @@ export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
   const blockedReason = createMemo(() => props.blockedReason?.())
 
   const submitDisabled = () => {
+    if (parentDraft.issue())
+      return true
     // Hoisted so the spreads narrow; the state takes no explicit undefined.
     const reason = blockedReason()
     const intent = gitMode.currentIntent()
@@ -97,6 +102,8 @@ export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
 
   const handleSubmit = formHandler(submitDisabled, async () => {
     await props.onCreate({
+      parentTabId: parentDraft.parentTabId(),
+      onParentInvalid: parentDraft.invalidate,
       workerId: worker.workerId(),
       seedGitFromActiveTab: gitMode.gitMode() === GitMode.Current,
       request: {
@@ -130,6 +137,9 @@ export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
         />
       )}
     >
+      <Show when={props.parentOptions}>
+        <TabParentPicker draft={parentDraft} disabled={submitting.loading()} />
+      </Show>
       <DialogTopSection>
         <DialogTopRow>
           <WorkerSelector state={worker} />
@@ -142,21 +152,12 @@ export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
         twoColumn={Boolean(worker.workerId()) && (pathInfo.loading() || pathInfo.showGitOptions())}
         left={<DirectorySelector state={worker} tree={tree} repoGitStore={props.repoGitStore} />}
         right={(
-          <Show when={worker.workerId()}>
-            <GitOptionsLoader gitInfo={pathInfo}>
-              {() => (
-                <GitOptions
-                  workerId={worker.workerId()}
-                  selectedPath={worker.workingDir()}
-                  homeDir={worker.getHomeDir()}
-                  gitInfo={pathInfo}
-                  gitMode={gitMode.gitMode}
-                  refreshKey={tree.treeKey()}
-                  onGitModeChange={gitMode.handleGitModeChange}
-                />
-              )}
-            </GitOptionsLoader>
-          </Show>
+          <WorkerGitOptionsSection
+            worker={worker}
+            pathInfo={pathInfo}
+            gitMode={gitMode}
+            tree={tree}
+          />
         )}
       />
     </WorkerCreationDialogShell>

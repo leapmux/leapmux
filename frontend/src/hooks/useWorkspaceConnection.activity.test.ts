@@ -111,6 +111,7 @@ function mountConnection() {
       settingsLoading: createLoadingSignal(),
       getActiveWorkspaceId: () => WS,
       onAgentSettled: (id: string) => settled.push(id),
+      canNotifyOnCompletion: () => true,
     })
   })
   testWatchStreams.getOptions().onReplayRequested?.(WORKER, 1n, [

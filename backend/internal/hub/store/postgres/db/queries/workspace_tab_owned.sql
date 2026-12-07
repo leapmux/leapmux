@@ -2,22 +2,24 @@
 -- The update branch must set rendered too, or a flip of the flag alone is lost.
 -- The composite workspace key is checked on the update branch as well, so a
 -- row cannot move into a workspace its user does not own.
-INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, native_root_agent_id, rendered)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (user_id, tab_id) DO UPDATE SET
     workspace_id = EXCLUDED.workspace_id,
     tab_type     = EXCLUDED.tab_type,
     worker_id    = EXCLUDED.worker_id,
     tile_id      = EXCLUDED.tile_id,
     position     = EXCLUDED.position,
+    parent_tab_id = EXCLUDED.parent_tab_id,
+    native_root_agent_id = EXCLUDED.native_root_agent_id,
     rendered     = EXCLUDED.rendered;
 
 -- BulkUpsertOwnedTabs inserts N rows in one round-trip, parallel arrays
--- expanded via UNNEST. The caller passes eight equal-length slices;
+-- expanded via UNNEST. The caller passes ten equal-length slices;
 -- shorter slices truncate the row count (UNNEST stops at the shortest
 -- column), but the adapter guards length parity before invoking sqlc.
 -- name: BulkUpsertOwnedTabs :exec
-INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
+INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, native_root_agent_id, rendered)
 SELECT unnest(sqlc.arg(user_ids)::TEXT[]),
        unnest(sqlc.arg(workspace_ids)::TEXT[]),
        unnest(sqlc.arg(tab_types)::INTEGER[]),
@@ -25,6 +27,8 @@ SELECT unnest(sqlc.arg(user_ids)::TEXT[]),
        unnest(sqlc.arg(worker_ids)::TEXT[]),
        unnest(sqlc.arg(tile_ids)::TEXT[]),
        unnest(sqlc.arg(positions)::TEXT[]),
+       unnest(sqlc.arg(parent_tab_ids)::TEXT[]),
+       unnest(sqlc.arg(native_root_agent_ids)::TEXT[]),
        unnest(sqlc.arg(rendered_flags)::BOOLEAN[])
 ON CONFLICT (user_id, tab_id) DO UPDATE SET
     workspace_id = EXCLUDED.workspace_id,
@@ -32,6 +36,8 @@ ON CONFLICT (user_id, tab_id) DO UPDATE SET
     worker_id    = EXCLUDED.worker_id,
     tile_id      = EXCLUDED.tile_id,
     position     = EXCLUDED.position,
+    parent_tab_id = EXCLUDED.parent_tab_id,
+    native_root_agent_id = EXCLUDED.native_root_agent_id,
     rendered     = EXCLUDED.rendered;
 
 -- BulkDeleteOwnedTabs deletes N (user_id, tab_id) pairs in one
@@ -79,16 +85,16 @@ ORDER BY wto.workspace_id, wto.position;
 -- own the workspace see nothing, and it keeps the read owner-scoped by its
 -- own WHERE clause.
 --
--- Returns the tab ROWS, not just the distinct worker ids. The caller needs
--- both: the worker set to fan out to, and the (tab_type, tab_id) list each
--- worker must tear down. Reading them here -- inside the delete transaction --
+-- Returns every owned tab and its native root identity when present.
+-- Workspace deletion uses this identity to exclude virtual transcripts from
+-- Worker cleanup while it deletes the whole layout. Reading them here -- inside the delete transaction --
 -- is what makes the two atomic. When each caller resolved its own list
 -- beforehand, a tab a peer opened in between was missed, a failed read
 -- degraded silently to "close nothing", and both callers read only the
 -- rendered rows, a strict SUBSET of this table, so a projection-hidden tab was
 -- structurally unreachable rather than merely late.
 -- name: ListOwnedTabsByWorkspace :many
-SELECT worker_id, tab_type, tab_id FROM workspace_tab_owned
+SELECT worker_id, tab_type, tab_id, native_root_agent_id FROM workspace_tab_owned
 WHERE user_id = $1 AND workspace_id = $2
 ORDER BY worker_id, tab_id;
 
@@ -97,6 +103,12 @@ ORDER BY worker_id, tab_id;
 -- key, not a filter: without it this :one returns an arbitrary tenant's row.
 -- name: GetOwnedTab :one
 SELECT * FROM workspace_tab_owned WHERE user_id = $1 AND tab_id = $2;
+
+-- ListOwnedTabsByIDs batches GetOwnedTab for multi-tab retirement verification
+-- while staying scoped to user_id on the composite primary key.
+-- name: ListOwnedTabsByIDs :many
+SELECT * FROM workspace_tab_owned
+WHERE user_id = sqlc.arg(user_id) AND tab_id = ANY(sqlc.arg(tab_ids)::TEXT[]);
 
 -- ListRenderedTabsByWorkspaceIDs binds user_id as well as the workspace set.
 -- Tab ids are unique only within one user, and the read must stay

@@ -1,5 +1,6 @@
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { Projection } from '~/lib/crdt'
 import type { createTestLayoutStore } from '~/test-support/tabStores'
 
@@ -10,8 +11,8 @@ import { describe, expect, it } from 'vitest'
 import { AgentProvider, AgentStatus, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { EntityRemovedSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { ctxFromBridge, getCRDTBridge, hlcIsZero, newBatch, setNodeKind, setNodeParentId, setNodePosition, setTabTileId, setTabWorkerId, tombstoneNode, tombstoneTab } from '~/lib/crdt'
+import { CrdtOpSchema, EntityRemovedSchema, SetTabRegisterOpSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { ctxFromBridge, getCRDTBridge, hlcIsZero, newBatch, setNodeKind, setNodeParentId, setNodePosition, setTabParent, setTabTileId, setTabWorkerId, tombstoneNode, tombstoneTab } from '~/lib/crdt'
 import { installTestBridge, seedWorkspace, withTestBridge } from '~/test-support/crdtBridge'
 import { createTestTabStores, projectionMemo } from '~/test-support/tabStores'
 import { tabKey } from './tab.helpers'
@@ -19,6 +20,7 @@ import { createTabMetadataStore, liveTabIds } from './tabMetadata.store'
 import { emitAddTab } from './tabOps'
 import { createTabStatusStore } from './tabStatus.store'
 import { createTabView } from './tabView'
+import { buildCloseSubtreeOps } from './tileOps'
 
 /**
  * What the join buys, stated as behaviour.
@@ -348,7 +350,7 @@ describe('tabView', () => {
         })
         metadata.patch('a1', {
           title: 'Agent One',
-          hasNotification: true,
+          attentionEvent: { kind: 'input', at: 1 },
           mru: 42,
           workingDir: '/repo/sub',
           createdAt: '2026-01-02T03:04:05Z',
@@ -806,7 +808,9 @@ describe('tabView', () => {
         })
 
         const { gridId } = layoutStore.makeGrid(right, 2, 2)
-        layoutStore.removeGrid(gridId)
+        // The structural close of a grid submits the ops that tombstone the grid and its cells.
+        const bridge = getCRDTBridge()!
+        bridge.enqueue(newBatch(buildCloseSubtreeOps(ctxFromBridge(bridge), bridge.speculativeState()!, gridId, { tombstoneRoot: true })))
 
         expect(view.getById(TabType.AGENT, 'a1'), 'the tab is still alive').toBeDefined()
         const rendered = layoutStore.getAllTileIds().flatMap(id => view.forTile(id).map(t => t.id))
@@ -1333,6 +1337,58 @@ describe('tabView', () => {
       })
     })
 
+    it('updates both lineage registers on held rows and preserves their identity on unrelated writes', () => {
+      withTestBridge((harness) => {
+        createRoot((dispose) => {
+          const { view } = mountView()
+          const bridge = getCRDTBridge()!
+          const context = ctxFromBridge(bridge)
+          const consumeCanonical = (ops: CrdtOp[]) => {
+            for (const op of ops)
+              op.canonicalHlc = op.clientHlc
+            harness.pending.consumeRemote(newBatch(ops))
+          }
+          consumeCanonical(['parent', 'child', 'native'].map(id =>
+            setTabTileId(context, TabType.AGENT, id, harness.rootTileId),
+          ))
+          const nativeRoot = (value: string) => create(CrdtOpSchema, {
+            ...setTabParent(context, TabType.AGENT, 'native', value),
+            body: {
+              case: 'setTabRegister',
+              value: create(SetTabRegisterOpSchema, {
+                tab: { tabType: TabType.AGENT, tabId: 'native' },
+                field: { case: 'nativeRootAgentId', value },
+              }),
+            },
+          })
+          consumeCanonical([
+            setTabParent(context, TabType.AGENT, 'child', 'parent'),
+            nativeRoot('parent'),
+          ])
+          expect(view.getAgentTab('child')?.parentTabId).toBe('parent')
+          expect(view.getAgentTab('native')?.nativeRootAgentId).toBe('parent')
+
+          // The Hub can supply the tab's registers before this view has its destination tile.
+          consumeCanonical([
+            setTabTileId(context, TabType.AGENT, 'child', 'not-yet'),
+            setTabTileId(context, TabType.AGENT, 'native', 'not-yet'),
+            setTabParent(context, TabType.AGENT, 'child', ''),
+            nativeRoot('next-native-root'),
+          ])
+          const heldChild = view.getAgentTab('child')
+          const heldNative = view.getAgentTab('native')
+          expect(heldChild).toMatchObject({ parentTabId: '', tileId: harness.rootTileId })
+          expect(heldNative).toMatchObject({ nativeRootAgentId: 'next-native-root', tileId: harness.rootTileId })
+          consumeCanonical([
+            setTabWorkerId(context, TabType.AGENT, 'parent', 'wkr-2'),
+          ])
+          expect(view.getAgentTab('child')).toBe(heldChild)
+          expect(view.getAgentTab('native')).toBe(heldNative)
+          dispose()
+        })
+      })
+    })
+
     it('forgets a held tab whose record is redacted out of the subscriber set', () => {
       withTestBridge((harness) => {
         createRoot((dispose) => {
@@ -1669,6 +1725,125 @@ describe('tabView', () => {
         createRoot((dispose) => {
           const { view } = mountView()
           expect(view.getFileTab('ghost')).toBeUndefined()
+          dispose()
+        })
+      })
+    })
+  })
+
+  describe('viewer metadata and attention projection', () => {
+    it('strips workingDir and gitToplevel from IMAGE tabs and projects artifactOriginAgentId on ARTIFACT tabs', () => {
+      withTestBridge((harness) => {
+        createRoot((dispose) => {
+          const { view, metadata } = mountView()
+          emitAddTab({
+            type: TabType.IMAGE,
+            id: 'img-1',
+            tileId: harness.rootTileId,
+            position: 'a',
+            workerId: 'wkr-1',
+          })
+          emitAddTab({
+            type: TabType.ARTIFACT,
+            id: 'art-1',
+            tileId: harness.rootTileId,
+            position: 'b',
+            workerId: 'wkr-1',
+          })
+          metadata.patch('img-1', {
+            workingDir: '/repo/wt',
+            gitToplevel: '/repo/wt',
+          })
+          metadata.patch('art-1', {
+            artifactOriginAgentId: 'agent-origin',
+          })
+
+          const img = view.getById(TabType.IMAGE, 'img-1')
+          expect(img?.workingDir).toBeUndefined()
+          expect(img?.gitToplevel).toBeUndefined()
+
+          const art = view.getById(TabType.ARTIFACT, 'art-1')
+          expect(art?.type).toBe(TabType.ARTIFACT)
+          if (art?.type === TabType.ARTIFACT)
+            expect(art.artifactOriginAgentId).toBe('agent-origin')
+          dispose()
+        })
+      })
+    })
+
+    it('suppresses Tier-3 completed and activity attentionEvents and dots on child tabs while preserving error and exit events', () => {
+      withTestBridge((harness) => {
+        createRoot((dispose) => {
+          const { view, metadata } = mountView()
+          emitAddTab({
+            type: TabType.AGENT,
+            id: 'root-a',
+            tileId: harness.rootTileId,
+            position: 'a',
+            workerId: 'wkr-1',
+          })
+          emitAddTab({
+            type: TabType.AGENT,
+            id: 'child-done',
+            tileId: harness.rootTileId,
+            position: 'b',
+            workerId: 'wkr-1',
+          })
+          emitAddTab({
+            type: TabType.AGENT,
+            id: 'child-err',
+            tileId: harness.rootTileId,
+            position: 'c',
+            workerId: 'wkr-1',
+          })
+          emitAddTab({
+            type: TabType.TERMINAL,
+            id: 'child-term-bell',
+            tileId: harness.rootTileId,
+            position: 'd',
+            workerId: 'wkr-1',
+          })
+          emitAddTab({
+            type: TabType.TERMINAL,
+            id: 'child-term-exit',
+            tileId: harness.rootTileId,
+            position: 'e',
+            workerId: 'wkr-1',
+          })
+          const bridge = getCRDTBridge()!
+          const ctx = ctxFromBridge(bridge)
+          bridge.enqueue(newBatch([
+            setTabParent(ctx, TabType.AGENT, 'child-done', 'root-a'),
+            setTabParent(ctx, TabType.AGENT, 'child-err', 'root-a'),
+            setTabParent(ctx, TabType.TERMINAL, 'child-term-bell', 'root-a'),
+            setTabParent(ctx, TabType.TERMINAL, 'child-term-exit', 'root-a'),
+          ]))
+          metadata.patch('root-a', {
+            attentionEvent: { kind: 'completed', at: 10 },
+          })
+          metadata.patch('child-done', {
+            attentionEvent: { kind: 'completed', at: 20 },
+          })
+          metadata.patch('child-err', {
+            attentionEvent: { kind: 'error', at: 30 },
+          })
+          metadata.patch('child-term-bell', {
+            attentionEvent: { kind: 'activity', at: 40 },
+          })
+          metadata.patch('child-term-exit', {
+            attentionEvent: { kind: 'exit', at: 50, exitCode: 1 },
+          })
+
+          expect(view.getAgentTab('root-a')?.attentionEvent).toEqual({ kind: 'completed', at: 10 })
+          expect(view.getAgentTab('root-a')?.hasNotification).toBe(true)
+          expect(view.getAgentTab('child-done')?.attentionEvent).toBeUndefined()
+          expect(view.getAgentTab('child-done')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('child-err')?.attentionEvent).toEqual({ kind: 'error', at: 30 })
+          expect(view.getAgentTab('child-err')?.hasNotification).toBe(true)
+          expect(view.getTerminalTab('child-term-bell')?.attentionEvent).toBeUndefined()
+          expect(view.getTerminalTab('child-term-bell')?.hasNotification).toBe(false)
+          expect(view.getTerminalTab('child-term-exit')?.attentionEvent).toEqual({ kind: 'exit', at: 50, exitCode: 1 })
+          expect(view.getTerminalTab('child-term-exit')?.hasNotification).toBe(true)
           dispose()
         })
       })

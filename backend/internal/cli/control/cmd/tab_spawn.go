@@ -18,6 +18,7 @@ import (
 // fields are set by the caller after env-default + tile→workspace
 // derivation; the helper does not consult os.Getenv itself.
 type openAgentArgs struct {
+	ParentTabID string
 	WorkspaceID string
 	WorkerID    string
 	TileID      string
@@ -45,6 +46,8 @@ type openAgentArgs struct {
 	RequestID string
 	// RequestScope scopes RequestID derivation; empty defaults to requestScopeAgentOpen.
 	RequestScope string
+	// BeforeSend checks the resolved request before the Worker can receive it.
+	BeforeSend func(*leapmuxv1.OpenAgentRequest) error
 }
 
 // spawnOptions builds the OpenAgent initial option map from the CLI's --model / --effort /
@@ -82,8 +85,8 @@ type openAgentResult struct {
 // tabID is the id of the new tab. The Worker takes a repeated creation of one
 // tab id as the same creation, so the caller chooses it: a fresh id, or one
 // that a request id derives.
-func resolveTabCreation(ctx context.Context, c control.Peer, tabID, workspaceID, tileID string, spec positionSpec) (*leapmuxv1.TabCreation, error) {
-	placement := &leapmuxv1.TabPlacement{WorkspaceId: workspaceID, RelativeTabId: spec.refID}
+func resolveTabCreation(ctx context.Context, c control.Peer, tabID, workspaceID, tileID, parentTabID string, spec positionSpec) (*leapmuxv1.TabCreation, error) {
+	placement := &leapmuxv1.TabPlacement{WorkspaceId: workspaceID, RelativeTabId: spec.refID, ParentTabId: parentTabID}
 	switch spec.kind {
 	case positionFirst:
 		placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_FIRST
@@ -120,7 +123,7 @@ func resolveTabCreation(ctx context.Context, c control.Peer, tabID, workspaceID,
 
 // validateTabPublication checks the result before the CLI reports a usable tab.
 func validateTabPublication(creation *leapmuxv1.TabCreation, kind leapmuxv1.TabType, publication *leapmuxv1.PublishedTab) error {
-	if publication.GetTab().GetTabId() != creation.GetTabId() || publication.GetTab().GetTabType() != kind || publication.GetWorkspaceId() != creation.GetPlacement().GetWorkspaceId() {
+	if publication.GetTab().GetTabId() != creation.GetTabId() || publication.GetTab().GetTabType() != kind || publication.GetWorkspaceId() != creation.GetPlacement().GetWorkspaceId() || publication.GetParentTabId() != creation.GetPlacement().GetParentTabId() {
 		return errors.New("the Worker returned a publication for a different tab")
 	}
 	if publication.GetTileId() == "" || publication.GetPosition() == "" {
@@ -140,7 +143,7 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 	if scope == "" {
 		scope = requestScopeAgentOpen
 	}
-	creation, err := resolveTabCreation(ctx, c, requestScopedID(args.RequestID, scope, args.WorkerID), args.WorkspaceID, args.TileID, args.Position)
+	creation, err := resolveTabCreation(ctx, c, requestScopedID(args.RequestID, scope, args.WorkerID), args.WorkspaceID, args.TileID, args.ParentTabID, args.Position)
 	if err != nil {
 		return nil, err
 	}
@@ -172,6 +175,11 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 		initMsgID := requestScopedID(args.RequestID, requestScopeAgentSend, creation.GetTabId())
 		request.InitialMessageId = &initMsgID
 	}
+	if args.BeforeSend != nil {
+		if err := args.BeforeSend(request); err != nil {
+			return nil, err
+		}
+	}
 	var response leapmuxv1.OpenAgentResponse
 	if err := w.Call(ctx, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, request, &response); err != nil {
 		return nil, err
@@ -191,6 +199,7 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 // frontend immediately resizes once the user attaches, so any caller-
 // supplied value would be overwritten in milliseconds.
 type openTerminalArgs struct {
+	ParentTabID   string
 	WorkspaceID   string
 	WorkerID      string
 	TileID        string
@@ -228,7 +237,7 @@ func openTerminalAndAddTab(ctx context.Context, c control.Peer, w workerCall, ar
 	if args.WorkspaceID == "" || args.WorkerID == "" {
 		return nil, cli.Usagef("a terminal needs a workspace and a worker")
 	}
-	creation, err := resolveTabCreation(ctx, c, id.Generate(), args.WorkspaceID, args.TileID, args.Position)
+	creation, err := resolveTabCreation(ctx, c, id.Generate(), args.WorkspaceID, args.TileID, args.ParentTabID, args.Position)
 	if err != nil {
 		return nil, err
 	}

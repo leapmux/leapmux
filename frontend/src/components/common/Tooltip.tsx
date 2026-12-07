@@ -293,19 +293,33 @@ function clipsOverflow(el: Element): boolean {
  * so it can over-report for `position: fixed` targets nested inside an
  * overflow-hidden container that doesn't actually clip them.
  */
-function isTargetClipped(target: Element): boolean {
+function clipsOwnContent(el: Element): boolean {
   // `<input>` and `<textarea>` always clip overflowing value/text regardless
   // of their computed overflow (which browsers typically report as `visible`).
-  const intrinsicallyClips = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
-  const csTarget = intrinsicallyClips
+  const intrinsicallyClips = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+  const cs = intrinsicallyClips
     ? null
-    : getComputedStyle(target)
-  const clipsSelfX = intrinsicallyClips || csTarget!.overflowX !== 'visible'
-  const clipsSelfY = intrinsicallyClips || csTarget!.overflowY !== 'visible'
-  if (clipsSelfX && target.scrollWidth - target.clientWidth > CLIP_TOLERANCE_PX)
+    : getComputedStyle(el)
+  const clipsX = intrinsicallyClips || cs!.overflowX !== 'visible'
+  const clipsY = intrinsicallyClips || cs!.overflowY !== 'visible'
+  if (clipsX && el.scrollWidth - el.clientWidth > CLIP_TOLERANCE_PX)
     return true
-  if (clipsSelfY && target.scrollHeight - target.clientHeight > CLIP_TOLERANCE_PX)
+  if (clipsY && el.scrollHeight - el.clientHeight > CLIP_TOLERANCE_PX)
     return true
+  return false
+}
+
+function isTargetClipped(target: Element): boolean {
+  if (clipsOwnContent(target))
+    return true
+  const stack: Element[] = Array.from(target.children)
+  while (stack.length > 0) {
+    const el = stack.pop()!
+    if (clipsOwnContent(el))
+      return true
+    for (const child of el.children)
+      stack.push(child)
+  }
 
   const rect = target.getBoundingClientRect()
   // Stop at <body>; the viewport check below covers <html> and the visual viewport.
@@ -317,8 +331,9 @@ function isTargetClipped(target: Element): boolean {
     // still counts as clipped.
     //
     // The HORIZONTAL axis only. A container that deliberately runs past its
-    // scroller (`sectionItems` is `width: max-content`) hides text that no
-    // ellipsis marks, and this walk is the only detector for it. The vertical
+    // scroller (`DirectoryTree`'s `treeContainer` is `width: max-content`) hides
+    // text that no ellipsis marks, and this walk is the only detector for it. The
+    // vertical
     // axis carries no such case: a row scrolled half out of a list FITS its own
     // box, and reporting it as clipped shows a tooltip that repeats a label the
     // reader can already read.

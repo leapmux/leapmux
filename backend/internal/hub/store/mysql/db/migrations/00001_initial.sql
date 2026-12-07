@@ -258,7 +258,7 @@ CREATE TABLE workspace_sections (
     -- SectionType and Sidebar ordinals (proto/leapmux/v1/section.proto).
     -- DEFAULT 1 is SECTION_TYPE_WORKSPACES_CUSTOM and SIDEBAR_LEFT.
     -- TestEnumColumnChecksMatchTheirProtoRanges checks both ranges.
-    section_type INT NOT NULL DEFAULT 1 CHECK (section_type BETWEEN 1 AND 7),
+    section_type INT NOT NULL DEFAULT 1 CHECK (section_type BETWEEN 1 AND 8),
     sidebar      INT NOT NULL DEFAULT 1 CHECK (sidebar BETWEEN 1 AND 2),
     created_at   DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     -- NULL for a custom section, the type itself otherwise. Carries the
@@ -419,6 +419,8 @@ CREATE TABLE workspace_tab_owned (
     worker_id    VARCHAR(255) NOT NULL,
     tile_id      VARCHAR(255) NOT NULL,
     position     TEXT NOT NULL,
+    parent_tab_id VARCHAR(255) NOT NULL DEFAULT '',
+    native_root_agent_id VARCHAR(255) NOT NULL,
     -- No DEFAULT: SQL that omits it fails instead of storing "not rendered".
     rendered     BOOLEAN NOT NULL,
     PRIMARY KEY (user_id, tab_id),
@@ -466,6 +468,7 @@ CREATE TABLE lifecycle_outbox (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) COLLATE=utf8mb4_bin;
 CREATE INDEX idx_lifecycle_outbox_pending ON lifecycle_outbox(user_id, consumed_at, id);
+CREATE INDEX idx_lifecycle_outbox_pending_owners ON lifecycle_outbox(consumed_at, user_id);
 
 CREATE TABLE revocation_events (
     id         VARCHAR(255) PRIMARY KEY,
@@ -768,8 +771,8 @@ CREATE TABLE worker_tab_publications (
     request_hash VARBINARY(32) NOT NULL CHECK (length(request_hash) = 32),
     response_payload LONGBLOB NOT NULL,
     PRIMARY KEY (user_id, worker_id, tab_id),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE
+    UNIQUE (user_id, tab_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) COLLATE=utf8mb4_bin;
 
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);

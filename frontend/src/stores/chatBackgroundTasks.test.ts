@@ -1,12 +1,13 @@
 import type { BackgroundTaskItem as ProtoBackgroundTaskItem } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import { describe, expect, it } from 'vitest'
-import { BackgroundTaskKind, BackgroundTaskRole, BackgroundTaskStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentStatus, BackgroundTaskKind, BackgroundTaskRole, BackgroundTaskStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   backgroundTaskEndLabel,
   backgroundTaskEndTooltip,
   backgroundTaskStatusLabel,
+  childTabBackgroundTasks,
   chipTasksFor,
   countActiveBackgroundTasks,
   createTabTaskScope,
@@ -548,5 +549,58 @@ describe('protoBackgroundTaskToStore role validation', () => {
     if (role !== BackgroundTaskRole.UNSPECIFIED)
       expect(record.rawRole).toBe(role)
     expect(countActiveBackgroundTasks([record])).toBe(0)
+  })
+})
+
+describe('childTabBackgroundTasks', () => {
+  it('lists only direct ordinary agent children of the selected tab with their own activity', () => {
+    const agent = { workspaceId: 'workspace', type: TabType.AGENT } as const
+    const tasks = childTabBackgroundTasks('terminal-parent', [
+      {
+        ...agent,
+        id: 'working',
+        parentTabId: 'terminal-parent',
+        workerId: 'worker-2',
+        gitToplevel: '/other/repo',
+      },
+      {
+        ...agent,
+        id: 'starting',
+        parentTabId: 'terminal-parent',
+        agentStatus: AgentStatus.STARTING,
+      },
+      { ...agent, id: 'waiting', parentTabId: 'terminal-parent' },
+      {
+        ...agent,
+        id: 'failed',
+        parentTabId: 'terminal-parent',
+        agentStatus: AgentStatus.STARTUP_FAILED,
+      },
+      { ...agent, id: 'grandchild', parentTabId: 'working' },
+      { ...agent, id: 'native', nativeRootAgentId: 'working' },
+      { ...agent, id: 'top-level', parentTabId: '' },
+      {
+        type: TabType.TERMINAL,
+        id: 'terminal-child',
+        parentTabId: 'terminal-parent',
+        workspaceId: 'workspace',
+      },
+    ], (id) => {
+      if (id === 'working')
+        return AgentActivityState.WORKING
+      if (id === 'waiting')
+        return AgentActivityState.WAITING_FOR_USER
+      return AgentActivityState.IDLE
+    })
+
+    expect(tasks.map(task => [task.childTabId, task.childState])).toEqual([
+      ['working', 'Working'],
+      ['starting', 'Starting'],
+      ['waiting', 'Waiting for input'],
+      ['failed', 'Failed'],
+    ])
+    expect(tasks.every(task => !Object.hasOwn(task, 'childAgentId'))).toBe(true)
+    expect(countActiveBackgroundTasks(tasks)).toBe(0)
+    expect(filterBackgroundTasksByKind(tasks, 'subagent')).toEqual(tasks)
   })
 })

@@ -315,7 +315,7 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 							for _, a := range resp.GetAgents() {
 								res.details[a.GetId()] = tabDetail{Title: a.GetTitle(), State: enumToken(a.GetActivityState()), Agent: a}
 								res.agentWorker[a.GetId()] = workerID
-								if opts.IncludeControlRequests && a.GetActivityState() == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER {
+								if opts.IncludeControlRequests && (a.GetPendingControlRequests() > 0 || a.GetActivityState() == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER) {
 									waitingAgents = append(waitingAgents, a.GetId())
 								}
 							}

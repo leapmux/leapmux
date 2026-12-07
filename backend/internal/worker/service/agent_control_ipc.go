@@ -75,7 +75,9 @@ func (svc *Service) remintControlIPC(
 	// blocking call and makes the next call from the tab mint a fresh one. One
 	// reference held here keeps the count off zero, so the retire costs nothing
 	// and a failed mint still lands at zero and revokes, as it should.
-	defer svc.ControlIPC.HoldDelegation(owner)()
+	if release := svc.ControlIPC.HoldDelegation(owner); release != nil {
+		defer release()
+	}
 	reg.replace(tabID)
 
 	// The registry sees this mint through the same seam the open paths use, so

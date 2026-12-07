@@ -176,8 +176,8 @@ export interface CloseSubtreeOpts {
  * live tab + non-root node in the subtree. The root (`tileId`) is
  * handled per `opts.tombstoneRoot`.
  *
- * Used by removeGrid / replaceGridWithLeaf (main + floating-window
- * variants) and the floating-window removal path.
+ * Used by replaceGridWithLeaf, the structural close of a grid or of a
+ * floating window, and the floating-window removal path.
  */
 export function buildCloseSubtreeOps(
   ctx: OpBuilderCtx,

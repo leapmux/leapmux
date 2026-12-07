@@ -28,9 +28,19 @@ export const leafDragging = style({
   opacity: 0.4,
 })
 
+export const nativeSubagentRow = style({
+  opacity: 0.85,
+  fontStyle: 'italic',
+})
+
 export const groupIcon = style({
   flexShrink: 0,
   color: 'var(--primary)',
+})
+
+export const groupIconMuted = style({
+  flexShrink: 0,
+  color: 'var(--muted-foreground)',
 })
 
 export const tabIcon = style({
@@ -40,15 +50,73 @@ export const tabIcon = style({
 export const tabLabel = style([
   clippedText,
   {
-  // Natural content width (capped by row via flex-shrink) — not flex: 1 —
-  // so getBoundingClientRect on this span reflects where the text actually
-  // is. The tooltip centers over the rect; flex: 1 would stretch this into
-  // the trailing empty space and place the tooltip far to the right. The
-  // close button in sidebarActions still sits flush-right via margin-left:
-  // auto, so no layout shift.
+    // Natural content width (capped by row via flex-shrink) — not flex: 1 —
+    // so getBoundingClientRect on this span reflects where the text actually
+    // is. The tooltip centers over the rect; flex: 1 would stretch this into
+    // the trailing empty space and place the tooltip far to the right.
     flex: '0 1 auto',
   },
 ])
+
+export const provenanceLabel = style([
+  clippedText,
+  {
+    flex: '0 1 auto',
+    color: 'var(--muted-foreground)',
+    fontSize: 'var(--text-8)',
+  },
+])
+
+export const childContextPill = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  maxWidth: '120px',
+  padding: '0 var(--space-1)',
+  height: '18px',
+  borderRadius: 'var(--radius-small)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--secondary)',
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 1,
+  cursor: 'pointer',
+  flex: '0 1 auto',
+  minWidth: 0,
+  overflow: 'hidden',
+  selectors: {
+    '&:hover': {
+      color: 'var(--foreground)',
+      borderColor: 'var(--ring)',
+    },
+  },
+})
+
+export const childContextPillText = style([
+  clippedText,
+  {
+    flex: '0 1 auto',
+  },
+])
+
+export const collapsedCountBadge = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  padding: '0 var(--space-1)',
+  borderRadius: 'var(--radius-small)',
+  backgroundColor: 'var(--secondary)',
+  flexShrink: 0,
+})
+
+export const placeRow = style({
+  selectors: {
+    '&[data-detach-drop="true"]': {
+      outline: '1px dashed var(--primary)',
+      outlineOffset: '-1px',
+      backgroundColor: 'var(--accent)',
+    },
+  },
+})
 
 export const leafActions = style({
   minWidth: 0,
@@ -68,4 +136,22 @@ export const tabRenameInput = style({
   ':focus-visible': {
     boxShadow: '0 0 0 2px var(--ring)',
   },
+})
+
+export const childDisclosure = style({
+  padding: 0,
+  width: 16,
+  height: 16,
+  border: 0,
+  background: 'transparent',
+  color: 'var(--muted-foreground)',
+  flexShrink: 0,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+})
+
+export const parentDropHint = style({
+  color: 'var(--primary)',
+  fontSize: 'var(--text-8)',
 })

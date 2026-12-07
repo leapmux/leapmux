@@ -9,6 +9,8 @@ Install the bundled Agent Skills to teach your coding agents how to use LeapMux.
 
 ## Included skills
 
+Delegates, council members, and reviewers open as children of the coordinating tab. Handoff opens the receiving agent at the top level.
+
 When a bundled skill opens an agent, it prefers Smart permissions. The Worker uses ordinary settings if the provider cannot apply Smart. A coordinator can use one continuous watcher to receive alerts from its spawned tabs while it works. See the [core skill](/skills/leapmux/SKILL.md) for the launch and watcher commands.
 
 | Skill | What it lets an agent do | Raw `SKILL.md` | Companion reference |

@@ -33,6 +33,7 @@ type defaultSection struct {
 // generation identical by construction instead of by inspection.
 // An ARRAY, not a slice, so len() below stays a constant expression.
 var defaults = [...]defaultSection{
+	{"Needs attention", leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION, leapmuxv1.Sidebar_SIDEBAR_LEFT},
 	{"In progress", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, leapmuxv1.Sidebar_SIDEBAR_LEFT},
 	{"Archived", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, leapmuxv1.Sidebar_SIDEBAR_LEFT},
 	{"Workers", leapmuxv1.SectionType_SECTION_TYPE_WORKERS, leapmuxv1.Sidebar_SIDEBAR_LEFT},

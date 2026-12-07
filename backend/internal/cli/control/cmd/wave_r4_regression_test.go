@@ -202,7 +202,7 @@ func (w *siblingDirtyWorktreeWorker) DispatchWith(_ context.Context, _ channel.C
 				},
 			})
 		}
-		writeProtoResponse(rw, &leapmuxv1.InspectTabsCloseResponse{Items: items})
+		writeProtoResponse(rw, closeCheckoutFixture(items))
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}

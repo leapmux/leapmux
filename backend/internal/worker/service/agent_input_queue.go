@@ -247,6 +247,9 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		if !svc.Agents.AgentAlive(row.OwnerAgentID) {
 			return inputqueue.DispatchResult{}, &inputqueue.DeliveryError{Err: agent.ErrAgentNotFound, Outcome: inputqueue.DispatchNotReady}
 		}
+		if err := svc.requireCurrentHostedAgent(item.AgentID); err != nil {
+			return inputqueue.DispatchResult{}, err
+		}
 		result, err := svc.Agents.SendChildInput(row.OwnerAgentID, row.RowKey, agent.ChildInput{InputID: item.ID, Content: text, Attachments: attachments, Ready: svc.childInputReady(item.AgentID)})
 		if err != nil {
 			if errors.Is(err, agent.ErrChildOperationUnsupported) {
@@ -438,6 +441,9 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 		}
 		if !a.svc.Agents.AgentAlive(row.OwnerAgentID) {
 			return inputqueue.DispatchResult{}, &inputqueue.DeliveryError{Err: agent.ErrAgentNotFound, Outcome: inputqueue.DispatchNotReady}
+		}
+		if err := a.svc.requireCurrentHostedAgent(item.AgentID); err != nil {
+			return inputqueue.DispatchResult{}, err
 		}
 		receipt, err = a.svc.Agents.SteerChildInput(row.OwnerAgentID, row.RowKey, request)
 	} else if item.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER {

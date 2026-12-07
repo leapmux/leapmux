@@ -232,21 +232,19 @@ func (w *dirtyWorktreeWorker) DispatchWith(_ context.Context, _ channel.Caller, 
 			},
 		})
 	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
-		writeProtoResponse(rw, &leapmuxv1.InspectTabsCloseResponse{
-			Items: []*leapmuxv1.TabCloseInspection{
-				{
-					Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: w.tabID},
-					ShouldPrompt: true,
-					IsWorktree:   true,
-					BranchName:   "feature/wip",
-					WorktreePath: "/repo/wt-wip",
-					GitState: &leapmuxv1.BranchGitState{
-						HasUncommittedChanges: w.uncommitted,
-						Comparison:            fixtureCommitComparison(fetchedOriginComparison, proto.Int32(2)),
-					},
+		writeProtoResponse(rw, closeCheckoutFixture([]*leapmuxv1.TabCloseInspection{
+			{
+				Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: w.tabID},
+				ShouldPrompt: true,
+				IsWorktree:   true,
+				BranchName:   "feature/wip",
+				WorktreePath: "/repo/wt-wip",
+				GitState: &leapmuxv1.BranchGitState{
+					HasUncommittedChanges: w.uncommitted,
+					Comparison:            fixtureCommitComparison(fetchedOriginComparison, proto.Int32(2)),
 				},
 			},
-		})
+		}))
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}

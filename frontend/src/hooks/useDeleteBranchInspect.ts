@@ -11,12 +11,6 @@ export interface UseDeleteBranchInspectArgs {
   workerId: string
   gitToplevel: string
   /**
-   * Branch label the calling row already knows. Threaded to the worker
-   * as `branchNameHint` so it can parallelize `queryGitPathInfo` and
-   * `pushStatusForPath`. Empty string for the "(no branch)" sidebar row.
-   */
-  branchName: string | null
-  /**
    * Error sink for the dialog's banner. The hook also logs the
    * underlying error before delegating.
    */
@@ -45,7 +39,7 @@ export function useDeleteBranchInspect(args: UseDeleteBranchInspectArgs): Delete
   const fetcher = createGuardedFetch<void, InspectBranchDeletionResponse>({
     fetch: (_args, signal) => workerGit.inspectBranchDeletion(args.workerId, {
       path: args.gitToplevel,
-      branchNameHint: args.branchName ?? '',
+      prepareWorktreeRemoval: true,
     }, { signal }),
     applySuccess: resp => setInfo(resp),
     onError: (err) => {

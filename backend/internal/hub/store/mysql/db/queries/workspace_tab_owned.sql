@@ -2,14 +2,16 @@
 -- The update branch must set rendered too, or a flip of the flag alone is lost.
 -- The composite workspace key is checked on the update branch as well, so a
 -- row cannot move into a workspace its user does not own.
-INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, native_root_agent_id, rendered)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
     workspace_id = VALUES(workspace_id),
     tab_type     = VALUES(tab_type),
     worker_id    = VALUES(worker_id),
     tile_id      = VALUES(tile_id),
     position     = VALUES(position),
+    parent_tab_id = VALUES(parent_tab_id),
+    native_root_agent_id = VALUES(native_root_agent_id),
     rendered     = VALUES(rendered);
 
 -- BulkUpsertTabs runs the above upsert against N rows in one statement. sqlc
@@ -18,12 +20,12 @@ ON DUPLICATE KEY UPDATE
 -- runtime:
 --
 --   INSERT INTO workspace_tab_owned
---     (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
---   VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?), ...
+--     (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, native_root_agent_id, rendered)
+--   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?, ?, ?), ...
 --   ON DUPLICATE KEY UPDATE ... (same as UpsertOwnedTab)
 --
 -- The adapter chunks the input to stay under MySQL's max_prepared_stmt
--- placeholder count (65535 by default; 8 params per row). It uses 4096 rows
+-- placeholder count (65535, with 10 parameters per row). It uses 4096 rows
 -- per chunk, well under that limit.
 
 -- BulkDeleteTabs deletes N (user_id, tab_id) pairs in one statement.
@@ -66,16 +68,16 @@ ORDER BY wto.workspace_id, wto.position;
 -- own the workspace see nothing, and it keeps the read owner-scoped by its
 -- own WHERE clause.
 --
--- Returns the tab ROWS, not just the distinct worker ids. The caller needs
--- both: the worker set to fan out to, and the (tab_type, tab_id) list each
--- worker must tear down. Reading them here -- inside the delete transaction --
+-- Returns every owned tab and its native root identity when present.
+-- Workspace deletion uses this identity to exclude virtual transcripts from
+-- Worker cleanup while it deletes the whole layout. Reading them here -- inside the delete transaction --
 -- is what makes the two atomic. When each caller resolved its own list
 -- beforehand, a tab a peer opened in between was missed, a failed read
 -- degraded silently to "close nothing", and both callers read only the
 -- rendered rows, a strict SUBSET of this table, so a projection-hidden tab was
 -- structurally unreachable rather than merely late.
 -- name: ListOwnedTabsByWorkspace :many
-SELECT worker_id, tab_type, tab_id FROM workspace_tab_owned
+SELECT worker_id, tab_type, tab_id, native_root_agent_id FROM workspace_tab_owned
 WHERE user_id = ? AND workspace_id = ?
 ORDER BY worker_id, tab_id;
 
@@ -84,6 +86,12 @@ ORDER BY worker_id, tab_id;
 -- key, not a filter: without it this :one returns an arbitrary tenant's row.
 -- name: GetOwnedTab :one
 SELECT * FROM workspace_tab_owned WHERE user_id = ? AND tab_id = ?;
+
+-- ListOwnedTabsByIDs batches GetOwnedTab for multi-tab retirement verification
+-- while staying scoped to user_id on the composite primary key.
+-- name: ListOwnedTabsByIDs :many
+SELECT * FROM workspace_tab_owned
+WHERE user_id = sqlc.arg(user_id) AND tab_id IN (sqlc.slice('tab_ids'));
 
 -- ListRenderedTabsByWorkspaceIDs binds user_id as well as the workspace set.
 -- Tab ids are unique only within one user, and the read must stay

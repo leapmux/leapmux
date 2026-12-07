@@ -152,6 +152,8 @@ const TAB_POLICY: Record<FieldCase<SetTabRegisterOp>, RegisterPolicy> = {
   displayMode: 'LWW_NOT_COALESCED',
   fileViewMode: 'LWW_NOT_COALESCED',
   fileDiffBase: 'LWW_NOT_COALESCED',
+  parentTabId: 'LWW_NOT_COALESCED',
+  nativeRootAgentId: 'LWW_NOT_COALESCED',
 }
 
 const FLOATING_WINDOW_POLICY: Record<FieldCase<SetFloatingWindowRegisterOp>, RegisterPolicy> = {
@@ -257,9 +259,24 @@ function policyKey(
  * the move-defining registers the coalescing table excludes are precisely the
  * ones whose inversion is permanent. See the LWW-MUTABLE tables above.
  */
+/**
+ * Whether a batch carries conditional Hub validation (`tabClosePlans`,
+ * `structuralTabClosePlans`, or a `parentTabId` write) that can reject the
+ * whole batch even when its registers are LWW-mutable. A conditional batch
+ * must never be dropped AND must never supersede/cancel an earlier batch whose
+ * write would be lost if the conditional batch rejects.
+ */
+function isConditionalBatch(batch: OpBatch): boolean {
+  if ((batch.tabClosePlans?.length ?? 0) > 0 || (batch.structuralTabClosePlans?.length ?? 0) > 0)
+    return true
+  return batch.ops.some(op => op.body.case === 'setTabRegister' && op.body.value.field.case === 'parentTabId')
+}
+
 export function supersededParkedBatchIds(parked: Iterable<OpBatch>, outgoing: OpBatch[]): string[] {
   const outgoingKeys = new Set<string>()
   for (const batch of outgoing) {
+    if (isConditionalBatch(batch))
+      continue
     for (const op of batch.ops) {
       const key = lwwRegisterKey(op)
       if (key !== null)
@@ -270,6 +287,8 @@ export function supersededParkedBatchIds(parked: Iterable<OpBatch>, outgoing: Op
     return []
   const out: string[] = []
   for (const batch of parked) {
+    if (isConditionalBatch(batch))
+      continue
     if (batchFullySuperseded(batch, lwwRegisterKey, key => outgoingKeys.has(key)))
       out.push(batch.batchId)
   }
@@ -328,6 +347,8 @@ export function coalesceQueuedBatches(batches: OpBatch[]): CoalesceResult {
   // within one batch every op is kept or dropped together.
   const lastBatchFor = new Map<string, number>()
   batches.forEach((batch, i) => {
+    if (isConditionalBatch(batch))
+      return
     for (const op of batch.ops) {
       const key = registerKey(op)
       if (key !== null)
@@ -339,7 +360,7 @@ export function coalesceQueuedBatches(batches: OpBatch[]): CoalesceResult {
   const droppedBatchIds: string[] = []
   let droppedOps = 0
   batches.forEach((batch, i) => {
-    if (batchFullySuperseded(batch, registerKey, key => lastBatchFor.get(key) !== i)) {
+    if (!isConditionalBatch(batch) && batchFullySuperseded(batch, registerKey, key => lastBatchFor.get(key) !== i)) {
       droppedBatchIds.push(batch.batchId)
       droppedOps += batch.ops.length
       return

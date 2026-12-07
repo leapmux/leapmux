@@ -188,8 +188,10 @@ type SubmitInput struct {
 	// layer over.
 	WorkerScope             func(workerID string) bool
 	CanCloseArtifactViewers bool
+	TabAuthorization        *TabSubmitAuthorization
 	Internal                bool
 	publication             *PublicationReceipt
+	nativeTabID             string
 	layoutLifecycle         *LayoutLifecycleCommit
 }
 
@@ -1316,7 +1318,16 @@ func (m *Manager) processBatch(ctx context.Context, in SubmitInput, batch *leapm
 	}
 
 	// 4-10. Validate against working copy.
-	res, working := ValidateBatch(ctx, m.state, batch.GetOps(), in.Internal, in.PrincipalID, scopedAuthChecker(m.auth, in.WorkerScope))
+	admission := tabAdmission{nativeTabID: in.nativeTabID, submitter: in.TabAuthorization}
+	if in.publication != nil {
+		admission.ordinaryTabID = in.publication.TabID
+	}
+	if !in.Internal {
+		admission.lookupReceipt = func(ctx context.Context, tabID string) (*PublicationReceipt, error) {
+			return m.journal.LookupTabPublicationByTabID(ctx, m.owner.String(), tabID)
+		}
+	}
+	res, working := validateBatch(ctx, m.state, batch, in.Internal, in.PrincipalID, scopedAuthChecker(m.auth, in.WorkerScope), admission)
 	if res.Err != nil {
 		// A permission lookup failed transiently (store error), not a genuine
 		// deny: return it so Submit surfaces a retryable error instead of a
@@ -1487,7 +1498,7 @@ func (m *Manager) processBatch(ctx context.Context, in SubmitInput, batch *leapm
 	}
 
 	// 12. Per-subscriber broadcast.
-	m.broadcastBatch(batch, res)
+	m.broadcastBatch(committedOpsBatch(batch), res)
 
 	committed := make([]*leapmuxv1.CommittedOp, 0, len(batch.GetOps()))
 	for _, op := range batch.GetOps() {
@@ -1606,7 +1617,7 @@ func (m *Manager) commit(ctx context.Context, in SubmitInput, batch *leapmuxv1.O
 	transitions := AffectedEntitiesToProto(res.AffectedEntities, working)
 	if err := m.journal.CommitBatch(ctx, CommitBatch{
 		UserID:      m.owner.String(),
-		Batch:       batch,
+		Batch:       committedOpsBatch(batch),
 		PrincipalID: in.PrincipalID,
 		Epoch:       m.state.GetCurrentEpoch(),
 		Dedup: DedupEntry{

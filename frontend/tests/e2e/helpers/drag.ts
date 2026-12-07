@@ -90,34 +90,81 @@ export async function mouseDragOnto(page: Page, opts: {
  * which makes a stacking context that covers the leaf, so the press would hit the row. The sensor listens for its
  * moves and its release on `document`, and it starts the drag by travel, so synthetic events drive it the same way.
  * The press is 10px inside the leaf's left edge, where the label starts.
+ *
+ * `beforeRelease` runs after the pointer reaches the target and before the release. The button stays down until it
+ * returns, so a layout revision can land under a held drag. A failure in it still releases the button.
  */
-export async function dragSidebarLeafTo(leaf: Locator, target: ViewportPoint): Promise<void> {
-  await leaf.evaluate(async (element, { targetX, targetY, activation }) => {
-    const pointer = (type: string, clientX: number, clientY: number, buttons: number) => new PointerEvent(type, {
-      clientX,
-      clientY,
+export async function dragSidebarLeafTo(leaf: Locator, target: ViewportPoint | Locator, cancel = false, beforeRelease?: () => Promise<void>): Promise<void> {
+  const page = leaf.page()
+  const origin = await leaf.evaluate((element, move) => {
+    const rect = element.getBoundingClientRect()
+    const x = rect.x + 10
+    const y = rect.y + rect.height / 2
+    element.dispatchEvent(new PointerEvent('pointerdown', {
+      clientX: x,
+      clientY: y,
       pointerId: 1,
       button: 0,
-      buttons,
+      buttons: 1,
       isPrimary: true,
       bubbles: true,
       cancelable: true,
-    })
-    const frames = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    const rect = element.getBoundingClientRect()
-    const startX = rect.x + 10
-    const startY = rect.y + rect.height / 2
-    element.dispatchEvent(pointer('pointerdown', startX, startY, 1))
-    // Past the activation distance first, as `mouseDragOnto` does, so the drag starts before the moves to the target.
-    document.dispatchEvent(pointer('pointermove', startX + activation.x, startY + activation.y, 1))
-    const steps = 10
-    for (let step = 1; step <= steps; step++) {
-      const x = startX + activation.x + ((targetX - startX - activation.x) * step) / steps
-      const y = startY + activation.y + ((targetY - startY - activation.y) * step) / steps
-      document.dispatchEvent(pointer('pointermove', x, y, 1))
-    }
-    await frames()
-    document.dispatchEvent(pointer('pointerup', targetX, targetY, 0))
-    await frames()
-  }, { targetX: target.x, targetY: target.y, activation: ACTIVATION_MOVE })
+    }))
+    document.dispatchEvent(new PointerEvent('pointermove', {
+      clientX: x + move.x,
+      clientY: y + move.y,
+      pointerId: 1,
+      button: 0,
+      buttons: 1,
+      isPrimary: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    return { x: x + move.x, y: y + move.y }
+  }, ACTIVATION_MOVE)
+
+  let destination = origin
+  try {
+    if (!('x' in target))
+      await settleFrames(page)
+    destination = 'x' in target
+      ? target
+      : await boxCenter(target)
+    await page.evaluate(async ({ from, to, cancel }) => {
+      for (let step = 1; step <= 10; step++) {
+        const x = from.x + (to.x - from.x) * step / 10
+        const y = from.y + (to.y - from.y) * step / 10
+        document.dispatchEvent(new PointerEvent('pointermove', {
+          clientX: x,
+          clientY: y,
+          pointerId: 1,
+          button: 0,
+          buttons: 1,
+          isPrimary: true,
+          bubbles: true,
+          cancelable: true,
+        }))
+      }
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      if (cancel)
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    }, { from: origin, to: destination, cancel })
+    // The button stays down until this returns, so a layout revision can land under a held drag.
+    await beforeRelease?.()
+  }
+  finally {
+    await page.evaluate(({ x, y }) => {
+      document.dispatchEvent(new PointerEvent('pointerup', {
+        clientX: x,
+        clientY: y,
+        pointerId: 1,
+        button: 0,
+        buttons: 0,
+        isPrimary: true,
+        bubbles: true,
+        cancelable: true,
+      }))
+    }, destination)
+  }
+  await settleFrames(page)
 }

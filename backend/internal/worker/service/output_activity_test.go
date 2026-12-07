@@ -1541,11 +1541,13 @@ func TestActivity_AChildTurnFlagKeepsTheCountItsTurnEndRecorded(t *testing.T) {
 		"the child's clear must not discard the count its own turn end recorded")
 	assert.Equal(t, int32(4), *unspentToolCount(h, "child-1"))
 
-	// The next turn's rising edge must not discard it either: the child's
-	// registry row settles the run, and that settle is what spends the count.
+	// A new turn supersedes the accepted end of the previous generation.
 	h.setTurnActive("child-1", "root-1", true)
-	require.NotNil(t, unspentToolCount(h, "child-1"))
-	assert.Equal(t, int32(4), *unspentToolCount(h, "child-1"))
+	assert.Nil(t, unspentToolCount(h, "child-1"))
+	activity := h.activityFor("child-1", "root-1")
+	activity.mu.Lock()
+	defer activity.mu.Unlock()
+	assert.False(t, activity.acceptedTurnEnd)
 }
 
 func TestActivity_ARootTurnFlagStillOwnsTheCount(t *testing.T) {
@@ -1729,6 +1731,87 @@ func TestActivity_APromptAnsweredAtOnceStillReachesTheClient(t *testing.T) {
 	assert.Equal(t, 0, settles.close(), "a prompt opens no window, whoever answers it")
 	assert.Equal(t, []bool{true, false, true}, rec.busyStates(),
 		"the prompt reached the client even though the answer followed at once")
+}
+
+func TestActivity_PersistedTurnEndSettlesWithItsCause(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		body      string
+		exits     bool
+		wantCount *int32
+	}{
+		{name: "settles with a known zero", body: `{"type":"result","num_tool_uses":0}`, wantCount: new(int32)},
+		{name: "settles on process exit with an omitted count", body: `{"type":"result","subtype":"success"}`, exits: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const rootID = "accepted-turn-end"
+			svc, sink := setupRootSink(t, rootID)
+			held := holdSettles(t, svc.Output)
+			var alive atomic.Bool
+			alive.Store(true)
+			svc.Output.processRunning = func(string) bool { return alive.Load() }
+			svc.Output.NoteAgentProcessStarted(rootID)
+			svc.Output.WaitActivityRefreshes()
+			rec := watchActivity(t, svc, rootID)
+
+			sink.SetTurnState(agent.TurnState{Active: true}, 1)
+			require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{Completion: agent.MessageCompletionComplete, Original: []byte(tc.body)}, agent.SpanInfo{}))
+			sink.SetTurnState(agent.TurnState{Active: false}, 2)
+			require.Equal(t, []bool{true}, rec.busyStates(), "the settle is still held")
+			if tc.exits {
+				alive.Store(false)
+				svc.Output.NoteAgentProcessExited(rootID, sink)
+				svc.Output.WaitActivityRefreshes()
+				assert.Equal(t, 0, held.close(), "exit cancels the held publication")
+			} else {
+				require.Equal(t, 1, held.close())
+			}
+			require.Equal(t, []bool{true, false}, rec.busyStates())
+			assert.Equal(t, leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_TURN_ENDED, rec.last().GetSettleCause())
+			assert.Equal(t, tc.wantCount, rec.last().NumToolUses)
+		})
+	}
+}
+
+func TestActivity_ProcessExitSettlesOnlyItsOwnGeneration(t *testing.T) {
+	t.Parallel()
+
+	const rootID = "process-exit-generation"
+	svc, predecessor := setupRootSink(t, rootID)
+	held := holdSettles(t, svc.Output)
+	var alive atomic.Bool
+	alive.Store(true)
+	svc.Output.processRunning = func(string) bool { return alive.Load() }
+	svc.Output.NoteAgentProcessStarted(rootID)
+	svc.Output.WaitActivityRefreshes()
+	rec := watchActivity(t, svc, rootID)
+
+	predecessor.SetTurnState(agent.TurnState{Active: true}, 1)
+	require.NoError(t, predecessor.PersistTurnEnd(agent.MessageContent{Completion: agent.MessageCompletionComplete, Original: []byte(`{"type":"result","subtype":"success"}`)}, agent.SpanInfo{}))
+	predecessor.SetTurnState(agent.TurnState{Active: false}, 2)
+	require.Equal(t, []bool{true}, rec.busyStates())
+
+	successor := newTestRootOutputSink(t, svc.Output, rootID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	svc.Output.NoteAgentProcessStarted(rootID)
+	svc.Output.WaitActivityRefreshes()
+	require.Equal(t, []bool{true, false}, rec.busyStates())
+	assert.Equal(t, leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_UNSPECIFIED, rec.last().GetSettleCause())
+
+	successor.SetTurnState(agent.TurnState{Active: true}, 1)
+	svc.Output.NoteAgentProcessExited(rootID, predecessor)
+	svc.Output.WaitActivityRefreshes()
+	require.Equal(t, []bool{true, false, true}, rec.busyStates(), "an earlier exit leaves the successor working")
+
+	alive.Store(false)
+	svc.Output.NoteAgentProcessExited(rootID, successor)
+	svc.Output.WaitActivityRefreshes()
+	assert.Equal(t, 0, held.close())
+	require.Equal(t, []bool{true, false, true, false}, rec.busyStates())
+	assert.Equal(t, leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_PROCESS_EXIT, rec.last().GetSettleCause())
+	assert.Nil(t, rec.last().NumToolUses)
 }
 
 func TestActivity_AProcessExitPublishesTheTreeWithoutWaiting(t *testing.T) {
@@ -2646,4 +2729,31 @@ func TestSpanActivityConcurrentOpenCloseVsTurnEnd(t *testing.T) {
 		assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE,
 			svc.Output.AgentActivityPublished("span-race-turn-end", "span-race-turn-end"))
 	}
+}
+
+func TestAgentActivitySnapshotReportsPendingControlRequestsWhenIdle(t *testing.T) {
+	t.Parallel()
+
+	svc, _ := setupRootSink(t, "root-pending-idle")
+	svc.Output.processRunning = func(string) bool { return true }
+	svc.Output.NoteAgentProcessStarted("root-pending-idle")
+	svc.Output.WaitActivityRefreshes()
+
+	// Root agent with no active turn/spans but a pending control request reports
+	// IDLE activity_state yet PendingControlRequests == 1.
+	svc.Output.noteControlRequestAdded("root-pending-idle", "root-pending-idle", "req-root", "claim-root")
+	rootSnap := svc.Output.AgentActivitySnapshot("root-pending-idle", "root-pending-idle")
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, rootSnap.State)
+	assert.Equal(t, int32(1), rootSnap.PendingControlRequests)
+
+	// Virtual child agent with a pending control request also reports
+	// PendingControlRequests == 1 even though child state ignores pendingControl.
+	svc.Output.noteControlRequestAdded("child-pending-idle", "root-pending-idle", "req-child", "claim-child")
+	childSnap := svc.Output.AgentActivitySnapshot("child-pending-idle", "root-pending-idle")
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, childSnap.State)
+	assert.Equal(t, int32(1), childSnap.PendingControlRequests)
+
+	// Clearing the request drops PendingControlRequests back to 0.
+	svc.Output.noteControlRequestsRemoved("child-pending-idle", "root-pending-idle", controlRequestInstance{RequestID: "req-child", ClaimToken: "claim-child"})
+	assert.Equal(t, int32(0), svc.Output.AgentActivitySnapshot("child-pending-idle", "root-pending-idle").PendingControlRequests)
 }

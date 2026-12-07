@@ -1,8 +1,12 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -17,7 +21,9 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
@@ -29,10 +35,19 @@ type childCloseWorker struct {
 	closedTabs           []string
 	closeReqs            []*leapmuxv1.CloseTabRequest
 	listDescendantsCalls int
+	lineageOnlyCalls     int
 	inspectResp          *leapmuxv1.InspectLastTabCloseResponse
 	inspectBatchResp     *leapmuxv1.InspectTabsCloseResponse
-	inspectBatchReqs     []*leapmuxv1.InspectTabsCloseRequest
-	closeResp            *leapmuxv1.CloseTabResponse
+	// One reply per read, consumed in order. A read after the queue is empty
+	// takes `inspectBatchResp`.
+	inspectBatchQueue []*leapmuxv1.InspectTabsCloseResponse
+	inspectBatchReqs  []*leapmuxv1.InspectTabsCloseRequest
+	closeResp         *leapmuxv1.CloseTabResponse
+	pushRequests      []*leapmuxv1.PushBranchRequest
+	pushResp          *leapmuxv1.PushBranchResponse
+	removeReqs        []*leapmuxv1.RemoveGitWorktreeRequest
+	removeResp        *leapmuxv1.RemoveGitWorktreeResponse
+	beforePushReply   func()
 }
 
 func (w *childCloseWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -44,6 +59,9 @@ func (w *childCloseWorker) DispatchWith(_ context.Context, _ channel.Caller, req
 		var out []*leapmuxv1.AgentInfo
 		if in.GetIncludeDescendants() {
 			w.listDescendantsCalls++
+			if in.GetLineageOnly() {
+				w.lineageOnlyCalls++
+			}
 			out = append(out, w.agents...)
 		} else {
 			want := make(map[string]struct{}, len(in.GetTabIds()))
@@ -75,14 +93,50 @@ func (w *childCloseWorker) DispatchWith(_ context.Context, _ channel.Caller, req
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.mu.Lock()
 		w.inspectBatchReqs = append(w.inspectBatchReqs, &in)
-		resp := w.inspectBatchResp
+		resp, legacy := w.inspectBatchResp, w.inspectResp
+		if len(w.inspectBatchQueue) > 0 {
+			resp = w.inspectBatchQueue[0]
+			w.inspectBatchQueue = w.inspectBatchQueue[1:]
+		}
 		w.mu.Unlock()
 		if resp == nil {
-			resp = &leapmuxv1.InspectTabsCloseResponse{}
+			resp = singleCheckoutInspectionFixture(legacy, in.GetTabs(), in.GetPrepareCheckoutActions())
 		}
 		writeProtoResponse(rw, resp)
 	case leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure:
 		writeProtoResponse(rw, &leapmuxv1.InspectTerminalProcessesResponse{})
+	case leapmuxv1connect.WorkerGitServicePushBranchProcedure:
+		var in leapmuxv1.PushBranchRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		w.mu.Lock()
+		w.pushRequests = append(w.pushRequests, &in)
+		beforeReply := w.beforePushReply
+		resp := w.pushResp
+		w.mu.Unlock()
+		if beforeReply != nil {
+			beforeReply()
+		}
+		if resp == nil {
+			resp = &leapmuxv1.PushBranchResponse{ReviewedOutcome: leapmuxv1.ReviewedPushOutcome_REVIEWED_PUSH_OUTCOME_CONFIRMED}
+		}
+		writeProtoResponse(rw, resp)
+	case leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure:
+		var in leapmuxv1.RemoveGitWorktreeRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		w.mu.Lock()
+		w.removeReqs = append(w.removeReqs, &in)
+		resp := w.removeResp
+		w.mu.Unlock()
+		if resp == nil {
+			resp = &leapmuxv1.RemoveGitWorktreeResponse{ReviewedOutcome: leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED}
+		}
+		writeProtoResponse(rw, resp)
 	case leapmuxv1connect.WorkerTabServiceCloseTabProcedure:
 		var in leapmuxv1.CloseTabRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
@@ -92,12 +146,53 @@ func (w *childCloseWorker) DispatchWith(_ context.Context, _ channel.Caller, req
 		resp := w.closeResp
 		w.mu.Unlock()
 		if resp == nil {
-			resp = &leapmuxv1.CloseTabResponse{}
+			resp = &leapmuxv1.CloseTabResponse{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED}
 		}
 		writeProtoResponse(rw, resp)
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}
+}
+
+func singleCheckoutInspectionFixture(legacy *leapmuxv1.InspectLastTabCloseResponse, tabs []*leapmuxv1.TabIdent, prepare bool) *leapmuxv1.InspectTabsCloseResponse {
+	response := &leapmuxv1.InspectTabsCloseResponse{}
+	for _, tab := range tabs {
+		workingDir := legacy.GetWorkingDir()
+		if workingDir == "" {
+			workingDir = legacy.GetWorktreePath()
+		}
+		response.Items = append(response.Items, &leapmuxv1.TabCloseInspection{Tab: tab, WorkingDir: workingDir})
+	}
+	if legacy.GetShouldPrompt() {
+		path := legacy.GetWorkingDir()
+		if legacy.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE {
+			path = legacy.GetWorktreePath()
+		}
+		checkout := &leapmuxv1.TabCloseCheckoutReview{
+			Tabs: tabs, Target: legacy.GetTarget(), CheckoutPath: path, BranchName: legacy.GetBranchName(),
+			GitState: legacy.GetGitState(), WorktreeRemovalBlockedReason: legacy.GetWorktreeRemovalBlockedReason(),
+			Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+		}
+		if prepare {
+			if legacy.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE && legacy.GetWorktreeRemovalBlockedReason() == "" {
+				checkout.RemovalSelectionId = "sel-remove-" + path
+			}
+			if legacy.GetGitState().GetCanPush() {
+				checkout.ReviewedPush = &leapmuxv1.TabCloseReviewedPush{
+					SelectionId: "sel-push-" + path,
+					WorkingDir:  path,
+				}
+			}
+		}
+		response.Checkouts = []*leapmuxv1.TabCloseCheckoutReview{checkout}
+	}
+	return response
+}
+
+func (w *childCloseWorker) recordedRemoveReqs() []*leapmuxv1.RemoveGitWorktreeRequest {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]*leapmuxv1.RemoveGitWorktreeRequest(nil), w.removeReqs...)
 }
 
 func (w *childCloseWorker) closed() []string {
@@ -118,6 +213,202 @@ func (w *childCloseWorker) descendantsCalls() int {
 	return w.listDescendantsCalls
 }
 
+func (w *childCloseWorker) reviewedTabs() [][]*leapmuxv1.TabIdent {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make([][]*leapmuxv1.TabIdent, 0, len(w.inspectBatchReqs))
+	for _, req := range w.inspectBatchReqs {
+		out = append(out, req.GetTabs())
+	}
+	return out
+}
+
+func (w *childCloseWorker) recordedPushes() []*leapmuxv1.PushBranchRequest {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]*leapmuxv1.PushBranchRequest(nil), w.pushRequests...)
+}
+
+func (b *stateBuilder) nativeTabOnWorker(tabID, rootID, tileID, workerID string) *stateBuilder {
+	b.tabOnWorker(tabID, tileID, workerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.st.Tabs[tabID].NativeRootAgentId = &leapmuxv1.LWWString{Value: rootID}
+	return b
+}
+
+func TestFreezeTabCloseIncludesOrdinaryChildrenAcrossWorkers(t *testing.T) {
+	t.Parallel()
+	const agent = leapmuxv1.TabType_TAB_TYPE_AGENT
+	const terminal = leapmuxv1.TabType_TAB_TYPE_TERMINAL
+	const file = leapmuxv1.TabType_TAB_TYPE_FILE
+	parent := crdt.TabRef{TabType: terminal, TabID: "parent"}
+	child := crdt.TabRef{TabType: agent, TabID: "child"}
+	grandchild := crdt.TabRef{TabType: file, TabID: "grandchild"}
+	transcript := crdt.TabRef{TabType: agent, TabID: "transcript"}
+	for _, tc := range []struct {
+		name     string
+		selected []crdt.TabRef
+		// A selected descendant of another selected tab joins that tab's plan.
+		ordinary    []crdt.TabRef
+		descendants []crdt.TabRef
+	}{
+		{"parent before grandchild", []crdt.TabRef{parent, grandchild},
+			[]crdt.TabRef{parent, child, grandchild}, []crdt.TabRef{child, grandchild}},
+		{"grandchild before parent", []crdt.TabRef{grandchild, parent},
+			[]crdt.TabRef{parent, child, grandchild}, []crdt.TabRef{child, grandchild}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := newStateBuilder().
+				workspace("ws", "leaf").leafNode("leaf", "", "m").
+				tabOnWorker(parent.TabID, "leaf", "worker-A", terminal).
+				tabOnWorker(child.TabID, "leaf", "worker-B", agent).
+				tabOnWorker(grandchild.TabID, "leaf", "worker-B", file).
+				tabOnWorker("unrelated", "leaf", "worker-A", agent).
+				nativeTabOnWorker(transcript.TabID, child.TabID, "leaf", "worker-B").st
+			state.Tabs[parent.TabID].ParentTabId = &leapmuxv1.LWWString{}
+			state.Tabs[child.TabID].ParentTabId = &leapmuxv1.LWWString{Value: parent.TabID}
+			state.Tabs[grandchild.TabID].ParentTabId = &leapmuxv1.LWWString{Value: child.TabID}
+			state.Tabs["unrelated"].ParentTabId = &leapmuxv1.LWWString{}
+
+			topology := freezeTabClose(state, tc.selected)
+
+			require.True(t, topology.cascade())
+			require.Equal(t, tc.ordinary, topology.ordinary)
+			require.Equal(t, []crdt.TabRef{transcript}, topology.native)
+			// One close covers every selected tab and every tab that a selection implies.
+			require.Equal(t, append(slices.Clone(tc.ordinary), transcript), topology.all())
+			// The result rows lead with the selector's own order.
+			require.Equal(t, tc.selected, topology.requested)
+			require.Len(t, topology.plans, 1)
+			plan := topology.plans[0]
+			require.Equal(t, parent.TabID, plan.GetRoot().GetTab().GetTabId())
+			require.Equal(t, tc.descendants, tabRefTargets(plan.GetDescendants()))
+			for i, target := range plan.GetDescendants() {
+				row := state.GetTabs()[tc.descendants[i].TabID]
+				require.Equal(t, row.GetWorkerId().GetValue(), target.GetWorkerId())
+				require.Equal(t, row.GetParentTabId().GetValue(), target.GetParentTabId())
+			}
+		})
+	}
+}
+
+// Two selected siblings stay two roots, and each root takes its own subtree.
+// A selected ancestor absorbs the descendants that the caller selected too.
+func TestFreezeTabCloseKeepsSiblingRootsAndMergesOverlap(t *testing.T) {
+	t.Parallel()
+	const agent = leapmuxv1.TabType_TAB_TYPE_AGENT
+	const terminal = leapmuxv1.TabType_TAB_TYPE_TERMINAL
+	const file = leapmuxv1.TabType_TAB_TYPE_FILE
+	top := crdt.TabRef{TabType: terminal, TabID: "top"}
+	first, second := crdt.TabRef{TabType: agent, TabID: "first"}, crdt.TabRef{TabType: agent, TabID: "second"}
+	nested := crdt.TabRef{TabType: file, TabID: "nested"}
+	build := func() *leapmuxv1.UserMaterialized {
+		state := newStateBuilder().
+			workspace("ws", "leaf").leafNode("leaf", "", "m").
+			tabOnWorker(top.TabID, "leaf", "worker-A", terminal).
+			tabOnWorker(first.TabID, "leaf", "worker-A", agent).
+			tabOnWorker(second.TabID, "leaf", "worker-B", agent).
+			tabOnWorker(nested.TabID, "leaf", "worker-B", file).st
+		state.Tabs[top.TabID].ParentTabId = &leapmuxv1.LWWString{}
+		for _, id := range []string{first.TabID, second.TabID} {
+			state.Tabs[id].ParentTabId = &leapmuxv1.LWWString{Value: top.TabID}
+		}
+		state.Tabs[nested.TabID].ParentTabId = &leapmuxv1.LWWString{Value: first.TabID}
+		return state
+	}
+
+	t.Run("two sibling roots", func(t *testing.T) {
+		topology := freezeTabClose(build(), []crdt.TabRef{second, first})
+		require.Equal(t, []crdt.TabRef{second, first}, topology.requested)
+		require.Equal(t, []crdt.TabRef{second, first, nested}, topology.ordinary)
+		require.Len(t, topology.plans, 2)
+		require.Equal(t, second.TabID, topology.plans[0].GetRoot().GetTab().GetTabId())
+		require.Empty(t, topology.plans[0].GetDescendants())
+		require.Equal(t, first.TabID, topology.plans[1].GetRoot().GetTab().GetTabId())
+		require.Equal(t, []crdt.TabRef{nested}, tabRefTargets(topology.plans[1].GetDescendants()))
+	})
+
+	t.Run("an ancestor selected with its descendants", func(t *testing.T) {
+		topology := freezeTabClose(build(), []crdt.TabRef{first, top, nested})
+		require.Equal(t, []crdt.TabRef{first, top, nested}, topology.requested)
+		require.Equal(t, []crdt.TabRef{top, first, second, nested}, topology.ordinary)
+		require.True(t, topology.cascade())
+		require.Len(t, topology.plans, 1)
+		require.Equal(t, top.TabID, topology.plans[0].GetRoot().GetTab().GetTabId())
+		require.Equal(t, []crdt.TabRef{first, second, nested}, tabRefTargets(topology.plans[0].GetDescendants()))
+	})
+}
+
+func tabRefTargets(targets []*leapmuxv1.TabCloseTarget) []crdt.TabRef {
+	refs := make([]crdt.TabRef, 0, len(targets))
+	for _, target := range targets {
+		refs = append(refs, crdt.TabRef{TabType: target.GetTab().GetTabType(), TabID: target.GetTab().GetTabId()})
+	}
+	return refs
+}
+
+func TestTabCloseBatchTextListsReviewedCheckouts(t *testing.T) {
+	t.Parallel()
+	result := tabCloseBatchResult{Checkouts: []*leapmuxv1.TabCloseCheckoutReview{
+		{CheckoutPath: "/src/payments", BranchName: "main"},
+		{CheckoutPath: "/src/review", BranchName: "review/auth"},
+	}}
+	var out bytes.Buffer
+	require.NoError(t, result.RenderText(&out))
+	require.Equal(t, "Checkout /src/payments (main)\nCheckout /src/review (review/auth)\n", out.String())
+}
+
+func TestTabCloseReportsUnknownWhenTheExactReceiptExpires(t *testing.T) {
+	tabID := fullTestID("lost-close")
+	ident := &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}
+	located := &leapmuxv1.WorkspaceTab{Tab: ident, WorkspaceId: "workspace", TileId: "root-1", WorkerId: "worker-A"}
+	state := newStateBuilder().workspace("workspace", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(tabID, "root-1", "worker-A", ident.TabType).st
+	state.CurrentEpoch = 1
+	state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
+	worker := &childCloseWorker{agents: []*leapmuxv1.AgentInfo{{Id: tabID, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE}}}
+	var mu sync.Mutex
+	var batches []*leapmuxv1.OpBatch
+	startSpawnIPC(t, &recordingHub{}, worker, func(r *controlipc.Router) {
+		r.Hub = &phase3bHub{fn: func(method string, body []byte) (proto.Message, error) {
+			switch method {
+			case leapmuxv1connect.WorkspaceServiceLocateTabProcedure:
+				return &leapmuxv1.LocateTabResponse{Tab: located}, nil
+			case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
+				return &leapmuxv1.GetMaterializedResponse{State: state}, nil
+			case leapmuxv1connect.UserCRDTSubmitOpsProcedure:
+				request := &leapmuxv1.SubmitOpsRequest{}
+				if err := proto.Unmarshal(body, request); err != nil {
+					return nil, err
+				}
+				batch := request.GetBatches()[0]
+				mu.Lock()
+				defer mu.Unlock()
+				batches = append(batches, batch)
+				if len(batches) == 1 {
+					return nil, connect.NewError(connect.CodeUnavailable, "the close reply was lost")
+				}
+				return &leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{
+					BatchId: batch.GetBatchId(),
+					Outcome: &leapmuxv1.BatchResult_Rejected{Rejected: &leapmuxv1.BatchRejection{
+						Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_STALE_EPOCH,
+					}},
+				}}}, nil
+			default:
+				return &leapmuxv1.ListTabsResponse{Tabs: []*leapmuxv1.WorkspaceTab{located}}, nil
+			}
+		}}
+	})
+
+	failure := runControl(t, "tab", "close", tabID, "--worktree", "keep").requireFailure(t, cli.CodeConflict)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, batches, 2)
+	require.True(t, proto.Equal(batches[0], batches[1]), "retries must preserve the original epoch, guards and batch identity")
+	require.Empty(t, worker.closed())
+	require.Contains(t, failure.Message, "outcome is unknown")
+	require.Contains(t, failure.Hints, "Tab "+tabID+" is still open in workspace workspace.")
+}
+
 func TestAgentCloseChildren_ClosesDirectChildrenAndDeduplicates(t *testing.T) {
 	parentID := fullTestID("parent")
 	child1 := fullTestID("child1")
@@ -127,10 +418,10 @@ func TestAgentCloseChildren_ClosesDirectChildrenAndDeduplicates(t *testing.T) {
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "m").
-		tab(parentID, "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tab(child1, "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tab(child2, "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tab(grandchild, "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(parentID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		nativeTabOnWorker(child1, parentID, "root-1", "worker-A").
+		nativeTabOnWorker(child2, parentID, "root-1", "worker-A").
+		nativeTabOnWorker(grandchild, parentID, "root-1", "worker-A").
 		st
 	hub := &recordingHub{
 		workers:      workerRows("worker-A"),
@@ -154,8 +445,35 @@ func TestAgentCloseChildren_ClosesDirectChildrenAndDeduplicates(t *testing.T) {
 	data := runControl(t, "agent", "close", child1, "children").Data(t)
 	closedRows, ok := data["closed"].([]any)
 	require.True(t, ok)
-	require.Len(t, closedRows, 2)
-	assert.Equal(t, []string{child1, child2}, w.closed())
+	require.Len(t, closedRows, 3)
+	assert.Equal(t, child1, closedRows[0].(map[string]any)["id"])
+	assert.Equal(t, child2, closedRows[1].(map[string]any)["id"])
+	assert.Equal(t, grandchild, closedRows[2].(map[string]any)["id"])
+	assert.Empty(t, w.closed(), "native transcript views need no Worker teardown")
+}
+
+func TestTabClosePreservesExplicitOrderAcrossTabKinds(t *testing.T) {
+	native, file, root := fullTestID("native-first"), fullTestID("file-second"), fullTestID("native-root")
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(root, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		nativeTabOnWorker(native, root, "root-1", "worker-A").
+		tabOnWorker(file, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).st
+	state.Tabs[file].ParentTabId = &leapmuxv1.LWWString{}
+	rows := []*leapmuxv1.WorkspaceTab{
+		{Tab: identForTab(refForTab(state.Tabs[native])), WorkspaceId: "ws-1", TileId: "root-1", WorkerId: "worker-A"},
+		{Tab: identForTab(refForTab(state.Tabs[file])), WorkspaceId: "ws-1", TileId: "root-1", WorkerId: "worker-A"},
+	}
+	hub := &recordingHub{workers: workerRows("worker-A"), tabs: rows, canonicalPlacement: true, materialized: state, onSubmitOps: tabCloseHub().onSubmitOps}
+	worker := &childCloseWorker{}
+	startSpawnIPC(t, hub, worker)
+
+	data := runControl(t, "tab", "close", "id:"+native, "id:"+file, "--worktree", "keep").Data(t)
+	closed, ok := data["closed"].([]any)
+	require.True(t, ok)
+	require.Len(t, closed, 2)
+	assert.Equal(t, native, closed[0].(map[string]any)["id"])
+	assert.Equal(t, file, closed[1].(map[string]any)["id"])
+	assert.Equal(t, []string{file}, worker.closed())
 }
 
 func TestAgentCloseChildren_ClosesSingleChildAndPreservesBusyGuardForRootAgents(t *testing.T) {
@@ -393,10 +711,11 @@ func TestAgentCloseChildren_WorktreeAndAllowBusyEdgeCases(t *testing.T) {
 				ShouldPrompt: true,
 				Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
 				WorktreePath: "/repo/.worktrees/child-discard",
+				WorkingDir:   "/repo/.worktrees/child-discard",
 			},
-			closeResp: &leapmuxv1.CloseTabResponse{
-				WorktreeRemoval: leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED,
-				FailureMessage:  "git worktree remove failed",
+			removeResp: &leapmuxv1.RemoveGitWorktreeResponse{
+				ReviewedOutcome:   leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED,
+				ReviewedErrorHint: "git worktree remove failed",
 			},
 		}
 		startSpawnIPC(t, hub, w)
@@ -414,7 +733,11 @@ func TestAgentCloseChildren_WorktreeAndAllowBusyEdgeCases(t *testing.T) {
 		assert.Equal(t, "partial_failure", env.Data["status"])
 		reqs := w.recordedCloseReqs()
 		require.Len(t, reqs, 1)
-		assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, reqs[0].GetWorktreeAction())
+		assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, reqs[0].GetWorktreeAction())
+		remReqs := w.recordedRemoveReqs()
+		require.Len(t, remReqs, 1)
+		assert.Equal(t, "/repo/.worktrees/child-discard", remReqs[0].GetPath())
+		assert.NotEmpty(t, remReqs[0].GetRemovalSelectionId())
 	})
 
 	t.Run("combining busy root agent with children honors --allow-busy", func(t *testing.T) {
@@ -425,9 +748,9 @@ func TestAgentCloseChildren_WorktreeAndAllowBusyEdgeCases(t *testing.T) {
 		state := newStateBuilder().
 			workspace("ws-1", "root-1").
 			leafNode("root-1", "", "m").
-			tab(parentID, "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-			tab(child1, "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-			tab(busyRoot, "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
+			tabOnWorker(parentID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+			nativeTabOnWorker(child1, parentID, "root-1", "worker-A").
+			tabOnWorker(busyRoot, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 			st
 		hub := &recordingHub{
 			workers:      workerRows("worker-A"),
@@ -456,7 +779,7 @@ func TestAgentCloseChildren_WorktreeAndAllowBusyEdgeCases(t *testing.T) {
 		assert.Equal(t, busyRoot, closedRows[0].(map[string]any)["id"])
 		assert.Equal(t, true, closedRows[0].(map[string]any)["busy_override"])
 		assert.Equal(t, child1, closedRows[1].(map[string]any)["id"])
-		assert.Equal(t, []string{busyRoot, child1}, w.closed())
+		assert.Equal(t, []string{busyRoot}, w.closed())
 	})
 }
 
@@ -505,6 +828,11 @@ func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
 		state.tab(tabID, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
 	}
 	hub.materialized = state.st
+	var submitted []*leapmuxv1.OpBatch
+	hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+		submitted = append(submitted, batch)
+		return &leapmuxv1.BatchResult{}, nil
+	}
 	harness := startHubChannelHarness(t, hub, &childCloseWorker{})
 	data := runControl(t, "tab", "close", "viewer-first", "viewer-second", "--hub", harness.url).Data(t)
 	closed, ok := data["closed"].([]any)
@@ -520,7 +848,15 @@ func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
 	submits := slices.DeleteFunc(hub.called(), func(procedure string) bool {
 		return procedure != leapmuxv1connect.UserCRDTSubmitOpsProcedure
 	})
-	require.Len(t, submits, 2)
+	require.Len(t, submits, 1)
+	require.Len(t, submitted, 1)
+	var tombstoned []string
+	for _, op := range submitted[0].GetOps() {
+		if id := op.GetTombstoneTab().GetTab().GetTabId(); id != "" {
+			tombstoned = append(tombstoned, id)
+		}
+	}
+	assert.ElementsMatch(t, []string{first, second}, tombstoned)
 	require.Zero(t, harness.channelOpens())
 }
 
@@ -666,8 +1002,8 @@ func TestRunTabClose_MultiTabPreflightsDirtyWorktreeBeforeClosingFirstTab(t *tes
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "m").
-		tab(tab1, "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tab(tab2, "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(tab1, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(tab2, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		st
 	var (
 		mu          sync.Mutex
@@ -681,22 +1017,20 @@ func TestRunTabClose_MultiTabPreflightsDirtyWorktreeBeforeClosingFirstTab(t *tes
 		// Single-tab InspectLastTabClose would see the sibling and return false,
 		// so only the batch InspectTabsClose preflight catches the dirty worktree.
 		inspectResp: &leapmuxv1.InspectLastTabCloseResponse{ShouldPrompt: false},
-		inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
-			Items: []*leapmuxv1.TabCloseInspection{
-				{
-					Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: tab1},
-					ShouldPrompt: true,
-					IsWorktree:   true,
-					WorktreePath: "/repo/.worktrees/shared-dirty",
-					BranchName:   "feature/shared-dirty",
-					GitState: &leapmuxv1.BranchGitState{
-						HasUncommittedChanges: true,
-						DiffAdded:             3,
-						Comparison:            fixtureCommitComparison(upstreamComparison, proto.Int32(1)),
-					},
+		inspectBatchResp: closeCheckoutFixture([]*leapmuxv1.TabCloseInspection{
+			{
+				Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: tab1},
+				ShouldPrompt: true,
+				IsWorktree:   true,
+				WorktreePath: "/repo/.worktrees/shared-dirty",
+				BranchName:   "feature/shared-dirty",
+				GitState: &leapmuxv1.BranchGitState{
+					HasUncommittedChanges: true,
+					DiffAdded:             3,
+					Comparison:            fixtureCommitComparison(upstreamComparison, proto.Int32(1)),
 				},
 			},
-		},
+		}),
 	}
 	startSpawnIPC(t, &recordingHub{}, w, func(r *controlipc.Router) {
 		r.Hub = &phase3bHub{fn: func(method string, body []byte) (proto.Message, error) {
@@ -729,11 +1063,422 @@ func TestRunTabClose_MultiTabPreflightsDirtyWorktreeBeforeClosingFirstTab(t *tes
 
 	f := runControl(t, "tab", "close", tab1, tab2).requireFailure(t, cli.CodeUsage)
 	assert.Contains(t, f.Message, "/repo/.worktrees/shared-dirty")
-	assert.Contains(t, f.Hints, "pass --worktree=keep|push|discard to say what happens to it")
+	assert.Contains(t, f.Hints, "pass --worktree keep and use the Git commands for individual checkouts")
 	assert.Empty(t, w.closed(), "dirty-worktree batch preflight must refuse before closing tab 1")
 	mu.Lock()
 	assert.Zero(t, submitCount, "dirty-worktree batch preflight must refuse before submitting any CRDT op")
 	mu.Unlock()
 	require.Len(t, w.inspectBatchReqs, 1)
 	require.Len(t, w.inspectBatchReqs[0].GetTabs(), 2)
+}
+
+func TestRunTabClose_MultiTabRequiresKeepBeforeAnyMutation(t *testing.T) {
+	first, second := fullTestID("first-tab"), fullTestID("second-tab")
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(first, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
+		tabOnWorker(second, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).st
+	hub := &recordingHub{
+		materialized: state, canonicalPlacement: true,
+		tabs: []*leapmuxv1.WorkspaceTab{
+			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: first}, WorkspaceId: "ws-1", TileId: "root-1", WorkerId: "worker-A"},
+			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: second}, WorkspaceId: "ws-1", TileId: "root-1", WorkerId: "worker-A"},
+		},
+	}
+	worker := &childCloseWorker{
+		inspectResp: &leapmuxv1.InspectLastTabCloseResponse{Target: leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE},
+	}
+	startSpawnIPC(t, hub, worker)
+	for _, action := range []string{"discard", "push"} {
+		failure := runControl(t, "tab", "close", first, second, "--worktree", action).requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, failure.Message, "applies to a single tab only")
+	}
+	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	assert.Empty(t, worker.closed())
+}
+
+func TestTabClose_RecoversExactCommittedReceiptBeforeWorkerTeardown(t *testing.T) {
+	tabID := fullTestID("committed-tab")
+	kind := leapmuxv1.TabType_TAB_TYPE_FILE
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(tabID, "root-1", "worker-A", kind).st
+	state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
+	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+	worker := &childCloseWorker{}
+	var mu sync.Mutex
+	var submitted *leapmuxv1.OpBatch
+	var attempts int
+	startSpawnIPC(t, hub, worker, func(router *controlipc.Router) {
+		router.Hub = &interceptHub{base: router.Hub, handler: func(_ context.Context, _ userid.UserID, method string, body []byte) ([]byte, error, bool) {
+			if method != leapmuxv1connect.UserCRDTSubmitOpsProcedure {
+				return nil, nil, false
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			var request leapmuxv1.SubmitOpsRequest
+			if err := proto.Unmarshal(body, &request); err != nil {
+				return nil, err, true
+			}
+			attempts++
+			assert.Empty(t, worker.closed(), "teardown before exact layout acknowledgement")
+			assert.Empty(t, worker.recordedPushes())
+			batch := request.GetBatches()[0]
+			if attempts == 1 {
+				submitted = batch
+				assert.Equal(t, tabID, batch.GetOps()[0].GetTombstoneTab().GetTab().GetTabId())
+				state.Tabs[tabID].TombstoneAt = &leapmuxv1.HLC{Physical: 1}
+				return nil, connect.NewError(connect.CodeUnavailable, "reply lost after commit"), true
+			}
+			assert.True(t, proto.Equal(submitted, batch))
+			assert.False(t, crdt.HLCIsZero(state.Tabs[tabID].GetTombstoneAt()))
+			reply, err := marshalBatchFixture(body, &leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}})
+			return reply, err, true
+		}}
+	})
+
+	data := runControl(t, "tab", "close", "id:"+tabID, "--worktree", "keep").Data(t)
+	assert.Equal(t, true, data["tombstoned"])
+	assert.Equal(t, "confirmed", data["worker_teardown"])
+	mu.Lock()
+	assert.Equal(t, 2, attempts)
+	mu.Unlock()
+	closes := worker.recordedCloseReqs()
+	require.Len(t, closes, 1)
+	assert.Equal(t, tabID, closes[0].GetTab().GetTabId())
+	assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, closes[0].GetWorktreeAction())
+}
+
+func TestTabClose_SinglePushReportsConfirmationAfterLateChildRefusal(t *testing.T) {
+	for _, alreadyAttached := range []bool{false, true} {
+		t.Run(fmt.Sprint(alreadyAttached), func(t *testing.T) {
+			parent, child := fullTestID("push-parent"), fullTestID("push-child")
+			kind := leapmuxv1.TabType_TAB_TYPE_FILE
+			state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+				tabOnWorker(parent, "root-1", "worker-A", kind).tabOnWorker(child, "root-1", "worker-A", kind).st
+			state.Tabs[parent].ParentTabId = &leapmuxv1.LWWString{}
+			state.Tabs[child].ParentTabId = &leapmuxv1.LWWString{}
+			if alreadyAttached {
+				state.Tabs[child].ParentTabId.Value = parent
+			}
+			hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+			worker := &childCloseWorker{
+				inspectResp: &leapmuxv1.InspectLastTabCloseResponse{
+					ShouldPrompt: true, WorkingDir: "/repo", Target: leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH, GitState: &leapmuxv1.BranchGitState{CanPush: true},
+				},
+			}
+			var attachment sync.Mutex
+			worker.beforePushReply = func() {
+				attachment.Lock()
+				state.Tabs[child].ParentTabId.Value = parent
+				attachment.Unlock()
+			}
+			hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+				attachment.Lock()
+				defer attachment.Unlock()
+				assert.Equal(t, parent, state.Tabs[child].GetParentTabId().GetValue())
+				assert.Empty(t, worker.closed())
+				if !assert.Len(t, batch.GetTabClosePlans(), 1) {
+					return nil, assert.AnError
+				}
+				current := freezeTabClose(state, []crdt.TabRef{{TabType: kind, TabID: parent}})
+				if proto.Equal(current.plans[0], batch.GetTabClosePlans()[0]) {
+					return &leapmuxv1.BatchResult{}, nil
+				}
+				return &leapmuxv1.BatchResult{
+					Outcome: &leapmuxv1.BatchResult_Rejected{Rejected: &leapmuxv1.BatchRejection{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID}},
+				}, nil
+			}
+			startSpawnIPC(t, hub, worker)
+			if alreadyAttached {
+				runControl(t, "tab", "close", "id:"+parent, "--worktree", "push").requireFailure(t, cli.CodeUsage)
+				assert.Empty(t, worker.recordedPushes())
+				assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+			} else {
+				out := runControl(t, "tab", "close", "id:"+parent, "--worktree", "push").requireFailure(t, cli.CodeConflict)
+				assert.Contains(t, out.Hints, "the requested Git push completed before the layout close was checked")
+				assert.Contains(t, out.Message, "the tabs changed before the close committed")
+				pushes := worker.recordedPushes()
+				require.Len(t, pushes, 1)
+				assert.Equal(t, "/repo", pushes[0].GetWorkingDir())
+			}
+			assert.Empty(t, worker.closed())
+		})
+	}
+}
+
+func TestTabClose_MultiCheckoutKeepAndIndirectSelfGuard(t *testing.T) {
+	parent, child := fullTestID("multi-parent"), fullTestID("multi-child")
+	kind := leapmuxv1.TabType_TAB_TYPE_FILE
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(parent, "root-1", "worker-A", kind).tabOnWorker(child, "root-1", "worker-A", kind).st
+	state.Tabs[parent].ParentTabId = &leapmuxv1.LWWString{}
+	state.Tabs[child].ParentTabId = &leapmuxv1.LWWString{}
+	childIdent := identForTab(refForTab(state.Tabs[child]))
+	rows := []*leapmuxv1.WorkspaceTab{
+		{Tab: identForTab(refForTab(state.Tabs[parent])), WorkspaceId: "ws-1", TileId: "root-1", WorkerId: "worker-A"},
+		{Tab: childIdent, WorkspaceId: "ws-1", TileId: "root-1", WorkerId: "worker-A"},
+	}
+	worker := &childCloseWorker{inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
+		Items: []*leapmuxv1.TabCloseInspection{{Tab: childIdent, WorkingDir: "/repo/main", GitState: &leapmuxv1.BranchGitState{}}},
+		Checkouts: []*leapmuxv1.TabCloseCheckoutReview{
+			{Tabs: []*leapmuxv1.TabIdent{childIdent}, CheckoutPath: "/repo/wt", Target: leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+				Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED},
+			{Tabs: []*leapmuxv1.TabIdent{childIdent}, CheckoutPath: "/repo/main",
+				Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_STILL_IN_USE},
+		},
+	}}
+	hub := &recordingHub{materialized: state, canonicalPlacement: true, tabs: rows, workers: workerRows("worker-A"), onSubmitOps: tabCloseHub().onSubmitOps}
+	startSpawnIPC(t, hub, worker)
+	result := runControl(t, "tab", "close", "id:"+parent, "id:"+child)
+	assert.Contains(t, result.requireFailure(t, cli.CodeUsage).Message, "/repo/wt")
+	assert.Contains(t, result.Stderr, "/repo/main")
+	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+
+	state.Tabs[child].ParentTabId.Value = parent
+	t.Setenv(controlenv.TabIDVariable, child)
+	runControl(t, "tab", "close", "id:"+parent, "--worktree", "keep").requireFailure(t, cli.CodeSelfTargetRefused)
+	require.Len(t, worker.reviewedTabs(), 1, "self refusal must precede inspection")
+	assert.Empty(t, worker.closed())
+	t.Setenv(controlenv.TabIDVariable, "")
+	data := runControl(t, "tab", "close", "id:"+parent, "--worktree", "keep").Data(t)
+	require.Len(t, data["checkouts"], 2)
+	require.Len(t, data["closed"], 2)
+	closes := worker.recordedCloseReqs()
+	require.Len(t, closes, 2)
+	assert.ElementsMatch(t, []string{parent, child}, worker.closed())
+	for _, close := range closes {
+		assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, close.GetWorktreeAction())
+	}
+}
+
+// A Push rests on a complete checkout review. An item error that has no
+// checkout row is an incomplete decision, also when the older single-tab
+// inspection reports a branch that can be pushed.
+func TestTabCloseSinglePushRequiresACompleteCheckoutReview(t *testing.T) {
+	const kind = leapmuxv1.TabType_TAB_TYPE_FILE
+	const checkout = "/repo"
+	tab := fullTestID("push-review-file")
+	ident := &leapmuxv1.TabIdent{TabType: kind, TabId: tab}
+	pushable := &leapmuxv1.BranchGitState{CanPush: true, OriginExists: true, UpstreamExists: true}
+	incomplete := &leapmuxv1.InspectTabsCloseResponse{Items: []*leapmuxv1.TabCloseInspection{{
+		Tab: ident, ErrorHint: "The Worker could not read the checkout for this tab",
+	}}}
+	review := func(disposition leapmuxv1.TabCloseCheckoutDisposition) *leapmuxv1.InspectTabsCloseResponse {
+		return &leapmuxv1.InspectTabsCloseResponse{
+			Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: checkout, GitState: pushable}},
+			Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
+				Tabs: []*leapmuxv1.TabIdent{ident}, CheckoutPath: checkout,
+				Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH,
+				Disposition:  disposition,
+				GitState:     pushable,
+				ReviewedPush: &leapmuxv1.TabCloseReviewedPush{SelectionId: "sel-push-1", WorkingDir: checkout},
+			}},
+		}
+	}
+	// The fixture serves one ordinary File tab and counts the layout submissions.
+	start := func(t *testing.T, worker *childCloseWorker) *recordingHub {
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+			tabOnWorker(tab, "root-1", "worker-A", kind).st
+		state.Tabs[tab].ParentTabId = &leapmuxv1.LWWString{}
+		hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+		hub.onSubmitOps = func(context.Context) ([]byte, error) {
+			return proto.Marshal(&leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}})
+		}
+		startSpawnIPC(t, hub, worker)
+		return hub
+	}
+	args := []string{"tab", "close", "id:" + tab, "--worktree", "push"}
+
+	t.Run("an incomplete review refuses the push", func(t *testing.T) {
+		worker := &childCloseWorker{inspectBatchResp: incomplete}
+		hub := start(t, worker)
+
+		failure := runControl(t, args...).requireFailure(t, cli.CodeUsage)
+
+		assert.Contains(t, failure.Message, "cannot push")
+		assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+		assert.Empty(t, worker.recordedPushes())
+		assert.Empty(t, worker.closed())
+		require.Len(t, worker.reviewedTabs(), 1)
+	})
+
+	t.Run("a prepared checkout review runs a reviewed push with its selection ID", func(t *testing.T) {
+		worker := &childCloseWorker{
+			inspectBatchResp: review(leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED),
+		}
+		hub := start(t, worker)
+		hub.onSubmitOps = func(context.Context) ([]byte, error) {
+			require.Len(t, worker.recordedPushes(), 1, "the layout commit follows the acknowledged push")
+			return proto.Marshal(&leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}})
+		}
+
+		data := runControl(t, args...).Data(t)
+
+		assert.Equal(t, "ok", data["status"])
+		assert.Equal(t, "confirmed", data["worktree_push"])
+		require.Len(t, worker.recordedPushes(), 1)
+		assert.Equal(t, checkout, worker.recordedPushes()[0].GetWorkingDir())
+		assert.Equal(t, "sel-push-1", worker.recordedPushes()[0].GetReviewedPushSelectionId())
+		assert.Equal(t, []string{tab}, worker.closed())
+	})
+
+	t.Run("a refused reviewed push aborts before tombstone", func(t *testing.T) {
+		worker := &childCloseWorker{
+			inspectBatchResp: review(leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED),
+			pushResp: &leapmuxv1.PushBranchResponse{
+				ReviewedOutcome:   leapmuxv1.ReviewedPushOutcome_REVIEWED_PUSH_OUTCOME_REFUSED,
+				ReviewedErrorHint: "HEAD moved since review",
+			},
+		}
+		hub := start(t, worker)
+
+		failure := runControl(t, args...).requireFailure(t, cli.CodeConflict)
+		assert.Contains(t, failure.Message, "HEAD moved since review")
+		assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+		assert.Empty(t, worker.closed())
+	})
+
+	t.Run("a verified no-action checkout skips the push", func(t *testing.T) {
+		worker := &childCloseWorker{
+			inspectBatchResp: review(leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_NO_ACTION),
+		}
+		hub := start(t, worker)
+
+		data := runControl(t, args...).Data(t)
+
+		assert.Equal(t, "ok", data["status"])
+		assert.Equal(t, "skipped", data["worktree_push"])
+		assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+		assert.Empty(t, worker.recordedPushes())
+		assert.Equal(t, []string{tab}, worker.closed())
+	})
+}
+
+func TestTabClose_ReportsUnavailablePushAndPendingOfflineCleanup(t *testing.T) {
+	tabID := fullTestID("offline-tab")
+	kind := leapmuxv1.TabType_TAB_TYPE_FILE
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(tabID, "root-1", "worker-A", kind).st
+	state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
+	worker := &childCloseWorker{}
+	hub := &recordingHub{
+		materialized: state, canonicalPlacement: true, workers: workerRows("worker-A"), onSubmitOps: tabCloseHub().onSubmitOps,
+		refuseChannelOpen: connect.NewError(connect.CodeUnavailable, "Worker offline"),
+	}
+	harness := startHubChannelHarness(t, hub, worker)
+	data := runControl(t, "tab", "close", "id:"+tabID, "--worktree", "push", "--allow-busy", "--hub", harness.url).Data(t)
+	assert.Equal(t, true, data["tombstoned"])
+	assert.Equal(t, "pending", data["worker_teardown"])
+	assert.Equal(t, "unavailable", data["worktree_push"])
+	assert.Empty(t, worker.recordedPushes())
+	assert.Empty(t, worker.closed())
+}
+
+func TestTabCloseUsesTheFrozenNativeCompanionsInOneBatch(t *testing.T) {
+	root, native := fullTestID("ordinary-root"), fullTestID("open-native-view")
+	const kind = leapmuxv1.TabType_TAB_TYPE_AGENT
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(root, "root-1", "worker-A", kind).nativeTabOnWorker(native, root, "root-1", "worker-A").st
+	state.Tabs[root].ParentTabId = &leapmuxv1.LWWString{}
+	var mu sync.Mutex
+	var batches []*leapmuxv1.OpBatch
+	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+	hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		batches = append(batches, batch)
+		return &leapmuxv1.BatchResult{}, nil
+	}
+	worker := &childCloseWorker{
+		agents:    []*leapmuxv1.AgentInfo{{Id: root, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE}},
+		closeResp: &leapmuxv1.CloseTabResponse{DescendantAgentIds: []string{native}, TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED},
+	}
+	startSpawnIPC(t, hub, worker)
+	data := runControl(t, "tab", "close", "id:"+root, "--worktree", "keep").Data(t)
+	assert.Equal(t, "ok", data["status"])
+	assert.Equal(t, []any{native}, data["closed_subagent_ids"])
+	assert.Equal(t, []string{root}, worker.closed())
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, batches, 1)
+	var closed []string
+	for _, op := range batches[0].GetOps() {
+		closed = append(closed, op.GetTombstoneTab().GetTab().GetTabId())
+	}
+	assert.ElementsMatch(t, []string{root, native}, closed)
+}
+
+func TestSingleCloseCheckoutPromptMatchesSymlinkedPaths(t *testing.T) {
+	t.Parallel()
+	realDir := t.TempDir()
+	aliasParent := t.TempDir()
+	aliasDir := filepath.Join(aliasParent, "checkout-alias")
+	require.NoError(t, os.Symlink(realDir, aliasDir))
+	canonical, err := filepath.EvalSymlinks(realDir)
+	require.NoError(t, err)
+	require.NotEqual(t, aliasDir, canonical)
+
+	checkout := &leapmuxv1.TabCloseCheckoutReview{
+		Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+		CheckoutPath: canonical,
+		BranchName:   "feature/symlink",
+		Disposition:  leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+		GitState:     &leapmuxv1.BranchGitState{CanPush: true},
+	}
+	review := &leapmuxv1.InspectTabsCloseResponse{
+		Items:     []*leapmuxv1.TabCloseInspection{{WorkingDir: aliasDir}},
+		Checkouts: []*leapmuxv1.TabCloseCheckoutReview{checkout},
+	}
+	_, promptErr := singleCloseCheckout(review, closeWorktreeUnspecified)
+	require.Error(t, promptErr)
+	assert.Contains(t, cli.FromError(promptErr).Hints, "pass --worktree=keep|push|discard to say what happens to it")
+}
+
+func TestRunTabClose_ReviewedDiscardRemovesUntrackedWorktreeAfterTeardown(t *testing.T) {
+	tabID := fullTestID("untracked-wt-discard")
+	kind := leapmuxv1.TabType_TAB_TYPE_FILE
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(tabID, "root-1", "worker-A", kind).st
+	state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
+	ident := &leapmuxv1.TabIdent{TabType: kind, TabId: tabID}
+	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A"), onSubmitOps: tabCloseHub().onSubmitOps}
+	worker := &childCloseWorker{
+		inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
+			Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: "/repo/untracked-wt"}},
+			Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
+				Tabs:               []*leapmuxv1.TabIdent{ident},
+				CheckoutPath:       "/repo/untracked-wt",
+				Target:             leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+				WorktreeId:         "", // untracked linked worktree
+				RemovalSelectionId: "sel-untracked-1",
+				Disposition:        leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+			}},
+		},
+	}
+	startSpawnIPC(t, hub, worker)
+
+	data := runControl(t, "tab", "close", "id:"+tabID, "--worktree", "discard").Data(t)
+	assert.Equal(t, "ok", data["status"])
+	assert.Equal(t, "removed", data["worktree_removal"])
+	assert.Equal(t, "/repo/untracked-wt", data["worktree_path"])
+	require.Len(t, worker.recordedCloseReqs(), 1)
+	assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, worker.recordedCloseReqs()[0].GetWorktreeAction())
+	require.Len(t, worker.recordedRemoveReqs(), 1)
+	assert.Equal(t, "/repo/untracked-wt", worker.recordedRemoveReqs()[0].GetPath())
+	assert.Equal(t, "sel-untracked-1", worker.recordedRemoveReqs()[0].GetRemovalSelectionId())
+}
+
+func TestRunTabClose_WorktreeKeepSkipsCheckoutInspection(t *testing.T) {
+	tabID := fullTestID("keep-skip-inspect")
+	kind := leapmuxv1.TabType_TAB_TYPE_FILE
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(tabID, "root-1", "worker-A", kind).st
+	state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
+	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A"), onSubmitOps: tabCloseHub().onSubmitOps}
+	worker := &childCloseWorker{}
+	startSpawnIPC(t, hub, worker)
+
+	data := runControl(t, "tab", "close", "id:"+tabID, "--worktree", "keep").Data(t)
+	assert.Equal(t, "ok", data["status"])
+	assert.Empty(t, worker.reviewedTabs(), "--worktree keep should skip InspectTabsClose on a single-tab close")
+	assert.Equal(t, []string{tabID}, worker.closed())
 }

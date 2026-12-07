@@ -31,6 +31,7 @@ C1=$(leapmux agent open \
   --provider claude \
   --prefer-permissions smart \
   --title council-1 \
+  --child \
   --no-focus \
   --file .leapmux/tmp/council-brief.md \
   -q)
@@ -39,10 +40,13 @@ C2=$(leapmux agent open \
   --provider codex \
   --prefer-permissions smart \
   --title council-2 \
+  --child \
   --no-focus \
   --file .leapmux/tmp/council-brief.md \
   -q)
 ```
+
+From an external shell, replace `--child` with `--parent id:<coordinator>`. Record the exact returned tab IDs for this run.
 
 ## 3. Wait with `--any` and Handle Prompts
 
@@ -73,4 +77,4 @@ leapmux agent messages "$C2" --limit 3 --markdown
 1. Compare where members agree and where they diverge.
 2. If major disagreements remain, run one **anonymous cross-examination round** (`Member A` / `Member B` without revealing provider or model names so members do not defer to brand reputation), requiring each member to cite new code evidence for any changed position (see [references/cross-examination.md](references/cross-examination.md)).
 3. Synthesize one clear recommendation or plan for the user, calling out rejected alternatives and verified evidence.
-4. **Warm checkpoint vs. cleanup:** If the user wants to ask follow-up questions against the same panel, keep `"$C1"` and `"$C2"` open so their context stays warm; otherwise close them once done (`leapmux agent close children`, or `leapmux agent close "$C1" "$C2"` for a subset).
+4. **Warm checkpoint vs. cleanup:** If the user wants to ask follow-up questions against the same panel, keep `"$C1"` and `"$C2"` open so their context stays warm; close the exact finished cohort with `leapmux agent close "$C1" "$C2" --worktree keep` when the user wants cleanup.

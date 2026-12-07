@@ -9,7 +9,6 @@ import { shallowEqualArrays } from '~/lib/shallowEqual'
 import {
   emitCloseTile,
   emitMakeGrid,
-  emitRemoveGrid,
   emitReplaceGridWithLeaf,
   emitSplitTile,
   emitUpdateGridRatios,
@@ -564,12 +563,6 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     }, empty)
   }
 
-  const removeGrid = (gridId: string): void => {
-    withBridge((bridge) => {
-      emitRemoveGrid(bridge, gridId)
-    }, undefined as void)
-  }
-
   const replaceGridWithLeaf = (gridId: string): string | null =>
     withBridge(bridge => emitReplaceGridWithLeaf(bridge, gridId), null)
 
@@ -584,7 +577,6 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     firstLeafId: () => firstLeafId(projectedRoot()) ?? null,
     splitTile: (tileId, direction) => { splitTile(tileId, direction) },
     makeGrid: (tileId, rows, cols) => { makeGrid(tileId, rows, cols) },
-    removeGrid,
     replaceGridWithLeaf,
   }
 
@@ -766,8 +758,6 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     splitTile,
 
     makeGrid,
-
-    removeGrid,
 
     replaceGridWithLeaf,
 

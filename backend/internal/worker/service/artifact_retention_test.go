@@ -123,7 +123,7 @@ func collectDuringArtifactRequest(t *testing.T, svc *Service, cutoff sqltime.SQL
 		require.Eventually(t, func() bool {
 			return svc.DB.Stats().InUse >= 2
 		}, 30*time.Second, 5*time.Millisecond, "the competing request must have a SQLite connection")
-		removed, err := svc.Queries.WithTx(tx).DeleteClosedAgentsBefore(ctx, cutoff)
+		removed, err := deleteClosedAgentsBefore(ctx, svc.Queries.WithTx(tx), cutoff)
 		require.NoError(t, err)
 		count, err := removed.RowsAffected()
 		require.NoError(t, err)

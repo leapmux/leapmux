@@ -307,7 +307,7 @@ func TestDiffProjectionForBatch_RetileToNonLeafUnrendersInOneUpsert(t *testing.T
 // from tombstoned (no row) to live-on-a-leaf (a rendered row), the diff emits
 // one upsert with Rendered set rather than leaving the row absent.
 //
-// The batch shape mirrors emitReviveTab (frontend/src/stores/tabOps.ts):
+// The batch shape mirrors authenticated native placement:
 // revive + SetTabTile + SetTabPosition + SetTabWorker in one batch. The revive
 // clears the tombstone; the companion Set ops repopulate the registers the
 // post-batch completeness check demands.

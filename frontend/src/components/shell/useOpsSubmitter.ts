@@ -1,14 +1,16 @@
 import type { BatchCommitted, BatchRejection, OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { PendingOpsManager } from '~/lib/crdt'
+import type { LayoutBatchOutcome, LayoutCommitOptions } from '~/lib/crdt/bridge'
 import { clone } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { onCleanup } from 'solid-js'
+import { createEffect, onCleanup } from 'solid-js'
 import { userCRDTClient, userCRDTUnloadClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
 import { showWarnToast } from '~/components/common/Toast'
 import { BatchRejectionReason, OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { coalesceQueuedBatches, supersededParkedBatchIds } from '~/lib/crdt/coalesce'
+import { guardedClose, writesTabParent } from '~/lib/crdt/ops'
 import { loadCrdtOutbox, outboxBatchIsStale, storeCrdtOutbox } from '~/lib/crdt/outbox'
 import { createLogger } from '~/lib/logger'
 import { createExponentialBackoff } from '~/lib/retry'
@@ -28,8 +30,8 @@ const SUBMIT_FLUSH_MS = 16
  * automatically re-send a batch after a transport-level failure. Each
  * retry uses the original `op_id`s so the hub's principal-aware
  * dedup returns canonical HLCs if the first attempt did commit. The
- * cap exists to avoid pinning a permanently-offline client in a tight
- * loop; after the cap, the batch is dropped with a warn toast.
+ * cap stops automatic retries while offline. A guarded close remains
+ * durable even when its caller receives an unknown outcome.
  */
 const MAX_TRANSPORT_RETRIES = 5
 
@@ -95,6 +97,10 @@ function estimateBatchBytes(batch: OpBatch): number {
   return 64 + batch.ops.length * 256
 }
 
+function requiresExactReceipt(batch: OpBatch): boolean {
+  return guardedClose(batch) || writesTabParent(batch)
+}
+
 export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   const client = opts.client ?? userCRDTClient
   const unloadClient = opts.unloadClient ?? userCRDTUnloadClient
@@ -144,10 +150,47 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   let outboxDurability: Promise<boolean> | null = null
   let outboxGeneration = 0
   const outboxBatches = new Map<string, OpBatch>()
+  const batchWaiters = new Map<string, {
+    resolve: (outcome: LayoutBatchOutcome) => void
+    reportRejection: boolean
+  }>()
+  let disposed = false
 
-  function activateOutbox(account: StorageAccount): void {
+  const currentAccount = () => opts.storageAccount?.() ?? null
+
+  /** Settle the caller and report whether it handles its own rejection message. */
+  function settleBatchWaiter(batchId: string, outcome: LayoutBatchOutcome): boolean {
+    const waiter = batchWaiters.get(batchId)
+    batchWaiters.delete(batchId)
+    waiter?.resolve(outcome)
+    return waiter !== undefined && !waiter.reportRejection
+  }
+
+  function cancelBatchWaiters(): void {
+    for (const waiter of batchWaiters.values())
+      waiter.resolve({ kind: 'unknown' })
+    batchWaiters.clear()
+  }
+
+  function enqueueAndWait(batch: OpBatch, options?: LayoutCommitOptions): Promise<LayoutBatchOutcome> {
+    const account = currentAccount()
+    activateOutbox(account)
+    if (disposed || !opts.pending() || (opts.storageAccount && !account))
+      return Promise.resolve({ kind: 'unknown' })
+    return new Promise((resolve) => {
+      batchWaiters.set(batch.batchId, { resolve, reportRejection: options?.reportRejection ?? false })
+      enqueue(batch)
+    })
+  }
+
+  function activateOutbox(account: StorageAccount | null): void {
     if (outboxAccount === account)
       return
+    cancelBatchWaiters()
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
     queue = []
     transportBackoff.cancelAll()
     rejectionBackoff.cancelAll()
@@ -175,10 +218,9 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   }
 
   function stageOutbox(batch: OpBatch): void {
-    const account = opts.storageAccount?.() ?? null
+    const account = outboxAccount
     if (!account)
       return
-    activateOutbox(account)
     if (restoredAccount !== account && restoringAccount !== account)
       void restoreOutbox()
     outboxBatches.set(batch.batchId, cloneBatch(batch))
@@ -194,13 +236,13 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   }
 
   function restoreOutbox(): Promise<void> {
-    const account = opts.storageAccount?.() ?? null
+    const account = currentAccount()
+    activateOutbox(account)
     const pending = opts.pending()
-    if (!account || !pending || restoredAccount === account)
+    if (disposed || !account || !pending || restoredAccount === account)
       return Promise.resolve()
     if (restoringAccount === account && restorePromise)
       return restorePromise
-    activateOutbox(account)
     const generation = outboxGeneration
     restoringAccount = account
     const currentRestore = (async () => {
@@ -213,18 +255,23 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         ]
         const stagedBatchIds = new Set(stagedBatches.map(batch => batch.batchId))
         const restoredBatches: OpBatch[] = []
+        const unresolvedCloses: OpBatch[] = []
         for (const batch of stored) {
+          if (guardedClose(batch) && batch.epoch > 0n && batch.epoch < pending.state.currentEpoch - 1n) {
+            unresolvedCloses.push(batch)
+            continue
+          }
           if (outboxBatchIsStale(batch, pending.state.confirmedState, pending.state.currentEpoch))
             continue
           if (stagedBatchIds.has(batch.batchId))
             continue
-          const restored = cloneBatch(batch)
-          restoredBatches.push(restored)
-          pending.submit(restored)
+          restoredBatches.push(batch)
+          submitPending(pending, batch)
         }
         outboxBatches.clear()
         for (const batch of [
           ...restoredBatches,
+          ...unresolvedCloses,
           ...stagedBatches,
         ])
           outboxBatches.set(batch.batchId, batch)
@@ -233,6 +280,8 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
           ...queue,
         ]
         restoredAccount = account
+        if (unresolvedCloses.length)
+          showWarnToast('Some tab close results could not be confirmed. Review the current workspace tabs.')
         // Rewrite even when every stored batch was valid. An enqueue that raced
         // this initial load lives in `outboxBatches`, and corrupt entries that
         // the codec skipped must not remain on disk.
@@ -251,15 +300,30 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     return currentRestore
   }
 
+  function submitPending(pending: PendingOpsManager, batch: OpBatch): void {
+    // The pending manager can stamp canonical HLCs. Keep the original
+    // operations and review evidence for exact close and parent-edit retries.
+    pending.submit(requiresExactReceipt(batch)
+      ? clone(OpBatchSchema, batch)
+      : batch)
+  }
+
   function enqueue(batch: OpBatch): void {
+    const account = currentAccount()
+    activateOutbox(account)
+    if (disposed || (opts.storageAccount && !account))
+      return
     const pending = opts.pending()
     if (opts.storageAccount && pending && batch.epoch === 0n)
       batch.epoch = pending.state.currentEpoch
+    const wireBatch = requiresExactReceipt(batch)
+      ? clone(OpBatchSchema, batch)
+      : batch
     if (pending)
-      stageOutbox(batch)
-    queue.push(batch)
+      stageOutbox(wireBatch)
+    queue.push(wireBatch)
     if (pending)
-      pending.submit(batch)
+      submitPending(pending, wireBatch)
     if (!timer)
       timer = setTimeout(flush, SUBMIT_FLUSH_MS)
   }
@@ -380,9 +444,15 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   }
 
   async function flush(flushOpts?: { unload?: boolean }): Promise<void> {
+    if (timer !== undefined)
+      clearTimeout(timer)
     timer = undefined
-    if (queue.length === 0)
+    const account = currentAccount()
+    activateOutbox(account)
+    if (disposed || queue.length === 0)
       return
+    const generation = outboxGeneration
+    const isCurrent = () => !disposed && generation === outboxGeneration && account === currentAccount()
     const pending = opts.pending()
     // Bail BEFORE draining `queue`: an early return taken after the
     // drain would throw away already-queued batches with no path to
@@ -398,10 +468,9 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       timer = setTimeout(flush, SUBMIT_FLUSH_MS)
       return
     }
-    const account = opts.storageAccount?.() ?? null
     if (account && restoredAccount !== account) {
       await restoreOutbox()
-      if (opts.storageAccount?.() !== account || opts.pending() !== pending)
+      if (!isCurrent() || opts.pending() !== pending)
         return
     }
     // Merge same-register writes that piled up in this window. High-frequency
@@ -420,6 +489,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       dropTransportRetryCounter(batchId)
       dropRejectionRetryCounter(batchId)
       finishOutboxBatch(batchId)
+      settleBatchWaiter(batchId, { kind: 'unknown' })
     }
     if (droppedOps > 0)
       log.debug('coalesced superseded ops before submit', { droppedOps, droppedBatches: droppedBatchIds.length })
@@ -432,6 +502,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       dropRejectionRetryCounter(batchId)
       pending.revertPendingBatch(batchId)
       finishOutboxBatch(batchId)
+      settleBatchWaiter(batchId, { kind: 'unknown' })
       log.debug('cancelled a parked retry superseded by a newer write', { batchId })
     }
     if (batches.length === 0)
@@ -443,37 +514,84 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         batch.epoch = pending.state.currentEpoch
       stageOutbox(batch)
     }
-    const submissionAccount = outboxAccount
     const durability = outboxDurability
-    if (submissionAccount && durability)
+    if (account && durability)
       await durability
-    if (submissionAccount && opts.storageAccount?.() !== submissionAccount)
+    if (!isCurrent())
       return
     let resp: Awaited<ReturnType<typeof client.submitOps>>
     try {
       resp = await submitClientFor(flushOpts?.unload === true, batches).submitOps({ batches })
     }
     catch (err) {
-      handleTransportFailure(pending, batches, err, submissionAccount)
+      if (isCurrent())
+        handleTransportFailure(pending, batches, err, account)
       return
     }
+    if (!isCurrent())
+      return
+    const retryableRejections: { batch: OpBatch, rejection: BatchRejection, needsEpochRefresh: boolean }[] = []
+    /** Report a batch's rejection as final: drop its optimistic ops, finish its outbox entry and settle its waiter. `message` reaches a caller that reports no rejection of its own. */
+    const rejectRetry = (batch: OpBatch, rejection: BatchRejection, message?: string) => {
+      pending.revertPendingBatch(batch.batchId)
+      dropRejectionRetryCounter(batch.batchId)
+      finishOutboxBatch(batch.batchId, account)
+      const settled = settleBatchWaiter(batch.batchId, { kind: 'rejected', rejection })
+      if (message && !settled)
+        showWarnToast(message)
+    }
+    /** Park a rejected batch for one more attempt under the backoff, until it spends the retry cap. */
+    const parkRejectedRetry = (batch: OpBatch, rejection: BatchRejection) => {
+      const attempts = (rejectionRetries.get(batch.batchId) ?? 0) + 1
+      if (attempts > MAX_REJECTION_RETRIES) {
+        rejectRetry(batch, rejection, `Couldn't sync your change after ${MAX_REJECTION_RETRIES} attempts. Please retry the action manually.`)
+        return
+      }
+      rejectionRetries.set(batch.batchId, attempts)
+      scheduleParkedRetry(rejectionBackoff, batch)
+    }
+    const handled = new Set<string>()
     try {
       let anyCommitted = false
       let needsReconnect = false
-      const retryableRejections: { batch: OpBatch, needsEpochRefresh: boolean }[] = []
+      const requested = new Map(batches.map(batch => [batch.batchId, batch]))
       for (const result of resp.results) {
+        const original = requested.get(result.batchId)
+        if (!original)
+          continue
         const outcome = result.outcome
         switch (outcome.case) {
           case 'committed': {
+            if (requiresExactReceipt(original)) {
+              const confirmed = new Set(outcome.value.committed.filter(op => op.canonicalHlc).map(op => op.opId))
+              if (confirmed.size !== original.ops.length || original.ops.some(op => !confirmed.has(op.opId)))
+                break
+            }
+            requested.delete(result.batchId)
             pending.consumeBatchCommitted(result.batchId, outcome.value)
+            handled.add(result.batchId)
             anyCommitted = true
             dropTransportRetryCounter(result.batchId)
             dropRejectionRetryCounter(result.batchId)
-            finishOutboxBatch(result.batchId, submissionAccount)
+            finishOutboxBatch(result.batchId, account)
+            settleBatchWaiter(result.batchId, { kind: 'committed' })
             break
           }
           case 'rejected': {
             const rejection = outcome.value
+            if (rejection.reason === BatchRejectionReason.BATCH_REJECTION_UNSPECIFIED)
+              break
+            requested.delete(result.batchId)
+            if (guardedClose(original) && rejection.reason === BatchRejectionReason.BATCH_REJECTION_STALE_EPOCH) {
+              pending.revertPendingBatch(result.batchId)
+              handled.add(result.batchId)
+              dropTransportRetryCounter(result.batchId)
+              dropRejectionRetryCounter(result.batchId)
+              if (!settleBatchWaiter(result.batchId, { kind: 'unknown' }))
+                showWarnToast('The Hub could not confirm an earlier tab close. Review the current workspace tabs.')
+              needsReconnect = true
+              break
+            }
             // Both rejection classifications come from consumeBatchRejected (the
             // module that owns them): `retryable` is the single source of truth for
             // auto-retry eligibility (pendingOps' fail-safe allowlist), and
@@ -481,6 +599,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
             // must refresh currentEpoch first". Neither is re-decided by a
             // drift-prone switch here.
             const { retryable, needsEpochRefresh } = pending.consumeBatchRejected(result.batchId, rejection)
+            handled.add(result.batchId)
             dropTransportRetryCounter(result.batchId)
             // A rejection that needs an epoch refresh (`epoch_required` OR
             // `stale_epoch`) must re-bootstrap so `currentEpoch` advances --
@@ -500,24 +619,36 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
               // on the retry would be the visible bug. (The one case where the
               // overlay does not survive is a reconnect that full-snapshots in
               // between -- see rescheduleForWireRetry.)
-              const original = batches.find(b => b.batchId === result.batchId)
-              if (original)
-                retryableRejections.push({ batch: original, needsEpochRefresh })
+              retryableRejections.push({ batch: original, rejection, needsEpochRefresh })
             }
             else {
               // Permanent rejection: this IS the final outcome. Clear any retry
               // state (a batch retryable on an earlier attempt may now be
               // terminally rejected) and warn the user.
               dropRejectionRetryCounter(result.batchId)
-              finishOutboxBatch(result.batchId, submissionAccount)
-              showRejectionToast(rejection)
+              finishOutboxBatch(result.batchId, account)
+              if (!settleBatchWaiter(result.batchId, { kind: 'rejected', rejection }))
+                showRejectionToast(rejection)
             }
             break
           }
         }
       }
+      if (requested.size > 0) {
+        const missing = Array.from(requested.values())
+        for (const batch of missing)
+          handled.add(batch.batchId)
+        handleTransportFailure(
+          pending,
+          missing,
+          new Error('The Hub did not return a complete outcome for every batch'),
+          account,
+        )
+      }
       if (needsReconnect && opts.reconnect)
         await opts.reconnect()
+      if (!isCurrent())
+        return
       // Requeue each retryable batch under a capped exponential backoff, gating
       // PER BATCH rather than on a response-wide flag. A batch that needs an epoch
       // refresh but has no reconnect handler to provide one can't make progress
@@ -527,30 +658,11 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       // refresh-needing sibling (the forward-compat case the allowlist exists to
       // serve): a response-wide OR here would silently drop it. A refresh-needing
       // batch has already had its reconnect() awaited above.
-      for (const { batch, needsEpochRefresh } of retryableRejections) {
-        if (needsEpochRefresh && !opts.reconnect) {
-          // Give up: no reconnect handler to refresh the epoch. consumeBatchRejected
-          // KEPT this batch's optimistic ops applied (it was retryable); now that
-          // it is terminal, revert them so the UI doesn't leave the edit stuck
-          // visible.
-          pending.revertPendingBatch(batch.batchId)
-          dropRejectionRetryCounter(batch.batchId)
-          finishOutboxBatch(batch.batchId, submissionAccount)
-          showWarnToast('Couldn\'t sync your change (your view needs to reconnect). Please retry the action manually.')
-          continue
-        }
-        const attempts = (rejectionRetries.get(batch.batchId) ?? 0) + 1
-        if (attempts > MAX_REJECTION_RETRIES) {
-          // Exhausted retries: give up. The optimistic ops were KEPT applied
-          // across the retries (retryable rejection); revert them now.
-          pending.revertPendingBatch(batch.batchId)
-          dropRejectionRetryCounter(batch.batchId)
-          finishOutboxBatch(batch.batchId, submissionAccount)
-          showWarnToast(`Couldn't sync your change after ${MAX_REJECTION_RETRIES} attempts. Please retry the action manually.`)
-          continue
-        }
-        rejectionRetries.set(batch.batchId, attempts)
-        scheduleParkedRetry(rejectionBackoff, batch)
+      for (const { batch, rejection, needsEpochRefresh } of retryableRejections) {
+        if (needsEpochRefresh && !opts.reconnect)
+          rejectRetry(batch, rejection, 'Couldn\'t sync your change (your view needs to reconnect). Please retry the action manually.')
+        else
+          parkRejectedRetry(batch, rejection)
       }
       // Surface a `leapmux:layout-saved` event when any batch commits,
       // so E2E tests waiting for persistence (e.g. workspace-tab moves)
@@ -559,13 +671,29 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         window.dispatchEvent(new CustomEvent('leapmux:layout-saved'))
     }
     catch (err) {
+      if (!isCurrent())
+        return
+      const retrying = new Set(retryableRejections.map(item => item.batch.batchId))
+      for (const { batch, rejection, needsEpochRefresh } of retryableRejections) {
+        if (needsEpochRefresh) {
+          // The next attempt of this batch needs the epoch that the failed
+          // reconnect did not refresh. Every other retry keeps its place.
+          rejectRetry(batch, rejection)
+          continue
+        }
+        parkRejectedRetry(batch, rejection)
+      }
       // A received response is authoritative. A local processing or reconnect
       // failure must not resend batches whose outcomes were already handled.
       for (const batch of batches) {
+        if (retrying.has(batch.batchId) || handled.has(batch.batchId))
+          continue
         pending.revertPendingBatch(batch.batchId)
         dropTransportRetryCounter(batch.batchId)
         dropRejectionRetryCounter(batch.batchId)
-        finishOutboxBatch(batch.batchId, submissionAccount)
+        if (!guardedClose(batch))
+          finishOutboxBatch(batch.batchId, account)
+        settleBatchWaiter(batch.batchId, { kind: 'unknown' })
       }
       showWarnToast('Couldn\'t confirm your layout change. Please reconnect before trying again.', err)
     }
@@ -589,7 +717,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     pending: PendingOpsManager,
     batches: OpBatch[],
     err: unknown,
-    submissionAccount: StorageAccount | null,
+    account: StorageAccount | null,
   ): void {
     for (const batch of batches) {
       const attempts = (transportRetries.get(batch.batchId) ?? 0) + 1
@@ -602,7 +730,9 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         // rejection: nothing may treat a transport give-up as the server having
         // refused the change. Surface a toast so the failure isn't silent.
         pending.consumeBatchRejected(batch.batchId, { $typeName: 'leapmux.v1.BatchRejection', reason: 0, offendingOpId: '' })
-        finishOutboxBatch(batch.batchId, submissionAccount)
+        if (!guardedClose(batch))
+          finishOutboxBatch(batch.batchId, account)
+        settleBatchWaiter(batch.batchId, { kind: 'unknown' })
         showWarnToast(`Connection failed — couldn't reach the server after ${MAX_TRANSPORT_RETRIES} retries.`, err)
         continue
       }
@@ -611,16 +741,23 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     }
   }
 
+  if (opts.storageAccount)
+    createEffect(() => activateOutbox(currentAccount()))
+
   onCleanup(() => {
-    if (timer)
+    disposed = true
+    outboxGeneration++
+    if (timer !== undefined)
       clearTimeout(timer)
     transportBackoff.cancelAll()
     rejectionBackoff.cancelAll()
     parked.clear()
+    cancelBatchWaiters()
   })
 
   return {
     enqueue,
+    enqueueAndWait,
     restoreOutbox,
     submitConfirmed,
     /**
@@ -636,8 +773,6 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     flush,
   }
 }
-
-export type OpsSubmitter = ReturnType<typeof createOpsSubmitter>
 
 // cloneBatch creates a fresh OpBatch shell pointing at the same ops
 // + same batch_id. Used by the retry paths so the original batches
@@ -674,9 +809,11 @@ const rejectionLabels: Record<BatchRejectionReason, string> = {
   [BatchRejectionReason.BATCH_REJECTION_ROOT_IMMUTABLE]: 'root assignment is immutable',
   [BatchRejectionReason.BATCH_REJECTION_TAB_ID_COLLISION_ACROSS_TYPES]: 'tab id reused across tab types',
   [BatchRejectionReason.BATCH_REJECTION_INVALID_WORKER_REF]: 'worker not available',
+  [BatchRejectionReason.BATCH_REJECTION_TAB_PARENT_INVALID]: 'The parent tab is unavailable. Choose another parent or move the tab to the top level.',
+  [BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED]: 'The tabs changed. Review the affected tabs again.',
 }
 
-function rejectionLabel(reason: number): string {
+export function rejectionLabel(reason: number): string {
   const known = rejectionLabels[reason as BatchRejectionReason]
   if (known !== undefined)
     return known

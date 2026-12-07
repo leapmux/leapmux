@@ -16,9 +16,11 @@ WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)
         sqlc.arg(pending_state),
         sqlc.arg(cancel_requested_state),
         sqlc.arg(published_state),
-        sqlc.arg(canceled_state)
+        sqlc.arg(canceled_state),
+        sqlc.arg(rejected_state)
     )
     AND (state <> sqlc.arg(canceled_state) OR cancel_progress_payload IS NOT NULL)
+    AND (state <> sqlc.arg(rejected_state) OR teardown_pending)
 ORDER BY created_at, tab_id;
 
 -- name: CommitTabCreation :execrows
@@ -30,13 +32,48 @@ WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND state = ?;
 UPDATE tab_creations SET state = ?, failure_message = ?, request_payload = X'', runtime_payload = X''
 WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND state = ?;
 
+-- name: SaveTabCreationRejection :execrows
+UPDATE tab_creations SET state = ?, failure_message = ?, publication_result = ?,
+    request_payload = X'', runtime_payload = X'', teardown_pending = TRUE,
+    teardown_payload = (SELECT p.payload FROM worker_tab_payloads p
+        WHERE p.user_id = tab_creations.user_id AND p.tab_id = tab_creations.tab_id AND p.tab_type = tab_creations.tab_type)
+WHERE tab_creations.user_id = ? AND tab_creations.worker_id = ? AND tab_creations.tab_id = ? AND tab_creations.state = ? AND NOT tab_creations.teardown_pending;
+
 -- name: RequestTabCreationCancel :execrows
-UPDATE tab_creations SET state = ?, cancel_action = ?
+UPDATE tab_creations SET state = ?, cancel_action = ?, cancel_mode = ?, cancel_admitted = ?,
+    teardown_payload = (SELECT p.payload FROM worker_tab_payloads p
+        WHERE p.user_id = tab_creations.user_id AND p.tab_id = tab_creations.tab_id AND p.tab_type = tab_creations.tab_type)
+WHERE tab_creations.user_id = ? AND tab_creations.worker_id = ? AND tab_creations.tab_id = ? AND tab_creations.state = ? AND NOT tab_creations.teardown_pending;
+
+-- name: ConfirmTabCreationCancel :execrows
+UPDATE tab_creations SET cancel_admitted = TRUE
 WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND state = ?;
+
+-- name: ListTabInventoryExclusions :many
+SELECT tab_type, tab_id FROM tab_creations
+WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)
+  AND (teardown_pending OR (state = sqlc.arg(cancel_requested_state) AND cancel_admitted));
+
+-- name: ListPendingTabTeardowns :many
+SELECT * FROM tab_creations
+WHERE user_id = ? AND worker_id = ? AND teardown_pending = 1
+ORDER BY created_at, tab_id;
+
+-- name: SetTabTeardownPending :execrows
+UPDATE tab_creations SET teardown_pending = TRUE,
+    teardown_payload = (SELECT p.payload FROM worker_tab_payloads p
+        WHERE p.user_id = tab_creations.user_id AND p.tab_id = tab_creations.tab_id AND p.tab_type = tab_creations.tab_type)
+WHERE tab_creations.user_id = ? AND tab_creations.worker_id = ? AND tab_creations.tab_id = ? AND tab_creations.tab_type = ?
+    AND NOT tab_creations.teardown_pending;
+
+-- name: FinishTabTeardown :execrows
+UPDATE tab_creations SET teardown_pending = FALSE, teardown_payload = NULL
+WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND tab_type = ?
+    AND teardown_pending;
 
 -- name: FinishTabCreationCancel :execrows
 UPDATE tab_creations SET state = ?, close_response_payload = ?,
-    request_payload = X'', runtime_payload = X''
+    request_payload = X'', runtime_payload = X'', teardown_payload = NULL
 WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND state = ?;
 
 -- name: ClearTabCreationCancelProgress :exec

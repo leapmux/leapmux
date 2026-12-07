@@ -28,6 +28,12 @@ SELECT * FROM worktrees WHERE id = ?;
 -- name: DeleteWorktree :exec
 UPDATE worktrees SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?;
 
+-- name: RetireReviewedWorktreeTracking :execrows
+UPDATE worktrees
+SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id = ? AND worktree_path = ? AND repo_root = ? AND repo_git_dir = ?
+  AND branch_name = ? AND deleted_at IS NULL;
+
 -- name: UpdateWorktreeBranchName :exec
 UPDATE worktrees SET branch_name = ? WHERE id = ?;
 
@@ -87,6 +93,24 @@ FROM tab_locations l
 LEFT JOIN worker_tab_payloads p
   ON p.tab_type = l.tab_type AND p.tab_id = l.tab_id AND p.user_id = l.user_id;
 
+-- name: ListRetiringTabWorkingDirs :many
+SELECT c.tab_type, c.tab_id, c.user_id, a.working_dir, CAST(NULL AS BLOB) AS payload
+FROM tab_creations c
+JOIN agents a ON c.tab_type = sqlc.arg(agent_tab_type) AND a.id = c.tab_id
+WHERE c.worker_id = sqlc.arg(worker_id)
+  AND (c.teardown_pending OR c.state = sqlc.arg(cancel_requested_state)) AND a.closed_at IS NOT NULL
+UNION ALL
+SELECT c.tab_type, c.tab_id, c.user_id, t.working_dir, NULL
+FROM tab_creations c
+JOIN terminals t ON c.tab_type = sqlc.arg(terminal_tab_type) AND t.id = c.tab_id
+WHERE c.worker_id = sqlc.arg(worker_id)
+  AND (c.teardown_pending OR c.state = sqlc.arg(cancel_requested_state)) AND t.closed_at IS NOT NULL
+UNION ALL
+SELECT c.tab_type, c.tab_id, c.user_id, '', c.teardown_payload
+FROM tab_creations c
+WHERE c.worker_id = sqlc.arg(worker_id) AND c.teardown_payload IS NOT NULL
+  AND (c.teardown_pending OR c.state = sqlc.arg(cancel_requested_state));
+
 -- name: DeleteDeadWorktreeTabs :exec
 -- sqlc requires this qualifier because the correlated view exposes worktree_id too.
 DELETE FROM worktree_tabs
@@ -100,3 +124,5 @@ WHERE worktree_tabs.worktree_id = ?
       AND l.user_id = worktree_tabs.user_id
       AND l.is_live = 0
   );
+-- name: ListTrackedWorktreePaths :many
+SELECT worktree_path FROM worktrees WHERE deleted_at IS NULL;

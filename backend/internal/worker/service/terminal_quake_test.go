@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 )
 
@@ -414,9 +415,9 @@ func TestCloseTerminalTab_ClosesTheQuakeTerminalOfTheLastTabInTheDirectory(t *te
 	assert.False(t, svc.QuakeTerminals.Has(quakeID), "the last reference is gone, so the shell goes")
 }
 
-// The convergence path, which is what a reconciler reap and a deleted workspace
-// both take. Putting the reap in the RPC handler instead would have left these
-// weaker than the online close.
+// The reconciliation pass, which is what a reconciler reap takes. The teardown
+// of a deleted workspace runs the same shared teardown. Putting the reap in the
+// RPC handler instead would have left these weaker than the online close.
 func TestCloseAgentForConvergence_ClosesTheQuakeTerminal(t *testing.T) {
 	t.Parallel()
 
@@ -427,7 +428,13 @@ func TestCloseAgentForConvergence_ClosesTheQuakeTerminal(t *testing.T) {
 	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
 
-	svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", "agent-1")
+	// The pass that a reconciler reap takes. The Hub confirmed the tab, so the
+	// grace period is over.
+	pass := svc.BeginTabReconciliation()
+	defer pass.Done()
+	finished, closed := pass.ReapIf(leapmuxv1.TabType_TAB_TYPE_AGENT, "user-1", "agent-1", func() bool { return true })
+	assert.True(t, finished, "a confirmed tab must not leave the reap pending for a later pass")
+	assert.True(t, closed, "the pass must report a completed close")
 
 	assert.False(t, svc.QuakeTerminals.Has(terminalID), "an offline close must reap the shell too")
 }
@@ -1054,8 +1061,9 @@ func TestQuakeCleanupAdmissionAndShutdownJoin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		svc, _, _ := setupTestService(t)
 		const terminalID = "held-quake-cleanup"
+		dir := t.TempDir()
 		_, created := svc.QuakeTerminals.RegisterOrAdopt(QuakeTerminal{
-			ID: terminalID, WorkingDir: t.TempDir(), Cols: 80, Rows: 24,
+			ID: terminalID, WorkingDir: dir, Cols: 80, Rows: 24,
 		})
 		require.True(t, created)
 		entered, release := make(chan struct{}), make(chan struct{})
@@ -1077,10 +1085,11 @@ func TestQuakeCleanupAdmissionAndShutdownJoin(t *testing.T) {
 			t.Fatal("shutdown returned before admitted cleanup finished")
 		default:
 		}
-		assert.True(t, svc.QuakeTerminals.Has(terminalID), "in-memory entry stays until cleanup completes")
+		assert.False(t, svc.QuakeTerminals.Has(terminalID), "a retiring generation cannot be adopted")
+		assert.Contains(t, svc.QuakeTerminals.removalReferenceDirs(true), dir, "the checkout stays in use until cleanup completes")
 		finish()
 		<-done
-		assert.False(t, svc.QuakeTerminals.Has(terminalID))
+		assert.NotContains(t, svc.QuakeTerminals.removalReferenceDirs(true), dir)
 	})
 }
 
@@ -1212,4 +1221,102 @@ func TestRestartTerminal_ExitedQuakeTerminalReturnsFailedPrecondition(t *testing
 	require.Len(t, wRestart.errors, 1)
 	assert.Equal(t, codeFailedPrecondition, wRestart.errors[0].code,
 		"restarting an exited quake terminal must return FailedPrecondition, not NotFound")
+}
+
+func TestReviewedWorktreeRemovalWaitsForLateQuakeShellAndItsExitCallback(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t, withRemoteIPC(&fakeRemoteIPC{}))
+	ctx := testutil.DeadlineContext(t)
+	repo := initRepo(t)
+	checkout := createWorktreeForTest(t, svc, repo, "late-quake-removal")
+	const agentID = "agent-for-late-quake"
+	createAgentForPath(t, svc, agentID, checkout.WorkingDir)
+	info, err := queryGitPathInfo(ctx, checkout.WorkingDir)
+	require.NoError(t, err)
+	token := storeWorktreeRemovalTestSelection(t, svc, svc.RegisteredBy(), info)
+
+	started, releaseStart := make(chan struct{}), make(chan struct{})
+	exiting, releaseExit := make(chan struct{}), make(chan struct{})
+	allowInstall := sync.OnceFunc(func() { close(releaseStart) })
+	allowExit := sync.OnceFunc(func() { close(releaseExit) })
+	defer allowExit()
+	defer allowInstall()
+	svc.startTerminalFn = func(startCtx context.Context, opts terminal.Options, output terminal.OutputHandler, exit terminal.ExitHandler) error {
+		close(started)
+		<-releaseStart
+		return svc.Terminals.StartTerminal(context.WithoutCancel(startCtx), opts, output, func(id string, code int) {
+			close(exiting)
+			<-releaseExit
+			exit(id, code)
+		})
+	}
+	await := func(event <-chan struct{}, description string) {
+		t.Helper()
+		select {
+		case <-event:
+		case <-ctx.Done():
+			t.Fatalf("%s: %v", description, ctx.Err())
+		}
+	}
+	remove := func() *leapmuxv1.RemoveGitWorktreeResponse {
+		w := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure,
+			&leapmuxv1.RemoveGitWorktreeRequest{Path: checkout.WorkingDir, RemovalSelectionId: token}, w)
+		require.Empty(t, w.errors)
+		require.Len(t, w.responses, 1)
+		var result leapmuxv1.RemoveGitWorktreeResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &result))
+		return &result
+	}
+	quakeID, _ := openQuakeTerminal(t, svc, dispatcher, checkout.WorkingDir)
+	await(started, "quake startup did not reach installation")
+	require.False(t, svc.Terminals.HasTerminal(quakeID))
+	svc.closeQuakeTerminal(quakeID)
+	_, err = svc.Queries.CloseAgent(ctx, agentID)
+	require.NoError(t, err)
+	beforeInstall := remove()
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, beforeInstall.GetReviewedOutcome())
+	require.Contains(t, beforeInstall.GetReviewedErrorHint(), "quake terminal")
+	allowInstall()
+	await(exiting, "the late shell did not exit")
+	duringExit := remove()
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, duringExit.GetReviewedOutcome())
+	require.Contains(t, duringExit.GetReviewedErrorHint(), "quake terminal")
+	require.DirExists(t, checkout.WorkingDir)
+	allowExit()
+	await(svc.Cleanup.DoneChan(), "quake retirement did not join its publishers")
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, remove().GetReviewedOutcome())
+	require.NoDirExists(t, checkout.WorkingDir)
+	require.NoError(t, gitutil.Run(ctx, repo, "show-ref", "--verify", "refs/heads/late-quake-removal"))
+}
+
+func TestQuakeRetirementJoinsStartupPastTheAPITimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc, _, _ := setupTestService(t)
+		svc.APITimeout = time.Second
+		const terminalID = "pending-quake-join"
+		dir := t.TempDir()
+		_, created := svc.QuakeTerminals.RegisterOrAdopt(QuakeTerminal{
+			ID: terminalID, WorkingDir: dir, Cols: 80, Rows: 24,
+		})
+		require.True(t, created)
+		startCtx, stopStart := context.WithCancel(t.Context())
+		defer stopStart()
+		registry := &svc.TerminalStartup.startupCore
+		entry := registry.begin(terminalID, stopStart)
+		require.NotNil(t, entry)
+		finish := sync.OnceFunc(func() { registry.finishEntry(entry) })
+		defer finish()
+
+		svc.closeQuakeTerminal(terminalID)
+		<-startCtx.Done()
+		<-time.After(2 * svc.APITimeout)
+		synctest.Wait()
+		assert.Contains(t, svc.QuakeTerminals.removalReferenceDirs(true), dir)
+		assert.True(t, registry.closing(terminalID), "retirement still owns startup admission after the API timeout")
+
+		finish()
+		<-svc.Cleanup.DoneChan()
+		assert.NotContains(t, svc.QuakeTerminals.removalReferenceDirs(true), dir)
+	})
 }

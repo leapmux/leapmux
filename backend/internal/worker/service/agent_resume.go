@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -41,7 +42,8 @@ type AgentResumer struct {
 	mu sync.Mutex
 	// started latches the sweep. Start is called from every converged reconciler
 	// pass -- which repeats hourly -- and only the first may sweep.
-	started bool
+	started    bool
+	retrySweep bool
 	// stopped records that Stop ran, so a later Start refuses and a second Stop
 	// does not close an already-closed channel.
 	stopped bool
@@ -54,9 +56,10 @@ type AgentResumer struct {
 	// before each goroutine starts, so Stop can drain every accepted job. A
 	// counter rather than a sync.WaitGroup, because Stop waits for it only
 	// until the shutdown deadline.
-	scheduled     map[string]struct{}
-	scheduledJobs drain.Counter
-	resumeSlots   chan struct{}
+	scheduled         map[string]struct{}
+	scheduledJobs     drain.Counter
+	resumeSlots       chan struct{}
+	drainRetryRunning bool
 }
 
 // AgentResumer returns the service's shared resume scheduler, building it on
@@ -161,17 +164,12 @@ func (r *AgentResumer) Schedule(ctx context.Context, agentIDs []string) {
 	}
 }
 
-// Start restores agent work once, in the background. Later calls do nothing,
-// and so does a call that arrives after Stop.
+// Start runs one boot resume sweep and rechecks recovered queues on each
+// subsequent call. A call after Stop returns immediately.
 //
-// It REFUSES, without latching, when the worker has no owner yet or when the
-// shutdown started. Not latching is the point: the caller fires this from every
-// converged reconciler pass, so a refusal here is retried on the next one rather
-// than losing the sweep for the life of the process. An owner is a hard
-// requirement, not a nicety -- a resumed agent needs a control socket, and
-// remintAgentControlIPC cannot mint one for an unnamed user. bootstrap triggers
-// a fresh reconciler pass the moment the hub delivers that owner, so the retry
-// arrives in seconds rather than at the next hourly tick.
+// Start can retry after the Hub supplies a Worker owner. The reconciler calls
+// it after observing authoritative archive states. Each process and recovered
+// queue still needs positive current hosting before it can run.
 func (r *AgentResumer) Start(ctx context.Context) {
 	if !r.svc.setupStartupReady() {
 		return
@@ -189,20 +187,76 @@ func (r *AgentResumer) Start(ctx context.Context) {
 	// stopped is the second half of the stopping() check above, and the half
 	// that cannot be lost to a race: a Stop that lands between that check and
 	// this lock still refuses this sweep.
-	if r.started || r.stopped {
+	if r.stopped {
 		return
 	}
+	select {
+	case <-r.done:
+	default:
+		if r.done != nil {
+			return
+		}
+	}
+	runSweep := !r.started || r.retrySweep
 	r.started = true
+	r.retrySweep = false
 	done := make(chan struct{})
 	r.done = done
 	go func() {
 		defer close(done)
 		// Recovered queue dispatch shares the resume sweep's owner and shutdown
 		// preconditions. It must not start a process before either is true.
-		if err := r.svc.InputQueue.DrainRecovered(ctx); err != nil && !errors.Is(err, inputqueue.ErrManagerStopped) {
+		if err := r.svc.InputQueue.DrainRecovered(ctx, r.svc.currentHostedAgent); err != nil && !errors.Is(err, inputqueue.ErrManagerStopped) {
 			slog.Warn("drain recovered agent input queues failed", "error", err)
+			r.scheduleDrainRecoveredRetry(ctx)
 		}
-		r.sweep(ctx)
+		if runSweep {
+			r.sweep(ctx)
+		}
+	}()
+}
+
+// scheduleDrainRecoveredRetry retries DrainRecovered with bounded backoff on
+// r.svc.Clock whenever a transient error leaves recovered queues held.
+func (r *AgentResumer) scheduleDrainRecoveredRetry(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	r.mu.Lock()
+	if r.stopped || r.drainRetryRunning {
+		r.mu.Unlock()
+		return
+	}
+	r.drainRetryRunning = true
+	r.scheduledJobs.Add()
+	r.mu.Unlock()
+	go func() {
+		defer func() {
+			r.mu.Lock()
+			r.drainRetryRunning = false
+			r.mu.Unlock()
+			r.scheduledJobs.Done()
+		}()
+		delay := 2 * time.Second
+		const maxDelay = 30 * time.Second
+		for {
+			timer := r.svc.Clock.NewTimer(delay)
+			select {
+			case <-r.stop:
+				timer.Stop()
+				return
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			err := r.svc.InputQueue.DrainRecovered(ctx, r.svc.currentHostedAgent)
+			if err == nil || errors.Is(err, inputqueue.ErrManagerStopped) {
+				return
+			}
+			slog.Warn("drain recovered agent input queues retry failed", "error", err)
+			delay = min(delay*2, maxDelay)
+		}
 	}()
 }
 
@@ -327,7 +381,7 @@ func (r *AgentResumer) sweep(ctx context.Context) {
 		g.Go(func() error {
 			// Claim through the SAME set Schedule uses. The two producers
 			// overlap in production: a pass that unarchives a workspace calls
-			// Schedule for those agents and then reports convergence, which
+			// Schedule for those agents and then reports archive observation, which
 			// starts this sweep, whose query selects the rows that pass just
 			// marked active. Without one shared claim each of those agents got
 			// two goroutines, and the loser parked on the per-agent lifecycle
@@ -351,6 +405,7 @@ const (
 	outcomeResumed resumeOutcome = iota
 	outcomeSkipped
 	outcomeFailed
+	outcomeRetry
 )
 
 // resumeCounts tallies a sweep's outcomes. Guarded by its own mutex because the
@@ -361,6 +416,7 @@ type resumeCounts struct {
 	resumed int
 	skipped int
 	failed  int
+	retry   int
 }
 
 func (c *resumeCounts) record(o resumeOutcome) {
@@ -372,6 +428,8 @@ func (c *resumeCounts) record(o resumeOutcome) {
 		c.skipped++
 	case outcomeFailed:
 		c.failed++
+	case outcomeRetry:
+		c.retry++
 	}
 	c.mu.Unlock()
 }
@@ -379,13 +437,13 @@ func (c *resumeCounts) record(o resumeOutcome) {
 func (c *resumeCounts) total() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.resumed + c.skipped + c.failed
+	return c.resumed + c.skipped + c.failed + c.retry
 }
 
 func (c *resumeCounts) logArgs() []any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return []any{"resumed", c.resumed, "skipped", c.skipped, "failed", c.failed}
+	return []any{"resumed", c.resumed, "skipped", c.skipped, "failed", c.failed, "retry", c.retry}
 }
 
 // resumeOne restores a single agent, and reports what that candidate cost.
@@ -401,6 +459,17 @@ func (r *AgentResumer) resumeOne(ctx context.Context, agentID string) resumeOutc
 	}
 	if reason := r.skipReason(dbAgent); reason != "" {
 		slog.Debug("agent resume: skipping agent", "agent_id", agentID, "reason", string(reason))
+		return outcomeSkipped
+	}
+	allowed, err := svc.currentHostedAgent(ctx, agentID)
+	if err != nil {
+		r.mu.Lock()
+		r.retrySweep = true
+		r.mu.Unlock()
+		slog.Warn("agent resume: check current hosting", "agent_id", agentID, "error", err)
+		return outcomeRetry
+	}
+	if !allowed {
 		return outcomeSkipped
 	}
 

@@ -377,7 +377,7 @@ func (svc *Service) handleCreateGitWorktree(_ context.Context, _ channel.Caller,
 	})
 }
 
-func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller, r *leapmuxv1.RemoveGitWorktreeRequest, sender channel.ResponseWriter) {
+func (svc *Service) handleRemoveGitWorktree(_ context.Context, caller channel.Caller, r *leapmuxv1.RemoveGitWorktreeRequest, sender channel.ResponseWriter) {
 	dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 	if err != nil {
 		sendPermissionDenied(sender, "access denied")
@@ -386,6 +386,10 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 
 	ctx, cancel := context.WithTimeout(bgCtx(), branchMutationTimeout)
 	defer cancel()
+	if r.GetRemovalSelectionId() != "" {
+		sendProtoResponse(sender, svc.removeReviewedWorktree(ctx, caller, r, dirPath))
+		return
+	}
 
 	info, err := queryGitPathInfo(ctx, dirPath)
 	if err != nil {
@@ -496,8 +500,7 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 	sendProtoResponse(sender, &leapmuxv1.RemoveGitWorktreeResponse{})
 }
 
-// countLiveTabsInWorktree mirrors hasOtherLiveWorktreeTab's fail-closed
-// physical prefix containment across both workingDir and linkDir.
+// countLiveTabsInWorktree checks canonical directory containment for legacy removal.
 func (svc *Service) countLiveTabsInWorktree(ctx context.Context, canonicalTop string) (int, error) {
 	if svc.Queries == nil {
 		return 0, nil
@@ -515,22 +518,15 @@ func (svc *Service) countLiveTabsInWorktree(ctx context.Context, canonicalTop st
 		if tab.err != nil {
 			return 0, tab.err
 		}
-		matched := false
 		for _, dir := range []string{tab.workingDir, tab.linkDir} {
-			if dir == "" {
-				continue
+			candidate, err := worktreeDirectoryCandidate(dir, top)
+			if err != nil {
+				return 0, err
 			}
-			canonical, candErr := worktreeDirectoryCandidate(dir, top)
-			if candErr != nil {
-				return 0, candErr
-			}
-			if canonical != "" {
-				matched = true
+			if candidate != "" {
+				count++
 				break
 			}
-		}
-		if matched {
-			count++
 		}
 	}
 	return count, nil

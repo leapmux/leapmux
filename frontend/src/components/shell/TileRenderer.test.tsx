@@ -1,5 +1,7 @@
+import type { StructuralClose } from './useTabOperations'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { ImperativeRef } from '~/lib/imperativeRef'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { Tab } from '~/stores/tab.types'
@@ -15,7 +17,8 @@ import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseRe
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { setCRDTBridge } from '~/lib/crdt'
+import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { ctxFromBridge, getCRDTBridge, setCRDTBridge } from '~/lib/crdt'
 import { clearDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
@@ -27,7 +30,7 @@ import { createControlStore } from '~/stores/control.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
-import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
+import { emitAddTab } from '~/stores/tabOps'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred } from '~/test-support/async'
@@ -37,6 +40,7 @@ import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
 import { makeMessage, rawContent, wrapContent } from '~/test-support/messageFactory'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
+import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
 import { createMobileOverlayState } from './MobileLayout'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
@@ -53,6 +57,17 @@ beforeAll(() => {
   installControllableResizeObserver()
 })
 const setupCleanups: Array<() => void> = []
+const toastSpies = vi.hoisted(() => ({
+  warn: vi.fn(),
+}))
+
+vi.mock('~/components/common/Toast', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/components/common/Toast')>()
+  return {
+    ...actual,
+    showWarnToast: (...args: unknown[]) => toastSpies.warn(...args),
+  }
+})
 
 vi.mock('~/context/PreferencesContext', () => ({
   usePreferences: () => ({
@@ -296,6 +311,7 @@ interface RenderRendererOptions {
   extraTileIds?: string[]
   isMobileLayout?: () => boolean
   onActivateLocalLink?: NonNullable<Parameters<typeof createTileRenderer>[0]['onActivateLocalLink']>
+  closeTabTree?: Parameters<typeof createTileRenderer>[0]['tab']['closeTabTree']
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
@@ -374,7 +390,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       tab: {
         handleTabSelect: () => {},
         handleTabClose: s.handleTabClose as (tab: Tab) => Promise<boolean>,
-        probeBusy: async () => [],
+        closeTabTree: options.closeTabTree ?? (async () => true),
         setIsTabEditing: () => () => {},
         isTabEditing: () => false,
         closingTabKeys: () => new Set(),
@@ -424,7 +440,6 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
               </Show>
             )
           : null}
-        {r.CloseDialogs()}
         <r.RecoveryDialog />
         <r.StartupPromptDialog />
       </>
@@ -435,6 +450,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
 }
 
 afterEach(() => {
+  toastSpies.warn.mockReset()
   advanceAgentInputQueue.mockReset()
   advanceAgentInputQueue.mockResolvedValue({ snapshot: undefined })
   listAgentInputRecoveries.mockReset()
@@ -704,7 +720,10 @@ describe('TileRenderer pane identity', () => {
     const pane = await screen.findByTestId('chat-container')
 
     // The unprompted worker-sourced writes that land on a tab the user is reading.
-    s.metadata.patch('a1', { title: 'Renamed', hasNotification: true })
+    s.metadata.patch('a1', {
+      title: 'Renamed',
+      attentionEvent: { kind: 'completed', at: 1 },
+    })
     await waitFor(() => expect(s.view.getAgentTab('a1')?.title).toBe('Renamed'))
 
     expect(screen.getByTestId('chat-container'), 'the pane is the SAME DOM node').toBe(pane)
@@ -734,20 +753,37 @@ describe('TileRenderer pane identity', () => {
   })
 })
 
+/** The node ids that a structural close tombstones. */
+function tombstonedNodes(ops: CrdtOp[]): string[] {
+  return ops.flatMap(op => op.body.case === 'tombstoneNode'
+    ? [op.body.value.nodeId]
+    : [])
+}
+
 describe('TileRenderer close-tile flow', () => {
-  it('opens the CloseTileDialog when closing a tile that has tabs', async () => {
+  it('requests one canonical structural close for a populated tile', async () => {
     const s = createSetup()
     const leftTileId = s.layoutStore.focusedTileId()
     const rightTileId = s.layoutStore.splitTile(leftTileId, 'horizontal')!
-    s.addTerminal('term-right', rightTileId)
+    const terminal = s.addTerminal('term-right', rightTileId)
+    const closeTabTree = vi.fn(async (tabs: readonly Tab[], structure: StructuralClose) => {
+      const bridge = getCRDTBridge()!
+      const state = bridge.speculativeState()!
+      const plan = structure.build(ctxFromBridge(bridge), state)
+      expect(plan?.target).toEqual({ case: 'nodeId', value: rightTileId })
+      expect(plan?.ops.some(op => op.body.case === 'tombstoneTab' && op.body.value.tab?.tabId === terminal.id)).toBe(true)
+      return true
+    })
 
-    renderRenderer(s, rightTileId)
+    renderRenderer(s, rightTileId, { closeTabTree })
 
     fireEvent.click(screen.getByTestId('close-tile'))
 
     await waitFor(() => {
-      expect(screen.getByTestId('close-tile-dialog')).toBeInTheDocument()
+      expect(closeTabTree).toHaveBeenCalledOnce()
     })
+    expect(closeTabTree.mock.calls[0]?.[0]).toEqual([terminal])
+    expect(s.handleTabClose).not.toHaveBeenCalled()
   })
 
   it('moves tabs to the heir tile and removes the closed tile when the user picks "Move tabs"', async () => {
@@ -761,12 +797,14 @@ describe('TileRenderer close-tile flow', () => {
     // The heir of rightTileId is therefore childA, not the pre-split id.
     expect(s.layoutStore.owner().findHeirTile(rightTileId)).toBeTruthy()
     s.addTerminal('term-right', rightTileId)
+    const closeTabTree = vi.fn(async (_tabs: readonly Tab[], structure: StructuralClose) => {
+      structure.onMove?.()
+      return true
+    })
 
-    renderRenderer(s, rightTileId)
+    renderRenderer(s, rightTileId, { closeTabTree })
 
     fireEvent.click(screen.getByTestId('close-tile'))
-    await waitFor(() => screen.getByTestId('close-tile-dialog'))
-    fireEvent.click(screen.getByTestId('close-tile-move'))
 
     await waitFor(() => {
       expect(s.layoutStore.getAllTileIds()).not.toContain(rightTileId)
@@ -816,11 +854,13 @@ describe('TileRenderer close-tile flow', () => {
     // reading whatever it names, and a tab arriving on a background tile must
     // not badge what they are looking at or seed the next agent from it.
     const workspaceActiveBefore = s.selection.activeKeyForWorkspace(s.workspaceId)
+    const closeTabTree = vi.fn(async (_tabs: readonly Tab[], structure: StructuralClose) => {
+      structure.onMove?.()
+      return true
+    })
 
-    renderRenderer(s, rightTileId)
+    renderRenderer(s, rightTileId, { closeTabTree })
     fireEvent.click(screen.getByTestId('close-tile'))
-    await waitFor(() => screen.getByTestId('close-tile-dialog'))
-    fireEvent.click(screen.getByTestId('close-tile-move'))
     await waitFor(() => {
       expect(s.layoutStore.getAllTileIds()).not.toContain(rightTileId)
     })
@@ -836,48 +876,118 @@ describe('TileRenderer close-tile flow', () => {
     ).toBe(workspaceActiveBefore)
   })
 
-  it('closes tabs and removes the tile when the user confirms "Close all tabs"', async () => {
+  it('does not fall back to individual tab closes', async () => {
     const s = createSetup()
     const leftTileId = s.layoutStore.focusedTileId()
     const rightTileId = s.layoutStore.splitTile(leftTileId, 'horizontal')!
     const terminalTab = s.addTerminal('term-right', rightTileId)
+    const closeTabTree = vi.fn(async (_tabs: readonly Tab[], _structure: StructuralClose) => true)
 
-    renderRenderer(s, rightTileId)
+    renderRenderer(s, rightTileId, { closeTabTree })
 
     fireEvent.click(screen.getByTestId('close-tile'))
-    await waitFor(() => screen.getByTestId('close-tile-dialog'))
-    // ConfirmButton needs two clicks.
-    const closeAllBtn = screen.getByTestId('close-tile-close-all')
-    fireEvent.click(closeAllBtn)
-    fireEvent.click(closeAllBtn)
 
     await waitFor(() => {
-      expect(s.handleTabClose).toHaveBeenCalledTimes(1)
-      expect(s.layoutStore.getAllTileIds()).not.toContain(rightTileId)
+      expect(closeTabTree).toHaveBeenCalledOnce()
     })
-    const closedTab = s.handleTabClose.mock.calls[0]?.[0]
-    expect(closedTab).toMatchObject({
-      type: TabType.TERMINAL,
-      id: terminalTab.id,
-      tileId: rightTileId,
-    })
+    expect(closeTabTree.mock.calls[0]?.[0]).toEqual([terminalTab])
+    expect(s.handleTabClose).not.toHaveBeenCalled()
+    expect(s.layoutStore.getAllTileIds()).toContain(rightTileId)
   })
 
-  it('removes an empty tile silently with no dialog', async () => {
+  it('builds a guarded structural close for an empty tile', async () => {
     const s = createSetup()
     const leftTileId = s.layoutStore.focusedTileId()
     const rightTileId = s.layoutStore.splitTile(leftTileId, 'horizontal')!
-    // No tabs on rightTileId.
+    const closeTabTree = vi.fn(async (tabs: readonly Tab[], structure: StructuralClose) => {
+      const bridge = getCRDTBridge()!
+      const plan = structure.build(ctxFromBridge(bridge), bridge.speculativeState()!)
+      expect(tabs).toEqual([])
+      expect(plan?.target).toEqual({ case: 'nodeId', value: rightTileId })
+      expect(plan?.ops.some(op => op.body.case === 'tombstoneTab')).toBe(false)
+      return true
+    })
 
-    renderRenderer(s, rightTileId)
+    renderRenderer(s, rightTileId, { closeTabTree })
 
     fireEvent.click(screen.getByTestId('close-tile'))
 
     await waitFor(() => {
-      expect(s.layoutStore.getAllTileIds()).not.toContain(rightTileId)
+      expect(closeTabTree).toHaveBeenCalledOnce()
     })
-    expect(screen.queryByTestId('close-tile-dialog')).not.toBeInTheDocument()
     expect(s.handleTabClose).not.toHaveBeenCalled()
+  })
+
+  it('closes an empty workspace-root grid by flipping its kind back to a leaf', async () => {
+    const s = createSetup()
+    const { gridId, cellTileIds } = s.layoutStore.makeGrid(s.layoutStore.focusedTileId(), 2, 2)
+    const closeTabTree = vi.fn(async (tabs: readonly Tab[], structure: StructuralClose) => {
+      const bridge = getCRDTBridge()!
+      const plan = structure.build(ctxFromBridge(bridge), bridge.speculativeState()!)
+      expect(tabs).toEqual([])
+      expect(plan?.target).toEqual({ case: 'nodeId', value: gridId })
+      // The Hub rejects a tombstone of the workspace root. The cells go, and the root stays as a leaf.
+      expect(tombstonedNodes(plan!.ops).sort()).toEqual([...cellTileIds].sort())
+      expect(plan!.ops.some(op => op.body.case === 'setNodeRegister' && op.body.value.nodeId === gridId
+        && op.body.value.field?.case === 'kind' && op.body.value.field.value === NodeKind.LEAF)).toBe(true)
+      expect(plan!.ops.some(op => op.body.case === 'tombstoneTab')).toBe(false)
+      return true
+    })
+
+    renderRenderer(s, cellTileIds[1]!, { closeTabTree })
+    fireEvent.click(screen.getByTestId('close-grid'))
+
+    await waitFor(() => {
+      expect(closeTabTree).toHaveBeenCalledOnce()
+    })
+    expect(s.handleTabClose).not.toHaveBeenCalled()
+  })
+
+  it('closes an empty grid inside a split by tombstoning the grid and its cells', async () => {
+    const s = createSetup()
+    const leftTileId = s.layoutStore.focusedTileId()
+    const rightTileId = s.layoutStore.splitTile(leftTileId, 'horizontal')!
+    const { gridId, cellTileIds } = s.layoutStore.makeGrid(rightTileId, 1, 2)
+    const closeTabTree = vi.fn(async (tabs: readonly Tab[], structure: StructuralClose) => {
+      const bridge = getCRDTBridge()!
+      const plan = structure.build(ctxFromBridge(bridge), bridge.speculativeState()!)
+      expect(tabs).toEqual([])
+      expect(plan?.target).toEqual({ case: 'nodeId', value: gridId })
+      expect(tombstonedNodes(plan!.ops).sort()).toEqual([gridId, ...cellTileIds].sort())
+      expect(plan?.ops.some(op => op.body.case === 'setNodeRegister')).toBe(false)
+      expect(plan!.ops.some(op => op.body.case === 'tombstoneTab')).toBe(false)
+      return true
+    })
+
+    renderRenderer(s, cellTileIds[1]!, { closeTabTree })
+    fireEvent.click(screen.getByTestId('close-grid'))
+
+    await waitFor(() => {
+      expect(closeTabTree).toHaveBeenCalledOnce()
+    })
+    expect(s.handleTabClose).not.toHaveBeenCalled()
+  })
+
+  it('refuses a retained close control after the CRDT bridge becomes unavailable', async () => {
+    const s = createSetup()
+    const leftTileId = s.layoutStore.focusedTileId()
+    const rightTileId = s.layoutStore.splitTile(leftTileId, 'horizontal')!
+    const terminal = s.addTerminal('term-right', rightTileId)
+    const closeTabTree = vi.fn(async (_tabs: readonly Tab[], _structure: StructuralClose) => true)
+    renderRenderer(s, rightTileId, { closeTabTree })
+    setCRDTBridge(null)
+
+    fireEvent.click(screen.getByTestId('close-tile'))
+
+    await waitFor(() => {
+      expect(toastSpies.warn).toHaveBeenCalledExactlyOnceWith(
+        'The layout is unavailable. Reopen the close action to try again.',
+      )
+    })
+    expect(closeTabTree).not.toHaveBeenCalled()
+    expect(s.handleTabClose).not.toHaveBeenCalled()
+    expect(s.layoutStore.getAllTileIds()).toContain(rightTileId)
+    expect(s.view.getById(TabType.TERMINAL, terminal.id)).toBeDefined()
   })
 
   it('predicate updates propagate to a surviving tile when its sibling closes (reactive actions)', async () => {
@@ -916,15 +1026,7 @@ describe('TileRenderer close-tile flow', () => {
     })
   })
 
-  it('close-tile on a multi-tile floating window cleans up cleanly even after the close-all loop fires removeEmptyFloatingWindow per tab', async () => {
-    // Regression for the simplification of `closeTileFlow.finalize`: it no
-    // longer pre-checks `windowGone` and instead trusts
-    // `removeTileFromWindow` to be idempotent against an auto-disposed
-    // window. Each per-tab close in the close-all loop calls
-    // `removeEmptyFloatingWindow`, which is a no-op on multi-tile windows
-    // (the only configuration where close-tile is reachable on a floating
-    // window — single-tile windows render `closeMode='none'`). This test
-    // pins that no-op behavior end-to-end through the dialog.
+  it('submits every displayed tab in a floating tile through the guarded close', async () => {
     const s = createSetup()
     const created = s.floatingWindowStore.addWindow()
     if (!created)
@@ -935,41 +1037,21 @@ describe('TileRenderer close-tile flow', () => {
     s.floatingWindowStore.setFocusedTile(windowId, rightTileId)
 
     const tabA = s.addTerminal('term-a', rightTileId, 'A')
-    s.addTerminal('term-b', rightTileId, 'B')
+    const tabB = s.addTerminal('term-b', rightTileId, 'B')
     s.selection.setActiveById(TabType.TERMINAL, tabA.id)
+    const closeTabTree = vi.fn(async (_tabs: readonly Tab[], _structure: StructuralClose) => true)
 
-    s.handleTabClose.mockImplementation(async (tab: Tab) => {
-      emitRemoveTab(tab.type, tab.id)
-      // Mirror `useTabOperations.handleTabClose`: try to auto-dispose if the
-      // window is now single-tile-and-empty. Always a no-op here (the window
-      // still has the left tile) — but a future regression that flips
-      // `removeIfEmpty` semantics to "drop on first empty tile" would
-      // surface as a finalize crash.
-      s.floatingWindowStore.removeIfEmpty(
-        windowId,
-        tId => s.view.forTile(tId),
-        () => {},
-      )
-      return true
-    })
-
-    renderRenderer(s, rightTileId)
+    renderRenderer(s, rightTileId, { closeTabTree })
 
     fireEvent.click(screen.getByTestId('close-tile'))
-    await waitFor(() => screen.getByTestId('close-tile-dialog'))
-    const closeAllBtn = screen.getByTestId('close-tile-close-all')
-    fireEvent.click(closeAllBtn)
-    fireEvent.click(closeAllBtn)
 
     await waitFor(() => {
-      expect(s.handleTabClose).toHaveBeenCalledTimes(2)
+      expect(closeTabTree).toHaveBeenCalledOnce()
     })
-    // Right tile is gone; window survives with only the left tile.
+    expect(closeTabTree.mock.calls[0]?.[0].map(tab => tab.id)).toEqual([tabA.id, tabB.id])
+    expect(s.handleTabClose).not.toHaveBeenCalled()
     expect(s.floatingWindowStore.getWindow(windowId)).toBeDefined()
-    expect([
-      ...s.floatingWindowStore.getWindowTileIdSet(windowId) ?? [],
-    ]).toEqual([leftTileId])
-    expect(s.view.forTile(rightTileId)).toEqual([])
+    expect(s.floatingWindowStore.getWindowTileIdSet(windowId)).toHaveLength(2)
   })
 })
 
@@ -1858,6 +1940,39 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     await expect(renderer.advanceFocusedInputQueue()).resolves.toBeUndefined()
     await renderer.advanceFocusedInputQueue()
     expect(advanceAgentInputQueue).toHaveBeenCalledTimes(4)
+  })
+})
+
+describe('TileRenderer native transcript lineage', () => {
+  it('shows a native view as a read-only transcript until its capabilities arrive', async () => {
+    const harness = installTestBridge()
+    const s = createSetup(harness)
+    const publisher = createCanonicalTabPublisher(harness)
+    const tileId = s.layoutStore.focusedTileId()!
+    // The Hub publishes the native child with its root lineage. The Worker has
+    // not answered yet, so the child has no provider and no capabilities.
+    publisher.publish(TabType.AGENT, 'root-a', { tileId, position: 'a' })
+    publisher.publish(TabType.AGENT, 'child-a', { tileId, position: 'b', nativeRootAgentId: 'root-a' })
+    s.selection.setActiveById(TabType.AGENT, 'child-a')
+    renderRenderer(s, tileId, { withComposer: true })
+
+    await waitFor(() => expect(editorPanelState.props?.disabledReason).toBe('This subagent doesn\'t accept messages.'))
+    expect(screen.queryByTestId('queue-pause-button')).not.toBeInTheDocument()
+    expect(chatViewState.props?.isChildTranscript).toBe(true)
+
+    // The Worker's row arrives: the provider accepts messages and interrupts.
+    s.metadata.patch('child-a', { acceptsMessages: true, acceptsInterrupt: true })
+    await waitFor(() => expect(screen.getByTestId('queue-pause-button')).toBeInTheDocument())
+    expect(editorPanelState.props?.disabledReason).toBeUndefined()
+    expect(editorPanelState.props?.canInterrupt).toBe(true)
+
+    // An ordinary Agent that links to the same root stays an independent writer.
+    publisher.publish(TabType.AGENT, 'ordinary-a', { tileId, position: 'c', parentTabId: 'root-a' })
+    s.selection.setActiveById(TabType.AGENT, 'ordinary-a')
+    await waitFor(() => expect(chatViewState.props?.isChildTranscript).toBe(false))
+    expect(editorPanelState.props?.disabledReason).toBeUndefined()
+    expect(editorPanelState.props?.canInterrupt).toBe(true)
+    expect(screen.getByTestId('queue-pause-button')).toBeInTheDocument()
   })
 })
 

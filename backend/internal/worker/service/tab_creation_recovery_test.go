@@ -74,9 +74,12 @@ func TestCreationRecovery_DoesNotProtectAnotherOwnersPayload(t *testing.T) {
 	payload := &leapmuxv1.TabPayload{WorkingDir: directory, Kind: &leapmuxv1.TabPayload_File{File: &leapmuxv1.FileTabPayload{FilePath: directory + "/file.txt"}}}
 	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: key.TabID, Payload: payload}))
 	pass := svc.BeginTabReconciliation()
-	assert.False(t, pass.ReapIf(leapmuxv1.TabType_TAB_TYPE_FILE, "another-owner", key.TabID, func() bool { t.Error("a protected owner reached its absence clock"); return true }))
+	finished, _ := pass.ReapIf(leapmuxv1.TabType_TAB_TYPE_FILE, "another-owner", key.TabID, func() bool { t.Error("a protected owner reached its absence clock"); return true })
+	assert.False(t, finished)
 	defer pass.Done()
-	assert.True(t, pass.ReapIf(leapmuxv1.TabType_TAB_TYPE_FILE, "user-1", key.TabID, func() bool { return true }), "another owner's pending creation cannot protect this owner's absent payload")
+	finished, closed := pass.ReapIf(leapmuxv1.TabType_TAB_TYPE_FILE, "user-1", key.TabID, func() bool { return true })
+	assert.True(t, finished, "another owner's pending creation cannot protect this owner's absent payload")
+	assert.True(t, closed)
 	_, err := svc.TabPayloads.Get(t.Context(), "user-1", key.TabID)
 	assert.ErrorIs(t, err, ErrTabPayloadNotFound)
 	row, err := svc.Queries.GetTabCreation(t.Context(), key)
@@ -222,4 +225,43 @@ func TestCreationRecoveryInputs_EncodingFailurePrecedesResourceWrite(t *testing.
 		_, err = svc.Queries.GetTabCreation(t.Context(), op.dbKey())
 		assert.ErrorIs(t, err, sql.ErrNoRows)
 	}
+}
+
+func TestCreationRecovery_InventoryResolvesLaterPublicationWhileRejectedCleanupWaits(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	ctx := t.Context()
+	releaseCleanup := holdPayloadDeletionForCancellation(t, ctx, svc)
+	defer releaseCleanup()
+
+	const rejectedID = "a-rejected-while-inventory-starts"
+	const laterID = "z-later-pending-publication"
+	var published atomic.Int32
+	svc.PublishTab = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		if publication.GetCreation().GetTabId() == rejectedID {
+			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{
+				Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID},
+			}}, nil
+		}
+		published.Add(1)
+		return fixturePublishTab(ctx, publication)
+	}
+	method, create := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_FILE, rejectedID, t.TempDir())
+	writer := newTestWriter()
+	dispatch(dispatcher, method, create, writer)
+	require.Len(t, writer.rejections(), 1)
+
+	later := seedPendingCreation(t, svc, "user-1", laterID)
+	row, err := svc.Queries.GetTabCreation(ctx, later)
+	require.NoError(t, err)
+	var request leapmuxv1.RegisterTabPayloadRequest
+	require.NoError(t, proto.Unmarshal(row.RequestPayload, &request))
+	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{UserID: later.UserID, TabID: later.TabID, Payload: request.Payload}))
+	require.NoError(t, svc.PrepareTabInventory(ctx))
+	row, err = svc.Queries.GetTabCreation(ctx, later)
+	require.NoError(t, err)
+	assert.Equal(t, creationCommitted, row.State)
+	assert.EqualValues(t, 1, published.Load())
+	_, err = svc.TabPayloads.Get(ctx, later.UserID, rejectedID)
+	require.NoError(t, err, "the rejected payload must still be waiting on local teardown")
 }

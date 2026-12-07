@@ -19,7 +19,7 @@ Every provider supports live chat and streamed tool calls. LeapMux disables buil
 
 ## Opening an agent
 
-{{< screenshot src="new-agent-dialog" alt="LeapMux New agent dialog showing Worker, Agent Provider, Title, Working Directory, Resume session, and Create new worktree git options" caption="The New agent dialog picks a Worker, provider, working directory, optional session to resume, provider startup options, and git mode." >}}
+{{< screenshot src="new-agent-dialog" alt="LeapMux New agent dialog showing Placement, Worker, Agent Provider, Title, Working Directory, Resume session, and Create new worktree Git options" caption="The New agent dialog sets placement, provider, working directory, and Git options. It can also resume an existing session." >}}
 
 Press `⌘N` / `Ctrl+N` (or click a provider button in the tab bar) to quick-open an agent in the active tab's Worker and directory using your most recent provider. Press `⇧⌘N` / `Ctrl+Shift+N` (or double-click empty space in the tab bar) to open the full **New agent** dialog.
 
@@ -44,6 +44,8 @@ The **Resume an existing session** menu merges LeapMux's own agent history with 
 Most resumption happens automatically: tabs and transcripts survive Hub restarts, Worker restarts, and browser reconnects. When LeapMux respawns a process, it reconnects through the provider's native resume mechanism. If native resume fails, LeapMux reports the error and keeps the saved transcript instead of replacing it with an empty session; send `/clear` to begin fresh.
 
 ### Forking sessions
+
+Open the source tab's context menu and choose **Fork agent…**. Choose **Conversation history** when the source supports native forks and its work has settled. Choose **Settings only** for a fresh session. The parent chooser is independent of the fork source.
 
 Run `leapmux agent fork <agent>` to branch a conversation into a new agent tab. On providers that support native session forking (see [Supported Agents & Feature Matrix](/docs/reference/supported-agents/)), LeapMux clones both the provider's native session history and the Worker transcript so the new tab keeps the conversation context and prompt cache.
 
@@ -126,6 +128,10 @@ When an agent reports a to-do list or a session goal, the **Goals & To-dos** sid
 ### Subagents and Background tasks
 
 When a provider spawns child subagents or background shell tasks, LeapMux lists their live statuses in the **Background tasks** sidebar section and on the thinking-indicator chip. Dynamic workflows group their child subagents under one workflow row. Click any subagent with a transcript in the sidebar to open it in its own tab. When a launch card in the transcript lists the subagent by name, you can also click that name. Closing that tab leaves the subagent's transcript intact so you can reopen it later.
+
+The panel also lists direct child agent tabs of the active Agent or Terminal
+tab. These rows are labeled **Child tab** and show the child's own activity and
+prompts. Click a row to focus the same open tab in its tile.
 
 ## Permission and approval prompts
 

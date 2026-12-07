@@ -1,6 +1,8 @@
 # Delegated Agent Brief Template & Recovery Checklist
 
-Write one file per delegated agent and pass it with `leapmux agent open --prefer-permissions smart --file <path>`.
+Write one file per delegated agent and pass it with `leapmux agent open --child --no-focus --prefer-permissions smart --file <path>`.
+
+From an external shell, use `--parent id:<coordinator>` in place of `--child`. Record the returned tab ID.
 
 ## Brief Template
 

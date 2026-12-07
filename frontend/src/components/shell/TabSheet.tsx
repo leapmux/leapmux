@@ -2,8 +2,8 @@ import type { Component, JSX } from 'solid-js'
 import { createDroppable } from '@thisbeyond/solid-dnd'
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { motion } from '~/styles/tokens'
+import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 import * as styles from './TabBar.css'
-import { TABBAR_ZONE_PREFIX } from './TabDragContext'
 
 /**
  * The sheet's list. A component of its own so the zone droppable's

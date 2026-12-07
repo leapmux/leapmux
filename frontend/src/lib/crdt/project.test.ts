@@ -21,7 +21,7 @@ import {
   TombstoneWorkspaceOpSchema,
 } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { applyOp, newState } from './apply'
-import { project, ProjectionCache } from './project'
+import { isPlacedTile, placedTileChecker, project, ProjectionCache } from './project'
 
 function hlc(p: bigint, l: bigint, c: string) {
   return create(HLCSchema, { physical: p, logical: l, clientId: c })
@@ -413,6 +413,72 @@ describe('tile resolution is memoized per call', () => {
     const proj = project(chainWithTabs(3))
     expect(proj.ownedTabs.map(t => t.tabId)).toEqual(['t0', 't1', 't2'])
     expect(proj.ownedTabs.every(t => t.workspaceId === 'w1' && t.tileId === 'L')).toBe(true)
+  })
+})
+
+describe('placedTileChecker', () => {
+  it('matches isPlacedTile across live leaves, split nodes, tombstones, deleted workspaces, and missing tiles', () => {
+    const state = seedRoot('w1', 'R')
+    applyOp(state, setNodeKindOp('S', NodeKind.SPLIT, 1n, 1n, 'a'))
+    applyOp(state, setNodeParentOp('S', 'R', 1n, 2n, 'a'))
+    applyOp(state, setNodeKindOp('L', NodeKind.LEAF, 1n, 3n, 'a'))
+    applyOp(state, setNodeParentOp('L', 'S', 1n, 4n, 'a'))
+    applyOp(state, setNodeKindOp('DEAD', NodeKind.LEAF, 1n, 5n, 'a'))
+    applyOp(state, setNodeParentOp('DEAD', 'S', 1n, 6n, 'a'))
+    applyOp(state, tombstoneNodeOp('DEAD', 2n, 0n, 'a'))
+
+    const deletedWs = seedRoot('w-del', 'RD')
+    state.workspaces['w-del'] = deletedWs.workspaces['w-del']!
+    state.nodes.RD = deletedWs.nodes.RD!
+    applyOp(state, setNodeKindOp('LD', NodeKind.LEAF, 1n, 7n, 'a'))
+    applyOp(state, setNodeParentOp('LD', 'RD', 1n, 8n, 'a'))
+    applyOp(state, tombstoneWorkspaceOp('w-del', 2n, 1n, 'a'))
+
+    const check = placedTileChecker(state)
+    for (const id of ['L', 'S', 'DEAD', 'LD', '', 'missing'])
+      expect(check(id)).toBe(isPlacedTile(state, id))
+    expect(check('L')).toBe(true)
+    expect(check('S')).toBe(false)
+    expect(check('DEAD')).toBe(false)
+    expect(check('LD')).toBe(false)
+    expect(check('')).toBe(false)
+    expect(check('missing')).toBe(false)
+  })
+
+  it('computes registeredRoots once and caches repeated checks for the same tile', () => {
+    const state = seedRoot('w1', 'R')
+    applyOp(state, setNodeKindOp('A', NodeKind.SPLIT, 1n, 1n, 'a'))
+    applyOp(state, setNodeParentOp('A', 'R', 1n, 2n, 'a'))
+    applyOp(state, setNodeKindOp('L', NodeKind.LEAF, 1n, 3n, 'a'))
+    applyOp(state, setNodeParentOp('L', 'A', 1n, 4n, 'a'))
+
+    let nodeReads = 0
+    let workspaceReads = 0
+    state.nodes = new Proxy(state.nodes, {
+      get(target, prop, recv) {
+        if (typeof prop === 'string')
+          nodeReads++
+        return Reflect.get(target, prop, recv)
+      },
+    })
+    state.workspaces = new Proxy(state.workspaces, {
+      get(target, prop, recv) {
+        if (typeof prop === 'string')
+          workspaceReads++
+        return Reflect.get(target, prop, recv)
+      },
+    })
+
+    const check = placedTileChecker(state)
+    expect(check('L')).toBe(true)
+    const afterFirstNodes = nodeReads
+    const afterFirstWorkspaces = workspaceReads
+
+    for (let i = 0; i < 10; i++)
+      expect(check('L')).toBe(true)
+
+    expect(nodeReads).toBe(afterFirstNodes)
+    expect(workspaceReads).toBe(afterFirstWorkspaces)
   })
 })
 

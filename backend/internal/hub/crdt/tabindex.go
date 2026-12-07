@@ -17,12 +17,14 @@ import (
 //
 // TabIndexRow must stay comparable: the diff detects a changed row with ==.
 type TabIndexRow struct {
-	WorkspaceID string
-	TabType     leapmuxv1.TabType
-	TabID       string
-	WorkerID    string
-	TileID      string
-	Position    string
+	WorkspaceID       string
+	TabType           leapmuxv1.TabType
+	TabID             string
+	WorkerID          string
+	TileID            string
+	Position          string
+	ParentTabID       string
+	NativeRootAgentID string
 	// Rendered is true when the tab's tile is a live leaf reachable from a
 	// registered root, that is, when Project lists the tab in RenderedTabs.
 	Rendered bool
@@ -139,13 +141,15 @@ func indexRowOf(owned *OwnedTab, rendered *RenderedTab) (TabIndexRow, bool) {
 // row; rendered states whether the tab renders.
 func indexRow(owned *OwnedTab, rendered bool) TabIndexRow {
 	return TabIndexRow{
-		WorkspaceID: owned.WorkspaceID,
-		TabType:     owned.TabType,
-		TabID:       owned.TabID,
-		WorkerID:    owned.WorkerID,
-		TileID:      owned.TileID,
-		Position:    owned.Position,
-		Rendered:    rendered,
+		WorkspaceID:       owned.WorkspaceID,
+		TabType:           owned.TabType,
+		TabID:             owned.TabID,
+		WorkerID:          owned.WorkerID,
+		TileID:            owned.TileID,
+		Position:          owned.Position,
+		ParentTabID:       owned.ParentTabID,
+		NativeRootAgentID: owned.NativeRootAgentID,
+		Rendered:          rendered,
 	}
 }
 

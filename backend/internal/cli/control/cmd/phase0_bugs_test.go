@@ -105,12 +105,20 @@ type closeTabOutcomeDispatcher struct {
 
 func (d *closeTabOutcomeDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
-	case leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure:
-		writeProtoResponse(rw, &leapmuxv1.InspectLastTabCloseResponse{
-			Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
-			WorktreePath: "/tmp/wt-feature",
-			WorkingDir:   "/tmp/wt-feature",
-			ShouldPrompt: true,
+	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
+		writeProtoResponse(rw, &leapmuxv1.InspectTabsCloseResponse{
+			Items: []*leapmuxv1.TabCloseInspection{{
+				Tab:        &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: d.tabID},
+				WorkingDir: "/tmp/wt-feature",
+			}},
+			Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
+				CheckoutPath:       "/tmp/wt-feature",
+				WorktreeId:         "wt-123",
+				RemovalSelectionId: "sel-wt-123",
+				Target:             leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+				Disposition:        leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+				Tabs:               []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: d.tabID}},
+			}},
 		})
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		writeProtoResponse(rw, &leapmuxv1.ListAgentsResponse{
@@ -118,11 +126,12 @@ func (d *closeTabOutcomeDispatcher) DispatchWith(_ context.Context, _ channel.Ca
 		})
 	case leapmuxv1connect.WorkerTabServiceCloseTabProcedure:
 		writeProtoResponse(rw, &leapmuxv1.CloseTabResponse{
-			WorktreeRemoval: leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED,
-			WorktreePath:    "/tmp/wt-feature",
-			WorktreeId:      "wt-123",
-			FailureMessage:  "failed to remove git worktree",
-			FailureDetail:   "directory not empty",
+			TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED,
+		})
+	case leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure:
+		writeProtoResponse(rw, &leapmuxv1.RemoveGitWorktreeResponse{
+			ReviewedOutcome:   leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED,
+			ReviewedErrorHint: "directory not empty",
 		})
 	default:
 		writeProtoResponse(rw, &leapmuxv1.CloseTabResponse{})

@@ -46,6 +46,7 @@ function renderMenu(disabledReason?: string, isWorktree = false) {
       isWorktree={isWorktree}
       workerId="w-1"
       actions={actions}
+      newTabActions={actions}
       {...(disabledReason !== undefined
         ? { disabledReason }
         : {})}
@@ -95,9 +96,10 @@ describe('BranchContextMenu', () => {
     render(() => {
       const store = createAvailableProvidersStore()
       void store.refresh('w-1')
+      const actions = stubBranchMenuActions()
       return (
         <AvailableProvidersContext.Provider value={store}>
-          <BranchContextMenu workerId="w-1" isWorktree={false} actions={stubBranchMenuActions()} />
+          <BranchContextMenu workerId="w-1" isWorktree={false} actions={actions} newTabActions={actions} />
         </AvailableProvidersContext.Provider>
       )
     })
@@ -163,6 +165,7 @@ describe('BranchContextMenu', () => {
         insert,
         formatSourcePath: () => '../retry',
       }))
+      const actions = stubBranchMenuActions()
       const { container } = render(withPreferences(() => (
         <ContextSelectionComposer.Provider value={resolve}>
           <BranchContextMenu
@@ -170,7 +173,8 @@ describe('BranchContextMenu', () => {
             branchName="retry_update"
             checkoutPath="/checkouts/retry"
             isWorktree={isWorktree}
-            actions={stubBranchMenuActions()}
+            actions={actions}
+            newTabActions={actions}
             repository={() => ({
               workerId: 'w-1',
               gitToplevel: '/checkouts/retry',
@@ -394,6 +398,41 @@ describe('BranchContextMenu', () => {
       ])
         expect(menuItem(label)).toBeEnabled()
     })
+
+    it('disables only branch mutations when branchMutationDisabledReason is set', async () => {
+      const actions = stubBranchMenuActions()
+      render(withPreferences(() => (
+        <BranchContextMenu
+          workerId="w-1"
+          isWorktree={false}
+          branchMutationDisabledReason="Repository has no commits yet"
+          actions={actions}
+          newTabActions={actions}
+          repository={() => ({
+            workerId: 'w-1',
+            gitToplevel: '/checkouts/empty-repo',
+            originUrl: '',
+            isLocal: false,
+          })}
+        />
+      )))
+      await openMenu(screen.getByRole('button'))
+
+      for (const label of [
+        'Switch to branch...',
+        'Create new branch...',
+        'Create new worktree...',
+        'Delete branch...',
+      ])
+        expect(menuItem(label)).toBeDisabled()
+
+      for (const label of [
+        'New agent...',
+        'New terminal...',
+        'Copy repository path',
+      ])
+        expect(menuItem(label)).toBeEnabled()
+    })
   })
 
   describe('with a custom trigger', () => {
@@ -449,6 +488,7 @@ describe('BranchContextMenu repository section', () => {
         isWorktree={false}
         workerId="w-1"
         actions={actions}
+        newTabActions={actions}
         {...(overrides.disabledReason !== undefined
           ? { disabledReason: overrides.disabledReason }
           : {})}
@@ -508,7 +548,7 @@ describe('BranchContextMenu repository section', () => {
   it('renders no section at all when no repository is supplied', async () => {
     const actions = stubBranchMenuActions()
     render(() => (
-      <BranchContextMenu isWorktree={false} workerId="w-1" actions={actions} />
+      <BranchContextMenu isWorktree={false} workerId="w-1" actions={actions} newTabActions={actions} />
     ))
     await openMenu(screen.getByRole('button'))
 

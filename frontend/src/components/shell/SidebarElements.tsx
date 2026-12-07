@@ -1,107 +1,26 @@
 import type { Accessor, JSX } from 'solid-js'
-import type { LocalLinkActivationSource } from './localLinkActivation'
-import type { SectionActions } from './sectionUtils'
+import type {
+  SidebarSectionWiringProps,
+  SidebarSharedOptionalProps,
+  SidebarSharedRequiredProps,
+  SidebarWorkspaceConfirmProps,
+  SidebarWorkspaceListProps,
+} from './sidebarProps'
 import type { TabContext } from './tabContext'
 import type { useTerminalOperations } from './useTerminalOperations'
-import type { ManagedSshHost } from '~/api/sshHosts'
-import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
-import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
-import type { SshHostActions } from '~/components/workers/sshHostActions'
-import type { BranchRefActions } from '~/components/workspace/branchActions'
-import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
-import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
-import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
-import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
-import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { WorkerInfo } from '~/lib/workerInfoCache'
-import type { TodoItem } from '~/models/todo'
-import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
-import type { GoalSurface } from '~/stores/chatGoal'
-import type { createRepoGitStore, GitFilterTab } from '~/stores/repoGit.store'
-import type { createSectionStore } from '~/stores/section.store'
-import type { TabItemOps } from '~/stores/tab.types'
-import type { TabSelectionStore } from '~/stores/tabSelection.store'
-import type { TabView } from '~/stores/tabView'
 import { mergeProps } from 'solid-js'
 import { LeftSidebar } from '~/components/shell/LeftSidebar'
 import { RightSidebar } from '~/components/shell/RightSidebar'
 
-export interface SidebarElementsOpts {
-  workspaces: Workspace[]
-  activeWorkspaceId: string | null
-  sectionStore: ReturnType<typeof createSectionStore>
-  view: TabView
-  selection: TabSelectionStore
-  loadSections: () => Promise<void>
-  onSelectWorkspace: (id: string) => void
-  /** Open the New workspace dialog, into `sectionId` and from `startPoint`. */
-  onNewWorkspace: (sectionId: string | null, startPoint: WorkspaceStartPoint) => void
-  onRefreshWorkspaces: () => void
-  onDeleteWorkspace: (deletedId: string, nextWorkspaceId: string | null) => void
-  onConfirmDelete: (workspaceId: string) => Promise<boolean>
-  onConfirmArchive: (workspaceId: string) => Promise<boolean>
-  onConfirmEmptyArchive: (count: number) => Promise<boolean>
-  onPostArchiveWorkspace: (workspaceId: string) => void
-  sectionActions: SectionActions
+export interface SidebarElementsOpts
+  extends SidebarSharedRequiredProps,
+  SidebarSharedOptionalProps,
+  SidebarSectionWiringProps,
+  SidebarWorkspaceListProps,
+  SidebarWorkspaceConfirmProps {
   getCurrentTabContext: () => TabContext
-  fileTreePath: string
-  onFileSelect: (path: string) => void
-  onFileOpen: (path: string, openSource?: GitFilterTab) => void
   isActiveWorkspaceArchived: boolean
-  gitStatusStore: ReturnType<typeof createRepoGitStore>
-  /** Always provided via a reactive getter; undefined when no file tab is active. */
-  activeFilePath: string | undefined
-  hasActiveFileTab: boolean
-  showGoalsAndTodos: boolean
-  activeTodos: TodoItem[]
-  /** Absent when the active provider has no session-goal feature. */
-  activeGoal: GoalSurface | undefined
-  showBackgroundTasks: boolean
-  activeBackgroundTasks: BackgroundTaskItem[]
-  /** The worker could not answer for this root's registry. */
-  activeBackgroundTasksFailed: boolean
-  onOpenBackgroundTask?: (item: BackgroundTaskItem) => void
   termOps: ReturnType<typeof useTerminalOperations>
-  /** Signal bumped on agent turn-end; drives directory tree refresh. */
-  turnEndTrigger: number
-  /** Whether the active tab's working dir is on disk and safe to query. */
-  activeTabReady: boolean
-  // Worker section
-  workers: Worker[]
-  sshHosts: ManagedSshHost[]
-  /**
-   * Whether the desktop shell runs its own bundled sidecar. See
-   * `~/lib/workerLocality`.
-   */
-  localSolo: boolean
-  /**
-   * Reactive ID of Desktop Distributed mode's running local Worker, or empty.
-   * See `~/lib/workerLocality`.
-   */
-  localWorkerId: string
-  workerInfoFn: (id: string) => WorkerInfo | null
-  /** See `WorkspaceTabTreeProps.isWorkerStreamOnline`. */
-  isWorkerStreamOnline: (workerId: string) => boolean
-  onAddTunnel: (target: AddTunnelTarget) => void
-  onDeregisterWorker: (worker: Worker) => void
-  onRegisterWorker: () => void
-  sshHostActions: SshHostActions
-  onTabClick: (type: number, id: string) => void
-  tabItemOps?: TabItemOps
-  /** Tile ids in top-left-first traversal order for `workspaceId`. */
-  getTileOrderForWorkspace: (workspaceId: string) => readonly string[]
-  /** Branch-menu callbacks, unbound. Each branch row binds them to its own ref. */
-  branchActions?: BranchRefActions
-  /** Open a new agent / terminal at one of a workspace's checkouts. */
-  workspaceStartActions?: WorkspaceStartActions
-  /** Imperative request to expand, focus, and cue a directory in the Files tree. */
-  directoryReveal?: DirectoryRevealRequest | undefined
-  /** Called once DirectoryTree handles or cancels a directory reveal request. */
-  onDirectoryRevealHandled?: ((nonce: number) => void) | undefined
-  /** Register/unregister each sidebar's section-expand function with AppShell. */
-  onExpandSectionRef?: ((side: Sidebar, fn: (sectionId: string) => void) => (() => void) | void) | undefined
-  /** Activate a local link clicked inside sidebar Markdown (Goals & To-dos). */
-  onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
 }
 
 interface SidebarDisplayOpts {
@@ -164,6 +83,9 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
     get gitToplevel() { return opts.getCurrentTabContext().gitToplevel },
     get homeDir() { return opts.getCurrentTabContext().homeDir },
     get allowFileMention() { return !opts.isActiveWorkspaceArchived },
+    get onFileOpenAsChild() {
+      return opts.isActiveWorkspaceArchived ? undefined : opts.onFileOpenAsChild
+    },
     get onOpenTerminal() {
       return opts.isActiveWorkspaceArchived ? undefined : openTerminal
     },

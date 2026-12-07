@@ -1,13 +1,14 @@
 import type { BackgroundTaskItem as ProtoBackgroundTaskItem } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
+import type { BackgroundTaskDisplayItem, BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createStore } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { rowDomIdentity } from '~/components/backgroundtasks/BackgroundTaskList'
 import * as styles from '~/components/backgroundtasks/BackgroundTaskList.css'
 import { BackgroundTaskPanel } from '~/components/backgroundtasks/BackgroundTaskPanel'
-import { BackgroundTaskKind, BackgroundTaskRole, BackgroundTaskStatus } from '~/generated/proto/leapmux/v1/agent_pb'
-import { countActiveBackgroundTasks, protoBackgroundTaskToStore } from '~/stores/chatBackgroundTasks'
+import { AgentActivityState, BackgroundTaskKind, BackgroundTaskRole, BackgroundTaskStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { childTabBackgroundTask, countActiveBackgroundTasks, protoBackgroundTaskToStore } from '~/stores/chatBackgroundTasks'
 import { createBackgroundTaskStore } from '~/stores/chatBackgroundTaskStore'
 import { clippedText } from '~/styles/shared.css'
 import * as statusDotStyles from '~/styles/statusDot.css'
@@ -52,7 +53,8 @@ function protoTask(id: string, title: string, activeForm: string): ProtoBackgrou
  * The sidebar and popover variants differ only in sizing classes that jsdom cannot measure.
  */
 function renderList(props: {
-  tasks: BackgroundTaskItem[]
+  tasks: BackgroundTaskDisplayItem[]
+  onOpenChildTab?: (tabId: string) => void
   onOpenSubagent?: (item: BackgroundTaskItem) => void
   loadFailed?: boolean
 }) {
@@ -60,6 +62,9 @@ function renderList(props: {
     <BackgroundTaskPanel
       variant="sidebar"
       tasks={props.tasks}
+      {...(props.onOpenChildTab !== undefined
+        ? { onOpenChildTab: props.onOpenChildTab }
+        : {})}
       {...(props.loadFailed !== undefined
         ? { loadFailed: props.loadFailed }
         : {})}
@@ -376,6 +381,56 @@ describe('BackgroundTaskList', () => {
 
     const shellRow = rows[1] as HTMLElement
     expect(shellRow.tagName).toBe('DIV')
+  })
+
+  it('routes an ordinary child by tab id and a native row by its registry record', () => {
+    const onOpenChildTab = vi.fn()
+    const onOpenSubagent = vi.fn()
+    const tab = childTabBackgroundTask({
+      type: TabType.AGENT,
+      id: 'shared-id',
+      title: 'Ordinary child',
+      workspaceId: 'ws-1',
+      parentTabId: 'terminal-parent',
+    }, AgentActivityState.WAITING_FOR_USER)
+    const native = row({ rowKey: 'native', childAgentId: 'shared-id' })
+    const { getByRole, container } = renderList({
+      tasks: [tab, native],
+      onOpenChildTab,
+      onOpenSubagent,
+    })
+
+    const ordinaryRow = getByRole('button', { name: /Ordinary child/ })
+    expect(ordinaryRow).toHaveTextContent('Child tab · Waiting for input')
+    expect(ordinaryRow).toHaveAttribute('data-child-tab-id', 'shared-id')
+    expect(ordinaryRow).not.toHaveAttribute('data-child-agent-id', 'shared-id')
+    fireEvent.click(ordinaryRow)
+    expect(onOpenChildTab).toHaveBeenCalledExactlyOnceWith('shared-id')
+    expect(onOpenSubagent).not.toHaveBeenCalled()
+
+    fireEvent.click(container.querySelector('[data-task-id="native"]')!)
+    expect(onOpenSubagent).toHaveBeenCalledExactlyOnceWith(native)
+    expect(onOpenChildTab).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves an ordinary child static when the host only opens native transcripts', () => {
+    const onOpenSubagent = vi.fn()
+    const tab = childTabBackgroundTask({
+      type: TabType.AGENT,
+      id: 'child',
+      title: 'Child',
+      workspaceId: 'ws-1',
+      parentTabId: 'terminal-parent',
+    }, AgentActivityState.IDLE)
+    const { getByTestId } = renderList({
+      tasks: [tab],
+      onOpenSubagent,
+    })
+
+    const task = getByTestId('bg-task-row')
+    expect(task.tagName).toBe('DIV')
+    fireEvent.click(task)
+    expect(onOpenSubagent).not.toHaveBeenCalled()
   })
 
   it('does not render a button when onOpenSubagent is absent', () => {

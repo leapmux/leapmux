@@ -123,9 +123,9 @@ Open a branch group's **`⋯`** menu and choose **Delete worktree...** or **Dele
 
 ### Deleting a linked worktree
 
-**Delete worktree** stops every tab in the group, removes the linked worktree directory (`git worktree remove`), and deletes its branch (unless another worktree still has that branch checked out). Worktrees you created manually outside LeapMux or that another tab still points at stay on disk.
+**Delete worktree** closes the worktree's tabs and their descendants. After Worker cleanup, LeapMux asks Git to remove the reviewed checkout without force. The branch stays available. Tabs in a different checkout can close in the same operation while their own files stay on disk.
 
-If git refuses removal (for example, the worktree is locked), the dialog stays open with the error and offers **Close tabs, keep worktree** to close the tabs while leaving the directory intact.
+The Worker checks the selected checkout again before Git runs. A dirty checkout, a changed branch or commit, an open tab, or a nested checkout can block removal. If the checkout changes before confirmation, review it again. If Git refuses removal after the tabs close, LeapMux reports the result for that checkout.
 
 ### Deleting a branch on a main checkout
 
@@ -136,6 +136,12 @@ Branch deletion runs `git branch -D`. Unmerged, unpushed commits on that branch 
 {{< /callout >}}
 
 ## Dirty-worktree protection when closing tabs
+
+A parent close checks the full subtree across Workers. The confirmation groups the tabs by their actual checkouts and shows one choice per affected last checkout. **Keep worktree** is selected by default. Reviewed pushes send the displayed commit to the displayed destination. LeapMux reports the result of each selected Git operation separately from the tab close.
+
+A removal can fail after the tabs close. If the Worker loses contact after
+starting a Git action, LeapMux can report its outcome as unknown. Check the
+checkout or remote branch before you try the action again.
 
 {{< screenshot src="close-last-tab-dialog" alt="LeapMux Close last tab dialog showing dirty worktree branch status, diff stats, and Cancel, Commit and Push, Delete worktree, and Close anyway buttons" caption="Closing the last tab tied to a worktree or dirty branch opens the Close last tab dialog so you can push, remove the worktree, or keep files on disk." >}}
 
@@ -149,7 +155,7 @@ Whenever you close the **last tab** pointing at a linked worktree — or the las
 | **Close anyway** | Always | Closes the tab and leaves the worktree and any local git changes on disk (requires confirmation). |
 
 {{< callout type="info" >}}
-If the tab's Worker is offline, LeapMux cannot inspect git state and closes the tab immediately without this dialog. When the Worker reconnects, its housekeeping pass reclaims unreferenced worktrees only if they hold no uncommitted changes or unpushed commits.
+If the tab's Worker is offline, LeapMux cannot inspect git state and closes the tab immediately without this dialog. When the Worker reconnects, it finishes retiring the tab and clears its worktree links. The checkout and its branch stay on disk.
 {{< /callout >}}
 
 ## Where git commands run

@@ -32,14 +32,15 @@ import (
 // The reconciler runs every interval (default 1 hour) and on
 // explicit Trigger() calls (e.g. on worker reconnect).
 type OrphanReconciler struct {
-	queries  *db.Queries
-	listFn   func(ctx context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error)
-	now      func() time.Time
-	interval time.Duration
-	trigger  chan struct{}
-	stop     chan struct{}
-	done     chan struct{}
-	logger   *slog.Logger
+	drainTabTeardowns func(context.Context) error
+	queries           *db.Queries
+	listFn            func(ctx context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error)
+	now               func() time.Time
+	interval          time.Duration
+	trigger           chan struct{}
+	stop              chan struct{}
+	done              chan struct{}
+	logger            *slog.Logger
 
 	// cleanupWorktreeLinks removes dead database links only. Nil disables this cleanup pass.
 	cleanupWorktreeLinks func(ctx context.Context, wt db.Worktree) error
@@ -48,6 +49,7 @@ type OrphanReconciler struct {
 	beginPass              func() TabReconciliationPass
 	resumeAgents           func([]string)
 	listOpenQuakeTerminals func() []QuakeTerminal
+	onArchiveObserved      func()
 	// onConverged reports a CONVERGED pass to the caller. Nil disables the report.
 	onConverged func()
 	// prevOrphanTabs maps a reconcilable tab to when it FIRST looked absent from
@@ -65,9 +67,10 @@ type OrphanReconciler struct {
 // subprocess is part of the shared per-type teardown the Close*Tab hooks run, so
 // a caller cannot wire one without the other.
 type OrphanReconcilerOptions struct {
-	Interval time.Duration
-	Now      func() time.Time
-	Logger   *slog.Logger
+	DrainTabTeardowns func(context.Context) error
+	Interval          time.Duration
+	Now               func() time.Time
+	Logger            *slog.Logger
 	// TabGrace overrides orphanTabGrace, the delay between a tab first looking
 	// absent from the hub and a case that tears it down. Zero selects the default.
 	// A negative value disables the grace, which only a test that drives the
@@ -88,21 +91,11 @@ type OrphanReconcilerOptions struct {
 	// ListOpenQuakeTerminals lists in-memory active quake terminals for local
 	// presence checks and unused-directory reaping.
 	ListOpenQuakeTerminals func() []QuakeTerminal
-	// OnConverged, when set, is called after every pass that CONVERGED (see
-	// reconcileOnce). It is the ONE place a caller learns that this worker's
-	// local rows now agree with the hub, which is the precondition the boot-time
-	// agent resume waits on: resuming before convergence spawns CLIs for tabs the
-	// CRDT deleted while the worker was down, and a converged pass is the only
-	// statement that no reap is pending.
-	//
-	// It reports the converged pass alone, rather than every pass with a flag,
-	// so a caller cannot start work after a pass that failed. Every pass reports
-	// through it, including one reached by the retry backoff: the startup pass of
-	// a worker whose channel is not settled yet always fails, so a hook that
-	// fired only on the first pass would never see the eventual convergence.
-	//
-	// Called on the reconciler's own goroutine, so it must not block: a slow hook
-	// delays the next pass. Wire it to something that hands the work off.
+	// OnArchiveObserved schedules boot recovery after an owner-scoped Hub list
+	// and its archive states are applied. Local teardown can still be pending.
+	OnArchiveObserved func()
+	// OnConverged reports every completed pass with no pending cleanup.
+	// Both hooks run on the reconciler goroutine and must return promptly.
 	OnConverged func()
 }
 
@@ -139,6 +132,7 @@ func NewOrphanReconciler(queries *db.Queries, listFn func(ctx context.Context) (
 		panic("service: NewOrphanReconciler requires a resume hook when it reads Hub tab state")
 	}
 	return &OrphanReconciler{
+		drainTabTeardowns:      opts.DrainTabTeardowns,
 		queries:                queries,
 		listFn:                 listFn,
 		now:                    opts.Now,
@@ -151,6 +145,7 @@ func NewOrphanReconciler(queries *db.Queries, listFn func(ctx context.Context) (
 		beginPass:              opts.BeginTabReconciliation,
 		resumeAgents:           opts.ResumeAgents,
 		listOpenQuakeTerminals: opts.ListOpenQuakeTerminals,
+		onArchiveObserved:      opts.OnArchiveObserved,
 		onConverged:            opts.OnConverged,
 		prevOrphanTabs:         make(map[ownedTabKey]time.Time),
 		tabGrace:               opts.TabGrace,
@@ -302,13 +297,23 @@ func newOwnedTabKey(tabType leapmuxv1.TabType, tabID, userID string) ownedTabKey
 // convergence on it would tell the caller "idle, all good" for a worker whose
 // DB was merely busy -- and busy is exactly the state the concurrency that
 // motivated this retry produces. The drift then sits for a full hour.
-func (r *OrphanReconciler) reconcileOnce(ctx context.Context) bool {
+func (r *OrphanReconciler) reconcileOnce(ctx context.Context) (converged bool) {
 	// Worktree GC is local-only (no hub dependency) and must run even when
 	// the hub list is unavailable or there are no live tab rows: a strand
 	// can outlive its tab row once the cleanup loop hard-deletes the closed
 	// agent/terminal, so it would be invisible to the hasAnyLocalRows
 	// short-circuit below.
-	converged := r.reconcileWorktrees(ctx)
+	converged = r.reconcileWorktrees(ctx)
+	if r.drainTabTeardowns != nil {
+		// An admitted teardown may wait for a process or for the Hub. Give
+		// active tabs their independent resume decision before joining it.
+		defer func() {
+			if err := r.drainTabTeardowns(ctx); err != nil {
+				r.logger.Warn("orphan reconciler: drain tab teardowns", "error", err)
+				converged = false
+			}
+		}()
+	}
 
 	if r.listFn == nil {
 		return converged
@@ -348,13 +353,10 @@ func (r *OrphanReconciler) reconcileOnce(ctx context.Context) bool {
 	//
 	// A row this Worker cannot classify DROPS OUT of the archive pass and keeps
 	// the rest of the pass. It must not fail the pass: the archive step runs
-	// before all three local branches, so one such row would stop every tab reap,
-	// every worktree-link cleanup, and -- because OnConverged never fires -- the boot
-	// agent-resume sweep, on every pass for the life of the process. This
-	// matches closeTabForConvergence, which warns and continues for a tab type
-	// it does not know. The reap loops below key on (tab_type, tab_id), so a
-	// dropped row simply never matches, exactly as before the archive pass
-	// existed.
+	// before all three local branches, so one such row would stop every tab
+	// reap, and the boot agent-resume sweep on every pass for the life of the
+	// process. The reap loops below key on (tab_type, tab_id), so a dropped row
+	// simply never matches, exactly as before the archive pass existed.
 	var archivedTabs, activeTabs []*leapmuxv1.TabIdent
 	for _, state := range hubTabs {
 		// The response's owner goes to the archive pass with each bucket:
@@ -390,6 +392,9 @@ func (r *OrphanReconciler) reconcileOnce(ctx context.Context) bool {
 	if !r.applyArchiveBucket(ctx, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE, owner, activeTabs, pass) {
 		return false
 	}
+	if r.onArchiveObserved != nil {
+		r.onArchiveObserved()
+	}
 	hubByKey := make(map[ownedTabKey]*leapmuxv1.WorkerTabState, len(hubTabs))
 	for _, t := range hubTabs {
 		hubByKey[newOwnedTabKey(t.GetTab().GetTabType(), t.GetTab().GetTabId(), owner.String())] = t
@@ -405,12 +410,21 @@ func (r *OrphanReconciler) reconcileOnce(ctx context.Context) bool {
 	unresolved := false
 	// Protection and the grace check share the creation lock. A protected row
 	// resets its clock but does not stop this pass from checking other rows.
-	reapTab := func(k ownedTabKey) {
-		if !pass.ReapIf(k.tabType, k.userID, k.tabID, func() bool { return r.reapDue(k, now, next) }) {
+	reapTab := func(k ownedTabKey) bool {
+		var due bool
+		finished, closed := pass.ReapIf(k.tabType, k.userID, k.tabID, func() bool {
+			due = r.reapDue(k, now, next)
+			return due
+		})
+		if !finished {
 			unresolved = true
-			delete(r.prevOrphanTabs, k)
-			delete(next, k)
+			if due {
+				// The proof or admitted teardown failed after grace. Preserve
+				// the timestamp so the short retry can continue immediately.
+				next[k] = r.prevOrphanTabs[k]
+			}
 		}
+		return closed
 	}
 	// Four named results, not an accumulator: every pass must RUN, so the
 	// conjunction cannot short-circuit, and separate results keep that visible.
@@ -422,10 +436,10 @@ func (r *OrphanReconciler) reconcileOnce(ctx context.Context) bool {
 	// leave the shell alive for a whole reconcile interval. The payload pass
 	// counts here for the same reason the other two do -- a FILE or IMAGE tab
 	// is a reference to its directory, so its close can be what empties one.
-	okPayloads := r.reconcileTabPayloads(ctx, hubByKey, owner, now, next, reapTab)
-	okAgents := r.reconcileAgents(ctx, hubByKey, now, next, reapTab)
-	okTerminals := r.reconcileTerminals(ctx, hubByKey, now, next, reapTab)
-	okQuake := r.reconcileQuakeTerminals(ctx, now, next, reapTab)
+	okPayloads := r.reconcileTabPayloads(ctx, hubByKey, owner, reapTab)
+	okAgents := r.reconcileAgents(ctx, hubByKey, reapTab)
+	okTerminals := r.reconcileTerminals(ctx, hubByKey, reapTab)
+	okQuake := r.reconcileQuakeTerminals(ctx, reapTab)
 	if localReconciled := okPayloads && okAgents && okTerminals && okQuake; !localReconciled {
 		converged = false
 	} else {
@@ -567,7 +581,7 @@ func (r *OrphanReconciler) reconcileWorktrees(ctx context.Context) bool {
 // and stating that at the destructive line is what keeps a future reader from
 // widening the read and silently widening the reap with it. Pinned by
 // TestOrphanReconciler_FileTab_SharedTabIDStaysWithItsOwner.
-func (r *OrphanReconciler) reconcileTabPayloads(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, owner userid.UserID, now time.Time, next map[ownedTabKey]time.Time, reapTab func(ownedTabKey)) bool {
+func (r *OrphanReconciler) reconcileTabPayloads(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, owner userid.UserID, reapTab func(ownedTabKey) bool) bool {
 	rows, err := r.queries.ListAllWorkerTabPayloads(ctx)
 	if err != nil {
 		r.logger.Warn("orphan reconciler: list worker_tab_payloads", "err", err)
@@ -609,18 +623,14 @@ func (r *OrphanReconciler) reconcileTabPayloads(ctx context.Context, hubByKey ma
 			// Grace comes AFTER the owner check, so a row belonging to another
 			// owner never enters the map and never starts a clock.
 			// Route through the SAME teardown the AGENT and TERMINAL cases use.
-			// The pass calls (*Service).CloseTabForReconcile, which DROPS the
-			// worktree_tabs link -- and dropping it is how KEEP is expressed. A
+			// The pass closes the tab with WORKTREE_ACTION_KEEP and DROPS its
+			// worktree_tabs link -- dropping it is how KEEP is expressed. A
 			// zero-link worktree is excluded from ListOrphanCandidateWorktrees
 			// (that query requires at least one link), so the directory survives
 			// until the user removes it. A reconciler reap is the OFFLINE half of
 			// the user's own tab close, and an offline close pins KEEP, so
 			// honouring it here is what stops this path from destroying a clean
 			// worktree that the identical online close keeps.
-			//
-			// The opposite policy, keepWorktreeLinkForReconciler, belongs to
-			// closeTabForDeletedWorkspace alone: there the workspace is gone, so
-			// the remaining link becomes a candidate for database cleanup.
 			//
 			// Pinned by
 			// TestReconcileFileTabs_RoutesThroughSharedTeardownHonouringKeep.
@@ -632,7 +642,7 @@ func (r *OrphanReconciler) reconcileTabPayloads(ctx context.Context, hubByKey ma
 
 // reconcileAgents iterates every locally-known agent and absorbs the
 // hub's view: hub-absent -> stop the subprocess and close the row locally.
-func (r *OrphanReconciler) reconcileAgents(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, now time.Time, next map[ownedTabKey]time.Time, reapTab func(ownedTabKey)) bool {
+func (r *OrphanReconciler) reconcileAgents(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, reapTab func(ownedTabKey) bool) bool {
 	// OPEN rows only. A closed row has already been torn down, so comparing it
 	// against the hub's live list only re-ran the full teardown -- cancelAndClear,
 	// StopAgent, ClearAgentRuntimeState, the registered cleanups -- and re-logged
@@ -679,15 +689,16 @@ func (r *OrphanReconciler) reconcileAgents(ctx context.Context, hubByKey map[own
 			// There is no narrower fallback any more: the hook is required at
 			// construction, so the offline path cannot be a weaker subset of the
 			// online one even by misconfiguration.
-			reapTab(k)
-			r.logger.Info("orphan reconciler: closed stale agent", "agent_id", agentID)
+			if reapTab(k) {
+				r.logger.Info("orphan reconciler: closed stale agent", "agent_id", agentID)
+			}
 		}
 	}
 	return true
 }
 
 // reconcileTerminals does the same for terminals.
-func (r *OrphanReconciler) reconcileTerminals(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, now time.Time, next map[ownedTabKey]time.Time, reapTab func(ownedTabKey)) bool {
+func (r *OrphanReconciler) reconcileTerminals(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, reapTab func(ownedTabKey) bool) bool {
 	// OPEN rows only, for the same reasons as reconcileAgents. Quake terminals
 	// live strictly in memory and are reconciled separately by working directory.
 	ids, err := r.queries.ListAllOpenTerminalIDs(ctx)
@@ -698,8 +709,9 @@ func (r *OrphanReconciler) reconcileTerminals(ctx context.Context, hubByKey map[
 	for _, terminalID := range ids {
 		k := newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, "")
 		if _, ok := hubByKey[k]; !ok {
-			reapTab(k)
-			r.logger.Info("orphan reconciler: closed stale terminal", "terminal_id", terminalID)
+			if reapTab(k) {
+				r.logger.Info("orphan reconciler: closed stale terminal", "terminal_id", terminalID)
+			}
 		}
 	}
 	return true
@@ -707,7 +719,7 @@ func (r *OrphanReconciler) reconcileTerminals(ctx context.Context, hubByKey map[
 
 // reconcileQuakeTerminals reaps every open QUAKE terminal whose working
 // directory no open tab uses any more.
-func (r *OrphanReconciler) reconcileQuakeTerminals(ctx context.Context, now time.Time, next map[ownedTabKey]time.Time, reapTab func(ownedTabKey)) bool {
+func (r *OrphanReconciler) reconcileQuakeTerminals(ctx context.Context, reapTab func(ownedTabKey) bool) bool {
 	// The SAME sweep the archive path runs -- an archived tab is not a
 	// reference, so a directory whose every tab is archived loses its shell
 	// here too. Sharing it is what stops the backstop and the synchronous path
@@ -717,11 +729,10 @@ func (r *OrphanReconciler) reconcileQuakeTerminals(ctx context.Context, now time
 		r.logger.Warn("orphan reconciler: list the unused quake terminals", "err", err)
 		return false
 	}
+	// A quake close hands the shell to a background retirement. The pass cannot
+	// state when that close completes, so it records no closure for it.
 	for _, row := range rows {
-		k := newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, row.ID, "")
-		reapTab(k)
-		r.logger.Info("orphan reconciler: closed a quake terminal whose directory has no tabs left",
-			"terminal_id", row.ID, "working_dir", row.WorkingDir)
+		reapTab(newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, row.ID, ""))
 	}
 	return true
 }
