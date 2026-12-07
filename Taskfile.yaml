@@ -1993,6 +1993,7 @@ tasks:
       - exclude: frontend/src/site/**/*.test.*
       - frontend/src/styles/colorMath.ts
       - frontend/src/styles/diagramPaletteCore.ts
+      - frontend/src/styles/contrastPalette.ts
       - frontend/src/lib/mermaidProtocol.ts
       - frontend/src/lib/mermaidPreprocess.ts
       - frontend/src/lib/mermaidRenderOptions.ts

@@ -928,7 +928,12 @@ func TestRunTabClose_ArtifactsLibrarySkipsGitInspectAndRefusesDiscard(t *testing
 	closed, ok := data["closed"].([]any)
 	require.True(t, ok, "%v", data)
 	require.Len(t, closed, 2)
-	assert.Equal(t, []string{singleLib, libA, libB}, worker.closed())
+	// The batch closes its tabs concurrently, so the Worker may receive them
+	// in either order. The single close above came first in its own command.
+	workerCloses := worker.closed()
+	require.Len(t, workerCloses, 3)
+	assert.Equal(t, singleLib, workerCloses[0])
+	assert.ElementsMatch(t, []string{libA, libB}, workerCloses[1:])
 	worker.mu.Lock()
 	inspectLastCalls := worker.inspectLastCalls
 	inspectBatchCalls := len(worker.inspectBatchReqs)

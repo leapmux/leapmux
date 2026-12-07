@@ -31,6 +31,7 @@ on:
       - "frontend/src/site/**"
       - "frontend/src/styles/colorMath.ts"
       - "frontend/src/styles/diagramPaletteCore.ts"
+      - "frontend/src/styles/contrastPalette.ts"
       - "frontend/src/lib/mermaid*.ts"
       - "frontend/src/lib/blobDownload.ts"
       - "frontend/src/lib/clipboardCore.ts"

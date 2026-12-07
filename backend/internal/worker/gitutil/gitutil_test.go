@@ -225,40 +225,43 @@ func TestGetGitStatus_IsWorktree(t *testing.T) {
 
 func TestRepoRootFromWorktreePaths(t *testing.T) {
 	t.Parallel()
+	// The function returns native paths: filepath.Dir rewrites the separators
+	// on Windows, so every input and expectation is native too.
+	p := filepath.FromSlash
 
 	t.Run("main checkout returns toplevel", func(t *testing.T) {
 		got := repoRootFromWorktreePaths(WorktreePaths{
-			TopLevel:  "/work/app",
-			GitDir:    "/work/app/.git",
-			CommonDir: "/work/app/.git",
+			TopLevel:  p("/work/app"),
+			GitDir:    p("/work/app/.git"),
+			CommonDir: p("/work/app/.git"),
 		})
-		assert.Equal(t, "/work/app", got)
+		assert.Equal(t, p("/work/app"), got)
 	})
 
 	t.Run("linked worktree resolves parent of .git common dir", func(t *testing.T) {
 		got := repoRootFromWorktreePaths(WorktreePaths{
-			TopLevel:  "/work/app-hotfix",
-			GitDir:    "/work/app/.git/worktrees/app-hotfix",
-			CommonDir: "/work/app/.git",
+			TopLevel:  p("/work/app-hotfix"),
+			GitDir:    p("/work/app/.git/worktrees/app-hotfix"),
+			CommonDir: p("/work/app/.git"),
 		})
-		assert.Equal(t, "/work/app", got)
+		assert.Equal(t, p("/work/app"), got)
 	})
 
 	t.Run("linked worktree of bare repo returns bare common dir", func(t *testing.T) {
 		got := repoRootFromWorktreePaths(WorktreePaths{
-			TopLevel:  "/work/app-wt",
-			GitDir:    "/repos/app.git/worktrees/app-wt",
-			CommonDir: "/repos/app.git",
+			TopLevel:  p("/work/app-wt"),
+			GitDir:    p("/repos/app.git/worktrees/app-wt"),
+			CommonDir: p("/repos/app.git"),
 		})
-		assert.Equal(t, "/repos/app.git", got)
+		assert.Equal(t, p("/repos/app.git"), got)
 	})
 
 	t.Run("empty common dir falls back to toplevel", func(t *testing.T) {
 		got := repoRootFromWorktreePaths(WorktreePaths{
-			TopLevel: "/work/app",
-			GitDir:   "/work/app/.git",
+			TopLevel: p("/work/app"),
+			GitDir:   p("/work/app/.git"),
 		})
-		assert.Equal(t, "/work/app", got)
+		assert.Equal(t, p("/work/app"), got)
 	})
 }
 

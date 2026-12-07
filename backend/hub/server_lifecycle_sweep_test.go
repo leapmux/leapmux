@@ -61,7 +61,7 @@ func (o *lifecycleSweepTestOutbox) ListPendingLifecycleOwners(ctx context.Contex
 }
 
 func TestServeSweepsWorkspaceLifecycleWithoutWorkers(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
+	ctx := t.Context()
 	srv := newLeasedTestServer(t)
 	base := srv.Store()
 	// The production sweep reads 64 owners. Keep one owner for a later
@@ -112,6 +112,10 @@ func TestServeSweepsWorkspaceLifecycleWithoutWorkers(t *testing.T) {
 		}
 	}
 
+	// The deadline window limits the mock-clock waits only. The seeding above
+	// takes several seconds on a loaded Windows runner, so it runs on the
+	// test's own context, and so does the server that the waits observe.
+	waitCtx := testutil.DeadlineContext(t)
 	clock := testutil.NewQuartzMock(t)
 	srv.lifecycleSweepClock = clock
 	trap := clock.Trap().NewTicker("periodic.ticker")
@@ -128,7 +132,7 @@ func TestServeSweepsWorkspaceLifecycleWithoutWorkers(t *testing.T) {
 		select {
 		case cursor := <-outbox.pages:
 			require.Equal(t, after, cursor)
-		case <-ctx.Done():
+		case <-waitCtx.Done():
 			t.Fatal("the workspace lifecycle sweep did not read its next page")
 		}
 	}
@@ -139,10 +143,10 @@ func TestServeSweepsWorkspaceLifecycleWithoutWorkers(t *testing.T) {
 		assert.Equal(t, want, len(rows) != 0, "pending lifecycle for %s", owner)
 	}
 	page("")
-	ticker := trap.MustWait(ctx)
+	ticker := trap.MustWait(waitCtx)
 	interval := ticker.Duration
 	require.Equal(t, 30*time.Second, interval)
-	ticker.MustRelease(ctx)
+	ticker.MustRelease(waitCtx)
 	pending(failing, true)
 	pending(samePage, false)
 	pending(overflow, true)
@@ -151,7 +155,7 @@ func TestServeSweepsWorkspaceLifecycleWithoutWorkers(t *testing.T) {
 	outbox.failReads(late, false)
 	advancePage := func(after string) {
 		t.Helper()
-		clock.Advance(interval).MustWait(ctx)
+		clock.Advance(interval).MustWait(waitCtx)
 		page(after)
 	}
 	advancePage(firstPageEnd)
