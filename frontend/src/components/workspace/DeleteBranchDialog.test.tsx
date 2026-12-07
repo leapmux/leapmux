@@ -90,7 +90,7 @@ function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> =
     isWorktree: false,
     tabs,
     closeWorktreeTabsKeeping: makeCloseWorktreeTabsKeeping(),
-    closeReviewedWorktree: vi.fn(async (_tabs: readonly Tab[], _workerId: string, _path: string, _selectionId: string) => true),
+    closeReviewedWorktree: vi.fn(async (_workerId: string, _path: string, _selectionId: string) => true),
     // Nothing running, unless a case says otherwise.
     checkActivity: async () => ({ busyTabs: [], errors: [] }),
     onClose: vi.fn(),
@@ -419,7 +419,7 @@ describe('DeleteBranchDialog', () => {
 
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
     expect(workerGit.inspectWorktreeRemoval).not.toHaveBeenCalled()
-    expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith(tabs, 'w1', '/wt', 'reviewed-worktree', affectedTabs)
+    expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree')
     expect(props.closeWorktreeTabsKeeping).not.toHaveBeenCalled()
   })
 
@@ -432,12 +432,12 @@ describe('DeleteBranchDialog', () => {
         removalSelectionId: 'untracked-selection',
       }),
     )
-    const { closeReviewedWorktree, tabs } = renderDialog()
+    const { closeReviewedWorktree } = renderDialog()
     await waitFor(() => expect(deleteButton()).toBeEnabled())
 
     await clickDelete()
 
-    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith(tabs, 'w1', '/wt', 'untracked-selection', undefined))
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'untracked-selection'))
   })
 
   it('waits for the reviewed close to report its outcome', async () => {
@@ -544,7 +544,7 @@ describe('DeleteBranchDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close tabs, keep worktree' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 
-    await waitFor(() => expect(closeWorktreeTabsKeeping).toHaveBeenCalledWith(tabs, undefined))
+    await waitFor(() => expect(closeWorktreeTabsKeeping).toHaveBeenCalledExactlyOnceWith())
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
   })
 
@@ -605,7 +605,7 @@ describe('DeleteBranchDialog', () => {
 
     await clickDelete()
 
-    await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith(tabs, 'w1', '/wt', 'reviewed-worktree', undefined))
+    await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree'))
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
   })
 

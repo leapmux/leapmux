@@ -746,6 +746,23 @@ func (j *tabSyncJournal) LookupTabPublicationByTabID(_ context.Context, userID, 
 	copy.Response = proto.CloneOf(r.Response)
 	return &copy, nil
 }
+
+func (j *tabSyncJournal) LookupTabPublicationsByTabIDs(_ context.Context, userID string, tabIDs []string) (map[string]*crdt.PublicationReceipt, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := make(map[string]*crdt.PublicationReceipt, len(tabIDs))
+	for _, tabID := range tabIDs {
+		r := j.publications[userID+"/"+tabID]
+		if r == nil {
+			continue
+		}
+		copy := *r
+		copy.RequestHash = append([]byte(nil), r.RequestHash...)
+		copy.Response = proto.CloneOf(r.Response)
+		out[tabID] = &copy
+	}
+	return out, nil
+}
 func (j *tabSyncJournal) CommitRejectedTabPublication(_ context.Context, userID string, r crdt.PublicationReceipt) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -765,4 +782,8 @@ func (*tabSyncJournal) ConfirmArtifactViewerClose(context.Context, string, strin
 
 func (*tabSyncJournal) LookupOwnedTabIdentity(context.Context, string, string) (crdt.TabRef, string, error) {
 	return crdt.TabRef{}, "", crdt.ErrNotFound
+}
+
+func (*tabSyncJournal) LookupOwnedTabIdentities(context.Context, string, []string) (map[string]crdt.OwnedTabIdentity, error) {
+	return nil, nil
 }

@@ -72,7 +72,7 @@ func TestInspectTabsCloseRespectsOwnerAndFileReferencesInPrimaryCheckout(t *test
 }
 
 // A regular checkout stays in use while any tab outside the close still
-// references it, whichever owner holds that tab and whichever of its two
+// refers to it, whichever owner holds that tab and whichever of its two
 // directories lies in the checkout.
 func TestInspectTabsCloseCountsEverySurvivingPhysicalReference(t *testing.T) {
 	t.Parallel()
@@ -220,7 +220,7 @@ func TestInspectTabsCloseListsEachTabIdentityOnce(t *testing.T) {
 
 // BenchmarkCloseCheckoutGroupAddTab measures the membership insert of one
 // checkout at increasing sizes. The cost must grow with the member count, not
-// with its square, because a close request names every tab of a Worker.
+// with its square, because a close request lists every tab of a Worker.
 func BenchmarkCloseCheckoutGroupAddTab(b *testing.B) {
 	for _, size := range []int{16, 256, 4096} {
 		b.Run(strconv.Itoa(size), func(b *testing.B) {
@@ -640,7 +640,7 @@ func TestInspectTabsCloseUsesTheFileWorkingCheckoutForPerTabGitFields(t *testing
 	require.False(t, item.GetShouldPrompt())
 
 	// A caller without File access may still review an Agent. The File that uses
-	// the Agent's checkout keeps that checkout in use, and the reply names no File.
+	// the Agent's checkout keeps that checkout in use, and the reply lists no File.
 	createAgentForPath(t, svc, "agent-in-linked", linked.WorkingDir)
 	agentOnly := newTestWriter()
 	dispatchScoped(dispatcher, authscope.MustNew(leapmuxv1.Scope_SCOPE_GIT_READ, leapmuxv1.Scope_SCOPE_AGENT_WRITE),

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -55,9 +56,10 @@ type AgentResumer struct {
 	// before each goroutine starts, so Stop can drain every accepted job. A
 	// counter rather than a sync.WaitGroup, because Stop waits for it only
 	// until the shutdown deadline.
-	scheduled     map[string]struct{}
-	scheduledJobs drain.Counter
-	resumeSlots   chan struct{}
+	scheduled         map[string]struct{}
+	scheduledJobs     drain.Counter
+	resumeSlots       chan struct{}
+	drainRetryRunning bool
 }
 
 // AgentResumer returns the service's shared resume scheduler, building it on
@@ -206,9 +208,54 @@ func (r *AgentResumer) Start(ctx context.Context) {
 		// preconditions. It must not start a process before either is true.
 		if err := r.svc.InputQueue.DrainRecovered(ctx, r.svc.currentHostedAgent); err != nil && !errors.Is(err, inputqueue.ErrManagerStopped) {
 			slog.Warn("drain recovered agent input queues failed", "error", err)
+			r.scheduleDrainRecoveredRetry(ctx)
 		}
 		if runSweep {
 			r.sweep(ctx)
+		}
+	}()
+}
+
+// scheduleDrainRecoveredRetry retries DrainRecovered with bounded backoff on
+// r.svc.Clock whenever a transient error leaves recovered queues held.
+func (r *AgentResumer) scheduleDrainRecoveredRetry(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	r.mu.Lock()
+	if r.stopped || r.drainRetryRunning {
+		r.mu.Unlock()
+		return
+	}
+	r.drainRetryRunning = true
+	r.scheduledJobs.Add()
+	r.mu.Unlock()
+	go func() {
+		defer func() {
+			r.mu.Lock()
+			r.drainRetryRunning = false
+			r.mu.Unlock()
+			r.scheduledJobs.Done()
+		}()
+		delay := 2 * time.Second
+		const maxDelay = 30 * time.Second
+		for {
+			timer := r.svc.Clock.NewTimer(delay)
+			select {
+			case <-r.stop:
+				timer.Stop()
+				return
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			err := r.svc.InputQueue.DrainRecovered(ctx, r.svc.currentHostedAgent)
+			if err == nil || errors.Is(err, inputqueue.ErrManagerStopped) {
+				return
+			}
+			slog.Warn("drain recovered agent input queues retry failed", "error", err)
+			delay = min(delay*2, maxDelay)
 		}
 	}()
 }

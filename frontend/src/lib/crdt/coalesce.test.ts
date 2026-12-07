@@ -393,6 +393,56 @@ describe('supersededParkedBatchIds', () => {
     expect(result.droppedBatchIds).toEqual([])
     expect(result.batches).toHaveLength(2)
   })
+
+  it('does not let a conditional parent-edit batch cancel a parked parent edit', () => {
+    const setParent = (opId: string, parentTabId: string): CrdtOp => ({
+      opId,
+      body: {
+        case: 'setTabRegister',
+        value: {
+          tab: { tabType: 1, tabId: 't1' },
+          field: { case: 'parentTabId', value: parentTabId },
+        },
+      },
+    }) as unknown as CrdtOp
+    const parked = [
+      batch('parked-parent', [
+        setParent('p1', 'parent-a'),
+      ]),
+    ]
+    const outgoing = [
+      batch('next-parent', [
+        setParent('o1', 'parent-b'),
+      ]),
+    ]
+    expect(supersededParkedBatchIds(parked, outgoing)).toEqual([])
+  })
+
+  it('does not coalesce or cancel batches when a guarded close plan is present', () => {
+    const guarded = {
+      batchId: 'guarded-close',
+      ops: [
+        setFwX('g1', 'w1', 0.9),
+      ],
+      tabClosePlans: [{}],
+      structuralTabClosePlans: [],
+    } as unknown as OpBatch
+    const parked = [
+      batch('parked-x', [
+        setFwX('p1', 'w1', 0.1),
+      ]),
+    ]
+    expect(supersededParkedBatchIds(parked, [guarded])).toEqual([])
+
+    const queued = coalesceQueuedBatches([
+      batch('earlier-x', [
+        setFwX('q1', 'w1', 0.1),
+      ]),
+      guarded,
+    ])
+    expect(queued.droppedBatchIds).toEqual([])
+    expect(queued.batches).toHaveLength(2)
+  })
 })
 
 // The two questions this module answers are related, and the relation is a

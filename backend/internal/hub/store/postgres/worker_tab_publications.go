@@ -48,6 +48,29 @@ func (s *workerTabPublicationStore) GetByTabID(ctx context.Context, userID useri
 	return &store.LocatedWorkerTabPublication{WorkerID: row.WorkerID, WorkerTabPublication: *publication}, nil
 }
 
+func (s *workerTabPublicationStore) ListByTabIDs(ctx context.Context, userID userid.UserID, tabIDs []string) (map[string]*store.LocatedWorkerTabPublication, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || len(tabIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.conn.q.ListWorkerTabPublicationsByTabIDs(ctx, gendb.ListWorkerTabPublicationsByTabIDsParams{
+		UserID: owner,
+		TabIds: tabIDs,
+	})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make(map[string]*store.LocatedWorkerTabPublication, len(rows))
+	for _, row := range rows {
+		publication, err := s.decode(owner, row.WorkerID, row.TabID, row.RequestHash, row.ResponsePayload)
+		if err != nil {
+			return nil, err
+		}
+		out[row.TabID] = &store.LocatedWorkerTabPublication{WorkerID: row.WorkerID, WorkerTabPublication: *publication}
+	}
+	return out, nil
+}
+
 func (s *workerTabPublicationStore) decode(owner, workerID, tabID string, hash []byte, payload keystore.Ciphertext) (*store.WorkerTabPublication, error) {
 	response, err := s.conn.ks.OpenBytes(payload, sqlutil.WorkerTabPublicationResponseAAD(owner, workerID, tabID))
 	if err != nil {

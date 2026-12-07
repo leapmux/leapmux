@@ -76,6 +76,12 @@ SELECT * FROM agents WHERE id = ?;
 -- name: GetAgentID :one
 SELECT id, workspace_archived FROM agents WHERE id = ?;
 
+-- GetAgentLifecycleMeta reads the narrow lifecycle fields needed by close,
+-- cleanup, native placement, and input recovery without deserializing the
+-- options / option_groups JSON blobs SELECT * would.
+-- name: GetAgentLifecycleMeta :one
+SELECT id, workspace_archived, parent_agent_id, closed_at FROM agents WHERE id = ?;
+
 -- GetAgentTitle reads only the title column, for the RenameAgent reply on the
 -- path that stores nothing: a request whose title cleans to empty keeps the
 -- stored title, and the response has to report THAT title rather than the

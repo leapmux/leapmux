@@ -169,4 +169,50 @@ describe('ForkAgentDialog', () => {
     setFocusedId('image-viewer')
     expect(screen.getByLabelText('Default Parent')).toHaveTextContent('source-agent')
   })
+
+  it('does not re-fetch listAgents when an unrelated source tab field like title changes', async () => {
+    listAgents.mockResolvedValue({
+      agents: [
+        create(AgentInfoSchema, {
+          id: 'source',
+          workerId: 'source-worker',
+          status: AgentStatus.ACTIVE,
+          supportsFork: true,
+          activityState: AgentActivityState.IDLE,
+          agentProvider: AgentProvider.CLAUDE_CODE,
+        }),
+      ],
+    })
+    const [title, setTitle] = createSignal('Initial title')
+    const source = (): AgentTab => ({
+      id: 'source',
+      type: TabType.AGENT,
+      workerId: 'source-worker',
+      workspaceId: 'ws',
+      tileId: 'tile',
+      position: 'a',
+      title: title(),
+      supportsFork: true,
+      workingDir: '/source',
+      agentStatus: AgentStatus.ACTIVE,
+    })
+
+    render(() => (
+      <ForkAgentDialog
+        source={source()}
+        sourceActivity={AgentActivityState.IDLE}
+        tabs={() => [
+          source(),
+        ]}
+        repoGitStore={createRepoGitStore()}
+        onCreate={() => Promise.resolve(true)}
+        onCancel={() => {}}
+      />
+    ))
+
+    await waitFor(() => expect(listAgents).toHaveBeenCalledTimes(1))
+    setTitle('Renamed title')
+    await Promise.resolve()
+    expect(listAgents).toHaveBeenCalledTimes(1)
+  })
 })

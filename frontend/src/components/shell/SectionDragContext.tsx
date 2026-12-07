@@ -2,7 +2,7 @@ import type { JSX } from 'solid-js'
 import type { Droppable } from './sectionDragUtils'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import { closestCenter, DragDropProvider, DragOverlay } from '@thisbeyond/solid-dnd'
-import { createSignal, useContext } from 'solid-js'
+import { createSignal, onCleanup, useContext } from 'solid-js'
 import { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { createStableContext } from '~/lib/createStableContext'
 import { mid } from '~/lib/lexorank'
@@ -253,6 +253,10 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     currentDropTarget = null
     document.addEventListener('pointermove', onPointerMove, true)
   }
+
+  onCleanup(() => {
+    document.removeEventListener('pointermove', onPointerMove, true)
+  })
 
   const handleDragOver = ({ draggable, droppable }: any) => {
     if (!draggable || !droppable) {

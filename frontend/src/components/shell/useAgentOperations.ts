@@ -581,5 +581,3 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     retireAgentTabLocally,
   }
 }
-
-export type AgentOperations = ReturnType<typeof useAgentOperations>

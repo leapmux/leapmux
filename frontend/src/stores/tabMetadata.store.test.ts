@@ -9,7 +9,7 @@ import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { KEY_TAB_MRU, sessionStorageGet, sessionStorageSet, setStorageAccountForTests, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { TEST_USER_ID } from '~/test-support/crdtBridge'
-import { createTabMetadataStore, liveTabIds, useMetadataSweep } from './tabMetadata.store'
+import { createTabMetadataStore, liveTabIds, recordTabAttentionEvent, useMetadataSweep } from './tabMetadata.store'
 
 /**
  * Everything about a tab the CRDT does not carry.
@@ -1290,5 +1290,26 @@ describe('useMetadataSweep account reset generation', () => {
       }
       finally { dispose() }
     })
+  })
+})
+
+describe('recordTabAttentionEvent', () => {
+  it('never downgrades higher-severity events and deduplicates repeated activity timestamps', () => {
+    const metadata = createTabMetadataStore()
+    recordTabAttentionEvent(metadata, 't1', { kind: 'activity', at: 10 })
+    recordTabAttentionEvent(metadata, 't1', { kind: 'activity', at: 20 })
+    expect(metadata.get('t1')?.attentionEvent).toEqual({ kind: 'activity', at: 10 })
+
+    recordTabAttentionEvent(metadata, 't1', { kind: 'exit', at: 30, exitCode: 1 })
+    expect(metadata.get('t1')?.attentionEvent).toEqual({ kind: 'exit', at: 30, exitCode: 1 })
+
+    recordTabAttentionEvent(metadata, 't1', { kind: 'completed', at: 40 })
+    expect(metadata.get('t1')?.attentionEvent).toEqual({ kind: 'exit', at: 30, exitCode: 1 })
+
+    recordTabAttentionEvent(metadata, 't1', { kind: 'input', at: 50 })
+    expect(metadata.get('t1')?.attentionEvent).toEqual({ kind: 'input', at: 50 })
+
+    recordTabAttentionEvent(metadata, 't1', { kind: 'error', at: 60 })
+    expect(metadata.get('t1')?.attentionEvent).toEqual({ kind: 'input', at: 50 })
   })
 })

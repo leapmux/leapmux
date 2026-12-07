@@ -10,3 +10,15 @@ func worktreeMountID(_ string, id worktreeDirectoryID) (uint64, error) {
 	}
 	return id.Volume, nil
 }
+
+func worktreeDirectoryIdentityAndMount(path string) (worktreeDirectoryID, uint64, error) {
+	id, err := worktreeDirectoryIdentity(path)
+	if err != nil {
+		return worktreeDirectoryID{}, 0, err
+	}
+	mount, err := worktreeMountID(path, id)
+	if err != nil {
+		return id, 0, err
+	}
+	return id, mount, nil
+}

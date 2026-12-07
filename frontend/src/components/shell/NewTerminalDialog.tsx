@@ -7,8 +7,7 @@ import { DialogColumns, DialogTopRow, DialogTopSection } from '~/components/comm
 import { BlockedReasonNotice } from '~/components/shell/BlockedReasonNotice'
 import { isTerminalCreateDisabled } from '~/components/shell/dialogValidation'
 import { DirectorySelector } from '~/components/shell/DirectorySelector'
-import { GitOptions } from '~/components/shell/GitOptions'
-import { GitOptionsLoader } from '~/components/shell/GitOptionsLoader'
+import { WorkerGitOptionsSection } from '~/components/shell/GitOptionsLoader'
 import { ShellSelector } from '~/components/shell/ShellSelector'
 import { TitleInput } from '~/components/shell/TitleInput'
 import { WorkerCreationDialogShell } from '~/components/shell/WorkerCreationDialogShell'
@@ -153,21 +152,12 @@ export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
         twoColumn={Boolean(worker.workerId()) && (pathInfo.loading() || pathInfo.showGitOptions())}
         left={<DirectorySelector state={worker} tree={tree} repoGitStore={props.repoGitStore} />}
         right={(
-          <Show when={worker.workerId()}>
-            <GitOptionsLoader gitInfo={pathInfo}>
-              {() => (
-                <GitOptions
-                  workerId={worker.workerId()}
-                  selectedPath={worker.workingDir()}
-                  homeDir={worker.getHomeDir()}
-                  gitInfo={pathInfo}
-                  gitMode={gitMode.gitMode}
-                  refreshKey={tree.treeKey()}
-                  onGitModeChange={gitMode.handleGitModeChange}
-                />
-              )}
-            </GitOptionsLoader>
-          </Show>
+          <WorkerGitOptionsSection
+            worker={worker}
+            pathInfo={pathInfo}
+            gitMode={gitMode}
+            tree={tree}
+          />
         )}
       />
     </WorkerCreationDialogShell>

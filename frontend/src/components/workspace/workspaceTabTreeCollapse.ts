@@ -57,6 +57,11 @@ export function setWorkspaceTreeRowsCollapsed(
   })
 }
 
+/** Evict cached collapse signals when a workspace is deleted. */
+export function evictWorkspaceTreeCollapse(workspaceId: string): void {
+  signals.delete(workspaceId)
+}
+
 /** Test-only reset for isolated unit tests. */
 export function resetWorkspaceTreeCollapseForTests(): void {
   signals.clear()

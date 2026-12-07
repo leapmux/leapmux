@@ -92,7 +92,13 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
   const placeKeys = createMemo((): string[] => {
     if (!menuOpen())
       return []
-    return buildTree(props.getTabs(), props.repoGitStore, undefined, props.workerInfoFn).places.map(p => p.key)
+    return buildTree(
+      props.getTabs(),
+      props.repoGitStore,
+      undefined,
+      props.workerInfoFn,
+      props.isWorkerOnline,
+    ).places.map(p => p.key)
   })
   const allGroupsCollapsed = () => placeKeys().length > 0 && placeKeys().every(k => isWorkspaceTreeRowCollapsed(props.workspaceId, k))
   const allGroupsExpanded = () => placeKeys().length > 0 && placeKeys().every(k => !isWorkspaceTreeRowCollapsed(props.workspaceId, k))

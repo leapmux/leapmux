@@ -94,10 +94,6 @@ func NewClock(clientID string) *Clock {
 	return &Clock{clientID: clientID}
 }
 
-// Now is overridable in tests; defaults to time.Now().UnixMilli() at
-// the call site that wires Tick.
-type NowFunc func() int64
-
 // Tick produces a new HLC strictly greater than every HLC the clock
 // has previously produced or observed.
 func (c *Clock) Tick(now int64) *leapmuxv1.HLC {
@@ -185,21 +181,6 @@ func BatchBodyHash(batch *leapmuxv1.OpBatch) ([]byte, error) {
 	}
 	sum := sha256.Sum256(bytes)
 	return sum[:], nil
-}
-
-// MarshalOp returns the deterministic binary encoding of a fully
-// canonical-stamped op (canonical_hlc set).
-func MarshalOp(op *leapmuxv1.CrdtOp) ([]byte, error) {
-	return proto.MarshalOptions{Deterministic: true}.Marshal(op)
-}
-
-// UnmarshalOp parses a binary-encoded op.
-func UnmarshalOp(data []byte) (*leapmuxv1.CrdtOp, error) {
-	op := &leapmuxv1.CrdtOp{}
-	if err := proto.Unmarshal(data, op); err != nil {
-		return nil, fmt.Errorf("unmarshal op: %w", err)
-	}
-	return op, nil
 }
 
 // EntityKind classifies the target of an op.

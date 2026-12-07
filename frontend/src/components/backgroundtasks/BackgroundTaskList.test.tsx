@@ -401,7 +401,7 @@ describe('BackgroundTaskList', () => {
     })
 
     const ordinaryRow = getByRole('button', { name: /Ordinary child/ })
-    expect(ordinaryRow).toHaveTextContent('Waiting for input')
+    expect(ordinaryRow).toHaveTextContent('Child tab · Waiting for input')
     expect(ordinaryRow).toHaveAttribute('data-child-tab-id', 'shared-id')
     expect(ordinaryRow).not.toHaveAttribute('data-child-agent-id', 'shared-id')
     fireEvent.click(ordinaryRow)

@@ -1,5 +1,7 @@
+import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+
 /**
- * Where a new tab opened from a workspace row starts.
+ * Where a new tab opened from a workspace, checkout, or folder row starts.
  *
  * `workspaceId` is here for the same reason it is on a `BranchRef`: the sidebar
  * lists EVERY workspace's rows, so the row the user clicked often belongs to a
@@ -13,21 +15,59 @@ export interface WorkspaceStartAt {
 }
 
 /**
- * The two tab-creation actions a workspace row offers.
+ * Bound tab-creation actions targeting one location (branch checkout, folder,
+ * or composer working tree). Shared by `BranchContextMenu`,
+ * `FolderContextMenu`, and `WorkerNewTabMenuItems`.
+ */
+export interface NewTabActions {
+  /** Open an agent with this provider at this location, without a dialog. */
+  onNewAgent: (provider: AgentProvider) => void
+  /** Open the New agent dialog, pre-filled with this location. */
+  onNewAgentAdvanced: () => void
+  /** Open a terminal with this shell at this location, without a dialog. */
+  onNewTerminalWithShell: (shell: string) => void
+  /** Open the New terminal dialog, pre-filled with this location. */
+  onNewTerminalAdvanced: () => void
+}
+
+/**
+ * Location-scoped tab-creation actions offered by workspace rows (dialog
+ * openers, since a workspace can span multiple Workers), checkout rows, and
+ * single-Worker folder rows (both direct provider/shell launch and dialog
+ * openers).
  *
  * A type of its own rather than a synthetic {@link BranchRef}: that type
  * promises `branchName` and `tabs`, and a fake ref survives exactly until
- * someone reads them. A workspace row knows a repository, not a branch.
- *
- * Both open a DIALOG rather than an inline provider/shell list.
- * `BranchContextMenu` can afford `useAvailableProviders` and
- * `useAvailableShells` because one branch menu is one `workerId`; a workspace
- * spans N repositories on up to N workers, so an inline list would have to fan
- * out per repository on every open.
+ * someone reads them. Creating a tab knows a directory, not a branch.
  */
 export interface WorkspaceStartActions {
   /** Open the New agent dialog, pre-filled with this checkout. */
   onNewAgentAt: (at: WorkspaceStartAt) => void
+  /** Start an agent with the chosen provider directly at this location. */
+  onNewAgentWithProviderAt: (at: WorkspaceStartAt, provider: AgentProvider) => void
   /** Open the New terminal dialog, pre-filled with this checkout. */
   onNewTerminalAt: (at: WorkspaceStartAt) => void
+  /** Start a terminal with the chosen shell directly at this location. */
+  onNewTerminalWithShellAt: (at: WorkspaceStartAt, shell: string) => void
+}
+
+/**
+ * Bind location-scoped {@link WorkspaceStartActions} to one lazy target so
+ * menus (`BranchContextMenu`, `FolderContextMenu`) share a single binding seam.
+ */
+export function bindNewTabActions(
+  actions: WorkspaceStartActions,
+  getAt: () => WorkspaceStartAt | undefined,
+): NewTabActions {
+  const run = (fn: (at: WorkspaceStartAt) => void) => {
+    const at = getAt()
+    if (at)
+      fn(at)
+  }
+  return {
+    onNewAgent: provider => run(at => actions.onNewAgentWithProviderAt(at, provider)),
+    onNewAgentAdvanced: () => run(at => actions.onNewAgentAt(at)),
+    onNewTerminalWithShell: shell => run(at => actions.onNewTerminalWithShellAt(at, shell)),
+    onNewTerminalAdvanced: () => run(at => actions.onNewTerminalAt(at)),
+  }
 }

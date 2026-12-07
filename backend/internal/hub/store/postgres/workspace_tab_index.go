@@ -259,6 +259,21 @@ func (s *workspaceTabIndexStore) GetOwned(ctx context.Context, p store.GetOwnedT
 	return &out, nil
 }
 
+func (s *workspaceTabIndexStore) ListOwnedByIDs(ctx context.Context, p store.ListOwnedTabsByIDsParams) ([]store.WorkspaceTabRow, error) {
+	owner, ok := userid.OwnerFilter(p.UserID)
+	if !ok || len(p.TabIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.conn.q.ListOwnedTabsByIDs(ctx, gendb.ListOwnedTabsByIDsParams{
+		UserID: owner,
+		TabIds: p.TabIDs,
+	})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return store.MapSlice(rows, tabRowFromDB), nil
+}
+
 func (s *workspaceTabIndexStore) ListRenderedByWorkspaceIDs(ctx context.Context, p store.ListRenderedTabsByWorkspaceIDsParams) ([]store.WorkspaceTabRow, error) {
 	owner, ok := userid.OwnerFilter(p.UserID)
 	if !ok {

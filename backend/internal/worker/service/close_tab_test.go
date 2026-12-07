@@ -460,7 +460,10 @@ func TestRemoveWorktreeIfLastReference_RowRemovedUnderLock_SkipsDiskRemoval(t *t
 	require.NoError(t, fx.svc.Queries.DeleteWorktree(context.Background(), fx.wtID))
 
 	result := &leapmuxv1.CloseTabResponse{}
-	fx.svc.removeWorktreeIfLastReference(result, &stale, leapmuxv1.TabType_TAB_TYPE_AGENT, fx.tabID, "", true, fx.wtDir)
+	identity, err := fx.svc.captureWorktreeRemovalIdentity(context.Background(), stale, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, fx.tabID, ""))
+	require.NoError(t, err)
+	defer releaseRemovalIdentityBestEffort(identity)
+	require.NoError(t, fx.svc.removeWorktreeIfLastReferenceRecorded(context.Background(), result, &stale, leapmuxv1.TabType_TAB_TYPE_AGENT, fx.tabID, "", true, fx.wtDir, &memoryWorktreeRemovalJournal{identity: identity}))
 
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.GetWorktreeRemoval(),
 		"an already-removed row reports the terminal REMOVED state")

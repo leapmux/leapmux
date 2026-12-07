@@ -293,22 +293,32 @@ function clipsOverflow(el: Element): boolean {
  * so it can over-report for `position: fixed` targets nested inside an
  * overflow-hidden container that doesn't actually clip them.
  */
-function isTargetClipped(target: Element): boolean {
+function clipsOwnContent(el: Element): boolean {
   // `<input>` and `<textarea>` always clip overflowing value/text regardless
   // of their computed overflow (which browsers typically report as `visible`).
-  const intrinsicallyClips = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
-  const csTarget = intrinsicallyClips
+  const intrinsicallyClips = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+  const cs = intrinsicallyClips
     ? null
-    : getComputedStyle(target)
-  const clipsSelfX = intrinsicallyClips || csTarget!.overflowX !== 'visible'
-  const clipsSelfY = intrinsicallyClips || csTarget!.overflowY !== 'visible'
-  if (clipsSelfX && target.scrollWidth - target.clientWidth > CLIP_TOLERANCE_PX)
+    : getComputedStyle(el)
+  const clipsX = intrinsicallyClips || cs!.overflowX !== 'visible'
+  const clipsY = intrinsicallyClips || cs!.overflowY !== 'visible'
+  if (clipsX && el.scrollWidth - el.clientWidth > CLIP_TOLERANCE_PX)
     return true
-  if (clipsSelfY && target.scrollHeight - target.clientHeight > CLIP_TOLERANCE_PX)
+  if (clipsY && el.scrollHeight - el.clientHeight > CLIP_TOLERANCE_PX)
     return true
-  for (const child of target.children) {
-    if (clipsOverflow(child) && child.scrollWidth - child.clientWidth > CLIP_TOLERANCE_PX)
+  return false
+}
+
+function isTargetClipped(target: Element): boolean {
+  if (clipsOwnContent(target))
+    return true
+  const stack: Element[] = Array.from(target.children)
+  while (stack.length > 0) {
+    const el = stack.pop()!
+    if (clipsOwnContent(el))
       return true
+    for (const child of el.children)
+      stack.push(child)
   }
 
   const rect = target.getBoundingClientRect()

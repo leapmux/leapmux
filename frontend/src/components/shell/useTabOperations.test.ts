@@ -1003,7 +1003,7 @@ describe('useTabOperations', () => {
           await expect(ops.handleFileOpen(file, 'all', { ...parent, workingDir: '/unclassified' }, undefined, { onError })).resolves.toBe(false)
           expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'The Worker could not verify the Git checkout for this directory.' }))
 
-          // A worktree result without its root names no checkout to place the File in.
+          // A worktree result without its root identifies no checkout to place the File in.
           onError.mockClear()
           mockGetGitInfo.mockResolvedValueOnce({ isGitRepo: true, checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND, checkoutRoot: '' })
           await expect(ops.handleFileOpen(file, 'all', { ...parent, workingDir: '/rootless' }, undefined, { onError })).resolves.toBe(false)
@@ -2833,7 +2833,11 @@ describe('useTabOperations.closeTabWithAction', () => {
         const flow = ops.closeTabTree([root])
         await settle()
 
-        await expect(ops.closeTree()!.confirm(new Set())).resolves.toBeUndefined()
+        const tree = ops.closeTree()!
+        expect(tree.kind).toBe('close')
+        if (tree.kind !== 'close')
+          throw new Error('expected close review')
+        await expect(tree.confirm(new Set())).resolves.toBeUndefined()
         await expect(flow).resolves.toBe(true)
         expect(mockInspectTabsClose.mock.calls.map(([, request]) => request.prepareCheckoutActions)).toEqual([true, false])
         expect(commit).toHaveBeenCalledOnce()
@@ -2952,12 +2956,15 @@ describe('useTabOperations.closeTabWithAction', () => {
           view.getAgentTab('agent-a')!,
         ])
         await settle()
-        expect(ops.closeTree()!.review.tabs.map(tab => tab.id)).toEqual(['agent-a', 'agent-b'])
+        const open = ops.closeTree()!
+        if (open.kind !== 'close')
+          throw new Error('expected close review')
+        expect(open.review.tabs.map(tab => tab.id)).toEqual(['agent-a', 'agent-b'])
 
         // The child moves to a tile that no live node chain places in an existing workspace.
         publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a', tileId: 'detached-tile' })
         mockShowWarnToast.mockClear()
-        await expect(ops.closeTree()!.confirm(new Set())).resolves.toBeUndefined()
+        await expect(open.confirm(new Set())).resolves.toBeUndefined()
 
         await expect(flow).resolves.toBe(false)
         expect(ops.closeTree()).toBeNull()
@@ -3079,12 +3086,18 @@ describe('useTabOperations.closeTabWithAction', () => {
         getCRDTBridge()!.commit = commit
         const flow = ops.closeTabTree([root])
         await settle()
-        await expect(ops.closeTree()!.confirm(new Set())).resolves.toContain('checkout review changed')
+        const firstTree = ops.closeTree()!
+        if (firstTree.kind !== 'close')
+          throw new Error('expected close review')
+        await expect(firstTree.confirm(new Set())).resolves.toContain('checkout review changed')
         expect(commit).not.toHaveBeenCalled()
         const held = deferred<import('~/generated/proto/leapmux/v1/worker_tab_pb').CloseTabResponse>()
         handleAgentClose.mockReturnValueOnce(held.promise).mockResolvedValueOnce(create(CloseTabResponseSchema, { teardownState: TabTeardownState.CONFIRMED }))
-        const keys = ops.closeTree()!.review.checkouts.map(row => JSON.stringify([row.workerId, row.review.checkoutPath, row.review.branchName]))
-        const confirmation = ops.closeTree()!.confirm(new Set(keys))
+        const secondTree = ops.closeTree()!
+        if (secondTree.kind !== 'close')
+          throw new Error('expected close review')
+        const keys = secondTree.review.checkouts.map(row => JSON.stringify([row.workerId, row.review.checkoutPath, row.review.branchName]))
+        const confirmation = secondTree.confirm(new Set(keys))
         await settle()
         expect(mockRemoveGitWorktree).toHaveBeenCalledExactlyOnceWith('w-1', expect.objectContaining({ path: '/independent', removalSelectionId: 'independent' }))
         held.resolve(create(CloseTabResponseSchema, { teardownState: TabTeardownState.FAILED }))
@@ -3112,10 +3125,13 @@ describe('useTabOperations.closeTabWithAction', () => {
       getCRDTBridge()!.commit = commit
       const flow = ops.handleTabClose(view.getAgentTab('agent-a')!)
       await settle()
-      expect(ops.closeTree()!.review.isLostWorkerRecovery).toBe(true)
-      expect(ops.closeTree()!.review.hints.at(-1)).toContain('will move to the top level')
+      const recovery = ops.closeTree()!
+      expect(recovery.kind).toBe('lost-worker-recovery')
+      if (recovery.kind !== 'lost-worker-recovery')
+        throw new Error('expected lost-worker-recovery')
+      expect(recovery.hints.at(-1)).toContain('will move to the top level')
       expect(commit).not.toHaveBeenCalled()
-      await expect(ops.closeTree()!.confirm(new Set())).resolves.toBeUndefined()
+      await expect(recovery.confirm()).resolves.toBeUndefined()
       await expect(flow).resolves.toBe(true)
       const request = (commit.mock.calls as unknown[][])[0]?.[0]
       expect(request).toMatchObject({
@@ -3163,10 +3179,13 @@ describe('useTabOperations.closeTabWithAction', () => {
       mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema))
       const flow = ops.handleTabClose(root)
       await settle()
-      expect(ops.closeTree()!.review.tabs.map(tab => tab.id)).toEqual(['agent-a', 'agent-b'])
+      const refreshed = ops.closeTree()!
+      if (refreshed.kind !== 'close')
+        throw new Error('expected close review')
+      expect(refreshed.review.tabs.map(tab => tab.id)).toEqual(['agent-a', 'agent-b'])
       expect(commit).toHaveBeenCalledOnce()
       expect(handleAgentClose).not.toHaveBeenCalled()
-      await expect(ops.closeTree()!.confirm(new Set())).resolves.toBeUndefined()
+      await expect(refreshed.confirm(new Set())).resolves.toBeUndefined()
       await expect(flow).resolves.toBe(true)
       expect(commit).toHaveBeenCalledTimes(2)
       mockInspectTabsClose.mockReset()
@@ -3346,6 +3365,8 @@ describe('useTabOperations.closeTabWithAction', () => {
         const flow = ops.closeTabTree([hinted, unread, outside, elsewhere])
         await settle()
         const tree = ops.closeTree()!
+        if (tree.kind !== 'close')
+          throw new Error('expected close review')
 
         // Only the echo of the row is omitted.
         expect(tree.review.hints).toEqual([reading, verification, verification])
@@ -3395,6 +3416,8 @@ describe('useTabOperations.closeTabWithAction', () => {
         const flow = ops.closeTabTree([root])
         await settle()
         const tree = ops.closeTree()!
+        if (tree.kind !== 'close')
+          throw new Error('expected close review')
         const row = tree.review.checkouts[0]!
         const reads = mockGetMaterialized.mock.calls.length
 

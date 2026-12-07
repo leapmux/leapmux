@@ -295,7 +295,7 @@ func (svc *Service) currentHostedAgent(ctx context.Context, agentID string) (boo
 	if err != nil {
 		return false, err
 	}
-	root, err := svc.Queries.GetAgentByID(ctx, rootID)
+	root, err := svc.Queries.GetAgentLifecycleMeta(ctx, rootID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (root.ParentAgentID.Valid || root.ClosedAt.Valid || root.WorkspaceArchived)) {
 		return false, nil
 	}

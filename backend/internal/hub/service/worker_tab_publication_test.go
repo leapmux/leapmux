@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
@@ -174,4 +175,17 @@ func TestWorkerTabPublication_AuthenticatesFirstTabWithoutDelegation(t *testing.
 	require.NoError(t, err)
 	require.NotNil(t, denied.GetRejected())
 	assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "foreign")
+
+	// CheckTabRetirement enforces batch-size cap and tab-ID validation.
+	_, err = client.CheckTabRetirement(ctx, &leapmuxv1.CheckTabRetirementRequest{
+		Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: ""}},
+	})
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+
+	tooMany := make([]*leapmuxv1.TabIdent, contracts.MaxArtifactBatch+1)
+	for i := range tooMany {
+		tooMany[i] = &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "tab-cap"}
+	}
+	_, err = client.CheckTabRetirement(ctx, &leapmuxv1.CheckTabRetirementRequest{Tabs: tooMany})
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 }

@@ -1,6 +1,7 @@
 import type { Component, JSX } from 'solid-js'
-import type { BranchMenuActions } from './branchActions'
+import type { BranchMutationActions } from './branchActions'
 import type { RepositoryCheckout } from './RepositoryMenuItems'
+import type { NewTabActions } from './workspaceStartActions'
 import type { ContextMenuTargetProps, DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import { createSignal, Show } from 'solid-js'
@@ -8,18 +9,18 @@ import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuIt
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
-import { NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { workingTreeDeleteLabel } from '~/components/common/WorkingTree'
-import { useAvailableProviders } from '~/hooks/useAvailableProviders'
-import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { GitMode, gitModeMenuLabel } from '~/hooks/useGitModeState'
 import { escapeMarkdownProse, formatFileMention } from '~/lib/quoteUtils'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
+import { WorkerNewTabMenuItems } from './WorkerNewTabMenuItems'
 
 interface BranchContextMenuProps extends ContextMenuTargetProps {
-  /** Every action of this menu, already bound to one branch. */
-  'actions': BranchMenuActions
+  /** Branch mutations (change / delete), already bound to one branch. */
+  'actions': BranchMutationActions
+  /** Location-scoped tab-creation actions bound to this checkout, if wired. */
+  'newTabActions'?: NewTabActions | undefined
   /**
    * The Worker the branch is checked out on. The menu lists THIS Worker's agent
    * providers and shells, which is the whole point of asking for it: the lists
@@ -96,21 +97,6 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
   // Load worker lists on open so hidden branch menus do not start scans.
   // Provider availability is shared with other surfaces for the same worker.
   const [menuOpen, setMenuOpen] = createSignal(false)
-  const listWorkerId = () => props.workerId
-  const { providers } = useAvailableProviders(listWorkerId, menuOpen)
-  const { shells, defaultShell } = useAvailableShells(listWorkerId, menuOpen)
-
-  // Spread-ready provider list, read ONCE: the accessor answers undefined
-  // until the worker's list lands, and the spread keeps the prop absent then
-  // -- a second `providers()` call beside the first could not be narrowed.
-  const providerProps = () => {
-    const list = menuOpen()
-      ? providers()
-      : undefined
-    return list !== undefined
-      ? { availableProviders: list }
-      : {}
-  }
 
   /** Reason blocking branch-specific mutations (offline worker OR unborn HEAD). */
   const branchMutationDisabledReason = () => props.disabledReason ?? props.branchMutationDisabledReason
@@ -182,22 +168,24 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
       >
         {`${workingTreeDeleteLabel(props.isWorktree)}...`}
       </DisabledReasonMenuItem>
-      <hr />
-      {/* The same block the tab bar's + menu renders, WITHOUT its shortcut
-          hints: those keys open a tab at the current tab's working directory,
-          and these items open one at this branch's checkout. */}
-      <NewTabMenuItems
-        {...providerProps()}
-        availableShells={shells()}
-        defaultShell={defaultShell()}
-        {...(props.disabledReason !== undefined
-          ? { disabledReason: props.disabledReason }
-          : {})}
-        onNewAgent={provider => props.actions.onNewAgent(provider)}
-        onNewAgentAdvanced={() => props.actions.onNewAgentAdvanced()}
-        onNewTerminalWithShell={shell => props.actions.onNewTerminalWithShell(shell)}
-        onNewTerminalAdvanced={() => props.actions.onNewTerminalAdvanced()}
-      />
+      <Show when={props.newTabActions}>
+        {newTabActions => (
+          <>
+            <hr />
+            {/* The same block the tab bar's + menu renders, WITHOUT its shortcut
+                hints: those keys open a tab at the current tab's working directory,
+                and these items open one at this branch's checkout. */}
+            <WorkerNewTabMenuItems
+              workerId={props.workerId}
+              enabled={menuOpen()}
+              {...(props.disabledReason !== undefined
+                ? { disabledReason: props.disabledReason }
+                : {})}
+              actions={newTabActions()}
+            />
+          </>
+        )}
+      </Show>
       {/* Repository commands use the checkout details already available to the menu.
           They do not need a live connection to the checkout's Worker. */}
       {/* Mounted on OPEN, unlike everything above it. One of these menus

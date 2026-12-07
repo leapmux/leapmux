@@ -495,6 +495,18 @@ type agentLaunchFlags struct {
 	focus                     bool
 }
 
+func validateWaitDependentFlags(inv *cli.Invocation, wait bool) error {
+	if wait {
+		return nil
+	}
+	for _, name := range []string{"all", "timeout", outputSchemaFlag, schemaRetriesFlag} {
+		if inv.Changed(name) {
+			return cli.Usagef("--%s needs --wait", name)
+		}
+	}
+	return nil
+}
+
 // parseAgentLaunchFlags validates launch flags before opening a connection.
 func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 	if err := validateFocusFlags(inv); err != nil {
@@ -504,12 +516,8 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		return nil, err
 	}
 	wait := boolFlag(inv, "wait")
-	if !wait {
-		for _, name := range []string{"all", "timeout", outputSchemaFlag, schemaRetriesFlag} {
-			if inv.Changed(name) {
-				return nil, cli.Usagef("--%s needs --wait", name)
-			}
-		}
+	if err := validateWaitDependentFlags(inv, wait); err != nil {
+		return nil, err
 	}
 	timeout, err := waitTimeoutFlag(inv)
 	if err != nil {

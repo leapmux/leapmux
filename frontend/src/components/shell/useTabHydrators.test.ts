@@ -481,7 +481,9 @@ describe('useTabHydrators', () => {
       await flush()
       expect(mockListAgents).toHaveBeenCalledTimes(1)
 
-      s.metadata.patch('a1', { hasNotification: true })
+      s.metadata.patch('a1', {
+        attentionEvent: { kind: 'completed', at: 1 },
+      })
       await flush()
       await flush()
 
@@ -929,7 +931,9 @@ describe('useTabHydrators', () => {
       expect(s.view.getTerminalTab('t1')?.title, 'the shell reported no title').toBeUndefined()
 
       // Any later change re-evaluates the candidate set. It must come up empty.
-      s.metadata.patch('t1', { hasNotification: true })
+      s.metadata.patch('t1', {
+        attentionEvent: { kind: 'activity', at: 1 },
+      })
       await flush()
       await flush()
 
@@ -1020,7 +1024,9 @@ describe('useTabHydrators', () => {
       await flush()
       expect(mockListTerminals).toHaveBeenCalledOnce()
 
-      s.metadata.patch('t1', { hasNotification: true })
+      s.metadata.patch('t1', {
+        attentionEvent: { kind: 'activity', at: 1 },
+      })
       await flush()
       await flush()
 
@@ -1582,7 +1588,7 @@ describe('useTabHydrators', () => {
       expect(i1 && isImageTab(i1) && i1.imageSeq).toBe(42n)
       expect(i1 && isImageTab(i1) && i1.imageIndex).toBe(1)
       expect(i1?.title).toBe('Read')
-      expect(i1?.workingDir).toBe('/repo')
+      expect(i1?.workingDir).toBeUndefined()
       d()
     })
 
@@ -1625,7 +1631,9 @@ describe('useTabHydrators', () => {
       await flush()
       expect(mockGetTabPayload).toHaveBeenCalledTimes(1)
 
-      s.metadata.patch('f1', { hasNotification: true })
+      s.metadata.patch('f1', {
+        attentionEvent: { kind: 'activity', at: 1 },
+      })
       await flush()
       await flush()
 

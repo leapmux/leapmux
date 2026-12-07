@@ -91,7 +91,7 @@ func (s *CRDTService) SubmitOps(
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("get manager: %w", err))
 	}
 	tabAuthorization := &crdt.TabSubmitAuthorization{Scopes: user.Scopes}
-	if user.Credential.SessionID() != "" || user.SoloAuthenticated() {
+	if user.Credential.SessionID() != "" || user.Credential.APITokenID() != "" || user.SoloAuthenticated() {
 		tabAuthorization.WorkerRetired = s.tabWorkerRetired
 	}
 	results, err := mgr.Submit(ctx, crdt.SubmitInput{
@@ -244,11 +244,6 @@ func presenceClientID(user *auth.UserInfo) string {
 // the package's external tests.
 func ResolveAllowedWorkspacesForTest(ctx context.Context, st store.Store, requested []string, userID userid.UserID) ([]string, error) {
 	return resolveAllowedWorkspaces(ctx, st, requested, userID)
-}
-
-// ResolveAllowedWorkspacesForUserForTest exposes the delegation-aware resolver.
-func ResolveAllowedWorkspacesForUserForTest(ctx context.Context, st store.Store, requested []string, user *auth.UserInfo) ([]string, error) {
-	return resolveAllowedWorkspacesForUser(ctx, st, requested, user)
 }
 
 func resolveAllowedWorkspacesSetForUser(ctx context.Context, st store.Store, requested []string, user *auth.UserInfo) (map[string]bool, error) {

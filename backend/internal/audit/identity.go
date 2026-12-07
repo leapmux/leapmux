@@ -171,8 +171,8 @@ var identityComparisonSites = map[string]string{
 	// a zero identity on either side: an unnamed caller must not consume a
 	// stored selection, and a selection that was stored for no owner must
 	// authorize nobody.
-	"internal/worker/service.(*reviewedGitSelections).read": "TestReviewedGitSelectionsRejectZeroOwners",
-	"internal/worker/service.(*Service).closeRetiredTabIf":  "TestTabRetirementWorkspaceCleanupRequiresProofBeforeRevoking",
+	"internal/worker/service.(*reviewedGitSelections).read":          "TestReviewedGitSelectionsRejectZeroOwners",
+	"internal/worker/service.(*Service).closeRetiredTabWithPreproof": "TestTabRetirementWorkspaceCleanupRequiresProofBeforeRevoking",
 
 	// Cursor history uses the owner fixed when this journal generation starts.
 	"internal/worker/eventjournal.(*Journal).OwnedBy": "TestJournalOwnerRejectsZeroDifferentAndRevokedIdentities",

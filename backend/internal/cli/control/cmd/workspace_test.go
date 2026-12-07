@@ -814,7 +814,7 @@ func TestWorkspaceDeleteSkipsNativeTranscriptPreflight(t *testing.T) {
 		defer worker.mu.Unlock()
 		assert.Empty(t, worker.activityProbes, "no tab of this workspace needs an activity check")
 		assert.Zero(t, worker.inspectCloseCalls, "the view has no checkout to inspect")
-		assert.Empty(t, worker.cleanupRequests, "the Hub names no tab for the Worker to clean up")
+		assert.Empty(t, worker.cleanupRequests, "the Hub lists no tab for the Worker to clean up")
 	})
 
 	t.Run("a busy ordinary agent next to the view", func(t *testing.T) {

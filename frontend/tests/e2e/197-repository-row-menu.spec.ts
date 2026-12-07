@@ -37,7 +37,7 @@ function createRepoWithOrigin(dataDir: string, name: string): string {
 }
 
 test.describe('checkout row repository menu and workspace group collapse', () => {
-  test('the kebab and a right-click both open the flattened checkout menu with the repository block', async ({
+  test('opens the flattened checkout menu with the repository block from both the kebab and a right-click', async ({
     page,
     leapmuxServer,
   }) => {
@@ -91,7 +91,7 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
     await expect(branchMenuItem(checkoutRow, 'Copy repository path')).toBeVisible()
   })
 
-  test('workspace Collapse all groups folds every place row and then disables itself', async ({
+  test('folds every place row via Collapse all groups and then disables itself', async ({
     page,
     leapmuxServer,
   }) => {

@@ -26,6 +26,7 @@ func registerCleanupHandlers(d ownerOnlyRegistrar, svc *Service) {
 func handleCleanupWorkspace(svc *Service) func(_ context.Context, caller channel.Caller, r *leapmuxv1.CleanupWorkspaceRequest, sender channel.ResponseWriter) {
 	return func(ctx context.Context, caller channel.Caller, r *leapmuxv1.CleanupWorkspaceRequest, sender channel.ResponseWriter) {
 		response := &leapmuxv1.CleanupWorkspaceResponse{}
+		eligible := make([]*leapmuxv1.TabIdent, 0, len(r.GetTabs()))
 		for _, tab := range r.GetTabs() {
 			tabID := tab.GetTabId()
 			if tabID == "" {
@@ -36,18 +37,20 @@ func handleCleanupWorkspace(svc *Service) func(_ context.Context, caller channel
 				continue
 			}
 			if tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT {
-				agent, err := svc.Queries.GetAgentByID(ctx, tabID)
+				agent, err := svc.Queries.GetAgentLifecycleMeta(ctx, tabID)
 				if err == nil && agent.ParentAgentID.Valid {
 					continue
 				}
 			}
-			result := svc.closeRetiredTab(ctx, caller.UserID.String(), tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
+			eligible = append(eligible, tab)
+		}
+		for i, result := range svc.closeRetiredTabs(ctx, caller.UserID.String(), eligible, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP) {
 			switch result.GetTeardownState() {
 			case teardownConfirmed:
 			case teardownFailed:
-				response.FailedTabs = append(response.FailedTabs, tab)
+				response.FailedTabs = append(response.FailedTabs, eligible[i])
 			default:
-				response.PendingTabs = append(response.PendingTabs, tab)
+				response.PendingTabs = append(response.PendingTabs, eligible[i])
 			}
 		}
 		sendProtoResponse(sender, response)

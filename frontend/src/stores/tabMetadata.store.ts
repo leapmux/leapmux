@@ -1,4 +1,4 @@
-import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode, TabAttentionEvent } from './tab.types'
+import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode, TabAttentionEvent, TabAttentionKind } from './tab.types'
 import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -59,10 +59,10 @@ export interface SharedMeta {
   // `mergeDefined` SKIPS those by design (see its doc). Only a real value
   // ('', false) clears a stored field.
   title?: string | undefined
-  hasNotification?: boolean | undefined
-  hasCompletionNotification?: boolean | undefined
   /**
-   * Structured unseen attention event for the Needs attention sidebar section.
+   * Single source of truth for unseen tab attention and badge state.
+   * `tabView` derives `hasNotification` from this field (after suppressing
+   * Tier-3 `'completed'` and `'activity'` events on child/native tabs).
    * Uses `null` as an explicit clearing value because `mergeDefined` skips `undefined`.
    */
   attentionEvent?: TabAttentionEvent | null | undefined
@@ -711,27 +711,61 @@ export function createTabMetadataStore() {
 
 export type TabMetadataStore = ReturnType<typeof createTabMetadataStore>
 
-/** Retire a completion badge when the canonical placement makes its tab a child. */
+const ATTENTION_SEVERITY: Record<TabAttentionKind, number> = {
+  input: 3,
+  error: 2,
+  exit: 2,
+  completed: 1,
+  activity: 1,
+}
+
+/**
+ * Record an unseen tab attention event without downgrading a higher-severity
+ * event (for example, keeping an earlier `input`, `error`, or `exit` event
+ * when a later `completed` or `activity` event arrives). Repeated `activity`
+ * events preserve the existing timestamp so background bells do not defeat
+ * metadata deduplication.
+ */
+export function recordTabAttentionEvent(
+  metadata: Pick<TabMetadataStore, 'get' | 'patch'>,
+  tabId: string,
+  event: TabAttentionEvent,
+): void {
+  const existing = metadata.get(tabId)?.attentionEvent ?? undefined
+  if (existing && ATTENTION_SEVERITY[existing.kind] > ATTENTION_SEVERITY[event.kind])
+    return
+  const next = existing && event.kind === 'activity' && existing.kind === 'activity'
+    ? existing
+    : event
+  metadata.patch(tabId, { attentionEvent: next })
+}
+
+/** Retire Tier-3 (`completed` / `activity`) badges when canonical placement makes a tab a child. */
 export function useClearChildCompletionNotifications(
   confirmedState: () => UserCrdtState | null | undefined,
   metadata: TabMetadataStore,
 ): void {
-  createEffect(on(confirmedState, (state) => {
+  const childTabIds = createMemo<readonly string[]>(() => {
+    const state = confirmedState()
     if (!state)
+      return []
+    const ids: string[] = []
+    for (const tab of Object.values(state.tabs)) {
+      if (hlcIsZero(tab.tombstoneAt) && (tab.parentTabId?.value || tab.nativeRootAgentId))
+        ids.push(tab.tabId)
+    }
+    ids.sort()
+    return ids
+  }, [], { equals: shallowEqualArrays })
+
+  createEffect(on(childTabIds, (ids) => {
+    if (ids.length === 0)
       return
     batch(() => {
-      for (const tab of Object.values(state.tabs)) {
-        if (tab.parentTabId?.value || tab.nativeRootAgentId) {
-          const current = metadata.get(tab.tabId)
-          if (current?.hasCompletionNotification || current?.attentionEvent?.kind === 'completed') {
-            metadata.patchExisting(tab.tabId, {
-              hasCompletionNotification: false,
-              ...(current.attentionEvent?.kind === 'completed'
-                ? { attentionEvent: null }
-                : {}),
-            })
-          }
-        }
+      for (const tabId of ids) {
+        const kind = metadata.get(tabId)?.attentionEvent?.kind
+        if (kind === 'completed' || kind === 'activity')
+          metadata.patchExisting(tabId, { attentionEvent: null })
       }
     })
   }))

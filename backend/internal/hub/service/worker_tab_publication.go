@@ -29,12 +29,9 @@ func (s *WorkerConnectorService) authenticateTabPublisher(ctx context.Context, r
 	if err := tabcreation.Validate(request.GetCreation(), request.GetTabType()); err != nil {
 		return nil, wrappedConnectError(connect.CodeInvalidArgument, err)
 	}
-	if s.crdtRegistry == nil {
-		return nil, connect.NewError(connect.CodeInternal, "tab publication is not configured")
-	}
-	manager, err := s.crdtRegistry.Get(ctx, owner.String())
+	manager, err := s.workerLayoutManager(ctx, owner.String())
 	if err != nil {
-		return nil, wrappedConnectError(connect.CodeInternal, err)
+		return nil, err
 	}
 	return &workerTabPublisher{workerID: worker.ID, owner: owner, manager: manager}, nil
 }
@@ -43,13 +40,6 @@ func (s *WorkerConnectorService) authenticateTabPublisher(ctx context.Context, r
 // a fresh intent can be rejected against an incomplete canonical workspace.
 // A ready destination and existing receipts do not depend on unrelated rows.
 func (s *WorkerConnectorService) catchUpFreshTabPublication(ctx context.Context, publisher *workerTabPublisher, request *leapmuxv1.TabPublication) error {
-	_, err := s.store.WorkerTabPublications().Get(ctx, store.WorkerTabPublicationKey{UserID: publisher.owner, WorkerID: publisher.workerID, TabID: request.GetCreation().GetTabId()})
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
 	workspaceID := request.GetCreation().GetPlacement().GetWorkspaceId()
 	workspaceReady := func() bool {
 		ready := false
@@ -60,6 +50,13 @@ func (s *WorkerConnectorService) catchUpFreshTabPublication(ctx context.Context,
 	}
 	if workspaceReady() {
 		return nil
+	}
+	_, err := s.store.WorkerTabPublications().Get(ctx, store.WorkerTabPublicationKey{UserID: publisher.owner, WorkerID: publisher.workerID, TabID: request.GetCreation().GetTabId()})
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return err
 	}
 	if err := s.crdtRegistry.DrainLifecycle(ctx, publisher.owner.String()); err != nil && !workspaceReady() {
 		return err

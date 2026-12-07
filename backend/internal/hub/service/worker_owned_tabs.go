@@ -85,11 +85,21 @@ func (s *WorkerConnectorService) CheckTabRetirement(ctx context.Context, request
 	if err != nil {
 		return nil, err
 	}
+	tabs := request.GetTabs()
+	if len(tabs) > contracts.MaxArtifactBatch {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "too many tab retirement checks")
+	}
+	for _, tab := range tabs {
+		tabID := tab.GetTabId()
+		if tabID == "" || len(tabID) > tabcreation.MaxTabIDBytes {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "invalid tab ID")
+		}
+	}
 	manager, err := s.workerLayoutManager(ctx, owner.String())
 	if err != nil {
 		return nil, err
 	}
-	retired, err := manager.CheckTabRetirement(ctx, worker.ID, request.GetTabs())
+	retired, err := manager.CheckTabRetirement(ctx, worker.ID, tabs)
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}

@@ -9,6 +9,7 @@ import { Dialog } from '~/components/common/Dialog'
 import { PillGroup } from '~/components/common/PillGroup'
 import { BranchStatusInfo } from '~/components/workspace/BranchStatusInfo'
 import { LastTabCloseTarget, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
+import { formatErrorMessage } from '~/lib/errors'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import * as styles from './CloseTabTreeDialog.css'
 import { TabBusyDetails } from './TabBusyDetails'
@@ -27,7 +28,6 @@ export interface CloseTabTreeReview {
   busy: readonly BusyTab[]
   checkouts: readonly CloseCheckout[]
   hints: readonly string[]
-  isLostWorkerRecovery?: boolean
 }
 
 interface CloseTabTreeDialogProps {
@@ -60,8 +60,6 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
       : branch
   }
   const actionText = () => {
-    if (props.review.isLostWorkerRecovery)
-      return 'Remove tab from layout'
     const tabCount = props.review.tabs.length
     const deleteCount = selectedRows().length
     return `Close ${tabCount} ${tabCount === 1
@@ -83,6 +81,9 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
       if (error)
         setMessage(error)
     }
+    catch (err) {
+      setMessage(formatErrorMessage(err, 'Could not close the selected tabs.'))
+    }
     finally {
       setPending(false)
     }
@@ -102,13 +103,16 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
       })
       setPushRow(undefined)
     }
+    catch (err) {
+      setMessage(formatErrorMessage(err, 'Could not push the reviewed commit.'))
+    }
     finally {
       setPending(false)
     }
   }
 
   return (
-    <Dialog title={props.review.isLostWorkerRecovery ? 'Remove stale tab' : 'Close tabs'} busy={pending()} onClose={() => !pending() && props.onCancel()}>
+    <Dialog title="Close tabs" busy={pending()} onClose={() => !pending() && props.onCancel()}>
       <div class={styles.content}>
         <ul class={styles.tabs}>
           <For each={props.review.tabs}>
@@ -137,7 +141,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
               const reason = row.review.reviewedPushUnavailableReason
               if (reason)
                 return reason
-              // A selection without a token names no reviewed commit.
+              // A selection without a token identifies no reviewed commit.
               return row.review.reviewedPush?.selectionId === ''
                 ? 'Review the commit and Push destination again before pushing.'
                 : undefined
@@ -176,13 +180,6 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
                         directory: row.review.checkoutPath,
                         homeDir: '',
                         gitState: state,
-                      }}
-                      affectedTabs={{
-                        agents: 0,
-                        terminals: 0,
-                        files: 0,
-                        images: 0,
-                        willStop: true,
                       }}
                     />
                   )}

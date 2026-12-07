@@ -1070,7 +1070,7 @@ func sendAndWait(s *session, req sendAndWaitRequest) (agentReplyResult, replyWai
 }
 
 // newInputWhileWaiting refuses a new message to agentID while the agent waits
-// for an answer to a permission prompt. The hint names the command that lists
+// for an answer to a permission prompt. The hint gives the command that lists
 // the prompt. A session whose temporary Hub closes when the command exits adds
 // no hint, because no later command reaches that agent.
 func newInputWhileWaiting(s *session, agentID string) error {
@@ -1109,7 +1109,7 @@ func agentReplyEnded(p *cli.Printer, result agentReplyResult, outcome replyWaitO
 // agentLaunchReplyEnded is agentReplyEnded for `agent open/fork --wait`,
 // wrapping the printed result in agentLaunchReplyResult so `-q` outputs the
 // created agent ID and JSON includes the confirmed parent. A session whose
-// temporary Hub closes when the command exits names no recovery command, so
+// temporary Hub closes when the command exits gives no recovery command, so
 // the notice says why.
 func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, parentTabID string, outcome replyWaitOutcome, timeout time.Duration, receipt agentLaunchReceipt) error {
 	err := renderAgentReplyEnded(p, result, outcome, timeout, func(r agentReplyResult) any {

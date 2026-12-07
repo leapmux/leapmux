@@ -399,7 +399,7 @@ export function createTabView(opts: CreateTabViewOpts) {
     const m = opts.metadata.get(r.tabId) ?? {}
     const rawAttention = m.attentionEvent ?? undefined
     const isChildOrNative = Boolean(r.parentTabId) || Boolean(r.nativeRootAgentId)
-    const attentionEvent = rawAttention?.kind === 'completed' && isChildOrNative
+    const attentionEvent = isChildOrNative && (rawAttention?.kind === 'completed' || rawAttention?.kind === 'activity')
       ? undefined
       : rawAttention
     const base = {
@@ -411,7 +411,7 @@ export function createTabView(opts: CreateTabViewOpts) {
       parentTabId: r.parentTabId,
       nativeRootAgentId: r.nativeRootAgentId,
       title: m.title,
-      hasNotification: m.hasNotification || (r.parentTabId === '' && m.hasCompletionNotification),
+      hasNotification: attentionEvent !== undefined,
       attentionEvent,
       mru: m.mru,
       workingDir: m.workingDir,

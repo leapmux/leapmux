@@ -34,7 +34,7 @@ test.describe('Grid layout', () => {
     await expect(page.locator('[data-testid="close-grid"]')).toHaveCount(1)
   })
 
-  test('Move tabs replaces the grid with a tile and preserves the agent tab', async ({ page, authenticatedWorkspace }) => {
+  test('replaces the grid with a tile and preserves the agent tab on Move tabs', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     // The fixture pre-seeds an agent tab; capture the count and use it as the
     // baseline so we don't depend on it being exactly 1.
@@ -71,7 +71,7 @@ test.describe('Grid layout', () => {
     await expect(tiles(page)).toHaveCount(40)
   })
 
-  test('Close grid removes an empty grid at once and leaves the neighboring tab in place', async ({ page, authenticatedWorkspace }) => {
+  test('removes an empty grid at once and leaves the neighboring tab in place on Close grid', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     await expect(tiles(page)).toHaveCount(1)
     const baseline = await agentTabs(page).count()

@@ -61,6 +61,7 @@ export function WorkingTreeChip(props: WorkingTreeChipProps): JSX.Element {
           branchName={chip().name}
           checkoutPath={props.workingTree.directory}
           actions={chip().actions}
+          newTabActions={chip().actions}
           {...(props.disabledReason === undefined
             ? {}
             : { disabledReason: props.disabledReason })}

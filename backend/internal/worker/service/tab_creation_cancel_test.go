@@ -16,6 +16,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/stretchr/testify/assert"
@@ -287,4 +288,39 @@ func TestCreationCancellation_OrdersPayloadRegistrationBeforeRevocation(t *testi
 			require.ErrorIs(t, err, ErrTabPayloadNotFound)
 		})
 	}
+}
+
+func TestCreationCancellation_RejectsImageWorktreeRemoval(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	ctx := testutil.DeadlineContext(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	svc.PublishTab = func(ctx context.Context, _ *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		close(entered)
+		select {
+		case <-release:
+			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, Message: "canceled"}}}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	method, req := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_IMAGE, "pending-image", t.TempDir())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatch(dispatcher, method, req, newTestWriter())
+	}()
+	defer func() { close(release); <-done }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("image registration did not reach publication")
+	}
+	w := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		Tab:            &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE, TabId: "pending-image"},
+		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+	}, w)
+	require.Len(t, w.rejections(), 1, "pending IMAGE close with WORKTREE_ACTION_REMOVE must be rejected")
 }

@@ -326,14 +326,38 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ])
   })
 
-  it('falls back to full tildified paths when two deep directories share both leaf and parent names', () => {
+  it('disambiguates deep directories incrementally to the first differing ancestor', () => {
     const a = makeTerminal({ id: 't1', workerId: 'w1', shellStartDir: '/mnt/a/shared/notes' })
     const b = makeTerminal({ id: 't2', workerId: 'w1', shellStartDir: '/mnt/b/shared/notes' })
 
     const dirs = directoriesOf(buildTree([a, b], repoGitStore, undefined, () => makeWorkerInfo({})))
     expect(dirs.map(d => d.displayLabel)).toEqual([
-      '/mnt/a/shared/notes',
-      '/mnt/b/shared/notes',
+      '…/a/shared/notes',
+      '…/b/shared/notes',
+    ])
+  })
+
+  it('disambiguates cross-host repos, nested GitLab groups, and duplicate checkout toplevels incrementally', () => {
+    seedRepo('w1', '/work/gh-app', { originUrl: 'https://github.com/org/app.git', branch: 'main' })
+    seedRepo('w1', '/work/gl-app', { originUrl: 'https://gitlab.com/org/app.git', branch: 'main' })
+    seedRepo('w1', '/work/clone-1/svc', { originUrl: 'https://gitlab.com/team/sub-a/svc.git', branch: 'main' })
+    seedRepo('w1', '/work/clone-2/svc', { originUrl: 'https://gitlab.com/team/sub-a/svc.git', branch: 'main' })
+    seedRepo('w1', '/work/sub-b/svc', { originUrl: 'https://gitlab.com/team/sub-b/svc.git', branch: 'main' })
+
+    const tabs: Tab[] = [
+      makeAgent({ id: 'a1', workerId: 'w1', gitToplevel: '/work/gh-app' }),
+      makeAgent({ id: 'a2', workerId: 'w1', gitToplevel: '/work/gl-app' }),
+      makeAgent({ id: 'a3', workerId: 'w1', gitToplevel: '/work/clone-1/svc' }),
+      makeAgent({ id: 'a4', workerId: 'w1', gitToplevel: '/work/clone-2/svc' }),
+      makeAgent({ id: 'a5', workerId: 'w1', gitToplevel: '/work/sub-b/svc' }),
+    ]
+    const places = checkoutsOf(buildTree(tabs, repoGitStore, undefined, () => makeWorkerInfo({})))
+    expect(places.map(p => p.displayLabel)).toEqual([
+      'github.com/org/app / main',
+      'gitlab.com/org/app / main',
+      'sub-a/svc / main (…/clone-1/svc)',
+      'sub-a/svc / main (…/clone-2/svc)',
+      'sub-b/svc / main',
     ])
   })
 
@@ -432,6 +456,75 @@ describe('nestSubagentTabs', () => {
     const roots = nestSubagentTabs([a, b])
     expect(roots.map(r => r.tab.id)).toEqual(['a', 'b'])
   })
+
+  it('handles empty input, self-parent links, absent parents, multi-level nesting, and same-id terminal isolation', () => {
+    expect(nestSubagentTabs([])).toEqual([])
+
+    const selfLoop = makeAgent({ id: 'self', parentTabId: 'self' })
+    expect(nestSubagentTabs([selfLoop]).map(r => r.tab.id)).toEqual(['self'])
+
+    const orphan = makeAgent({ id: 'orphan', parentAgentId: 'missing' })
+    expect(nestSubagentTabs([orphan]).map(r => r.tab.id)).toEqual(['orphan'])
+
+    const grandparent = makeAgent({ id: 'gp', parentTabId: '' })
+    const parent = makeAgent({ id: 'p', parentAgentId: 'gp' })
+    const child = makeAgent({ id: 'c', parentAgentId: 'p' })
+    const nested = nestSubagentTabs([child, parent, grandparent])
+    expect(nested).toHaveLength(1)
+    expect(nested[0]?.tab.id).toBe('gp')
+    expect(nested[0]?.children[0]?.tab.id).toBe('p')
+    expect(nested[0]?.children[0]?.children[0]?.tab.id).toBe('c')
+
+    // A subagent must not adopt a terminal sharing its parent's ID.
+    const sameIdTerm = makeTerminal({ id: 'shared-id' })
+    const subForAgent = makeAgent({ id: 'sub-x', parentAgentId: 'shared-id' })
+    const isolated = nestSubagentTabs([sameIdTerm, subForAgent])
+    expect(isolated.map(r => r.tab.id)).toEqual(['shared-id', 'sub-x'])
+  })
+})
+
+describe('sumDiffStatsFromTabs', () => {
+  it('returns all-zero on empty input and skips non-git tabs', () => {
+    expect(sumDiffStatsFromTabs([], repoGitStore)).toEqual({ added: 0, deleted: 0, untracked: 0 })
+    const plain = makeTerminal({ id: 't-plain', workerId: 'w1', shellStartDir: '/tmp/notes' })
+    expect(sumDiffStatsFromTabs([plain], repoGitStore)).toEqual({ added: 0, deleted: 0, untracked: 0 })
+  })
+
+  it('deduplicates tabs sharing the same checkout while summing distinct checkouts and workers', () => {
+    seedRepo('w1', '/repo-a', {
+      originUrl: 'https://github.com/org/a.git',
+      branch: 'main',
+      diffAdded: 4,
+      diffDeleted: 2,
+      diffUntracked: 1,
+    })
+    seedRepo('w1', '/repo-a-wt', {
+      originUrl: 'https://github.com/org/a.git',
+      branch: 'feat',
+      isWorktree: true,
+      diffAdded: 3,
+      diffDeleted: 1,
+      diffUntracked: 0,
+    })
+    seedRepo('w2', '/repo-a', {
+      originUrl: 'https://github.com/org/a.git',
+      branch: 'main',
+      diffAdded: 5,
+      diffDeleted: 0,
+      diffUntracked: 2,
+    })
+
+    const t1 = makeAgent({ id: 'a1', workerId: 'w1', gitToplevel: '/repo-a' })
+    const t2 = makeTerminal({ id: 't2', workerId: 'w1', gitToplevel: '/repo-a' })
+    const t3 = makeAgent({ id: 'a3', workerId: 'w1', gitToplevel: '/repo-a-wt' })
+    const t4 = makeAgent({ id: 'a4', workerId: 'w2', gitToplevel: '/repo-a' })
+
+    expect(sumDiffStatsFromTabs([t1, t2, t3, t4], repoGitStore)).toEqual({
+      added: 12,
+      deleted: 3,
+      untracked: 3,
+    })
+  })
 })
 
 describe('tabBuildKey', () => {
@@ -456,6 +549,9 @@ describe('tabBuildKey', () => {
     const movedDir = { ...base, workingDir: '/other' }
     expect(tabBuildKey(base, repoGitStore)).not.toBe(tabBuildKey(movedDir, repoGitStore))
 
+    const gainedParent = { ...base, parentAgentId: 'root-1' }
+    expect(tabBuildKey(base, repoGitStore)).not.toBe(tabBuildKey(gainedParent, repoGitStore))
+
     const term = makeTerminal({
       id: 't1',
       status: TerminalStatus.READY,
@@ -466,7 +562,7 @@ describe('tabBuildKey', () => {
 })
 
 describe('workerProjectionsEqual and anyTabHasNotification', () => {
-  it('ignores updatedAt changes in workerProjectionsEqual', () => {
+  it('ignores updatedAt changes, compares worker info fields, absent records, and id sets', () => {
     const a = [
       {
         id: 'w1',
@@ -485,8 +581,19 @@ describe('workerProjectionsEqual and anyTabHasNotification', () => {
         info: makeWorkerInfo({ name: 'renamed', updatedAt: 999 }),
       },
     ]
+    const absent = [
+      { id: 'w1', info: null },
+    ]
+    const otherId = [
+      {
+        id: 'w2',
+        info: makeWorkerInfo({ updatedAt: 1 }),
+      },
+    ]
     expect(workerProjectionsEqual(a, b)).toBe(true)
     expect(workerProjectionsEqual(a, c)).toBe(false)
+    expect(workerProjectionsEqual(a, absent)).toBe(false)
+    expect(workerProjectionsEqual(a, otherId)).toBe(false)
   })
 
   it('detects any tab with hasNotification === true', () => {

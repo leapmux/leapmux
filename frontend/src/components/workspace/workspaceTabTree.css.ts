@@ -70,9 +70,9 @@ export const provenanceLabel = style([
 export const childContextPill = style({
   display: 'inline-flex',
   alignItems: 'center',
-  gap: '3px',
+  gap: 'var(--space-1)',
   maxWidth: '120px',
-  padding: '0 5px',
+  padding: '0 var(--space-1)',
   height: '18px',
   borderRadius: 'var(--radius-small)',
   border: '1px solid var(--border)',
@@ -102,7 +102,7 @@ export const childContextPillText = style([
 export const collapsedCountBadge = style({
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
-  padding: '0 4px',
+  padding: '0 var(--space-1)',
   borderRadius: 'var(--radius-small)',
   backgroundColor: 'var(--secondary)',
   flexShrink: 0,

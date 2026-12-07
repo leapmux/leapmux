@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -164,6 +165,21 @@ func OutputWithStdin(ctx context.Context, dir string, stdin io.Reader, args ...s
 // Capture returns complete captured streams, including partial bytes on failure.
 func Capture(ctx context.Context, dir string, args ...string) (stdout, stderr []byte, err error) {
 	out, diagnostic, err := runGit(ctx, dir, args...)
+	if err != nil {
+		err = wrapWithStderr(err, diagnostic)
+	}
+	return out.Bytes(), diagnostic.Bytes(), err
+}
+
+// CaptureWithEnv runs git in dir with additional pinned environment assignments
+// and returns complete captured streams plus a CommandError on failure.
+func CaptureWithEnv(ctx context.Context, dir string, extraEnv []string, args ...string) (stdout, stderr []byte, err error) {
+	cmd := NewGitCmd(ctx, append([]string{"-C", dir}, args...)...)
+	cmd.Env = envutil.PinEnv(cmd.Env, extraEnv...)
+	var out, diagnostic bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &diagnostic
+	runErr, cleanupErr := runGitCommand(cmd)
+	err = finishGitCommand(ctx, runErr, cleanupErr, diagnostic.Bytes())
 	if err != nil {
 		err = wrapWithStderr(err, diagnostic)
 	}

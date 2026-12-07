@@ -6,6 +6,7 @@ import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { PillGroup } from '~/components/common/PillGroup'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './TabParentPicker.css'
@@ -31,10 +32,6 @@ const tabTypes = {
   [TabType.ARTIFACT]: 'Artifact',
 }
 
-function tabName(tab: Tab): string {
-  return tab.title || tabTypes[tab.type]
-}
-
 function parentDetails(tabs: readonly Tab[]) {
   const tileNumbers = new Map<string, number>()
   for (const tab of tabs) {
@@ -57,7 +54,7 @@ function parentDetails(tabs: readonly Tab[]) {
     ].filter(Boolean).join(' · ')
     details.set(tab.id, detail)
     const key = JSON.stringify([
-      tabName(tab),
+      tabDisplayLabel(tab),
       detail,
     ])
     const group = groups.get(key)
@@ -77,8 +74,12 @@ function parentDetails(tabs: readonly Tab[]) {
 
 export function createTabParentDraft(options: Accessor<TabParentOptions | undefined>) {
   const initial = options()
+  const initialParentId = initial?.defaultParentId
+    && initial.tabs().some(tab => tab.id === initial.defaultParentId && canParentTab(tab))
+    ? initial.defaultParentId
+    : ''
   const [placement, setPlacement] = createSignal<Placement>(initial?.initialPlacement ?? 'top-level')
-  const [selected, setSelected] = createSignal(initial?.defaultParentId ?? '')
+  const [selected, setSelected] = createSignal(initialParentId)
   const [unavailable, setUnavailable] = createSignal(false)
   const parents = createMemo(() => options()?.tabs().filter(tab => canParentTab(tab)) ?? [])
   const parent = createMemo(() => parents().find(tab => tab.id === selected()))
@@ -130,7 +131,7 @@ export const TabParentPicker: Component<{
   const matches = createMemo(() => {
     const term = query().trim().toLocaleLowerCase()
     return props.draft.parents().filter(tab =>
-      `${tabName(tab)} ${details().get(tab.id)} ${tab.id}`.toLocaleLowerCase().includes(term),
+      `${tabDisplayLabel(tab)} ${details().get(tab.id)} ${tab.id}`.toLocaleLowerCase().includes(term),
     )
   })
 
@@ -161,7 +162,7 @@ export const TabParentPicker: Component<{
               <button
                 type="button"
                 aria-label={props.draft.parent()
-                  ? `Parent tab, ${tabName(props.draft.parent()!)}`
+                  ? `Parent tab, ${tabDisplayLabel(props.draft.parent()!)}`
                   : 'Choose parent tab'}
                 {...trigger}
                 class={styles.trigger}
@@ -173,7 +174,7 @@ export const TabParentPicker: Component<{
                 }}
               >
                 <ClippedText text={props.draft.parent()
-                  ? tabName(props.draft.parent()!)
+                  ? tabDisplayLabel(props.draft.parent()!)
                   : 'Choose a tab'}
                 />
                 <ChevronDown size={16} aria-hidden="true" />
@@ -198,7 +199,7 @@ export const TabParentPicker: Component<{
               {tab => (
                 <DropdownMenuCheckableItem
                   kind="radio"
-                  label={tabName(tab)}
+                  label={tabDisplayLabel(tab)}
                   detail={() => details().get(tab.id) ?? ''}
                   checked={props.draft.selected() === tab.id}
                   onSelect={() => {

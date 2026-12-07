@@ -27,6 +27,7 @@ func (m *Manager) runTask(ctx context.Context, run func()) error {
 	default:
 		return errors.New("the CRDT manager has not started")
 	}
+	m.touchActivity()
 	done := make(chan struct{})
 	select {
 	case <-ctx.Done():
@@ -443,19 +444,71 @@ func (m *Manager) CheckTabRetirement(ctx context.Context, workerID string, tabs 
 	if workerID == "" || m.owner.IsZero() {
 		return nil, errors.New("tab retirement requires an owner and Worker")
 	}
+	if len(tabs) == 0 {
+		return nil, nil
+	}
+	// Deduplicate input tabs while preserving caller order so one SQL query
+	// per table covers the whole batch and duplicate requests emit one proof.
+	type tabKey struct {
+		tabType leapmuxv1.TabType
+		tabID   string
+	}
+	uniqueTabs := make([]*leapmuxv1.TabIdent, 0, len(tabs))
+	seenTab := make(map[tabKey]struct{}, len(tabs))
+	uniqueIDs := make([]string, 0, len(tabs))
+	seenID := make(map[string]struct{}, len(tabs))
+	for _, tab := range tabs {
+		tabID := tab.GetTabId()
+		if tabID == "" {
+			continue
+		}
+		k := tabKey{tabType: tab.GetTabType(), tabID: tabID}
+		if _, dup := seenTab[k]; dup {
+			continue
+		}
+		seenTab[k] = struct{}{}
+		uniqueTabs = append(uniqueTabs, tab)
+		if _, dup := seenID[tabID]; !dup {
+			seenID[tabID] = struct{}{}
+			uniqueIDs = append(uniqueIDs, tabID)
+		}
+	}
+	if len(uniqueIDs) == 0 {
+		return nil, nil
+	}
 	var retired []*leapmuxv1.TabIdent
 	var operationErr error
 	if err := m.runTask(ctx, func() {
-		for _, tab := range tabs {
-			receipt, err := m.journal.LookupTabPublicationByTabID(ctx, m.owner.String(), tab.GetTabId())
-			if errors.Is(err, ErrNotFound) {
+		receipts, err := m.journal.LookupTabPublicationsByTabIDs(ctx, m.owner.String(), uniqueIDs)
+		if err != nil {
+			operationErr = err
+			return
+		}
+		matchedIDs := make([]string, 0, len(uniqueTabs))
+		matchedSeen := make(map[string]struct{}, len(uniqueTabs))
+		matchedTabs := make([]*leapmuxv1.TabIdent, 0, len(uniqueTabs))
+		for _, tab := range uniqueTabs {
+			receipt := receipts[tab.GetTabId()]
+			if receipt == nil || receipt.WorkerID != workerID || receipt.TabID != tab.GetTabId() || !proto.Equal(tab, receipt.Response.GetPublished().GetTab()) {
 				continue
 			}
-			if err != nil {
-				operationErr = err
-				return
+			matchedTabs = append(matchedTabs, tab)
+			if _, dup := matchedSeen[tab.GetTabId()]; !dup {
+				matchedSeen[tab.GetTabId()] = struct{}{}
+				matchedIDs = append(matchedIDs, tab.GetTabId())
 			}
-			confirmed, err := m.confirmTabRetirement(ctx, workerID, tab, receipt)
+		}
+		if len(matchedIDs) == 0 {
+			return
+		}
+		ownedByID, err := m.journal.LookupOwnedTabIdentities(ctx, m.owner.String(), matchedIDs)
+		if err != nil {
+			operationErr = err
+			return
+		}
+		for _, tab := range matchedTabs {
+			indexedRow, indexed := ownedByID[tab.GetTabId()]
+			confirmed, err := m.confirmTabRetirementWithOwned(tab, indexedRow, indexed)
 			if err != nil {
 				operationErr = err
 				return
@@ -477,15 +530,19 @@ func (m *Manager) confirmTabRetirement(ctx context.Context, workerID string, tab
 	if receipt == nil || receipt.WorkerID != workerID || receipt.TabID != tab.GetTabId() || !proto.Equal(tab, receipt.Response.GetPublished().GetTab()) {
 		return false, nil
 	}
-	current := m.state.GetTabs()[tab.GetTabId()]
 	indexedTab, indexedWorker, err := m.journal.LookupOwnedTabIdentity(ctx, m.owner.String(), tab.GetTabId())
 	indexed := err == nil
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return false, err
 	}
+	return m.confirmTabRetirementWithOwned(tab, OwnedTabIdentity{Tab: indexedTab, WorkerID: indexedWorker}, indexed)
+}
+
+func (m *Manager) confirmTabRetirementWithOwned(tab *leapmuxv1.TabIdent, indexedRow OwnedTabIdentity, indexed bool) (bool, error) {
+	current := m.state.GetTabs()[tab.GetTabId()]
 	if current != nil && HLCIsZero(current.GetTombstoneAt()) {
-		if !indexed || current.GetWorkerId().GetValue() != indexedWorker ||
-			current.GetTabId() != indexedTab.TabID || current.GetTabType() != indexedTab.TabType {
+		if !indexed || current.GetWorkerId().GetValue() != indexedRow.WorkerID ||
+			current.GetTabId() != indexedRow.Tab.TabID || current.GetTabType() != indexedRow.Tab.TabType {
 			return false, errors.New("the hosted tab index disagrees with canonical state")
 		}
 		return false, nil

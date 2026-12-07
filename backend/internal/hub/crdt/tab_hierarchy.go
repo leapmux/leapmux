@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -29,23 +30,36 @@ type TabSubmitAuthorization struct {
 	WorkerRetired func(context.Context, string) (bool, error)
 }
 
-func ordinaryLiveTab(tab *leapmuxv1.TabRecord) bool {
+// OrdinaryLiveTab reports whether tab is a live ordinary tab (not tombstoned,
+// carrying an ordinary parent_tab_id register, and not a native subagent view).
+func OrdinaryLiveTab(tab *leapmuxv1.TabRecord) bool {
 	return tab != nil && HLCIsZero(tab.GetTombstoneAt()) && tab.GetParentTabId() != nil && tab.GetNativeRootAgentId() == nil
 }
 
-// canParentTab reports whether tab is an ordinary live tab that may own child
-// tabs. Viewers (file, image, artifact) can be explicit children of an agent or
-// terminal, never parents themselves.
-func canParentTab(tab *leapmuxv1.TabRecord) bool {
-	if !ordinaryLiveTab(tab) {
-		return false
-	}
-	switch tab.GetTabType() {
+func ordinaryLiveTab(tab *leapmuxv1.TabRecord) bool {
+	return OrdinaryLiveTab(tab)
+}
+
+// CanParentTabType reports whether tabType may own child tabs. Viewers (file,
+// image, artifact) can be explicit children of an agent or terminal, never
+// parents themselves.
+func CanParentTabType(tabType leapmuxv1.TabType) bool {
+	switch tabType {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		return true
 	default:
 		return false
 	}
+}
+
+// CanParentTab reports whether tab is an ordinary live tab that may own child
+// tabs.
+func CanParentTab(tab *leapmuxv1.TabRecord) bool {
+	return OrdinaryLiveTab(tab) && CanParentTabType(tab.GetTabType())
+}
+
+func canParentTab(tab *leapmuxv1.TabRecord) bool {
+	return CanParentTab(tab)
 }
 
 func nativeLiveTab(tab *leapmuxv1.TabRecord) bool {
@@ -145,7 +159,23 @@ func memoizedReceiptLookup(lookup func(context.Context, string) (*PublicationRec
 	}
 }
 
-func validateTabHierarchy(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, physicalTabs map[string]bool, admission tabAdmission, principal string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, error) {
+func validateTabHierarchy(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, preRoots, postRoots rootSet, batch *leapmuxv1.OpBatch, physicalTabs map[string]bool, admission tabAdmission, principal string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, error) {
+	retiredCache := make(map[string]bool)
+	checkWorkerRetired := func(workerID string) (bool, error) {
+		if retired, ok := retiredCache[workerID]; ok {
+			return retired, nil
+		}
+		if admission.submitter == nil || admission.submitter.WorkerRetired == nil {
+			return false, nil
+		}
+		retired, err := admission.submitter.WorkerRetired(ctx, workerID)
+		if err != nil {
+			return false, err
+		}
+		retiredCache[workerID] = retired
+		return retired, nil
+	}
+	var retiredChildClearOpID string
 	for _, op := range batch.GetOps() {
 		set := op.GetSetTabRegister()
 		if _, ok := set.GetField().(*leapmuxv1.SetTabRegisterOp_ParentTabId); !ok {
@@ -160,9 +190,28 @@ func validateTabHierarchy(ctx context.Context, pre, post *leapmuxv1.UserCrdtStat
 			// The connector's captured origin supplies parent reach at publication.
 			continue
 		}
-		childAllowed, err := auth.CanUseWorker(ctx, child.GetWorkerId().GetValue(), principal)
-		if err != nil || !childAllowed {
+		childWorkerID := child.GetWorkerId().GetValue()
+		childAllowed, err := auth.CanUseWorker(ctx, childWorkerID, principal)
+		if err != nil {
 			return tabParentInvalid, op.GetOpId(), err
+		}
+		if !childAllowed {
+			// Lost-Worker stale-tab recovery may detach surviving direct children
+			// whose own Worker is also retired; validateTabClose confirms the
+			// batch is a pure lost-Worker recovery before permitting this clear.
+			if set.GetParentTabId() == "" && admission.submitter != nil && admission.submitter.WorkerRetired != nil {
+				retired, retiredErr := checkWorkerRetired(childWorkerID)
+				if retiredErr != nil {
+					return 0, "", retiredErr
+				}
+				if retired {
+					if retiredChildClearOpID == "" {
+						retiredChildClearOpID = op.GetOpId()
+					}
+					continue
+				}
+			}
+			return tabParentInvalid, op.GetOpId(), nil
 		}
 		if parentID := set.GetParentTabId(); parentID != "" {
 			parent := post.GetTabs()[parentID]
@@ -175,11 +224,14 @@ func validateTabHierarchy(ctx context.Context, pre, post *leapmuxv1.UserCrdtStat
 			}
 		}
 	}
-	reason, opID, err := validateTabClose(ctx, pre, post, batch, physicalTabs, admission.submitter, principal, auth)
+	reason, opID, lostWorkerRecovery, err := validateTabClose(ctx, pre, post, preRoots, batch, physicalTabs, admission.submitter, checkWorkerRetired, principal, auth)
 	if reason != 0 || err != nil {
 		return reason, opID, err
 	}
-	if topologyCanChange(batch) && !validTabForest(post) {
+	if retiredChildClearOpID != "" && !lostWorkerRecovery {
+		return tabParentInvalid, retiredChildClearOpID, nil
+	}
+	if topologyCanChange(batch) && !validTabForest(post, postRoots) {
 		return tabParentInvalid, "", nil
 	}
 	return 0, "", nil
@@ -201,8 +253,7 @@ func topologyCanChange(batch *leapmuxv1.OpBatch) bool {
 	return false
 }
 
-func validTabForest(state *leapmuxv1.UserCrdtState) bool {
-	roots := registeredRoots(state)
+func validTabForest(state *leapmuxv1.UserCrdtState, roots rootSet) bool {
 	workspaces := make(map[string]string)
 	workspace := func(tab *leapmuxv1.TabRecord) string {
 		tile := tab.GetTileId().GetValue()
@@ -266,7 +317,7 @@ func closeTargetMatches(pre *leapmuxv1.UserCrdtState, roots rootSet, tab *leapmu
 		target.GetWorkspaceId() == tabWorkspace(pre, roots, tab)
 }
 
-func validateTabClose(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, batch *leapmuxv1.OpBatch, physicalTabs map[string]bool, submitter *TabSubmitAuthorization, principal string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, error) {
+func validateTabClose(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, roots rootSet, batch *leapmuxv1.OpBatch, physicalTabs map[string]bool, submitter *TabSubmitAuthorization, checkWorkerRetired func(string) (bool, error), principal string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, bool, error) {
 	closed := make(map[string]string)
 	for _, op := range batch.GetOps() {
 		if tombstone := op.GetTombstoneTab(); tombstone != nil {
@@ -274,40 +325,39 @@ func validateTabClose(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, b
 			current := pre.GetTabs()[tabID]
 			if ordinaryLiveTab(current) || nativeLiveTab(current) {
 				if _, duplicate := closed[tabID]; duplicate || HLCIsZero(post.GetTabs()[tabID].GetTombstoneAt()) {
-					return tabSubtreeChanged, op.GetOpId(), nil
+					return tabSubtreeChanged, op.GetOpId(), false, nil
 				}
 				closed[tabID] = op.GetOpId()
 			}
 		}
 	}
 	if len(closed) == 0 && len(batch.GetTabClosePlans()) == 0 && len(batch.GetStructuralTabClosePlans()) == 0 {
-		return 0, "", nil
+		return 0, "", false, nil
 	}
-	roots := registeredRoots(pre)
 	children := ordinaryChildren(pre)
 	reviewed := make(map[string]struct{})
 	for _, plan := range batch.GetTabClosePlans() {
 		root := pre.GetTabs()[plan.GetRoot().GetTab().GetTabId()]
 		if !closeTargetMatches(pre, roots, root, plan.GetRoot()) {
-			return tabSubtreeChanged, "", nil
+			return tabSubtreeChanged, "", false, nil
 		}
 		subtree := tabSubtree(children, root)
 		if len(subtree) != len(plan.GetDescendants())+1 {
-			return tabSubtreeChanged, "", nil
+			return tabSubtreeChanged, "", false, nil
 		}
 		targets := make(map[string]*leapmuxv1.TabCloseTarget, len(subtree))
 		targets[root.GetTabId()] = plan.GetRoot()
 		for _, target := range plan.GetDescendants() {
 			targetID := target.GetTab().GetTabId()
 			if _, duplicate := targets[targetID]; duplicate {
-				return tabSubtreeChanged, "", nil
+				return tabSubtreeChanged, "", false, nil
 			}
 			targets[targetID] = target
 		}
 		for _, tab := range subtree {
 			tabID := tab.GetTabId()
 			if _, overlap := reviewed[tabID]; overlap || closed[tabID] == "" || !closeTargetMatches(pre, roots, tab, targets[tabID]) {
-				return tabSubtreeChanged, "", nil
+				return tabSubtreeChanged, "", false, nil
 			}
 			reviewed[tabID] = struct{}{}
 		}
@@ -316,35 +366,36 @@ func validateTabClose(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, b
 	for _, op := range batch.GetOps() {
 		tabID := OpTarget(op).TabID
 		if closed[tabID] != "" && (op.GetSetTabRegister() != nil || op.GetReviveTab() != nil) {
-			return tabSubtreeChanged, op.GetOpId(), nil
+			return tabSubtreeChanged, op.GetOpId(), false, nil
 		}
 	}
 
 	if !validatePhysicalClose(pre, physicalTabs, closed, reviewed, children) {
-		return tabSubtreeChanged, "", nil
+		return tabSubtreeChanged, "", false, nil
 	}
 	lostWorkerCloses := 0
-	for tabID, opID := range closed {
+	for _, tabID := range slices.Sorted(maps.Keys(closed)) {
+		opID := closed[tabID]
 		tab := pre.GetTabs()[tabID]
 		workerID := tab.GetWorkerId().GetValue()
 		if submitter != nil {
 			if !submitter.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ) || !submitter.Scopes.Allows(authscope.TabCloseScope(tab.GetTabType())) {
-				return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, opID, nil
+				return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, opID, false, nil
 			}
 			allowed, err := auth.CanUseWorker(ctx, workerID, principal)
 			if err != nil {
-				return 0, "", err
+				return 0, "", false, err
 			}
 			if !allowed {
 				if submitter.WorkerRetired == nil {
-					return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, opID, nil
+					return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, opID, false, nil
 				}
-				retired, err := submitter.WorkerRetired(ctx, workerID)
+				retired, err := checkWorkerRetired(workerID)
 				if err != nil {
-					return 0, "", err
+					return 0, "", false, err
 				}
 				if !retired {
-					return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, opID, nil
+					return leapmuxv1.BatchRejectionReason_BATCH_REJECTION_INVALID_WORKER_REF, opID, false, nil
 				}
 				// The owner can remove a stale tab and detach its children.
 				// The exception cannot authorize any live Worker teardown.
@@ -354,17 +405,17 @@ func validateTabClose(ctx context.Context, pre, post *leapmuxv1.UserCrdtState, b
 		}
 		if ordinaryLiveTab(tab) && len(children[tabID]) != 0 {
 			if _, ok := reviewed[tabID]; !ok {
-				return tabSubtreeChanged, opID, nil
+				return tabSubtreeChanged, opID, false, nil
 			}
 		}
 	}
 	if lostWorkerCloses != 0 && (lostWorkerCloses != len(closed) || len(reviewed) != 0 || len(batch.GetStructuralTabClosePlans()) != 0) {
-		return tabSubtreeChanged, "", nil
+		return tabSubtreeChanged, "", false, nil
 	}
 	if lostWorkerCloses != 0 && !validateLostWorkerEdgeClears(batch, closed, children) {
-		return tabSubtreeChanged, "", nil
+		return tabSubtreeChanged, "", false, nil
 	}
-	return 0, "", nil
+	return 0, "", lostWorkerCloses != 0, nil
 }
 
 // A lost-Worker recovery can only clear the current direct surviving edges

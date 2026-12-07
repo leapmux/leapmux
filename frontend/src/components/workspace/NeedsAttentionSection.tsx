@@ -1,9 +1,10 @@
 import type { Component } from 'solid-js'
 import type { AttentionItem, AttentionTier } from './attentionQueue'
 import Check from 'lucide-solid/icons/check'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, Show } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
 import { Tooltip } from '~/components/common/Tooltip'
+import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import * as css from './needsAttentionSection.css'
 
@@ -45,37 +46,43 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
       return props.items
     return props.items.slice(0, NEEDS_ATTENTION_SOFT_CAP)
   })
+  const { keys: visibleKeys, byKey: visibleByKey } = createKeyedRows<AttentionItem>(
+    visibleItems,
+    item => item.key,
+  )
 
   const hiddenCount = () => Math.max(0, props.items.length - visibleItems().length)
 
   return (
     <div class={css.list} data-testid="needs-attention-list">
-      <For each={visibleItems()}>
+      <KeyedFor each={visibleKeys()} lookup={key => visibleByKey().get(key)}>
         {item => (
-          <Tooltip text={rowAriaLabel(item)}>
+          <Tooltip text={rowAriaLabel(item())}>
             <div
               role="button"
               tabIndex={0}
               class={css.row}
-              aria-label={rowAriaLabel(item)}
+              aria-label={rowAriaLabel(item())}
               data-testid="needs-attention-row"
-              data-tier={item.tier}
-              data-tab-id={item.tab.id}
-              data-workspace-id={item.workspaceId}
-              onClick={() => props.onSelect(item)}
+              data-tier={item().tier}
+              data-tab-id={item().tab.id}
+              data-workspace-id={item().workspaceId}
+              onClick={() => props.onSelect(item())}
               onKeyDown={(e) => {
+                if (e.target !== e.currentTarget)
+                  return
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault()
-                  props.onSelect(item)
+                  props.onSelect(item())
                 }
               }}
             >
-              <span class={`${css.dot} ${tierDotClass(item.tier)}`} aria-hidden="true" />
-              <span class={css.title}>{tabDisplayLabel(item.tab)}</span>
+              <span class={`${css.dot} ${tierDotClass(item().tier)}`} aria-hidden="true" />
+              <span class={css.title}>{tabDisplayLabel(item().tab)}</span>
               <span class={css.subtitle} data-testid="needs-attention-subtitle">
-                {item.subtitle}
+                {item().subtitle}
               </span>
-              <Show when={item.dismissable}>
+              <Show when={item().dismissable}>
                 <div class={css.dismissAction}>
                   <IconButton
                     icon={Check}
@@ -85,7 +92,7 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
                     data-testid="needs-attention-dismiss"
                     onClick={(e) => {
                       e.stopPropagation()
-                      props.onDismiss(item)
+                      props.onDismiss(item())
                     }}
                   />
                 </div>
@@ -93,7 +100,7 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
             </div>
           </Tooltip>
         )}
-      </For>
+      </KeyedFor>
 
       <Show when={props.items.length > NEEDS_ATTENTION_SOFT_CAP}>
         <button

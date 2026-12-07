@@ -8,6 +8,7 @@ import { workerAgent } from '~/api/workerRpc'
 import { PillGroup } from '~/components/common/PillGroup'
 import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
+import { shallowEqual } from '~/lib/shallowEqual'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
@@ -28,7 +29,7 @@ export const ForkAgentDialog: Component<{
     status: props.source.agentStatus,
     resumeHandle: props.source.resumeHandle,
     publishedActivity: props.sourceActivity,
-  }))
+  }), undefined, { equals: shallowEqual })
   type SourceProbe = ReturnType<typeof sourceProbe>
   const [snapshot, setSnapshot] = createSignal<{ probe: SourceProbe, info: AgentInfo | null }>()
   const info = () => {

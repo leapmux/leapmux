@@ -996,6 +996,8 @@ CREATE TABLE tab_creations (
     -- WorktreeAction ordinal. NULL means no cancellation.
     -- TestTabCreationEnumColumnsMatchProto pins the range.
     cancel_action INTEGER CHECK (cancel_action IS NULL OR typeof(cancel_action) = 'integer') CHECK (cancel_action BETWEEN 1 AND 2),
+    -- TabPublicationCancellationMode ordinal. NULL means no cancellation.
+    -- TestTabCreationEnumColumnsMatchProto pins the range.
     cancel_mode INTEGER CHECK (cancel_mode IS NULL OR typeof(cancel_mode) = 'integer') CHECK (cancel_mode BETWEEN 1 AND 3),
     -- A local cancellation intent can exist before the Hub confirms the fence.
     cancel_admitted BOOLEAN NOT NULL DEFAULT FALSE CHECK (cancel_admitted IN (0, 1)),
@@ -1013,6 +1015,7 @@ CREATE TABLE tab_creations (
 );
 CREATE INDEX idx_tab_creations_pending ON tab_creations(worker_id, state);
 CREATE INDEX idx_tab_creations_resource ON tab_creations(tab_id, tab_type);
+CREATE INDEX idx_tab_creations_teardown_pending ON tab_creations(worker_id, user_id, created_at, tab_id) WHERE teardown_pending = 1;
 
 -- One journal per Worker database. The append transaction maintains the counters.
 CREATE TABLE semantic_event_journal (

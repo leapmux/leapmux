@@ -621,15 +621,15 @@ func (d *closeDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req 
 	}
 	var reply proto.Message
 	switch req.GetMethod() {
-	case leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure:
-		reply = d.inspect
 	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
 		var input leapmuxv1.InspectTabsCloseRequest
 		if err := proto.Unmarshal(req.GetPayload(), &input); err != nil {
 			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
 			return
 		}
-		reply = singleCheckoutInspectionFixture(d.inspect, input.GetTabs())
+		reply = singleCheckoutInspectionFixture(d.inspect, input.GetTabs(), input.GetPrepareCheckoutActions())
+	case leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure:
+		reply = &leapmuxv1.RemoveGitWorktreeResponse{ReviewedOutcome: leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED}
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		var input leapmuxv1.ListAgentsRequest
 		if err := proto.Unmarshal(req.GetPayload(), &input); err != nil {
@@ -714,7 +714,7 @@ func TestRunTabClose_BlockedDiscardRefusesBeforeTheTombstone(t *testing.T) {
 
 	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure,
 		"the refusal must land BEFORE the CRDT tombstone, or the tab is destroyed and the refusal has nowhere to go")
-	assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure}, disp.called(),
+	assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure}, disp.called(),
 		"the command must stop after the inspect: no CloseTab, no worktree teardown")
 }
 
@@ -790,7 +790,6 @@ func TestRunTabClose_HubClientRunsTheCloseOverOneChannel(t *testing.T) {
 	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
 	assert.Equal(t, []string{
 		leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure,
-		leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure,
 		leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
 		leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 	}, disp.called())
@@ -950,39 +949,6 @@ func TestDispatchWorkerClose_ReportsNoSubagentsForOtherTabs(t *testing.T) {
 			assert.Empty(t, closeResp.GetDescendantAgentIds())
 		})
 	}
-}
-
-// The last-tab inspect identifies its tab by the full identity, type and id. The
-// worker reads an absent tab as an empty id and an unspecified type, and
-// answers that no prompt is needed, so an inspect without the identity would
-// skip the worktree prompt for every close.
-func TestInspectLastTabCloseBest_SendsTheTabIdentity(t *testing.T) {
-	var calls []recordedWorkerCall
-	resp, err := inspectLastTabCloseBest(
-		replyingWorkerCaller(&calls, &leapmuxv1.InspectLastTabCloseResponse{WorkingDir: "/src/wt"}),
-		leapmuxv1.TabType_TAB_TYPE_TERMINAL, "term-1",
-	)
-	require.NoError(t, err)
-	assert.Equal(t, "/src/wt", resp.GetWorkingDir(), "the worker's answer rides back out")
-
-	require.Len(t, calls, 1)
-	assert.Equal(t, leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure, calls[0].method)
-	req, ok := calls[0].in.(*leapmuxv1.InspectLastTabCloseRequest)
-	require.True(t, ok, "unexpected request type %T", calls[0].in)
-	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, req.GetTab().GetTabType())
-	assert.Equal(t, "term-1", req.GetTab().GetTabId())
-}
-
-// A failed inspect returns no response, so the caller cannot read a
-// half-filled answer as the worker's verdict.
-func TestInspectLastTabCloseBest_ReturnsNoResponseWhenTheCallFails(t *testing.T) {
-	boom := errors.New("worker unreachable")
-	resp, err := inspectLastTabCloseBest(func(_ string, _, out proto.Message) error {
-		proto.Merge(out, &leapmuxv1.InspectLastTabCloseResponse{WorkingDir: "/half"})
-		return boom
-	}, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1")
-	require.ErrorIs(t, err, boom)
-	assert.Nil(t, resp)
 }
 
 // A failed agent close reports no subagents. The command tombstones whatever
@@ -1329,7 +1295,7 @@ func TestRunTabClose_NestedDiscardRefusesBeforeTombstone(t *testing.T) {
 			_ = runControl(t, args...)
 			if discard {
 				assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
-				assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure}, disp.called())
+				assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure}, disp.called())
 			} else {
 				assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
 			}
@@ -1541,7 +1507,17 @@ func TestTabListAttentionRejectsStateConflict(t *testing.T) {
 
 func TestTabAttentionReasonAndTierOrdering(t *testing.T) {
 	assert.Equal(t, "request", tabAttentionReason(tabDetail{State: "working"}, []string{"req-1"}))
-	assert.Equal(t, "request", tabAttentionReason(tabDetail{State: "waiting_for_user"}, nil))
+	assert.Equal(t, "request", tabAttentionReason(tabDetail{
+		State: "waiting_for_user",
+		Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER},
+	}, nil))
+	assert.Equal(t, "request", tabAttentionReason(tabDetail{
+		State: "idle",
+		Agent: &leapmuxv1.AgentInfo{
+			ActivityState:          leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE,
+			PendingControlRequests: 1,
+		},
+	}, nil), "child or post-turn pending control requests must surface even when activity_state is IDLE")
 	assert.Equal(t, "error", tabAttentionReason(tabDetail{
 		State: "idle",
 		Agent: &leapmuxv1.AgentInfo{Status: leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED},
@@ -1550,9 +1526,18 @@ func TestTabAttentionReasonAndTierOrdering(t *testing.T) {
 		State:    "startup_failed",
 		Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED},
 	}, nil))
-	assert.Equal(t, "exited", tabAttentionReason(tabDetail{State: "exited"}, nil))
-	assert.Equal(t, "", tabAttentionReason(tabDetail{State: "idle"}, nil))
-	assert.Equal(t, "", tabAttentionReason(tabDetail{State: "working"}, nil))
+	assert.Equal(t, "exited", tabAttentionReason(tabDetail{
+		State:    "exited",
+		Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
+	}, nil))
+	assert.Equal(t, "", tabAttentionReason(tabDetail{
+		State: "idle",
+		Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+	}, nil))
+	assert.Equal(t, "", tabAttentionReason(tabDetail{
+		State: "working",
+		Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING},
+	}, nil))
 	assert.Less(t, attentionTier("request"), attentionTier("error"))
 	assert.Less(t, attentionTier("error"), attentionTier("exited"))
 }

@@ -33,7 +33,7 @@ type ProtoTerminal = Awaited<ReturnType<typeof workerTerminal.listTerminals>>['t
  *
  * The two fields travel together through the whole branch flow — the sidebar
  * row that opens a dialog, the dialog's payload, `onBranchChanged`,
- * `handleBranchChanged`, `stampBranchOnRepo` and `isSameRepo`. As two
+ * `handleBranchChanged`, and `stampBranchOnRepo`. As two
  * adjacent same-typed strings they were transposable at every hop, and a
  * transposition compiles and then matches nothing, so the branch stamp
  * silently reaches zero tabs. One parameter makes that mistake
@@ -46,35 +46,6 @@ export interface RepoRef {
    * for a linked worktree it is the worktree root. Matches `Tab.gitToplevel`.
    */
   gitToplevel: string
-}
-
-/**
- * Repository-identity equality for matching a {@link RepoRef} against a
- * Tab-shaped value. Used by:
- *  - AppShell's branch-changed routing to decide whether to refresh the
- *    focused repo's git state in {@link createRepoGitStore}.
- *  - Branch stamp paths that target one repo key in the keyed store.
- *
- * An empty `workerId` or `repoToplevel` never matches. Without those guards the
- * `?? ''` coercions below turn each into a WILDCARD over every tab whose git
- * identity hasn't been resolved yet: a branch change in one un-stamped repo
- * would re-label tabs in a sibling un-stamped repo on the same worker, and an
- * unresolved worker would match every such tab regardless of worker. Callers
- * must resolve both first. (The stamp now spans every workspace, not just the
- * active one, so the blast radius of that leak is the whole account.)
- *
- * BOTH halves are guarded HERE. The worker half used to live at one call site
- * only, which left the predicate itself answering `true` for `('' === '')` and
- * made every future caller responsible for remembering. A guard that only one
- * caller applies is a guard the next caller does not have.
- */
-export function isSameRepo(
-  tabLike: { workerId?: string | undefined, gitToplevel?: string | undefined } | null | undefined,
-  repo: RepoRef,
-): boolean {
-  if (!tabLike || !repo.workerId || !repo.gitToplevel)
-    return false
-  return (tabLike.workerId ?? '') === repo.workerId && (tabLike.gitToplevel ?? '') === repo.gitToplevel
 }
 
 /**

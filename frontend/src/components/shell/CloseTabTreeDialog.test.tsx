@@ -9,6 +9,7 @@ import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCommitComparisonBasis, GitCommitComparisonFailure, LastTabCloseTarget, TabCloseCheckoutDisposition, TabCloseCheckoutReviewSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { deferred } from '~/test-support/async'
 import { CloseTabTreeDialog } from './CloseTabTreeDialog'
+import { RemoveStaleTabDialog } from './RemoveStaleTabDialog'
 
 function checkout(path: string, token: string): CloseCheckout {
   return {
@@ -294,5 +295,66 @@ describe('CloseTabTreeDialog', () => {
     expect(within(changed()).getByRole('radio', { name: 'Keep worktree' })).toHaveAttribute('aria-checked', 'true')
     expect(within(keep()).getByRole('radio', { name: 'Delete worktree' })).toHaveAttribute('aria-checked', 'true')
     expect(within(dialog).getByRole('button', { name: 'Close 1 tab and delete 1 worktree' })).toBeEnabled()
+  })
+})
+
+describe('RemoveStaleTabDialog', () => {
+  it('renders the stale tab recovery prompt and surfaces errors from removal', async () => {
+    const tab = {
+      type: TabType.AGENT as const,
+      id: 'agent-stale',
+      title: 'Stale Agent',
+      workspaceId: 'ws',
+    }
+    const onRemove = vi.fn<() => Promise<string | undefined>>().mockResolvedValueOnce('The tab changed.')
+    const onCancel = vi.fn()
+    render(() => (
+      <RemoveStaleTabDialog
+        tabs={[tab]}
+        hints={['The tab’s Worker is unavailable. Remove this tab from the workspace layout.']}
+        onCancel={onCancel}
+        onRemove={onRemove}
+      />
+    ))
+    const dialog = screen.getByRole('dialog', { name: 'Remove stale tab' })
+    expect(within(dialog).getByText('Stale Agent')).toBeVisible()
+    expect(within(dialog).getByText(/Worker is unavailable/)).toBeVisible()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove tab from layout' }))
+    await waitFor(() => expect(within(dialog).getByText('The tab changed.')).toBeVisible())
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(onCancel).toHaveBeenCalledOnce()
+  })
+
+  it('prevents duplicate submits while pending, formats thrown errors, and resolves live labels via lookupTab', async () => {
+    const tab = {
+      type: TabType.AGENT as const,
+      id: 'agent-stale',
+      title: 'Old Title',
+      workspaceId: 'ws',
+    }
+    const pending = deferred<string | undefined>()
+    const onRemove = vi.fn<() => Promise<string | undefined>>(() => pending.promise)
+    const onCancel = vi.fn()
+    render(() => (
+      <RemoveStaleTabDialog
+        tabs={[tab]}
+        hints={[]}
+        lookupTab={() => ({ ...tab, title: 'Live Title' })}
+        onCancel={onCancel}
+        onRemove={onRemove}
+      />
+    ))
+    const dialog = screen.getByRole('dialog', { name: 'Remove stale tab' })
+    expect(within(dialog).getByText('Live Title')).toBeVisible()
+    const removeButton = within(dialog).getByRole('button', { name: 'Remove tab from layout' })
+    fireEvent.click(removeButton)
+    expect(removeButton).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    fireEvent.click(removeButton)
+    expect(onRemove).toHaveBeenCalledOnce()
+
+    pending.reject(new Error('network reset'))
+    await waitFor(() => expect(within(dialog).getByText('network reset')).toBeVisible())
+    expect(removeButton).toBeEnabled()
   })
 })

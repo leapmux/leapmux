@@ -7,11 +7,12 @@ import {
   checkoutPlaceKey,
   compactDirectoryLabel,
   directoryPlaceKey,
+  directorySegmentCount,
+  disambiguateTrailingSegments,
   formatGitOriginUrl,
   isLocalRepoKey,
   repoKeyAndLabel,
   repoKeyForLocal,
-  repoKeyTooltip,
   repoOriginUrlFromKey,
   shortRepoLabel,
   tabBranchKey,
@@ -56,7 +57,7 @@ describe('branchKey', () => {
   })
 })
 
-describe('repoKeyForLocal / isLocalRepoKey / repoKeyTooltip', () => {
+describe('repoKeyForLocal / isLocalRepoKey', () => {
   it('returns a local key that is recognised as local', () => {
     const key = repoKeyForLocal('/home/me/projects/alpha')
     expect(isLocalRepoKey(key)).toBe(true)
@@ -65,15 +66,6 @@ describe('repoKeyForLocal / isLocalRepoKey / repoKeyTooltip', () => {
   it('returns false for raw origin URLs', () => {
     expect(isLocalRepoKey('https://github.com/o/r.git')).toBe(false)
     expect(isLocalRepoKey('git@github.com:o/r.git')).toBe(false)
-  })
-
-  it('round-trips the toplevel path through the tooltip', () => {
-    const toplevel = '/home/me/projects/alpha'
-    expect(repoKeyTooltip(repoKeyForLocal(toplevel))).toBe(toplevel)
-  })
-
-  it('returns the origin URL unchanged for non-local keys', () => {
-    expect(repoKeyTooltip('https://github.com/o/r.git')).toBe('https://github.com/o/r.git')
   })
 
   it('cannot collide with any real origin URL (control byte prefix)', () => {
@@ -109,10 +101,97 @@ describe('checkoutPlaceKey / directoryPlaceKey / shortRepoLabel', () => {
     expect(checkoutPlaceKey('w1', '/repo')).not.toBe(directoryPlaceKey('w1', '/repo'))
   })
 
-  it('shortens unique repo labels and disambiguates colliding short names', () => {
-    expect(shortRepoLabel('github.com/org/repo-a', new Set())).toBe('repo-a')
-    expect(shortRepoLabel('github.com/org-a/repo', new Set(['repo']))).toBe('org-a/repo')
-    expect(shortRepoLabel('local-repo', new Set(['local-repo']))).toBe('local-repo')
+  it('shortens repo labels to the requested trailing segment count', () => {
+    expect(shortRepoLabel('github.com/org/repo-a')).toBe('repo-a')
+    expect(shortRepoLabel('github.com/org-a/repo', 2)).toBe('org-a/repo')
+    expect(shortRepoLabel('github.com/org-a/repo', 3)).toBe('github.com/org-a/repo')
+    expect(shortRepoLabel('local-repo', 2)).toBe('local-repo')
+  })
+})
+
+describe('disambiguateTrailingSegments', () => {
+  it('escalates cross-host repos and nested groups to their minimal distinguishing suffix', () => {
+    const items = [
+      { id: 'gh', label: 'github.com/org/repo' },
+      { id: 'gl', label: 'gitlab.com/org/repo' },
+      { id: 'sub-a', label: 'gitlab.com/team/sub-a/svc' },
+      { id: 'sub-b', label: 'gitlab.com/team/sub-b/svc' },
+      { id: 'unique', label: 'github.com/org/unique' },
+    ]
+    const labels = disambiguateTrailingSegments(items, {
+      identity: item => item.id,
+      format: (item, n) => shortRepoLabel(item.label, n),
+      maxSegments: item => item.label.split('/').filter(Boolean).length,
+    })
+    expect(items.map(item => labels.get(item))).toEqual([
+      'github.com/org/repo',
+      'gitlab.com/org/repo',
+      'sub-a/svc',
+      'sub-b/svc',
+      'unique',
+    ])
+  })
+
+  it('does not escalate items sharing the same identity', () => {
+    const a = { id: 'same-repo', label: 'github.com/org/app' }
+    const b = { id: 'same-repo', label: 'github.com/org/app' }
+    const labels = disambiguateTrailingSegments([a, b], {
+      identity: item => item.id,
+      format: (item, n) => shortRepoLabel(item.label, n),
+      maxSegments: item => item.label.split('/').filter(Boolean).length,
+    })
+    expect(labels.get(a)).toBe('app')
+    expect(labels.get(b)).toBe('app')
+  })
+
+  it('escalates 5-segment directory collisions to the first differing ancestor', () => {
+    const a = '~/alpha/shared/team/sub/notes'
+    const b = '~/beta/shared/team/sub/notes'
+    const labels = disambiguateTrailingSegments([a, b], {
+      identity: path => path,
+      format: (path, n) => compactDirectoryLabel(path, n),
+      maxSegments: path => directorySegmentCount(path),
+    })
+    expect(labels.get(a)).toBe('~/alpha/shared/team/sub/notes')
+    expect(labels.get(b)).toBe('~/beta/shared/team/sub/notes')
+  })
+
+  it('handles empty inputs, asymmetric depths, Windows paths, and unresolvable ties without looping', () => {
+    expect(disambiguateTrailingSegments([], {
+      identity: (x: string) => x,
+      format: x => x,
+      maxSegments: () => 1,
+    }).size).toBe(0)
+
+    const local = { id: 'local', label: 'app' }
+    const remote = { id: 'remote', label: 'github.com/org/app' }
+    const repoLabels = disambiguateTrailingSegments([local, remote], {
+      identity: item => item.id,
+      format: (item, n) => shortRepoLabel(item.label, n),
+      maxSegments: item => item.label.split('/').filter(Boolean).length,
+    })
+    expect(repoLabels.get(local)).toBe('app')
+    expect(repoLabels.get(remote)).toBe('org/app')
+
+    const winA = 'C:\\Users\\dev\\alpha\\notes'
+    const winB = 'C:\\Users\\dev\\beta\\notes'
+    const winLabels = disambiguateTrailingSegments([winA, winB], {
+      identity: path => path,
+      format: (path, n) => compactDirectoryLabel(path, n),
+      maxSegments: path => directorySegmentCount(path),
+    })
+    expect(winLabels.get(winA)).toBe('…\\alpha\\notes')
+    expect(winLabels.get(winB)).toBe('…\\beta\\notes')
+
+    const tieA = { id: 'id-1', label: 'same' }
+    const tieB = { id: 'id-2', label: 'same' }
+    const tieLabels = disambiguateTrailingSegments([tieA, tieB], {
+      identity: item => item.id,
+      format: item => item.label,
+      maxSegments: () => 1,
+    })
+    expect(tieLabels.get(tieA)).toBe('same')
+    expect(tieLabels.get(tieB)).toBe('same')
   })
 })
 

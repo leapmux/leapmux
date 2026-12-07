@@ -9,6 +9,7 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { stubWorkspaceStartActions } from '~/test-support/branchMenu'
 import { withPreferences } from '~/test-support/preferencesProvider'
+import { isWorkspaceTreeRowCollapsed } from './workspaceTabTreeCollapse'
 
 const copyTextMock = vi.hoisted(() => vi.fn())
 vi.mock('~/lib/clipboard', async importOriginal => ({
@@ -665,5 +666,27 @@ describe('WorkspaceContextMenu', () => {
     openMenu()
     expect(screen.getByTestId('workspace-collapse-all-groups')).not.toBeDisabled()
     expect(screen.getByTestId('workspace-expand-all-groups')).toBeDisabled()
+  })
+
+  it('targets offline worker pending place keys when toggling Collapse all groups', () => {
+    const store = createRepoGitStore()
+    const offlinePendingTab = {
+      type: TabType.AGENT,
+      id: 'pending-offline-1',
+      title: 'Offline agent',
+      workerId: 'w-offline',
+      tileId: 'tile-1',
+      position: '0',
+    } as Tab
+    renderMenu({
+      workspaceId: 'ws-offline-collapse',
+      getTabs: () => [offlinePendingTab],
+      repoGitStore: store,
+      isWorkerOnline: () => false,
+    })
+    openMenu()
+
+    fireEvent.click(screen.getByTestId('workspace-collapse-all-groups'))
+    expect(isWorkspaceTreeRowCollapsed('ws-offline-collapse', 'pending\0offline\0w-offline')).toBe(true)
   })
 })

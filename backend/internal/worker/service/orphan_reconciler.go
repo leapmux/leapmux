@@ -436,10 +436,10 @@ func (r *OrphanReconciler) reconcileOnce(ctx context.Context) (converged bool) {
 	// leave the shell alive for a whole reconcile interval. The payload pass
 	// counts here for the same reason the other two do -- a FILE or IMAGE tab
 	// is a reference to its directory, so its close can be what empties one.
-	okPayloads := r.reconcileTabPayloads(ctx, hubByKey, owner, now, next, reapTab)
-	okAgents := r.reconcileAgents(ctx, hubByKey, now, next, reapTab)
-	okTerminals := r.reconcileTerminals(ctx, hubByKey, now, next, reapTab)
-	okQuake := r.reconcileQuakeTerminals(ctx, now, next, reapTab)
+	okPayloads := r.reconcileTabPayloads(ctx, hubByKey, owner, reapTab)
+	okAgents := r.reconcileAgents(ctx, hubByKey, reapTab)
+	okTerminals := r.reconcileTerminals(ctx, hubByKey, reapTab)
+	okQuake := r.reconcileQuakeTerminals(ctx, reapTab)
 	if localReconciled := okPayloads && okAgents && okTerminals && okQuake; !localReconciled {
 		converged = false
 	} else {
@@ -581,7 +581,7 @@ func (r *OrphanReconciler) reconcileWorktrees(ctx context.Context) bool {
 // and stating that at the destructive line is what keeps a future reader from
 // widening the read and silently widening the reap with it. Pinned by
 // TestOrphanReconciler_FileTab_SharedTabIDStaysWithItsOwner.
-func (r *OrphanReconciler) reconcileTabPayloads(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, owner userid.UserID, now time.Time, next map[ownedTabKey]time.Time, reapTab func(ownedTabKey) bool) bool {
+func (r *OrphanReconciler) reconcileTabPayloads(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, owner userid.UserID, reapTab func(ownedTabKey) bool) bool {
 	rows, err := r.queries.ListAllWorkerTabPayloads(ctx)
 	if err != nil {
 		r.logger.Warn("orphan reconciler: list worker_tab_payloads", "err", err)
@@ -642,7 +642,7 @@ func (r *OrphanReconciler) reconcileTabPayloads(ctx context.Context, hubByKey ma
 
 // reconcileAgents iterates every locally-known agent and absorbs the
 // hub's view: hub-absent -> stop the subprocess and close the row locally.
-func (r *OrphanReconciler) reconcileAgents(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, now time.Time, next map[ownedTabKey]time.Time, reapTab func(ownedTabKey) bool) bool {
+func (r *OrphanReconciler) reconcileAgents(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, reapTab func(ownedTabKey) bool) bool {
 	// OPEN rows only. A closed row has already been torn down, so comparing it
 	// against the hub's live list only re-ran the full teardown -- cancelAndClear,
 	// StopAgent, ClearAgentRuntimeState, the registered cleanups -- and re-logged
@@ -698,7 +698,7 @@ func (r *OrphanReconciler) reconcileAgents(ctx context.Context, hubByKey map[own
 }
 
 // reconcileTerminals does the same for terminals.
-func (r *OrphanReconciler) reconcileTerminals(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, now time.Time, next map[ownedTabKey]time.Time, reapTab func(ownedTabKey) bool) bool {
+func (r *OrphanReconciler) reconcileTerminals(ctx context.Context, hubByKey map[ownedTabKey]*leapmuxv1.WorkerTabState, reapTab func(ownedTabKey) bool) bool {
 	// OPEN rows only, for the same reasons as reconcileAgents. Quake terminals
 	// live strictly in memory and are reconciled separately by working directory.
 	ids, err := r.queries.ListAllOpenTerminalIDs(ctx)
@@ -719,7 +719,7 @@ func (r *OrphanReconciler) reconcileTerminals(ctx context.Context, hubByKey map[
 
 // reconcileQuakeTerminals reaps every open QUAKE terminal whose working
 // directory no open tab uses any more.
-func (r *OrphanReconciler) reconcileQuakeTerminals(ctx context.Context, now time.Time, next map[ownedTabKey]time.Time, reapTab func(ownedTabKey) bool) bool {
+func (r *OrphanReconciler) reconcileQuakeTerminals(ctx context.Context, reapTab func(ownedTabKey) bool) bool {
 	// The SAME sweep the archive path runs -- an archived tab is not a
 	// reference, so a directory whose every tab is archived loses its shell
 	// here too. Sharing it is what stops the backstop and the synchronous path

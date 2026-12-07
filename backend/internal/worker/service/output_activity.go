@@ -726,9 +726,10 @@ func (h *OutputHandler) retireActivity(agentID string, st *agentActivity) {
 // the count that lets a close guard name what it would interrupt, and (for a
 // virtual child agent) the status of its canonical background-task row.
 type AgentActivity struct {
-	State       leapmuxv1.AgentActivityState
-	ActiveTasks int32
-	TaskStatus  bgtask.Status
+	State                  leapmuxv1.AgentActivityState
+	ActiveTasks            int32
+	TaskStatus             bgtask.Status
+	PendingControlRequests int32
 }
 
 // Working reports whether a turn or a background task is in flight. The
@@ -858,9 +859,10 @@ func (h *OutputHandler) activitySnapshotFrom(agentID, rootAgentID string, rows [
 		in.hasOpenSpans = h.hasOpenRootSpans(rootAgentID)
 	}
 	return AgentActivity{
-		State:       activityStateLocked(st, in),
-		ActiveTasks: in.activeTasks,
-		TaskStatus:  in.taskStatus,
+		State:                  activityStateLocked(st, in),
+		ActiveTasks:            in.activeTasks,
+		TaskStatus:             in.taskStatus,
+		PendingControlRequests: int32(len(st.pendingControl)),
 	}
 }
 

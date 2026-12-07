@@ -350,7 +350,7 @@ describe('tabView', () => {
         })
         metadata.patch('a1', {
           title: 'Agent One',
-          hasNotification: true,
+          attentionEvent: { kind: 'input', at: 1 },
           mru: 42,
           workingDir: '/repo/sub',
           createdAt: '2026-01-02T03:04:05Z',
@@ -1771,7 +1771,7 @@ describe('tabView', () => {
       })
     })
 
-    it('suppresses completed attentionEvent on child tabs while preserving error events and root completions', () => {
+    it('suppresses Tier-3 completed and activity attentionEvents and dots on child tabs while preserving error and exit events', () => {
       withTestBridge((harness) => {
         createRoot((dispose) => {
           const { view, metadata } = mountView()
@@ -1796,11 +1796,27 @@ describe('tabView', () => {
             position: 'c',
             workerId: 'wkr-1',
           })
+          emitAddTab({
+            type: TabType.TERMINAL,
+            id: 'child-term-bell',
+            tileId: harness.rootTileId,
+            position: 'd',
+            workerId: 'wkr-1',
+          })
+          emitAddTab({
+            type: TabType.TERMINAL,
+            id: 'child-term-exit',
+            tileId: harness.rootTileId,
+            position: 'e',
+            workerId: 'wkr-1',
+          })
           const bridge = getCRDTBridge()!
           const ctx = ctxFromBridge(bridge)
           bridge.enqueue(newBatch([
             setTabParent(ctx, TabType.AGENT, 'child-done', 'root-a'),
             setTabParent(ctx, TabType.AGENT, 'child-err', 'root-a'),
+            setTabParent(ctx, TabType.TERMINAL, 'child-term-bell', 'root-a'),
+            setTabParent(ctx, TabType.TERMINAL, 'child-term-exit', 'root-a'),
           ]))
           metadata.patch('root-a', {
             attentionEvent: { kind: 'completed', at: 10 },
@@ -1811,10 +1827,23 @@ describe('tabView', () => {
           metadata.patch('child-err', {
             attentionEvent: { kind: 'error', at: 30 },
           })
+          metadata.patch('child-term-bell', {
+            attentionEvent: { kind: 'activity', at: 40 },
+          })
+          metadata.patch('child-term-exit', {
+            attentionEvent: { kind: 'exit', at: 50, exitCode: 1 },
+          })
 
           expect(view.getAgentTab('root-a')?.attentionEvent).toEqual({ kind: 'completed', at: 10 })
+          expect(view.getAgentTab('root-a')?.hasNotification).toBe(true)
           expect(view.getAgentTab('child-done')?.attentionEvent).toBeUndefined()
+          expect(view.getAgentTab('child-done')?.hasNotification).toBe(false)
           expect(view.getAgentTab('child-err')?.attentionEvent).toEqual({ kind: 'error', at: 30 })
+          expect(view.getAgentTab('child-err')?.hasNotification).toBe(true)
+          expect(view.getTerminalTab('child-term-bell')?.attentionEvent).toBeUndefined()
+          expect(view.getTerminalTab('child-term-bell')?.hasNotification).toBe(false)
+          expect(view.getTerminalTab('child-term-exit')?.attentionEvent).toEqual({ kind: 'exit', at: 50, exitCode: 1 })
+          expect(view.getTerminalTab('child-term-exit')?.hasNotification).toBe(true)
           dispose()
         })
       })

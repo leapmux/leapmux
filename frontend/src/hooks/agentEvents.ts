@@ -41,6 +41,7 @@ import { compactionContextUsage } from '~/stores/agentSession.store'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { migrateErrorHintFromForResolvedRepo, upsertRepoGitFromProtoStatus } from '~/stores/repoGit'
 import { deriveOptionGroupTabFields, tabKey } from '~/stores/tab.helpers'
+import { recordTabAttentionEvent } from '~/stores/tabMetadata.store'
 
 const log = createLogger('agentEvents')
 
@@ -892,7 +893,7 @@ export function handleControlRequest(
   if (catchUpPhase === 'live') {
     // Set the hidden tab's badge when its agent needs an answer.
     // Use the same tile visibility rule as FULL watch mode.
-    badgeOffScreenAgentTab(agentId, stores)
+    badgeOffScreenAgentTab(agentId, stores, 'input')
     // A control request can change WORKING to WAITING_FOR_USER.
     // handleAgentSettled plays that alert once.
     // onTurnEndRefresh refreshes git and the directory tree after the turn ends.
@@ -916,19 +917,12 @@ export function isAgentTabOnScreen(
 function badgeOffScreenAgentTab(
   agentId: string,
   stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view'>,
-  attentionKind?: TabAttentionKind,
+  attentionKind: TabAttentionKind,
 ): void {
   if (!isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId)) {
-    stores.metadata.patch(agentId, {
-      hasNotification: true,
-      ...(attentionKind !== undefined
-        ? {
-            attentionEvent: {
-              kind: attentionKind,
-              at: Date.now(),
-            },
-          }
-        : {}),
+    recordTabAttentionEvent(stores.metadata, agentId, {
+      kind: attentionKind,
+      at: Date.now(),
     })
   }
 }
@@ -996,19 +990,16 @@ export function handleAgentSettled(
       stores,
       cause === AgentSettleCause.PROCESS_EXIT
         ? 'exit'
-        : undefined,
+        : 'input',
     )
   }
   const canNotify = stores.canNotifyOnCompletion?.(agentId) ?? (tab.parentTabId === '')
   if (!canNotify)
     return
   if (!attention && !isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId)) {
-    stores.metadata.patch(agentId, {
-      hasCompletionNotification: true,
-      attentionEvent: {
-        kind: 'completed',
-        at: Date.now(),
-      },
+    recordTabAttentionEvent(stores.metadata, agentId, {
+      kind: 'completed',
+      at: Date.now(),
     })
   }
   stores.onAgentSettled?.(agentId, numToolUses)
@@ -1074,7 +1065,7 @@ export function handleAgentStatusChange(
     && sc.status === AgentStatus.STARTING
     && sc.startupPrompt !== undefined
   ) {
-    badgeOffScreenAgentTab(agentId, stores)
+    badgeOffScreenAgentTab(agentId, stores, 'input')
   }
   if (catchUpPhase === 'live' && sc.status === AgentStatus.STARTUP_FAILED)
     badgeOffScreenAgentTab(agentId, stores, 'error')

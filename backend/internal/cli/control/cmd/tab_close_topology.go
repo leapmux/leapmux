@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -12,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -357,21 +359,86 @@ func addNativeCloseDescendants(s *session, state *leapmuxv1.UserMaterialized, se
 	for _, tab := range topology.native {
 		seen[tab.TabID] = true
 	}
-	hints := make(map[string]string)
+	tabs := state.GetTabs()
+	type workerBatch struct {
+		targetIDs []string
+		openViews map[string]bool
+	}
+	batches := make(map[string]*workerBatch)
+	var workerOrder []string
 	for _, target := range selected {
-		root := state.GetTabs()[target.ID].GetNativeRootAgentId().GetValue()
+		row := tabs[target.ID]
+		root := row.GetNativeRootAgentId().GetValue()
+		workerID := row.GetWorkerId().GetValue()
+		if root == "" || workerID == "" || ordinaryRoots[root] {
+			continue
+		}
+		batch := batches[workerID]
+		if batch == nil {
+			batch = &workerBatch{openViews: make(map[string]bool)}
+			batches[workerID] = batch
+			workerOrder = append(workerOrder, workerID)
+		}
+		batch.targetIDs = append(batch.targetIDs, target.ID)
+	}
+	for id, row := range tabs {
+		if row.GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT || !crdt.HLCIsZero(row.GetTombstoneAt()) {
+			continue
+		}
+		root := row.GetNativeRootAgentId().GetValue()
+		workerID := row.GetWorkerId().GetValue()
 		if root == "" || ordinaryRoots[root] {
 			continue
 		}
-		descendants, err := nativeTranscriptDescendants(s, state, target)
-		if err != nil {
-			hints[target.ID] = "The Worker could not check for open descendant transcripts. " + err.Error()
+		if batch := batches[workerID]; batch != nil {
+			batch.openViews[id] = true
+		}
+	}
+	hints := make(map[string]string)
+	for _, workerID := range workerOrder {
+		batch := batches[workerID]
+		hasOtherOpenView := false
+		for id := range batch.openViews {
+			if !seen[id] {
+				hasOtherOpenView = true
+				break
+			}
+		}
+		if !hasOtherOpenView {
 			continue
 		}
-		for _, id := range descendants {
-			if !seen[id] {
-				seen[id] = true
-				topology.native = append(topology.native, refForTab(state.GetTabs()[id]))
+		response := &leapmuxv1.ListAgentsResponse{}
+		if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
+			&leapmuxv1.ListAgentsRequest{TabIds: batch.targetIDs, IncludeDescendants: true, LineageOnly: true}, response); err != nil {
+			msg := "The Worker could not check for open descendant transcripts. " + err.Error()
+			for _, id := range batch.targetIDs {
+				hints[id] = msg
+			}
+			continue
+		}
+		children := make(map[string][]string)
+		for _, agent := range response.GetAgents() {
+			parent, id := agent.GetParentAgentId(), agent.GetId()
+			if parent != "" && id != "" {
+				children[parent] = append(children[parent], id)
+			}
+		}
+		visited := make(map[string]bool, len(batch.targetIDs))
+		queue := append([]string(nil), batch.targetIDs...)
+		for _, id := range batch.targetIDs {
+			visited[id] = true
+		}
+		for i := 0; i < len(queue); i++ {
+			for _, id := range children[queue[i]] {
+				if visited[id] {
+					continue
+				}
+				visited[id] = true
+				queue = append(queue, id)
+				if batch.openViews[id] && !seen[id] {
+					seen[id] = true
+					topology.native = append(topology.native, refForTab(tabs[id]))
+				}
 			}
 		}
 	}
@@ -391,23 +458,39 @@ func finishPlannedTabClose(ctx context.Context, cc *crdtCall, topology tabCloseT
 		workerTabs = append(workerTabs, tab)
 	}
 	byWorker, order, workerless := groupTabsByWorker(workerTabs, cc.bs.State)
+	var resultsMu sync.Mutex
+	var workersGroup errgroup.Group
+	workersGroup.SetLimit(8)
 	for _, host := range order {
 		tabs := byWorker[host]
-		channelErr := withBestEffortWorkerChannel(ctx, cc.c, host, func(w workerCall) error {
-			for _, tab := range tabs {
-				resp, err := dispatchWorkerClose(func(method string, in, out proto.Message) error {
-					return w.Call(ctx, method, in, out)
-				}, host, tab.TabID, tab.TabType, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
-				results[tab.TabID] = topologyCloseResult(tab, action, busyOverride, resp, err)
+		workersGroup.Go(func() error {
+			channelErr := withBestEffortWorkerChannel(ctx, cc.c, host, func(w workerCall) error {
+				var tabsGroup errgroup.Group
+				tabsGroup.SetLimit(8)
+				for _, tab := range tabs {
+					tabsGroup.Go(func() error {
+						resp, err := dispatchWorkerClose(func(method string, in, out proto.Message) error {
+							return w.Call(ctx, method, in, out)
+						}, host, tab.TabID, tab.TabType, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
+						resultsMu.Lock()
+						results[tab.TabID] = topologyCloseResult(tab, action, busyOverride, resp, err)
+						resultsMu.Unlock()
+						return nil
+					})
+				}
+				return tabsGroup.Wait()
+			})
+			if channelErr != nil {
+				resultsMu.Lock()
+				for _, tab := range tabs {
+					results[tab.TabID] = topologyCloseResult(tab, action, busyOverride, nil, channelErr)
+				}
+				resultsMu.Unlock()
 			}
 			return nil
 		})
-		if channelErr != nil {
-			for _, tab := range tabs {
-				results[tab.TabID] = topologyCloseResult(tab, action, busyOverride, nil, channelErr)
-			}
-		}
 	}
+	_ = workersGroup.Wait()
 	for _, tab := range workerless {
 		results[tab.TabID] = topologyCloseResult(tab, action, busyOverride, nil, errors.New("the tab has no reachable Worker"))
 	}

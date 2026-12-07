@@ -250,17 +250,9 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 		ops = buildCloseTileOpsWithHeir(cc.bs, tileID, "")
 	}
 
-	var cleanup []*tabCloseResult
-	if policy == withTabsMove {
-		if err := cc.submitOps(ops); err != nil {
-			return nil, err
-		}
-	} else {
-		var err error
-		cleanup, err = submitStructuralTabClose(cc, topology, ops, review.BusyOverride)
-		if err != nil {
-			return nil, err
-		}
+	cleanup, err := submitTilePolicyOps(cc, policy, topology, ops, review.BusyOverride)
+	if err != nil {
+		return nil, err
 	}
 	out := tileCloseResult{
 		TileID: tileID,
@@ -528,12 +520,6 @@ func findInverseSplitCollapse(state *leapmuxv1.UserMaterialized, children map[st
 		destID:        destID,
 		intermediates: intermediates,
 	}, true
-}
-
-// buildCloseTileOps produces the ops to close one tile and tombstone its tabs,
-// collapsing a redundant 2-child SPLIT parent when applicable.
-func buildCloseTileOps(bs *CRDTBootstrap, tileID string) []*leapmuxv1.CrdtOp {
-	return buildCloseTileOpsWithHeir(bs, tileID, "")
 }
 
 // buildCloseTileOpsWithHeir produces the ops to close one tile, mirroring the
@@ -825,21 +811,20 @@ func runTileRemoveGrid(inv *cli.Invocation) (any, error) {
 		out.TabsClosed = len(topology.all())
 	}
 
-	var cleanup []*tabCloseResult
-	if policy == withTabsMove {
-		if err := cc.submitOps(ops); err != nil {
-			return nil, err
-		}
-	} else {
-		var err error
-		cleanup, err = submitStructuralTabClose(cc, topology, ops, review.BusyOverride)
-		if err != nil {
-			return nil, err
-		}
+	cleanup, err := submitTilePolicyOps(cc, policy, topology, ops, review.BusyOverride)
+	if err != nil {
+		return nil, err
 	}
 	out.WorkerCleanup = cleanup
 	out.bulkTabCloseReview = review
 	return out, nil
+}
+
+func submitTilePolicyOps(cc *crdtCall, policy withTabsPolicy, topology tabCloseTopology, ops []*leapmuxv1.CrdtOp, busyOverride bool) ([]*tabCloseResult, error) {
+	if policy == withTabsMove {
+		return nil, cc.submitOps(ops)
+	}
+	return submitStructuralTabClose(cc, topology, ops, busyOverride)
 }
 
 type tileSwapResult struct {

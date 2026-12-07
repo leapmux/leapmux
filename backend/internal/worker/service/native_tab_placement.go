@@ -25,7 +25,7 @@ func (svc *Service) handleOpenNativeAgentTab(ctx context.Context, caller channel
 		sendFailedPrecondition(sender, "The native transcript cannot use this placement")
 		return
 	}
-	child, err := svc.Queries.GetAgentByID(ctx, creation.GetTabId())
+	child, err := svc.Queries.GetAgentLifecycleMeta(ctx, creation.GetTabId())
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (!child.ParentAgentID.Valid || child.ClosedAt.Valid)) {
 		sendFailedPrecondition(sender, "The native transcript is unavailable")
 		return
@@ -39,7 +39,7 @@ func (svc *Service) handleOpenNativeAgentTab(ctx context.Context, caller channel
 		sendFailedPrecondition(sender, "The transcript's root agent is unavailable")
 		return
 	}
-	root, err := svc.Queries.GetAgentByID(ctx, rootID)
+	root, err := svc.Queries.GetAgentLifecycleMeta(ctx, rootID)
 	if err != nil || root.ParentAgentID.Valid || root.ClosedAt.Valid {
 		sendFailedPrecondition(sender, "The transcript's root agent is unavailable")
 		return

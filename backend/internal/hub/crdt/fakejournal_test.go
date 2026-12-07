@@ -367,6 +367,23 @@ func (f *fakeJournal) LookupTabPublicationByTabID(_ context.Context, userID, tab
 	copy.Response = proto.CloneOf(r.Response)
 	return &copy, nil
 }
+
+func (f *fakeJournal) LookupTabPublicationsByTabIDs(_ context.Context, userID string, tabIDs []string) (map[string]*crdt.PublicationReceipt, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make(map[string]*crdt.PublicationReceipt, len(tabIDs))
+	for _, tabID := range tabIDs {
+		r := f.publications[userID+"/"+tabID]
+		if r == nil {
+			continue
+		}
+		copy := *r
+		copy.RequestHash = append([]byte(nil), r.RequestHash...)
+		copy.Response = proto.CloneOf(r.Response)
+		out[tabID] = &copy
+	}
+	return out, nil
+}
 func (f *fakeJournal) CommitRejectedTabPublication(_ context.Context, userID string, r crdt.PublicationReceipt) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -398,4 +415,21 @@ func (f *fakeJournal) LookupOwnedTabIdentity(_ context.Context, _, tabID string)
 		return crdt.TabRef{}, "", crdt.ErrNotFound
 	}
 	return crdt.TabRef{TabID: row.TabID, TabType: row.TabType}, row.WorkerID, nil
+}
+
+func (f *fakeJournal) LookupOwnedTabIdentities(_ context.Context, _ string, tabIDs []string) (map[string]crdt.OwnedTabIdentity, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make(map[string]crdt.OwnedTabIdentity, len(tabIDs))
+	for _, tabID := range tabIDs {
+		row, ok := f.indexRows[tabID]
+		if !ok {
+			continue
+		}
+		out[tabID] = crdt.OwnedTabIdentity{
+			Tab:      crdt.TabRef{TabID: row.TabID, TabType: row.TabType},
+			WorkerID: row.WorkerID,
+		}
+	}
+	return out, nil
 }

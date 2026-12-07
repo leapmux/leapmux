@@ -3,14 +3,12 @@ import type { WorkspaceStartPoint } from './workspaceStartPoint'
 import type { WorkspaceCreationSubmission } from '~/components/shell/useTabCreation'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import { generateSlug } from 'random-word-slugs'
-import { Show } from 'solid-js'
 import { openAgentRequestOptions } from '~/components/chat/providers/registry'
 import { DialogColumns, DialogTopRow, DialogTopSection } from '~/components/common/Dialog'
 import { AgentProviderSelector } from '~/components/shell/AgentProviderSelector'
 import { isAgentCreateDisabled } from '~/components/shell/dialogValidation'
 import { DirectorySelector } from '~/components/shell/DirectorySelector'
-import { GitOptions } from '~/components/shell/GitOptions'
-import { GitOptionsLoader } from '~/components/shell/GitOptionsLoader'
+import { WorkerGitOptionsSection } from '~/components/shell/GitOptionsLoader'
 import { ResumeSessionField } from '~/components/shell/ResumeSessionField'
 import { TitleInput } from '~/components/shell/TitleInput'
 import { WorkerCreationDialogShell } from '~/components/shell/WorkerCreationDialogShell'
@@ -172,21 +170,12 @@ export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) =>
               workingDir={worker.workingDir()}
               agentProvider={agentProvider()}
             />
-            <Show when={worker.workerId()}>
-              <GitOptionsLoader gitInfo={pathInfo}>
-                {() => (
-                  <GitOptions
-                    workerId={worker.workerId()}
-                    selectedPath={worker.workingDir()}
-                    homeDir={worker.getHomeDir()}
-                    gitInfo={pathInfo}
-                    gitMode={gitMode.gitMode}
-                    refreshKey={tree.treeKey()}
-                    onGitModeChange={gitMode.handleGitModeChange}
-                  />
-                )}
-              </GitOptionsLoader>
-            </Show>
+            <WorkerGitOptionsSection
+              worker={worker}
+              pathInfo={pathInfo}
+              gitMode={gitMode}
+              tree={tree}
+            />
           </>
         )}
       />

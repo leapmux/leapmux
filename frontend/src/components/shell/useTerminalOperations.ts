@@ -397,5 +397,3 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     handleTerminalClose,
   }
 }
-
-export type TerminalOperations = ReturnType<typeof useTerminalOperations>

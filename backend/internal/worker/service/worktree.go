@@ -541,7 +541,7 @@ func (svc *Service) executeGitMode(ctx context.Context, plan gitModePlan) (gitMo
 }
 
 func (svc *Service) executeCreateWorktree(ctx context.Context, plan gitModePlan) (gitModeResult, error) {
-	releaseAdmission := svc.worktreeLifecycle.beginCreation()
+	releaseAdmission := svc.worktreeLifecycle.beginCreation(plan.WorktreePath, plan.WorktreeAncestorPath)
 	defer releaseAdmission()
 	if err := plan.verifyWorktreeAncestor(); err != nil {
 		return gitModeResult{}, err
@@ -671,7 +671,7 @@ func (svc *Service) executeUseWorktree(ctx context.Context, plan gitModePlan) (g
 		}
 		tracked, err := svc.Queries.GetWorktreeByPath(ctx, info.TopLevel)
 		if errors.Is(err, sql.ErrNoRows) {
-			tracked, err = svc.storeTrackedWorktree(ctx, info.TopLevel, info.RepoRoot, info.CommonDir, info.BranchName)
+			tracked, err = svc.storeTrackedWorktree(ctx, info.TopLevel, info.RepoRoot, info.CommonDir, info.BranchName, info)
 			inserted = &tracked
 		}
 		if err != nil {
@@ -680,7 +680,7 @@ func (svc *Service) executeUseWorktree(ctx context.Context, plan gitModePlan) (g
 		if tracked.DeletedAt.Valid || !pathutil.SamePath(tracked.WorktreePath, plan.WorktreePath) || !pathutil.SamePath(tracked.RepoGitDir, plan.RepoGitDir) {
 			return errSelectedWorktreeChanged
 		}
-		tracked, err = verifyTrackedWorktree(ctx, svc.Queries, tracked, info.TopLevel, info.CommonDir, info.BranchName)
+		tracked, err = verifyTrackedWorktreeWithInfo(ctx, svc.Queries, tracked, info.TopLevel, info.CommonDir, info.BranchName, info)
 		if err != nil {
 			return err
 		}
@@ -852,14 +852,14 @@ func (svc *Service) attachWorktreeIfPresent(ctx context.Context, result *gitMode
 		if err != nil {
 			return err
 		}
-		wt, err = verifyTrackedWorktree(ctx, svc.Queries, wt, info.TopLevel, info.CommonDir, info.BranchName)
+		wt, err = verifyTrackedWorktreeWithInfo(ctx, svc.Queries, wt, info.TopLevel, info.CommonDir, info.BranchName, info)
 		if err != nil {
 			return err
 		}
 		result.WorktreeID = wt.ID
 		return nil
 	}
-	wtID, err := svc.ensureTrackedWorktree(ctx, info.TopLevel)
+	wtID, err := svc.ensureTrackedWorktreeWith(ctx, info.TopLevel, info.RepoRoot, info.CommonDir, info.BranchName)
 	if err != nil {
 		return fmt.Errorf("failed to track worktree %q: %w", info.TopLevel, err)
 	}
@@ -921,11 +921,13 @@ func (svc *Service) ensureTrackedWorktree(ctx context.Context, worktreePath stri
 func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath, repoRoot, repoGitDir, branchName string) (string, error) {
 	canonicalPath := pathutil.Canonicalize(worktreePath)
 
+	var queriedInfo *gitPathInfo
 	if repoRoot == "" || repoGitDir == "" || branchName == "" {
 		info, err := queryGitPathInfo(ctx, canonicalPath)
 		if err != nil {
 			return "", err
 		}
+		queriedInfo = info
 		if repoRoot == "" {
 			repoRoot = info.RepoRoot
 		}
@@ -938,7 +940,7 @@ func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath,
 	}
 	existing, err := svc.Queries.GetWorktreeByPath(ctx, canonicalPath)
 	if err == nil {
-		existing, err := verifyTrackedWorktree(ctx, svc.Queries, existing, canonicalPath, repoGitDir, branchName)
+		existing, err := verifyTrackedWorktreeWithInfo(ctx, svc.Queries, existing, canonicalPath, repoGitDir, branchName, queriedInfo)
 		if err != nil {
 			return "", err
 		}
@@ -949,7 +951,7 @@ func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath,
 		return "", err
 	}
 
-	stored, err := svc.storeTrackedWorktree(ctx, canonicalPath, repoRoot, repoGitDir, branchName)
+	stored, err := svc.storeTrackedWorktree(ctx, canonicalPath, repoRoot, repoGitDir, branchName, queriedInfo)
 	if err != nil {
 		return "", err
 	}
@@ -958,7 +960,7 @@ func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath,
 	return stored.ID, nil
 }
 
-func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, repoRoot, repoGitDir, branchName string) (db.Worktree, error) {
+func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, repoRoot, repoGitDir, branchName string, info *gitPathInfo) (db.Worktree, error) {
 	// CreateWorktree RETURNs the stored row rather than reporting success, so
 	// the id below is the one that actually won. The lookup above and this
 	// insert are two statements, and a concurrent caller can slip between them
@@ -975,7 +977,7 @@ func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, rep
 	if err != nil {
 		return db.Worktree{}, err
 	}
-	stored, err = verifyTrackedWorktree(ctx, svc.Queries, stored, canonicalPath, repoGitDir, branchName)
+	stored, err = verifyTrackedWorktreeWithInfo(ctx, svc.Queries, stored, canonicalPath, repoGitDir, branchName, info)
 	if err != nil {
 		return db.Worktree{}, err
 	}
@@ -986,14 +988,24 @@ func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, rep
 var errTrackedWorktreeRepository = errors.New("the tracking row belongs to a different Git repository")
 
 func verifyTrackedWorktree(ctx context.Context, q *db.Queries, row db.Worktree, checkout, commonDir, branch string) (db.Worktree, error) {
+	return verifyTrackedWorktreeWithInfo(ctx, q, row, checkout, commonDir, branch, nil)
+}
+
+func verifyTrackedWorktreeWithInfo(ctx context.Context, q *db.Queries, row db.Worktree, checkout, commonDir, branch string, info *gitPathInfo) (db.Worktree, error) {
 	if !pathutil.SamePath(row.RepoGitDir, commonDir) || !pathutil.SamePath(row.WorktreePath, checkout) {
 		return db.Worktree{}, errTrackedWorktreeRepository
 	}
 	if branch == "" || row.BranchName == branch {
 		return row, nil
 	}
-	info, err := queryGitPathInfo(ctx, checkout)
-	if err != nil || !pathutil.SamePath(info.CommonDir, commonDir) || info.BranchName != branch {
+	if info == nil {
+		var err error
+		info, err = queryGitPathInfo(ctx, checkout)
+		if err != nil {
+			return db.Worktree{}, errors.New("the checkout changed before the Worker could verify its branch")
+		}
+	}
+	if !pathutil.SamePath(info.CommonDir, commonDir) || info.BranchName != branch {
 		return db.Worktree{}, errors.New("the checkout changed before the Worker could verify its branch")
 	}
 	if err := q.UpdateWorktreeBranchName(ctx, db.UpdateWorktreeBranchNameParams{ID: row.ID, BranchName: branch}); err != nil {
@@ -1149,14 +1161,6 @@ func (svc *Service) CleanupOrphanWorktreeLinks(ctx context.Context, wt db.Worktr
 	mu.Lock()
 	defer mu.Unlock()
 	return svc.Queries.DeleteDeadWorktreeTabs(ctx, wt.ID)
-}
-
-func currentCheckoutTarget(ctx context.Context, workingDir string) (*rollbackBranch, error) {
-	info, err := queryGitPathInfo(ctx, workingDir)
-	if err != nil {
-		return nil, err
-	}
-	return rollbackBranchFromPathInfo(workingDir, info)
 }
 
 func rollbackBranchFromPathInfo(workingDir string, info *gitPathInfo) (*rollbackBranch, error) {
@@ -1397,24 +1401,12 @@ func worktreeTabUserID(tabType leapmuxv1.TabType, userID string) string {
 	return ""
 }
 
-// unregisterTab drops a tab's worktree association row. Worktree
+// unregisterTabContext drops a tab's worktree association row. Worktree
 // deletion itself is driven by the close handler when the caller
 // passed WorktreeAction_REMOVE and no other tabs remain.
 //
-// The REMOVE-close path uses removeTabFromWorktreeContext
-// so it can guard the delete by worktree_id (defense-in-depth against a
-// stale association). Other callers don't have the worktree in hand and
-// would pay for a GetWorktreeForTab round-trip; the (tab_type, tab_id,
-// user_id) delete is enough, because a tab belongs to at most one worktree in
-// practice.
-//
 // userID is normalized through worktreeTabUserID, so AGENT/TERMINAL callers
 // may pass either the authenticated user or "".
-func (svc *Service) unregisterTab(tabType leapmuxv1.TabType, tabID, userID string) {
-	if err := svc.unregisterTabContext(bgCtx(), tabType, tabID, userID); err != nil {
-		slog.Warn("remove closed worktree tab link failed", "tab_type", tabType, "tab_id", tabID, "error", err)
-	}
-}
 func (svc *Service) unregisterTabContext(ctx context.Context, tabType leapmuxv1.TabType, tabID, userID string) error {
 	return svc.Queries.DeleteWorktreeTabsByTabID(ctx, db.DeleteWorktreeTabsByTabIDParams{TabType: tabType, TabID: tabID, UserID: worktreeTabUserID(tabType, userID)})
 }

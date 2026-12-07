@@ -336,3 +336,14 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, index, actualIndex)
 }
+
+func TestParseReviewedCredentialOutputStripsCRLF(t *testing.T) {
+	t.Parallel()
+	user, pass, err := parseReviewedCredentialOutput([]byte("protocol=https\r\nhost=example.test\r\nusername=alice\r\npassword=s3cr3t\r\n\r\n"))
+	require.NoError(t, err)
+	require.Equal(t, "alice", user)
+	require.Equal(t, "s3cr3t", pass)
+
+	_, _, err = parseReviewedCredentialOutput([]byte("username=alice\r\npassword=bad\x00pass\r\n"))
+	require.Error(t, err)
+}

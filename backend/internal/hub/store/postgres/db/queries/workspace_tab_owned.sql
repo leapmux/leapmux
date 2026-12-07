@@ -104,6 +104,12 @@ ORDER BY worker_id, tab_id;
 -- name: GetOwnedTab :one
 SELECT * FROM workspace_tab_owned WHERE user_id = $1 AND tab_id = $2;
 
+-- ListOwnedTabsByIDs batches GetOwnedTab for multi-tab retirement verification
+-- while staying scoped to user_id on the composite primary key.
+-- name: ListOwnedTabsByIDs :many
+SELECT * FROM workspace_tab_owned
+WHERE user_id = sqlc.arg(user_id) AND tab_id = ANY(sqlc.arg(tab_ids)::TEXT[]);
+
 -- ListRenderedTabsByWorkspaceIDs binds user_id as well as the workspace set.
 -- Tab ids are unique only within one user, and the read must stay
 -- owner-scoped by its own WHERE clause; the composite workspace key makes the

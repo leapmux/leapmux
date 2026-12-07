@@ -90,9 +90,9 @@ export function useAgentSettled(opts: UseAgentSettledOpts): (agentId: string, nu
       return
     const sound = opts.preferences.turnEndSound()
     if (sound === 'ding-dong') {
-      // Only a KNOWN root spends the cooldown. `undefined` here is a tab whose
-      // lineage has not arrived; it can still turn out to be a child, and a
-      // child must never take the minute the root's own settle needs.
+      // Only a known root reaches here (the early return above already excludes
+      // children and tabs whose lineage has not arrived), so only root settles
+      // spend the cooldown.
       lastSoundPlayedAt = now
       turnEndAudio!.currentTime = 0
       turnEndAudio!.volume = opts.preferences.turnEndSoundVolume() / 100

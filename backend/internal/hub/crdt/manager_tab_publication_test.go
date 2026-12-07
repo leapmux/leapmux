@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -839,4 +840,89 @@ func TestTabHierarchyRejectsViewerParentsAndAllowsViewerChildren(t *testing.T) {
 		require.Len(t, outcomes, 1)
 		require.NotNil(t, outcomes[0].GetCommitted(), "reparenting %s under agent should commit", vt.name)
 	}
+}
+
+type toggleWorkerAuth struct {
+	allowAll
+	deny bool
+}
+
+func (a *toggleWorkerAuth) CanUseWorker(context.Context, string, string) (bool, error) {
+	return !a.deny, nil
+}
+
+func TestValidateTabClose_DeterministicAndDeduplicatesWorkerRetired(t *testing.T) {
+	auth := &toggleWorkerAuth{}
+	manager, _, _ := runManager(t, "user-1", auth, 1000)
+	seedRootInternal(t, manager, "ws", "root")
+	for _, tabID := range []string{"tab-a", "tab-b", "tab-c"} {
+		resp, err := manager.PublishTab(t.Context(), "retired-worker", publicationRequest(tabID), nil)
+		require.NoError(t, err)
+		require.NotNil(t, resp.GetPublished())
+	}
+	auth.deny = true
+
+	// Closing three tabs on the same retired worker must call WorkerRetired once
+	// per distinct worker ID and produce a deterministic offending op when rejected.
+	var retiredCalls int
+	state := manager.Materialized(crdt.SubscriberFilter{})
+	batch := &leapmuxv1.OpBatch{
+		BatchId: "retired-dedup",
+		Epoch:   state.GetCurrentEpoch(),
+		Ops: []*leapmuxv1.CrdtOp{
+			{OpId: "op-c", Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "tab-c"}}}},
+			{OpId: "op-a", Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "tab-a"}}}},
+			{OpId: "op-b", Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "tab-b"}}}},
+		},
+	}
+	outcomes, err := manager.Submit(t.Context(), crdt.SubmitInput{
+		PrincipalID: "user-1", OriginClient: "device", Batches: []*leapmuxv1.OpBatch{batch},
+		TabAuthorization: &crdt.TabSubmitAuthorization{
+			Scopes: authscope.UnscopedGrant(),
+			WorkerRetired: func(context.Context, string) (bool, error) {
+				retiredCalls++
+				return true, nil
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, outcomes, 1)
+	require.NotNil(t, outcomes[0].GetCommitted())
+	assert.Equal(t, 1, retiredCalls, "WorkerRetired must be memoized per worker ID within a batch")
+
+	// Deterministic offending op across repeated rejected multi-tab close batches.
+	auth2 := &toggleWorkerAuth{}
+	manager2, _, _ := runManager(t, "user-1", auth2, 1000)
+	seedRootInternal(t, manager2, "ws", "root")
+	for _, tabID := range []string{"tab-1", "tab-2", "tab-3", "tab-4"} {
+		resp, err := manager2.PublishTab(t.Context(), "active-worker", publicationRequest(tabID), nil)
+		require.NoError(t, err)
+		require.NotNil(t, resp.GetPublished())
+	}
+	auth2.deny = true
+	state2 := manager2.Materialized(crdt.SubscriberFilter{})
+	var firstOpID string
+	for i := range 20 {
+		b := &leapmuxv1.OpBatch{
+			BatchId: fmt.Sprintf("det-%d", i),
+			Epoch:   state2.GetCurrentEpoch(),
+			Ops: []*leapmuxv1.CrdtOp{
+				{OpId: "op-4", Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "tab-4"}}}},
+				{OpId: "op-1", Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "tab-1"}}}},
+				{OpId: "op-3", Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "tab-3"}}}},
+				{OpId: "op-2", Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "tab-2"}}}},
+			},
+		}
+		res, err := manager2.Submit(t.Context(), crdt.SubmitInput{
+			PrincipalID: "user-1", OriginClient: "device", Batches: []*leapmuxv1.OpBatch{b},
+			TabAuthorization: &crdt.TabSubmitAuthorization{Scopes: authscope.UnscopedGrant()},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, res[0].GetRejected())
+		if i == 0 {
+			firstOpID = res[0].GetRejected().GetOffendingOpId()
+		}
+		assert.Equal(t, firstOpID, res[0].GetRejected().GetOffendingOpId(), "offending op must be deterministic")
+	}
+	assert.Equal(t, "op-1", firstOpID)
 }

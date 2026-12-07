@@ -79,7 +79,7 @@ the same tab so it can use that tab's control token. If the receipt contains onl
 the attempt ID and check that attempt again.
 
 A command in standalone no-Hub mode starts a temporary Hub and closes it
-when the command exits. Its receipt names no command, because no later command
+when the command exits. Its receipt gives no command, because no later command
 reaches that Hub. An uncertain launch then reports the attempted agent ID, and
 no later command can check or repeat that launch.
 

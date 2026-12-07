@@ -15,6 +15,8 @@ import { parseTabKey, resolveOptimisticGitInfo } from '~/stores/tab.helpers'
 export interface OpenSubagentTabDeps {
   view: Pick<TabView, 'getAgentTab'>
   layoutStore: Pick<ReturnType<typeof createLayoutStore>, 'focusedTileId' | 'hasProjectedTile'>
+  /** Whether a tile belongs to a projected floating window (in addition to `layoutStore.hasProjectedTile`). */
+  hasFloatingTile?: (tileId: string) => boolean
   selection: Pick<TabSelectionStore, 'activeKeyForTile'>
   metadata: Pick<TabMetadataStore, 'patch'>
   /** Layout snapshot used to report a reopen of a previously closed transcript. */
@@ -53,9 +55,10 @@ export async function openSubagentTab(
   const root = item.rootAgentId
     ? view.getAgentTab(item.rootAgentId)
     : undefined
-  const anchor = [parent, root].find(tab => tab?.tileId && layoutStore.hasProjectedTile(tab.tileId))
+  const hasTile = (id: string) => layoutStore.hasProjectedTile(id) || (deps.hasFloatingTile?.(id) ?? false)
+  const anchor = [parent, root].find(tab => tab?.tileId && hasTile(tab.tileId))
   const tileId = anchor?.tileId ?? layoutStore.focusedTileId()
-  if (!tileId || !layoutStore.hasProjectedTile(tileId))
+  if (!tileId || !hasTile(tileId))
     return 'no-tile'
   const active = parseTabKey(selection.activeKeyForTile(tileId) ?? '')
   const activeAgent = active?.type === TabType.AGENT

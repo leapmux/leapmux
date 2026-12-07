@@ -2,11 +2,12 @@ import type { ComponentProps } from 'solid-js'
 import type { AppShellDialogStates } from './AppShellDialogs'
 import type { TabBusyProbe } from './tabBusyProbe'
 import type { AgentCreationSubmission, TerminalCreationSubmission } from './useTabCreation'
-import type { useTabOperations } from './useTabOperations'
+import type { ActiveCloseTree, useTabOperations } from './useTabOperations'
 import type { OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
@@ -162,6 +163,10 @@ function makeDialogs(): AppShellDialogStates {
     changeBranch: createDialogState(),
     deleteBranch: createDialogState(),
     setGoal: createDialogState(),
+    reparentTab: createDialogState(),
+    newChildTab: createDialogState(),
+    openChildFile: createDialogState(),
+    forkAgent: createDialogState(),
   }
 }
 
@@ -834,5 +839,112 @@ describe('AppShellDialogs section and bulk confirms', () => {
 
     expect(await screen.findByText(/Delete "Reviews"\? Its workspaces move to In progress\./))
       .toBeInTheDocument()
+  })
+})
+
+describe('AppShellDialogs close tree and child dialogs', () => {
+  it('renders RemoveStaleTabDialog for lost-worker-recovery and CloseTabTreeDialog for close', async () => {
+    const dialogs = makeDialogs()
+    const [closeTree, setCloseTree] = createSignal<ActiveCloseTree | null>(null)
+    const tab = {
+      ...makeTab(),
+      workspaceId: 'ws1',
+    }
+    const confirmRecovery = vi.fn<() => Promise<string | undefined>>().mockResolvedValue(undefined)
+    const cancelRecovery = vi.fn()
+    const props = {
+      dialogs,
+      activeWorkspace: () => ({ id: 'ws1' }),
+      isWorkspaceMutatable: () => true,
+      tabOps: { closeTree } as unknown as ReturnType<typeof useTabOperations>,
+      sectionStore: createSectionStore(),
+      loadSections: async () => {},
+    }
+    render(() => <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} />)
+
+    setCloseTree({
+      kind: 'lost-worker-recovery',
+      tabs: [tab],
+      hints: ['The tab’s Worker is unavailable.'],
+      confirm: confirmRecovery,
+      cancel: cancelRecovery,
+    })
+
+    expect(await screen.findByRole('dialog', { name: 'Remove stale tab' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tab from layout' }))
+    await waitFor(() => expect(confirmRecovery).toHaveBeenCalledOnce())
+
+    setCloseTree({
+      kind: 'close',
+      review: {
+        tabs: [tab],
+        busy: [],
+        checkouts: [],
+        hints: [],
+      },
+      confirm: vi.fn(async () => undefined),
+      push: vi.fn(async () => ''),
+      cancel: vi.fn(),
+    })
+
+    expect(await screen.findByRole('dialog', { name: 'Close tabs' })).toBeInTheDocument()
+  })
+
+  it('routes newChildTab into newAgent or warns when the parent tab left the workspace', async () => {
+    const dialogs = makeDialogs()
+    const parent: Tab = {
+      ...makeTab(),
+      workspaceId: 'ws1',
+    }
+    let liveParent: Tab | undefined = parent
+    const props = {
+      creation: {
+        acceptsEarlyMetadata: () => false,
+        openAgent: vi.fn(async () => true),
+        openTerminal: vi.fn(async () => true),
+        retryFileOpen: vi.fn(async () => true),
+        hasUnresolvedFileOpen: () => false,
+        registerPayload: vi.fn(async () => true),
+        openWorkspace: vi.fn(async () => true),
+      },
+      dialogs,
+      activeWorkspace: () => ({ id: 'ws1' }),
+      isWorkspaceMutatable: () => true,
+      layoutStore: {
+        firstLeafIdFor: () => 'tile-1',
+      },
+      getCurrentTabContext: () => ({
+        workerId: 'w1',
+        workingDir: '/repo',
+        homeDir: '/home/u',
+        gitToplevel: '/repo',
+      }),
+      tabView: {
+        get: () => liveParent,
+        forWorkspace: () => (liveParent
+          ? [liveParent]
+          : []),
+      },
+      sectionStore: createSectionStore(),
+      loadSections: async () => {},
+    }
+    render(() => <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} />)
+
+    dialogs.newChildTab!.open(parent)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    expect(dialogs.newChildTab!.value()).toBeNull()
+    expect(dialogs.newAgent.value()).toEqual({
+      parentTabId: parent.id,
+      workspaceId: 'ws1',
+      workerId: 'w1',
+      workingDir: '/repo',
+    })
+
+    // Parent disappeared from the workspace before clicking Continue.
+    liveParent = undefined
+    dialogs.newChildTab!.open(parent)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    expect(showWarnToast).toHaveBeenCalledWith('The parent tab is no longer in this workspace. Choose an open tab.')
+    expect(dialogs.newChildTab!.value()).toBe(parent)
   })
 })

@@ -499,15 +499,52 @@ func GetToplevelInfo(ctx context.Context, dir string) ToplevelInfo {
 }
 
 func repoRootFromWorktreePaths(paths WorktreePaths) string {
-	if !pathutil.SamePath(paths.GitDir, paths.CommonDir) {
-		if filepath.Base(paths.CommonDir) == ".git" {
-			return filepath.Dir(paths.CommonDir)
-		}
-		if paths.CommonDir != "" {
-			return paths.CommonDir
+	if paths.CommonDir == "" {
+		return paths.TopLevel
+	}
+	if filepath.Base(paths.CommonDir) == ".git" {
+		parent := filepath.Dir(paths.CommonDir)
+		if !pathutil.SamePath(paths.GitDir, paths.CommonDir) || pathutil.SamePath(parent, paths.TopLevel) {
+			return parent
 		}
 	}
-	return paths.TopLevel
+	return paths.CommonDir
+}
+
+func resolveRepoRoot(ctx context.Context, paths WorktreePaths) string {
+	if paths.CommonDir == "" {
+		return paths.TopLevel
+	}
+	// Fast path: standard .git layout avoids spawning `git worktree list` on
+	// the BatchGetGitStatus hot path.
+	if filepath.Base(paths.CommonDir) == ".git" {
+		parent := filepath.Dir(paths.CommonDir)
+		if !pathutil.SamePath(paths.GitDir, paths.CommonDir) || pathutil.SamePath(parent, paths.TopLevel) {
+			return parent
+		}
+	}
+	entries, err := (Repository{GitDir: paths.CommonDir}).Worktrees(ctx)
+	if err != nil {
+		return repoRootFromWorktreePaths(paths)
+	}
+	mainRoot, err := VerifiedMainWorktreeRoot(ctx, paths, entries, func(ctx context.Context, candidate string) (WorktreePaths, bool, error) {
+		probe, err := ProbeRepository(ctx, candidate)
+		if err != nil {
+			return WorktreePaths{}, false, err
+		}
+		if probe.Absent {
+			return WorktreePaths{}, false, nil
+		}
+		verified, err := QueryWorktreePaths(ctx, candidate)
+		if err != nil {
+			return WorktreePaths{}, false, err
+		}
+		return verified, true, nil
+	})
+	if err == nil && mainRoot != "" {
+		return mainRoot
+	}
+	return paths.CommonDir
 }
 
 func readToplevelInfo(ctx context.Context, dir string) ToplevelInfo {
@@ -517,7 +554,7 @@ func readToplevelInfo(ctx context.Context, dir string) ToplevelInfo {
 	}
 	return ToplevelInfo{
 		Toplevel:   paths.TopLevel,
-		RepoRoot:   repoRootFromWorktreePaths(paths),
+		RepoRoot:   resolveRepoRoot(ctx, paths),
 		IsWorktree: !pathutil.SamePath(paths.GitDir, paths.CommonDir),
 	}
 }
@@ -629,19 +666,6 @@ func HasRefs(ctx context.Context, dir string, refs ...string) (map[string]bool, 
 		}
 	}
 	return found, nil
-}
-
-// HasAnyRef reports whether any ref exists under the given prefix
-// (e.g. "refs/remotes/origin/"). A trailing `/` on the prefix scopes
-// the probe to that namespace; an empty prefix matches every ref.
-// Returns a non-nil error only when `git for-each-ref` itself fails to
-// run — a successful command with empty output yields (false, nil).
-func HasAnyRef(ctx context.Context, dir, prefix string) (bool, error) {
-	out, runErr := Output(ctx, dir, "for-each-ref", "--count=1", "--format=%(refname)", prefix)
-	if runErr != nil {
-		return false, runErr
-	}
-	return strings.TrimSpace(out) != "", nil
 }
 
 // LookupRef probes whether `name` resolves as a local branch

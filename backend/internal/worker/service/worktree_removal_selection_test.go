@@ -190,9 +190,8 @@ func TestReviewedRemovalAndInterruptedCreationPreserveTheFirstAdmittedCheckout(t
 				receiveWorktreeTestResult(t, ctx, entered)
 				go recoverCheckout()
 				receiveWorktreeTestResult(t, ctx, contender)
-				if svc.worktreeLifecycle.admission.TryRLock() {
-					svc.worktreeLifecycle.admission.RUnlock()
-					t.Fatal("reviewed removal must hold exclusive admission before native Git")
+				if svc.worktreeLifecycle.tryReadLock(outer.WorkingDir) {
+					t.Fatal("reviewed removal must hold exclusive directory lock before native Git")
 				}
 				allow()
 				result := receiveWorktreeTestResult(t, ctx, removed)
@@ -209,9 +208,8 @@ func TestReviewedRemovalAndInterruptedCreationPreserveTheFirstAdmittedCheckout(t
 				receiveWorktreeTestResult(t, ctx, entered)
 				go remove()
 				receiveWorktreeTestResult(t, ctx, contender)
-				if svc.worktreeLifecycle.admission.TryLock() {
-					svc.worktreeLifecycle.admission.Unlock()
-					t.Fatal("interrupted creation must hold shared admission during native Git")
+				if svc.worktreeLifecycle.tryRemoveLock(outer.WorkingDir) {
+					t.Fatal("interrupted creation must hold shared ancestor lock during native Git")
 				}
 				allow()
 				recovery := receiveWorktreeTestResult(t, ctx, recovered)
@@ -274,9 +272,8 @@ func TestReviewedRemovalHoldsAdmissionThroughTrackingRetirement(t *testing.T) {
 		created <- creationResult{state, err}
 	}()
 	receiveWorktreeTestResult(t, ctx, contender)
-	if svc.worktreeLifecycle.admission.TryRLock() {
-		svc.worktreeLifecycle.admission.RUnlock()
-		t.Fatal("reviewed removal must hold exclusive admission until tracking retirement completes")
+	if svc.worktreeLifecycle.tryReadLock(original.WorkingDir) {
+		t.Fatal("reviewed removal must hold exclusive directory lock until tracking retirement completes")
 	}
 	allow()
 	result := receiveWorktreeTestResult(t, ctx, removed)
@@ -291,6 +288,62 @@ func TestReviewedRemovalHoldsAdmissionThroughTrackingRetirement(t *testing.T) {
 	require.Equal(t, "replacement", tracking.BranchName)
 	require.NoError(t, gitutil.Run(ctx, repo, "show-ref", "--verify", "refs/heads/original"))
 	require.FileExists(t, filepath.Join(original.WorkingDir, ".git"))
+}
+
+func TestReviewedRemovalDoesNotBlockUnrelatedWorkspaceCreation(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	repoA, repoB := initRepo(t), initRepo(t)
+	wtA := createWorktreeForTest(t, svc, repoA, "branch-a")
+	infoA, err := queryGitPathInfo(ctx, wtA.WorkingDir)
+	require.NoError(t, err)
+	owner := svc.RegisteredBy()
+	token := storeWorktreeRemovalTestSelection(t, svc, owner, infoA)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	allow := sync.OnceFunc(func() { close(release) })
+	defer allow()
+	svc.reviewedWorktreeRemoveRun = func(ctx context.Context, repo gitutil.Repository, path string) error {
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return repo.Run(ctx, "worktree", "remove", path)
+	}
+	removed := make(chan *leapmuxv1.RemoveGitWorktreeResponse, 1)
+	go func() {
+		removed <- svc.removeReviewedWorktree(ctx, channel.LocalAgentCaller(owner), &leapmuxv1.RemoveGitWorktreeRequest{
+			Path:               wtA.WorkingDir,
+			RemovalSelectionId: token,
+		}, wtA.WorkingDir)
+	}()
+	receiveWorktreeTestResult(t, ctx, entered)
+
+	// While wtA is mid-removal, admitting and creating a worktree in an unrelated
+	// repository must succeed without waiting on wtA's removal lock.
+	unrelatedDir := t.TempDir()
+	admitRelease, err := svc.worktreeLifecycle.admit(unrelatedDir)
+	require.NoError(t, err)
+	admitRelease()
+
+	planB, err := svc.validateCreateWorktree(ctx, createWorktreeValidation{
+		workingDir:   repoB,
+		branch:       "branch-b",
+		explicitPath: filepath.Join(t.TempDir(), "wt-b"),
+	})
+	require.NoError(t, err)
+	createdB, err := svc.executeCreateWorktree(ctx, planB)
+	require.NoError(t, err)
+	require.DirExists(t, createdB.WorkingDir)
+
+	allow()
+	result := receiveWorktreeTestResult(t, ctx, removed)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetReviewedOutcome(), result)
 }
 
 func receiveWorktreeTestResult[T any](t *testing.T, ctx context.Context, results <-chan T) T {
@@ -651,4 +704,22 @@ func TestReviewedRemovalUsesOneTokenForOneOwnerAndWorker(t *testing.T) {
 	require.ElementsMatch(t, []leapmuxv1.ReviewedWorktreeRemovalOutcome{confirmed, refused}, outcomes)
 	require.Equal(t, int64(1), runs.Load())
 	require.NoDirExists(t, checkout.WorkingDir)
+}
+
+func TestReviewedWorktreeRemovalIgnoresGlobalGitFilters(t *testing.T) {
+	// Not parallel because t.Setenv mutates GIT_CONFIG_GLOBAL for this process.
+	globalConfig := filepath.Join(t.TempDir(), "gitconfig")
+	require.NoError(t, os.WriteFile(globalConfig, []byte("[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tprocess = git-lfs filter-process\n"), 0o600))
+	t.Setenv("GIT_CONFIG_GLOBAL", globalConfig)
+
+	svc, _, _ := setupTestService(t)
+	ctx := t.Context()
+	repo := initRepo(t)
+	worktree := createWorktreeForTest(t, svc, repo, "global-lfs")
+
+	caller := channel.LocalAgentCaller(svc.RegisteredBy())
+	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree.WorkingDir)
+	require.NoError(t, err)
+	require.Empty(t, review.GetWorktreeRemovalBlockedReason(), "global git-lfs filters must not block worktree inspection")
+	require.NotEmpty(t, review.GetRemovalSelectionId())
 }

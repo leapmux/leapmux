@@ -129,10 +129,9 @@ When an agent reports a to-do list or a session goal, the **Goals & To-dos** sid
 
 When a provider spawns child subagents or background shell tasks, LeapMux lists their live statuses in the **Background tasks** sidebar section and on the thinking-indicator chip. Dynamic workflows group their child subagents under one workflow row. Click any subagent with a transcript in the sidebar to open it in its own tab. When a launch card in the transcript lists the subagent by name, you can also click that name. Closing that tab leaves the subagent's transcript intact so you can reopen it later.
 
-The panel also lists direct child agent tabs of the active tab, including when
-the active tab is a Terminal or File tab. These rows are labeled **Child tab**
-and show the child's own activity and prompts. Click a row to focus the same
-open tab in its tile.
+The panel also lists direct child agent tabs of the active Agent or Terminal
+tab. These rows are labeled **Child tab** and show the child's own activity and
+prompts. Click a row to focus the same open tab in its tile.
 
 ## Permission and approval prompts
 

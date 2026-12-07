@@ -187,17 +187,19 @@ describe('handleActivityChanged', () => {
 
         handleActivityChanged(childId, { state: AgentActivityState.WORKING }, live)
         handleActivityChanged(childId, { state: AgentActivityState.WAITING_FOR_USER, settleCause: AgentSettleCause.INPUT_REQUIRED }, live)
-        expect(stores.metadata.get(childId)).toMatchObject({ hasNotification: true })
-        expect(stores.metadata.get(childId)?.hasCompletionNotification).toBeFalsy()
+        expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('input')
+        expect(stores.view.getAgentTab(childId)?.hasNotification).toBe(true)
         expect(onSettled).not.toHaveBeenCalled()
 
         stores.publisher.presentation(TabType.AGENT, childId, { case: 'parentTabId', value: '' })
-        expect(stores.metadata.get(childId)?.hasCompletionNotification).toBeFalsy()
+        expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('input')
         expect(onSettled).not.toHaveBeenCalled()
         handleActivityChanged(childId, { state: AgentActivityState.WORKING }, live)
         handleActivityChanged(childId, { state: AgentActivityState.IDLE, numToolUses: 2, settleCause: AgentSettleCause.TURN_ENDED }, live)
         expect(onSettled).toHaveBeenCalledExactlyOnceWith(childId, 2)
-        expect(stores.metadata.get(childId)).toMatchObject({ hasNotification: true, hasCompletionNotification: true })
+        // Higher-severity unseen `input` event is not downgraded by `completed`.
+        expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('input')
+        expect(stores.view.getAgentTab(childId)?.hasNotification).toBe(true)
       }
       finally {
         dispose()
@@ -221,23 +223,15 @@ describe('handleActivityChanged', () => {
       }
       handleActivityChanged(childId, { state: AgentActivityState.WORKING }, live)
       handleActivityChanged(childId, { state: AgentActivityState.IDLE, settleCause: AgentSettleCause.TURN_ENDED }, live)
+      expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('completed')
       handleActivityChanged(childId, { state: AgentActivityState.WORKING }, live)
       handleActivityChanged(childId, { state: AgentActivityState.IDLE, settleCause: AgentSettleCause.PROCESS_EXIT }, live)
-      expect(stores.metadata.get(childId)).toMatchObject({
-        hasNotification: true,
-        hasCompletionNotification: true,
-      })
+      expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('exit')
 
       stores.publisher.presentation(TabType.AGENT, childId, { case: 'parentTabId', value: 'agent-1' })
-      expect(stores.metadata.get(childId)).toMatchObject({
-        hasNotification: true,
-        hasCompletionNotification: false,
-      })
+      expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('exit')
       stores.publisher.presentation(TabType.AGENT, childId, { case: 'parentTabId', value: '' })
-      expect(stores.metadata.get(childId)).toMatchObject({
-        hasNotification: true,
-        hasCompletionNotification: false,
-      })
+      expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('exit')
       expect(stores.view.getAgentTab(childId)?.hasNotification).toBe(true)
     })
   })

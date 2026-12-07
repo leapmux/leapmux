@@ -295,7 +295,7 @@ func validateBatch(
 		}
 	}
 	if !internal {
-		reason, opID, err := validateTabHierarchy(ctx, pre, working, wireBatch, physicalTabs, admission, principalID, auth)
+		reason, opID, err := validateTabHierarchy(ctx, pre, working, preRoots, postRoots, wireBatch, physicalTabs, admission, principalID, auth)
 		if reason != 0 || err != nil {
 			result.Reason, result.OffendingOpID, result.Err = reason, opID, err
 			return result, nil

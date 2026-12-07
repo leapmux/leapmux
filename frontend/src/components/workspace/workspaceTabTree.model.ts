@@ -25,6 +25,8 @@ import {
   compactDirectoryLabel,
   compositeKey,
   directoryPlaceKey,
+  directorySegmentCount,
+  disambiguateTrailingSegments,
   isLocalRepoKey,
   repoKeyAndLabel,
   shortRepoLabel,
@@ -41,6 +43,14 @@ import {
 export const NO_BRANCH_LABEL = '(no branch)'
 
 /**
+ * Shared `<shortRepo> / <branch>` formatting for checkout Places, cross-context
+ * child pills, and Needs Attention subtitles.
+ */
+export function formatCheckoutLabel(shortRepo: string, branchName: string | null): string {
+  return `${shortRepo} / ${branchName?.trim() || NO_BRANCH_LABEL}`
+}
+
+/**
  * Effective directory used to place a non-git tab into a `DirectoryPlace`
  * or compare parent/child directory context.
  *
@@ -48,8 +58,12 @@ export const NO_BRANCH_LABEL = '(no branch)'
  * a terminal out of its folder Place. Files fall back to their parent directory.
  * Inline viewers (`IMAGE`, `ARTIFACT`) have no directory.
  */
+function isViewerPlaceTab(tab: Tab): boolean {
+  return tab.type === TabType.ARTIFACT || tab.type === TabType.IMAGE
+}
+
 export function effectiveTabDirectory(tab: Tab): string {
-  if (tab.type === TabType.ARTIFACT || tab.type === TabType.IMAGE)
+  if (isViewerPlaceTab(tab))
     return ''
   if (isTerminalTab(tab))
     return normalizeDir(tab.shellStartDir || tab.workingDir || '')
@@ -164,19 +178,16 @@ export interface BranchRef {
   tabs: Tab[]
 }
 
-export interface CheckoutPlace {
-  kind: 'checkout'
-  /** Stable key: `checkoutPlaceKey(workerId, gitToplevel)`. */
-  key: string
-  repoKey: string
-  repoLabel: string
-  shortRepo: string
-  branchName: string | null
-  /** Formatted label shown in the Depth-1 row: `<shortRepo> / <branch>` (with disambiguation if needed). */
-  displayLabel: string
+/** Shared checkout metadata carried by both `CheckoutPlace` rows and `ChildContext` pills. */
+export interface CheckoutDescriptor {
   workerId: string
   gitToplevel: string
+  repoKey: string
+  repoLabel: string
+  branchName: string | null
   isWorktree: boolean
+  /** Formatted label: `<shortRepo> / <branch>` (with disambiguation if needed). */
+  displayLabel: string
   homeDir: string
   flavor: PathFlavor | undefined
   /** Non-empty only when the same checkout label collides across workers. */
@@ -184,19 +195,30 @@ export interface CheckoutPlace {
   diffAdded: number
   diffDeleted: number
   diffUntracked: number
-  nodes: TabNode[]
 }
 
-export interface DirectoryPlace {
-  kind: 'directory'
-  /** Stable key: `directoryPlaceKey(workerId, dir)`. */
-  key: string
+/** Shared directory metadata carried by both `DirectoryPlace` rows and `ChildContext` pills. */
+export interface DirectoryDescriptor {
   workerId: string
   dir: string
   displayLabel: string
   homeDir: string
   flavor: PathFlavor | undefined
   workerLabel: string
+}
+
+export interface CheckoutPlace extends CheckoutDescriptor {
+  kind: 'checkout'
+  /** Stable key: `checkoutPlaceKey(workerId, gitToplevel)`. */
+  key: string
+  shortRepo: string
+  nodes: TabNode[]
+}
+
+export interface DirectoryPlace extends DirectoryDescriptor {
+  kind: 'directory'
+  /** Stable key: `directoryPlaceKey(workerId, dir)`. */
+  key: string
   nodes: TabNode[]
 }
 
@@ -228,31 +250,8 @@ export interface TabTree {
  * lives on a different checkout, directory, or Worker than its parent.
  */
 export type ChildContext
-  = | {
-    kind: 'checkout'
-    workerId: string
-    gitToplevel: string
-    repoKey: string
-    repoLabel: string
-    branchName: string | null
-    isWorktree: boolean
-    displayLabel: string
-    homeDir: string
-    flavor: PathFlavor | undefined
-    workerLabel: string
-    diffAdded: number
-    diffDeleted: number
-    diffUntracked: number
-  }
-  | {
-    kind: 'directory'
-    workerId: string
-    dir: string
-    displayLabel: string
-    homeDir: string
-    flavor: PathFlavor | undefined
-    workerLabel: string
-  }
+  = | ({ kind: 'checkout' } & CheckoutDescriptor)
+    | ({ kind: 'directory' } & DirectoryDescriptor)
 
 /** Collect every tab inside a subtree list (root + all descendants). */
 export function flattenTabNodes(nodes: readonly TabNode[]): Tab[] {
@@ -313,7 +312,7 @@ export function nestSubagentTabs(tabs: readonly Tab[]): TabNode[] {
   ]))
   const ordinaryById = new Map(
     tabs
-      .filter(tab => !isSubagentTab(tab) && !(isAgentTab(tab) && Boolean(tab.nativeRootAgentId)))
+      .filter(tab => !isSubagentTab(tab))
       .map(tab => [
         tab.id,
         tabKey(tab),
@@ -326,7 +325,7 @@ export function nestSubagentTabs(tabs: readonly Tab[]): TabNode[] {
     if (tab.parentTabId) {
       parent = ordinaryById.get(tab.parentTabId)
     }
-    else if (isAgentTab(tab) && (isSubagentTab(tab) || tab.nativeRootAgentId)) {
+    else if (isAgentTab(tab) && isSubagentTab(tab)) {
       const nativeParentId = tab.parentAgentId || tab.nativeRootAgentId
       if (nativeParentId)
         parent = tabKey({ type: TabType.AGENT, id: nativeParentId })
@@ -414,7 +413,7 @@ export function childContextFor(
   store: RepoGitStore,
   workerInfoFn?: (id: string) => WorkerInfo | null,
 ): ChildContext | undefined {
-  if (tab.type === TabType.ARTIFACT || tab.type === TabType.IMAGE)
+  if (isViewerPlaceTab(tab))
     return undefined
 
   const tabWorker = tab.workerId ?? ''
@@ -436,11 +435,9 @@ export function childContextFor(
   if (tabRepo && tabToplevel) {
     if (!workerDiffers && tabToplevel === parentToplevel)
       return undefined
-    const short = shortRepoLabel(tabRepo.label, new Set())
+    const short = shortRepoLabel(tabRepo.label)
     const branch = tabGit.branchLabel || null
-    const baseLabel = branch
-      ? `${short} / ${branch}`
-      : `${short} / ${NO_BRANCH_LABEL}`
+    const baseLabel = formatCheckoutLabel(short, branch)
     const displayLabel = workerLabel
       ? `${baseLabel} (${workerLabel})`
       : baseLabel
@@ -537,7 +534,7 @@ export function buildTree(
   for (const root of roots) {
     const tab = root.tab
     // 1. Inline viewers (Artifact, Image) always live in the Viewers Place.
-    if (tab.type === TabType.ARTIFACT || tab.type === TabType.IMAGE) {
+    if (isViewerPlaceTab(tab)) {
       viewerNodes.push(root)
       continue
     }
@@ -607,46 +604,58 @@ export function buildTree(
   }
 
   // --- Finalize Checkout Places ---
-  // Detect short-repo collisions across distinct repoKeys so `org-a/app` vs `org-b/app` disambiguate.
-  const reposByShort = new Map<string, Set<string>>()
-  for (const c of checkouts.values()) {
-    const short = shortRepoLabel(c.repoLabel, new Set())
-    let set = reposByShort.get(short)
-    if (!set) {
-      set = new Set()
-      reposByShort.set(short, set)
-    }
-    set.add(c.repoKey)
-  }
-  const collidingShorts = new Set<string>()
-  for (const [short, keys] of reposByShort) {
-    if (keys.size > 1)
-      collidingShorts.add(short)
-  }
+  // Disambiguate colliding repo labels incrementally across distinct repoKeys
+  // (e.g. `org-a/app` vs `org-b/app`, or `github.com/org/app` vs `gitlab.com/org/app`).
+  const rawCheckouts = [
+    ...checkouts.values(),
+  ]
+  const shortRepoByCheckout = disambiguateTrailingSegments(rawCheckouts, {
+    identity: c => c.repoKey,
+    format: (c, segments) => shortRepoLabel(c.repoLabel, segments),
+    maxSegments: c => c.repoLabel.split('/').filter(Boolean).length,
+  })
 
   // Detect duplicate `(shortRepo, branchName)` labels across multiple clones/workers.
-  const checkoutBaseCounts = new Map<string, { workerIds: Set<string>, toplevels: Set<string> }>()
-  for (const c of checkouts.values()) {
-    const short = shortRepoLabel(c.repoLabel, collidingShorts)
+  const checkoutBaseGroups = new Map<string, { workerIds: Set<string>, toplevels: Set<string>, members: RawCheckout[] }>()
+  for (const c of rawCheckouts) {
+    const short = shortRepoByCheckout.get(c)!
     const baseKey = compositeKey(short, c.branchName ?? NO_BRANCH_LABEL)
-    let stats = checkoutBaseCounts.get(baseKey)
-    if (!stats) {
-      stats = {
+    let group = checkoutBaseGroups.get(baseKey)
+    if (!group) {
+      group = {
         workerIds: new Set(),
         toplevels: new Set(),
+        members: [],
       }
-      checkoutBaseCounts.set(baseKey, stats)
+      checkoutBaseGroups.set(baseKey, group)
     }
-    stats.workerIds.add(c.workerId)
-    stats.toplevels.add(c.gitToplevel)
+    group.workerIds.add(c.workerId)
+    group.toplevels.add(c.gitToplevel)
+    group.members.push(c)
+  }
+
+  // Disambiguate colliding checkout toplevel paths incrementally per baseKey.
+  const toplevelSuffixByCheckout = new Map<RawCheckout, string>()
+  for (const group of checkoutBaseGroups.values()) {
+    if (group.toplevels.size <= 1)
+      continue
+    const entries = group.members.map(c => ({
+      raw: c,
+      tildified: tildifyForWorker(c.gitToplevel, workerInfoFn?.(c.workerId)),
+    }))
+    const suffixes = disambiguateTrailingSegments(entries, {
+      identity: e => e.tildified,
+      format: (e, segments) => compactDirectoryLabel(e.tildified, segments),
+      maxSegments: e => directorySegmentCount(e.tildified),
+    })
+    for (const entry of entries)
+      toplevelSuffixByCheckout.set(entry.raw, suffixes.get(entry)!)
   }
 
   const localRank = (key: string): number => isLocalRepoKey(key)
     ? 1
     : 0
-  const checkoutPlaces: CheckoutPlace[] = [
-    ...checkouts.values(),
-  ]
+  const checkoutPlaces: CheckoutPlace[] = rawCheckouts
     .toSorted((a, b) => {
       const aRank = localRank(a.repoKey)
       const bRank = localRank(b.repoKey)
@@ -684,19 +693,19 @@ export function buildTree(
           break
         }
       }
-      const shortRepo = shortRepoLabel(c.repoLabel, collidingShorts)
+      const shortRepo = shortRepoByCheckout.get(c)!
       const branchLabel = c.branchName ?? NO_BRANCH_LABEL
       const baseKey = compositeKey(shortRepo, branchLabel)
-      const stats = checkoutBaseCounts.get(baseKey)
-      const workerCount = stats?.workerIds.size ?? 1
-      const toplevelCount = stats?.toplevels.size ?? 1
+      const group = checkoutBaseGroups.get(baseKey)
+      const workerCount = group?.workerIds.size ?? 1
+      const toplevelSuffix = toplevelSuffixByCheckout.get(c)
       const info = workerInfoFn?.(c.workerId)
-      const baseDisplay = `${shortRepo} / ${branchLabel}`
+      const baseDisplay = formatCheckoutLabel(shortRepo, c.branchName)
       const suffixes: string[] = []
       if (workerCount > 1)
         suffixes.push(info?.name || c.workerId)
-      if (toplevelCount > 1)
-        suffixes.push(tildifyForWorker(c.gitToplevel, info))
+      if (toplevelSuffix)
+        suffixes.push(toplevelSuffix)
       const displayLabel = suffixes.length > 0
         ? `${baseDisplay} (${suffixes.join(', ')})`
         : baseDisplay
@@ -729,38 +738,18 @@ export function buildTree(
   ].map((d) => {
     const info = workerInfoFn?.(d.workerId)
     const tildified = tildifyForWorker(d.dir, info)
-    const short = compactDirectoryLabel(tildified, 1)
-    return { raw: d, info, tildified, short }
+    return { raw: d, info, tildified }
   })
-  // Disambiguate colliding compact directory names across distinct paths
+  // Disambiguate colliding compact directory names incrementally across distinct paths
   // (e.g. `/a/b/c/notes` vs `/x/y/z/notes` -> `…/c/notes` vs `…/z/notes`).
-  const pathsByShort = new Map<string, Set<string>>()
-  for (const m of dirMeta) {
-    let set = pathsByShort.get(m.short)
-    if (!set) {
-      set = new Set()
-      pathsByShort.set(m.short, set)
-    }
-    set.add(m.tildified)
-  }
-  const pathsByMedium = new Map<string, Set<string>>()
-  const dirWithLabel = dirMeta.map((m) => {
-    const medium = (pathsByShort.get(m.short)?.size ?? 0) > 1
-      ? compactDirectoryLabel(m.tildified, 2)
-      : m.short
-    let set = pathsByMedium.get(medium)
-    if (!set) {
-      set = new Set()
-      pathsByMedium.set(medium, set)
-    }
-    set.add(m.tildified)
-    return { ...m, medium }
+  const baseLabelByDir = disambiguateTrailingSegments(dirMeta, {
+    identity: m => m.tildified,
+    format: (m, segments) => compactDirectoryLabel(m.tildified, segments),
+    maxSegments: m => directorySegmentCount(m.tildified),
   })
   const dirLabelWorkers = new Map<string, Set<string>>()
-  const dirResolved = dirWithLabel.map((m) => {
-    const baseLabel = (pathsByMedium.get(m.medium)?.size ?? 0) > 1
-      ? m.tildified
-      : m.medium
+  const dirResolved = dirMeta.map((m) => {
+    const baseLabel = baseLabelByDir.get(m)!
     let set = dirLabelWorkers.get(baseLabel)
     if (!set) {
       set = new Set()

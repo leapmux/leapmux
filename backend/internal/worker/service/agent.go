@@ -1904,7 +1904,7 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 	// WORKING with active_background_tasks=0, and the CLI then refused the close
 	// naming work its own count said was not there.
 	activity, published := svc.Output.agentActivityForReply(bgCtx(), a.ID, info.RootAgentId)
-	info.ActivityState, info.ActiveBackgroundTasks = activity.State, activity.ActiveTasks
+	info.ActivityState, info.ActiveBackgroundTasks, info.PendingControlRequests = activity.State, activity.ActiveTasks, activity.PendingControlRequests
 	if a.ParentAgentID.Valid {
 		info.BackgroundTaskStatus = leapmuxv1.BackgroundTaskStatus(activity.TaskStatus)
 	}

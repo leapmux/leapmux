@@ -1,8 +1,12 @@
-import type { TerminalNotification } from '~/generated/proto/leapmux/v1/terminal_pb'
+import type { TerminalNotification, TerminalStatusChange } from '~/generated/proto/leapmux/v1/terminal_pb'
+import type { TerminalTab } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
-import { handleTerminalBell, handleTerminalNotification, markTerminalExited } from './terminalEvents'
+import { applyTerminalStatusChange, handleTerminalBell, handleTerminalNotification, markTerminalExited } from './terminalEvents'
 
 const notifyOs = vi.fn()
 vi.mock('~/lib/osNotification', () => ({
@@ -61,7 +65,7 @@ describe('handleTerminalNotification for a quake terminal', () => {
     handleTerminalNotification(QUAKE_ID, NOTIFICATION, d)
 
     expect(notifyOs).not.toHaveBeenCalled()
-    expect(d.metadata.get(QUAKE_ID)?.hasNotification).toBeUndefined()
+    expect(d.metadata.get(QUAKE_ID)?.attentionEvent).toBeUndefined()
   })
 
   it('raises one while its panel is closed', () => {
@@ -72,7 +76,7 @@ describe('handleTerminalNotification for a quake terminal', () => {
     handleTerminalNotification(QUAKE_ID, NOTIFICATION, d)
 
     expect(notifyOs).toHaveBeenCalledWith({ title: 'build', body: 'done', tag: QUAKE_ID })
-    expect(d.metadata.get(QUAKE_ID)?.hasNotification).toBe(true)
+    expect(d.metadata.get(QUAKE_ID)?.attentionEvent?.kind).toBe('activity')
   })
 
   // The badge goes on the row a surface RENDERS. No surface renders a quake
@@ -91,8 +95,8 @@ describe('handleTerminalNotification for a quake terminal', () => {
 
     handleTerminalNotification(QUAKE_ID, NOTIFICATION, d)
 
-    expect(d.metadata.get('agent-1')?.hasNotification).toBe(true)
-    expect(d.metadata.get(QUAKE_ID)?.hasNotification).toBeUndefined()
+    expect(d.metadata.get('agent-1')?.attentionEvent?.kind).toBe('activity')
+    expect(d.metadata.get(QUAKE_ID)?.attentionEvent).toBeUndefined()
   })
 
   it('badges a placed terminal on its own row', () => {
@@ -103,7 +107,7 @@ describe('handleTerminalNotification for a quake terminal', () => {
 
     handleTerminalBell('t-placed', d)
 
-    expect(d.metadata.get('t-placed')?.hasNotification).toBe(true)
+    expect(d.metadata.get('t-placed')?.attentionEvent?.kind).toBe('activity')
   })
 
   // A caller with no panels at all -- every unit test of the placed path, and
@@ -125,7 +129,7 @@ describe('handleTerminalBell for a quake terminal', () => {
 
     handleTerminalBell(QUAKE_ID, d)
 
-    expect(d.metadata.get(QUAKE_ID)?.hasNotification).toBeUndefined()
+    expect(d.metadata.get(QUAKE_ID)?.attentionEvent).toBeUndefined()
   })
 
   it('badges the row while its panel is closed', () => {
@@ -135,17 +139,100 @@ describe('handleTerminalBell for a quake terminal', () => {
 
     handleTerminalBell(QUAKE_ID, d)
 
-    expect(d.metadata.get(QUAKE_ID)?.hasNotification).toBe(true)
     expect(d.metadata.get(QUAKE_ID)?.attentionEvent?.kind).toBe('activity')
   })
 })
 
 describe('markTerminalExited', () => {
-  it('stamps an exit attentionEvent on the terminal metadata', () => {
+  it('stamps an exit attentionEvent only for live off-screen exits and preserves exitCode', () => {
     const metadata = createTabMetadataStore()
-    markTerminalExited(metadata, 'term-exit')
+    const selection = {
+      activeKeyForTile: (tileId: string) => (tileId === 'tile-visible'
+        ? `${TabType.TERMINAL}:term-visible`
+        : null),
+      activeKeyForWorkspace: () => null,
+    } as unknown as TabSelectionStore
+    const view = {
+      getTerminalTab: (id: string) => (id === 'term-visible'
+        ? { tileId: 'tile-visible', workspaceId: 'ws-1' }
+        : { tileId: 'tile-bg', workspaceId: 'ws-1' }),
+    }
+    const badgeDeps = {
+      metadata,
+      selection,
+      getActiveWorkspaceId: () => 'ws-1',
+      view,
+    }
 
-    expect(metadata.get('term-exit')?.attentionEvent?.kind).toBe('exit')
-    expect(metadata.get('term-exit')?.attentionEvent?.at).toBeGreaterThan(0)
+    // Replayed exit (live: false) must not stamp attentionEvent.
+    markTerminalExited(metadata, 'term-replayed', { live: false, exitCode: 1 }, badgeDeps)
+    expect(metadata.get('term-replayed')?.attentionEvent).toBeUndefined()
+
+    // Live exit while visible on screen must not stamp attentionEvent.
+    markTerminalExited(metadata, 'term-visible', { live: true, exitCode: 1 }, badgeDeps)
+    expect(metadata.get('term-visible')?.attentionEvent).toBeUndefined()
+
+    // Live exit while off-screen stamps exit attentionEvent with exitCode.
+    markTerminalExited(metadata, 'term-bg', { live: true, exitCode: 42 }, badgeDeps)
+    expect(metadata.get('term-bg')?.attentionEvent?.kind).toBe('exit')
+    expect(metadata.get('term-bg')?.attentionEvent?.exitCode).toBe(42)
+  })
+
+  it('stamps STARTUP_FAILED attentionEvent only on live off-screen transitions from STARTING', () => {
+    const metadata = createTabMetadataStore()
+    const repoGitStore = createRepoGitStore()
+    const selection = {
+      activeKeyForTile: (tileId: string) => (tileId === 'tile-visible'
+        ? `${TabType.TERMINAL}:term-vis`
+        : null),
+      activeKeyForWorkspace: () => null,
+    } as unknown as TabSelectionStore
+    const view = {
+      getTerminalTab: (id: string) => (id === 'term-vis'
+        ? { tileId: 'tile-visible', workspaceId: 'ws-1' }
+        : { tileId: 'tile-bg', workspaceId: 'ws-1' }),
+    }
+    const badgeDeps = {
+      metadata,
+      selection,
+      getActiveWorkspaceId: () => 'ws-1',
+      view,
+    }
+    const failedEvent = {
+      status: TerminalStatus.STARTUP_FAILED,
+      startupError: 'boom',
+    } as TerminalStatusChange
+
+    // Cold replay (existingTab undefined) must not stamp attentionEvent.
+    applyTerminalStatusChange(metadata, repoGitStore, undefined, 'term-cold', failedEvent, () => {}, 'w1', badgeDeps)
+    expect(metadata.get('term-cold')?.attentionEvent).toBeUndefined()
+
+    // On-screen STARTING -> STARTUP_FAILED must not stamp attentionEvent.
+    const visTab = { id: 'term-vis', status: TerminalStatus.STARTING, workerId: 'w1' } as TerminalTab
+    applyTerminalStatusChange(metadata, repoGitStore, visTab, 'term-vis', failedEvent, () => {}, 'w1', badgeDeps)
+    expect(metadata.get('term-vis')?.attentionEvent).toBeUndefined()
+
+    // Off-screen STARTING -> STARTUP_FAILED stamps error attentionEvent.
+    const bgTab = { id: 'term-bg', status: TerminalStatus.STARTING, workerId: 'w1' } as TerminalTab
+    applyTerminalStatusChange(metadata, repoGitStore, bgTab, 'term-bg', failedEvent, () => {}, 'w1', badgeDeps)
+    expect(metadata.get('term-bg')?.attentionEvent?.kind).toBe('error')
+  })
+
+  it('preserves existing activity attention timestamp across repeated background bells', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1000)
+      const d = deps()
+      handleTerminalBell('t-bell', d)
+      const firstAt = d.metadata.get('t-bell')?.attentionEvent?.at
+      expect(firstAt).toBe(1000)
+
+      vi.setSystemTime(5000)
+      handleTerminalBell('t-bell', d)
+      expect(d.metadata.get('t-bell')?.attentionEvent?.at).toBe(1000)
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })

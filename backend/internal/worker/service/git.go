@@ -1347,14 +1347,10 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 	}
 	if info.IsWorktree {
 		resp.WorktreePath = info.TopLevel
-		// Look up the worktree DB row so the dialog can tell a tracked
-		// worktree (has a row, so closing its tabs with REMOVE actually
-		// deletes the dir) from an untracked one. Treat sql.ErrNoRows as
-		// "untracked worktree" and return worktree_id="" so the dialog
-		// toasts honestly instead of promising a removal the coupled
-		// tab-close path can't make.
-		// Surface every other lookup error so a transient DB failure
-		// doesn't silently strip the id and force the fallback path.
+		// Look up the worktree DB row so callers can tell a tracked worktree
+		// from an untracked one. Treat sql.ErrNoRows as "untracked worktree"
+		// and return worktree_id=""; surface every other lookup error so a
+		// transient DB failure does not silently strip the id.
 		wt, wtErr := svc.Queries.GetWorktreeByPath(ctx, pathutil.Canonicalize(info.TopLevel))
 		if wtErr == nil {
 			resp.WorktreeId = wt.ID
@@ -1388,10 +1384,9 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 }
 
 // inspectWorktreeRemoval reports whether `git worktree remove` can run against
-// the working tree at dirPath. It is the RPC face of worktreeRemovalBlockedReason,
-// which DeleteBranchDialog calls at CONFIRM time. That dialog hands the removal
-// to the coupled tab closes and dismisses itself, so a refusal that arrives
-// later has no dialog left to render it.
+// the working tree at dirPath. It is the legacy non-selection RPC face of
+// worktreeRemovalBlockedReason; reviewed removals pass a removal_selection_id
+// and verify through verifyReviewedRemovalEligibility instead.
 func (svc *Service) inspectWorktreeRemoval(ctx context.Context, dirPath string) (*leapmuxv1.InspectWorktreeRemovalResponse, error) {
 	reason, err := svc.worktreeRemovalBlockedReason(ctx, dirPath, nil)
 	if err != nil {
@@ -1407,7 +1402,7 @@ func (svc *Service) inspectWorktreeRemoval(ctx context.Context, dirPath string) 
 // prompt and inspectBranchDeletion -- where the dialogs and `control tab close`
 // learn it at no extra round trip.
 //
-// It reaches the removal site too. removeWorktreeIfLastReference calls it
+// It reaches the removal site too. removeWorktreeIfLastReferenceRecorded calls it
 // inside the per-worktree removal lock it already holds, so a client that
 // ignores the verdict is still refused at the line that runs the removal, and a
 // `git worktree lock` taken after a dialog opened beats the answer that dialog
@@ -2464,31 +2459,7 @@ func (svc *Service) hasOtherNonWorktreeTabOnBranch(ctx context.Context, tabType 
 	if err != nil {
 		return false, err
 	}
-
-	probeG, probeCtx := errgroup.WithContext(gctx)
-	// Goroutine bound. The FORK budget lives on the probe (see
-	// branchProbeConcurrency), which is what makes it per-call rather than
-	// per-scan.
-	probeG.SetLimit(branchProbeConcurrency)
-	var hit atomic.Bool
-	for _, dir := range dirs {
-		if hit.Load() {
-			break
-		}
-		probeG.Go(func() error {
-			if hit.Load() {
-				return nil
-			}
-			matches, err := probe.matches(probeCtx, dir, repoGitDir, branchName)
-			if err == nil && matches {
-				hit.Store(true)
-				cancel()
-			}
-			return nil
-		})
-	}
-	_ = probeG.Wait()
-	return hit.Load(), nil
+	return hasOtherNonWorktreeTabInDirs(gctx, dirs, probe, repoGitDir, branchName), nil
 }
 
 // collectTabDirs reads (tab_type, tab_id, working_dir) rows into a slice of
@@ -3156,9 +3127,39 @@ func readGitConfigRegexp(ctx context.Context, dir, pattern string) (map[string]s
 	return result, nil
 }
 
+// readLocalGitConfigRegexp reads repository and worktree configuration
+// (including local includes) while ignoring user-global and system Git config
+// so host-wide tools such as git-lfs in ~/.gitconfig do not look like
+// repository-configured filters.
+func readLocalGitConfigRegexp(ctx context.Context, dir, pattern string) (map[string]string, error) {
+	output, diagnostic, err := gitutil.CaptureWithEnv(
+		ctx,
+		dir,
+		[]string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull},
+		"config", "-z", "--get-regexp", pattern,
+	)
+	return parseGitConfigRegexpOutput(ctx, output, diagnostic, err)
+}
+
 // readGitConfigValues keeps repeated values in Git's configuration order.
 func readGitConfigValues(ctx context.Context, dir, pattern string) (map[string][]string, error) {
 	output, diagnostic, err := gitutil.Capture(ctx, dir, "config", "-z", "--get-regexp", pattern)
+	return parseGitConfigValuesOutput(ctx, output, diagnostic, err)
+}
+
+func parseGitConfigRegexpOutput(ctx context.Context, output, diagnostic []byte, err error) (map[string]string, error) {
+	values, parseErr := parseGitConfigValuesOutput(ctx, output, diagnostic, err)
+	if parseErr != nil || len(values) == 0 {
+		return nil, parseErr
+	}
+	result := make(map[string]string, len(values))
+	for key, entries := range values {
+		result[key] = entries[len(entries)-1]
+	}
+	return result, nil
+}
+
+func parseGitConfigValuesOutput(ctx context.Context, output, diagnostic []byte, err error) (map[string][]string, error) {
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, errors.Join(ctxErr, err)
@@ -3561,40 +3562,16 @@ func buildGitPathInfo(ctx context.Context, dirPath, directory string, paths gitu
 // verifiedMainWorktreeRoot verifies the catalog's candidate before publishing it.
 // A separate administrative directory can occupy Git's non-bare first entry.
 func verifiedMainWorktreeRoot(ctx context.Context, selected gitutil.WorktreePaths, entries []gitutil.WorktreeEntry) (string, error) {
-	if len(entries) == 0 {
-		return "", errors.New("git returned no main worktree candidate")
-	}
-	if entries[0].Bare {
-		return "", nil
-	}
-	candidate := pathutil.Canonicalize(entries[0].Path)
-	if pathutil.SamePath(candidate, selected.CommonDir) {
-		return "", nil
-	}
-	stat, err := os.Stat(candidate)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("inspect the main worktree candidate: %w", err)
-	}
-	if !stat.IsDir() {
-		return "", nil
-	}
-	paths := selected
-	if !pathutil.SamePath(selected.TopLevel, candidate) {
-		paths, err = discoverGitRepository(ctx, candidate, gitutil.QueryWorktreePaths)
-		if err != nil {
-			if errors.Is(err, errNotGitRepo) {
-				return "", nil
-			}
-			return "", fmt.Errorf("verify the main worktree candidate: %w", err)
+	return gitutil.VerifiedMainWorktreeRoot(ctx, selected, entries, func(ctx context.Context, candidate string) (gitutil.WorktreePaths, bool, error) {
+		paths, err := discoverGitRepository(ctx, candidate, gitutil.QueryWorktreePaths)
+		if errors.Is(err, errNotGitRepo) {
+			return gitutil.WorktreePaths{}, false, nil
 		}
-	}
-	if !pathutil.SamePath(paths.TopLevel, candidate) || !pathutil.SamePath(paths.CommonDir, selected.CommonDir) || !pathutil.SamePath(paths.GitDir, paths.CommonDir) {
-		return "", nil
-	}
-	return candidate, nil
+		if err != nil {
+			return gitutil.WorktreePaths{}, false, err
+		}
+		return paths, true, nil
+	})
 }
 
 // mergeGitFileStatusFromPathInfo backfills identity fields from path-info when

@@ -1,29 +1,16 @@
 import type { Accessor } from 'solid-js'
 import type { SidebarSectionDef } from './CollapsibleSidebar'
-import type { LocalLinkActivationSource } from './localLinkActivation'
-import type { SectionActions } from './sectionUtils'
+import type {
+  Getterized,
+  SidebarDerivedTabContextProps,
+  SidebarSectionWiringProps,
+  SidebarSharedOptionalProps,
+  SidebarSharedRequiredProps,
+} from './sidebarProps'
 import type { WorkspaceOperations } from './useWorkspaceOperations'
-import type { ManagedSshHost } from '~/api/sshHosts'
-import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
-import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
-import type { SshHostActions } from '~/components/workers/sshHostActions'
-import type { AttentionItem } from '~/components/workspace/attentionQueue'
-import type { BranchRefActions } from '~/components/workspace/branchActions'
-import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
-import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
-import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { WorkerInfo } from '~/lib/workerInfoCache'
-import type { TodoItem } from '~/models/todo'
-import type { BackgroundTaskDisplayItem, BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
-import type { GoalSurface } from '~/stores/chatGoal'
-import type { createRepoGitStore, GitFilterTab } from '~/stores/repoGit.store'
-import type { createSectionStore } from '~/stores/section.store'
-import type { TabItemOps } from '~/stores/tab.types'
-import type { TabSelectionStore } from '~/stores/tabSelection.store'
-import type { TabView } from '~/stores/tabView'
 import CheckCheck from 'lucide-solid/icons/check-check'
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
@@ -71,109 +58,22 @@ export const SECTION_DEFAULT_SIZES: Partial<Record<SectionType, number>> = {
 /**
  * All dependencies needed to build a `SidebarSectionDef` for any section type.
  * Both LeftSidebar and RightSidebar populate this from their props.
+ *
+ * Optional sidebar fields arrive through always-present reactive getters on
+ * `useSidebarCore.createCtx`, so `Getterized<...>` types them as required
+ * `T | undefined` to satisfy `exactOptionalPropertyTypes`.
  */
-export interface SectionDefContext {
-  // Section store
-  sectionStore: ReturnType<typeof createSectionStore>
-
-  // Workspace operations
+export interface SectionDefContext
+  extends SidebarSharedRequiredProps,
+  Getterized<SidebarSharedOptionalProps>,
+  Getterized<SidebarSectionWiringProps>,
+  SidebarDerivedTabContextProps {
   wsOps: WorkspaceOperations
   getWorkspacesForGroup: (sectionId: string) => readonly Workspace[]
-  activeWorkspaceId: string | null
-  /** Open the New workspace dialog, into `sectionId` and from `startPoint`. */
-  onNewWorkspace: (sectionId: string | null, startPoint: WorkspaceStartPoint) => void
-  onSelectWorkspace: (id: string) => void
   /** Expand a collapsed section, so a revealed row has a box to scroll into. */
   expandSection?: (sectionId: string) => void
-  sectionActions: SectionActions
-  // The fields below arrive through always-present reactive getters on the
-  // context object (`useSidebarCore.createCtx`), so their declared type is
-  // "required, maybe undefined" rather than optional: under
-  // exactOptionalPropertyTypes a getter yielding undefined cannot satisfy an
-  // optional property.
-  /** Open a new agent / terminal at one of a workspace's checkouts. */
-  workspaceStartActions: WorkspaceStartActions | undefined
-  view: TabView | undefined
-  selection: TabSelectionStore | undefined
-  onTabClick: ((type: number, id: string) => void) | undefined
-  tabItemOps: TabItemOps | undefined
-  /** Tile ids in top-left-first traversal order for `workspaceId`. */
-  getTileOrderForWorkspace: ((workspaceId: string) => readonly string[]) | undefined
-  /** Branch-menu callbacks, unbound. Each branch row binds them to its own ref. */
-  branchActions: BranchRefActions | undefined
-
-  // Files section
-  workerId: string
-  workingDir: string
-  gitToplevel: string
-  homeDir: string
-  fileTreePath: string
-  onFileSelect: (path: string) => void
-  onFileOpen: ((path: string, openSource?: GitFilterTab) => void) | undefined
-  onFileOpenAsChild?: ((path: string, openSource?: GitFilterTab) => void) | undefined
-  allowFileMention: boolean
-  onOpenTerminal: ((dirPath: string) => void) | undefined
-  gitStatusStore: ReturnType<typeof createRepoGitStore>
-  /** Always provided via a reactive getter; undefined when no file tab is active. */
-  activeFilePath: string | undefined
-  hasActiveFileTab: boolean | undefined
-  turnEndTrigger: number | undefined
-  /**
-   * Whether the active tab's working dir is settled enough to fetch
-   * directory listings / git status. Mirrors the same gate used for
-   * repoGitStore.refresh in AppShell. See isTabReadyForGitStatus.
-   */
-  activeTabReady: boolean
   filesSectionHandle: Accessor<FilesSectionHandle | undefined>
   setFilesSectionHandle: (handle: FilesSectionHandle | undefined) => void
-
-  // Goals and to-dos section
-  showGoalsAndTodos: boolean
-  activeTodos: TodoItem[]
-  /** Absent when the active provider has no session-goal feature. */
-  activeGoal: GoalSurface | undefined
-
-  // Background tasks section
-  showBackgroundTasks: boolean
-  activeBackgroundTasks: BackgroundTaskDisplayItem[]
-  /** The worker could not answer for this root's registry. */
-  activeBackgroundTasksFailed: boolean
-  onOpenChildTab?: ((tabId: string) => void) | undefined
-  onOpenBackgroundTask: ((item: BackgroundTaskItem) => void) | undefined
-
-  // Needs attention section
-  showNeedsAttention: boolean
-  attentionItems: readonly AttentionItem[]
-  onSelectAttentionItem: ((item: AttentionItem) => void) | undefined
-  onDismissAttentionItem: ((item: AttentionItem) => void) | undefined
-  onClearDismissableAttention: (() => void) | undefined
-
-  // Workers section
-  workers: Worker[]
-  sshHosts: ManagedSshHost[]
-  /**
-   * Whether the desktop shell runs its own bundled sidecar. Half of the
-   * "is this worker local" test; the other half is the worker's own
-   * `autoRegistered` flag. See `~/lib/workerLocality`.
-   */
-  localSolo: boolean
-  /**
-   * Reactive ID of Desktop Distributed mode's running local Worker, or empty.
-   * See `~/lib/workerLocality`.
-   */
-  localWorkerId: string
-  workerInfoFn: (id: string) => WorkerInfo | null
-  /** See `WorkspaceTabTreeProps.isWorkerStreamOnline`. */
-  isWorkerStreamOnline: (workerId: string) => boolean
-  onAddTunnel: (target: AddTunnelTarget) => void
-  onDeregisterWorker: (worker: Worker) => void
-  onRegisterWorker: () => void
-  sshHostActions: SshHostActions
-
-  // Local Markdown links and directory reveal
-  directoryReveal: DirectoryRevealRequest | undefined
-  onDirectoryRevealHandled: ((nonce: number) => void) | undefined
-  onActivateLocalLink: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
 }
 
 /**

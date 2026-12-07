@@ -99,8 +99,10 @@ type Journal interface {
 	// Publication receipts have no retry expiry and commit with the tab batch.
 	LookupTabPublication(context.Context, string, string, string) (*PublicationReceipt, error)
 	LookupTabPublicationByTabID(context.Context, string, string) (*PublicationReceipt, error)
+	LookupTabPublicationsByTabIDs(context.Context, string, []string) (map[string]*PublicationReceipt, error)
 	LookupHostedTabState(context.Context, string, string, string) (*leapmuxv1.WorkerTabState, error)
 	LookupOwnedTabIdentity(context.Context, string, string) (TabRef, string, error)
+	LookupOwnedTabIdentities(context.Context, string, []string) (map[string]OwnedTabIdentity, error)
 	CommitRejectedTabPublication(context.Context, string, PublicationReceipt) error
 	ConfirmArtifactViewerClose(ctx context.Context, userID, workerID, tabID string) error
 
@@ -245,6 +247,12 @@ type LifecycleOutboxReader interface {
 	// fact to the owner's layout log, and marks the row consumed atomically.
 	// fact must be non-nil.
 	ConsumeLifecycleOutboxWithLayoutFact(ctx context.Context, row LifecycleOutboxRow, consumedAt time.Time, fact *leapmuxv1.LayoutEventFact) error
+}
+
+// OwnedTabIdentity pairs a tab reference with its hosted Worker in workspace_tab_owned.
+type OwnedTabIdentity struct {
+	Tab      TabRef
+	WorkerID string
 }
 
 // PublicationReceipt retains the result for one immutable Worker creation.

@@ -96,40 +96,37 @@ func (svc *Service) readReviewedCheckoutStatus(ctx context.Context, info *gitPat
 		return nil, "", containment.blocked
 	}
 	top := info.TopLevel
-	index, err := gitutil.Bytes(ctx, top, "ls-files", "--stage", "-z")
+	// One full-index scan with `--stage -v -z` returns both the leading tag
+	// (`S`/lowercase for skip-worktree or assume-unchanged) and the mode
+	// (`160000 ` for gitlink submodules) per entry.
+	index, err := gitutil.Bytes(ctx, top, "ls-files", "--stage", "-v", "-z")
 	if err != nil {
 		return nil, "", fmt.Errorf("read the worktree index: %w", err)
 	}
 	for record := range bytes.SplitSeq(index, []byte{0}) {
-		if bytes.HasPrefix(record, []byte("160000 ")) {
-			return nil, "", errors.New("this checkout has a submodule")
-		}
-	}
-	if filters, err := readGitConfigRegexp(ctx, top, `^filter\..*\.(clean|process)$`); err != nil || len(filters) != 0 {
-		return nil, "", errors.New("the Worker could not rule out executable Git filters")
-	}
-	sparse, err := readGitConfigRegexp(ctx, top, `^(core\.sparsecheckout|index\.sparse)$`)
-	if err != nil {
-		return nil, "", errors.New("the Worker could not verify sparse checkout settings")
-	}
-	for _, value := range sparse {
-		switch strings.ToLower(value) {
-		case "false", "no", "off", "0":
-		default:
-			return nil, "", errors.New("the Worker cannot verify a sparse checkout for deletion")
-		}
-	}
-	flags, err := gitutil.Bytes(ctx, top, "ls-files", "-v", "-z")
-	if err != nil {
-		return nil, "", fmt.Errorf("read the worktree index flags: %w", err)
-	}
-	for record := range bytes.SplitSeq(flags, []byte{0}) {
 		if len(record) == 0 {
 			continue
+		}
+		if len(record) > 2 && bytes.HasPrefix(record[2:], []byte("160000 ")) {
+			return nil, "", errors.New("this checkout has a submodule")
 		}
 		tag := record[0]
 		if tag == 'S' || (tag >= 'a' && tag <= 'z') {
 			return nil, "", errors.New("the checkout has hidden tracked files in its Git index")
+		}
+	}
+	cfg, err := readLocalGitConfigRegexp(ctx, top, `^(filter\..*\.(clean|process)|core\.sparsecheckout|index\.sparse)$`)
+	if err != nil {
+		return nil, "", errors.New("the Worker could not rule out executable Git filters")
+	}
+	for key, value := range cfg {
+		if strings.HasPrefix(key, "filter.") {
+			return nil, "", errors.New("the Worker could not rule out executable Git filters")
+		}
+		switch strings.ToLower(value) {
+		case "false", "no", "off", "0":
+		default:
+			return nil, "", errors.New("the Worker cannot verify a sparse checkout for deletion")
 		}
 	}
 	if info.IsWorktree {
@@ -156,6 +153,10 @@ func (svc *Service) observeReviewedCheckout(ctx context.Context, top string, dir
 	if err != nil {
 		return worktreeContainment{}, err
 	}
+	return observeReviewedCheckoutWithTracked(ctx, top, dirs, tracked, reviewRoots)
+}
+
+func observeReviewedCheckoutWithTracked(ctx context.Context, top string, dirs, tracked, reviewRoots []string) (worktreeContainment, error) {
 	protected := make([]string, 0, len(tracked)+len(reviewRoots))
 	protected = append(protected, tracked...)
 	protected = append(protected, reviewRoots...)
@@ -212,8 +213,6 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 	if err != nil {
 		return refuse(err)
 	}
-	releaseAdmission := svc.worktreeLifecycle.beginReviewedRemoval()
-	defer releaseAdmission()
 	unlock := svc.worktreeLifecycle.remove(canonical)
 	defer unlock()
 	var response *leapmuxv1.RemoveGitWorktreeResponse

@@ -122,7 +122,7 @@ func TestUnregisterTab_AgentLinkIsOwnerBlind(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), count)
 
-	svc.unregisterTab(leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1", "user-a")
+	require.NoError(t, svc.unregisterTabContext(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1", "user-a"))
 
 	count, err = svc.Queries.CountWorktreeTabs(ctx, wtID)
 	require.NoError(t, err)

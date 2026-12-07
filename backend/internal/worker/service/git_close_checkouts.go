@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -33,6 +34,10 @@ type closeCheckoutInspection struct {
 	live, retiring                       []liveWorktreeTab
 	closing                              map[ownedTabKey]*leapmuxv1.TabIdent
 	survivorDirs, quakeDirs, reviewRoots []string
+	referenceDirs                        []string
+	referenceErr                         error
+	trackedPaths                         []string
+	trackedPathsErr                      error
 	probe                                *branchInfoProbe
 	prepare, unmatched                   bool
 }
@@ -62,6 +67,32 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 		closing[newOwnedTabKey(tab.GetTabType(), tab.GetTabId(), owner.String())] = tab
 	}
 	probe := newBranchInfoProbe(branchProbeConcurrency)
+	// Pre-warm distinct tab directories concurrently under the probe's fork budget.
+	distinctDirs := make(map[string]struct{}, len(tabs)*2)
+	for _, ident := range tabs {
+		key := newOwnedTabKey(ident.GetTabType(), ident.GetTabId(), owner.String())
+		location, matched := locations[key]
+		if !matched || location.err != nil {
+			continue
+		}
+		if location.workingDir != "" {
+			distinctDirs[location.workingDir] = struct{}{}
+		}
+		if location.linkDir != "" {
+			distinctDirs[location.linkDir] = struct{}{}
+		}
+	}
+	if len(distinctDirs) > 1 {
+		warmG, warmCtx := errgroup.WithContext(ctx)
+		warmG.SetLimit(branchProbeConcurrency)
+		for dir := range distinctDirs {
+			warmG.Go(func() error {
+				_, _ = probe.lookup(warmCtx, dir)
+				return nil
+			})
+		}
+		_ = warmG.Wait()
+	}
 	groups := make(map[worktreeDirectoryID]*closeCheckoutGroup)
 	workingGroups := make(map[*leapmuxv1.TabCloseInspection]*closeCheckoutGroup, len(tabs))
 	unmatched := false
@@ -125,10 +156,44 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 			survivorDirs = append(survivorDirs, tab.linkDir)
 		}
 	}
+	quakeDirs := svc.QuakeTerminals.removalReferenceDirs(false)
+	hasWorktree := false
+	for _, group := range ordered {
+		if group.info.IsWorktree {
+			hasWorktree = true
+			break
+		}
+	}
+	var (
+		referenceDirs   []string
+		referenceErr    error
+		trackedPaths    []string
+		trackedPathsErr error
+	)
+	if hasWorktree {
+		liveDirs, liveErr := worktreeReferenceDirs(live)
+		if liveErr != nil {
+			referenceErr = liveErr
+		} else {
+			retiringDirs, retErr := worktreeReferenceDirs(retiring)
+			if retErr != nil {
+				referenceErr = retErr
+			} else {
+				referenceDirs = make([]string, 0, len(liveDirs)+len(retiringDirs)+len(quakeDirs))
+				referenceDirs = append(referenceDirs, liveDirs...)
+				referenceDirs = append(referenceDirs, retiringDirs...)
+				referenceDirs = append(referenceDirs, quakeDirs...)
+			}
+		}
+		trackedPaths, trackedPathsErr = svc.Queries.ListTrackedWorktreePaths(ctx)
+	}
 	inspection := closeCheckoutInspection{
 		owner: owner, live: live, retiring: retiring, closing: closing,
-		survivorDirs: survivorDirs, quakeDirs: svc.QuakeTerminals.removalReferenceDirs(false), reviewRoots: reviewRoots,
-		probe: probe, prepare: prepare, unmatched: unmatched,
+		survivorDirs: survivorDirs, quakeDirs: quakeDirs,
+		referenceDirs: referenceDirs, referenceErr: referenceErr,
+		trackedPaths: trackedPaths, trackedPathsErr: trackedPathsErr,
+		reviewRoots: reviewRoots,
+		probe:       probe, prepare: prepare, unmatched: unmatched,
 	}
 	for _, group := range ordered {
 		svc.reviewCloseCheckout(ctx, group, inspection)
@@ -230,34 +295,30 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 	}
 	var selection worktreeRemovalSelection
 	var selectionErr error
-	var referenceDirs []string
+	var containment worktreeContainment
 	if info.IsWorktree {
 		selection, selectionErr = captureRemovalSelection(inspection.owner, info)
-		var err error
-		referenceDirs, err = worktreeReferenceDirs(inspection.live)
-		if err != nil {
-			block(err)
+		if inspection.referenceErr != nil {
+			block(inspection.referenceErr)
 			return
 		}
-		retiringDirs, err := worktreeReferenceDirs(inspection.retiring)
-		if err != nil {
-			block(err)
+		if inspection.trackedPathsErr != nil {
+			block(inspection.trackedPathsErr)
 			return
 		}
-		referenceDirs = append(referenceDirs, retiringDirs...)
-		referenceDirs = append(referenceDirs, inspection.quakeDirs...)
 		row.Disposition = checkoutReview
+		var err error
+		containment, err = observeReviewedCheckoutWithTracked(ctx, info.TopLevel, inspection.referenceDirs, inspection.trackedPaths, inspection.reviewRoots)
+		if err != nil {
+			block(err)
+			return
+		}
 	} else {
 		if hasOtherNonWorktreeTabInDirs(ctx, inspection.survivorDirs, inspection.probe, info.CommonDir, info.BranchName) {
 			row.Disposition = checkoutInUse
 			return
 		}
 		row.Disposition = checkoutNoAction
-	}
-	containment, err := svc.observeReviewedCheckout(ctx, info.TopLevel, referenceDirs, inspection.reviewRoots)
-	if err != nil {
-		block(err)
-		return
 	}
 	if info.IsWorktree {
 		other, stopping := false, false

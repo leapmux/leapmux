@@ -123,8 +123,13 @@ func checkoutLabel(checkout *leapmuxv1.TabCloseCheckoutReview) string {
 }
 
 // inspectTabsCloseOnChannel calls WorkerGitService.InspectTabsClose over an
-// already-open Worker channel for all tabs in refs.
+// already-open Worker channel for all tabs in refs without preparing reviewed
+// checkout actions.
 func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []crdt.TabRef) (*leapmuxv1.InspectTabsCloseResponse, error) {
+	return inspectTabsCloseWithOptions(ctx, w, refs, false)
+}
+
+func inspectTabsCloseWithOptions(ctx context.Context, w workerCall, refs []crdt.TabRef, prepareCheckoutActions bool) (*leapmuxv1.InspectTabsCloseResponse, error) {
 	idents := make([]*leapmuxv1.TabIdent, 0, len(refs))
 	for _, ref := range refs {
 		if ref.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
@@ -140,7 +145,8 @@ func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []crdt.Ta
 		return resp, nil
 	}
 	if err := w.Call(ctx, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, &leapmuxv1.InspectTabsCloseRequest{
-		Tabs: idents,
+		Tabs:                   idents,
+		PrepareCheckoutActions: prepareCheckoutActions,
 	}, resp); err != nil {
 		return nil, err
 	}

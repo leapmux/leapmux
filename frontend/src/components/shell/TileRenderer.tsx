@@ -13,6 +13,7 @@ import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLo
 import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
+import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { AgentInputProcessRecovery, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { DialogState } from '~/hooks/createDialogState'
@@ -58,6 +59,7 @@ import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
 import { bindBranchActions, focusedBranchAction } from '~/components/workspace/branchActions'
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
+import { bindNewTabActions } from '~/components/workspace/workspaceStartActions'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
@@ -219,6 +221,7 @@ interface TileRendererOpts {
    */
   branch?: {
     actions?: BranchRefActions
+    startActions?: WorkspaceStartActions
     /**
      * Whether the branch's Worker is reachable. Every branch action runs on the
      * machine the repository is on, so the composer's branch chip disables
@@ -609,12 +612,28 @@ export function createTileRenderer(opts: TileRendererOpts) {
         }
         if (keepMainRoot)
           ops.push(setNodeKind(ctx, root, NodeKind.LEAF))
+        const ownerWindowId = getWindowIdForTile(root)
+        const closedTileIds = ownerWindowId
+          ? new Set(descendantsLeavesFirst(state, root))
+          : undefined
         return {
           target: { case: 'nodeId', value: root },
           ops,
+          ...(ownerWindowId && closedTileIds
+            ? {
+                onCommitted: () => {
+                  if (closedTileIds.has(layoutStore.focusedTileId())) {
+                    const replacementTileId = floatingWindowStore?.getWindow(ownerWindowId)?.focusedTileId
+                      ?? layoutStore.owner().firstLeafId()
+                    if (replacementTileId)
+                      layoutStore.setFocusedTile(replacementTileId)
+                  }
+                },
+              }
+            : {}),
         }
       },
-      ...(tabs.length && onMove
+      ...(onMove
         ? { onMove }
         : {}),
     })
@@ -1755,10 +1774,20 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // has no menu to open.
     const branchMenuActions = (): BranchMenuActions | undefined => {
       const actions = branchCallbacks?.actions
-      return actions
-      // eslint-disable-next-line solid/reactivity -- the click must read the current ref
-        ? bindBranchActions(actions, () => branchAction().buildRef?.())
-        : undefined
+      const startActions = branchCallbacks?.startActions
+      if (!actions || !startActions)
+        return undefined
+      const buildRef = () => branchAction().buildRef?.()
+      return {
+        ...bindBranchActions(actions, buildRef),
+        // eslint-disable-next-line solid/reactivity -- the click must read the current ref
+        ...bindNewTabActions(startActions, () => {
+          const ref = buildRef()
+          return ref
+            ? { workspaceId: ref.workspaceId, workerId: ref.workerId, workingDir: ref.gitToplevel }
+            : undefined
+        }),
+      }
     }
     const focusedAgentTab = () => view.getAgentTab(agentId())
     const editorLocalLinkContext = buildLocalLinkContext({

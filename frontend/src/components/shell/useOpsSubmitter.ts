@@ -478,9 +478,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     // can survive the merge anywhere, so the earlier ones are pure wire,
     // storage and fan-out cost. See coalesceQueuedBatches for the two
     // structural rules that keep this behaviour-preserving.
-    const { batches, droppedBatchIds, droppedOps } = queue.some(guardedClose)
-      ? { batches: queue, droppedBatchIds: [], droppedOps: 0 }
-      : coalesceQueuedBatches(queue)
+    const { batches, droppedBatchIds, droppedOps } = coalesceQueuedBatches(queue)
     queue = []
     // A batch that coalesced away entirely is never sent, so no BatchResult
     // will ever arrive to clear its pending entry. Drop it here or the
@@ -538,7 +536,8 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       pending.revertPendingBatch(batch.batchId)
       dropRejectionRetryCounter(batch.batchId)
       finishOutboxBatch(batch.batchId, account)
-      if (message && !settleBatchWaiter(batch.batchId, { kind: 'rejected', rejection }))
+      const settled = settleBatchWaiter(batch.batchId, { kind: 'rejected', rejection })
+      if (message && !settled)
         showWarnToast(message)
     }
     /** Park a rejected batch for one more attempt under the backoff, until it spends the retry cap. */
@@ -551,6 +550,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       rejectionRetries.set(batch.batchId, attempts)
       scheduleParkedRetry(rejectionBackoff, batch)
     }
+    const handled = new Set<string>()
     try {
       let anyCommitted = false
       let needsReconnect = false
@@ -569,6 +569,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
             }
             requested.delete(result.batchId)
             pending.consumeBatchCommitted(result.batchId, outcome.value)
+            handled.add(result.batchId)
             anyCommitted = true
             dropTransportRetryCounter(result.batchId)
             dropRejectionRetryCounter(result.batchId)
@@ -583,6 +584,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
             requested.delete(result.batchId)
             if (guardedClose(original) && rejection.reason === BatchRejectionReason.BATCH_REJECTION_STALE_EPOCH) {
               pending.revertPendingBatch(result.batchId)
+              handled.add(result.batchId)
               dropTransportRetryCounter(result.batchId)
               dropRejectionRetryCounter(result.batchId)
               if (!settleBatchWaiter(result.batchId, { kind: 'unknown' }))
@@ -597,6 +599,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
             // must refresh currentEpoch first". Neither is re-decided by a
             // drift-prone switch here.
             const { retryable, needsEpochRefresh } = pending.consumeBatchRejected(result.batchId, rejection)
+            handled.add(result.batchId)
             dropTransportRetryCounter(result.batchId)
             // A rejection that needs an epoch refresh (`epoch_required` OR
             // `stale_epoch`) must re-bootstrap so `currentEpoch` advances --
@@ -632,9 +635,15 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         }
       }
       if (requested.size > 0) {
-        handleTransportFailure(pending, [
-          ...requested.values(),
-        ], new Error('The Hub did not return a complete outcome for every batch'), account)
+        const missing = Array.from(requested.values())
+        for (const batch of missing)
+          handled.add(batch.batchId)
+        handleTransportFailure(
+          pending,
+          missing,
+          new Error('The Hub did not return a complete outcome for every batch'),
+          account,
+        )
       }
       if (needsReconnect && opts.reconnect)
         await opts.reconnect()
@@ -677,7 +686,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       // A received response is authoritative. A local processing or reconnect
       // failure must not resend batches whose outcomes were already handled.
       for (const batch of batches) {
-        if (retrying.has(batch.batchId) || pending.state?.pendingBatches?.some(candidate => candidate.batchId === batch.batchId))
+        if (retrying.has(batch.batchId) || handled.has(batch.batchId))
           continue
         pending.revertPendingBatch(batch.batchId)
         dropTransportRetryCounter(batch.batchId)
@@ -764,8 +773,6 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     flush,
   }
 }
-
-export type OpsSubmitter = ReturnType<typeof createOpsSubmitter>
 
 // cloneBatch creates a fresh OpBatch shell pointing at the same ops
 // + same batch_id. Used by the retry paths so the original batches

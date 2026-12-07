@@ -315,7 +315,7 @@ func (svc *Service) awaitCreationStartup(ctx context.Context, kind leapmuxv1.Tab
 		var checkpoint <-chan struct{}
 		switch kind {
 		case leapmuxv1.TabType_TAB_TYPE_AGENT:
-			resource, err := svc.Queries.GetAgentByID(ctx, tabID)
+			resource, err := svc.Queries.GetAgentID(ctx, tabID)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}

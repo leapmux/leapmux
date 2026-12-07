@@ -525,6 +525,10 @@ message AgentInfo {
   // A preset selected while stopped. The next start must confirm it before
   // the Worker records its options as effective.
   optional PermissionPresetKind pending_permission_preset = 31;
+  // Unanswered control requests currently tracked for this agent, including
+  // prompts on virtual child agents and post-turn background-task prompts even
+  // when activity_state is not AGENT_ACTIVITY_STATE_WAITING_FOR_USER.
+  int32 pending_control_requests = 32;
 }
 
 // AgentStartupPrompt describes a one-time user confirmation that a provider

@@ -13,13 +13,14 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 )
 
-func canBeParentTabType(t leapmuxv1.TabType) bool {
-	switch t {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-		return true
-	default:
-		return false
+func validateParentRow(row *leapmuxv1.TabRecord, unavailableMsg string) error {
+	if !crdt.OrdinaryLiveTab(row) {
+		return cli.Newf(cli.CodeConflict, "%s", unavailableMsg)
 	}
+	if !crdt.CanParentTabType(row.GetTabType()) {
+		return cli.Newf(cli.CodeConflict, "only agent and terminal tabs can be parents")
+	}
+	return nil
 }
 
 func validateParentFlags(inv *cli.Invocation) error {
@@ -55,11 +56,8 @@ func (s *session) launchParent() (*tabTarget, error) {
 		return nil, err
 	}
 	row := cc.bs.State.GetTabs()[parent.ID]
-	if row == nil || row.GetParentTabId() == nil || row.GetNativeRootAgentId() != nil || !crdt.HLCIsZero(row.GetTombstoneAt()) {
-		return nil, cli.Newf(cli.CodeConflict, "the selected parent is unavailable. Choose an open tab in this workspace")
-	}
-	if !canBeParentTabType(row.GetTabType()) {
-		return nil, cli.Newf(cli.CodeConflict, "only agent and terminal tabs can be parents")
+	if err := validateParentRow(row, "the selected parent is unavailable. Choose an open tab in this workspace"); err != nil {
+		return nil, err
 	}
 	return &parent, nil
 }
@@ -143,13 +141,8 @@ func runTabSetParent(inv *cli.Invocation) (any, error) {
 		return nil, cli.Newf(cli.CodeConflict, "the selected tab does not support ordinary parenting")
 	}
 	if parentID != "" {
-		record := cc.bs.State.GetTabs()[parentID]
-		if record == nil || record.GetParentTabId() == nil || record.GetNativeRootAgentId() != nil ||
-			!crdt.HLCIsZero(record.GetTombstoneAt()) {
-			return nil, cli.Newf(cli.CodeConflict, "the selected parent is no longer available")
-		}
-		if !canBeParentTabType(record.GetTabType()) {
-			return nil, cli.Newf(cli.CodeConflict, "only agent and terminal tabs can be parents")
+		if err := validateParentRow(cc.bs.State.GetTabs()[parentID], "the selected parent is no longer available"); err != nil {
+			return nil, err
 		}
 	}
 	op := opSetTabParent(cc.bs, subject.Type, subject.ID, parentID)

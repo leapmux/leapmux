@@ -2730,3 +2730,30 @@ func TestSpanActivityConcurrentOpenCloseVsTurnEnd(t *testing.T) {
 			svc.Output.AgentActivityPublished("span-race-turn-end", "span-race-turn-end"))
 	}
 }
+
+func TestAgentActivitySnapshotReportsPendingControlRequestsWhenIdle(t *testing.T) {
+	t.Parallel()
+
+	svc, _ := setupRootSink(t, "root-pending-idle")
+	svc.Output.processRunning = func(string) bool { return true }
+	svc.Output.NoteAgentProcessStarted("root-pending-idle")
+	svc.Output.WaitActivityRefreshes()
+
+	// Root agent with no active turn/spans but a pending control request reports
+	// IDLE activity_state yet PendingControlRequests == 1.
+	svc.Output.noteControlRequestAdded("root-pending-idle", "root-pending-idle", "req-root", "claim-root")
+	rootSnap := svc.Output.AgentActivitySnapshot("root-pending-idle", "root-pending-idle")
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, rootSnap.State)
+	assert.Equal(t, int32(1), rootSnap.PendingControlRequests)
+
+	// Virtual child agent with a pending control request also reports
+	// PendingControlRequests == 1 even though child state ignores pendingControl.
+	svc.Output.noteControlRequestAdded("child-pending-idle", "root-pending-idle", "req-child", "claim-child")
+	childSnap := svc.Output.AgentActivitySnapshot("child-pending-idle", "root-pending-idle")
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, childSnap.State)
+	assert.Equal(t, int32(1), childSnap.PendingControlRequests)
+
+	// Clearing the request drops PendingControlRequests back to 0.
+	svc.Output.noteControlRequestsRemoved("child-pending-idle", "root-pending-idle", controlRequestInstance{RequestID: "req-child", ClaimToken: "claim-child"})
+	assert.Equal(t, int32(0), svc.Output.AgentActivitySnapshot("child-pending-idle", "root-pending-idle").PendingControlRequests)
+}

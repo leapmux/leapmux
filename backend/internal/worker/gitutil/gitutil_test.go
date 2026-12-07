@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 // initRepo creates a temporary git repo with an initial commit and returns its
@@ -258,6 +259,71 @@ func TestRepoRootFromWorktreePaths(t *testing.T) {
 			GitDir:   "/work/app/.git",
 		})
 		assert.Equal(t, "/work/app", got)
+	})
+}
+
+func TestGetToplevelInfo_NonStandardRepoRoot(t *testing.T) {
+	t.Parallel()
+
+	runGit := func(t *testing.T, dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v failed: %s", args, string(out))
+	}
+
+	t.Run("separate git dir resolves identical common anchor for primary and linked worktrees", func(t *testing.T) {
+		t.Parallel()
+
+		base := t.TempDir()
+		primary := filepath.Join(base, "primary")
+		admin := filepath.Join(base, "admin-storage")
+		linked := filepath.Join(base, "linked")
+		require.NoError(t, os.MkdirAll(primary, 0o755))
+
+		initCmd := exec.Command("git", "init", "-b", "main", "--separate-git-dir="+admin, primary)
+		out, err := initCmd.CombinedOutput()
+		require.NoError(t, err, "git init failed: %s", string(out))
+		runGit(t, primary, "config", "core.fsmonitor", "false")
+		runGit(t, primary, "config", "gc.auto", "0")
+		runGit(t, primary, "config", "maintenance.auto", "false")
+		runGit(t, primary, "config", "user.name", "Test")
+		runGit(t, primary, "config", "user.email", "test@example.com")
+		require.NoError(t, os.WriteFile(filepath.Join(primary, "README.md"), []byte("hi\n"), 0o644))
+		runGit(t, primary, "add", "README.md")
+		runGit(t, primary, "commit", "-m", "init")
+		runGit(t, primary, "worktree", "add", "-b", "linked", linked)
+
+		ctx := context.Background()
+		primaryInfo := GetToplevelInfo(ctx, primary)
+		linkedInfo := GetToplevelInfo(ctx, linked)
+		expectedAnchor := pathutil.Canonicalize(admin)
+		assert.Equal(t, expectedAnchor, primaryInfo.RepoRoot)
+		assert.Equal(t, expectedAnchor, linkedInfo.RepoRoot)
+		assert.Equal(t, primaryInfo.RepoRoot, linkedInfo.RepoRoot)
+	})
+
+	t.Run("submodule and its linked worktree resolve identical modules anchor", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		subOrigin := initRepo(t)
+		super := initRepo(t)
+		subDir := filepath.Join(super, "sub")
+		subWt := filepath.Join(t.TempDir(), "sub-wt")
+
+		runGit(t, super, "-c", "protocol.file.allow=always", "submodule", "add", subOrigin, "sub")
+		runGit(t, subDir, "config", "core.fsmonitor", "false")
+		runGit(t, subDir, "config", "gc.auto", "0")
+		runGit(t, subDir, "config", "maintenance.auto", "false")
+		runGit(t, subDir, "worktree", "add", "-b", "sub-wt", subWt)
+
+		subInfo := GetToplevelInfo(ctx, subDir)
+		wtInfo := GetToplevelInfo(ctx, subWt)
+		expectedAnchor := pathutil.Canonicalize(filepath.Join(super, ".git", "modules", "sub"))
+		assert.Equal(t, expectedAnchor, subInfo.RepoRoot)
+		assert.Equal(t, expectedAnchor, wtInfo.RepoRoot)
+		assert.Equal(t, subInfo.RepoRoot, wtInfo.RepoRoot)
 	})
 }
 

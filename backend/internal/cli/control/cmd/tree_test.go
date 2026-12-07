@@ -516,14 +516,14 @@ func TestFilterTreeAttention_PrunesEmptyAndKeepsBlockedChildAncestor(t *testing.
 		},
 	}
 	details := map[string]tabDetail{
-		"root-working":  {State: "working"},
-		"child-waiting": {State: "waiting_for_user"},
-		"child-idle":    {State: "idle"},
-		"idle-agent":    {State: "idle"},
-		"exited-term":   {State: "exited"},
-		"quiet-term":    {State: "ready"},
-		"q-1":           {State: "idle"},
-		"e-1":           {State: "working"},
+		"root-working":  {State: "working", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING}},
+		"child-waiting": {State: "waiting_for_user", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER, PendingControlRequests: 1}},
+		"child-idle":    {State: "idle", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE}},
+		"idle-agent":    {State: "idle", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE}},
+		"exited-term":   {State: "exited", Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED}},
+		"quiet-term":    {State: "ready", Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY}},
+		"q-1":           {State: "idle", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE}},
+		"e-1":           {State: "working", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING}},
 	}
 	pending := map[string][]string{
 		"child-waiting": {"req-1"},

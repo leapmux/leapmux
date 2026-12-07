@@ -67,14 +67,14 @@ describe('tabSelection', () => {
       })
     })
 
-    it('clears attentionEvent alongside hasNotification when activating a tab', () => {
+    it('clears attentionEvent and derived hasNotification when activating a tab', () => {
       withStores(({ selection, metadata, view, rootTileId }) => {
         add('a', rootTileId)
         metadata.patch('a', {
-          hasNotification: true,
           attentionEvent: { kind: 'completed', at: 42 },
         })
         expect(view.getAgentTab('a')?.attentionEvent).toEqual({ kind: 'completed', at: 42 })
+        expect(view.getAgentTab('a')?.hasNotification).toBe(true)
 
         selection.setActive(view.getById(TabType.AGENT, 'a')!)
 
@@ -466,27 +466,35 @@ describe('tabSelection', () => {
     })
 
     it('clears the notification dot on the tab it activates', () => {
-      withStores(({ selection, metadata, rootTileId }) => {
+      withStores(({ selection, metadata, view, rootTileId }) => {
         add('a', rootTileId)
         add('b', rootTileId)
-        metadata.patch('a', { hasNotification: true })
-        metadata.patch('b', { hasNotification: true })
+        metadata.patch('a', {
+          attentionEvent: { kind: 'input', at: 1 },
+        })
+        metadata.patch('b', {
+          attentionEvent: { kind: 'input', at: 2 },
+        })
 
         selection.setActiveById(TabType.AGENT, 'a')
 
-        expect(metadata.get('a')?.hasNotification).toBe(false)
-        expect(metadata.get('b')?.hasNotification, 'other tabs keep their badge').toBe(true)
+        expect(metadata.get('a')?.attentionEvent).toBeNull()
+        expect(view.getAgentTab('a')?.hasNotification).toBe(false)
+        expect(view.getAgentTab('b')?.hasNotification, 'other tabs keep their badge').toBe(true)
       })
     })
 
-    it('clears a completion-only dot on the tab it activates', () => {
-      withStores(({ selection, metadata, rootTileId }) => {
+    it('clears a completion event on the tab it activates', () => {
+      withStores(({ selection, metadata, view, rootTileId }) => {
         add('a', rootTileId)
-        metadata.patch('a', { hasCompletionNotification: true })
+        metadata.patch('a', {
+          attentionEvent: { kind: 'completed', at: 3 },
+        })
 
         selection.setActiveById(TabType.AGENT, 'a')
 
-        expect(metadata.get('a')?.hasCompletionNotification).toBe(false)
+        expect(metadata.get('a')?.attentionEvent).toBeNull()
+        expect(view.getAgentTab('a')?.hasNotification).toBe(false)
       })
     })
   })

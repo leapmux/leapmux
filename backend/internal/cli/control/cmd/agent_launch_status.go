@@ -80,7 +80,7 @@ func runAgentLaunchStatus(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	status := strings.ToLower(strings.TrimPrefix(response.GetStatus().String(), "AGENT_LAUNCH_STATUS_"))
+	status := enumToken(response.GetStatus())
 	result := agentLaunchStatusResult{AttemptID: attempt, Status: status, Failure: response.GetFailureMessage()}
 	if placement := response.GetPublication(); placement != nil {
 		if placement.GetTab().GetTabId() != attempt || placement.GetTab().GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT {

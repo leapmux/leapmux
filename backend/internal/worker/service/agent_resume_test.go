@@ -1401,3 +1401,61 @@ func TestAgentResumeLeavesOldRegistrationAndNativeQueuesHeld(t *testing.T) {
 		assert.False(t, svc.Agents.HasAgent(id))
 	}
 }
+
+func TestAgentResumeRetriesDrainRecoveredAfterTransientError(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	clock := testutil.NewQuartzMock(t)
+	svc.Clock = clock
+	ctx := testutil.DeadlineContext(t)
+	const agentID = "retry-recovered-agent"
+	seedOpenAgent(t, svc, agentID, true)
+	_, err := inputqueue.NewStore(svc.DB, nil).Enqueue(ctx, queueTextItem(agentID, "after transient failure"))
+	require.NoError(t, err)
+	require.NoError(t, svc.InputQueue.RecoverState(ctx, nil))
+
+	descriptor, err := proto.Marshal(&leapmuxv1.TabPublication{Creation: creationIntent(agentID), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT})
+	require.NoError(t, err)
+	var attempts atomic.Int32
+	svc.readTabCreationIdentityFn = func(ctx context.Context, params db.GetTabCreationParams) (db.TabCreation, error) {
+		if attempts.Add(1) == 1 {
+			return db.TabCreation{}, errors.New("temporary sqlite outage")
+		}
+		return db.TabCreation{
+			UserID:             params.UserID,
+			WorkerID:           params.WorkerID,
+			TabID:              params.TabID,
+			TabType:            int64(leapmuxv1.TabType_TAB_TYPE_AGENT),
+			State:              creationCommitted,
+			PublicationPayload: descriptor,
+		}, nil
+	}
+	provider := newNativeRestartProbeAgent(agentID)
+	provider.restartRequired = false
+	start := func(ctx context.Context, options agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		return svc.Agents.StartAgentWith(ctx, options, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			return provider, nil
+		})
+	}
+	svc.startAgentFn = start
+	svc.startBackgroundAgentFn = start
+
+	trap := clock.Trap().NewTimer()
+	defer trap.Close()
+
+	r := svc.AgentResumer()
+	t.Cleanup(func() { r.Stop(nil) })
+	r.Start(ctx)
+	r.WaitForSweepForTest()
+	require.GreaterOrEqual(t, attempts.Load(), int32(1))
+
+	// Advance mock clock to trigger retry after transient DrainRecovered failure.
+	testutil.WaitForTimer(t, ctx, trap)
+	clock.Advance(2 * time.Second)
+	select {
+	case msg := <-provider.sent:
+		assert.Equal(t, "after transient failure", msg)
+	case <-ctx.Done():
+		t.Fatal("recovered input queue never retried DrainRecovered after transient error")
+	}
+}

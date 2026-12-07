@@ -700,6 +700,10 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 		}()
 
 		pending := waitForPendingPrompt(t, svc, agentID)
+		// Drain NoteAgentProcessStarted's async activity refresh before resolving
+		// the prompt so it cannot still hold agentID's event drainer when
+		// broadcastAgentFailed runs synchronously below.
+		svc.Output.WaitActivityRefreshes()
 		w := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceRespondAgentStartupPromptProcedure, &leapmuxv1.RespondAgentStartupPromptRequest{
 			AgentId:  agentID,

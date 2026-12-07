@@ -468,6 +468,7 @@ CREATE TABLE lifecycle_outbox (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) COLLATE=utf8mb4_bin;
 CREATE INDEX idx_lifecycle_outbox_pending ON lifecycle_outbox(user_id, consumed_at, id);
+CREATE INDEX idx_lifecycle_outbox_pending_owners ON lifecycle_outbox(consumed_at, user_id);
 
 CREATE TABLE revocation_events (
     id         VARCHAR(255) PRIMARY KEY,

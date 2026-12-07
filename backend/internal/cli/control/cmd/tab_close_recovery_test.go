@@ -93,10 +93,10 @@ func TestTabCloseSingleReviewsEveryCheckout(t *testing.T) {
 	}
 }
 
-func TestTabCloseSingleRequiresLaterCheckoutDecision(t *testing.T) {
+func TestTabCloseSingleRequiresPreparedSelectionForPushAndDiscard(t *testing.T) {
 	const kind = leapmuxv1.TabType_TAB_TYPE_FILE
 	const checkout = "/repo/linked"
-	tab := fullTestID("late-checkout-review")
+	tab := fullTestID("missing-selection-review")
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
 		tabOnWorker(tab, "root-1", "worker-A", kind).st
 	state.Tabs[tab].ParentTabId = &leapmuxv1.LWWString{}
@@ -104,16 +104,15 @@ func TestTabCloseSingleRequiresLaterCheckoutDecision(t *testing.T) {
 	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A"), onSubmitOps: tabCloseHub().onSubmitOps}
 	worker := &childCloseWorker{
 		inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
+			Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: checkout}},
 			Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
-				Tabs: []*leapmuxv1.TabIdent{ident}, CheckoutPath: checkout,
-				Target:      leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
-				Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_NO_ACTION,
+				Tabs:                          []*leapmuxv1.TabIdent{ident},
+				CheckoutPath:                  checkout,
+				Target:                        leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+				Disposition:                   leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+				GitState:                      &leapmuxv1.BranchGitState{CanPush: true, OriginExists: true, HasUncommittedChanges: true},
+				ReviewedPushUnavailableReason: "remote push target could not be verified",
 			}},
-		},
-		inspectResp: &leapmuxv1.InspectLastTabCloseResponse{
-			Target: leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE, ShouldPrompt: true,
-			WorkingDir: checkout, WorktreePath: checkout,
-			GitState: &leapmuxv1.BranchGitState{HasUncommittedChanges: true},
 		},
 	}
 	startSpawnIPC(t, hub, worker)
@@ -125,9 +124,14 @@ func TestTabCloseSingleRequiresLaterCheckoutDecision(t *testing.T) {
 	assert.Empty(t, worker.recordedPushes())
 
 	failure = runControl(t, "tab", "close", "id:"+tab, "--worktree", "push").requireFailure(t, cli.CodeUsage)
-	assert.Contains(t, failure.Message, "cannot push")
+	assert.Contains(t, failure.Message, "remote push target could not be verified")
 	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
 	assert.Empty(t, worker.recordedPushes())
+
+	failure = runControl(t, "tab", "close", "id:"+tab, "--worktree", "discard").requireFailure(t, cli.CodeUsage)
+	assert.Contains(t, failure.Message, "cannot discard")
+	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	assert.Empty(t, worker.recordedRemoveReqs())
 
 	data := runControl(t, "tab", "close", "id:"+tab, "--worktree", "keep").Data(t)
 	assert.Equal(t, "confirmed", data["worker_teardown"])

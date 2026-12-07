@@ -68,8 +68,8 @@ interface DeleteBranchDialogProps {
   tabs: Tab[]
   /** The reviewed tab subtrees that a worktree close will retire. */
   affectedTabs?: readonly Tab[] | undefined
-  closeWorktreeTabsKeeping: (tabs: readonly Tab[], affectedTabs?: readonly Tab[]) => Promise<boolean>
-  closeReviewedWorktree?: (tabs: readonly Tab[], workerId: string, path: string, selectionId: string, affectedTabs?: readonly Tab[]) => Promise<boolean>
+  closeWorktreeTabsKeeping: () => Promise<boolean>
+  closeReviewedWorktree: (workerId: string, path: string, selectionId: string) => Promise<boolean>
 
   /**
    * What closing this group would interrupt, per tab.
@@ -286,19 +286,19 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     if (!canCloseWorktreeTabs() || !removalBlockedReason())
       return
     void run(async () => {
-      if (await props.closeWorktreeTabsKeeping(props.tabs, props.affectedTabs))
+      if (await props.closeWorktreeTabsKeeping())
         props.onClose()
     })
   }
 
   const handleWorktreeDelete = (info: InspectBranchDeletionResponse) => {
     void run(async () => {
-      if (!info.removalSelectionId || !props.closeReviewedWorktree) {
+      if (!info.removalSelectionId) {
         setError('Review the checkout again before deleting it.')
         return
       }
       const path = info.worktreePath || props.gitToplevel
-      if (await props.closeReviewedWorktree(props.tabs, props.workerId, path, info.removalSelectionId, props.affectedTabs))
+      if (await props.closeReviewedWorktree(props.workerId, path, info.removalSelectionId))
         props.onClose()
     })
   }

@@ -187,7 +187,7 @@ func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *cre
 	svc := op.coordinator.svc
 	plan := intent.Plan
 	if plan.Mode == gitModeCreateWorktree {
-		releaseAdmission := svc.worktreeLifecycle.beginCreation()
+		releaseAdmission := svc.worktreeLifecycle.beginCreation(plan.WorktreePath, plan.WorktreeAncestorPath)
 		defer releaseAdmission()
 		if err := plan.verifyWorktreeAncestor(); err != nil {
 			return gitModeResult{}, false, err

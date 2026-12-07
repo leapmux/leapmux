@@ -211,4 +211,14 @@ describe('openSubagentTab', () => {
     await expect(openSubagentTab(deps, row)).resolves.toBe('no-tile')
     expect(deps.metadata.patch).not.toHaveBeenCalled()
   })
+
+  it('opens a subagent tab when its parent lives in a floating window tile', async () => {
+    const { deps } = harness()
+    deps.layoutStore.hasProjectedTile = () => false
+    deps.hasFloatingTile = tileId => tileId === 'tile'
+    vi.mocked(workerTab.openNativeAgentTab).mockResolvedValue(publication())
+
+    await expect(openSubagentTab(deps, row)).resolves.toBe('opened')
+    expect(workerTab.openNativeAgentTab).toHaveBeenCalledTimes(1)
+  })
 })

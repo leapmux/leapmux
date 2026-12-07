@@ -98,6 +98,13 @@ func (s publicationLifecycleIndex) GetOwned(ctx context.Context, key store.GetOw
 	return s.WorkspaceTabIndexStore.GetOwned(ctx, key)
 }
 
+func (s publicationLifecycleIndex) ListOwnedByIDs(ctx context.Context, p store.ListOwnedTabsByIDsParams) ([]store.WorkspaceTabRow, error) {
+	if s.fail.Load() {
+		return nil, errPublicationOwnedRead
+	}
+	return s.WorkspaceTabIndexStore.ListOwnedByIDs(ctx, p)
+}
+
 type publicationLifecycleReceipts struct {
 	store.WorkerTabPublicationStore
 	fail *atomic.Bool
@@ -115,6 +122,13 @@ func (s publicationLifecycleReceipts) GetByTabID(ctx context.Context, owner user
 		return nil, errPublicationReceiptRead
 	}
 	return s.WorkerTabPublicationStore.GetByTabID(ctx, owner, tabID)
+}
+
+func (s publicationLifecycleReceipts) ListByTabIDs(ctx context.Context, owner userid.UserID, tabIDs []string) (map[string]*store.LocatedWorkerTabPublication, error) {
+	if s.fail.Load() {
+		return nil, errPublicationReceiptRead
+	}
+	return s.WorkerTabPublicationStore.ListByTabIDs(ctx, owner, tabIDs)
 }
 
 type publicationLifecycleRows struct {

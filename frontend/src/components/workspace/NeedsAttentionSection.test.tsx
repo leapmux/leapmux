@@ -21,7 +21,7 @@ function makeItem(id: string, overrides: Partial<AttentionItem> = {}): Attention
     workspaceTitle: 'Backend',
     tier: 'ready',
     reasonLabel: 'Ready',
-    subtitle: 'Backend · app/main',
+    subtitle: 'Backend · app / main',
     pendingCount: 0,
     timestamp: 100,
     dismissable: true,
@@ -55,7 +55,7 @@ describe('NeedsAttentionSection', () => {
     const rows = screen.getAllByTestId('needs-attention-row')
     expect(rows).toHaveLength(2)
     expect(within(rows[0]!).queryByTestId('needs-attention-reason')).toBeNull()
-    expect(rows[0]!).toHaveAttribute('aria-label', 'Agent a1 — Needs permission (Backend · app/main)')
+    expect(rows[0]!).toHaveAttribute('aria-label', 'Agent a1 — Needs permission (Backend · app / main)')
     expect(within(rows[0]!).queryByTestId('needs-attention-dismiss')).toBeNull()
     expect(within(rows[1]!).getByTestId('needs-attention-dismiss')).toBeInTheDocument()
 
@@ -89,5 +89,27 @@ describe('NeedsAttentionSection', () => {
     await fireEvent.click(screen.getByTestId('needs-attention-show-more'))
     expect(screen.getAllByTestId('needs-attention-row')).toHaveLength(NEEDS_ATTENTION_SOFT_CAP)
     expect(screen.getByTestId('needs-attention-show-more')).toHaveTextContent('Show 2 more')
+  })
+
+  it('does not intercept Enter or Space when focus is on the nested dismiss button', async () => {
+    const onSelect = vi.fn()
+    const onDismiss = vi.fn()
+    const ready = makeItem('a2', { dismissable: true })
+
+    render(() => (
+      <NeedsAttentionSection
+        items={[ready]}
+        onSelect={onSelect}
+        onDismiss={onDismiss}
+      />
+    ))
+
+    const dismiss = screen.getByTestId('needs-attention-dismiss')
+    const enterNotPrevented = fireEvent.keyDown(dismiss, { key: 'Enter', bubbles: true, cancelable: true })
+    const spaceNotPrevented = fireEvent.keyDown(dismiss, { key: ' ', bubbles: true, cancelable: true })
+
+    expect(enterNotPrevented).toBe(true)
+    expect(spaceNotPrevented).toBe(true)
+    expect(onSelect).not.toHaveBeenCalled()
   })
 })

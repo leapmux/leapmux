@@ -1,15 +1,12 @@
 import type { Component } from 'solid-js'
 import Copy from 'lucide-solid/icons/copy'
 import { Show } from 'solid-js'
-import { revealInFileManager } from '~/api/platformBridge'
-import { ExternalAppMenuItems } from '~/components/common/ExternalAppMenuItems'
 import { Icon } from '~/components/common/Icon'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
-import { SubMenu } from '~/components/common/SubMenu'
-import { useExternalApps } from '~/hooks/useExternalApps'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatFileMention } from '~/lib/quoteUtils'
 import { menuSectionHeader } from '~/styles/shared.css'
+import { LocalPathMenuItems } from './LocalPathMenuItems'
 import { menuItem } from './workspaceMenuItem'
 
 /** The checkout identified by this group of repository actions. */
@@ -64,10 +61,6 @@ export const RepositoryMenuItems: Component<RepositoryMenuItemsProps> = (props) 
     () => void copyTextToClipboard(text()),
   )
 
-  // Only for a LOCAL checkout: a remote worker's path either does not exist on
-  // this machine or is a different directory, so there is nothing here to open.
-  const apps = useExternalApps(() => props.checkout().isLocal)
-
   return (
     <>
       <li class={menuSectionHeader}>Repository</li>
@@ -92,35 +85,11 @@ export const RepositoryMenuItems: Component<RepositoryMenuItemsProps> = (props) 
       {/* These open the LOCAL file manager or the LOCAL application, so a
           remote worker's absolute path either does not exist here or --
           worse -- exists and is a different directory. */}
-      <Show when={props.checkout().isLocal}>
-        {menuItem('Reveal in file manager', () => void revealInFileManager(toplevel()))}
-
-        {/* KEPT when the remembered application is the file manager, unlike
-            the row above it. "Reveal in file manager" selects the directory
-            inside its PARENT; this opens the directory itself. Two different
-            operations, so hiding one because the other is next to it left the
-            row silently disappearing whenever a user picked Finder once. */}
-        <Show when={apps.preferred()}>
-          {app => menuItem(`Open in ${app().displayName}`, () => apps.launch(app().id, toplevel()))}
-        </Show>
-
-        <Show when={apps.apps().length > 0}>
-          <SubMenu
-            label="Open in…"
-            data-testid="repository-open-in"
-            popoverTestId="repository-open-in-popover"
-          >
-            <ExternalAppMenuItems
-              apps={apps.apps}
-              preferredId={apps.preferredId}
-              onSelect={id => apps.launch(id, toplevel())}
-              onRefresh={() => void apps.refresh()}
-              refreshing={apps.refreshing}
-              testIdPrefix="repository"
-            />
-          </SubMenu>
-        </Show>
-      </Show>
+      <LocalPathMenuItems
+        path={toplevel}
+        isLocal={() => props.checkout().isLocal}
+        testIdPrefix="repository"
+      />
     </>
   )
 }

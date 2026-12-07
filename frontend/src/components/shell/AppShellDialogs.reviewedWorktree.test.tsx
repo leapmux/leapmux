@@ -1,0 +1,431 @@
+/// <reference types="vitest/globals" />
+import type { ComponentProps } from 'solid-js'
+import type { Mock } from 'vitest'
+import type { AppShellDialogStates } from './AppShellDialogs'
+import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import type { Tab } from '~/stores/tab.types'
+import { create } from '@bufbuild/protobuf'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createRoot } from 'solid-js'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerGit } from '~/api/workerRpc'
+import { showWarnToast } from '~/components/common/Toast'
+import { useTabOperations } from '~/components/shell/useTabOperations'
+import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitCheckoutDiscovery, InspectTabsCloseResponseSchema, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
+import { CloseTabResponseSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
+import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { createChatStore } from '~/stores/chat.store'
+import { createRepoGitStore } from '~/stores/repoGit.store'
+import { emitAddTab } from '~/stores/tabOps'
+import { deferred } from '~/test-support/async'
+import { installTestBridge } from '~/test-support/crdtBridge'
+import { makeInspectResp } from '~/test-support/gitBranchFixtures'
+import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
+import { createTestTabStores } from '~/test-support/tabStores'
+import { AppShellDialogs } from './AppShellDialogs'
+
+// The suite beside this one replaces the tab operations with two vi.fn() to
+// keep its import graph small. That stub cannot tell where a removal proof
+// came from, so this file wires the real coordinator and the real dialog
+// through the binding that AppShell passes to AppShellDialogs.
+
+const CHECKOUT = '/reviewed'
+const TAB_ID = 'agent-a'
+
+const mockGetMaterialized = vi.fn(() => Promise.resolve({
+  state: getCRDTBridge()?.speculativeState(),
+}))
+const mockGetWorker = vi.fn()
+const mockInspectTabsClose = vi.fn()
+const mockInspectWorktreeRemoval = vi.fn()
+const mockRemoveGitWorktree = vi.fn()
+
+vi.mock('~/api/clients', () => ({
+  userCRDTClient: {
+    getMaterialized: () => mockGetMaterialized(),
+  },
+  workerClient: {
+    getWorker: (...args: unknown[]) => mockGetWorker(...args),
+  },
+}))
+
+vi.mock('~/api/workerRpc', () => ({
+  workerAgent: {
+    listAgents: vi.fn(),
+  },
+  workerGit: {
+    getGitInfo: vi.fn(),
+    inspectTabsClose: (...args: unknown[]) => mockInspectTabsClose(...args),
+    inspectWorktreeRemoval: (...args: unknown[]) => mockInspectWorktreeRemoval(...args),
+    removeGitWorktree: (...args: unknown[]) => mockRemoveGitWorktree(...args),
+    inspectLastTabClose: vi.fn(),
+    pushBranch: vi.fn(),
+    inspectBranchDeletion: vi.fn(),
+    deleteBranch: vi.fn(),
+  },
+  workerPrivate: {
+    registerTabPayload: vi.fn(),
+  },
+  workerTab: {
+    closeTab: vi.fn(),
+  },
+}))
+
+vi.mock('~/components/common/Toast', () => ({
+  showInfoToast: vi.fn(),
+  showWarnToast: vi.fn(),
+  showErrorToast: vi.fn(),
+}))
+
+vi.mock('~/components/terminal/TerminalView', () => ({
+  getTerminalInstance: vi.fn(() => undefined),
+}))
+
+function makeDialogs(): AppShellDialogStates {
+  return {
+    newAgent: createDialogState(),
+    newTerminal: createDialogState(),
+    newWorkspace: createDialogState(),
+    confirmDeleteWs: createDialogState(),
+    confirmArchiveWs: createDialogState(),
+    confirmEmptyArchive: createDialogState(),
+    confirmLink: createDialogState(),
+    sectionName: createDialogState(),
+    confirmDeleteSection: createDialogState(),
+    lastTabConfirm: createUpdatableDialogState(),
+    busyTabConfirm: createDialogState(),
+    keyPinConfirm: createDialogState(),
+    changeBranch: createDialogState(),
+    deleteBranch: createDialogState(),
+    setGoal: createDialogState(),
+  }
+}
+
+/** The requests that carry a removal selection, without the live-membership reads. */
+function selectionProofs(): unknown[][] {
+  return mockInspectWorktreeRemoval.mock.calls
+    .filter(([, request]: unknown[]) => Boolean((request as { removalSelectionId?: string }).removalSelectionId))
+}
+
+function reviewedCheckout() {
+  return create(InspectTabsCloseResponseSchema, {
+    checkouts: [
+      {
+        checkoutPath: CHECKOUT,
+        disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
+        tabs: [
+          { tabType: TabType.AGENT, tabId: TAB_ID },
+        ],
+      },
+    ],
+  })
+}
+
+/** Answer each live-membership read with the one published tab. */
+function answerLiveTabs() {
+  mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean }) => {
+    if (request.includeLiveTabs) {
+      return Promise.resolve({
+        liveTabs: [
+          { tabType: TabType.AGENT, tabId: TAB_ID },
+        ],
+      })
+    }
+    return Promise.resolve({ blockedReason: '' })
+  })
+}
+
+/**
+ * Mount the real coordinator and the real dialogs, publish one agent tab, and
+ * return the lever that opens the worktree dialog on a review of that tab.
+ */
+function mountReviewedDialog() {
+  const harness = installTestBridge({ rootTileId: 'tile-1' })
+  const publisher = createCanonicalTabPublisher(harness)
+  const stores = createTestTabStores('ws-test')
+  const { view, metadata, selection, layoutStore } = stores
+  const chatStore = createChatStore()
+  layoutStore.setFocusedTile('tile-1')
+  emitAddTab({
+    type: TabType.AGENT,
+    id: TAB_ID,
+    tileId: 'tile-1',
+    position: 'a',
+    workerId: 'w-1',
+  })
+  publisher.publish(TabType.AGENT, TAB_ID, { workerId: 'w-1' })
+
+  const commit = vi.fn(async (_batch: OpBatch) => ({ kind: 'committed' as const }))
+  getCRDTBridge()!.commit = commit
+  const handleAgentClose = vi.fn(async () => create(CloseTabResponseSchema, { teardownState: TabTeardownState.CONFIRMED }))
+  const context = () => ({
+    workerId: 'w-1',
+    workingDir: '/tmp',
+    homeDir: '/home/test',
+    gitToplevel: CHECKOUT,
+  })
+  const checkMany = async () => ({ busyTabs: [], errors: [] })
+  const creation = createTestTabCreation(stores)
+  let ops!: ReturnType<typeof useTabOperations>
+  let disposeOperations!: () => void
+  createRoot((dispose) => {
+    disposeOperations = dispose
+    ops = useTabOperations({
+      view,
+      metadata,
+      selection,
+      chatStore,
+      layoutStore,
+      agentOps: {
+        handleAgentClose,
+        retireAgentTabLocally: vi.fn(),
+      } as never,
+      termOps: {
+        handleTerminalClose: vi.fn(),
+      } as never,
+      activeTab: () => selection.activeTabForWorkspace('ws-test'),
+      getCurrentTabContext: context,
+      focusEditor: vi.fn(),
+      getScrollState: () => ({ atBottom: false, hasMoreNewer: false }),
+      getActiveWorkspaceId: () => 'ws-test',
+      busyProbe: {
+        probe: async () => null,
+        checkMany,
+      },
+      workerOnlineState: () => true,
+      creation,
+    })
+  })
+  const dialogs = makeDialogs()
+  const props = {
+    creation,
+    dialogs,
+    activeWorkspace: () => ({ id: 'ws-test' }),
+    isWorkspaceMutatable: () => true,
+    getCurrentTabContext: context,
+    busyProbe: { checkMany },
+    repoGitStore: createRepoGitStore(),
+  } satisfies Partial<ComponentProps<typeof AppShellDialogs>>
+  const rendered = render(() => (
+    <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} tabOps={ops} />
+  ))
+
+  const tab = view.getAgentTab(TAB_ID)! as Tab
+  const state = {
+    workerId: 'w-1',
+    gitToplevel: CHECKOUT,
+    isWorktree: true,
+    tabs: [tab],
+  }
+  return {
+    dialogs,
+    commit,
+    handleAgentClose,
+    open: () => dialogs.deleteBranch.open({
+      ...state,
+      worktreeTabReview: ops.captureWorktreeTabReview([tab]),
+    }),
+    unmount: () => {
+      rendered.unmount()
+      disposeOperations()
+      harness.dispose()
+    },
+  }
+}
+
+/** Wait until one Delete button is idle, then arm and confirm it. */
+async function confirmDelete() {
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Delete worktree' })).toHaveLength(1))
+  const deleteButton = screen.getByRole('button', { name: 'Delete worktree' })
+  await waitFor(() => expect(deleteButton).toBeEnabled())
+  // ConfirmButton arms on the first click and fires on the second.
+  fireEvent.click(deleteButton)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument())
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
+}
+
+function expectNothingDestroyed(commit: Mock, handleAgentClose: Mock) {
+  expect(commit).not.toHaveBeenCalled()
+  expect(handleAgentClose).not.toHaveBeenCalled()
+  expect(mockRemoveGitWorktree).not.toHaveBeenCalled()
+}
+
+describe('AppShellDialogs reviewed worktree deletion', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(workerGit.getGitInfo).mockResolvedValue({ isGitRepo: false, checkoutDiscovery: GitCheckoutDiscovery.NO_WORKTREE } as never)
+    vi.mocked(workerGit.inspectLastTabClose).mockResolvedValue({ shouldPrompt: false } as never)
+    mockInspectTabsClose.mockResolvedValue(reviewedCheckout())
+    mockRemoveGitWorktree.mockResolvedValue({ reviewedOutcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
+    answerLiveTabs()
+  })
+
+  it('proves the reviewed selection once, after the checkout read and before the commit', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+      makeInspectResp({ isWorktree: true, worktreePath: CHECKOUT, removalSelectionId: 'original-selection' }),
+    )
+    const checkoutRead = deferred<ReturnType<typeof reviewedCheckout>>()
+    mockInspectTabsClose.mockImplementationOnce(() => checkoutRead.promise)
+    const mounted = mountReviewedDialog()
+    try {
+      mounted.open()
+      await confirmDelete()
+
+      // The dialog proves nothing itself. While the coordinator still reads
+      // the checkout, no selection has been sent.
+      await waitFor(() => expect(mockInspectTabsClose).toHaveBeenCalledOnce())
+      expect(selectionProofs()).toEqual([])
+      expect(mounted.commit).not.toHaveBeenCalled()
+
+      checkoutRead.resolve(reviewedCheckout())
+      await waitFor(() => expect(mounted.dialogs.deleteBranch.value()).toBeNull())
+
+      expect(selectionProofs()).toEqual([
+        [
+          'w-1',
+          { path: CHECKOUT, removalSelectionId: 'original-selection' },
+        ],
+      ])
+      expect(mounted.commit).toHaveBeenCalledOnce()
+      expect(mounted.handleAgentClose).toHaveBeenCalledExactlyOnceWith(TAB_ID, WorktreeAction.KEEP, 'w-1')
+      expect(mockRemoveGitWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
+        path: CHECKOUT,
+        removalSelectionId: 'original-selection',
+        force: false,
+        deleteBranch: false,
+      })
+    }
+    finally {
+      mounted.unmount()
+    }
+  })
+
+  it('keeps everything open on a refused proof until the refreshed review is confirmed again', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion)
+      .mockResolvedValueOnce(makeInspectResp({ isWorktree: true, worktreePath: CHECKOUT, removalSelectionId: 'original-selection' }))
+      // The open-time inspection of the refreshed dialog issues a new selection.
+      .mockResolvedValueOnce(makeInspectResp({ isWorktree: true, worktreePath: CHECKOUT, removalSelectionId: 'second-selection' }))
+    mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean, removalSelectionId?: string }) => {
+      if (request.includeLiveTabs) {
+        return Promise.resolve({
+          liveTabs: [
+            { tabType: TabType.AGENT, tabId: TAB_ID },
+          ],
+        })
+      }
+      const refused = request.removalSelectionId === 'original-selection'
+      return Promise.resolve({
+        blockedReason: refused ? 'the selected checkout changed' : '',
+      })
+    })
+    const mounted = mountReviewedDialog()
+    try {
+      mounted.open()
+      await confirmDelete()
+
+      await waitFor(() => expect(showWarnToast).toHaveBeenCalledWith('the selected checkout changed'))
+      expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
+      // The refusal replaced the dialog, and the replacement inspected the checkout again.
+      expect(vi.mocked(workerGit.inspectBranchDeletion)).toHaveBeenCalledTimes(2)
+      expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeEnabled())
+      // A new selection alone destroys nothing. The user confirms the refreshed review first.
+      expect(selectionProofs()).toEqual([
+        [
+          'w-1',
+          { path: CHECKOUT, removalSelectionId: 'original-selection' },
+        ],
+      ])
+      expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
+
+      await confirmDelete()
+      await waitFor(() => expect(mounted.dialogs.deleteBranch.value()).toBeNull())
+      expect(selectionProofs()).toEqual([
+        [
+          'w-1',
+          { path: CHECKOUT, removalSelectionId: 'original-selection' },
+        ],
+        [
+          'w-1',
+          { path: CHECKOUT, removalSelectionId: 'second-selection' },
+        ],
+      ])
+      expect(mounted.commit).toHaveBeenCalledOnce()
+      expect(mockRemoveGitWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
+        path: CHECKOUT,
+        removalSelectionId: 'second-selection',
+        force: false,
+        deleteBranch: false,
+      })
+    }
+    finally {
+      mounted.unmount()
+    }
+  })
+
+  it('keeps the same selection available when the proof cannot reach the Worker', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+      makeInspectResp({ isWorktree: true, worktreePath: CHECKOUT, removalSelectionId: 'original-selection' }),
+    )
+    mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean }) => {
+      if (request.includeLiveTabs) {
+        return Promise.resolve({
+          liveTabs: [
+            { tabType: TabType.AGENT, tabId: TAB_ID },
+          ],
+        })
+      }
+      return Promise.reject(new Error('Worker disconnected'))
+    })
+    const mounted = mountReviewedDialog()
+    try {
+      mounted.open()
+      await confirmDelete()
+
+      await waitFor(() => expect(showWarnToast).toHaveBeenCalledWith('The Worker could not verify the reviewed checkout.'))
+      expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
+      // A lost reply proves nothing about the checkout, so the dialog keeps its draft: the same selection is offered for a retry.
+      expect(vi.mocked(workerGit.inspectBranchDeletion)).toHaveBeenCalledOnce()
+      // The spinner stays visible for one second after it starts, so the
+      // button needs longer than the default wait to offer the retry.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeEnabled(), { timeout: 2_000 })
+      expect(selectionProofs()).toEqual([
+        [
+          'w-1',
+          { path: CHECKOUT, removalSelectionId: 'original-selection' },
+        ],
+      ])
+    }
+    finally {
+      mounted.unmount()
+    }
+  })
+
+  it('stops before the proof when the checkout tabs cannot be read', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+      makeInspectResp({ isWorktree: true, worktreePath: CHECKOUT, removalSelectionId: 'original-selection' }),
+    )
+    // A checkout that disappeared answers its live-membership read with an error.
+    mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean }) => {
+      return request.includeLiveTabs
+        ? Promise.reject(new Error('not a git repository'))
+        : Promise.resolve({ blockedReason: '' })
+    })
+    const mounted = mountReviewedDialog()
+    try {
+      mounted.open()
+      await confirmDelete()
+
+      await waitFor(() => expect(showWarnToast).toHaveBeenCalledWith('The Worker could not check the tabs for this checkout.'))
+      expect(mockInspectTabsClose).not.toHaveBeenCalled()
+      expect(selectionProofs()).toEqual([])
+      expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
+      expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+    }
+    finally {
+      mounted.unmount()
+    }
+  })
+})

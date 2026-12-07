@@ -1028,6 +1028,29 @@ export function ownershipHolds(state: UserCrdtState, workspaceId: string, chainA
   return workspaceId !== '' && chainAlive && state.workspaces[workspaceId] !== undefined
 }
 
+/**
+ * Build a per-snapshot checker for whether a tile is a live leaf in an existing
+ * workspace. Computes `registeredRoots` once and caches each queried tile id.
+ */
+export function placedTileChecker(state: UserCrdtState): (tileId: string) => boolean {
+  const roots = registeredRoots(state)
+  const cache = new Map<string, boolean>()
+  return (tileId) => {
+    let placed = cache.get(tileId)
+    if (placed === undefined) {
+      if (!tileIsLeaf(state, tileId)) {
+        placed = false
+      }
+      else {
+        const { workspaceId, alive } = resolveTileWorkspace(state, tileId, roots)
+        placed = ownershipHolds(state, workspaceId, alive)
+      }
+      cache.set(tileId, placed)
+    }
+    return placed
+  }
+}
+
 /** Determine whether one tile is a live leaf in an existing workspace. */
 export function isPlacedTile(state: UserCrdtState, tileId: string): boolean {
   if (!tileIsLeaf(state, tileId))

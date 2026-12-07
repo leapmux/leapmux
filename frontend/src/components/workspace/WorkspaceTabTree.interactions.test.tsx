@@ -11,7 +11,7 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
-import { stubBranchRefActions } from '~/test-support/branchMenu'
+import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
 import { hoverForTooltip, unhoverTooltip } from '~/test-support/clipStub'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import * as iconButtonStyles from '../common/IconButton.css'
@@ -425,9 +425,10 @@ describe('WorkspaceTabTree interactions', () => {
   })
 
   // The new-tab items act on the ROW's checkout, not on the focused tab's, so
-  // the ref has to reach them exactly as it reaches the branch dialogs.
+  // the checkout location reaches startActions.
   it('fires the new-tab items with the row identity', async () => {
     const branchActions = stubBranchRefActions()
+    const startActions = stubWorkspaceStartActions()
     renderTree(() => (
       <WorkspaceTabTree
         repoGitStore={repoGitStore}
@@ -440,6 +441,7 @@ describe('WorkspaceTabTree interactions', () => {
         isWorkerStreamOnline={() => true}
         workspaceId="ws-1"
         branchActions={branchActions}
+        startActions={startActions}
       />
     ))
     const branchRow = screen.getByTestId('tab-tree-branch-group')
@@ -448,12 +450,12 @@ describe('WorkspaceTabTree interactions', () => {
     await fireEvent.click(screen.getByText('New agent...'))
     await fireEvent.click(screen.getByText('New terminal...'))
 
-    for (const spy of [branchActions.onNewAgentAdvanced, branchActions.onNewTerminalAdvanced]) {
+    for (const spy of [startActions.onNewAgentAt, startActions.onNewTerminalAt]) {
       expect(spy).toHaveBeenCalledTimes(1)
       expect(callAt(spy.mock.calls)[0]).toMatchObject({
         workspaceId: 'ws-1',
         workerId: 'w1',
-        gitToplevel: '/home/user/Workspaces/r',
+        workingDir: '/home/user/Workspaces/r',
       })
     }
   })
@@ -756,10 +758,9 @@ describe('WorkspaceTabTree interactions', () => {
   })
 
   // A partially-wired caller has no test of its own any more, and cannot have
-  // one: `branchActions` is a single bundle whose six members are all required,
-  // so a caller that wires some of them does not compile. The two cases this
-  // replaces existed only because the menu took one prop per action, which let
-  // a half-wired caller render a menu whose other item silently did nothing.
+  // one: `branchActions` is a single bundle whose two branch-mutation members
+  // are both required (tab-creation lives separately in `startActions`), so a
+  // caller that wires only one branch mutation does not compile.
 
   it('passes the unified BranchRef shape (workspaceId + tabs + isWorktree) to both handlers', async () => {
     // Pin the BranchRef unification contract: both onChangeBranch and
@@ -1152,6 +1153,7 @@ describe('WorkspaceTabTree interactions', () => {
         isWorkerStreamOnline={() => true}
         workspaceId="ws-1"
         branchActions={stubBranchRefActions()}
+        startActions={stubWorkspaceStartActions()}
       />
     ))
     expect(screen.getAllByTestId('tab-tree-branch-group')).toHaveLength(4)
@@ -1206,6 +1208,7 @@ describe('WorkspaceTabTree interactions', () => {
         isWorkerStreamOnline={() => true}
         workspaceId="ws-1"
         branchActions={stubBranchRefActions()}
+        startActions={stubWorkspaceStartActions()}
       />
     ))
     const row = screen.getByTestId('tab-tree-branch-group')
@@ -2545,6 +2548,7 @@ describe('WorkspaceTabTree unified flat places', () => {
         isWorkerStreamOnline={() => true}
         workspaceId="ws-unborn"
         branchActions={stubBranchRefActions()}
+        startActions={stubWorkspaceStartActions()}
       />
     ))
 
@@ -2552,5 +2556,39 @@ describe('WorkspaceTabTree unified flat places', () => {
     await fireEvent.click(checkoutRow.querySelector('button') as HTMLButtonElement)
     expect(screen.getByText('Switch to branch...').closest('button')).toBeDisabled()
     expect(screen.getByText('New agent...').closest('button')).not.toBeDisabled()
+  })
+
+  it('reactively updates a PendingPlace row when worker online status toggles without tab changes', () => {
+    const [online, setOnline] = createSignal(true)
+    const pendingTab = {
+      ...makeTab(TabType.AGENT, 'p1', 'Booting'),
+      workerId: 'w-flaky',
+    } as Tab
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[pendingTab]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => online()}
+        isWorkerKnownOnline={() => online()}
+        workerInfoFn={() => ({
+          name: 'RemoteBox',
+          os: 'linux',
+          arch: 'amd64',
+          homeDir: '/home/dev',
+          version: '1',
+          commitHash: '',
+          buildTime: '',
+          updatedAt: 1,
+        })}
+        workspaceId="ws-online-toggle"
+      />
+    ))
+
+    expect(screen.getByTestId('tab-tree-pending-group')).toHaveTextContent('Pending')
+    setOnline(false)
+    expect(screen.getByTestId('tab-tree-pending-group')).toHaveTextContent('Offline (RemoteBox)')
   })
 })

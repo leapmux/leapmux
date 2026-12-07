@@ -60,15 +60,9 @@ func (m *Manager) FinishWorkerTabInventory(ctx context.Context, snapshot *Worker
 	if snapshot.finished {
 		return errors.New("worker inventory already finished")
 	}
-	select {
-	case <-m.startedChan:
-	default:
-		return errors.New("worker inventory manager has not started")
-	}
 	snapshot.finished = true
 	var result error
-	done := make(chan struct{})
-	task := managerTask{done: done, run: func() {
+	if err := m.runTask(ctx, func() {
 		if err := ctx.Err(); err != nil {
 			result = err
 			return
@@ -81,29 +75,16 @@ func (m *Manager) FinishWorkerTabInventory(ctx context.Context, snapshot *Worker
 				stale[tab.TabID] = candidate
 			}
 		}
-		result = m.retireInventoryTabs(ctx, stale)
-	}}
-	m.touchActivity()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-m.done:
-		return errors.New("worker inventory manager stopped")
-	case m.taskCh <- task:
+		result = m.retireTabs(ctx, stale, false)
+	}); err != nil {
+		return err
 	}
-	// Once admitted, join the task even when ctx ends. Its database work uses
-	// ctx, and the caller must not race a still-running completion operation.
-	<-done
 	return result
 }
 
-// retireInventoryTabs detaches surviving ordinary children and includes native
-// views that appeared after inventory admission. The candidates are verified by
-// the caller against current canonical state.
-func (m *Manager) retireInventoryTabs(ctx context.Context, stale map[string]*leapmuxv1.TabRecord) error {
-	return m.retireTabs(ctx, stale, false)
-}
-
+// retireTabs detaches surviving ordinary children and includes native views
+// that appeared after inventory admission. The caller verifies candidates
+// against current canonical state.
 func (m *Manager) retireTabs(ctx context.Context, stale map[string]*leapmuxv1.TabRecord, canCloseArtifactViewers bool) error {
 	if len(stale) == 0 {
 		return nil

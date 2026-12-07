@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/userid"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -26,26 +27,13 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		return true
 	}
 	kind := request.GetTab().GetTabType()
-	var scope leapmuxv1.Scope
-	switch kind {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
-		scope = leapmuxv1.Scope_SCOPE_AGENT_WRITE
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-		scope = leapmuxv1.Scope_SCOPE_TERMINAL_WRITE
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
-		scope = leapmuxv1.Scope_SCOPE_FILE_READ
-	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
-		if !canWriteArtifactViewer(caller) {
-			sendPermissionDenied(sender, "artifact viewer cancellation requires direct owner access")
-			return true
-		}
-		if request.GetWorktreeAction() == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE {
-			sendInvalidArgument(sender, "artifact viewer cancellation does not remove a worktree")
-			return true
-		}
-		scope = leapmuxv1.Scope_SCOPE_FILE_READ
-	default:
+	scope := authscope.TabCloseScope(kind)
+	if scope == leapmuxv1.Scope_SCOPE_UNSPECIFIED {
 		return false
+	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !canWriteArtifactViewer(caller) {
+		sendPermissionDenied(sender, "artifact viewer cancellation requires direct owner access")
+		return true
 	}
 	if !requireCloseScopes(sender, caller, scope, request.GetWorktreeAction()) {
 		return true
@@ -77,6 +65,22 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		unlock()
 		sendInvalidArgument(sender, "the tab type does not match its creation")
 		return true
+	}
+	if request.GetWorktreeAction() == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE {
+		switch kind {
+		case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+			unlock()
+			sendInvalidArgument(sender, "artifact viewer cancellation does not remove a worktree")
+			return true
+		case leapmuxv1.TabType_TAB_TYPE_IMAGE:
+			unlock()
+			sendInvalidArgument(sender, "image tab cancellation does not remove a worktree")
+			return true
+		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
+			leapmuxv1.TabType_TAB_TYPE_AGENT,
+			leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+			leapmuxv1.TabType_TAB_TYPE_FILE:
+		}
 	}
 	if row.State == creationCanceled && row.CancelAction.Valid {
 		action, actionErr := normalizedCreationCloseAction(request.GetWorktreeAction())
@@ -397,14 +401,7 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	if err := svc.admitCreationCancellation(ctx, current); err != nil {
 		return nil, err
 	}
-	var registry *startupCore
-	switch leapmuxv1.TabType(current.TabType) {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
-		registry = &svc.AgentStartup.startupCore
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-		registry = &svc.TerminalStartup.startupCore
-	default:
-	}
+	registry := svc.tabStartupRegistry(leapmuxv1.TabType(current.TabType))
 	if registry != nil {
 		release := registry.holdCloseAdmission(row.TabID)
 		defer release()

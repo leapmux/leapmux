@@ -398,7 +398,7 @@ func TestPhase1A_SymmetricTypedVerbsAndVariadicTargets(t *testing.T) {
 	closedRows, ok := closed["closed"].([]any)
 	require.True(t, ok)
 	require.Len(t, closedRows, 2)
-	assert.Equal(t, []string{"ag-aaaa1111", "ag-bbbb2222"}, w.getClosedTabs())
+	assert.ElementsMatch(t, []string{"ag-aaaa1111", "ag-bbbb2222"}, w.getClosedTabs())
 }
 
 func TestPhase1A_VersionTextRendering(t *testing.T) {

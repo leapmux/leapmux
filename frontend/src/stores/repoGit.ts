@@ -1,5 +1,4 @@
 import type { createRepoGitStore } from './repoGit.store'
-import type { Tab } from './tab.types'
 import type { GitFileStatusEntry, GitRepoStatus } from '~/generated/proto/leapmux/v1/common_pb'
 import type { GetGitFileStatusResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
@@ -648,9 +647,4 @@ export function repoGitView(
     errorHint: state.errorHint || undefined,
     isGitRepo: Boolean(state.toplevel),
   }
-}
-
-/** Tab-shaped git view for buildTree / tabBuildKey. */
-export function repoGitViewForTab(tab: Tab, store: RepoGitStore): RepoGitView {
-  return repoGitView(tab, store, tab)
 }

@@ -387,17 +387,14 @@ func TestOpenTerminalAcquiresOneAdmissionForQuakeRegistration(t *testing.T) {
 	}
 	var protected bool
 	svc.QuakeTerminals.afterRegister = func(string) {
-		if svc.worktreeLifecycle.admission.TryLock() {
-			svc.worktreeLifecycle.admission.Unlock()
-		} else {
+		if !svc.worktreeLifecycle.tryRemoveLock(dir) {
 			protected = true
 		}
 	}
 	id, _ := openQuakeTerminal(t, svc, dispatcher, dir)
 	require.True(t, protected, "exclusive removal cannot begin during active registry publication")
 	require.Equal(t, 1, acquisitions)
-	require.True(t, svc.worktreeLifecycle.admission.TryLock(), "asynchronous shell startup does not hold admission")
-	svc.worktreeLifecycle.admission.Unlock()
+	require.True(t, svc.worktreeLifecycle.tryRemoveLock(dir), "asynchronous shell startup does not hold directory admission")
 	require.NotEmpty(t, id)
 }
 

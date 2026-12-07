@@ -126,17 +126,6 @@ export function repoOriginUrlFromKey(key: string): string {
     : key
 }
 
-/**
- * Returns the human-readable identifier behind a repo key — the toplevel
- * path for local repos, the origin URL itself otherwise. Used as the
- * tooltip on the repo group header.
- */
-export function repoKeyTooltip(key: string): string {
-  return isLocalRepoKey(key)
-    ? key.slice(LOCAL_PREFIX.length)
-    : key
-}
-
 const SSH_ORIGIN_RE = /^git@([^:]+):(.+)$/
 const PROTOCOL_PREFIX_RE = /^https?:\/\//
 const TRAILING_DOT_GIT_RE = /\.git$/
@@ -226,20 +215,97 @@ export function directoryPlaceKey(workerId: string, normalizedDir: string): stri
 }
 
 /**
- * Short display name for a repository label (`github.com/org/repo-a` -> `repo-a`).
- * When two distinct repos in the same workspace share the same short name,
- * falls back to the last two segments (`org/repo-a`) or the full label.
+ * Trailing-segment display name for a repository label
+ * (`github.com/org/repo-a` -> `repo-a` at 1 segment, `org/repo-a` at 2,
+ * `github.com/org/repo-a` at 3+).
  */
-export function shortRepoLabel(repoLabel: string, collidingShorts: ReadonlySet<string>): string {
+export function shortRepoLabel(repoLabel: string, trailingSegments = 1): string {
   const parts = repoLabel.split('/').filter(Boolean)
   if (parts.length <= 1)
     return repoLabel
-  const last = parts.at(-1) ?? repoLabel
-  if (!collidingShorts.has(last))
-    return last
-  if (parts.length >= 2)
-    return `${parts.at(-2)}/${last}`
-  return repoLabel
+  const keep = Math.max(1, trailingSegments)
+  if (parts.length <= keep)
+    return parts.join('/')
+  return parts.slice(-keep).join('/')
+}
+
+/**
+ * Count the path segments available for trailing-segment disambiguation on a
+ * tildified directory path (matching {@link compactDirectoryLabel}).
+ */
+export function directorySegmentCount(tildified: string): number {
+  if (!tildified)
+    return 1
+  const useBackslash = tildified.includes('\\') && !tildified.includes('/')
+  const sep = useBackslash ? '\\' : '/'
+  const parts = tildified.split(sep).filter(Boolean)
+  const rest = parts[0] === '~'
+    ? parts.slice(1)
+    : parts
+  return Math.max(1, rest.length)
+}
+
+/**
+ * Assign each item the shortest trailing-segment label that distinguishes
+ * every colliding `identity`.
+ *
+ * Starts at 1 segment for every item; while any formatted label is shared by
+ * two or more distinct `identity` values whose items have not yet reached
+ * `maxSegments`, increments the segment count for every item in that colliding
+ * group and re-formats.
+ */
+export function disambiguateTrailingSegments<T>(
+  items: readonly T[],
+  opts: {
+    identity: (item: T) => string
+    format: (item: T, segments: number) => string
+    maxSegments: (item: T) => number
+  },
+): Map<T, string> {
+  const result = new Map<T, string>()
+  if (items.length === 0)
+    return result
+  const segments = new Map<T, number>()
+  const limits = new Map<T, number>()
+  for (const item of items) {
+    segments.set(item, 1)
+    limits.set(item, Math.max(1, opts.maxSegments(item)))
+    result.set(item, opts.format(item, 1))
+  }
+  for (;;) {
+    const groups = new Map<string, { identities: Set<string>, members: T[] }>()
+    for (const item of items) {
+      const label = result.get(item)!
+      let group = groups.get(label)
+      if (!group) {
+        group = {
+          identities: new Set(),
+          members: [],
+        }
+        groups.set(label, group)
+      }
+      group.identities.add(opts.identity(item))
+      group.members.push(item)
+    }
+    let escalated = false
+    for (const group of groups.values()) {
+      if (group.identities.size <= 1)
+        continue
+      for (const item of group.members) {
+        const current = segments.get(item)!
+        const limit = limits.get(item)!
+        if (current < limit) {
+          const next = current + 1
+          segments.set(item, next)
+          result.set(item, opts.format(item, next))
+          escalated = true
+        }
+      }
+    }
+    if (!escalated)
+      break
+  }
+  return result
 }
 
 /**

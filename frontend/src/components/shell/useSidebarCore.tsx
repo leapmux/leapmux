@@ -1,28 +1,16 @@
 import type { SectionDefContext } from './buildSectionDef'
 import type { SidebarSectionDef } from './CollapsibleSidebar'
-import type { LocalLinkActivationSource } from './localLinkActivation'
-import type { SectionActions } from './sectionUtils'
-import type { ManagedSshHost } from '~/api/sshHosts'
-import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
+import type {
+  SidebarDerivedTabContextProps,
+  SidebarSectionWiringProps,
+  SidebarSharedOptionalProps,
+  SidebarSharedRequiredProps,
+  SidebarWorkspaceConfirmProps,
+  SidebarWorkspaceListProps,
+} from './sidebarProps'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
-import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
-import type { SshHostActions } from '~/components/workers/sshHostActions'
-import type { AttentionItem } from '~/components/workspace/attentionQueue'
-import type { BranchRefActions } from '~/components/workspace/branchActions'
-import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
-import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
-import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { WorkerInfo } from '~/lib/workerInfoCache'
-import type { TodoItem } from '~/models/todo'
-import type { BackgroundTaskDisplayItem, BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
-import type { GoalSurface } from '~/stores/chatGoal'
-import type { createRepoGitStore, GitFilterTab } from '~/stores/repoGit.store'
-import type { createSectionStore } from '~/stores/section.store'
-import type { TabItemOps } from '~/stores/tab.types'
-import type { TabSelectionStore } from '~/stores/tabSelection.store'
-import type { TabView } from '~/stores/tabView'
 
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { registerSidebarFileTreeOps } from '~/lib/fileTreeOps'
@@ -38,117 +26,19 @@ import { useWorkspaceOperations } from './useWorkspaceOperations'
  * Props shared by both LeftSidebar and RightSidebar.
  * Each sidebar extends this with its own extras.
  */
-export interface SidebarCommonProps {
-  // Section store
-  sectionStore: ReturnType<typeof createSectionStore>
-
-  // Workspace operations
-  workspaces: Workspace[]
-  activeWorkspaceId: string | null
-  loadSections: () => Promise<void>
-  onSelectWorkspace: (id: string) => void
-  /** Open the New workspace dialog, into `sectionId` and from `startPoint`. */
-  onNewWorkspace: (sectionId: string | null, startPoint: WorkspaceStartPoint) => void
-  onRefreshWorkspaces: () => void | Promise<void>
-  onDeleteWorkspace: (deletedId: string, nextWorkspaceId: string | null) => void
-  onConfirmDelete?: (workspaceId: string) => Promise<boolean>
-  onConfirmArchive?: (workspaceId: string) => Promise<boolean>
-  onConfirmEmptyArchive?: (count: number) => Promise<boolean>
-  onPostArchiveWorkspace?: (workspaceId: string) => void
-
-  // Sections
-  sectionActions: SectionActions
-
+export interface SidebarCommonProps
+  extends SidebarSharedRequiredProps,
+  SidebarSharedOptionalProps,
+  Partial<SidebarSectionWiringProps>,
+  SidebarDerivedTabContextProps,
+  SidebarWorkspaceListProps,
+  Partial<SidebarWorkspaceConfirmProps> {
   // Display
   isCollapsed: boolean
   onExpand: () => void
   initialOpenSections?: Record<string, boolean>
   initialSectionSizes?: Record<string, number>
   onSectionStateChange?: (openSections: Record<string, boolean>, sectionSizes: Record<string, number>) => void
-
-  // Content
-  workerId: string
-  workingDir: string
-  gitToplevel: string
-  homeDir: string
-  fileTreePath: string
-  onFileSelect: (path: string) => void
-  onFileOpen?: (path: string, openSource?: GitFilterTab) => void
-  onFileOpenAsChild?: ((path: string, openSource?: GitFilterTab) => void) | undefined
-  // Required-with-undefined rather than optional: both arrive through the
-  // always-present reactive getters that `buildCommonSidebarProps` mints, whose
-  // undefined case (an archived workspace exposes no mention/terminal
-  // affordance) cannot be expressed as an omitted key.
-  allowFileMention: boolean
-  onOpenTerminal: ((dirPath: string) => void) | undefined
-  gitStatusStore: ReturnType<typeof createRepoGitStore>
-  /** Always provided via a reactive getter; undefined when no file tab is active. */
-  activeFilePath: string | undefined
-  hasActiveFileTab?: boolean
-  showGoalsAndTodos: boolean
-  activeTodos: TodoItem[]
-  /** Absent when the active provider has no session-goal feature. */
-  activeGoal: GoalSurface | undefined
-  showBackgroundTasks: boolean
-  activeBackgroundTasks: BackgroundTaskDisplayItem[]
-  /** The worker could not answer for this root's registry. */
-  activeBackgroundTasksFailed: boolean
-  onOpenChildTab?: (tabId: string) => void
-  onOpenBackgroundTask?: (item: BackgroundTaskItem) => void
-  showNeedsAttention: boolean
-  attentionItems: readonly AttentionItem[]
-  onSelectAttentionItem?: (item: AttentionItem) => void
-  onDismissAttentionItem?: (item: AttentionItem) => void
-  onClearDismissableAttention?: () => void
-  /** Signal bumped on agent turn-end; drives directory tree refresh. */
-  turnEndTrigger?: number
-  /**
-   * Whether the active tab's working dir is on disk and safe to query.
-   * Forwarded to the Files section so its directory tree and git status
-   * fetches don't fire while a worktree-creating agent is still in
-   * STARTING. See isTabReadyForGitStatus for the rationale.
-   */
-  activeTabReady: boolean
-
-  // Tabs
-  view?: TabView
-  selection?: TabSelectionStore
-  onTabClick?: (type: number, id: string) => void
-  tabItemOps?: TabItemOps
-  /** Tile ids in top-left-first traversal order for `workspaceId`. */
-  getTileOrderForWorkspace?: (workspaceId: string) => readonly string[]
-  /** Branch-menu callbacks, unbound. Each branch row binds them to its own ref. */
-  branchActions?: BranchRefActions
-  /** Open a new agent / terminal at one of a workspace's checkouts. */
-  workspaceStartActions?: WorkspaceStartActions
-
-  // Workers
-  workers: Worker[]
-  sshHosts: ManagedSshHost[]
-  /**
-   * Whether the desktop shell runs its own bundled sidecar. Half of the
-   * "is this worker local" test. See `~/lib/workerLocality`.
-   */
-  localSolo: boolean
-  /**
-   * Reactive ID of Desktop Distributed mode's running local Worker, or empty.
-   * See `~/lib/workerLocality`.
-   */
-  localWorkerId: string
-  workerInfoFn: (id: string) => WorkerInfo | null
-  /** See `WorkspaceTabTreeProps.isWorkerStreamOnline`. */
-  isWorkerStreamOnline: (workerId: string) => boolean
-  onAddTunnel: (target: AddTunnelTarget) => void
-  onDeregisterWorker: (worker: Worker) => void
-  /** Open the "register a new worker" dialog from the Workers section header. */
-  onRegisterWorker: () => void
-  sshHostActions: SshHostActions
-
-  // Local Markdown links and directory reveal
-  directoryReveal?: DirectoryRevealRequest | undefined
-  onDirectoryRevealHandled?: ((nonce: number) => void) | undefined
-  onExpandSectionRef?: ((side: Sidebar, fn: (sectionId: string) => void) => (() => void) | void) | undefined
-  onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
 }
 
 // ---------------------------------------------------------------------------

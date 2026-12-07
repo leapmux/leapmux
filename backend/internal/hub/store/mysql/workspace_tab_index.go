@@ -15,8 +15,8 @@ import (
 
 // bulkUpsertChunkRows is the per-statement row cap for bulk-upsert
 // SQL constructed at runtime. MySQL allows up to 65535 placeholders per
-// prepared statement; the nine-column upsert uses 9 per row, so 4096
-// rows (36864 placeholders) stays well under that limit while still
+// prepared statement; the ten-column upsert uses 10 per row, so 4096
+// rows (40960 placeholders) stays well under that limit while still
 // avoiding pathological packet sizes (max_allowed_packet defaults to
 // 64 MB, way more than 4096 rows worth of small VARCHARs).
 const bulkUpsertChunkRows = 4096
@@ -117,6 +117,21 @@ func (s *workspaceTabIndexStore) GetOwned(ctx context.Context, p store.GetOwnedT
 	}
 	out := tabRowFromDB(row)
 	return &out, nil
+}
+
+func (s *workspaceTabIndexStore) ListOwnedByIDs(ctx context.Context, p store.ListOwnedTabsByIDsParams) ([]store.WorkspaceTabRow, error) {
+	owner, ok := userid.OwnerFilter(p.UserID)
+	if !ok || len(p.TabIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.conn.q.ListOwnedTabsByIDs(ctx, gendb.ListOwnedTabsByIDsParams{
+		UserID: owner,
+		TabIds: p.TabIDs,
+	})
+	if err != nil {
+		return nil, s.conn.queryError(err)
+	}
+	return store.MapSlice(rows, tabRowFromDB), nil
 }
 
 func (s *workspaceTabIndexStore) ListRenderedByWorkspaceIDs(ctx context.Context, p store.ListRenderedTabsByWorkspaceIDsParams) ([]store.WorkspaceTabRow, error) {

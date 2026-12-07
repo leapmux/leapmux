@@ -276,63 +276,78 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 		)
 	})
 
-	t.Run("agent open and fork include output-schema, schema-retries, workspace, fresh, and prompt", func(t *testing.T) {
+	t.Run("agent open and fork include frozen placement, schema-retries, fresh, and prompt", func(t *testing.T) {
 		openInv := captureTestInvocation(t, "open [prompt]", func(fs *pflag.FlagSet) {
 			for _, name := range []string{
-				"provider", "model", "effort", "permission-mode", "title",
-				"message", "file", "resume", "dir", "worktree", "use-worktree",
+				"provider", "model", "effort", "permission-mode", "permissions", "prefer-permissions", "title",
+				"message", "resume", "dir", "worktree", "use-worktree",
 				"checkout", "new-branch", "base", "workspace", "tile", "worker",
-				"before", "after",
+				"before", "after", "parent",
 			} {
 				fs.String(name, "", "")
 			}
 			fs.StringArray("option", nil, "")
-			fs.StringArray("attach", nil, "")
 			for _, name := range []string{"first", "last", "focus", "no-focus", "wait", "all"} {
 				fs.Bool(name, false, "")
 			}
 			fs.Duration("timeout", 0, "")
 			addOutputSchemaFlags(fs)
-		}, "--workspace", "ws-1", "--wait", "--output-schema", `{"type":"object"}`, "--schema-retries", "3", "--", "-audit this")
+		}, "--wait", "--schema-retries", "3", "--", "-audit this")
 
-		openCmd := buildAgentOpenRetryCmd(openInv, "req-open")
-		assert.Contains(t, openCmd, "--workspace ws-1")
-		assert.Contains(t, openCmd, `--output-schema '{"type":"object"}'`)
+		frozenOpen := &launchReplayPlacement{
+			placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
+			dir:       "/repo",
+			provider:  "claude",
+			hash:      "deadbeef",
+		}
+		openCmd := formatAgentOpenRetryCmd(openInv, "req-open", frozenOpen)
+		assert.Contains(t, openCmd, "--provider claude")
+		assert.Contains(t, openCmd, "--workspace id:ws-1")
+		assert.Contains(t, openCmd, "--worker id:worker-1")
+		assert.Contains(t, openCmd, "--tile id:tile-1")
+		assert.Contains(t, openCmd, "--top-level")
+		assert.Contains(t, openCmd, "--dir /repo")
+		assert.Contains(t, openCmd, "--"+launchReplayHashFlag+" deadbeef")
 		assert.Contains(t, openCmd, "--schema-retries 3")
 		assert.Contains(t, openCmd, "--request-id req-open")
 		assert.True(t, strings.HasSuffix(openCmd, `-- '-audit this'`), "got: %s", openCmd)
 
 		forkInv := captureTestInvocation(t, "fork <agent> [prompt]", func(fs *pflag.FlagSet) {
 			for _, name := range []string{
-				"model", "effort", "permission-mode", "title",
-				"message", "file", "dir", "worktree", "use-worktree",
+				"model", "effort", "permission-mode", "permissions", "title",
+				"message", "dir", "worktree", "use-worktree",
 				"checkout", "new-branch", "base", "workspace", "tile", "worker",
-				"before", "after",
+				"before", "after", "parent",
 			} {
 				fs.String(name, "", "")
 			}
 			fs.StringArray("option", nil, "")
-			fs.StringArray("attach", nil, "")
 			for _, name := range []string{"first", "last", "focus", "no-focus", "wait", "all", "fresh"} {
 				fs.Bool(name, false, "")
 			}
 			fs.Duration("timeout", 0, "")
 			addOutputSchemaFlags(fs)
-		}, "ag-src", "continue plan", "--workspace", "ws-2", "--fresh", "--wait", "--output-schema", "schema.json", "--schema-retries", "1")
+		}, "ag-src", "continue plan", "--fresh", "--wait", "--schema-retries", "1")
 
-		forkCmd := buildAgentForkRetryCmd(forkInv, "req-fork")
-		assert.Contains(t, forkCmd, "leapmux agent fork ag-src")
-		assert.Contains(t, forkCmd, "--workspace ws-2")
+		frozenFork := &launchReplayPlacement{
+			placement: placement{WorkspaceID: "ws-2", WorkerID: "worker-2", ParentTabID: "parent-1"},
+			sourceID:  "ag-src",
+			dir:       "/repo",
+			hash:      "cafebabe",
+		}
+		forkCmd := formatAgentForkRetryCmd(forkInv, "req-fork", frozenFork)
+		assert.Contains(t, forkCmd, "leapmux agent fork id:ag-src")
+		assert.Contains(t, forkCmd, "--workspace id:ws-2")
+		assert.Contains(t, forkCmd, "--parent id:parent-1")
 		assert.Contains(t, forkCmd, "--fresh")
-		assert.Contains(t, forkCmd, "--output-schema schema.json")
 		assert.Contains(t, forkCmd, "--schema-retries 1")
 		assert.Contains(t, forkCmd, "--request-id req-fork")
 		assert.True(t, strings.HasSuffix(forkCmd, `'continue plan'`), "got: %s", forkCmd)
 	})
 
 	t.Run("nil invocation does not panic for open or fork retry builders", func(t *testing.T) {
-		assert.Equal(t, "leapmux agent open --request-id req-open", buildAgentOpenRetryCmd(nil, "req-open"))
-		assert.Equal(t, "leapmux agent fork --request-id req-fork", buildAgentForkRetryCmd(nil, "req-fork"))
+		assert.Equal(t, "leapmux agent open --request-id req-open", formatAgentOpenRetryCmd(nil, "req-open", nil))
+		assert.Equal(t, "leapmux agent fork --request-id req-fork", formatAgentForkRetryCmd(nil, "req-fork", nil))
 	})
 
 	t.Run("terminal run includes change and after-offset", func(t *testing.T) {
@@ -422,9 +437,27 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			excluded: map[string]string{
 				requestIDFlag:        "emitted from the requestID parameter rather than the flag value",
 				launchReplayHashFlag: "calculated from the resolved request before dispatch",
+				"file":               "non-replayable input rejected by agentLaunchCanReplay",
+				"attach":             "non-replayable input rejected by agentLaunchCanReplay",
+				outputSchemaFlag:     "non-replayable input rejected by agentLaunchCanReplay",
+				"provider":           "emitted from the frozen resolved provider",
+				"workspace":          "emitted from the frozen resolved placement",
+				"worker":             "emitted from the frozen resolved placement",
+				"tile":               "emitted from the frozen resolved placement",
+				"dir":                "emitted from the frozen resolved working directory",
+				"before":             "emitted from the frozen resolved anchor position",
+				"after":              "emitted from the frozen resolved anchor position",
+				"parent":             "emitted from the frozen resolved parent",
+				"child":              "resolved into frozen --parent or --top-level",
+				"top-level":          "emitted from the frozen resolved parent",
 			},
 			build: func(inv *cli.Invocation) string {
-				return buildAgentOpenRetryCmd(inv, "req-open")
+				return formatAgentOpenRetryCmd(inv, "req-open", &launchReplayPlacement{
+					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
+					dir:       "/repo",
+					provider:  "claude",
+					hash:      "hash-open",
+				})
 			},
 		},
 		{
@@ -434,9 +467,26 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			excluded: map[string]string{
 				requestIDFlag:        "emitted from the requestID parameter rather than the flag value",
 				launchReplayHashFlag: "calculated from the resolved request before dispatch",
+				"file":               "non-replayable input rejected by agentLaunchCanReplay",
+				"attach":             "non-replayable input rejected by agentLaunchCanReplay",
+				outputSchemaFlag:     "non-replayable input rejected by agentLaunchCanReplay",
+				"workspace":          "emitted from the frozen resolved placement",
+				"worker":             "emitted from the frozen resolved placement",
+				"tile":               "emitted from the frozen resolved placement",
+				"dir":                "emitted from the frozen resolved working directory",
+				"before":             "emitted from the frozen resolved anchor position",
+				"after":              "emitted from the frozen resolved anchor position",
+				"parent":             "emitted from the frozen resolved parent",
+				"child":              "resolved into frozen --parent or --top-level",
+				"top-level":          "emitted from the frozen resolved parent",
 			},
 			build: func(inv *cli.Invocation) string {
-				return buildAgentForkRetryCmd(inv, "req-fork")
+				return formatAgentForkRetryCmd(inv, "req-fork", &launchReplayPlacement{
+					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
+					sourceID:  "ag-src",
+					dir:       "/repo",
+					hash:      "hash-fork",
+				})
 			},
 		},
 		{
@@ -521,7 +571,7 @@ func TestAgentLaunchReceipt_RoutesRecoveryCommandsThroughTheOwningSession(t *tes
 		session *session
 		want    string
 	}{
-		"names no route for a temporary Hub": {
+		"gives no route for a temporary Hub": {
 			session: &session{c: &control.HubClient{HubURL: "unix:/tmp/lmx-ephemeral/h.sock"}, ephemeral: true},
 		},
 		"keeps the route of a persistent Hub": {
@@ -539,7 +589,7 @@ func TestAgentLaunchReceipt_RoutesRecoveryCommandsThroughTheOwningSession(t *tes
 	}
 }
 
-func TestAgentLaunchReceipt_FreezeOfATemporaryHubNamesNoCommand(t *testing.T) {
+func TestAgentLaunchReceipt_FreezeOfATemporaryHubGivesNoCommand(t *testing.T) {
 	p := placement{WorkspaceID: "ws-1", TileID: "root-1", WorkerID: "worker-1"}
 	request := &leapmuxv1.OpenAgentRequest{Creation: &leapmuxv1.TabCreation{
 		TabId:     "attempt-1",
@@ -554,7 +604,7 @@ func TestAgentLaunchReceipt_FreezeOfATemporaryHubNamesNoCommand(t *testing.T) {
 		return receipt.freeze(inv, request, p, flags, "")
 	}
 
-	t.Run("records the attempt and names no retry command", func(t *testing.T) {
+	t.Run("records the attempt and gives no retry command", func(t *testing.T) {
 		receipt := temporary()
 		require.NoError(t, freeze(t, &receipt, "--provider", "claude", "--message", "Run tests"))
 		assert.Equal(t, "attempt-1", receipt.attemptID)
@@ -562,14 +612,14 @@ func TestAgentLaunchReceipt_FreezeOfATemporaryHubNamesNoCommand(t *testing.T) {
 		assert.Empty(t, receipt.retryCommand)
 	})
 
-	t.Run("states why a refused replay names no status command", func(t *testing.T) {
+	t.Run("states why a refused replay gives no status command", func(t *testing.T) {
 		receipt := temporary()
 		err := freeze(t, &receipt, "--provider", "claude", "--file", "prompt.md", "--"+launchReplayHashFlag, "abc")
 		assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
 		assert.Equal(t, []string{launchRouteEnded}, cli.FromError(err).Hints)
 	})
 
-	t.Run("states why a changed replay names no status command", func(t *testing.T) {
+	t.Run("states why a changed replay gives no status command", func(t *testing.T) {
 		receipt := temporary()
 		err := freeze(t, &receipt, "--provider", "claude", "--message", "Run tests", "--"+launchReplayHashFlag, "abc")
 		assert.Equal(t, cli.CodeConflict, cli.FromError(err).Code)
@@ -608,7 +658,7 @@ func TestAgentLaunchReceipt_FinishErrorExplainsATemporaryHub(t *testing.T) {
 		assert.Same(t, uncertain, (agentLaunchReceipt{attemptID: "attempt-1"}).finishError(uncertain, false))
 	})
 
-	t.Run("names the attempt of a launch that the Worker did not confirm", func(t *testing.T) {
+	t.Run("reports the attempt of a launch that the Worker did not confirm", func(t *testing.T) {
 		err := temporary.finishError(uncertain, false)
 		assert.Equal(t, []string{
 			"disposition: outcome_unknown (request_id: request-1)",
@@ -617,7 +667,7 @@ func TestAgentLaunchReceipt_FinishErrorExplainsATemporaryHub(t *testing.T) {
 		}, hintsOf(t, err))
 	})
 
-	t.Run("names no attempt after the Worker confirmed the agent", func(t *testing.T) {
+	t.Run("omits the attempt after the Worker confirmed the agent", func(t *testing.T) {
 		err := temporary.finishError(uncertain, true)
 		assert.Equal(t, []string{
 			"disposition: outcome_unknown (request_id: request-1)",
@@ -648,12 +698,12 @@ func TestAgentLaunchReceipt_FinishErrorExplainsATemporaryHub(t *testing.T) {
 	})
 }
 
-// TestAgentLaunchOfATemporaryHubNamesNoRecoveryCommand drives the launch of
+// TestAgentLaunchOfATemporaryHubGivesNoRecoveryCommand drives the launch of
 // `agent open` against a Hub on a local socket, which is the transport of a
 // temporary Hub. The Worker records the launch and loses the reply. A session
-// that closes that Hub with the command names no recovery command, and a
-// session that keeps it names two commands that reach the attempt.
-func TestAgentLaunchOfATemporaryHubNamesNoRecoveryCommand(t *testing.T) {
+// that closes that Hub with the command gives no recovery command, and a
+// session that keeps it gives two commands that reach the attempt.
+func TestAgentLaunchOfATemporaryHubGivesNoRecoveryCommand(t *testing.T) {
 	for name, ephemeral := range map[string]bool{"temporary Hub": true, "persistent Hub": false} {
 		t.Run(name, func(t *testing.T) {
 			state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
@@ -765,10 +815,10 @@ func (w *unreadableQueueWorker) DispatchWith(ctx context.Context, caller channel
 	w.activityWorker.DispatchWith(ctx, caller, req, rw)
 }
 
-// TestWaitedLaunchOfATemporaryHubNamesNoRecoveryCommand runs the waited
+// TestWaitedLaunchOfATemporaryHubGivesNoRecoveryCommand runs the waited
 // message of `agent open --wait` against the tab-socket harness, in a session
 // that closes its Hub with the command and in one that keeps it.
-func TestWaitedLaunchOfATemporaryHubNamesNoRecoveryCommand(t *testing.T) {
+func TestWaitedLaunchOfATemporaryHubGivesNoRecoveryCommand(t *testing.T) {
 	const schema = `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`
 	for name, ephemeral := range map[string]bool{"temporary Hub": true, "persistent Hub": false} {
 		t.Run(name, func(t *testing.T) {

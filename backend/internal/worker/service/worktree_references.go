@@ -277,12 +277,18 @@ func observeWorktreeContainment(ctx context.Context, top string, dirs, protected
 		if !entry.IsDir() {
 			return nil
 		}
-		identity, err := worktreeDirectoryIdentity(path)
-		if err != nil || !identity.known() {
+		identity, mount, err := worktreeDirectoryIdentityAndMount(path)
+		if err != nil {
+			if errors.Is(err, errSelectedWorktreeUnproved) || identity.known() {
+				observation.blocked = fmt.Errorf("the Worker cannot verify the filesystem boundary at %s", path)
+				return filepath.SkipDir
+			}
 			return fmt.Errorf("cannot verify the checkout directory %s", path)
 		}
-		mount, err := worktreeMountID(path, identity)
-		if err != nil || mount != rootMount || seen[identity] {
+		if !identity.known() {
+			return fmt.Errorf("cannot verify the checkout directory %s", path)
+		}
+		if mount != rootMount || seen[identity] {
 			observation.blocked = fmt.Errorf("the Worker cannot verify the filesystem boundary at %s", path)
 			return filepath.SkipDir
 		}

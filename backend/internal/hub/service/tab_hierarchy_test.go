@@ -838,3 +838,55 @@ func TestSubmitOpsConcurrentReparentAdmitsOnlyOneEdge(t *testing.T) {
 	layout := f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
 	require.NotEqual(t, layout[a.GetTab().GetTabId()].GetParentTabId().GetValue() == "", layout[b.GetTab().GetTabId()].GetParentTabId().GetValue() == "")
 }
+
+func TestSubmitOpsAPICredentialCanDetachChildrenOfLostWorker(t *testing.T) {
+	t.Parallel()
+	f := newPublicationLifecycleFixture(t)
+	ws := f.createPendingWorkspace(t)
+	f.failList.Store(false)
+	parent := publishFixtureTab(t, f, f.workerToken, firstLeafAgentPublication(ws, "api-lost-parent"))
+	otherWorker, otherToken := hubtestutil.CreateTestWorker(t, f.base, f.owner.String())
+	child := publishFixtureTab(t, f, otherToken, fixtureChildPublication(ws, "api-surviving-child", parent.GetTab().GetTabId()))
+
+	require.NoError(t, f.base.Workers().MarkDeleted(t.Context(), f.workerID))
+	deleted, err := f.base.Cleanup().HardDeleteWorkersBefore(t.Context(), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
+
+	// A non-delegation API bearer token (e.g. `leapmux login`) must be allowed to
+	// run lost-Worker stale-tab recovery just like a browser session or solo mode.
+	apiUser := &auth.UserInfo{ID: f.owner, Credential: auth.APICredential("cli-api-token"), Scopes: authscope.UnscopedGrant()}
+	layoutOnly := &leapmuxv1.OpBatch{BatchId: "api-lost-worker-recovery", Ops: []*leapmuxv1.CrdtOp{
+		publicationSetParent(child.GetTab(), ""), publicationTombstone(parent.GetTab()),
+	}}
+	res := f.submit(t, apiUser, layoutOnly)
+	require.NotNil(t, res.GetCommitted(), "expected API credential recovery to commit, got: %v", res)
+	after := f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
+	assert.NotContains(t, after, parent.GetTab().GetTabId())
+	assert.Equal(t, "", after[child.GetTab().GetTabId()].GetParentTabId().GetValue())
+	_ = otherWorker
+}
+
+func TestSubmitOpsLostWorkerRecoveryCanDetachChildOnRetiredWorker(t *testing.T) {
+	t.Parallel()
+	f := newPublicationLifecycleFixture(t)
+	ws := f.createPendingWorkspace(t)
+	f.failList.Store(false)
+	parent := publishFixtureTab(t, f, f.workerToken, firstLeafAgentPublication(ws, "same-retired-parent"))
+	child := publishFixtureTab(t, f, f.workerToken, fixtureChildPublication(ws, "same-retired-child", parent.GetTab().GetTabId()))
+
+	require.NoError(t, f.base.Workers().MarkDeleted(t.Context(), f.workerID))
+	deleted, err := f.base.Cleanup().HardDeleteWorkersBefore(t.Context(), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
+
+	layoutOnly := &leapmuxv1.OpBatch{BatchId: "same-retired-worker-recovery", Ops: []*leapmuxv1.CrdtOp{
+		publicationSetParent(child.GetTab(), ""), publicationTombstone(parent.GetTab()),
+	}}
+	res := f.submit(t, f.session(), layoutOnly)
+	require.NotNil(t, res.GetCommitted(), "expected lost-Worker recovery to detach child on retired Worker, got: %v", res)
+	after := f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
+	assert.NotContains(t, after, parent.GetTab().GetTabId())
+	require.Contains(t, after, child.GetTab().GetTabId())
+	assert.Equal(t, "", after[child.GetTab().GetTabId()].GetParentTabId().GetValue())
+}

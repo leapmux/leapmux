@@ -51,7 +51,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 	}
 	switch tabType {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT:
-		agent, err := svc.Queries.GetAgentByID(ctx, tabID)
+		agent, err := svc.Queries.GetAgentLifecycleMeta(ctx, tabID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			sendInternalError(sender, err.Error())
 			return
@@ -479,22 +479,6 @@ func (svc *Service) continueTabClose(ctx context.Context, snapshot *tabCloseSnap
 	}
 	return result, nil
 
-}
-
-// removeWorktreeIfLastReference drops the closed tab's link and checks deletion eligibility again.
-// The removal lock serializes concurrent closes and database-link cleanup for this worktree.
-// Keep the lock through Git removal. Large worktrees can require a long removal operation.
-// A failed lookup or reference check preserves the directory and reports the failure.
-func (svc *Service) removeWorktreeIfLastReference(result *leapmuxv1.CloseTabResponse, wt *db.Worktree, tabType leapmuxv1.TabType, tabID, userID string, retiredLiveRow bool, workingDir string) {
-	identity, err := svc.captureWorktreeRemovalIdentity(bgCtx(), *wt, newOwnedTabKey(tabType, tabID, userID))
-	if err != nil {
-		setWorktreeRemovalFailed(result, wt, err)
-		return
-	}
-	defer releaseRemovalIdentityBestEffort(identity)
-	if err := svc.removeWorktreeIfLastReferenceRecorded(bgCtx(), result, wt, tabType, tabID, userID, retiredLiveRow, workingDir, &memoryWorktreeRemovalJournal{identity: identity}); err != nil {
-		slog.Warn("continue worktree removal failed", "worktree_id", wt.ID, "error", err)
-	}
 }
 
 func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, result *leapmuxv1.CloseTabResponse, wt *db.Worktree, tabType leapmuxv1.TabType, tabID, userID string, retiredLiveRow bool, workingDir string, journal worktreeRemovalJournal) error {

@@ -231,17 +231,22 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 			current.remote != selection.remote || current.destRef != selection.destRef {
 			return errors.New("the checkout, commit, or push destination changed. Review it again")
 		}
-		runPath, args, credentialEnv, alreadyPublished, err = svc.prepareVerifiedPushTransport(ctx, selection)
-		if err != nil {
-			return err
-		}
-		_, err = svc.reviewedPushSelections.read(request.GetReviewedPushSelectionId(), caller.UserID, request.GetWorkingDir(), svc.Clock.Now(), true)
+		runPath, args, err = svc.prepareReviewedPushTransport(ctx, selection)
 		return err
 	})
 	if runPath != "" {
 		defer func() { _ = os.RemoveAll(runPath) }()
 	}
 	if err != nil {
+		return result(refused, err.Error())
+	}
+	// Run credential lookup and remote dry-run outside withGitIndexLock so a
+	// slow network round-trip does not block git operations across the repo.
+	credentialEnv, alreadyPublished, err = svc.verifyPreparedPushTransport(ctx, runPath, args, selection)
+	if err != nil {
+		return result(refused, err.Error())
+	}
+	if _, err := svc.reviewedPushSelections.read(request.GetReviewedPushSelectionId(), caller.UserID, request.GetWorkingDir(), svc.Clock.Now(), true); err != nil {
 		return result(refused, err.Error())
 	}
 	if alreadyPublished {
@@ -279,6 +284,14 @@ func (svc *Service) prepareVerifiedPushTransport(ctx context.Context, selection 
 	if err != nil {
 		return path, nil, nil, false, err
 	}
+	credentials, alreadyPublished, err := svc.verifyPreparedPushTransport(ctx, path, args, selection)
+	if err != nil {
+		return path, nil, nil, false, err
+	}
+	return path, args, credentials, alreadyPublished, nil
+}
+
+func (svc *Service) verifyPreparedPushTransport(ctx context.Context, path string, args []string, selection reviewedPushSelection) ([]string, bool, error) {
 	credentials, credentialErr := svc.prepareReviewedAskPass(ctx, path, selection)
 	probeArgs := make([]string, 0, len(args)+1)
 	probeArgs = append(probeArgs, args[:len(args)-2]...)
@@ -289,11 +302,11 @@ func (svc *Service) prepareVerifiedPushTransport(ctx context.Context, selection 
 	out, _, err := gitutil.CaptureReviewed(probe)
 	if err != nil {
 		if credentialErr != nil {
-			return path, nil, nil, false, errors.New("the Worker could not authenticate to the reviewed HTTPS destination")
+			return nil, false, errors.New("the Worker could not authenticate to the reviewed HTTPS destination")
 		}
-		return path, nil, nil, false, errors.New("the Worker could not verify Push access to the reviewed HTTPS destination")
+		return nil, false, errors.New("the Worker could not verify Push access to the reviewed HTTPS destination")
 	}
-	return path, args, credentials, reviewedPushAlreadyPublished(out, selection.destRef), nil
+	return credentials, reviewedPushAlreadyPublished(out, selection.destRef), nil
 }
 
 func reviewedPushAlreadyPublished(output []byte, destinationRef string) bool {
@@ -358,14 +371,32 @@ func (svc *Service) prepareReviewedAskPass(ctx context.Context, path string, sel
 	// This command is only the credential lookup. The push transport uses
 	// its isolated configuration and never sees the helper configuration.
 	lookup.Env = append(lookup.Env, "HOME="+svc.HomeDir, "USERPROFILE="+svc.HomeDir)
+	for _, name := range []string{"APPDATA", "LOCALAPPDATA", "COMSPEC", "PATHEXT"} {
+		if value, ok := os.LookupEnv(name); ok {
+			lookup.Env = append(lookup.Env, name+"="+value)
+		}
+	}
 	lookup.Env = removeReviewedEnv(lookup.Env, "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "XDG_CONFIG_HOME")
 	lookup.Stdin = strings.NewReader(fmt.Sprintf("protocol=https\nhost=%s\npath=%s\n\n", remote.Host, strings.TrimPrefix(remote.Path, "/")))
 	credentials, _, err := gitutil.CaptureReviewed(lookup)
 	if err != nil {
 		return nil, errors.New("the local credential helper could not provide HTTPS credentials")
 	}
-	var username, password string
+	username, password, err := parseReviewedCredentialOutput(credentials)
+	if err != nil {
+		return nil, err
+	}
+	// Only the isolated Git process and its AskPass program receive these values.
+	askpass, err := writeReviewedAskPassProgram(path)
+	if err != nil {
+		return nil, errors.New("the Worker could not prepare the private AskPass program")
+	}
+	return []string{"GIT_ASKPASS=" + askpass, "LEAPMUX_REVIEWED_GIT_USER=" + username, "LEAPMUX_REVIEWED_GIT_PASSWORD=" + password}, nil
+}
+
+func parseReviewedCredentialOutput(credentials []byte) (username, password string, err error) {
 	for _, line := range strings.Split(string(credentials), "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		switch key, value, _ := strings.Cut(line, "="); key {
 		case "username":
 			username = value
@@ -374,24 +405,43 @@ func (svc *Service) prepareReviewedAskPass(ctx context.Context, path string, sel
 		}
 	}
 	if username == "" || password == "" || strings.ContainsAny(username+password, "\r\n\x00") {
-		return nil, errors.New("the local credential helper returned incomplete HTTPS credentials")
+		return "", "", errors.New("the local credential helper returned incomplete HTTPS credentials")
 	}
-	// Only the isolated Git process and its AskPass program receive these values.
-	const script = `#!/bin/sh
+	return username, password, nil
+}
+
+func writeReviewedAskPassProgram(dir string) (string, error) {
+	if runtime.GOOS == "windows" {
+		const cmdScript = "@echo off\r\n" +
+			"setlocal enabledelayedexpansion\r\n" +
+			"set \"prompt=%~1\"\r\n" +
+			"if /I \"!prompt:~0,8!\"==\"Username\" (echo(!LEAPMUX_REVIEWED_GIT_USER!& exit /b 0)\r\n" +
+			"if /I \"!prompt:~0,8!\"==\"Password\" (echo(!LEAPMUX_REVIEWED_GIT_PASSWORD!& exit /b 0)\r\n" +
+			"exit /b 1\r\n"
+		askpass := filepath.Join(dir, "askpass.cmd")
+		if err := execfile.CreateExclusive(askpass, 0o700, func(w io.Writer) error {
+			_, err := io.WriteString(w, cmdScript)
+			return err
+		}); err != nil {
+			return "", err
+		}
+		return askpass, nil
+	}
+	const shScript = `#!/bin/sh
 case "$1" in
   Username*) printf '%s\n' "$LEAPMUX_REVIEWED_GIT_USER" ;;
   Password*) printf '%s\n' "$LEAPMUX_REVIEWED_GIT_PASSWORD" ;;
   *) exit 1 ;;
 esac
 `
-	askpass := filepath.Join(path, "askpass.sh")
+	askpass := filepath.Join(dir, "askpass.sh")
 	if err := execfile.CreateExclusive(askpass, 0o700, func(w io.Writer) error {
-		_, err := io.WriteString(w, script)
+		_, err := io.WriteString(w, shScript)
 		return err
 	}); err != nil {
-		return nil, errors.New("the Worker could not prepare the private AskPass program")
+		return "", err
 	}
-	return []string{"GIT_ASKPASS=" + askpass, "LEAPMUX_REVIEWED_GIT_USER=" + username, "LEAPMUX_REVIEWED_GIT_PASSWORD=" + password}, nil
+	return askpass, nil
 }
 
 func removeReviewedEnv(env []string, names ...string) []string {

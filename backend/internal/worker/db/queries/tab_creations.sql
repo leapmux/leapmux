@@ -56,7 +56,7 @@ WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)
 
 -- name: ListPendingTabTeardowns :many
 SELECT * FROM tab_creations
-WHERE user_id = ? AND worker_id = ? AND teardown_pending
+WHERE user_id = ? AND worker_id = ? AND teardown_pending = 1
 ORDER BY created_at, tab_id;
 
 -- name: SetTabTeardownPending :execrows

@@ -44,6 +44,9 @@ export const SetTabParentDialog: Component<{
               else
                 setError('The parent could not be set. Choose an eligible tab in this workspace.')
             }
+            catch (err) {
+              setError(formatErrorMessage(err, 'The parent could not be set.'))
+            }
             finally {
               setPending(false)
             }
@@ -147,6 +150,9 @@ export const OpenChildFileDialog: Component<{
           parentTabId: draft.parentTabId(),
         })
       }
+    }
+    catch (err) {
+      setError(formatErrorMessage(err, 'Cannot open the file.'))
     }
     finally {
       setPending(false)

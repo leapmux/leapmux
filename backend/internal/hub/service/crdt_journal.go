@@ -761,6 +761,26 @@ func (j *crdtJournal) LookupTabPublicationByTabID(ctx context.Context, userID, t
 	return decodeTabPublication(row.WorkerID, tabID, &row.WorkerTabPublication)
 }
 
+func (j *crdtJournal) LookupTabPublicationsByTabIDs(ctx context.Context, userID string, tabIDs []string) (map[string]*crdt.PublicationReceipt, error) {
+	owner, err := mintTenant(userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := j.store.WorkerTabPublications().ListByTabIDs(ctx, owner, tabIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]*crdt.PublicationReceipt, len(rows))
+	for tabID, row := range rows {
+		receipt, err := decodeTabPublication(row.WorkerID, tabID, &row.WorkerTabPublication)
+		if err != nil {
+			return nil, err
+		}
+		out[tabID] = receipt
+	}
+	return out, nil
+}
+
 func publicationLookupError(err error) error {
 	if errors.Is(err, store.ErrNotFound) {
 		return crdt.ErrNotFound
@@ -789,6 +809,25 @@ func (j *crdtJournal) LookupOwnedTabIdentity(ctx context.Context, userID, tabID 
 		return crdt.TabRef{}, "", publicationLookupError(err)
 	}
 	return crdt.TabRef{TabID: row.TabID, TabType: row.TabType}, row.WorkerID, nil
+}
+
+func (j *crdtJournal) LookupOwnedTabIdentities(ctx context.Context, userID string, tabIDs []string) (map[string]crdt.OwnedTabIdentity, error) {
+	owner, err := mintTenant(userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := j.store.WorkspaceTabIndex().ListOwnedByIDs(ctx, store.ListOwnedTabsByIDsParams{UserID: owner, TabIDs: tabIDs})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]crdt.OwnedTabIdentity, len(rows))
+	for _, row := range rows {
+		out[row.TabID] = crdt.OwnedTabIdentity{
+			Tab:      crdt.TabRef{TabID: row.TabID, TabType: row.TabType},
+			WorkerID: row.WorkerID,
+		}
+	}
+	return out, nil
 }
 
 func (j *crdtJournal) CommitRejectedTabPublication(ctx context.Context, userID string, receipt crdt.PublicationReceipt) error {

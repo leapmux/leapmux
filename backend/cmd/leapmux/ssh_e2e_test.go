@@ -426,7 +426,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 
 	// A standalone command closes its temporary Hub when it exits, so no later
 	// command reaches its agent. Each failed wait below keeps its receipt and
-	// names no recovery command. The stub does not answer a prompt that holds
+	// gives no recovery command. The stub does not answer a prompt that holds
 	// NEVER_REPLY, so the first wait ends by its timeout.
 	const ephemeralHubEnded = "this command started a temporary Hub and closes it when it exits, so no later command can check or replay this launch"
 	type standaloneReceipt struct {
@@ -462,7 +462,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	require.Equal(t, cli.ExitWaitEnded, timedOutCode, "stdout:\n%s\nstderr:\n%s", timedOutOut, timedOutErr)
 	timedOut := decode(t, "timed out", timedOutOut)
 	assert.Equal(t, standaloneReceipt{RequestID: timedOut.Data.Receipt.RequestID, Disposition: "in_progress"}, timedOut.Data.Receipt,
-		"a partial result keeps its request ID and disposition, and names no command")
+		"a partial result keeps its request ID and disposition, and gives no command")
 	assert.NotEmpty(t, timedOut.Data.Receipt.RequestID)
 	assert.Contains(t, timedOutErr, "disposition: in_progress (request_id: "+timedOut.Data.Receipt.RequestID+")")
 	assert.Contains(t, timedOutErr, ephemeralHubEnded)

@@ -295,15 +295,18 @@ export const FileViewer: Component<{
   const diffAvailable = () => Boolean(props.gitFileStatus) || isDiffMode()
 
   // The binary diff shows Git’s comparison without decoding file contents.
-  // An absent status entry leaves its comparison unavailable.
+  // An absent status entry leaves its comparison unavailable; a staged diff
+  // on a file with only unstaged changes has no staged difference to show.
   const binaryDiffMessage = createMemo<string | null>(() => {
     if (!isDiffMode() || (!isLikelyBinaryExt(ext()) && (loading() || error() || viewMode() !== 'binary')))
       return null
+    if (!props.gitFileStatus)
+      return 'Git status for this file is unavailable.'
     return binaryDiffMessageFromGit(
       props.gitFileStatus,
       props.fileDiffBase,
       basename(props.filePath, flavor()),
-    ) ?? 'Git status for this file is unavailable.'
+    ) ?? 'No staged changes for this binary file.'
   })
 
   // Promise of the current load's bytes (or null when the load

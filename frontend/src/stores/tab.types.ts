@@ -28,7 +28,7 @@ export type FileViewMode = 'working' | 'head' | 'staged' | 'unified-diff' | 'spl
 export type FileDiffBase = 'head-vs-working' | 'head-vs-staged'
 export type FileOpenSource = 'all' | 'changed' | 'staged' | 'unstaged'
 
-export type TabAttentionKind = 'error' | 'exit' | 'completed' | 'activity'
+export type TabAttentionKind = 'input' | 'error' | 'exit' | 'completed' | 'activity'
 
 export interface TabAttentionEvent {
   kind: TabAttentionKind
@@ -270,9 +270,6 @@ export function isImageTab(t: Tab): t is ImageTab {
 export function isPayloadBackedTabType(type: TabType): boolean {
   return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT
 }
-
-/** The tab field that links a tab to its repo-keyed git store entry. */
-export type GitTabFields = Pick<BaseTab, 'gitToplevel'>
 
 export interface TabItemOps {
   onClose?: (tab: Tab) => void

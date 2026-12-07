@@ -1,8 +1,8 @@
-import type { Accessor, Component } from 'solid-js'
+import type { Accessor, Component, JSX } from 'solid-js'
 import type { BranchRefActions } from './branchActions'
-import type { FolderMenuActions } from './FolderContextMenu'
-import type { WorkspaceStartActions } from './workspaceStartActions'
+import type { NewTabActions, WorkspaceStartActions } from './workspaceStartActions'
 import type {
+  CheckoutDescriptor,
   CheckoutPlace,
   ChildContext,
   DirectoryPlace,
@@ -12,6 +12,7 @@ import type {
   ViewersPlace,
   WorkerProjectionEntry,
 } from './workspaceTabTree.model'
+import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
@@ -53,6 +54,7 @@ import { bindBranchActions, WORKER_OFFLINE_BRANCH_REASON, WORKER_OFFLINE_NEW_TAB
 import { BranchContextMenu } from './BranchContextMenu'
 import { repoOriginUrlFromKey } from './branchKeys'
 import { FolderContextMenu } from './FolderContextMenu'
+import { bindNewTabActions } from './workspaceStartActions'
 import * as css from './workspaceTabTree.css'
 import {
   anyTabHasNotification,
@@ -88,18 +90,14 @@ export const RolledUpNotificationDot: Component<{
   )
 }
 
-function liveNodes(nodes: readonly TabNode[], lookup: (key: string) => Tab | undefined): Tab[] {
-  const queue = [...nodes]
-  const tabs: Tab[] = []
-  for (let index = 0; index < queue.length; index++) {
-    const node = queue[index]!
-    const tab = lookup(tabKey(node.tab))
-    if (tab)
-      tabs.push(tab)
-    for (const child of node.children)
-      queue.push(child)
-  }
-  return tabs
+function workerOfflineReason(
+  isOnline: ((workerId: string) => boolean) | undefined,
+  workerId: string,
+  reason: string,
+): string | undefined {
+  if (!isOnline || isOnline(workerId))
+    return undefined
+  return reason
 }
 
 function folderMenuActionsFor(
@@ -107,20 +105,94 @@ function folderMenuActionsFor(
   workerId: string,
   dir: string,
   startActions: WorkspaceStartActions | undefined,
-): FolderMenuActions | undefined {
+): NewTabActions | undefined {
   if (!startActions || !workerId || !dir)
     return undefined
-  const at = {
+  return bindNewTabActions(startActions, () => ({
     workspaceId,
     workerId,
     workingDir: dir,
+  }))
+}
+
+const CheckoutTooltipRows: Component<{ checkout: CheckoutDescriptor }> = (props) => {
+  const stats = () => diffStatsFromRepo(props.checkout)
+  const flavorProps = () => {
+    const f = props.checkout.flavor
+    return f !== undefined
+      ? { flavor: f }
+      : {}
   }
-  return {
-    onNewAgent: () => startActions.onNewAgentAt(at),
-    onNewAgentAdvanced: () => startActions.onNewAgentAt(at),
-    onNewTerminalWithShell: () => startActions.onNewTerminalAt(at),
-    onNewTerminalAdvanced: () => startActions.onNewTerminalAt(at),
+  return (
+    <WorkingTreeRows
+      isWorktree={props.checkout.isWorktree}
+      name={props.checkout.branchName ?? NO_BRANCH_LABEL}
+      directory={props.checkout.gitToplevel}
+      homeDir={props.checkout.homeDir}
+      {...flavorProps()}
+      worker={props.checkout.workerLabel}
+      stats={stats()}
+    />
+  )
+}
+
+const CheckoutBranchMenu: Component<{
+  checkout: CheckoutDescriptor
+  branchActions: BranchRefActions
+  contextMenuFor?: () => HTMLElement | undefined
+  trigger?: (props: DropdownTriggerProps) => JSX.Element
+}> = (props) => {
+  const sel = useRowSelection()
+  const actions = useBranchActions()
+  const disabledReason = () => workerOfflineReason(
+    actions.isWorkerKnownOnline,
+    props.checkout.workerId,
+    WORKER_OFFLINE_BRANCH_REASON,
+  )
+  const newTabActions = () => {
+    const startActions = actions.startActions
+    if (!startActions)
+      return undefined
+    // eslint-disable-next-line solid/reactivity -- click-time target read for this checkout row
+    return bindNewTabActions(startActions, () => ({
+      workspaceId: sel.workspaceId(),
+      workerId: props.checkout.workerId,
+      workingDir: props.checkout.gitToplevel,
+    }))
   }
+  return (
+    <BranchContextMenu
+      {...(props.contextMenuFor !== undefined
+        ? { contextMenuFor: props.contextMenuFor }
+        : {})}
+      {...(props.trigger !== undefined
+        ? { trigger: props.trigger }
+        : {})}
+      isWorktree={props.checkout.isWorktree}
+      workerId={props.checkout.workerId}
+      branchName={props.checkout.branchName ?? undefined}
+      checkoutPath={props.checkout.gitToplevel}
+      repository={() => ({
+        workerId: props.checkout.workerId,
+        gitToplevel: props.checkout.gitToplevel,
+        originUrl: repoOriginUrlFromKey(props.checkout.repoKey),
+        isLocal: sel.isLocalWorker(props.checkout.workerId),
+      })}
+      {...(disabledReason() !== undefined
+        ? {
+            disabledReason: disabledReason()!,
+          }
+        : {})}
+      {...(props.checkout.branchName === null
+        ? { branchMutationDisabledReason: 'This repository has no commits yet' }
+        : {})}
+      actions={bindBranchActions(
+        props.branchActions,
+        () => buildBranchRef(sel.workspaceId(), props.checkout, sel.allLiveTabs(), sel.repoGitStore),
+      )}
+      newTabActions={newTabActions()}
+    />
+  )
 }
 
 // --- Interactive Child Context Pill ---
@@ -136,33 +208,10 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
         : undefined}
       >
         {(checkout) => {
-          const stats = () => diffStatsFromRepo(checkout())
-          const menuDisabledReason = () => {
-            const isOnline = actions.isWorkerKnownOnline
-            if (!isOnline || isOnline(checkout().workerId))
-              return undefined
-            return WORKER_OFFLINE_BRANCH_REASON
-          }
-          const flavorProps = () => {
-            const f = checkout().flavor
-            return f !== undefined
-              ? { flavor: f }
-              : {}
-          }
-          const pillButton = (triggerProps?: Record<string, unknown>) => (
+          const pillButton = (triggerProps?: DropdownTriggerProps) => (
             <Tooltip
               showWhen="always"
-              content={(
-                <WorkingTreeRows
-                  isWorktree={checkout().isWorktree}
-                  name={checkout().branchName ?? NO_BRANCH_LABEL}
-                  directory={checkout().gitToplevel}
-                  homeDir={checkout().homeDir}
-                  {...flavorProps()}
-                  worker={checkout().workerLabel}
-                  stats={stats()}
-                />
-              )}
+              content={<CheckoutTooltipRows checkout={checkout()} />}
             >
               <button
                 type="button"
@@ -171,7 +220,7 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
                 {...triggerProps}
                 onClick={(e) => {
                   e.stopPropagation()
-                  ;(triggerProps?.onClick as ((event: MouseEvent) => void) | undefined)?.(e)
+                  triggerProps?.onClick()
                 }}
               >
                 <WorkingTreeIcon
@@ -190,30 +239,10 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
               fallback={pillButton()}
             >
               {branchActions => (
-                <BranchContextMenu
-                  trigger={triggerProps => pillButton(triggerProps as unknown as Record<string, unknown>)}
-                  isWorktree={checkout().isWorktree}
-                  workerId={checkout().workerId}
-                  branchName={checkout().branchName ?? undefined}
-                  checkoutPath={checkout().gitToplevel}
-                  repository={() => ({
-                    workerId: checkout().workerId,
-                    gitToplevel: checkout().gitToplevel,
-                    originUrl: repoOriginUrlFromKey(checkout().repoKey),
-                    isLocal: sel.isLocalWorker(checkout().workerId),
-                  })}
-                  {...(menuDisabledReason() !== undefined
-                    ? {
-                        disabledReason: menuDisabledReason()!,
-                      }
-                    : {})}
-                  {...(checkout().branchName === null
-                    ? { branchMutationDisabledReason: 'This repository has no commits yet' }
-                    : {})}
-                  actions={bindBranchActions(
-                    branchActions(),
-                    () => buildBranchRef(sel.workspaceId(), checkout(), sel.allLiveTabs(), sel.repoGitStore),
-                  )}
+                <CheckoutBranchMenu
+                  checkout={checkout()}
+                  branchActions={branchActions()}
+                  trigger={triggerProps => pillButton(triggerProps)}
                 />
               )}
             </Show>
@@ -225,12 +254,11 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
         : undefined}
       >
         {(dir) => {
-          const disabledReason = () => {
-            const isOnline = actions.isWorkerKnownOnline
-            if (!isOnline || isOnline(dir().workerId))
-              return undefined
-            return WORKER_OFFLINE_NEW_TAB_REASON
-          }
+          const disabledReason = () => workerOfflineReason(
+            actions.isWorkerKnownOnline,
+            dir().workerId,
+            WORKER_OFFLINE_NEW_TAB_REASON,
+          )
           const folderActions = () => folderMenuActionsFor(
             sel.workspaceId(),
             dir().workerId,
@@ -309,7 +337,7 @@ const TabLeaf: Component<{
     ? createDroppable(parentDropId)
     : undefined
   const becomingParent = () => tabDrag?.parentDropId?.() === parentDropId
-  const isNativeSubagent = () => isSubagentTab(props.tab) || Boolean(props.tab.nativeRootAgentId)
+  const isNativeSubagent = () => isSubagentTab(props.tab)
   /* eslint-disable solid/reactivity -- stable identifier for the draggable row */
   const dragRow = createGuardedDraggableRow(
     `${SIDEBAR_TAB_PREFIX}${props.workspaceId}:${props.tab.type}:${props.tab.id}`,
@@ -587,11 +615,12 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
       ? { isClosing }
       : {}
   }
-  const sourceAgent = () => sel.sourceAgentOf(props.tab)
+  const sourceAgent = createMemo(() => sel.sourceAgentOf(props.tab))
+  const childContext = createMemo(() => sel.childContext(props.tab))
   return (
     <TabLeaf
       tab={props.tab}
-      childContext={sel.childContext(props.tab)}
+      childContext={childContext()}
       provenanceLabel={sourceAgent()
         ? tabDisplayLabel(sourceAgent()!)
         : undefined}
@@ -619,7 +648,7 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
         ? () => sel.setCollapsedMany([`tab:${tabKey(props.tab)}`], !sel.isCollapsed(`tab:${tabKey(props.tab)}`))
         : undefined}
       childrenOpen={!sel.isCollapsed(`tab:${tabKey(props.tab)}`)}
-      hiddenChildNotification={sel.isCollapsed(`tab:${tabKey(props.tab)}`) && anyTabHasNotification(liveNodes(props.childNodes, sel.liveTab))}
+      hiddenChildNotification={sel.isCollapsed(`tab:${tabKey(props.tab)}`) && anyTabHasNotification(sel.liveTabs(flattenTabNodes(props.childNodes)))}
       {...(!sel.archived() && props.tab.parentTabId !== undefined && sel.tabItemOps()?.onChooseParent
         ? {
             onChooseParent: () => sel.tabItemOps()?.onChooseParent?.(props.tab),
@@ -695,45 +724,32 @@ function usePlaceDetachDrop(workspaceId: string, placeKey: string) {
 
 // --- Depth-1 Place Rows ---
 
-const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) => {
+const PlaceRowShell: Component<{
+  placeKey: string
+  nodes: readonly TabNode[]
+  testId: string
+  onRowEl?: (el: HTMLElement) => void
+  icon: JSX.Element
+  label: JSX.Element
+  trailing?: JSX.Element
+  actions?: JSX.Element
+}> = (props) => {
   const sel = useRowSelection()
-  const actions = useBranchActions()
-  const [rowEl, setRowEl] = createContextMenuAnchor()
-  const stats = createMemo(() => diffStatsFromRepo(props.place()))
   // eslint-disable-next-line solid/reactivity -- keyed once per stable place key
-  const detachDrop = usePlaceDetachDrop(sel.workspaceId(), props.place().key)
-  const collapseKey = () => props.place().key
-
-  const menuDisabledReason = createMemo(() => {
-    const isOnline = actions.isWorkerKnownOnline
-    if (!isOnline || isOnline(props.place().workerId))
-      return undefined
-    return WORKER_OFFLINE_BRANCH_REASON
-  })
-  const flavorProps = () => {
-    const flavor = props.place().flavor
-    return flavor !== undefined
-      ? { flavor }
-      : {}
-  }
-  const menuDisabledReasonProps = () => {
-    const reason = menuDisabledReason()
-    return reason !== undefined
-      ? { disabledReason: reason }
-      : {}
-  }
+  const detachDrop = usePlaceDetachDrop(sel.workspaceId(), props.placeKey)
+  const collapseKey = () => props.placeKey
 
   return (
     <>
       <div
         ref={(el) => {
-          setRowEl(el)
+          props.onRowEl?.(el)
           detachDrop.attach(el)
         }}
         class={`${shared.node} ${css.placeRow}`}
         style={{ 'padding-left': '20px' }}
         onClick={() => sel.toggleCollapsed(collapseKey())}
-        data-testid="tab-tree-branch-group"
+        data-testid={props.testId}
         data-detach-drop={detachDrop.isDetachDrop()
           ? 'true'
           : undefined}
@@ -744,62 +760,14 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
             ? shared.chevronExpanded
             : ''}`}
         />
-        <WorkingTreeIcon
-          isWorktree={props.place().isWorktree}
-          size="sm"
-          class={css.groupIcon}
-          label={workingTreeKindLabel(props.place().isWorktree)}
-        />
-        <RowLabelWithStats
-          label={props.place().displayLabel}
-          showWhen="always"
-          tooltipContent={(
-            <WorkingTreeRows
-              isWorktree={props.place().isWorktree}
-              name={props.place().branchName ?? NO_BRANCH_LABEL}
-              directory={props.place().gitToplevel}
-              homeDir={props.place().homeDir}
-              {...flavorProps()}
-              worker={props.place().workerLabel}
-              stats={stats()}
-            />
-          )}
-          stats={stats()}
-        />
+        {props.icon}
+        {props.label}
+        {props.trailing}
         <RolledUpNotificationDot
           folded={() => sel.isCollapsed(collapseKey())}
-          tabs={() => liveNodes(props.place().nodes, sel.liveTab)}
+          tabs={() => sel.liveTabs(flattenTabNodes(props.nodes))}
         />
-        <Show when={!sel.archived() && props.place().gitToplevel !== ''
-          ? actions.branchActions
-          : undefined}
-        >
-          {branchActions => (
-            <div class={sidebarActions}>
-              <BranchContextMenu
-                contextMenuFor={rowEl}
-                isWorktree={props.place().isWorktree}
-                workerId={props.place().workerId}
-                branchName={props.place().branchName ?? undefined}
-                checkoutPath={props.place().gitToplevel}
-                repository={() => ({
-                  workerId: props.place().workerId,
-                  gitToplevel: props.place().gitToplevel,
-                  originUrl: repoOriginUrlFromKey(props.place().repoKey),
-                  isLocal: sel.isLocalWorker(props.place().workerId),
-                })}
-                {...menuDisabledReasonProps()}
-                {...(props.place().branchName === null
-                  ? { branchMutationDisabledReason: 'This repository has no commits yet' }
-                  : {})}
-                actions={bindBranchActions(
-                  branchActions(),
-                  () => buildBranchRef(sel.workspaceId(), props.place(), sel.allLiveTabs(), sel.repoGitStore),
-                )}
-              />
-            </div>
-          )}
-        </Show>
+        {props.actions}
       </div>
 
       <div class={`${shared.childrenWrapper} ${!sel.isCollapsed(collapseKey())
@@ -807,10 +775,58 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
         : ''}`}
       >
         <div class={shared.childrenInner}>
-          <TabNodeList nodes={props.place().nodes} depth={2} />
+          <TabNodeList nodes={props.nodes} depth={2} />
         </div>
       </div>
     </>
+  )
+}
+
+const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) => {
+  const sel = useRowSelection()
+  const actions = useBranchActions()
+  const [rowEl, setRowEl] = createContextMenuAnchor()
+  const stats = createMemo(() => diffStatsFromRepo(props.place()))
+
+  return (
+    <PlaceRowShell
+      placeKey={props.place().key}
+      nodes={props.place().nodes}
+      testId="tab-tree-branch-group"
+      onRowEl={setRowEl}
+      icon={(
+        <WorkingTreeIcon
+          isWorktree={props.place().isWorktree}
+          size="sm"
+          class={css.groupIcon}
+          label={workingTreeKindLabel(props.place().isWorktree)}
+        />
+      )}
+      label={(
+        <RowLabelWithStats
+          label={props.place().displayLabel}
+          showWhen="always"
+          tooltipContent={<CheckoutTooltipRows checkout={props.place()} />}
+          stats={stats()}
+        />
+      )}
+      actions={(
+        <Show when={!sel.archived() && props.place().gitToplevel !== ''
+          ? actions.branchActions
+          : undefined}
+        >
+          {branchActions => (
+            <div class={sidebarActions}>
+              <CheckoutBranchMenu
+                checkout={props.place()}
+                branchActions={branchActions()}
+                contextMenuFor={rowEl}
+              />
+            </div>
+          )}
+        </Show>
+      )}
+    />
   )
 }
 
@@ -818,16 +834,11 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
   const sel = useRowSelection()
   const actions = useBranchActions()
   const [rowEl, setRowEl] = createContextMenuAnchor()
-  // eslint-disable-next-line solid/reactivity -- keyed once per stable place key
-  const detachDrop = usePlaceDetachDrop(sel.workspaceId(), props.place().key)
-  const collapseKey = () => props.place().key
-
-  const menuDisabledReason = createMemo(() => {
-    const isOnline = actions.isWorkerKnownOnline
-    if (!isOnline || isOnline(props.place().workerId))
-      return undefined
-    return WORKER_OFFLINE_NEW_TAB_REASON
-  })
+  const menuDisabledReason = createMemo(() => workerOfflineReason(
+    actions.isWorkerKnownOnline,
+    props.place().workerId,
+    WORKER_OFFLINE_NEW_TAB_REASON,
+  ))
   const folderActions = () => folderMenuActionsFor(
     sel.workspaceId(),
     props.place().workerId,
@@ -836,37 +847,21 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
   )
 
   return (
-    <>
-      <div
-        ref={(el) => {
-          setRowEl(el)
-          detachDrop.attach(el)
-        }}
-        class={`${shared.node} ${css.placeRow}`}
-        style={{ 'padding-left': '20px' }}
-        onClick={() => sel.toggleCollapsed(collapseKey())}
-        data-testid="tab-tree-directory-group"
-        data-detach-drop={detachDrop.isDetachDrop()
-          ? 'true'
-          : undefined}
-      >
-        <ChevronRight
-          size={14}
-          class={`${shared.chevron} ${!sel.isCollapsed(collapseKey())
-            ? shared.chevronExpanded
-            : ''}`}
-        />
-        <Folder size={14} class={css.groupIcon} />
+    <PlaceRowShell
+      placeKey={props.place().key}
+      nodes={props.place().nodes}
+      testId="tab-tree-directory-group"
+      onRowEl={setRowEl}
+      icon={<Folder size={14} class={css.groupIcon} />}
+      label={(
         <RowLabelWithStats
           label={props.place().displayLabel}
           tooltipLabel={props.place().dir}
           showWhen="always"
           stats={undefined}
         />
-        <RolledUpNotificationDot
-          folded={() => sel.isCollapsed(collapseKey())}
-          tabs={() => liveNodes(props.place().nodes, sel.liveTab)}
-        />
+      )}
+      actions={(
         <div class={sidebarActions}>
           <FolderContextMenu
             contextMenuFor={rowEl}
@@ -878,114 +873,47 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
             actions={folderActions()}
           />
         </div>
-      </div>
-
-      <div class={`${shared.childrenWrapper} ${!sel.isCollapsed(collapseKey())
-        ? shared.childrenWrapperExpanded
-        : ''}`}
-      >
-        <div class={shared.childrenInner}>
-          <TabNodeList nodes={props.place().nodes} depth={2} />
-        </div>
-      </div>
-    </>
+      )}
+    />
   )
 }
 
 const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) => {
   const sel = useRowSelection()
-  // eslint-disable-next-line solid/reactivity -- keyed once per stable place key
-  const detachDrop = usePlaceDetachDrop(sel.workspaceId(), props.place().key)
-  const collapseKey = () => props.place().key
   const count = () => props.place().nodes.length
 
   return (
-    <>
-      <div
-        ref={detachDrop.attach}
-        class={`${shared.node} ${css.placeRow}`}
-        style={{ 'padding-left': '20px' }}
-        onClick={() => sel.toggleCollapsed(collapseKey())}
-        data-testid="tab-tree-viewers-group"
-        data-detach-drop={detachDrop.isDetachDrop()
-          ? 'true'
-          : undefined}
-      >
-        <ChevronRight
-          size={14}
-          class={`${shared.chevron} ${!sel.isCollapsed(collapseKey())
-            ? shared.chevronExpanded
-            : ''}`}
-        />
-        <Sparkles size={14} class={css.groupIcon} />
-        <RowLabelWithStats label={props.place().displayLabel} stats={undefined} />
-        <Show when={sel.isCollapsed(collapseKey())}>
+    <PlaceRowShell
+      placeKey={props.place().key}
+      nodes={props.place().nodes}
+      testId="tab-tree-viewers-group"
+      icon={<Sparkles size={14} class={css.groupIcon} />}
+      label={<RowLabelWithStats label={props.place().displayLabel} stats={undefined} />}
+      trailing={(
+        <Show when={sel.isCollapsed(props.place().key)}>
           <span class={css.collapsedCountBadge}>{count()}</span>
         </Show>
-        <RolledUpNotificationDot
-          folded={() => sel.isCollapsed(collapseKey())}
-          tabs={() => liveNodes(props.place().nodes, sel.liveTab)}
-        />
-      </div>
-
-      <div class={`${shared.childrenWrapper} ${!sel.isCollapsed(collapseKey())
-        ? shared.childrenWrapperExpanded
-        : ''}`}
-      >
-        <div class={shared.childrenInner}>
-          <TabNodeList nodes={props.place().nodes} depth={2} />
-        </div>
-      </div>
-    </>
+      )}
+    />
   )
 }
 
 const PendingPlaceRow: Component<{ place: Accessor<PendingPlace> }> = (props) => {
-  const sel = useRowSelection()
-  // eslint-disable-next-line solid/reactivity -- keyed once per stable place key
-  const detachDrop = usePlaceDetachDrop(sel.workspaceId(), props.place().key)
-  const collapseKey = () => props.place().key
-
   return (
-    <>
-      <div
-        ref={detachDrop.attach}
-        class={`${shared.node} ${css.placeRow}`}
-        style={{ 'padding-left': '20px' }}
-        onClick={() => sel.toggleCollapsed(collapseKey())}
-        data-testid="tab-tree-pending-group"
-        data-detach-drop={detachDrop.isDetachDrop()
-          ? 'true'
-          : undefined}
-      >
-        <ChevronRight
-          size={14}
-          class={`${shared.chevron} ${!sel.isCollapsed(collapseKey())
-            ? shared.chevronExpanded
-            : ''}`}
-        />
+    <PlaceRowShell
+      placeKey={props.place().key}
+      nodes={props.place().nodes}
+      testId="tab-tree-pending-group"
+      icon={(
         <Show
           when={props.place().offline}
           fallback={<Loader size={14} class={css.groupIconMuted} />}
         >
           <WifiOff size={14} class={css.groupIconMuted} />
         </Show>
-        <RowLabelWithStats label={props.place().displayLabel} stats={undefined} />
-        <RolledUpNotificationDot
-          folded={() => sel.isCollapsed(collapseKey())}
-          tabs={() => liveNodes(props.place().nodes, sel.liveTab)}
-        />
-      </div>
-
-      <div class={`${shared.childrenWrapper} ${!sel.isCollapsed(collapseKey())
-        ? shared.childrenWrapperExpanded
-        : ''}`}
-      >
-        <div class={shared.childrenInner}>
-          <TabNodeList nodes={props.place().nodes} depth={2} />
-        </div>
-      </div>
-    </>
+      )}
+      label={<RowLabelWithStats label={props.place().displayLabel} stats={undefined} />}
+    />
   )
 }
 
@@ -1037,12 +965,30 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     [],
     { equals: workerProjectionsEqual },
   )
+  const onlineProjection = createMemo<readonly string[]>(
+    () => {
+      const fn = props.isWorkerKnownOnline
+      if (!fn)
+        return []
+      const ids = new Set<string>()
+      for (const t of props.tabs) {
+        if (t.workerId)
+          ids.add(t.workerId)
+      }
+      return [...ids].sort().map(id => `${id}:${fn(id)
+        ? '1'
+        : '0'}`)
+    },
+    [],
+    { equals: shallowEqualArrays },
+  )
   const tree = createMemo(
     on(
       () => [
         tabsProjection(),
         tileOrderProjection(),
         workersProjection(),
+        onlineProjection(),
       ] as const,
       () => buildTree(
         props.tabs,

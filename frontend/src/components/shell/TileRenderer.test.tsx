@@ -720,7 +720,10 @@ describe('TileRenderer pane identity', () => {
     const pane = await screen.findByTestId('chat-container')
 
     // The unprompted worker-sourced writes that land on a tab the user is reading.
-    s.metadata.patch('a1', { title: 'Renamed', hasNotification: true })
+    s.metadata.patch('a1', {
+      title: 'Renamed',
+      attentionEvent: { kind: 'completed', at: 1 },
+    })
     await waitFor(() => expect(s.view.getAgentTab('a1')?.title).toBe('Renamed'))
 
     expect(screen.getByTestId('chat-container'), 'the pane is the SAME DOM node').toBe(pane)

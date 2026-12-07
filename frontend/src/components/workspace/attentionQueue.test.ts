@@ -267,12 +267,12 @@ describe('buildAttentionQueue', () => {
     })
 
     expect(items.map(i => [i.tab.id, i.reasonLabel, i.subtitle])).toEqual([
-      ['a-git', 'Failed to start', 'Work · app/feat/ux'],
+      ['a-git', 'Failed to start', 'Work · app / feat/ux'],
       ['t-dir', 'New output', 'Work · ~/scripts'],
     ])
   })
 
-  it('handles empty input, zero exit code, elicitation/dialog prompts, pendingCount, and legacy notifications', () => {
+  it('handles empty input, zero exit code, elicitation/dialog prompts, pendingCount, and input attention events', () => {
     expect(buildAttentionQueue({
       workspaces: [],
       isWorkspaceArchived: () => false,
@@ -288,8 +288,15 @@ describe('buildAttentionQueue', () => {
       id: 't-zero',
       attentionEvent: { kind: 'exit', at: 150, exitCode: 0 },
     })
-    const legacyRoot = makeAgent({ id: 'a-legacy', hasNotification: true })
-    const legacyChild = makeAgent({ id: 'a-legacy-child', parentTabId: 'a-legacy', hasNotification: true })
+    const inputAgent = makeAgent({
+      id: 'a-input',
+      attentionEvent: { kind: 'input', at: 120 },
+    })
+    const childActivityTerm = makeTerminal({
+      id: 't-child-bell',
+      parentTabId: 'a-input',
+      attentionEvent: { kind: 'activity', at: 130 },
+    })
 
     const requests: Record<string, ControlRequest[]> = {
       'a-elic': [
@@ -332,8 +339,8 @@ describe('buildAttentionQueue', () => {
         elicitationAgent,
         dialogAgent,
         zeroExitTerm,
-        legacyRoot,
-        legacyChild,
+        inputAgent,
+        childActivityTerm,
       ],
       getControlRequests: id => requests[id] ?? [],
       repoGitStore,
@@ -347,8 +354,8 @@ describe('buildAttentionQueue', () => {
     ])).toEqual([
       ['a-elic', 'action', 'API token', 2],
       ['a-dlg', 'action', 'Confirm deploy', 1],
+      ['a-input', 'action', 'Needs input', 0],
       ['t-zero', 'error', 'Exited', 0],
-      ['a-legacy', 'ready', 'Ready', 0],
     ])
   })
 
@@ -372,5 +379,35 @@ describe('buildAttentionQueue', () => {
 
     expect(items).toHaveLength(1)
     expect(items[0]?.subtitle).toBe('Release Pipeline · …/scratch-notes')
+  })
+
+  it('suppresses Tiers 2 and 3 via isTabVisible predicate while keeping Tier 1 action requests visible', () => {
+    const ws = makeWorkspace('ws-1', 'Work')
+    const floatingError = makeTerminal({
+      id: 't-float-err',
+      workspaceId: 'ws-1',
+      tileId: 'fw-tile-1',
+      attentionEvent: { kind: 'exit', exitCode: 1, at: 500 },
+    })
+    const floatingAction = makeAgent({
+      id: 'a-float-act',
+      workspaceId: 'ws-1',
+      tileId: 'fw-tile-2',
+    })
+
+    const items = buildAttentionQueue({
+      workspaces: [ws],
+      isWorkspaceArchived: () => false,
+      getTabsForWorkspace: () => [floatingError, floatingAction],
+      getControlRequests: id => (id === 'a-float-act'
+        ? [
+            makeControlRequest({ requestId: 'r1', agentId: 'a-float-act' }),
+          ]
+        : []),
+      repoGitStore,
+      isTabVisible: tab => tab.tileId?.startsWith('fw-tile-') ?? false,
+    })
+
+    expect(items.map(i => i.tab.id)).toEqual(['a-float-act'])
   })
 })

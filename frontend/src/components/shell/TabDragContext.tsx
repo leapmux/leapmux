@@ -255,15 +255,21 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
       return
     }
 
-    // Cross-workspace drop (sidebar workspace item).
+    // Workspace row drop: detach to top level on same workspace, or cross-workspace move.
     if (droppableId.startsWith(WORKSPACE_DROP_PREFIX)) {
       const targetWsId = droppableId.slice(WORKSPACE_DROP_PREFIX.length)
-      props.onCrossWorkspaceMove?.(targetWsId, tabKeyVal, sourceWsId ?? undefined)
+      if (targetWsId === sourceWsId) {
+        if (canReparent?.(''))
+          props.onReparent?.(targetWsId, tabKeyVal, '')
+      }
+      else {
+        props.onCrossWorkspaceMove?.(targetWsId, tabKeyVal, sourceWsId ?? undefined)
+      }
       return
     }
 
     // Sidebar tab dropped onto tabbar zone or tabbar tab → move to active workspace.
-    if (sourceWsId) {
+    if (!sourceTileId && sourceWsId) {
       // Determine target tile from the drop target.
       let targetTileId: string | undefined
       if (droppableId.startsWith(TABBAR_ZONE_PREFIX)) {

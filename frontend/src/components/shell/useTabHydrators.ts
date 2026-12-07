@@ -623,9 +623,10 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       if (!payload || tabPayloadTypeForView(payload) !== tab.type)
         return
       // The patch is `tabPayloadMetadata`, shared with the private-event
-      // stream. Working directory puts FILE and IMAGE tabs in a branch group
-      // and drives the Git status lookup. An ARTIFACT payload supplies only
-      // the address that authorizes reading its saved revision.
+      // stream. Working directory puts FILE tabs in a checkout or directory
+      // Place and drives the Git status lookup; IMAGE and ARTIFACT tabs have no
+      // working directory. An ARTIFACT payload supplies only the address that
+      // authorizes reading its saved revision.
       const fields = tabPayloadMetadata(payload)
       if (landed.title(tab.id))
         delete fields.title
@@ -635,7 +636,22 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
 
   // Both the payload RPC and the private stream can supply the working
   // directory. Resolve its checkout after either one, independently of the
-  // repository that contains the file itself.
+  // repository that contains the file itself. Coalesce concurrent requests
+  // sharing (workerId, workingDir) so N FILE tabs in one repo send one RPC.
+  const fileCheckoutInFlight = new Map<string, Promise<string>>()
+  const readSharedFileCheckoutRoot = (workerId: string, workingDir: string): Promise<string> => {
+    const key = `${workerId}\0${workingDir}`
+    let pending = fileCheckoutInFlight.get(key)
+    if (!pending) {
+      pending = readFileCheckoutRoot(workerId, workingDir).finally(() => {
+        if (fileCheckoutInFlight.get(key) === pending)
+          fileCheckoutInFlight.delete(key)
+      })
+      fileCheckoutInFlight.set(key, pending)
+    }
+    return pending
+  }
+
   createTabHydration({
     kind: 'per-tab',
     predicate: tab => tab.type === TabType.FILE && isHydrated(tab.id)
@@ -645,7 +661,7 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       const { workerId, workingDir } = tab
       if (!workerId || !workingDir)
         return
-      const root = await readFileCheckoutRoot(workerId, workingDir)
+      const root = await readSharedFileCheckoutRoot(workerId, workingDir)
       const current = resolveHydratable(tab)
       if (current?.workerId === workerId && current.workingDir === workingDir)
         opts.metadata.patch(tab.id, { fileCheckoutRoot: root })

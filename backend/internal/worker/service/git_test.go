@@ -830,7 +830,9 @@ func TestCurrentCheckoutTarget_AttachedBranch(t *testing.T) {
 	ctx := context.Background()
 	run(t, dir, "git", "checkout", "-b", "feature-x")
 
-	target, err := currentCheckoutTarget(ctx, dir)
+	info, err := queryGitPathInfo(ctx, dir)
+	require.NoError(t, err)
+	target, err := rollbackBranchFromPathInfo(dir, info)
 	require.NoError(t, err)
 	assert.Equal(t, dir, target.WorkingDir)
 	assert.Equal(t, "feature-x", target.OriginalBranch)
@@ -849,7 +851,9 @@ func TestCurrentCheckoutTarget_DetachedHEAD(t *testing.T) {
 	headSHA = strings.TrimSpace(headSHA)
 	run(t, dir, "git", "checkout", "--detach", headSHA)
 
-	target, err := currentCheckoutTarget(ctx, dir)
+	info, err := queryGitPathInfo(ctx, dir)
+	require.NoError(t, err)
+	target, err := rollbackBranchFromPathInfo(dir, info)
 	require.NoError(t, err)
 	assert.Empty(t, target.OriginalBranch)
 	assert.Equal(t, headSHA, target.OriginalCommit, "must use HeadSHA from queryGitPathInfo, no second rev-parse")
@@ -1663,7 +1667,7 @@ func countGitTraceStarts(t *testing.T, trace string, argv ...string) int {
 
 // A reviewed deletion of a primary checkout runs one checkout discovery. The
 // branch list and the snapshot reuse it, so a dialog open pays for the
-// discovery once, and a stale hint on the request names nothing.
+// discovery once, and a stale hint on the request specifies nothing.
 func TestInspectReviewedBranchDeletionDiscoversPrimaryCheckoutOnce(t *testing.T) {
 	_, dispatcher, _ := setupTestService(t)
 	repo := initRepo(t)
@@ -1686,7 +1690,7 @@ func TestInspectReviewedBranchDeletionDiscoversPrimaryCheckoutOnce(t *testing.T)
 	assert.Equal(t, 1, countGitTraceStarts(t, trace, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD"),
 		"the reviewed route must reuse its first checkout discovery")
 	assert.False(t, response.GetIsWorktree())
-	assert.Equal(t, live, response.GetBranchName(), "the stale hint must not name the branch")
+	assert.Equal(t, live, response.GetBranchName(), "the stale hint must not determine the branch")
 	local := make([]string, 0, 2)
 	for _, branch := range response.GetBranches() {
 		if !branch.GetIsRemote() {
@@ -1720,7 +1724,7 @@ func TestInspectBranchDeletionWithDiscoveryIgnoresTheHint(t *testing.T) {
 
 	assert.Equal(t, 1, countGitTraceStarts(t, trace, "status", "--porcelain"),
 		"a snapshot taken from the discovery must not run again for a hint")
-	assert.Equal(t, live, response.GetBranchName(), "the stale hint must not name the branch")
+	assert.Equal(t, live, response.GetBranchName(), "the stale hint must not determine the branch")
 	assert.True(t, response.GetGitState().GetHasUncommittedChanges(), "the dirty file must reach the dialog")
 }
 

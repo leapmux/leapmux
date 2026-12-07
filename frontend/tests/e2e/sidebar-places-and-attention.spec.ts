@@ -108,7 +108,7 @@ test.describe('unified flat places and needs attention section', () => {
         .filter({ hasText: 'flat-places-secondary' }),
     ).toHaveCount(0)
 
-    // Cross-repo child carries an interactive ChildContextPill naming its own checkout.
+    // Cross-repo child carries an interactive ChildContextPill showing its own checkout.
     const childRow = subtree.locator(`[data-testid="tab-tree-leaf"][data-tab-id="${childShell.id}"]:visible`)
     await expect(childRow.getByTestId('tab-tree-child-context-pill')).toContainText('flat-places-secondary')
 

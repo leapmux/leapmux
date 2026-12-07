@@ -1090,6 +1090,12 @@ type GetOwnedTabParams struct {
 	TabID  string
 }
 
+// ListOwnedTabsByIDsParams batches GetOwnedTabParams for multi-tab lookups.
+type ListOwnedTabsByIDsParams struct {
+	UserID userid.UserID
+	TabIDs []string
+}
+
 // ListOwnedTabsByWorkerParams scopes the worker-reconciliation snapshot to one
 // worker AND one owner. See GetOwnedTabParams for why worker_id alone is not a
 // tenancy scope: nothing in the schema ties a row's user_id to the registrant

@@ -430,6 +430,9 @@ type WorkspaceTabIndexStore interface {
 	// p.UserID is ErrNotFound: it is an ownership gate, so it must
 	// never bind a blank owner (see OwnerFilter).
 	GetOwned(ctx context.Context, p GetOwnedTabParams) (*WorkspaceTabRow, error)
+	// ListOwnedByIDs batches GetOwned for multiple tab IDs owned by p.UserID.
+	// Empty p.TabIDs or a zero p.UserID returns nil with no DB query.
+	ListOwnedByIDs(ctx context.Context, p ListOwnedTabsByIDsParams) ([]WorkspaceTabRow, error)
 
 	// ListRenderedByWorkspaceIDs returns p.UserID's rendered tabs across
 	// every workspace_id in `p.WorkspaceIDs`. The result is ordered by

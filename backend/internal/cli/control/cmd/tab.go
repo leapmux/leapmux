@@ -111,14 +111,16 @@ type tabRow struct {
 }
 
 func tabAttentionReason(d tabDetail, pendingReqs []string) string {
-	if len(pendingReqs) > 0 || strings.EqualFold(d.State, "waiting_for_user") {
+	if len(pendingReqs) > 0 ||
+		d.Agent.GetPendingControlRequests() > 0 ||
+		d.Agent.GetActivityState() == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER {
 		return "request"
 	}
 	if d.Agent.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED ||
 		d.Terminal.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED {
 		return "error"
 	}
-	if strings.EqualFold(d.State, "exited") {
+	if d.Terminal.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED {
 		return "exited"
 	}
 	return ""

@@ -987,11 +987,11 @@ func TestAgentReplyEnded_UsesStatusRequestIDWhenPresent(t *testing.T) {
 	assert.Contains(t, errOut.String(), "check status: leapmux agent request-status a-1 req-1:schema-retry:1")
 }
 
-// TestAgentLaunchReplyEnded_OfATemporaryHubNamesNoCommand prints the partial
+// TestAgentLaunchReplyEnded_OfATemporaryHubGivesNoCommand prints the partial
 // result of a launch whose Hub closes with the command. The result keeps the
-// confirmed agent, its parent and the request ID of the wait, and names no
+// confirmed agent, its parent and the request ID of the wait, and gives no
 // recovery command. The notice still says why the wait ended.
-func TestAgentLaunchReplyEnded_OfATemporaryHubNamesNoCommand(t *testing.T) {
+func TestAgentLaunchReplyEnded_OfATemporaryHubGivesNoCommand(t *testing.T) {
 	for name, tc := range map[string]struct {
 		outcome replyWaitOutcome
 		disp    string

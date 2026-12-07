@@ -40,5 +40,6 @@ func (p InsertWorkerTabPublicationParams) Validate() error {
 type WorkerTabPublicationStore interface {
 	Get(context.Context, WorkerTabPublicationKey) (*WorkerTabPublication, error)
 	GetByTabID(context.Context, userid.UserID, string) (*LocatedWorkerTabPublication, error)
+	ListByTabIDs(context.Context, userid.UserID, []string) (map[string]*LocatedWorkerTabPublication, error)
 	Insert(context.Context, InsertWorkerTabPublicationParams) error
 }

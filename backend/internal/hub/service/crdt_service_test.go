@@ -721,6 +721,23 @@ func (j *memJournal) LookupTabPublicationByTabID(_ context.Context, userID, tabI
 	copy.Response = proto.CloneOf(r.Response)
 	return &copy, nil
 }
+
+func (j *memJournal) LookupTabPublicationsByTabIDs(_ context.Context, userID string, tabIDs []string) (map[string]*crdt.PublicationReceipt, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := make(map[string]*crdt.PublicationReceipt, len(tabIDs))
+	for _, tabID := range tabIDs {
+		r := j.publications[userID+"/"+tabID]
+		if r == nil {
+			continue
+		}
+		copy := *r
+		copy.RequestHash = append([]byte(nil), r.RequestHash...)
+		copy.Response = proto.CloneOf(r.Response)
+		out[tabID] = &copy
+	}
+	return out, nil
+}
 func (j *memJournal) CommitRejectedTabPublication(_ context.Context, userID string, r crdt.PublicationReceipt) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -740,6 +757,10 @@ func (*memJournal) ConfirmArtifactViewerClose(context.Context, string, string, s
 
 func (*memJournal) LookupOwnedTabIdentity(context.Context, string, string) (crdt.TabRef, string, error) {
 	return crdt.TabRef{}, "", crdt.ErrNotFound
+}
+
+func (*memJournal) LookupOwnedTabIdentities(context.Context, string, []string) (map[string]crdt.OwnedTabIdentity, error) {
+	return nil, nil
 }
 
 func seedCRDTServiceTab(t *testing.T, manager *crdt.Manager, tabID string) {

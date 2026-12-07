@@ -12,8 +12,7 @@ import { AgentStartupOptions } from '~/components/shell/AgentStartupOptions'
 import { BlockedReasonNotice } from '~/components/shell/BlockedReasonNotice'
 import { isAgentCreateDisabled } from '~/components/shell/dialogValidation'
 import { DirectorySelector } from '~/components/shell/DirectorySelector'
-import { GitOptions } from '~/components/shell/GitOptions'
-import { GitOptionsLoader } from '~/components/shell/GitOptionsLoader'
+import { WorkerGitOptionsSection } from '~/components/shell/GitOptionsLoader'
 import { ResumeSessionField } from '~/components/shell/ResumeSessionField'
 import { TitleInput } from '~/components/shell/TitleInput'
 import { WorkerCreationDialogShell } from '~/components/shell/WorkerCreationDialogShell'
@@ -242,21 +241,12 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
                 agentProvider={agentProvider()}
               />
             </Show>
-            <Show when={worker.workerId()}>
-              <GitOptionsLoader gitInfo={pathInfo}>
-                {() => (
-                  <GitOptions
-                    workerId={worker.workerId()}
-                    selectedPath={worker.workingDir()}
-                    homeDir={worker.getHomeDir()}
-                    gitInfo={pathInfo}
-                    gitMode={gitMode.gitMode}
-                    refreshKey={tree.treeKey()}
-                    onGitModeChange={gitMode.handleGitModeChange}
-                  />
-                )}
-              </GitOptionsLoader>
-            </Show>
+            <WorkerGitOptionsSection
+              worker={worker}
+              pathInfo={pathInfo}
+              gitMode={gitMode}
+              tree={tree}
+            />
           </>
         )}
       />

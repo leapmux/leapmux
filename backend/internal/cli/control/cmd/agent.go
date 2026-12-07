@@ -655,12 +655,8 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 	if (steer || preempt) && inv.Changed("at") {
 		return nil, cli.Usagef("--steer and --preempt cannot be combined with --at")
 	}
-	if !wait {
-		for _, name := range []string{"all", "timeout", outputSchemaFlag, schemaRetriesFlag} {
-			if inv.Changed(name) {
-				return nil, cli.Usagef("--%s needs --wait", name)
-			}
-		}
+	if err := validateWaitDependentFlags(inv, wait); err != nil {
+		return nil, err
 	}
 	timeout, err := waitTimeoutFlag(inv)
 	if err != nil {

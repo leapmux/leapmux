@@ -236,8 +236,7 @@ export const BackgroundTaskList: Component<BackgroundTaskListProps> = (props) =>
           >
             {state => (
               <span class={styles.taskSecondary} data-testid="bg-task-role">
-                Child tab ·
-                {state()}
+                {`Child tab · ${state()}`}
               </span>
             )}
           </Show>

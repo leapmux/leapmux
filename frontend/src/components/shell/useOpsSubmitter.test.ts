@@ -1502,4 +1502,61 @@ describe('createOpsSubmitter durable outbox', () => {
     expect(afterReload.state.pendingBatches).toEqual([])
     expect(await loadCrdtOutbox()).toEqual([])
   })
+
+  it('settles a waiter when epoch-required rejection fails reconnect', async () => {
+    const pending = pendingAtEpoch(7n)
+    const batch = durableBatch(pending, 'epoch-req')
+    const submitOps = vi.fn().mockResolvedValueOnce(
+      rejectedResponse(batch.batchId, BatchRejectionReason.BATCH_REJECTION_EPOCH_REQUIRED),
+    )
+    const submitter = createOpsSubmitter({
+      pending: () => pending,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+      reconnect: async () => {
+        throw new Error('reconnect failed')
+      },
+    })
+
+    const settled = vi.fn()
+    void submitter.enqueueAndWait(batch).then(settled)
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      kind: 'rejected',
+      rejection: expect.objectContaining({ reason: BatchRejectionReason.BATCH_REJECTION_EPOCH_REQUIRED }),
+    }))
+    expect(pending.state.pendingBatches).toEqual([])
+  })
+
+  it('reverts and settles unhandled pending batches when response processing throws', async () => {
+    const pending = pendingAtEpoch(7n)
+    const first = durableBatch(pending, 'boom-first', 'window-1')
+    const second = durableBatch(pending, 'unhandled-second', 'window-2')
+    const origConsume = pending.consumeBatchCommitted.bind(pending)
+    vi.spyOn(pending, 'consumeBatchCommitted').mockImplementationOnce(() => {
+      throw new Error('processing failure')
+    }).mockImplementation(origConsume)
+    const submitOps = vi.fn().mockResolvedValueOnce({
+      results: [
+        ...guardedCommit(first).results,
+        ...guardedCommit(second).results,
+      ],
+    })
+    const submitter = createOpsSubmitter({
+      pending: () => pending,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+    })
+
+    const settledSecond = vi.fn()
+    submitter.enqueue(first)
+    void submitter.enqueueAndWait(second).then(settledSecond)
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(settledSecond).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown' })
+    expect(pending.state.pendingBatches).toEqual([])
+  })
 })

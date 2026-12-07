@@ -124,10 +124,6 @@ On Windows, Setup updates an existing writable file in place to preserve its acc
 
 ## Selecting targets
 
-Use `--child` with `agent open`, `agent fork`, `terminal open`, or `file open` to use the initiating tab as parent. From outside a managed tab, pass `--parent <tab>`. The parent sets the destination workspace unless you supply a destination constraint in the same workspace. You can choose another Worker or directory for the child.
-
-Use `leapmux tab set-parent <tab> <parent>` or `leapmux tab set-parent <tab> --top-level` to change placement. Workspace `tree` shows these links. Agent lineage selectors continue to follow the agent's execution history.
-
 Commands accept targets (`<agent>`, `<terminal>`, `<tab>`, `<workspace>`, `<worker>`) in several forms:
 
 | Selector | Example | Matches |
@@ -143,12 +139,12 @@ Commands accept targets (`<agent>`, `<terminal>`, `<tab>`, `<workspace>`, `<work
 Read-only commands default to `self` inside a tab; mutating commands require an explicit target. Tab-opening commands (`agent open`, `terminal open`, `file open`) default `--workspace`, `--tile`, `--worker`, and `--dir` to the calling tab's context. Pass `--workspace <ws>` to narrow ambiguous tab lookups.
 
 New tabs and forks open at the top level by default. Inside a managed tab, pass
-`--child` to use that tab as the parent. Pass `--parent id:<tab>` to choose a
-parent explicitly, including from an external shell. The parent supplies the default workspace. LeapMux uses the calling or fork
+`--child` with `agent open`, `agent fork`, `terminal open`, or `file open` to use that tab as the parent. Pass `--parent id:<tab>` to choose a
+parent explicitly, including from an external shell. The parent supplies the default workspace (you can choose another Worker or directory for the child). LeapMux uses the calling or fork
 source tile in that workspace when available, then the parent's tile. An
 explicit workspace, tile, or relative anchor must be in the parent's workspace. `--top-level` conflicts with either child flag.
 Use `leapmux tab set-parent <tab> <parent>` to attach an open tab, or
-`leapmux tab set-parent <tab> --top-level` to detach it.
+`leapmux tab set-parent <tab> --top-level` to detach it. Workspace `tree` shows these links; agent lineage selectors continue to follow the agent's execution history.
 
 ## Targeting remote SSH hosts
 
@@ -222,7 +218,7 @@ leapmux agent send "$A" "Review the diff and report findings" \
 - **JSON Schema (`--output-schema`):** Accepts a file path, inline JSON, or `-` (stdin) alongside `--wait`. If a reply fails validation, the CLI automatically asks the agent to fix the schema errors up to `--schema-retries` times (default `2`, max `10`).
 - **Idempotent retries (`--request-id`):** Supported by `agent send`, `agent open`, `agent fork`, and `terminal run`. Repeating the same request ID with identical arguments returns the original result instead of duplicating work (and fails with `conflict` if arguments change). For a known agent's input, inspect status with `leapmux agent request-status <agent> <request-id>`. Use an absolute RFC 3339 timestamp with `--at` to preserve the scheduled time across retries.
 - **Uncertain agent launch:** Run the receipt's `leapmux agent launch-status id:<attempt> --worker id:<worker>` command first. This looks up the original attempt even if a parent, anchor, or fork source has moved or closed. `unknown` means the Worker cannot confirm the result and the original request can still arrive. Use the receipt's retry command only for an unknown attempt with recoverable inputs. It keeps the original request ID, Worker, and placement, and checks the reconstructed request before sending. A launch that read stdin, a prompt file, or attachments may have a status-only receipt.
-- **Launches in standalone no-Hub mode:** A command in standalone no-Hub mode starts a temporary Hub and closes it when the command exits. Its receipt names no command, because no later command reaches that Hub. An uncertain launch reports the attempted agent ID, and no later command can check or repeat that launch.
+- **Launches in standalone no-Hub mode:** A command in standalone no-Hub mode starts a temporary Hub and closes it when the command exits. Its receipt gives no command, because no later command reaches that Hub. An uncertain launch reports the attempted agent ID, and no later command can check or repeat that launch.
 - **Forking agents (`agent fork`):** By default, `leapmux agent fork <agent>` performs a native conversation-history fork when the provider supports it, cloning both the provider session history and the Worker transcript so the forked tab preserves context and prompt cache. Pass `--fresh` to clone only provider, model, options, and working directory into a clean empty session without copying history.
 - **Repo-local scratch files (`.leapmux/tmp`):** Store repository-local briefs, JSON schemas, and event checkpoints under `<git toplevel>/.leapmux/tmp/` (part of the `.leapmux/<category>` layout, with `.leapmux/conf` reserved for future repository settings). LeapMux adds `.leapmux/tmp/` to `.git/info/exclude` automatically on worktree creation, `--file` and `--output-schema` reads, checkpoints, and exports.
 - **Answering prompts:** Inspect pending permissions, plans, questions, and forms with `leapmux agent requests` and respond with `agent approve`, `agent deny --message`, or `agent answer --option / --field`. An agent cannot answer its own prompts (`usage`).

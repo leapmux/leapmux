@@ -24,7 +24,7 @@ import { onStorageAccountChange } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { cmpStr, hlcIsZero } from '~/lib/crdt'
 import { generateId } from '~/lib/crdt/ops'
-import { ordinaryTabRecord, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
+import { canParentTabRecord, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
 import { basename } from '~/lib/paths'
 import { tabPayloadTypeForView, tabPayloadView } from '~/lib/tabPayload'
 import { parseTabKey, planOptimisticRepoGit, protoToAgentTabFields, tabKey, withoutLiveStatusFields } from '~/stores/tab.helpers'
@@ -516,7 +516,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
           const parent = snapshot.state?.tabs[parentId]
           if (!snapshot.state)
             throw new Error('The Hub did not return a workspace snapshot.')
-          if (!ordinaryTabRecord(parent) || tabWorkspaces(snapshot.state)(parent.tileId?.value ?? '') !== attempt.creation.placement.workspaceId) {
+          if (!canParentTabRecord(parent) || tabWorkspaces(snapshot.state)(parent.tileId?.value ?? '') !== attempt.creation.placement.workspaceId) {
             for (const observer of observers) {
               if (accountIsCurrent(observer.frame) && viewIsCurrent(observer.frame))
                 observer.onParentInvalid?.(parentId)
@@ -775,7 +775,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         const landed = watchTabWrites(options.metadata, [prepared.creation.tabId])
         options.metadata.patch(prepared.creation.tabId, {
           agentProvider: request.agentProvider,
-          ...(request.workingDir
+          ...(!request.gitSetup && request.workingDir
             ? { workingDir: request.workingDir }
             : {}),
           ...(request.title
@@ -889,10 +889,10 @@ export function useTabCreation(options: UseTabCreationOptions) {
         prepare: (prepared) => {
           request.target = { case: 'creation', value: prepared.creation }
           options.metadata.patch(prepared.creation.tabId, {
-            ...(request.workingDir
+            ...(!request.gitSetup && request.workingDir
               ? { workingDir: request.workingDir }
               : {}),
-            ...(request.shellStartDir
+            ...(!request.gitSetup && request.shellStartDir
               ? { shellStartDir: request.shellStartDir }
               : {}),
             ...(request.title

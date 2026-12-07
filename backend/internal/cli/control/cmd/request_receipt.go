@@ -215,15 +215,7 @@ func buildAgentSendRetryCmd(inv *cli.Invocation, agentID, text string, wait bool
 		if boolFlag(inv, "all") {
 			parts = append(parts, "--all")
 		}
-		if inv.Changed("timeout") {
-			parts = append(parts, "--timeout", shellquote.POSIX.Arg(inv.Command.Flags().Lookup("timeout").Value.String()))
-		}
-		if inv.Changed(outputSchemaFlag) {
-			parts = append(parts, "--"+outputSchemaFlag, shellquote.POSIX.Arg(stringFlag(inv, outputSchemaFlag)))
-		}
-		if inv.Changed(schemaRetriesFlag) {
-			parts = append(parts, "--"+schemaRetriesFlag, shellquote.POSIX.Arg(inv.Command.Flags().Lookup(schemaRetriesFlag).Value.String()))
-		}
+		parts = appendWaitRetryFlags(inv, parts, true)
 	}
 	if wait {
 		parts = append(parts, "--wait")
@@ -267,7 +259,7 @@ type agentLaunchReceipt struct {
 	ephemeral bool
 }
 
-// launchRouteEnded explains a receipt that names no recovery command.
+// launchRouteEnded explains a receipt that gives no recovery command.
 const launchRouteEnded = "this command started a temporary Hub and closes it when it exits, so no later command can check or replay this launch"
 
 // newAgentLaunchReceipt returns the receipt of a launch that session s owns.
@@ -315,7 +307,7 @@ func (r agentLaunchReceipt) withStatusHint(err *cli.Error, attemptID string) *cl
 // finishLaunchError returns err with the receipt of a launch that failed. A
 // launch whose Worker confirmed the agent reports that agent. A launch that
 // sent its request without a confirmation reports the attempt. The Worker
-// confirms the agent under the attempted tab id, so one id names both.
+// confirms the agent under the attempted tab id, so one id identifies both.
 func (r agentLaunchReceipt) finishLaunchError(err error, stage retryStage, opened bool, flags *agentLaunchFlags) error {
 	failure := retryReceipt{
 		RequestID:    flags.requestID,
@@ -334,9 +326,9 @@ func (r agentLaunchReceipt) finishLaunchError(err error, stage retryStage, opene
 
 // finishError returns err for a launch that failed in a session whose
 // temporary Hub closes when the command exits. No later command reaches that
-// Hub, so the receipt names no recovery command. When the receipt's
+// Hub, so the receipt gives no recovery command. When the receipt's
 // disposition calls for one, the error says why there is none. Until the
-// Worker confirms the agent, an uncertain outcome also names the attempted
+// Worker confirms the agent, an uncertain outcome also gives the attempted
 // agent ID, which the omitted status command would have carried. confirmed
 // reports whether the Worker confirmed the agent. Every other session, and a
 // launch that did not reach the Worker, returns err as it is.
@@ -405,64 +397,51 @@ func agentLaunchCanReplay(inv *cli.Invocation) bool {
 		!inv.Changed("file") && len(inv.StringArray("attach")) == 0 && !inv.Changed(outputSchemaFlag)
 }
 
-func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags []string, frozen *launchReplayPlacement) []string {
-	if inv == nil {
-		return parts
-	}
-	for _, flagName := range stringFlags {
-		if frozen != nil {
-			switch flagName {
-			case "workspace", "worker", "tile", "before", "after", "parent", "dir", "provider":
-				continue
-			}
-		}
-		if inv.Changed(flagName) {
-			parts = append(parts, "--"+flagName, shellquote.POSIX.Arg(stringFlag(inv, flagName)))
-		}
-	}
-	if frozen != nil {
-		p := frozen.placement
-		parts = append(parts, "--worker", shellquote.POSIX.Arg("id:"+p.WorkerID), "--workspace", shellquote.POSIX.Arg("id:"+p.WorkspaceID))
-		if p.TileID != "" {
-			parts = append(parts, "--tile", shellquote.POSIX.Arg("id:"+p.TileID))
-		}
-		if p.ParentTabID == "" {
-			parts = append(parts, "--top-level")
-		} else {
-			parts = append(parts, "--parent", shellquote.POSIX.Arg("id:"+p.ParentTabID))
-		}
-		if p.Position.refID != "" {
-			parts = append(parts, flagLabelForPositionKind(p.Position.kind), shellquote.POSIX.Arg("id:"+p.Position.refID))
-		}
-		parts = append(parts, "--dir", shellquote.POSIX.Arg(frozen.dir), "--"+launchReplayHashFlag, frozen.hash)
-	} else if inv.Command.Flag("top-level") != nil {
-		for _, flag := range []string{"child", "top-level"} {
-			if boolFlag(inv, flag) {
-				parts = append(parts, "--"+flag)
-			}
-		}
-	}
-	for _, opt := range inv.StringArray("option") {
-		parts = append(parts, "--option", shellquote.POSIX.Arg(opt))
-	}
-	for _, path := range inv.StringArray("attach") {
-		parts = append(parts, "--attach", shellquote.POSIX.Arg(path))
-	}
-	for _, boolName := range []string{"first", "last", "focus", "no-focus", "wait", "all"} {
-		if inv.Changed(boolName) && boolFlag(inv, boolName) {
-			parts = append(parts, "--"+boolName)
-		}
-	}
+func appendWaitRetryFlags(inv *cli.Invocation, parts []string, includeOutputSchema bool) []string {
 	if inv.Changed("timeout") {
 		parts = append(parts, "--timeout", shellquote.POSIX.Arg(inv.Command.Flags().Lookup("timeout").Value.String()))
 	}
-	if inv.Changed(outputSchemaFlag) {
+	if includeOutputSchema && inv.Changed(outputSchemaFlag) {
 		parts = append(parts, "--"+outputSchemaFlag, shellquote.POSIX.Arg(stringFlag(inv, outputSchemaFlag)))
 	}
 	if inv.Changed(schemaRetriesFlag) {
 		parts = append(parts, "--"+schemaRetriesFlag, shellquote.POSIX.Arg(inv.Command.Flags().Lookup(schemaRetriesFlag).Value.String()))
 	}
 	return parts
+}
+
+func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags []string, frozen *launchReplayPlacement) []string {
+	if inv == nil {
+		return parts
+	}
+	for _, flagName := range stringFlags {
+		if inv.Changed(flagName) {
+			parts = append(parts, "--"+flagName, shellquote.POSIX.Arg(stringFlag(inv, flagName)))
+		}
+	}
+	p := frozen.placement
+	parts = append(parts, "--worker", shellquote.POSIX.Arg("id:"+p.WorkerID), "--workspace", shellquote.POSIX.Arg("id:"+p.WorkspaceID))
+	if p.TileID != "" {
+		parts = append(parts, "--tile", shellquote.POSIX.Arg("id:"+p.TileID))
+	}
+	if p.ParentTabID == "" {
+		parts = append(parts, "--top-level")
+	} else {
+		parts = append(parts, "--parent", shellquote.POSIX.Arg("id:"+p.ParentTabID))
+	}
+	if p.Position.refID != "" {
+		parts = append(parts, flagLabelForPositionKind(p.Position.kind), shellquote.POSIX.Arg("id:"+p.Position.refID))
+	}
+	parts = append(parts, "--dir", shellquote.POSIX.Arg(frozen.dir), "--"+launchReplayHashFlag, frozen.hash)
+	for _, opt := range inv.StringArray("option") {
+		parts = append(parts, "--option", shellquote.POSIX.Arg(opt))
+	}
+	for _, boolName := range []string{"first", "last", "focus", "no-focus", "wait", "all"} {
+		if inv.Changed(boolName) && boolFlag(inv, boolName) {
+			parts = append(parts, "--"+boolName)
+		}
+	}
+	return appendWaitRetryFlags(inv, parts, false)
 }
 
 func appendRetryPositionalPrompt(inv *cli.Invocation, parts []string) []string {
@@ -476,43 +455,29 @@ func appendRetryPositionalPrompt(inv *cli.Invocation, parts []string) []string {
 	return append(parts, shellquote.POSIX.Arg(prompt))
 }
 
-func buildAgentOpenRetryCmd(inv *cli.Invocation, requestID string) string {
-	return formatAgentOpenRetryCmd(inv, requestID, nil)
-}
-
 func formatAgentOpenRetryCmd(inv *cli.Invocation, requestID string, frozen *launchReplayPlacement) string {
 	parts := []string{"leapmux", "agent", "open"}
 	if frozen != nil && frozen.provider != "" {
 		parts = append(parts, "--provider", shellquote.POSIX.Arg(frozen.provider))
 	}
 	parts = appendSharedOpenRetryFlags(inv, parts, []string{
-		"provider", "model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "title",
-		"message", "file", "resume", "dir", "worktree", "use-worktree",
-		"checkout", "new-branch", "base", "workspace", "tile", "worker",
-		"before", "after", "parent",
+		"model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "title",
+		"message", "resume", "worktree", "use-worktree",
+		"checkout", "new-branch", "base",
 	}, frozen)
 	parts = append(parts, "--request-id", shellquote.POSIX.Arg(requestID))
 	parts = appendRetryPositionalPrompt(inv, parts)
 	return strings.Join(parts, " ")
 }
 
-func buildAgentForkRetryCmd(inv *cli.Invocation, requestID string) string {
-	return formatAgentForkRetryCmd(inv, requestID, nil)
-}
-
 func formatAgentForkRetryCmd(inv *cli.Invocation, requestID string, frozen *launchReplayPlacement) string {
 	parts := []string{"leapmux", "agent", "fork"}
 	if inv != nil {
-		if frozen != nil {
-			parts = append(parts, shellquote.POSIX.Arg("id:"+frozen.sourceID))
-		} else if agent := inv.Arg("agent"); agent != "" {
-			parts = append(parts, shellquote.POSIX.Arg(agent))
-		}
+		parts = append(parts, shellquote.POSIX.Arg("id:"+frozen.sourceID))
 		parts = appendSharedOpenRetryFlags(inv, parts, []string{
 			"model", "effort", "permission-mode", "permissions", "title",
-			"message", "file", "dir", "worktree", "use-worktree",
-			"checkout", "new-branch", "base", "workspace", "tile", "worker",
-			"before", "after", "parent",
+			"message", "worktree", "use-worktree",
+			"checkout", "new-branch", "base",
 		}, frozen)
 		if inv.Changed("fresh") && boolFlag(inv, "fresh") {
 			parts = append(parts, "--fresh")

@@ -406,7 +406,7 @@ test('opens an absolute file from a terminal that runs inside the .git directory
   await openWorkspace(page, workspaceId)
   await expandWorkspaceRow(page, workspaceId)
 
-  // The same placement twice names one File. The second submission selects it.
+  // The same placement twice identifies one File. The second submission selects it.
   for (let submission = 1; submission <= 2; submission++) {
     const file = await openFileFormFrom(page, administrative.id, join(repository, 'README.md'))
     await pickParent(page, file, 'Parent shell')

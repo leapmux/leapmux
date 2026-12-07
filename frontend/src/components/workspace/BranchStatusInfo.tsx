@@ -57,7 +57,7 @@ export interface AffectedTabs {
 
 export interface BranchStatusInfoProps {
   branch: BranchSnapshot
-  affectedTabs: AffectedTabs
+  affectedTabs?: AffectedTabs | undefined
 }
 
 // A clean checkout has a verified zero count against its upstream and no
@@ -195,8 +195,11 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
           )
         }}
       </Show>
-      <Show when={props.affectedTabs.agents > 0 || props.affectedTabs.terminals > 0 || props.affectedTabs.files > 0 || props.affectedTabs.images > 0}>
-        <div>{formatAffectedTabs(props.affectedTabs)}</div>
+      <Show when={props.affectedTabs && (props.affectedTabs.agents > 0 || props.affectedTabs.terminals > 0 || props.affectedTabs.files > 0 || props.affectedTabs.images > 0)
+        ? props.affectedTabs
+        : undefined}
+      >
+        {affected => <div>{formatAffectedTabs(affected())}</div>}
       </Show>
     </div>
   )

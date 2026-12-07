@@ -5,12 +5,13 @@ import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { assertNever } from '~/lib/assertNever'
 import { tildifyForWorker } from '~/lib/workerPaths'
 import { repoGitView } from '~/stores/repoGit'
 import { isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { compactDirectoryLabel, repoKeyAndLabel, shortRepoLabel, tabGitToplevelForKey } from './branchKeys'
-import { effectiveTabDirectory, NO_BRANCH_LABEL } from './workspaceTabTree.model'
+import { effectiveTabDirectory, formatCheckoutLabel } from './workspaceTabTree.model'
 
 export type AttentionTier = 'action' | 'error' | 'ready'
 
@@ -23,7 +24,7 @@ export interface AttentionItem {
   tier: AttentionTier
   /** Concise human-readable reason (e.g. "Needs permission", "Exited (1)", "Ready"). */
   reasonLabel: string
-  /** Compact context subtitle: `<Workspace> · <shortRepo>/<branch>` or `<Workspace> · ~/dir` or `<Workspace> · <Parent>`. */
+  /** Compact context subtitle: `<Workspace> · <shortRepo> / <branch>` or `<Workspace> · ~/dir` or `<Workspace> · <Parent>`. */
   subtitle: string
   /** Count of pending control requests on this tab (Tier 1 only; 0 otherwise). */
   pendingCount: number
@@ -42,9 +43,9 @@ export interface BuildAttentionQueueOptions {
   workerInfoFn?: (id: string) => WorkerInfo | null
   /** Tab keys currently visible on screen in the active workspace; excluded for Tiers 2 & 3 only. */
   visibleTabKeys?: ReadonlySet<string>
+  /** Preferred on-screen visibility predicate (e.g. delegating to `isTabOnScreen`); excluded for Tiers 2 & 3 only. */
+  isTabVisible?: (tab: Tab) => boolean
 }
-
-const EMPTY_COLLISIONS: ReadonlySet<string> = new Set()
 
 const TIER_RANK: Record<AttentionTier, number> = {
   action: 0,
@@ -53,11 +54,7 @@ const TIER_RANK: Record<AttentionTier, number> = {
 }
 
 function isChildOrSubagent(tab: Tab): boolean {
-  if (tab.parentTabId)
-    return true
-  if (isAgentTab(tab) && (isSubagentTab(tab) || Boolean(tab.nativeRootAgentId)))
-    return true
-  return false
+  return Boolean(tab.parentTabId) || isSubagentTab(tab)
 }
 
 function requestReasonLabel(request: ControlRequest): string {
@@ -78,17 +75,20 @@ function requestReasonLabel(request: ControlRequest): string {
     case 'dialog':
       return prompt.dialog.title.trim() || 'Needs input'
     default:
-      return 'Needs action'
+      return assertNever(prompt)
   }
 }
 
-function findParentTab(tab: Tab, workspaceTabs: readonly Tab[]): Tab | undefined {
+function findParentTab(tab: Tab, tabById: ReadonlyMap<string, Tab>): Tab | undefined {
   if (tab.parentTabId)
-    return workspaceTabs.find(t => t.id === tab.parentTabId)
+    return tabById.get(tab.parentTabId)
   if (isAgentTab(tab)) {
     const parentId = tab.parentAgentId || tab.nativeRootAgentId
-    if (parentId)
-      return workspaceTabs.find(t => isAgentTab(t) && t.id === parentId)
+    if (parentId) {
+      const candidate = tabById.get(parentId)
+      if (candidate && isAgentTab(candidate))
+        return candidate
+    }
   }
   return undefined
 }
@@ -96,11 +96,11 @@ function findParentTab(tab: Tab, workspaceTabs: readonly Tab[]): Tab | undefined
 function buildSubtitle(
   tab: Tab,
   workspaceTitle: string,
-  workspaceTabs: readonly Tab[],
+  tabById: ReadonlyMap<string, Tab>,
   repoGitStore: RepoGitStore,
   workerInfoFn?: (id: string) => WorkerInfo | null,
 ): string {
-  const parent = findParentTab(tab, workspaceTabs)
+  const parent = findParentTab(tab, tabById)
   if (parent)
     return `${workspaceTitle} · ${tabDisplayLabel(parent)}`
 
@@ -109,10 +109,9 @@ function buildSubtitle(
   if (toplevel) {
     const repo = repoKeyAndLabel(tab, repoGitStore, git)
     const shortRepo = repo
-      ? shortRepoLabel(repo.label, EMPTY_COLLISIONS)
+      ? shortRepoLabel(repo.label)
       : toplevel
-    const branch = git.branchLabel?.trim() || NO_BRANCH_LABEL
-    return `${workspaceTitle} · ${shortRepo}/${branch}`
+    return `${workspaceTitle} · ${formatCheckoutLabel(shortRepo, git.branchLabel || null)}`
   }
 
   const dir = effectiveTabDirectory(tab)
@@ -148,6 +147,112 @@ function isStartupFailed(tab: Tab): boolean {
  * Excludes archived workspaces for all tiers, and excludes tabs currently visible
  * on screen (`visibleTabKeys`) for Tiers 2 & 3.
  */
+interface ClassifiedAttention {
+  tier: AttentionTier
+  reasonLabel: string
+  pendingCount: number
+  timestamp: number
+  dismissable: boolean
+}
+
+function classifyAttentionTab(
+  tab: Tab,
+  key: string,
+  opts: BuildAttentionQueueOptions,
+): ClassifiedAttention | null {
+  // Tier 1: pending control requests (includes children & native subagents, never hidden by visibility).
+  if (isAgentTab(tab)) {
+    const requests = opts.getControlRequests(tab.id)
+    if (requests.length > 0) {
+      const head = requests[0]!
+      const oldestAt = requests.reduce(
+        (min, req) => Math.min(min, req.receivedAt ?? Number.MAX_SAFE_INTEGER),
+        Number.MAX_SAFE_INTEGER,
+      )
+      return {
+        tier: 'action',
+        reasonLabel: requestReasonLabel(head),
+        pendingCount: requests.length,
+        timestamp: oldestAt === Number.MAX_SAFE_INTEGER
+          ? 0
+          : oldestAt,
+        dismissable: false,
+      }
+    }
+  }
+
+  // Tiers 2 & 3 exclude tabs currently visible on screen.
+  if (opts.isTabVisible?.(tab) || opts.visibleTabKeys?.has(key))
+    return null
+
+  const ev = tab.attentionEvent
+  if (!ev)
+    return null
+
+  // Tier 1 fallback: unseen input-required event whose control request/prompt is no longer in store.
+  if (ev.kind === 'input') {
+    return {
+      tier: 'action',
+      reasonLabel: 'Needs input',
+      pendingCount: 0,
+      timestamp: ev.at,
+      dismissable: true,
+    }
+  }
+
+  // Tier 2: error / startup failure / terminal exit (includes children & native subagents).
+  if (ev.kind === 'error') {
+    return {
+      tier: 'error',
+      reasonLabel: isStartupFailed(tab)
+        ? 'Failed to start'
+        : 'Error',
+      pendingCount: 0,
+      timestamp: ev.at,
+      dismissable: true,
+    }
+  }
+
+  if (ev.kind === 'exit') {
+    const code = ev.exitCode
+    return {
+      tier: 'error',
+      reasonLabel: code !== undefined && code !== 0
+        ? `Exited (${code})`
+        : 'Exited',
+      pendingCount: 0,
+      timestamp: ev.at,
+      dismissable: true,
+    }
+  }
+
+  // Tier 3: root completions & terminal activity (children and native subagents excluded).
+  if (isChildOrSubagent(tab))
+    return null
+
+  if (ev.kind === 'completed') {
+    return {
+      tier: 'ready',
+      reasonLabel: 'Ready',
+      pendingCount: 0,
+      timestamp: ev.at,
+      dismissable: true,
+    }
+  }
+
+  if (ev.kind === 'activity') {
+    return {
+      tier: 'ready',
+      reasonLabel: 'New output',
+      pendingCount: 0,
+      timestamp: ev.at,
+      dismissable: true,
+    }
+  }
+
+  return assertNever(ev.kind)
+}
+
 export function buildAttentionQueue(opts: BuildAttentionQueueOptions): AttentionItem[] {
   const items: AttentionItem[] = []
 
@@ -156,134 +261,23 @@ export function buildAttentionQueue(opts: BuildAttentionQueueOptions): Attention
       continue
     const workspaceTitle = ws.title || 'Workspace'
     const tabs = opts.getTabsForWorkspace(ws.id)
+    const tabById = new Map<string, Tab>()
+    for (const tab of tabs)
+      tabById.set(tab.id, tab)
 
     for (const tab of tabs) {
       const key = tabKey(tab)
-
-      // Tier 1: pending control requests (includes children & native subagents, never hidden by visibleTabKeys).
-      if (isAgentTab(tab)) {
-        const requests = opts.getControlRequests(tab.id)
-        if (requests.length > 0) {
-          const head = requests[0]!
-          const oldestAt = requests.reduce(
-            (min, req) => Math.min(min, req.receivedAt ?? Number.MAX_SAFE_INTEGER),
-            Number.MAX_SAFE_INTEGER,
-          )
-          items.push({
-            key,
-            tab,
-            workspaceId: ws.id,
-            workspaceTitle,
-            tier: 'action',
-            reasonLabel: requestReasonLabel(head),
-            subtitle: buildSubtitle(tab, workspaceTitle, tabs, opts.repoGitStore, opts.workerInfoFn),
-            pendingCount: requests.length,
-            timestamp: oldestAt === Number.MAX_SAFE_INTEGER
-              ? 0
-              : oldestAt,
-            dismissable: false,
-          })
-          continue
-        }
-      }
-
-      // Tiers 2 & 3 exclude tabs currently visible on screen.
-      if (opts.visibleTabKeys?.has(key))
+      const classified = classifyAttentionTab(tab, key, opts)
+      if (!classified)
         continue
-
-      const ev = tab.attentionEvent
-
-      // Tier 2: error / startup failure / terminal exit (includes children & native subagents).
-      if (ev?.kind === 'error' || (tab.hasNotification && isStartupFailed(tab))) {
-        items.push({
-          key,
-          tab,
-          workspaceId: ws.id,
-          workspaceTitle,
-          tier: 'error',
-          reasonLabel: isStartupFailed(tab)
-            ? 'Failed to start'
-            : 'Error',
-          subtitle: buildSubtitle(tab, workspaceTitle, tabs, opts.repoGitStore, opts.workerInfoFn),
-          pendingCount: 0,
-          timestamp: ev?.at ?? 0,
-          dismissable: true,
-        })
-        continue
-      }
-
-      if (ev?.kind === 'exit') {
-        const code = ev.exitCode
-        const reasonLabel = code !== undefined && code !== 0
-          ? `Exited (${code})`
-          : 'Exited'
-        items.push({
-          key,
-          tab,
-          workspaceId: ws.id,
-          workspaceTitle,
-          tier: 'error',
-          reasonLabel,
-          subtitle: buildSubtitle(tab, workspaceTitle, tabs, opts.repoGitStore, opts.workerInfoFn),
-          pendingCount: 0,
-          timestamp: ev.at,
-          dismissable: true,
-        })
-        continue
-      }
-
-      // Tier 3: root completions & terminal activity (children and native subagents excluded).
-      if (isChildOrSubagent(tab))
-        continue
-
-      if (ev?.kind === 'completed') {
-        items.push({
-          key,
-          tab,
-          workspaceId: ws.id,
-          workspaceTitle,
-          tier: 'ready',
-          reasonLabel: 'Ready',
-          subtitle: buildSubtitle(tab, workspaceTitle, tabs, opts.repoGitStore, opts.workerInfoFn),
-          pendingCount: 0,
-          timestamp: ev.at,
-          dismissable: true,
-        })
-        continue
-      }
-
-      if (ev?.kind === 'activity') {
-        items.push({
-          key,
-          tab,
-          workspaceId: ws.id,
-          workspaceTitle,
-          tier: 'ready',
-          reasonLabel: 'New output',
-          subtitle: buildSubtitle(tab, workspaceTitle, tabs, opts.repoGitStore, opts.workerInfoFn),
-          pendingCount: 0,
-          timestamp: ev.at,
-          dismissable: true,
-        })
-        continue
-      }
-
-      if (tab.hasNotification) {
-        items.push({
-          key,
-          tab,
-          workspaceId: ws.id,
-          workspaceTitle,
-          tier: 'ready',
-          reasonLabel: isAgentTab(tab)
-            ? 'Ready'
-            : 'New output',
-          subtitle: buildSubtitle(tab, workspaceTitle, tabs, opts.repoGitStore, opts.workerInfoFn),
-          pendingCount: 0,
-          timestamp: 0,
-          dismissable: true,
-        })
-      }
+      items.push({
+        key,
+        tab,
+        workspaceId: ws.id,
+        workspaceTitle,
+        subtitle: buildSubtitle(tab, workspaceTitle, tabById, opts.repoGitStore, opts.workerInfoFn),
+        ...classified,
+      })
     }
   }
 
