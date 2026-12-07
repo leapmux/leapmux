@@ -49,4 +49,4 @@ When `leapmux agent wait` returns exit code `6` (timeout or closed) or an agent 
    - Pending question you can answer → `leapmux agent answer <agent> <handle> ...`
    - Destructive, irreversible, secret-touching, or external-mutating permission → escalate to the user
    - Agent wandered off scope → `leapmux agent send <agent> "..." --steer`
-   - Provider failed to start → close the failed tab (`leapmux agent close <agent>`) and relaunch on an available provider from `leapmux agent providers`
+   - Provider failed to start → close the failed tab (`leapmux agent close <agent>`) and relaunch on an available provider from `leapmux agent providers` with `--child` (or `--parent id:<coordinator>`)
