@@ -2,7 +2,6 @@ import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { expect } from '@playwright/test'
-import { MAX_ARTIFACT_BLOCKS } from '~/generated/contracts/artifacts'
 import { WS_CHANNEL_ROUTE } from '~/generated/contracts/wire'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
@@ -81,7 +80,7 @@ test('coalesces concurrent opens and exports the exact CSV and TSV revisions', a
   const tabIds: string[] = []
   for (const sample of samples) {
     const inline = reply.locator(`[data-artifact-title="${sample.title}"]`)
-    const trigger = inline.getByRole('button', { name: 'Open in tab' })
+    const trigger = inline.getByRole('button', { name: 'Turn into artifact' })
     await expect(inline.getByRole('cell', { name: sample.cell, exact: true })).toBeVisible()
     // Dispatch both user actions before the first registration can return.
     await trigger.evaluate((target) => {
@@ -106,7 +105,7 @@ test('coalesces concurrent opens and exports the exact CSV and TSV revisions', a
     await expect(source).toBeVisible()
     expect(await source.textContent()).toBe(sample.bytes)
     await agentTabs(page).first().click()
-    await trigger.click()
+    await inline.getByRole('button', { name: 'Open in tab' }).click()
     await expect(viewer).toHaveAttribute('data-artifact-revision', revisionId)
     await expect(tabById(page, tabId)).toHaveAttribute('aria-selected', 'true')
     await expect.poll(readArtifactTabs).toEqual([...tabIds].sort())
@@ -114,31 +113,39 @@ test('coalesces concurrent opens and exports the exact CSV and TSV revisions', a
   }
 })
 
-test('finds the first saved table from a Markdown part with more than fifty choices', async ({ page, authenticatedWorkspace, modelScript }) => {
-  const count = MAX_ARTIFACT_BLOCKS + 15
-  const tables = Array.from({ length: count }, (_, index) => csvBlock(`Job,Wait\nTask ${index + 1},${index + 1}`))
+test('filters library choices in Add as version… after turning a table into an artifact', async ({ page, authenticatedWorkspace, modelScript }) => {
+  void authenticatedWorkspace
+  const tables = Array.from({ length: 3 }, (_, index) => csvBlock(`Job,Wait\nTask ${index + 1},${index + 1}`))
   await sendScriptedMarkdownTurn(page, modelScript, {
     prompt: 'Show each task sample.',
     answer: ['Timing samples by task', ...tables].join('\n\n'),
   })
   const reply = assistantBubbles(page).filter({ hasText: 'Timing samples by task' })
-  const last = reply.locator('[data-artifact-title="CSV table"]').filter({
-    has: page.getByRole('cell', {
-      name: String(count),
-      exact: true,
-    }),
+  await expect(reply.getByRole('button', { name: 'Add as version…' })).toHaveCount(3)
+
+  const first = reply.locator('[data-artifact-title="CSV table"]').filter({
+    has: page.getByRole('cell', { name: '1', exact: true }),
   })
-  await last.getByRole('button', { name: 'Save as revision' }).click()
+  await first.getByRole('button', { name: 'Turn into artifact' }).click()
+  const firstViewer = artifactViewer(page, 'CSV table')
+  await expect(firstViewer.getByRole('cell', { name: '1', exact: true })).toBeVisible()
+  const firstRevisionId = await readViewerId(firstViewer)
+  await agentTabs(page).first().click()
+
+  const last = reply.locator('[data-artifact-title="CSV table"]').filter({
+    has: page.getByRole('cell', { name: '3', exact: true }),
+  })
+  await last.getByRole('button', { name: 'Add as version…' }).click()
   const picker = page.getByRole('dialog', { name: 'Save as revision' })
   await picker.getByRole('button', { name: 'Choose a base revision' }).click()
-  const first = picker.getByRole('menuitemradio', { name: /^CSV table v1 · message \d+, block 1$/u })
-  await expect(first).toHaveCount(0)
-  await picker.getByRole('searchbox', { name: 'Filter artifact revisions' }).fill(', block 1')
-  await first.click()
+  await picker.getByRole('searchbox', { name: 'Filter artifact revisions' }).fill('CSV table v1')
+  await picker.getByRole('menuitemradio', {
+    name: new RegExp(`^CSV table v1 · message \\d+(?: · revision ${firstRevisionId})?$`, 'u'),
+  }).first().click()
   await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
   await last.getByRole('button', { name: 'Open saved revision 2' }).click()
   await expect(artifactViewer(page, 'CSV table').getByRole('cell', {
-    name: String(count),
+    name: '3',
     exact: true,
   })).toBeVisible()
 })
@@ -147,7 +154,7 @@ test('refreshes revision history after a second browser reconnects without chang
   const original = 'Task,Wait\nPackage,0006'
   const newer = 'Task,Wait\nPackage,0042'
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the first build sample.', answer: `First build sample\n\n${csvBlock(original)}` })
-  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Open in tab' }).click()
+  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
   const viewer = artifactViewer(page, 'CSV table')
   await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
   const oldRevisionId = await readViewerId(viewer)
@@ -177,7 +184,9 @@ test('refreshes revision history after a second browser reconnects without chang
     await expect(tabById(second, oldTabId)).toHaveAttribute('aria-selected', 'true')
     const history = pinned.locator('summary').getByText('Version 1', { exact: true })
     await history.click()
-    await expect(pinned.getByRole('button', { name: 'Version 1 · CSV table' })).toBeDisabled()
+    const currentRevisionOption = pinned.getByRole('button', { name: /^Version 1\b/u })
+    await expect(currentRevisionOption).toBeDisabled()
+    await expect(currentRevisionOption).not.toContainText('CSV table')
     await history.click()
     if (!relay)
       throw new Error('The second browser never connected to the Worker.')
@@ -188,10 +197,12 @@ test('refreshes revision history after a second browser reconnects without chang
     await agentTabs(page).first().click()
     await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the revised build sample.', answer: `Updated build sample\n\n${csvBlock(newer)}` })
     const candidate = assistantBubbles(page).filter({ hasText: 'Updated build sample' })
-    await candidate.getByRole('button', { name: 'Save as revision' }).click()
+    await candidate.getByRole('button', { name: 'Add as version…' }).click()
     const picker = page.getByRole('dialog', { name: 'Save as revision' })
     await picker.getByRole('button', { name: 'Choose a base revision' }).click()
-    await picker.getByRole('menuitemradio', { name: /CSV table v1 · message \d+, block 1/u }).click()
+    await picker.getByRole('menuitemradio', {
+      name: new RegExp(`^CSV table v1 · message \\d+(?: · revision ${oldRevisionId})?$`, 'u'),
+    }).first().click()
     await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
     await candidate.getByRole('button', { name: 'Open saved revision 2' }).click()
     await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
@@ -262,7 +273,7 @@ test('keeps the same artifact bytes through resume, tab move, and worktree delet
   await openWorkspace(page, workspaceId)
   await waitForAgentStarted(page)
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the worktree sample.', answer: `Worktree sample\n\n${csvBlock(source)}` })
-  await assistantBubbles(page).filter({ hasText: 'Worktree sample' }).getByRole('button', { name: 'Open in tab' }).click()
+  await assistantBubbles(page).filter({ hasText: 'Worktree sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
   const viewer = artifactViewer(page, 'CSV table')
   await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
   const revisionId = await readViewerId(viewer)

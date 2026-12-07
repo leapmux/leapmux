@@ -109,7 +109,7 @@ func (s *CRDTService) SubmitOps(
 }
 
 func canCloseArtifactViewers(user *auth.UserInfo) bool {
-	return !user.Credential.IsDelegation() && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE) &&
+	return !user.Credential.IsDelegation() && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) &&
 		user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE)
 }
 

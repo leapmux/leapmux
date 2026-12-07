@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { fullWidthFieldTrigger } from '~/styles/shared.css'
 
 export const fields = style({
   display: 'flex',
@@ -18,13 +19,7 @@ export const label = style({
   fontSize: 'var(--text-8)',
 })
 
-export const trigger = style({
-  alignItems: 'center',
-  display: 'flex',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  width: '100%',
-})
+export const trigger = fullWidthFieldTrigger
 
 export const menu = style({
   minWidth: 0,

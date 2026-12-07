@@ -111,8 +111,32 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	require.NoError(t, verifyDirectoryMatchesCatalog(repoSkills))
 
 	cat := Catalog()
-	require.Len(t, cat, 6)
+	require.Len(t, cat, 7)
 	assert.Equal(t, "leapmux", cat[0].Name, "foundational leapmux skill must sort first")
+
+	artifacts, ok := Lookup("leapmux-artifacts")
+	require.True(t, ok)
+	assert.True(t, artifacts.UserInvocable)
+	assert.Contains(t, artifacts.Description, "LEAPMUX_CONTROL_SOCK")
+	assert.Contains(t, artifacts.Description, "screenshots")
+	assert.Contains(t, artifacts.Description, "UI mockups")
+	assert.Contains(t, artifacts.Content(), "leapmux artifact revise")
+	assert.Contains(t, artifacts.Content(), "leapmux artifact list")
+	assert.Contains(t, artifacts.Content(), "leapmux artifact hide")
+	assert.Contains(t, artifacts.Content(), "--base-revision")
+	assert.Contains(t, artifacts.Content(), "--source-*")
+	assert.Contains(t, artifacts.Content(), "10 MiB")
+	assert.Contains(t, artifacts.References, "artifact-authoring")
+	artRef, ok := artifacts.Reference("artifact-authoring")
+	require.True(t, ok)
+	assert.Equal(t, "references/artifact-authoring.md", artRef.RelPath)
+	assert.Contains(t, artRef.Content, "leapmux artifact report-schema")
+	assert.Contains(t, artRef.Content, "--base-revision")
+	assert.Contains(t, artRef.Content, "screenshots")
+	assert.Contains(t, artRef.Content, "UI mockups")
+	assert.Contains(t, artRef.Content, "<a href=")
+	assert.Contains(t, artRef.Content, "<textarea>")
+	assert.Contains(t, artRef.Content, "<select>")
 
 	review, ok := Lookup("leapmux-review")
 	require.True(t, ok)
@@ -1389,6 +1413,95 @@ func TestDetectInstalledTargetsAndAutoResolution(t *testing.T) {
 		_, _, err := ResolveLocalTargetDirs("   ", []string{"auto"})
 		require.Error(t, err)
 	})
+
+	t.Run("auto deduplicates harness skill dirs symlinked to agents", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("uses POSIX relative directory symlinks")
+		}
+		baseDir := t.TempDir()
+		agentsSkills := filepath.Join(baseDir, ".agents", "skills")
+		require.NoError(t, os.MkdirAll(agentsSkills, 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(baseDir, ".claude"), 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(baseDir, ".codex"), 0o755))
+		createSymlinkOrSkip(t, filepath.Join("..", ".agents", "skills"), filepath.Join(baseDir, ".claude", "skills"))
+		createSymlinkOrSkip(t, filepath.Join("..", ".agents", "skills"), filepath.Join(baseDir, ".codex", "skills"))
+
+		dirs, labels, err := ResolveLocalTargetDirs(baseDir, []string{"auto"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{agentsSkills}, dirs)
+		assert.Equal(t, []string{"agents"}, labels)
+
+		// Explicit claude followed by agents keeps first-seen label and deduplicates.
+		dirs, labels, err = ResolveLocalTargetDirs(baseDir, []string{"claude", "agents"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{filepath.Join(baseDir, ".claude", "skills")}, dirs)
+		assert.Equal(t, []string{"claude"}, labels)
+	})
+}
+
+func TestResolveSkillRoot(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	_, err = ResolveSkillRoot("relative/path")
+	require.Error(t, err)
+
+	realDir := filepath.Join(base, "real-skills")
+	require.NoError(t, os.MkdirAll(realDir, 0o755))
+
+	got, err := ResolveSkillRoot(realDir)
+	require.NoError(t, err)
+	assert.Equal(t, realDir, got)
+
+	// Non-existent trailing path below an existing directory resolves cleanly.
+	absent := filepath.Join(base, "missing", "skills")
+	got, err = ResolveSkillRoot(absent)
+	require.NoError(t, err)
+	assert.Equal(t, absent, got)
+
+	// Regular file at root is rejected as non-directory (not ErrUnsafeSymlink).
+	regFile := filepath.Join(base, "not-a-dir")
+	require.NoError(t, os.WriteFile(regFile, []byte("x"), 0o644))
+	_, err = ResolveSkillRoot(regFile)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrUnsafeSymlink)
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	// Symlinked target directory resolves to its canonical target.
+	symRoot := filepath.Join(base, "linked-skills")
+	createSymlinkOrSkip(t, realDir, symRoot)
+	got, err = ResolveSkillRoot(symRoot)
+	require.NoError(t, err)
+	assert.Equal(t, realDir, got)
+
+	// Symlinked parent with absent trailing skills subdir preserves trailing subdir.
+	parentTarget := filepath.Join(base, "dotfiles")
+	require.NoError(t, os.MkdirAll(parentTarget, 0o755))
+	symParent := filepath.Join(base, ".claude")
+	createSymlinkOrSkip(t, parentTarget, symParent)
+	got, err = ResolveSkillRoot(filepath.Join(symParent, "skills"))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(parentTarget, "skills"), got)
+
+	// Dangling symlink at root or ancestor returns ErrUnsafeSymlink.
+	dangling := filepath.Join(base, "dangling")
+	createSymlinkOrSkip(t, filepath.Join(base, "missing-target"), dangling)
+	_, err = ResolveSkillRoot(dangling)
+	require.ErrorIs(t, err, ErrUnsafeSymlink)
+	_, err = ResolveSkillRoot(filepath.Join(dangling, "skills"))
+	require.ErrorIs(t, err, ErrUnsafeSymlink)
+
+	// Symlink to a regular file is rejected as non-directory.
+	symFile := filepath.Join(base, "link-to-file")
+	createSymlinkOrSkip(t, regFile, symFile)
+	_, err = ResolveSkillRoot(symFile)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrUnsafeSymlink)
 }
 
 func TestInstallTargetsAndUninstallTargets_CrossTargetAtomicPreflight(t *testing.T) {

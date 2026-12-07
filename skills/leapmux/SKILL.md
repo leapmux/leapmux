@@ -1,17 +1,17 @@
 ---
 name: leapmux
-description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktrees, and Workers via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux.
+description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktrees, Workers, and artifacts via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. For plans, Markdown documents, screenshots, images, UI mockups, visualizations, animations, charts, interactive HTML previews, or multi-section reports, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux.
 ---
 
 # LeapMux Control Reference
 
-Use `leapmux` (short alias `lmx`) to inspect and drive workspaces, coding agents, terminals, git worktrees, files, tunnels, and events across every Worker connected to your Hub.
+Use `leapmux` (short alias `lmx`) to inspect and drive workspaces, coding agents, terminals, git worktrees, files, tunnels, artifacts, and events across every Worker connected to your Hub.
 
 Run `leapmux guide` (or `leapmux guide <topic>`) for full flag details, `leapmux commands <group> --json` for machine-readable schemas, or `leapmux skill show <skill> --references` for companion playbook templates.
 
-## Publish a report or file
+## Publish a report, document, or file
 
-Emit Mermaid, carousels, and simple tables in ordinary Markdown. Put delimited data in a fenced `csv` or `tsv` block. LeapMux saves recognized blocks from the completed reply. Follow [artifact authoring](references/artifact-authoring.md) to publish a composed report, standalone HTML, or the original bytes of a file, or to revise an existing artifact. Publish during the active turn in the current agent tab.
+Emit Mermaid, carousels, and simple tables in ordinary Markdown. Put delimited data in a fenced `csv` or `tsv` block. LeapMux renders recognized blocks inline so the user can turn them into artifacts on demand. Follow the **leapmux-artifacts** skill (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`) to publish a plan or Markdown document (`--kind markdown`), a screenshot or image (`--kind image`), a composed report (`--kind report`), a UI mockup or standalone interactive HTML (`--kind html`), or the original bytes of a file, and to revise an existing artifact whenever you provide an updated version. Publish during the active turn in the current agent tab.
 
 ## 1. Preflight & Orient
 

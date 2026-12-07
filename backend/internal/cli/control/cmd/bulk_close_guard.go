@@ -25,10 +25,11 @@ type bulkTabCloseReview struct {
 // A Keep choice preserves dirty checkouts. The busy override allows the
 // operation to proceed after reviewing busy, dirty, or unavailable results.
 func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, allowBusy, keep bool) (bulkTabCloseReview, error) {
-	// Artifact viewers have no process or checkout. Keep them in the
-	// caller's canonical close batch without contacting their Workers.
+	// Non-Git tabs (image viewers, artifact viewers, and the artifact library)
+	// have no process or checkout. Keep them in the caller's canonical close
+	// batch without contacting their Workers for busy/dirty probes.
 	probeTabs := slices.DeleteFunc(slices.Clone(tabs), func(tab crdt.TabRef) bool {
-		return tab.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT
+		return !tabTypeParticipatesInGit(tab.TabType)
 	})
 	byWorker, order, workerless := groupTabsByWorker(probeTabs, cc.bs.State)
 
@@ -132,7 +133,7 @@ func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []crdt.Ta
 func inspectTabsCloseWithOptions(ctx context.Context, w workerCall, refs []crdt.TabRef, prepareCheckoutActions bool) (*leapmuxv1.InspectTabsCloseResponse, error) {
 	idents := make([]*leapmuxv1.TabIdent, 0, len(refs))
 	for _, ref := range refs {
-		if ref.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		if !tabTypeParticipatesInGit(ref.TabType) {
 			continue
 		}
 		idents = append(idents, &leapmuxv1.TabIdent{

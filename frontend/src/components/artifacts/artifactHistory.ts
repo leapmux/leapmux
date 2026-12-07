@@ -1,16 +1,24 @@
 interface HistoryListener {
-  artifactId: string
+  artifactId: string | undefined
   refresh: () => void
   queued: boolean
 }
 
 const listenersByWorker = new Map<string, Set<HistoryListener>>()
 
-/** Only mounted, visible viewers subscribe to family invalidations. */
-export function onArtifactHistoryChange(workerId: string, artifactId: string, refresh: () => void): () => void {
+/**
+ * Subscribe to artifact revision/catalog invalidations on a Worker.
+ * Pass `artifactId = undefined` to listen to all artifact changes on `workerId`
+ * (used by the Artifacts Sidebar Section and Artifacts Library Tab).
+ */
+export function onArtifactHistoryChange(
+  workerId: string,
+  artifactId: string | undefined,
+  refresh: () => void,
+): () => void {
   const listeners = listenersByWorker.get(workerId) ?? new Set<HistoryListener>()
   listenersByWorker.set(workerId, listeners)
-  const entry = { artifactId, refresh, queued: false }
+  const entry: HistoryListener = { artifactId, refresh, queued: false }
   listeners.add(entry)
   return () => {
     listeners.delete(entry)
@@ -19,13 +27,13 @@ export function onArtifactHistoryChange(workerId: string, artifactId: string, re
   }
 }
 
-/** A readiness signal refreshes all visible families for the Worker. */
+/** A readiness signal refreshes all visible families (and wildcard catalog subscribers) for the Worker. */
 export function invalidateArtifactHistory(workerId: string, artifactId?: string): void {
   const listeners = listenersByWorker.get(workerId)
   if (!listeners)
     return
   for (const entry of listeners) {
-    if (entry.queued || (artifactId !== undefined && entry.artifactId !== artifactId))
+    if (entry.queued || (artifactId !== undefined && entry.artifactId !== undefined && entry.artifactId !== artifactId))
       continue
     entry.queued = true
     queueMicrotask(() => {

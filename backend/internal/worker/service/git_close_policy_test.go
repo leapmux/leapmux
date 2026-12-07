@@ -106,7 +106,7 @@ func TestWorktreeRemovalSerializesTabAdmission(t *testing.T) {
 				case leapmuxv1.TabType_TAB_TYPE_FILE:
 					payload := fileTabPayload(filepath.Join(fx.wtDir, "README.md"), fx.wtDir)
 					admitted <- fx.svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{UserID: "user-1", TabID: "new-payload", Payload: payload})
-				case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+				case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 					admitted <- errors.New("invalid test tab type")
 				}
 			}()
@@ -293,4 +293,39 @@ func TestNestedRepositoryPayloadAndTerminalPreserveCheckout(t *testing.T) {
 			checkout.assertPreserved(t)
 		})
 	}
+}
+
+func TestWorktreeRemovalIgnoresArtifactsLibraryTab(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	ctx := context.Background()
+	checkout := existingCheckoutForSafetyTest(t)
+	wt := checkout.worktree
+
+	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{
+		UserID: "user-1",
+		TabID:  "artifacts-lib",
+		Payload: &leapmuxv1.TabPayload{
+			WorkingDir: wt,
+			Kind:       &leapmuxv1.TabPayload_ArtifactLibrary{ArtifactLibrary: &leapmuxv1.ArtifactLibraryTabPayload{}},
+		},
+	}))
+
+	row, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: "user-1", TabID: "artifacts-lib"})
+	require.NoError(t, err)
+	assert.Empty(t, row.WorkingDir)
+
+	wtID, err := svc.ensureTrackedWorktree(ctx, wt)
+	require.NoError(t, err)
+	wtRow, err := svc.Queries.GetWorktreeByID(ctx, wtID)
+	require.NoError(t, err)
+	svc.backfillWorktreeLinks(ctx, wtRow)
+
+	count, err := svc.Queries.CountWorktreeTabs(ctx, wtID)
+	require.NoError(t, err)
+	assert.Zero(t, count, "backfillWorktreeLinks must not link TAB_TYPE_ARTIFACTS to a worktree")
+
+	other, err := svc.hasOtherLiveWorktreeTab(ctx, wt, ownedTabKey{})
+	require.NoError(t, err)
+	assert.False(t, other, "TAB_TYPE_ARTIFACTS must not block worktree removal")
 }

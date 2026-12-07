@@ -1,12 +1,18 @@
 import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPublication'
+import type { GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
+import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ArtifactKind, ArtifactRepresentation, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { deferred } from '~/test-support/async'
 import { installControllableResizeObserver, triggerResizeObservers } from '~/test-support/resizeObserverStub'
+import { clearArtifactBodyCache } from './artifactData'
 import { ArtifactInline } from './ArtifactInline'
+import { artifactPanZoomInline } from './artifacts.css'
 
 const publication: ArtifactPublicationRow = {
   kind: 'artifactPublication',
@@ -23,6 +29,9 @@ const publication: ArtifactPublicationRow = {
 }
 
 afterEach(() => {
+  clearArtifactBodyCache()
+  setStorageAccountForTests('test-account-reset')
+  setStorageAccountForTests('test-account-default')
   vi.restoreAllMocks()
 })
 
@@ -171,5 +180,484 @@ describe('ArtifactInline', () => {
     expect(open).toHaveBeenNthCalledWith(1, address, 'source')
     expect(open).toHaveBeenNthCalledWith(2, address, 'preview')
     expect(request).not.toHaveBeenCalled()
+  })
+
+  it('renders a published markdown document as a compact card and opens it in a tab without fetching inline', () => {
+    const open = vi.fn()
+    const request = vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValue(new Error('unexpected call'))
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactKind: ArtifactKind.MARKDOWN,
+          title: 'Migration plan',
+          summary: 'Step-by-step rollout checklist',
+          inline: false,
+          mediaType: 'text/markdown',
+          fileName: 'plan.md',
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-1',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+          open,
+        }}
+      />
+    ))
+
+    expect(screen.getByRole('heading', { name: 'Migration plan v2' })).toBeInTheDocument()
+    expect(screen.getByText('Step-by-step rollout checklist')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open in tab' }))
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({
+      ref: expect.objectContaining({ artifactId: publication.artifactId, revisionId: publication.revisionId }),
+    }))
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('omits a duplicate chart heading inside an inline chart card when the chart title matches the card title', async () => {
+    const content = new TextEncoder().encode(JSON.stringify({
+      shape: 'ARTIFACT_CHART_SHAPE_BAR',
+      title: 'Build Time by Stage',
+      labels: ['Lint', 'Unit'],
+      series: [
+        {
+          id: 's1',
+          label: 'Seconds',
+          values: {
+            values: [4, 12],
+          },
+        },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: 'chart-1', revisionId: 'rev-1' },
+          title: 'Build Time by Stage',
+          kind: ArtifactKind.CHART,
+          ordinal: 1n,
+          sourceSize: BigInt(content.length),
+        },
+        source: {
+          reference: { case: 'messageId', value: 'message-1' },
+        },
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactId: 'chart-1',
+          revisionId: 'rev-1',
+          ordinal: 1,
+          artifactKind: ArtifactKind.CHART,
+          title: 'Build Time by Stage',
+          summary: 'Duration per stage',
+          inline: true,
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-1',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+        }}
+      />
+    ))
+
+    await screen.findByRole('img', { name: 'Build Time by Stage' })
+    expect(screen.getAllByText('Build Time by Stage')).toHaveLength(1)
+  })
+
+  it('keeps a distinct chart heading inside an inline chart card when it differs from the card title', async () => {
+    const content = new TextEncoder().encode(JSON.stringify({
+      shape: 'ARTIFACT_CHART_SHAPE_BAR',
+      title: 'Stage Latency (s)',
+      labels: ['Lint', 'Unit'],
+      series: [
+        {
+          id: 's1',
+          label: 'Seconds',
+          values: {
+            values: [4, 12],
+          },
+        },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: 'chart-2', revisionId: 'rev-1' },
+          title: 'Build Time by Stage',
+          kind: ArtifactKind.CHART,
+          ordinal: 1n,
+          sourceSize: BigInt(content.length),
+        },
+        source: {
+          reference: { case: 'messageId', value: 'message-1' },
+        },
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactId: 'chart-2',
+          revisionId: 'rev-1',
+          ordinal: 1,
+          artifactKind: ArtifactKind.CHART,
+          title: 'Build Time by Stage',
+          summary: 'Duration per stage',
+          inline: true,
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-1',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+        }}
+      />
+    ))
+
+    await screen.findByRole('img', { name: 'Stage Latency (s)' })
+    expect(screen.getByText('Stage Latency (s)')).toBeVisible()
+  })
+
+  it('preserves user summary alongside file metadata on BINARY artifact cards', () => {
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactId: 'bin-1',
+          revisionId: 'rev-1',
+          artifactKind: ArtifactKind.BINARY,
+          title: 'Release Archive',
+          fileName: 'release.tar.gz',
+          mediaType: 'application/gzip',
+          sourceSize: 2048,
+          summary: 'Signed Linux tarball',
+          inline: false,
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-1',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+        }}
+      />
+    ))
+
+    expect(screen.getByText(/Signed Linux tarball · release\.tar\.gz · application\/gzip/u)).toBeVisible()
+  })
+
+  it('holds RenderReadiness while fetching inline body and releases once loaded', async () => {
+    const pending = deferred<GetArtifactResponse>()
+    vi.spyOn(workerArtifact, 'getArtifact').mockReturnValue(pending.promise)
+    const scope = createRenderReadinessScope()
+    const content = new TextEncoder().encode(JSON.stringify({
+      version: 1,
+      title: publication.title,
+      blocks: [
+        {
+          id: 'm1',
+          title: 'Metric',
+          metric: { label: 'Queued', value: '3' },
+        },
+      ],
+    }))
+
+    render(() => (
+      <ArtifactInline
+        publication={{ ...publication, revisionId: 'rev-readiness' }}
+        readiness={scope}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-readiness',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+        }}
+      />
+    ))
+
+    expect(scope.measurable()).toBe(false)
+    pending.resolve(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: publication.artifactId, revisionId: 'rev-readiness' },
+          title: publication.title,
+          kind: ArtifactKind.REPORT,
+          ordinal: 2n,
+          sourceSize: BigInt(content.length),
+        },
+        source: {
+          reference: { case: 'messageId', value: 'message-readiness' },
+        },
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    expect(await screen.findByText('Queued 3')).toBeVisible()
+    expect(scope.measurable()).toBe(true)
+  })
+
+  it('persists measured preview height and cached body across unmount/remount and premeasure', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const content = new TextEncoder().encode(JSON.stringify({
+      version: 1,
+      title: publication.title,
+      blocks: [
+        {
+          id: 'm2',
+          title: 'Metric',
+          metric: { label: 'Cached', value: '99' },
+        },
+      ],
+    }))
+    const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: 'artifact-cache', revisionId: 'rev-cache' },
+          title: publication.title,
+          kind: ArtifactKind.REPORT,
+          ordinal: 2n,
+          sourceSize: BigInt(content.length),
+        },
+        source: {
+          reference: { case: 'messageId', value: 'message-cache' },
+        },
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const cachedPub: ArtifactPublicationRow = {
+      ...publication,
+      artifactId: 'artifact-cache',
+      revisionId: 'rev-cache',
+    }
+    const baseCtx = {
+      workerId: 'worker-1',
+      workspaceId: 'workspace-1',
+      messageId: 'message-cache',
+      messageSeq: 1n,
+      lookup: () => undefined,
+      failed: () => false,
+      retry: vi.fn(),
+      visible: () => true,
+    }
+
+    let currentWidth = 600
+    const widthCtx = {
+      ...baseCtx,
+      contentWidthPx: () => currentWidth,
+    }
+    const first = render(() => <ArtifactInline publication={cachedPub} context={widthCtx} />)
+    try {
+      expect(await screen.findByText('Cached 99')).toBeVisible()
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 360))
+      await triggerResizeObservers()
+      first.unmount()
+
+      // While the body is still cached, premeasure renders it synchronously at the current width with zero RPCs.
+      const premeasureCached = render(() => <ArtifactInline publication={cachedPub} measure context={widthCtx} />)
+      expect(screen.getByText('Cached 99')).toBeVisible()
+      expect(request).toHaveBeenCalledOnce()
+      premeasureCached.unmount()
+
+      // Remounting synchronously paints from the immutable body cache with no second RPC.
+      const remount = render(() => <ArtifactInline publication={cachedPub} context={widthCtx} />)
+      expect(screen.getByText('Cached 99')).toBeVisible()
+      expect(request).toHaveBeenCalledOnce()
+      remount.unmount()
+
+      // Once the body cache evicts the entry, premeasure reserves the persisted height ONLY for the matching width.
+      clearArtifactBodyCache()
+      const premeasureSameWidth = render(() => <ArtifactInline publication={cachedPub} measure context={widthCtx} />)
+      const sameWidthCard = screen.getByRole('region', { name: publication.title })
+      expect(sameWidthCard.querySelector(':scope > div[aria-hidden="true"]')).toHaveStyle({ height: '360px' })
+      expect(request).toHaveBeenCalledOnce()
+      premeasureSameWidth.unmount()
+
+      // At a different container width, the stale 600px height must NOT be replayed.
+      currentWidth = 340
+      const premeasureOtherWidth = render(() => <ArtifactInline publication={cachedPub} measure context={widthCtx} />)
+      const otherWidthCard = screen.getByRole('region', { name: publication.title })
+      expect(otherWidthCard.querySelector(':scope > div[aria-hidden="true"]')).toBeNull()
+      expect(request).toHaveBeenCalledOnce()
+      premeasureOtherWidth.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalObserver
+    }
+  })
+
+  it('reserves deterministic inline pan-zoom stage height for IMAGE and SVG during premeasure and overscan', () => {
+    const request = vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValue(new Error('unexpected call'))
+    for (const kind of [ArtifactKind.IMAGE, ArtifactKind.SVG]) {
+      const rendered = render(() => (
+        <ArtifactInline
+          publication={{
+            ...publication,
+            revisionId: `rev-stage-${kind}`,
+            artifactKind: kind,
+            inline: true,
+          }}
+          measure
+          context={{
+            workerId: 'worker-1',
+            workspaceId: 'workspace-1',
+            messageId: 'message-stage',
+            messageSeq: 1n,
+            lookup: () => undefined,
+            failed: () => false,
+            retry: vi.fn(),
+            visible: () => false,
+          }}
+        />
+      ))
+      const card = screen.getByRole('region', { name: publication.title })
+      expect(card.querySelector(`.${artifactPanZoomInline}`)).not.toBeNull()
+      rendered.unmount()
+    }
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('preloads inline body while mounted in overscan even when not yet intersecting the viewport', async () => {
+    const content = new TextEncoder().encode(JSON.stringify({
+      version: 1,
+      title: publication.title,
+      blocks: [
+        {
+          id: 'm3',
+          title: 'Metric',
+          metric: { label: 'Overscan', value: '7' },
+        },
+      ],
+    }))
+    const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: 'artifact-overscan', revisionId: 'rev-overscan' },
+          title: publication.title,
+          kind: ArtifactKind.REPORT,
+          ordinal: 2n,
+          sourceSize: BigInt(content.length),
+        },
+        source: {
+          reference: { case: 'messageId', value: 'message-overscan' },
+        },
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactInline
+        publication={{ ...publication, artifactId: 'artifact-overscan', revisionId: 'rev-overscan' }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-overscan',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => false,
+          mounted: () => true,
+        }}
+      />
+    ))
+
+    expect(await screen.findByText('Overscan 7')).toBeVisible()
+    expect(request).toHaveBeenCalledOnce()
+  })
+
+  it('exposes Open as child tab… on inline cards when openAsChild is provided and hides it when workspaceArchived', () => {
+    const open = vi.fn()
+    const openAsChild = vi.fn()
+    const { unmount } = render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactKind: ArtifactKind.HTML,
+          inline: false,
+          title: 'Interactive Report',
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-child',
+          messageSeq: 2n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          open,
+          openAsChild,
+          visible: () => true,
+        }}
+      />
+    ))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open as child tab…' }))
+    expect(openAsChild).toHaveBeenCalledWith(expect.anything(), 'Interactive Report', 'preview')
+    unmount()
+
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactKind: ArtifactKind.HTML,
+          inline: false,
+          title: 'Archived Report',
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-child-arch',
+          messageSeq: 3n,
+          workspaceArchived: true,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          open,
+          openAsChild,
+          visible: () => true,
+        }}
+      />
+    ))
+    expect(screen.queryByRole('button', { name: 'Open as child tab…' })).toBeNull()
   })
 })

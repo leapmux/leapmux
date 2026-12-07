@@ -1,6 +1,6 @@
 ---
 name: leapmux-help
-description: Answer questions about installing, configuring, using, or troubleshooting LeapMux (Hub, Workers, E2EE, tunnels, agent providers, workspaces, CLI, and settings) by consulting live LeapMux Markdown docs (`https://leapmux.dev/llms.txt`) and running minimal read-only diagnostics. Do not activate when the user asks you to drive LeapMux tabs or spawn agents (use `leapmux`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`, or `leapmux-handoff`).
+description: Answer questions about installing, configuring, using, or troubleshooting LeapMux (Hub, Workers, E2EE, tunnels, agent providers, workspaces, CLI, and settings) by consulting live LeapMux Markdown docs (`https://leapmux.dev/llms.txt`) and running minimal read-only diagnostics. Do not activate when the user asks you to drive LeapMux tabs, publish artifacts, or spawn agents (use `leapmux`, `leapmux-artifacts`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`, or `leapmux-handoff`).
 user-invocable: true
 argument-hint: "<question, setup goal, or troubleshooting issue>"
 ---

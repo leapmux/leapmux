@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "artifact-kinds.schema.json",
+  "title": "ArtifactKind extension mapping contract",
+  "description": "Keys are ArtifactKind proto enum value names; the generator cross-checks them against the ArtifactKind enum from `buf build` (every value exactly once, including UNSPECIFIED). `inferExtensions` lists lowercase dot-prefixed file extensions that unambiguously infer the kind (globally unique across all kinds). `defaultExtension` is the default download extension (empty for UNSPECIFIED).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "artifactKinds"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "artifactKinds": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^ARTIFACT_KIND_[A-Z0-9_]+$" },
+      "additionalProperties": { "$ref": "#/$defs/artifactKind" }
+    }
+  },
+  "$defs": {
+    "artifactKind": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inferExtensions", "defaultExtension"],
+      "properties": {
+        "inferExtensions": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^\\.[a-z0-9]+$" },
+          "uniqueItems": true
+        },
+        "defaultExtension": { "type": "string", "pattern": "^(\\.[a-z0-9]+)?$" }
+      }
+    }
+  }
+}

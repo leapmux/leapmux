@@ -403,6 +403,18 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure, leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure, func() proto.Message {
 			return &leapmuxv1.LinkArtifactRevisionRequest{CandidateMessageId: "message-1"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceListMessageArtifactsProcedure, leapmuxv1connect.WorkerArtifactServiceListMessageArtifactsProcedure, func() proto.Message {
+			return &leapmuxv1.ListMessageArtifactsRequest{MessageIds: []string{"message-1"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, func() proto.Message {
+			return &leapmuxv1.ListArtifactsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure, func() proto.Message {
+			return &leapmuxv1.HideArtifactRequest{ArtifactId: "artifact-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure, func() proto.Message {
+			return &leapmuxv1.UnhideArtifactRequest{ArtifactId: "artifact-1"}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentInputServiceListAgentInputRecoveriesProcedure, leapmuxv1connect.WorkerAgentInputServiceListAgentInputRecoveriesProcedure, func() proto.Message {
 			return &leapmuxv1.ListAgentInputRecoveriesRequest{AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
 		}},
@@ -1086,7 +1098,7 @@ func TestAStreamingMethodDeniesWithAStreamFrame(t *testing.T) {
 		code   codes.Code
 	}{
 		{"decode failure", channel.LocalAgentCaller(userid.MustNew("user-1")), []byte{0xff}, codes.InvalidArgument},
-		{"scope denial", channel.NewCaller(userid.MustNew("user-1"), mustScopes("worker:read terminal:read")), nil, codes.PermissionDenied},
+		{"scope denial", channel.NewCaller(userid.MustNew("user-1"), mustScopes("workspace:read")), nil, codes.PermissionDenied},
 		{"owner denial", channel.LocalAgentCaller(userid.MustNew("user-2")), nil, codes.PermissionDenied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1117,7 +1129,7 @@ func TestAUnaryMethodDeniesWithAUnaryError(t *testing.T) {
 		code   codes.Code
 	}{
 		{"decode failure", channel.LocalAgentCaller(userid.MustNew("user-1")), []byte{0xff}, codes.InvalidArgument},
-		{"scope denial", channel.NewCaller(userid.MustNew("user-1"), mustScopes("worker:read terminal:read")), nil, codes.PermissionDenied},
+		{"scope denial", channel.NewCaller(userid.MustNew("user-1"), mustScopes("workspace:read")), nil, codes.PermissionDenied},
 		{"owner denial", channel.LocalAgentCaller(userid.MustNew("user-2")), nil, codes.PermissionDenied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

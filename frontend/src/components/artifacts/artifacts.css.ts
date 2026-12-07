@@ -1,4 +1,6 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
+import { controlReset } from '~/styles/shared.css'
+import { breakpoints } from '~/styles/tokens'
 
 export const artifactSurface = style({
   minWidth: 0,
@@ -9,6 +11,289 @@ export const artifactSurface = style({
   padding: 'var(--space-3)',
 })
 
+export const artifactCard = style({
+  minWidth: 0,
+  minHeight: 0,
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+  background: 'var(--card)',
+  overflow: 'hidden',
+  marginBlock: 'var(--space-2)',
+})
+
+export const artifactCardHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-3)',
+  minWidth: 0,
+  flexWrap: 'wrap',
+})
+
+export const artifactCardHeaderBordered = style({
+  borderBottom: '1px solid var(--border)',
+})
+
+export const artifactCardMeta = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+  flex: '1 1 12rem',
+})
+
+export const artifactKindBadge = style({
+  width: '28px',
+  height: '28px',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--faint)',
+  color: 'var(--muted-foreground)',
+  border: '1px solid var(--border)',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+})
+
+export const artifactKindBadgeAccent = style({
+  width: '28px',
+  height: '28px',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--accent)',
+  color: 'var(--primary)',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+})
+
+export const artifactCardText = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '2px',
+  minWidth: 0,
+})
+
+export const artifactCardTitle = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  fontSize: 'var(--text-7)',
+  fontWeight: 600,
+  lineHeight: 1.3,
+  color: 'var(--foreground)',
+  margin: 0,
+  minWidth: 0,
+})
+
+export const artifactCardTitleText = style({
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  minWidth: 0,
+})
+
+export const artifactVersionBadge = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  height: '20px',
+  padding: '0 7px',
+  borderRadius: 'var(--radius-full)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+  color: 'var(--muted-foreground)',
+  fontSize: '11px',
+  fontWeight: 500,
+  lineHeight: 1,
+  flexShrink: 0,
+})
+
+export const artifactCardSummary = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  margin: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
+export const artifactCardActions = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
+  flexWrap: 'wrap',
+})
+
+export const artifactCardBody = style({
+  padding: 'var(--space-3)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+})
+
+export const artifactCardStatus = style({
+  padding: 'var(--space-1) var(--space-3)',
+  borderTop: '1px solid var(--border)',
+  backgroundColor: 'var(--faint)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  flexWrap: 'wrap',
+})
+
+export const artifactActionPrimary = style([
+  controlReset,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'justifyContent': 'center',
+    'gap': 'var(--space-1)',
+    'height': '28px',
+    'padding': '0 var(--space-2)',
+    'borderRadius': 'var(--radius-medium)',
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 500,
+    'backgroundColor': 'var(--primary)',
+    'color': 'var(--primary-foreground)',
+    'border': '1px solid transparent',
+    'whiteSpace': 'nowrap',
+    'cursor': 'pointer',
+    'transition': 'background-color var(--transition-fast), opacity var(--transition-fast)',
+    ':hover': {
+      filter: 'brightness(0.94)',
+    },
+    ':disabled': {
+      opacity: 0.55,
+      cursor: 'not-allowed',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+    },
+  },
+])
+
+export const artifactActionOutline = style([
+  controlReset,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'justifyContent': 'center',
+    'gap': 'var(--space-1)',
+    'height': '28px',
+    'padding': '0 var(--space-2)',
+    'borderRadius': 'var(--radius-medium)',
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 500,
+    'backgroundColor': 'var(--card)',
+    'color': 'var(--foreground)',
+    'border': '1px solid var(--border)',
+    'whiteSpace': 'nowrap',
+    'cursor': 'pointer',
+    'transition': 'background-color var(--transition-fast), color var(--transition-fast)',
+    ':hover': {
+      backgroundColor: 'var(--faint)',
+    },
+    ':disabled': {
+      opacity: 0.55,
+      cursor: 'not-allowed',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+    },
+  },
+])
+
+export const artifactActionGhost = style([
+  controlReset,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'justifyContent': 'center',
+    'gap': 'var(--space-1)',
+    'height': '26px',
+    'padding': '0 var(--space-2)',
+    'borderRadius': 'var(--radius-medium)',
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 500,
+    'backgroundColor': 'transparent',
+    'color': 'var(--muted-foreground)',
+    'border': '1px solid transparent',
+    'whiteSpace': 'nowrap',
+    'cursor': 'pointer',
+    'transition': 'background-color var(--transition-fast), color var(--transition-fast)',
+    ':hover': {
+      backgroundColor: 'var(--muted)',
+      color: 'var(--foreground)',
+    },
+    ':disabled': {
+      opacity: 0.55,
+      cursor: 'not-allowed',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+    },
+  },
+])
+
+export const artifactOccurrenceFrame = style({
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--card)',
+  overflow: 'hidden',
+  marginBlock: 'var(--space-2)',
+  minWidth: 0,
+})
+
+globalStyle(`${artifactOccurrenceFrame} table`, {
+  margin: 0,
+})
+
+export const artifactOccurrenceFooter = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-1) var(--space-2)',
+  backgroundColor: 'var(--faint)',
+  borderTop: '1px solid var(--border)',
+  minHeight: '32px',
+  flexWrap: 'wrap',
+})
+
+export const artifactOccurrenceBar = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+  gap: 'var(--space-1)',
+  paddingTop: 'var(--space-1)',
+  flexWrap: 'wrap',
+})
+
+export const artifactOccurrenceLabel = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  minWidth: 0,
+})
+
+export const artifactOccurrenceActions = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  marginLeft: 'auto',
+  flexWrap: 'wrap',
+})
+
 export const artifactStack = style({
   display: 'flex',
   flexDirection: 'column',
@@ -17,18 +302,294 @@ export const artifactStack = style({
 })
 
 export const artifactReader = style({
-  padding: 'var(--space-3)',
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  height: '100%',
   minWidth: 0,
   minHeight: 0,
+  overflow: 'hidden',
 })
 
-export const artifactToolbarAction = style({
-  'padding': 'var(--space-1) var(--space-2)',
-  'minHeight': '2rem',
-  'fontSize': 'var(--text-7)',
+export const artifactReaderPane = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minWidth: 0,
+  minHeight: 0,
+  overflow: 'hidden',
+})
+
+export const artifactReaderHeader = style({
+  'display': 'flex',
+  'flexDirection': 'row',
+  'alignItems': 'center',
+  'justifyContent': 'space-between',
+  'flexWrap': 'nowrap',
+  'gap': 'var(--space-2)',
+  'flexShrink': 0,
+  'minHeight': '40px',
+  'padding': 'var(--space-1) var(--space-3)',
+  'borderBottom': '1px solid var(--border)',
+  'background': 'var(--background)',
+  'position': 'relative',
+  'zIndex': 10,
+  'minWidth': 0,
   '@media': {
-    '(pointer: coarse)': { minHeight: '2.5rem' },
+    [`(max-width: ${breakpoints.md - 1}px)`]: {
+      padding: 'var(--space-1) var(--space-2)',
+      gap: 'var(--space-1)',
+    },
   },
+})
+
+export const artifactHeaderLeading = style({
+  'display': 'flex',
+  'alignItems': 'center',
+  'gap': 'var(--space-2)',
+  'minWidth': 0,
+  'flex': '1 1 auto',
+  '@media': {
+    [`(max-width: ${breakpoints.md - 1}px)`]: {
+      gap: 'var(--space-1)',
+    },
+  },
+})
+
+export const artifactHeaderTitle = style({
+  fontSize: 'var(--text-6)',
+  fontWeight: 600,
+  lineHeight: 1.25,
+  color: 'var(--foreground)',
+  margin: 0,
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
+export const artifactHeaderControls = style({
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'nowrap',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
+})
+
+export const artifactHeaderDivider = style({
+  width: '1px',
+  height: '16px',
+  background: 'var(--border)',
+  marginInline: 'var(--space-1)',
+  flexShrink: 0,
+})
+
+export const artifactHeaderTextButton = style([
+  controlReset,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'gap': 'var(--space-1)',
+    'height': '28px',
+    'padding': '0 var(--space-2)',
+    'borderRadius': 'var(--radius-medium)',
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 500,
+    'color': 'var(--muted-foreground)',
+    'whiteSpace': 'nowrap',
+    'cursor': 'pointer',
+    'transition': 'background-color var(--transition-fast), color var(--transition-fast)',
+    ':hover': {
+      backgroundColor: 'var(--muted)',
+      color: 'var(--foreground)',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+    },
+  },
+])
+
+export const artifactVersionGroup = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  flexWrap: 'nowrap',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
+})
+
+export const artifactVersionDetails = style({
+  display: 'flex',
+  alignItems: 'center',
+  position: 'relative',
+  border: 'none',
+  borderRadius: 0,
+  overflow: 'visible',
+  margin: 0,
+  flexShrink: 0,
+})
+
+export const artifactVersionSummary = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  height: '24px',
+  padding: '0 var(--space-2)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 500,
+  lineHeight: 1,
+  color: 'var(--muted-foreground)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-full)',
+  whiteSpace: 'nowrap',
+  cursor: 'pointer',
+  userSelect: 'none',
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'var(--muted)',
+      color: 'var(--foreground)',
+    },
+    '&::after': {
+      width: '0.85em',
+      height: '0.85em',
+    },
+    'details[open] > &': {
+      backgroundColor: 'var(--muted)',
+      color: 'var(--foreground)',
+      borderBottom: '1px solid var(--border)',
+    },
+  },
+})
+
+export const artifactVersionMenu = style({
+  position: 'absolute',
+  top: 'calc(100% + var(--space-1))',
+  left: 0,
+  zIndex: 'var(--z-dropdown)',
+  margin: 0,
+  minWidth: '16rem',
+  maxWidth: '22rem',
+  maxHeight: '16rem',
+  overflowY: 'auto',
+  padding: 'var(--space-1)',
+  backgroundColor: 'var(--card)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+  boxShadow: 'var(--shadow-medium)',
+  animation: 'none',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '2px',
+})
+
+export const artifactVersionOption = style([
+  controlReset,
+  {
+    'boxSizing': 'border-box',
+    'display': 'flex',
+    'flexDirection': 'column',
+    'alignItems': 'stretch',
+    'gap': '2px',
+    'width': '100%',
+    'padding': '6px var(--space-2)',
+    'borderRadius': 'var(--radius-small)',
+    'fontSize': 'var(--text-8)',
+    'lineHeight': 1.35,
+    'color': 'var(--foreground)',
+    'textAlign': 'left',
+    'cursor': 'pointer',
+    ':hover': {
+      backgroundColor: 'var(--muted)',
+    },
+    ':disabled': {
+      backgroundColor: 'var(--faint)',
+      color: 'var(--foreground)',
+      opacity: 1,
+      cursor: 'default',
+    },
+  },
+])
+
+export const artifactVersionOptionHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-3)',
+  minWidth: 0,
+})
+
+export const artifactVersionOptionLabel = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  fontWeight: 500,
+  whiteSpace: 'nowrap',
+  color: 'var(--foreground)',
+})
+
+export const artifactVersionOptionTime = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
+})
+
+export const artifactVersionOptionTitle = style({
+  fontSize: 'var(--text-8)',
+  fontWeight: 500,
+  color: 'var(--foreground)',
+  whiteSpace: 'nowrap',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+})
+
+export const artifactVersionOptionSummary = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  display: '-webkit-box',
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: 'vertical',
+  overflow: 'hidden',
+})
+
+export const artifactVersionUpdateButton = style([
+  controlReset,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'height': '24px',
+    'padding': '0 var(--space-2)',
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 500,
+    'color': 'var(--primary)',
+    'backgroundColor': 'var(--accent)',
+    'border': '1px solid var(--border)',
+    'borderRadius': 'var(--radius-full)',
+    'whiteSpace': 'nowrap',
+    'cursor': 'pointer',
+    ':hover': {
+      filter: 'brightness(0.97)',
+    },
+  },
+])
+
+export const artifactReaderBody = style({
+  flex: 1,
+  minWidth: 0,
+  minHeight: 0,
+  overflow: 'auto',
+  padding: 'var(--space-3)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-3)',
+})
+
+export const artifactSource = style({
+  margin: 0,
+  minWidth: 0,
+  overflowX: 'auto',
 })
 
 export const artifactTitle = style({
@@ -65,6 +626,81 @@ export const artifactTableCell = style({
   overflowWrap: 'anywhere',
 })
 
+export const artifactTableSortButton = style([
+  controlReset,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'gap': 'var(--space-1)',
+    'fontSize': 'inherit',
+    'fontWeight': 600,
+    'color': 'var(--muted-foreground)',
+    'cursor': 'pointer',
+    'padding': 0,
+    ':hover': {
+      color: 'var(--foreground)',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+      borderRadius: 'var(--radius-small)',
+    },
+  },
+])
+
+export const artifactTableRowButton = style([
+  controlReset,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'maxWidth': '100%',
+    'font': 'inherit',
+    'fontWeight': 500,
+    'color': 'var(--foreground)',
+    'textAlign': 'left',
+    'cursor': 'pointer',
+    'borderRadius': 'var(--radius-small)',
+    ':hover': {
+      color: 'var(--primary)',
+      textDecoration: 'underline',
+      textUnderlineOffset: '2px',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+    },
+  },
+])
+
+export const artifactTableCellWithAction = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  maxWidth: '100%',
+})
+
+export const artifactToolbarMeta = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+})
+
+export const artifactFilterLabel = style({
+  color: 'var(--muted-foreground)',
+  fontWeight: 400,
+})
+
+export const artifactImageSurface = style({
+  display: 'flex',
+  justifyContent: 'center',
+  alignItems: 'center',
+  padding: 'var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+})
+
 export const artifactSelectedRow = style({
   background: 'var(--accent)',
 })
@@ -76,6 +712,44 @@ export const artifactImage = style({
   objectFit: 'contain',
   display: 'block',
   marginInline: 'auto',
+})
+
+export const artifactPanZoomTab = style({
+  flex: 1,
+  minHeight: '20rem',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+})
+
+export const artifactPanZoomInline = style({
+  minHeight: '14rem',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+  selectors: {
+    '&&': {
+      height: 'min(50vh, 24rem)',
+    },
+  },
+})
+
+export const artifactPdfStage = style({
+  display: 'flex',
+  justifyContent: 'center',
+  alignItems: 'flex-start',
+  overflow: 'auto',
+  padding: 'var(--space-3)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+  minHeight: '16rem',
+})
+
+export const artifactPdfCanvas = style({
+  display: 'block',
+  backgroundColor: '#ffffff',
+  boxShadow: 'var(--shadow-small)',
 })
 
 export const artifactGraphCanvas = style({

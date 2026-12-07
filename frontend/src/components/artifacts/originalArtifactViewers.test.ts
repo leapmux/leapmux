@@ -50,7 +50,7 @@ describe('createOriginalArtifactViewers', () => {
     const close = vi.fn().mockResolvedValue(undefined)
     const originals = createOriginalArtifactViewers(() => 'owner', close)
     const first = linkFor('shared')
-    const second = { ...first, sourceId: 'second-original' }
+    const second: ArtifactLink = { ...first, sourceKind: 'tab', sourceId: 'second-original' }
     const tab = replacementFor(first)
     originals.remember(first, 'owner')
     originals.remember(second, 'owner')

@@ -231,6 +231,7 @@ export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & 
   artifactAddress?: ArtifactAddress | undefined
   artifactViewMode?: ArtifactViewMode | undefined
   artifactOriginAgentId?: string | undefined
+  artifactRevisionOrdinal?: bigint | undefined
 }
 
 /** Narrowing helpers for callers that only hold a `FileViewMode`-ish value. */
@@ -253,6 +254,10 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
   const shared: TabMetadata = { hydrated: true }
   if (payload.kind === 'artifact')
     return { ...shared, artifactAddress: payload.address }
+  if (payload.kind === 'artifactLibrary') {
+    assignDefined(shared, 'workingDir', payload.workingDir || undefined)
+    return shared
+  }
   if (payload.kind === 'file') {
     assignDefined(shared, 'workingDir', payload.workingDir || undefined)
     assignDefined(shared, 'filePath', payload.filePath || undefined)

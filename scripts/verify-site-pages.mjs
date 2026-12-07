@@ -88,7 +88,7 @@ const REQUIRED_LLMS_FULL_HEADINGS = [
 
 const ARTIFACT_GUIDE = 'docs/using/interactive-artifacts/index.md'
 const ARTIFACT_COMMANDS = 'docs/reference/commands/artifacts/index.md'
-const ARTIFACT_SKILL_REFERENCE = 'skills/leapmux/references/artifact-authoring.md'
+const ARTIFACT_SKILL_REFERENCE = 'skills/leapmux-artifacts/references/artifact-authoring.md'
 
 const REQUIRED_CONFIG_SECTIONS = [
   'hub-configuration',

@@ -1,5 +1,6 @@
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { arrayBufferToBase64, base64ToUint8Array } from '~/lib/base64'
 import {
@@ -8,16 +9,26 @@ import {
   sessionStorageRemove,
   sessionStorageSet,
 } from '~/lib/browserStorage'
+import { copyTextToClipboard } from '~/lib/clipboard'
 import { randomUUID } from '~/lib/idGenerator'
 
-export interface ArtifactLink {
-  workspaceId: string
-  workerId: string
-  artifactId: string
-  revisionId: string
-  sourceKind: 'message' | 'tab'
-  sourceId: string
-}
+export type ArtifactLink
+  = | {
+    workspaceId: string
+    workerId: string
+    artifactId: string
+    revisionId: string
+    sourceKind: 'message' | 'tab'
+    sourceId: string
+  }
+  | {
+    workspaceId: string
+    workerId: string
+    artifactId: string
+    revisionId: string
+    sourceKind: 'library'
+    sourceId: ''
+  }
 
 const HASH_PREFIX = '#artifact='
 const LINK_FORMAT = 1
@@ -38,11 +49,26 @@ function linkFields(value: unknown): ArtifactLink | undefined {
     || typeof workerId !== 'string' || !opaqueId.test(workerId)
     || typeof artifactId !== 'string' || !opaqueId.test(artifactId)
     || typeof revisionId !== 'string' || !opaqueId.test(revisionId)
-    || (sourceKind !== 'message' && sourceKind !== 'tab')
-    || typeof sourceId !== 'string' || sourceId.length > 255
-    || !(sourceKind === 'message'
-      ? messageId
-      : opaqueId).test(sourceId)) {
+    || typeof sourceId !== 'string' || sourceId.length > 255) {
+    return undefined
+  }
+  if (sourceKind === 'library') {
+    if (sourceId !== '')
+      return undefined
+    return {
+      workspaceId,
+      workerId,
+      artifactId,
+      revisionId,
+      sourceKind: 'library',
+      sourceId: '',
+    }
+  }
+  if (sourceKind !== 'message' && sourceKind !== 'tab')
+    return undefined
+  if (!(sourceKind === 'message'
+    ? messageId
+    : opaqueId).test(sourceId)) {
     return undefined
   }
   return {
@@ -105,12 +131,14 @@ export function artifactLinkAddress(link: ArtifactLink): ArtifactAddress {
   return create(ArtifactAddressSchema, {
     ref: { artifactId: link.artifactId, revisionId: link.revisionId },
     source: {
-      reference: {
-        case: link.sourceKind === 'message'
-          ? 'messageId'
-          : 'tabId',
-        value: link.sourceId,
-      },
+      reference: link.sourceKind === 'library'
+        ? { case: 'library', value: true }
+        : {
+            case: link.sourceKind === 'message'
+              ? 'messageId'
+              : 'tabId',
+            value: link.sourceId,
+          },
     },
   })
 }
@@ -173,4 +201,22 @@ export async function takeArtifactContinuation(
 
 export function clearArtifactContinuation(): void {
   sessionStorageRemove(KEY_ARTIFACT_CONTINUATION)
+}
+
+export async function copyArtifactRevisionLink(
+  link: ArtifactLink,
+  origin: string | undefined,
+  options?: { toast?: boolean },
+): Promise<boolean> {
+  if (!origin)
+    return false
+  const hash = artifactLinkHash(link)
+  const copied = await copyTextToClipboard(new URL(`/${hash}`, origin).href)
+  if (options?.toast !== false) {
+    if (copied)
+      showInfoToast('Revision link copied.')
+    else
+      showWarnToast('Could not copy the revision link.')
+  }
+  return copied
 }

@@ -518,7 +518,7 @@ leapmux admin app register <name> [flags]
 |---|---|
 | `--uri string` | the app's home page |
 | `--redirect-uri string` | comma-separated addresses the authorization may return to (required for the authorization_code grant) |
-| `--scope string` | space-separated permissions this app may ask for, from: account:read, account:write, admin:apps, admin:read, admin:settings, admin:users, admin:workers, agent:read, agent:write, file:read, git:read, git:write, terminal:read, terminal:write, tunnel:open, worker:admin, worker:read, worker:setup, workspace:read, workspace:write (required) |
+| `--scope string` | space-separated permissions this app may ask for, from: account:read, account:write, admin:apps, admin:read, admin:settings, admin:users, admin:workers, agent:read, agent:write, artifact:read, artifact:write, file:read, git:read, git:write, terminal:read, terminal:write, tunnel:open, worker:admin, worker:read, worker:setup, workspace:read, workspace:write (required) |
 | `--grant-type string` | comma-separated OAuth grant types; empty takes the RFC 7591 default of authorization_code and refresh_token |
 | `--type string` | public (a binary a user holds; PKCE protects it) or confidential (a server that can keep a secret) (one of: public, confidential; default: public) |
 | `--visibility string` | hub-wide (every account may authorize it; administrators only) or private (yours alone) (one of: hub-wide, private; default: hub-wide) |
@@ -543,7 +543,7 @@ leapmux admin app update <app> [flags]
 | `--name string` | new app name |
 | `--uri string` | new home page |
 | `--redirect-uri string` | replace the redirect list (comma-separated) |
-| `--scope string` | replace the permission ceiling; space-separated permissions this app may ask for, from: account:read, account:write, admin:apps, admin:read, admin:settings, admin:users, admin:workers, agent:read, agent:write, file:read, git:read, git:write, terminal:read, terminal:write, tunnel:open, worker:admin, worker:read, worker:setup, workspace:read, workspace:write |
+| `--scope string` | replace the permission ceiling; space-separated permissions this app may ask for, from: account:read, account:write, admin:apps, admin:read, admin:settings, admin:users, admin:workers, agent:read, agent:write, artifact:read, artifact:write, file:read, git:read, git:write, terminal:read, terminal:write, tunnel:open, worker:admin, worker:read, worker:setup, workspace:read, workspace:write |
 | `--grant-type string` | replace the grant-type list (comma-separated) |
 
 _Common: `<app>` (see [common arguments and flags](#common-arguments-and-flags))._

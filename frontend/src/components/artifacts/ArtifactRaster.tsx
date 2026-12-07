@@ -1,18 +1,29 @@
 import type { JSX } from 'solid-js'
 import type { InspectedArtifactRaster } from './artifactRasterSource'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
+import type { Size2D, ZoomMode } from '~/components/common/panZoomMath'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import Pause from 'lucide-solid/icons/pause'
+import Play from 'lucide-solid/icons/play'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
+import { useRenderReadiness } from '~/components/chat/renderReadiness'
+import { Icon } from '~/components/common/Icon'
+import { PanZoomViewport } from '~/components/common/PanZoomViewport'
+import * as panZoomStyles from '~/components/common/PanZoomViewport.css'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { withinRasterLimits } from './artifactRasterSource'
-import { artifactImage, artifactScroll, artifactToolbar } from './artifacts.css'
+import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
 import { createArtifactViewState } from './artifactViewState'
 
 export function ArtifactRaster(props: {
   source: InspectedArtifactRaster | undefined
   title: string
   visible: boolean
+  inline?: boolean | undefined
   view?: ReturnType<typeof createArtifactViewState> | undefined
   openImage?: (() => void) | undefined
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
   const localView = createArtifactViewState()
   const view = () => props.view ?? localView
@@ -34,8 +45,16 @@ export function ArtifactRaster(props: {
     onCleanup(() => current.release(owner))
   })
   const [failed, setFailed] = createSignal(false)
+  useRenderReadiness(() => ({ readiness: props.readiness }), () => visible() && !failed() && url() === undefined)
   const zoom = () => view().state.rasterZoom
-  const setZoom = (value: number) => view().setState('rasterZoom', value)
+  const setZoom = (value: ZoomMode) => view().setState('rasterZoom', value)
+
+  const contentSize = createMemo<Size2D | null>(() => {
+    const dims = preview()?.dimensions
+    if (!dims || dims.width <= 0 || dims.height <= 0)
+      return null
+    return { w: dims.width, h: dims.height }
+  })
 
   createEffect(() => {
     const source = preview()
@@ -103,52 +122,93 @@ export function ArtifactRaster(props: {
     })
   })
 
+  const hasExtraActions = () => Boolean(props.openImage) || animated()
+
+  const extraActions = () => hasExtraActions()
+    ? (
+        <>
+          <Show when={props.openImage}>
+            <button type="button" class={panZoomStyles.toolbarTextButton} onClick={() => props.openImage?.()}>
+              <Icon icon={ExternalLink} size="xs" aria-hidden="true" />
+              <span>Open image</span>
+            </button>
+          </Show>
+          <Show when={animated()}>
+            <button
+              type="button"
+              class={panZoomStyles.toolbarTextButton}
+              disabled={!url() || failed() || !preview()?.canPlay || reducedMotion()}
+              onClick={() => {
+                if (playing())
+                  view().playback.release(owner)
+                else
+                  view().playback.claim(owner)
+              }}
+            >
+              <Icon
+                icon={playing()
+                  ? Pause
+                  : Play}
+                size="xs"
+                aria-hidden="true"
+              />
+              <span>
+                {playing()
+                  ? 'Pause'
+                  : 'Play'}
+              </span>
+            </button>
+          </Show>
+        </>
+      )
+    : undefined
+
   return (
     <>
       <Show when={failed()}><p role="status">Image preview is unavailable.</p></Show>
-      <Show when={url()}>
+      <Show
+        when={failed()
+          ? undefined
+          : url()}
+        fallback={(
+          <Show when={props.inline && !failed()}>
+            <div class={artifactPanZoomInline} aria-hidden="true" />
+          </Show>
+        )}
+      >
         {imageUrl => (
-          <div class={artifactScroll}>
+          <PanZoomViewport
+            contentSize={contentSize()}
+            zoom={zoom()}
+            onZoomChange={setZoom}
+            extraActions={extraActions()}
+            class={props.inline
+              ? artifactPanZoomInline
+              : artifactPanZoomTab}
+          >
             <img
-              class={artifactImage}
               src={imageUrl()}
               alt={props.title}
-              width={preview()?.dimensions.width}
-              height={preview()?.dimensions.height}
+              draggable={false}
+              class={panZoomStyles.imageCheckerboard}
+              style={contentSize()
+                ? {
+                    width: `${contentSize()!.w}px`,
+                    height: `${contentSize()!.h}px`,
+                  }
+                : {
+                    'max-width': '100%',
+                    'max-height': '100%',
+                    'object-fit': 'contain',
+                  }}
               onError={() => setFailed(true)}
-              style={zoom() === 1
-                ? undefined
-                : { 'width': `${zoom() * 100}%`, 'max-width': 'none', 'max-height': 'none' }}
             />
-          </div>
+          </PanZoomViewport>
         )}
       </Show>
-      <div class={artifactToolbar}>
-        <button type="button" disabled={zoom() <= 1} onClick={() => setZoom(Math.max(1, zoom() - 0.5))}>Zoom out</button>
-        <button type="button" disabled={zoom() >= 3} onClick={() => setZoom(Math.min(3, zoom() + 0.5))}>Zoom in</button>
-        <Show when={props.openImage}>
-          <button type="button" onClick={() => props.openImage?.()}>Open image</button>
-        </Show>
-        <Show when={animated() && !preview()?.canPlay}>
-          <p role="status">Animation exceeds the playback limit.</p>
-        </Show>
-        <Show when={animated()}>
-          <button
-            type="button"
-            disabled={!url() || failed() || !preview()?.canPlay || reducedMotion()}
-            onClick={() => {
-              if (playing())
-                view().playback.release(owner)
-              else
-                view().playback.claim(owner)
-            }}
-          >
-            {playing()
-              ? 'Pause'
-              : 'Play'}
-          </button>
-        </Show>
-      </div>
+      <Show when={animated() && !preview()?.canPlay}>
+        <p role="status">Animation exceeds the playback limit.</p>
+      </Show>
     </>
   )
 }

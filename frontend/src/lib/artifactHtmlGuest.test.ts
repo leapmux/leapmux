@@ -3,7 +3,7 @@ import { QuickJSRuntime } from 'quickjs-emscripten'
 import { describe, expect, it, vi } from 'vitest'
 import { createArtifactHtmlGuest } from './artifactHtmlGuest'
 import { parseArtifactHtml } from './artifactHtmlParser'
-import { HTML_PREVIEW_LIMITS } from './artifactHtmlProtocol'
+import { GUEST_PROTOCOL_CONFIG, HTML_PREVIEW_LIMITS } from './artifactHtmlProtocol'
 
 const identity: PreviewRequestIdentity = { previewId: 'preview-1', runGeneration: 1, requestId: 1 }
 
@@ -399,6 +399,363 @@ describe('createArtifactHtmlGuest', () => {
           type: 'failure',
           reason: expect.stringContaining('outside the preview profile'),
         },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('supports querySelectorAll, data/aria/hidden mutations, stopPropagation, and virtual document clicks', async () => {
+    const parsed = parseArtifactHtml(`
+      <div id="root">
+        <button id="toggle" type="button" data-filter="a" aria-pressed="false">Toggle</button>
+        <div id="menu" class="popover" data-open="false" hidden>Menu</div>
+        <button id="outside" type="button">Outside</button>
+      </div>
+      <script>
+        const toggle = document.querySelector('button[data-filter="a"]');
+        const popovers = document.querySelectorAll('.popover[data-open]');
+        toggle.addEventListener('click', (event) => {
+          event.stopPropagation();
+          toggle.setAttribute('aria-pressed', 'true');
+          popovers.forEach((el) => {
+            el.setAttribute('data-open', 'true');
+            el.hidden = false;
+          });
+        });
+        document.addEventListener('click', () => {
+          popovers.forEach((el) => {
+            el.setAttribute('data-open', 'false');
+            el.hidden = true;
+          });
+        });
+      </script>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    const toggleId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'toggle'))!.id
+    const menuId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'menu'))!.id
+    const outsideId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'outside'))!.id
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        { ...identity, type: 'done' },
+      ])
+      // Clicking toggle stops propagation so document click listener does not immediately close the menu.
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId: toggleId,
+        event: 'click',
+      })).toEqual([
+        {
+          ...identity,
+          requestId: 2,
+          type: 'patch',
+          ops: [
+            { nodeId: toggleId, attribute: 'aria-pressed', value: 'true' },
+            { nodeId: menuId, attribute: 'data-open', value: 'true' },
+            { nodeId: menuId, attribute: 'hidden', value: null },
+          ],
+        },
+        { ...identity, requestId: 2, type: 'done' },
+      ])
+      // Clicking outside bubbles to virtual document listener and closes the menu.
+      expect(guest.run({
+        ...identity,
+        requestId: 3,
+        type: 'input',
+        nodeId: outsideId,
+        event: 'click',
+      })).toEqual([
+        {
+          ...identity,
+          requestId: 3,
+          type: 'patch',
+          ops: [
+            { nodeId: menuId, attribute: 'data-open', value: 'false' },
+            { nodeId: menuId, attribute: 'hidden', value: true },
+          ],
+        },
+        { ...identity, requestId: 3, type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('supports hasAttribute, removeAttribute, matches, and closest on virtual elements', async () => {
+    const parsed = parseArtifactHtml(`
+      <section class="panel" data-section="queue">
+        <div class="row">
+          <button id="btn" type="button" data-state="active">Clear</button>
+          <span id="out">initial</span>
+        </div>
+      </section>
+      <script>
+        const btn = document.getElementById('btn');
+        const out = document.getElementById('out');
+        const panel = btn.closest('section.panel[data-section="queue"]');
+        const hadBefore = btn.hasAttribute('data-state');
+        const matched = btn.matches('button[data-state="active"]');
+        btn.removeAttribute('data-state');
+        const hadAfter = btn.hasAttribute('data-state');
+        out.textContent = [Boolean(panel), hadBefore, matched, hadAfter].join(',');
+      </script>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    const btnId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'btn'))!.id
+    const outId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'out'))!.id
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        {
+          ...identity,
+          type: 'patch',
+          ops: [
+            { nodeId: btnId, attribute: 'data-state', value: null },
+            { nodeId: outId, text: 'true,true,true,false' },
+          ],
+        },
+        { ...identity, type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('synchronizes textarea and select values and preserves textarea newlines', async () => {
+    const parsed = parseArtifactHtml(`
+      <select id="env">
+        <optgroup label="Targets">
+          <option value="staging">Staging</option>
+          <option value="prod" selected>Production</option>
+          <option>Custom Label</option>
+        </optgroup>
+      </select>
+      <textarea id="notes" rows="3">First line</textarea>
+      <p id="status">init</p>
+      <script>
+        const env = document.getElementById('env');
+        const notes = document.getElementById('notes');
+        const status = document.getElementById('status');
+        status.textContent = env.value + '|' + notes.value;
+        env.addEventListener('change', () => {
+          status.textContent = env.value;
+          env.value = 'Custom Label';
+        });
+        notes.addEventListener('input', () => {
+          notes.value = notes.value + '\\nsecond';
+        });
+      </script>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    const envId = parsed.nodes.find(node => node.tag === 'select')!.id
+    const notesId = parsed.nodes.find(node => node.tag === 'textarea')!.id
+    const statusId = parsed.nodes.find(node => node.tag === 'p')!.id
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        {
+          ...identity,
+          type: 'patch',
+          ops: [
+            { nodeId: statusId, text: 'prod|First line' },
+          ],
+        },
+        { ...identity, type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId: envId,
+        event: 'change',
+        value: 'staging',
+      })).toEqual([
+        {
+          ...identity,
+          requestId: 2,
+          type: 'patch',
+          ops: [
+            { nodeId: statusId, text: 'staging' },
+            { nodeId: envId, attribute: 'value', value: 'Custom Label' },
+          ],
+        },
+        { ...identity, requestId: 2, type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 3,
+        type: 'input',
+        nodeId: notesId,
+        event: 'input',
+        value: 'alpha',
+      })).toEqual([
+        {
+          ...identity,
+          requestId: 3,
+          type: 'patch',
+          ops: [
+            { nodeId: notesId, attribute: 'value', value: 'alpha\nsecond' },
+          ],
+        },
+        { ...identity, requestId: 3, type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('defaults select to the first enabled option, normalizes unknown select values and CRLF textarea writes, and supports option.selected', async () => {
+    const parsed = parseArtifactHtml(`
+      <select id="tier">
+        <option value="locked" disabled>Locked</option>
+        <option id="opt-free" value="free">Free</option>
+        <option id="opt-pro" value="pro">Pro</option>
+      </select>
+      <textarea id="bio">initial</textarea>
+      <p id="out">wait</p>
+      <script>
+        const tier = document.getElementById('tier');
+        const pro = document.getElementById('opt-pro');
+        const bio = document.getElementById('bio');
+        const initialTier = tier.value;
+        const initialBio = bio.value;
+        tier.value = 'nonexistent';
+        const afterUnknown = tier.value;
+        pro.selected = true;
+        const selectedState = pro.selected;
+        pro.selected = false;
+        bio.value = 'line1\\r\\nline2\\rline3';
+        document.getElementById('out').textContent = [initialTier, initialBio, afterUnknown, selectedState, pro.selected].join('|');
+      </script>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    const tierId = parsed.nodes.find(node => node.tag === 'select')!.id
+    const proId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'opt-pro'))!.id
+    const bioId = parsed.nodes.find(node => node.tag === 'textarea')!.id
+    const outId = parsed.nodes.find(node => node.tag === 'p')!.id
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+      controls: new Map([
+        [
+          bioId,
+          { nodeId: bioId, value: 'typed before run', checked: false },
+        ],
+      ]),
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        {
+          ...identity,
+          type: 'patch',
+          ops: [
+            { nodeId: tierId, attribute: 'value', value: '' },
+            { nodeId: proId, attribute: 'selected', value: true },
+            { nodeId: proId, attribute: 'selected', value: null },
+            { nodeId: bioId, attribute: 'value', value: 'line1\nline2\nline3' },
+            { nodeId: outId, text: 'free|typed before run||true|false' },
+          ],
+        },
+        { ...identity, type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('rejects guest textContent writes on select and textarea and href mutations on anchors', async () => {
+    const cases = [
+      `<a id="doc" href="https://example.test/docs">Docs</a><script>document.getElementById('doc').setAttribute('href', 'https://evil.test');</script>`,
+      `<select id="s"><option>A</option></select><script>document.getElementById('s').textContent = 'nope';</script>`,
+      `<textarea id="t">ok</textarea><script>document.getElementById('t').textContent = 'nope';</script>`,
+    ]
+    for (const markup of cases) {
+      const parsed = parseArtifactHtml(markup)
+      expect(parsed.diagnostic, markup).toBeUndefined()
+      const guest = await createArtifactHtmlGuest(parsed, {
+        now: () => 0,
+      })
+      try {
+        expect(guest.run({ ...identity, type: 'start' }), markup).toMatchObject([
+          {
+            type: 'failure',
+            reason: expect.stringContaining('outside the preview profile'),
+          },
+        ])
+      }
+      finally {
+        guest.dispose()
+      }
+    }
+  })
+
+  it('enforces runtime-injected GUEST_PROTOCOL_CONFIG attribute allowlists and selector limits in the guest', async () => {
+    const exactLengthClass = 'a'.repeat(48)
+    const exactLengthSelector = `div.${exactLengthClass} div.${exactLengthClass} div.${'b'.repeat(GUEST_PROTOCOL_CONFIG.maxSelectorLength - (4 + 48 + 5 + 48 + 5))}`
+    expect(exactLengthSelector.length).toBe(GUEST_PROTOCOL_CONFIG.maxSelectorLength)
+    const tooLongSelector = `.${'a'.repeat(GUEST_PROTOCOL_CONFIG.maxSelectorLength)}`
+    const exactSegments = Array.from({ length: GUEST_PROTOCOL_CONFIG.maxSelectorSegments }).fill('div').join(' ')
+    const tooManySegments = Array.from({ length: GUEST_PROTOCOL_CONFIG.maxSelectorSegments + 1 }).fill('div').join(' ')
+    const exactTokens = `div${'.a'.repeat(GUEST_PROTOCOL_CONFIG.maxCompoundTokens - 1)}`
+    const tooManyTokens = `div${'.a'.repeat(GUEST_PROTOCOL_CONFIG.maxCompoundTokens)}`
+    const parsed = parseArtifactHtml(`
+      <div id="wrap" data-role="card"><button id="btn" aria-pressed="true" disabled>Go</button></div>
+      <p id="out"></p>
+      <script>
+        const checks = [];
+        checks.push(Boolean(document.querySelector('[data-role="card"] > button[aria-pressed="true"][disabled]')));
+        checks.push(document.querySelector(${JSON.stringify(exactLengthSelector)}) === null);
+        checks.push(document.querySelector(${JSON.stringify(exactSegments)}) === null);
+        checks.push(document.querySelector(${JSON.stringify(exactTokens)}) === null);
+        for (const bad of [
+          '[href="https://example.test"]',
+          '[title="x"]',
+          '[class="card"]',
+          '[data-1bad="x"]',
+          ${JSON.stringify(tooLongSelector)},
+          ${JSON.stringify(tooManySegments)},
+          ${JSON.stringify(tooManyTokens)},
+        ]) {
+          try {
+            document.querySelector(bad);
+            checks.push('accepted');
+          } catch (err) {
+            checks.push(err instanceof TypeError ? 'rejected' : 'other');
+          }
+        }
+        document.getElementById('out').textContent = checks.join(',');
+      </script>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      const outId = parsed.nodes.find(node => node.tag === 'p')!.id
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            {
+              nodeId: outId,
+              text: 'true,true,true,true,rejected,rejected,rejected,rejected,rejected,rejected,rejected',
+            },
+          ],
+        },
+        { type: 'done' },
       ])
     }
     finally {

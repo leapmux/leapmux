@@ -5,7 +5,7 @@ type: docs
 weight: 8
 ---
 
-Install the bundled Agent Skills to teach your coding agents how to use LeapMux. Choose the skill for the task. For example, install `leapmux` for CLI control and artifact publication, or `leapmux-help` for setup and troubleshooting. The app recognizes supported Markdown artifacts in replies with or without an installed skill.
+Install the bundled Agent Skills to teach your coding agents how to use LeapMux. Choose the skill for the task. For example, install `leapmux` for CLI control, `leapmux-artifacts` for plans, Markdown documents, screenshots, UI mockups, visualizations, reports, and interactive HTML previews, or `leapmux-help` for setup and troubleshooting. The app recognizes supported Markdown artifacts in replies with or without an installed skill.
 
 ## Included skills
 
@@ -15,7 +15,8 @@ When a bundled skill opens an agent, it prefers Smart permissions. The Worker us
 
 | Skill | What it lets an agent do | Raw `SKILL.md` | Companion reference |
 | --- | --- | --- | --- |
-| `leapmux` | Control tabs, workspaces, agents, and Workers. Publish reports or files from an agent turn. | [`skills/leapmux/SKILL.md`](/skills/leapmux/SKILL.md) | [Artifact authoring](/skills/leapmux/references/artifact-authoring.md) |
+| `leapmux` | Control tabs, workspaces, agents, terminals, worktrees, and Workers via the `leapmux` CLI. | [`skills/leapmux/SKILL.md`](/skills/leapmux/SKILL.md) | — |
+| `leapmux-artifacts` | Choose the right LeapMux artifact format and publish or revise plans, Markdown documents, screenshots, images, UI mockups, visualizations, animations, interactive reports, sandboxed HTML previews, or downloadable files. | [`skills/leapmux-artifacts/SKILL.md`](/skills/leapmux-artifacts/SKILL.md) | [Artifact authoring](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | `leapmux-delegate` | Split an engineering task across parallel agents in isolated Git worktrees. Wait for completion, triage prompts or stalls, review diffs, and clean up. | [`skills/leapmux-delegate/SKILL.md`](/skills/leapmux-delegate/SKILL.md) | [`worker-brief-template.md`](/skills/leapmux-delegate/references/worker-brief-template.md) |
 | `leapmux-review` | Launch a read-only reviewer from a contrasting provider family with structured JSON Schema findings and source verification. | [`skills/leapmux-review/SKILL.md`](/skills/leapmux-review/SKILL.md) | [`review-schemas.md`](/skills/leapmux-review/references/review-schemas.md) |
 | `leapmux-council` | Run two or more high-reasoning agents in parallel for root-cause analysis or architecture planning, with optional anonymous cross-examination. | [`skills/leapmux-council/SKILL.md`](/skills/leapmux-council/SKILL.md) | [`cross-examination.md`](/skills/leapmux-council/references/cross-examination.md) |
@@ -30,7 +31,7 @@ Choose whichever method fits your workflow — all three install the same bundle
 
 {{< tab name="LeapMux CLI" selected=true >}}
 
-The CLI bundles the six LeapMux skills for offline installation. The `auto` target includes `~/.agents/skills` and detects existing harness directories. For Claude it installs into the `skills` subdirectory of an absolute `CLAUDE_CONFIG_DIR` or the default `~/.claude`. Antigravity's user directory is `~/.gemini/config/skills`. For a remote request, the selected Worker resolves its own directories.
+The CLI bundles the seven LeapMux skills for offline installation. The `auto` target includes `~/.agents/skills` and detects existing harness directories. For Claude it installs into the `skills` subdirectory of an absolute `CLAUDE_CONFIG_DIR` or the default `~/.claude`. Antigravity's user directory is `~/.gemini/config/skills`. For a remote request, the selected Worker resolves its own directories.
 
 ```sh
 # Install the bundled skills into the detected user directories

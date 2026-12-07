@@ -294,6 +294,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  section       List, create, rename, move, and delete sidebar sections\n" +
 	"  tab           List, close, rename, move and reveal tabs of every type, and set their status\n" +
 	"  agent         Start, message, watch and configure coding agents\n" +
+	"  artifact      Publish, download, and manage saved artifacts\n" +
 	"  terminal      Open, type into, read and resize terminals\n" +
 	"  events        Print what happens in your workspaces as it happens, one event per line\n" +
 	"  notify        Show a notification in every LeapMux window that you have open\n" +
@@ -755,7 +756,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 	} {
 		assert.True(t, topLevel[wantTop], "expected top-level command %q in binary tree", wantTop)
 	}
-	for _, path := range []string{"publish", "revise", "get", "report-schema", "close-view"} {
+	for _, path := range []string{"publish", "revise", "get", "list", "hide", "report-schema", "close-view"} {
 		assert.True(t, seen["artifact "+path], "expected artifact command %q in binary tree", path)
 	}
 	// Verify relative depth filtering on commands [prefix...] --depth.

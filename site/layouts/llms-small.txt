@@ -1,6 +1,6 @@
 {{- /*
   Compact LLM index (/llms-small.txt) covering the core LeapMux documentation
-  pages, the onboarding /agent-guide.md, and the six curated Agent Skills.
+  pages, the onboarding /agent-guide.md, and the seven curated Agent Skills.
   Uses site.GetPage so page titles, descriptions, and Markdown URLs stay synced
   with the documentation tree and broken paths fail the Hugo build.
 */ -}}

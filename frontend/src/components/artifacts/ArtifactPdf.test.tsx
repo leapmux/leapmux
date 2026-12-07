@@ -1,0 +1,305 @@
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ArtifactPdf } from './ArtifactPdf'
+
+interface DeferredRender {
+  pageNum: number
+  scale: number
+  canvas: HTMLCanvasElement
+  resolve: () => void
+  reject: (err: unknown) => void
+  cancelled: boolean
+  settleCancelled: () => void
+}
+
+const pdfMockState = vi.hoisted(() => ({
+  getDocumentCalls: [] as Record<string, unknown>[],
+  workersCreated: [] as { terminate: ReturnType<typeof vi.fn> }[],
+  pdfWorkersCreated: [] as { destroy: ReturnType<typeof vi.fn>, port: unknown }[],
+  docsCreated: [] as { destroy: ReturnType<typeof vi.fn>, numPages: number }[],
+  loadingTasksCreated: [] as { destroy: ReturnType<typeof vi.fn> }[],
+  inFlightOnCanvas: new WeakMap<HTMLCanvasElement, number>(),
+  overlapDetected: false,
+  deferredRenders: [] as DeferredRender[],
+  holdRenders: false,
+  failWith: null as Error | null,
+  numPages: 3,
+}))
+
+vi.mock('~/lib/pdfWorkerClient', () => ({
+  createPdfWorker: () => {
+    const worker = {
+      terminate: vi.fn(),
+    }
+    pdfMockState.workersCreated.push(worker)
+    return worker as unknown as Worker
+  },
+}))
+
+vi.mock('pdfjs-dist', () => {
+  class MockPDFWorker {
+    static create(params?: { port?: unknown }) {
+      return new MockPDFWorker(params)
+    }
+
+    port: unknown
+    destroy = vi.fn()
+    constructor(params?: { port?: unknown }) {
+      this.port = params?.port
+      pdfMockState.pdfWorkersCreated.push(this)
+    }
+  }
+
+  const getDocument = vi.fn((params: Record<string, unknown>) => {
+    pdfMockState.getDocumentCalls.push(params)
+    // Simulate PDF.js transferring the input buffer to its worker thread.
+    const data = params.data
+    if (ArrayBuffer.isView(data)) {
+      structuredClone(data, {
+        transfer: [data.buffer],
+      })
+    }
+
+    const loadingTask = {
+      destroy: vi.fn().mockResolvedValue(undefined),
+      promise: pdfMockState.failWith
+        ? Promise.reject(pdfMockState.failWith)
+        : Promise.resolve().then(() => {
+            const doc = {
+              numPages: pdfMockState.numPages,
+              destroy: vi.fn().mockResolvedValue(undefined),
+              getPage: vi.fn(async (pageNum: number) => ({
+                getViewport: ({ scale }: { scale: number }) => ({
+                  width: 400 * scale,
+                  height: 600 * scale,
+                }),
+                render: ({ canvas, viewport }: { canvas: HTMLCanvasElement, viewport: { width: number } }) => {
+                  const active = pdfMockState.inFlightOnCanvas.get(canvas) ?? 0
+                  if (active > 0)
+                    pdfMockState.overlapDetected = true
+                  pdfMockState.inFlightOnCanvas.set(canvas, active + 1)
+
+                  let resolve!: () => void
+                  let reject!: (err: unknown) => void
+                  const promise = new Promise<void>((res, rej) => {
+                    resolve = res
+                    reject = rej
+                  })
+                  let settled = false
+                  const release = () => {
+                    if (settled)
+                      return
+                    settled = true
+                    const cur = pdfMockState.inFlightOnCanvas.get(canvas) ?? 1
+                    pdfMockState.inFlightOnCanvas.set(canvas, Math.max(0, cur - 1))
+                  }
+
+                  const entry: DeferredRender = {
+                    pageNum,
+                    scale: viewport.width / 400,
+                    canvas,
+                    cancelled: false,
+                    resolve: () => {
+                      release()
+                      resolve()
+                    },
+                    reject: (err: unknown) => {
+                      release()
+                      reject(err)
+                    },
+                    settleCancelled: () => {
+                      release()
+                      const err = new Error('Rendering cancelled')
+                      err.name = 'RenderingCancelledException'
+                      reject(err)
+                    },
+                  }
+                  pdfMockState.deferredRenders.push(entry)
+
+                  if (!pdfMockState.holdRenders)
+                    queueMicrotask(() => entry.resolve())
+
+                  return {
+                    promise,
+                    cancel: () => {
+                      entry.cancelled = true
+                      if (!pdfMockState.holdRenders)
+                        queueMicrotask(() => entry.settleCancelled())
+                    },
+                  }
+                },
+              })),
+            }
+            pdfMockState.docsCreated.push(doc)
+            return doc
+          }),
+    }
+    pdfMockState.loadingTasksCreated.push(loadingTask)
+    return loadingTask
+  })
+
+  return {
+    PDFWorker: MockPDFWorker,
+    getDocument,
+  }
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  pdfMockState.getDocumentCalls = []
+  pdfMockState.workersCreated = []
+  pdfMockState.pdfWorkersCreated = []
+  pdfMockState.docsCreated = []
+  pdfMockState.loadingTasksCreated = []
+  pdfMockState.inFlightOnCanvas = new WeakMap()
+  pdfMockState.overlapDetected = false
+  pdfMockState.deferredRenders = []
+  pdfMockState.holdRenders = false
+  pdfMockState.failWith = null
+  pdfMockState.numPages = 3
+})
+
+describe('ArtifactPdf', () => {
+  it('loads safely with hardened options, copies bytes before transfer, navigates pages, zooms, and cleans up', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(632)
+    const callerBytes = new TextEncoder().encode('%PDF-1.7\nhello\n%%EOF\n')
+    const snapshot = callerBytes.slice()
+
+    const view = render(() => <ArtifactPdf bytes={callerBytes} title="Spec" visible />)
+
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'), { timeout: 5000 })
+    expect(pdfMockState.getDocumentCalls).toHaveLength(1)
+    const call = pdfMockState.getDocumentCalls[0]!
+    expect(call.isEvalSupported).toBe(false)
+    expect(call.enableXfa).toBe(false)
+    expect(call.useWorkerFetch).toBe(false)
+    expect(call.worker).toBe(pdfMockState.pdfWorkersCreated[0])
+    expect(call.cMapUrl).toBeUndefined()
+    expect(call.standardFontDataUrl).toBeUndefined()
+
+    // Transferred buffer must be a defensive copy: PDF.js's transferred copy is
+    // detached (byteLength === 0), while the caller's bytes remain intact.
+    expect(ArrayBuffer.isView(call.data)).toBe(true)
+    expect((call.data as Uint8Array).byteLength).toBe(0)
+    expect((call.data as Uint8Array).buffer).not.toBe(callerBytes.buffer)
+    expect(callerBytes.byteLength).toBe(snapshot.byteLength)
+    expect(Array.from(callerBytes)).toEqual(Array.from(snapshot))
+
+    // Bounds clamping and page navigation.
+    const prevBtn = screen.getByRole('button', { name: 'Previous page' })
+    const nextBtn = screen.getByRole('button', { name: 'Next page' })
+    expect(prevBtn).toBeDisabled()
+    expect(nextBtn).toBeEnabled()
+
+    fireEvent.click(nextBtn)
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
+    expect(prevBtn).toBeEnabled()
+
+    fireEvent.click(nextBtn)
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 3 / 3'))
+    expect(nextBtn).toBeDisabled()
+
+    // Zoom controls (including Fit to width computing stageWidth / pageBaseWidth = 600 / 400 = 150%).
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    const fitBtn = screen.getByRole('button', { name: 'Fit to width' })
+    expect(fitBtn).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(fitBtn)
+    expect(fitBtn).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('150%'))
+    await waitFor(() => expect(pdfMockState.deferredRenders.at(-1)?.scale).toBeCloseTo(1.5, 2))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset zoom' }))
+    expect(fitBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('100%')
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('75%')
+
+    expect(pdfMockState.overlapDetected).toBe(false)
+
+    // Cleanup destroys document, loadingTask, PDFWorker, and terminates raw Worker.
+    view.unmount()
+    await waitFor(() => {
+      expect(pdfMockState.loadingTasksCreated[0]?.destroy).toHaveBeenCalledOnce()
+      expect(pdfMockState.docsCreated[0]?.destroy).toHaveBeenCalledOnce()
+      expect(pdfMockState.pdfWorkersCreated[0]?.destroy).toHaveBeenCalledOnce()
+      expect(pdfMockState.workersCreated[0]?.terminate).toHaveBeenCalledOnce()
+    })
+  })
+
+  it('serializes rapid chained page changes and revision byte switches without overlapping canvas renders', async () => {
+    pdfMockState.holdRenders = true
+    const [bytes, setBytes] = createSignal(new TextEncoder().encode('%PDF-1.7\nv1\n%%EOF\n'))
+
+    render(() => <ArtifactPdf bytes={bytes()} title="Rapid" visible />)
+
+    // Wait for page 1 render to start and hold in flight.
+    await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(1))
+    expect(pdfMockState.deferredRenders[0]?.pageNum).toBe(1)
+
+    // Trigger page 1 -> page 2 -> page 3 before page 1 settles.
+    const nextBtn = screen.getByRole('button', { name: 'Next page' })
+    fireEvent.click(nextBtn)
+    fireEvent.click(nextBtn)
+    expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 3 / 3')
+    expect(pdfMockState.deferredRenders[0]?.cancelled).toBe(true)
+    // Page 2 and page 3 MUST NOT start rendering while page 1 is still active on the canvas.
+    expect(pdfMockState.deferredRenders).toHaveLength(1)
+
+    // Settle page 1 cancellation -> only page 3 should start (page 2 was superseded).
+    pdfMockState.deferredRenders[0]!.settleCancelled()
+    await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(2))
+    expect(pdfMockState.deferredRenders[1]?.pageNum).toBe(3)
+    expect(pdfMockState.overlapDetected).toBe(false)
+
+    // Now switch bytes (new revision) while page 3 is still in flight on the same canvas.
+    setBytes(new TextEncoder().encode('%PDF-1.7\nv2\n%%EOF\n'))
+    await waitFor(() => expect(pdfMockState.docsCreated).toHaveLength(2))
+    expect(pdfMockState.deferredRenders[1]?.cancelled).toBe(true)
+    // Revision 2's page 1 must wait until revision 1's page 3 settles.
+    expect(pdfMockState.deferredRenders).toHaveLength(2)
+
+    pdfMockState.deferredRenders[1]!.settleCancelled()
+    await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(3))
+    expect(pdfMockState.deferredRenders[2]?.pageNum).toBe(1)
+    pdfMockState.deferredRenders[2]!.resolve()
+    expect(pdfMockState.overlapDetected).toBe(false)
+  })
+
+  it('shows accessible error status for corrupt and password-protected PDFs', async () => {
+    pdfMockState.failWith = new Error('Invalid PDF structure')
+    const first = render(() => <ArtifactPdf bytes={new Uint8Array([1, 2, 3])} title="Corrupt" visible />)
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('The PDF file could not be rendered.'))
+    first.unmount()
+
+    const pwdErr = new Error('Password required')
+    pwdErr.name = 'PasswordException'
+    pdfMockState.failWith = pwdErr
+    render(() => <ArtifactPdf bytes={new Uint8Array([1, 2, 3])} title="Locked" visible />)
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Encrypted PDF files cannot be previewed'))
+  })
+
+  it('preserves page, zoom, and loaded document across tab visibility toggles without reparsing', async () => {
+    const [visible, setVisible] = createSignal(true)
+    const bytes = new TextEncoder().encode('%PDF-1.7\nkeep-alive\n%%EOF\n')
+    const view = render(() => <ArtifactPdf bytes={bytes} title="Manual" visible={visible()} />)
+
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(pdfMockState.getDocumentCalls).toHaveLength(1)
+
+    // Hide and show again: must keep page 2, 125% zoom, and the same Worker/document.
+    setVisible(false)
+    setVisible(true)
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(pdfMockState.getDocumentCalls).toHaveLength(1)
+    expect(pdfMockState.workersCreated[0]?.terminate).not.toHaveBeenCalled()
+
+    view.unmount()
+    await waitFor(() => expect(pdfMockState.workersCreated[0]?.terminate).toHaveBeenCalledOnce())
+  })
+})

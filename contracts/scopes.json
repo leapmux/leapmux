@@ -105,6 +105,16 @@
       "token": "worker:setup",
       "description": "Inspect and configure developer tools on your workers, including shell startup files.",
       "consentSentence": "Inspect and update command-line tools, shell startup files and agent skills on your workers."
+    },
+    "SCOPE_ARTIFACT_READ": {
+      "token": "artifact:read",
+      "description": "Read saved artifacts, revision history, and the Artifacts Library.",
+      "consentSentence": "Read your saved artifacts and their revision history."
+    },
+    "SCOPE_ARTIFACT_WRITE": {
+      "token": "artifact:write",
+      "description": "Publish, revise, link, hide, or restore saved artifacts, and open or close artifact viewer tabs.",
+      "consentSentence": "Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs."
     }
   },
   "categories": [
@@ -135,6 +145,13 @@
       "scopes": [
         "SCOPE_AGENT_READ",
         "SCOPE_AGENT_WRITE"
+      ]
+    },
+    {
+      "label": "Artifact",
+      "scopes": [
+        "SCOPE_ARTIFACT_READ",
+        "SCOPE_ARTIFACT_WRITE"
       ]
     },
     {
@@ -225,6 +242,13 @@
     ],
     "SCOPE_WORKER_SETUP": [
       "SCOPE_WORKER_READ"
+    ],
+    "SCOPE_ARTIFACT_READ": [
+      "SCOPE_WORKER_READ"
+    ],
+    "SCOPE_ARTIFACT_WRITE": [
+      "SCOPE_WORKER_READ",
+      "SCOPE_ARTIFACT_READ"
     ]
   }
 }

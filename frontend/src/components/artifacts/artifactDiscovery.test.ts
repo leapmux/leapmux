@@ -5,11 +5,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { toolCallRow } from '~/components/chat/model/row'
 import { prepareMessage } from '~/components/chat/rowPreparation'
-import { MAX_ARTIFACT_BATCH, MAX_ARTIFACT_BLOCKS, MAX_ARTIFACT_DISCOVERY_CHUNK_BYTES } from '~/generated/contracts/artifacts'
+import { MAX_ARTIFACT_DISCOVERY_CHUNK_BYTES } from '~/generated/contracts/artifacts'
 import { AgentChatMessageSchema, AgentProvider, AssembledMessageKind, ContentCompression, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ArtifactDiscoveryBatchSchema, ArtifactDiscoveryProgressSchema, ArtifactKind, DiscoverArtifactsRequestSchema, DiscoverArtifactsResponseSchema, DiscoveredArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import {
+  ArtifactDiscoveryBatchSchema,
+  ArtifactDiscoveryProgressSchema,
+  ArtifactKind,
+  DiscoverArtifactsRequestSchema,
+  DiscoverArtifactsResponseSchema,
+  DiscoveredArtifactRevisionSchema,
+  ListMessageArtifactsResponseSchema,
+} from '~/generated/proto/leapmux/v1/artifact_pb'
 import { base64ToUint8Array } from '~/lib/base64'
-import { deferred } from '~/test-support/async'
 import { createArtifactDiscovery } from './artifactDiscovery'
 
 const { create, toBinary } = protobuf
@@ -44,15 +51,61 @@ function storedMarkdown(id: string, text: string) {
 }
 
 describe('createArtifactDiscovery', () => {
-  it.each([-1, 0, 1])('selects direct or staged discovery at %s byte relative to the inline limit', async (delta) => {
+  it('hydrates saved blocks via read-only listMessageArtifacts without auto-saving', async () => {
+    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockRejectedValue(new Error('unexpected auto-save'))
+    const list = vi.spyOn(workerArtifact, 'listMessageArtifacts').mockResolvedValue(create(ListMessageArtifactsResponseSchema, {
+      entries: [
+        {
+          messageId: 'saved-msg',
+          blockLocator: 'md:v1:0:0:24',
+          view: {
+            revision: {
+              ref: { artifactId: 'saved-art', revisionId: 'saved-rev' },
+              title: 'Table',
+              kind: ArtifactKind.TABLE,
+              ordinal: 1n,
+            },
+            source: {
+              reference: { case: 'messageId', value: 'saved-msg' },
+            },
+          },
+        },
+      ],
+    }))
+    const queue = createArtifactDiscovery()
+    const savedMsg = storedMarkdown('saved-msg', '| Job |\n| --- |\n| Test |')
+    const unsavedMsg = storedMarkdown('unsaved-msg', '| Job |\n| --- |\n| Other |')
+    try {
+      queue.offer('worker', savedMsg)
+      queue.offer('worker', unsavedMsg)
+      await vi.waitFor(() => expect(queue.state('worker', unsavedMsg)?.status).toBe('complete'))
+      expect(discover).not.toHaveBeenCalled()
+      expect(list).toHaveBeenCalledOnce()
+      expect(list.mock.calls[0]?.[1].messageIds).toEqual(['saved-msg', 'unsaved-msg'])
+      expect(queue.state('worker', savedMsg)?.blocks.get('md:v1:0:0:24')?.result.case).toBe('view')
+      expect(queue.state('worker', unsavedMsg)?.blocks.size).toBe(0)
+      expect(queue.candidates('worker', ArtifactKind.TABLE, '')).toMatchObject([
+        {
+          ref: { artifactId: 'saved-art', revisionId: 'saved-rev' },
+          messageId: 'saved-msg',
+        },
+      ])
+    }
+    finally {
+      queue.dispose()
+    }
+  })
+
+  it.each([-1, 0, 1])('selects direct or staged discovery on demand at %s byte relative to the inline limit', async (delta) => {
     const limit = MAX_ARTIFACT_DISCOVERY_CHUNK_BYTES
     const encoder = new TextEncoder()
+    const locator = (size: number) => `md:v1:0:0:${size + 11}`
     const batchFor = (size: number) => create(ArtifactDiscoveryBatchSchema, {
       messageId: 'capacity',
       messageSha256: new Uint8Array(32).fill(19),
       blocks: [
         {
-          blockLocator: `md:v1:0:0:${size + 11}`,
+          blockLocator: locator(size),
           kind: ArtifactKind.CSV,
           title: 'CSV table',
           source: encoder.encode('n'.repeat(size)),
@@ -90,8 +143,7 @@ describe('createArtifactDiscovery', () => {
     const queue = createArtifactDiscovery()
     const message = storedMarkdown('capacity', `\`\`\`csv\n${'n'.repeat(size)}\n\`\`\``)
     try {
-      queue.offer('worker', message)
-      await vi.waitFor(() => expect(queue.state('worker', message)?.status).toBe('complete'))
+      await queue.saveBlock('worker', message, locator(size))
       expect(discover.mock.calls[0]?.[1].input?.case).toBe(delta > 0
         ? 'stagedTransferId'
         : 'batch')
@@ -108,9 +160,29 @@ describe('createArtifactDiscovery', () => {
     }
   })
 
-  it('saves embedded tool images in their rendered order and leaves live paths alone', async () => {
+  it('saves only the requested embedded tool image on demand and leaves live paths alone', async () => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCgkAAAAASUVORK5CYII='
-    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema))
+    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema, {
+      blocks: [
+        create(DiscoveredArtifactRevisionSchema, {
+          blockLocator: 'image:v1:1',
+          result: {
+            case: 'view',
+            value: {
+              revision: {
+                ref: { artifactId: 'img-art', revisionId: 'img-rev' },
+                title: 'Generated image',
+                kind: ArtifactKind.IMAGE,
+                ordinal: 1n,
+              },
+              source: {
+                reference: { case: 'messageId', value: 'tool-image-message' },
+              },
+            },
+          },
+        }),
+      ],
+    }))
     const queue = createArtifactDiscovery()
     const message = create(AgentChatMessageSchema, {
       id: 'tool-image-message',
@@ -142,8 +214,9 @@ describe('createArtifactDiscovery', () => {
       },
     }, 'result', { request: true })
     try {
-      queue.offer('tool-image-worker', message, undefined, { toolRow: row })
-      await vi.waitFor(() => expect(discover).toHaveBeenCalledOnce())
+      const saved = await queue.saveBlock('tool-image-worker', message, 'image:v1:1', undefined, { toolRow: row })
+      expect(saved?.result.case).toBe('view')
+      expect(discover).toHaveBeenCalledOnce()
       const input = discover.mock.calls[0]?.[1].input
       expect(input?.case).toBe('batch')
       if (input?.case !== 'batch')
@@ -162,11 +235,10 @@ describe('createArtifactDiscovery', () => {
     }
   })
 
-  it('partitions candidates and keeps later text segments and the exact Worker proof', async () => {
+  it('saves a block from a later text segment with the exact Worker proof', async () => {
     const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema))
     const queue = createArtifactDiscovery()
     const table = '| Task | Seconds |\n| --- | --- |\n| Test | 12 |'
-    const first = Array.from({ length: MAX_ARTIFACT_BATCH }).fill(table).join('\n\n')
     const fingerprint = Uint8Array.from({ length: 32 }, (_, index) => (index * 73 + 11) % 256)
     const message = create(AgentChatMessageSchema, {
       id: 'segmented',
@@ -179,108 +251,42 @@ describe('createArtifactDiscovery', () => {
         type: 'assembled_message',
         kind: 'text',
         completion: 'complete',
-        text: `${first}\n[STEERING steer-c1: received]\n${table}`,
+        text: `${table}\n[STEERING steer-c1: received]\n${table}`,
       })),
       artifactDiscoveryFingerprint: fingerprint,
     })
+    const secondLocator = `md:v1:1:1:${table.length + 1}`
     try {
-      queue.offer('segmented-worker', message)
-      await vi.waitFor(() => expect(queue.state('segmented-worker', message)?.status).toBe('complete'))
-      const batches = discover.mock.calls.flatMap(([, { input }]) => input?.case === 'batch'
-        ? [input.value]
-        : [])
-      expect(batches.map(batch => batch.blocks?.length)).toEqual([MAX_ARTIFACT_BATCH, 1])
-      for (const batch of batches)
-        expect(batch.messageSha256).toEqual(fingerprint)
-      expect(batches[1]?.blocks?.[0]?.blockLocator).toMatch(/^md:v1:1:/u)
+      await queue.saveBlock('segmented-worker', message, secondLocator)
+      expect(discover).toHaveBeenCalledOnce()
+      const input = discover.mock.calls[0]?.[1].input
+      expect(input?.case).toBe('batch')
+      if (input?.case !== 'batch')
+        throw new Error('Expected batch input')
+      expect(input.value.messageSha256).toEqual(fingerprint)
+      expect(input.value.blocks).toHaveLength(1)
+      expect(input.value.blocks?.[0]?.blockLocator).toBe(secondLocator)
     }
     finally {
       queue.dispose()
     }
   })
 
-  it('retries the same proof on replay after a failed discovery', async () => {
-    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts')
+  it('retries read-only lookup on replay after a failed lookup', async () => {
+    const list = vi.spyOn(workerArtifact, 'listMessageArtifacts')
       .mockRejectedValueOnce(new Error('Channel disconnected'))
-      .mockResolvedValue(create(DiscoverArtifactsResponseSchema))
+      .mockResolvedValue(create(ListMessageArtifactsResponseSchema))
     const queue = createArtifactDiscovery()
     const worker = 'replay-worker'
-    const message = create(AgentChatMessageSchema, {
-      id: 'replay',
-      source: MessageSource.AGENT,
-      agentProvider: AgentProvider.CLAUDE_CODE,
-      assembledKind: AssembledMessageKind.TEXT,
-      completion: MessageCompletion.COMPLETE,
-      contentCompression: ContentCompression.NONE,
-      content: new TextEncoder().encode(JSON.stringify({
-        type: 'assembled_message',
-        kind: 'text',
-        completion: 'complete',
-        text: '| Task |\n| --- |\n| Test |',
-      })),
-      artifactDiscoveryFingerprint: new Uint8Array(32).fill(19),
-    })
+    const message = storedMarkdown('replay', '| Task |\n| --- |\n| Test |')
     try {
       queue.offer(worker, message)
       await vi.waitFor(() => expect(queue.state(worker, message)?.status).toBe('failed'))
       queue.offer(worker, message)
-      expect(discover).toHaveBeenCalledOnce()
+      expect(list).toHaveBeenCalledOnce()
       queue.offer(worker, message, undefined, { replay: true })
       await vi.waitFor(() => expect(queue.state(worker, message)?.status).toBe('complete'))
-      expect(discover).toHaveBeenCalledTimes(2)
-      expect(discover.mock.calls[1]?.[1]).toEqual(discover.mock.calls[0]?.[1])
-    }
-    finally {
-      queue.dispose()
-    }
-  })
-
-  it('saves every table locator within a Markdown part that exceeds the native report block limit', async () => {
-    const table = '| Job | Seconds |\n| --- | --- |\n| Format | 12 |'
-    const count = MAX_ARTIFACT_BLOCKS + 3
-    const markdown = Array.from({ length: count }).fill(table).join('\n\n')
-    const message = storedMarkdown('many-tables', markdown)
-    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema))
-    const queue = createArtifactDiscovery()
-    try {
-      queue.offer('worker', message)
-      await vi.waitFor(() => expect(queue.state('worker', message)?.status).toBe('complete'))
-      const batches = discover.mock.calls.flatMap(([, { input }]) => input?.case === 'batch'
-        ? [
-            create(ArtifactDiscoveryBatchSchema, input.value),
-          ]
-        : [])
-      expect(batches.map(batch => batch.blocks.length)).toEqual([MAX_ARTIFACT_BATCH, count - MAX_ARTIFACT_BATCH])
-      expect(batches.flatMap(batch => batch.blocks.map(block => block.blockLocator))).toEqual(
-        Array.from({ length: count }, (_, index) => {
-          const start = index * (table.length + 2)
-          return `md:v1:0:${start}:${start + table.length}`
-        }),
-      )
-      expect(batches.every(batch => batch.messageSha256.every(byte => byte === 19))).toBe(true)
-    }
-    finally {
-      queue.dispose()
-    }
-  })
-
-  it('coalesces replay during the outstanding request into one retry with the same proof', async () => {
-    const outstanding = deferred<never>()
-    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts')
-      .mockReturnValueOnce(outstanding.promise)
-      .mockRejectedValueOnce(new Error('Worker still unavailable'))
-    const queue = createArtifactDiscovery()
-    const message = storedMarkdown('queued-replay', '| Job |\n| --- |\n| Format |')
-    try {
-      queue.offer('worker', message)
-      await vi.waitFor(() => expect(discover).toHaveBeenCalledOnce())
-      queue.offer('worker', message, undefined, { replay: true })
-      queue.offer('worker', message, undefined, { replay: true })
-      expect(discover).toHaveBeenCalledOnce()
-      outstanding.reject(new Error('Worker disconnected'))
-      await vi.waitFor(() => expect(discover).toHaveBeenCalledTimes(2))
-      expect(queue.state('worker', message)?.status).toBe('failed')
-      expect(discover.mock.calls[1]?.[1]).toEqual(discover.mock.calls[0]?.[1])
+      expect(list).toHaveBeenCalledTimes(2)
     }
     finally {
       queue.dispose()
@@ -288,27 +294,25 @@ describe('createArtifactDiscovery', () => {
   })
 
   it('keeps displayed occurrences while unrelated rows complete and rehydrates an evicted occurrence', async () => {
-    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockImplementation(async (_worker, { input }) =>
-      create(DiscoverArtifactsResponseSchema, {
-        blocks: input?.case === 'batch'
-          ? create(ArtifactDiscoveryBatchSchema, input.value).blocks.map(block => create(DiscoveredArtifactRevisionSchema, {
-              blockLocator: block.blockLocator,
-              result: {
-                case: 'view',
-                value: {
-                  revision: {
-                    ref: { artifactId: 'format-tasks', revisionId: 'initial' },
-                    title: 'Format tasks',
-                    kind: block.kind,
-                    ordinal: 1n,
-                  },
-                  source: {
-                    reference: { case: 'messageId', value: input.value.messageId ?? '' },
-                  },
-                },
+    const list = vi.spyOn(workerArtifact, 'listMessageArtifacts').mockImplementation(async (_worker, { messageIds }) =>
+      create(ListMessageArtifactsResponseSchema, {
+        entries: (messageIds ?? [])
+          .filter(id => id === 'displayed' || id === 'offscreen')
+          .map(id => ({
+            messageId: id,
+            blockLocator: 'md:v1:0:0:26',
+            view: {
+              revision: {
+                ref: { artifactId: `art-${id}`, revisionId: `rev-${id}` },
+                title: 'Format tasks',
+                kind: ArtifactKind.TABLE,
+                ordinal: 1n,
               },
-            }))
-          : [],
+              source: {
+                reference: { case: 'messageId' as const, value: id },
+              },
+            },
+          })),
       }))
     const queue = createArtifactDiscovery()
     const worker = 'worker'
@@ -339,14 +343,15 @@ describe('createArtifactDiscovery', () => {
         case: 'view',
         value: {
           revision: {
-            ref: { revisionId: 'initial' },
+            ref: { revisionId: 'rev-displayed' },
           },
         },
       })
       expect(queue.state(worker, offscreen)).toBeUndefined()
+      const callsBefore = list.mock.calls.length
       const releaseRehydrated = queue.observe(worker, offscreen)
       await vi.waitFor(() => expect(queue.state(worker, offscreen)?.status).toBe('complete'))
-      expect(discover).toHaveBeenCalledTimes(3)
+      expect(list.mock.calls.length).toBeGreaterThan(callsBefore)
       releaseRehydrated()
       release()
     }
@@ -355,7 +360,7 @@ describe('createArtifactDiscovery', () => {
     }
   })
 
-  it('extracts a completed chart with the committed span request before rendering', async () => {
+  it('extracts a completed chart with the committed span request when saved on demand', async () => {
     const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema))
     const queue = createArtifactDiscovery()
     const message = (id: string, value: Record<string, unknown>) => create(AgentChatMessageSchema, {
@@ -392,14 +397,13 @@ describe('createArtifactDiscovery', () => {
       },
     })
     try {
-      queue.offer('span-worker', result, undefined, {
+      await queue.saveBlock('span-worker', result, 'chart:v1:0', undefined, {
         span: {
           request: prepareMessage(request).resolved,
           role: 'result',
           visibleRows: { request: true },
         },
       })
-      await vi.waitFor(() => expect(queue.state('span-worker', result)?.status).toBe('complete'))
       const input = discover.mock.calls[0]?.[1].input
       expect(input).toMatchObject({
         case: 'batch',
@@ -459,8 +463,28 @@ describe('createArtifactDiscovery', () => {
     }
   })
 
-  it('uses the rendered tool result when its stored message needs the request to identify the tool', async () => {
-    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema))
+  it('uses the rendered tool result when saving a chart on demand and skips duplicate saves', async () => {
+    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema, {
+      blocks: [
+        create(DiscoveredArtifactRevisionSchema, {
+          blockLocator: 'chart:v1:0',
+          result: {
+            case: 'view',
+            value: {
+              revision: {
+                ref: { artifactId: 'chart-art', revisionId: 'chart-rev' },
+                title: 'Timing',
+                kind: ArtifactKind.CHART,
+                ordinal: 1n,
+              },
+              source: {
+                reference: { case: 'messageId', value: 'chart-message' },
+              },
+            },
+          },
+        }),
+      ],
+    }))
     const queue = createArtifactDiscovery()
     const worker = 'chart-worker'
     const message = create(AgentChatMessageSchema, {
@@ -491,12 +515,8 @@ describe('createArtifactDiscovery', () => {
       },
     }, 'result', { request: true })
     try {
-      queue.offer(worker, message)
-      await vi.waitFor(() => expect(queue.state(worker, message)?.status).toBe('complete'))
-      expect(discover).not.toHaveBeenCalled()
-
-      queue.offer(worker, message, undefined, { toolRow: row })
-      await vi.waitFor(() => expect(discover).toHaveBeenCalledOnce())
+      await queue.saveBlock(worker, message, 'chart:v1:0', undefined, { toolRow: row })
+      expect(discover).toHaveBeenCalledOnce()
       const input = discover.mock.calls[0]?.[1].input
       expect(input?.case).toBe('batch')
       if (input?.case !== 'batch')
@@ -507,9 +527,74 @@ describe('createArtifactDiscovery', () => {
       ])
       expect(new TextDecoder().decode(input.value.blocks?.[0]?.source)).toContain('42')
 
-      queue.offer(worker, message, undefined, { toolRow: row })
-      await vi.waitFor(() => expect(queue.state(worker, message)?.status).toBe('complete'))
+      // Saving the same already-saved block again reuses cached revision with no second RPC.
+      await queue.saveBlock(worker, message, 'chart:v1:0', undefined, { toolRow: row })
       expect(discover).toHaveBeenCalledOnce()
+    }
+    finally {
+      queue.dispose()
+    }
+  })
+
+  it('retries cut-off messages when ListMessageArtifacts reports truncated instead of marking them empty', async () => {
+    const viewFor = (messageId: string, artifactId: string) => ({
+      messageId,
+      blockLocator: 'md:v1:0:0:20',
+      view: {
+        revision: {
+          ref: { artifactId, revisionId: `${artifactId}-r1` },
+          title: artifactId,
+          kind: ArtifactKind.TABLE,
+          ordinal: 1n,
+        },
+        source: {
+          reference: { case: 'messageId' as const, value: messageId },
+        },
+      },
+    })
+    const listSpy = vi.spyOn(workerArtifact, 'listMessageArtifacts')
+      .mockResolvedValueOnce(create(ListMessageArtifactsResponseSchema, {
+        entries: [
+          viewFor('msg-1', 'art-1'),
+          viewFor('msg-2', 'art-2-partial'),
+        ],
+        truncated: true,
+      }))
+      .mockResolvedValueOnce(create(ListMessageArtifactsResponseSchema, {
+        entries: [
+          viewFor('msg-2', 'art-2-full'),
+          viewFor('msg-3', 'art-3'),
+        ],
+        truncated: false,
+      }))
+
+    const queue = createArtifactDiscovery()
+    const makeMsg = (id: string, seq: bigint, fill: number) => create(AgentChatMessageSchema, {
+      id,
+      source: MessageSource.AGENT,
+      seq,
+      contentCompression: ContentCompression.NONE,
+      content: new TextEncoder().encode('{}'),
+      artifactDiscoveryFingerprint: new Uint8Array(32).fill(fill),
+    })
+    const m1 = makeMsg('msg-1', 1n, 1)
+    const m2 = makeMsg('msg-2', 2n, 2)
+    const m3 = makeMsg('msg-3', 3n, 3)
+
+    try {
+      queue.offer('worker-1', m1)
+      queue.offer('worker-1', m2)
+      queue.offer('worker-1', m3)
+      await vi.waitFor(() => {
+        expect(queue.state('worker-1', m1)?.status).toBe('complete')
+        expect(queue.state('worker-1', m2)?.status).toBe('complete')
+        expect(queue.state('worker-1', m3)?.status).toBe('complete')
+      })
+      expect(listSpy).toHaveBeenCalledTimes(2)
+      expect(listSpy.mock.calls[1]?.[1].messageIds).toEqual(['msg-2', 'msg-3'])
+      expect(queue.state('worker-1', m1)?.candidates[0]?.ref.artifactId).toBe('art-1')
+      expect(queue.state('worker-1', m2)?.candidates[0]?.ref.artifactId).toBe('art-2-full')
+      expect(queue.state('worker-1', m3)?.candidates[0]?.ref.artifactId).toBe('art-3')
     }
     finally {
       queue.dispose()

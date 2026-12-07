@@ -51,4 +51,25 @@ describe('AgentStartupOptions', () => {
     render(() => <AgentStartupOptions groups={[]} selected={{}} onChange={() => {}} />)
     expect(screen.queryByRole('radiogroup')).toBeNull()
   })
+
+  it('styles the dropdown fallback trigger with a neutral field class when options exceed pill count', () => {
+    const many: StartupOptionGroup[] = [
+      {
+        id: 'mode',
+        label: 'Approval mode',
+        defaultValue: 'a',
+        readOnlyReason: 'Choose before creation',
+        options: [
+          { value: 'a', label: 'Option A' },
+          { value: 'b', label: 'Option B' },
+          { value: 'c', label: 'Option C' },
+          { value: 'd', label: 'Option D' },
+          { value: 'e', label: 'Option E' },
+        ],
+      },
+    ]
+    render(() => <AgentStartupOptions groups={many} selected={{}} onChange={() => {}} />)
+    const trigger = screen.getByRole('button', { name: 'Option A' })
+    expect(trigger.className).not.toBe('')
+  })
 })

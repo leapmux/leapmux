@@ -2075,7 +2075,7 @@ export function directoryGroupRow(root: Page | Locator): Locator {
 }
 
 /**
- * Locate the first visible viewers-group row (`Artifacts` / `Images` / `Artifacts & Images`) below `root`.
+ * Locate the first visible viewers-group row (`Viewers`) below `root`.
  */
 export function viewersGroupRow(root: Page | Locator): Locator {
   return root.locator(`[data-testid="tab-tree-viewers-group"]${VISIBLE}`).first()

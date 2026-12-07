@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 
+	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -18,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
@@ -43,14 +46,20 @@ func TestArtifactCLIPublishPreservesFilesAndStdin(t *testing.T) {
 	binary := []byte{0, 255, 0, 10}
 	result = runControlIn(t, string(binary), "artifact", "publish", "--kind", "binary", "--input", "-", "--title", "Image data", "--request-id", "raw-1")
 	require.Zero(t, result.Code, result.Stderr)
+	planFile := filepath.Join(t.TempDir(), "plan.md")
+	planSource := []byte("# Rollout Plan\n\n1. Build\n2. Verify\n")
+	require.NoError(t, os.WriteFile(planFile, planSource, 0o600))
+	result = runControlIn(t, "", "artifact", "publish", "--kind", "markdown", "--input", planFile, "--request-id", "plan-1", "--format", "json")
+	require.Zero(t, result.Code, result.Stderr)
 	calls := worker.recorded()
-	require.Len(t, calls, 2)
+	require.Len(t, calls, 3)
 	for index, input := range []struct {
 		kind leapmuxv1.ArtifactKind
 		body []byte
 	}{
 		{kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, body: source},
 		{kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, body: binary},
+		{kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, body: planSource},
 	} {
 		call := calls[index]
 		assert.Equal(t, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, call.procedure)
@@ -88,7 +97,7 @@ func TestArtifactCLIPublicationRequiresCurrentTabSocket(t *testing.T) {
 	t.Setenv(controlenv.TokenVariable, "")
 	result := runControlIn(t, "column\r\n", args...)
 	require.NotZero(t, result.Code)
-	assert.Contains(t, result.Stderr, "the current LeapMux agent tab's local control socket and token")
+	assert.Contains(t, result.Stderr, "a LeapMux agent or workspace terminal tab's local control socket and token")
 	assert.Empty(t, worker.recorded())
 }
 
@@ -112,11 +121,12 @@ func TestArtifactCLIGetUsesTheExactSourceTab(t *testing.T) {
 		})
 	}))
 	prefix := []string{"artifact", "get", "a1", "--revision", "r1"}
-	for _, flags := range [][]string{nil, {"--source-tab", ""}, {"--source-message", "message", "--source-tab", "tab"}} {
-		result := runControlText(t, append(prefix, flags...)...)
-		require.NotZero(t, result.Code)
-		assert.Contains(t, result.Stderr, "specify exactly one")
-	}
+	emptyTab := runControlText(t, append(prefix, "--source-tab", "")...)
+	require.NotZero(t, emptyTab.Code)
+	assert.Contains(t, emptyTab.Stderr, "--source-tab must not be empty")
+	bothSources := runControlText(t, append(prefix, "--source-message", "message", "--source-tab", "tab")...)
+	require.NotZero(t, bothSources.Code)
+	assert.Contains(t, bothSources.Stderr, "specify at most one")
 	result := runControlText(t, append(prefix, "--source-tab", "tab")...)
 	require.Zero(t, result.Code, result.Stderr)
 	assert.Equal(t, string(body), result.Stdout)
@@ -334,4 +344,288 @@ func TestArtifactCLIGetReplacesAFileOnlyAfterReadingTheSource(t *testing.T) {
 	data, err = os.ReadFile(protected)
 	require.NoError(t, err)
 	assert.Equal(t, old, data)
+}
+
+func TestArtifactCLIErgonomicPublishReviseGet(t *testing.T) {
+	dir := t.TempDir()
+	svgPath := filepath.Join(dir, "diagram.svg")
+	pdfPath := filepath.Join(dir, "spec.pdf")
+	mdPath := filepath.Join(dir, "notes.md")
+	require.NoError(t, os.WriteFile(svgPath, []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), 0o600))
+	require.NoError(t, os.WriteFile(pdfPath, []byte("%PDF-1.7\n%%EOF\n"), 0o600))
+	require.NoError(t, os.WriteFile(mdPath, []byte("# Notes\n"), 0o600))
+
+	var mu sync.Mutex
+	var publishReqs []*leapmuxv1.PublishArtifactRequest
+	var listRevReqs []*leapmuxv1.ListArtifactRevisionsRequest
+	var getReqs []*leapmuxv1.GetArtifactRequest
+
+	startRPCIPC(t, &rpcHub{}, funcDispatcher(func(_ context.Context, _ channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
+		switch incoming.GetMethod() {
+		case leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure:
+			req := new(leapmuxv1.PublishArtifactRequest)
+			require.NoError(t, proto.Unmarshal(incoming.GetPayload(), req))
+			mu.Lock()
+			publishReqs = append(publishReqs, req)
+			mu.Unlock()
+			kind := req.GetKind()
+			if kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
+				kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN
+			}
+			// Terminal-style receipt with no origin message ID.
+			writeProtoResponse(writer, &leapmuxv1.ArtifactRevisionView{
+				Revision: &leapmuxv1.ArtifactRevision{
+					Ref: &leapmuxv1.ArtifactRef{ArtifactId: "art-1", RevisionId: "rev-2"}, Ordinal: 2,
+					Kind: kind, MediaType: "application/octet-stream", SourceSize: uint64(len(req.GetSource())),
+				},
+				Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}},
+			})
+		case leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure:
+			req := new(leapmuxv1.ListArtifactRevisionsRequest)
+			require.NoError(t, proto.Unmarshal(incoming.GetPayload(), req))
+			mu.Lock()
+			listRevReqs = append(listRevReqs, req)
+			mu.Unlock()
+			writeProtoResponse(writer, &leapmuxv1.ListArtifactRevisionsResponse{
+				Revisions: []*leapmuxv1.ArtifactRevisionView{{
+					Revision: &leapmuxv1.ArtifactRevision{
+						Ref: &leapmuxv1.ArtifactRef{ArtifactId: req.GetAddress().GetRef().GetArtifactId(), RevisionId: "rev-head"}, Ordinal: 1,
+					},
+					Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}},
+				}},
+			})
+		case leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure:
+			req := new(leapmuxv1.GetArtifactRequest)
+			require.NoError(t, proto.Unmarshal(incoming.GetPayload(), req))
+			mu.Lock()
+			getReqs = append(getReqs, req)
+			mu.Unlock()
+			body := []byte("head-body")
+			writeProtoResponse(writer, &leapmuxv1.GetArtifactResponse{
+				View: artifactReadView(req.GetAddress(), len(body)), TotalSize: uint64(len(body)),
+				Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, Chunk: body,
+			})
+		}
+	}))
+
+	// 1. Positional SVG, PDF, MD with inferred kind and auto-generated request-id.
+	for _, tc := range []struct {
+		path string
+		kind leapmuxv1.ArtifactKind
+	}{
+		{svgPath, leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG},
+		{pdfPath, leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF},
+		{mdPath, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN},
+	} {
+		res := runControlText(t, "artifact", "publish", tc.path)
+		require.Zero(t, res.Code, res.Stderr)
+		assert.Equal(t, "art-1 · revision 2 (rev-2)\n", res.Stdout)
+	}
+
+	// 2. publish - without --kind fails usage (exit 2).
+	stdinNoKind := runControlIn(t, "hello", "artifact", "publish", "--input", "-")
+	assert.Equal(t, int(cli.ExitUsage), stdinNoKind.Code)
+	assert.Contains(t, stdinNoKind.Stderr, "specify --kind when reading from stdin")
+
+	// 3. positional + --input rejected.
+	bothInputs := runControlText(t, "artifact", "publish", mdPath, "--input", mdPath)
+	assert.Equal(t, int(cli.ExitUsage), bothInputs.Code)
+
+	// 4. revise omitting --base-revision, --source-*, --kind, --request-id resolves head via library.
+	revRes := runControlIn(t, "", "artifact", "revise", "art-1", mdPath, "--format", "json")
+	require.Zero(t, revRes.Code, revRes.Stderr)
+	revData := revRes.Data(t)
+	assert.Equal(t, "art-1", revData["artifactId"])
+	assert.Nil(t, revData["messageId"])
+
+	// 5. get omitting --revision and --source-* resolves head and reads via library.
+	getRes := runControlText(t, "artifact", "get", "art-1")
+	require.Zero(t, getRes.Code, getRes.Stderr)
+	assert.Equal(t, "head-body", getRes.Stdout)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, publishReqs, 4)
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, publishReqs[0].GetKind())
+	assert.NotEmpty(t, publishReqs[0].GetRequestId())
+	assert.Equal(t, svgPath, publishReqs[0].GetSourcePath())
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, publishReqs[1].GetKind())
+	assert.NotEmpty(t, publishReqs[1].GetRequestId())
+	assert.Equal(t, pdfPath, publishReqs[1].GetSourcePath())
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, publishReqs[2].GetKind())
+	assert.NotEmpty(t, publishReqs[2].GetRequestId())
+	assert.Equal(t, mdPath, publishReqs[2].GetSourcePath())
+	assert.NotEmpty(t, publishReqs[3].GetRequestId())
+	assert.Equal(t, mdPath, publishReqs[3].GetSourcePath())
+	assert.Equal(t, "rev-head", publishReqs[3].GetBase().GetRef().GetRevisionId())
+	assert.True(t, publishReqs[3].GetBase().GetSource().GetLibrary())
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, publishReqs[3].GetKind())
+
+	require.Len(t, listRevReqs, 2)
+	for i, req := range listRevReqs {
+		assert.Equal(t, "art-1", req.GetAddress().GetRef().GetArtifactId(), "listRevReqs[%d] artifact_id", i)
+		assert.True(t, req.GetAddress().GetSource().GetLibrary(), "listRevReqs[%d] library source", i)
+		assert.Equal(t, uint32(1), req.GetLimit(), "listRevReqs[%d] limit", i)
+	}
+
+	require.Len(t, getReqs, 1)
+	assert.Equal(t, "rev-head", getReqs[0].GetAddress().GetRef().GetRevisionId())
+	assert.True(t, getReqs[0].GetAddress().GetSource().GetLibrary())
+}
+
+func TestArtifactCLIRevisePreservesHeadKindHintAndSourceFlag(t *testing.T) {
+	var mu sync.Mutex
+	var lastListReq *leapmuxv1.ListArtifactRevisionsRequest
+	dir := t.TempDir()
+	badReportPath := filepath.Join(dir, "bad.json")
+	require.NoError(t, os.WriteFile(badReportPath, []byte(`{"broken":true}`), 0o600))
+
+	startRPCIPC(t, &rpcHub{}, funcDispatcher(func(_ context.Context, _ channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
+		switch incoming.GetMethod() {
+		case leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure:
+			req := new(leapmuxv1.ListArtifactRevisionsRequest)
+			require.NoError(t, proto.Unmarshal(incoming.GetPayload(), req))
+			mu.Lock()
+			lastListReq = req
+			mu.Unlock()
+			writeProtoResponse(writer, &leapmuxv1.ListArtifactRevisionsResponse{
+				Revisions: []*leapmuxv1.ArtifactRevisionView{{
+					Revision: &leapmuxv1.ArtifactRevision{
+						Ref:  &leapmuxv1.ArtifactRef{ArtifactId: "rep-1", RevisionId: "rev-9"},
+						Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
+					},
+					Source: req.GetAddress().GetSource(),
+				}},
+			})
+		case leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure:
+			_ = writer.SendError(int32(connect.CodeInvalidArgument), "invalid report json")
+		default:
+			t.Fatalf("unexpected method %s", incoming.GetMethod())
+		}
+	}))
+
+	res := runControlText(t, "artifact", "revise", "rep-1", badReportPath, "--source-message", "msg-42")
+	assert.NotEqual(t, 0, res.Code)
+	assert.Contains(t, res.Stderr, "leapmux artifact report-schema")
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotNil(t, lastListReq)
+	assert.Equal(t, "msg-42", lastListReq.GetAddress().GetSource().GetMessageId())
+}
+
+func TestArtifactCLIListAndHide(t *testing.T) {
+	var mu sync.Mutex
+	var listReqs []*leapmuxv1.ListArtifactsRequest
+	var hiddenID, unhiddenID string
+
+	startRPCIPC(t, &rpcHub{}, funcDispatcher(func(_ context.Context, _ channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
+		switch incoming.GetMethod() {
+		case leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure:
+			req := new(leapmuxv1.ListArtifactsRequest)
+			require.NoError(t, proto.Unmarshal(incoming.GetPayload(), req))
+			mu.Lock()
+			listReqs = append(listReqs, req)
+			mu.Unlock()
+			writeProtoResponse(writer, &leapmuxv1.ListArtifactsResponse{
+				Artifacts: []*leapmuxv1.ArtifactSummary{{
+					Latest: &leapmuxv1.ArtifactRevisionView{
+						Revision: &leapmuxv1.ArtifactRevision{
+							Ref: &leapmuxv1.ArtifactRef{ArtifactId: "art-9", RevisionId: "rev-3"}, Ordinal: 3,
+							Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Architecture Plan", SourceSize: 128,
+							CreatedAt: "2026-01-01T00:00:00Z",
+						},
+						Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}},
+					},
+					RevisionCount: 3, SourcePath: "/repo/plan.md",
+				}},
+				NextCursor: "cur-2",
+			})
+		case leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure:
+			req := new(leapmuxv1.HideArtifactRequest)
+			require.NoError(t, proto.Unmarshal(incoming.GetPayload(), req))
+			mu.Lock()
+			hiddenID = req.GetArtifactId()
+			mu.Unlock()
+			writeProtoResponse(writer, &leapmuxv1.HideArtifactResponse{})
+		case leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure:
+			req := new(leapmuxv1.UnhideArtifactRequest)
+			require.NoError(t, proto.Unmarshal(incoming.GetPayload(), req))
+			mu.Lock()
+			unhiddenID = req.GetArtifactId()
+			mu.Unlock()
+			writeProtoResponse(writer, &leapmuxv1.UnhideArtifactResponse{})
+		}
+	}))
+
+	listJSON := runControlIn(t, "", "artifact", "list", "--kind", "markdown,svg", "--query", "arch", "--all", "--format", "json")
+	require.Zero(t, listJSON.Code, listJSON.Stderr)
+	data := listJSON.Data(t)
+	assert.Equal(t, "cur-2", data["nextCursor"])
+	items, ok := data["artifacts"].([]any)
+	require.True(t, ok)
+	require.Len(t, items, 1)
+
+	listText := runControlText(t, "artifact", "list")
+	require.Zero(t, listText.Code, listText.Stderr)
+	assert.Contains(t, listText.Stdout, "art-9")
+	assert.Contains(t, listText.Stdout, "Architecture Plan")
+
+	hideRes := runControlText(t, "artifact", "hide", "art-9")
+	require.Zero(t, hideRes.Code, hideRes.Stderr)
+	assert.Contains(t, hideRes.Stdout, "Hidden art-9")
+
+	unhideRes := runControlText(t, "artifact", "hide", "art-9", "--undo")
+	require.Zero(t, unhideRes.Code, unhideRes.Stderr)
+	assert.Contains(t, unhideRes.Stdout, "Restored art-9")
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, listReqs, 2)
+	assert.Equal(t, []leapmuxv1.ArtifactKind{
+		leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+		leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG,
+	}, listReqs[0].GetKinds())
+	assert.Equal(t, "arch", listReqs[0].GetQuery())
+	assert.True(t, listReqs[0].GetIncludeHidden())
+	assert.Empty(t, listReqs[1].GetKinds())
+	assert.Empty(t, listReqs[1].GetQuery())
+	assert.False(t, listReqs[1].GetIncludeHidden())
+	assert.Equal(t, "art-9", hiddenID)
+	assert.Equal(t, "art-9", unhiddenID)
+}
+
+func TestArtifactHintErrorGating(t *testing.T) {
+	t.Parallel()
+	cmdExplicit := newArtifactPublishCommand()
+	require.NoError(t, cmdExplicit.Flags().Set("request-id", "req-1"))
+	invExplicit := &cli.Invocation{Command: cmdExplicit}
+	invImplicit := &cli.Invocation{Command: newArtifactPublishCommand()}
+
+	// AlreadyExists + explicit --request-id triggers withRequestIDHint.
+	errExplicit := artifactHintError(invExplicit, connect.NewError(connect.CodeAlreadyExists, "duplicate request"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+	var hp cli.HintProvider
+	require.ErrorAs(t, errExplicit, &hp)
+	assert.NotEmpty(t, hp.CLIHints())
+	assert.Contains(t, hp.CLIHints()[0], "req-1")
+
+	// AlreadyExists WITHOUT explicit --request-id must NOT attach request-id hint.
+	errImplicit := artifactHintError(invImplicit, connect.NewError(connect.CodeAlreadyExists, "duplicate request"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+	assert.False(t, errors.As(errImplicit, &hp))
+
+	// Aborted attaches artifact list hint (NOT request-id hint even when --request-id was passed).
+	errAborted := artifactHintError(invExplicit, connect.NewError(connect.CodeAborted, "stale base"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+	require.ErrorAs(t, errAborted, &hp)
+	assert.Contains(t, hp.CLIHints()[0], "leapmux artifact list")
+
+	// FailedPrecondition attaches agent/workspace terminal tab hint (NOT request-id hint).
+	errPrecond := artifactHintError(invExplicit, connect.NewError(connect.CodeFailedPrecondition, "no active turn"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+	require.ErrorAs(t, errPrecond, &hp)
+	assert.Contains(t, hp.CLIHints()[0], "quake terminals are not supported")
+
+	// InvalidArgument on report/chart attaches report-schema hint; non-report does not.
+	errReport := artifactHintError(invImplicit, connect.NewError(connect.CodeInvalidArgument, "bad report"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT)
+	require.ErrorAs(t, errReport, &hp)
+	assert.Contains(t, hp.CLIHints()[0], "leapmux artifact report-schema")
+	errPlain := artifactHintError(invImplicit, connect.NewError(connect.CodeInvalidArgument, "bad markdown"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+	assert.False(t, errors.As(errPlain, &hp))
 }

@@ -2,22 +2,77 @@ import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
 import type { ArtifactInlineContext } from './artifactInlineContext'
 import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPublication'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import { create } from '@bufbuild/protobuf'
-import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import ChartColumn from 'lucide-solid/icons/chart-column'
+import Code from 'lucide-solid/icons/code'
+import File from 'lucide-solid/icons/file'
+import FileText from 'lucide-solid/icons/file-text'
+import GitBranch from 'lucide-solid/icons/git-branch'
+import Image from 'lucide-solid/icons/image'
+import Layers from 'lucide-solid/icons/layers'
+import Table from 'lucide-solid/icons/table'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { useRequestReadiness } from '~/components/chat/renderReadiness'
+import { Icon } from '~/components/common/Icon'
 import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { saveBytesFile } from '~/lib/fileDownload'
+import { formatBytes } from '~/lib/formatBytes'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { ArtifactActions } from './ArtifactActions'
-import { readArtifactBody } from './artifactData'
+import { peekCachedArtifactBody, readArtifactBody } from './artifactData'
 import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
 import { artifactDownloadName } from './artifactExport'
-import { artifactStack, artifactSummary, artifactSurface, artifactTitle } from './artifacts.css'
+import {
+  artifactCard,
+  artifactCardBody,
+  artifactCardHeader,
+  artifactCardHeaderBordered,
+  artifactCardMeta,
+  artifactCardStatus,
+  artifactCardSummary,
+  artifactCardText,
+  artifactCardTitle,
+  artifactCardTitleText,
+  artifactKindBadge,
+  artifactKindBadgeAccent,
+  artifactPanZoomInline,
+  artifactVersionBadge,
+} from './artifacts.css'
+import { peekInlinePreviewHeight, rememberInlinePreviewHeight } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
+
+function kindIcon(kind: ArtifactKind) {
+  switch (kind) {
+    case ArtifactKind.HTML:
+      return Code
+    case ArtifactKind.REPORT:
+    case ArtifactKind.MARKDOWN:
+    case ArtifactKind.PDF:
+      return FileText
+    case ArtifactKind.IMAGE:
+    case ArtifactKind.SVG:
+      return Image
+    case ArtifactKind.CHART:
+      return ChartColumn
+    case ArtifactKind.MERMAID:
+      return GitBranch
+    case ArtifactKind.CAROUSEL:
+      return Layers
+    case ArtifactKind.TABLE:
+    case ArtifactKind.CSV:
+    case ArtifactKind.TSV:
+      return Table
+    default:
+      return File
+  }
+}
 
 export function ArtifactInline(props: {
   publication: ArtifactPublicationRow
   context?: ArtifactInlineContext | undefined
   measure?: boolean | undefined
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
   const address = createMemo(() => create(ArtifactAddressSchema, {
     ref: { artifactId: props.publication.artifactId, revisionId: props.publication.revisionId },
@@ -29,35 +84,104 @@ export function ArtifactInline(props: {
           },
         }),
   }))
+  const representation = () => props.publication.artifactKind === ArtifactKind.CSV || props.publication.artifactKind === ArtifactKind.TSV
+    ? ArtifactRepresentation.DELIMITED_TABLE
+    : ArtifactRepresentation.SOURCE
   const visible = () => !props.measure && props.context?.visible() === true
-  const { body, error, retry } = useArtifactBody(
-    () => visible() && props.publication.inline
+  const shouldLoadBody = () => !props.measure && (props.context?.mounted
+    ? props.context.mounted()
+    : props.context?.visible() === true)
+  const { body, error, loading, retry } = useArtifactBody(
+    () => shouldLoadBody() && props.publication.inline
       ? address()
       : undefined,
     () => props.context?.workerId ?? '',
-    () => props.publication.artifactKind === ArtifactKind.CSV || props.publication.artifactKind === ArtifactKind.TSV
-      ? ArtifactRepresentation.DELIMITED_TABLE
-      : ArtifactRepresentation.SOURCE,
+    representation,
+    undefined,
+    { cache: true },
   )
-  const [previewHeight, setPreviewHeight] = createSignal<{ workerId: string, revisionId: string, height: number }>()
-  const reservedHeight = () => {
-    const measured = previewHeight()
-    if (props.measure || error() || !measured || measured.workerId !== props.context?.workerId
-      || measured.revisionId !== props.publication.revisionId) {
+  // During premeasure, reuse an already-cached body synchronously (zero RPCs)
+  // so pane resizes measure the actual ArtifactDocument at the new width.
+  const cachedMeasureBody = createMemo(() => {
+    if (!props.measure || !props.publication.inline)
       return undefined
-    }
-    return measured.height
+    const workerId = props.context?.workerId ?? ''
+    return workerId
+      ? peekCachedArtifactBody(workerId, address(), representation())
+      : undefined
+  })
+  const effectiveBody = () => body() ?? cachedMeasureBody()
+  const document = createMemo(() => {
+    const loaded = effectiveBody()
+    return loaded !== undefined
+      ? readArtifactDocument(loaded)
+      : undefined
+  })
+  const bodyReadiness = useRequestReadiness(() => ({ readiness: props.readiness }))
+  createEffect(() => {
+    if (!loading())
+      return
+    const end = bodyReadiness.begin()
+    onCleanup(end)
+  })
+  const containerWidthKey = () => {
+    const raw = props.context?.contentWidthPx?.()
+    return raw !== undefined && raw > 0 && Number.isFinite(raw)
+      ? Math.round(raw)
+      : 0
   }
+  const [previewHeight, setPreviewHeight] = createSignal<{ workerId: string, revisionId: string, widthKey: number, height: number }>()
+  const reservedHeight = () => {
+    const workerId = props.context?.workerId ?? ''
+    const revisionId = props.publication.revisionId
+    if (!props.publication.inline || error() || !workerId || !revisionId)
+      return undefined
+    const widthKey = containerWidthKey()
+    const measured = previewHeight()
+    if (measured && measured.workerId === workerId && measured.revisionId === revisionId && measured.widthKey === widthKey)
+      return measured.height
+    return peekInlinePreviewHeight(workerId, revisionId, widthKey)
+  }
+  const hasDeterministicInlineStage = () => props.publication.inline
+    && !error()
+    && (props.publication.artifactKind === ArtifactKind.IMAGE || props.publication.artifactKind === ArtifactKind.SVG)
 
   function measurePreview(element: HTMLDivElement, loaded: ArtifactBody) {
+    if (props.measure)
+      return
     const workerId = props.context?.workerId
     const revisionId = loaded.revision.ref?.revisionId
     if (!workerId || !revisionId)
       return
+    let lastKey = ''
+    const recordHeight = (height: number | undefined) => {
+      if (height && height > 0 && Number.isFinite(height)) {
+        const widthKey = containerWidthKey()
+        const key = `${widthKey}:${height}`
+        if (key === lastKey)
+          return
+        lastKey = key
+        setPreviewHeight({
+          workerId,
+          revisionId,
+          widthKey,
+          height,
+        })
+        rememberInlinePreviewHeight(workerId, revisionId, height, widthKey)
+      }
+    }
     const observer = createRafResizeObserver(([entry]) => {
-      const height = entry?.contentRect.height
-      if (height && height > 0)
-        setPreviewHeight({ workerId, revisionId, height })
+      // Measure border-box height (including artifactCardBody's padding) so the
+      // bare reserved placeholder matches the rendered body with zero delta.
+      const borderHeight = entry?.borderBoxSize?.[0]?.blockSize
+      if (borderHeight && borderHeight > 0) {
+        recordHeight(borderHeight)
+        return
+      }
+      const rectHeight = element.getBoundingClientRect().height
+      recordHeight(rectHeight > 0
+        ? rectHeight
+        : entry?.contentRect.height)
     })
     observer?.observe(element)
     onCleanup(() => observer?.disconnect())
@@ -89,77 +213,128 @@ export function ArtifactInline(props: {
     }
   }
 
+  const isAccentKind = () => props.publication.artifactKind === ArtifactKind.HTML
+    || props.publication.artifactKind === ArtifactKind.REPORT
+    || props.publication.artifactKind === ArtifactKind.MARKDOWN
+    || props.publication.artifactKind === ArtifactKind.PDF
+  const subtitle = () => {
+    const fileLabel = props.publication.fileName || props.publication.title
+    const meta = `${fileLabel} · ${props.publication.mediaType} · ${formatBytes(props.publication.sourceSize)}`
+    if (props.publication.artifactKind === ArtifactKind.BINARY) {
+      return props.publication.summary
+        ? `${props.publication.summary} · ${meta}`
+        : meta
+    }
+    if (props.publication.artifactKind === ArtifactKind.PDF && !props.publication.summary)
+      return meta
+    return props.publication.summary || undefined
+  }
+  const hasBody = () => effectiveBody() !== undefined || reservedHeight() !== undefined || hasDeterministicInlineStage()
+
   return (
     <section
-      class={`${artifactSurface} ${artifactStack}`}
+      class={artifactCard}
       aria-label={props.publication.title}
       data-artifact-revision={props.publication.revisionId}
       data-artifact-title={props.publication.title}
       data-artifact-ordinal={props.publication.ordinal}
     >
-      <h3 class={artifactTitle}>
-        {props.publication.title}
-        {' '}
-        <small>
-          v
-          {props.publication.ordinal}
-        </small>
-      </h3>
-      <Show when={props.publication.summary}><p class={artifactSummary}>{props.publication.summary}</p></Show>
-      <Show when={props.publication.artifactKind === ArtifactKind.BINARY}>
-        <p class={artifactSummary}>
-          {props.publication.fileName || props.publication.title}
-          {' '}
-          ·
-          {props.publication.mediaType}
-          {' '}
-          ·
-          {props.publication.sourceSize.toLocaleString()}
-          {' '}
-          bytes
-        </p>
+      <div class={hasBody()
+        ? `${artifactCardHeader} ${artifactCardHeaderBordered}`
+        : artifactCardHeader}
+      >
+        <div class={artifactCardMeta}>
+          <span
+            class={isAccentKind()
+              ? artifactKindBadgeAccent
+              : artifactKindBadge}
+            aria-hidden="true"
+          >
+            <Icon icon={kindIcon(props.publication.artifactKind)} size="sm" />
+          </span>
+          <div class={artifactCardText}>
+            <h3 class={artifactCardTitle}>
+              <span class={artifactCardTitleText}>{props.publication.title}</span>
+              {' '}
+              <span class={artifactVersionBadge}>
+                v
+                {props.publication.ordinal}
+              </span>
+            </h3>
+            <Show when={subtitle()}>
+              {text => <p class={artifactCardSummary}>{text()}</p>}
+            </Show>
+          </div>
+        </div>
+        <Show when={!props.measure && props.context !== undefined}>
+          <ArtifactActions
+            variant="card"
+            address={address()}
+            title={props.publication.title}
+            open={props.context?.open}
+            openAsChild={props.context && !props.context.workspaceArchived
+              ? props.context.openAsChild
+              : undefined}
+            html={props.publication.artifactKind === ArtifactKind.HTML}
+            promotion={props.context && !props.context.workspaceArchived
+              ? {
+                  workerId: props.context.workerId,
+                  workspaceId: props.context.workspaceId,
+                  candidate: {
+                    ref: { artifactId: props.publication.artifactId, revisionId: props.publication.revisionId },
+                    messageId: props.context.messageId,
+                    seq: props.context.messageSeq,
+                    title: props.publication.title,
+                    kind: props.publication.artifactKind,
+                    ordinal: BigInt(props.publication.ordinal),
+                  },
+                }
+              : undefined}
+            onDownload={props.publication.artifactKind === ArtifactKind.BINARY || props.publication.artifactKind === ArtifactKind.PDF
+              ? () => { void download() }
+              : undefined}
+            onRetry={error() !== undefined
+              ? retry
+              : undefined}
+          />
+        </Show>
+      </div>
+      <Show when={error() !== undefined || downloadFailed()}>
+        <div class={artifactCardStatus}>
+          <Show when={error() !== undefined}><p role="status">The artifact preview is unavailable.</p></Show>
+          <Show when={downloadFailed()}><p role="status">The artifact download failed. Try again.</p></Show>
+        </div>
       </Show>
-      <Show when={error() !== undefined}><p role="status">The artifact preview is unavailable.</p></Show>
-      <Show when={downloadFailed()}><p role="status">The artifact download failed. Try again.</p></Show>
       <Show
-        when={body()}
+        when={effectiveBody()}
         keyed
         fallback={(
-          <Show when={reservedHeight()}>{height => <div aria-hidden="true" style={{ height: `${height()}px` }} />}</Show>
+          <Show
+            when={reservedHeight()}
+            fallback={(
+              <Show when={hasDeterministicInlineStage()}>
+                <div class={artifactCardBody} aria-hidden="true">
+                  <div class={artifactPanZoomInline} />
+                </div>
+              </Show>
+            )}
+          >
+            {height => <div aria-hidden="true" style={{ height: `${height()}px` }} />}
+          </Show>
         )}
       >
         {loaded => (
-          <div class={artifactStack} ref={element => measurePreview(element, loaded)}>
-            <ArtifactDocument workerId={props.context?.workerId ?? ''} body={loaded} document={readArtifactDocument(loaded)} visible={visible()} />
+          <div class={artifactCardBody} ref={element => measurePreview(element, loaded)}>
+            <ArtifactDocument
+              workerId={props.context?.workerId ?? ''}
+              body={loaded}
+              document={document()}
+              visible={visible()}
+              readiness={props.readiness}
+              inline
+            />
           </div>
         )}
-      </Show>
-      <Show when={!props.measure && props.context !== undefined}>
-        <ArtifactActions
-          address={address()}
-          open={props.context?.open}
-          html={props.publication.artifactKind === ArtifactKind.HTML}
-          promotion={props.context && !props.context.workspaceArchived
-            ? {
-                workerId: props.context.workerId,
-                workspaceId: props.context.workspaceId,
-                candidate: {
-                  ref: { artifactId: props.publication.artifactId, revisionId: props.publication.revisionId },
-                  messageId: props.context.messageId,
-                  seq: props.context.messageSeq,
-                  title: props.publication.title,
-                  kind: props.publication.artifactKind,
-                  ordinal: BigInt(props.publication.ordinal),
-                },
-              }
-            : undefined}
-          onDownload={props.publication.artifactKind === ArtifactKind.BINARY
-            ? () => { void download() }
-            : undefined}
-          onRetry={error() !== undefined
-            ? retry
-            : undefined}
-        />
       </Show>
     </section>
   )

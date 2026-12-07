@@ -1,4 +1,4 @@
-import type { AgentTab, ArtifactTab, FileTab, ImageTab, Tab, TerminalTab } from './tab.types'
+import type { AgentTab, ArtifactsTab, ArtifactTab, FileTab, ImageTab, Tab, TerminalTab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
 import type { TabRecord, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
@@ -473,9 +473,16 @@ export function createTabView(opts: CreateTabViewOpts) {
           type: TabType.ARTIFACT,
           artifactAddress: m.artifactAddress,
           artifactOriginAgentId: m.artifactOriginAgentId,
+          artifactRevisionOrdinal: m.artifactRevisionOrdinal,
           workingDir: undefined,
           gitToplevel: undefined,
         } satisfies Complete<ArtifactTab>
+      case TabType.ARTIFACTS:
+        return {
+          ...base,
+          type: TabType.ARTIFACTS,
+          gitToplevel: undefined,
+        } satisfies Complete<ArtifactsTab>
       default: {
         const initialFileViewMode = decodeFileViewMode(r.fileViewMode)
         const initialFileDiffBase = decodeFileDiffBase(r.fileDiffBase)
@@ -707,6 +714,12 @@ export function createTabView(opts: CreateTabViewOpts) {
     getArtifactTab(id: string): ArtifactTab | undefined {
       const t = byKey().get(tabKey({ type: TabType.ARTIFACT, id }))
       return t?.type === TabType.ARTIFACT
+        ? t
+        : undefined
+    },
+    getArtifactsTab(id: string): ArtifactsTab | undefined {
+      const t = byKey().get(tabKey({ type: TabType.ARTIFACTS, id }))
+      return t?.type === TabType.ARTIFACTS
         ? t
         : undefined
     },

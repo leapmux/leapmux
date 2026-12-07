@@ -69,6 +69,23 @@ export const fieldTriggerChevron = style({
   flexShrink: 0,
 })
 
+/** Full-width form-field menu trigger shared by dialog pickers. */
+export const fullWidthFieldTrigger = style([
+  fieldTrigger,
+  {
+    justifyContent: 'space-between',
+    gap: 'var(--space-2)',
+    width: '100%',
+    padding: 'var(--space-2) var(--space-3)',
+    textAlign: 'left',
+    selectors: {
+      '&:hover:not(:disabled)': {
+        borderColor: 'var(--muted-foreground)',
+      },
+    },
+  },
+])
+
 /**
  * The small muted button that opens something: the composer's status-bar chips
  * (branch, model, effort, mode) and the info cluster beside them (the

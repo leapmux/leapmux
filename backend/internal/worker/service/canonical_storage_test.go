@@ -204,6 +204,13 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	require.NoError(t, queries.CreateArtifactFamily(ctx, gendb.CreateArtifactFamilyParams{
 		ID: "family-1", OwnerUserID: "user-1", AuthorAgentID: "agent-1", CreatedAt: sqltime.NewSQLiteTime(now),
 	}))
+	hiddenRows, err := queries.HideArtifactFamily(ctx, gendb.HideArtifactFamilyParams{
+		HiddenFromLibraryAt: sqltime.SQLiteNullTimeOf(now),
+		OwnerUserID:         "user-1",
+		ID:                  "family-1",
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), hiddenRows)
 	require.NoError(t, queries.CreateArtifactSnapshot(ctx, gendb.CreateArtifactSnapshotParams{
 		ID: "snapshot-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
 		SchemaVersion: 1, MediaType: "application/octet-stream",

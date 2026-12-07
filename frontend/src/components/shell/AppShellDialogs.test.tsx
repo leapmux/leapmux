@@ -182,6 +182,8 @@ function renderDialogs(
     openTerminal: vi.fn(async () => true),
     retryFileOpen: vi.fn(async () => true),
     hasUnresolvedFileOpen: () => false,
+    retryArtifactOpen: vi.fn(async () => true),
+    hasUnresolvedArtifactOpen: () => false,
     registerPayload: vi.fn(async () => true),
     openWorkspace: vi.fn(async () => true),
   }

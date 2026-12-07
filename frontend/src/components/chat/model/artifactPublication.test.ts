@@ -38,4 +38,15 @@ describe('readArtifactPublication', () => {
   ])('rejects an invalid kind token %s', (kind) => {
     expect(readArtifactPublication(publication(kind))).toBeUndefined()
   })
+
+  it('rejects inline true for PDF and accepts inline true for SVG', () => {
+    const pdfInline = publication('pdf')
+    pdfInline.artifactPublication.inline = true
+    expect(readArtifactPublication(pdfInline)).toBeUndefined()
+
+    const svgInline = publication('svg')
+    svgInline.artifactPublication.inline = true
+    svgInline.artifactPublication.mediaType = 'image/svg+xml'
+    expect(readArtifactPublication(svgInline)?.inline).toBe(true)
+  })
 })

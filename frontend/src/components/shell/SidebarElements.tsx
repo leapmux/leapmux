@@ -82,9 +82,13 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
     get workingDir() { return opts.getCurrentTabContext().workingDir },
     get gitToplevel() { return opts.getCurrentTabContext().gitToplevel },
     get homeDir() { return opts.getCurrentTabContext().homeDir },
+    get workspaceArchived() { return opts.workspaceArchived ?? opts.isActiveWorkspaceArchived },
     get allowFileMention() { return !opts.isActiveWorkspaceArchived },
     get onFileOpenAsChild() {
       return opts.isActiveWorkspaceArchived ? undefined : opts.onFileOpenAsChild
+    },
+    get onOpenArtifactAsChild() {
+      return opts.isActiveWorkspaceArchived ? undefined : opts.onOpenArtifactAsChild
     },
     get onOpenTerminal() {
       return opts.isActiveWorkspaceArchived ? undefined : openTerminal

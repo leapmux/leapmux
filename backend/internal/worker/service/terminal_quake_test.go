@@ -296,8 +296,8 @@ func TestListTerminals_ADirectoryWithNoQuakeTerminalAnswersEmpty(t *testing.T) {
 // and no worker RPC enumerates terminals -- before this, a terminal:read caller
 // could not name one at all. Keyed on a path it can guess, it could ask whether
 // any absolute directory has a live shell and read that shell's screen.
-// WatchWorkerPrivateEvents already requires file:read to deliver the same
-// working_dir, so this is what stops the two surfaces pricing it differently.
+// WatchWorkerPrivateEvents likewise requires file:read alongside terminal:read
+// to deliver QuakePanelCommand's working_dir, so both surfaces price it identically.
 func TestListTerminals_ResolvesAQuakeTerminalWithFileReadAndTerminalRead(t *testing.T) {
 	t.Parallel()
 

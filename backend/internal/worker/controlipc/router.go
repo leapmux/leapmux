@@ -143,7 +143,7 @@ func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, p
 			return r.dispatchLocal(ctx, info, bare, payload), nil
 		}
 		if bare == leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure {
-			return channelwire.NewErrorResponse(int32(codes.PermissionDenied), "artifact publication requires a local agent launch"), nil
+			return channelwire.NewErrorResponse(int32(codes.PermissionDenied), "artifact publication requires a local agent or workspace terminal launch"), nil
 		}
 		if r.CrossWorker == nil {
 			return nil, connect.Errorf(connect.CodeUnimplemented, "cross-worker client not configured")
@@ -755,7 +755,8 @@ func tokenIdentitySegment(info TokenInfo) string {
 func (r *Router) caller(info TokenInfo) channel.Caller {
 	c := channel.LocalIPCCaller(r.UserID)
 	c.SourceTabID = info.TabID
-	if info.TabType == leapmuxv1.TabType_TAB_TYPE_AGENT {
+	c.SourceTabType = info.TabType
+	if info.TabType == leapmuxv1.TabType_TAB_TYPE_AGENT || info.TabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL {
 		c.ControlLaunchID = info.ControlLaunchID
 	}
 	c.InitiatingWorkerID = r.WorkerID

@@ -8,8 +8,22 @@ export interface ArtifactInlineContext {
   messageSeq: bigint
   workspaceArchived?: boolean | undefined
   lookup: (locator: string) => DiscoveredArtifactRevision | undefined
+  canSave?: (() => boolean) | undefined
+  saving?: ((locator: string) => boolean) | undefined
+  save?: ((locator: string) => Promise<DiscoveredArtifactRevision | undefined>) | undefined
   failed: () => boolean
   retry: () => void
   open?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
+  openAsChild?: ((address: ArtifactAddress, title?: string, mode?: ArtifactViewMode) => void) | undefined
+  /** Whether the row is currently intersecting the viewport (governs playback and viewport-scoped discovery). */
   visible: () => boolean
+  /**
+   * Whether the row is actively mounted in the chat virtualizer window
+   * (viewport or overscan) on an active tab. When provided, inline artifact
+   * bodies preload and stay mounted across overscan so crossing the viewport
+   * edge causes zero scroll shift. Falls back to `visible()` when omitted.
+   */
+  mounted?: (() => boolean) | undefined
+  /** Current chat row content width in pixels, used to key inline preview height reservations. */
+  contentWidthPx?: (() => number | undefined) | undefined
 }

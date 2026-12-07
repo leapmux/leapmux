@@ -61,6 +61,7 @@ export interface SystemInfoMockState {
   captchaSiteKey: string
   altchaAlgorithm: string
   workerHubUrl: string
+  httpUrl: string
 }
 
 const defaultState: SystemInfoMockState = {
@@ -79,6 +80,7 @@ const defaultState: SystemInfoMockState = {
   captchaSiteKey: '',
   altchaAlgorithm: '',
   workerHubUrl: '',
+  httpUrl: '',
 }
 
 const [state, setState] = createSignal<SystemInfoMockState>(defaultState)
@@ -106,6 +108,7 @@ export const systemInfoMock = {
   getCaptchaSiteKey: () => state().captchaSiteKey,
   getAltchaAlgorithm: () => state().altchaAlgorithm,
   getWorkerHubUrl: () => state().workerHubUrl,
+  browserLinkOrigin: () => state().httpUrl || window.location.origin,
   loadSystemInfo: mockLoadSystemInfo,
   refreshSnapshot: () => {
     void mockLoadSystemInfo(true)

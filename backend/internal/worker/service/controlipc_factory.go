@@ -70,9 +70,10 @@ type AgentSpawnInfo struct {
 // TerminalSpawnInfo identifies a spawning terminal.
 type TerminalSpawnInfo struct {
 	// UserID is already minted -- see AgentSpawnInfo.UserID.
-	UserID   userid.UserID
-	WorkerID string
-	TabID    string // The spawned terminal's id. Always the socket's name.
+	UserID          userid.UserID
+	WorkerID        string
+	TabID           string // The spawned terminal's id. Always the socket's name.
+	ControlLaunchID string
 	// IsQuake is true for the shell behind a quake panel, false for a terminal
 	// TAB.
 	//

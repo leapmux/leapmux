@@ -80,7 +80,7 @@ func (svc *Service) retireTabResource(ctx context.Context, q *db.Queries, key ow
 		retired, err := rowsAffected(q.CloseTerminal(ctx, key.tabID))
 		retirement.RetiredLiveRow = retired
 		return retirement, err
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		kind, err := revokeTabPayloadRow(ctx, q, key.userID, key.tabID, key.tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
 		retirement.PayloadKind = kind
 		retirement.RetiredLiveRow = kind != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED
@@ -318,7 +318,7 @@ func (svc *Service) closeRetiredTabWithPreproof(ctx context.Context, userID stri
 		result = svc.closeAgentTabCommon(userID, tabID, action, waitForProcess)
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		result = svc.closeTerminalTabCommon(userID, tabID, action, waitForProcess)
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		result = svc.closePayloadTabCommon(userID, tabID, tabType, action)
 	default:
 		return teardownResult(teardownFailed, "The tab type cannot retire a resource"), retirementExcluded

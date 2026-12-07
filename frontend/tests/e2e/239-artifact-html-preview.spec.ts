@@ -5,12 +5,13 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { fromBinary, fromJson } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
-import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
+import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { MAX_CHUNK_SIZE, WS_CHANNEL_ROUTE } from '~/generated/contracts/wire'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ChannelMessageSchema, ChannelService, OpenChannelResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { HTML_PREVIEW_LIMITS } from '~/lib/artifactHtmlProtocol'
 import { unframeBytes } from '~/lib/channelFraming'
+import { formatBytes } from '~/lib/formatBytes'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { test as base } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
@@ -85,7 +86,7 @@ function gitPage(label: string, size: number) {
 const headSource = gitPage('Committed copy', 300 * 1024)
 const stagedSource = gitPage('Indexed copy', 300 * 1024)
 const workingSource = gitPage('Working copy', 300 * 1024)
-const largerSource = gitPage('Large committed copy', MAX_ARTIFACT_MARKUP_BYTES + 1024)
+const largerSource = gitPage('Large committed copy', 600 * 1024)
 
 const runtimeCases = [
   [
@@ -479,17 +480,20 @@ test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async
   expect(await readFile(await downloadFile(page), 'utf8')).toBe(movedStage)
 
   await open('large.html', 'head')
-  await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
-  await expect(mode('Preview')).toBeDisabled()
+  await expect(mode('Preview')).toBeEnabled()
+  await mode('Preview').click()
+  await expect(preview.getByRole('heading', { name: 'Large committed copy', exact: true })).toBeVisible()
   expect(await readFile(await downloadFile(page), 'utf8')).toBe(largerSource)
 
   commitFile(directory, 'oversize.html', '<p>Large report</p>'.padEnd(MAX_ARTIFACT_SOURCE_BYTES + 1, ' '), 'Add oversize report')
   await open('oversize.html', 'head')
   await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
+  await expect(mode('Preview')).toBeDisabled()
   const downloadsBeforeRefusal = unexpectedDownloads.length
   await visibleOnly(page.getByTestId('file-actions-trigger')).click()
   await visibleOnly(page.getByTestId('file-actions-download-button')).click()
-  await expectToastRecorded(page, /selected git file exceeds the 4\.0 MB size limit/iu)
+  const escapedLimit = formatBytes(MAX_ARTIFACT_SOURCE_BYTES).replaceAll('.', '\\.')
+  await expectToastRecorded(page, new RegExp(`selected git file exceeds the ${escapedLimit} size limit`, 'iu'))
   expect(unexpectedDownloads).toHaveLength(downloadsBeforeRefusal)
 })
 
@@ -606,7 +610,7 @@ test('refuses a moved Git ref after the first downloaded page at the negotiated 
       expect(openResponse.maxMessageSize).toBe(BigInt(MAX_CHUNK_SIZE))
       selectedChannelId = openResponse.channelId
       const file = visibleOnly(page.getByTestId('file-viewer-content'))
-      await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
+      await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toBeEnabled()
       const originalDownload = await downloadFile(page)
       expect(await readFile(originalDownload, 'utf8')).toBe(original)
 
@@ -634,7 +638,7 @@ test('refuses a moved Git ref after the first downloaded page at the negotiated 
           '--view-mode',
           'working',
         ])
-        await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toBeEnabled()
+        await expect(file).toContainText('Working draft')
         await runCLI(cli, [
           'file',
           'set',
@@ -642,7 +646,10 @@ test('refuses a moved Git ref after the first downloaded page at the negotiated 
           '--view-mode',
           'staged',
         ])
-        await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
+        await expect(file).not.toContainText('Working draft')
+        await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toBeEnabled()
+        await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+        await expect(file.getByRole('region', { name: 'HTML preview' }).getByRole('heading', { name: 'Updated staged copy', exact: true })).toBeVisible()
         expect(await readFile(await downloadFile(page), 'utf8')).toBe(changed)
       }
       finally {

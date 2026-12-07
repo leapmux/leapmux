@@ -679,20 +679,21 @@ SELECT
     THEN 1 ELSE 0 END AS is_live
 FROM worktree_tabs t;
 
--- Tab payloads kept E2EE on the worker: everything a FILE or IMAGE tab needs
--- to resolve WHAT IT SHOWS. The hub never sees these rows; clients fetch them
--- over WatchWorkerPrivateEvents and GetTabPayload. tab_id is unique within a
--- user but not across users, so the primary key includes user_id.
+-- Tab payloads kept E2EE on the worker: everything a FILE, IMAGE, ARTIFACT,
+-- or ARTIFACTS tab needs to resolve WHAT IT SHOWS. The hub never sees these
+-- rows; clients fetch them over WatchWorkerPrivateEvents and GetTabPayload.
+-- tab_id is unique within a user but not across users, so the primary key
+-- includes user_id.
 --
 -- user_id therefore stays while workspace_id goes: it is an ID-UNIQUENESS
 -- requirement, not a tenancy one (see worktree_tab_liveness above).
 --
--- One table for both kinds. A FILE tab's path and an IMAGE tab's message
--- reference are the same class of secret, they are written, replayed, read and
--- deleted at exactly the same points in a tab's life, and every reader of the
--- shared columns (the worktree link, the branch group, the orphan reconciler,
--- tab_locations) treats them identically. A second table would have to restate
--- each of those and could then disagree with this one.
+-- One table for all payload tab kinds. A FILE tab's path, an IMAGE tab's
+-- message reference, an ARTIFACT viewer's revision pin, and an ARTIFACTS
+-- library tab are the same class of secret, they are written, replayed, read
+-- and deleted at the same points in a tab's life, and shared payload readers
+-- treat their storage lifecycle uniformly. A separate table per kind would
+-- have to restate each of those and could then disagree with this one.
 CREATE TABLE worker_tab_payloads (
     -- CHECK (user_id <> ''): the worker's database has no users table, so the
     -- hub's REFERENCES users(id) floor cannot reach here. TabPayloadStore
@@ -704,10 +705,11 @@ CREATE TABLE worker_tab_payloads (
     -- agent/terminal links as live and leak their worktrees.
     user_id      TEXT NOT NULL CHECK (user_id <> ''),
     tab_id       TEXT NOT NULL,
-    -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE. Stored
-    -- rather than derived from the payload so tab_locations can project it
-    -- without decoding a blob, and so a row whose payload the running binary
-    -- cannot parse still reports which kind of tab it is.
+    -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE,
+    -- 5 = ARTIFACT, 6 = ARTIFACTS. Stored rather than derived from the payload
+    -- so tab_locations can project it without decoding a blob, and so a row
+    -- whose payload the running binary cannot parse still reports which kind
+    -- of tab it is.
     --
     -- The CHECK is the floor the Go enum cannot supply, and it is the same
     -- defence the user_id CHECK above states. Readers cast this column straight
@@ -715,7 +717,7 @@ CREATE TABLE worker_tab_payloads (
     -- newOwnedTabKey and bootstrap's payload-tab filter -- have no default
     -- case, so an out-of-range row would be keyed against nothing in the hub's
     -- tab list and reaped as an orphan.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 5),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 6),
     -- The serialized leapmux.v1.TabPayload. Opaque here on purpose: the shared
     -- columns beside it are exactly what shared code reads, and the kind-
     -- specific half belongs to the kind. Adding a third tab kind is a proto
@@ -755,26 +757,40 @@ CREATE TABLE worker_tab_payloads (
 CREATE TABLE artifact_families (
     id TEXT PRIMARY KEY CHECK (id <> ''),
     owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
-    author_agent_id TEXT NOT NULL CHECK (author_agent_id <> ''),
+    author_agent_id TEXT NOT NULL DEFAULT '',
+    author_terminal_id TEXT NOT NULL DEFAULT '',
+    source_path TEXT NOT NULL DEFAULT '',
+    working_dir TEXT NOT NULL DEFAULT '',
+    retained_in_library INTEGER NOT NULL DEFAULT 0 CHECK (typeof(retained_in_library) = 'integer') CHECK (retained_in_library IN (0, 1)),
     derived_from_revision_id TEXT NOT NULL DEFAULT '',
+    hidden_from_library_at DATETIME,
+    latest_revision_id TEXT NOT NULL DEFAULT '',
+    latest_revision_created_at DATETIME NOT NULL,
+    revision_count INTEGER NOT NULL DEFAULT 0 CHECK (typeof(revision_count) = 'integer') CHECK (revision_count >= 0),
     created_at DATETIME NOT NULL
 );
+CREATE INDEX idx_artifact_families_owner_hidden
+    ON artifact_families(owner_user_id, hidden_from_library_at, latest_revision_created_at DESC, id DESC);
+CREATE INDEX idx_artifact_families_owner_latest
+    ON artifact_families(owner_user_id, latest_revision_created_at DESC, id DESC);
+CREATE INDEX idx_artifact_families_owner_source_path
+    ON artifact_families(owner_user_id, source_path) WHERE source_path <> '';
 
 CREATE TABLE artifact_snapshots (
     id TEXT PRIMARY KEY CHECK (id <> ''),
-    kind INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 10),
+    kind INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 13),
     schema_version INTEGER NOT NULL CHECK (typeof(schema_version) = 'integer') CHECK (schema_version = 1),
     media_type TEXT NOT NULL CHECK (length(media_type) BETWEEN 1 AND 127),
     file_name TEXT NOT NULL DEFAULT '' CHECK (length(file_name) <= 255),
-    source BLOB NOT NULL CHECK (length(source) BETWEEN 1 AND 4194304),
+    source BLOB NOT NULL CHECK (length(source) BETWEEN 1 AND 10485760),
     -- ArtifactKind MERMAID through TABLE may hold a separately encoded Markdown preview.
     markdown_preview BLOB,
     markdown_preview_compression INTEGER NOT NULL DEFAULT 1
         CHECK (typeof(markdown_preview_compression) = 'integer') CHECK (markdown_preview_compression BETWEEN 1 AND 2),
     markdown_preview_size INTEGER NOT NULL DEFAULT 0
-        CHECK (typeof(markdown_preview_size) = 'integer') CHECK (markdown_preview_size BETWEEN 0 AND 524288),
+        CHECK (typeof(markdown_preview_size) = 'integer') CHECK (markdown_preview_size BETWEEN 0 AND 10485760),
     content_compression INTEGER NOT NULL CHECK (typeof(content_compression) = 'integer') CHECK (content_compression BETWEEN 1 AND 2),
-    uncompressed_size INTEGER NOT NULL CHECK (typeof(uncompressed_size) = 'integer') CHECK (uncompressed_size BETWEEN 1 AND 4194304),
+    uncompressed_size INTEGER NOT NULL CHECK (typeof(uncompressed_size) = 'integer') CHECK (uncompressed_size BETWEEN 1 AND 10485760),
     CHECK ((content_compression = 1 AND length(source) = uncompressed_size)
         OR (content_compression = 2 AND length(source) < uncompressed_size)),
     CHECK ((markdown_preview IS NULL AND markdown_preview_compression = 1 AND markdown_preview_size = 0)
@@ -794,6 +810,41 @@ CREATE TABLE artifact_revisions (
     UNIQUE (artifact_id, ordinal)
 );
 CREATE INDEX idx_artifact_revision_snapshot ON artifact_revisions(snapshot_id);
+
+-- Keep artifact_families' denormalized head summary synchronized with revisions
+-- so ListArtifactFamilies uses index-backed keyset pagination with no temp sort.
+-- +goose StatementBegin
+CREATE TRIGGER trg_artifact_revisions_after_insert
+AFTER INSERT ON artifact_revisions
+BEGIN
+    UPDATE artifact_families
+    SET latest_revision_id = CASE
+            WHEN latest_revision_id = ''
+                 OR NEW.ordinal >= COALESCE((SELECT r.ordinal FROM artifact_revisions AS r WHERE r.id = artifact_families.latest_revision_id), 0)
+            THEN NEW.id
+            ELSE latest_revision_id
+        END,
+        latest_revision_created_at = CASE
+            WHEN latest_revision_id = ''
+                 OR NEW.ordinal >= COALESCE((SELECT r.ordinal FROM artifact_revisions AS r WHERE r.id = artifact_families.latest_revision_id), 0)
+            THEN NEW.created_at
+            ELSE latest_revision_created_at
+        END,
+        revision_count = revision_count + 1
+    WHERE id = NEW.artifact_id;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_artifact_revisions_after_update_created_at
+AFTER UPDATE OF created_at ON artifact_revisions
+WHEN NEW.id = (SELECT latest_revision_id FROM artifact_families WHERE id = NEW.artifact_id)
+BEGIN
+    UPDATE artifact_families
+    SET latest_revision_created_at = NEW.created_at
+    WHERE id = NEW.artifact_id;
+END;
+-- +goose StatementEnd
 
 CREATE TABLE artifact_revision_links (
     base_revision_id TEXT PRIMARY KEY CHECK (base_revision_id <> ''),
@@ -830,12 +881,13 @@ CREATE TABLE artifact_tab_refs (
 CREATE INDEX idx_artifact_tab_revision ON artifact_tab_refs(revision_id);
 
 CREATE TABLE artifact_publication_receipts (
-    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    caller_scope TEXT NOT NULL CHECK (caller_scope <> ''),
     request_id TEXT NOT NULL CHECK (length(request_id) BETWEEN 1 AND 80),
+    agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE,
     request_sha256 BLOB NOT NULL CHECK (length(request_sha256) = 32),
     revision_id TEXT NOT NULL REFERENCES artifact_revisions(id) ON DELETE CASCADE,
-    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-    PRIMARY KEY (agent_id, request_id)
+    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+    PRIMARY KEY (caller_scope, request_id)
 );
 -- The quake reference count reads every payload tab of a set of directories,
 -- through the tab_locations view. Same shape as the agents and terminals
@@ -958,8 +1010,10 @@ CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_
 -- and terminals are closed by stamping closed_at, while a payload-backed tab is
 -- HARD DELETED on close, so its presence IS its openness.
 --
--- The projection covers every payload-backed kind, FILE and IMAGE alike: the
--- view reads tab_type from the row rather than stating a constant.
+-- The projection covers Git-participating payload-backed kinds only (FILE = 3);
+-- IMAGE (4), ARTIFACT (5), and ARTIFACTS (6) never participate in worktrees or
+-- quake reference counts. TestTabLocationsPayloadFilterMatchesProtoOrdinals
+-- pins the literal below.
 --
 -- workspace_archived rides along so the QUAKE REFERENCE COUNT can read this
 -- one relation too, rather than restating the per-type rule. Quake terminals
@@ -973,7 +1027,7 @@ SELECT 2, id, '', working_dir, workspace_archived
 FROM terminals WHERE closed_at IS NULL
 UNION ALL
 SELECT tab_type, tab_id, user_id, working_dir, workspace_archived
-FROM worker_tab_payloads;
+FROM worker_tab_payloads WHERE tab_type = 3;
 
 -- Pending operations protect resources until Hub publication has a known result.
 CREATE TABLE tab_creations (
@@ -981,7 +1035,7 @@ CREATE TABLE tab_creations (
     worker_id TEXT NOT NULL CHECK (worker_id <> ''),
     tab_id TEXT NOT NULL,
     -- TabType ordinal. TestTabCreationEnumColumnsMatchProto pins the range.
-    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 5),
+    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 6),
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
     request_payload BLOB NOT NULL,
     publication_payload BLOB NOT NULL,
@@ -1134,6 +1188,8 @@ DROP TABLE IF EXISTS artifact_tab_refs;
 DROP TABLE IF EXISTS artifact_discovery_identities;
 DROP TABLE IF EXISTS artifact_message_refs;
 DROP TABLE IF EXISTS artifact_revision_links;
+DROP TRIGGER IF EXISTS trg_artifact_revisions_after_update_created_at;
+DROP TRIGGER IF EXISTS trg_artifact_revisions_after_insert;
 DROP TABLE IF EXISTS artifact_revisions;
 DROP TABLE IF EXISTS artifact_snapshots;
 DROP TABLE IF EXISTS artifact_families;

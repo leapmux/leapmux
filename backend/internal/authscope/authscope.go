@@ -481,6 +481,8 @@ var delegationCeiling = MustNew(
 	leapmuxv1.Scope_SCOPE_GIT_READ,
 	leapmuxv1.Scope_SCOPE_GIT_WRITE,
 	leapmuxv1.Scope_SCOPE_TUNNEL_OPEN,
+	leapmuxv1.Scope_SCOPE_ARTIFACT_READ,
+	leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE,
 )
 
 // DelegationCeiling returns the scope ceiling enforced on Worker-minted

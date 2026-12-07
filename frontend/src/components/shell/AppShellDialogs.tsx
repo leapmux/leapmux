@@ -1,13 +1,17 @@
 import type { Component } from 'solid-js'
+import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { BusyTabConfirmState } from './BusyTabCloseDialog'
 import type { LastTabConfirmState } from './LastTabCloseDialog'
+import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { SectionNamePayload } from './SectionNameDialog'
 import type { TabBusyProbe } from './tabBusyProbe'
 import type { TabContext } from './tabContext'
 import type { AgentCreationSubmission, TabCreationCoordinator, TerminalCreationSubmission } from './useTabCreation'
 import type { useTabOperations, WorktreeTabReview } from './useTabOperations'
+import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { DialogState, UpdatableDialogState } from '~/hooks/createDialogState'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
@@ -16,7 +20,7 @@ import type { createLayoutStore } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { createSectionStore } from '~/stores/section.store'
 import type { RepoRef } from '~/stores/tab.helpers'
-import type { FileOpenSource, Tab } from '~/stores/tab.types'
+import type { ArtifactViewMode, FileOpenSource, Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
@@ -30,8 +34,9 @@ import { NewWorkspaceDialog } from '~/components/workspace/NewWorkspaceDialog'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { tabParentEligibility } from '~/lib/crdt/tabHierarchy'
 import { tabKey } from '~/stores/tab.helpers'
+import { ArchivedPreviewDialog } from './ArchivedPreviewDialog'
 import { BusyTabCloseDialog } from './BusyTabCloseDialog'
-import { NewChildTabDialog, OpenChildFileDialog, SetTabParentDialog } from './ChildTabDialogs'
+import { NewChildTabDialog, OpenChildArtifactDialog, OpenChildFileDialog, SetTabParentDialog } from './ChildTabDialogs'
 import { CloseTabTreeDialog } from './CloseTabTreeDialog'
 import { ForkAgentDialog } from './ForkAgentDialog'
 import { LastTabCloseDialog } from './LastTabCloseDialog'
@@ -155,6 +160,16 @@ export interface OpenChildFileState {
   focusedTabId?: string | undefined
 }
 
+export interface OpenChildArtifactState {
+  address: ArtifactAddress
+  title?: string | undefined
+  mode?: ArtifactViewMode | undefined
+  workspaceId: string
+  workerId: string
+  tileId: string
+  focusedTabId?: string | undefined
+}
+
 export interface ForkAgentState {
   tab: Tab
   focusedTabId?: string | undefined
@@ -189,6 +204,8 @@ export interface AppShellDialogStates {
   reparentTab?: DialogState<Tab> | undefined
   newChildTab?: DialogState<Tab> | undefined
   openChildFile?: DialogState<OpenChildFileState> | undefined
+  openChildArtifact?: DialogState<OpenChildArtifactState> | undefined
+  archivedPreview?: DialogState<ArchivedPreviewState> | undefined
   forkAgent?: DialogState<ForkAgentState> | undefined
 }
 
@@ -236,6 +253,9 @@ interface AppShellDialogsProps {
   tabView?: TabView | undefined
   onMoveTabParent?: ((tab: Tab, parentId: string) => Promise<boolean>) | undefined
   agentActivityState?: ((agentId: string) => AgentActivityState | undefined) | undefined
+  messageContext?: ((workerId: string, agentId: string) => MessageContextResolver | undefined) | undefined
+  onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => boolean | Promise<boolean>) | undefined
+  onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
 }
 
 /** Identifies one mounted dialog even when a caller reuses its payload. */
@@ -706,6 +726,63 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
                   onObserved: () => dialog.close(),
                 })
               }}
+            />
+          )
+        }}
+      </Show>
+
+      <Show when={props.dialogs.openChildArtifact?.value()} keyed>
+        {(draft) => {
+          const dialog = props.dialogs.openChildArtifact!
+          const viewIdentity = createDialogViewIdentity(dialog.value)
+          return (
+            <OpenChildArtifactDialog
+              title={draft.title}
+              tabs={() => props.tabView?.forWorkspace(draft.workspaceId) ?? []}
+              defaultParentId={draft.focusedTabId}
+              unresolved={() => props.creation.hasUnresolvedArtifactOpen(viewIdentity())}
+              onCancel={() => {
+                if (dialog.value() === draft)
+                  dialog.close()
+              }}
+              onRetry={observer => props.creation.retryArtifactOpen({
+                ...observer,
+                viewIdentity,
+                onObserved: () => dialog.close(),
+              })}
+              onOpen={(parentTabId, observer) => {
+                if (dialog.value() !== draft)
+                  return Promise.resolve(false)
+                return props.tabOps.handleArtifactOpen(draft.address, {
+                  workerId: draft.workerId,
+                  workspaceId: draft.workspaceId,
+                  tileId: draft.tileId,
+                  parentTabId,
+                }, draft.mode, {
+                  ...observer,
+                  viewIdentity,
+                  onObserved: () => dialog.close(),
+                })
+              }}
+            />
+          )
+        }}
+      </Show>
+
+      <Show when={props.dialogs.archivedPreview?.value()} keyed>
+        {(preview) => {
+          const dialog = props.dialogs.archivedPreview!
+          return (
+            <ArchivedPreviewDialog
+              preview={preview}
+              onClose={() => {
+                if (dialog.value() === preview)
+                  dialog.close()
+              }}
+              repoGitStore={props.repoGitStore}
+              messageContext={props.messageContext}
+              onRevealOrigin={props.onRevealArtifactOrigin}
+              onActivateLocalLink={props.onActivateLocalLink}
             />
           )
         }}

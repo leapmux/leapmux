@@ -26,22 +26,27 @@ service WorkerPrivateService {
   // The worker emits a one-shot bootstrap reply at subscribe time: one
   // TabPayloadRegistered per row in worker_tab_payloads owned by the caller,
   // followed by live events.
+  // Each event on the stream is filtered by the caller's per-kind scope
+  // (file:read for FILE tabs and quake directories, agent:read for AGENT/IMAGE,
+  // artifact:read for ARTIFACT/ARTIFACTS, terminal:read for TERMINAL, etc.).
   rpc WatchWorkerPrivateEvents(WatchWorkerPrivateEventsRequest) returns (stream WorkerPrivateEvent) {
-    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
 
   // RegisterTabPayload persists (tab_id, payload) on the worker (user is
   // implied by the authenticated principal). The payload is plaintext on the
   // wire -- this RPC must travel via E2EE. Emits TabPayloadRegistered.
+  // Handlers enforce per-kind read/write scopes (file:read for FILE, agent:read
+  // for IMAGE, artifact:read for ARTIFACTS, artifact:write for ARTIFACT).
   rpc RegisterTabPayload(RegisterTabPayloadRequest) returns (RegisterTabPayloadResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
 
   // GetTabPayload returns the worker-stored payload for a tab. Used by
   // late-joining clients that received a TabRecord via the CRDT before the
-  // corresponding TabPayloadRegistered event.
+  // corresponding TabPayloadRegistered event. Enforces the tab kind's read scope.
   rpc GetTabPayload(GetTabPayloadRequest) returns (GetTabPayloadResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
 
   // SetQuakePanel asks every one of the caller's frontends to show or hide the
@@ -187,8 +192,14 @@ message TabPayload {
     FileTabPayload  file  = 2;
     ImageTabPayload image = 3;
     ArtifactAddress artifact = 4;
+    ArtifactLibraryTabPayload artifact_library = 5;
   }
 }
+
+// ArtifactLibraryTabPayload marks a workspace Artifacts Library manager tab.
+// It reuses TabPayload.working_dir for optional workspace context without
+// participating in git worktree ref-counting.
+message ArtifactLibraryTabPayload {}
 
 message FileTabPayload {
   // Absolute. The worker refuses a relative path rather than normalizing it:

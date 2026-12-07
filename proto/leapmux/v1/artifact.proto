@@ -6,22 +6,34 @@ import "leapmux/v1/access.proto";
 service WorkerArtifactService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
   rpc PublishArtifact(PublishArtifactRequest) returns (ArtifactRevisionView) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
   rpc DiscoverArtifacts(DiscoverArtifactsRequest) returns (DiscoverArtifactsResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
   rpc StageArtifactDiscovery(StageArtifactDiscoveryRequest) returns (ArtifactDiscoveryProgress) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
   rpc GetArtifact(GetArtifactRequest) returns (GetArtifactResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
   }
   rpc ListArtifactRevisions(ListArtifactRevisionsRequest) returns (ListArtifactRevisionsResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
   }
   rpc LinkArtifactRevision(LinkArtifactRevisionRequest) returns (ArtifactRevisionView) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
+  }
+  rpc ListMessageArtifacts(ListMessageArtifactsRequest) returns (ListMessageArtifactsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
+  }
+  rpc ListArtifacts(ListArtifactsRequest) returns (ListArtifactsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
+  }
+  rpc HideArtifact(HideArtifactRequest) returns (HideArtifactResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
+  }
+  rpc UnhideArtifact(UnhideArtifactRequest) returns (UnhideArtifactResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
 }
 
@@ -37,11 +49,14 @@ enum ArtifactKind {
   ARTIFACT_KIND_BINARY = 8;
   ARTIFACT_KIND_CSV = 9;
   ARTIFACT_KIND_TSV = 10;
+  ARTIFACT_KIND_MARKDOWN = 11;
+  ARTIFACT_KIND_SVG = 12;
+  ARTIFACT_KIND_PDF = 13;
 }
 
 message ArtifactRef { string artifact_id = 1; string revision_id = 2; }
 message ArtifactSource {
-  oneof reference { string message_id = 1; string tab_id = 2; }
+  oneof reference { string message_id = 1; string tab_id = 2; bool library = 3; }
 }
 message ArtifactAddress { ArtifactRef ref = 1; ArtifactSource source = 2; }
 // Metadata that stays fixed for a saved revision.
@@ -79,6 +94,13 @@ message PublishArtifactRequest {
   ArtifactAddress base = 6;
   string media_type = 7;
   string file_name = 8;
+  // Optional workspace file path. Direct owners may omit `source` to have the
+  // Worker read the full file directly up to maxArtifactSourceBytes. Recorded
+  // on the family to associate later saves from the same file path.
+  string source_path = 9;
+  // Optional working directory for workspace-scoped library filtering when
+  // published outside an agent transcript (FileViewer or terminal tab).
+  string working_dir = 10;
 }
 message DiscoveredArtifact {
   string block_locator = 1;
@@ -166,3 +188,53 @@ message LinkArtifactRevisionRequest {
   ArtifactRef candidate = 2;
   string candidate_message_id = 3;
 }
+message ListMessageArtifactsRequest {
+  repeated string message_ids = 1;
+}
+message MessageArtifactEntry {
+  string message_id = 1;
+  string block_locator = 2;
+  ArtifactRevisionView view = 3;
+}
+message ListMessageArtifactsResponse {
+  repeated MessageArtifactEntry entries = 1;
+  bool truncated = 2;
+}
+message ArtifactSummary {
+  ArtifactRevisionView latest = 1;
+  uint64 revision_count = 2;
+  string author_agent_id = 3;
+  string author_terminal_id = 4;
+  string source_path = 5;
+  string working_dir = 6;
+  bool hidden = 7;
+}
+enum ArtifactListScope {
+  ARTIFACT_LIST_SCOPE_UNSPECIFIED = 0;
+  ARTIFACT_LIST_SCOPE_ALL = 1;
+  ARTIFACT_LIST_SCOPE_SCOPED = 2;
+}
+message ListArtifactsRequest {
+  repeated ArtifactKind kinds = 1;
+  string query = 2;
+  repeated string agent_ids = 3;
+  repeated string working_dirs = 4;
+  string source_path = 5;
+  bool include_hidden = 6;
+  string cursor = 7;
+  uint32 limit = 8;
+  ArtifactListScope scope = 9;
+  repeated string artifact_ids = 10;
+}
+message ListArtifactsResponse {
+  repeated ArtifactSummary artifacts = 1;
+  string next_cursor = 2;
+}
+message HideArtifactRequest {
+  string artifact_id = 1;
+}
+message HideArtifactResponse {}
+message UnhideArtifactRequest {
+  string artifact_id = 1;
+}
+message UnhideArtifactResponse {}

@@ -3,8 +3,12 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"math"
+	"strings"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -13,10 +17,13 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/leapmux/leapmux/util/validate"
 )
 
 func registerArtifactHandlers(d ownerOnlyRegistrar, svc *Service) {
@@ -26,6 +33,10 @@ func registerArtifactHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure, dispatchTracked, svc.discoverArtifacts)
 	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceStageArtifactDiscoveryProcedure, dispatchPlain, svc.stageArtifactDiscovery)
 	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure, dispatchTracked, svc.linkArtifactRevision)
+	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceListMessageArtifactsProcedure, dispatchPlain, svc.listMessageArtifacts)
+	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, dispatchPlain, svc.listArtifacts)
+	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure, dispatchTracked, svc.hideArtifact)
+	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure, dispatchTracked, svc.unhideArtifact)
 }
 
 func registerArtifactHandler[T any, PT decodedRequest[T], R proto.Message](
@@ -59,6 +70,10 @@ func sendArtifactError(sender channel.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errArtifactAccess):
 		sendPermissionDenied(sender, errArtifactAccess.Error())
+	case errors.Is(err, errArtifactNotFound):
+		sendNotFoundError(sender, errArtifactNotFound.Error())
+	case errors.Is(err, errArtifactPrecondition):
+		sendFailedPrecondition(sender, errArtifactPrecondition.Error())
 	case errors.As(err, &request):
 		_ = sender.SendError(int32(request.code), request.message)
 	case errors.As(err, &input):
@@ -72,12 +87,24 @@ func sendArtifactError(sender channel.ResponseWriter, err error) {
 	}
 }
 
+func artifactLibrarySource() *leapmuxv1.ArtifactSource {
+	return &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}}
+}
+
 func artifactMessageView(row db.GetArtifactRevisionMetadataRow, agentID, messageID string, seq int64) *leapmuxv1.ArtifactRevisionView {
 	return &leapmuxv1.ArtifactRevisionView{
 		Revision: revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
 			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID),
 		Source: artifactMessageSource(messageID),
 		Origin: &leapmuxv1.ArtifactOrigin{AgentId: agentID, MessageId: messageID, MessageSeq: seq},
+	}
+}
+
+func artifactLibraryView(row db.GetArtifactRevisionMetadataRow) *leapmuxv1.ArtifactRevisionView {
+	return &leapmuxv1.ArtifactRevisionView{
+		Revision: revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
+			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID),
+		Source: artifactLibrarySource(),
 	}
 }
 
@@ -91,6 +118,58 @@ func revisionMeta(row db.ArtifactRevision, kind leapmuxv1.ArtifactKind,
 		MediaType: mediaType, FileName: fileName, SourceSize: uint64(size),
 		DerivedFromRevisionId: derivedFrom,
 	}
+}
+
+func batchArtifactOrigins(
+	ctx context.Context,
+	q *db.Queries,
+	owner string,
+	revisionIDs []string,
+	source *leapmuxv1.ArtifactSource,
+) (map[string]*leapmuxv1.ArtifactOrigin, error) {
+	if len(revisionIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListArtifactRevisionOrigins(ctx, db.ListArtifactRevisionOriginsParams{
+		OwnerUserID: owner,
+		RevisionIds: revisionIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	preferredMessageID := source.GetMessageId()
+	origins := make(map[string]*leapmuxv1.ArtifactOrigin, len(revisionIDs))
+	preferredMatched := make(map[string]struct{}, len(revisionIDs))
+	for _, row := range rows {
+		origin := &leapmuxv1.ArtifactOrigin{AgentId: row.AgentID, MessageId: row.MessageID, MessageSeq: row.Seq}
+		if preferredMessageID != "" && row.MessageID == preferredMessageID {
+			if _, ok := preferredMatched[row.RevisionID]; !ok {
+				origins[row.RevisionID] = origin
+				preferredMatched[row.RevisionID] = struct{}{}
+			}
+			continue
+		}
+		if _, exists := origins[row.RevisionID]; !exists {
+			origins[row.RevisionID] = origin
+		}
+	}
+	return origins, nil
+}
+
+func isASCIIString(s string) bool {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func matchesArtifactQuery(row db.ListArtifactFamiliesRow, queryLower string) bool {
+	return strings.Contains(strings.ToLower(row.ArtifactRevision.Title), queryLower) ||
+		strings.Contains(strings.ToLower(row.ArtifactRevision.Summary), queryLower) ||
+		strings.Contains(strings.ToLower(row.FileName), queryLower) ||
+		strings.Contains(strings.ToLower(row.ArtifactFamily.SourcePath), queryLower)
 }
 
 func findArtifactOrigin(ctx context.Context, q *db.Queries, owner string, ref *leapmuxv1.ArtifactRef, source *leapmuxv1.ArtifactSource) (*leapmuxv1.ArtifactOrigin, error) {
@@ -129,19 +208,16 @@ func (svc *Service) getArtifact(ctx context.Context, caller channel.Caller, req 
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
 	address := req.GetAddress()
-	origin, err := svc.authorizeArtifactAddressFor(ctx, q, caller, address, launch)
-	if err != nil {
+	if err := svc.authorizeArtifactAddressFor(ctx, q, caller, address, launch); err != nil {
 		return nil, err
 	}
 	row, err := loadArtifactRevision(ctx, q, caller.UserID.String(), address.GetRef())
 	if err != nil {
 		return nil, err
 	}
-	if origin == nil {
-		origin, err = findArtifactOrigin(ctx, q, caller.UserID.String(), address.GetRef(), address.GetSource())
-		if err != nil {
-			return nil, err
-		}
+	origin, err := findArtifactOrigin(ctx, q, caller.UserID.String(), address.GetRef(), address.GetSource())
+	if err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -253,21 +329,19 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
 	address := req.GetAddress()
-	localOrigin, err := svc.authorizeArtifactAddressFor(ctx, q, caller, address, launch)
-	if err != nil {
+	ref, source := address.GetRef(), address.GetSource()
+	requireRevision := ref.GetRevisionId() != ""
+	if err := svc.authorizeArtifactAddressWithOptions(ctx, q, caller, address, launch, requireRevision, false); err != nil {
 		return nil, err
 	}
-	ref, source := address.GetRef(), address.GetSource()
-	if _, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), ref); err != nil {
-		return nil, err
+	if requireRevision {
+		if _, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), ref); err != nil {
+			return nil, err
+		}
 	}
 	limit := min(req.GetLimit(), 100)
 	if limit == 0 {
 		limit = 25
-	}
-	revisionID := ""
-	if localOrigin != nil {
-		revisionID = ref.GetRevisionId()
 	}
 	before := req.GetBeforeOrdinal()
 	if before > math.MaxInt64 {
@@ -275,8 +349,17 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	}
 	rows, err := q.ListAccessibleArtifactRevisions(ctx, db.ListAccessibleArtifactRevisionsParams{
 		OwnerUserID: caller.UserID.String(), ArtifactID: ref.GetArtifactId(), BeforeOrdinal: int64(before),
-		RevisionID: revisionID, PageSize: int64(limit) + 1,
+		RevisionID: "", PageSize: int64(limit) + 1,
 	})
+	if err != nil {
+		return nil, err
+	}
+	pageRows := rows[:min(len(rows), int(limit))]
+	revIDs := make([]string, len(pageRows))
+	for i, row := range pageRows {
+		revIDs[i] = row.ArtifactRevision.ID
+	}
+	origins, err := batchArtifactOrigins(ctx, q, caller.UserID.String(), revIDs, source)
 	if err != nil {
 		return nil, err
 	}
@@ -286,16 +369,10 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	// after accounting for the actual size of the response entries.
 	const cursorOverhead = 1 + 10
 	var used int64
-	for _, row := range rows[:min(len(rows), int(limit))] {
+	for _, row := range pageRows {
 		meta := revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
 			row.MediaType, row.FileName, row.UncompressedSize, row.DerivedFromRevisionID)
-		origin := localOrigin
-		if origin == nil {
-			origin, err = findArtifactOrigin(ctx, q, caller.UserID.String(), meta.GetRef(), source)
-			if err != nil {
-				return nil, err
-			}
-		}
+		origin := origins[row.ArtifactRevision.ID]
 		view := &leapmuxv1.ArtifactRevisionView{Revision: meta, Source: source, Origin: origin}
 		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(view)))
 		if used+size+cursorOverhead > budget {
@@ -314,4 +391,411 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 		return nil, err
 	}
 	return response, nil
+}
+
+type artifactListCursor struct {
+	CreatedAt  string `json:"t"`
+	ArtifactID string `json:"id"`
+}
+
+func encodeArtifactListCursor(createdAt time.Time, artifactID string) string {
+	raw, err := json.Marshal(artifactListCursor{
+		CreatedAt:  timefmt.Format(createdAt),
+		ArtifactID: artifactID,
+	})
+	if err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeArtifactListCursor(cursor string) (sqltime.SQLiteTime, string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return sqltime.SQLiteTime{}, "", artifactInvalid("invalid artifact list cursor")
+	}
+	var parsed artifactListCursor
+	if err := json.Unmarshal(raw, &parsed); err != nil || parsed.CreatedAt == "" || parsed.ArtifactID == "" {
+		return sqltime.SQLiteTime{}, "", artifactInvalid("invalid artifact list cursor")
+	}
+	ts, err := time.Parse(time.RFC3339Nano, parsed.CreatedAt)
+	if err != nil {
+		return sqltime.SQLiteTime{}, "", artifactInvalid("invalid artifact list cursor")
+	}
+	return sqltime.NewSQLiteTime(ts), parsed.ArtifactID, nil
+}
+
+func (svc *Service) canonicalizeArtifactPath(raw, errMsg string) (string, error) {
+	sanitized, err := validate.SanitizePath(raw, svc.HomeDir)
+	if err != nil {
+		return "", artifactInvalid(errMsg)
+	}
+	return pathutil.CanonicalizeAbsent(sanitized), nil
+}
+
+type artifactFilterRequest interface {
+	GetKinds() []leapmuxv1.ArtifactKind
+	GetQuery() string
+	GetAgentIds() []string
+	GetWorkingDirs() []string
+	GetSourcePath() string
+	GetIncludeHidden() bool
+	GetScope() leapmuxv1.ArtifactListScope
+	GetArtifactIds() []string
+}
+
+type parsedArtifactFilter struct {
+	sourcePath        string
+	kindsJSON         string
+	agentIDsJSON      string
+	workingDirsJSON   string
+	artifactIDsJSON   string
+	queryLower        string
+	sqlQueryLower     string
+	unicodeFilterInGo bool
+	includeHidden     int64
+	filterKinds       int64
+	enforceScope      int64
+	filterAgents      int64
+	filterWorkingDirs int64
+	filterArtifactIDs int64
+	excludeArchived   int64
+}
+
+func (svc *Service) parseArtifactFilter(req artifactFilterRequest, direct bool) (parsedArtifactFilter, error) {
+	var out parsedArtifactFilter
+	if raw := req.GetSourcePath(); raw != "" {
+		var err error
+		out.sourcePath, err = svc.canonicalizeArtifactPath(raw, "invalid artifact path filter")
+		if err != nil {
+			return out, err
+		}
+	}
+
+	kinds := make([]int32, 0, len(req.GetKinds()))
+	seenKind := make(map[leapmuxv1.ArtifactKind]struct{}, len(req.GetKinds()))
+	for _, k := range req.GetKinds() {
+		if k == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
+			return out, artifactInvalid("artifact kind filter must specify a valid kind")
+		}
+		if _, known := leapmuxv1.ArtifactKind_name[int32(k)]; !known {
+			return out, artifactInvalid("artifact kind filter specifies an unknown kind")
+		}
+		if _, dup := seenKind[k]; dup {
+			continue
+		}
+		seenKind[k] = struct{}{}
+		kinds = append(kinds, int32(k))
+	}
+	kindsBytes, err := json.Marshal(kinds)
+	if err != nil {
+		return out, err
+	}
+	out.kindsJSON = string(kindsBytes)
+
+	out.agentIDsJSON, out.filterAgents, err = marshalNonEmptyFilter(req.GetAgentIds(), 0, "")
+	if err != nil {
+		return out, err
+	}
+
+	workingDirs := make([]string, 0, len(req.GetWorkingDirs()))
+	seenDir := make(map[string]struct{}, len(req.GetWorkingDirs()))
+	for _, rawDir := range req.GetWorkingDirs() {
+		if rawDir == "" {
+			continue
+		}
+		dir, err := svc.canonicalizeArtifactPath(rawDir, "invalid artifact path filter")
+		if err != nil {
+			return out, err
+		}
+		if _, dup := seenDir[dir]; dup {
+			continue
+		}
+		seenDir[dir] = struct{}{}
+		workingDirs = append(workingDirs, dir)
+	}
+	workingDirsBytes, err := json.Marshal(workingDirs)
+	if err != nil {
+		return out, err
+	}
+	out.workingDirsJSON = string(workingDirsBytes)
+
+	out.artifactIDsJSON, out.filterArtifactIDs, err = marshalNonEmptyFilter(req.GetArtifactIds(), contracts.MaxArtifactBatch, "too many artifact IDs in list filter")
+	if err != nil {
+		return out, err
+	}
+
+	switch req.GetScope() {
+	case leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_UNSPECIFIED,
+		leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_ALL:
+		out.enforceScope = 0
+	case leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_SCOPED:
+		out.enforceScope = 1
+	default:
+		return out, artifactInvalid("artifact list scope specifies an unknown scope")
+	}
+
+	if req.GetIncludeHidden() {
+		out.includeHidden = 1
+	}
+	if len(kinds) > 0 {
+		out.filterKinds = 1
+	}
+	if len(workingDirs) > 0 {
+		out.filterWorkingDirs = 1
+	}
+	if !direct {
+		out.excludeArchived = 1
+	}
+
+	out.queryLower = strings.ToLower(strings.TrimSpace(req.GetQuery()))
+	out.sqlQueryLower = out.queryLower
+	out.unicodeFilterInGo = out.queryLower != "" && !isASCIIString(out.queryLower)
+	if out.unicodeFilterInGo {
+		// SQLite built-in LOWER() only folds ASCII; filter Unicode queries in Go
+		// across paginated SQL batches so non-ASCII case folding stays accurate.
+		out.sqlQueryLower = ""
+	}
+	return out, nil
+}
+
+func (f parsedArtifactFilter) listParams(owner string, hasCursor int64, cursorTime sqltime.SQLiteTime, cursorID string, pageSize int64) db.ListArtifactFamiliesParams {
+	return db.ListArtifactFamiliesParams{
+		OwnerUserID:       owner,
+		IncludeHidden:     f.includeHidden,
+		SourcePath:        f.sourcePath,
+		FilterKinds:       f.filterKinds,
+		KindsJson:         f.kindsJSON,
+		QueryLower:        f.sqlQueryLower,
+		EnforceScope:      f.enforceScope,
+		FilterAgents:      f.filterAgents,
+		FilterWorkingDirs: f.filterWorkingDirs,
+		FilterArtifactIds: f.filterArtifactIDs,
+		AgentIdsJson:      f.agentIDsJSON,
+		WorkingDirsJson:   f.workingDirsJSON,
+		ArtifactIdsJson:   f.artifactIDsJSON,
+		ExcludeArchived:   f.excludeArchived,
+		HasCursor:         hasCursor,
+		CursorCreatedAt:   cursorTime,
+		CursorArtifactID:  cursorID,
+		PageSize:          pageSize,
+	}
+}
+
+func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListArtifactsRequest, sender channel.ResponseWriter) (*leapmuxv1.ListArtifactsResponse, error) {
+	launch := svc.artifactLaunch(caller)
+	direct, err := svc.authorizeArtifactCallerIdentity(caller, launch)
+	if err != nil {
+		return nil, err
+	}
+	limit := min(req.GetLimit(), 100)
+	if limit == 0 {
+		limit = 50
+	}
+	var hasCursor int64
+	var cursorTime sqltime.SQLiteTime
+	var cursorID string
+	if raw := req.GetCursor(); raw != "" {
+		cursorTime, cursorID, err = decodeArtifactListCursor(raw)
+		if err != nil {
+			return nil, err
+		}
+		hasCursor = 1
+	}
+
+	filter, err := svc.parseArtifactFilter(req, direct)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := svc.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := svc.Queries.WithTx(tx)
+	if !direct {
+		if err := verifyLocalArtifactCallerNotArchived(ctx, q, launch); err != nil {
+			return nil, err
+		}
+	}
+	owner := caller.UserID.String()
+	var rows []db.ListArtifactFamiliesRow
+	needRows := int(limit) + 1
+	baseParams := filter.listParams(owner, hasCursor, cursorTime, cursorID, int64(needRows))
+	if !filter.unicodeFilterInGo {
+		rows, err = q.ListArtifactFamilies(ctx, baseParams)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		scanParams := baseParams
+		const scanBatch = int64(200)
+		scanParams.PageSize = scanBatch
+		for len(rows) < needRows {
+			batch, batchErr := q.ListArtifactFamilies(ctx, scanParams)
+			if batchErr != nil {
+				return nil, batchErr
+			}
+			for _, candidate := range batch {
+				if matchesArtifactQuery(candidate, filter.queryLower) {
+					rows = append(rows, candidate)
+					if len(rows) >= needRows {
+						break
+					}
+				}
+			}
+			if int64(len(batch)) < scanBatch {
+				break
+			}
+			last := batch[len(batch)-1]
+			scanParams.HasCursor = 1
+			scanParams.CursorCreatedAt = last.ArtifactFamily.LatestRevisionCreatedAt
+			scanParams.CursorArtifactID = last.ArtifactFamily.ID
+		}
+	}
+
+	response := &leapmuxv1.ListArtifactsResponse{}
+	budget := svc.payloadBudget(sender)
+	// Reserve room for next_cursor so trimming never overflows the frame budget.
+	const cursorReserve = 256
+	var used int64
+	var lastEmitted *db.ListArtifactFamiliesRow
+	pageRows := rows[:min(len(rows), int(limit))]
+	revIDs := make([]string, len(pageRows))
+	for i := range pageRows {
+		revIDs[i] = pageRows[i].ArtifactRevision.ID
+	}
+	origins, err := batchArtifactOrigins(ctx, q, owner, revIDs, artifactLibrarySource())
+	if err != nil {
+		return nil, err
+	}
+	for i := range pageRows {
+		row := pageRows[i]
+		meta := revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
+			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID)
+		origin := origins[row.ArtifactRevision.ID]
+		summary := &leapmuxv1.ArtifactSummary{
+			Latest: &leapmuxv1.ArtifactRevisionView{
+				Revision: meta,
+				Source:   artifactLibrarySource(),
+				Origin:   origin,
+			},
+			RevisionCount:    uint64(row.ArtifactFamily.RevisionCount),
+			AuthorAgentId:    row.ArtifactFamily.AuthorAgentID,
+			AuthorTerminalId: row.ArtifactFamily.AuthorTerminalID,
+			SourcePath:       row.ArtifactFamily.SourcePath,
+			WorkingDir:       row.ArtifactFamily.WorkingDir,
+			Hidden:           row.ArtifactFamily.HiddenFromLibraryAt.Valid,
+		}
+		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(summary)))
+		if used+size+cursorReserve > budget {
+			break
+		}
+		response.Artifacts = append(response.Artifacts, summary)
+		used += size
+		lastEmitted = &pageRows[i]
+	}
+	if len(response.Artifacts) < len(rows) {
+		if len(response.Artifacts) == 0 {
+			return nil, &artifactRequestError{code: codes.ResourceExhausted, message: "channel has insufficient space for artifact listing"}
+		}
+		response.NextCursor = encodeArtifactListCursor(lastEmitted.ArtifactFamily.LatestRevisionCreatedAt.Time, lastEmitted.ArtifactFamily.ID)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+func (svc *Service) setArtifactLibraryHidden(ctx context.Context, caller channel.Caller, artifactID string, hidden bool) error {
+	if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) {
+		return errArtifactAccess
+	}
+	launch := svc.artifactLaunch(caller)
+	direct, err := svc.authorizeArtifactCallerIdentity(caller, launch)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(artifactID) == "" {
+		return artifactInvalid("artifact ID is required")
+	}
+	tx, err := svc.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := svc.Queries.WithTx(tx)
+	if !direct {
+		if err := verifyLocalArtifactCallerNotArchived(ctx, q, launch); err != nil {
+			return err
+		}
+	}
+	owner := caller.UserID.String()
+	family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
+		OwnerUserID: owner, ID: artifactID,
+	})
+	if err != nil {
+		return artifactNotFoundOrErr(err)
+	}
+	if !direct {
+		if err := verifyArtifactFamilyNotArchived(ctx, q, family); err != nil {
+			return err
+		}
+	}
+	if hidden {
+		now := svc.Clock.Now()
+		if _, err := q.HideArtifactFamily(ctx, db.HideArtifactFamilyParams{
+			HiddenFromLibraryAt: sqltime.NewSQLiteNullTime(&now),
+			OwnerUserID:         owner,
+			ID:                  family.ID,
+		}); err != nil {
+			return err
+		}
+	} else {
+		if _, err := q.UnhideArtifactFamily(ctx, db.UnhideArtifactFamilyParams{
+			OwnerUserID: owner,
+			ID:          family.ID,
+		}); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, family.ID)
+	return nil
+}
+
+func (svc *Service) hideArtifact(ctx context.Context, caller channel.Caller, req *leapmuxv1.HideArtifactRequest, _ channel.ResponseWriter) (*leapmuxv1.HideArtifactResponse, error) {
+	if err := svc.setArtifactLibraryHidden(ctx, caller, req.GetArtifactId(), true); err != nil {
+		return nil, err
+	}
+	return &leapmuxv1.HideArtifactResponse{}, nil
+}
+
+func (svc *Service) unhideArtifact(ctx context.Context, caller channel.Caller, req *leapmuxv1.UnhideArtifactRequest, _ channel.ResponseWriter) (*leapmuxv1.UnhideArtifactResponse, error) {
+	if err := svc.setArtifactLibraryHidden(ctx, caller, req.GetArtifactId(), false); err != nil {
+		return nil, err
+	}
+	return &leapmuxv1.UnhideArtifactResponse{}, nil
+}
+
+func marshalNonEmptyFilter(raw []string, maxLen int, tooManyMsg string) (string, int64, error) {
+	items := deduplicateNonEmpty(raw)
+	if maxLen > 0 && len(items) > maxLen {
+		return "", 0, artifactInvalid(tooManyMsg)
+	}
+	if items == nil {
+		items = []string{}
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return "", 0, err
+	}
+	var active int64
+	if len(items) > 0 {
+		active = 1
+	}
+	return string(encoded), active, nil
 }

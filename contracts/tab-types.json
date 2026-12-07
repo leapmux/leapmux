@@ -24,6 +24,10 @@
     "TAB_TYPE_ARTIFACT": {
       "wireToken": "artifact",
       "parseAliases": []
+    },
+    "TAB_TYPE_ARTIFACTS": {
+      "wireToken": "artifacts",
+      "parseAliases": []
     }
   }
 }

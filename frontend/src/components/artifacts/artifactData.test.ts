@@ -7,10 +7,18 @@ import {
   ArtifactOriginSchema,
   ArtifactRepresentation,
   ArtifactRevisionSchema,
+  ArtifactRevisionViewSchema,
   GetArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
-import { readArtifactBody } from './artifactData'
+import {
+  artifactViewAddress,
+  clearArtifactBodyCache,
+  peekCachedArtifactBody,
+  readArtifactBody,
+  storeCachedArtifactBody,
+} from './artifactData'
 
 const source = Uint8Array.of(0x00, 0xFF, 0x09, 0x80)
 const revision = create(ArtifactRevisionSchema, {
@@ -45,6 +53,7 @@ function page(
 }
 
 afterEach(() => {
+  clearArtifactBodyCache()
   vi.restoreAllMocks()
 })
 
@@ -193,5 +202,73 @@ describe('readArtifactBody', () => {
     await expect(readArtifactBody('worker-1', address, ArtifactRepresentation.PREVIEW, new AbortController().signal))
       .rejects
       .toThrow('Artifact range changed during transfer')
+  })
+})
+
+describe('artifactViewAddress', () => {
+  it('returns undefined when a library source is explicitly false', () => {
+    const view = create(ArtifactRevisionViewSchema, {
+      revision,
+      source: {
+        reference: { case: 'library', value: false },
+      },
+    })
+    expect(artifactViewAddress(view)).toBeUndefined()
+  })
+
+  it('builds an address when a library source is true', () => {
+    const view = create(ArtifactRevisionViewSchema, {
+      revision,
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    expect(artifactViewAddress(view)).toMatchObject({
+      ref: { artifactId: 'artifact-1', revisionId: 'revision-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+  })
+})
+
+describe('peekCachedArtifactBody', () => {
+  const sampleBody = {
+    revision,
+    origin: undefined,
+    bytes: new Uint8Array(source),
+    representation: ArtifactRepresentation.SOURCE,
+  }
+
+  it('ignores addresses with library set to false or an empty workerId', () => {
+    const falseLibrary = create(ArtifactAddressSchema, {
+      ref: revision.ref,
+      source: {
+        reference: { case: 'library', value: false },
+      },
+    })
+    storeCachedArtifactBody('worker-1', falseLibrary, ArtifactRepresentation.SOURCE, sampleBody)
+    expect(peekCachedArtifactBody('worker-1', falseLibrary, ArtifactRepresentation.SOURCE)).toBeUndefined()
+
+    storeCachedArtifactBody('', address, ArtifactRepresentation.SOURCE, sampleBody)
+    expect(peekCachedArtifactBody('', address, ArtifactRepresentation.SOURCE)).toBeUndefined()
+  })
+
+  it('skips bodies larger than the single-entry cache limit', () => {
+    const oversized = {
+      ...sampleBody,
+      bytes: new Uint8Array(4 * 1024 * 1024 + 1),
+    }
+    storeCachedArtifactBody('worker-1', address, ArtifactRepresentation.SOURCE, oversized)
+    expect(peekCachedArtifactBody('worker-1', address, ArtifactRepresentation.SOURCE)).toBeUndefined()
+  })
+
+  it('clears cached bodies when the storage account changes', () => {
+    setStorageAccountForTests('acct-artifact-data-a')
+    storeCachedArtifactBody('worker-1', address, ArtifactRepresentation.SOURCE, sampleBody)
+    expect(peekCachedArtifactBody('worker-1', address, ArtifactRepresentation.SOURCE)).toBe(sampleBody)
+
+    setStorageAccountForTests('acct-artifact-data-b')
+    expect(peekCachedArtifactBody('worker-1', address, ArtifactRepresentation.SOURCE)).toBeUndefined()
   })
 })

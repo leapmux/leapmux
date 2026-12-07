@@ -1,8 +1,12 @@
 import type { Tab } from '~/stores/tab.types'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { render, screen } from '@solidjs/testing-library'
 import { createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { extractStyleCallBlock } from '~/test-support/styleSource'
 import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
 
 describe('createTabParentDraft', () => {
@@ -120,5 +124,15 @@ describe('createTabParentDraft', () => {
     })
 
     expect(screen.getByRole('button', { name: 'Parent tab, vim main.go' })).toBeInTheDocument()
+  })
+
+  it('styles the parent picker trigger as a neutral field trigger rather than a primary button', () => {
+    const pickerDir = dirname(fileURLToPath(import.meta.url))
+    const cssSource = readFileSync(join(pickerDir, 'TabParentPicker.css.ts'), 'utf8')
+    expect(cssSource).toContain('export const trigger = fullWidthFieldTrigger')
+
+    const sharedSource = readFileSync(join(pickerDir, '../../styles/shared.css.ts'), 'utf8')
+    const triggerStyle = extractStyleCallBlock(sharedSource, 'fullWidthFieldTrigger')
+    expect(triggerStyle).toContain('fieldTrigger')
   })
 })

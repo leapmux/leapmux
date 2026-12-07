@@ -69,7 +69,7 @@ func TestArtifactViewerPinRequiresActualKindAndCurrentProof(t *testing.T) {
 
 	require.NoError(t, svc.applyArtifactViewerProofs(t.Context(), svc.owner.Load(), proof, []string{"artifact-viewer"}))
 	_, err = svc.getArtifact(t.Context(), owner, req, nil)
-	require.ErrorIs(t, err, errArtifactAccess)
+	require.ErrorIs(t, err, errArtifactNotFound)
 	// The periodic cleaner owns bytes. Removing the viewer does not collect
 	// the revision, and the original message remains an authorized source.
 	remaining, err := svc.getArtifact(t.Context(), owner, &leapmuxv1.GetArtifactRequest{

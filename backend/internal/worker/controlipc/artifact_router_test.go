@@ -37,6 +37,7 @@ func TestArtifactRouterSendsTrustedLaunchOnlyToLocalDispatch(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, local.gotCaller.LocalControl)
 	assert.Equal(t, token.TabID, local.gotCaller.SourceTabID)
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, local.gotCaller.SourceTabType)
 	assert.Equal(t, token.ControlLaunchID, local.gotCaller.ControlLaunchID)
 	assert.Nil(t, local.gotCaller.ChannelLifetime)
 	assert.Equal(t, data, local.gotPayload)
@@ -46,8 +47,23 @@ func TestArtifactRouterSendsTrustedLaunchOnlyToLocalDispatch(t *testing.T) {
 	assert.EqualValues(t, codes.PermissionDenied, reply.GetError().GetCode())
 	assert.Empty(t, sibling.callTarget)
 
+	// Workspace terminal tab receives its ControlLaunchID and TAB_TYPE_TERMINAL.
 	token.TabType = leapmuxv1.TabType_TAB_TYPE_TERMINAL
+	token.TabID = "term-1"
+	token.ControlLaunchID = "term-launch-1"
 	_, err = router.CallInner(t.Context(), token, method, data, "local")
 	require.NoError(t, err)
+	assert.Equal(t, "term-1", local.gotCaller.SourceTabID)
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, local.gotCaller.SourceTabType)
+	assert.Equal(t, "term-launch-1", local.gotCaller.ControlLaunchID)
+
+	// Quake terminal (TAB_TYPE_UNSPECIFIED, empty TabID) receives empty ControlLaunchID.
+	token.TabType = leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED
+	token.TabID = ""
+	token.ControlLaunchID = "should-not-propagate"
+	_, err = router.CallInner(t.Context(), token, method, data, "local")
+	require.NoError(t, err)
+	assert.Empty(t, local.gotCaller.SourceTabID)
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, local.gotCaller.SourceTabType)
 	assert.Empty(t, local.gotCaller.ControlLaunchID)
 }

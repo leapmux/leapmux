@@ -97,7 +97,14 @@ export function renderRowContent(
     case 'divider':
       return <ResultDivider model={row.divider} />
     case 'artifactPublication':
-      return <ArtifactInline publication={row} context={context?.artifact} measure={context?.premeasureMode} />
+      return (
+        <ArtifactInline
+          publication={row}
+          context={context?.artifact}
+          measure={context?.premeasureMode}
+          readiness={context?.readiness}
+        />
+      )
     case 'assistant-text':
       if (row.segments !== undefined) {
         return (

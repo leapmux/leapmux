@@ -1,5 +1,6 @@
 import type { ArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ARTIFACT_KIND_DEFAULT_EXTENSION } from '~/generated/contracts/artifact-kinds'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 
 // Leave room in a 255-byte path component for the desktop save's temporary suffix.
@@ -27,6 +28,35 @@ export function artifactTableDownloadName(table: ArtifactReportTable, ordinal: b
   return versionedFilename(sanitizeFilename(table.title || table.id), ordinal, '.csv')
 }
 
+export function artifactHtmlExportName(revision: ArtifactRevision): string {
+  const fileName = sanitizeFilename(revision.fileName)
+  const dot = fileName.lastIndexOf('.')
+  const stem = fileName
+    ? (dot > 0
+        ? fileName.slice(0, dot)
+        : fileName)
+    : sanitizeFilename(revision.title)
+  return versionedFilename(stem, revision.ordinal, '.html')
+}
+
+export function canExportArtifactHtml(kind: ArtifactKind | undefined): boolean {
+  switch (kind) {
+    case ArtifactKind.REPORT:
+    case ArtifactKind.MARKDOWN:
+    case ArtifactKind.MERMAID:
+    case ArtifactKind.CAROUSEL:
+    case ArtifactKind.TABLE:
+    case ArtifactKind.CHART:
+    case ArtifactKind.CSV:
+    case ArtifactKind.TSV:
+    case ArtifactKind.IMAGE:
+    case ArtifactKind.SVG:
+      return true
+    default:
+      return false
+  }
+}
+
 function sanitizeFilename(name: string): string {
   return name.replace(/[\\/:"<>*?|\p{Cc}\p{Cf}]/gu, '_').replace(/^[. ]+|[. ]+$/gu, '')
 }
@@ -48,30 +78,15 @@ function versionedFilename(base: string, ordinal: bigint, extension: string, fal
 }
 
 function defaultArtifactExtension(revision: ArtifactRevision): string {
-  switch (revision.kind) {
-    case ArtifactKind.REPORT:
-    case ArtifactKind.CHART:
-      return '.json'
-    case ArtifactKind.HTML:
-      return '.html'
-    case ArtifactKind.CSV:
-      return '.csv'
-    case ArtifactKind.TSV:
-      return '.tsv'
-    case ArtifactKind.IMAGE:
-      return ({
-        'image/png': '.png',
-        'image/jpeg': '.jpg',
-        'image/gif': '.gif',
-        'image/webp': '.webp',
-      })[revision.mediaType] ?? '.bin'
-    case ArtifactKind.MERMAID:
-    case ArtifactKind.CAROUSEL:
-    case ArtifactKind.TABLE:
-      return '.md'
-    default:
-      return '.bin'
+  if (revision.kind === ArtifactKind.IMAGE) {
+    return ({
+      'image/png': '.png',
+      'image/jpeg': '.jpg',
+      'image/gif': '.gif',
+      'image/webp': '.webp',
+    })[revision.mediaType] ?? ARTIFACT_KIND_DEFAULT_EXTENSION[ArtifactKind.IMAGE]
   }
+  return ARTIFACT_KIND_DEFAULT_EXTENSION[revision.kind] || '.bin'
 }
 
 function escapeGfmCell(text: string): string {

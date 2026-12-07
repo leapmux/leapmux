@@ -4,7 +4,14 @@ import { ArtifactKind, ArtifactRevisionSchema } from '~/generated/proto/leapmux/
 import { ArtifactReportCellSchema, ArtifactReportColumnSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { renderPlainOrSource } from '~/lib/markdownProcessor'
 import { collectRenderedMarkdownHtml } from '~/lib/markdownSegments'
-import { artifactDownloadName, artifactTableDownloadName, copyGfmTable, exportArtifactTableCsv } from './artifactExport'
+import {
+  artifactDownloadName,
+  artifactHtmlExportName,
+  artifactTableDownloadName,
+  canExportArtifactHtml,
+  copyGfmTable,
+  exportArtifactTableCsv,
+} from './artifactExport'
 
 describe('copyGfmTable', () => {
   it('keeps addresses as literal cell text without creating GFM links', () => {
@@ -109,6 +116,59 @@ describe('artifactDownloadName', () => {
   it('preserves a usable explicit extension for an opaque binary', () => {
     const revision = create(ArtifactRevisionSchema, { kind: ArtifactKind.BINARY, fileName: 'recording.flac', ordinal: 4n })
     expect(artifactDownloadName(revision)).toBe('recording-v4.flac')
+  })
+
+  it('uses .md for a markdown document revision with or without a filename', () => {
+    const fromFile = create(ArtifactRevisionSchema, { kind: ArtifactKind.MARKDOWN, fileName: 'docs/plan.md', ordinal: 2n })
+    expect(artifactDownloadName(fromFile)).toBe('docs_plan-v2.md')
+
+    const fromTitle = create(ArtifactRevisionSchema, { kind: ArtifactKind.MARKDOWN, title: 'Implementation plan', ordinal: 1n })
+    expect(artifactDownloadName(fromTitle)).toBe('Implementation plan-v1.md')
+  })
+
+  it('uses .svg and .pdf fallback extensions for SVG and PDF revisions', () => {
+    const svg = create(ArtifactRevisionSchema, { kind: ArtifactKind.SVG, title: 'Architecture', ordinal: 2n })
+    expect(artifactDownloadName(svg)).toBe('Architecture-v2.svg')
+
+    const pdf = create(ArtifactRevisionSchema, { kind: ArtifactKind.PDF, title: 'Spec', ordinal: 1n })
+    expect(artifactDownloadName(pdf)).toBe('Spec-v1.pdf')
+  })
+
+  it('derives versioned .html filenames and checks exportable kinds', () => {
+    const rev = create(ArtifactRevisionSchema, {
+      kind: ArtifactKind.MARKDOWN,
+      fileName: 'docs/plan.md',
+      title: 'Plan',
+      ordinal: 3n,
+    })
+    expect(artifactHtmlExportName(rev)).toBe('docs_plan-v3.html')
+
+    const fromTitle = create(ArtifactRevisionSchema, { kind: ArtifactKind.REPORT, title: 'CI Queue', ordinal: 2n })
+    expect(artifactHtmlExportName(fromTitle)).toBe('CI Queue-v2.html')
+
+    for (const kind of [
+      ArtifactKind.REPORT,
+      ArtifactKind.MARKDOWN,
+      ArtifactKind.MERMAID,
+      ArtifactKind.CAROUSEL,
+      ArtifactKind.TABLE,
+      ArtifactKind.CHART,
+      ArtifactKind.CSV,
+      ArtifactKind.TSV,
+      ArtifactKind.IMAGE,
+      ArtifactKind.SVG,
+    ]) {
+      expect(canExportArtifactHtml(kind)).toBe(true)
+    }
+    for (const kind of [
+      ArtifactKind.BINARY,
+      ArtifactKind.PDF,
+      ArtifactKind.HTML,
+      ArtifactKind.UNSPECIFIED,
+      undefined,
+    ]) {
+      expect(canExportArtifactHtml(kind)).toBe(false)
+    }
   })
 
   it('fits multibyte names and the native temporary suffix in one path component', () => {

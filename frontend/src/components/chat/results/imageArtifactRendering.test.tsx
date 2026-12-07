@@ -22,7 +22,7 @@ afterEach(() => {
 })
 
 describe('ArtifactImageResultView', () => {
-  it('keeps the legacy preview and open action for an image larger than the artifact limit', () => {
+  it('falls back to legacy ImageResultView handling for an image larger than the artifact limit', () => {
     const image = new Uint8Array(MAX_ARTIFACT_SOURCE_BYTES + 16)
     image.set(jpegBytes(2, 1))
     const data = uint8ArrayToBase64(image)
@@ -45,8 +45,8 @@ describe('ArtifactImageResultView', () => {
         }}
       />
     ))
-    expect(screen.getByRole('img')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Open image' })).toBeVisible()
+    expect(screen.getByText('[image: image/jpeg — too large to render inline]')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Open in tab' })).toBeNull()
   })
 
   it('suppresses the legacy image action after the exact saved occurrence is available', () => {

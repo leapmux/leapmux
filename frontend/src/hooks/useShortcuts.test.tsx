@@ -83,6 +83,8 @@ function makeTab(type: Tab['type'], fields: Omit<BaseTab, 'workspaceId'> & { wor
       return { ...base, type: TabType.IMAGE }
     case TabType.ARTIFACT:
       return { ...base, type: TabType.ARTIFACT }
+    case TabType.ARTIFACTS:
+      return { ...base, type: TabType.ARTIFACTS }
   }
 }
 

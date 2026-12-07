@@ -551,3 +551,63 @@ func TestSocketURL_DefaultMacOSLayoutFitsTheLimit(t *testing.T) {
 	url := controlipc.SocketURL(dir, strings.Repeat("w", 48), controlipc.SocketKindAgent, strings.Repeat("a", 48))
 	assert.LessOrEqual(t, len(strings.TrimPrefix(url, "unix:")), 103)
 }
+
+// Regression test for stream ID 1 FLOW_CONTROL_ERROR when a fresh CLI
+// connection sends a unary payload (such as a 112 KiB HTML artifact) larger
+// than the server's stream receive buffer before receiving the server's
+// SETTINGS frame. RFC 9113 fixes the initial stream window on a new connection
+// to 65,535 bytes, so a server whose MaxReceiveBufferPerStream is smaller
+// rejects stream 1's initial burst.
+func TestCallInner_LargePayloadOnFreshConnection(t *testing.T) {
+	owner := userid.MustNew("u-1")
+	local := &fakeLocalDispatcher{respPayload: []byte("ok")}
+	router := &controlipc.Router{
+		WorkerID:        "worker-A",
+		UserID:          owner,
+		LocalDispatcher: local,
+		Streams:         &fakeStreams{},
+	}
+	info := controlipc.TokenInfo{
+		UserID:          owner,
+		WorkerID:        "worker-A",
+		TabID:           "agent-1",
+		TabType:         leapmuxv1.TabType_TAB_TYPE_AGENT,
+		ControlLaunchID: "launch-1",
+	}
+	sockURL := locallistentest.UniqueListenURL(t, "leapmux-controlipc-large")
+	rawToken := controlipc.MintToken()
+	srv, err := controlipc.Listen(controlipc.Options{
+		SocketURL: sockURL,
+		Token:     rawToken,
+		TokenInfo: info,
+		Router:    router,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	for _, size := range []int{64 << 10, 112 << 10, 256 << 10, 1 << 20} {
+		// Use a fresh Connect unary client (without WithGRPC, matching
+		// control.NewLocalClient) so each call lands on stream ID 1 with a
+		// buffered request body before the client observes the server's SETTINGS.
+		endpoint, err := hubtransport.New(sockURL)
+		require.NoError(t, err)
+		t.Cleanup(endpoint.CloseIdleConnections)
+		httpClient := unaryTestClient(endpoint)
+		httpClient.Transport = &injectAuthHeader{token: rawToken, base: httpClient.Transport}
+		client := leapmuxv1connect.NewControlIPCServiceClient(
+			connect.NewClient(connecthttp.NewTransport(httpClient, endpoint.BaseURL(), connecthttp.WithReadMaxBytes(0))),
+		)
+		payload := make([]byte, size)
+		for i := range payload {
+			payload[i] = byte('a' + (i % 26))
+		}
+		resp, err := client.CallInner(testutil.DeadlineContext(t), &leapmuxv1.CallInnerRequest{
+			Method:         "worker." + leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+			Payload:        payload,
+			TargetWorkerId: "worker-A",
+		})
+		require.NoError(t, err, "payload of %d bytes must succeed on stream 1 of a fresh h2c connection", size)
+		assert.Equal(t, []byte("ok"), resp.GetPayload())
+		assert.Equal(t, payload, local.gotPayload)
+	}
+}

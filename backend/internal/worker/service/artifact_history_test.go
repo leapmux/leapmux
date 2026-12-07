@@ -25,7 +25,7 @@ func TestArtifactHistoryUsesExclusiveCursorAndEncodedBudget(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
 	reader := artifactTestCaller(t, svc)
-	reader.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_READ)
+	reader.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
 	publish := func(index int, base *leapmuxv1.ArtifactAddress) *leapmuxv1.ArtifactRevisionView {
 		t.Helper()
 		var result leapmuxv1.ArtifactRevisionView
@@ -134,37 +134,52 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 		return &result
 	}
 	assert.Len(t, list(reader, testArtifactAddress(first)).GetRevisions(), 2)
+	// Worker-wide non-archived local-control callers see full family history
+	// with per-revision origins accurately resolved.
 	local := list(publisher, testArtifactAddress(first)).GetRevisions()
-	require.Len(t, local, 1)
-	assert.EqualValues(t, 1, local[0].GetRevision().GetOrdinal())
+	require.Len(t, local, 2)
+	assert.EqualValues(t, 2, local[0].GetRevision().GetOrdinal())
+	assert.EqualValues(t, 1, local[1].GetRevision().GetOrdinal())
+	assert.Equal(t, second.GetOrigin().GetMessageId(), local[0].GetOrigin().GetMessageId())
+	assert.Equal(t, first.GetOrigin().GetMessageId(), local[1].GetOrigin().GetMessageId())
+
 	localTab := list(publisher, pin).GetRevisions()
-	require.Len(t, localTab, 1)
-	assert.Equal(t, first.GetOrigin().GetMessageId(), localTab[0].GetOrigin().GetMessageId())
+	require.Len(t, localTab, 2)
 	source := readArtifactTestSource(t, dispatcher, publisher, pin)
 	assert.True(t, proto.Equal(pin, testArtifactAddress(source.GetView())))
-	assert.Equal(t, first.GetOrigin().GetMessageId(), source.GetView().GetOrigin().GetMessageId())
-	assert.Equal(t, publisher.SourceTabID, source.GetView().GetOrigin().GetAgentId())
 	forkAddress := &leapmuxv1.ArtifactAddress{Ref: first.GetRevision().GetRef(), Source: artifactMessageSource(forkFirst.ID)}
 	fromClone := list(reader, forkAddress).GetRevisions()
 	require.Len(t, fromClone, 2)
 	assert.Equal(t, "fork", fromClone[1].GetOrigin().GetAgentId())
 	assert.Equal(t, forkFirst.ID, fromClone[1].GetOrigin().GetMessageId())
 	assert.Equal(t, forkFirst.Seq, fromClone[1].GetOrigin().GetMessageSeq())
+	// Local-control caller also reads the non-archived sibling fork occurrence.
+	assert.Len(t, list(publisher, forkAddress).GetRevisions(), 2)
 
 	wrongFamily := &leapmuxv1.ArtifactAddress{Ref: other.GetRevision().GetRef(), Source: first.GetSource()}
-	otherVersion := &leapmuxv1.ArtifactAddress{Ref: second.GetRevision().GetRef(), Source: first.GetSource()}
 	otherPinnedVersion := &leapmuxv1.ArtifactAddress{Ref: second.GetRevision().GetRef(), Source: pin.GetSource()}
 	assert.Equal(t, []byte("update"), readArtifactTestSource(t, dispatcher, reader, otherPinnedVersion).GetChunk())
+	assert.Equal(t, []byte("update"), readArtifactTestSource(t, dispatcher, publisher, otherPinnedVersion).GetChunk())
+
 	foreign := reader
 	foreign.UserID = userid.MustNew("other-owner")
 	noRead := reader
 	noRead.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_FILE_READ)
+	agentOnlyRead := reader
+	agentOnlyRead.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_READ)
+	revokedLocal := publisher
+	revokedLocal.ControlLaunchID = "revoked-launch"
+
 	for _, tc := range []struct {
 		caller  channel.Caller
 		address *leapmuxv1.ArtifactAddress
+		code    codes.Code
 	}{
-		{reader, wrongFamily}, {publisher, forkAddress}, {publisher, otherVersion},
-		{publisher, otherPinnedVersion}, {foreign, testArtifactAddress(first)}, {noRead, testArtifactAddress(first)},
+		{reader, wrongFamily, codes.NotFound},
+		{foreign, testArtifactAddress(first), codes.PermissionDenied},
+		{noRead, testArtifactAddress(first), codes.PermissionDenied},
+		{agentOnlyRead, testArtifactAddress(first), codes.PermissionDenied},
+		{revokedLocal, testArtifactAddress(first), codes.PermissionDenied},
 	} {
 		for _, rpc := range []struct {
 			procedure string
@@ -177,13 +192,13 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 		} {
 			result := callArtifactRPC(t, dispatcher, tc.caller, rpc.procedure, rpc.req, nil)
 			require.Len(t, result.errors, 1)
-			assert.EqualValues(t, codes.PermissionDenied, result.errors[0].code, rpc.procedure)
+			assert.EqualValues(t, tc.code, result.errors[0].code, rpc.procedure)
 		}
 	}
 	noPin := callArtifactRPC(t, dispatcher, reader, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
 		artifactViewerTestRequest("wrong-family-tab", wrongFamily), nil)
 	require.Len(t, noPin.errors, 1)
-	assert.EqualValues(t, codes.PermissionDenied, noPin.errors[0].code)
+	assert.EqualValues(t, codes.NotFound, noPin.errors[0].code)
 
 	_, err = svc.DB.ExecContext(t.Context(), "DELETE FROM messages WHERE agent_id = ?", publisher.SourceTabID)
 	require.NoError(t, err)
@@ -196,4 +211,38 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 		assert.Nil(t, revision.GetOrigin())
 	}
 	assert.Equal(t, []byte("initial"), readArtifactTestSource(t, dispatcher, reader, pin).GetChunk())
+}
+
+func TestFindArtifactOriginPrefersOriginalOverSameTimestampClone(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
+	reader := artifactTestCaller(t, svc)
+
+	var first, second leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "orig-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
+			Title: "Report", Source: []byte("v1"),
+		}, &first)
+	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "orig-2", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
+			Title: "Report", Source: []byte("v2"), Base: testArtifactAddress(&first),
+		}, &second)
+
+	// Prefix "000-" sorts strictly before every base58 message ID ('1'..'z').
+	seedArtifactAgent(t, svc, "000-clone")
+	tx, err := svc.DB.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	require.NoError(t, cloneAgentTranscript(t.Context(), svc.Queries.WithTx(tx), publisher.SourceTabID, "000-clone"))
+	require.NoError(t, tx.Commit())
+
+	var resp leapmuxv1.ListArtifactRevisionsResponse
+	callArtifactRPC(t, dispatcher, reader, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure,
+		&leapmuxv1.ListArtifactRevisionsRequest{Address: testArtifactAddress(&first)}, &resp)
+	require.Len(t, resp.GetRevisions(), 2)
+	assert.Equal(t, second.GetOrigin().GetMessageId(), resp.GetRevisions()[0].GetOrigin().GetMessageId())
+	assert.Equal(t, publisher.SourceTabID, resp.GetRevisions()[0].GetOrigin().GetAgentId())
+	assert.Equal(t, first.GetOrigin().GetMessageId(), resp.GetRevisions()[1].GetOrigin().GetMessageId())
 }

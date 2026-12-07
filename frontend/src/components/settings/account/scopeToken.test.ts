@@ -7,6 +7,8 @@ describe('scopeToken derives RFC 6749 tokens from the contract', () => {
   it('renders the contract token for grantable scopes', () => {
     expect(scopeToken(Scope.WORKSPACE_READ)).toBe('workspace:read')
     expect(scopeToken(Scope.ACCOUNT_WRITE)).toBe('account:write')
+    expect(scopeToken(Scope.ARTIFACT_READ)).toBe('artifact:read')
+    expect(scopeToken(Scope.ARTIFACT_WRITE)).toBe('artifact:write')
     expect(scopeToken(Scope.ADMIN_USERS)).toBe('admin:users')
   })
 

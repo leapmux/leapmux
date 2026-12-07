@@ -3,9 +3,11 @@ import type { ArtifactReportCell, ArtifactReportRow, ArtifactReportTable } from 
 import ListChecks from 'lucide-solid/icons/list-checks'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
+import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
+import { base as iconButtonBase } from '~/components/common/IconButton.css'
 import { selectElement } from '~/components/common/selectionIntent'
-import { artifactScroll, artifactSelectedRow, artifactTableCell } from './artifacts.css'
+import { artifactScroll, artifactSelectedRow, artifactTableCell, artifactTableCellWithAction, artifactTableRowButton, artifactTableSortButton } from './artifacts.css'
 
 export type ArtifactCellValue = string | number | boolean | undefined
 export interface ArtifactSort {
@@ -37,6 +39,21 @@ export function compareArtifactCells(a: ArtifactCellValue, b: ArtifactCellValue)
   return Number(a === true) - Number(b === true)
 }
 
+export function sortReportTableRows(
+  rows: readonly ArtifactReportRow[],
+  sort: ArtifactSort | undefined,
+): readonly ArtifactReportRow[] {
+  if (!sort)
+    return rows
+  const direction = sort.direction === 'descending'
+    ? -1
+    : 1
+  return rows.toSorted((a, b) => direction * compareArtifactCells(
+    artifactCellValue(a.cells[sort.column]),
+    artifactCellValue(b.cells[sort.column]),
+  ))
+}
+
 export function ArtifactTable(props: {
   table: ArtifactReportTable
   rows?: readonly ArtifactReportRow[] | undefined
@@ -44,6 +61,7 @@ export function ArtifactTable(props: {
   onSelect?: ((id: string) => void) | undefined
   sort?: ArtifactSort | undefined
   onSort?: ((sorting: ArtifactSort) => void) | undefined
+  nonInteractive?: boolean | undefined
 }): JSX.Element {
   const [localSelected, setLocalSelected] = createSignal<string>()
   const selected = () => props.onSelect === undefined
@@ -53,19 +71,7 @@ export function ArtifactTable(props: {
   const sort = () => props.onSort === undefined
     ? localSort()
     : props.sort
-  const rows = createMemo(() => {
-    const input = props.rows ?? props.table.rows
-    const sorting = sort()
-    if (!sorting)
-      return input
-    const direction = sorting.direction === 'descending'
-      ? -1
-      : 1
-    return input.toSorted((a, b) => direction * compareArtifactCells(
-      artifactCellValue(a.cells[sorting.column]),
-      artifactCellValue(b.cells[sorting.column]),
-    ))
-  })
+  const rows = createMemo(() => sortReportTableRows(props.rows ?? props.table.rows, sort()))
   const sortBy = (column: number) => {
     const current = sort()
     const next: ArtifactSort = {
@@ -90,9 +96,18 @@ export function ArtifactTable(props: {
                     ? sort()?.direction
                     : undefined}
                 >
-                  <button type="button" onClick={() => sortBy(index())}>
-                    {column.label || `Column ${index() + 1}`}
-                  </button>
+                  <Show
+                    when={props.nonInteractive}
+                    fallback={(
+                      <button type="button" class={artifactTableSortButton} onClick={() => sortBy(index())}>
+                        {column.label || `Column ${index() + 1}`}
+                      </button>
+                    )}
+                  >
+                    <span class={artifactTableSortButton}>
+                      {column.label || `Column ${index() + 1}`}
+                    </span>
+                  </Show>
                 </th>
               )}
             </For>
@@ -123,28 +138,43 @@ export function ArtifactTable(props: {
                         <td class={artifactTableCell}>
                           <Show when={index() === 0} fallback={value}>
                             <Show
-                              when={props.onSelect}
-                              fallback={(
-                                <>
-                                  <span>{value}</span>
-                                  <IconButton
-                                    icon={ListChecks}
-                                    title={`Select ${label}`}
-                                    aria-pressed={selected() === row.id}
-                                    data-selection-skip
-                                    onClick={event => selectRow(event.currentTarget)}
-                                  />
-                                </>
-                              )}
+                              when={!props.nonInteractive}
+                              fallback={props.onSelect
+                                ? <span class={artifactTableRowButton}>{value || 'Select row'}</span>
+                                : (
+                                    <span class={artifactTableCellWithAction}>
+                                      <span>{value}</span>
+                                      <span class={iconButtonBase} aria-hidden="true">
+                                        <Icon icon={ListChecks} size="sm" />
+                                      </span>
+                                    </span>
+                                  )}
                             >
-                              <button
-                                type="button"
-                                aria-pressed={selected() === row.id}
-                                aria-description={`Select ${label} for Quote, Copy, or Paste into chat.`}
-                                onClick={event => selectRow(event.currentTarget)}
+                              <Show
+                                when={props.onSelect}
+                                fallback={(
+                                  <span class={artifactTableCellWithAction}>
+                                    <span>{value}</span>
+                                    <IconButton
+                                      icon={ListChecks}
+                                      title={`Select ${label}`}
+                                      aria-pressed={selected() === row.id}
+                                      data-selection-skip
+                                      onClick={event => selectRow(event.currentTarget)}
+                                    />
+                                  </span>
+                                )}
                               >
-                                {value || 'Select row'}
-                              </button>
+                                <button
+                                  type="button"
+                                  class={artifactTableRowButton}
+                                  aria-pressed={selected() === row.id}
+                                  aria-description={`Select ${label} for Quote, Copy, or Paste into chat.`}
+                                  onClick={event => selectRow(event.currentTarget)}
+                                >
+                                  {value || 'Select row'}
+                                </button>
+                              </Show>
                             </Show>
                           </Show>
                         </td>

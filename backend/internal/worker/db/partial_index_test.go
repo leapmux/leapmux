@@ -322,6 +322,18 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 				require.Empty(t, rows)
 			},
 		},
+		{
+			name:  "FindArtifactFamilyBySourcePath",
+			index: "idx_artifact_families_owner_source_path",
+			seek:  "SEARCH f USING INDEX idx_artifact_families_owner_source_path",
+			run: func(t *testing.T) {
+				_, err := q.FindArtifactFamilyBySourcePath(t.Context(), queries.FindArtifactFamilyBySourcePathParams{
+					OwnerUserID: "user-1",
+					SourcePath:  "/work/README.md",
+				})
+				require.ErrorIs(t, err, sql.ErrNoRows)
+			},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.run(t)
@@ -501,7 +513,7 @@ func TestEveryQueryRepeatsThePartialIndexPredicateItNeeds(t *testing.T) {
 		}
 	}
 	require.NoError(t, rows.Close())
-	require.Len(t, terms, 6, "the schema declares inequality-family partial indexes on six tables")
+	require.Len(t, terms, 7, "the schema declares inequality-family partial indexes on seven tables")
 
 	files, err := filepath.Glob(filepath.Join("queries", "*.sql"))
 	require.NoError(t, err)

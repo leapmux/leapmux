@@ -1,8 +1,11 @@
 import type { ArtifactSort } from './ArtifactTable'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
+import type { ZoomMode } from '~/components/common/panZoomMath'
 import { createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
-import { onStorageAccountChange } from '~/lib/browserStorage'
+import { lruGet, lruSet } from '~/lib/mapLru'
+import { createAccountScopedCache } from './accountScopedCache'
 
 type ArtifactViewKey = `id:${string}`
 
@@ -15,7 +18,7 @@ interface ViewState {
   sorts: Record<ArtifactViewKey, ArtifactSort | undefined>
   steps: Record<ArtifactViewKey, number | undefined>
   markdownBlocks: Record<ArtifactViewKey, string | undefined>
-  rasterZoom: number
+  rasterZoom: ZoomMode
   selected: { tableId: string, rowId: string } | undefined
 }
 
@@ -26,7 +29,7 @@ export function createArtifactViewState() {
     sorts: {},
     steps: {},
     markdownBlocks: {},
-    rasterZoom: 1,
+    rasterZoom: 'fit',
     selected: undefined,
   })
   return {
@@ -44,23 +47,63 @@ export function createArtifactViewState() {
 
 export type ArtifactPlayback = ReturnType<typeof createArtifactViewState>['playback']
 
+const MAX_VIEW_STATES = 256
+const MAX_INLINE_PREVIEW_HEIGHTS = 256
 const states = new Map<string, ReturnType<typeof createArtifactViewState>>()
-onStorageAccountChange(() => states.clear())
+const inlinePreviewHeights = new Map<string, number>()
+
+const viewStateAccount = createAccountScopedCache(() => {
+  states.clear()
+  inlinePreviewHeights.clear()
+})
+
+function viewStateKey(workerId: string, revisionId: string): string {
+  return JSON.stringify([workerId, revisionId])
+}
+
+function inlinePreviewHeightKey(workerId: string, revisionId: string, widthPx?: number): string {
+  const widthKey = widthPx !== undefined && widthPx > 0 && Number.isFinite(widthPx)
+    ? Math.round(widthPx)
+    : 0
+  return JSON.stringify([workerId, revisionId, widthKey])
+}
 
 export function artifactViewState(workerId: string, revisionId: string) {
-  const key = JSON.stringify([workerId, revisionId])
-  let view = states.get(key)
-  if (view === undefined) {
-    view = createArtifactViewState()
-    states.set(key, view)
-  }
+  viewStateAccount.sync()
+  const key = viewStateKey(workerId, revisionId)
+  const existing = lruGet(states, key)
+  if (existing !== undefined)
+    return existing
+  const view = createArtifactViewState()
+  lruSet(states, key, view, MAX_VIEW_STATES)
   return view
 }
 
-export function artifactMarkdownViewContext(view: ReturnType<typeof artifactViewState>, blockId: string): MarkdownRenderContext {
+/** Read a previously measured inline preview border-box height for the given container width without allocating view state. */
+export function peekInlinePreviewHeight(workerId: string, revisionId: string, widthPx?: number): number | undefined {
+  viewStateAccount.sync()
+  if (!workerId || !revisionId)
+    return undefined
+  return lruGet(inlinePreviewHeights, inlinePreviewHeightKey(workerId, revisionId, widthPx))
+}
+
+/** Persist a measured inline preview border-box height for the given container width across virtualizer unmount/remount cycles. */
+export function rememberInlinePreviewHeight(workerId: string, revisionId: string, height: number, widthPx?: number): void {
+  viewStateAccount.sync()
+  if (!workerId || !revisionId || !(height > 0) || !Number.isFinite(height))
+    return
+  lruSet(inlinePreviewHeights, inlinePreviewHeightKey(workerId, revisionId, widthPx), height, MAX_INLINE_PREVIEW_HEIGHTS)
+}
+
+export function artifactMarkdownViewContext(
+  view: ReturnType<typeof artifactViewState>,
+  blockId: string,
+  readiness?: RenderReadiness | undefined,
+): MarkdownRenderContext {
   return {
     blockKeyPrefix: `${blockId}:`,
     getBlockUiState: key => view.state.markdownBlocks[artifactViewKey(key)],
     setBlockUiState: (key, value) => view.setState('markdownBlocks', artifactViewKey(key), value),
+    readiness,
   }
 }

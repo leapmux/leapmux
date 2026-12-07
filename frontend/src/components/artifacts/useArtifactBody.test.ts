@@ -4,12 +4,15 @@ import { cleanup, renderHook } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
-import { ArtifactAddressSchema, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
+import { clearArtifactBodyCache, peekCachedArtifactBody, storeCachedArtifactBody } from './artifactData'
 import { useArtifactBody } from './useArtifactBody'
 
 afterEach(() => {
   cleanup()
+  clearArtifactBodyCache()
   vi.restoreAllMocks()
 })
 
@@ -66,5 +69,148 @@ describe('useArtifactBody', () => {
     setSource('tabId')
     expect(initialSignal?.aborted).toBe(true)
     expect(request.mock.calls.map(([, input]) => input?.address?.source?.reference?.case)).toEqual(['messageId', 'tabId'])
+  })
+
+  it('serves cached immutable bodies synchronously for the same authorization source and bypasses cache on retry or account change', async () => {
+    setStorageAccountForTests('acct-body-a')
+    const content = new TextEncoder().encode('# Hello\n')
+    const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: 'a-cache', revisionId: 'r-cache' },
+          title: 'Hello',
+          kind: ArtifactKind.MARKDOWN,
+          ordinal: 1n,
+          sourceSize: BigInt(content.length),
+        },
+        source: {
+          reference: { case: 'messageId', value: 'msg-1' },
+        },
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'a-cache', revisionId: 'r-cache' },
+      source: {
+        reference: { case: 'messageId', value: 'msg-1' },
+      },
+    })
+
+    const first = renderHook(() => useArtifactBody(() => address, () => 'worker-1', () => ArtifactRepresentation.SOURCE, undefined, { cache: true }))
+    expect(first.result.loading()).toBe(true)
+    await vi.waitFor(() => expect(first.result.body()).toBeDefined())
+    expect(first.result.loading()).toBe(false)
+    expect(request).toHaveBeenCalledOnce()
+    first.cleanup()
+
+    // Remounting with the same source reads synchronously from cache with zero RPCs.
+    const second = renderHook(() => useArtifactBody(() => address, () => 'worker-1', () => ArtifactRepresentation.SOURCE, undefined, { cache: true }))
+    expect(second.result.loading()).toBe(false)
+    expect(second.result.body()?.revision.title).toBe('Hello')
+    expect(request).toHaveBeenCalledOnce()
+
+    // Calling retry() bypasses the cache and re-fetches.
+    second.result.retry()
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(second.result.loading()).toBe(false))
+    second.cleanup()
+
+    // Account change clears the cache so the next mount fetches fresh.
+    setStorageAccountForTests('acct-body-b')
+    const third = renderHook(() => useArtifactBody(() => address, () => 'worker-1', () => ArtifactRepresentation.SOURCE, undefined, { cache: true }))
+    expect(third.result.loading()).toBe(true)
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+    third.cleanup()
+  })
+
+  it('scopes retry cache bypass to the retried read, untracks onBody cache hits, and rejects library=false cache keys', async () => {
+    setStorageAccountForTests('acct-body-retry')
+    clearArtifactBodyCache()
+    const bytes = new TextEncoder().encode('# Doc')
+    const makeAddr = (id: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId: id, revisionId: `${id}-r1` },
+      source: {
+        reference: { case: 'messageId', value: `m-${id}` },
+      },
+    })
+    const a1 = makeAddr('art-1')
+    const a2 = makeAddr('art-2')
+
+    const request = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_workerId, req) => {
+      const addr = req.address!
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: addr.ref,
+            title: addr.ref?.artifactId ?? '',
+            kind: ArtifactKind.MARKDOWN,
+            mediaType: 'text/markdown',
+            fileName: 'doc.md',
+            ordinal: 1n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: addr.source,
+        },
+        representation: ArtifactRepresentation.SOURCE,
+        totalSize: BigInt(bytes.length),
+        chunk: bytes,
+      })
+    })
+
+    // Pre-populate a2 in cache and verify invalid library=false is not cached.
+    const [currentAddr, setCurrentAddr] = createSignal(a1)
+    const [trackedSig, setTrackedSig] = createSignal(0)
+    const onBody = vi.fn(() => {
+      void trackedSig()
+    })
+    const invalidLibrary = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'bad', revisionId: 'bad-r1' },
+      source: {
+        reference: { case: 'library', value: false },
+      },
+    })
+    storeCachedArtifactBody('worker-1', invalidLibrary, ArtifactRepresentation.SOURCE, {
+      revision: create(GetArtifactResponseSchema).view?.revision ?? ({} as never),
+      origin: undefined,
+      bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    })
+    expect(peekCachedArtifactBody('worker-1', invalidLibrary, ArtifactRepresentation.SOURCE)).toBeUndefined()
+
+    const hook = renderHook(() => useArtifactBody(
+      currentAddr,
+      () => 'worker-1',
+      () => ArtifactRepresentation.SOURCE,
+      onBody,
+      { cache: true },
+    ))
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('art-1'))
+    expect(request).toHaveBeenCalledTimes(1)
+
+    // Load a2 so it is cached, then switch back to a1 and retry a1.
+    setCurrentAddr(a2)
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('art-2'))
+    expect(request).toHaveBeenCalledTimes(2)
+
+    setCurrentAddr(a1)
+    expect(hook.result.body()?.revision.title).toBe('art-1')
+    expect(request).toHaveBeenCalledTimes(2)
+
+    // Mutating a signal read inside onBody during cache hit must not re-trigger the effect.
+    const callsBeforeSig = onBody.mock.calls.length
+    setTrackedSig(1)
+    expect(onBody).toHaveBeenCalledTimes(callsBeforeSig)
+
+    // Retry a1 -> forces RPC; then switch to a2 -> must STILL hit cache (no 4th RPC).
+    hook.result.retry()
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+    await vi.waitFor(() => expect(hook.result.loading()).toBe(false))
+
+    setCurrentAddr(a2)
+    expect(hook.result.body()?.revision.title).toBe('art-2')
+    expect(request).toHaveBeenCalledTimes(3)
+    hook.cleanup()
   })
 })

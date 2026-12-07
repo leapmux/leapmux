@@ -1,17 +1,21 @@
 import type { JSX } from 'solid-js'
 import type { artifactViewState } from './artifactViewState'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { ArtifactReport, ArtifactReportBlock, ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import Download from 'lucide-solid/icons/download'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { ChartResultBody } from '~/components/chat/results/chartResult'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { artifactTableDownloadName, exportArtifactTableCsv } from './artifactExport'
 import { ArtifactGraph } from './ArtifactGraph'
-import { ALL_FILTER_VALUES_LABEL, fencedArtifactMarkdown, filterCellKey, filterOptions, fixedReportChart, projectTableChart, reportDataChart } from './artifactReportModel'
-import { artifactStack, artifactSummary, artifactTitle, artifactToolbar } from './artifacts.css'
-import { artifactCellValue, ArtifactTable } from './ArtifactTable'
+import { ALL_FILTER_VALUES_LABEL, fencedArtifactMarkdown, filterOptions, filterReportTableRows, fixedReportChart, projectTableChart, reportDataChart } from './artifactReportModel'
+import { artifactActionOutline, artifactFilterLabel, artifactStack, artifactSummary, artifactTitle, artifactToolbar } from './artifacts.css'
+import { ArtifactTable } from './ArtifactTable'
 import { artifactMarkdownViewContext, artifactViewKey } from './artifactViewState'
 
 type State = ReturnType<typeof artifactViewState>
@@ -22,26 +26,13 @@ export function ArtifactReportBody(props: {
   visible: boolean
   view: State
   dataOnly?: boolean
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
   const reducedMotion = usePrefersReducedMotion()
   const tables = createMemo(() => new Map(props.report.tables.map(table => [table.id, table])))
   const tableById = (id: string) => tables().get(id)
-  const visibleRows = (table: ArtifactReportTable): readonly ArtifactReportRow[] => {
-    const filters = props.report.filters
-      .filter(filter => filter.tableId === table.id)
-      .flatMap((filter) => {
-        const value = props.view.state.filters[artifactViewKey(filter.id)]
-        if (value === undefined)
-          return []
-        const index = table.columns.findIndex(column => column.id === filter.columnId)
-        return [
-          { value, index },
-        ]
-      })
-    return filters.length === 0
-      ? table.rows
-      : table.rows.filter(row => filters.every(filter => filter.value === filterCellKey(artifactCellValue(row.cells[filter.index]))))
-  }
+  const visibleRows = (table: ArtifactReportTable): readonly ArtifactReportRow[] =>
+    filterReportTableRows(props.report.filters, table, props.view.state.filters)
 
   const [status, setStatus] = createSignal('')
   const [exporting, setExporting] = createSignal(false)
@@ -96,9 +87,9 @@ export function ArtifactReportBody(props: {
   const renderBlock = (block: ArtifactReportBlock): JSX.Element => {
     switch (block.body.case) {
       case 'markdown':
-        return <MarkdownText text={block.body.value} context={artifactMarkdownViewContext(props.view, block.id)} />
+        return <MarkdownText text={block.body.value} context={artifactMarkdownViewContext(props.view, block.id, props.readiness)} />
       case 'mermaid':
-        return <MarkdownText text={fencedArtifactMarkdown('mermaid', block.body.value)} context={artifactMarkdownViewContext(props.view, block.id)} />
+        return <MarkdownText text={fencedArtifactMarkdown('mermaid', block.body.value)} context={artifactMarkdownViewContext(props.view, block.id, props.readiness)} />
       case 'metric':
         return (
           <p>
@@ -119,7 +110,7 @@ export function ArtifactReportBody(props: {
         const source = block.body.value.source
         const sectionTitle = props.report.blocks.length > 1
           ? block.title
-          : undefined
+          : props.report.title
         const chart = fixedReportChart(block)
         if (chart !== undefined)
           return <ChartResultBody source={chart} sectionTitle={sectionTitle} />
@@ -213,7 +204,10 @@ export function ArtifactReportBody(props: {
                 <section class={artifactStack} aria-label={table.title}>
                   <div class={artifactToolbar}>
                     <h3 class={artifactTitle}>{table.title}</h3>
-                    <button type="button" class="outline" disabled={exporting()} onClick={() => void downloadTable(table)}>Download CSV</button>
+                    <button type="button" class={artifactActionOutline} disabled={exporting()} onClick={() => void downloadTable(table)}>
+                      <Icon icon={Download} size="xs" aria-hidden="true" />
+                      <span>Download CSV</span>
+                    </button>
                   </div>
                   {tableView(table)}
                 </section>
@@ -293,15 +287,17 @@ function ArtifactFilter(props: {
       trigger={trigger => (
         <button
           type="button"
+          class={artifactActionOutline}
           {...trigger}
           ref={(element) => {
             trigger.ref(element)
             triggerElement = element
           }}
         >
-          {props.label}
+          <span class={artifactFilterLabel}>{props.label}</span>
           {' '}
-          {current()}
+          <span>{current()}</span>
+          <Icon icon={ChevronDown} size="xs" aria-hidden="true" />
         </button>
       )}
     >

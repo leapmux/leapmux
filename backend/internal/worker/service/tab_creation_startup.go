@@ -541,7 +541,7 @@ func (op *creationOperation) resourcePresent(ctx context.Context, q *db.Queries)
 			return false, nil
 		}
 		return err == nil && !row.ClosedAt.Valid, err
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: validatedOwner, TabID: op.key().tabID})
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil

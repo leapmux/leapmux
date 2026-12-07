@@ -246,7 +246,7 @@ CREATE TABLE workspace_sections (
     -- SectionType and Sidebar ordinals (proto/leapmux/v1/section.proto).
     -- DEFAULT 1 is SECTION_TYPE_WORKSPACES_CUSTOM and SIDEBAR_LEFT.
     -- TestEnumColumnChecksMatchTheirProtoRanges checks both ranges.
-    section_type INTEGER NOT NULL DEFAULT 1 CHECK (typeof(section_type) = 'integer') CHECK (section_type BETWEEN 1 AND 8),
+    section_type INTEGER NOT NULL DEFAULT 1 CHECK (typeof(section_type) = 'integer') CHECK (section_type BETWEEN 1 AND 9),
     sidebar      INTEGER NOT NULL DEFAULT 1 CHECK (typeof(sidebar) = 'integer') CHECK (sidebar BETWEEN 1 AND 2),
     created_at   DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     -- The parent key of workspace_section_items' composite foreign key.
@@ -392,7 +392,7 @@ CREATE TABLE workspace_tab_owned (
     user_id      TEXT NOT NULL,
     workspace_id TEXT NOT NULL,
     -- A TabType ordinal.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 5),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 6),
     tab_id       TEXT NOT NULL,
     worker_id    TEXT NOT NULL,
     tile_id      TEXT NOT NULL,

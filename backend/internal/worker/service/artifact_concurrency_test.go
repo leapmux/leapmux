@@ -56,11 +56,11 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 	prepare := func(id string) (preparedArtifactPublication, *providerTurnAdmission) {
 		t.Helper()
 		request := &leapmuxv1.PublishArtifactRequest{RequestId: id, Base: testArtifactAddress(&initial), Title: id, Source: []byte(id)}
-		digest, err := artifactPublicationDigest(request)
+		digest, err := artifactPublicationDigest(request, request.GetKind(), request.GetFileName(), "", "", request.GetSource())
 		require.NoError(t, err)
 		turn := svc.Output.captureArtifactTurn(publisher.SourceTabID)
 		require.NotNil(t, turn)
-		prepared, err := svc.prepareArtifactPublication(t.Context(), publisher, request, digest, turn)
+		prepared, err := svc.prepareAgentArtifactPublication(t.Context(), publisher, request, "", "", "agent:"+publisher.SourceTabID, digest, turn)
 		require.NoError(t, err)
 		return prepared, turn
 	}
@@ -78,7 +78,7 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 		t.Helper()
 		result := make(chan outcome, 1)
 		go func() {
-			receipt, committed, err := svc.commitArtifactPublication(admission, publisher, turn, prepared)
+			receipt, committed, err := svc.commitAgentArtifactPublication(admission, publisher, turn, prepared)
 			result <- outcome{receipt: receipt, committed: committed, err: err}
 		}()
 		return result
@@ -186,4 +186,78 @@ func TestArtifactLinkSeparatelyRefusesWrongKindAndStaleHead(t *testing.T) {
 	assert.EqualValues(t, 2, published.GetRevision().GetOrdinal())
 	refuse(caller, candidate, codes.Aborted)
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revision_links": 0, "artifact_revisions": 4})
+}
+
+func TestArtifactPublicationDoesNotBlockUnrelatedTabsAcrossCleanups(t *testing.T) {
+	t.Parallel()
+
+	// 1. Agent publication paused inside commitAgentArtifactPublication must not block
+	// unrelated agent cleanup transitions on svc.agentCleanups.
+	agentClock, releaseAgent := newArtifactCommitClock(t)
+	defer releaseAgent()
+	svc, dispatcher, publisher, _ := artifactPublicationFixture(t, withClock(agentClock))
+	var otherAgentClosed atomic.Bool
+	require.True(t, svc.agentCleanups.register("unrelated-agent", func() { otherAgentClosed.Store(true) }))
+
+	agentClock.hold.Store(true)
+	agentDone := make(chan struct{})
+	go func() {
+		defer close(agentDone)
+		var out leapmuxv1.ArtifactRevisionView
+		callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+			&leapmuxv1.PublishArtifactRequest{
+				RequestId: "hold-agent", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
+				Title: "Hold Agent", Source: []byte("payload"),
+			}, &out)
+		assert.EqualValues(t, 1, out.GetRevision().GetOrdinal())
+	}()
+	testutil.Receive(t, agentClock.entered, "agent publication paused inside commit transaction")
+
+	unrelatedAgentDone := make(chan struct{})
+	go func() {
+		defer close(unrelatedAgentDone)
+		svc.agentCleanups.closeTab("unrelated-agent")
+		require.True(t, svc.agentCleanups.register("unrelated-agent-2", func() {}))
+	}()
+	testutil.Receive(t, unrelatedAgentDone, "unrelated agent cleanup completes while another agent commits")
+	assert.True(t, otherAgentClosed.Load())
+
+	releaseAgent()
+	testutil.Receive(t, agentDone, "held agent publication finishes after release")
+
+	// 2. Terminal publication paused inside its commit TX must not block unrelated
+	// terminal cleanup transitions on svc.terminalCleanups.
+	termClock, releaseTerm := newArtifactCommitClock(t)
+	defer releaseTerm()
+	svc2, dispatcher2, _ := setupTestService(t, withClock(termClock))
+	seedArtifactTerminal(t, svc2, "term-a", t.TempDir())
+	termCaller := terminalArtifactCaller(t, svc2, "term-a", "launch-term-a")
+	var otherTermClosed atomic.Bool
+	require.True(t, svc2.terminalCleanups.register("unrelated-term", func() { otherTermClosed.Store(true) }))
+
+	termClock.hold.Store(true)
+	termDone := make(chan struct{})
+	go func() {
+		defer close(termDone)
+		var out leapmuxv1.ArtifactRevisionView
+		callArtifactRPC(t, dispatcher2, termCaller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+			&leapmuxv1.PublishArtifactRequest{
+				RequestId: "hold-term", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
+				Title: "Hold Terminal", Source: []byte("payload"),
+			}, &out)
+		assert.EqualValues(t, 1, out.GetRevision().GetOrdinal())
+	}()
+	testutil.Receive(t, termClock.entered, "terminal publication paused inside commit transaction")
+
+	unrelatedTermDone := make(chan struct{})
+	go func() {
+		defer close(unrelatedTermDone)
+		svc2.terminalCleanups.closeTab("unrelated-term")
+		require.True(t, svc2.terminalCleanups.register("unrelated-term-2", func() {}))
+	}()
+	testutil.Receive(t, unrelatedTermDone, "unrelated terminal cleanup completes while another terminal commits")
+	assert.True(t, otherTermClosed.Load())
+
+	releaseTerm()
+	testutil.Receive(t, termDone, "held terminal publication finishes after release")
 }

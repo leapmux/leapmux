@@ -1,6 +1,7 @@
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { SectionActions } from './sectionUtils'
 import type { ManagedSshHost } from '~/api/sshHosts'
+import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/components/artifacts/artifactCatalog'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
@@ -8,6 +9,7 @@ import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
@@ -96,6 +98,15 @@ export interface SidebarSharedOptionalProps {
   onDirectoryRevealHandled?: ((nonce: number) => void) | undefined
   /** Activate a local link clicked inside sidebar Markdown (Goals & To-dos). */
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
+  // Artifacts section
+  artifactWorkers?: readonly ArtifactCatalogWorkerTarget[] | undefined
+  openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
+  activeArtifactTarget?: { workerId: string, artifactId: string } | undefined
+  workspaceArchived?: boolean | undefined
+  onOpenArtifact?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
+  onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
+  onOpenArtifactsLibrary?: ((workerId: string, workingDir: string) => void) | undefined
+  onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => void | Promise<boolean>) | undefined
 }
 
 /**

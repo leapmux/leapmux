@@ -2,11 +2,14 @@ package artifact
 
 import (
 	"bytes"
+	"encoding/xml"
+	"errors"
 	"fmt"
 	"image"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"mime"
 	"path"
 	"strings"
@@ -92,6 +95,8 @@ func ValidateSource(kind leapmuxv1.ArtifactKind, data []byte, claimedType, suppl
 	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE:
 		doc.MediaType, err = inspectRaster(data)
 		doc.Inline = true
+	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF:
+		doc.MediaType, err = inspectPDF(data)
 	default:
 		if !utf8.Valid(data) {
 			return Document{}, invalid("text artifact source must be UTF-8")
@@ -178,9 +183,153 @@ func validateText(kind leapmuxv1.ArtifactKind, data []byte, doc *Document) error
 	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML:
 		doc.MediaType = "text/html"
 		return nil
+	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN:
+		text := string(data)
+		if strings.TrimSpace(text) == "" {
+			return invalid("artifact source must contain visible content")
+		}
+		doc.MediaType = "text/markdown"
+		doc.Title = markdownDocumentTitle(text)
+		return nil
+	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG:
+		if err := validateSVG(data); err != nil {
+			return err
+		}
+		doc.MediaType, doc.Inline = "image/svg+xml", true
+		return nil
 	default:
 		return invalid("unsupported artifact kind %s", kind)
 	}
+}
+
+// InferKindFromPath maps an unambiguous file extension to its ArtifactKind.
+func InferKindFromPath(filePath string) (leapmuxv1.ArtifactKind, bool) {
+	ext := strings.ToLower(path.Ext(strings.ReplaceAll(filePath, "\\", "/")))
+	kind, ok := contracts.ArtifactKindByExtension[ext]
+	return kind, ok
+}
+
+// KindToken returns the lowercase CLI/display token for an ArtifactKind.
+func KindToken(kind leapmuxv1.ArtifactKind) string {
+	return strings.ToLower(strings.TrimPrefix(kind.String(), "ARTIFACT_KIND_"))
+}
+
+func inspectPDF(data []byte) (string, error) {
+	header := data[:min(len(data), 1024)]
+	if !bytes.Contains(header, []byte("%PDF-")) {
+		return "", invalid("artifact PDF must contain a %%PDF- header within the first 1024 bytes")
+	}
+	return "application/pdf", nil
+}
+
+func validateSVG(data []byte) error {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return invalid("artifact SVG must contain a root <svg> element")
+	}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	depth := 0
+	sawRoot := false
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return invalid("invalid SVG XML: %v", err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if depth == 0 {
+				if sawRoot {
+					return invalid("artifact SVG must contain a single root <svg> element")
+				}
+				if t.Name.Local != "svg" {
+					return invalid("artifact SVG root element must be <svg>, got <%s>", t.Name.Local)
+				}
+				if t.Name.Space != "http://www.w3.org/2000/svg" {
+					return invalid(`artifact SVG root element must declare xmlns="http://www.w3.org/2000/svg"`)
+				}
+				sawRoot = true
+			}
+			depth++
+		case xml.EndElement:
+			depth--
+		case xml.CharData:
+			if depth == 0 && len(bytes.TrimSpace(t)) > 0 {
+				return invalid("artifact SVG must not contain text outside the root <svg> element")
+			}
+		}
+	}
+	if !sawRoot {
+		return invalid("artifact SVG must contain a root <svg> element")
+	}
+	return nil
+}
+
+func nextMarkdownLine(rest string) (line, remaining string, ok bool) {
+	if rest == "" {
+		return "", "", false
+	}
+	if idx := strings.IndexByte(rest, '\n'); idx >= 0 {
+		line = rest[:idx]
+		remaining = rest[idx+1:]
+	} else {
+		line = rest
+		remaining = ""
+	}
+	line = strings.TrimSuffix(line, "\r")
+	return line, remaining, true
+}
+
+func markdownDocumentTitle(source string) string {
+	rest := source
+	var line string
+	var ok bool
+	// Skip leading blank lines and optional YAML frontmatter without copying or
+	// splitting the entire up-to-10-MiB Markdown body.
+	for {
+		line, rest, ok = nextMarkdownLine(rest)
+		if !ok {
+			return ""
+		}
+		if strings.TrimSpace(line) != "" {
+			break
+		}
+	}
+	if strings.TrimSpace(line) == "---" {
+		for {
+			line, rest, ok = nextMarkdownLine(rest)
+			if !ok {
+				return ""
+			}
+			if strings.TrimSpace(line) == "---" {
+				break
+			}
+		}
+		for {
+			line, rest, ok = nextMarkdownLine(rest)
+			if !ok {
+				return ""
+			}
+			if strings.TrimSpace(line) != "" {
+				break
+			}
+		}
+	}
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "# ") {
+		return ""
+	}
+	title := strings.TrimSpace(strings.TrimPrefix(trimmed, "# "))
+	title = strings.TrimSpace(strings.TrimRight(title, "#"))
+	if title == "" {
+		return ""
+	}
+	runes := []rune(title)
+	if len(runes) > contracts.MaxArtifactTitleChars {
+		title = strings.TrimSpace(string(runes[:contracts.MaxArtifactTitleChars]))
+	}
+	return title
 }
 
 func normalizeMediaType(value string) (string, error) {

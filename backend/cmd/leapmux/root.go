@@ -67,6 +67,7 @@ func assignRootCommandGroups(root *cobra.Command) {
 	groups := map[string]string{
 		"tree":         "Daily Work",
 		"agent":        "Daily Work",
+		"artifact":     "Daily Work",
 		"terminal":     "Daily Work",
 		"tab":          "Daily Work",
 		"workspace":    "Daily Work",

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CaptchaProvider, SoloAccess } from '~/generated/proto/leapmux/v1/system_pb'
-import { captchaProviderNeedsSecureContext, getAltchaAlgorithm, getBackendBuildInfo, getCaptchaProvider, getCaptchaSiteKey, isAutoAuthenticated, isCaptchaEnabled, isCaptchaUnsolvableHere, isPasswordSetupGate, isSignupEnabled, isSoloMode, isSystemInfoLoaded, loadSystemInfo, passkeyBlocker, passkeysUsableHere, refreshSnapshot, soloPasswordSet, systemInfoLoadFailure } from './systemInfo'
+import { browserLinkOrigin, captchaProviderNeedsSecureContext, getAltchaAlgorithm, getBackendBuildInfo, getCaptchaProvider, getCaptchaSiteKey, isAutoAuthenticated, isCaptchaEnabled, isCaptchaUnsolvableHere, isPasswordSetupGate, isSignupEnabled, isSoloMode, isSystemInfoLoaded, loadSystemInfo, passkeyBlocker, passkeysUsableHere, refreshSnapshot, soloPasswordSet, systemInfoLoadFailure } from './systemInfo'
 
 const mockGetSystemInfo = vi.fn()
 // Remote-Hub mode is what makes the passkey ceremonies run in the system
@@ -40,6 +40,7 @@ function systemInfoResponse(overrides: Record<string, unknown> = {}) {
     signupEnabled: false,
     setupRequired: false,
     workerHubUrl: '',
+    httpUrl: '',
     emailEnabled: false,
     passkeyEnabled: false,
     captchaEnabled: false,
@@ -591,5 +592,41 @@ describe('the solo connection facts', () => {
       await loadSystemInfo(true)
       expect(isSoloMode(), SoloAccess[access]).toBe(true)
     }
+  })
+})
+
+describe('browserLinkOrigin', () => {
+  afterEach(() => {
+    desktopHubState.hub = null
+  })
+
+  it('uses window.location.origin in the web browser', () => {
+    desktopHubState.hub = null
+    expect(browserLinkOrigin()).toBe(window.location.origin)
+  })
+
+  it('uses the remote Hub origin in Desktop remote-Hub mode', () => {
+    desktopHubState.hub = { kind: 'remote', url: 'https://hub.example:8443/app' }
+    expect(browserLinkOrigin()).toBe('https://hub.example:8443')
+  })
+
+  it('uses the local Hub HTTP origin in Desktop Solo only when TCP listening is active', async () => {
+    desktopHubState.hub = { kind: 'solo' }
+
+    mockGetSystemInfo.mockResolvedValue(systemInfoResponse({ httpUrl: '' }))
+    await loadSystemInfo(true)
+    expect(browserLinkOrigin()).toBeUndefined()
+
+    mockGetSystemInfo.mockResolvedValue(systemInfoResponse({ httpUrl: 'http://127.0.0.1:4327' }))
+    await loadSystemInfo(true)
+    expect(browserLinkOrigin()).toBe('http://127.0.0.1:4327')
+
+    mockGetSystemInfo.mockResolvedValue(systemInfoResponse({ httpUrl: 'unix:///tmp/leapmux.sock' }))
+    await loadSystemInfo(true)
+    expect(browserLinkOrigin()).toBeUndefined()
+
+    mockGetSystemInfo.mockResolvedValue(systemInfoResponse({ httpUrl: 'not a url' }))
+    await loadSystemInfo(true)
+    expect(browserLinkOrigin()).toBeUndefined()
   })
 })

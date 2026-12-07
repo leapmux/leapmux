@@ -179,6 +179,11 @@ export async function inspectCheckoutSet(tabs: readonly Tab[], prepareCheckoutAc
   const byWorker = new Map<string, Tab[]>()
   const hints: string[] = []
   for (const tab of tabs) {
+    // Non-Git viewer tabs (ARTIFACT, ARTIFACTS, IMAGE) never own a git worktree
+    // or checkout reference; sending them to InspectTabsClose causes the Worker
+    // to mark them unmatched and block worktree removal on a parent tab.
+    if (tab.type === TabType.ARTIFACT || tab.type === TabType.ARTIFACTS || tab.type === TabType.IMAGE)
+      continue
     if (!tab.workerId) {
       hints.push(`The Worker for ${tabDisplayLabel(tab)} could not be reached.`)
       continue
@@ -291,7 +296,8 @@ export async function commitTabTopology(
       try {
         return await deps.closeTabWithAction(tab, action, true)
       }
-      catch {
+      catch (error) {
+        showWarnToast(`Closed ${tabDisplayLabel(tab)}, but cleanup could not finish.`, error)
         return undefined
       }
     })(),

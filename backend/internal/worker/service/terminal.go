@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/leapmux/leapmux/internal/terminput"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -967,7 +968,14 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 	// a close that lost the register-vs-cleanup race doesn't leak it.
 	// When no token was minted (RemoteIPC disabled or factory failed),
 	// nothing was registered, so the defer skips the mutex roundtrip.
-	remoteEnvs, ownsIPCToken, ipcErr := svc.spawnControlIPC(string(tabKindTerminal), terminalID, "open", svc.terminalCleanups.register, func() ([]string, func(), error) {
+	launchID := ""
+	if !spawnInfo.IsQuake {
+		launchID = id.Generate()
+		spawnInfo.ControlLaunchID = launchID
+	}
+	remoteEnvs, ownsIPCToken, ipcErr := svc.spawnControlIPC(string(tabKindTerminal), terminalID, "open", func(tabID string, fn func()) bool {
+		return svc.terminalCleanups.registerResource(tabID, controlIPCResource{cleanup: fn, launchID: launchID})
+	}, func() ([]string, func(), error) {
 		return svc.ControlIPC.TerminalSpawning(spawnInfo)
 	})
 	if ipcErr != nil {
@@ -1122,7 +1130,12 @@ func (svc *Service) runTerminalRestart(
 	// the fatal-identity path. The old PTY and its exit handler have finished.
 	// Leaving the old cleanup registered would leave its socket and bearer
 	// available after the process exited.
-	remoteEnvs, ownsIPCToken, ipcErr := svc.remintControlIPC(tabKindTerminal, terminalID, "restart", spawnInfo.UserID, "",
+	launchID := ""
+	if !spawnInfo.IsQuake {
+		launchID = id.Generate()
+		spawnInfo.ControlLaunchID = launchID
+	}
+	remoteEnvs, ownsIPCToken, ipcErr := svc.remintControlIPC(tabKindTerminal, terminalID, "restart", spawnInfo.UserID, launchID,
 		func() ([]string, func(), error) {
 			return svc.ControlIPC.TerminalSpawning(spawnInfo)
 		})

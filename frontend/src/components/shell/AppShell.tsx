@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js'
-import type { AppShellDialogStates, ChangeBranchState, DeleteBranchState, EmptyArchiveConfirmPayload, ForkAgentState, KeyPinConfirmState, NewTabTarget, NewWorkspacePayload, OpenChildFileState, SectionConfirmPayload, WorkspaceConfirmPayload } from './AppShellDialogs'
+import type { AppShellDialogStates, ChangeBranchState, DeleteBranchState, EmptyArchiveConfirmPayload, ForkAgentState, KeyPinConfirmState, NewTabTarget, NewWorkspacePayload, OpenChildArtifactState, OpenChildFileState, SectionConfirmPayload, WorkspaceConfirmPayload } from './AppShellDialogs'
+import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { SectionNamePayload } from './SectionNameDialog'
 import type { SectionActions } from './sectionUtils'
 import type { SidebarElementsOpts } from './SidebarElements'
@@ -13,17 +14,19 @@ import type { WorkspaceStartActions, WorkspaceStartAt } from '~/components/works
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { BranchRef } from '~/components/workspace/workspaceTabTree.model'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import type { FileOpenSource, Tab, TabItemOps } from '~/stores/tab.types'
+import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { isTauriApp, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
+import { createOpenArtifactTabsIndex, createWorkspaceArtifactWorkers } from '~/components/artifacts/artifactCatalog'
 import { artifactLinkAddress, clearArtifactContinuation, isArtifactLinkHash, parseArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
@@ -334,6 +337,8 @@ export const AppShell: Component = () => {
   const reparentDialog = createDialogState<Tab>()
   const childTabDialog = createDialogState<Tab>()
   const openChildFileDialog = createDialogState<OpenChildFileState>()
+  const openChildArtifactDialog = createDialogState<OpenChildArtifactState>()
+  const archivedPreviewDialog = createDialogState<ArchivedPreviewState>()
   const forkDialog = createDialogState<ForkAgentState>()
   const newWorkspaceDialog = createDialogState<NewWorkspacePayload>()
   const confirmDeleteWsDialog = createDialogState<WorkspaceConfirmPayload>()
@@ -969,6 +974,13 @@ export const AppShell: Component = () => {
     getScrollState: () => getScrollStateRef()?.(),
     getActiveWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
+    isWorkspaceArchived,
+    onArchivedPreview: (preview) => {
+      if (isMobileLayout())
+        closeMobileOverlay()
+      archivedPreviewDialog.open(preview)
+    },
+    onFocusExistingTab: () => archivedPreviewDialog.close(),
   })
 
   /**
@@ -1020,6 +1032,8 @@ export const AppShell: Component = () => {
     reparentTab: reparentDialog,
     newChildTab: childTabDialog,
     openChildFile: openChildFileDialog,
+    openChildArtifact: openChildArtifactDialog,
+    archivedPreview: archivedPreviewDialog,
     forkAgent: forkDialog,
   }
   // Bind the closing-agent check now that tabOps is available.
@@ -1510,17 +1524,19 @@ export const AppShell: Component = () => {
         : undefined
     }
     let authorizedSourceTabId: string | undefined
+    const existingViewerFor = (link: ArtifactLink, address: ReturnType<typeof artifactLinkAddress>) =>
+      tabOps.findArtifactViewer(address, link.workerId, link.workspaceId)
+      ?? (link.sourceId === authorizedSourceTabId
+        ? sourceTabFor(link)
+        : undefined)
     const placementFor = (link: ArtifactLink, address: ReturnType<typeof artifactLinkAddress>) => {
       if (!ownsDestination(link))
         return undefined
-      const existing = tabOps.findArtifactViewer(address, link.workerId, link.workspaceId)
-        ?? (link.sourceId === authorizedSourceTabId
-          ? sourceTabFor(link)
-          : undefined)
+      const existing = existingViewerFor(link, address)
       if (existing)
         return { existing }
       if (isWorkspaceArchived(link.workspaceId))
-        return undefined
+        return { archivedPreview: true as const }
       const tileId = layoutStore.focusedLeafIdFor(link.workspaceId) ?? layoutStore.firstLeafIdFor(link.workspaceId)
       return tileId
         ? { tileId }
@@ -1531,8 +1547,9 @@ export const AppShell: Component = () => {
       if (!untrack(() => ownsDestination(link)))
         return false
       // A tab-sourced link may reach an archived workspace before its private
-      // metadata hydrates. Check that exact live pin over the Worker channel.
-      const source = untrack(() => !placementFor(link, address) && isWorkspaceArchived(link.workspaceId)
+      // metadata hydrates. Check that exact live pin over the Worker channel
+      // so we focus the open tab instead of opening a duplicate preview modal.
+      const source = untrack(() => !existingViewerFor(link, address) && isWorkspaceArchived(link.workspaceId)
         ? sourceTabFor(link)
         : undefined)
       if (source) {
@@ -1552,12 +1569,18 @@ export const AppShell: Component = () => {
       const destination = placementFor(link, address)
       if (!destination)
         return false
-      if (destination.existing) {
+      if ('existing' in destination && destination.existing) {
         revealTab(destination.existing)
         return true
       }
       handleSelectWorkspace(link.workspaceId)
-      return tabOps.handleArtifactOpen(address, { workerId: link.workerId, workspaceId: link.workspaceId, tileId: destination.tileId })
+      return tabOps.handleArtifactOpen(address, {
+        workerId: link.workerId,
+        workspaceId: link.workspaceId,
+        ...('tileId' in destination
+          ? { tileId: destination.tileId }
+          : {}),
+      })
     }
 
     void (async () => {
@@ -1714,6 +1737,25 @@ export const AppShell: Component = () => {
     getWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
   })
 
+  const chooseArtifactParent = (
+    address: ArtifactAddress,
+    at: { workerId: string, workspaceId: string, tileId: string },
+    title?: string,
+    mode?: ArtifactViewMode,
+  ) => {
+    if (!at.workspaceId || !at.workerId || !at.tileId || !isWorkspaceMutatableById(at.workspaceId))
+      return
+    openChildArtifactDialog.open({
+      address,
+      title,
+      mode,
+      workspaceId: at.workspaceId,
+      workerId: at.workerId,
+      tileId: at.tileId,
+      focusedTabId: activeTab()?.id,
+    })
+  }
+
   const chooseFileParent = (path: string, at: { workerId: string, workingDir: string }, openSource?: FileOpenSource) => {
     const workspaceId = workspace.activeWorkspaceId()
     if (!workspaceId || !isWorkspaceMutatableById(workspaceId))
@@ -1739,6 +1781,7 @@ export const AppShell: Component = () => {
         void tabOps.handleFileOpen(path, undefined, at, target)
     },
     revealDirectory: ({ path, canonicalPath }) => {
+      archivedPreviewDialog.close()
       const filesSection = sectionStore.state.sections.find(s => s.sectionType === SectionType.FILES)
       if (!filesSection) {
         showWarnToast('Files section is not available')
@@ -1781,7 +1824,17 @@ export const AppShell: Component = () => {
     localLinkActivator.cancelPending()
     localLinkActivator.clearCanonicalRootCache()
     setDirectoryReveal(undefined)
+    archivedPreviewDialog.close()
   }))
+
+  createEffect(on(
+    () => workspace.activeWorkspaceId(),
+    (nextWsId) => {
+      if (archivedPreviewDialog.value()?.workspaceId !== nextWsId)
+        archivedPreviewDialog.close()
+    },
+    { defer: true },
+  ))
 
   // Cancel any in-flight stat or pending reveal on workspace or active-tab change;
   // watch scalar identities (never `activeWorkspace()` or `activeTab()`, whose object
@@ -1836,6 +1889,47 @@ export const AppShell: Component = () => {
     onOpenChild: tab => childTabDialog.open(tab),
     onFork: tab => forkDialog.open({ tab, focusedTabId: activeTab()?.id }),
   } satisfies TabItemOps
+
+  const activeWorkspaceTabs = () => {
+    const wsId = workspace.activeWorkspaceId()
+    return wsId
+      ? tabView.forWorkspace(wsId)
+      : []
+  }
+
+  const workerOnlineById = createMemo(() => {
+    const map = new Map<string, boolean>()
+    for (const w of workerSection.workers())
+      map.set(w.id, w.online)
+    return map
+  })
+  const isArtifactWorkerOnline = (workerId: string) => workerOnlineById().get(workerId) !== false
+
+  const activeWorkspaceArtifactWorkers = createWorkspaceArtifactWorkers({
+    tabs: activeWorkspaceTabs,
+    fallbackWorkerId: () => {
+      const current = getCurrentTabContext().workerId
+      if (current && isArtifactWorkerOnline(current))
+        return current
+      return workerSection.workers().find(w => w.online)?.id
+    },
+    fallbackWorkingDir: () => getCurrentTabContext().workingDir,
+    isWorkerOnline: isArtifactWorkerOnline,
+    workerNameFn: wId => workerSection.workerInfoFn(wId)?.name,
+  })
+
+  const activeWorkspaceOpenArtifacts = createOpenArtifactTabsIndex(
+    activeWorkspaceTabs,
+    () => {
+      const wsId = workspace.activeWorkspaceId()
+      const active = wsId
+        ? selection.activeTabForWorkspace(wsId)
+        : undefined
+      return active
+        ? tabKey(active)
+        : null
+    },
+  )
 
   const tileRenderer = createTileRenderer({
     agentComposerActionStates,
@@ -1893,9 +1987,14 @@ export const AppShell: Component = () => {
     onGoalAction: runGoalAction,
     onOpenChatImage: tabOps.handleChatImageOpen,
     onOpenArtifact: tabOps.handleArtifactOpen,
+    onOpenArtifactAsChild: chooseArtifactParent,
     originalViewerCloseFor: originalViewers.closeFor,
     onRevealArtifactOrigin: revealTab,
     onActivateLocalLink: handleActivateLocalLink,
+    artifacts: {
+      workers: activeWorkspaceArtifactWorkers,
+      openArtifacts: activeWorkspaceOpenArtifacts,
+    },
     branch: {
       actions: branchActions,
       startActions: workspaceStartActions,
@@ -1989,6 +2088,79 @@ export const AppShell: Component = () => {
     },
   })
 
+  const activeArtifactTarget = createMemo(() => {
+    const wsId = workspace.activeWorkspaceId()
+    const active = wsId
+      ? selection.activeTabForWorkspace(wsId)
+      : undefined
+    if (active?.type !== TabType.ARTIFACT)
+      return undefined
+    const artifactId = active.artifactAddress?.ref?.artifactId
+    if (!active.workerId || !artifactId)
+      return undefined
+    return { workerId: active.workerId, artifactId }
+  })
+
+  const resolveArtifactTargetTileId = (wsId: string): string =>
+    layoutStore.focusedTileId() ?? layoutStore.tileOrderFor(wsId)[0] ?? ''
+
+  const resolveSidebarArtifactTarget = (workerId: string, requireTile: boolean) => {
+    const wsId = workspace.activeWorkspaceId()
+    if (!wsId || !workerId)
+      return undefined
+    const tileId = resolveArtifactTargetTileId(wsId)
+    if (requireTile && !tileId)
+      return undefined
+    if (isMobileLayout())
+      closeMobileOverlay()
+    return { workspaceId: wsId, workerId, tileId }
+  }
+
+  const handleSidebarOpenArtifact = (workerId: string, address: ArtifactAddress, title?: string) => {
+    const target = resolveSidebarArtifactTarget(workerId, false)
+    if (!target)
+      return
+    void tabOps.handleArtifactOpen(address, {
+      workerId: target.workerId,
+      workspaceId: target.workspaceId,
+      ...(target.tileId
+        ? { tileId: target.tileId }
+        : {}),
+      ...(title
+        ? { title }
+        : {}),
+    })
+  }
+
+  const handleSidebarOpenArtifactAsChild = (workerId: string, address: ArtifactAddress, title?: string) => {
+    const target = resolveSidebarArtifactTarget(workerId, true)
+    if (!target)
+      return
+    chooseArtifactParent(address, target, title)
+  }
+
+  const handleSidebarOpenArtifactsLibrary = (workerId: string, workingDir: string) => {
+    const target = resolveSidebarArtifactTarget(workerId, true)
+    if (!target)
+      return
+    void tabOps.handleOpenArtifactsLibrary(target.workerId, {
+      workspaceId: target.workspaceId,
+      tileId: target.tileId,
+    }, workingDir)
+  }
+
+  const handleSidebarRevealArtifactOrigin = (
+    workerId: string,
+    agentId: string,
+    messageSeq: bigint,
+    messageId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    if (isMobileLayout())
+      closeMobileOverlay()
+    return tileRenderer.revealArtifactOrigin(workerId, agentId, messageSeq, messageId, signal)
+  }
+
   // Sidebar element factories
   // Use getters for reactive values so that LeftSidebar/RightSidebar props
   // remain reactive when accessed through the intermediate opts object.
@@ -2065,6 +2237,7 @@ export const AppShell: Component = () => {
     },
     tabItemOps: {
       onClose: tabOps.handleTabClose,
+      onCloseTabs: (tabs) => { void tabOps.closeTabTree(tabs) },
       ...tabHierarchyActions,
       get sidebarFocusRequest() { return sidebarFocusRequest() },
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),
@@ -2080,6 +2253,14 @@ export const AppShell: Component = () => {
     onDirectoryRevealHandled: handleDirectoryRevealHandled,
     onExpandSectionRef: registerExpandSection,
     onActivateLocalLink: handleActivateLocalLink,
+    get artifactWorkers() { return activeWorkspaceArtifactWorkers() },
+    get openArtifacts() { return activeWorkspaceOpenArtifacts() },
+    get activeArtifactTarget() { return activeArtifactTarget() },
+    get workspaceArchived() { return isActiveWorkspaceArchived() },
+    onOpenArtifact: handleSidebarOpenArtifact,
+    onOpenArtifactAsChild: handleSidebarOpenArtifactAsChild,
+    onOpenArtifactsLibrary: handleSidebarOpenArtifactsLibrary,
+    onRevealArtifactOrigin: handleSidebarRevealArtifactOrigin,
   })
 
   // Refresh when the active Git context changes, including when the tab finishes starting.
@@ -2355,6 +2536,9 @@ export const AppShell: Component = () => {
                   tabView={tabView}
                   onMoveTabParent={moveTabInSidebar}
                   agentActivityState={agentId => agentActivityStore.publishedStateIfKnown(agentId)}
+                  messageContext={tileRenderer.messageContext}
+                  onRevealArtifactOrigin={handleSidebarRevealArtifactOrigin}
+                  onActivateLocalLink={handleActivateLocalLink}
                 />
 
                 <workerSection.Dialogs />

@@ -428,10 +428,10 @@ export const AccountPasskeys: Component = () => {
                   <button type="button" onClick={() => void saveRename(passkey.id)} disabled={working()}>
                     Save
                   </button>
-                  <button type="button" onClick={cancelRename} disabled={working()}>Cancel</button>
+                  <button type="button" class="outline" onClick={cancelRename} disabled={working()}>Cancel</button>
                 </Show>
                 <Show when={renamingId() !== passkey.id}>
-                  <button type="button" onClick={() => startRename(passkey)} disabled={working()}>Rename</button>
+                  <button type="button" class="outline" onClick={() => startRename(passkey)} disabled={working()}>Rename</button>
                   {/*
                     An Oat danger OUTLINE: this control only OPENS the removal
                     dialog, whose primary carries the danger weight.
@@ -466,7 +466,7 @@ export const AccountPasskeys: Component = () => {
             </button>
           </Tooltip>
           <Show when={passkeyCount() > 0}>
-            <button type="button" onClick={openDeactivate} disabled={working() || loading()}>
+            <button type="button" class="outline" data-variant="danger" onClick={openDeactivate} disabled={working() || loading()}>
               Disable passkey sign-in
             </button>
           </Show>

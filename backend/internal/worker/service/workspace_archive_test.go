@@ -812,6 +812,8 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure:      "derives snapshots from saved history while leaving the archived transcript intact",
 		leapmuxv1connect.WorkerArtifactServiceStageArtifactDiscoveryProcedure: "buffers a discovery request in memory",
 		leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure:   "TestArtifactLinkRefusesArchivedCandidate checks the source occurrence in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure:           "TestArtifactLibraryHideAndUnhideRespectsArchiveBoundaries checks caller and author archive state in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure:         "TestArtifactLibraryHideAndUnhideRespectsArchiveBoundaries checks caller and author archive state in the write transaction",
 	}
 	gates := registerAllWithGuards(channel.NewDispatcher(), svc)
 	for method := range gates {
@@ -822,7 +824,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 			assert.Equal(t, guardOwnerOnly, gates[method], "%s must authorize the Worker owner independently of the workspace", method)
 			continue
 		}
-		if scope != leapmuxv1.Scope_SCOPE_AGENT_WRITE && scope != leapmuxv1.Scope_SCOPE_TERMINAL_WRITE {
+		if scope != leapmuxv1.Scope_SCOPE_AGENT_WRITE && scope != leapmuxv1.Scope_SCOPE_TERMINAL_WRITE && scope != leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE {
 			continue
 		}
 		if _, ok := listed[method]; ok {

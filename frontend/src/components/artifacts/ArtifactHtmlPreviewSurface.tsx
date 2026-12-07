@@ -2,7 +2,8 @@ import type { HtmlPreviewAnchorHandle, HtmlPreviewProps } from './ArtifactHtmlPr
 import type { PreviewDiagnostic } from '~/lib/artifactHtmlProtocol'
 import type { readPreviewTree } from '~/lib/artifactHtmlValidation'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
-import { isTauriApp } from '~/api/platformBridge'
+import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
+import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { createArtifactHtmlWorkerClient } from '~/lib/artifactHtmlWorkerClient'
 import { escapeCssSelector, scrollElementIntoViewWithClearance } from '~/lib/linkFragments'
@@ -10,7 +11,7 @@ import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { FAILED_HTML_PREVIEW_ANCHOR_HANDLE, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from './ArtifactHtmlPreview'
 import { previewRegion } from './artifactHtmlPreview.css'
 import { mountArtifactHtmlProjection } from './artifactHtmlProjection'
-import { artifactScroll, artifactStack, artifactToolbar } from './artifacts.css'
+import { artifactActionOutline, artifactActionPrimary, artifactScroll, artifactStack, artifactToolbar } from './artifacts.css'
 
 type Tree = NonNullable<ReturnType<typeof readPreviewTree>>
 
@@ -24,7 +25,8 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const [phase, setPhase] = createSignal<'initializing' | 'static' | 'starting' | 'running' | 'stopped'>('initializing')
   const [imageUnavailable, setImageUnavailable] = createSignal(false)
   const [restart, setRestart] = createSignal(0)
-  const supportsActivePreview = !isTauriApp()
+  const localLinks = useMarkdownLocalLinks()
+  const confirmLink = useUntrustedLinkConfirm()
   const identity = `artifact-preview-${++nextPreviewId}`
   let generation = 0
   let client: ReturnType<typeof createArtifactHtmlWorkerClient> | undefined
@@ -68,7 +70,16 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     const shadow = element.shadowRoot ?? element.attachShadow({ mode: 'open' })
     function showTree(value: Tree) {
       projection?.dispose()
-      projection = mountArtifactHtmlProjection(shadow, value, `${identity}-${generation}`, (id, event, input, checked) => client?.input(id, event, input, checked))
+      projection = mountArtifactHtmlProjection(
+        shadow,
+        value,
+        `${identity}-${generation}`,
+        (id, event, input, checked) => client?.input(id, event, input, checked),
+        {
+          confirmExternal: confirmLink,
+          localLinks: untrack(() => localLinks),
+        },
+      )
       setImageUnavailable(projection.imageUnavailable)
     }
     try {
@@ -134,16 +145,30 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     })
   })
 
+  createEffect(() => {
+    void tree()
+    void localLinks?.workerId
+    void localLinks?.baseDir
+    void localLinks?.workingDir
+    void localLinks?.homeDir
+    void localLinks?.flavor
+    projection?.syncLocalLinks(localLinks)
+  })
+
   const hasMotionOrScripts = createMemo(() => {
     const document = tree()
+    const isMotion = (property: string) => property === 'transition'
+      || property.startsWith('transition-')
+      || property === 'animation'
+      || property.startsWith('animation-')
     return document !== undefined && (document.scripts || document.keyframes.length > 0
-      || document.style.some(rule => rule.declarations.some(declaration => declaration.property.startsWith('transition-')))
-      || document.nodes.some(node => node.declarations.some(declaration => declaration.property.startsWith('transition-'))))
+      || document.style.some(rule => rule.declarations.some(declaration => isMotion(declaration.property)))
+      || document.nodes.some(node => node.declarations.some(declaration => isMotion(declaration.property))))
   })
 
   const run = () => {
     const document = tree()
-    if (!supportsActivePreview || phase() !== 'static' || !client || !projection || !document || diagnostic())
+    if (phase() !== 'static' || !client || !projection || !document || diagnostic())
       return
     if (document.scripts) {
       setPhase('starting')
@@ -156,7 +181,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     }
   }
   const canControl = () => phase() === 'starting' || phase() === 'running' || phase() === 'stopped'
-    || (supportsActivePreview && phase() === 'static' && !diagnostic() && hasMotionOrScripts())
+    || (phase() === 'static' && !diagnostic() && hasMotionOrScripts())
   const actionLabel = () => {
     switch (phase()) {
       case 'starting':
@@ -177,13 +202,23 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
 
   return (
     <div class={artifactStack}>
-      <div class={artifactToolbar}>
-        <Show when={canControl()}>
-          <button type="button" onClick={changePreview}>{actionLabel()}</button>
-        </Show>
-        <Show when={phase() === 'starting'}><span role="status">Starting isolated preview…</span></Show>
-        <Show when={phase() === 'running'}><span role="status">Preview running.</span></Show>
-      </div>
+      <Show when={canControl() || phase() === 'starting' || phase() === 'running'}>
+        <div class={artifactToolbar}>
+          <Show when={canControl()}>
+            <button
+              type="button"
+              class={phase() === 'static'
+                ? artifactActionPrimary
+                : artifactActionOutline}
+              onClick={changePreview}
+            >
+              {actionLabel()}
+            </button>
+          </Show>
+          <Show when={phase() === 'starting'}><span role="status">Starting isolated preview…</span></Show>
+          <Show when={phase() === 'running'}><span role="status">Preview running.</span></Show>
+        </div>
+      </Show>
       <Show when={diagnostic()}>
         {problem => (
           <p role="status">
@@ -194,9 +229,6 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
         )}
       </Show>
       <Show when={imageUnavailable()}><p role="status">An embedded image exceeds the preview limits or could not be verified.</p></Show>
-      <Show when={!supportsActivePreview && !diagnostic() && hasMotionOrScripts()}>
-        <p role="status">This desktop build shows a static preview. Open the file in LeapMux in a supported browser to run it.</p>
-      </Show>
       <div ref={setMount} class={previewRegion} role="region" aria-label="HTML preview" tabIndex={0} />
       <Show when={logs().length > 0}>
         <details>

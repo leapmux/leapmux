@@ -8,16 +8,21 @@ import type {
   SidebarSharedRequiredProps,
 } from './sidebarProps'
 import type { WorkspaceOperations } from './useWorkspaceOperations'
+import type { ArtifactsSectionHandle } from '~/components/artifacts/ArtifactsSection'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import CheckCheck from 'lucide-solid/icons/check-check'
+import LocateFixed from 'lucide-solid/icons/locate-fixed'
+import Maximize2 from 'lucide-solid/icons/maximize-2'
 import Plus from 'lucide-solid/icons/plus'
+import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import Terminal from 'lucide-solid/icons/terminal'
 import { Show } from 'solid-js'
+import { ArtifactsSection } from '~/components/artifacts/ArtifactsSection'
 import { BackgroundTaskPanel } from '~/components/backgroundtasks/BackgroundTaskPanel'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
-import { IconButton } from '~/components/common/IconButton'
+import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { GoalsAndTodos } from '~/components/todo/GoalsAndTodos'
 import { FilesSection, FilesSectionHeaderActions } from '~/components/tree/FilesSection'
 import { WorkerSectionContent } from '~/components/workers/WorkerSectionContent'
@@ -48,9 +53,10 @@ import { WorkspaceSectionMenu } from './WorkspaceSectionMenu'
  * `./sectionSizes`.`distributeSectionSizes`, which owns that rule.
  */
 export const SECTION_DEFAULT_SIZES: Partial<Record<SectionType, number>> = {
-  [SectionType.FILES]: 0.55,
-  [SectionType.TODOS]: 0.2,
-  [SectionType.BACKGROUND_TASKS]: 0.25,
+  [SectionType.FILES]: 0.4,
+  [SectionType.ARTIFACTS]: 0.25,
+  [SectionType.TODOS]: 0.15,
+  [SectionType.BACKGROUND_TASKS]: 0.2,
   [SectionType.WORKERS]: 0.15,
   [SectionType.NEEDS_ATTENTION]: 0.25,
 }
@@ -74,6 +80,10 @@ export interface SectionDefContext
   expandSection?: (sectionId: string) => void
   filesSectionHandle: Accessor<FilesSectionHandle | undefined>
   setFilesSectionHandle: (handle: FilesSectionHandle | undefined) => void
+  artifactsSectionHandle: Accessor<ArtifactsSectionHandle | undefined>
+  setArtifactsSectionHandle: (handle: ArtifactsSectionHandle | undefined) => void
+  artifactsCount?: Accessor<number> | undefined
+  setArtifactsCount?: ((count: number) => void) | undefined
 }
 
 /**
@@ -301,6 +311,130 @@ export function buildSectionDef(
             directoryReveal={ctx.directoryReveal}
             onDirectoryRevealHandled={ctx.onDirectoryRevealHandled}
             ref={ctx.setFilesSectionHandle}
+          />
+        </Show>
+      ),
+    }
+  }
+
+  if (sectionType === SectionType.ARTIFACTS) {
+    const resolvedWorkers = () => {
+      if (ctx.artifactWorkers !== undefined)
+        return ctx.artifactWorkers
+      return ctx.workerId
+        ? [
+            { workerId: ctx.workerId },
+          ]
+        : []
+    }
+    const primaryTarget = () => {
+      const list = resolvedWorkers()
+      if (list.length === 0)
+        return undefined
+      return list.find(w => w.workerId === ctx.workerId) ?? list[0]
+    }
+    const primaryWorkerId = () => primaryTarget()?.workerId ?? ''
+    const primaryWorkingDir = () => {
+      const target = primaryTarget()
+      if (!target)
+        return ''
+      if (target.workerId === ctx.workerId && ctx.workingDir)
+        return ctx.workingDir
+      return target.workingDirs?.[0] ?? ''
+    }
+    const artifactCountBadge = () => {
+      const count = ctx.artifactsCount?.() ?? 0
+      return (
+        <Show when={count > 0}>
+          <span class={csStyles.railBadgeText}>{count}</span>
+        </Show>
+      )
+    }
+    return {
+      id: sectionId,
+      title: section.name,
+      railIcon: getSectionIcon(section),
+      railTitle: section.name,
+      defaultOpen: true,
+      collapsible: true,
+      draggable: true,
+      ...(defaultSize !== undefined
+        ? { defaultSize }
+        : {}),
+      testId: `section-header-${sectionTypeTestId(sectionType)}`,
+      railBadge: artifactCountBadge,
+      foldedBadge: artifactCountBadge,
+      headerActions: () => (
+        <>
+          <Show when={ctx.activeArtifactTarget}>
+            {target => (
+              <IconButton
+                icon={LocateFixed}
+                iconSize="sm"
+                size="md"
+                title="Locate active artifact"
+                data-testid="sidebar-artifacts-locate"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  e.preventDefault()
+                  const t = target()
+                  revealing(() => ctx.artifactsSectionHandle()?.locateArtifact(t.workerId, t.artifactId))()
+                }}
+              />
+            )}
+          </Show>
+          <IconButton
+            icon={Maximize2}
+            iconSize="sm"
+            size="md"
+            title="Expand to tab"
+            data-testid="sidebar-artifacts-expand"
+            state={!primaryWorkerId() || ctx.workspaceArchived === true
+              ? IconButtonState.Disabled
+              : IconButtonState.Enabled}
+            onClick={(e) => {
+              e.stopPropagation()
+              e.preventDefault()
+              const wId = primaryWorkerId()
+              if (wId)
+                ctx.onOpenArtifactsLibrary?.(wId, primaryWorkingDir())
+            }}
+          />
+          <IconButton
+            icon={RefreshCw}
+            iconSize="sm"
+            size="md"
+            title="Refresh artifacts"
+            data-testid="sidebar-artifacts-refresh"
+            state={resolvedWorkers().length === 0
+              ? IconButtonState.Disabled
+              : IconButtonState.Enabled}
+            onClick={(e) => {
+              e.stopPropagation()
+              e.preventDefault()
+              ctx.artifactsSectionHandle()?.refresh()
+            }}
+          />
+        </>
+      ),
+      content: sectionCtx => (
+        <Show
+          when={resolvedWorkers().length > 0}
+          fallback={<div class={emptySectionStyle}>No online Worker</div>}
+        >
+          <ArtifactsSection
+            workers={resolvedWorkers()}
+            workspaceId={ctx.activeWorkspaceId ?? ''}
+            workspaceArchived={ctx.workspaceArchived}
+            visible={sectionCtx
+              ? sectionCtx.visible()
+              : true}
+            openArtifacts={ctx.openArtifacts}
+            onOpenArtifact={ctx.onOpenArtifact}
+            onOpenArtifactAsChild={ctx.onOpenArtifactAsChild}
+            onRevealOrigin={ctx.onRevealArtifactOrigin}
+            onCountChange={ctx.setArtifactsCount}
+            ref={ctx.setArtifactsSectionHandle}
           />
         </Show>
       ),

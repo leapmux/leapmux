@@ -48,9 +48,9 @@ func (c integerEnumColumn) accepts(ordinal int64) bool {
 func integerEnumColumns() []integerEnumColumn {
 	return []integerEnumColumn{
 		{"tab_creations.state", "UPDATE tab_creations SET state = ?", "SELECT typeof(state), state FROM tab_creations", 1, 6, nil, false},
-		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT), nil, false},
-		{"worker_tab_payloads.tab_type", "UPDATE worker_tab_payloads SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM worker_tab_payloads", int64(leapmuxv1.TabType_TAB_TYPE_FILE), int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT), nil, false},
-		{"artifact_snapshots.kind", "UPDATE artifact_snapshots SET kind = ?", "SELECT typeof(kind), kind FROM artifact_snapshots", 1, int64(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV), nil, false},
+		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACTS), nil, false},
+		{"worker_tab_payloads.tab_type", "UPDATE worker_tab_payloads SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM worker_tab_payloads", int64(leapmuxv1.TabType_TAB_TYPE_FILE), int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACTS), nil, false},
+		{"artifact_snapshots.kind", "UPDATE artifact_snapshots SET kind = ?", "SELECT typeof(kind), kind FROM artifact_snapshots", 1, int64(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF), nil, false},
 		{"artifact_snapshots.content_compression", fmt.Sprintf("UPDATE artifact_snapshots SET content_compression = ?1, uncompressed_size = CASE WHEN ?1 = %d THEN 2 ELSE 1 END", leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), "SELECT typeof(content_compression), content_compression FROM artifact_snapshots", int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"artifact_snapshots.markdown_preview_compression", fmt.Sprintf(`UPDATE artifact_snapshots
 			SET kind = %d, markdown_preview = X'01', markdown_preview_compression = ?1,
@@ -788,8 +788,8 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	require.True(t, found)
 	assert.Contains(t, declaration, "CHECK (state BETWEEN 1 AND 6)")
 	assert.Equal(t, int32(6), lastDeclaredOrdinal(t, leapmuxv1.TabCreationState_name))
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 5)")
-	assert.Equal(t, int32(5), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 6)")
+	assert.Equal(t, int32(6), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
 	assert.Contains(t, declaration, "CHECK (cancel_action BETWEEN 1 AND 2)")
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
 	assert.Contains(t, declaration, "CHECK (cancel_mode BETWEEN 1 AND 3)")
@@ -916,4 +916,34 @@ func TestArtifactSnapshotMarkdownPreviewChecks(t *testing.T) {
 			require.Error(t, setPreview(kind, []byte{1}, 1, raw))
 		}
 	}
+}
+
+func TestTabLocationsPayloadFilterMatchesProtoOrdinals(t *testing.T) {
+	t.Parallel()
+	content, err := os.ReadFile(workerMigration)
+	require.NoError(t, err)
+	expected := fmt.Sprintf(
+		"FROM worker_tab_payloads WHERE tab_type = %d;",
+		leapmuxv1.TabType_TAB_TYPE_FILE,
+	)
+	assert.Contains(t, string(content), expected)
+
+	store := integerEnumStore(t)
+	_, err = store.ExecContext(t.Context(),
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'img-tab', ?, '/repo', X'')",
+		leapmuxv1.TabType_TAB_TYPE_IMAGE)
+	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(),
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'art-tab', ?, '/repo', X'')",
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(),
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'lib-tab', ?, '/repo', X'')",
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS)
+	require.NoError(t, err)
+
+	var nonGitCount int
+	require.NoError(t, store.QueryRowContext(t.Context(),
+		"SELECT COUNT(*) FROM tab_locations WHERE tab_id IN ('img-tab', 'art-tab', 'lib-tab')").Scan(&nonGitCount))
+	assert.Equal(t, 0, nonGitCount)
 }

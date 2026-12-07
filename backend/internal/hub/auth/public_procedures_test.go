@@ -56,18 +56,19 @@ var publicProcedureRationale = map[string]string{
 
 	// Self-authenticating against a worker credential the interceptor cannot
 	// parse. Each handler resolves the caller itself and refuses without it.
-	leapmuxv1connect.WorkerConnectorServiceRegisterProcedure:                   "handler validates the registration key in its own Authorization header",
-	leapmuxv1connect.WorkerConnectorServiceListOwnedTabsForWorkerProcedure:     "AuthenticateWorkerBearer resolves the worker and its registrant from the auth_token, and scopes the response to that owner",
-	leapmuxv1connect.WorkerConnectorServicePublishTabProcedure:                 "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
-	leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure:       "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
-	leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure:      "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
-	leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure:         "The bearer authenticates the Worker. The handler checks exact retired identities for the authenticated Worker and owner.",
-	leapmuxv1connect.WorkerConnectorServicePlaceNativeAgentTabProcedure:        "The bearer authenticates the Worker. The handler admits a verified transcript for the authenticated Worker and owner.",
-	leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure:      "The bearer authenticates the Worker. The handler retires transcripts after proving the ordinary root retired.",
-	leapmuxv1connect.WorkerConnectorServiceCheckNotificationWorkspaceProcedure: "AuthenticateWorkerBearer derives the Worker owner. The handler checks the destination under that owner.",
-	leapmuxv1connect.WorkerConnectorServiceGetRegistrationChallengeProcedure:   "handler authenticates the original registration key in its Authorization header against the SHA-256 digest pinned on the attempt's worker row",
-	leapmuxv1connect.WorkerConnectorServiceRecoverRegistrationProcedure:        "handler authenticates the registration key by its pinned digest and requires an SLH-DSA signature over the challenge, verified against the keys the Hub pinned at registration",
-	leapmuxv1connect.WorkerConnectorServiceDeregisterSelfProcedure:             "handler resolves the worker from the auth_token in its Authorization header and removes exactly that worker",
+	leapmuxv1connect.WorkerConnectorServiceRegisterProcedure:                       "handler validates the registration key in its own Authorization header",
+	leapmuxv1connect.WorkerConnectorServiceListOwnedTabsForWorkerProcedure:         "AuthenticateWorkerBearer resolves the worker and its registrant from the auth_token, and scopes the response to that owner",
+	leapmuxv1connect.WorkerConnectorServicePublishTabProcedure:                     "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
+	leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure:           "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
+	leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure:          "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
+	leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure:             "The bearer authenticates the Worker. The handler checks exact retired identities for the authenticated Worker and owner.",
+	leapmuxv1connect.WorkerConnectorServiceCheckArtifactViewerRevocationsProcedure: "The bearer authenticates the Worker via authenticateWorkerOwner. The handler checks exact artifact viewer IDs for the authenticated Worker and owner.",
+	leapmuxv1connect.WorkerConnectorServicePlaceNativeAgentTabProcedure:            "The bearer authenticates the Worker. The handler admits a verified transcript for the authenticated Worker and owner.",
+	leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure:          "The bearer authenticates the Worker. The handler retires transcripts after proving the ordinary root retired.",
+	leapmuxv1connect.WorkerConnectorServiceCheckNotificationWorkspaceProcedure:     "AuthenticateWorkerBearer derives the Worker owner. The handler checks the destination under that owner.",
+	leapmuxv1connect.WorkerConnectorServiceGetRegistrationChallengeProcedure:       "handler authenticates the original registration key in its Authorization header against the SHA-256 digest pinned on the attempt's worker row",
+	leapmuxv1connect.WorkerConnectorServiceRecoverRegistrationProcedure:            "handler authenticates the registration key by its pinned digest and requires an SLH-DSA signature over the challenge, verified against the keys the Hub pinned at registration",
+	leapmuxv1connect.WorkerConnectorServiceDeregisterSelfProcedure:                 "handler resolves the worker from the auth_token in its Authorization header and removes exactly that worker",
 }
 
 // TestPublicProceduresAreRationaleClassified is a tripwire coupling the
@@ -304,16 +305,17 @@ func publicProceduresContainsConstant(constant string) bool {
 // constants; a service added here without an entry fails the test above, which
 // is the intended nudge.
 var knownProcedurePaths = map[string]string{
-	"WorkerConnectorServicePublishTabProcedure":                 leapmuxv1connect.WorkerConnectorServicePublishTabProcedure,
-	"WorkerConnectorServiceCancelTabPublicationProcedure":       leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure,
-	"WorkerConnectorServiceResolveTabPublicationProcedure":      leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure,
-	"WorkerConnectorServiceCheckTabRetirementProcedure":         leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure,
-	"WorkerConnectorServicePlaceNativeAgentTabProcedure":        leapmuxv1connect.WorkerConnectorServicePlaceNativeAgentTabProcedure,
-	"WorkerConnectorServiceRetireNativeAgentTabsProcedure":      leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure,
-	"WorkerConnectorServiceCheckNotificationWorkspaceProcedure": leapmuxv1connect.WorkerConnectorServiceCheckNotificationWorkspaceProcedure,
-	"WorkerConnectorServiceListOwnedTabsForWorkerProcedure":     leapmuxv1connect.WorkerConnectorServiceListOwnedTabsForWorkerProcedure,
-	"WorkerConnectorServiceRegisterProcedure":                   leapmuxv1connect.WorkerConnectorServiceRegisterProcedure,
-	"WorkerConnectorServiceGetRegistrationChallengeProcedure":   leapmuxv1connect.WorkerConnectorServiceGetRegistrationChallengeProcedure,
-	"WorkerConnectorServiceRecoverRegistrationProcedure":        leapmuxv1connect.WorkerConnectorServiceRecoverRegistrationProcedure,
-	"WorkerConnectorServiceDeregisterSelfProcedure":             leapmuxv1connect.WorkerConnectorServiceDeregisterSelfProcedure,
+	"WorkerConnectorServicePublishTabProcedure":                     leapmuxv1connect.WorkerConnectorServicePublishTabProcedure,
+	"WorkerConnectorServiceCancelTabPublicationProcedure":           leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure,
+	"WorkerConnectorServiceResolveTabPublicationProcedure":          leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure,
+	"WorkerConnectorServiceCheckTabRetirementProcedure":             leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure,
+	"WorkerConnectorServiceCheckArtifactViewerRevocationsProcedure": leapmuxv1connect.WorkerConnectorServiceCheckArtifactViewerRevocationsProcedure,
+	"WorkerConnectorServicePlaceNativeAgentTabProcedure":            leapmuxv1connect.WorkerConnectorServicePlaceNativeAgentTabProcedure,
+	"WorkerConnectorServiceRetireNativeAgentTabsProcedure":          leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure,
+	"WorkerConnectorServiceCheckNotificationWorkspaceProcedure":     leapmuxv1connect.WorkerConnectorServiceCheckNotificationWorkspaceProcedure,
+	"WorkerConnectorServiceListOwnedTabsForWorkerProcedure":         leapmuxv1connect.WorkerConnectorServiceListOwnedTabsForWorkerProcedure,
+	"WorkerConnectorServiceRegisterProcedure":                       leapmuxv1connect.WorkerConnectorServiceRegisterProcedure,
+	"WorkerConnectorServiceGetRegistrationChallengeProcedure":       leapmuxv1connect.WorkerConnectorServiceGetRegistrationChallengeProcedure,
+	"WorkerConnectorServiceRecoverRegistrationProcedure":            leapmuxv1connect.WorkerConnectorServiceRecoverRegistrationProcedure,
+	"WorkerConnectorServiceDeregisterSelfProcedure":                 leapmuxv1connect.WorkerConnectorServiceDeregisterSelfProcedure,
 }

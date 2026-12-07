@@ -36,7 +36,7 @@ function viewer(page: Page) {
 async function openSample(page: Page, script: Parameters<typeof sendScriptedMarkdownTurn>[1]) {
   const agentId = await selectedAgentTabId(page)
   await sendScriptedMarkdownTurn(page, script, { prompt: 'Show the close fixture.', answer: `Saved close fixture\n\n\`\`\`csv\n${SOURCE}\n\`\`\`` })
-  await assistantBubbles(page).filter({ hasText: 'Saved close fixture' }).getByRole('button', { name: 'Open in tab' }).click()
+  await assistantBubbles(page).filter({ hasText: 'Saved close fixture' }).getByRole('button', { name: 'Turn into artifact' }).click()
   await expect(viewer(page).getByRole('cell', { name: '042' })).toBeVisible()
   const tab = page.getByRole('tab', { name: `${VIEWER_TITLE} Close tab`, selected: true, exact: true })
   const [viewerTabId, revisionId] = await Promise.all([
@@ -95,7 +95,6 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
       has: tabById(page, viewerTabId),
     })
     let close = frame.getByTestId('close-tile')
-    let dialog = 'Close tile'
     let windowId: string | undefined
     if (shape === 'tile') {
       await frame.getByTestId('split-horizontal').click()
@@ -106,7 +105,6 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
       await page.getByTestId('grid-size-cell-1-1').click()
       frame = page.getByTestId('tile-grid')
       close = frame.getByTestId('close-grid')
-      dialog = 'Close grid'
       await expect(frame).toBeVisible()
     }
     else {
@@ -114,7 +112,6 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
       frame = windowFixture.frame
       windowId = windowFixture.window.id
       close = frame.getByTestId('floating-window-close')
-      dialog = 'Close floating window'
     }
 
     let refusingCleanup = false
@@ -137,16 +134,18 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
     })
     await withCleanup(async () => {
       await close.click()
-      const confirm = page.getByRole('dialog', { name: dialog })
-      await confirm.getByRole('button', { name: 'Close all tabs' }).click()
-      await confirm.getByRole('button', { name: 'Confirm?' }).click()
+      const confirm = page.getByRole('dialog', { name: 'Close tabs' })
+      await confirm.getByRole('button', { name: 'Close 2 tabs' }).click()
       await expectToastRecorded(page, 'The test refused this viewer close.')
-      expect(refused).toBe(1)
-      await confirm.getByRole('button', { name: 'Cancel' }).click()
+      await expect(confirm).toHaveCount(0)
+      // Multi-tab close flushes through opsSubmitter.enqueueAndWait, which retries
+      // RPC exceptions up to MAX_TRANSPORT_RETRIES before surfacing the toast, so
+      // an exact count of 1 is impossible here (unlike single-tab submitConfirmed below).
+      expect(refused).toBeGreaterThanOrEqual(1)
       await expect(frame).toBeVisible()
-      await expect(tabById(page, agentId)).toHaveCount(0)
+      await expect(tabById(page, agentId)).toBeVisible()
       await expect(tabById(page, viewerTabId)).toBeVisible()
-      await expect.poll(readWorkspaceTabIds).toEqual([viewerTabId])
+      await expect.poll(readWorkspaceTabIds).toEqual([agentId, viewerTabId].sort())
       const channel = await getTestChannel(hubUrl, adminToken)
       const readViewerPin = () => channel.callWorker(workerId, WorkerPrivateService.method.getTabPayload, { tabId: viewerTabId })
       const expectViewerPin = async () => {
@@ -164,6 +163,14 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
       await expectViewerPin()
 
       if (windowId !== undefined) {
+        // Close the sibling agent first so the artifact viewer is the last tab in the floating window.
+        const agentTab = tabById(page, agentId)
+        await agentTab.hover()
+        await agentTab.getByTestId('tab-close').click()
+        await expect(agentTab).toHaveCount(0)
+        await expect.poll(readWorkspaceTabIds).toEqual([viewerTabId])
+
+        const refusedBeforeSingle = refused
         const artifactTab = tabById(page, viewerTabId)
         const closeArtifactTab = artifactTab.getByTestId('tab-close')
         await clearRecordedToasts(page)
@@ -172,15 +179,18 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
         await closeArtifactTab.click()
         await expectToastRecorded(page, 'The test refused this viewer close.')
         await expect(closeArtifactTab).toBeFocused()
-        expect(refused).toBe(2)
+        expect(refused).toBe(refusedBeforeSingle + 1)
         await expect(frame).toBeVisible()
         await expect.poll(readWorkspaceTabIds).toEqual([viewerTabId])
         await expectViewerPin()
 
+        const refusedBeforeCleanup = refused
         refusingCleanup = true
         await closeArtifactTab.click()
         await expect(artifactTab).toHaveCount(0)
-        await expect.poll(() => refused).toBe(3)
+        // Empty floating-window cleanup also flushes through opsSubmitter and
+        // retries RPC errors in the background, so poll for at least one refusal.
+        await expect.poll(() => refused).toBeGreaterThan(refusedBeforeCleanup)
         await expect.poll(readWorkspaceTabIds).toEqual([])
         const result = await runCLI(cli, ['window', 'list', workspaceId]) as { windows: { id: string }[] }
         expect(result.windows.map(window => window.id)).toContain(windowId)
@@ -399,7 +409,7 @@ for (const source of ['CLI', 'browser store'] as const) {
           .rejects
           .toMatchObject({ source: 'rpc', code: Code.NotFound })
       })
-      await expect(readExactSource()).rejects.toMatchObject({ source: 'rpc', code: Code.PermissionDenied })
+      await expect(readExactSource()).rejects.toMatchObject({ source: 'rpc', code: Code.NotFound })
     }, () => ensureWorkerOnline(separateHubWorker))
   })
 }

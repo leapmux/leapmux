@@ -137,6 +137,7 @@ var newlyDelegationReachable = map[string]string{
 	leapmuxv1connect.SectionServiceRenameSectionProcedure:     "the sidebar is layout, which SubmitOps already reaches",
 	leapmuxv1connect.SectionServiceDeleteSectionProcedure:     "the sidebar is layout, which SubmitOps already reaches",
 	leapmuxv1connect.SectionServiceMoveSectionProcedure:       "the sidebar is layout, which SubmitOps already reaches",
+	leapmuxv1connect.UserCRDTCloseArtifactViewerProcedure:     "shares workspace:write with SubmitOps; the handler refuses delegation bearers (!user.Credential.IsDelegation()) and requires artifact:write",
 }
 
 // TestDelegationCeilingAdmitsTheFormerAllowlistAndOnlyRecordedAdditions is the

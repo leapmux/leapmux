@@ -1,14 +1,43 @@
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
+import Check from 'lucide-solid/icons/check'
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
+import { Icon } from '~/components/common/Icon'
+import { Tooltip } from '~/components/common/Tooltip'
+import { formatCompactAge, formatLocalDateTime } from '~/lib/dateFormat'
 import { artifactViewAddress } from './artifactData'
 import { onArtifactHistoryChange } from './artifactHistory'
-import { artifactToolbar } from './artifacts.css'
+import {
+  artifactVersionDetails,
+  artifactVersionGroup,
+  artifactVersionMenu,
+  artifactVersionOption,
+  artifactVersionOptionHeader,
+  artifactVersionOptionLabel,
+  artifactVersionOptionSummary,
+  artifactVersionOptionTime,
+  artifactVersionOptionTitle,
+  artifactVersionSummary,
+  artifactVersionUpdateButton,
+} from './artifacts.css'
+
+function formatRevisionTime(createdAt: string): { age: string, full: string } | undefined {
+  if (!createdAt)
+    return undefined
+  const date = new Date(createdAt)
+  if (Number.isNaN(date.getTime()))
+    return undefined
+  return {
+    age: `${formatCompactAge(date)} ago`,
+    full: formatLocalDateTime(date),
+  }
+}
 
 export function ArtifactVersionMenu(props: {
   workerId: string
   address: ArtifactAddress
   current: bigint
+  currentTitle?: string | undefined
   visible: boolean
   open: (address: ArtifactAddress) => void
 }) {
@@ -75,38 +104,85 @@ export function ArtifactVersionMenu(props: {
     })
   })
 
+  let detailsRef: HTMLDetailsElement | undefined
   const newest = () => versions()[0]
+  const activeTitle = () => {
+    const explicit = props.currentTitle?.trim()
+    if (explicit)
+      return explicit
+    return versions().find(item => item.revision?.ordinal === props.current)?.revision?.title?.trim() ?? ''
+  }
   const open = (view: ArtifactRevisionView) => {
     const address = artifactViewAddress(view)
+    if (detailsRef)
+      detailsRef.open = false
     if (address)
       props.open(address)
   }
   return (
-    <div class={artifactToolbar}>
-      <details>
-        <summary>{`Version ${props.current}`}</summary>
-        <div aria-busy={loading()}>
+    <div class={artifactVersionGroup}>
+      <details ref={detailsRef} class={artifactVersionDetails}>
+        <summary class={artifactVersionSummary}>{`Version ${props.current}`}</summary>
+        <div class={artifactVersionMenu} aria-busy={loading()}>
           <For each={versions()}>
             {view => (
               <Show when={view.revision}>
-                {revision => (
-                  <button
-                    type="button"
-                    disabled={revision().ordinal === props.current}
-                    onClick={() => open(view)}
-                  >
-                    {`Version ${revision().ordinal} · ${revision().title}`}
-                  </button>
-                )}
+                {(revision) => {
+                  const isCurrent = () => revision().ordinal === props.current
+                  const time = () => formatRevisionTime(revision().createdAt ?? '')
+                  const renamedTitle = () => {
+                    const title = (revision().title ?? '').trim()
+                    const headerTitle = activeTitle()
+                    return title && headerTitle && title !== headerTitle
+                      ? title
+                      : undefined
+                  }
+                  const summary = () => (revision().summary ?? '').trim() || undefined
+                  return (
+                    <button
+                      type="button"
+                      class={artifactVersionOption}
+                      disabled={isCurrent()}
+                      aria-current={isCurrent()
+                        ? 'true'
+                        : undefined}
+                      onClick={() => open(view)}
+                    >
+                      <span class={artifactVersionOptionHeader}>
+                        <span class={artifactVersionOptionLabel}>
+                          {`Version ${revision().ordinal}`}
+                          <Show when={isCurrent()}>
+                            <Icon icon={Check} size="xs" aria-hidden="true" />
+                          </Show>
+                        </span>
+                        <Show when={time()}>
+                          {formatted => (
+                            <Tooltip text={formatted().full}>
+                              <span class={artifactVersionOptionTime}>
+                                {formatted().age}
+                              </span>
+                            </Tooltip>
+                          )}
+                        </Show>
+                      </span>
+                      <Show when={renamedTitle()}>
+                        {title => <span class={artifactVersionOptionTitle}>{title()}</span>}
+                      </Show>
+                      <Show when={summary()}>
+                        {text => <span class={artifactVersionOptionSummary}>{text()}</span>}
+                      </Show>
+                    </button>
+                  )
+                }}
               </Show>
             )}
           </For>
           <Show when={earlier() > 0n}>
-            <button type="button" disabled={loading()} onClick={() => load(earlier(), true)}>Earlier versions</button>
+            <button type="button" class={artifactVersionOption} disabled={loading()} onClick={() => load(earlier(), true)}>Earlier versions</button>
           </Show>
           <Show when={failed()}>
             <span role="status">Revision history is unavailable.</span>
-            <button type="button" onClick={refresh}>Retry</button>
+            <button type="button" class={artifactVersionOption} onClick={refresh}>Retry</button>
           </Show>
         </div>
       </details>
@@ -115,7 +191,7 @@ export function ArtifactVersionMenu(props: {
         : undefined}
       >
         {view => (
-          <button type="button" onClick={() => open(view())}>{`View revision ${view().revision?.ordinal}`}</button>
+          <button type="button" class={artifactVersionUpdateButton} onClick={() => open(view())}>{`View revision ${view().revision?.ordinal}`}</button>
         )}
       </Show>
     </div>

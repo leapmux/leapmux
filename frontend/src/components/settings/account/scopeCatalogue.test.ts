@@ -64,6 +64,9 @@ describe('scopeCatalogue', () => {
     expect(closeScopes([Scope.AGENT_WRITE])).toEqual(
       [Scope.WORKER_READ, Scope.AGENT_READ, Scope.AGENT_WRITE].sort((a, b) => a - b),
     )
+    expect(closeScopes([Scope.ARTIFACT_WRITE])).toEqual(
+      [Scope.WORKER_READ, Scope.ARTIFACT_READ, Scope.ARTIFACT_WRITE].sort((a, b) => a - b),
+    )
   })
 
   it('closes to the ticked set when nothing is implied', () => {

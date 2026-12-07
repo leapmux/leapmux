@@ -51,6 +51,8 @@ Every grant is a set of scopes rendered as plain-language sentences on the conse
 | `worker:admin` | Rename and deregister your Workers, and manage the keys that let a machine join. |
 | `agent:read` | Read your coding-agent sessions, including every message in them. |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. |
+| `artifact:read` | Read your saved artifacts and their revision history. |
+| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. |
 | `terminal:read` | Read the output of your terminals. |
 | `terminal:write` | Type into your terminals, which runs any command on your machine. |
 | `file:read` | Browse and read files on your machines. |

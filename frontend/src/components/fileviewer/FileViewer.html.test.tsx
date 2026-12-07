@@ -15,6 +15,10 @@ import { FileViewer } from './FileViewer'
 const retirePreview = vi.hoisted(() => vi.fn())
 
 vi.mock('~/api/workerRpc', () => ({
+  workerArtifact: {
+    listArtifacts: vi.fn().mockResolvedValue({ artifacts: [], nextCursor: '' }),
+    publishArtifact: vi.fn(),
+  },
   workerFile: {
     statFile: vi.fn(),
     readFile: vi.fn(),

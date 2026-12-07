@@ -31,6 +31,9 @@ func (svc *Service) liveWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, er
 	}
 	tabs := make([]liveWorktreeTab, 0, len(rows))
 	for _, row := range rows {
+		if !tabTypeParticipatesInGit(row.TabType) {
+			continue
+		}
 		tab := liveWorktreeTab{
 			key:        newOwnedTabKey(row.TabType, row.TabID, row.UserID),
 			workingDir: row.WorkingDir, linkDir: row.WorkingDir,

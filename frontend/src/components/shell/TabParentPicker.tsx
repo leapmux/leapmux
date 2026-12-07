@@ -9,6 +9,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { fieldTriggerChevron } from '~/styles/shared.css'
 import * as styles from './TabParentPicker.css'
 
 type Placement = 'top-level' | 'child'
@@ -30,7 +31,8 @@ const tabTypes = {
   [TabType.FILE]: 'File',
   [TabType.IMAGE]: 'Image',
   [TabType.ARTIFACT]: 'Artifact',
-}
+  [TabType.ARTIFACTS]: 'Artifacts Library',
+} satisfies Record<TabType, string>
 
 function parentDetails(tabs: readonly Tab[]) {
   const tileNumbers = new Map<string, number>()
@@ -177,7 +179,7 @@ export const TabParentPicker: Component<{
                   ? tabDisplayLabel(props.draft.parent()!)
                   : 'Choose a tab'}
                 />
-                <ChevronDown size={16} aria-hidden="true" />
+                <ChevronDown size={16} class={fieldTriggerChevron} aria-hidden="true" />
               </button>
             )}
           >
