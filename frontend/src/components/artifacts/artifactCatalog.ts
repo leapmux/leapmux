@@ -4,7 +4,7 @@ import { create } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
 import { showInfoToast, showNotificationToast, showWarnToast } from '~/components/common/Toast'
-import { ArtifactAddressSchema, ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactKind, ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { invalidateArtifactHistory, onArtifactHistoryChange } from './artifactHistory'
@@ -12,6 +12,7 @@ import { invalidateArtifactHistory, onArtifactHistoryChange } from './artifactHi
 export interface ArtifactCatalogQuery {
   kinds?: readonly ArtifactKind[] | undefined
   query?: string | undefined
+  scope?: ArtifactListScope | undefined
   agentIds?: readonly string[] | undefined
   workingDirs?: readonly string[] | undefined
   sourcePath?: string | undefined
@@ -125,6 +126,7 @@ export async function fetchArtifactCatalogPage(
       ? [...q.kinds]
       : [],
     query: q.query ?? '',
+    scope: q.scope ?? ArtifactListScope.UNSPECIFIED,
     agentIds: q.agentIds
       ? [...q.agentIds]
       : [],
@@ -186,14 +188,6 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     onCleanup(() => globalThis.clearTimeout(timer))
   })
 
-  const emptyWorkspaceScope = createMemo(() => {
-    if (scope() !== 'workspace')
-      return false
-    const agents = opts.workspaceAgentIds()
-    const dirs = opts.workspaceWorkingDirs()
-    return (!agents || agents.length === 0) && (!dirs || dirs.length === 0)
-  })
-
   const queryParams = createMemo<ArtifactCatalogQuery>(() => {
     const kind = kindFilter()
     const inWorkspace = scope() === 'workspace'
@@ -204,6 +198,9 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
         ? undefined
         : [kind],
       query: debouncedSearch() || undefined,
+      scope: inWorkspace
+        ? ArtifactListScope.SCOPED
+        : ArtifactListScope.ALL,
       agentIds: inWorkspace && agents && agents.length > 0
         ? agents
         : undefined,
@@ -236,7 +233,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
 
   async function loadPage(cursor: string, append: boolean) {
     const workerId = opts.workerId()
-    if (!workerId || emptyWorkspaceScope()) {
+    if (!workerId) {
       clearState()
       return
     }
@@ -289,10 +286,6 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
       abortInFlight()
       setLoading(false)
       setLoadingMore(false)
-      return
-    }
-    if (emptyWorkspaceScope()) {
-      clearState()
       return
     }
     void queryParams()

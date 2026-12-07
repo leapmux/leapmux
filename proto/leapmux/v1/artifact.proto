@@ -209,6 +209,11 @@ message ArtifactSummary {
   string working_dir = 6;
   bool hidden = 7;
 }
+enum ArtifactListScope {
+  ARTIFACT_LIST_SCOPE_UNSPECIFIED = 0;
+  ARTIFACT_LIST_SCOPE_ALL = 1;
+  ARTIFACT_LIST_SCOPE_SCOPED = 2;
+}
 message ListArtifactsRequest {
   repeated ArtifactKind kinds = 1;
   string query = 2;
@@ -218,6 +223,7 @@ message ListArtifactsRequest {
   bool include_hidden = 6;
   string cursor = 7;
   uint32 limit = 8;
+  ArtifactListScope scope = 9;
 }
 message ListArtifactsResponse {
   repeated ArtifactSummary artifacts = 1;

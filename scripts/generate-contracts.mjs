@@ -1625,6 +1625,98 @@ ${rows}
 `
 }
 
+export function checkArtifactKinds(contract, kindEnumValues) {
+  const present = Object.keys(contract.artifactKinds)
+  for (const name of kindEnumValues)
+    mustBe(contract.artifactKinds[name] != null, 'artifact-kinds.json', `proto enum value ${name} has no entry -- a new ArtifactKind must land here in the same change`)
+  for (const name of present)
+    mustBe(kindEnumValues.includes(name), 'artifact-kinds.json', `entry ${name} matches no ArtifactKind enum value (removed from the proto?)`)
+  mustBe(
+    contract.artifactKinds.ARTIFACT_KIND_UNSPECIFIED?.defaultExtension === ''
+    && (contract.artifactKinds.ARTIFACT_KIND_UNSPECIFIED?.inferExtensions?.length ?? 0) === 0,
+    'artifact-kinds.json',
+    'ARTIFACT_KIND_UNSPECIFIED must carry an empty defaultExtension and no inferExtensions',
+  )
+  const seen = new Map()
+  for (const [name, entry] of Object.entries(contract.artifactKinds)) {
+    if (name !== 'ARTIFACT_KIND_UNSPECIFIED')
+      mustBe(entry.defaultExtension !== '', 'artifact-kinds.json', `${name} must carry a non-empty defaultExtension`)
+    for (const ext of entry.inferExtensions) {
+      const owner = seen.get(ext)
+      mustBe(owner === undefined, 'artifact-kinds.json', `extension ${JSON.stringify(ext)} is claimed by both ${owner} and ${name}`)
+      seen.set(ext, name)
+    }
+  }
+  return {}
+}
+
+function ArtifactKindKey(name) {
+  return `ArtifactKind.${name.replace(/^ARTIFACT_KIND_/, '')}`
+}
+
+export function emitGoArtifactKinds(contract, kindEnumValues) {
+  const goEnum = name => `leapmuxv1.ArtifactKind_${name}`
+  const extRows = []
+  for (const name of kindEnumValues) {
+    for (const ext of contract.artifactKinds[name].inferExtensions)
+      extRows.push([ext, name])
+  }
+  const byExt = goMapBlock(extRows.sort(byFirstString).map(([ext, name]) => ({
+    key: `${jsonString(ext)}:`,
+    value: goEnum(name),
+  })))
+  const defaults = goMapBlock(kindEnumValues.map(name => ({
+    key: `${goEnum(name)}:`,
+    value: jsonString(contract.artifactKinds[name].defaultExtension),
+  })))
+  return `${GO_HEADER('artifact-kinds.json')}package contracts
+
+import leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+
+// ArtifactKindByExtension maps lowercase dot-prefixed file extensions to their
+// unambiguous ArtifactKind. Generated from contracts/artifact-kinds.json.
+var ArtifactKindByExtension = map[string]leapmuxv1.ArtifactKind{
+${byExt}
+}
+
+// ArtifactKindDefaultExtension maps each ArtifactKind to its default download
+// extension. ARTIFACT_KIND_UNSPECIFIED maps to "".
+var ArtifactKindDefaultExtension = map[leapmuxv1.ArtifactKind]string{
+${defaults}
+}
+`
+}
+
+export function emitTsArtifactKinds(contract, kindEnumValues) {
+  const extRows = []
+  for (const name of kindEnumValues) {
+    for (const ext of contract.artifactKinds[name].inferExtensions)
+      extRows.push([ext, name])
+  }
+  const byExt = extRows
+    .sort(byFirstString)
+    .map(([ext, name]) => `  ${jsonString(ext)}: ${ArtifactKindKey(name)},`)
+    .join('\n')
+  const defaults = kindEnumValues
+    .map(name => `  [${ArtifactKindKey(name)}]: ${jsonString(contract.artifactKinds[name].defaultExtension)},`)
+    .join('\n')
+  return `${TS_HEADER('artifact-kinds.json')}
+// ArtifactKind file extension inference and default download extensions,
+// generated from contracts/artifact-kinds.json (shared with Go).
+import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
+
+/** Lowercase dot-prefixed file extension -> unambiguous ArtifactKind. */
+export const ARTIFACT_KIND_BY_EXTENSION: Readonly<Record<string, ArtifactKind>> = {
+${byExt}
+}
+
+/** ArtifactKind -> default download extension (empty string for UNSPECIFIED). */
+export const ARTIFACT_KIND_DEFAULT_EXTENSION: Readonly<Record<ArtifactKind, string>> = {
+${defaults}
+}
+`
+}
+
 export function emitGoArtifacts(limits) {
   const declarations = Object.entries(limits)
     .filter(([key]) => key !== '_readme')
@@ -8780,6 +8872,17 @@ const DOMAINS = [
       const limits = read('artifacts')
       out['backend/generated/contracts/artifacts.go'] = emitGoArtifacts(limits)
       out['frontend/src/generated/contracts/artifacts.ts'] = emitTsArtifacts(limits)
+    },
+  },
+  {
+    name: 'artifact-kinds',
+    requiresDescriptor: true,
+    emit(out, read, descriptorSet) {
+      const kindEnumValues = enumValues(descriptorSet, 'leapmux/v1/artifact.proto', 'ArtifactKind')
+      const k = read('artifact-kinds')
+      checkArtifactKinds(k, kindEnumValues)
+      out['backend/generated/contracts/artifact-kinds.go'] = emitGoArtifactKinds(k, kindEnumValues)
+      out['frontend/src/generated/contracts/artifact-kinds.ts'] = emitTsArtifactKinds(k, kindEnumValues)
     },
   },
   {

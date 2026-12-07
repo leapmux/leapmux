@@ -917,3 +917,33 @@ func TestArtifactSnapshotMarkdownPreviewChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestTabLocationsPayloadFilterMatchesProtoOrdinals(t *testing.T) {
+	t.Parallel()
+	content, err := os.ReadFile(workerMigration)
+	require.NoError(t, err)
+	expected := fmt.Sprintf(
+		"FROM worker_tab_payloads WHERE tab_type = %d;",
+		leapmuxv1.TabType_TAB_TYPE_FILE,
+	)
+	assert.Contains(t, string(content), expected)
+
+	store := integerEnumStore(t)
+	_, err = store.ExecContext(t.Context(),
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'img-tab', ?, '/repo', X'')",
+		leapmuxv1.TabType_TAB_TYPE_IMAGE)
+	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(),
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'art-tab', ?, '/repo', X'')",
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(),
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'lib-tab', ?, '/repo', X'')",
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS)
+	require.NoError(t, err)
+
+	var nonGitCount int
+	require.NoError(t, store.QueryRowContext(t.Context(),
+		"SELECT COUNT(*) FROM tab_locations WHERE tab_id IN ('img-tab', 'art-tab', 'lib-tab')").Scan(&nonGitCount))
+	assert.Equal(t, 0, nonGitCount)
+}

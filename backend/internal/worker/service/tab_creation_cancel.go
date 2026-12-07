@@ -35,7 +35,7 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		sendPermissionDenied(sender, "artifact viewer cancellation requires direct owner access")
 		return true
 	}
-	if !requireCloseScopes(sender, caller, scope, request.GetWorktreeAction()) {
+	if !requireCloseScopes(sender, caller, kind, scope, request.GetWorktreeAction()) {
 		return true
 	}
 	key := creationKey{validatedOwner, request.GetTab().GetTabId()}

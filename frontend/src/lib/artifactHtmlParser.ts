@@ -1,3 +1,4 @@
+import type { CssNode, Selector } from 'css-tree'
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { AllowedDeclaration, PreviewDiagnostic, ProjectionKeyframes, ProjectionNode, ProjectionStyle } from './artifactHtmlProtocol'
 import { generate, parse as parseCSS, tokenize, tokenTypes } from 'css-tree'
@@ -7,6 +8,7 @@ import {
   allowProjectionAttribute,
   allowProjectionDeclaration,
   allowProjectionSelector,
+  booleanAttributes,
   HTML_PREVIEW_LIMITS,
   identityToken,
   isProjectionTag,
@@ -27,17 +29,111 @@ export interface ParsedArtifactHtml {
 const htmlNamespace = 'http://www.w3.org/1999/xhtml'
 const svgNamespace = 'http://www.w3.org/2000/svg'
 const transparentTags = new Set(['html', 'head', 'body'])
-const booleanNames = new Set([
-  'open',
-  'checked',
-  'disabled',
-  'hidden',
-  'selected',
-  'readonly',
-])
+const booleanNames = booleanAttributes
 const classicScriptTypes = new Set(['', 'text/javascript', 'application/javascript'])
 const ignoredHeadTags = new Set(['meta', 'title'])
 const styleSpace = /\s+/gu
+
+function formatCssSelector(node: CssNode): string {
+  return generate(node).trim().replaceAll(/\s*([>+~])\s*/gu, ' $1 ').replaceAll(styleSpace, ' ')
+}
+
+function isRootSelectorPart(node: CssNode): boolean {
+  if (node.type === 'TypeSelector') {
+    const name = node.name.toLowerCase()
+    return name === 'html' || name === 'body'
+  }
+  return node.type === 'PseudoClassSelector'
+    && node.name.toLowerCase() === 'root'
+    && node.children === null
+}
+
+/**
+ * Normalize a parsed CSS `Selector` AST for Shadow DOM projection:
+ * - Bare leading `html`/`body`/`:root` chains (`html`, `body`, `:root`,
+ *   `html body`, `html > body`, `:root > body`) fold to `:host`.
+ * - A child combinator immediately after the folded root (`body > X`,
+ *   `html > body > X`) maps across the Shadow DOM surface `<div>` as
+ *   `:host > div > X`.
+ * - Qualified root selectors (`html.dark`, `body.dark`, `:root.dark`, etc.)
+ *   and root sibling combinators (`body + X`, `body ~ X`) are dropped
+ *   uniformly without blocking the preview.
+ */
+function normalizeProjectionSelector(selected: Selector): { kind: 'keep', selector: string } | { kind: 'drop' } {
+  const compounds: CssNode[][] = []
+  const combinators: string[] = []
+  let current: CssNode[] = []
+
+  for (const child of selected.children) {
+    if (child.type === 'WhiteSpace')
+      continue
+    if (child.type === 'Combinator') {
+      if (current.length === 0) {
+        return {
+          kind: 'keep',
+          selector: formatCssSelector(selected),
+        }
+      }
+      compounds.push(current)
+      combinators.push(child.name.trim() || ' ')
+      current = []
+      continue
+    }
+    current.push(child)
+  }
+  if (current.length === 0) {
+    return {
+      kind: 'keep',
+      selector: formatCssSelector(selected),
+    }
+  }
+  compounds.push(current)
+
+  if (!compounds[0]!.some(isRootSelectorPart)) {
+    return {
+      kind: 'keep',
+      selector: formatCssSelector(selected),
+    }
+  }
+
+  let idx = 0
+  while (idx < compounds.length && compounds[idx]!.some(isRootSelectorPart)) {
+    const compound = compounds[idx]!
+    if (compound.length !== 1 || !isRootSelectorPart(compound[0]!))
+      return { kind: 'drop' }
+    if (idx > 0) {
+      const comb = combinators[idx - 1]!
+      if (comb !== ' ' && comb !== '>')
+        return { kind: 'drop' }
+    }
+    idx++
+  }
+
+  if (idx === compounds.length)
+    return { kind: 'keep', selector: ':host' }
+
+  const joinComb = combinators[idx - 1]!
+  if (joinComb !== ' ' && joinComb !== '>')
+    return { kind: 'drop' }
+
+  let tail = ''
+  for (let i = idx; i < compounds.length; i++) {
+    if (i > idx) {
+      const comb = combinators[i - 1]!
+      tail += comb === ' '
+        ? ' '
+        : ` ${comb} `
+    }
+    tail += compounds[i]!.map(part => generate(part)).join('').trim()
+  }
+  const normalizedTail = tail.trim().replaceAll(/\s*([>+~])\s*/gu, ' $1 ').replaceAll(styleSpace, ' ')
+  return {
+    kind: 'keep',
+    selector: joinComb === '>'
+      ? `:host > div > ${normalizedTail}`
+      : `:host ${normalizedTail}`,
+  }
+}
 
 const maxHtmlTreeNodes = HTML_PREVIEW_LIMITS.nodes * 4
 const maxHtmlTreeDepth = HTML_PREVIEW_LIMITS.nodeDepth + 8
@@ -203,19 +299,20 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         if (rule.type === 'Rule' && rule.prelude.type === 'SelectorList') {
           const selectors = []
           for (const selected of rule.prelude.children) {
-            const raw = generate(selected).trim().replaceAll(/\s*([>+~])\s*/gu, ' $1 ').replaceAll(styleSpace, ' ')
-            const selector = raw === ':root' || raw === 'body'
-              ? ':host'
-              : raw.startsWith(':root ')
-                ? `:host ${raw.slice(6)}`
-                : raw.startsWith('body ')
-                  ? `:host ${raw.slice(5)}`
-                  : raw
-            if (allowProjectionSelector(selector))
-              selectors.push(selector)
+            if (selected.type !== 'Selector') {
+              diagnostic(line, 'A stylesheet selector is outside the preview profile.')
+              continue
+            }
+            const normalized = normalizeProjectionSelector(selected)
+            if (normalized.kind === 'drop')
+              continue
+            if (allowProjectionSelector(normalized.selector))
+              selectors.push(normalized.selector)
             else
               diagnostic(line, 'A stylesheet selector is outside the preview profile.')
           }
+          if (selectors.length === 0)
+            continue
           const values = declarations(rule.block.children, line)
           for (const selector of selectors.slice(0, HTML_PREVIEW_LIMITS.styleRules - result.style.length - result.keyframes.length))
             result.style.push({ selector, declarations: values })

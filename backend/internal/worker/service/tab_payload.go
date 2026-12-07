@@ -65,7 +65,7 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 	}
 	stored.WorkingDir = workingDir
 	sqlWorkingDir := workingDir
-	if stored.GetArtifactLibrary() != nil {
+	if !tabTypeParticipatesInGit(tabType) {
 		sqlWorkingDir = ""
 	} else {
 		release, err := s.lifecycle.admit(workingDir, tabPayloadLinkDir(stored))
@@ -107,7 +107,9 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 	// the canonical top-level against the tracked worktrees. Best-effort: a
 	// dir outside any tracked worktree leaves the tab unbound, matching
 	// today's behavior for non-worktree files.
-	s.linkTabToWorktree(ctx, owner.String(), tabPayloadLinkDir(stored), tabType, p.TabID)
+	if tabTypeParticipatesInGit(tabType) {
+		s.linkTabToWorktree(ctx, owner.String(), tabPayloadLinkDir(stored), tabType, p.TabID)
+	}
 	s.publishRegistered(owner, p.TabID, stored)
 	return nil
 }
@@ -176,6 +178,24 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 	}
 }
 
+// tabTypeParticipatesInGit reports whether tabs of this kind have a Git
+// working directory, link into worktree_tabs, or accept worktree removal on
+// close. Exhaustive so every new TabType explicitly opts in or out.
+func tabTypeParticipatesInGit(tabType leapmuxv1.TabType) bool {
+	switch tabType {
+	case leapmuxv1.TabType_TAB_TYPE_AGENT,
+		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+		leapmuxv1.TabType_TAB_TYPE_FILE:
+		return true
+	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
+		leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+		return false
+	}
+	return false
+}
+
 // tabPayloadLinkDir is the directory whose worktree this tab ref-counts.
 //
 // Only FILE tabs hold a file on disk inside a directory that `git worktree
@@ -183,6 +203,10 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 // directory). IMAGE and ARTIFACT tabs read SQLite/saved rows and never pin a
 // worktree.
 func tabPayloadLinkDir(payload *leapmuxv1.TabPayload) string {
+	tabType, err := tabPayloadType(payload)
+	if err != nil || !tabTypeParticipatesInGit(tabType) {
+		return ""
+	}
 	if file := payload.GetFile(); file != nil {
 		return filepath.Dir(file.GetFilePath())
 	}

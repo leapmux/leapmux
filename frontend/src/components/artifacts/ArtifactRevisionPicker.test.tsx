@@ -428,4 +428,58 @@ describe('ArtifactRevisionPicker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save revision' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the file as a revision.')
   })
+
+  it('keeps loaded choices matching formatted labels when server query omits synthetic version text', async () => {
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [
+          makeSummary({
+            artifactId: 'csv-1',
+            revisionId: 'rev-1',
+            title: 'CSV table',
+            kind: ArtifactKind.CSV,
+            messageId: 'm-1',
+            messageSeq: 2n,
+          }),
+        ],
+      }))
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [],
+      }))
+
+    render(() => (
+      <ArtifactRevisionPicker
+        target={{
+          kind: 'candidate',
+          candidate: {
+            ref: { artifactId: 'csv-2', revisionId: 'rev-2' },
+            messageId: 'm-2',
+            title: 'CSV table',
+            kind: ArtifactKind.CSV,
+            ordinal: 1n,
+            seq: 3n,
+          },
+        }}
+        workerId="worker"
+        workspaceId="ws-1"
+        close={vi.fn()}
+        saved={vi.fn()}
+      />
+    ))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    expect(await screen.findByRole('menuitemradio', { name: 'CSV table v1 · message 2' })).toBeVisible()
+
+    fireEvent.input(screen.getByRole('searchbox', { name: 'Filter artifact revisions' }), {
+      target: { value: 'CSV table v1' },
+    })
+    await vi.waitFor(() => {
+      expect(listSpy).toHaveBeenCalledTimes(2)
+      expect(listSpy.mock.calls[1]?.[1]?.query).toBe('CSV table v1')
+    })
+
+    // Even after the debounced server query returns empty for the synthetic "v1"
+    // suffix, the loaded choice whose formatted label matches remains visible.
+    expect(screen.getByRole('menuitemradio', { name: 'CSV table v1 · message 2' })).toBeVisible()
+  })
 })

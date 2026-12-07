@@ -46,7 +46,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT or ARTIFACTS")
 		return
 	}
-	if !requireCloseScopes(sender, caller, closeScope, r.GetWorktreeAction()) || svc.cancelPendingCreation(ctx, caller, r, sender) {
+	if !requireCloseScopes(sender, caller, tabType, closeScope, r.GetWorktreeAction()) || svc.cancelPendingCreation(ctx, caller, r, sender) {
 		return
 	}
 	switch tabType {
@@ -133,19 +133,25 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 // closeScope, the scope that closes a tab of the requested type, and reports
 // whether the caller passed.
 //
-// A WORKTREE_ACTION_REMOVE close also needs git:write, whatever the tab type.
-// The removal runs `git worktree remove --force` and `git branch -D` -- a
+// For Git-participating tab types, WORKTREE_ACTION_REMOVE also needs git:write:
+// the removal runs `git worktree remove --force` and `git branch -D`, a
 // destructive write that scope.proto places under git:write ("manage a
 // worktree"). No closeScope carries git:write, so without this check a grant
 // that may only close agent tabs, or only read files, could delete a worktree
 // and its branch. The escalation happens here, at the action, so that a KEEP
-// close keeps needing only closeScope.
-func requireCloseScopes(sender channel.ResponseWriter, caller channel.Caller, closeScope leapmuxv1.Scope, action leapmuxv1.WorktreeAction) bool {
+// close keeps needing only closeScope. Tabs that do not participate in Git
+// (IMAGE, ARTIFACT, ARTIFACTS) skip git:write escalation so their payload
+// lookup and InvalidArgument refusal run in order.
+func requireCloseScopes(sender channel.ResponseWriter, caller channel.Caller, tabType leapmuxv1.TabType, closeScope leapmuxv1.Scope, action leapmuxv1.WorktreeAction) bool {
 	// The refusal uses the words of the registrar's method-level check.
 	if refuseUngranted(sender, caller, closeScope) {
 		return false
 	}
-	if action == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE && !caller.Allows(leapmuxv1.Scope_SCOPE_GIT_WRITE) {
+	if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !canWriteArtifactViewer(caller) {
+		sendPermissionDenied(sender, "artifact viewer close requires its exact tab kind and direct owner access")
+		return false
+	}
+	if tabTypeParticipatesInGit(tabType) && action == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE && !caller.Allows(leapmuxv1.Scope_SCOPE_GIT_WRITE) {
 		sendPermissionDenied(sender, "removing a worktree needs the git:write permission")
 		return false
 	}

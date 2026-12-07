@@ -1,5 +1,6 @@
 import type { ArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ARTIFACT_KIND_DEFAULT_EXTENSION } from '~/generated/contracts/artifact-kinds'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 
 // Leave room in a 255-byte path component for the desktop save's temporary suffix.
@@ -77,35 +78,15 @@ function versionedFilename(base: string, ordinal: bigint, extension: string, fal
 }
 
 function defaultArtifactExtension(revision: ArtifactRevision): string {
-  switch (revision.kind) {
-    case ArtifactKind.REPORT:
-    case ArtifactKind.CHART:
-      return '.json'
-    case ArtifactKind.HTML:
-      return '.html'
-    case ArtifactKind.SVG:
-      return '.svg'
-    case ArtifactKind.PDF:
-      return '.pdf'
-    case ArtifactKind.CSV:
-      return '.csv'
-    case ArtifactKind.TSV:
-      return '.tsv'
-    case ArtifactKind.IMAGE:
-      return ({
-        'image/png': '.png',
-        'image/jpeg': '.jpg',
-        'image/gif': '.gif',
-        'image/webp': '.webp',
-      })[revision.mediaType] ?? '.bin'
-    case ArtifactKind.MERMAID:
-    case ArtifactKind.CAROUSEL:
-    case ArtifactKind.TABLE:
-    case ArtifactKind.MARKDOWN:
-      return '.md'
-    default:
-      return '.bin'
+  if (revision.kind === ArtifactKind.IMAGE) {
+    return ({
+      'image/png': '.png',
+      'image/jpeg': '.jpg',
+      'image/gif': '.gif',
+      'image/webp': '.webp',
+    })[revision.mediaType] ?? ARTIFACT_KIND_DEFAULT_EXTENSION[ArtifactKind.IMAGE]
   }
+  return ARTIFACT_KIND_DEFAULT_EXTENSION[revision.kind] || '.bin'
 }
 
 function escapeGfmCell(text: string): string {

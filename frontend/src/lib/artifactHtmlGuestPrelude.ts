@@ -1,6 +1,6 @@
 /** QuickJS runs this before the document scripts. The host retains the returned dispatch function. */
 export const guestPrelude = String.raw`
-(input, emit, schedule, cancel, maxQueryMatches) => {
+(input, emit, schedule, cancel, config) => {
   'use strict'
   const nodes = new Map(input.map(node => [node.id, node]))
   const elements = new Map()
@@ -8,16 +8,17 @@ export const guestPrelude = String.raw`
   const listeners = new Map()
   const timers = new Map()
   let nextTimer = 0
-  const boolAttrs = new Set(['open', 'checked', 'disabled', 'hidden', 'selected', 'readonly'])
-  const safeAttrNames = new Set([
-    'open', 'disabled', 'hidden', 'checked', 'selected', 'readonly', 'type', 'role', 'scope',
-    'aria-hidden', 'aria-pressed', 'aria-expanded', 'aria-selected', 'aria-current',
-  ])
-  const controlTags = new Set(['input', 'textarea', 'select'])
-  const dataAttrRe = /^data-[a-z][a-z0-9-]{0,47}$/
-  const identRe = /^[a-z_][\w-]{0,63}$/i
-  const tagRe = /^(?:\*|[a-z][a-z0-9-]{0,31})$/i
-  const attrSelRe = /^\[([a-z][a-z0-9-]{0,47})(?:=(?:"([\w .:-]{0,64})"|'([\w .:-]{0,64})'|([\w-]{1,64})))?\]$/i
+  const boolAttrs = new Set(config.boolAttrs)
+  const safeAttrNames = new Set(config.safeAttrNames)
+  const controlTags = new Set(config.controlTags)
+  const dataAttrRe = new RegExp(config.dataAttrRe.source, config.dataAttrRe.flags)
+  const identRe = new RegExp(config.identRe.source, config.identRe.flags)
+  const tagRe = new RegExp(config.tagRe.source, config.tagRe.flags)
+  const attrSelRe = new RegExp(config.attrSelRe.source, config.attrSelRe.flags)
+  const maxSelectorLength = config.maxSelectorLength
+  const maxSelectorSegments = config.maxSelectorSegments
+  const maxCompoundTokens = config.maxCompoundTokens
+  const maxQueryMatches = config.maxQueryMatches
   const read = (node, name) => node.attributes.find(attr => attr.name === name)?.value
   const store = (node, name, value) => {
     const existing = node.attributes.find(attr => attr.name === name)
@@ -122,11 +123,11 @@ export const guestPrelude = String.raw`
         return null
       }
     }
-    return tokens.length > 0 && tokens.length <= 5 ? tokens : null
+    return tokens.length > 0 && tokens.length <= maxCompoundTokens ? tokens : null
   }
   function parseQuery(selector) {
     const raw = String(selector).trim().replace(/\s*([>+~])\s*/g, ' $1 ').replace(/\s+/g, ' ')
-    if (!raw || raw.length > 160) throw new TypeError('Unsupported selector')
+    if (!raw || raw.length > maxSelectorLength) throw new TypeError('Unsupported selector')
     const parts = []
     let current = ''
     let bracket = 0
@@ -164,7 +165,7 @@ export const guestPrelude = String.raw`
       if (!compound) throw new TypeError('Unsupported selector')
       parsed.push(compound)
       segments++
-      if (segments > 4) throw new TypeError('Unsupported selector')
+      if (segments > maxSelectorSegments) throw new TypeError('Unsupported selector')
       expectSegment = false
     }
     if (expectSegment || segments === 0) throw new TypeError('Unsupported selector')

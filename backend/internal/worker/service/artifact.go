@@ -512,6 +512,17 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		return nil, err
 	}
 
+	var enforceScope int64
+	switch req.GetScope() {
+	case leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_UNSPECIFIED,
+		leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_ALL:
+		enforceScope = 0
+	case leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_SCOPED:
+		enforceScope = 1
+	default:
+		return nil, artifactInvalid("artifact list scope specifies an unknown scope")
+	}
+
 	var includeHidden, filterKinds, filterAgents, filterWorkingDirs, excludeArchived int64
 	if req.GetIncludeHidden() {
 		includeHidden = 1
@@ -559,6 +570,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 			FilterKinds:       filterKinds,
 			KindsJson:         string(kindsJSON),
 			QueryLower:        sqlQueryLower,
+			EnforceScope:      enforceScope,
 			FilterAgents:      filterAgents,
 			FilterWorkingDirs: filterWorkingDirs,
 			AgentIdsJson:      string(agentIDsJSON),
@@ -585,6 +597,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 				FilterKinds:       filterKinds,
 				KindsJson:         string(kindsJSON),
 				QueryLower:        "",
+				EnforceScope:      enforceScope,
 				FilterAgents:      filterAgents,
 				FilterWorkingDirs: filterWorkingDirs,
 				AgentIdsJson:      string(agentIDsJSON),
@@ -611,7 +624,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 			}
 			last := batch[len(batch)-1]
 			scanHasCursor = 1
-			scanCursorTime = last.ArtifactRevision.CreatedAt
+			scanCursorTime = last.ArtifactFamily.LatestRevisionCreatedAt
 			scanCursorID = last.ArtifactFamily.ID
 		}
 	}
@@ -642,7 +655,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 				Source:   artifactLibrarySource(),
 				Origin:   origin,
 			},
-			RevisionCount:    uint64(row.RevisionCount),
+			RevisionCount:    uint64(row.ArtifactFamily.RevisionCount),
 			AuthorAgentId:    row.ArtifactFamily.AuthorAgentID,
 			AuthorTerminalId: row.ArtifactFamily.AuthorTerminalID,
 			SourcePath:       row.ArtifactFamily.SourcePath,
@@ -661,7 +674,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		if len(response.Artifacts) == 0 {
 			return nil, &artifactRequestError{code: codes.ResourceExhausted, message: "channel has insufficient space for artifact listing"}
 		}
-		response.NextCursor = encodeArtifactListCursor(lastEmitted.ArtifactRevision.CreatedAt.Time, lastEmitted.ArtifactFamily.ID)
+		response.NextCursor = encodeArtifactListCursor(lastEmitted.ArtifactFamily.LatestRevisionCreatedAt.Time, lastEmitted.ArtifactFamily.ID)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

@@ -170,6 +170,9 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 		if got.Type == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
 			return nil, cli.Newf(cli.CodeNotFound, "the hub reports no type for tab %s", got.ID)
 		}
+		if wt == closeWorktreeDiscard && !tabTypeParticipatesInGit(got.Type) {
+			return nil, cli.Usagef("cannot discard: this tab is not eligible to delete a linked worktree")
+		}
 		workspaceIDs = append(workspaceIDs, got.WorkspaceID)
 	}
 	cc, err := s.openCRDT(workspaceIDs...)
@@ -311,6 +314,24 @@ func closeArtifactTabInLayout(cc *crdtCall, tabID string, topology tabCloseTopol
 	return &tabCloseResult{ID: tabID, Type: resolve.TabTypeWireName(kind), Status: "closed", Tombstoned: true}, nil
 }
 
+// tabTypeParticipatesInGit reports whether tabs of this kind have a Git
+// working directory, link into worktree_tabs, or accept worktree actions on
+// close. Exhaustive so every new TabType explicitly opts in or out.
+func tabTypeParticipatesInGit(tt leapmuxv1.TabType) bool {
+	switch tt {
+	case leapmuxv1.TabType_TAB_TYPE_AGENT,
+		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+		leapmuxv1.TabType_TAB_TYPE_FILE:
+		return true
+	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
+		leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+		return false
+	}
+	return false
+}
+
 // closeTabOnWorker runs the close from the inspect to the result, and it
 // makes every worker call on w.
 //
@@ -334,7 +355,7 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 			return item.GetErrorHint() != ""
 		})
 	}
-	if wt != closeWorktreeKeep {
+	if wt != closeWorktreeKeep && tabTypeParticipatesInGit(tt) {
 		prepare := wt == closeWorktreePush || wt == closeWorktreeDiscard
 		review, reviewErr = inspectTabsCloseWithOptions(ctx, w, topology.ordinary, prepare)
 		if reviewErr != nil && !isWorkerUnreachable(reviewErr) {

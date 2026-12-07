@@ -37,6 +37,7 @@ type childCloseWorker struct {
 	listDescendantsCalls int
 	lineageOnlyCalls     int
 	inspectResp          *leapmuxv1.InspectLastTabCloseResponse
+	inspectLastCalls     int
 	inspectBatchResp     *leapmuxv1.InspectTabsCloseResponse
 	// One reply per read, consumed in order. A read after the queue is empty
 	// takes `inspectBatchResp`.
@@ -82,6 +83,7 @@ func (w *childCloseWorker) DispatchWith(_ context.Context, _ channel.Caller, req
 		writeProtoResponse(rw, &leapmuxv1.ListAgentsResponse{Agents: out})
 	case leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure:
 		w.mu.Lock()
+		w.inspectLastCalls++
 		resp := w.inspectResp
 		w.mu.Unlock()
 		if resp == nil {
@@ -858,6 +860,41 @@ func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{first, second}, tombstoned)
 	require.Zero(t, harness.channelOpens())
+}
+
+func TestRunTabClose_ArtifactsLibrarySkipsGitInspectAndRefusesDiscard(t *testing.T) {
+	libID := fullTestID("artifacts-lib")
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m")
+	hub := tabCloseHub()
+	hub.workers = workerRows("worker-A")
+	hub.tabs = []*leapmuxv1.WorkspaceTab{{
+		Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, TabId: libID},
+		TileId:      "root-1",
+		WorkerId:    hub.workers[0].GetId(),
+		WorkspaceId: "ws-1",
+	}}
+	state.tab(libID, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACTS)
+	hub.materialized = state.st
+
+	worker := &childCloseWorker{}
+	harness := startHubChannelHarness(t, hub, worker)
+
+	// --worktree=discard must be refused upfront before touching CRDT or Worker.
+	res := runControl(t, "tab", "close", "artifacts-lib", "--worktree", "discard", "--hub", harness.url)
+	res.requireFailure(t, cli.CodeUsage)
+	assert.Contains(t, res.Stdout+res.Stderr, "cannot discard")
+	assert.Zero(t, harness.channelOpens())
+
+	// Normal close tombstones and closes on the Worker without calling InspectLastTabClose.
+	data := runControl(t, "tab", "close", "artifacts-lib", "--hub", harness.url).Data(t)
+	assert.Equal(t, libID, data["id"])
+	assert.Equal(t, "artifacts", data["type"])
+	assert.Equal(t, true, data["tombstoned"])
+	assert.Equal(t, []string{libID}, worker.closed())
+	worker.mu.Lock()
+	inspectLastCalls := worker.inspectLastCalls
+	worker.mu.Unlock()
+	assert.Zero(t, inspectLastCalls)
 }
 
 // SWEEP-9: guardTabClose must reject a self target before closing any earlier

@@ -260,4 +260,42 @@ describe('parseArtifactHtml', () => {
     for (const candidate of rejectedControls)
       expect(parseArtifactHtml(candidate).diagnostic, candidate).toBeDefined()
   })
+
+  it('normalizes root selector chains to :host, maps child combinators across the surface wrapper, and drops qualified root rules without blocking preview', () => {
+    const markup = `
+      <style>
+        html { font-size: 16px; }
+        body { color: #111; }
+        :root { --accent: #09f; }
+        html body { line-height: 1.5; }
+        html > body { margin: 0; }
+        :root > body { padding: 8px; }
+        body .card { padding: 12px; }
+        html > body .title { font-weight: bold; }
+        body > .card { border-radius: 6px; }
+        html > body > .card { opacity: 0.9; }
+        html.dark { background: #000; }
+        body.dark .card { background: #222; }
+        :root.dark { --accent: #f90; }
+        html[data-theme="dark"] > body { color: #fff; }
+        body + .sibling { display: none; }
+      </style>
+      <div class="card"><span class="title">Hello</span></div>
+    `
+    const parsed = parseArtifactHtml(markup)
+    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.style.map(rule => rule.selector)).toEqual([
+      ':host',
+      ':host',
+      ':host',
+      ':host',
+      ':host',
+      ':host',
+      ':host .card',
+      ':host .title',
+      ':host > div > .card',
+      ':host > div > .card',
+    ])
+    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+  })
 })

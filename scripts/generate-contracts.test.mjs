@@ -16,6 +16,7 @@ import { describe, expect, it } from 'bun:test'
 
 import {
   bufDescriptor,
+  checkArtifactKinds,
   checkBackgroundTaskRoles,
   checkChatHistory,
   checkDesignTokens,
@@ -1963,6 +1964,7 @@ describe('generate', () => {
       'backend/generated/contracts/agent-input.go',
       'backend/generated/contracts/amp-protocol.go',
       'backend/generated/contracts/antigravity-protocol.go',
+      'backend/generated/contracts/artifact-kinds.go',
       'backend/generated/contracts/artifacts.go',
       'backend/generated/contracts/attachment-media.go',
       'backend/generated/contracts/background-task-roles.go',
@@ -2026,6 +2028,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/agent-input.ts',
       'frontend/src/generated/contracts/amp-protocol.ts',
       'frontend/src/generated/contracts/antigravity-protocol.ts',
+      'frontend/src/generated/contracts/artifact-kinds.ts',
       'frontend/src/generated/contracts/artifacts.ts',
       'frontend/src/generated/contracts/attachment-media.ts',
       'frontend/src/generated/contracts/background-task-roles.ts',
@@ -2110,6 +2113,17 @@ describe('generate', () => {
     expect(ts.match(/^export const /gm)).toHaveLength(limits.length)
     expect(goLimits.sort()).toEqual(limits)
     expect(tsLimits.sort()).toEqual(limits)
+  })
+
+  it('validates artifact-kinds enum coverage and unique extensions', () => {
+    const contract = JSON.parse(readFileSync(new URL('../contracts/artifact-kinds.json', import.meta.url), 'utf8'))
+    const kinds = Object.keys(contract.artifactKinds)
+    expect(() => checkArtifactKinds(contract, kinds)).not.toThrow()
+    expect(() => checkArtifactKinds(contract, [...kinds, 'ARTIFACT_KIND_EXTRA'])).toThrow(ContractError)
+
+    const duplicateExt = structuredClone(contract)
+    duplicateExt.artifactKinds.ARTIFACT_KIND_PDF.inferExtensions.push('.md')
+    expect(() => checkArtifactKinds(duplicateExt, kinds)).toThrow(ContractError)
   })
 
   it('preserves the canonical supplement type of each provider', () => {

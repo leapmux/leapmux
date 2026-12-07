@@ -764,10 +764,15 @@ CREATE TABLE artifact_families (
     retained_in_library INTEGER NOT NULL DEFAULT 0 CHECK (typeof(retained_in_library) = 'integer') CHECK (retained_in_library IN (0, 1)),
     derived_from_revision_id TEXT NOT NULL DEFAULT '',
     hidden_from_library_at DATETIME,
+    latest_revision_id TEXT NOT NULL DEFAULT '',
+    latest_revision_created_at DATETIME NOT NULL,
+    revision_count INTEGER NOT NULL DEFAULT 0 CHECK (typeof(revision_count) = 'integer') CHECK (revision_count >= 0),
     created_at DATETIME NOT NULL
 );
 CREATE INDEX idx_artifact_families_owner_hidden
-    ON artifact_families(owner_user_id, hidden_from_library_at, created_at DESC, id DESC);
+    ON artifact_families(owner_user_id, hidden_from_library_at, latest_revision_created_at DESC, id DESC);
+CREATE INDEX idx_artifact_families_owner_latest
+    ON artifact_families(owner_user_id, latest_revision_created_at DESC, id DESC);
 CREATE INDEX idx_artifact_families_owner_source_path
     ON artifact_families(owner_user_id, source_path) WHERE source_path <> '';
 
@@ -805,6 +810,41 @@ CREATE TABLE artifact_revisions (
     UNIQUE (artifact_id, ordinal)
 );
 CREATE INDEX idx_artifact_revision_snapshot ON artifact_revisions(snapshot_id);
+
+-- Keep artifact_families' denormalized head summary synchronized with revisions
+-- so ListArtifactFamilies uses index-backed keyset pagination with no temp sort.
+-- +goose StatementBegin
+CREATE TRIGGER trg_artifact_revisions_after_insert
+AFTER INSERT ON artifact_revisions
+BEGIN
+    UPDATE artifact_families
+    SET latest_revision_id = CASE
+            WHEN latest_revision_id = ''
+                 OR NEW.ordinal >= COALESCE((SELECT r.ordinal FROM artifact_revisions AS r WHERE r.id = artifact_families.latest_revision_id), 0)
+            THEN NEW.id
+            ELSE latest_revision_id
+        END,
+        latest_revision_created_at = CASE
+            WHEN latest_revision_id = ''
+                 OR NEW.ordinal >= COALESCE((SELECT r.ordinal FROM artifact_revisions AS r WHERE r.id = artifact_families.latest_revision_id), 0)
+            THEN NEW.created_at
+            ELSE latest_revision_created_at
+        END,
+        revision_count = revision_count + 1
+    WHERE id = NEW.artifact_id;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_artifact_revisions_after_update_created_at
+AFTER UPDATE OF created_at ON artifact_revisions
+WHEN NEW.id = (SELECT latest_revision_id FROM artifact_families WHERE id = NEW.artifact_id)
+BEGIN
+    UPDATE artifact_families
+    SET latest_revision_created_at = NEW.created_at
+    WHERE id = NEW.artifact_id;
+END;
+-- +goose StatementEnd
 
 CREATE TABLE artifact_revision_links (
     base_revision_id TEXT PRIMARY KEY CHECK (base_revision_id <> ''),
@@ -970,8 +1010,10 @@ CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_
 -- and terminals are closed by stamping closed_at, while a payload-backed tab is
 -- HARD DELETED on close, so its presence IS its openness.
 --
--- The projection covers every payload-backed kind, FILE and IMAGE alike: the
--- view reads tab_type from the row rather than stating a constant.
+-- The projection covers Git-participating payload-backed kinds only (FILE = 3);
+-- IMAGE (4), ARTIFACT (5), and ARTIFACTS (6) never participate in worktrees or
+-- quake reference counts. TestTabLocationsPayloadFilterMatchesProtoOrdinals
+-- pins the literal below.
 --
 -- workspace_archived rides along so the QUAKE REFERENCE COUNT can read this
 -- one relation too, rather than restating the per-type rule. Quake terminals
@@ -985,7 +1027,7 @@ SELECT 2, id, '', working_dir, workspace_archived
 FROM terminals WHERE closed_at IS NULL
 UNION ALL
 SELECT tab_type, tab_id, user_id, working_dir, workspace_archived
-FROM worker_tab_payloads;
+FROM worker_tab_payloads WHERE tab_type = 3;
 
 -- Pending operations protect resources until Hub publication has a known result.
 CREATE TABLE tab_creations (
@@ -1146,6 +1188,8 @@ DROP TABLE IF EXISTS artifact_tab_refs;
 DROP TABLE IF EXISTS artifact_discovery_identities;
 DROP TABLE IF EXISTS artifact_message_refs;
 DROP TABLE IF EXISTS artifact_revision_links;
+DROP TRIGGER IF EXISTS trg_artifact_revisions_after_update_created_at;
+DROP TRIGGER IF EXISTS trg_artifact_revisions_after_insert;
 DROP TABLE IF EXISTS artifact_revisions;
 DROP TABLE IF EXISTS artifact_snapshots;
 DROP TABLE IF EXISTS artifact_families;

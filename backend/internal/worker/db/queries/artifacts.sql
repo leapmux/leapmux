@@ -1,9 +1,14 @@
 -- name: CreateArtifactFamily :exec
 INSERT INTO artifact_families (
     id, owner_user_id, author_agent_id, author_terminal_id,
-    source_path, working_dir, retained_in_library, derived_from_revision_id, created_at
+    source_path, working_dir, retained_in_library, derived_from_revision_id,
+    created_at, latest_revision_created_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (
+    sqlc.arg(id), sqlc.arg(owner_user_id), sqlc.arg(author_agent_id), sqlc.arg(author_terminal_id),
+    sqlc.arg(source_path), sqlc.arg(working_dir), sqlc.arg(retained_in_library), sqlc.arg(derived_from_revision_id),
+    sqlc.arg(created_at), sqlc.arg(created_at)
+);
 
 -- name: GetArtifactFamilyOwner :one
 SELECT * FROM artifact_families WHERE owner_user_id = ? AND id = ?;
@@ -36,11 +41,9 @@ LIMIT 1;
 
 -- name: ListArtifactFamilies :many
 SELECT sqlc.embed(f), sqlc.embed(r),
-    s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size,
-    CAST((SELECT COUNT(*) FROM artifact_revisions AS rc WHERE rc.artifact_id = f.id) AS INTEGER) AS revision_count
+    s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size
 FROM artifact_families AS f
-JOIN artifact_revisions AS r ON r.artifact_id = f.id
-    AND r.ordinal = (SELECT MAX(r2.ordinal) FROM artifact_revisions AS r2 WHERE r2.artifact_id = f.id)
+JOIN artifact_revisions AS r ON r.id = f.latest_revision_id
 JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id)
     AND (CAST(sqlc.arg(include_hidden) AS INTEGER) = 1 OR f.hidden_from_library_at IS NULL)
@@ -57,7 +60,7 @@ WHERE f.owner_user_id = sqlc.arg(owner_user_id)
         OR instr(LOWER(f.source_path), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
     )
     AND (
-        (CAST(sqlc.arg(filter_agents) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_working_dirs) AS INTEGER) = 0)
+        (CAST(sqlc.arg(enforce_scope) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_agents) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_working_dirs) AS INTEGER) = 0)
         OR (
             CAST(sqlc.arg(filter_agents) AS INTEGER) = 1
             AND f.author_agent_id <> ''
@@ -78,10 +81,10 @@ WHERE f.owner_user_id = sqlc.arg(owner_user_id)
     )
     AND (
         CAST(sqlc.arg(has_cursor) AS INTEGER) = 0
-        OR r.created_at < sqlc.arg(cursor_created_at)
-        OR (r.created_at = sqlc.arg(cursor_created_at) AND f.id < sqlc.arg(cursor_artifact_id))
+        OR f.latest_revision_created_at < sqlc.arg(cursor_created_at)
+        OR (f.latest_revision_created_at = sqlc.arg(cursor_created_at) AND f.id < sqlc.arg(cursor_artifact_id))
     )
-ORDER BY r.created_at DESC, f.id DESC
+ORDER BY f.latest_revision_created_at DESC, f.id DESC
 LIMIT sqlc.arg(page_size);
 
 -- name: CreateArtifactSnapshot :exec

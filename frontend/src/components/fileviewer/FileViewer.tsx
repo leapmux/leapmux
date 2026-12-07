@@ -29,6 +29,7 @@ import { Icon } from '~/components/common/Icon'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
+import { ARTIFACT_KIND_BY_EXTENSION } from '~/generated/contracts/artifact-kinds'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -185,35 +186,12 @@ function binaryDiffMessageFromGit(
   return `Binary file ${name} differs in the ${newSide}.`
 }
 
-/** Map a file extension (with or without leading dot) to the matching ArtifactKind (mirrors backend InferKindFromPath). */
+/** Map a file extension (with or without leading dot) to the matching ArtifactKind from the shared contract. */
 function inferArtifactKindFromExt(fileExt: string): ArtifactKind {
-  switch (fileExt.toLowerCase().replace(/^\./u, '')) {
-    case 'md':
-    case 'markdown':
-      return ArtifactKind.MARKDOWN
-    case 'html':
-    case 'htm':
-      return ArtifactKind.HTML
-    case 'svg':
-      return ArtifactKind.SVG
-    case 'pdf':
-      return ArtifactKind.PDF
-    case 'csv':
-      return ArtifactKind.CSV
-    case 'tsv':
-      return ArtifactKind.TSV
-    case 'mmd':
-    case 'mermaid':
-      return ArtifactKind.MERMAID
-    case 'png':
-    case 'jpg':
-    case 'jpeg':
-    case 'gif':
-    case 'webp':
-      return ArtifactKind.IMAGE
-    default:
-      return ArtifactKind.BINARY
-  }
+  const normalized = fileExt.toLowerCase().replace(/^\./u, '')
+  return (normalized
+    ? ARTIFACT_KIND_BY_EXTENSION[`.${normalized}`]
+    : undefined) ?? ArtifactKind.BINARY
 }
 
 /** Parse the wrapped scroll-position value, returning null when stale or malformed. */

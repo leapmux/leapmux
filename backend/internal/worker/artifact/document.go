@@ -205,26 +205,8 @@ func validateText(kind leapmuxv1.ArtifactKind, data []byte, doc *Document) error
 // InferKindFromPath maps an unambiguous file extension to its ArtifactKind.
 func InferKindFromPath(filePath string) (leapmuxv1.ArtifactKind, bool) {
 	ext := strings.ToLower(path.Ext(strings.ReplaceAll(filePath, "\\", "/")))
-	switch ext {
-	case ".md", ".markdown":
-		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, true
-	case ".html", ".htm":
-		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML, true
-	case ".svg":
-		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, true
-	case ".pdf":
-		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, true
-	case ".csv":
-		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, true
-	case ".tsv":
-		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV, true
-	case ".mmd", ".mermaid":
-		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID, true
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, true
-	default:
-		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, false
-	}
+	kind, ok := contracts.ArtifactKindByExtension[ext]
+	return kind, ok
 }
 
 // KindToken returns the lowercase CLI/display token for an ArtifactKind.

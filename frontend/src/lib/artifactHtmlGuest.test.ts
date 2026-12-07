@@ -3,7 +3,7 @@ import { QuickJSRuntime } from 'quickjs-emscripten'
 import { describe, expect, it, vi } from 'vitest'
 import { createArtifactHtmlGuest } from './artifactHtmlGuest'
 import { parseArtifactHtml } from './artifactHtmlParser'
-import { HTML_PREVIEW_LIMITS } from './artifactHtmlProtocol'
+import { GUEST_PROTOCOL_CONFIG, HTML_PREVIEW_LIMITS } from './artifactHtmlProtocol'
 
 const identity: PreviewRequestIdentity = { previewId: 'preview-1', runGeneration: 1, requestId: 1 }
 
@@ -699,6 +699,56 @@ describe('createArtifactHtmlGuest', () => {
       finally {
         guest.dispose()
       }
+    }
+  })
+
+  it('enforces runtime-injected GUEST_PROTOCOL_CONFIG attribute allowlists and selector limits in the guest', async () => {
+    const tooLongSelector = `.${'a'.repeat(GUEST_PROTOCOL_CONFIG.maxSelectorLength)}`
+    const tooManySegments = Array.from({ length: GUEST_PROTOCOL_CONFIG.maxSelectorSegments + 1 }).fill('div').join(' ')
+    const tooManyTokens = `div${'.a'.repeat(GUEST_PROTOCOL_CONFIG.maxCompoundTokens)}`
+    const parsed = parseArtifactHtml(`
+      <div id="wrap" data-role="card"><button id="btn" aria-pressed="true" disabled>Go</button></div>
+      <p id="out"></p>
+      <script>
+        const checks = [];
+        checks.push(Boolean(document.querySelector('[data-role="card"] > button[aria-pressed="true"][disabled]')));
+        for (const bad of [
+          '[href="https://example.test"]',
+          ${JSON.stringify(tooLongSelector)},
+          ${JSON.stringify(tooManySegments)},
+          ${JSON.stringify(tooManyTokens)},
+        ]) {
+          try {
+            document.querySelector(bad);
+            checks.push('accepted');
+          } catch (err) {
+            checks.push(err instanceof TypeError ? 'rejected' : 'other');
+          }
+        }
+        document.getElementById('out').textContent = checks.join(',');
+      </script>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      const outId = parsed.nodes.find(node => node.tag === 'p')!.id
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            {
+              nodeId: outId,
+              text: 'true,rejected,rejected,rejected,rejected',
+            },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
     }
   })
 })

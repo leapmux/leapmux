@@ -3,7 +3,7 @@ import type { ParsedArtifactHtml } from './artifactHtmlParser'
 import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionNode, ProjectionPatch } from './artifactHtmlProtocol'
 import { getQuickJS } from 'quickjs-emscripten'
 import { guestPrelude } from './artifactHtmlGuestPrelude'
-import { allowProjectionPatch, HTML_PREVIEW_LIMITS, isControlProjectionTag, projectionUpdateTargets } from './artifactHtmlProtocol'
+import { allowProjectionPatch, GUEST_PROTOCOL_CONFIG, HTML_PREVIEW_LIMITS, isControlProjectionTag, projectionUpdateTargets } from './artifactHtmlProtocol'
 
 const timerIdPattern = /^[1-9]\d{0,9}$/u
 const cleanDiagnostic = (value: string) => value.replaceAll(/[\r\n]+/gu, ' ').slice(0, 240)
@@ -327,15 +327,21 @@ export async function createArtifactHtmlGuest(
       disposition(json.error)
       return
     }
-    const maxQueryMatches = vm.newNumber(HTML_PREVIEW_LIMITS.maxQueryMatches)
+    const guestConfig = vm.evalCode(`JSON.parse(${JSON.stringify(JSON.stringify(GUEST_PROTOCOL_CONFIG))})`, 'preview-protocol.js', { type: 'global' })
+    if (guestConfig.error) {
+      setup.value.dispose()
+      json.value.dispose()
+      disposition(guestConfig.error)
+      return
+    }
     const prepared = vm.callFunction(setup.value, vm.undefined, [
       json.value,
       emit,
       schedule,
       cancel,
-      maxQueryMatches,
+      guestConfig.value,
     ])
-    maxQueryMatches.dispose()
+    guestConfig.value.dispose()
     setup.value.dispose()
     json.value.dispose()
     if (prepared.error) {

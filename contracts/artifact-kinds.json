@@ -1,0 +1,61 @@
+{
+  "_readme": "Single source of truth for ArtifactKind file extension inference and default download extensions across Go (InferKindFromPath) and TypeScript (FileViewer inferArtifactKindFromExt, artifactExport defaultArtifactExtension). task generate-contracts cross-checks every ArtifactKind proto enum value against buf build descriptors and asserts that inferExtensions are lowercase dot-prefixed and globally unique across kinds.",
+  "artifactKinds": {
+    "ARTIFACT_KIND_UNSPECIFIED": {
+      "inferExtensions": [],
+      "defaultExtension": ""
+    },
+    "ARTIFACT_KIND_REPORT": {
+      "inferExtensions": [],
+      "defaultExtension": ".json"
+    },
+    "ARTIFACT_KIND_HTML": {
+      "inferExtensions": [".html", ".htm"],
+      "defaultExtension": ".html"
+    },
+    "ARTIFACT_KIND_MERMAID": {
+      "inferExtensions": [".mmd", ".mermaid"],
+      "defaultExtension": ".md"
+    },
+    "ARTIFACT_KIND_CAROUSEL": {
+      "inferExtensions": [],
+      "defaultExtension": ".md"
+    },
+    "ARTIFACT_KIND_TABLE": {
+      "inferExtensions": [],
+      "defaultExtension": ".md"
+    },
+    "ARTIFACT_KIND_CHART": {
+      "inferExtensions": [],
+      "defaultExtension": ".json"
+    },
+    "ARTIFACT_KIND_IMAGE": {
+      "inferExtensions": [".png", ".jpg", ".jpeg", ".gif", ".webp"],
+      "defaultExtension": ".bin"
+    },
+    "ARTIFACT_KIND_BINARY": {
+      "inferExtensions": [],
+      "defaultExtension": ".bin"
+    },
+    "ARTIFACT_KIND_CSV": {
+      "inferExtensions": [".csv"],
+      "defaultExtension": ".csv"
+    },
+    "ARTIFACT_KIND_TSV": {
+      "inferExtensions": [".tsv"],
+      "defaultExtension": ".tsv"
+    },
+    "ARTIFACT_KIND_MARKDOWN": {
+      "inferExtensions": [".md", ".markdown"],
+      "defaultExtension": ".md"
+    },
+    "ARTIFACT_KIND_SVG": {
+      "inferExtensions": [".svg"],
+      "defaultExtension": ".svg"
+    },
+    "ARTIFACT_KIND_PDF": {
+      "inferExtensions": [".pdf"],
+      "defaultExtension": ".pdf"
+    }
+  }
+}

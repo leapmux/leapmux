@@ -31,7 +31,7 @@ func (svc *Service) liveWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, er
 	}
 	tabs := make([]liveWorktreeTab, 0, len(rows))
 	for _, row := range rows {
-		if row.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT || row.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS {
+		if !tabTypeParticipatesInGit(row.TabType) {
 			continue
 		}
 		tab := liveWorktreeTab{

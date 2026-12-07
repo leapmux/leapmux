@@ -33,7 +33,7 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 			return
 		}
 		stored.WorkingDir = workingDir
-		if stored.GetArtifact() != nil || stored.GetArtifactLibrary() != nil {
+		if !tabTypeParticipatesInGit(op.publication.GetTabType()) {
 			err = svc.persistPayloadCreation(op, stored)
 		} else {
 			var release func()
@@ -90,11 +90,12 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 				return err
 			}
 		}
+		tabType := op.publication.GetTabType()
 		sqlWorkingDir := stored.WorkingDir
-		if stored.GetArtifactLibrary() != nil {
+		if !tabTypeParticipatesInGit(tabType) {
 			sqlWorkingDir = ""
 		}
-		if err := q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{UserID: op.key().owner, TabID: op.key().tabID, TabType: int64(op.publication.GetTabType()), Payload: blob, WorkingDir: sqlWorkingDir}); err != nil {
+		if err := q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{UserID: op.key().owner, TabID: op.key().tabID, TabType: int64(tabType), Payload: blob, WorkingDir: sqlWorkingDir}); err != nil {
 			return err
 		}
 		if origin != nil {
@@ -102,8 +103,8 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 				UserID: op.key().owner, TabID: op.key().tabID, RevisionID: origin.GetRef().GetRevisionId(),
 			})
 		}
-		if stored.GetArtifactLibrary() == nil {
-			svc.TabPayloads.linkTabToWorktreeUsing(ctx, q, op.key().owner, tabPayloadLinkDir(stored), op.publication.GetTabType(), op.key().tabID)
+		if tabTypeParticipatesInGit(tabType) {
+			svc.TabPayloads.linkTabToWorktreeUsing(ctx, q, op.key().owner, tabPayloadLinkDir(stored), tabType, op.key().tabID)
 		}
 		return nil
 	})

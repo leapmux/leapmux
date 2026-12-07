@@ -817,3 +817,80 @@ func TestArtifactsTabCloseRequiresAgentReadScope(t *testing.T) {
 			Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
 		}, &leapmuxv1.CloseTabResponse{})
 }
+
+func TestArtifactsTabRejectsWorktreeRemoveBeforeGitWrite(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _, _ := artifactPublicationFixture(t)
+	agentReadOnly := artifactTestCaller(t, svc)
+	agentReadOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_AGENT_READ)
+	withGitWrite := artifactTestCaller(t, svc)
+	withGitWrite.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_AGENT_READ, leapmuxv1.Scope_SCOPE_GIT_WRITE)
+
+	tabID := "artifacts-lib-no-remove-tab"
+	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{
+		UserID: svc.RegisteredBy().String(),
+		TabID:  tabID,
+		Payload: &leapmuxv1.TabPayload{
+			Kind: &leapmuxv1.TabPayload_ArtifactLibrary{
+				ArtifactLibrary: &leapmuxv1.ArtifactLibraryTabPayload{},
+			},
+		},
+	}))
+
+	// Both with and without git:write, WORKTREE_ACTION_REMOVE on ARTIFACTS must
+	// return InvalidArgument rather than PermissionDenied or silently closing.
+	for _, caller := range []channel.Caller{agentReadOnly, withGitWrite} {
+		w := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+			&leapmuxv1.CloseTabRequest{
+				Tab:            &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
+				WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			}, nil)
+		require.Len(t, w.errors, 1)
+		assert.EqualValues(t, codes.InvalidArgument, w.errors[0].code)
+	}
+
+	// The rejected close must leave the payload row intact.
+	storedType, err := svc.TabPayloads.TabTypeOf(t.Context(), svc.RegisteredBy().String(), tabID)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, storedType)
+}
+
+func TestListArtifactsEnforcesExplicitScope(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _, _ := artifactPublicationFixture(t)
+	owner := artifactTestCaller(t, svc)
+
+	var published leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "scoped-list-1",
+			Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+			Title:     "Scoped Doc",
+			Source:    []byte("# Scoped Doc\n"),
+		}, &published)
+
+	// ARTIFACT_LIST_SCOPE_SCOPED with empty agent_ids and working_dirs must return 0 artifacts.
+	var emptyScoped leapmuxv1.ListArtifactsResponse
+	callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
+		&leapmuxv1.ListArtifactsRequest{
+			Scope: leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_SCOPED,
+		}, &emptyScoped)
+	assert.Empty(t, emptyScoped.GetArtifacts())
+
+	// ARTIFACT_LIST_SCOPE_ALL returns all owned artifacts.
+	var allResp leapmuxv1.ListArtifactsResponse
+	callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
+		&leapmuxv1.ListArtifactsRequest{
+			Scope: leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_ALL,
+		}, &allResp)
+	require.Len(t, allResp.GetArtifacts(), 1)
+	assert.Equal(t, published.GetRevision().GetRef().GetArtifactId(), allResp.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId())
+
+	// Unknown scope enum value is rejected with InvalidArgument.
+	bad := callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
+		&leapmuxv1.ListArtifactsRequest{
+			Scope: leapmuxv1.ArtifactListScope(99),
+		}, nil)
+	require.Len(t, bad.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, bad.errors[0].code)
+}

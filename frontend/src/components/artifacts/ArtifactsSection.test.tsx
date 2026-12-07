@@ -5,6 +5,7 @@ import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import {
   ArtifactKind,
+  ArtifactListScope,
   ArtifactSummarySchema,
   HideArtifactResponseSchema,
   ListArtifactsResponseSchema,
@@ -199,7 +200,7 @@ describe('ArtifactsSection', () => {
     await screen.findByText('No artifacts yet.')
   })
 
-  it('does not fall back to Worker-wide listing when Workspace scope has no agents or directories', async () => {
+  it('sends explicit SCOPED list request when Workspace scope has no agents or directories', async () => {
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
       artifacts: [],
       nextCursor: '',
@@ -214,11 +215,21 @@ describe('ArtifactsSection', () => {
       />
     ))
 
-    await screen.findByText('No artifacts yet.')
-    expect(listSpy).not.toHaveBeenCalled()
-
-    // Switching to All scope queries the Worker.
-    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
     await waitFor(() => expect(listSpy).toHaveBeenCalledOnce())
+    expect(listSpy).toHaveBeenCalledWith('worker-1', expect.objectContaining({
+      scope: ArtifactListScope.SCOPED,
+      agentIds: [],
+      workingDirs: [],
+    }), expect.anything())
+    await screen.findByText('No artifacts yet.')
+
+    // Switching to All scope queries with ArtifactListScope.ALL.
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
+    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2))
+    expect(listSpy).toHaveBeenLastCalledWith('worker-1', expect.objectContaining({
+      scope: ArtifactListScope.ALL,
+      agentIds: [],
+      workingDirs: [],
+    }), expect.anything())
   })
 })

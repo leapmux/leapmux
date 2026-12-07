@@ -11,6 +11,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'so
 import { workerArtifact } from '~/api/workerRpc'
 import { Dialog } from '~/components/common/Dialog'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
+import { ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ChannelError } from '~/lib/channelError'
 import { libraryArtifactAddress, mergeArtifactSummaries } from './artifactCatalog'
 import { invalidateArtifactHistory } from './artifactHistory'
@@ -101,7 +102,11 @@ export function ArtifactRevisionPicker(props: {
   const [saving, setSaving] = createSignal(false)
   const [loadingChoices, setLoadingChoices] = createSignal(false)
   const [loadingMore, setLoadingMore] = createSignal(false)
-  const [items, setItems] = createSignal<ArtifactSummary[]>([])
+  const [loadedItems, setLoadedItems] = createSignal<ArtifactSummary[]>([])
+  const [searchedItems, setSearchedItems] = createSignal<ArtifactSummary[]>([])
+  const items = createMemo(() => searchedItems().length > 0
+    ? mergeArtifactSummaries(searchedItems(), loadedItems())
+    : loadedItems())
   const [nextCursor, setNextCursor] = createSignal('')
   const [error, setError] = createSignal('')
   const [head, setHead] = createSignal<ArtifactRevisionView>()
@@ -165,16 +170,28 @@ export function ArtifactRevisionPicker(props: {
           targetKind(),
         ],
         query,
+        scope: ArtifactListScope.ALL,
         limit: 50,
         cursor,
       }, { signal: req.signal })
       if (req.signal.aborted)
         return
-      if (append) {
-        setItems(prev => mergeArtifactSummaries(prev, response.artifacts))
+      if (query) {
+        if (append) {
+          setSearchedItems(prev => mergeArtifactSummaries(prev, response.artifacts))
+        }
+        else {
+          setSearchedItems(response.artifacts)
+        }
       }
       else {
-        setItems(response.artifacts)
+        setSearchedItems([])
+        if (append) {
+          setLoadedItems(prev => mergeArtifactSummaries(prev, response.artifacts))
+        }
+        else {
+          setLoadedItems(response.artifacts)
+        }
       }
       setNextCursor(response.nextCursor)
     }
@@ -193,6 +210,8 @@ export function ArtifactRevisionPicker(props: {
   createEffect(() => {
     void props.workerId
     void targetKind()
+    setLoadedItems([])
+    setSearchedItems([])
     setSelectedId(undefined)
     setHead(undefined)
   })

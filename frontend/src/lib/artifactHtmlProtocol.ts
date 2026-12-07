@@ -146,7 +146,7 @@ const textAttributes = new Set([
   'value',
   'datetime',
 ])
-const booleanAttributes = new Set([
+export const booleanAttributes: ReadonlySet<string> = new Set([
   'open',
   'checked',
   'disabled',
@@ -325,9 +325,11 @@ export function classifyArtifactHtmlHref(rawHref: string): ArtifactHtmlHref | nu
   return null
 }
 
+const controlProjectionTags = ['input', 'textarea', 'select'] as const
+
 /** Tags whose live value is synchronized between the ShadowRoot DOM and the QuickJS guest. */
-export function isControlProjectionTag(tag: AllowedTag): tag is 'input' | 'textarea' | 'select' {
-  return tag === 'input' || tag === 'textarea' || tag === 'select'
+export function isControlProjectionTag(tag: AllowedTag): tag is typeof controlProjectionTags[number] {
+  return (controlProjectionTags as readonly string[]).includes(tag)
 }
 
 export interface AttributeValue { name: string, value: string | boolean }
@@ -524,7 +526,54 @@ export function allowProjectionPatch(tag: AllowedTag, name: string, value: strin
 }
 
 const simpleTagToken = /^(?:\*|[a-z][a-z0-9-]{0,31})$/iu
-const simpleAttrSelector = /^\[([a-z][a-z0-9-]{0,47})(?:=(?:"[\w .:-]{0,64}"|'[\w .:-]{0,64}'|[\w-]{1,64}))?\]$/iu
+// eslint-disable-next-line regexp/no-unused-capturing-group -- Capturing groups 2-4 extract the attribute value in guestPrelude via GUEST_PROTOCOL_CONFIG.attrSelRe.
+const simpleAttrSelector = /^\[([a-z][a-z0-9-]{0,47})(?:=(?:"([\w .:-]{0,64})"|'([\w .:-]{0,64})'|([\w-]{1,64})))?\]$/iu
+const SELECTOR_LIMITS = {
+  maxLength: 160,
+  maxSegments: 4,
+  maxCompoundTokens: 5,
+} as const
+
+export interface GuestRegexSpec {
+  source: string
+  flags: string
+}
+
+export interface GuestProtocolConfig {
+  boolAttrs: readonly string[]
+  safeAttrNames: readonly string[]
+  controlTags: readonly string[]
+  dataAttrRe: GuestRegexSpec
+  identRe: GuestRegexSpec
+  tagRe: GuestRegexSpec
+  attrSelRe: GuestRegexSpec
+  maxSelectorLength: number
+  maxSelectorSegments: number
+  maxCompoundTokens: number
+  maxQueryMatches: number
+}
+
+function regexSpec(re: RegExp): GuestRegexSpec {
+  return { source: re.source, flags: re.flags }
+}
+
+/**
+ * Runtime protocol configuration injected into the QuickJS guest prelude so
+ * selector/attribute allowlists, regexes, and limits stay single-sourced.
+ */
+export const GUEST_PROTOCOL_CONFIG: GuestProtocolConfig = {
+  boolAttrs: [...booleanAttributes],
+  safeAttrNames: [...selectorSafeAttributes],
+  controlTags: [...controlProjectionTags],
+  dataAttrRe: regexSpec(dataAttributeName),
+  identRe: regexSpec(identityToken),
+  tagRe: regexSpec(simpleTagToken),
+  attrSelRe: regexSpec(simpleAttrSelector),
+  maxSelectorLength: SELECTOR_LIMITS.maxLength,
+  maxSelectorSegments: SELECTOR_LIMITS.maxSegments,
+  maxCompoundTokens: SELECTOR_LIMITS.maxCompoundTokens,
+  maxQueryMatches: HTML_PREVIEW_LIMITS.maxQueryMatches,
+}
 const allowedSimplePseudo = new Set([
   ':hover',
   ':focus',
@@ -605,7 +654,7 @@ function tokenizeCompound(segment: string): string[] | undefined {
 
 function allowCompoundSegment(segment: string, allowPseudo: boolean): boolean {
   const tokens = tokenizeCompound(segment)
-  if (!tokens || tokens.length === 0 || tokens.length > 5)
+  if (!tokens || tokens.length === 0 || tokens.length > SELECTOR_LIMITS.maxCompoundTokens)
     return false
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!
@@ -691,10 +740,8 @@ function splitSelectorParts(value: string): string[] | undefined {
 const combinators = new Set(['>', '+', '~'])
 
 function validateSelector(value: string, allowPseudo: boolean): boolean {
-  if (value.length === 0 || value.length > 160)
+  if (value.length === 0 || value.length > SELECTOR_LIMITS.maxLength)
     return false
-  if (allowPseudo && value === ':host')
-    return true
   const parts = splitSelectorParts(value)
   if (!parts || parts.length === 0)
     return false
@@ -715,7 +762,7 @@ function validateSelector(value: string, allowPseudo: boolean): boolean {
     if (!allowCompoundSegment(part, allowPseudo))
       return false
     segments++
-    if (segments > 4)
+    if (segments > SELECTOR_LIMITS.maxSegments)
       return false
     expectSegment = false
   }
@@ -723,7 +770,6 @@ function validateSelector(value: string, allowPseudo: boolean): boolean {
 }
 
 export const allowProjectionSelector = (value: string) => validateSelector(value, true)
-export const allowQuerySelector = (value: string) => validateSelector(value, false)
 
 function splitCssArgs(value: string, delimiter: ',' | ' '): string[] | undefined {
   const parts: string[] = []
