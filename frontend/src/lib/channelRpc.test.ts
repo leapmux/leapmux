@@ -139,56 +139,6 @@ describe('channelRpc', () => {
     expect(released()).toEqual([1])
   })
 
-  it('waits beyond the ordinary deadline for a connected setup mutation', async () => {
-    vi.useFakeTimers()
-    const ch = makeChannel()
-    const { mux, released } = makeMux()
-    const mutation = mux.call(ch, 'SetDeveloperTools', new Uint8Array(), 'while-connected')
-    const read = mux.call(ch, 'GetDeveloperTools', new Uint8Array())
-    const timedOut = expect(read).rejects.toThrow('timed out')
-    await vi.advanceTimersByTimeAsync(60_000)
-    await timedOut
-    expect(released()).toEqual([2])
-    expect(ch.pendingRequests.has(1)).toBe(true)
-    mux.deliverResponse(ch, 1, create(InnerRpcResponseSchema, {
-      result: {
-        case: 'payload',
-        value: new Uint8Array([37]),
-      },
-    }))
-    await expect(mutation).resolves.toEqual(new Uint8Array([37]))
-    expect(ch.pendingRequests.size).toBe(0)
-  })
-
-  it('distinguishes a missing reply from a failed handoff, a refusal and caller cancellation', async () => {
-    vi.useFakeTimers()
-    const ch = makeChannel()
-    const { mux } = makeMux()
-    const call = (signal?: AbortSignal) => mux.call(ch, 'Write', new Uint8Array(), 'while-connected', signal)
-    const disconnected = new ChannelError('transport', 'closed')
-    const sent = call()
-    mux.drainChannel(ch, disconnected, 'error')
-    await expect(sent).rejects.toMatchObject({ replyLost: true })
-    expect(disconnected.replyLost).toBe(false)
-
-    const fatal = call()
-    mux.drainChannel(ch, new ChannelError('transport', 'session revoked', { fatal: true }), 'error')
-    await expect(fatal).rejects.toMatchObject({ replyLost: false })
-    const identity = call()
-    mux.drainChannel(ch, new ChannelError('transport', 'key mismatch', { disconnected: false }), 'error')
-    await expect(identity).rejects.toMatchObject({ replyLost: false })
-
-    const controller = new AbortController()
-    const canceled = call(controller.signal)
-    controller.abort(disconnected)
-    await expect(canceled).rejects.toBe(disconnected)
-
-    const failed = makeMux({
-      send: () => { throw disconnected },
-    })
-    await expect(failed.mux.call(ch, 'Write', new Uint8Array(), 'while-connected')).rejects.toBe(disconnected)
-  })
-
   it('drops the pending entry and releases the id when call is aborted', async () => {
     const ch = makeChannel()
     const { mux, released } = makeMux()

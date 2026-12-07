@@ -48,6 +48,11 @@ func (h *Host) buildEphemeralStatus(a Account) *pb.DeveloperToolsStatus {
 	}
 }
 
+func (h *Host) terminalUnavailable(cliInsp cliInspection, shellInsp shellInspection, state AccountState) bool {
+	canConfigureCompletions := h.cfg.Generator != "" && len(shellInsp.shells) > 0
+	return !cliInsp.sourceAvailable && !canConfigureCompletions && !state.TerminalEnabled && cliInsp.installedCount == 0
+}
+
 func (h *Host) buildStatusWith(
 	ctx context.Context,
 	a Account,
@@ -79,9 +84,8 @@ func (h *Host) buildStatusWith(
 	termState := pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF
 	termUnavailable := ""
 
-	canConfigureCompletions := h.cfg.Generator != "" && len(shellInsp.shells) > 0
 	switch {
-	case !cliInsp.sourceAvailable && !canConfigureCompletions && !state.TerminalEnabled && cliInsp.installedCount == 0:
+	case h.terminalUnavailable(cliInsp, shellInsp, state):
 		termState = pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE
 		termUnavailable = cliInsp.unavailableReason
 	case state.TerminalEnabled:
@@ -219,27 +223,35 @@ func (h *Host) Set(ctx context.Context, req *pb.SetDeveloperToolsRequest) (*pb.S
 		// Apply Terminal changes or note resolutions.
 		if req.Terminal != nil {
 			if req.GetTerminal() {
-				cliChanges, cliWarnings, err := h.installCLI(a, &state, sp, resolveIDs, force, dryRun, false, now)
-				changes = append(changes, cliChanges...)
-				warnings = append(warnings, cliWarnings...)
-				if !dryRun && len(cliChanges) > 0 {
-					dirty = true
-				}
-				if err != nil {
-					return err
-				}
-				shChanges, shWarnings, err := h.syncShellCompletions(ctx, a, &state, sp, inv, resolveIDs, force, dryRun, true, false, now)
-				changes = append(changes, shChanges...)
-				warnings = append(warnings, shWarnings...)
-				if !dryRun && len(shChanges) > 0 {
-					dirty = true
-				}
-				if err != nil {
-					return err
-				}
-				if !dryRun {
-					state.TerminalEnabled = true
-					dirty = true
+				cliInsp := h.inspectCLI(a, state, sp)
+				shellInsp := h.inspectShells(a, state, inv)
+				if h.terminalUnavailable(cliInsp, shellInsp, state) {
+					if cliInsp.unavailableReason != "" {
+						warnings = append(warnings, cliInsp.unavailableReason)
+					}
+				} else {
+					cliChanges, cliWarnings, err := h.installCLI(a, &state, sp, resolveIDs, force, dryRun, false, now)
+					changes = append(changes, cliChanges...)
+					warnings = append(warnings, cliWarnings...)
+					if !dryRun && len(cliChanges) > 0 {
+						dirty = true
+					}
+					if err != nil {
+						return err
+					}
+					shChanges, shWarnings, err := h.syncShellCompletions(ctx, a, &state, sp, inv, resolveIDs, force, dryRun, true, false, now)
+					changes = append(changes, shChanges...)
+					warnings = append(warnings, shWarnings...)
+					if !dryRun && len(shChanges) > 0 {
+						dirty = true
+					}
+					if err != nil {
+						return err
+					}
+					if !dryRun {
+						state.TerminalEnabled = true
+						dirty = true
+					}
 				}
 			} else {
 				cliChanges, err := h.uninstallCLI(a, &state, dryRun)

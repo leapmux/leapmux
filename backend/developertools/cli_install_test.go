@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/shelldiscovery"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -186,17 +187,34 @@ func TestUninstallCLI_PreservesForeignReplacement(t *testing.T) {
 }
 
 func TestCLI_UnavailableCommandSource(t *testing.T) {
-	h, a := newTestHost(t)
-	h.cfg.CommandSource = ""
+	t.Run("soft-degrades without flipping TerminalEnabled or touching dotfiles", func(t *testing.T) {
+		h, a := newTestHost(t)
+		h.cfg.CommandSource = ""
+		h.cfg.Generator = ""
+		h.cfg.Shells = func() shelldiscovery.Inventory {
+			return shelldiscovery.Inventory{Paths: []string{"/bin/zsh"}}
+		}
+		zshrc := filepath.Join(a.Home, ".zshrc")
+		require.NoError(t, os.WriteFile(zshrc, []byte("# existing zshrc\n"), 0o644))
 
-	resp, err := h.Get(t.Context(), &pb.GetDeveloperToolsRequest{})
-	require.NoError(t, err)
-	assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE, resp.GetStatus().GetTerminal().GetState())
-	assert.NotEmpty(t, resp.GetStatus().GetTerminal().GetUnavailableReason())
+		resp, err := h.Get(t.Context(), &pb.GetDeveloperToolsRequest{})
+		require.NoError(t, err)
+		assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE, resp.GetStatus().GetTerminal().GetState())
+		assert.NotEmpty(t, resp.GetStatus().GetTerminal().GetUnavailableReason())
 
-	on := true
-	setResp, err := h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Terminal: &on})
-	require.NoError(t, err)
-	assert.NotEmpty(t, setResp.GetWarnings())
-	assert.NoFileExists(t, filepath.Join(userCommandDir(a), commandFilename("leapmux")))
+		on := true
+		setResp, err := h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.NotEmpty(t, setResp.GetWarnings())
+		assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE, setResp.GetStatus().GetTerminal().GetState())
+		assert.NoFileExists(t, filepath.Join(userCommandDir(a), commandFilename("leapmux")))
+
+		st, err := readAccountState(a)
+		require.NoError(t, err)
+		assert.False(t, st.TerminalEnabled, "unavailable Terminal must not flip TerminalEnabled to true")
+
+		gotRC, err := os.ReadFile(zshrc)
+		require.NoError(t, err)
+		assert.Equal(t, "# existing zshrc\n", string(gotRC), "unavailable Terminal must not modify shell dotfiles")
+	})
 }

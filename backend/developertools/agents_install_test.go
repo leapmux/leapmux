@@ -261,3 +261,30 @@ func TestRefreshOnStartup_UpdatesManagedOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, oldContent, string(skillDisabled), "disabled agents must not refresh outdated skills")
 }
+
+func TestAgents_SyncMergesConfiguredAndDiscoveredTargets(t *testing.T) {
+	h, a := newTestHost(t)
+
+	// Explicitly enroll codex via UpdateWorkerSkills before ~/.codex exists.
+	_, err := h.UpdateWorkerSkills(t.Context(), skills.WorkerStateUpdate{
+		AddTargets: []skills.Target{skills.TargetCodex},
+	}, false)
+	require.NoError(t, err)
+
+	// Simulate newly installed Claude Code harness on disk.
+	require.NoError(t, os.MkdirAll(filepath.Join(a.Home, ".claude"), 0o755))
+
+	// Turning Coding agents ON must preserve explicit codex AND discover claude.
+	on := true
+	_, err = h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Agents: &on})
+	require.NoError(t, err)
+
+	assert.FileExists(t, filepath.Join(a.Home, ".agents", "skills", "leapmux", "SKILL.md"))
+	assert.FileExists(t, filepath.Join(a.Home, ".codex", "skills", "leapmux", "SKILL.md"))
+	assert.FileExists(t, filepath.Join(a.Home, ".claude", "skills", "leapmux", "SKILL.md"))
+
+	st, err := readAccountState(a)
+	require.NoError(t, err)
+	require.NotNil(t, st.SkillTargets)
+	assert.ElementsMatch(t, []string{"agents", "codex", "claude"}, *st.SkillTargets)
+}

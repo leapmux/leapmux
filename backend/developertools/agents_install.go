@@ -169,7 +169,7 @@ func (h *Host) syncAgents(
 	dryRun bool,
 	now time.Time,
 ) ([]*pb.SetupPlannedChange, error) {
-	targets := skills.DiscoverUserTargets(a.Home, h.cfg.Getenv)
+	targets := h.allInspectableTargets(a, *state)
 	names := skills.Names()
 	var changes []*pb.SetupPlannedChange
 
