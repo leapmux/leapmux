@@ -4,6 +4,7 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createIdbConnection,
+  IDB_NATIVE_SCHEMA_VERSION,
   isIndexedDbAvailable,
   selectSweepVictims,
   stopWalk,
@@ -429,6 +430,164 @@ describe('createIdbConnection when an open is blocked', () => {
 
     conn.reset()
     closes.mockRestore()
+  })
+})
+
+describe('createIdbConnection when an open hangs silently', () => {
+  function hangingOpenRequest(): IDBOpenDBRequest {
+    const target = new EventTarget()
+    return Object.assign(target, {
+      onblocked: null,
+      onupgradeneeded: null,
+      onsuccess: null,
+      onerror: null,
+      readyState: 'pending' as IDBRequestReadyState,
+      source: null,
+      transaction: null,
+      error: null,
+    }) as unknown as IDBOpenDBRequest
+  }
+
+  it('rejects after openTimeoutMs and allows a later healthy open to succeed', async () => {
+    const healthy = new IDBFactory()
+    let shouldHang = true
+    const factory = new Proxy(healthy, {
+      get(target, prop) {
+        if (prop === 'open') {
+          return (name: string, version?: number) => (shouldHang
+            ? hangingOpenRequest()
+            : target.open(name, version))
+        }
+        const value: unknown = Reflect.get(target, prop, target)
+        return typeof value === 'function'
+          ? value.bind(target)
+          : value
+      },
+    })
+    vi.stubGlobal('indexedDB', factory)
+
+    const conn = createIdbConnection('hang-recover', STORES, { openTimeoutMs: 25 })
+    await expect(conn.open()).rejects.toThrow(/timed out/)
+
+    // The cached promise must be evicted on timeout so the next open retries.
+    shouldHang = false
+    const db = await conn.open()
+    expect(db.isOpen()).toBe(true)
+    conn.reset()
+  })
+
+  it('closes the connection if a timed-out open settles later', async () => {
+    const underlying = new IDBFactory()
+    let releaseLateOpen: (() => void) | undefined
+    let openedHandle: IDBDatabase | undefined
+
+    const factory = new Proxy(underlying, {
+      get(target, prop) {
+        if (prop === 'open') {
+          return (name: string, version?: number) => {
+            const realReq = target.open(name, version)
+            const proxyReq = hangingOpenRequest()
+            Object.defineProperty(proxyReq, 'transaction', {
+              get: () => realReq.transaction,
+              configurable: true,
+            })
+            Object.defineProperty(proxyReq, 'result', {
+              get: () => realReq.result,
+              configurable: true,
+            })
+            realReq.onupgradeneeded = (ev) => {
+              if (proxyReq.onupgradeneeded)
+                proxyReq.onupgradeneeded(ev)
+              proxyReq.dispatchEvent(new Event('upgradeneeded'))
+            }
+            realReq.onsuccess = (ev) => {
+              openedHandle = realReq.result
+              releaseLateOpen = () => {
+                Object.defineProperty(proxyReq, 'readyState', { value: 'done', configurable: true })
+                if (proxyReq.onsuccess)
+                  proxyReq.onsuccess(ev)
+                proxyReq.dispatchEvent(new Event('success'))
+              }
+            }
+            return proxyReq
+          }
+        }
+        const value: unknown = Reflect.get(target, prop, target)
+        return typeof value === 'function'
+          ? value.bind(target)
+          : value
+      },
+    })
+    vi.stubGlobal('indexedDB', factory)
+
+    const conn = createIdbConnection('hang-late-close', STORES, { openTimeoutMs: 25 })
+    await expect(conn.open()).rejects.toThrow(/timed out/)
+    await vi.waitFor(() => expect(releaseLateOpen).toBeDefined())
+
+    const closeSpy = vi.spyOn(openedHandle!, 'close')
+    releaseLateOpen!()
+    await vi.waitFor(() => expect(closeSpy).toHaveBeenCalled())
+
+    conn.reset()
+    closeSpy.mockRestore()
+  })
+
+  it('ignores non-positive openTimeoutMs values and opens normally', async () => {
+    const connZero = createIdbConnection('timeout-zero', STORES, { openTimeoutMs: 0 })
+    const dbZero = await connZero.open()
+    expect(dbZero.isOpen()).toBe(true)
+    connZero.reset()
+
+    const connNeg = createIdbConnection('timeout-neg', STORES, { openTimeoutMs: -10 })
+    const dbNeg = await connNeg.open()
+    expect(dbNeg.isOpen()).toBe(true)
+    connNeg.reset()
+  })
+
+  it('bounds a hanging deleteDatabase during schema-mismatch recreate', async () => {
+    // Seed a database with a mismatched schema so open() takes the recreate arm.
+    const underlying = new IDBFactory()
+    await new Promise<void>((resolve, reject) => {
+      const req = underlying.open('hang-delete-recreate', IDB_NATIVE_SCHEMA_VERSION)
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore('wrong_store', { keyPath: 'id' })
+      }
+      req.onsuccess = () => {
+        req.result.close()
+        resolve()
+      }
+      req.onerror = () => reject(req.error)
+    })
+
+    let deleteCalls = 0
+    const factory = new Proxy(underlying, {
+      get(target, prop) {
+        if (prop === 'deleteDatabase') {
+          return () => {
+            deleteCalls++
+            // Never fires success/error/blocked.
+            return Object.assign(new EventTarget(), {
+              onblocked: null,
+              onsuccess: null,
+              onerror: null,
+              readyState: 'pending',
+            }) as unknown as IDBOpenDBRequest
+          }
+        }
+        const value: unknown = Reflect.get(target, prop, target)
+        return typeof value === 'function'
+          ? value.bind(target)
+          : value
+      },
+    })
+    vi.stubGlobal('indexedDB', factory)
+
+    const conn = createIdbConnection('hang-delete-recreate', STORES, { openTimeoutMs: 25 })
+    // deleteDatabase timed out and fell through to reopen, which still sees the
+    // un-deleted mismatched schema and fails cleanly instead of hanging forever.
+    await expect(conn.open()).rejects.toThrow(/schema still unusable after recreate/)
+    expect(deleteCalls).toBe(1)
+    conn.reset()
   })
 })
 

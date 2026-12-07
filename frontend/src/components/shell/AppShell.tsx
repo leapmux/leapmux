@@ -127,7 +127,7 @@ import { renameTab } from './renameTab'
 import { resolveActiveWorkspace } from './resolveActiveWorkspace'
 import { createTabSelectionRestorer } from './restoreTabSelection'
 import { SectionDragProvider } from './SectionDragContext'
-import { isShellReady } from './shellReady'
+import { bootstrapWatchdogKey, isShellReady } from './shellReady'
 import { createLeftSidebarElement, createRightSidebarElement } from './SidebarElements'
 import { createTabBusyProbe } from './tabBusyProbe'
 import { TabDragProvider } from './TabDragContext'
@@ -1202,13 +1202,25 @@ export const AppShell: Component = () => {
   // "loading" flag was the earlier shape, and it painted the placeholder tree as
   // real; the projection still fills in if it does eventually land, and
   // `workspaceReady` picks it up on its own.
+  const watchdogKey = createMemo(() => bootstrapWatchdogKey({
+    workspacesLoaded: workspaceStore.state.loaded,
+    sectionsLoaded: sectionStore.state.loaded,
+    workspaceCount: workspaceStore.state.workspaces.length,
+    workspaceError: workspaceStore.state.error,
+    activeWorkspaceId: workspace.activeWorkspaceId(),
+    workspaceReady: workspaceReady(),
+    centerReady: centerReady(),
+  }))
+
   createEffect(() => {
-    const wsId = workspace.activeWorkspaceId()
-    if (!wsId || workspaceReady())
+    const key = watchdogKey()
+    if (key === null)
       return
     setBootstrapTimedOut(false)
     const timer = setTimeout(() => {
-      log.warn('CRDT bootstrap did not deliver workspace', { workspaceId: wsId })
+      log.warn('CRDT bootstrap did not deliver workspace', {
+        workspaceId: key || null,
+      })
       setBootstrapTimedOut(true)
     }, workspaceBootstrapTimeoutMs())
     onCleanup(() => clearTimeout(timer))

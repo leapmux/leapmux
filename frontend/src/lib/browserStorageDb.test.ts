@@ -34,12 +34,13 @@ import {
   runCleanup,
   setStorageAccount,
   setStorageAccountForTests,
+  STORAGE_HYDRATION_TIMEOUT_MS,
   storageAccountFor,
   storedKeyFor,
   TEST_HUB,
   updateKeyPinState,
 } from '~/lib/browserStorage'
-import { enqueueKvPut, kvInstanceIdForTests, peekKvPending, readKvRow, readTrustRowForTests, updateKvTransaction, writeTrustRowForTests } from '~/lib/browserStorageDb'
+import { enqueueKvPut, KV_OPEN_TIMEOUT_MS, kvInstanceIdForTests, peekKvPending, readKvRow, readTrustRowForTests, updateKvTransaction, writeTrustRowForTests } from '~/lib/browserStorageDb'
 import { IDB_NATIVE_SCHEMA_VERSION, IDB_SETUP_HISTORY_DATABASE_NAME, IDB_TRUST_DATABASE_NAME } from '~/lib/idb'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { seedKeyPin, testKeyPinHex } from '~/test-support/keyPins'
@@ -269,6 +270,108 @@ describe('hydrateStorageAccount', () => {
 
     expect(() => setStorageAccount(ACCOUNT)).not.toThrow()
     expect(localStorageGet(SYNC_KEY)).toBeUndefined()
+  })
+
+  // WebKit's IndexedDB can leave open() pending without firing success, error,
+  // or blocked. Without a deadline, AuthContext.setUser awaits this forever and
+  // wedges both BrowserSignIn (completing) and BootSplash (Restoring session).
+  it('resolves with an empty mirror when opening the database hangs past its deadline', async () => {
+    resetBrowserStorageForTests()
+    vi.useFakeTimers()
+    const hangingFactory = {
+      open: () => Object.assign(new EventTarget(), {
+        onblocked: null,
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        readyState: 'pending',
+        source: null,
+        transaction: null,
+        error: null,
+      }),
+      deleteDatabase: () => Object.assign(new EventTarget(), {
+        onblocked: null,
+        onsuccess: null,
+        onerror: null,
+        readyState: 'pending',
+      }),
+    } as unknown as IDBFactory
+    vi.stubGlobal('indexedDB', hangingFactory)
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const pending = prepareStorageAccount(ACCOUNT)
+      // openKv's own deadline (KV_OPEN_TIMEOUT_MS) settles before the outer
+      // STORAGE_HYDRATION_TIMEOUT_MS watchdog.
+      await vi.advanceTimersByTimeAsync(KV_OPEN_TIMEOUT_MS)
+      const prepared = await pending
+      expect(prepared.commit()).toBe(true)
+      expect(() => setStorageAccount(ACCOUNT)).not.toThrow()
+      expect(localStorageGet(SYNC_KEY)).toBeUndefined()
+    }
+    finally {
+      warn.mockRestore()
+      vi.useRealTimers()
+    }
+
+    // Recovery after the transient hang clears: the timed-out open attempt was
+    // evicted, so a later healthy hydration loads stored rows normally.
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    setStorageAccountForTests(TEST_USER_ID)
+    localStorageSet(SYNC_KEY, true)
+    await flushStorageWrites()
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+    expect(localStorageGet(SYNC_KEY)).toBe(true)
+  })
+
+  // Even after open() succeeds, a wedged IDB transaction must not hold the
+  // sign-in / session-restore path open indefinitely.
+  it('resolves with an empty mirror when a storage read transaction hangs past its deadline', async () => {
+    // Open the database cleanly first while fake-indexeddb uses real timers.
+    localStorageSet(SYNC_KEY, true)
+    await flushStorageWrites()
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+
+    resetBrowserStorageForTests()
+    // Keep setImmediate real so fake-indexeddb completes open() normally and
+    // reaches our hung transaction spies, while setTimeout drives the deadline.
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+    })
+    const getSpy = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(() => Object.assign(new EventTarget(), {
+      onsuccess: null,
+      onerror: null,
+      readyState: 'pending',
+      source: null,
+      transaction: null,
+      error: null,
+    }) as unknown as IDBRequest<unknown>)
+    const openCursorSpy = vi.spyOn(IDBObjectStore.prototype, 'openCursor').mockImplementation(() => Object.assign(new EventTarget(), {
+      onsuccess: null,
+      onerror: null,
+      readyState: 'pending',
+      source: null,
+      transaction: null,
+      error: null,
+    }) as unknown as IDBRequest<IDBCursorWithValue | null>)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const pending = prepareStorageAccount(ACCOUNT)
+      await vi.advanceTimersByTimeAsync(STORAGE_HYDRATION_TIMEOUT_MS)
+      const prepared = await pending
+      expect(prepared.commit()).toBe(true)
+      expect(() => setStorageAccount(ACCOUNT)).not.toThrow()
+      expect(localStorageGet(SYNC_KEY)).toBeUndefined()
+    }
+    finally {
+      getSpy.mockRestore()
+      openCursorSpy.mockRestore()
+      warn.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   // The invariant every synchronous reader rests on, checked at the one writer

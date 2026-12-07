@@ -1281,6 +1281,48 @@ export interface PreparedStorageAccount {
   commit: () => boolean
 }
 
+/**
+ * Deadline for hydrating the synchronous mirror during sign-in and session
+ * restore (milliseconds).
+ *
+ * `openKv` already bounds a hung `indexedDB.open`, but a wedged IDB read
+ * transaction after open would still leave `AuthContext.setUser` awaiting
+ * forever (wedging `BrowserSignIn` in `completing` and `BootSplash` in
+ * `Restoring session`). Racing the read against this deadline matches
+ * `useCrdtRuntime`'s checkpoint-hydration defense: losing the race falls back
+ * to built-in defaults instead of blocking sign-in.
+ */
+export const STORAGE_HYDRATION_TIMEOUT_MS = 10_000
+
+function readSyncRowsWithTimeout(account: StorageAccount, timeoutMs: number): Promise<KvRow[]> {
+  return new Promise<KvRow[]>((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled)
+        return
+      settled = true
+      log.warn('browser storage hydration timed out; this session runs on defaults', { timeoutMs })
+      resolve([])
+    }, timeoutMs)
+    readSyncRows(account).then(
+      (rows) => {
+        clearTimeout(timer)
+        if (settled)
+          return
+        settled = true
+        resolve(rows)
+      },
+      (err: unknown) => {
+        clearTimeout(timer)
+        if (settled)
+          return
+        settled = true
+        reject(err)
+      },
+    )
+  })
+}
+
 export async function prepareStorageAccount(account: StorageAccount): Promise<PreparedStorageAccount> {
   const token = ++hydrationToken
   // ALREADY HYDRATED FOR THIS ACCOUNT: nothing to do. The token still moves
@@ -1307,7 +1349,7 @@ export async function prepareStorageAccount(account: StorageAccount): Promise<Pr
   preferenceHydration = preferences
   let rows: KvRow[] = []
   try {
-    rows = await readSyncRows(account)
+    rows = await readSyncRowsWithTimeout(account, STORAGE_HYDRATION_TIMEOUT_MS)
   }
   catch (err) {
     log.warn('browser storage hydration failed; this session runs on defaults', err)

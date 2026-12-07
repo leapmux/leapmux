@@ -300,6 +300,33 @@ describe('BrowserSignIn', () => {
     expect(browserAuthDriver.startBrowserAuth).toHaveBeenCalledTimes(1)
   })
 
+  // The handoff succeeded but adoption was superseded without unmounting this
+  // view: return to idle so the user is not stranded behind disabled buttons.
+  it('returns to idle and allows retrying when adoption is superseded', async () => {
+    mockAdopt.mockResolvedValueOnce({ outcome: 'superseded', verificationRequired: false })
+    const { navigations } = renderSignIn()
+    await startCeremony()
+
+    browserAuthDriver.emit({ ceremonyId: 'c-1', ok: true, failure: '' })
+
+    const retryButton = await screen.findByRole('button', { name: 'Sign in with your browser' })
+    expect(retryButton).toBeEnabled()
+    expect(navigations).toEqual([])
+    expect(mockAdopt).toHaveBeenCalledOnce()
+
+    // Clicking again starts a fresh ceremony and completes sign-in normally.
+    browserAuthDriver.startBrowserAuth.mockResolvedValueOnce({
+      ceremonyId: 'c-2',
+      authorizeUrl: 'https://hub.example/authorize-2',
+    })
+    fireEvent.click(retryButton)
+    await vi.waitFor(() => expect(browserAuthDriver.openExternalUrl).toHaveBeenCalledTimes(2))
+    browserAuthDriver.emit({ ceremonyId: 'c-2', ok: true, failure: '' })
+
+    await vi.waitFor(() => expect(navigations).toEqual(['/']))
+    expect(mockAdopt).toHaveBeenCalledTimes(2)
+  })
+
   // The handoff succeeded but the account read failed: recovery owns the
   // state, so this view navigates nowhere and starts nothing more.
   it('does not navigate and starts no second ceremony when the account read fails', async () => {
