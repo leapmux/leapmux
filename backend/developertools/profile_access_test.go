@@ -66,3 +66,29 @@ func TestSharedProfileGroupsByPhysicalParentAcrossAncestries(t *testing.T) {
 		assert.Contains(t, row.Reason, "Multiple directory entries")
 	}
 }
+
+func TestEntryNameRuleNormalize(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		rule entryNameRule
+		in   string
+		want string
+		ok   bool
+	}{
+		{"exact keeps case", entryNamesExact, "Config.nu", "Config.nu", true},
+		{"exact keeps empty", entryNamesExact, "", "", true},
+		{"folded lowercases ASCII", entryNamesFolded, "Config.nu", "config.nu", true},
+		{"folded lowercases Unicode", entryNamesFolded, "Édit.nu", "édit.nu", true},
+		{"linux unicode folded lowercases ASCII", entryNamesLinuxUnicodeFolded, "Config.nu", "config.nu", true},
+		{"linux unicode folded rejects non-ASCII", entryNamesLinuxUnicodeFolded, "straße.nu", "", false},
+		{"unverified rejects entry", entryNamesUnverified, "config.nu", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := tc.rule.normalize(tc.in)
+			assert.Equal(t, tc.ok, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

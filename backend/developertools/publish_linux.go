@@ -12,9 +12,6 @@ func publishExclusive(src *os.File, from string, dst *os.File, to string) error 
 }
 
 func publicationVolume(dir *os.File) (string, error) {
-	if !localSkillVolume(dir) {
-		return "", nil
-	}
 	var stat unix.Statx_t
 	if err := unix.Statx(int(dir.Fd()), "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &stat); err != nil {
 		return "", err

@@ -25,8 +25,6 @@ const (
 	entryNamesExact
 	entryNamesFolded
 	entryNamesLinuxUnicodeFolded
-	entryNamesASCIIFolded
-	entryNamesASCIIUnverified
 )
 
 var errStartupEntryUnverified = errors.New("setup could not verify whether the startup filenames share an entry in this directory")
@@ -42,9 +40,7 @@ func startupEntryKey(path string, file observedFile) startupEntryIdentity {
 	if file.ancestor == "" || file.ancestor == parent.ancestry {
 		entry.key = startupEntryKeyWithRule(parent, rule)
 	}
-	// With an unreadable XFS comparison mode, ASCII letters need review.
-	// Other characters compare exactly in either XFS mode.
-	entry.unverifiedAliases = entry.key == "" && rule != entryNamesASCIIUnverified
+	entry.unverifiedAliases = entry.key == ""
 	return entry
 }
 
@@ -80,16 +76,6 @@ func (rule entryNameRule) normalize(name string) (string, bool) {
 			}
 		}
 		return strings.ToLower(name), true
-	case entryNamesASCIIFolded:
-		normalized := []byte(name)
-		for i, character := range normalized {
-			if character >= 'A' && character <= 'Z' {
-				normalized[i] += 'a' - 'A'
-			}
-		}
-		return string(normalized), true
-	case entryNamesASCIIUnverified:
-		return name, !strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 	default:
 		return "", false
 	}
