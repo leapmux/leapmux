@@ -64,16 +64,13 @@ On a Worker, `skill uninstall` takes either skill names (or `--all`) to remove t
 
 {{< tab name="Preferences" >}}
 
-Open **Preferences → Developer tools**. **Chat & Composer → Agent skills** opens the same page.
+Open **Preferences → Developer tools** (or choose **Developer tools…** from a Worker’s context menu in the Workers sidebar).
 
-{{< screenshot src="preferences-agent-skills" alt="Agent Skills entry in Preferences linking to Developer tools" caption="Return to Developer tools to change an existing skill selection." >}}
+{{< screenshot src="preferences-agent-skills" alt="Developer tools fleet table in Preferences" caption="Turn on Coding agents per machine, or use Turn on for all." >}}
 
-1. Choose a machine from the machine selector (or choose **Select multiple machines…** to configure several machines together).
-2. Under **Agent Skills**, toggle the target directories (**Install to**) and skills (**Skills**) directly in place. Selecting only **Claude Code** writes only there. The review identifies existing copies when two harnesses discover the same skill.
-3. Choose whether to enable **Keep skills updated when Worker starts**. Each Worker refreshes every selected skill in every selected directory. Unchecking a skill or directory keeps its installed files.
-4. Choose **Review & Apply…**, check the directories and files for each machine in the **Review changes** dialog, and choose **Apply changes**.
-
-To remove a particular installed copy, choose **Uninstall skills…** under **Maintenance & preferences**. Select the skill and directory to remove and choose **Review removal…**. If the directory is in the Worker’s saved selection, the skill leaves that selection across all directories, even when startup refresh is off. Copies in other directories stay installed. The review shows both effects before Apply.
+1. Flip the **Coding agents** switch ON for any machine (or click **Turn on for all** in the footer) to install all bundled skills into `~/.agents/skills` and any detected harness directories, and keep unmodified skills refreshed whenever the Worker starts.
+2. Click a machine row to expand its inline details. If any skill has local edits or an unmanaged copy, click **View diff** to inspect the unified diff inline, and **Restore original** to back up your copy and restore the bundled version.
+3. Flip **Coding agents** OFF to remove unmodified managed skills while preserving any locally edited files on disk.
 
 {{< /tab >}}
 
@@ -111,7 +108,7 @@ leapmux skill uninstall leapmux-review --target claude --dry-run
 LeapMux tracks installed skill versions and file checksums so updates stay safe:
 
 - **Unmodified managed skills** refresh cleanly on `leapmux skill install` or Worker startup auto-sync while keeping any extra files you added.
-- **Locally edited or pre-existing unmanaged skills** need explicit approval before replacement or removal. In the CLI, inspect them with `leapmux skill diff` before using `--force`. In Preferences, review the individual file before applying. Open its result afterward and choose **Compare with backup** to inspect the saved original.
+- **Locally edited or pre-existing unmanaged skills** are never overwritten silently. In the CLI, inspect them with `leapmux skill diff` before using `--force`. In Preferences, expand the machine row, click **View diff** to compare inline, and click **Restore original** (which saves a timestamped backup before restoring the bundled copy).
 - **Symlinked skill paths** are refused for writes and removals to prevent modifying files outside the target directory.
 
 ## Machine-readable documentation

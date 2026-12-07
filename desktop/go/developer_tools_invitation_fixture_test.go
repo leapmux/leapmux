@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 	if cli == "" {
 		t.Skip("an explicit setup_e2e CLI binary is required")
 	}
-	for _, test := range []string{"terminal first", "desktop first", "muted in desktop"} {
+	for _, test := range []string{"terminal first", "desktop first", "configured in desktop"} {
 		t.Run(test, func(t *testing.T) {
 			inheritedOverride := t.TempDir()
 			t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", inheritedOverride)
@@ -39,6 +40,7 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 			t.Setenv("CI", "")
 			t.Setenv("LEAPMUX_CONTROL_SOCK", "")
 			t.Setenv("LEAPMUX_CONTROL_NO_PROMPT", "")
+			t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", "")
 			identity := newFakeLocalWorkerHub(t, "owner", "session")
 			login := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -86,6 +88,26 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 				defer cancel()
 				cmd := exec.CommandContext(ctx, cli, "auth", "login", "--device-code", "--hub", login.URL)
 				cmd.Dir = home
+				// Isolate from ambient coding-agent harness markers so SuggestSetup sees an interactive terminal.
+				var cleanEnv []string
+				for _, kv := range os.Environ() {
+					k, _, ok := strings.Cut(kv, "=")
+					if !ok {
+						continue
+					}
+					if k == "CI" || k == "LEAPMUX_CONTROL_SOCK" || k == "LEAPMUX_CONTROL_NO_PROMPT" || k == "LEAPMUX_CONTROL_TAB_TYPE" ||
+						strings.HasPrefix(k, "ANTIGRAVITY_") || strings.HasPrefix(k, "CLAUDE") || strings.HasPrefix(k, "CODEX_") ||
+						strings.HasPrefix(k, "CURSOR_") || strings.HasPrefix(k, "GEMINI_") || strings.HasPrefix(k, "OPENCODE") ||
+						strings.HasPrefix(k, "KILO_") || strings.HasPrefix(k, "MIMOCODE") || strings.HasPrefix(k, "PI_") ||
+						strings.HasPrefix(k, "GOOSE_") || strings.HasPrefix(k, "ZCODE_") || strings.HasPrefix(k, "CODEWHALE_") ||
+						strings.HasPrefix(k, "DEEPSEEK_") || strings.HasPrefix(k, "KIMI_") || strings.HasPrefix(k, "QWEN_") ||
+						strings.HasPrefix(k, "GROK_") || strings.HasPrefix(k, "KIRO_") || strings.HasPrefix(k, "AMP_") ||
+						strings.HasPrefix(k, "CLINE_") || strings.HasPrefix(k, "REASONIX_") || strings.HasPrefix(k, "COPILOT_") {
+						continue
+					}
+					cleanEnv = append(cleanEnv, kv)
+				}
+				cmd.Env = cleanEnv
 				terminal, err := pty.Start(cmd)
 				require.NoError(t, err)
 				defer func() { assert.NoError(t, terminal.Close()) }()
@@ -115,23 +137,17 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 				require.True(t, claimWithID(app, id, 2), "retry after the first reply is lost")
 				assert.False(t, claim(app))
 				assert.False(t, terminalHint())
-			case "muted in desktop":
+			case "configured in desktop":
 				binding := nativeBinding(app.connection.proxy.jar)
-				status, err := nativeSetup(t.Context(), app, binding, &pb.InspectSetupRequest{}, (*developertools.Host).Inspect)
-				require.NoError(t, err)
-				require.Equal(t, home, status.Home)
-				request, _ := reviewedDesktopSetup(t, app, binding, &pb.SetupIntent{
-					DestinationId: status.DestinationId, Mode: pb.SetupMode_SETUP_MODE_CONFIGURE,
-					SetSuggestions: pb.SetupSuggestion_SETUP_SUGGESTION_MUTED,
+				on := true
+				reply, err := app.SetDeveloperTools(t.Context(), binding, &pb.SetDeveloperToolsRequest{
+					Terminal: &on,
+					Agents:   &on,
 				})
-				reply, err := nativeSetup(t.Context(), app, binding, request, (*developertools.Host).Apply)
 				require.NoError(t, err)
-				require.Equal(t, pb.SetupRunState_SETUP_RUN_STATE_COMPLETE, reply.Receipt.State)
+				require.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, reply.GetStatus().GetAgents().GetState())
 				assert.False(t, terminalHint())
 				restarted := newDesktop()
-				status, err = nativeSetup(t.Context(), restarted, nativeBinding(restarted.connection.proxy.jar), &pb.InspectSetupRequest{}, (*developertools.Host).Inspect)
-				require.NoError(t, err)
-				assert.Equal(t, pb.SetupSuggestion_SETUP_SUGGESTION_MUTED, status.Suggestions)
 				assert.False(t, claim(restarted))
 			}
 		})

@@ -50,6 +50,7 @@ func TestRegisteredOfflineWorkerBecomesLocallyReady(t *testing.T) {
 			CompositeKey:   key,
 			WorkerID:       "worker-1",
 			EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+			SetupAccount:   testSetupAccount(t),
 			OnReady: func() {
 				ready <- struct{}{}
 			},
@@ -95,6 +96,7 @@ func TestRunConsumesDirectoryLease(t *testing.T) {
 			CompositeKey:   key,
 			WorkerID:       "worker-1",
 			EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+			SetupAccount:   testSetupAccount(t),
 		}
 	}
 

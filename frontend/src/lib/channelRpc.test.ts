@@ -143,8 +143,8 @@ describe('channelRpc', () => {
     vi.useFakeTimers()
     const ch = makeChannel()
     const { mux, released } = makeMux()
-    const mutation = mux.call(ch, 'ApplySetup', new Uint8Array(), 'while-connected')
-    const read = mux.call(ch, 'GetSetupResult', new Uint8Array())
+    const mutation = mux.call(ch, 'SetDeveloperTools', new Uint8Array(), 'while-connected')
+    const read = mux.call(ch, 'GetDeveloperTools', new Uint8Array())
     const timedOut = expect(read).rejects.toThrow('timed out')
     await vi.advanceTimersByTimeAsync(60_000)
     await timedOut

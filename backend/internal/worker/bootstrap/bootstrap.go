@@ -309,7 +309,6 @@ func Wire(p Params) *Wiring {
 		WorkerID:            p.WorkerID,
 		Name:                p.Name,
 		ControlCLI:          p.ControlCLI,
-		SetupAuthority:      p.HubAuthorityID,
 		SetupAccount:        p.SetupAccount,
 		SetupCommandSource:  developertools.StableWorkerCLI(p.ControlCLI, p.DataDir),
 		EphemeralSetup:      os.Getenv(sshworker.EphemeralSetupEnv) == "1",
@@ -330,11 +329,6 @@ func Wire(p Params) *Wiring {
 	svc.EnableSemanticEvents()
 	if err := terminal.ReapInitialCommandLaunches(p.DataDir); err != nil {
 		slog.Warn("remove abandoned terminal command handoffs failed", "error", err)
-	}
-	// An agent may read the user's profiles or skills as soon as it starts.
-	// Settle interrupted writes before restoring those agents.
-	if err := svc.RecoverInterruptedSetup(p.Ctx); err != nil {
-		slog.Warn("interrupted developer tools recovery failed", "error", err)
 	}
 	svc.RestoreState()
 
@@ -400,6 +394,9 @@ func Wire(p Params) *Wiring {
 	// the owner can run. startBackgroundLoops installs the handler
 	// (nudgeOnNewOwner over the service's ApplyWorkerIdentity), so the drift
 	// warning and the empty-owner refusal are shared by every worker.
+	// Refresh managed shell scripts and unmodified skills once at startup before
+	// startBackgroundLoops launches AgentResumer (which gates on SetupStartupDone).
+	svc.StartSetupRefresh(p.Ctx)
 	resumer := startBackgroundLoops(p, svc, reconcileNow)
 
 	return &Wiring{
@@ -702,9 +699,6 @@ func stopPeriodicLoops(cancel context.CancelFunc, stopped []<-chan struct{}, dea
 func nudgeOnNewOwner(svc *service.Service, nudge func()) func(*leapmuxv1.WorkerIdentity) bool {
 	return func(identity *leapmuxv1.WorkerIdentity) bool {
 		outcome := svc.ApplyWorkerIdentity(identity)
-		if outcome != service.IdentityRefused {
-			svc.QueueSetupIdentity(context.Background(), identity.GetHubAuthorityId(), identity.GetRegisteredBy())
-		}
 		if outcome == service.IdentityNewOwner {
 			nudge()
 		}

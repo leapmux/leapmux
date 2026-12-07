@@ -1,73 +1,56 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import { create } from '@bufbuild/protobuf'
-import { InspectSetupResponseSchema, SetupShell, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
+import {
+  DeveloperToolsStatusSchema,
+  SetupCapability,
+  SetupCapabilityState,
+  SetupCapabilityStatusSchema,
+  SetupShell,
+} from '~/generated/proto/leapmux/v1/setup_pb'
 
-export function setupHost(id: string, withNu = true, optOut = false) {
-  return create(InspectSetupResponseSchema, {
-    destinationId: id,
-    recoveryScopeId: `scope-${id}`,
-    workerId: id,
-    account: 'developer',
-    hostname: id,
-    os: 'linux',
-    options: [
-      {
-        key: {
-          option: { case: 'startupUpdates', value: {} },
+export function setupHost(
+  id: string,
+  overrides?: {
+    destinationId?: string
+    workerId?: string
+    account?: string
+    hostname?: string
+    os?: string
+    home?: string
+    terminal?: MessageInitShape<typeof SetupCapabilityStatusSchema>
+    agents?: MessageInitShape<typeof SetupCapabilityStatusSchema>
+  },
+) {
+  return create(DeveloperToolsStatusSchema, {
+    destinationId: overrides?.destinationId ?? id,
+    workerId: overrides?.workerId ?? id,
+    account: overrides?.account ?? 'developer',
+    hostname: overrides?.hostname ?? id,
+    os: overrides?.os ?? 'linux',
+    home: overrides?.home ?? '/home/developer',
+    terminal: create(SetupCapabilityStatusSchema, overrides?.terminal ?? {
+      capability: SetupCapability.TERMINAL,
+      state: SetupCapabilityState.OFF,
+      cliBinDir: '/home/developer/.local/bin',
+      shells: [
+        {
+          shell: SetupShell.ZSH,
+          label: 'zsh',
+          profilePath: '/home/developer/.zshrc',
+          includeLine: `[ -f '/home/developer/.local/share/leapmux/shell/init.zsh' ] && . '/home/developer/.local/share/leapmux/shell/init.zsh'`,
+          configured: false,
+          lineManaged: false,
         },
-        applicable: true,
-        savedChoice: false,
-      },
-      ...[SetupTool.COMMANDS, SetupTool.COMPLETION, SetupTool.SKILLS].map(value => ({
-        key: {
-          option: { case: 'tool' as const, value },
-        },
-        applicable: true,
-        selectedByDefault: value !== SetupTool.SKILLS,
-      })),
-      ...(withNu
-        ? [
-            {
-              key: {
-                option: { case: 'completion' as const, value: SetupShell.NUSHELL },
-              },
-              applicable: true,
-              selectedByDefault: true,
-            },
-            {
-              key: {
-                option: { case: 'startupProfileId' as const, value: `${id}-profile` },
-              },
-              applicable: true,
-              selectedByDefault: true,
-              ...(optOut
-                ? { savedChoice: false }
-                : {}),
-              resolvedPaths: [`/${id}/config.nu`],
-            },
-          ]
-        : []),
-    ],
-    resources: withNu
-      ? [
-          {
-            id: `${id}-profile`,
-            revision: 'profile-revision',
-            key: {
-              option: { case: 'startupProfileId', value: `${id}-profile` },
-            },
-          },
-        ]
-      : [],
-    installedShells: withNu
-      ? [
-          {
-            shell: SetupShell.NUSHELL,
-            edition: 'nu',
-            profileScope: 'interactive',
-            profileId: `${id}-profile`,
-            profileResolved: true,
-          },
-        ]
-      : [],
+      ],
+      notes: [],
+    }),
+    agents: create(SetupCapabilityStatusSchema, overrides?.agents ?? {
+      capability: SetupCapability.AGENTS,
+      state: SetupCapabilityState.OFF,
+      installedSkills: 0,
+      totalSkills: 7,
+      skillTargets: ['agents'],
+      notes: [],
+    }),
   })
 }

@@ -1,35 +1,24 @@
 package skills
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"maps"
-	"os"
 	"slices"
-	"strings"
-
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/setupfs"
 )
 
-const WorkerStateFileName = "skills-state.json"
-
 // ErrInvalidWorkerStateUpdate marks a caller-supplied skill or target error in
-// ApplyWorkerStateUpdate so RPC handlers can distinguish invalid arguments from
+// ReviewWorkerUpdate so RPC handlers can distinguish invalid arguments from
 // filesystem failures.
 var ErrInvalidWorkerStateUpdate = errors.New("invalid worker skills update")
 
-// TargetOutcome reports what ApplyWorkerStateUpdate did for one skill in one
+// TargetOutcome reports what a worker skill update did for one skill in one
 // target directory.
 type TargetOutcome struct {
-	BackupPath string                       `json:"backup_path,omitempty"`
-	Name       string                       `json:"name"`
-	Target     Target                       `json:"target"`
-	Action     Action                       `json:"action"`
-	Path       string                       `json:"path"`
-	Steps      []*leapmuxv1.SetupResultItem `json:"steps,omitempty"`
+	BackupPath string `json:"backup_path,omitempty"`
+	Name       string `json:"name"`
+	Target     Target `json:"target"`
+	Action     Action `json:"action"`
+	Path       string `json:"path"`
 }
 
 // WorkerStateUpdate describes a replacement or atomic delta update to a
@@ -50,19 +39,8 @@ type WorkerStateUpdate struct {
 	StrictConflicts     bool
 }
 
-// PinnedRoot identifies the directory and its ancestry that the Worker reviewed.
-type PinnedRoot struct {
-	Path        string `json:"path"`
-	Volume      string `json:"volume"`
-	DirectoryID string `json:"directory_id"`
-	ParentID    string `json:"parent_id"`
-}
-
-// WorkerState holds the saved skill choices in the Worker data directory.
+// WorkerState holds the saved skill choices for a Worker account.
 type WorkerState struct {
-	PolicyBinding *leapmuxv1.SetupPolicyBinding `json:"policy_binding,omitempty"`
-	ResolvedRoots map[Target]PinnedRoot         `json:"resolved_roots,omitempty"`
-
 	AutoSync bool     `json:"auto_sync"`
 	Enabled  []string `json:"enabled"`
 	Targets  []Target `json:"targets"`
@@ -71,115 +49,6 @@ type WorkerState struct {
 // Enrolls reports whether both the skill and the target belong to the saved selection.
 func (st WorkerState) Enrolls(target Target, skill string) bool {
 	return slices.Contains(st.Targets, target) && slices.Contains(st.Enabled, skill)
-}
-
-func defaultWorkerState() WorkerState {
-	return WorkerState{
-		AutoSync: false,
-		Enabled:  []string{},
-		Targets:  []Target{TargetAgents},
-	}
-}
-
-// LoadWorkerState reads <dataDir>/skills-state.json, returning defaults when
-// absent.
-func LoadWorkerState(dataDir string) (WorkerState, error) {
-	raw, err := readWorkerState(dataDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return defaultWorkerState(), nil
-	}
-	if err != nil {
-		return WorkerState{}, err
-	}
-	return DecodeWorkerState(raw)
-}
-
-const maxWorkerStateBytes = 1 << 20
-
-func readWorkerState(dataDir string) ([]byte, error) {
-	if strings.TrimSpace(dataDir) == "" {
-		return nil, os.ErrNotExist
-	}
-	dir, err := os.OpenRoot(dataDir)
-	if err != nil {
-		return nil, fmt.Errorf("open Worker policy directory: %w", err)
-	}
-	defer func() { _ = dir.Close() }()
-	file, err := setupfs.OpenRegular(dir, WorkerStateFileName)
-	if err != nil {
-		return nil, fmt.Errorf("open Worker skill policy: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(file, maxWorkerStateBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read Worker skill policy: %w", err)
-	}
-	if len(raw) > maxWorkerStateBytes {
-		return nil, fmt.Errorf("the Worker skill policy exceeds %d bytes", maxWorkerStateBytes)
-	}
-	return raw, nil
-}
-
-// LoadWorkerPolicyBinding reads registration evidence independently of the
-// selection so a Worker can establish its identity and display a policy error.
-func LoadWorkerPolicyBinding(dataDir string) (*leapmuxv1.SetupPolicyBinding, error) {
-	raw, err := readWorkerState(dataDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var record *struct {
-		PolicyBinding *leapmuxv1.SetupPolicyBinding `json:"policy_binding"`
-	}
-	if err := json.Unmarshal(raw, &record); err != nil {
-		return nil, fmt.Errorf("parse Worker skill policy: %w", err)
-	}
-	if record == nil {
-		return nil, errors.New("parse Worker skill policy: unexpected null")
-	}
-	return record.PolicyBinding, nil
-}
-
-// DecodeWorkerState preserves the distinction between an explicitly empty
-// selection and an absent target list.
-func DecodeWorkerState(raw []byte) (WorkerState, error) {
-	var st *WorkerState
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return WorkerState{}, fmt.Errorf("parse worker skills state: %w", err)
-	}
-	if st == nil {
-		return WorkerState{}, errors.New("parse worker skills state: unexpected null")
-	}
-	if _, err := validateTargetTokens(st.Targets); err != nil {
-		return WorkerState{}, fmt.Errorf("parse Worker skill policy: %w", err)
-	}
-	return normalizeWorkerState(*st), nil
-}
-
-func normalizeWorkerState(st WorkerState) WorkerState {
-	validEnabled := make([]string, 0, len(st.Enabled))
-	for _, name := range st.Enabled {
-		if s, ok := Lookup(name); ok {
-			validEnabled = appendUnique(validEnabled, s.Name)
-		}
-	}
-	validTargets := make([]Target, 0, len(st.Targets))
-	for _, raw := range st.Targets {
-		if norm, err := NormalizeTarget(string(raw)); err == nil {
-			validTargets = appendUnique(validTargets, norm)
-		}
-	}
-	if st.Targets == nil {
-		validTargets = []Target{TargetAgents}
-	}
-	return WorkerState{
-		PolicyBinding: st.PolicyBinding, ResolvedRoots: st.ResolvedRoots,
-		AutoSync: st.AutoSync,
-		Enabled:  validEnabled,
-		Targets:  validTargets,
-	}
 }
 
 type targetOpStep struct {
@@ -239,7 +108,6 @@ func planWorkerStateUpdate(prev WorkerState, req WorkerStateUpdate) (workerState
 	}
 
 	next := prev
-	next.ResolvedRoots = maps.Clone(prev.ResolvedRoots)
 	next.Enabled = slices.Clone(prev.Enabled)
 	next.Targets = slices.Clone(prev.Targets)
 	if req.AutoSync != nil {

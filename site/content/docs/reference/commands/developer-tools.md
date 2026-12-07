@@ -9,7 +9,7 @@ weight: 8
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Use these commands on this computer or on a Worker you own. Local setup does not require a Hub login. For a walkthrough of destination selection, shell startup files, and recovery, see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools). For output options, see [Shared CLI flags](/docs/reference/commands/#flags-of-every-command).
+Use these commands on this computer or on a Worker you own. Local setup does not require a Hub login. For a walkthrough of setting up CLI commands, shell completion, and Agent Skills, see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools). For output options, see [Shared CLI flags](/docs/reference/commands/#flags-of-every-command).
 
 ## Common arguments and flags
 
@@ -17,236 +17,69 @@ These selectors and flags repeat across commands on this page.
 
 | Selector / Flag | Description |
 |---|---|
-| `--worker string` | select a Worker by ID, unique prefix, name:&lt;name&gt;, or ssh:&lt;target&gt;; repeat for multiple Workers (repeatable) |
-| `--this-computer` | include this computer alongside selected Workers |
-| `--all-destinations` | include this computer and all authorized online Workers |
-| `[shell]` | shell family; defaults to the installed default shell |
-| `--shell string` | select a shell family; repeat for multiple shells (repeatable) |
 | `--target string` | skill root ID, auto to discover installed roots, or dir:&lt;path&gt; locally (repeat for multiple roots) (repeatable) |
 | `--scope string` | local install scope: user (home directory) or project (current working directory) (one of: user, project; default: user) |
+| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |
 
 ## `leapmux setup`
 
-Select, review, and install developer tools on this computer or Workers.
+Set up LeapMux developer tools (CLI commands, shell completion, and Agent Skills) on this computer or on Workers you own.
+
+Omit the capability argument to configure both Terminal (CLI + shell completion) and Coding agents (Agent Skills), or pass "terminal" or "agents" to configure one capability.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
-leapmux setup [flags]
+leapmux setup [capability] [flags]
 ```
+
+| Argument | Description |
+|---|---|
+| `[capability]` | optional capability to configure: "terminal" or "agents" (omit for both) |
 
 | Flag | Description |
 |---|---|
-| `--all` | select all applicable tool groups |
-| `--path` | include installation of leapmux and lmx in the selected CLI directories |
-| `--no-path` | skip command installation in this run |
-| `--completion` | include completion for the selected shells |
-| `--no-completion` | skip shell completion in this run and keep installed scripts |
-| `--skills` | include Agent Skills in this run |
-| `--no-skills` | skip Agent Skills in this run and keep installed copies |
-| `--auto-sync` | refresh selected skills at Worker startup |
-| `--no-auto-sync` | stop refreshing skills at Worker startup and keep installed copies |
-| `--cli-dir string` | select a CLI directory (user or system) (repeatable) |
-| `--shell string` | select a shell family (repeatable) |
-| `--all-shells` | select every detected shell |
-| `--target string` | select a skill directory by its ID from setup status (repeatable) |
-| `--startup-file string` | enable the startup-file edit for a shell (repeatable) |
-| `--no-startup-file string` | disable the startup-file edit for a shell (repeatable) |
-| `--yes` | confirm the reviewed changes |
-| `--dry-run` | preview without writing |
-
-_Common: `--worker`, `--this-computer`, `--all-destinations` (see [common arguments and flags](#common-arguments-and-flags))._
+| `--worker string` | target a Worker by ID, unique prefix, "name:&lt;name&gt;", or "self"; repeat for multiple Workers (repeatable) |
+| `--all-workers` | target all online Workers owned by this account |
+| `--off` | turn off the selected developer tools and remove LeapMux-managed files |
+| `--yes` | apply changes without prompting |
+| `--dry-run` | preview changes without writing any files or settings |
+| `--force` | back up and overwrite locally edited skills or re-add removed shell lines |
 
 ```sh
+# Interactively set up CLI commands, shell completion, and Agent Skills on this computer.
 leapmux setup
-leapmux setup --worker name:build-box --path --dry-run --json
+
+# Install the CLI and shell completion without prompting.
+leapmux setup terminal --yes
+
+# Turn off Agent Skills on this computer.
+leapmux setup agents --off --yes
+
+# Preview developer tools setup on a remote Worker.
+leapmux setup --worker name:build-box --dry-run
 ```
 
 ### `leapmux setup status`
 
-Inspect installed tools and outstanding recovery actions.
+Show developer tools status on this computer or Workers.
+
+_Does not support `-q` / `--quiet`._
 
 ```text
 leapmux setup status [flags]
 ```
 
-_Common: `--worker`, `--this-computer`, `--all-destinations` (see [common arguments and flags](#common-arguments-and-flags))._
+| Flag | Description |
+|---|---|
+| `--worker string` | target a Worker by ID, unique prefix, "name:&lt;name&gt;", or "self"; repeat for multiple Workers (repeatable) |
+| `--all-workers` | inspect all Workers owned by this account |
 
 ```sh
 leapmux setup status
-```
 
-### `leapmux setup repair`
-
-Review a protected resource or replace an interrupted setup unit.
-
-Select the destination shown by setup history. Use `--all-destinations` only when a saved dispatch identifies one of the selected destinations.
-
-_Mutates state · Does not support `-q` / `--quiet`._
-
-```text
-leapmux setup repair [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--yes` | confirm the reviewed changes |
-| `--dry-run` | preview without writing |
-| `--resource string` | resource ID from setup status; repeat for one interrupted skill unit (repeatable) |
-| `--revision string` | exact inspected revision for the corresponding `--resource` (repeatable) |
-| `--decision string` | keep or backup-and-replace for the corresponding `--resource` (repeatable) |
-| `--operation string` | previous operation ID from setup history |
-| `--unit string` | unit ID from the receipt when several units need a fresh review |
-| `--keep` | keep this version of the edited file |
-| `--force` | back up and replace this version |
-
-_Common: `--worker`, `--this-computer`, `--all-destinations` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux setup repair --resource "$resource_id" --revision "$revision" --keep --dry-run
-leapmux setup repair --operation "$operation_id" --unit "$unit_id" --dry-run
-```
-
-### `leapmux setup history`
-
-List outgoing dispatches and admitted setup operations.
-
-_Does not support `-q` / `--quiet`._
-
-```text
-leapmux setup history [flags]
-```
-
-_Common: `--worker`, `--this-computer`, `--all-destinations` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux setup history
-```
-
-### `leapmux setup result`
-
-Read the receipt for one destination operation.
-
-Select the destination shown by setup history. Use `--all-destinations` only when a saved dispatch identifies one of the selected destinations.
-
-_Does not support `-q` / `--quiet`._
-
-```text
-leapmux setup result <operation-id> [flags]
-```
-
-_Common: `--worker`, `--this-computer`, `--all-destinations` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux setup result e51319ed-31b0-44ae-9475-314c39b02c47
-```
-
-### `leapmux setup resume`
-
-Continue an interrupted, approved operation.
-
-Select the destination shown by setup history. Use `--all-destinations` only when a saved dispatch identifies one of the selected destinations.
-
-_Mutates state · Does not support `-q` / `--quiet`._
-
-```text
-leapmux setup resume <operation-id> [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--yes` | confirm this recovery operation |
-
-_Common: `--worker`, `--this-computer`, `--all-destinations` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux setup resume e51319ed-31b0-44ae-9475-314c39b02c47 --yes
-```
-
-### `leapmux setup retire`
-
-Recover the receipt or prevent an unstarted operation from running.
-
-Select the destination shown by setup history. Use `--all-destinations` only when a saved dispatch identifies one of the selected destinations.
-
-_Mutates state · Does not support `-q` / `--quiet`._
-
-```text
-leapmux setup retire <operation-id> [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--yes` | confirm this recovery operation |
-
-_Common: `--worker`, `--this-computer`, `--all-destinations` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux setup retire e51319ed-31b0-44ae-9475-314c39b02c47 --yes
-```
-
-### `leapmux setup verify`
-
-Verify the selected shell or manual command step.
-
-Select the destination shown by setup history. Use `--all-destinations` only when a saved dispatch identifies one of the selected destinations.
-
-_Mutates state · Does not support `-q` / `--quiet`._
-
-```text
-leapmux setup verify [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--resource string` | resource ID from setup status or an operation receipt |
-| `--operation string` | parent operation ID from the receipt |
-
-_Common: `--worker`, `--this-computer`, `--all-destinations` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux setup verify --resource "$resource_id"
-```
-
-### `leapmux setup resolve-profile`
-
-Confirm a shell profile path in this OS account.
-
-_Mutates state · Does not support `-q` / `--quiet`._
-
-```text
-leapmux setup resolve-profile [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--shell string` | shell family |
-| `--profile-path string` | absolute path reported by the interactive shell |
-| `--profile-id string` | profile ID from setup status for the selected executable and scope |
-| `--yes` | confirm the reported profile binding |
-
-```sh
-leapmux setup resolve-profile --shell powershell --profile-path $PROFILE.CurrentUserAllHosts
-```
-
-### `leapmux setup reconcile-local`
-
-Review and reconcile an orphaned skill operation for this OS account.
-
-_Mutates state · Does not support `-q` / `--quiet`._
-
-```text
-leapmux setup reconcile-local [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--unit string` | local unit ID to review |
-| `--revision string` | exact local review revision to confirm |
-| `--yes` | confirm keep-current reconciliation |
-
-```sh
-leapmux setup reconcile-local
+# Inspect developer tools across all Workers owned by this account.
+leapmux setup status --all-workers
 ```
 
 ## `leapmux completion`
@@ -263,82 +96,14 @@ leapmux completion <shell> [flags]
 # Load completion into the current zsh.
 source <(leapmux completion zsh)
 
-# Install Bash completion for both leapmux and lmx.
-leapmux completion install bash
+# Print the Bash completion script.
+leapmux completion bash
 
 # Load completion into the current Elvish shell.
 eval (leapmux completion elvish | slurp)
 
-# Preview the script and startup-file changes for Nushell.
-leapmux completion install nushell --dry-run
-```
-
-### `leapmux completion status`
-
-Inspect completion scripts and startup files.
-
-_Does not support `-q` / `--quiet`._
-
-```text
-leapmux completion status [shell] [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--all-shells` | select every detected shell |
-
-_Common: `[shell]`, `--worker`, `--this-computer`, `--all-destinations`, `--shell` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux completion status zsh
-```
-
-### `leapmux completion install`
-
-Review and install shell completion.
-
-_Mutates state · Does not support `-q` / `--quiet`._
-
-```text
-leapmux completion install [shell] [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--all-shells` | select every detected shell |
-| `--yes` | confirm the reviewed changes |
-| `--dry-run` | preview without writing |
-| `--startup-file string` | enable startup edits for a shell (repeatable) |
-| `--no-startup-file string` | omit startup edits for a shell (repeatable) |
-
-_Common: `[shell]`, `--worker`, `--this-computer`, `--all-destinations`, `--shell` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux completion install zsh
-```
-
-### `leapmux completion uninstall`
-
-Review and remove owned completion files.
-
-_Mutates state · Does not support `-q` / `--quiet`._
-
-```text
-leapmux completion uninstall [shell] [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--all-shells` | select every detected shell |
-| `--yes` | confirm the reviewed changes |
-| `--dry-run` | preview without writing |
-| `--startup-file string` | enable startup edits for a shell (repeatable) |
-| `--no-startup-file string` | omit startup edits for a shell (repeatable) |
-
-_Common: `[shell]`, `--worker`, `--this-computer`, `--all-destinations`, `--shell` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux completion uninstall zsh
+# Print the Nushell completion script.
+leapmux completion nushell
 ```
 
 ## `leapmux skill`
@@ -357,11 +122,7 @@ _Aliases: `ls`._
 leapmux skill list [flags]
 ```
 
-| Flag | Description |
-|---|---|
-| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |
-
-_Common: `--target`, `--scope` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--target`, `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux skill list
@@ -409,11 +170,7 @@ Show installed vs. bundled skill state and Worker auto-sync status.
 leapmux skill status [flags]
 ```
 
-| Flag | Description |
-|---|---|
-| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |
-
-_Common: `--target`, `--scope` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--target`, `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux skill status
@@ -434,10 +191,9 @@ leapmux skill diff [skill]... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |
 | `--all` | include every bundled skill, including uninstalled skills |
 
-_Common: `--target`, `--scope` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--target`, `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Show local edits or outdated files for installed skills.
@@ -474,14 +230,13 @@ leapmux skill install [skill]... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |
 | `--all` | select every bundled skill |
 | `--dry-run` | preview changes without writing any files or settings |
 | `--force` | overwrite locally modified or unmanaged skill files |
 | `--auto-sync` | with `--worker`, keep enabled skills refreshed automatically on Worker startup |
 | `--no-auto-sync` | with `--worker`, disable automatic skill refresh on Worker startup |
 
-_Common: `--target`, `--scope` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--target`, `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Install all bundled skills into auto-detected targets.
@@ -514,13 +269,12 @@ leapmux skill uninstall [skill]... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |
 | `--all` | select every bundled skill |
 | `--dry-run` | preview changes without writing any files or settings |
 | `--force` | also remove locally modified or unmanaged skill files |
 | `--no-auto-sync` | with `--worker`, disable automatic skill refresh on Worker startup |
 
-_Common: `--target`, `--scope` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--target`, `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux skill uninstall leapmux-council

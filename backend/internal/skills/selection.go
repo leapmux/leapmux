@@ -3,7 +3,6 @@ package skills
 import (
 	"encoding/json"
 	"maps"
-	"slices"
 )
 
 // ConfigureSelection changes which skills a Worker manages. Only an explicit
@@ -21,12 +20,6 @@ func ConfigureSelection(previous WorkerState, enabled []string, targets []Target
 	next.Enabled = append([]string{}, valid...)
 	next.Targets = append([]Target{}, roots...)
 	next.AutoSync = autoSync
-	next.ResolvedRoots = maps.Clone(previous.ResolvedRoots)
-	for key := range next.ResolvedRoots {
-		if !slices.Contains(next.Targets, key) {
-			delete(next.ResolvedRoots, key)
-		}
-	}
 	return next, nil
 }
 

@@ -1,107 +1,180 @@
-import type { LocalWorkerState } from '~/api/platformBridge'
+import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { deferred } from '~/test-support/async'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  SetDeveloperToolsResponseSchema,
+  SetupCapability,
+  SetupCapabilityState,
+  SetupNoteKind,
+} from '~/generated/proto/leapmux/v1/setup_pb'
+import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
+import { setupHost } from '~/test-support/developerTools'
 import { DeveloperToolsInvitation } from './DeveloperToolsInvitation'
 
-const { claim, open, status } = vi.hoisted(() => ({
-  claim: vi.fn(),
-  open: vi.fn(),
-  status: vi.fn(() => null as { state: LocalWorkerState } | null),
+const mocks = vi.hoisted(() => ({
+  claimSetupSuggestion: vi.fn(),
+  getDeveloperTools: vi.fn(),
+  setDeveloperTools: vi.fn(),
+  openDeveloperTools: vi.fn(),
 }))
+
 vi.mock('~/api/platformBridge', () => ({
-  platformBridge: { claimSetupSuggestion: claim, localWorkerStatus: status },
+  platformBridge: {
+    claimSetupSuggestion: () => mocks.claimSetupSuggestion(),
+  },
+  desktopSetup: {
+    getDeveloperTools: (...args: unknown[]) => mocks.getDeveloperTools(...args),
+    setDeveloperTools: (...args: unknown[]) => mocks.setDeveloperTools(...args),
+  },
 }))
-vi.mock('~/lib/developerToolsReceipts', () => ({
-  setupSession: () => ({
-    check: () => undefined,
-  }),
+
+vi.mock('~/components/shell/UserMenuState', () => ({
+  openDeveloperTools: (...args: unknown[]) => mocks.openDeveloperTools(...args),
 }))
-vi.mock('~/components/shell/UserMenuState', () => ({ openPreferences: open }))
-afterEach(() => {
-  cleanup()
-  claim.mockReset()
-  open.mockReset()
-  status.mockReset().mockReturnValue(null)
-  vi.restoreAllMocks()
-})
 
 describe('DeveloperToolsInvitation', () => {
-  it.each(['session change', 'unmount'])('keeps an interrupted invitation quiet (%s)', async (reason) => {
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const request = deferred<{ claimed: boolean, temporarilyUnavailable: boolean }>()
-    claim.mockReturnValue(request.promise)
-    const view = render(() => <DeveloperToolsInvitation ready />)
-    await waitFor(() => expect(claim).toHaveBeenCalledTimes(1))
-    if (reason === 'unmount')
-      view.unmount()
-    const failure = reason === 'session change'
-      ? new DOMException('Session changed', 'AbortError')
-      : new Error('The sidecar disconnected')
-    request.reject(failure)
-    await expect(request.promise).rejects.toBe(failure)
-    expect(warning).not.toHaveBeenCalled()
-    expect(screen.queryByRole('complementary')).toBeNull()
+  let scopeController: AbortController
+  let clearScopeReader: (() => void) | undefined
+
+  beforeEach(() => {
+    scopeController = new AbortController()
+    clearScopeReader = setWorkerTrustScopeReader(() => ({
+      userId: 'u-1',
+      storageAccount: storageAccountFor(TEST_HUB, 'u-1'),
+      generation: 1,
+      signal: scopeController.signal,
+    }))
+    mocks.claimSetupSuggestion.mockReset().mockResolvedValue({ claimed: true })
+    mocks.getDeveloperTools.mockReset().mockResolvedValue({
+      status: setupHost('local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    mocks.setDeveloperTools.mockReset().mockResolvedValue(create(SetDeveloperToolsResponseSchema, {
+      status: setupHost('local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.ON, notes: [] },
+      }),
+    }))
+    mocks.openDeveloperTools.mockReset()
   })
 
-  it('waits for visible shell chrome and keeps a claim across workspace switches', async () => {
-    const [chromeVisible, setChromeVisible] = createSignal(false)
-    const [workspaceReady, setWorkspaceReady] = createSignal(true)
-    const request = deferred<{ claimed: boolean, temporarilyUnavailable: boolean }>()
-    claim.mockReturnValue(request.promise)
-    render(() => <DeveloperToolsInvitation ready={chromeVisible() && workspaceReady()} />)
-    expect(claim).not.toHaveBeenCalled()
-    setChromeVisible(true)
-    await waitFor(() => expect(claim).toHaveBeenCalledTimes(1))
-    setWorkspaceReady(false)
-    request.resolve({ claimed: true, temporarilyUnavailable: false })
-    await request.promise
-    expect(screen.queryByRole('complementary')).toBeNull()
-    setWorkspaceReady(true)
-    expect(await screen.findByRole('complementary')).toBeVisible()
-    expect(claim).toHaveBeenCalledTimes(1)
+  afterEach(() => {
+    cleanup()
+    clearScopeReader?.()
+    clearScopeReader = undefined
   })
 
-  it('retries only a confirmed startup refusal when the Worker reports readiness', async () => {
-    const [state, setState] = createSignal<{ state: LocalWorkerState }>({ state: 'starting' })
-    // eslint-disable-next-line solid/reactivity -- The invitation calls this accessor inside its effect.
-    status.mockImplementation(state)
-    claim.mockResolvedValueOnce({ claimed: false, temporarilyUnavailable: true })
-      .mockResolvedValueOnce({ claimed: true, temporarilyUnavailable: false })
-    render(() => <DeveloperToolsInvitation ready />)
-    await waitFor(() => expect(claim).toHaveBeenCalledTimes(1))
-    expect(screen.queryByRole('complementary')).toBeNull()
-    setState({ state: 'connected' })
-    expect(await screen.findByRole('complementary')).toBeVisible()
-    expect(claim).toHaveBeenCalledTimes(2)
-    setState({ state: 'starting' })
-    setState({ state: 'connected' })
-    expect(claim).toHaveBeenCalledTimes(2)
+  it('applies both capabilities in one click, shows Details, and reverts only initially-OFF capabilities on Undo', async () => {
+    // Terminal was already ON, Agents was OFF.
+    mocks.getDeveloperTools.mockResolvedValueOnce({
+      status: setupHost('local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    render(() => <DeveloperToolsInvitation ready={true} />)
+    const setUpBtn = await screen.findByRole('button', { name: 'Set up' })
+    fireEvent.click(setUpBtn)
+
+    await screen.findByText(/Developer tools set up/)
+    expect(mocks.setDeveloperTools).toHaveBeenCalledWith(
+      { terminal: true, agents: true },
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(mocks.openDeveloperTools).toHaveBeenCalledExactlyOnceWith('desktop')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument())
+    expect(mocks.setDeveloperTools).toHaveBeenLastCalledWith(
+      { agents: false },
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }),
+    )
   })
 
-  it('shows the invitation only to the window that won the native claim and keeps the launcher available', async () => {
-    claim.mockResolvedValueOnce({ claimed: true, temporarilyUnavailable: false }).mockResolvedValueOnce({ claimed: false, temporarilyUnavailable: false })
-    render(() => (
-      <>
-        <button type="button">Open a new agent</button>
-        <DeveloperToolsInvitation ready />
-        <DeveloperToolsInvitation ready />
-      </>
-    ))
-    const button = await screen.findByRole('button', { name: 'Set up…' })
-    expect(screen.getByRole('button', { name: 'Open a new agent' })).toBeEnabled()
-    fireEvent.click(button)
-    expect(open).toHaveBeenCalledWith('developer-tools')
-    expect(screen.queryByRole('button', { name: 'Set up…' })).toBeNull()
+  it('shows note count when notes remain after setup', async () => {
+    mocks.setDeveloperTools.mockResolvedValueOnce(create(SetDeveloperToolsResponseSchema, {
+      status: setupHost('local', {
+        terminal: {
+          capability: SetupCapability.TERMINAL,
+          state: SetupCapabilityState.ON,
+          notes: [
+            {
+              id: 'note-1',
+              capability: SetupCapability.TERMINAL,
+              kind: SetupNoteKind.PROFILE_MANUAL,
+              title: 'Manual profile',
+              message: 'Add line manually',
+            },
+          ],
+        },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.ON, notes: [] },
+      }),
+    }))
+    render(() => <DeveloperToolsInvitation ready={true} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    await screen.findByText('Set up with 1 note.')
   })
 
-  it('dismisses the invitation banner without opening preferences', async () => {
-    claim.mockResolvedValueOnce({ claimed: true, temporarilyUnavailable: false })
-    render(() => <DeveloperToolsInvitation ready />)
-    const dismiss = await screen.findByRole('button', { name: 'Dismiss' })
-    fireEvent.click(dismiss)
-    expect(screen.queryByRole('complementary')).toBeNull()
-    expect(open).not.toHaveBeenCalled()
+  it('preserves initial OFF snapshot across Retry after failure and keeps banner open on Undo error', async () => {
+    mocks.setDeveloperTools
+      .mockRejectedValueOnce(new Error('disk busy'))
+      .mockResolvedValueOnce(create(SetDeveloperToolsResponseSchema, {
+        status: setupHost('local', {
+          terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+          agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.ON, notes: [] },
+        }),
+      }))
+      .mockRejectedValueOnce(new Error('undo failed'))
+      .mockResolvedValueOnce(create(SetDeveloperToolsResponseSchema, {
+        status: setupHost('local', {
+          terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+          agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+        }),
+      }))
+
+    render(() => <DeveloperToolsInvitation ready={true} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    await screen.findByText('disk busy')
+
+    // Retry succeeds without re-reading getDeveloperTools.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await screen.findByText(/Developer tools set up/)
+    expect(mocks.getDeveloperTools).toHaveBeenCalledOnce()
+
+    // Undo fails -> stays visible with inline error + Retry.
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await screen.findByText('undo failed')
+    expect(screen.getByRole('complementary', { name: 'Developer tools invitation' })).toBeInTheDocument()
+
+    // Retry Undo succeeds and dismisses.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument())
+    expect(mocks.setDeveloperTools).toHaveBeenLastCalledWith(
+      { terminal: false, agents: false },
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }),
+    )
+  })
+
+  it('dismisses on Not now and hides on trust-scope abort', async () => {
+    const { unmount } = render(() => <DeveloperToolsInvitation ready={true} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Not now' }))
+    expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument()
+    unmount()
+
+    render(() => <DeveloperToolsInvitation ready={true} />)
+    await screen.findByRole('button', { name: 'Set up' })
+    scopeController.abort()
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument())
   })
 })

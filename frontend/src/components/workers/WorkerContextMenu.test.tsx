@@ -454,4 +454,51 @@ describe('WorkerContextMenu', () => {
       }
     })
   })
+
+  describe('developer tools action', () => {
+    it('renders Developer tools… for a registered Worker and omits it for an unlinked SSH host', () => {
+      const onDeveloperTools = vi.fn()
+      const { unmount } = render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeveloperTools,
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const item = screen.getByTestId('worker-menu-developer-tools')
+      expect(item).toHaveTextContent('Developer tools…')
+      item.click()
+      expect(onDeveloperTools).toHaveBeenCalledOnce()
+      unmount()
+
+      render(() => (
+        <WorkerContextMenu
+          sshHost={{
+            gatewayWorkerId: 'gw-1',
+            host: create(SshHostSchema, {
+              id: 'ssh-unlinked',
+              config: create(SshHostConfigSchema, { target: 'box' }),
+              status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+            }),
+          }}
+          sshActions={{
+            onConnect: vi.fn(),
+            onDisconnect: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      expect(screen.queryByTestId('worker-menu-developer-tools')).not.toBeInTheDocument()
+    })
+  })
 })

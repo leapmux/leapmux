@@ -71,17 +71,13 @@
  */
 import type { BrowserPreferences } from './browserPreferences'
 import type { KeyInvalidationChange, KvRow, KvRowTransaction, StorageWrite } from './browserStorageDb'
-import type { SetupBatch, SetupMember } from './developerToolsReceipts'
 import { browserPrefBatchOpen } from './browserPreferences'
 import {
-  appendVerificationHistory,
   applyKvPendingTransforms,
-  confirmAdmissionHistory,
   enqueueKvDelete,
   enqueueKvPut,
   enqueueKvTransform,
   flushKvWrites,
-  insertSetupHistory,
   kvWriteEpoch,
   onKvBroadcast,
   peekKvPending,
@@ -91,9 +87,7 @@ import {
   readKvRow,
   readKvRows,
   readKvRowStrict,
-  readSetupHistory,
   REFUSED_WRITE,
-  removeSetupHistory,
   resetKvForTests,
   sweepKv,
   sweepTrustKv,
@@ -162,7 +156,6 @@ export const PREFIX_FOCUSED_TILE = 'focusedTile:'
 export const PREFIX_SIDEBAR = 'sidebar:'
 export const PREFIX_TAB_TREE = 'tabTree:'
 export const PREFIX_DIRECTORY_TREE = 'directoryTree:'
-export const PREFIX_SETUP_BATCH = 'setup-batch:'
 
 /** Singleton sessionStorage keys (exact-match in the key registry). */
 /** A private revision link waiting for the current browser tab to sign in. */
@@ -307,13 +300,6 @@ export type LocalKeySpec
  * in.
  */
 export const LOCAL_KEY_SPECS = {
-  // The authoritative collection has no expiry index. Generic cache access refuses this family.
-  [PREFIX_SETUP_BATCH]: {
-    match: 'prefix',
-    scope: 'account',
-    ttlMs: Infinity,
-    access: 'async',
-  },
   // User-level preferences and trust state -- values that should outlive
   // ordinary idle gaps but still self-clean if the app goes unopened for a
   // year. The on-read refresh -- `readMirror` for the `sync` tier and
@@ -665,37 +651,7 @@ export type SyncLocalKey = ExactNamesOf<'sync'> | `${PrefixNamesOf<'sync'>}${str
 type PinGatewayName = typeof KEY_KEY_PINS | typeof KEY_KEY_PINS_REMOVAL_REVISION
 
 /** A name the ASYNCHRONOUS accessors take. See {@link SyncLocalKey}. */
-export type AsyncLocalKey = Exclude<ExactNamesOf<'async'>, PinGatewayName> | `${Exclude<PrefixNamesOf<'async'>, typeof PREFIX_SETUP_BATCH>}${string}`
-
-function checkSetupHistoryAccount(account: StorageAccount): void {
-  if (!account || storageAccountId() !== account)
-    throw new Error('The setup history belongs to a different account.')
-}
-
-export function listSetupBatches(account: StorageAccount): Promise<SetupBatch[]> {
-  checkSetupHistoryAccount(account)
-  return readSetupHistory(account)
-}
-
-export function addSetupBatch(account: StorageAccount, batch: SetupBatch, known: SetupBatch[]): Promise<void> {
-  checkSetupHistoryAccount(account)
-  return insertSetupHistory(account, batch, known)
-}
-
-export function appendSetupVerification(account: StorageAccount, batchId: string, parent: SetupMember, operationId: string, known: SetupBatch[]): Promise<SetupBatch> {
-  checkSetupHistoryAccount(account)
-  return appendVerificationHistory(account, batchId, parent, operationId, known)
-}
-
-export function confirmSetupAdmission(account: StorageAccount, batchId: string, parent: SetupMember, operationId: string): Promise<void> {
-  checkSetupHistoryAccount(account)
-  return confirmAdmissionHistory(account, batchId, parent, operationId)
-}
-
-export function deleteSetupBatch(account: StorageAccount, batch: SetupBatch): Promise<void> {
-  checkSetupHistoryAccount(account)
-  return removeSetupHistory(account, batch)
-}
+export type AsyncLocalKey = Exclude<ExactNamesOf<'async'>, PinGatewayName> | `${PrefixNamesOf<'async'>}${string}`
 
 /** Returns the TTL in ms for a registered localStorage name, or null if unknown. */
 export function getTtlForKey(name: string): number | null {
@@ -1032,8 +988,6 @@ function resolveKey<S extends KeySpec>(
  * over a pin row would read a failed transaction as an empty pin map.
  */
 function resolveLocalKey(name: string, access: KeyAccess): { key: string, ttl: number, spec: LocalKeySpec } {
-  if (name.startsWith(PREFIX_SETUP_BATCH))
-    throw new Error('Use the setup history gateway for setup batches.')
   if (isPinGatewayName(name)) {
     throw new Error(
       `Storage key "${name}" holds key pins. Use readKeyPinState / updateKeyPinState.`,

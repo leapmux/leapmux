@@ -1,400 +1,335 @@
-import { globalStyle, style } from '@vanilla-extract/css'
-import { fieldTrigger, overlineProperties } from '~/styles/shared.css'
-import { breakpoints } from '~/styles/tokens'
+import { style } from '@vanilla-extract/css'
 
 export const panel = style({
-  display: 'grid',
+  display: 'flex',
+  flexDirection: 'column',
   gap: 'var(--space-4)',
   minWidth: 0,
-  maxWidth: '100%',
-  overflowWrap: 'anywhere',
+})
+
+export const header = style({
+  display: 'flex',
+  alignItems: 'flex-start',
+  justifyContent: 'space-between',
+  gap: 'var(--space-3)',
+  flexWrap: 'wrap',
+})
+
+export const headerText = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+  minWidth: 0,
+})
+
+export const title = style({
+  margin: 0,
+  fontSize: 'var(--text-4)',
+  fontWeight: 600,
   color: 'var(--foreground)',
 })
 
-export const machineBar = style({
-  display: 'grid',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  padding: 'var(--space-2) var(--space-3)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  background: 'var(--card)',
-})
-
-export const rowBetween = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
-export const machineIdentity = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  fontSize: 'var(--text-7)',
-  fontWeight: 'var(--font-medium)',
-})
-
-export const machineIdentityTrigger = style([
-  fieldTrigger,
-  {
-    gap: 'var(--space-2)',
-    padding: 'var(--space-1) var(--space-2)',
-    minWidth: 0,
-    maxWidth: '100%',
-    cursor: 'pointer',
-    whiteSpace: 'normal',
-    textAlign: 'start',
-  },
-])
-
-export const calloutCard = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  padding: 'var(--space-3)',
-  border: '1px solid var(--primary-border)',
-  borderRadius: 'var(--radius-medium)',
-  background: 'var(--primary-subtle)',
-  fontSize: 'var(--text-7)',
-})
-
-export const section = style({
-  display: 'grid',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
-export const sectionTitleGroup = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
-export const sectionTitle = style({
-  margin: 0,
-  fontSize: 'var(--text-6)',
-  fontWeight: 'var(--font-bold)',
-  lineHeight: 1.4,
-})
-
-export const sectionHelp = style({
+export const subtitle = style({
   margin: 0,
   fontSize: 'var(--text-7)',
   color: 'var(--muted-foreground)',
 })
 
-export const subHeader = style({
+export const tableWrap = style({
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+  overflow: 'hidden',
+  background: 'var(--card)',
+})
+
+export const fleetTable = style({
+  width: '100%',
+  borderCollapse: 'collapse',
+  fontSize: 'var(--text-7)',
+})
+
+export const tableHeadCell = style({
+  textAlign: 'left',
+  padding: 'var(--space-2) var(--space-3)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 600,
+  color: 'var(--muted-foreground)',
+  borderBlockEnd: '1px solid var(--border)',
+  background: 'var(--muted)',
+})
+
+export const tableRow = style({
+  'borderBlockEnd': '1px solid var(--border)',
+  ':last-child': {
+    borderBlockEnd: 'none',
+  },
+})
+
+export const tableRowSelected = style({
+  background: 'var(--primary-subtle)',
+})
+
+export const tableCell = style({
+  padding: 'var(--space-2) var(--space-3)',
+  verticalAlign: 'middle',
+})
+
+export const machineButton = style({
+  'display': 'inline-flex',
+  'alignItems': 'center',
+  'gap': 'var(--space-2)',
+  'background': 'transparent',
+  'border': 'none',
+  'padding': 0,
+  'margin': 0,
+  'color': 'var(--foreground)',
+  'fontWeight': 500,
+  'fontSize': 'var(--text-7)',
+  'cursor': 'pointer',
+  'textAlign': 'left',
+  ':hover': {
+    color: 'var(--primary)',
+  },
+})
+
+export const machineMeta = style({
   display: 'flex',
   alignItems: 'center',
-  justifyContent: 'space-between',
-  flexWrap: 'wrap',
   gap: 'var(--space-2)',
-  minWidth: 0,
-  marginBlockStart: 'var(--space-1)',
-})
-
-export const overlineLabel = style({
-  ...overlineProperties,
-  margin: 0,
-})
-
-export const quietLinkButton = style({
-  padding: '0 var(--space-1)',
+  marginTop: '2px',
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
-  whiteSpace: 'normal',
 })
 
-export const listCard = style({
-  display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr)',
-  minWidth: 0,
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  background: 'var(--card)',
-  overflow: 'hidden',
-})
-
-export const listRow = style({
-  display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr)',
+export const switchCell = style({
+  display: 'inline-flex',
+  alignItems: 'center',
   gap: 'var(--space-2)',
-  minWidth: 0,
-  padding: 'var(--space-3)',
+})
+
+export const switchButton = style({
+  position: 'relative',
+  display: 'inline-flex',
+  alignItems: 'center',
+  width: '36px',
+  height: '20px',
+  padding: '2px',
+  borderRadius: '9999px',
+  border: '1px solid var(--border)',
+  background: 'var(--muted)',
+  cursor: 'pointer',
+  transition: 'background-color 120ms ease, border-color 120ms ease',
+  flexShrink: 0,
   selectors: {
-    '& + &': {
-      borderBlockStart: '1px solid var(--border)',
+    '&[aria-checked="true"]': {
+      background: 'var(--primary)',
+      borderColor: 'var(--primary)',
+    },
+    '&:disabled': {
+      opacity: 0.55,
+      cursor: 'not-allowed',
     },
   },
 })
 
-export const choiceGrid = style({
-  'display': 'grid',
-  'gridTemplateColumns': 'repeat(auto-fit, minmax(180px, 1fr))',
-  'gap': 'var(--space-2)',
-  'minWidth': 0,
-  '@media': {
-    [`(max-width: ${breakpoints.sm - 1}px)`]: {
-      gridTemplateColumns: 'minmax(0, 1fr)',
+export const switchThumb = style({
+  display: 'block',
+  width: '14px',
+  height: '14px',
+  borderRadius: '9999px',
+  background: 'var(--background)',
+  transform: 'translateX(0)',
+  transition: 'transform 120ms ease',
+  selectors: {
+    [`${switchButton}[aria-checked="true"] &`]: {
+      transform: 'translateX(16px)',
     },
   },
 })
 
-export const choiceCard = style({
-  display: 'flex',
+export const okBadge = style({
+  color: 'var(--success)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 600,
+})
+
+export const noteBadge = style({
+  display: 'inline-flex',
   alignItems: 'center',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  padding: 'var(--space-2) var(--space-3)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  background: 'var(--card)',
-  cursor: 'pointer',
-})
-
-export const choiceCardActive = style({
-  borderColor: 'var(--primary-border)',
-  background: 'var(--primary-subtle)',
-})
-
-export const stackedMeta = style({
-  display: 'grid',
-  gap: '2px',
-  minWidth: 0,
-  flex: 1,
-})
-
-export const choice = style({
-  display: 'flex',
-  alignItems: 'center',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  cursor: 'pointer',
-})
-
-// Oat draws the checked mark. Mixed needs its own mark.
-globalStyle(`${choice} input[type="checkbox"]:indeterminate, ${choiceCard} input[type="checkbox"]:indeterminate`, {
-  backgroundColor: 'var(--primary)',
-  borderColor: 'var(--primary)',
-})
-globalStyle(`${choice} input[type="checkbox"]:indeterminate::after, ${choiceCard} input[type="checkbox"]:indeterminate::after`, {
-  content: '""',
-  position: 'absolute',
-  insetBlockStart: '50%',
-  insetInline: '20%',
-  blockSize: '2px',
-  transform: 'translateY(-50%)',
+  gap: '4px',
+  padding: '1px 6px',
   borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--primary-foreground)',
+  background: 'var(--warning-subtle)',
+  color: 'var(--warning)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 500,
+  whiteSpace: 'nowrap',
 })
 
-export const switchRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  padding: 'var(--space-2) var(--space-3)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  background: 'var(--card)',
+export const mutedState = style({
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-8)',
 })
 
-export const inlineCheckRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
-export const detailsPanel = style({
-  display: 'grid',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  paddingBlockStart: 'var(--space-2)',
+export const footerRow = style({
+  background: 'var(--muted)',
   borderBlockStart: '1px solid var(--border)',
 })
 
-export const fileRow = style({
-  display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr)',
-  gap: 'var(--space-1)',
-  minWidth: 0,
-  paddingBlock: 'var(--space-1)',
-  selectors: {
-    '& + &': {
-      borderBlockStart: '1px solid var(--border)',
-      paddingBlockStart: 'var(--space-2)',
-    },
-  },
+export const detailPanel = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-3)',
+  padding: 'var(--space-3)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+  background: 'var(--card)',
 })
 
-export const monoPath = style({
-  fontFamily: 'var(--font-mono)',
+export const detailHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+})
+
+export const detailTitle = style({
+  margin: 0,
+  fontSize: 'var(--text-6)',
+  fontWeight: 600,
+  color: 'var(--foreground)',
+})
+
+export const detailSection = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+})
+
+export const sectionHeading = style({
+  margin: 0,
   fontSize: 'var(--text-8)',
+  fontWeight: 600,
+  textTransform: 'uppercase',
+  letterSpacing: '0.04em',
   color: 'var(--muted-foreground)',
-  overflowWrap: 'anywhere',
+})
+
+export const shellRow = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+  padding: 'var(--space-2)',
+  borderRadius: 'var(--radius-small)',
+  border: '1px solid var(--border)',
+  background: 'var(--background)',
+})
+
+export const shellRowTop = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  flexWrap: 'wrap',
+})
+
+export const shellMeta = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  flexWrap: 'wrap',
   minWidth: 0,
+})
+
+export const noteCard = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-3)',
+  borderRadius: 'var(--radius-small)',
+  border: '1px solid var(--border)',
+  background: 'var(--background)',
+})
+
+export const noteHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  flexWrap: 'wrap',
+})
+
+export const noteActions = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  flexWrap: 'wrap',
+})
+
+export const emptyCard = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-3)',
+  padding: 'var(--space-4)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+  background: 'var(--card)',
 })
 
 export const metadata = style({
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-7)',
-  fontWeight: 'var(--font-normal)',
-  margin: 0,
-})
-
-export const profileList = style({
-  display: 'grid',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  marginBlockStart: 'var(--space-1)',
-  paddingInlineStart: 'var(--space-4)',
-})
-
-export const actions = style({
-  display: 'flex',
-  alignItems: 'center',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-})
-
-export const diffBox = style({
-  display: 'grid',
-  minWidth: 0,
-  maxWidth: '100%',
-  overflowX: 'auto',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  background: 'var(--muted)',
-  fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-8)',
-  lineHeight: 1.45,
-})
-
-export const diffLine = style({
-  display: 'block',
-  padding: '0 var(--space-2)',
-  whiteSpace: 'pre-wrap',
-  overflowWrap: 'anywhere',
-})
-
-export const diffAdd = style({
-  background: 'var(--lm-success-subtle)',
-  color: 'var(--success-text)',
-})
-
-export const diffRemove = style({
-  background: 'var(--lm-danger-subtle)',
-  color: 'var(--danger-text)',
-})
-
-export const diffMeta = style({
   color: 'var(--muted-foreground)',
+  fontFamily: 'var(--font-mono)',
+  wordBreak: 'break-all',
 })
 
 export const commandBox = style({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  flexWrap: 'wrap',
   gap: 'var(--space-2)',
-  minWidth: 0,
-  padding: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-3)',
+  borderRadius: 'var(--radius-small)',
   border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
   background: 'var(--muted)',
+  minWidth: 0,
 })
 
 export const commandCode = style({
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-8)',
-  overflowWrap: 'anywhere',
-  minWidth: 0,
-  flex: 1,
-})
-
-export const stickyBar = style({
-  position: 'sticky',
-  bottom: 0,
-  zIndex: 1,
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  padding: 'var(--space-2) var(--space-3)',
-  border: '1px solid var(--primary-border)',
-  borderRadius: 'var(--radius-medium)',
-  background: 'var(--background)',
-  boxShadow: 'var(--shadow-medium)',
-})
-
-export const dialogBody = style({
-  display: 'grid',
-  gap: 'var(--space-3)',
-  minWidth: 0,
-  overflowWrap: 'anywhere',
-})
-
-export const changeCard = style({
-  display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr)',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-  padding: 'var(--space-3)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  background: 'var(--card)',
-})
-
-export const resultHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  fontSize: 'var(--text-6)',
-  fontWeight: 'var(--font-medium)',
+  color: 'var(--foreground)',
+  overflowX: 'auto',
+  whiteSpace: 'pre-wrap',
+  wordBreak: 'break-all',
   minWidth: 0,
 })
 
-export const technicalDetails = style({
+export const diffBox = style({
+  fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-8)',
+  lineHeight: 1.45,
+  padding: 'var(--space-2)',
+  borderRadius: 'var(--radius-small)',
+  border: '1px solid var(--border)',
+  background: 'var(--background)',
+  overflowX: 'auto',
+  maxHeight: '280px',
+})
+
+export const diffLine = style({
+  display: 'block',
+  whiteSpace: 'pre',
+})
+
+export const diffMeta = style({
   color: 'var(--muted-foreground)',
-  minWidth: 0,
 })
 
-export const warningDot = style({
-  width: '6px',
-  height: '6px',
-  borderRadius: 'var(--radius-full)',
-  background: 'var(--warning)',
-  flexShrink: 0,
+export const diffAdd = style({
+  color: 'var(--success)',
 })
 
-export const focusHeading = style({
-  justifySelf: 'start',
-  maxWidth: '100%',
-  margin: 0,
-  fontSize: 'var(--text-6)',
-  lineHeight: 1.4,
-})
-
-export const summaryTrigger = style({
-  cursor: 'pointer',
-  fontSize: 'var(--text-7)',
-  fontWeight: 'var(--font-medium)',
+export const diffRemove = style({
+  color: 'var(--danger)',
 })

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
@@ -132,6 +133,22 @@ func TestRunRefusesAMissingWorkerID(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "RunConfig.WorkerID is required: the channel handshake hashes the Worker id")
 	assertNoWorkerDB(t, lease)
+}
+
+func testSetupAccount(t *testing.T) func(context.Context) (developertools.Account, error) {
+	t.Helper()
+	home := t.TempDir()
+	return func(context.Context) (developertools.Account, error) {
+		return developertools.Account{
+			ID:             "worker-test",
+			Name:           "worker-test",
+			Home:           home,
+			InstallationID: "worker-test",
+			LocalData:      home,
+			RoamingData:    home,
+			Documents:      home,
+		}, nil
+	}
 }
 
 // workerLeaseForTest acquires a worker-component lease for a Run a test

@@ -6,14 +6,12 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"runtime"
 
 	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
 )
 
-// nativeAccount uses account records and the OS installation identifier. A
-// shell's HOME override may affect discovery but cannot choose the journal.
+// nativeAccount uses account records and the OS installation identifier.
 func nativeAccount(ctx context.Context) (Account, error) {
 	account, machine, err := accountIdentity(ctx)
 	if err != nil {
@@ -29,14 +27,6 @@ func nativeAccount(ctx context.Context) (Account, error) {
 	account.InstallationID = digestParts("installation-v1", machineID.String())
 	return account, nil
 }
-
-func systemCommandDir(a Account, _ func(string) string) string {
-	if runtime.GOOS == "windows" {
-		return joinUnder(a.ProgramFiles, "LeapMux", "bin")
-	}
-	return "/usr/local/bin"
-}
-func validateDestinationPath(Account, string) error { return nil }
 
 func fixtureCommandSource(string) bool { return false }
 

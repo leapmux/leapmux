@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/leapmux/leapmux/internal/skills"
 )
 
 // The acceptance binary refuses setup until the launcher supplies a synthetic
@@ -39,18 +41,22 @@ func nativeAccount(context.Context) (Account, error) {
 			}
 		}
 	}
-	for _, path := range filepath.SplitList(os.Getenv("BASH_COMPLETION_USER_DIR")) {
-		if err := validateFixturePath(canonical, path); err != nil {
-			return Account{}, err
-		}
-	}
-	return Account{ID: id, Name: id, Home: actual, InstallationID: digestParts("fixture", root, id), LocalData: filepath.Join(actual, "localdata"), RoamingData: filepath.Join(actual, "roaming"), Documents: filepath.Join(actual, "Documents")}, nil
+	return Account{
+		ID:             id,
+		Name:           id,
+		Home:           actual,
+		InstallationID: digestParts("fixture", root, id),
+		LocalData:      filepath.Join(actual, "localdata"),
+		RoamingData:    filepath.Join(actual, "roaming"),
+		Documents:      filepath.Join(actual, "Documents"),
+	}, nil
 }
 
 func underFixtureRoot(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && filepath.IsLocal(rel) && rel != "."
 }
+
 func validateFixturePath(root, path string) error {
 	if !filepath.IsAbs(path) || !underFixtureRoot(root, path) {
 		return errors.New("the path is outside the setup acceptance run")
@@ -71,9 +77,6 @@ func validateFixturePath(root, path string) error {
 	return nil
 }
 
-func systemCommandDir(a Account, _ func(string) string) string {
-	return filepath.Join(a.Home, "system", "bin")
-}
 func validateDestinationPath(_ Account, path string) error {
 	return validateFixturePath(os.Getenv("LEAPMUX_SETUP_TEST_ROOT"), path)
 }
@@ -81,24 +84,37 @@ func validateDestinationPath(_ Account, path string) error {
 // FixtureRoots returns the actual destination paths used by this build.
 func FixtureRoots(ctx context.Context) ([]string, error) {
 	h := New(Config{})
-	a, _, err := h.destination(ctx)
+	a, err := h.resolveAccount(ctx)
 	if err != nil {
 		return nil, err
 	}
-	paths := []string{a.Home, a.stateRoot(), filepath.Join(a.stateRoot(), "account.lock"), filepath.Join(a.stateRoot(), "backups")}
+	paths := []string{
+		a.Home,
+		a.stateRoot(),
+		filepath.Join(a.stateRoot(), "account.lock"),
+		filepath.Join(a.stateRoot(), "backups"),
+		managedShellDir(a, h.cfg.Getenv),
+	}
 	if d := os.Getenv("LEAPMUX_SETUP_TEST_DATA_DIR"); d != "" {
 		paths = append(paths, d)
 	}
-	r, err := h.Inspect(ctx, nil)
+	resp, err := h.Get(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	for _, o := range r.Options {
-		paths = append(paths, o.ResolvedPaths...)
+	if term := resp.GetStatus().GetTerminal(); term != nil {
+		if term.GetCliBinDir() != "" {
+			paths = append(paths, term.GetCliBinDir())
+		}
+		for _, sh := range term.GetShells() {
+			if sh.GetProfilePath() != "" {
+				paths = append(paths, sh.GetProfilePath())
+			}
+		}
 	}
-	for _, p := range r.InstalledShells {
-		if p.InteractiveProfile != "" {
-			paths = append(paths, p.InteractiveProfile)
+	for _, target := range skills.DiscoverUserTargets(a.Home, h.cfg.Getenv) {
+		if dir, err := skills.UserTargetDir(a.Home, target, h.cfg.Getenv); err == nil && dir != "" {
+			paths = append(paths, dir)
 		}
 	}
 	for _, path := range paths {
@@ -121,7 +137,11 @@ func fixtureCommandSource(program string) bool {
 // The fixture must not report an unrelated CLI installed on the test machine
 // as either of the synthetic account's command winners.
 func commandPathInScope(dir string) bool {
-	if validateFixturePath(os.Getenv("LEAPMUX_SETUP_TEST_ROOT"), dir) == nil {
+	root := os.Getenv("LEAPMUX_SETUP_TEST_ROOT")
+	if root == "" {
+		return true
+	}
+	if validateFixturePath(root, dir) == nil {
 		return true
 	}
 	for _, name := range []string{"leapmux", "lmx"} {

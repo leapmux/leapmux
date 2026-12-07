@@ -842,7 +842,7 @@ func TestSkillDocHelpers_ShellExtractionAndFlagValidation(t *testing.T) {
 			{"leapmux", "commands", "--compact", "--json"},
 			{"leapmux", "commands", "agent", "--depth", "1"},
 			{"leapmux", "completion", "zsh"},
-			{"leapmux", "completion", "install", "zsh"},
+			{"leapmux", "setup", "terminal", "--yes"},
 			{"leapmux", "daemon", "solo", "status"},
 			{"leapmux", "up", "--help"},
 			{"leapmux", "down", "--help"},

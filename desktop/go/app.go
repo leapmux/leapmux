@@ -418,6 +418,10 @@ func (a *App) SidecarInfo() *desktoppb.SidecarInfo {
 	if connected {
 		if connection.solo != nil {
 			mode = desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_SOLO
+			if connection.solo.instance != nil {
+				localWorkerID = connection.solo.instance.WorkerID()
+				localWorkerRunning = localWorkerID != ""
+			}
 		} else {
 			mode = desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_DISTRIBUTED
 			if a.localWorker != nil {

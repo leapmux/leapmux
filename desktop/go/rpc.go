@@ -13,7 +13,6 @@ import (
 	"sync"
 
 	"github.com/leapmux/leapmux/channelwire"
-	"github.com/leapmux/leapmux/developertools"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 
 	"github.com/leapmux/leapmux/util/drain"
@@ -439,7 +438,7 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 	id := req.Id
 
 	switch req.Method.(type) {
-	case *desktoppb.Request_ProxyHttp, *desktoppb.Request_InspectSetup, *desktoppb.Request_PreviewSetup, *desktoppb.Request_GetSetupResult, *desktoppb.Request_ListSetupResults:
+	case *desktoppb.Request_ProxyHttp, *desktoppb.Request_GetDeveloperTools, *desktoppb.Request_DiffDeveloperSkills:
 		readCtx, finish, err := s.cancellableRequests.begin(ctx, req.RequestId)
 		if err != nil {
 			s.writeError(id, err)
@@ -692,69 +691,29 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			go s.onShutdown()
 		}
 
-	case *desktoppb.Request_InspectSetup:
-		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.InspectSetup, (*developertools.Host).Inspect)
+	case *desktoppb.Request_GetDeveloperTools:
+		result, err := s.app.GetDeveloperTools(ctx, req.ExpectedSessionBinding, m.GetDeveloperTools)
 		if err != nil {
 			s.writeError(id, err)
 			return
 		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_InspectSetup{InspectSetup: result}})
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_GetDeveloperTools{GetDeveloperTools: result}})
 
-	case *desktoppb.Request_PreviewSetup:
-		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.PreviewSetup, (*developertools.Host).Preview)
+	case *desktoppb.Request_SetDeveloperTools:
+		result, err := s.app.SetDeveloperTools(ctx, req.ExpectedSessionBinding, m.SetDeveloperTools)
 		if err != nil {
 			s.writeError(id, err)
 			return
 		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_PreviewSetup{PreviewSetup: result}})
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_SetDeveloperTools{SetDeveloperTools: result}})
 
-	case *desktoppb.Request_ApplySetup:
-		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.ApplySetup, (*developertools.Host).Apply)
+	case *desktoppb.Request_DiffDeveloperSkills:
+		result, err := s.app.DiffDeveloperSkills(ctx, req.ExpectedSessionBinding, m.DiffDeveloperSkills)
 		if err != nil {
 			s.writeError(id, err)
 			return
 		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_ApplySetup{ApplySetup: result}})
-
-	case *desktoppb.Request_GetSetupResult:
-		result, err := nativeSetupRequest(ctx, s.app, req.ExpectedSessionBinding, m.GetSetupResult.GetRecoveryScopeId() != "", m.GetSetupResult, (*developertools.Host).Result)
-		if err != nil {
-			s.writeError(id, err)
-			return
-		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_GetSetupResult{GetSetupResult: result}})
-
-	case *desktoppb.Request_ListSetupResults:
-		result, err := nativeSetupRequest(ctx, s.app, req.ExpectedSessionBinding, m.ListSetupResults.GetRecoveryScopeId() != "", m.ListSetupResults, (*developertools.Host).ListResults)
-		if err != nil {
-			s.writeError(id, err)
-			return
-		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_ListSetupResults{ListSetupResults: result}})
-
-	case *desktoppb.Request_ResumeSetup:
-		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.ResumeSetup, (*developertools.Host).Resume)
-		if err != nil {
-			s.writeError(id, err)
-			return
-		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_ResumeSetup{ResumeSetup: result}})
-
-	case *desktoppb.Request_RetireSetup:
-		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.RetireSetup, (*developertools.Host).Retire)
-		if err != nil {
-			s.writeError(id, err)
-			return
-		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_RetireSetup{RetireSetup: result}})
-
-	case *desktoppb.Request_VerifySetup:
-		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.VerifySetup, (*developertools.Host).Verify)
-		if err != nil {
-			s.writeError(id, err)
-			return
-		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_VerifySetup{VerifySetup: result}})
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_DiffDeveloperSkills{DiffDeveloperSkills: result}})
 
 	case *desktoppb.Request_EndDesktopSession:
 		if req.ExpectedSessionBinding != m.EndDesktopSession.GetExpectedSessionBinding() {

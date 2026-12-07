@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
@@ -29,6 +30,22 @@ import (
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/solo"
 )
+
+func testSetupAccount(t *testing.T) func(context.Context) (developertools.Account, error) {
+	t.Helper()
+	home := t.TempDir()
+	return func(context.Context) (developertools.Account, error) {
+		return developertools.Account{
+			ID:             "solo-test",
+			Name:           "solo-test",
+			Home:           home,
+			InstallationID: "solo-test",
+			LocalData:      home,
+			RoamingData:    home,
+			Documents:      home,
+		}, nil
+	}
+}
 
 func uniqueListenURL(t *testing.T) string {
 	return locallistentest.UniqueListenURL(t, "leapmux-solo-test")
@@ -53,6 +70,9 @@ func startForTest(t *testing.T, localListen string, extraCfg solo.Config) *solo.
 
 	cfg := extraCfg
 	cfg.NoTCP = true
+	if cfg.SetupAccount == nil {
+		cfg.SetupAccount = testSetupAccount(t)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -73,7 +93,7 @@ func TestSoloStart_CancellingTheParentShutsTheInstanceDown(t *testing.T) {
 	t.Setenv("LEAPMUX_HUB_LISTEN", uniqueListenURL(t))
 
 	ctx, cancel := context.WithCancel(context.Background())
-	inst, err := solo.Start(ctx, solo.Config{NoTCP: true})
+	inst, err := solo.Start(ctx, solo.Config{NoTCP: true, SetupAccount: testSetupAccount(t)})
 	require.NoError(t, err, "solo.Start")
 	t.Cleanup(func() { require.NoError(t, inst.Stop()) })
 
@@ -128,7 +148,8 @@ func TestSoloStart_DefaultLocalListen(t *testing.T) {
 	t.Cleanup(cancel)
 
 	inst, err := solo.Start(ctx, solo.Config{
-		NoTCP: true,
+		NoTCP:        true,
+		SetupAccount: testSetupAccount(t),
 	})
 	if err != nil && isDefaultListenerInUse(err) {
 		t.Skipf("default local listener already in use (likely another Solo instance on this user): %v", err)
@@ -204,7 +225,8 @@ func TestSoloStart_WarnsOnNonLoopbackListen(t *testing.T) {
 				defer cancel()
 
 				inst, startErr = solo.Start(ctx, solo.Config{
-					Listen: tc.listen,
+					Listen:       tc.listen,
+					SetupAccount: testSetupAccount(t),
 				})
 			})
 			if startErr == nil {
@@ -340,7 +362,7 @@ func TestSoloStart_KeepsItsWorkerAcrossRestarts(t *testing.T) {
 		var inst *solo.Instance
 		var startErr error
 		out := testutil.CaptureStderr(t, func() {
-			inst, startErr = solo.Start(ctx, solo.Config{NoTCP: true})
+			inst, startErr = solo.Start(ctx, solo.Config{NoTCP: true, SetupAccount: testSetupAccount(t)})
 		})
 		require.NoError(t, startErr, "solo.Start; captured stderr:\n"+out)
 		return inst, out
@@ -457,8 +479,9 @@ func TestSoloStart_WaitsOutAnOrphanedLease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	inst, err := solo.Start(ctx, solo.Config{
-		NoTCP: true,
-		Args:  []string{"--listen=" + listen, "--data-dir=" + dataDir},
+		NoTCP:        true,
+		Args:         []string{"--listen=" + listen, "--data-dir=" + dataDir},
+		SetupAccount: testSetupAccount(t),
 	})
 	require.NoError(t, err, "the launch must wait out the orphaned lease and start")
 	t.Cleanup(func() { require.NoError(t, inst.Stop()) })

@@ -2,21 +2,24 @@ package developertools
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/setupfs"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 const (
-	profileBegin = "# >>> LeapMux completion >>>"
-	profileEnd   = "# <<< LeapMux completion <<<"
+	managedLineComment = "# Added by LeapMux. Remove this line to opt out."
+	maxProfileBytes    = 4 << 20
 )
 
 type profileEncoding struct {
@@ -26,7 +29,11 @@ type profileEncoding struct {
 
 func decodeProfile(raw []byte) (string, profileEncoding, error) {
 	var enc profileEncoding
-	for _, e := range []profileEncoding{{[]byte{0xef, 0xbb, 0xbf}, nil}, {[]byte{0xff, 0xfe}, binary.LittleEndian}, {[]byte{0xfe, 0xff}, binary.BigEndian}} {
+	for _, e := range []profileEncoding{
+		{[]byte{0xef, 0xbb, 0xbf}, nil},
+		{[]byte{0xff, 0xfe}, binary.LittleEndian},
+		{[]byte{0xfe, 0xff}, binary.BigEndian},
+	} {
 		if bytes.HasPrefix(raw, e.bom) {
 			enc = e
 			raw = raw[len(e.bom):]
@@ -67,228 +74,149 @@ func (e profileEncoding) encode(s string) []byte {
 	return out
 }
 
-func blockDigest(data string) string {
-	sum := sha256.Sum256([]byte(data))
-	return hex.EncodeToString(sum[:])
-}
-
-type profileEdit struct {
-	line           int
-	content        []byte
-	added, removed string
-	blockDigest    string
-}
-
-func completeDeclaration(line string) bool {
-	var quote rune
-	escaped := false
-	for _, ch := range line {
-		if escaped {
-			escaped = false
-			continue
-		}
-		if ch == '\\' && quote != '\'' {
-			escaped = true
-			continue
-		}
-		switch ch {
-		case '\'', '"':
-			switch quote {
-			case ch:
-				quote = 0
-			case 0:
-				quote = ch
-			}
-		}
+func detectProfileEOL(text string) string {
+	if strings.Contains(text, "\r\n") {
+		return "\r\n"
 	}
-	return quote == 0 && !escaped
+	return "\n"
 }
 
-// zshPlacement accepts a top-level initializer or a profile with only data
-// declarations and comments. An unknown framework or conditional requires review.
-func zshPlacement(text, loader string) (int, string, error) {
-	pos := 0
-	for _, line := range strings.SplitAfter(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		fields := strings.Fields(trimmed)
-		switch {
-		case len(fields) > 0 && fields[0] == "compinit" && (len(fields) == 1 || !strings.HasPrefix(fields[1], "(")):
-			return pos, loader, nil
-		case trimmed == `source $ZSH/oh-my-zsh.sh`, trimmed == `source "$ZSH/oh-my-zsh.sh"`, trimmed == `. "$ZSH/oh-my-zsh.sh"`:
-			return pos, loader, nil
-		}
-		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
-			first, _, _ := strings.Cut(trimmed, " ")
-			// Oh My Zsh accepts a simple list of plugin names before its initializer.
-			if list, ok := strings.CutPrefix(trimmed, "plugins=("); ok && strings.HasSuffix(list, ")") {
-				list = strings.TrimSuffix(list, ")")
-				const pluginCharacters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-./\t"
-				if strings.Trim(list, pluginCharacters) == "" {
-					pos += len(line)
-					continue
-				}
-			}
-			declaration := first == "export" || first == "typeset" || first == "alias" || first == "autoload" || strings.HasPrefix(trimmed, "ZSH=")
-			if !declaration || !completeDeclaration(trimmed) || strings.ContainsAny(trimmed, "\x60;{}()|&<>") || strings.HasSuffix(trimmed, "\\") {
-				return 0, "", errors.New("the zsh initialization order needs review")
-			}
-		}
-		pos += len(line)
+func profileHasIncludeLine(raw []byte, includeLine string) (bool, error) {
+	if len(raw) == 0 {
+		return false, nil
 	}
-	return pos, loader + "\nautoload -Uz compinit\ncompinit", nil
-}
-
-// bashLoaderPlacement accepts a reachable existing loader or an append after
-// declarations that setup can inspect without executing the startup file.
-func bashLoaderPlacement(prefix, loader string) (bool, error) {
-	prefix = bashInteractiveBody(prefix)
-	for prefix != "" {
-		if rest, ok := strings.CutPrefix(prefix, loader); ok && loader != "" && (rest == "" || strings.HasPrefix(rest, "\n")) {
+	text, _, err := decodeProfile(raw)
+	if err != nil {
+		return false, err
+	}
+	want := strings.TrimSpace(includeLine)
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(line) == want {
 			return true, nil
 		}
-		line, rest, _ := strings.Cut(prefix, "\n")
-		line = strings.TrimSpace(line)
-		if loader != "" && line == loader {
-			return true, nil
-		}
-		if _, safe := bashStartupAssignment(line); !safe {
-			return false, errors.New("the Bash startup file needs review before adding or updating its completion loader")
-		}
-		prefix = rest
 	}
 	return false, nil
 }
 
-func profileMarkerOffsets(normalized string) (int, int, error) {
-	begin, end := -1, -1
-	pos := 0
-	for _, line := range strings.SplitAfter(normalized, "\n") {
-		switch strings.TrimSuffix(line, "\n") {
-		case profileBegin:
-			if begin >= 0 || end >= 0 {
-				return -1, -1, errors.New("the startup file has ambiguous LeapMux markers")
-			}
-			begin = pos
-		case profileEnd:
-			if begin < 0 || end >= 0 {
-				return -1, -1, errors.New("the startup file has ambiguous LeapMux markers")
-			}
-			end = pos + len(line)
+// appendProfileInclude appends the one-line comment + include line at EOF if
+// the include line is not already present, preserving BOM and line endings.
+func appendProfileInclude(raw []byte, includeLine string) ([]byte, bool, error) {
+	text, enc, err := decodeProfile(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	eol := detectProfileEOL(text)
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	want := strings.TrimSpace(includeLine)
+	for _, line := range strings.Split(normalized, "\n") {
+		if strings.TrimSpace(line) == want {
+			return slices.Clone(raw), false, nil
 		}
-		pos += len(line)
 	}
-	if (begin >= 0) != (end >= 0) {
-		return -1, -1, errors.New("the startup file has an incomplete LeapMux block")
+	var b strings.Builder
+	b.WriteString(normalized)
+	if len(normalized) > 0 && !strings.HasSuffix(normalized, "\n") {
+		b.WriteByte('\n')
 	}
-	return begin, end, nil
+	b.WriteString(managedLineComment)
+	b.WriteByte('\n')
+	b.WriteString(want)
+	b.WriteByte('\n')
+	out := strings.ReplaceAll(b.String(), "\n", eol)
+	return enc.encode(out), true, nil
 }
 
-func editStartupProfile(raw []byte, p shellProfile, priorDigest string, remove, replace bool) (profileEdit, error) {
-	if !p.installation.GetProfileResolved() || p.loader == "" {
-		return profileEdit{}, errors.New("the startup file needs review")
+// removeProfileInclude removes the exact unmodified include line (and its
+// immediately preceding LeapMux opt-out comment, if present), leaving any
+// user-edited lines untouched.
+func removeProfileInclude(raw []byte, includeLine string) ([]byte, bool, error) {
+	if len(raw) == 0 {
+		return nil, false, nil
 	}
 	text, enc, err := decodeProfile(raw)
 	if err != nil {
-		return profileEdit{}, err
+		return nil, false, err
 	}
-	eol := "\n"
-	if strings.Contains(text, "\r\n") {
-		eol = "\r\n"
-	}
+	eol := detectProfileEOL(text)
 	normalized := strings.ReplaceAll(text, "\r\n", "\n")
-	if strings.ContainsRune(normalized, '\r') || (eol == "\r\n" && strings.Contains(strings.ReplaceAll(text, eol, ""), "\n")) {
-		return profileEdit{}, errors.New("the startup file has inconsistent line endings")
+	trailingNewline := strings.HasSuffix(normalized, "\n")
+	lines := strings.Split(strings.TrimSuffix(normalized, "\n"), "\n")
+
+	want := strings.TrimSpace(includeLine)
+	out := make([]string, 0, len(lines))
+	changed := false
+	for _, line := range lines {
+		if strings.TrimSpace(line) == want {
+			changed = true
+			if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == managedLineComment {
+				out = out[:len(out)-1]
+			}
+			continue
+		}
+		out = append(out, line)
 	}
-	begin, end, err := profileMarkerOffsets(normalized)
+	if !changed {
+		return slices.Clone(raw), false, nil
+	}
+	joined := strings.Join(out, "\n")
+	if len(out) > 0 && trailingNewline {
+		joined += "\n"
+	}
+	return enc.encode(strings.ReplaceAll(joined, "\n", eol)), true, nil
+}
+
+// readProfileNoFollow reads an existing regular profile file without following
+// symlinks. When the file or parent directory does not exist, exists is false
+// and err is nil. Symlinks return an error so callers never follow them.
+func readProfileNoFollow(path string) (raw []byte, exists bool, err error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
 	if err != nil {
-		return profileEdit{}, err
+		return nil, false, err
 	}
-	unchanged := profileEdit{content: slices.Clone(raw), blockDigest: priorDigest}
-	if remove && begin < 0 {
-		return unchanged, nil
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, true, fmt.Errorf("%s is a symbolic link", path)
 	}
-	var removed string
-	joinLine := false
-	if begin >= 0 {
-		removed = normalized[begin:end]
-		if begin > 0 && normalized[begin-1] == '\n' && blockDigest("\n"+removed) == priorDigest {
-			begin--
-			removed = "\n" + removed
-			joinLine = true
-		}
-		if priorDigest == "" || blockDigest(removed) != priorDigest && (!replace || remove) {
-			return profileEdit{}, errors.New("the LeapMux block differs from the approved installation")
-		}
-		if remove && joinLine && begin > 0 && end < len(normalized) && normalized[end] != '\n' {
-			// Keep a line separator between user content on both sides.
-			begin++
-			removed = normalized[begin:end]
-		}
-	} else if !remove && p.installation.Shell != leapmuxv1.SetupShell_SETUP_SHELL_BASH {
-		offset := 0
-		for _, line := range strings.SplitAfter(normalized, "\n") {
-			if strings.TrimSpace(line) == p.loader || slices.Contains(p.existingLoaders, strings.TrimSpace(line)) {
-				if p.installation.Shell == leapmuxv1.SetupShell_SETUP_SHELL_ZSH {
-					before, _, err := zshPlacement(normalized[:offset], p.loader)
-					if err != nil || before != offset {
-						return profileEdit{}, errors.New("check that the existing completion directory is added before compinit")
-					}
-					rest := normalized[offset+len(line):]
-					init, _, err := zshPlacement(rest, p.loader)
-					if err != nil || init == len(rest) {
-						return profileEdit{}, errors.New("the existing completion directory has no confirmed initializer")
-					}
-				}
-				return unchanged, nil
-			}
-			offset += len(line)
-		}
+	if !info.Mode().IsRegular() {
+		return nil, true, fmt.Errorf("%s is not a regular file", path)
 	}
-	if !remove && p.installation.Shell == leapmuxv1.SetupShell_SETUP_SHELL_BASH {
-		if begin < 0 && p.usesBashAutoload {
-			return unchanged, nil
-		}
-		prefix, existing := normalized, p.loader
-		if begin >= 0 {
-			prefix, existing = normalized[:begin], ""
-		}
-		found, err := bashLoaderPlacement(prefix, existing)
-		if err != nil {
-			return profileEdit{}, err
-		}
-		if found && begin < 0 {
-			return unchanged, nil
-		}
+	parent, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return nil, true, err
 	}
-	loader := p.loader
-	if begin < 0 {
-		begin = len(normalized)
-		if p.installation.Shell == leapmuxv1.SetupShell_SETUP_SHELL_ZSH {
-			begin, loader, err = zshPlacement(normalized, loader)
-			if err != nil {
-				return profileEdit{}, err
-			}
-		}
-		end = begin
-		joinLine = begin > 0 && normalized[begin-1] != '\n'
-	} else if !remove && p.installation.Shell == leapmuxv1.SetupShell_SETUP_SHELL_ZSH {
-		before, _, err := zshPlacement(normalized[:begin], loader)
-		if err != nil || before != begin {
-			return profileEdit{}, errors.New("review the position of the LeapMux block before zsh initializes completion")
-		}
-		// A profile LeapMux initialized needs to retain compinit on a second Apply.
-		if strings.Contains(removed, "\nautoload -Uz compinit\ncompinit\n") {
-			loader += "\nautoload -Uz compinit\ncompinit"
-		}
+	defer func() { _ = parent.Close() }()
+	f, err := setupfs.OpenEntry(parent, filepath.Base(path), false)
+	if err != nil {
+		return nil, true, err
 	}
-	var added, digest string
-	if !remove {
-		added = profileBegin + "\n" + loader + "\n" + profileEnd + "\n"
-		if joinLine {
-			added = "\n" + added
-		}
-		digest = blockDigest(added)
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxProfileBytes+1))
+	if err != nil {
+		return nil, true, err
 	}
-	out := normalized[:begin] + added + normalized[end:]
-	return profileEdit{line: 1 + strings.Count(normalized[:begin], "\n"), content: enc.encode(strings.ReplaceAll(out, "\n", eol)), added: added, removed: removed, blockDigest: digest}, nil
+	if len(data) > maxProfileBytes {
+		return nil, true, fmt.Errorf("%s exceeds %d bytes", path, maxProfileBytes)
+	}
+	return data, true, nil
+}
+
+// writeProfileSafe checks writability without following symlinks and writes
+// data via atomicfile.WriteFile, preserving the existing file mode.
+func writeProfileSafe(path string, data []byte) (bool, error) {
+	mode, writable, err := checkProfileWritable(path)
+	if err != nil {
+		return false, err
+	}
+	if !writable {
+		return false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return false, fmt.Errorf("prepare startup file directory %s: %w", filepath.Dir(path), err)
+	}
+	if err := atomicfile.WriteFile(path, data, mode); err != nil {
+		return false, err
+	}
+	return true, nil
 }

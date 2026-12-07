@@ -11,7 +11,6 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/developertools"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -20,8 +19,6 @@ import (
 )
 
 var errDesktopSessionChanged = errors.New("the Desktop session changed; inspect the current session again")
-
-var errSetupWorkerStarting = errors.New("the local Worker is starting")
 
 // A binding is public and random, independent of the credential. Replacing
 // or expiring a credential retires the binding, including a same-user login.
@@ -54,40 +51,30 @@ func (p *HubProxy) authClient(jar http.CookieJar) leapmuxv1connect.AuthServiceCl
 	return leapmuxv1connect.NewAuthServiceClient(connect.NewClient(connecthttp.NewTransport(&client, p.baseURL)))
 }
 
-func (m *DesktopLocalWorkerManager) setupAssociation(proxy *HubProxy) (*developertools.SetupAssociation, bool, bool) {
-	if m == nil {
-		return nil, false, false
+func (a *App) activeLocalWorkerID(c *desktopConnection) string {
+	if c == nil {
+		return ""
 	}
-	m.stateMu.Lock()
-	defer m.stateMu.Unlock()
-	starting := m.distributedProxy == proxy && m.latestReset == nil && m.state == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING
-	entry := m.activeInstance
-	if entry == nil {
-		// Reset detaches the instance before it stops the Worker.
-		return nil, m.latestReset != nil || m.state == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING, starting
-	}
-	if entry.proxy != proxy || entry.inst == nil || entry.stopRequested.Load() || entry.deregistered.Load() {
-		return nil, true, false
-	}
-	return entry.inst.SetupAssociation(), true, starting
-}
-
-func (a *App) associationFor(c *desktopConnection) (*developertools.SetupAssociation, bool, bool) {
 	if c.solo != nil {
-		return c.solo.instance.SetupAssociation(), true, false
+		if c.solo.instance != nil {
+			return c.solo.instance.WorkerID()
+		}
+		return ""
 	}
-	return a.localWorker.setupAssociation(c.proxy)
+	if a.localWorker != nil {
+		running, id := a.localWorker.RunningInfo()
+		if running {
+			return id
+		}
+	}
+	return ""
 }
 
-// setupHost authenticates through an isolated snapshot. Each write unit
-// rechecks both the native session and the live Worker's registration.
-func (a *App) setupHost(ctx context.Context, c *desktopConnection, expectedBinding string) (*developertools.Host, error) {
-	return a.setupHostForRequest(ctx, c, expectedBinding, false)
-}
-
-func (a *App) setupHostForRequest(ctx context.Context, c *desktopConnection, expectedBinding string, historicRead bool) (*developertools.Host, error) {
+// verifyDesktopSetupSession checks that the Desktop session binding is still
+// active and authenticated on the connected Hub before running a local setup call.
+func (a *App) verifyDesktopSetupSession(ctx context.Context, c *desktopConnection, expectedBinding string) (*developertools.Host, string, error) {
 	if a.setup == nil || c.proxy == nil || c.proxy.jar == nil || c.proxy.endpoint == nil {
-		return nil, errors.New("developer tools are unavailable")
+		return nil, "", errors.New("developer tools are unavailable")
 	}
 	p := c.proxy
 	j := p.jar
@@ -96,84 +83,32 @@ func (a *App) setupHostForRequest(ctx context.Context, c *desktopConnection, exp
 	snapshot := j.snapshotLocked(p.base)
 	j.mu.Unlock()
 	if binding == "" || binding != expectedBinding {
-		return nil, errDesktopSessionChanged
+		return nil, "", errDesktopSessionChanged
 	}
 	verifyCtx, cancel := context.WithTimeout(ctx, localWorkerHubTimeout)
 	defer cancel()
 	user, err := p.authClient(snapshot).GetCurrentUser(verifyCtx, &pb.GetCurrentUserRequest{})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	owner := user.GetSessionReport().GetUser().GetId()
-	if owner == "" {
-		return nil, errors.New("sign in before opening developer tools")
+	if user.GetSessionReport().GetUser().GetId() == "" {
+		return nil, "", errors.New("sign in before opening developer tools")
 	}
-	authority := user.GetHubAuthorityId()
-	id, err := uuid.Parse(authority)
-	if err != nil || id == uuid.Nil || id.String() != authority {
-		return nil, errors.New("the Hub did not report a valid setup authority")
+	a.lifecycleMu.RLock()
+	stillValid := a.connection == c && nativeSetupBinding(j) == binding
+	a.lifecycleMu.RUnlock()
+	if !stillValid {
+		return nil, "", errDesktopSessionChanged
 	}
-	var association *developertools.SetupAssociation
-	var running, starting bool
-	if !historicRead {
-		association, running, starting = a.associationFor(c)
-	}
-	host := a.setup
-	if running {
-		d, ok := association.Current()
-		if !ok && starting {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			a.lifecycleMu.RLock()
-			defer a.lifecycleMu.RUnlock()
-			if a.connection != c || nativeSetupBinding(j) != binding {
-				return nil, errDesktopSessionChanged
-			}
-			return nil, errSetupWorkerStarting
-		}
-		if !ok || d.HubURL != p.endpoint.URL() || d.AuthorityID != authority || !host.MatchesAccount(ctx, d) {
-			return nil, errors.New("the local Worker has no matching verified setup identity")
-		}
-		host, err = association.Bind(d, "desktop", owner, binding, true)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		host = host.ForPrincipal(developertools.Principal{Kind: "desktop", AuthorityID: authority, UserID: owner, DesktopSession: binding, CanReadFiles: true})
-	}
-	admit := func(ctx context.Context) (func(), error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		a.lifecycleMu.RLock()
-		defer a.lifecycleMu.RUnlock()
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		if a.connection != c || j.bindingLocked() != binding {
-			return nil, errDesktopSessionChanged
-		}
-		if !historicRead {
-			current, isRunning, _ := a.associationFor(c)
-			if current != association || isRunning != running {
-				return nil, developertools.ErrReviewChanged
-			}
-		}
-		return a.beginOperation()
-	}
-	release, err := admit(ctx)
-	if err != nil {
-		return nil, err
-	}
-	release()
-	return host.WithAdmission(admit), nil
+	return a.setup, a.activeLocalWorkerID(c), nil
 }
 
-func nativeSetup[Req, Resp any](ctx context.Context, a *App, binding string, req Req, run func(*developertools.Host, context.Context, Req) (Resp, error)) (Resp, error) {
-	return nativeSetupRequest(ctx, a, binding, false, req, run)
-}
-
-func nativeSetupRequest[Req, Resp any](ctx context.Context, a *App, binding string, historicRead bool, req Req, run func(*developertools.Host, context.Context, Req) (Resp, error)) (Resp, error) {
+func runDesktopSetup[Resp any](
+	ctx context.Context,
+	a *App,
+	binding string,
+	run func(ctx context.Context, host *developertools.Host, workerID string) (Resp, error),
+) (Resp, error) {
 	var zero Resp
 	done, err := a.beginOperation()
 	if err != nil {
@@ -188,19 +123,43 @@ func nativeSetupRequest[Req, Resp any](ctx context.Context, a *App, binding stri
 	}
 	ctx, cancel := linkContexts(ctx, c.ctx, a.ctx)
 	defer cancel()
-	h, err := a.setupHostForRequest(ctx, c, binding, historicRead)
+	host, workerID, err := a.verifyDesktopSetupSession(ctx, c, binding)
 	if err != nil {
 		return zero, err
 	}
-	result, err := run(h, ctx, req)
-	if err == nil && historicRead {
-		a.lifecycleMu.RLock()
-		defer a.lifecycleMu.RUnlock()
-		if a.connection != c || nativeSetupBinding(c.proxy.jar) != binding {
-			return zero, errDesktopSessionChanged
+	return run(ctx, host, workerID)
+}
+
+func (a *App) GetDeveloperTools(ctx context.Context, binding string, req *pb.GetDeveloperToolsRequest) (*pb.GetDeveloperToolsResponse, error) {
+	return runDesktopSetup(ctx, a, binding, func(ctx context.Context, host *developertools.Host, workerID string) (*pb.GetDeveloperToolsResponse, error) {
+		resp, err := host.Get(ctx, req)
+		if err != nil {
+			return nil, err
 		}
-	}
-	return result, err
+		if workerID != "" && resp.GetStatus() != nil && resp.GetStatus().GetWorkerId() == "" {
+			resp.Status.WorkerId = workerID
+		}
+		return resp, nil
+	})
+}
+
+func (a *App) SetDeveloperTools(ctx context.Context, binding string, req *pb.SetDeveloperToolsRequest) (*pb.SetDeveloperToolsResponse, error) {
+	return runDesktopSetup(ctx, a, binding, func(ctx context.Context, host *developertools.Host, workerID string) (*pb.SetDeveloperToolsResponse, error) {
+		resp, err := host.Set(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		if workerID != "" && resp.GetStatus() != nil && resp.GetStatus().GetWorkerId() == "" {
+			resp.Status.WorkerId = workerID
+		}
+		return resp, nil
+	})
+}
+
+func (a *App) DiffDeveloperSkills(ctx context.Context, binding string, req *pb.DiffWorkerSkillsRequest) (*pb.DiffWorkerSkillsResponse, error) {
+	return runDesktopSetup(ctx, a, binding, func(ctx context.Context, host *developertools.Host, _ string) (*pb.DiffWorkerSkillsResponse, error) {
+		return host.DiffSkills(ctx, req)
+	})
 }
 
 func nativeSetupBinding(jar *connectionJar) string {
@@ -325,16 +284,12 @@ func (a *App) retryDesktopSessionDeletion(ctx context.Context, c *desktopConnect
 	return prior.localErr
 }
 
-func (a *App) claimSetupSuggestion(ctx context.Context, binding, requestID string, payload *desktoppb.ClaimSetupSuggestionRequest) (*desktoppb.ClaimSetupSuggestionResponse, error) {
+func (a *App) claimSetupSuggestion(ctx context.Context, binding, requestID string, _ *desktoppb.ClaimSetupSuggestionRequest) (*desktoppb.ClaimSetupSuggestionResponse, error) {
 	if !validRequestID(requestID) {
 		return nil, errors.New("request id is invalid")
 	}
-	result, err := nativeSetup(ctx, a, binding, payload, func(host *developertools.Host, ctx context.Context, _ *desktoppb.ClaimSetupSuggestionRequest) (*desktoppb.ClaimSetupSuggestionResponse, error) {
+	return runDesktopSetup(ctx, a, binding, func(ctx context.Context, host *developertools.Host, _ string) (*desktoppb.ClaimSetupSuggestionResponse, error) {
 		claimed, err := a.setupClaims.claim(ctx, setupClaimKey{binding, requestID}, host.ClaimSuggestion)
 		return &desktoppb.ClaimSetupSuggestionResponse{Claimed: claimed}, err
 	})
-	if errors.Is(err, errSetupWorkerStarting) {
-		return &desktoppb.ClaimSetupSuggestionResponse{TemporarilyUnavailable: true}, nil
-	}
-	return result, err
 }

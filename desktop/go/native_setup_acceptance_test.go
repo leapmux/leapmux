@@ -30,7 +30,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 )
 
 // TestHostedDeveloperToolsSetup runs only from the native CLI job, after it
@@ -77,8 +76,8 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 			checkNativeProfiles(t, cli, userDirectory, nativeStatus(t, cli))
 		})
 	}
-	t.Run("ambiguous Nushell profile", func(t *testing.T) {
-		checkAmbiguousNativeNuProfile(t, cli, nativeStatus(t, cli))
+	t.Run("static Nushell profile", func(t *testing.T) {
+		checkStaticNativeNuProfile(t, cli, nativeStatus(t, cli))
 	})
 	t.Run("packaged window", func(t *testing.T) {
 		applied := false
@@ -185,36 +184,32 @@ func checkRedirectedNativeDocuments(t *testing.T, cli, userDirectory string) {
 
 	checkNativeProfiles(t, cli, userDirectory, nativeStatus(t, cli))
 	var profiles int
-	for _, shell := range nativeStatus(t, cli).InstalledShells {
-		if shell.Shell != pb.SetupShell_SETUP_SHELL_POWERSHELL {
+	for _, shell := range nativeStatus(t, cli).GetTerminal().GetShells() {
+		if shell.GetShell() != pb.SetupShell_SETUP_SHELL_POWERSHELL {
 			continue
 		}
 		profiles++
-		require.True(t, shell.ProfileResolved)
-		relative, err := filepath.Rel(path, shell.InteractiveProfile)
+		relative, err := filepath.Rel(path, shell.GetProfilePath())
 		require.NoError(t, err)
-		require.True(t, filepath.IsLocal(relative), shell.InteractiveProfile)
+		require.True(t, filepath.IsLocal(relative), shell.GetProfilePath())
 	}
 	require.Positive(t, profiles)
 }
 
-func checkNativeSidecarRestart(t *testing.T, sidecar string, cli *pb.InspectSetupResponse) {
+func checkNativeSidecarRestart(t *testing.T, sidecar string, cli *pb.DeveloperToolsStatus) {
 	t.Helper()
 	setUniqueSoloLocalListen(t)
 	var workerID string
 	for restart := range 2 {
 		inv := inspectPackagedSidecar(t, sidecar)
-		require.NotEmpty(t, inv.WorkerId, "Solo must select its own authenticated Worker")
+		require.NotEmpty(t, inv.GetWorkerId(), "Solo must expose its local Worker ID")
 		if restart != 0 {
-			require.Equal(t, workerID, inv.WorkerId)
+			require.Equal(t, workerID, inv.GetWorkerId())
 		}
-		workerID = inv.WorkerId
-		require.Equal(t, cli.DestinationId, inv.DestinationId)
-		assertNativePath(t, cli.Home, inv.Home)
-		for _, command := range nativeCommandResources(t, inv) {
-			require.Equal(t, pb.SetupState_SETUP_STATE_CURRENT, command.State, command.Path)
-		}
-		t.Logf("Sidecar process %d selected Worker %s, destination %s", restart+1, inv.WorkerId, inv.DestinationId)
+		workerID = inv.GetWorkerId()
+		require.Equal(t, cli.GetDestinationId(), inv.GetDestinationId())
+		assertNativePath(t, cli.GetTerminal().GetCliBinDir(), inv.GetTerminal().GetCliBinDir())
+		t.Logf("Sidecar process %d selected Worker %s, destination %s", restart+1, inv.GetWorkerId(), inv.GetDestinationId())
 	}
 }
 
@@ -263,7 +258,6 @@ func nativeSetupPackage(t *testing.T, root string) (string, string) {
 		archives, err := filepath.Glob(filepath.Join(root, "LeapMuxDesktop*.msi"))
 		require.NoError(t, err)
 		require.Len(t, archives, 1)
-		// A copy under TEMP is ineligible as a persistent program source.
 		stageRoot := filepath.Join(root, ".tmp")
 		require.NoError(t, os.MkdirAll(stageRoot, 0o700))
 		stage, err := os.MkdirTemp(stageRoot, "native MSI ")
@@ -349,57 +343,65 @@ func nativeProcessOutput(t *testing.T, cmd *exec.Cmd) []byte {
 }
 
 type nativeSetupRow struct {
-	Review  json.RawMessage
-	Status  json.RawMessage
-	Receipt json.RawMessage
-	Error   string
-	Skipped string
+	Status json.RawMessage `json:"status"`
+	Result json.RawMessage `json:"result"`
+	Error  string          `json:"error"`
 }
 
 func nativeReport(t *testing.T, cli string, allowConflict bool, args ...string) nativeSetupRow {
 	t.Helper()
-	args = append(args, "--this-computer", "--json")
+	args = append(args, "--json")
 	cmd := exec.CommandContext(t.Context(), cli, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	var result struct {
-		Data struct{ Destinations []nativeSetupRow }
+		Data struct {
+			Destinations []nativeSetupRow `json:"destinations"`
+		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(out, &result), "%v: %v, %s", args, err, stderr.Bytes())
 	require.Len(t, result.Data.Destinations, 1)
 	row := result.Data.Destinations[0]
 	require.Empty(t, row.Error, "%v", args)
-	require.Empty(t, row.Skipped)
 	if !allowConflict && err != nil {
-		receipt := new(pb.SetupReceipt)
-		if protojson.Unmarshal(row.Receipt, receipt) == nil {
-			for _, item := range receipt.Items {
-				t.Logf("Native outcome %s: %s %s %s", item.Outcome, item.Paths, item.Detail, item.NextAction)
-			}
-		}
 		t.Fatalf("%v returned %v: %s", args, err, stderr.Bytes())
 	}
 	return row
 }
 
-func nativeStatus(t *testing.T, cli string) *pb.InspectSetupResponse {
+func nativeStatus(t *testing.T, cli string) *pb.DeveloperToolsStatus {
 	t.Helper()
-	inv := new(pb.InspectSetupResponse)
-	require.NoError(t, protojson.Unmarshal(nativeReport(t, cli, false, "setup", "status").Status, inv))
-	return inv
+	resp := new(pb.GetDeveloperToolsResponse)
+	require.NoError(t, protojson.Unmarshal(nativeReport(t, cli, false, "setup", "status").Status, resp))
+	require.NotNil(t, resp.GetStatus())
+	return resp.GetStatus()
 }
 
-func nativeCommandResources(t *testing.T, inv *pb.InspectSetupResponse) []*pb.SetupResource {
+func nativeSetResult(t *testing.T, row nativeSetupRow) *pb.SetDeveloperToolsResponse {
 	t.Helper()
-	var resources []*pb.SetupResource
-	for _, r := range inv.Resources {
-		if r.GetKey().GetCliDirectory() == pb.SetupDirectory_SETUP_DIRECTORY_USER && (r.Name == "leapmux" || r.Name == "lmx") {
-			resources = append(resources, r)
-		}
+	res := new(pb.SetDeveloperToolsResponse)
+	require.NoError(t, protojson.Unmarshal(row.Result, res))
+	return res
+}
+
+type nativeCommandPath struct {
+	name string
+	path string
+}
+
+func nativeCommandPaths(t *testing.T, inv *pb.DeveloperToolsStatus) []nativeCommandPath {
+	t.Helper()
+	binDir := inv.GetTerminal().GetCliBinDir()
+	require.NotEmpty(t, binDir)
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
 	}
-	require.Len(t, resources, 2)
-	return resources
+	return []nativeCommandPath{
+		{name: "leapmux", path: filepath.Join(binDir, "leapmux"+ext)},
+		{name: "lmx", path: filepath.Join(binDir, "lmx"+ext)},
+	}
 }
 
 // Preserve any runner-provided profile or executable across the test.
@@ -468,41 +470,36 @@ func checkNativeCommands(t *testing.T, cli, home string) string {
 	t.Helper()
 	t.Logf("Native CLI version: %s", strings.TrimSpace(string(nativeOutput(t, cli, "--version"))))
 	initial := nativeStatus(t, cli)
-	assertNativePath(t, home, initial.Home)
-	require.Empty(t, initial.WorkerId)
-	commands := nativeCommandResources(t, initial)
-	userDir := filepath.Dir(commands[0].Path)
+	require.Empty(t, initial.GetWorkerId())
+	commands := nativeCommandPaths(t, initial)
+	userDir := filepath.Dir(commands[0].path)
 	expectDir := filepath.Join(home, ".local", "bin")
 	if runtime.GOOS == "windows" {
 		expectDir = filepath.Join(strings.TrimSpace(string(nativeOutput(t, "pwsh", "-NoProfile", "-Command", "[Environment]::GetFolderPath('LocalApplicationData')"))), "LeapMux", "bin")
-	}
-	if runtime.GOOS == "darwin" && sameNativePath(userDir, filepath.Join(home, "bin")) {
-		expectDir = filepath.Join(home, "bin")
 	}
 	assertNativePath(t, expectDir, userDir)
 	if runtime.GOOS != "windows" {
 		t.Setenv("PATH", userDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	for _, r := range commands {
-		assertNativePath(t, userDir, filepath.Dir(r.Path))
-		stageNativeEntry(t, r.Path)
+		assertNativePath(t, userDir, filepath.Dir(r.path))
+		stageNativeEntry(t, r.path)
 	}
-	collision := commands[1].Path
+	collision := commands[1].path
 	require.NoError(t, os.Mkdir(collision, 0o700))
-	nativeReport(t, cli, true, "setup", "--path", "--cli-dir", "user", "--yes")
+	nativeReport(t, cli, true, "setup", "terminal", "--yes")
 	info, err := os.Lstat(collision)
 	require.NoError(t, err)
 	require.True(t, info.IsDir())
-	require.FileExists(t, commands[0].Path, "an occupied alias must leave the independent command eligible")
+	require.FileExists(t, commands[0].path, "an occupied alias must leave the independent command eligible")
 	require.NoError(t, os.Remove(collision))
 	checkForeignNativeEntry(t, cli, collision)
-	nativeReport(t, cli, false, "setup", "--path", "--cli-dir", "user", "--yes")
+	nativeReport(t, cli, false, "setup", "terminal", "--yes")
 	digest := nativeDigest(t, cli)
-	for _, r := range nativeCommandResources(t, nativeStatus(t, cli)) {
-		require.Equal(t, pb.SetupState_SETUP_STATE_CURRENT, r.State, r.Path)
-		require.Equal(t, digest, nativeDigest(t, r.Path))
-		exerciseNativeArgv(t, r.Path)
-		t.Logf("Installed native command %s at %s, SHA256 %x, literal argv passed", r.Name, r.Path, digest)
+	for _, r := range nativeCommandPaths(t, nativeStatus(t, cli)) {
+		require.Equal(t, digest, nativeDigest(t, r.path))
+		exerciseNativeArgv(t, r.path)
+		t.Logf("Installed native command %s at %s, SHA256 %x, literal argv passed", r.name, r.path, digest)
 	}
 	return userDir
 }
@@ -521,7 +518,7 @@ func checkForeignNativeEntry(t *testing.T, cli, collision string) {
 	} else {
 		require.NoError(t, os.Symlink(other, collision))
 	}
-	nativeReport(t, cli, true, "setup", "--path", "--cli-dir", "user", "--yes")
+	nativeReport(t, cli, true, "setup", "terminal", "--yes")
 	content, err := os.ReadFile(filepath.Join(collision, "retained"))
 	require.NoError(t, err)
 	require.Equal(t, "keep this directory entry", string(content))
@@ -529,7 +526,7 @@ func checkForeignNativeEntry(t *testing.T, cli, collision string) {
 	linked := filepath.Join(other, "two names")
 	require.NoError(t, os.WriteFile(linked, []byte("keep both links"), 0o600))
 	require.NoError(t, os.Link(linked, collision))
-	nativeReport(t, cli, true, "setup", "--path", "--cli-dir", "user", "--yes")
+	nativeReport(t, cli, true, "setup", "terminal", "--yes")
 	first, err := os.Stat(linked)
 	require.NoError(t, err)
 	second, err := os.Stat(collision)
@@ -540,133 +537,72 @@ func checkForeignNativeEntry(t *testing.T, cli, collision string) {
 }
 
 type nativeTestProfile struct {
-	installation *pb.SetupShellInstallation
-	path         string
+	shell      *pb.SetupShellStatus
+	executable string
+	path       string
 }
 
-func checkNativeProfiles(t *testing.T, cli, userDirectory string, initial *pb.InspectSetupResponse) {
+func checkNativeProfiles(t *testing.T, cli, userDirectory string, initial *pb.DeveloperToolsStatus) {
 	t.Helper()
 	family := "zsh"
-	expected := pb.SetupShell_SETUP_SHELL_ZSH
+	shellKind := pb.SetupShell_SETUP_SHELL_ZSH
 	if runtime.GOOS == "windows" {
 		family = "powershell"
-		expected = pb.SetupShell_SETUP_SHELL_POWERSHELL
+		shellKind = pb.SetupShell_SETUP_SHELL_POWERSHELL
 	}
-	profiles, originals, scripts := stageNativeProfiles(t, initial, expected)
-	nativeReport(t, cli, false, "completion", "install", family, "--no-startup-file", family, "--yes")
+	profiles, originals := stageNativeProfiles(t, initial, shellKind)
+	nativeReport(t, cli, false, "setup", "terminal", "--dry-run")
 	checkProfileOriginals(t, originals)
-	for _, script := range scripts {
-		require.FileExists(t, script)
-	}
-	declined := nativeStatus(t, cli)
-	for _, p := range profiles {
-		index := slices.IndexFunc(declined.Options, func(v *pb.SetupOption) bool { return v.Key.GetStartupProfileId() == p.installation.ProfileId })
-		require.NotEqual(t, -1, index)
-		require.NotNil(t, declined.Options[index].SavedChoice)
-		require.False(t, declined.Options[index].GetSavedChoice())
-	}
-	preview := new(pb.PreviewSetupResponse)
-	row := nativeReport(t, cli, false, "completion", "install", family, "--startup-file", family, "--dry-run")
-	require.NoError(t, protojson.Unmarshal(row.Review, preview))
-	warnsAboutRecovery := slices.ContainsFunc(preview.Notes, func(note string) bool { return strings.Contains(note, "partial update") })
-	require.Equal(t, runtime.GOOS == "windows", warnsAboutRecovery)
-	checkProfileOriginals(t, originals)
-	row = nativeReport(t, cli, false, "completion", "install", family, "--startup-file", family, "--yes")
-	receipt := new(pb.SetupReceipt)
-	require.NoError(t, protojson.Unmarshal(row.Receipt, receipt))
-	require.NotEmpty(t, receipt.OperationId)
-	checkProfileBackups(t, family, originals, receipt)
-	reloaded := new(pb.SetupReceipt)
-	require.NoError(t, protojson.Unmarshal(nativeReport(t, cli, false, "setup", "result", receipt.OperationId).Receipt, reloaded))
-	require.True(t, proto.Equal(receipt, reloaded), "a new CLI process must read the same reviewed outcomes")
+	row := nativeReport(t, cli, false, "setup", "terminal", "--yes")
+	res := nativeSetResult(t, row)
+	checkProfileBackups(t, family, originals, res)
 	for _, profile := range profiles {
-		t.Run(profile.installation.Edition, func(t *testing.T) {
+		t.Run(profile.shell.GetLabel(), func(t *testing.T) {
 			for _, name := range []string{"lmx", "leapmux"} {
 				t.Run(name, func(t *testing.T) {
 					checkFreshNativeCompletion(t, family, profile, name, userDirectory)
 				})
 			}
-			t.Run("CLI Verify", func(t *testing.T) {
-				id := profile.installation.ProfileId
-				t.Logf("CLI Verify for %s (%s), profile %s, lmx and leapmux in %s",
-					profile.installation.Edition, profile.installation.Executable, profile.path, userDirectory)
-				verified := new(pb.SetupReceipt)
-				require.NoError(t, protojson.Unmarshal(nativeReport(t, cli, false, "setup", "verify", "--resource", id).Receipt, verified))
-				require.True(t, slices.ContainsFunc(verified.Items, func(v *pb.SetupResultItem) bool {
-					return v.ResourceId == id && v.VerifiedRevision != "" && v.Outcome == pb.SetupOutcome_SETUP_OUTCOME_APPLIED
-				}), "verification did not confirm %s", profile.installation.Executable)
-				t.Logf("CLI verification receipt %s for %s", verified.OperationId, profile.installation.Executable)
-
-				finalStatus := nativeStatus(t, cli)
-				require.Equal(t, initial.DestinationId, finalStatus.DestinationId)
-				require.True(t, slices.ContainsFunc(finalStatus.Resources, func(v *pb.SetupResource) bool {
-					return v.Id == id && v.State == pb.SetupState_SETUP_STATE_VERIFIED
-				}), "a new process must recover verification for %s", profile.installation.Executable)
-			})
 		})
 	}
 }
 
-func stageNativeProfiles(t *testing.T, initial *pb.InspectSetupResponse, expected pb.SetupShell) ([]nativeTestProfile, map[string][]byte, []string) {
+func stageNativeProfiles(t *testing.T, initial *pb.DeveloperToolsStatus, shellKind pb.SetupShell) ([]nativeTestProfile, map[string][]byte) {
 	t.Helper()
 	var profiles []nativeTestProfile
 	originals := make(map[string][]byte)
-	for _, inst := range initial.InstalledShells {
-		if inst.Shell != expected {
+	for _, sh := range initial.GetTerminal().GetShells() {
+		if sh.GetShell() != shellKind {
 			continue
 		}
-		var profile string
+		profile := sh.GetProfilePath()
+		require.True(t, filepath.IsAbs(profile), "profile path must be absolute: %q", profile)
 		var original []byte
-		var shellVersion []byte
-		if expected == pb.SetupShell_SETUP_SHELL_ZSH {
-			shellVersion = nativeOutput(t, inst.Executable, "--version")
-			output := nativeOutput(t, inst.Executable, "-ic", `print -r -- "LEAPMUX_PROFILE=${ZDOTDIR:-$HOME}/.zshrc"`)
-			for line := range strings.Lines(string(output)) {
-				if value, ok := strings.CutPrefix(strings.TrimSpace(line), "LEAPMUX_PROFILE="); ok {
-					profile = value
-				}
-			}
-			assertNativePath(t, profile, inst.InteractiveProfile)
-			// macOS path_helper puts system commands before inherited PATH
-			// entries in a login shell. The fixture account chooses its user CLI.
-			directory := filepath.Dir(nativeCommandResources(t, initial)[0].Path)
-			relative, err := filepath.Rel(initial.Home, directory)
+		var executable string
+		if shellKind == pb.SetupShell_SETUP_SHELL_ZSH {
+			var err error
+			executable, err = exec.LookPath("zsh")
 			require.NoError(t, err)
-			require.True(t, relative == "bin" || relative == filepath.Join(".local", "bin"))
-			original = []byte("# native startup fixture\nexport PATH=\"$HOME/" + relative + ":$PATH\"\nautoload -Uz compinit\ncompinit\n")
+			original = []byte("# native startup fixture\nautoload -Uz compinit\ncompinit\n")
 		} else {
-			shellVersion = nativeOutput(t, inst.Executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()")
-			profile = strings.TrimSpace(string(nativeOutput(t, inst.Executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $PROFILE.CurrentUserAllHosts")))
-			require.True(t, inst.ProfileResolved, "%s (%s) reports CurrentUserAllHosts %q. Setup returned %q.", inst.Executable, strings.TrimSpace(string(shellVersion)), profile, inst.InteractiveProfile)
-			assertNativePath(t, profile, inst.InteractiveProfile)
+			if strings.Contains(sh.GetLabel(), "5.1") {
+				executable = "powershell.exe"
+			} else {
+				executable = "pwsh"
+			}
 			original = []byte("\xef\xbb\xbf# native startup fixture\r\n")
 		}
-		require.True(t, filepath.IsAbs(profile))
-		require.NotContains(t, profile, "\n")
 		if _, exists := originals[profile]; !exists {
 			originals[profile] = original
 		}
-		profiles = append(profiles, nativeTestProfile{inst, profile})
-		t.Logf("Effective %s profile from %s (%s): %s", inst.Edition, inst.Executable, strings.TrimSpace(string(shellVersion)), profile)
+		profiles = append(profiles, nativeTestProfile{shell: sh, executable: executable, path: profile})
 	}
 	require.NotEmpty(t, profiles)
-	var scripts []string
 	for path, content := range originals {
 		stageNativeEntry(t, path)
 		require.NoError(t, os.WriteFile(path, content, 0o600))
-		var script string
-		if expected == pb.SetupShell_SETUP_SHELL_ZSH {
-			script = filepath.Join(filepath.Dir(path), ".zsh", "completions", "_leapmux")
-		} else {
-			script = filepath.Join(filepath.Dir(path), "Completions", "leapmux-completion.ps1")
-		}
-		require.True(t, slices.ContainsFunc(initial.Resources, func(r *pb.SetupResource) bool {
-			return r.Key.GetCompletion() == expected && sameNativePath(r.Path, script)
-		}), "missing completion for %s", script)
-		stageNativeEntry(t, script)
-		scripts = append(scripts, script)
 	}
-	return profiles, originals, scripts
+	return profiles, originals
 }
 
 func checkProfileOriginals(t *testing.T, originals map[string][]byte) {
@@ -678,69 +614,61 @@ func checkProfileOriginals(t *testing.T, originals map[string][]byte) {
 	}
 }
 
-func checkAmbiguousNativeNuProfile(t *testing.T, cli string, inv *pb.InspectSetupResponse) {
+func checkStaticNativeNuProfile(t *testing.T, cli string, inv *pb.DeveloperToolsStatus) {
 	t.Helper()
-	i := slices.IndexFunc(inv.InstalledShells, func(shell *pb.SetupShellInstallation) bool {
-		return shell.Shell == pb.SetupShell_SETUP_SHELL_NUSHELL && !shell.IsDefault
+	i := slices.IndexFunc(inv.GetTerminal().GetShells(), func(shell *pb.SetupShellStatus) bool {
+		return shell.GetShell() == pb.SetupShell_SETUP_SHELL_NUSHELL
 	})
 	if i < 0 {
-		t.Skip("the runner has no alternate Nushell installation")
+		t.Skip("the runner has no Nushell installation")
 	}
-	nu := inv.InstalledShells[i]
-	require.False(t, nu.ProfileResolved)
-	profile := strings.TrimSpace(string(nativeOutput(t, nu.Executable, "--no-config-file", "--commands", "$nu.config-path")))
+	nu := inv.GetTerminal().GetShells()[i]
+	profile := nu.GetProfilePath()
 	require.True(t, filepath.IsAbs(profile), profile)
 	stageNativeEntry(t, profile)
 	original := []byte("# Preserve this Nushell profile\n")
 	require.NoError(t, os.WriteFile(profile, original, 0o600))
-	nativeReport(t, cli, true, "completion", "install", "nushell", "--startup-file", "nushell", "--yes")
-	checkProfileOriginals(t, map[string][]byte{profile: original})
-	nativeOutput(t, cli, "setup", "resolve-profile", "--shell", "nushell", "--profile-id", nu.ProfileId, "--profile-path", profile, "--yes", "--json")
-	now := nativeStatus(t, cli)
-	require.True(t, slices.ContainsFunc(now.InstalledShells, func(shell *pb.SetupShellInstallation) bool {
-		return shell.ProfileId == nu.ProfileId && shell.ProfileResolved && sameNativePath(profile, shell.InteractiveProfile)
-	}))
-	checkProfileOriginals(t, map[string][]byte{profile: original})
+	nativeReport(t, cli, false, "setup", "terminal", "--yes")
+	after, err := os.ReadFile(profile)
+	require.NoError(t, err)
+	require.Contains(t, string(after), "# Preserve this Nushell profile")
+	require.Contains(t, string(after), "init.nu")
 }
 
-func checkProfileBackups(t *testing.T, family string, originals map[string][]byte, receipt *pb.SetupReceipt) {
+func checkProfileBackups(t *testing.T, family string, originals map[string][]byte, res *pb.SetDeveloperToolsResponse) {
 	t.Helper()
 	for path, original := range originals {
-		index := slices.IndexFunc(receipt.Items, func(i *pb.SetupResultItem) bool {
-			return i.Action == pb.SetupAction_SETUP_ACTION_EDIT_PROFILE && slices.Contains(i.Paths, path)
+		index := slices.IndexFunc(res.GetChanges(), func(ch *pb.SetupPlannedChange) bool {
+			return ch.GetBackupPath() != "" && slices.ContainsFunc(ch.GetPaths(), func(p string) bool { return sameNativePath(p, path) })
 		})
-		require.NotEqual(t, -1, index, path)
-		item := receipt.Items[index]
-		require.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_APPLIED, item.Outcome, item.Detail)
-		require.FileExists(t, item.BackupPath+".metadata")
-		back, err := os.ReadFile(item.BackupPath)
+		require.NotEqual(t, -1, index, "expected backup change for %s", path)
+		ch := res.GetChanges()[index]
+		require.NoFileExists(t, ch.GetBackupPath()+".metadata")
+		back, err := os.ReadFile(ch.GetBackupPath())
 		require.NoError(t, err)
 		require.Equal(t, original, back)
 		after, err := os.ReadFile(path)
 		require.NoError(t, err)
 		require.NotEqual(t, original, after)
 		require.Contains(t, string(after), "# native startup fixture")
-		if family == "zsh" {
-			fpath := bytes.Index(after, []byte("fpath="))
-			require.NotEqual(t, -1, fpath)
-			require.Less(t, fpath, bytes.Index(after, []byte("\ncompinit\n")))
-		} else {
+		require.Contains(t, string(after), "Added by LeapMux")
+		if family == "powershell" {
 			require.True(t, bytes.HasPrefix(after, []byte("\xef\xbb\xbf")))
 			require.NotContains(t, string(bytes.ReplaceAll(after, []byte("\r\n"), nil)), "\n")
 		}
-		t.Logf("Reviewed %s, retained byte-identical backup %s", path, item.BackupPath)
+		t.Logf("Updated %s, retained byte-identical backup %s", path, ch.GetBackupPath())
 	}
 }
 
 func checkFreshNativeCompletion(t *testing.T, family string, profile nativeTestProfile, name, userDirectory string) {
 	t.Helper()
-	executable := profile.installation.Executable
+	executable := profile.executable
 	var output []byte
 	if family == "powershell" {
 		expected := filepath.Join(userDirectory, name+".exe")
 		t.Setenv("LEAPMUX_ACCEPTANCE_SPELLING", name)
 		t.Setenv("LEAPMUX_ACCEPTANCE_COMMAND", expected)
-		t.Logf("Fresh %s session (%s) expects %s at %s", profile.installation.Edition, executable, name, expected)
+		t.Logf("Fresh %s session (%s) expects %s at %s", profile.shell.GetLabel(), executable, name, expected)
 		output = nativeOutput(t, executable, "-NoLogo", "-NonInteractive", "-Command", `
 $n = $env:LEAPMUX_ACCEPTANCE_SPELLING
 $expected = $env:LEAPMUX_ACCEPTANCE_COMMAND
@@ -756,8 +684,6 @@ if ($items -cnotcontains 'completion' -and $items -cnotcontains 'completion ') {
 Write-Output "candidate=completion"
 `)
 	} else {
-		// The real zsh completion function submits candidates through
-		// _describe. Its normal ZLE widget cannot run on a CI pipe.
 		output = nativeOutput(t, executable, "-ic", `n=$1; [[ -n ${_comps[$n]} ]] || exit 1; words=("$n" completi); CURRENT=2; _describe() { local c; for c in "${completions[@]}"; do [[ "${c%%:*}" == completion ]] && { print -r -- candidate=completion; return 0; }; done; return 1; }; "${_comps[$n]}"`, "native-fixture", name)
 	}
 	require.Contains(t, string(output), "candidate=completion")
@@ -766,7 +692,7 @@ Write-Output "candidate=completion"
 
 // Launch the executable from the shipped package and use its release stdio
 // protocol. The native adapter must reach the actual Solo Hub and Worker.
-func inspectPackagedSidecar(t *testing.T, executable string) *pb.InspectSetupResponse {
+func inspectPackagedSidecar(t *testing.T, executable string) *pb.DeveloperToolsStatus {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -811,26 +737,15 @@ func inspectPackagedSidecar(t *testing.T, executable string) *pb.InspectSetupRes
 	require.EqualValues(t, http.StatusOK, session.GetProxyHttp().GetStatus())
 	binding := session.GetProxyHttp().GetSessionBinding()
 	require.NotEmpty(t, binding)
-	deadline, stopWaiting := context.WithTimeout(ctx, 30*time.Second)
-	defer stopWaiting()
-	var inv *pb.InspectSetupResponse
-	for inv == nil {
-		r := call(&desktop.Request{RequestId: uuid.NewString(), ExpectedSessionBinding: binding, Method: &desktop.Request_InspectSetup{InspectSetup: &pb.InspectSetupRequest{}}})
-		if !strings.Contains(r.Error, "matching verified setup identity") {
-			require.Empty(t, r.Error)
-			inv = r.GetInspectSetup()
-			require.NotNil(t, inv)
-			break
-		}
-		select {
-		case <-time.After(100 * time.Millisecond):
-		case <-deadline.Done():
-			t.Fatal("Solo did not verify its Worker identity")
-		}
-	}
-	unbound := call(&desktop.Request{RequestId: uuid.NewString(), Method: &desktop.Request_InspectSetup{InspectSetup: &pb.InspectSetupRequest{}}})
+
+	r := call(&desktop.Request{RequestId: uuid.NewString(), ExpectedSessionBinding: binding, Method: &desktop.Request_GetDeveloperTools{GetDeveloperTools: &pb.GetDeveloperToolsRequest{}}})
+	require.Empty(t, r.Error)
+	inv := r.GetGetDeveloperTools().GetStatus()
+	require.NotNil(t, inv)
+
+	unbound := call(&desktop.Request{RequestId: uuid.NewString(), Method: &desktop.Request_GetDeveloperTools{GetDeveloperTools: &pb.GetDeveloperToolsRequest{}}})
 	require.Equal(t, errDesktopSessionChanged.Error(), unbound.Error)
-	require.Nil(t, unbound.GetInspectSetup())
+	require.Nil(t, unbound.GetGetDeveloperTools())
 	stop := call(&desktop.Request{Method: &desktop.Request_Shutdown{Shutdown: &desktop.ShutdownRequest{}}})
 	require.Empty(t, stop.Error)
 	require.NoError(t, in.Close())

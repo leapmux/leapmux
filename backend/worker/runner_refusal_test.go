@@ -78,6 +78,7 @@ func (trace *deregisterTrace) runConfig(t *testing.T, logs *testutil.LogBuffer, 
 		CompositeKey:   key,
 		WorkerID:       "worker-1",
 		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+		SetupAccount:   testSetupAccount(t),
 		OnDeregister: func() error {
 			trace.deregistered.Add(1)
 			trace.shutdownAtDeregister.Store(strings.Contains(logs.String(), shutdownStartedLog))
@@ -196,6 +197,7 @@ func TestRunStopsWhenTheHubDeletedAWorkerWithNoHook(t *testing.T) {
 		CompositeKey:   key,
 		WorkerID:       "worker-1",
 		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+		SetupAccount:   testSetupAccount(t),
 		Drained:        func() { drained.Add(1) },
 	}))
 	assert.Equal(t, int32(1), drained.Load())
@@ -240,6 +242,7 @@ func TestRunUsesTheHubEndpointItIsGiven(t *testing.T) {
 						CompositeKey:      key,
 						WorkerID:          "worker-1",
 						EncryptionMode:    leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+						SetupAccount:      testSetupAccount(t),
 						OnConnectionState: func(state worker.ConnectionState) { states = append(states, state) },
 					}))
 					assert.Equal(t, int32(1), connects.Load())
@@ -325,6 +328,7 @@ func TestRunEndsWhatItStartedWhenTheHubRefusesItsKeys(t *testing.T) {
 		CompositeKey:   key,
 		WorkerID:       "worker-1",
 		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+		SetupAccount:   testSetupAccount(t),
 		Drained:        func() { drained.Add(1) },
 		OnDeregister:   func() error { deregistered.Add(1); return nil },
 	})

@@ -22,7 +22,7 @@ import {
   RelayCloseSchema,
   RelayReadResponseSchema,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
-import { RetireSetupRequestSchema, RetireSetupResponseSchema } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetDeveloperToolsRequestSchema, SetDeveloperToolsResponseSchema } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
@@ -430,7 +430,7 @@ describe('desktopSetup', () => {
     const reply = deferred<ArrayBuffer>()
     const cancel = vi.fn()
     mockIPC((command, payload) => {
-      if (command === 'inspect_setup') {
+      if (command === 'get_developer_tools') {
         entered.resolve()
         return reply.promise
       }
@@ -439,7 +439,7 @@ describe('desktopSetup', () => {
       throw new Error(`Unexpected native command ${command}`)
     })
     const controller = new AbortController()
-    const read = desktopSetup.inspectSetup({}, { signal: controller.signal }).catch((err: unknown) => err)
+    const read = desktopSetup.getDeveloperTools({}, { signal: controller.signal }).catch((err: unknown) => err)
     await entered.promise
     controller.abort()
     try {
@@ -453,18 +453,18 @@ describe('desktopSetup', () => {
     expect(await read).toMatchObject({ name: 'AbortError' })
   })
 
-  it('sends typed protobuf and reads back a receipt', async () => {
+  it('sends typed protobuf and reads back developer tools status', async () => {
     platformBridge.adoptSetupSession('first-session')
     mockIPC((command, payload) => {
-      expect(command).toBe('retire_setup')
-      const request = fromBinary(RetireSetupRequestSchema, payload as Uint8Array)
-      expect(request.operationId).toBe('operation')
-      return toBinary(RetireSetupResponseSchema, create(RetireSetupResponseSchema, {
-        receipt: { operationId: request.operationId, destinationId: request.destinationId },
+      expect(command).toBe('set_developer_tools')
+      const request = fromBinary(SetDeveloperToolsRequestSchema, payload as Uint8Array)
+      expect(request.terminal).toBe(true)
+      return toBinary(SetDeveloperToolsResponseSchema, create(SetDeveloperToolsResponseSchema, {
+        status: { destinationId: 'machine' },
       }))
     })
-    const result = await desktopSetup.retireSetup({ operationId: 'operation', destinationId: 'machine' })
-    expect(result.receipt?.destinationId).toBe('machine')
+    const result = await desktopSetup.setDeveloperTools({ terminal: true })
+    expect(result.status?.destinationId).toBe('machine')
   })
 
   it('refuses the retired binding even when the webview reads the old session again', async () => {
@@ -476,7 +476,7 @@ describe('desktopSetup', () => {
     })
     await platformBridge.endDesktopSession('outgoing')
     platformBridge.adoptSetupSession('outgoing')
-    await expect(desktopSetup.inspectSetup({})).rejects.toThrow('Sign in again')
+    await expect(desktopSetup.getDeveloperTools({})).rejects.toThrow('Sign in again')
   })
 
   it('accepts a session binding only from the private envelope', async () => {

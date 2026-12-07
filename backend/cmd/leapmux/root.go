@@ -38,17 +38,13 @@ Drive workspaces, agents, terminals, files, and layouts directly with
 		newDownCommand(runners.modes),
 		newRecoverCommand(),
 		newCommandsCommand(root),
+		newCompletionCommand(root),
 	}
 	for _, c := range localCmds {
 		cli.DisallowInheritedFlags(c, "hub", "ssh", "via-worker")
 		cli.MarkLocalOnly(c)
 	}
 	root.AddCommand(localCmds...)
-	completion := newCompletionCommand(root)
-	cli.DisallowInheritedFlagsHere(completion, "hub", "ssh", "via-worker")
-	cmdcontrol.AddCompletionManagement(completion)
-	cli.MarkLocalUnlessSubcommandFlags(completion, "worker", "all-destinations", "ssh")
-	root.AddCommand(completion)
 	root.AddCommand(newSshBridgeCommand())
 	assignRootCommandGroups(root)
 	for _, child := range root.Commands() {
@@ -174,9 +170,9 @@ func newCompletionCommand(root *cobra.Command) *cobra.Command {
 			"It completes commands, flags, and the IDs of your tabs, agents, workspaces, and Workers.",
 		Examples: []cli.Example{
 			{Comment: "Load completion into the current zsh.", Command: "source <(leapmux completion zsh)"},
-			{Comment: "Install Bash completion for both leapmux and lmx.", Command: "leapmux completion install bash"},
+			{Comment: "Print the Bash completion script.", Command: "leapmux completion bash"},
 			{Comment: "Load completion into the current Elvish shell.", Command: "eval (leapmux completion elvish | slurp)"},
-			{Comment: "Preview the script and startup-file changes for Nushell.", Command: "leapmux completion install nushell --dry-run"},
+			{Comment: "Print the Nushell completion script.", Command: "leapmux completion nushell"},
 		},
 		Complete: func(_ *cobra.Command, _ cli.ArgSpec, toComplete string) ([]string, cobra.ShellCompDirective) {
 			var out []string

@@ -10,14 +10,13 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { IDBFactory } from 'fake-indexeddb'
 import { createEffect, createRoot, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { resetDesktopSessionBindingsForTests } from '~/api/desktopSessionBinding'
+import { isRetiredDesktopSessionBinding, resetDesktopSessionBindingsForTests } from '~/api/desktopSessionBinding'
 import { elevationDeadlineInterceptor, sessionErrorInterceptor } from '~/api/transport'
 import { UserMenuItems } from '~/components/shell/UserMenuItems'
 import { BOOT_SPLASH_PHASE_ATTRIBUTE } from '~/lib/bootSplashTheme'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { accountStorageKey, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, localStorageSet, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
-import { setupSession } from '~/lib/developerToolsReceipts'
-import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
+import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { deferred, settle, untilTrue } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/crdtBridge'
 
@@ -2016,17 +2015,18 @@ describe('AuthContext operation ownership', () => {
       nativeLogin('outgoing-session')
       await auth().login('alice', 'pw')
       const scope = auth().workerTrustScope()
-      const outgoing = setupSession()
+      const outgoing = currentWorkerTrustScope()
+      expect(outgoing).not.toBeNull()
       const pending = deferred<{ hubLogoutConfirmed: boolean }>()
       let retiredAtNativeLogout = false
       nativeAuth.end.mockImplementationOnce(() => {
-        retiredAtNativeLogout = outgoing.signal.aborted
+        retiredAtNativeLogout = outgoing!.signal.aborted
         return pending.promise
       })
       const logout = auth().logout()
       expect(retiredAtNativeLogout).toBe(true)
-      expect(outgoing.check).toThrow(expect.objectContaining({ name: 'AbortError' }))
-      expect(() => setupSession()).toThrow('Sign in before opening developer tools.')
+      expect(currentWorkerTrustScope()?.signal.aborted).toBe(true)
+      expect(isRetiredDesktopSessionBinding('outgoing-session')).toBe(true)
       mockGetCurrentUser.mockImplementationOnce(async (_, options) => {
         options.onHeader(new Headers({ 'x-leapmux-desktop-session-binding': 'outgoing-session' }))
         return {
@@ -2037,7 +2037,7 @@ describe('AuthContext operation ownership', () => {
       })
       await auth().refreshUser()
       expect(auth().workerTrustScope()).toBe(scope)
-      expect(() => setupSession()).toThrow('Sign in before opening developer tools.')
+      expect(isRetiredDesktopSessionBinding('outgoing-session')).toBe(true)
       pending.resolve({ hubLogoutConfirmed: true })
       await logout
       expect(auth().user()).toBeNull()
@@ -2062,7 +2062,7 @@ describe('AuthContext operation ownership', () => {
         }
       })
       expect((await auth().adoptBrowserSignIn()).outcome).toBe('superseded')
-      expect(() => setupSession()).toThrow('Sign in before opening developer tools.')
+      expect(isRetiredDesktopSessionBinding('outgoing-session')).toBe(true)
       expect(auth().user()?.id).toBe('same-account')
       pending.resolve({ hubLogoutConfirmed: false })
       await logout
@@ -2075,7 +2075,8 @@ describe('AuthContext operation ownership', () => {
       const auth = await bootSignedOut()
       nativeLogin('first-session')
       await auth().login('alice', 'pw')
-      const outgoing = setupSession()
+      const outgoing = currentWorkerTrustScope()
+      expect(outgoing).not.toBeNull()
       const delayed = deferred<{ hubLogoutConfirmed: boolean }>()
       nativeAuth.end.mockReturnValueOnce(delayed.promise)
       const logout = auth().logout()
@@ -2095,7 +2096,7 @@ describe('AuthContext operation ownership', () => {
         await auth().login('alice', 'pw')
       }
       const nextScope = auth().workerTrustScope()
-      const successor = setupSession()
+      const successor = currentWorkerTrustScope()
       if (status === 'lost')
         delayed.reject(new Error('lost acknowledgment'))
       else
@@ -2104,8 +2105,8 @@ describe('AuthContext operation ownership', () => {
       expect(nativeAuth.end.mock.calls).toEqual([
         ['first-session'],
       ])
-      expect(outgoing.signal.aborted).toBe(true)
-      expect(successor.check).not.toThrow()
+      expect(outgoing!.signal.aborted).toBe(true)
+      expect(successor?.signal.aborted).toBe(false)
       expect(nativeAuth.adopt).toHaveBeenLastCalledWith('second-session')
       expect(auth().workerTrustScope()).toBe(nextScope)
       expect(auth().user()?.id).toBe('same-account')

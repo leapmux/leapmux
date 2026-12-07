@@ -53,7 +53,7 @@ Every row in **Appearance** is dual-tier (account default with optional per-devi
 
 ## Chat & Composer
 
-These settings control chat display and composer behavior. This section also links to Agent Skills setup.
+These settings control chat display and composer behavior.
 
 | Setting | Scope | Default | Also controlled from | What it does |
 | --- | --- | --- | --- | --- |
@@ -61,11 +61,10 @@ These settings control chat display and composer behavior. This section also lin
 | **Show hidden messages** | This device | Off | Tab bar **+** → **Advanced** | Reveals hidden developer/bookkeeping chat rows. |
 | **Enter key behavior** | This device | `⌘Enter` / `Ctrl+Enter` sends | Composer **[+]** menu | Switches between `⌘Enter` / `Ctrl+Enter` sends and plain `Enter` sends. |
 | **Composer status bar** | This device | On | Composer **[+]** menu | Shows or hides the branch, model, effort, and mode chips below the composer. |
-| **Agent skills** | Shortcut | — | [Developer tools](#developer-tools) | Opens setup for the selected machines. Each Worker keeps its own startup refresh policy. |
 
 ## Developer tools
 
-Open **Developer tools** to configure CLI commands, completion and Agent Skills. Desktop offers this computer and your Workers. A browser offers your Workers. Each destination uses its own OS account and keeps its own setup choices. Select several destinations to review them together. [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Command reference](/docs/reference/commands/developer-tools/)
+Open **Developer tools** (or choose **Developer tools…** from any Worker’s context menu in the Workers sidebar) to toggle **Terminal** (CLI commands and shell completions) and **Coding agents** (bundled Agent Skills) across your fleet. Desktop shows this computer and your Workers; a browser shows your Workers. Click any row to inspect paths, shell include lines, or inline notes and skill diffs. [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Command reference](/docs/reference/commands/developer-tools/)
 
 ## Terminal
 

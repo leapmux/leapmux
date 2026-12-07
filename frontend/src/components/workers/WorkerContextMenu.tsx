@@ -29,6 +29,7 @@ export interface WorkerContextMenuWorker {
   hasTunnels: boolean
   onAddTunnel: () => void
   onDeleteAllTunnels: () => void
+  onDeveloperTools?: () => void
   onDeregister: () => void
 }
 
@@ -246,6 +247,22 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
                 Delete all desktop tunnels...
               </button>
             </Show>
+          </>
+        )}
+      </Show>
+      <Show when={props.worker?.onDeveloperTools && props.worker}>
+        {worker => (
+          <>
+            <Show when={canManageSsh() || (isTunnelAvailable() && (worker().online || worker().hasTunnels))}>
+              <hr />
+            </Show>
+            <button
+              role="menuitem"
+              data-testid="worker-menu-developer-tools"
+              onClick={() => worker().onDeveloperTools?.()}
+            >
+              Developer tools…
+            </button>
           </>
         )}
       </Show>

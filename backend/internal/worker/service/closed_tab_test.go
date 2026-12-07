@@ -18,7 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/leapmux/leapmux/developertools/developertoolstest"
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 
 	"github.com/coder/quartz"
@@ -978,7 +978,16 @@ func TestShutdown_BroadcastsDisconnectNoticeBeforeDraining(t *testing.T) {
 
 func TestShutdown_NotifiesAndStopsInputBeforeSetupDrain(t *testing.T) {
 	svc, d, w := setupTestService(t)
-	assertJournal := developertoolstest.HoldVerificationLockOn(t, svc.SetupAssociation())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	svc.refreshSetupSkills = func(context.Context, *developertools.Host) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	svc.StartSetupRefresh(t.Context())
+	<-entered
+	defer close(release)
 	const budget = time.Minute
 	clock := testutil.NewQuartzMock(t)
 	svc.ShutdownDeadline = drain.NewDeadline(clock, budget)
@@ -1007,7 +1016,6 @@ func TestShutdown_NotifiesAndStopsInputBeforeSetupDrain(t *testing.T) {
 		return false
 	}, 5*time.Second, 10*time.Millisecond)
 	assert.ErrorIs(t, svc.InputQueue.RetireAgent(t.Context(), "test-agent"), inputqueue.ErrManagerStopped)
-	assertJournal()
 }
 
 func TestShutdown_PersistsTerminalScreenSnapshots(t *testing.T) {

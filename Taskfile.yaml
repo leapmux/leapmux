@@ -1294,17 +1294,7 @@ tasks:
     cmds:
       - cmd: cd frontend && bun run playwright install --only-shell chromium
         platforms: [darwin]
-      # gotestsum reports Go's completed benchmark event as an unfinished test.
-      - cmd: >-
-          cd backend && go test -v -vet=off -count=1 -timeout=10m
-          -run '^TestWindows(InPlaceRecoveryAfterProcessExit|NewFileRecoveryAfterProcessExit|CheckpointReadsTheSourceBeforeWritingLiveBytes)$'
-          -bench '^BenchmarkWindowsInPlaceCLIWrite$' -benchtime=1x ./developertools
-        platforms: [windows]
       - cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -vet=off -count=1 -timeout=10m -run '^Test(HostedDeveloperToolsSetup|NativeSetupBrowserSignIn)$' .
-      - cmd: cd backend && node ../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -vet=off -tags=setup_e2e -count=1 -run '^Test(MainChecksInterruptedSetupBeforePrintingVersion|WireRecoversInterruptedSetupBeforeRestoringAgents)$' ./cmd/leapmux ./internal/worker/bootstrap
-        platforms: [windows]
-      - cmd: cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -vet=off -tags=setup_e2e -count=1 -run '^TestMainReportsSetupRecoveryFailureOnStderr$' .
-        platforms: [windows]
       - task: test-desktop-setup-fixtures
 
   test-desktop-setup-fixtures:
@@ -1316,7 +1306,7 @@ tasks:
     cmds:
       - mkdir -p .tmp
       - cd backend && go build -tags setup_e2e -o ../.tmp/setup-fixture-leapmux ./cmd/leapmux
-      - cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -tags setup_e2e -count=1 -run '^Test(LiveDesktopSetupStopsAfterWorkerChanges|NativeSetupInvitationSharesTheCLIAccount)$' .
+      - cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -tags setup_e2e -count=1 -run '^Test(LiveDesktopSetupSurvivesWorkerLifecycle|NativeSetupInvitationSharesTheCLIAccount)$' .
 
   assert-service-account-file:
     internal: true

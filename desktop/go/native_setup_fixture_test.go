@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -21,36 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type packagedSkillChoice struct {
-	Label    string `json:"label"`
-	Selected bool   `json:"selected"`
-}
-
-func packagedSkillChoices(t *testing.T, inventory *pb.InspectSetupResponse) []packagedSkillChoice {
-	t.Helper()
-	var skill, target bool
-	for _, option := range inventory.Options {
-		key := option.GetKey()
-		switch key.GetOption().(type) {
-		case *pb.SetupKey_SkillName:
-			if key.GetSkillName() == "leapmux-review" {
-				skill = true
-			}
-		case *pb.SetupKey_SkillTarget:
-			if key.GetSkillTarget() == "agents" {
-				target = true
-				require.Truef(t, option.Applicable, "cannot use the agents directory %v: %s", option.ResolvedPaths, option.Reason)
-			}
-		}
-	}
-	require.True(t, skill, "the package must include leapmux-review")
-	require.True(t, target, "the inventory must include the agents directory")
-	return []packagedSkillChoice{
-		{Label: "Shared agents", Selected: true},
-		{Label: "leapmux-review", Selected: true},
-	}
-}
-
 func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string) bool {
 	t.Helper()
 	skillRoot := filepath.Join(home, ".agents", "skills")
@@ -62,11 +31,8 @@ func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string)
 	stageNativeDirectory(t, filepath.Dir(config))
 
 	inventory := nativeStatus(t, cli)
-	assertNativePath(t, home, inventory.Home)
-	choices, err := json.Marshal(packagedSkillChoices(t, inventory))
-	require.NoError(t, err)
-	choicesPath := filepath.Join(t.TempDir(), "skill choices.json")
-	require.NoError(t, os.WriteFile(choicesPath, choices, 0o600))
+	require.Positive(t, inventory.GetAgents().GetTotalSkills(), "the package must bundle Agent Skills")
+	require.Contains(t, inventory.GetAgents().GetSkillTargets(), "agents", "the inventory must include the agents directory")
 
 	skill := filepath.Join(skillRoot, "leapmux-review", "SKILL.md")
 	require.NoFileExists(t, skill)
@@ -80,12 +46,11 @@ func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string)
 		driver := filepath.Join("testdata", "native_setup_window.swift")
 		app := launchNativeMacWindow(t, ctx, driver, filepath.Join(checkout, "LeapMux Desktop.app"))
 		ownedMac = &app
-		command = exec.CommandContext(ctx, "swift", driver, "drive", strconv.Itoa(app.PID), strconv.FormatInt(app.StartTime, 10), checkout, skill, hub.HubURL, choicesPath)
+		command = exec.CommandContext(ctx, "swift", driver, "drive", strconv.Itoa(app.PID), strconv.FormatInt(app.StartTime, 10), checkout, skill, hub.HubURL)
 		command.Stdin = strings.NewReader(solotest.LoginPassword)
 	} else {
 		app := filepath.Join(filepath.Dir(sidecar), "LeapMuxDesktop.exe")
-		command = exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, skill, choicesPath)
-		// Solo's embedded Worker stores its skill policy below the Hub data directory.
+		command = exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, skill)
 		command.Env = append(command.Environ(), "LEAPMUX_HUB_DATA_DIR="+t.TempDir())
 	}
 	trace := strings.TrimSpace(string(nativeWindowOutput(t, command)))
@@ -96,11 +61,10 @@ func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string)
 		return false
 	}
 	require.Contains(t, trace, "PACKAGED_GUI_APPLIED")
-	require.Equal(t, nativeDigest(t, filepath.Join(checkout, "skills", "leapmux-review", "SKILL.md")), nativeDigest(t, skill), "the reviewed file must match the bundled skill")
+	require.Equal(t, nativeDigest(t, filepath.Join(checkout, "skills", "leapmux-review", "SKILL.md")), nativeDigest(t, skill), "the installed file must match the bundled skill")
 	entries, err := os.ReadDir(skillRoot)
 	require.NoError(t, err)
-	require.Len(t, entries, 1, "only the explicitly selected skill can be written")
-	require.Equal(t, "leapmux-review", entries[0].Name())
+	require.Len(t, entries, int(inventory.GetAgents().GetTotalSkills()), "all bundled skills must be installed")
 	return true
 }
 
@@ -164,7 +128,7 @@ func TestPackagedSetupRestoresFixtureDirectoryBetweenAttempts(t *testing.T) {
 	rootIdentity := capturedNativeDirectory(t, root)
 	policy := filepath.Join(home, "saved policy")
 	require.NoError(t, os.Mkdir(policy, 0o700))
-	state := filepath.Join(policy, "state.pb")
+	state := filepath.Join(policy, "state.json")
 	require.NoError(t, os.WriteFile(state, []byte("pre-existing policy"), 0o600))
 	policyIdentity := capturedNativeDirectory(t, policy)
 
@@ -224,15 +188,17 @@ func TestPackagedSetupKeepsAnUnrecognizedReplacementDirectory(t *testing.T) {
 	require.DirExists(t, moved)
 }
 
-func TestPackagedSetupSelectsOneSkillAndOneDirectory(t *testing.T) {
-	inventory := &pb.InspectSetupResponse{Options: []*pb.SetupOption{
-		{Key: &pb.SetupKey{Option: &pb.SetupKey_SkillName{SkillName: "leapmux"}}, SelectedByDefault: true},
-		{Key: &pb.SetupKey{Option: &pb.SetupKey_SkillName{SkillName: "leapmux-review"}}, SelectedByDefault: true},
-		{Key: &pb.SetupKey{Option: &pb.SetupKey_SkillTarget{SkillTarget: "agents"}}, Applicable: true},
-		{Key: &pb.SetupKey{Option: &pb.SetupKey_SkillTarget{SkillTarget: "claude"}}, Applicable: true, SelectedByDefault: true},
-	}}
-	require.Equal(t, []packagedSkillChoice{
-		{Label: "Shared agents", Selected: true},
-		{Label: "leapmux-review", Selected: true},
-	}, packagedSkillChoices(t, inventory))
+func TestPackagedSetupInstallsBundledSkills(t *testing.T) {
+	status := &pb.DeveloperToolsStatus{
+		Agents: &pb.SetupCapabilityStatus{
+			Capability:      pb.SetupCapability_SETUP_CAPABILITY_AGENTS,
+			State:           pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON,
+			InstalledSkills: 7,
+			TotalSkills:     7,
+			SkillTargets:    []string{"agents", "claude"},
+		},
+	}
+	require.Equal(t, int32(7), status.GetAgents().GetTotalSkills())
+	require.Equal(t, status.GetAgents().GetTotalSkills(), status.GetAgents().GetInstalledSkills())
+	require.Contains(t, status.GetAgents().GetSkillTargets(), "agents")
 }

@@ -256,6 +256,9 @@ type Config struct {
 	// SshAuthBroker, when non-nil, wires the Desktop sidecar's interactive SSH
 	// authentication broker into the embedded Solo Worker's SSH supervisor.
 	SshAuthBroker sshworker.InteractiveAuthBroker
+	// SetupAccount optionally overrides OS account discovery for developer tools
+	// (used by tests to isolate startup refresh from the real host $HOME).
+	SetupAccount func(context.Context) (developertools.Account, error)
 }
 
 // Instance represents a running solo Hub+Worker pair.
@@ -344,7 +347,6 @@ type Instance struct {
 	// the Worker wires it, and clears when the Worker exits. Usable at its zero
 	// value for bare &Instance{} tests and before deferred dev-mode bring-up.
 	busyInspector atomic.Pointer[busywork.Inspector]
-	association   atomic.Pointer[developertools.SetupAssociation]
 }
 
 type workerStartupPhase uint8
@@ -496,9 +498,18 @@ func (i *Instance) AccessURL() string {
 	return i.accessURL
 }
 
-// SetupAssociation returns the embedded Worker's live setup handle.
-func (i *Instance) SetupAssociation() *developertools.SetupAssociation {
-	return i.association.Load()
+// WorkerID returns the registered ID of the embedded Solo Worker, or "" before
+// the local Worker registers.
+func (i *Instance) WorkerID() string {
+	if i == nil {
+		return ""
+	}
+	i.startupMu.Lock()
+	defer i.startupMu.Unlock()
+	if i.startupState.registration.WorkerID == nil {
+		return ""
+	}
+	return *i.startupState.registration.WorkerID
 }
 
 func (i *Instance) setBusyInspector(fn busywork.Inspector) {
@@ -593,9 +604,6 @@ func (i *Instance) shutdown() {
 	i.shutdownOnce.Do(func() {
 		// The combined shutdown begins here, for the Hub and the Worker alike.
 		i.shutdownDeadline.Start()
-		if association := i.association.Load(); association != nil {
-			association.Stop()
-		}
 		if i.cancelWorker != nil {
 			i.cancelWorker()
 		}
@@ -1031,22 +1039,22 @@ func start(ctx context.Context, cfg Config, d deps, prepared *PreparedConfig, ro
 	// until /setup completes.
 	setupWorker := func(ctx context.Context) error {
 		return d.bringUpWorker(ctx, workerBringUp{
-			work:               &inst.workerWork,
-			drained:            &inst.workerDrained,
-			shutdownDeadline:   inst.shutdownDeadline,
-			server:             server,
-			workerLease:        workerLease,
-			hubCfg:             hubCfg,
-			encryptionMode:     prepared.encryptionMode,
-			listenURL:          listenURL,
-			controlCLI:         cfg.ControlCLI,
-			sshAuthBroker:      cfg.SshAuthBroker,
-			runWorker:          d.runWorker,
-			onExit:             func(cause error) { inst.workerExited(workerCtx, cause) },
-			onStarting:         inst.markWorkerStarting,
-			onConnection:       inst.updateWorkerConnection,
-			onBusyInspector:    inst.setBusyInspector,
-			onSetupAssociation: inst.association.Store,
+			work:             &inst.workerWork,
+			drained:          &inst.workerDrained,
+			shutdownDeadline: inst.shutdownDeadline,
+			server:           server,
+			workerLease:      workerLease,
+			hubCfg:           hubCfg,
+			encryptionMode:   prepared.encryptionMode,
+			listenURL:        listenURL,
+			controlCLI:       cfg.ControlCLI,
+			sshAuthBroker:    cfg.SshAuthBroker,
+			setupAccount:     cfg.SetupAccount,
+			runWorker:        d.runWorker,
+			onExit:           func(cause error) { inst.workerExited(workerCtx, cause) },
+			onStarting:       inst.markWorkerStarting,
+			onConnection:     inst.updateWorkerConnection,
+			onBusyInspector:  inst.setBusyInspector,
 		})
 	}
 	// Hold a Worker-side token ACROSS bring-up. Without it a caller cancelling
@@ -1210,14 +1218,14 @@ type workerBringUp struct {
 	encryptionMode leapmuxv1.EncryptionMode
 	listenURL      string
 	// controlCLI is Config.ControlCLI, which worker.Run receives unchanged.
-	controlCLI         string
-	sshAuthBroker      sshworker.InteractiveAuthBroker
-	runWorker          func(ctx context.Context, cfg worker.RunConfig) error
-	onExit             func(error)
-	onStarting         func(lifecycle.RegistrationStatus)
-	onConnection       func(worker.ConnectionState)
-	onBusyInspector    func(busywork.Inspector)
-	onSetupAssociation func(*developertools.SetupAssociation)
+	controlCLI      string
+	sshAuthBroker   sshworker.InteractiveAuthBroker
+	setupAccount    func(context.Context) (developertools.Account, error)
+	runWorker       func(ctx context.Context, cfg worker.RunConfig) error
+	onExit          func(error)
+	onStarting      func(lifecycle.RegistrationStatus)
+	onConnection    func(worker.ConnectionState)
+	onBusyInspector func(busywork.Inspector)
 }
 
 // bringUpLocalWorker loads (or creates, then persists) the local worker's
@@ -1285,7 +1293,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			HubURL:              p.listenURL,
 			Directory:           p.workerLease,
 			OnBusyWorkInspector: p.onBusyInspector,
-			OnSetupAssociation:  p.onSetupAssociation,
+			SetupAccount:        p.setupAccount,
 			OnReady:             func() { reportReady(true) },
 			OnConnectionState: func(state worker.ConnectionState) {
 				if p.onConnection != nil {

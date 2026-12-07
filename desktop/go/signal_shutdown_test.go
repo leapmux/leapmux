@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/worker/busywork"
 	"github.com/stretchr/testify/require"
 )
@@ -174,6 +173,6 @@ func TestRunStdioSessionCleanCloseIgnoresCleanupWarning(t *testing.T) {
 	require.ErrorIs(t, app.ctx.Err(), context.Canceled, "the app must still shut down")
 }
 
-func (failingSoloInstance) SetupAssociation() *developertools.SetupAssociation { return nil }
+func (failingSoloInstance) WorkerID() string { return "solo-worker-failing" }
 
-func (blockingSoloInstance) SetupAssociation() *developertools.SetupAssociation { return nil }
+func (blockingSoloInstance) WorkerID() string { return "solo-worker-blocking" }

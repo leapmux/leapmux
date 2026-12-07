@@ -4,75 +4,43 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 
 	"github.com/leapmux/leapmux/internal/skills"
 )
 
-// DiffSkillRoot resolves the target directory to its canonical root, verifies
-// its parent chain without following links below that root, and compares the
-// rooted reader with the verified handle.
-func DiffSkillRoot(ctx context.Context, dir string, pin *skills.PinnedRoot, names []string, options skills.DiffOptions) ([]skills.SkillDiff, error) {
-	resolved, err := skills.ResolveSkillRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	return readSkillRoot(ctx, resolved, pin, func(root *os.Root) ([]skills.SkillDiff, error) {
-		return skills.DiffAtRoot(root, resolved, names, options)
-	})
-}
-
-// InspectSkillRoot reads metadata from the same verified directory used by the
-// diff path. A saved pin must still identify the root that the Worker displays.
-func InspectSkillRoot(ctx context.Context, dir string, pin *skills.PinnedRoot) ([]skills.SkillStatus, error) {
-	resolved, err := skills.ResolveSkillRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	return readSkillRoot(ctx, resolved, pin, func(root *os.Root) ([]skills.SkillStatus, error) {
-		return skills.InspectAtRoot(root, resolved), nil
-	})
-}
-
-func readSkillRoot[T any](ctx context.Context, dir string, pin *skills.PinnedRoot, read func(*os.Root) ([]T, error)) ([]T, error) {
-	path := filepath.Join(dir, skills.MarkerFileName)
-	parent, err := inspectParentChecked(path, pin, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer parent.close()
+// DiffSkillRoot resolves dir to its canonical root without following symlinks
+// inside managed skill directories and returns unified diffs against bundled skills.
+func DiffSkillRoot(ctx context.Context, dir string, names []string, options skills.DiffOptions) ([]skills.SkillDiff, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(parent.remaining) > 1 {
-		return read(nil)
-	}
-	root, err := os.OpenRoot(dir)
+	resolved, err := skills.ResolveSkillRoot(dir)
 	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(resolved)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return skills.DiffAtRoot(nil, resolved, names, options)
+		}
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	opened, err := root.Stat(".")
-	if err != nil {
-		return nil, err
-	}
-	verified, err := parent.dir.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !os.SameFile(opened, verified) {
-		return nil, ErrReviewChanged
-	}
+	return skills.DiffAtRoot(root, resolved, names, options)
+}
+
+// InspectSkillRoot resolves dir to its canonical root without following symlinks
+// inside managed skill directories and returns the status of every bundled skill.
+func InspectSkillRoot(ctx context.Context, dir string) ([]skills.SkillStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := read(root)
+	resolved, err := skills.ResolveSkillRoot(dir)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, skills.ErrUnsafeSymlink) {
+			return nil, err
+		}
+		return skills.InspectAll(dir), nil
 	}
-	d := reviewedDirectory{path: path, parent: parent}
-	if err := d.check(); err != nil {
-		return nil, errors.Join(ErrReviewChanged, err)
-	}
-	return rows, nil
+	return skills.InspectAll(resolved), nil
 }

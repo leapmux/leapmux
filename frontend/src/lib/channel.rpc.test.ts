@@ -346,7 +346,7 @@ describe('ChannelManager callWorker', () => {
     await h.mockWs.waitForOpenListener()
     const controller = new AbortController()
     const rejected = vi.fn()
-    const mutation = h.mgr.callWorker('w1', WorkerSystemService.method.applySetup, {}, {
+    const mutation = h.mgr.callWorker('w1', WorkerSystemService.method.setDeveloperTools, {}, {
       signal: controller.signal,
       waitWhileConnected: true,
     }).catch(rejected)

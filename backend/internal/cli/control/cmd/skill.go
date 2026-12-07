@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +11,6 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -268,9 +266,7 @@ func (rows skillRows) DefaultHiddenColumns() []string {
 }
 
 type skillWorkerPolicyStatus struct {
-	ConfiguredTargets    *[]string `json:"configured_targets,omitempty"`
-	StartupUpdatesActive *bool     `json:"startup_updates_active,omitempty"`
-	StartupUpdatesReason string    `json:"startup_updates_reason,omitempty"`
+	ConfiguredTargets *[]string `json:"configured_targets,omitempty"`
 }
 
 func workerPolicyStatus(response *leapmuxv1.GetWorkerSkillsResponse) skillWorkerPolicyStatus {
@@ -278,9 +274,7 @@ func workerPolicyStatus(response *leapmuxv1.GetWorkerSkillsResponse) skillWorker
 		return skillWorkerPolicyStatus{}
 	}
 	return skillWorkerPolicyStatus{
-		ConfiguredTargets:    ptrconv.Ptr(ptrconv.NonNil(response.GetConfiguredTargets())),
-		StartupUpdatesActive: ptrconv.Ptr(response.GetStartupUpdatesActive()),
-		StartupUpdatesReason: response.GetStartupUpdatesReason(),
+		ConfiguredTargets: ptrconv.Ptr(ptrconv.NonNil(response.GetConfiguredTargets())),
 	}
 }
 
@@ -297,10 +291,6 @@ func (p skillWorkerPolicyStatus) renderText(w io.Writer, inspectedTargets []stri
 		if _, err := fmt.Fprintf(w, "Configured targets: %s\n", label); err != nil {
 			return err
 		}
-	}
-	if p.StartupUpdatesReason != "" {
-		_, err := fmt.Fprintf(w, "Startup updates inactive: %s\n", termsanitize.SingleLine(p.StartupUpdatesReason))
-		return err
 	}
 	return nil
 }
@@ -421,31 +411,12 @@ func (r skillReferencesResult) RenderText(w io.Writer) error {
 
 func (r skillReferencesResult) QuietLines() []string { return r.References }
 
-type skillMutationStep struct {
-	Paths      []string `json:"paths"`
-	Outcome    string   `json:"outcome"`
-	Detail     string   `json:"detail,omitempty"`
-	BackupPath string   `json:"backup_path,omitempty"`
-}
-
-func skillMutationSteps(items []*leapmuxv1.SetupResultItem) []skillMutationStep {
-	var steps []skillMutationStep
-	for _, item := range items {
-		steps = append(steps, skillMutationStep{
-			Paths: item.GetPaths(), Outcome: strings.ToLower(strings.TrimPrefix(item.GetOutcome().String(), "SETUP_OUTCOME_")),
-			Detail: item.GetDetail(), BackupPath: item.GetBackupPath(),
-		})
-	}
-	return steps
-}
-
 type skillMutationRow struct {
-	BackupPath string              `json:"backup_path,omitempty" table:"BACKUP"`
-	Name       string              `json:"name" table:"SKILL"`
-	Target     string              `json:"target,omitempty" table:"TARGET"`
-	Action     string              `json:"action" table:"ACTION"`
-	Path       string              `json:"path,omitempty" table:"PATH"`
-	Steps      []skillMutationStep `json:"steps,omitempty"`
+	BackupPath string `json:"backup_path,omitempty" table:"BACKUP"`
+	Name       string `json:"name" table:"SKILL"`
+	Target     string `json:"target,omitempty" table:"TARGET"`
+	Action     string `json:"action" table:"ACTION"`
+	Path       string `json:"path,omitempty" table:"PATH"`
 }
 
 type skillMutationRows []skillMutationRow
@@ -453,7 +424,11 @@ type skillMutationRows []skillMutationRow
 func (rows skillMutationRows) DefaultHiddenColumns() []string {
 	seenTarget := ""
 	multiTarget := false
+	hasBackup := false
 	for _, row := range rows {
+		if row.BackupPath != "" {
+			hasBackup = true
+		}
 		if row.Target == "" {
 			continue
 		}
@@ -461,40 +436,26 @@ func (rows skillMutationRows) DefaultHiddenColumns() []string {
 			seenTarget = row.Target
 		} else if row.Target != seenTarget {
 			multiTarget = true
-			break
 		}
 	}
-	if !multiTarget {
-		return []string{"target"}
+	var hidden []string
+	if !hasBackup {
+		hidden = append(hidden, "backup_path")
 	}
-	return nil
+	if !multiTarget {
+		hidden = append(hidden, "target")
+	}
+	return hidden
 }
 
 type skillMutationResult struct {
 	skillWorkerPolicyStatus
-	Scope    string                  `json:"scope"`
-	WorkerID string                  `json:"worker_id,omitempty"`
-	AutoSync *bool                   `json:"auto_sync,omitempty"`
-	Targets  []string                `json:"targets,omitempty"`
-	Results  []skillMutationRow      `json:"results"`
-	Failure  string                  `json:"failure,omitempty"`
-	Receipt  *leapmuxv1.SetupReceipt `json:"-"`
-}
-
-func (r skillMutationResult) MarshalJSON() ([]byte, error) {
-	type fields skillMutationResult
-	out := struct {
-		fields
-		Receipt json.RawMessage `json:"receipt,omitempty"`
-	}{fields: fields(r)}
-	if r.Receipt != nil {
-		raw, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(r.Receipt)
-		if err != nil {
-			return nil, err
-		}
-		out.Receipt = raw
-	}
-	return json.Marshal(out)
+	Scope    string             `json:"scope"`
+	WorkerID string             `json:"worker_id,omitempty"`
+	AutoSync *bool              `json:"auto_sync,omitempty"`
+	Targets  []string           `json:"targets,omitempty"`
+	Results  []skillMutationRow `json:"results"`
+	Failure  string             `json:"failure,omitempty"`
 }
 
 func (r skillMutationResult) DefaultHiddenColumns() []string {
@@ -512,49 +473,11 @@ func (r skillMutationResult) RenderTextWithOptions(w io.Writer, opts cli.TableOp
 	if err := r.renderText(w, r.Targets); err != nil {
 		return err
 	}
-	receipt := r.Receipt
-	if receipt != nil && (r.Failure != "" || slices.ContainsFunc(receipt.Items, func(item *leapmuxv1.SetupResultItem) bool {
-		return item.GetNextAction() != leapmuxv1.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED
-	})) {
-		if _, err := fmt.Fprintf(w, "Setup operation %s on %s.\n", termsanitize.SingleLine(receipt.OperationId), termsanitize.SingleLine(receipt.DestinationId)); err != nil {
-			return err
-		}
-		shown := make(map[string]bool)
-		for _, item := range receipt.Items {
-			if item.NextAction == leapmuxv1.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED || item.UnitId == "" {
-				continue
-			}
-			action := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(item.NextAction.String(), "SETUP_RECOVERY_"), "_", " "))
-			unit := termsanitize.SingleLine(item.UnitId)
-			line := "  " + unit + " · " + action
-			if !shown[line] {
-				if _, err := fmt.Fprintln(w, line); err != nil {
-					return err
-				}
-				shown[line] = true
-			}
-		}
-	}
 	if r.Failure == "" {
 		return nil
 	}
-	if _, err := fmt.Fprintln(w, termsanitize.SingleLine(r.Failure)); err != nil {
-		return err
-	}
-	for _, row := range r.Results {
-		for _, step := range row.Steps {
-			if step.BackupPath != "" {
-				paths := make([]string, len(step.Paths))
-				for i, path := range step.Paths {
-					paths[i] = termsanitize.SingleLine(path)
-				}
-				if _, err := fmt.Fprintf(w, "%s was backed up to %s\n", strings.Join(paths, ", "), termsanitize.SingleLine(step.BackupPath)); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
+	_, err := fmt.Fprintln(w, termsanitize.SingleLine(r.Failure))
+	return err
 }
 
 func (r skillMutationResult) QuietLines() []string {
@@ -992,10 +915,11 @@ func skillMutationResultFromProto(workerID string, resp *leapmuxv1.UpdateWorkerS
 	rows := make([]skillMutationRow, 0, len(outcomes))
 	for _, o := range outcomes {
 		rows = append(rows, skillMutationRow{
-			Name:   o.GetName(),
-			Target: o.GetTarget(),
-			Action: o.GetAction(), BackupPath: o.GetBackupPath(),
-			Path: o.GetPath(), Steps: skillMutationSteps(o.GetSteps()),
+			Name:       o.GetName(),
+			Target:     o.GetTarget(),
+			Action:     o.GetAction(),
+			BackupPath: o.GetBackupPath(),
+			Path:       o.GetPath(),
 		})
 	}
 	var autoSync *bool
@@ -1012,7 +936,6 @@ func skillMutationResultFromProto(workerID string, resp *leapmuxv1.UpdateWorkerS
 		Targets:                 targets,
 		Results:                 rows,
 		Failure:                 resp.GetFailure(),
-		Receipt:                 resp.GetReceipt(),
 	}
 }
 
@@ -1081,19 +1004,68 @@ func runLocalSkillMutation(
 	if err != nil {
 		return skillMutationResult{}, err
 	}
-	mutation, err := cli.LocalSetupHost(inv.Context).LocalSkillOutcomes(inv.Context, dirs, labels, names, remove, force, boolFlag(inv, "dry-run"))
-	if err != nil && mutation.Outcomes == nil && mutation.Receipt == nil {
-		return skillMutationResult{}, mapSkillDiskError(err, forceVerb)
+	opts := skills.Options{
+		Force:  force,
+		DryRun: boolFlag(inv, "dry-run"),
 	}
-	rows := make([]skillMutationRow, 0, len(mutation.Outcomes))
-	for _, o := range mutation.Outcomes {
-		rows = append(rows, skillMutationRow{Name: o.Name, Target: string(o.Target), Action: string(o.Action), Path: o.Path, BackupPath: o.BackupPath, Steps: skillMutationSteps(o.Steps)})
+	var outcomes []skills.TargetOutcome
+	if scope == "project" || scope == "custom" {
+		var perDir [][]skills.InstallOutcome
+		if remove {
+			perDir, err = skills.UninstallTargets(dirs, names, opts)
+		} else {
+			perDir, err = skills.InstallTargets(dirs, names, opts)
+		}
+		if err != nil {
+			return skillMutationResult{}, mapSkillDiskError(err, forceVerb)
+		}
+		for i, dirOuts := range perDir {
+			for _, o := range dirOuts {
+				outcomes = append(outcomes, skills.TargetOutcome{
+					Name:   o.Name,
+					Target: skills.Target(labels[i]),
+					Action: o.Action,
+					Path:   o.Path,
+				})
+			}
+		}
+	} else {
+		host := cli.LocalSetupHost(inv.Context)
+		pruneEnabled := len(targets) == 0 || slices.ContainsFunc(targets, func(t string) bool {
+			return strings.EqualFold(strings.TrimSpace(t), string(skills.TargetAuto))
+		})
+		if remove && !pruneEnabled {
+			if st, getErr := host.Get(inv.Context, nil); getErr == nil {
+				configured := st.GetStatus().GetAgents().GetSkillTargets()
+				if len(configured) == 0 {
+					configured = []string{string(skills.TargetAgents)}
+				}
+				allCovered := true
+				for _, ct := range configured {
+					if !slices.Contains(labels, ct) {
+						allCovered = false
+						break
+					}
+				}
+				pruneEnabled = allCovered
+			}
+		}
+		outcomes, err = host.MutateLocalSkills(inv.Context, !remove, dirs, labels, pruneEnabled, names, opts)
+		if err != nil {
+			return skillMutationResult{}, mapSkillDiskError(err, forceVerb)
+		}
 	}
-	result := skillMutationResult{Scope: scope, Targets: labels, Results: rows, Receipt: mutation.Receipt}
-	if err != nil {
-		result.Failure = err.Error()
+	rows := make([]skillMutationRow, 0, len(outcomes))
+	for _, o := range outcomes {
+		rows = append(rows, skillMutationRow{
+			Name:       o.Name,
+			Target:     string(o.Target),
+			Action:     string(o.Action),
+			Path:       o.Path,
+			BackupPath: o.BackupPath,
+		})
 	}
-	return result, nil
+	return skillMutationResult{Scope: scope, Targets: labels, Results: rows}, nil
 }
 
 func finishSkillMutation(inv *cli.Invocation, result skillMutationResult, err error) (any, error) {

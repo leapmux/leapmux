@@ -65,21 +65,3 @@ func TestBashLoginProfilePrecedence(t *testing.T) {
 		assert.Equal(t, path, bashLoginProfile(home))
 	}
 }
-
-func TestCompletionGenerationUsesTheBuildIdentityFromTheSameInvocation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses POSIX generator fixtures")
-	}
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	generator := filepath.Join(dir, "leapmux")
-	other := filepath.Join(dir, "another-build")
-	testutil.WriteExecutable(t, other, "#!/bin/sh\nprintf 'replacement script'\n")
-	message := `{"data":{"build_identity":` + strconv.Quote(version.Format()) + `,"script":"reviewed script"}}`
-	testutil.WriteExecutable(t, generator, "#!/bin/sh\nif [ \"$1\" = --version ]; then\n/bin/mv "+quoteSh(other)+" "+quoteSh(generator)+"\nprintf '%s\\n' "+quoteSh(version.Format())+"\nelse\nprintf '%s\\n' "+quoteSh(message)+"\nfi\n")
-
-	script, err := completionScript(t.Context(), generator, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
-	require.NoError(t, err)
-	assert.Equal(t, "reviewed script", string(script))
-	assert.FileExists(t, other)
-}

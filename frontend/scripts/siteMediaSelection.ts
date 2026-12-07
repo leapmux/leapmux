@@ -80,7 +80,7 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
   'split-diff': [
     'file-browser-split-diff',
   ],
-  'developer-tools': ['preferences-developer-tools', 'developer-tools-review'],
+  'developer-tools': ['preferences-developer-tools'],
   'dialogs': [
     'workspace-context-menu',
     'branch-context-menu',

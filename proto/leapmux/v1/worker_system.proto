@@ -23,28 +23,10 @@ service WorkerSystemService {
   rpc UpdateWorkerSkills(UpdateWorkerSkillsRequest) returns (UpdateWorkerSkillsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
-  rpc InspectSetup(InspectSetupRequest) returns (InspectSetupResponse) {
+  rpc GetDeveloperTools(GetDeveloperToolsRequest) returns (GetDeveloperToolsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
   }
-  rpc PreviewSetup(PreviewSetupRequest) returns (PreviewSetupResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
-  }
-  rpc ApplySetup(ApplySetupRequest) returns (ApplySetupResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
-  }
-  rpc GetSetupResult(GetSetupResultRequest) returns (GetSetupResultResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
-  }
-  rpc VerifySetup(VerifySetupRequest) returns (VerifySetupResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
-  }
-  rpc ListSetupResults(ListSetupResultsRequest) returns (ListSetupResultsResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
-  }
-  rpc ResumeSetup(ResumeSetupRequest) returns (ResumeSetupResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
-  }
-  rpc RetireSetup(RetireSetupRequest) returns (RetireSetupResponse) {
+  rpc SetDeveloperTools(SetDeveloperToolsRequest) returns (SetDeveloperToolsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
   }
   rpc DiffWorkerSkills(DiffWorkerSkillsRequest) returns (DiffWorkerSkillsResponse) {
@@ -106,8 +88,6 @@ message GetWorkerSkillsResponse {
   repeated WorkerSkillStatus skills = 4;
   // Configured roots can differ from the roots inspected by a filtered request.
   repeated string configured_targets = 5;
-  bool startup_updates_active = 6;
-  string startup_updates_reason = 7;
 }
 
 message WorkerSkillOutcome {
@@ -116,7 +96,6 @@ message WorkerSkillOutcome {
   string action = 3;
   string path = 4;
   string backup_path = 5;
-  repeated SetupResultItem steps = 6;
 }
 
 message UpdateWorkerSkillsRequest {
@@ -148,5 +127,4 @@ message UpdateWorkerSkillsResponse {
   repeated WorkerSkillOutcome outcomes = 2;
   // An admitted operation can fail after creating files or backups.
   string failure = 3;
-  SetupReceipt receipt = 4;
 }

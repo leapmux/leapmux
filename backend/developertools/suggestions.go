@@ -3,73 +3,70 @@ package developertools
 import (
 	"context"
 	"errors"
-	"path/filepath"
-
-	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
-// ClaimSuggestion consumes the invitation only when commands or completion need attention.
-// Concurrent CLI and Desktop callers share the OS account's lock.
+// ClaimSuggestion consumes the one-time setup invitation only when neither
+// capability is configured and no previous claim or setup has occurred.
 func (h *Host) ClaimSuggestion(ctx context.Context) (bool, error) {
 	return h.PresentSuggestion(ctx, func() error { return nil })
 }
 
-// PresentSuggestion delivers the invitation under the account lock. A failed
-// delivery leaves it available for another eligible presentation.
+// PresentSuggestion delivers the one-time setup invitation under the account
+// lock. A failed delivery restores suggestion_claimed to false so another
+// eligible presentation can try again.
 func (h *Host) PresentSuggestion(ctx context.Context, deliver func() error) (bool, error) {
-	a, p, err := h.destination(ctx)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if h.cfg.Ephemeral {
+		return false, nil
+	}
+	a, err := h.resolveAccount(ctx)
 	if err != nil {
 		return false, err
 	}
-	if h.config.EphemeralRegistration {
-		return false, nil
-	}
-	actionable, _, err := h.probeSuggestion(ctx, a)
-	if err != nil || !actionable {
+	if eligible, _, err := h.suggestionEligible(ctx, a); err != nil || !eligible {
 		return false, err
 	}
 	won := false
-	err = h.withAdmission(ctx, p, func() error {
-		return withAccountLock(ctx, a, func() error {
-			actionable, state, err := h.probeSuggestion(ctx, a)
-			if err != nil || !actionable {
-				return err
-			}
-			path := filepath.Join(a.stateRoot(), "state.pb")
-			state.Suggestions = pb.SetupSuggestion_SETUP_SUGGESTION_CONSUMED
-			if err := savePrivateRecord(path, state, false); err != nil {
-				return err
-			}
-			if err := deliver(); err != nil {
-				state.Suggestions = pb.SetupSuggestion_SETUP_SUGGESTION_AVAILABLE
-				return errors.Join(err, savePrivateRecord(path, state, false))
-			}
-			won = true
-			return nil
-		})
+	err = withAccountLock(ctx, a, func() error {
+		eligible, state, err := h.suggestionEligible(ctx, a)
+		if err != nil || !eligible {
+			return err
+		}
+		state.SuggestionClaimed = true
+		if err := saveAccountState(a, state); err != nil {
+			return err
+		}
+		if err := deliver(); err != nil {
+			state.SuggestionClaimed = false
+			return errors.Join(err, saveAccountState(a, state))
+		}
+		won = true
+		return nil
 	})
 	return won, err
 }
 
-func (h *Host) probeSuggestion(ctx context.Context, account Account) (bool, *pb.SetupAccountState, error) {
+func (h *Host) suggestionEligible(ctx context.Context, a Account) (bool, AccountState, error) {
 	if err := ctx.Err(); err != nil {
-		return false, nil, err
+		return false, AccountState{}, err
 	}
-	state, err := readAccountState(account)
-	if err != nil || state.Suggestions != pb.SetupSuggestion_SETUP_SUGGESTION_AVAILABLE {
-		return false, state, err
+	state, err := readAccountState(a)
+	if err != nil {
+		return false, AccountState{}, err
 	}
-	scan := &inventory{account: account, path: h.searchPath(account), reply: &pb.InspectSetupResponse{}}
-	h.inspectCommands(scan, state)
-	if err := h.inspectFiles(ctx, scan, state); err != nil || scan.reply.HasActionableSetup {
-		return scan.reply.HasActionableSetup, state, err
+	if state.SuggestionClaimed || state.TerminalEnabled || state.AgentsEnabled {
+		return false, state, nil
 	}
-	// The command resources have already been checked. Discover shells only
-	// if the command resources do not justify an invitation.
-	scan.reply.Resources = nil
-	h.inspectShells(scan, state, nil)
-	if err := h.inspectFiles(ctx, scan, state); err != nil {
-		return false, state, err
+	sp := h.searchPath(a)
+	cliInsp := h.inspectCLI(a, state, sp)
+	if cliInsp.installedCount >= len(cliSpellings) {
+		return false, state, nil
 	}
-	return scan.reply.HasActionableSetup, state, nil
+	agentsInsp := h.inspectAgents(ctx, a, state)
+	if agentsInsp.anyInstalled {
+		return false, state, nil
+	}
+	return true, state, nil
 }

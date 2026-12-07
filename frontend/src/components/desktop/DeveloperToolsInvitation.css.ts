@@ -44,12 +44,33 @@ export const copy = style({
   minWidth: 0,
 })
 
-export const setupButton = style({
+export const errorCopy = style({
+  minWidth: 0,
+  color: 'var(--danger)',
+})
+
+export const actionButton = style({
   height: '24px',
   padding: '0 var(--space-2)',
   fontSize: 'var(--text-8)',
   lineHeight: 1,
   flexShrink: 0,
+})
+
+export const secondaryButton = style({
+  'height': '24px',
+  'padding': '0 var(--space-2)',
+  'fontSize': 'var(--text-8)',
+  'lineHeight': 1,
+  'flexShrink': 0,
+  'background': 'transparent',
+  'border': '1px solid var(--border)',
+  'color': 'var(--foreground)',
+  'borderRadius': 'var(--radius-small)',
+  'cursor': 'pointer',
+  ':hover': {
+    background: 'var(--muted)',
+  },
 })
 
 export const dismissButton = style({

@@ -46,6 +46,7 @@ func TestRunLinksTheControlCLIWhileItRuns(t *testing.T) {
 			WorkerID:       "worker-1",
 			EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 			ControlCLI:     executable,
+			SetupAccount:   testSetupAccount(t),
 			OnReady:        func() { ready <- struct{}{} },
 		})
 	}()

@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/developertools"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -32,7 +31,6 @@ import (
 )
 
 type fakeManagedWorker struct {
-	association *developertools.SetupAssociation
 	workerID    string
 	busy        busywork.Snapshot
 	waitCh      chan struct{}
@@ -2436,5 +2434,3 @@ func TestDesktopLocalWorker_ResetEpochProxyActionsAndValidation(t *testing.T) {
 	assert.Equal(t, uint64(7), epoch)
 	assert.Nil(t, proxy)
 }
-
-func (w *fakeManagedWorker) SetupAssociation() *developertools.SetupAssociation { return w.association }

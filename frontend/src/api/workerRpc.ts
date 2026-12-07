@@ -244,18 +244,13 @@ export const UNAVAILABLE_RETRY_BASE_MS = 200
 
 /** What every worker RPC takes besides the request. */
 interface WorkerCallOptions {
-  /** A receipt lookup after a lost mutation reply observes the Worker once. */
+  /** Whether to retry when the Worker replies with Unavailable. */
   retryUnavailable?: boolean
   /** Limits each attempt, not the whole sequence of retries. See `callWorker`. */
   timeoutMs?: number
   /** Stops the call, including during a retry backoff. */
   signal?: AbortSignal
 }
-
-const setupMutationsWithReceipts = new Set<DescMethod>([
-  WorkerSystemService.method.applySetup,
-  WorkerSystemService.method.resumeSetup,
-])
 
 /** Whether an error is the worker saying "I could not answer; ask again". */
 function isWorkerUnavailable(err: unknown): err is ChannelError {
@@ -293,7 +288,6 @@ async function callWorker<I extends DescMessage, O extends DescMessage>(
   opts?: WorkerCallOptions,
 ): Promise<MessageShape<O>> {
   const procedure = procedureOf(method)
-  const singleSetupMutation = setupMutationsWithReceipts.has(method)
   const initialScope = channelManager.captureOpenScope()
   const identity = initialScope.identity
   const accountId = initialScope.accountId
@@ -315,9 +309,7 @@ async function callWorker<I extends DescMessage, O extends DescMessage>(
       at: performance.now(),
     }))
     try {
-      const resp = await channelManager.callWorker(workerId, method, req, singleSetupMutation
-        ? { ...opts, waitWhileConnected: true }
-        : opts, scope)
+      const resp = await channelManager.callWorker(workerId, method, req, opts, scope)
       scope.assertCurrent()
       emitDevEvent('leapmux:rpc-recv', () => ({
         method: procedure,
@@ -332,7 +324,7 @@ async function callWorker<I extends DescMessage, O extends DescMessage>(
         at: performance.now(),
         ok: false,
       }))
-      if (singleSetupMutation || opts?.retryUnavailable === false || attempt >= UNAVAILABLE_MAX_RETRIES || !isWorkerUnavailable(err) || opts?.signal?.aborted)
+      if (opts?.retryUnavailable === false || attempt >= UNAVAILABLE_MAX_RETRIES || !isWorkerUnavailable(err) || opts?.signal?.aborted)
         throw err
       await sleep(UNAVAILABLE_RETRY_BASE_MS * (2 ** attempt), retrySignal)
     }

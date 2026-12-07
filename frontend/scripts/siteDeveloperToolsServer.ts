@@ -14,7 +14,6 @@ export async function startDeveloperToolsMedia() {
       alias: {
         '~/api/developerTools': fixture,
         '~/context/AuthContext': fixture,
-        '~/lib/developerToolsReceipts': fixture,
       },
     },
     plugins: [

@@ -13,7 +13,6 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/setupreply"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -161,7 +160,7 @@ func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, p
 			return channelwire.NewErrorResponse(siblingErr.Code, siblingErr.Message), nil
 		}
 		if err != nil {
-			return nil, setupreply.MarkRelayed(relayError(err), err)
+			return nil, relayError(err)
 		}
 		return channelwire.NewPayloadResponse(out), nil
 	case namespaceHub:

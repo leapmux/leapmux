@@ -1,7 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [Parameter(Mandatory)][string]$SkillPath,
-    [Parameter(Mandatory)][string]$ChoicesPath
+    [Parameter(Mandatory)][string]$SkillPath
 )
 $ErrorActionPreference = 'Stop'
 $session = (Get-Process -Id $PID).SessionId
@@ -11,8 +10,6 @@ if ($session -eq 0 -or -not [Environment]::UserInteractive) {
 }
 
 . (Join-Path $PSScriptRoot 'native_setup_uia.ps1')
-$choices = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($ChoicesPath))
-if (!$choices.Count) { throw 'The window driver needs at least one reviewed choice.' }
 $path = (Get-Item -LiteralPath $Executable).FullName
 $app = Start-Process -FilePath $path -PassThru
 try {
@@ -21,8 +18,8 @@ try {
     if ($app.SessionId -ne $session -or $app.MainModule.FileName -ne $path) {
         throw "The launched process does not match the packaged executable and session: $path, $session."
     }
-    Invoke-PackagedSkillSetup $app $SkillPath $choices
-    Write-Output "PACKAGED_GUI_APPLIED: PID $($app.Id), HWND $($app.MainWindowHandle), session $session installed the reviewed skill."
+    Invoke-PackagedSkillSetup $app $SkillPath
+    Write-Output "PACKAGED_GUI_APPLIED: PID $($app.Id), HWND $($app.MainWindowHandle), session $session installed the bundled skills."
     $null = $app.CloseMainWindow()
     $null = $app.WaitForExit(10000)
 }

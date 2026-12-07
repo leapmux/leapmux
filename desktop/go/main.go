@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/procutil"
@@ -30,9 +29,6 @@ const (
 )
 
 func main() {
-	if code, handled := developertools.RunShellVerificationHelper(os.Args[1:]); handled {
-		os.Exit(code)
-	}
 	// The solo worker this sidecar runs can start this executable again as a
 	// provider helper, with no argument (see worker.RunAgentHelper). The check
 	// comes before run sets up logging: the helper's stderr reaches the
@@ -52,10 +48,18 @@ func run() (exitCode int) {
 	slog.SetDefault(slog.New(handler))
 	app := NewApp(os.Getenv(envBinaryHash))
 	installSignalShutdown(app)
-	// No workspace is authenticated yet. Settle only interrupted file writes
-	// that the account can prove, before accepting a request on either transport.
-	if err := app.setup.RecoverInterruptedFiles(app.ctx); err != nil {
-		slog.Warn("interrupted developer tools recovery failed", "error", err)
+	// Refresh LeapMux-managed shell scripts and unmodified skills in the
+	// background when developer tools are enabled, tracked by beginOperation so
+	// App.Shutdown cancels and drains it cleanly.
+	if app.setup != nil {
+		if done, err := app.beginOperation(); err == nil {
+			go func() {
+				defer done()
+				if err := app.setup.RefreshOnStartup(app.ctx); err != nil {
+					slog.Warn("startup developer tools refresh failed", "error", err)
+				}
+			}()
+		}
 	}
 
 	// Report the periods in which this process did not run. The sidecar is the one

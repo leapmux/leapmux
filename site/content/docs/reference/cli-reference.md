@@ -209,14 +209,14 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | Task | Command |
 |---|---|
 | Inspect this computer or a Worker | `leapmux setup status` |
-| Preview an install | `leapmux setup --dry-run` with the desired tools and destinations |
-| Install or remove shell completion | `leapmux completion install <shell>` or `leapmux completion uninstall <shell>` |
-| Compare a skill with the bundled version | `leapmux skill diff <skill>` |
-| Look up an earlier change | `leapmux setup history`, then `leapmux setup result <operation-id>` for that destination |
-| Continue interrupted work | `leapmux setup resume <operation-id>` when offered by the receipt |
-| Resolve a request after losing contact | `leapmux setup retire <operation-id>` from the originating CLI returns an existing receipt or prevents an unstarted request from running |
+| Turn on Terminal and Coding agents | `leapmux setup [--yes]` (or `leapmux setup terminal` / `leapmux setup agents`) |
+| Preview changes without writing | `leapmux setup --dry-run` |
+| Turn off Terminal or Coding agents | `leapmux setup [terminal\|agents] --off [--yes]` |
+| Configure remote Workers | `leapmux setup --worker <worker>` (repeatable) or `leapmux setup --all-workers` |
+| Print a shell completion script | `leapmux completion <bash\|zsh\|fish\|powershell\|elvish\|nushell>` |
+| Inspect, diff, install, or uninstall Agent Skills | `leapmux skill <list\|show\|status\|diff\|install\|uninstall>` |
 
-Repeat `--worker` to select multiple Workers. Add `--this-computer` to include the local account. A protected file requires its own single-destination review. To print a raw script for the current shell, use `leapmux completion <shell>`. [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Complete command reference](/docs/reference/commands/developer-tools/)
+Pass `--force` with `leapmux setup` to replace a conflicting CLI link or locally edited skill (backing up the original first). [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Complete command reference](/docs/reference/commands/developer-tools/)
 
 ## Environment variables
 

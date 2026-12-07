@@ -48,7 +48,7 @@ func suggestSetup(inv *Invocation, present func(context.Context, func() error) (
 		return
 	}
 	_, _ = present(inv.Context, func() error {
-		_, err := fmt.Fprintln(inv.Printer.Err, "Run leapmux setup to review developer tools for this account.")
+		_, err := fmt.Fprintln(inv.Printer.Err, "Run leapmux setup to set up the CLI, shell completion, and Agent Skills.")
 		return err
 	})
 }

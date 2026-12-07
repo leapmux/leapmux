@@ -449,7 +449,6 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	cfg := Config{
 		EphemeralSetup:             true,
 		SetupAccount:               func(context.Context) (developertools.Account, error) { return setupAccount, nil },
-		SetupAuthority:             "https://hub.example.test",
 		SetupCommandSource:         "/opt/leapmux/bin/leapmux",
 		Channels:                   channel.NewManager("worker-test", nil, 0, nil, nil, 0, 0),
 		Send:                       func(*leapmuxv1.ConnectRequest) error { return nil },
@@ -512,7 +511,6 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	actualAccount, err := svc.SetupAccount(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, setupAccount, actualAccount)
-	assert.Equal(t, "https://hub.example.test", svc.SetupAuthority)
 	assert.Equal(t, "/opt/leapmux/bin/leapmux", svc.SetupCommandSource)
 	assert.Same(t, hubEndpoint, svc.HubEndpoint)
 	assert.Equal(t, "classic", svc.EncryptionMode)

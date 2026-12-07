@@ -1088,6 +1088,7 @@ func InspectAtRoot(targetRoot *os.Root, targetDir string) []SkillStatus {
 type Options struct {
 	Force         bool
 	SkipProtected bool
+	DryRun        bool
 }
 
 // Action describes the per-skill result of Install, Uninstall, or SyncEnabled.
@@ -1204,14 +1205,26 @@ func executeInstall(targetDir string, plans []installPlan, anyWrite bool) ([]Ins
 	return outcomes, nil
 }
 
+func plannedInstallOutcomes(plans []installPlan) []InstallOutcome {
+	outcomes := make([]InstallOutcome, 0, len(plans))
+	for _, p := range plans {
+		outcomes = append(outcomes, InstallOutcome{Name: p.skill.Name, Action: p.action, Path: p.path})
+	}
+	return outcomes
+}
+
 // Install writes the requested bundled skills into targetDir. When opts.Force
 // is false, locally modified or unmanaged skills return an error unless
-// opts.SkipProtected is true, in which case they are skipped. All skills in the
-// batch pass preflight validation before any disk mutation runs.
+// opts.SkipProtected is true, in which case they are skipped. When opts.DryRun
+// is true, preflight runs and planned outcomes are returned without mutating disk.
+// All skills in the batch pass preflight validation before any disk mutation runs.
 func Install(targetDir string, names []string, opts Options) ([]InstallOutcome, error) {
 	plans, anyWrite, err := planInstall(targetDir, names, opts)
 	if err != nil {
 		return nil, err
+	}
+	if opts.DryRun {
+		return plannedInstallOutcomes(plans), nil
 	}
 	return executeInstall(targetDir, plans, anyWrite)
 }
@@ -1262,6 +1275,9 @@ func InstallTargets(dirs []string, names []string, opts Options) ([][]InstallOut
 			return installTargetPlan{plans: plans, anyWrite: anyWrite}, err
 		},
 		func(dir string, p installTargetPlan) ([]InstallOutcome, error) {
+			if opts.DryRun {
+				return plannedInstallOutcomes(p.plans), nil
+			}
 			return executeInstall(dir, p.plans, p.anyWrite)
 		},
 	)
@@ -1450,14 +1466,27 @@ func removeManagedSkillInRoot(targetRoot *os.Root, p uninstallPlan) error {
 	return nil
 }
 
+func plannedUninstallOutcomes(plans []uninstallPlan) []InstallOutcome {
+	outcomes := make([]InstallOutcome, 0, len(plans))
+	for _, p := range plans {
+		outcomes = append(outcomes, InstallOutcome{Name: p.skill.Name, Action: p.action, Path: p.path})
+	}
+	return outcomes
+}
+
 // Uninstall removes the requested LeapMux-managed skills from targetDir. When
 // opts.Force is false, only files tracked in the skill's manifest (plus the
-// marker and empty subdirectories) are removed so user-added files survive. All
-// skills in the batch pass preflight validation before any disk mutation runs.
+// marker and empty subdirectories) are removed so user-added files survive. When
+// opts.DryRun is true, preflight runs and planned outcomes are returned without
+// mutating disk. All skills in the batch pass preflight validation before any
+// disk mutation runs.
 func Uninstall(targetDir string, names []string, opts Options) ([]InstallOutcome, error) {
 	plans, err := planUninstall(targetDir, names, opts)
 	if err != nil {
 		return nil, err
+	}
+	if opts.DryRun {
+		return plannedUninstallOutcomes(plans), nil
 	}
 	return executeUninstall(targetDir, plans)
 }
@@ -1471,7 +1500,12 @@ func UninstallTargets(dirs []string, names []string, opts Options) ([][]InstallO
 		func(dir string) ([]uninstallPlan, error) {
 			return planUninstall(dir, names, opts)
 		},
-		executeUninstall,
+		func(dir string, plans []uninstallPlan) ([]InstallOutcome, error) {
+			if opts.DryRun {
+				return plannedUninstallOutcomes(plans), nil
+			}
+			return executeUninstall(dir, plans)
+		},
 	)
 }
 
@@ -1627,14 +1661,6 @@ func writeSkillFiles(targetDir string, s Skill) error {
 		}
 	}
 	return nil
-}
-
-func writeJSONAtomic(filePath string, v any, mode os.FileMode) error {
-	raw, err := RecordBytes(v)
-	if err != nil {
-		return err
-	}
-	return atomicfile.WriteFile(filePath, raw, mode)
 }
 
 func writeJSONAtomicInRoot(root *os.Root, rel string, v any, mode os.FileMode) error {

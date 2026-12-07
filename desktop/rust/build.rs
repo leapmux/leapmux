@@ -10,12 +10,11 @@ fn main() {
         println!("cargo:rerun-if-changed={schema}");
     }
     let mut config = prost_build::Config::new();
-    // The protocol's GetSetupResult method becomes Result::GetSetupResult.
-    config.enum_attribute(
-        ".leapmux.desktop.v1.Response.result",
-        "#[allow(clippy::enum_variant_names)]",
-    );
     config.bytes([".leapmux.desktop.v1.ProxyHttpResponse.body"]);
+    config.enum_attribute(
+        ".leapmux.desktop.v1.Frame.message",
+        "#[allow(clippy::large_enum_variant)]",
+    );
     config.compile_protos(&schemas, &["../../proto"]).unwrap();
     tauri_build::build();
 }
