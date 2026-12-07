@@ -1325,6 +1325,128 @@ func TestSkillCLILocalUserUninstallPrunesEnabledState(t *testing.T) {
 	// RefreshOnStartup must not resurrect the uninstalled skill.
 	require.NoError(t, host.RefreshOnStartup(t.Context()))
 	assert.NoFileExists(t, filepath.Join(home, ".agents", "skills", "leapmux", "SKILL.md"))
+
+	t.Run("explicit --target covering all configured targets prunes enabled state", func(t *testing.T) {
+		home2 := setupTestDir(t)
+		t.Setenv("HOME", home2)
+		t.Setenv("USERPROFILE", home2)
+		host2 := developertools.New(developertools.Config{
+			Account: func(context.Context) (developertools.Account, error) {
+				return developertools.Account{ID: "fixture2", Home: home2, LocalData: home2, InstallationID: "prune-explicit"}, nil
+			},
+		})
+		_, err := host2.Set(t.Context(), &leapmuxv1.SetDeveloperToolsRequest{Agents: &on})
+		require.NoError(t, err)
+		require.FileExists(t, filepath.Join(home2, ".agents", "skills", "leapmux", "SKILL.md"))
+
+		var out2, err2 bytes.Buffer
+		ctx2 := cli.WithLocalSetupHost(t.Context(), host2)
+		c := cli.Execute(ctx2, leapmuxRoot(NewCommand()), []string{"skill", "uninstall", "leapmux", "--target", "agents", "--json"}, strings.NewReader(""), &out2, &err2)
+		require.Equal(t, cli.ExitOK, c, err2.String()+out2.String())
+		assert.NoFileExists(t, filepath.Join(home2, ".agents", "skills", "leapmux", "SKILL.md"))
+
+		require.NoError(t, host2.RefreshOnStartup(t.Context()))
+		assert.NoFileExists(t, filepath.Join(home2, ".agents", "skills", "leapmux", "SKILL.md"),
+			"explicit --target agents covering all configured targets must prune enabled state")
+	})
+
+	t.Run("explicit --target subset does not prune enabled state", func(t *testing.T) {
+		home3 := setupTestDir(t)
+		t.Setenv("HOME", home3)
+		t.Setenv("USERPROFILE", home3)
+		t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home3, ".claude"))
+		require.NoError(t, os.MkdirAll(filepath.Join(home3, ".claude"), 0o755))
+		host3 := developertools.New(developertools.Config{
+			Account: func(context.Context) (developertools.Account, error) {
+				return developertools.Account{ID: "fixture3", Home: home3, LocalData: home3, InstallationID: "prune-subset"}, nil
+			},
+			Getenv: os.Getenv,
+		})
+		_, err := host3.Set(t.Context(), &leapmuxv1.SetDeveloperToolsRequest{Agents: &on})
+		require.NoError(t, err)
+		require.FileExists(t, filepath.Join(home3, ".agents", "skills", "leapmux", "SKILL.md"))
+		require.FileExists(t, filepath.Join(home3, ".claude", "skills", "leapmux", "SKILL.md"))
+
+		var out3, err3 bytes.Buffer
+		ctx3 := cli.WithLocalSetupHost(t.Context(), host3)
+		c := cli.Execute(ctx3, leapmuxRoot(NewCommand()), []string{"skill", "uninstall", "leapmux", "--target", "claude", "--json"}, strings.NewReader(""), &out3, &err3)
+		require.Equal(t, cli.ExitOK, c, err3.String()+out3.String())
+		assert.NoFileExists(t, filepath.Join(home3, ".claude", "skills", "leapmux", "SKILL.md"))
+		assert.FileExists(t, filepath.Join(home3, ".agents", "skills", "leapmux", "SKILL.md"))
+
+		// Because only a subset of configured targets was uninstalled, enabled state stays intact.
+		ws, err := host3.GetWorkerSkills(t.Context(), nil)
+		require.NoError(t, err)
+		foundEnabled := false
+		for _, s := range ws.GetSkills() {
+			if s.GetName() == "leapmux" {
+				foundEnabled = s.GetEnabled()
+			}
+		}
+		assert.True(t, foundEnabled, "partial-target uninstall must keep skill enabled")
+	})
+
+	t.Run("explicit empty skill_targets still prunes enabled state on --target uninstall", func(t *testing.T) {
+		home4 := setupTestDir(t)
+		t.Setenv("HOME", home4)
+		t.Setenv("USERPROFILE", home4)
+		t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home4, ".claude"))
+		require.NoError(t, os.MkdirAll(filepath.Join(home4, ".claude"), 0o755))
+		host4 := developertools.New(developertools.Config{
+			Account: func(context.Context) (developertools.Account, error) {
+				return developertools.Account{ID: "fixture4", Home: home4, LocalData: home4, InstallationID: "prune-empty-targets"}, nil
+			},
+			Getenv: os.Getenv,
+		})
+		// Install into claude, then clear configured targets to [] while keeping leapmux enabled.
+		_, err := host4.UpdateWorkerSkills(t.Context(), skills.WorkerStateUpdate{
+			AddSkills:  []string{"leapmux"},
+			AddTargets: []skills.Target{skills.TargetClaude},
+			SyncNow:    true,
+		}, false)
+		require.NoError(t, err)
+		_, err = host4.UpdateWorkerSkills(t.Context(), skills.WorkerStateUpdate{
+			RemoveTargets: []skills.Target{skills.TargetAgents, skills.TargetClaude},
+		}, false)
+		require.NoError(t, err)
+
+		var out4, err4 bytes.Buffer
+		ctx4 := cli.WithLocalSetupHost(t.Context(), host4)
+		c := cli.Execute(ctx4, leapmuxRoot(NewCommand()), []string{"skill", "uninstall", "leapmux", "--target", "claude", "--json"}, strings.NewReader(""), &out4, &err4)
+		require.Equal(t, cli.ExitOK, c, err4.String()+out4.String())
+
+		ws, err := host4.GetWorkerSkills(t.Context(), nil)
+		require.NoError(t, err)
+		for _, s := range ws.GetSkills() {
+			if s.GetName() == "leapmux" {
+				assert.False(t, s.GetEnabled(), "uninstall with empty configured targets must prune enabled state")
+			}
+		}
+	})
+
+	t.Run("mixed dir:<agents-dir> and --target agents still prunes enabled state", func(t *testing.T) {
+		home5 := setupTestDir(t)
+		t.Setenv("HOME", home5)
+		t.Setenv("USERPROFILE", home5)
+		host5 := developertools.New(developertools.Config{
+			Account: func(context.Context) (developertools.Account, error) {
+				return developertools.Account{ID: "fixture5", Home: home5, LocalData: home5, InstallationID: "prune-mixed-dir"}, nil
+			},
+		})
+		_, err := host5.Set(t.Context(), &leapmuxv1.SetDeveloperToolsRequest{Agents: &on})
+		require.NoError(t, err)
+		agentsDir := filepath.Join(home5, ".agents", "skills")
+		require.FileExists(t, filepath.Join(agentsDir, "leapmux", "SKILL.md"))
+
+		var out5, err5 bytes.Buffer
+		ctx5 := cli.WithLocalSetupHost(t.Context(), host5)
+		c := cli.Execute(ctx5, leapmuxRoot(NewCommand()), []string{"skill", "uninstall", "leapmux", "--target", "dir:" + agentsDir, "--target", "agents", "--json"}, strings.NewReader(""), &out5, &err5)
+		require.Equal(t, cli.ExitOK, c, err5.String()+out5.String())
+
+		require.NoError(t, host5.RefreshOnStartup(t.Context()))
+		assert.NoFileExists(t, filepath.Join(agentsDir, "leapmux", "SKILL.md"),
+			"mixed dir:<agents-dir> + --target agents must prune enabled state")
+	})
 }
 
 func TestSkillCLIRendersPartialFailureOnOneLine(t *testing.T) {

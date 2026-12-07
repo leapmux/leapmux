@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/developertools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -17,7 +18,9 @@ import (
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/util/version"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -103,42 +106,70 @@ type setupWorkerDispatcher struct {
 	hosts map[string]*developertools.Host
 }
 
+func (d *setupWorkerDispatcher) callHost(ctx context.Context, host *developertools.Host, req *pb.InnerRpcRequest) ([]byte, int32, string) {
+	if host == nil {
+		return nil, int32(codes.NotFound), "unknown worker"
+	}
+	switch req.GetMethod() {
+	case rpc.WorkerSystemServiceGetDeveloperToolsProcedure:
+		var q pb.GetDeveloperToolsRequest
+		if err := proto.Unmarshal(req.GetPayload(), &q); err != nil {
+			return nil, int32(codes.InvalidArgument), err.Error()
+		}
+		resp, err := host.Get(ctx, &q)
+		if err != nil {
+			return nil, int32(codes.Internal), err.Error()
+		}
+		raw, err := proto.Marshal(resp)
+		if err != nil {
+			return nil, int32(codes.Internal), err.Error()
+		}
+		return raw, 0, ""
+	case rpc.WorkerSystemServiceSetDeveloperToolsProcedure:
+		var q pb.SetDeveloperToolsRequest
+		if err := proto.Unmarshal(req.GetPayload(), &q); err != nil {
+			return nil, int32(codes.InvalidArgument), err.Error()
+		}
+		resp, err := host.Set(ctx, &q)
+		if err != nil {
+			return nil, int32(codes.InvalidArgument), err.Error()
+		}
+		raw, err := proto.Marshal(resp)
+		if err != nil {
+			return nil, int32(codes.Internal), err.Error()
+		}
+		return raw, 0, ""
+	default:
+		return nil, int32(codes.Unimplemented), "unknown method " + req.GetMethod()
+	}
+}
+
 func (d *setupWorkerDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, req *pb.InnerRpcRequest, w channel.ResponseWriter) {
-	host := d.hosts[req.GetMethod()]
+	host := d.hosts["worker-A"]
 	if host == nil {
 		for _, h := range d.hosts {
 			host = h
 			break
 		}
 	}
-	switch req.GetMethod() {
-	case rpc.WorkerSystemServiceGetDeveloperToolsProcedure:
-		var q pb.GetDeveloperToolsRequest
-		if err := proto.Unmarshal(req.GetPayload(), &q); err != nil {
-			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
-			return
-		}
-		resp, err := host.Get(ctx, &q)
-		if err != nil {
-			_ = w.SendError(int32(codes.Internal), err.Error())
-			return
-		}
-		writeProtoResponse(w, resp)
-	case rpc.WorkerSystemServiceSetDeveloperToolsProcedure:
-		var q pb.SetDeveloperToolsRequest
-		if err := proto.Unmarshal(req.GetPayload(), &q); err != nil {
-			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
-			return
-		}
-		resp, err := host.Set(ctx, &q)
-		if err != nil {
-			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
-			return
-		}
-		writeProtoResponse(w, resp)
-	default:
-		_ = w.SendError(int32(codes.Unimplemented), "unknown method "+req.GetMethod())
+	raw, code, msg := d.callHost(ctx, host, req)
+	if code != 0 {
+		_ = w.SendError(code, msg)
+		return
 	}
+	_ = w.SendResponse(channelwire.NewPayloadResponse(raw))
+}
+
+func (d *setupWorkerDispatcher) CallInner(ctx context.Context, targetWorkerID string, _ userid.UserID, req *pb.InnerRpcRequest) ([]byte, error) {
+	raw, code, msg := d.callHost(ctx, d.hosts[targetWorkerID], req)
+	if code != 0 {
+		return nil, &channelwire.RPCError{Code: code, Message: msg}
+	}
+	return raw, nil
+}
+
+func (d *setupWorkerDispatcher) StreamInner(context.Context, string, userid.UserID, *pb.InnerRpcRequest, func(*pb.InnerStreamMessage) error, func(channel.StreamController)) error {
+	return &channelwire.RPCError{Code: int32(codes.Unimplemented), Message: "streaming not supported"}
 }
 
 func TestSetupCLI_LocalLifecycleStatusDryRunAndFlags(t *testing.T) {
@@ -265,22 +296,37 @@ func TestSetupCLI_InteractivePromptDefaults(t *testing.T) {
 
 func TestSetupCLI_AllWorkersFanOutReportsOfflineWithoutAborting(t *testing.T) {
 	onlineID := "worker-A"
+	ephemeralID := "worker-ephemeral"
 	offlineID := id.Generate()
 	remote := newSetupFixture(t)
 	remote.config.WorkerID = onlineID
 	remoteHost := remote.host()
 
+	ephemeralFixture := newSetupFixture(t)
+	ephemeralFixture.config.WorkerID = ephemeralID
+	ephemeralFixture.config.Ephemeral = true
+	ephemeralHost := ephemeralFixture.host()
+
 	workers := []*pb.Worker{
 		{Id: onlineID, Online: true, RegisteredBy: "u-spawn"},
+		{Id: ephemeralID, Online: true, RegisteredBy: "u-spawn"},
 		{Id: offlineID, Online: false, RegisteredBy: "u-spawn"},
 		{Id: id.Generate(), Online: true, RegisteredBy: "other-user"},
 	}
 	hub := &recordingHub{workers: workers}
-	startSpawnIPC(t, hub, &setupWorkerDispatcher{hosts: map[string]*developertools.Host{"default": remoteHost}})
+	disp := &setupWorkerDispatcher{hosts: map[string]*developertools.Host{
+		onlineID:    remoteHost,
+		ephemeralID: ephemeralHost,
+	}}
+	startSpawnIPC(t, hub, disp, func(r *controlipc.Router) {
+		r.CrossWorker = disp
+	})
 
+	// --all-workers fans out across online, ephemeral (errors without aborting), and offline Workers.
 	o := runControl(t, "setup", "agents", "--all-workers", "--yes")
-	require.Equal(t, cli.ExitOK, o.Code, o.Stdout+o.Stderr)
+	require.Equal(t, cli.ExitFailure, o.Code, "ephemeral worker error must make fan-out exit nonzero: %s", o.Stdout+o.Stderr)
 	assert.FileExists(t, filepath.Join(remote.home, ".agents", "skills", "leapmux", "SKILL.md"))
+	assert.NoFileExists(t, filepath.Join(ephemeralFixture.home, ".agents", "skills", "leapmux", "SKILL.md"))
 
 	var env struct {
 		Data struct {
@@ -292,17 +338,26 @@ func TestSetupCLI_AllWorkersFanOutReportsOfflineWithoutAborting(t *testing.T) {
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(o.Stdout), &env), o.Stdout)
-	require.Len(t, env.Data.Destinations, 2, "must include only owned workers")
+	require.Len(t, env.Data.Destinations, 3, "must include only owned workers")
 	assert.Equal(t, onlineID, env.Data.Destinations[0].WorkerID)
 	assert.False(t, env.Data.Destinations[0].Offline)
 	assert.Empty(t, env.Data.Destinations[0].Error)
-	assert.Equal(t, offlineID, env.Data.Destinations[1].WorkerID)
-	assert.True(t, env.Data.Destinations[1].Offline)
+	assert.Equal(t, ephemeralID, env.Data.Destinations[1].WorkerID)
+	assert.False(t, env.Data.Destinations[1].Offline)
+	assert.Contains(t, env.Data.Destinations[1].Error, "ephemeral")
+	assert.Equal(t, offlineID, env.Data.Destinations[2].WorkerID)
+	assert.True(t, env.Data.Destinations[2].Offline)
 
-	// Status --all-workers also shows both owned workers.
+	// Explicit --worker RPC failure (ephemeral worker) exits with cli.ExitFailure.
+	failOut := runControl(t, "setup", "agents", "--worker", ephemeralID, "--yes")
+	assert.Equal(t, cli.ExitFailure, failOut.Code, failOut.Stdout+failOut.Stderr)
+	assert.Contains(t, failOut.Stdout+failOut.Stderr, "ephemeral")
+
+	// Status --all-workers shows all three owned workers.
 	stOut := runControlText(t, "setup", "status", "--all-workers")
 	require.Equal(t, cli.ExitOK, stOut.Code, stOut.Stdout+stOut.Stderr)
 	assert.Contains(t, stOut.Stdout, onlineID)
+	assert.Contains(t, stOut.Stdout, ephemeralID)
 	assert.Contains(t, stOut.Stdout, offlineID)
 	assert.Contains(t, stOut.Stdout, "offline")
 }

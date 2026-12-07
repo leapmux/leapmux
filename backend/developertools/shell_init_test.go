@@ -194,6 +194,11 @@ func TestElvishAndNushellInit_QuotingAndTurnOffStub(t *testing.T) {
 	assert.FileExists(t, nuInit)
 	assert.FileExists(t, elvLib)
 
+	elvInitRaw, err := os.ReadFile(elvLib)
+	require.NoError(t, err)
+	assert.Contains(t, string(elvInitRaw), "O''Brien", "Elvish single quotes escape apostrophes by doubling them")
+	assert.NotContains(t, string(elvInitRaw), `'\''`, "Elvish must not receive POSIX single-quote escapes")
+
 	nuConfig := resolveStaticShellProfile(account, h.cfg.Getenv, "/opt/homebrew/bin/nu", runtime.GOOS)[0].profilePath
 	elvRC := resolveStaticShellProfile(account, h.cfg.Getenv, "/opt/homebrew/bin/elvish", runtime.GOOS)[0].profilePath
 	nuRaw, err := os.ReadFile(nuConfig)
@@ -233,6 +238,97 @@ func TestElvishAndNushellInit_QuotingAndTurnOffStub(t *testing.T) {
 	assert.NoFileExists(t, nuInit)
 	assert.NoFileExists(t, elvLib)
 	assert.NoDirExists(t, managedShellDir(account, h.cfg.Getenv))
+}
+
+func TestNuInitStub_PreservesWhenUserEditedEscapedWindowsPath(t *testing.T) {
+	// Simulate an initPath containing backslashes (as on Windows) that quoteNuPath
+	// escapes to doubled backslashes in config.nu. When the user edits that line
+	// so it no longer matches the exact includeLine verbatim, turning Terminal off
+	// must still detect the reference and keep an empty stub rather than deleting init.nu.
+	home := t.TempDir()
+	xdgData := filepath.Join(home, `data\with\backslash`)
+	account := Account{
+		ID:             "u-nu-backslash",
+		Name:           "alice",
+		Home:           home,
+		InstallationID: "inst-nu-backslash",
+		LocalData:      filepath.Join(home, "localdata"),
+		RoamingData:    filepath.Join(home, "roaming"),
+		Documents:      filepath.Join(home, "Documents"),
+	}
+	cli := filepath.Join(home, "leapmux-gen")
+	testutil.WriteCompletionGenerator(t, cli, version.Format(), "# generated\n")
+	getenv := func(key string) string {
+		if key == "XDG_DATA_HOME" {
+			return xdgData
+		}
+		return ""
+	}
+	h := New(Config{
+		Account:       func(_ context.Context) (Account, error) { return account, nil },
+		CommandSource: cli,
+		Generator:     cli,
+		Shells: func() shelldiscovery.Inventory {
+			return shelldiscovery.Inventory{Paths: []string{"/opt/homebrew/bin/nu"}}
+		},
+		Getenv: getenv,
+	})
+
+	on := true
+	_, err := h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Terminal: &on})
+	require.NoError(t, err)
+
+	nuInit := initScriptPath(account, getenv, pb.SetupShell_SETUP_SHELL_NUSHELL)
+	nuConfig := resolveStaticShellProfile(account, getenv, "/opt/homebrew/bin/nu", runtime.GOOS)[0].profilePath
+	require.FileExists(t, nuInit)
+	// Edit the managed line so exact removal leaves it untouched while still referencing quoteNuPath(nuInit).
+	edited := "source " + quoteNuPath(nuInit) + " # user comment\n"
+	require.NoError(t, os.WriteFile(nuConfig, []byte(edited), 0o644))
+
+	off := false
+	_, err = h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Terminal: &off})
+	require.NoError(t, err)
+
+	nuStub, err := os.ReadFile(nuInit)
+	require.NoError(t, err)
+	assert.Empty(t, nuStub, "init.nu must remain as an empty stub when config.nu still references quoteNuPath(initPath)")
+}
+
+func TestShellInit_ReplacesSymlinkedInitAndIsIdempotent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix symlink test")
+	}
+	h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+
+	// First run installs init.zsh and reports it in planned changes.
+	on := true
+	first, err := h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+	initBytes, err := os.ReadFile(initPath)
+	require.NoError(t, err)
+	assert.NotEmpty(t, first.GetChanges())
+
+	// Second run on an already-configured shell emits zero changes.
+	second, err := h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	assert.Empty(t, second.GetChanges(), "idempotent re-run must emit zero planned changes")
+
+	// Replace init.zsh with a symlink pointing to an external file with identical bytes.
+	decoy := filepath.Join(t.TempDir(), "matching-init.zsh")
+	require.NoError(t, os.WriteFile(decoy, initBytes, 0o644))
+	require.NoError(t, os.Remove(initPath))
+	require.NoError(t, os.Symlink(decoy, initPath))
+
+	// Set(terminal=true) must NOT follow the symlink and treat it as current;
+	// it must replace the symlink with a regular file so Configured is true.
+	repaired, err := h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	info, err := os.Lstat(initPath)
+	require.NoError(t, err)
+	assert.True(t, info.Mode().IsRegular(), "symlinked init.zsh must be replaced with a regular file")
+	require.NotEmpty(t, repaired.GetStatus().GetTerminal().GetShells())
+	assert.True(t, repaired.GetStatus().GetTerminal().GetShells()[0].GetConfigured())
 }
 
 func TestShellInit_SymlinkRefusalAndOptOut(t *testing.T) {

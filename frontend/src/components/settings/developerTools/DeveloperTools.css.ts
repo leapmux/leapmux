@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { compactTextSize } from '~/styles/tokens'
 
 export const panel = style({
   display: 'flex',
@@ -56,6 +57,15 @@ export const tableHeadCell = style({
   color: 'var(--muted-foreground)',
   borderBlockEnd: '1px solid var(--border)',
   background: 'var(--muted)',
+  verticalAlign: 'top',
+})
+
+export const tableHeadSub = style({
+  display: 'block',
+  fontWeight: 400,
+  fontSize: compactTextSize,
+  color: 'var(--muted-foreground)',
+  marginTop: '2px',
 })
 
 export const tableRow = style({
@@ -159,8 +169,8 @@ export const noteBadge = style({
   gap: '4px',
   padding: '1px 6px',
   borderRadius: 'var(--radius-small)',
-  background: 'var(--warning-subtle)',
-  color: 'var(--warning)',
+  background: 'color-mix(in srgb, var(--warning) 14%, transparent)',
+  color: 'var(--warning-text)',
   fontSize: 'var(--text-8)',
   fontWeight: 500,
   whiteSpace: 'nowrap',
@@ -191,6 +201,13 @@ export const detailHeader = style({
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',
+})
+
+export const detailHeaderMain = style({
+  display: 'flex',
+  alignItems: 'baseline',
+  gap: 'var(--space-2)',
+  minWidth: 0,
 })
 
 export const detailTitle = style({

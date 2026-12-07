@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -49,6 +50,25 @@ func (p *HubProxy) authClient(jar http.CookieJar) leapmuxv1connect.AuthServiceCl
 	client.Jar = jar
 	client.CheckRedirect = pinRedirectsToOrigin(p.baseURL)
 	return leapmuxv1connect.NewAuthServiceClient(connect.NewClient(connecthttp.NewTransport(&client, p.baseURL)))
+}
+
+// startDeveloperToolsRefresh refreshes LeapMux-managed shell scripts and
+// unmodified skills in the background when developer tools are enabled,
+// tracked by beginOperation so App.Shutdown cancels and drains it cleanly.
+func (a *App) startDeveloperToolsRefresh() {
+	if a.setup == nil {
+		return
+	}
+	done, err := a.beginOperation()
+	if err != nil {
+		return
+	}
+	go func() {
+		defer done()
+		if err := a.setup.RefreshOnStartup(a.ctx); err != nil {
+			slog.Warn("startup developer tools refresh failed", "error", err)
+		}
+	}()
 }
 
 func (a *App) activeLocalWorkerID(c *desktopConnection) string {

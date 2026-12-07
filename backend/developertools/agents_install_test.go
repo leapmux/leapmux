@@ -239,4 +239,25 @@ func TestRefreshOnStartup_UpdatesManagedOnly(t *testing.T) {
 	gotEdited, err := os.ReadFile(editedSkill)
 	require.NoError(t, err)
 	assert.Equal(t, "# user edit\n", string(gotEdited))
+
+	// When Terminal and Agents are disabled in state.json, RefreshOnStartup must
+	// leave stale managed init scripts and outdated skills untouched.
+	state, err := readAccountState(a)
+	require.NoError(t, err)
+	state.TerminalEnabled = false
+	state.AgentsEnabled = false
+	require.NoError(t, saveAccountState(a, state))
+
+	require.NoError(t, os.WriteFile(initPath, []byte("# disabled stale init\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(outdatedDir, "SKILL.md"), []byte(oldContent), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(outdatedDir, skills.MarkerFileName), markerRaw, 0o644))
+
+	require.NoError(t, h.RefreshOnStartup(t.Context()))
+
+	initDisabled, err := os.ReadFile(initPath)
+	require.NoError(t, err)
+	assert.Equal(t, "# disabled stale init\n", string(initDisabled), "disabled terminal must not refresh init.zsh")
+	skillDisabled, err := os.ReadFile(filepath.Join(outdatedDir, "SKILL.md"))
+	require.NoError(t, err)
+	assert.Equal(t, oldContent, string(skillDisabled), "disabled agents must not refresh outdated skills")
 }

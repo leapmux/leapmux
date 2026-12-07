@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/developertools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/solo/solotest"
 	"github.com/leapmux/leapmux/util/procutil"
@@ -32,7 +33,7 @@ func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string)
 
 	inventory := nativeStatus(t, cli)
 	require.Positive(t, inventory.GetAgents().GetTotalSkills(), "the package must bundle Agent Skills")
-	require.Contains(t, inventory.GetAgents().GetSkillTargets(), "agents", "the inventory must include the agents directory")
+	require.Contains(t, inventory.GetAgents().GetSkillTargets(), skillRoot, "the inventory must include the agents directory")
 
 	skill := filepath.Join(skillRoot, "leapmux-review", "SKILL.md")
 	require.NoFileExists(t, skill)
@@ -189,16 +190,38 @@ func TestPackagedSetupKeepsAnUnrecognizedReplacementDirectory(t *testing.T) {
 }
 
 func TestPackagedSetupInstallsBundledSkills(t *testing.T) {
-	status := &pb.DeveloperToolsStatus{
-		Agents: &pb.SetupCapabilityStatus{
-			Capability:      pb.SetupCapability_SETUP_CAPABILITY_AGENTS,
-			State:           pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON,
-			InstalledSkills: 7,
-			TotalSkills:     7,
-			SkillTargets:    []string{"agents", "claude"},
-		},
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	account := developertools.Account{
+		ID:             "packaged-fixture",
+		Name:           "packaged-fixture",
+		Home:           home,
+		InstallationID: "packaged-fixture",
+		LocalData:      filepath.Join(home, "localdata"),
+		RoamingData:    filepath.Join(home, "roaming"),
+		Documents:      filepath.Join(home, "Documents"),
 	}
-	require.Equal(t, int32(7), status.GetAgents().GetTotalSkills())
-	require.Equal(t, status.GetAgents().GetTotalSkills(), status.GetAgents().GetInstalledSkills())
-	require.Contains(t, status.GetAgents().GetSkillTargets(), "agents")
+	host := developertools.New(developertools.Config{
+		Account: func(context.Context) (developertools.Account, error) { return account, nil },
+		Getenv:  func(string) string { return "" },
+	})
+
+	on := true
+	resp, err := host.Set(t.Context(), &pb.SetDeveloperToolsRequest{Agents: &on})
+	require.NoError(t, err)
+	agents := resp.GetStatus().GetAgents()
+	require.NotNil(t, agents)
+	require.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, agents.GetState())
+	require.Positive(t, agents.GetTotalSkills())
+	require.Equal(t, agents.GetTotalSkills(), agents.GetInstalledSkills())
+
+	skillRoot := filepath.Join(home, ".agents", "skills")
+	require.Contains(t, agents.GetSkillTargets(), skillRoot)
+	entries, err := os.ReadDir(skillRoot)
+	require.NoError(t, err)
+	require.Len(t, entries, int(agents.GetTotalSkills()))
+	for _, entry := range entries {
+		require.True(t, entry.IsDir(), "expected directory for skill %s", entry.Name())
+		require.FileExists(t, filepath.Join(skillRoot, entry.Name(), "SKILL.md"))
+	}
 }

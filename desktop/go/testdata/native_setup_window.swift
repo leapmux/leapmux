@@ -290,7 +290,7 @@ if !AXIsProcessTrusted() {
             guard role == kAXCheckBoxRole || role == kAXButtonRole else { return false }
             return [kAXTitleAttribute, kAXDescriptionAttribute].contains {
                 guard let value = attribute(item, $0) as? String else { return false }
-                return value.hasSuffix("Coding agents")
+                return value.hasPrefix("This computer") && value.hasSuffix("Coding agents")
             }
         }
     }

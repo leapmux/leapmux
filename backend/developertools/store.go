@@ -18,10 +18,28 @@ import (
 )
 
 func ensurePrivateDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+	clean := filepath.Clean(dir)
+	var missing []string
+	cur := clean
+	for {
+		if _, err := os.Lstat(cur); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		missing = append(missing, cur)
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
 	}
-	return useronly.VerifyDirectory(dir)
+	for i := len(missing) - 1; i >= 0; i-- {
+		if err := useronly.Mkdir(missing[i]); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	return useronly.VerifyDirectory(clean)
 }
 
 func withAccountLock(ctx context.Context, a Account, fn func() error) error {

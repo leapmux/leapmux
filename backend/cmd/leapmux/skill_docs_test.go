@@ -123,7 +123,13 @@ func resolveCommand(root *cobra.Command, source string, parts []string) (*cobra.
 		if len(rest) > len(specs) && !specs[len(specs)-1].Variadic {
 			return nil, fmt.Errorf("%s passes unexpected positional arguments to %q", source, cmd.CommandPath())
 		}
-		if cmd.Parent() == root && cmd.Name() == "completion" && !slices.Contains(shells, rest[0]) {
+	}
+	if cmd.Parent() == root && cmd.Name() == "completion" && len(rest) > 0 {
+		specs := cli.ParseArgSpecs(cmd.Use)
+		if len(rest) > len(specs) && (len(specs) == 0 || !specs[len(specs)-1].Variadic) {
+			return nil, fmt.Errorf("%s passes unexpected positional arguments to %q", source, cmd.CommandPath())
+		}
+		if !slices.Contains(shells, rest[0]) {
 			return nil, fmt.Errorf("%s refers to unknown completion shell %q", source, rest[0])
 		}
 	}

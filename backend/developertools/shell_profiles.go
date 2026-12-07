@@ -44,6 +44,10 @@ func quotePowerShell(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", "''") + "'"
 }
 
+func quoteElvish(path string) string {
+	return "'" + strings.ReplaceAll(path, "'", "''") + "'"
+}
+
 func quoteNuPath(path string) string {
 	return `"` + strings.NewReplacer(
 		`\`, `\\`,

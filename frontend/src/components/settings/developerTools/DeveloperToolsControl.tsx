@@ -6,7 +6,7 @@ import Laptop from 'lucide-solid/icons/laptop'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import Server from 'lucide-solid/icons/server'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
 import { developerToolsClient, inspectMachines } from '~/api/developerTools'
 import { Alert } from '~/components/common/Alert'
 import { Icon } from '~/components/common/Icon'
@@ -51,14 +51,16 @@ function DeveloperToolsSession() {
   const [listingError, setListingError] = createSignal<string | undefined>(undefined)
   const [selectedRoute, setSelectedRoute] = createSignal<string | null>(null)
   const [savingCells, setSavingCells] = createSignal<Record<string, boolean>>({})
-  const [resolvingNote, setResolvingNote] = createSignal<{ route: string, noteId: string } | null>(null)
+  const [resolvingNotes, setResolvingNotes] = createSignal<Record<string, boolean>>({})
   const [actionError, setActionError] = createSignal<string | undefined>(undefined)
 
+  let mounted = true
   let refreshController: AbortController | null = null
   const mutationControllers = new Set<AbortController>()
   // Monotonic per-machine sequence counters so stale inspect/mutation replies
   // never overwrite a newer mutation on the same machine.
   const seqByRoute = new Map<string, number>()
+  const routeQueues = new Map<string, Promise<void>>()
 
   function nextSeq(route: string): number {
     const next = (seqByRoute.get(route) ?? 0) + 1
@@ -71,6 +73,7 @@ function DeveloperToolsSession() {
   }
 
   onCleanup(() => {
+    mounted = false
     refreshController?.abort()
     for (const c of mutationControllers)
       c.abort()
@@ -82,7 +85,7 @@ function DeveloperToolsSession() {
       const prevByRoute = new Map(prev.map(m => [m.route, m]))
       return incoming.map((m) => {
         const captured = capturedSeqs.get(m.route) ?? 0
-        if (currentSeq(m.route) > captured) {
+        if (currentSeq(m.route) > captured || routeQueues.has(m.route)) {
           const existing = prevByRoute.get(m.route)
           if (existing)
             return existing
@@ -99,8 +102,11 @@ function DeveloperToolsSession() {
     setLoading(true)
     setListingError(undefined)
     const capturedSeqs = new Map<string, number>()
-    for (const m of machines())
-      capturedSeqs.set(m.route, currentSeq(m.route))
+    for (const m of machines()) {
+      capturedSeqs.set(m.route, currentSeq(m.route) - (routeQueues.has(m.route)
+        ? 1
+        : 0))
+    }
 
     try {
       const result = await inspectMachines(controller.signal, (partial) => {
@@ -157,85 +163,128 @@ function DeveloperToolsSession() {
     return Boolean(savingCells()[cellKey(route, cap)])
   }
 
-  async function toggleCapability(machine: SetupMachine, cap: CapabilityKey) {
+  function enqueueRouteMutation(route: string, task: () => Promise<void>): Promise<void> {
+    const previous = routeQueues.get(route) ?? Promise.resolve()
+    const run = previous.then(async () => {
+      if (!mounted)
+        return
+      await task()
+    })
+    const settled = run.then(() => undefined, () => undefined)
+    routeQueues.set(route, settled)
+    void settled.then(() => {
+      if (routeQueues.get(route) === settled)
+        routeQueues.delete(route)
+    })
+    return run
+  }
+
+  async function toggleCapability(machine: SetupMachine, cap: CapabilityKey, desiredValue?: boolean) {
     const key = cellKey(machine.route, cap)
     if (savingCells()[key])
       return
-    const nextValue = !isCapabilityOn(machine, cap)
-    const seq = nextSeq(machine.route)
-    const controller = new AbortController()
-    mutationControllers.add(controller)
     setActionError(undefined)
     setSavingCells(prev => ({ ...prev, [key]: true }))
 
     try {
-      const req = cap === 'terminal'
-        ? { terminal: nextValue }
-        : { agents: nextValue }
-      const resp = await developerToolsClient(machine.workerId).set(req, { signal: controller.signal })
-      if (controller.signal.aborted || currentSeq(machine.route) !== seq)
-        return
-      if (resp.status) {
-        setMachines(prev => prev.map(m =>
-          m.route === machine.route
-            ? {
-                ...m,
-                status: resp.status,
-                os: resp.status?.os || m.os,
-                error: undefined,
-                loading: false,
-              }
-            : m,
-        ))
-      }
+      await enqueueRouteMutation(machine.route, async () => {
+        const current = untrack(machines).find(m => m.route === machine.route) ?? machine
+        if (desiredValue !== undefined && isCapabilityOn(current, cap) === desiredValue) {
+          setSavingCells(prev => ({ ...prev, [key]: false }))
+          return
+        }
+        const nextValue = desiredValue ?? !isCapabilityOn(current, cap)
+        const seq = nextSeq(current.route)
+        const controller = new AbortController()
+        mutationControllers.add(controller)
+        try {
+          const req = cap === 'terminal'
+            ? { terminal: nextValue }
+            : { agents: nextValue }
+          const resp = await developerToolsClient(current.workerId).set(req, { signal: controller.signal })
+          if (controller.signal.aborted || currentSeq(current.route) !== seq)
+            return
+          if (resp.status) {
+            nextSeq(current.route)
+            setMachines(prev => prev.map(m =>
+              m.route === current.route
+                ? {
+                    ...m,
+                    status: resp.status,
+                    os: resp.status?.os || m.os,
+                    error: undefined,
+                    loading: false,
+                  }
+                : m,
+            ))
+          }
+        }
+        catch (err) {
+          if (!controller.signal.aborted && !isAbortError(err) && currentSeq(current.route) === seq)
+            setActionError(`${current.label}: ${formatErrorMessage(err)}`)
+        }
+        finally {
+          mutationControllers.delete(controller)
+          setSavingCells(prev => ({ ...prev, [key]: false }))
+        }
+      })
     }
-    catch (err) {
-      if (!controller.signal.aborted && !isAbortError(err) && currentSeq(machine.route) === seq)
-        setActionError(`${machine.label}: ${formatErrorMessage(err)}`)
-    }
-    finally {
-      mutationControllers.delete(controller)
+    catch {
       setSavingCells(prev => ({ ...prev, [key]: false }))
     }
   }
 
   async function turnOnForAll(cap: CapabilityKey) {
     const targets = machines().filter(m => isToggleable(m, cap) && !isCapabilityOn(m, cap))
-    await Promise.all(targets.map(m => toggleCapability(m, cap)))
+    await Promise.all(targets.map(m => toggleCapability(m, cap, true)))
+  }
+
+  function noteKey(route: string, noteId: string): string {
+    return `${route}:${noteId}`
   }
 
   async function resolveNote(machine: SetupMachine, noteId: string) {
-    const seq = nextSeq(machine.route)
-    const controller = new AbortController()
-    mutationControllers.add(controller)
+    const key = noteKey(machine.route, noteId)
+    if (resolvingNotes()[key])
+      return
     setActionError(undefined)
-    setResolvingNote({ route: machine.route, noteId })
+    setResolvingNotes(prev => ({ ...prev, [key]: true }))
     try {
-      const resp = await developerToolsClient(machine.workerId).set(
-        {
-          resolveNoteIds: [noteId],
-        },
-        { signal: controller.signal },
-      )
-      if (controller.signal.aborted || currentSeq(machine.route) !== seq)
-        return
-      if (resp.status) {
-        setMachines(prev => prev.map(m =>
-          m.route === machine.route
-            ? { ...m, status: resp.status, error: undefined }
-            : m,
-        ))
-      }
+      await enqueueRouteMutation(machine.route, async () => {
+        const current = untrack(machines).find(m => m.route === machine.route) ?? machine
+        const seq = nextSeq(current.route)
+        const controller = new AbortController()
+        mutationControllers.add(controller)
+        try {
+          const resp = await developerToolsClient(current.workerId).set(
+            {
+              resolveNoteIds: [noteId],
+            },
+            { signal: controller.signal },
+          )
+          if (controller.signal.aborted || currentSeq(current.route) !== seq)
+            return
+          if (resp.status) {
+            nextSeq(current.route)
+            setMachines(prev => prev.map(m =>
+              m.route === current.route
+                ? { ...m, status: resp.status, error: undefined }
+                : m,
+            ))
+          }
+        }
+        catch (err) {
+          if (!controller.signal.aborted && !isAbortError(err) && currentSeq(current.route) === seq)
+            setActionError(`${current.label}: ${formatErrorMessage(err)}`)
+        }
+        finally {
+          mutationControllers.delete(controller)
+          setResolvingNotes(prev => ({ ...prev, [key]: false }))
+        }
+      })
     }
-    catch (err) {
-      if (!controller.signal.aborted && !isAbortError(err) && currentSeq(machine.route) === seq)
-        setActionError(`${machine.label}: ${formatErrorMessage(err)}`)
-    }
-    finally {
-      mutationControllers.delete(controller)
-      setResolvingNote(prev => (prev?.route === machine.route && prev.noteId === noteId
-        ? null
-        : prev))
+    catch {
+      setResolvingNotes(prev => ({ ...prev, [key]: false }))
     }
   }
 
@@ -269,13 +318,6 @@ function DeveloperToolsSession() {
       equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]),
     },
   )
-
-  const selectedMachine = createMemo(() => {
-    const route = selectedRoute()
-    if (!route)
-      return null
-    return machines().find(m => m.route === route) ?? null
-  })
 
   function renderCapabilityCell(getMachine: () => SetupMachine, cap: CapabilityKey) {
     const capLabel = cap === 'terminal'
@@ -378,8 +420,14 @@ function DeveloperToolsSession() {
             <thead>
               <tr>
                 <th scope="col" class={styles.tableHeadCell}>Machine</th>
-                <th scope="col" class={styles.tableHeadCell}>Terminal</th>
-                <th scope="col" class={styles.tableHeadCell}>Coding agents</th>
+                <th scope="col" class={styles.tableHeadCell}>
+                  Terminal
+                  <span class={styles.tableHeadSub}>leapmux, lmx, and tab completion</span>
+                </th>
+                <th scope="col" class={styles.tableHeadCell}>
+                  Coding agents
+                  <span class={styles.tableHeadSub}>Bundled skills for Claude, Codex, Cursor…</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -485,17 +533,23 @@ function DeveloperToolsSession() {
         </div>
       </Show>
 
-      <Show when={selectedMachine()}>
-        {machine => (
-          <MachineDetailPanel
-            machine={machine()}
-            resolvingNoteId={resolvingNote()?.route === machine().route
-              ? (resolvingNote()?.noteId ?? null)
-              : null}
-            onResolveNote={noteId => void resolveNote(machine(), noteId)}
-            onLoadDiff={note => loadDiff(machine(), note)}
-          />
-        )}
+      <Show keyed when={selectedRoute()}>
+        {(route) => {
+          const panelMachine = createMemo(() => machines().find(m => m.route === route))
+          return (
+            <Show when={panelMachine()}>
+              {machine => (
+                <MachineDetailPanel
+                  machine={machine()}
+                  isNoteResolving={noteId => Boolean(resolvingNotes()[noteKey(route, noteId)])}
+                  onResolveNote={noteId => void resolveNote(machine(), noteId)}
+                  onLoadDiff={note => loadDiff(machine(), note)}
+                  onClose={() => setSelectedRoute(null)}
+                />
+              )}
+            </Show>
+          )
+        }}
       </Show>
     </div>
   )

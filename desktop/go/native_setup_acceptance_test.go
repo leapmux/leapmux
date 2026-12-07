@@ -550,6 +550,9 @@ func checkNativeProfiles(t *testing.T, cli, userDirectory string, initial *pb.De
 		family = "powershell"
 		shellKind = pb.SetupShell_SETUP_SHELL_POWERSHELL
 	}
+	// Reset any shell records from earlier subtests so newly staged profiles are
+	// not treated as user opt-outs.
+	nativeReport(t, cli, false, "setup", "terminal", "--off", "--yes")
 	profiles, originals := stageNativeProfiles(t, initial, shellKind)
 	nativeReport(t, cli, false, "setup", "terminal", "--dry-run")
 	checkProfileOriginals(t, originals)
@@ -625,6 +628,9 @@ func checkStaticNativeNuProfile(t *testing.T, cli string, inv *pb.DeveloperTools
 	nu := inv.GetTerminal().GetShells()[i]
 	profile := nu.GetProfilePath()
 	require.True(t, filepath.IsAbs(profile), profile)
+	// Reset any shell records from earlier subtests so the freshly staged config.nu
+	// is not treated as a user opt-out.
+	nativeReport(t, cli, false, "setup", "terminal", "--off", "--yes")
 	stageNativeEntry(t, profile)
 	original := []byte("# Preserve this Nushell profile\n")
 	require.NoError(t, os.WriteFile(profile, original, 0o600))

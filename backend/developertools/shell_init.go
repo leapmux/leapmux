@@ -1,6 +1,7 @@
 package developertools
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -105,8 +106,9 @@ func renderShellInit(shell pb.SetupShell, binDir, completionsDir string, script 
 			}
 		}
 	case pb.SetupShell_SETUP_SHELL_ELVISH:
-		b.WriteString("if (not (has-value $paths " + quoteSh(binDir) + ")) {\n")
-		b.WriteString("  set paths = [" + quoteSh(binDir) + " $@paths]\n")
+		qBin := quoteElvish(binDir)
+		b.WriteString("if (not (has-value $paths " + qBin + ")) {\n")
+		b.WriteString("  set paths = [" + qBin + " $@paths]\n")
 		b.WriteString("}\n")
 		if len(script) > 0 {
 			b.Write(script)
@@ -363,6 +365,9 @@ func (h *Host) syncShellCompletions(
 		initPath := initScriptPath(a, h.cfg.Getenv, target.shell)
 		if !writtenInit[target.shell] {
 			writtenInit[target.shell] = true
+			initContent := renderShellInit(target.shell, binDir, completionsDir, script)
+			existingInit, initExists, readInitErr := readProfileNoFollow(initPath)
+			initNeedsWrite := readInitErr != nil || !initExists || !bytes.Equal(existingInit, initContent)
 			if !dryRun {
 				if err := os.MkdirAll(filepath.Dir(initPath), 0o755); err != nil {
 					return changes, warnings, fmt.Errorf("create shell init directory: %w", err)
@@ -378,10 +383,18 @@ func (h *Host) syncShellCompletions(
 						}
 					}
 				}
-				initContent := renderShellInit(target.shell, binDir, completionsDir, script)
-				if err := atomicfile.WriteFile(initPath, initContent, 0o644); err != nil {
-					return changes, warnings, fmt.Errorf("write %s: %w", initPath, err)
+				if initNeedsWrite {
+					if err := atomicfile.WriteFile(initPath, initContent, 0o644); err != nil {
+						return changes, warnings, fmt.Errorf("write %s: %w", initPath, err)
+					}
 				}
+			}
+			if initNeedsWrite {
+				changes = append(changes, &pb.SetupPlannedChange{
+					Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
+					Summary:    fmt.Sprintf("Write %s shell init script", shellNames[target.shell]),
+					Paths:      []string{initPath},
+				})
 			}
 		}
 
@@ -537,7 +550,8 @@ func (h *Host) removeShellCompletions(a Account, state *AccountState, inv shelld
 			// If the user edited the line so it still references initPath or leapmux,
 			// keep an empty stub for Nushell/Elvish so shell startup never errors.
 			if text, _, err := decodeProfile(raw); err == nil {
-				if entry.shell == pb.SetupShell_SETUP_SHELL_NUSHELL && strings.Contains(text, initPath) {
+				if entry.shell == pb.SetupShell_SETUP_SHELL_NUSHELL &&
+					(strings.Contains(text, initPath) || strings.Contains(text, quoteNuPath(initPath))) {
 					nuLineKept = true
 				}
 				if entry.shell == pb.SetupShell_SETUP_SHELL_ELVISH && strings.Contains(text, "use leapmux") {

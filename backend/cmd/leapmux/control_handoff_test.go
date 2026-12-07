@@ -416,6 +416,7 @@ func TestLocalOnlyCommandsExistInRootTree(t *testing.T) {
 		"down":        true,
 		"recover":     true,
 		"context":     true,
+		"completion":  true,
 		"guide":       true,
 		"version":     true,
 		"commands":    true,

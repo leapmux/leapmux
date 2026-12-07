@@ -57,21 +57,21 @@ Invoke-NativeSetupCli $pwsh 'completion preview' (FixtureArguments '{"error":"re
 	assert.Contains(t, stderr.String(), `{"error":"review changed"}`)
 }
 
-func TestNativeFirstUseSkillCheckReportsThePackagedCLIReason(t *testing.T) {
+func TestNativeFirstUseSkillCheckReportsMissingDefaultTarget(t *testing.T) {
 	const script = `
 $homeDir = $env:LEAPMUX_NATIVE_FIXTURE_HOME
 $root = Join-Path (Join-Path $homeDir '.agents') 'skills'
-$target = @{ key = @{ skill_target = 'agents' }; resolved_paths = @($root); applicable = $true }
+$script:targets = @($root)
 function Invoke-NativeSetupCli($program, $step, $arguments) {
-    if ($program -cne 'fixture-cli' -or ($arguments -join ' ') -cne 'setup status --this-computer --json') {
+    if ($program -cne 'fixture-cli' -or ($arguments -join ' ') -cne 'setup status --json') {
         throw 'The fixture did not request a read-only local inspection.'
     }
-    @{ data = @{ destinations = @(@{ status = @{ home = $homeDir; options = @($target) } }) } } | ConvertTo-Json -Depth 8
+    @{ data = @{ destinations = @(@{ status = @{ status = @{ home = $homeDir; agents = @{ skill_targets = $script:targets } } } }) } } | ConvertTo-Json -Depth 10
 }
 
-$null = Test-FirstUseSkillTarget 'fixture-cli' $homeDir
-$target.Remove('applicable')
-$target.reason = "Setup cannot use $homeDir for skills because its owner differs."
+$got = Test-FirstUseSkillTarget 'fixture-cli' $homeDir
+if ($got -cne $root) { throw "Expected $root, got $got." }
+$script:targets = @()
 Test-FirstUseSkillTarget 'fixture-cli' $homeDir
 `
 	cmd := nativeSetupFixtureCommand(t, "native_setup_standard_account.ps1", "Test-FirstUseSkillTarget", script)
@@ -80,8 +80,7 @@ Test-FirstUseSkillTarget 'fixture-cli' $homeDir
 	out, err := cmd.CombinedOutput()
 	require.Error(t, err)
 	message := string(out)
-	assert.Contains(t, message, "Setup refused the absent skill directory")
-	assert.Contains(t, message, "owner differs")
+	assert.Contains(t, message, "Setup did not report the default agents target")
 }
 
 func TestNativeFirstUseSkillChecksTheInitialProfileOwner(t *testing.T) {
@@ -136,23 +135,22 @@ function Get-Acl($LiteralPath) {
 }
 
 function Invoke-NativeSetupCli($Program, $Step, $Arguments) {
-    if ($Program -cne 'fixture-cli' -or ($Arguments[0..5] -join ' ') -cne 'setup --skills --target agents --this-computer --json') {
-        throw 'Unexpected first-use invocation.'
-    }
     switch ($Step) {
         'first-use skill preview' {
-            if ($Arguments[-1] -cne '--dry-run' -or $script:installed) { throw 'The preview changed the fixture.' }
-            return @{ data = @{ destinations = @(@{ review = @{ changes = @(@{ actionable = $true; action = 'SETUP_ACTION_INSTALL_SKILL' }) } }) } } | ConvertTo-Json -Depth 8
+            if ($Program -cne 'fixture-cli' -or ($Arguments -join ' ') -cne 'setup agents --dry-run --json' -or $script:installed) {
+                throw 'The preview changed the fixture or used unexpected arguments.'
+            }
+            return @{ data = @{ destinations = @(@{ result = @{ changes = @(@{ summary = 'Install skill leapmux' }) } }) } } | ConvertTo-Json -Depth 10
         }
         'first-use skill install' {
-            if ($Arguments[-1] -cne '--yes' -or $script:installed) { throw 'The fixture install ran twice or lacked confirmation.' }
+            if ($Program -cne 'fixture-cli' -or ($Arguments -join ' ') -cne 'setup agents --yes --json' -or $script:installed) {
+                throw 'The fixture install ran twice or used unexpected arguments.'
+            }
             $script:installed = $true
             [IO.Directory]::CreateDirectory($skill) | Out-Null
             [IO.File]::WriteAllText($payload, 'fixture skill')
             [IO.File]::WriteAllText($marker, '{}')
-            return @{ data = @{ destinations = @(@{ receipt = @{ state = 'SETUP_RUN_STATE_COMPLETE'; items = @(@{
-                outcome = 'SETUP_OUTCOME_APPLIED'; paths = @($payload)
-            }) } }) } } | ConvertTo-Json -Depth 8
+            return @{ data = @{ destinations = @(@{ result = @{ status = @{ agents = @{ state = 'SETUP_CAPABILITY_STATE_ON' } } } }) } } | ConvertTo-Json -Depth 10
         }
         default { throw "Unexpected first-use step $Step." }
     }
@@ -204,10 +202,9 @@ if (!$script:installed) { throw 'The fixture did not install the skill.' }
 	}
 }
 
-func TestWindowsSetupWindowChecksThePreviewAndInstalledSkill(t *testing.T) {
+func TestWindowsSetupWindowTogglesCodingAgentsAndVerifiesInstalledSkill(t *testing.T) {
 	const script = `
 $script:phase = 'launcher'
-$script:observedChoices = @()
 $skill = Join-Path $env:LEAPMUX_NATIVE_FIXTURE_HOME 'SKILL.md'
 function Wait-SetupUI($app, $description, $read, $seconds) {
     $result = & $read 'owned-window'
@@ -219,43 +216,38 @@ function Find-SetupControl($root, $name, $type, [switch]$prefix, [switch]$enable
     switch ($script:phase) {
         'launcher' { if ($name -ceq 'Connect') { return $true } }
         'workspace' { if ($name -ceq 'Toggle left sidebar') { return $true } }
-        'review' { if ($name -ceq $skill) { return $true } }
-        'applied' { if ($name -ceq 'Setup results') { return $true } }
     }
 }
-function Find-AppliedSkill($root, $path) {
-    if ($root -ceq 'owned-window' -and $script:phase -ceq 'applied' -and $path -ceq $skill) { return $true }
-}
+function Show-SetupControl($item) { return $true }
 function Invoke-SetupControl($app, $name, $type, [switch]$expand) {
     switch ("$script:phase/$name") {
         'launcher/Connect' { $script:phase = 'workspace' }
         'workspace/Menu' { $script:phase = 'menu' }
         'menu/Developer tools...' { $script:phase = 'status' }
-        'status/Review & Apply…' { $script:phase = 'review' }
-        'review/Apply changes' {
-            $script:phase = 'applied'
-            [IO.File]::WriteAllText($skill, $env:LEAPMUX_NATIVE_FIXTURE_SKILL)
-        }
         default { throw "Unexpected action '$name' during $script:phase." }
     }
 }
-function Set-SetupChoice($app, $label, $selected) {
-    if ($script:phase -cne 'status') { throw 'Changed choices outside the setup form.' }
-    $script:observedChoices += "$label=$selected"
+function Find-CodingAgentsSwitch($root) {
+    if ($root -cne 'owned-window' -or $script:phase -cne 'status') { return $null }
+    return 'coding-agents-switch'
 }
-$choices = @(@{label='Shared agents';selected=$true}, @{label='leapmux-review';selected=$true})
-Invoke-PackagedSkillSetup 'app' $skill $choices
-if ($script:phase -cne 'applied' -or ($script:observedChoices -join ',') -cne 'Shared agents=True,leapmux-review=True') {
-    throw 'The driver did not apply exactly the reviewed choices.'
+function Invoke-SetupSwitch($item) {
+    if ($item -cne 'coding-agents-switch') { throw "Unexpected switch item $item." }
+    $script:phase = 'applied'
+    [IO.File]::WriteAllText($skill, $env:LEAPMUX_NATIVE_FIXTURE_SKILL)
+}
+Invoke-PackagedSkillSetup 'app' $skill
+if ($script:phase -cne 'applied') {
+    throw 'The driver did not toggle the Coding agents switch.'
 }
 `
 	for _, tc := range []struct {
 		name, diskContent, wantError string
 		preexisting                  bool
 	}{
-		{"reviewed skill", "name: leapmux-review\n", "", false},
+		{"installed skill", "name: leapmux-review\n", "", false},
 		{"incorrect installed skill", "name: leapmux\n", "does not identify leapmux-review", false},
-		{"file already present at preview", "name: leapmux-review\n", "Preview already created", true},
+		{"file already present before toggle", "name: leapmux-review\n", "Skill already exists", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()

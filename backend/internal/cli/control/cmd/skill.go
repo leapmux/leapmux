@@ -1035,14 +1035,21 @@ func runLocalSkillMutation(
 			return strings.EqualFold(strings.TrimSpace(t), string(skills.TargetAuto))
 		})
 		if remove && !pruneEnabled {
-			if st, getErr := host.Get(inv.Context, nil); getErr == nil {
-				configured := st.GetStatus().GetAgents().GetSkillTargets()
-				if len(configured) == 0 {
-					configured = []string{string(skills.TargetAgents)}
+			if ws, getErr := host.GetWorkerSkills(inv.Context, nil); getErr == nil {
+				configured := ws.GetConfiguredTargets()
+				covered := slices.Clone(labels)
+				for _, rawTarget := range targets {
+					trimmed := strings.TrimSpace(rawTarget)
+					if strings.HasPrefix(strings.ToLower(trimmed), "dir:") {
+						continue
+					}
+					if norm, normErr := skills.NormalizeTarget(trimmed); normErr == nil && !slices.Contains(covered, string(norm)) {
+						covered = append(covered, string(norm))
+					}
 				}
 				allCovered := true
 				for _, ct := range configured {
-					if !slices.Contains(labels, ct) {
+					if !slices.Contains(covered, ct) {
 						allCovered = false
 						break
 					}

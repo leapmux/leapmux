@@ -255,6 +255,77 @@ func TestDesktopDeveloperTools_GetSetDiffAndSessionBinding(t *testing.T) {
 		ExpectedSessionBinding: newBinding,
 	})
 	require.Empty(t, r.GetError())
+
+	// Distributed mode propagates DesktopLocalWorkerManager's worker ID via SidecarInfo and GetDeveloperTools.
+	distConn := &desktopConnection{ctx: t.Context(), proxy: p}
+	distApp := &App{
+		ctx:        t.Context(),
+		connection: distConn,
+		setup:      host,
+		localWorker: &DesktopLocalWorkerManager{
+			state:    desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED,
+			workerID: "dist-worker-99",
+		},
+	}
+	distInfo := distApp.SidecarInfo()
+	assert.Equal(t, desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_DISTRIBUTED, distInfo.GetShellMode())
+	assert.True(t, distInfo.GetLocalWorkerRunning())
+	assert.Equal(t, "dist-worker-99", distInfo.GetLocalWorkerId())
+	distResp, err := distApp.GetDeveloperTools(t.Context(), newBinding, &pb.GetDeveloperToolsRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, "dist-worker-99", distResp.GetStatus().GetWorkerId())
+}
+
+func TestAppShutdownCancelsAndWaitsForStartupDeveloperToolsRefresh(t *testing.T) {
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+
+	app := NewApp("")
+	app.setup = developertools.New(developertools.Config{
+		Account: func(ctx context.Context) (developertools.Account, error) {
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			<-release
+			return developertools.Account{}, ctx.Err()
+		},
+	})
+
+	app.startDeveloperToolsRefresh()
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("startup developer tools refresh did not start")
+	}
+
+	shutdownDone := make(chan error, 1)
+	go func() {
+		shutdownDone <- app.Shutdown()
+	}()
+
+	select {
+	case <-canceled:
+	case <-time.After(30 * time.Second):
+		t.Fatal("App.Shutdown did not cancel startup developer tools refresh context")
+	}
+
+	// Shutdown must still be waiting on the in-flight refresh goroutine.
+	select {
+	case err := <-shutdownDone:
+		t.Fatalf("App.Shutdown returned before startup refresh finished (err=%v)", err)
+	default:
+	}
+
+	unblock()
+	select {
+	case err := <-shutdownDone:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("App.Shutdown did not return after startup refresh unblocked")
+	}
 }
 
 func TestClaimSetupSuggestion(t *testing.T) {

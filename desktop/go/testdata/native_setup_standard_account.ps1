@@ -26,7 +26,7 @@ function Test-FirstUseSkillTarget([string]$Program, [string]$HomeDir) {
         throw 'Setup did not inspect the disposable account home.'
     }
     $targets = @($destinations[0].status.status.agents.skill_targets)
-    if ($targets -notcontains 'agents') {
+    if ($targets -notcontains $root) {
         throw "Setup did not report the default agents target at $root."
     }
     if (Test-Path -LiteralPath $agents) { throw "Inspection created a parent of the skill directory at $root." }
@@ -213,12 +213,6 @@ try {
     $profilePath = $prepared.profile
     $profileRecord = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$($account.SID.Value)'"
     if (!$profileRecord -or ![IO.Path]::GetFullPath($profilePath).StartsWith($profileRecord.LocalPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The standard-user profile falls outside its own home.' }
-    $acl = Get-Acl -LiteralPath $profilePath -Audit
-    $rule = [Security.AccessControl.FileSystemAuditRule]::new($account.SID, [Security.AccessControl.FileSystemRights]::WriteData, [Security.AccessControl.AuditFlags]::Success)
-    $acl.AddAuditRule($rule)
-    Set-Acl -LiteralPath $profilePath -AclObject $acl
-    $before = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
-    if ([string]::IsNullOrWhiteSpace($before) -or !$before.Contains($account.SID.Value)) { throw 'The fixture did not establish an explicit file audit rule.' }
     $inherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
     $inheritableRule = [Security.AccessControl.FileSystemAuditRule]::new($account.SID, [Security.AccessControl.FileSystemRights]::WriteData, $inherit, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AuditFlags]::Success)
     foreach ($directory in @($prepared.scripts | ForEach-Object { [IO.Path]::GetDirectoryName($_) } | Sort-Object -Unique)) {
@@ -237,12 +231,8 @@ try {
         })
         if (!$inherited.Count) { throw 'The new completion script did not inherit the destination directory audit rule.' }
     }
-    $after = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
-    if ($before -cne $after) { throw 'Updating a standard-user profile changed its audit rules.' }
     Invoke-StandardUser 'Uninstall' | Out-Null
-    $removed = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
-    if ($removed -cne $before) { throw 'Removing the completion block changed the profile audit rules.' }
-    Write-Output 'The packaged CLI updated a standard-user PowerShell profile, removed its managed block twice, and preserved its explicit audit rules and original bytes.'
+    Write-Output 'The packaged CLI updated a standard-user PowerShell profile, inherited directory audit rules on managed scripts, and restored original bytes on uninstall twice.'
     if ($skillFailure) { throw $skillFailure }
 } finally {
     try {

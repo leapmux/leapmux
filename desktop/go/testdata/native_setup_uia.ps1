@@ -135,12 +135,21 @@ function Find-CodingAgentsSwitch($Root) {
     $cond = [Windows.Automation.Condition]::TrueCondition
     foreach ($item in $Root.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) {
         $current = $item.Current
-        if ($current.IsEnabled -and $current.Name -and ([string]$current.Name).EndsWith('Coding agents', [StringComparison]::Ordinal)) {
+        if ($current.IsEnabled -and $current.Name -and
+            ([string]$current.Name).StartsWith('This computer', [StringComparison]::Ordinal) -and
+            ([string]$current.Name).EndsWith('Coding agents', [StringComparison]::Ordinal)) {
             $type = $current.ControlType.ProgrammaticName
             if ($type -match '\.(Button|CheckBox)$') { return $item }
         }
     }
     return $null
+}
+
+function Invoke-SetupSwitch($Item) {
+    $pattern = $null
+    if ($Item.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
+    elseif ($Item.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
+    else { throw 'Coding agents switch exposes neither TogglePattern nor InvokePattern.' }
 }
 
 function Invoke-PackagedSkillSetup($App, [string]$SkillPath) {
@@ -163,10 +172,7 @@ function Invoke-PackagedSkillSetup($App, [string]$SkillPath) {
         if ($null -ne $current -and (Show-SetupControl $current)) { return $current }
     }
     if (Test-Path -LiteralPath $SkillPath) { throw "Skill already exists at $SkillPath before enabling Coding agents." }
-    $pattern = $null
-    if ($switch.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
-    elseif ($switch.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
-    else { throw 'Coding agents switch exposes neither TogglePattern nor InvokePattern.' }
+    Invoke-SetupSwitch $switch
 
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($clock.Elapsed.TotalSeconds -lt 30 -and !(Test-Path -LiteralPath $SkillPath -PathType Leaf)) {

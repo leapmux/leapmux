@@ -10,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -409,4 +410,84 @@ func TestWorkerSkillsKeepsAnEmptySelectionAfterRestart(t *testing.T) {
 	reloaded := getWorkerSkills(t, newDispatcher)
 	assert.Empty(t, reloaded.GetTargets())
 	assert.Empty(t, reloaded.GetConfiguredTargets())
+}
+
+func TestWorkerSkillsAndDeveloperToolsShareStateJSON(t *testing.T) {
+	svc, d, _ := setupTestService(t)
+	configureSkillFixture(t, svc)
+	setupGrant := authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_SETUP).Close()
+
+	dispatchSetup := func(method string, msg proto.Message) *testResponseWriter {
+		t.Helper()
+		return setupDispatch(t, d, "user-1", setupGrant, method, msg)
+	}
+
+	// 1. UpdateWorkerSkills turns on auto-sync and installs selected skills into state.json.
+	autoSync := true
+	updated := updateWorkerSkillsOK(t, d, &leapmuxv1.UpdateWorkerSkillsRequest{
+		AutoSync:            &autoSync,
+		UpdateEnabledSkills: true,
+		EnabledSkills:       []string{"leapmux", "leapmux-review"},
+		Targets:             []string{"agents"},
+		SyncNow:             true,
+	})
+	require.Empty(t, updated.GetFailure())
+
+	// GetDeveloperTools reads the same state.json and reports Agents ON with 2 installed skills.
+	getW := dispatchSetup(leapmuxv1connect.WorkerSystemServiceGetDeveloperToolsProcedure, &leapmuxv1.GetDeveloperToolsRequest{})
+	require.Empty(t, getW.errors)
+	require.Len(t, getW.responses, 1)
+	var devToolsResp leapmuxv1.GetDeveloperToolsResponse
+	require.NoError(t, proto.Unmarshal(getW.responses[0].GetPayload(), &devToolsResp))
+	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, devToolsResp.GetStatus().GetAgents().GetState())
+	assert.Equal(t, int32(2), devToolsResp.GetStatus().GetAgents().GetInstalledSkills())
+
+	// 2. A failed UpdateWorkerSkills blocked by a non-directory file returns an error and leaves state.json untouched.
+	blocker := filepath.Join(svc.HomeDir, ".claude", "skills")
+	require.NoError(t, os.MkdirAll(filepath.Dir(blocker), 0o755))
+	require.NoError(t, os.WriteFile(blocker, []byte("not a dir"), 0o600))
+	failW := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure, &leapmuxv1.UpdateWorkerSkillsRequest{
+		AddTargets: []string{"claude"},
+		SyncNow:    true,
+	}, failW)
+	require.NotEmpty(t, failW.errors)
+	assert.Equal(t, []string{"agents"}, getWorkerSkills(t, d).GetConfiguredTargets())
+	getAfterFail := dispatchSetup(leapmuxv1connect.WorkerSystemServiceGetDeveloperToolsProcedure, &leapmuxv1.GetDeveloperToolsRequest{})
+	require.Empty(t, getAfterFail.errors)
+	var afterFailResp leapmuxv1.GetDeveloperToolsResponse
+	require.NoError(t, proto.Unmarshal(getAfterFail.responses[0].GetPayload(), &afterFailResp))
+	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, afterFailResp.GetStatus().GetAgents().GetState())
+	require.NoError(t, os.Remove(blocker))
+
+	// 3. SetDeveloperTools (SCOPE_WORKER_SETUP) turning Agents off updates state.json for both RPCs.
+	off := false
+	setOffW := dispatchSetup(leapmuxv1connect.WorkerSystemServiceSetDeveloperToolsProcedure, &leapmuxv1.SetDeveloperToolsRequest{Agents: &off})
+	require.Empty(t, setOffW.errors)
+	require.Len(t, setOffW.responses, 1)
+	var setOffResp leapmuxv1.SetDeveloperToolsResponse
+	require.NoError(t, proto.Unmarshal(setOffW.responses[0].GetPayload(), &setOffResp))
+	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF, setOffResp.GetStatus().GetAgents().GetState())
+
+	wsAfterOff := getWorkerSkills(t, d)
+	assert.False(t, wsAfterOff.GetAutoSync())
+	for _, s := range wsAfterOff.GetSkills() {
+		assert.False(t, s.GetEnabled(), "skill %s should be disabled after SetDeveloperTools(Agents=false)", s.GetName())
+	}
+
+	// 4. SetDeveloperTools turning Agents back on enables all bundled skills in both views.
+	on := true
+	setOnW := dispatchSetup(leapmuxv1connect.WorkerSystemServiceSetDeveloperToolsProcedure, &leapmuxv1.SetDeveloperToolsRequest{Agents: &on})
+	require.Empty(t, setOnW.errors)
+	require.Len(t, setOnW.responses, 1)
+	var setOnResp leapmuxv1.SetDeveloperToolsResponse
+	require.NoError(t, proto.Unmarshal(setOnW.responses[0].GetPayload(), &setOnResp))
+	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, setOnResp.GetStatus().GetAgents().GetState())
+	assert.Equal(t, int32(len(skills.Catalog())), setOnResp.GetStatus().GetAgents().GetInstalledSkills())
+
+	wsAfterOn := getWorkerSkills(t, d)
+	assert.True(t, wsAfterOn.GetAutoSync())
+	for _, s := range wsAfterOn.GetSkills() {
+		assert.True(t, s.GetEnabled(), "skill %s should be enabled after SetDeveloperTools(Agents=true)", s.GetName())
+	}
 }

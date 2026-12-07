@@ -177,4 +177,31 @@ describe('DeveloperToolsInvitation', () => {
     scopeController.abort()
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument())
   })
+
+  it('aborts an in-flight setDeveloperTools call on trust-scope abort without rendering an error banner', async () => {
+    let capturedSignal: AbortSignal | undefined
+    let rejectPending!: (reason?: unknown) => void
+    mocks.setDeveloperTools.mockImplementation((_req: unknown, opts?: { signal?: AbortSignal }) => {
+      capturedSignal = opts?.signal
+      return new Promise((_resolve, reject) => {
+        rejectPending = reject
+      })
+    })
+
+    render(() => <DeveloperToolsInvitation ready={true} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+
+    await waitFor(() => expect(capturedSignal).toBeDefined())
+    expect(capturedSignal?.aborted).toBe(false)
+
+    scopeController.abort()
+    expect(capturedSignal?.aborted).toBe(true)
+
+    rejectPending(new Error('connection closed after abort'))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/connection closed after abort/)).not.toBeInTheDocument()
+  })
 })

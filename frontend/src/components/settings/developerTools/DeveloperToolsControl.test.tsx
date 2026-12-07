@@ -336,4 +336,359 @@ describe('DeveloperToolsControl', () => {
     await waitFor(() => expect(mocks.clearTarget).toHaveBeenCalledOnce())
     expect(screen.queryByTestId('developer-tools-detail')).not.toBeInTheDocument()
   })
+
+  it('serializes rapid Terminal and Coding agents toggles on the same machine without dropping the first reply', async () => {
+    const machine = makeMachine({
+      route: 'desktop',
+      label: 'This computer',
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [machine],
+    })
+
+    const firstDone = deferred<ReturnType<typeof create<typeof SetDeveloperToolsResponseSchema>>>()
+    const secondDone = deferred<ReturnType<typeof create<typeof SetDeveloperToolsResponseSchema>>>()
+    let calls = 0
+    mocks.setCall.mockImplementation(() => {
+      calls++
+      return calls === 1
+        ? firstDone.promise
+        : secondDone.promise
+    })
+
+    render(() => <DeveloperToolsControl />)
+    const termSwitch = await screen.findByRole('switch', { name: 'This computer Terminal' })
+    const agentsSwitch = screen.getByRole('switch', { name: 'This computer Coding agents' })
+
+    // Rapidly click Terminal then Coding agents on the same row.
+    fireEvent.click(termSwitch)
+    fireEvent.click(agentsSwitch)
+
+    // Second RPC must wait until the first completes (strict per-machine serialization).
+    await Promise.resolve()
+    expect(mocks.setCall).toHaveBeenCalledTimes(1)
+
+    firstDone.resolve(create(SetDeveloperToolsResponseSchema, {
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    }))
+
+    await waitFor(() => expect(mocks.setCall).toHaveBeenCalledTimes(2))
+    secondDone.resolve(create(SetDeveloperToolsResponseSchema, {
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.ON, notes: [] },
+      }),
+    }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByRole('switch', { name: 'This computer Coding agents' })).toHaveAttribute('aria-checked', 'true')
+    })
+  })
+
+  it('resets MachineDetailPanel diff state when switching between machines and closes via Close button', async () => {
+    const sharedNote = {
+      id: 'skill:agents:leapmux',
+      capability: SetupCapability.AGENTS,
+      kind: SetupNoteKind.SKILL_EDITED,
+      title: 'Locally edited skill',
+      message: 'leapmux was edited.',
+      skillName: 'leapmux',
+      skillTarget: 'agents',
+      canResolve: true,
+    }
+    const machineA = makeMachine({
+      route: 'desktop',
+      label: 'Machine A',
+      status: setupHost('dest-a', {
+        agents: {
+          capability: SetupCapability.AGENTS,
+          state: SetupCapabilityState.ON,
+          notes: [sharedNote],
+        },
+      }),
+    })
+    const machineB = makeMachine({
+      route: 'w-b',
+      workerId: 'w-b',
+      label: 'Machine B',
+      status: setupHost('dest-b', {
+        workerId: 'w-b',
+        agents: {
+          capability: SetupCapability.AGENTS,
+          state: SetupCapabilityState.ON,
+          notes: [sharedNote],
+        },
+      }),
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [machineA, machineB],
+    })
+    mocks.diffCall.mockResolvedValue({
+      results: [
+        {
+          target: 'agents',
+          name: 'leapmux',
+          path: '/a/SKILL.md',
+          state: 'modified',
+          files: [
+            { relativeFile: 'SKILL.md', unifiedDiff: '+machine-a-diff\n', truncated: false },
+          ],
+        },
+      ],
+    })
+
+    render(() => <DeveloperToolsControl />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Machine A' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View diff' }))
+    await screen.findByText('+machine-a-diff')
+
+    // Switch to Machine B: Machine A's diff must not leak onto Machine B.
+    fireEvent.click(screen.getByRole('button', { name: 'Machine B' }))
+    await screen.findByRole('region', { name: 'Details for Machine B' })
+    expect(screen.queryByText('+machine-a-diff')).not.toBeInTheDocument()
+
+    // Clicking Close dismisses the inline detail panel.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByTestId('developer-tools-detail')).not.toBeInTheDocument()
+  })
+
+  it('surfaces inline errors when Turn on for all or resolveNote fails and matches target by route and workerId', async () => {
+    setTargetSignal('w-remote')
+    const desktop = makeMachine({
+      route: 'desktop',
+      label: 'This computer',
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    const remote = makeMachine({
+      route: 'w-remote',
+      workerId: 'w-remote',
+      label: 'gpu-box',
+      status: setupHost('dest-remote', {
+        workerId: 'w-remote',
+        terminal: {
+          capability: SetupCapability.TERMINAL,
+          state: SetupCapabilityState.OFF,
+          notes: [
+            {
+              id: 'shell:zsh:1',
+              capability: SetupCapability.TERMINAL,
+              kind: SetupNoteKind.LINE_REMOVED,
+              title: 'Shell line removed',
+              message: 'Removed from ~/.zshrc.',
+              canResolve: true,
+            },
+          ],
+        },
+      }),
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [desktop, remote],
+    })
+    mocks.setCall.mockRejectedValueOnce(new Error('resolve failed'))
+    mocks.setCall.mockResolvedValueOnce(create(SetDeveloperToolsResponseSchema, {
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+      }),
+    }))
+    mocks.setCall.mockRejectedValueOnce(new Error('remote busy'))
+
+    render(() => <DeveloperToolsControl />)
+
+    // Deep link matched route === 'w-remote'.
+    await screen.findByRole('region', { name: 'Details for gpu-box' })
+
+    // Trigger resolveNote failure.
+    fireEvent.click(screen.getByRole('button', { name: 'Add it back' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('gpu-box: resolve failed'))
+
+    // Trigger Turn on for all where desktop succeeds and remote fails.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Turn on for all' })[0]!)
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('gpu-box: remote busy'))
+  })
+
+  it('keeps an in-flight toggle committed when Refresh starts mid-flight and resolves later with stale state', async () => {
+    const initial = makeMachine({
+      route: 'desktop',
+      label: 'This computer',
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    const staleRefresh = deferred<{ machines: SetupMachine[] }>()
+    mocks.inspectMachines
+      .mockResolvedValueOnce({
+        machines: [initial],
+      })
+      .mockImplementationOnce(async (_signal: AbortSignal, onUpdate?: (s: { machines: SetupMachine[] }) => void) => {
+        onUpdate?.({
+          machines: [
+            { ...initial, loading: true, status: undefined },
+          ],
+        })
+        return staleRefresh.promise
+      })
+
+    const toggleDone = deferred<ReturnType<typeof create<typeof SetDeveloperToolsResponseSchema>>>()
+    mocks.setCall.mockReturnValueOnce(toggleDone.promise)
+
+    render(() => <DeveloperToolsControl />)
+    const sw = await screen.findByRole('switch', { name: 'This computer Terminal' })
+    fireEvent.click(sw)
+    await waitFor(() => expect(sw).toBeDisabled())
+
+    // Click Refresh while the toggle is still in flight.
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await Promise.resolve()
+    // The switch must not be replaced by a loading spinner during an in-flight mutation.
+    expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toBeInTheDocument()
+
+    // Now the toggle finishes ON, followed by the stale Refresh resolving with OFF.
+    toggleDone.resolve(create(SetDeveloperToolsResponseSchema, {
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+      }),
+    }))
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toHaveAttribute('aria-checked', 'true'),
+    )
+
+    staleRefresh.resolve({
+      machines: [initial],
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('tracks per-note resolving state across queued note resolutions without re-enabling the first note', async () => {
+    const machine = makeMachine({
+      route: 'desktop',
+      label: 'This computer',
+      status: setupHost('dest-local', {
+        terminal: {
+          capability: SetupCapability.TERMINAL,
+          state: SetupCapabilityState.ON,
+          notes: [
+            {
+              id: 'shell:zsh:1',
+              capability: SetupCapability.TERMINAL,
+              kind: SetupNoteKind.LINE_REMOVED,
+              title: 'Removed zsh line',
+              message: 'Removed from ~/.zshrc',
+              canResolve: true,
+            },
+            {
+              id: 'shell:bash:1',
+              capability: SetupCapability.TERMINAL,
+              kind: SetupNoteKind.LINE_REMOVED,
+              title: 'Removed bash line',
+              message: 'Removed from ~/.bashrc',
+              canResolve: true,
+            },
+          ],
+        },
+      }),
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [machine],
+    })
+    const firstResolve = deferred<ReturnType<typeof create<typeof SetDeveloperToolsResponseSchema>>>()
+    const secondResolve = deferred<ReturnType<typeof create<typeof SetDeveloperToolsResponseSchema>>>()
+    mocks.setCall
+      .mockReturnValueOnce(firstResolve.promise)
+      .mockReturnValueOnce(secondResolve.promise)
+
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'This computer' }))
+    const buttons = await screen.findAllByRole('button', { name: 'Add it back' })
+    expect(buttons).toHaveLength(2)
+
+    fireEvent.click(buttons[0]!)
+    fireEvent.click(buttons[1]!)
+
+    // Both note buttons must stay disabled while their queued resolutions are pending.
+    await waitFor(() => {
+      const busy = screen.getAllByRole('button', { name: 'Adding…' })
+      expect(busy).toHaveLength(2)
+      expect(busy[0]).toBeDisabled()
+      expect(busy[1]).toBeDisabled()
+    })
+
+    firstResolve.resolve(create(SetDeveloperToolsResponseSchema, { status: machine.status }))
+    secondResolve.resolve(create(SetDeveloperToolsResponseSchema, { status: machine.status }))
+    await waitFor(() => expect(mocks.setCall).toHaveBeenCalledTimes(2))
+  })
+
+  it('never turns a capability OFF when Turn on for all runs after a queued mutation already turned it ON', async () => {
+    const desktop = makeMachine({
+      route: 'desktop',
+      label: 'This computer',
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    const remote = makeMachine({
+      route: 'w-remote',
+      workerId: 'w-remote',
+      label: 'gpu-box',
+      status: setupHost('dest-remote', {
+        workerId: 'w-remote',
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [desktop, remote],
+    })
+
+    const agentsToggle = deferred<ReturnType<typeof create<typeof SetDeveloperToolsResponseSchema>>>()
+    mocks.setCall.mockImplementation((workerId: string | undefined, req: { terminal?: boolean, agents?: boolean }) => {
+      if (workerId === undefined && req.agents === true)
+        return agentsToggle.promise
+      return Promise.resolve(create(SetDeveloperToolsResponseSchema, {
+        status: setupHost(workerId === 'w-remote'
+          ? 'dest-remote'
+          : 'dest-local', {
+          workerId: workerId ?? '',
+          terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+          agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.ON, notes: [] },
+        }),
+      }))
+    })
+
+    render(() => <DeveloperToolsControl />)
+    // Start an Agents toggle on desktop (its server response will also report Terminal already ON).
+    fireEvent.click(await screen.findByRole('switch', { name: 'This computer Coding agents' }))
+    // While desktop's queue is busy, click Turn on for all in the Terminal column.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Turn on for all' })[0]!)
+
+    agentsToggle.resolve(create(SetDeveloperToolsResponseSchema, {
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.ON, notes: [] },
+      }),
+    }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'gpu-box Terminal' })).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toHaveAttribute('aria-checked', 'true')
+    })
+    // Allow any queued turnOnForAll continuation to settle, then assert it did NOT flip Terminal off.
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toHaveAttribute('aria-checked', 'true')
+    expect(mocks.setCall).not.toHaveBeenCalledWith(undefined, { terminal: false }, expect.anything())
+  })
 })

@@ -10,6 +10,7 @@ import (
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -61,8 +62,8 @@ func TestSet_SingleCapabilityDryRunAndPartialFlush(t *testing.T) {
 
 	t.Run("malformed state.json returns clear error", func(t *testing.T) {
 		h, a := newTestHost(t)
-		require.NoError(t, os.MkdirAll(a.stateRoot(), 0o700))
-		require.NoError(t, os.WriteFile(stateFilePath(a), []byte("{not json"), 0o600))
+		require.NoError(t, ensurePrivateDir(a.stateRoot()))
+		require.NoError(t, atomicfile.WriteFileDurable(stateFilePath(a), []byte("{not json"), 0o600))
 		_, err := h.Get(t.Context(), &pb.GetDeveloperToolsRequest{})
 		require.ErrorContains(t, err, "parse developer tools settings")
 	})

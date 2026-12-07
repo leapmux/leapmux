@@ -1,6 +1,6 @@
 import type { SetupMachine } from '~/api/developerTools'
 import type { SetupNote, SetupShellStatus, SetupSkillDiff } from '~/generated/proto/leapmux/v1/setup_pb'
-import { createSignal, For, Show } from 'solid-js'
+import { createSignal, For, onCleanup, Show } from 'solid-js'
 import { Alert } from '~/components/common/Alert'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Spinner } from '~/components/common/Spinner'
@@ -12,9 +12,10 @@ import { SetupDiffView } from './SetupDiffView'
 
 export interface MachineDetailPanelProps {
   machine: SetupMachine
-  resolvingNoteId: string | null
+  isNoteResolving: (noteId: string) => boolean
   onResolveNote: (noteId: string) => void
   onLoadDiff: (note: SetupNote) => Promise<SetupSkillDiff[]>
+  onClose: () => void
 }
 
 interface DiffState {
@@ -27,6 +28,10 @@ interface DiffState {
 export function MachineDetailPanel(props: MachineDetailPanelProps) {
   const [expandedLines, setExpandedLines] = createSignal<Record<string, boolean>>({})
   const [diffByNote, setDiffByNote] = createSignal<Record<string, DiffState>>({})
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
 
   const status = () => props.machine.status
   const allNotes = (): SetupNote[] => [
@@ -57,12 +62,16 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
     }))
     try {
       const diffs = await props.onLoadDiff(note)
+      if (disposed)
+        return
       setDiffByNote(prev => ({
         ...prev,
         [note.id]: { loading: false, open: true, diffs },
       }))
     }
     catch (err) {
+      if (disposed)
+        return
       setDiffByNote(prev => ({
         ...prev,
         [note.id]: {
@@ -82,10 +91,19 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
       data-testid="developer-tools-detail"
     >
       <div class={styles.detailHeader}>
-        <h3 class={styles.detailTitle}>{props.machine.label}</h3>
-        <Show when={props.machine.os}>
-          <span class={styles.mutedState}>{props.machine.os}</span>
-        </Show>
+        <div class={styles.detailHeaderMain}>
+          <h3 class={styles.detailTitle}>{props.machine.label}</h3>
+          <Show when={props.machine.os}>
+            <span class={styles.mutedState}>{props.machine.os}</span>
+          </Show>
+        </div>
+        <button
+          type="button"
+          class="outline"
+          onClick={() => props.onClose()}
+        >
+          Close
+        </button>
       </div>
 
       <Show when={props.machine.error}>
@@ -176,7 +194,7 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                   {(note) => {
                     const isSkillNote = note.kind === SetupNoteKind.SKILL_EDITED || note.kind === SetupNoteKind.SKILL_UNMANAGED
                     const diffState = () => diffByNote()[note.id]
-                    const resolving = () => props.resolvingNoteId === note.id
+                    const resolving = () => props.isNoteResolving(note.id)
                     return (
                       <div class={styles.noteCard} data-testid={`setup-note-${note.id}`}>
                         <div class={styles.noteHeader}>

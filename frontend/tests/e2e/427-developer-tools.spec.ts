@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import process from 'node:process'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { TAURI_IPC_HEADER_SESSION_BINDING } from '../../src/generated/contracts/desktop'
@@ -114,15 +115,15 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await expect(firstRow.getByRole('switch', { name: /Coding agents$/ })).toHaveAttribute('aria-checked', 'true')
       await expect(secondRow.getByRole('switch', { name: /Coding agents$/ })).toHaveAttribute('aria-checked', 'true')
 
-      // Expand first Worker row and inspect shell line if shells are detected.
+      // Expand first Worker row and inspect shell line unconditionally.
       await firstRow.locator('button[aria-expanded]').click()
       const detail = panel.getByTestId('developer-tools-detail')
       await expect(detail).toBeVisible()
       const showLine = detail.getByRole('button', { name: 'Show line' }).first()
-      if (await showLine.isVisible()) {
-        await showLine.click()
-        await expect(detail.getByRole('button', { name: 'Hide line' }).first()).toBeVisible()
-      }
+      await expect(showLine).toBeVisible()
+      await showLine.click()
+      await expect(detail.getByRole('button', { name: 'Hide line' }).first()).toBeVisible()
+      await expect(detail).toContainText(/init\.(zsh|bash|nu|ps1)|use leapmux/)
 
       // Edit a skill on Worker 2 so it has a resolvable SKILL_EDITED note.
       const secondReviewSkill = join(second.home, '.agents', 'skills', 'leapmux-review', 'SKILL.md')
@@ -163,6 +164,28 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
 
       await expect(deepDetail.getByRole('button', { name: 'Restore original' })).toHaveCount(0)
       expect(await readFile(secondReviewSkill, 'utf8')).toBe(originalContent)
+
+      // Confirm Restore original saved a timestamped backup containing the local edit.
+      const devToolsStateRoot = process.platform === 'win32'
+        ? join(second.home, 'localdata', 'LeapMux', 'developer-tools')
+        : join(second.home, '.local', 'state', 'leapmux', 'developer-tools')
+      async function findFiles(dir: string): Promise<string[]> {
+        const entries = await readdir(dir, { withFileTypes: true })
+        const out: string[] = []
+        for (const entry of entries) {
+          const full = join(dir, entry.name)
+          if (entry.isDirectory())
+            out.push(...await findFiles(full))
+          else if (entry.isFile())
+            out.push(full)
+        }
+        return out
+      }
+      const stateFiles = await findFiles(devToolsStateRoot)
+      const backupSkillFiles = stateFiles.filter(p => p.includes(`${join('backups', '')}`) && p.endsWith('SKILL.md'))
+      expect(backupSkillFiles.length).toBeGreaterThanOrEqual(1)
+      const backupContents = await Promise.all(backupSkillFiles.map(p => readFile(p, 'utf8')))
+      expect(backupContents).toContain('# Local edit on Build\n')
     }
     finally {
       await second.dispose()

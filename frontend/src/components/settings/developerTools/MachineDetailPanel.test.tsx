@@ -109,9 +109,10 @@ describe('MachineDetailPanel', () => {
     render(() => (
       <MachineDetailPanel
         machine={machine}
-        resolvingNoteId={null}
+        isNoteResolving={() => false}
         onResolveNote={onResolveNote}
         onLoadDiff={onLoadDiff}
+        onClose={vi.fn()}
       />
     ))
 
@@ -180,14 +181,61 @@ describe('MachineDetailPanel', () => {
     render(() => (
       <MachineDetailPanel
         machine={machine}
-        resolvingNoteId={null}
+        isNoteResolving={() => false}
         onResolveNote={vi.fn()}
         onLoadDiff={onLoadDiff}
+        onClose={vi.fn()}
       />
     ))
 
     expect(screen.queryByRole('button', { name: 'Restore original' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
     await waitFor(() => expect(screen.getByText('diff RPC timed out')).toBeInTheDocument())
+  })
+
+  it('renders informational EXTERNAL_CLI notes without action buttons and invokes onClose', () => {
+    const onClose = vi.fn()
+    const machine: SetupMachine = {
+      route: 'desktop',
+      label: 'This computer',
+      os: 'darwin',
+      online: true,
+      loading: false,
+      status: setupHost('dest-local', {
+        terminal: {
+          capability: SetupCapability.TERMINAL,
+          state: SetupCapabilityState.ON,
+          notes: [
+            {
+              id: 'cli:external:leapmux',
+              capability: SetupCapability.TERMINAL,
+              kind: SetupNoteKind.EXTERNAL_CLI,
+              title: 'Using existing leapmux',
+              message: 'Found leapmux at /opt/homebrew/bin/leapmux, so LeapMux left it in place.',
+              path: '/opt/homebrew/bin/leapmux',
+              canResolve: false,
+            },
+          ],
+        },
+      }),
+    }
+
+    render(() => (
+      <MachineDetailPanel
+        machine={machine}
+        isNoteResolving={() => false}
+        onResolveNote={vi.fn()}
+        onLoadDiff={vi.fn()}
+        onClose={onClose}
+      />
+    ))
+
+    expect(screen.getByText('Using existing leapmux')).toBeInTheDocument()
+    expect(screen.getByText('/opt/homebrew/bin/leapmux')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Replace/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Restore/ })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalledOnce()
   })
 })

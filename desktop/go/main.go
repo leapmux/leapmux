@@ -48,19 +48,7 @@ func run() (exitCode int) {
 	slog.SetDefault(slog.New(handler))
 	app := NewApp(os.Getenv(envBinaryHash))
 	installSignalShutdown(app)
-	// Refresh LeapMux-managed shell scripts and unmodified skills in the
-	// background when developer tools are enabled, tracked by beginOperation so
-	// App.Shutdown cancels and drains it cleanly.
-	if app.setup != nil {
-		if done, err := app.beginOperation(); err == nil {
-			go func() {
-				defer done()
-				if err := app.setup.RefreshOnStartup(app.ctx); err != nil {
-					slog.Warn("startup developer tools refresh failed", "error", err)
-				}
-			}()
-		}
-	}
+	app.startDeveloperToolsRefresh()
 
 	// Report the periods in which this process did not run. The sidecar is the one
 	// component that outlives every mode switch, so starting the detector here
