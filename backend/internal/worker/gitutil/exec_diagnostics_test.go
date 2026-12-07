@@ -85,3 +85,37 @@ func TestDiffBytesPreservesPatchWhitespace(t *testing.T) {
 	var native *exec.ExitError
 	assert.ErrorAs(t, err, &native)
 }
+
+func TestRepositoryValidationAndMissingGitDir(t *testing.T) {
+	t.Parallel()
+	for _, invalid := range []string{"", "relative", filepath.Join("nested", "relative")} {
+		_, err := (Repository{GitDir: invalid}).Output(t.Context(), "for-each-ref")
+		require.ErrorContains(t, err, "must be absolute")
+
+		err = (Repository{GitDir: invalid}).DeleteBranch(t.Context(), "feature")
+		require.ErrorContains(t, err, "must be absolute")
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing.git")
+	_, err := (Repository{GitDir: missing}).Worktrees(t.Context())
+	require.Error(t, err)
+	var commandError *CommandError
+	require.ErrorAs(t, err, &commandError)
+	var native *exec.ExitError
+	assert.ErrorAs(t, err, &native)
+
+	err = (Repository{GitDir: missing}).DeleteBranch(t.Context(), "-invalid")
+	require.Error(t, err)
+	var branchCmdErr *CommandError
+	assert.False(t, errors.As(err, &branchCmdErr), "invalid branch name must fail before spawning git")
+}
+
+func TestNewReviewedGitCmdPinsWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	configHome := t.TempDir()
+	cmd := NewReviewedGitCmd(t.Context(), configHome, "--git-dir="+filepath.Join(configHome, "git"), "cat-file", "-e", "HEAD")
+	assert.Equal(t, configHome, cmd.Dir)
+
+	emptyDirCmd := NewReviewedGitCmd(t.Context(), "", "status")
+	assert.Empty(t, emptyDirCmd.Dir)
+}

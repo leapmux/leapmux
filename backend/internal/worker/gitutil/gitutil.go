@@ -873,9 +873,12 @@ func SplitNUL(data []byte) []string {
 }
 
 // NewReviewedGitCmd builds a command for an isolated reviewed push. Its process
-// environment excludes Git overrides, trace settings and routing overrides.
+// environment excludes Git overrides, trace settings and routing overrides, and
+// its working directory is pinned to configHome so commands with --git-dir do
+// not inherit a deleted worker process CWD.
 func NewReviewedGitCmd(ctx context.Context, configHome string, args ...string) *exec.Cmd {
 	cmd := NewGitCmd(ctx, args...)
+	cmd.Dir = configHome
 	env := append([]string(nil), gitEnvPins...)
 	for _, name := range []string{"PATH", "SYSTEMROOT", "WINDIR", "TMPDIR", "TMP", "TEMP"} {
 		if value, ok := os.LookupEnv(name); ok {

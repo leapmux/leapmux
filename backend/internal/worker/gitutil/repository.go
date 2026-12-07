@@ -14,11 +14,26 @@ import (
 // Repository identifies common administrative storage, independent of a checkout.
 type Repository struct{ GitDir string }
 
-func (repository Repository) capture(ctx context.Context, args ...string) (stdout, stderr []byte, err error) {
+func (repository Repository) commandArgs(args ...string) ([]string, error) {
 	if !filepath.IsAbs(repository.GitDir) {
-		return nil, nil, errors.New("the Git administrative directory must be absolute")
+		return nil, errors.New("the Git administrative directory must be absolute")
 	}
-	out, diagnostic, err := captureGitCommand(ctx, append([]string{"--git-dir=" + repository.GitDir}, args...)...)
+	// Pin Git's working directory to the administrative directory so --git-dir
+	// commands never inherit a deleted or unrelated worker process CWD.
+	// Using -C (rather than cmd.Dir) also matches runGit and keeps missing
+	// directory failures as native Git exit errors.
+	full := make([]string, 0, len(args)+3)
+	full = append(full, "-C", repository.GitDir, "--git-dir="+repository.GitDir)
+	full = append(full, args...)
+	return full, nil
+}
+
+func (repository Repository) capture(ctx context.Context, args ...string) (stdout, stderr []byte, err error) {
+	full, err := repository.commandArgs(args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	out, diagnostic, err := captureGitCommand(ctx, full...)
 	if err != nil {
 		err = wrapWithStderr(err, diagnostic)
 	}
@@ -47,10 +62,11 @@ func (repository Repository) DeleteBranch(ctx context.Context, branch string) er
 	if err := ValidateBranchName(branch); err != nil {
 		return err
 	}
-	if !filepath.IsAbs(repository.GitDir) {
-		return errors.New("the Git administrative directory must be absolute")
+	full, err := repository.commandArgs("branch", "-D", branch)
+	if err != nil {
+		return err
 	}
-	return deleteBranchCommand(ctx, NewGitCmd(ctx, "--git-dir="+repository.GitDir, "branch", "-D", branch), branch)
+	return deleteBranchCommand(ctx, NewGitCmd(ctx, full...), branch)
 }
 
 // WorktreeEntry retains the bare marker and unrestricted NUL-framed paths.
