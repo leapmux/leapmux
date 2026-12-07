@@ -285,13 +285,13 @@ func TestSectionService_CreateUser_SeedsOneSectionPerType(t *testing.T) {
 	env := setupSectionTest(t)
 
 	sections := mustListSections(t, env, userid.MustNew(env.userID))
-	require.Len(t, sections, 7)
+	require.Len(t, sections, 8)
 
 	perType := map[leapmuxv1.SectionType]int{}
 	for _, sec := range sections {
 		perType[sec.SectionType]++
 	}
-	assert.Len(t, perType, 7, "seven distinct default types")
+	assert.Len(t, perType, 8, "eight distinct default types")
 	for sectionType, count := range perType {
 		assert.Equal(t, 1, count, "%v must exist exactly once", sectionType)
 	}
@@ -325,7 +325,7 @@ func TestSectionService_CreateSection(t *testing.T) {
 	// Verify it appears in the list.
 	listResp, _ := env.client.ListSections(authedReq(context.Background(),
 		&leapmuxv1.ListSectionsRequest{}, env.token))
-	require.Len(t, listResp.GetSections(), 8)
+	require.Len(t, listResp.GetSections(), 9)
 }
 
 func TestSectionService_CreateSection_EmptyName(t *testing.T) {

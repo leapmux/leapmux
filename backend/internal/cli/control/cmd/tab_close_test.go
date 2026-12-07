@@ -890,9 +890,9 @@ func TestRunTabClose_ArtifactsLibrarySkipsGitInspectAndRefusesDiscard(t *testing
 		},
 	}
 	state.
-		tab(libA, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).
-		tab(libB, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).
-		tab(viewerID, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+		tabOnWorker(libA, "root-1", hub.workers[0].GetId(), leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).
+		tabOnWorker(libB, "root-1", hub.workers[0].GetId(), leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).
+		tabOnWorker(viewerID, "root-1", hub.workers[0].GetId(), leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
 	hub.materialized = state.st
 
 	worker := &childCloseWorker{}

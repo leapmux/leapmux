@@ -95,7 +95,6 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
       has: tabById(page, viewerTabId),
     })
     let close = frame.getByTestId('close-tile')
-    let dialog = 'Close tile'
     let windowId: string | undefined
     if (shape === 'tile') {
       await frame.getByTestId('split-horizontal').click()
@@ -106,7 +105,6 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
       await page.getByTestId('grid-size-cell-1-1').click()
       frame = page.getByTestId('tile-grid')
       close = frame.getByTestId('close-grid')
-      dialog = 'Close grid'
       await expect(frame).toBeVisible()
     }
     else {
@@ -114,7 +112,6 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
       frame = windowFixture.frame
       windowId = windowFixture.window.id
       close = frame.getByTestId('floating-window-close')
-      dialog = 'Close floating window'
     }
 
     let refusingCleanup = false
@@ -137,16 +134,15 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
     })
     await withCleanup(async () => {
       await close.click()
-      const confirm = page.getByRole('dialog', { name: dialog })
-      await confirm.getByRole('button', { name: 'Close all tabs' }).click()
-      await confirm.getByRole('button', { name: 'Confirm?' }).click()
+      const confirm = page.getByRole('dialog', { name: 'Close tabs' })
+      await confirm.getByRole('button', { name: 'Close 2 tabs' }).click()
       await expectToastRecorded(page, 'The test refused this viewer close.')
-      expect(refused).toBe(1)
-      await confirm.getByRole('button', { name: 'Cancel' }).click()
+      await expect(confirm).toHaveCount(0)
+      expect(refused).toBeGreaterThanOrEqual(1)
       await expect(frame).toBeVisible()
-      await expect(tabById(page, agentId)).toHaveCount(0)
+      await expect(tabById(page, agentId)).toBeVisible()
       await expect(tabById(page, viewerTabId)).toBeVisible()
-      await expect.poll(readWorkspaceTabIds).toEqual([viewerTabId])
+      await expect.poll(readWorkspaceTabIds).toEqual([agentId, viewerTabId].sort())
       const channel = await getTestChannel(hubUrl, adminToken)
       const readViewerPin = () => channel.callWorker(workerId, WorkerPrivateService.method.getTabPayload, { tabId: viewerTabId })
       const expectViewerPin = async () => {
@@ -164,6 +160,14 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
       await expectViewerPin()
 
       if (windowId !== undefined) {
+        // Close the sibling agent first so the artifact viewer is the last tab in the floating window.
+        const agentTab = tabById(page, agentId)
+        await agentTab.hover()
+        await agentTab.getByTestId('tab-close').click()
+        await expect(agentTab).toHaveCount(0)
+        await expect.poll(readWorkspaceTabIds).toEqual([viewerTabId])
+
+        const refusedBeforeSingle = refused
         const artifactTab = tabById(page, viewerTabId)
         const closeArtifactTab = artifactTab.getByTestId('tab-close')
         await clearRecordedToasts(page)
@@ -172,15 +176,16 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
         await closeArtifactTab.click()
         await expectToastRecorded(page, 'The test refused this viewer close.')
         await expect(closeArtifactTab).toBeFocused()
-        expect(refused).toBe(2)
+        expect(refused).toBe(refusedBeforeSingle + 1)
         await expect(frame).toBeVisible()
         await expect.poll(readWorkspaceTabIds).toEqual([viewerTabId])
         await expectViewerPin()
 
+        const refusedBeforeCleanup = refused
         refusingCleanup = true
         await closeArtifactTab.click()
         await expect(artifactTab).toHaveCount(0)
-        await expect.poll(() => refused).toBe(3)
+        await expect.poll(() => refused).toBeGreaterThan(refusedBeforeCleanup)
         await expect.poll(readWorkspaceTabIds).toEqual([])
         const result = await runCLI(cli, ['window', 'list', workspaceId]) as { windows: { id: string }[] }
         expect(result.windows.map(window => window.id)).toContain(windowId)

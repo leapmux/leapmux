@@ -395,7 +395,7 @@ describe('ArtifactHtmlPreview', () => {
     expect(rel.getAttribute(LOCAL_LINK_ATTRIBUTE)).toBe('./src/app.ts#L42')
     expect(rel.getAttribute('role')).toBe('link')
     expect(rel.getAttribute('tabindex')).toBe('0')
-    expect(rel.getAttribute('title')).toBe('/repo/src/app.ts')
+    expect(rel.getAttribute('title')).toBe('/repo/src/app.ts#L42')
 
     fireEvent.click(rel)
     fireEvent.keyDown(abs, { key: 'Enter' })

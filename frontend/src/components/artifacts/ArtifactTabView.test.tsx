@@ -725,7 +725,7 @@ describe('ArtifactTabView', () => {
       representation: ArtifactRepresentation.SOURCE,
       chunk: bytes,
     }))
-    const onOriginAgentId = vi.fn()
+    const onOriginAgent = vi.fn()
     render(() => (
       <ArtifactTabView
         workerId="worker"
@@ -733,12 +733,12 @@ describe('ArtifactTabView', () => {
         address={address}
         visible
         onRevision={vi.fn()}
-        onOriginAgentId={onOriginAgentId}
+        onOriginAgent={onOriginAgent}
         backToMessage={vi.fn()}
       />
     ))
 
-    await waitFor(() => expect(onOriginAgentId).toHaveBeenCalledWith('agent-origin-7'))
+    await waitFor(() => expect(onOriginAgent).toHaveBeenCalledWith('agent-origin-7'))
   })
 
   it('exports portable HTML from Source and Data views and shows a warning toast on failure', async () => {

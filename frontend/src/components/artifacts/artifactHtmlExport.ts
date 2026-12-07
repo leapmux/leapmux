@@ -397,7 +397,7 @@ async function renderMarkdownDocument(doc: RenderedMarkdown, signal?: AbortSigna
 
 async function renderMarkdownString(markdown: string, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted()
-  const workerResult = await renderMarkdownInWorker(markdown, syntaxThemePair(), undefined, false)
+  const workerResult = await renderMarkdownInWorker(markdown, syntaxThemePair(), undefined, { artifactBlocks: false })
   signal?.throwIfAborted()
   const doc = workerResult?.document ?? renderPlainOrSource(markdown).document
   return renderMarkdownDocument(doc, signal)

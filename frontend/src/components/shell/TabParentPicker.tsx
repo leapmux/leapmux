@@ -30,7 +30,8 @@ const tabTypes = {
   [TabType.FILE]: 'File',
   [TabType.IMAGE]: 'Image',
   [TabType.ARTIFACT]: 'Artifact',
-}
+  [TabType.ARTIFACTS]: 'Artifacts',
+} satisfies Record<TabType, string>
 
 function parentDetails(tabs: readonly Tab[]) {
   const tileNumbers = new Map<string, number>()

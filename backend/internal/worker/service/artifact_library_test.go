@@ -801,15 +801,25 @@ func TestArtifactsTabCloseRequiresAgentReadScope(t *testing.T) {
 		},
 	}))
 
-	// file:read-only caller cannot close an ARTIFACTS tab (neither as ARTIFACTS nor disguised as FILE).
-	for _, reqType := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_FILE} {
-		denied := callArtifactRPC(t, dispatcher, fileReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-			&leapmuxv1.CloseTabRequest{
-				Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: reqType},
-			}, nil)
-		require.Len(t, denied.errors, 1)
-		assert.EqualValues(t, codes.PermissionDenied, denied.errors[0].code)
-	}
+	// file:read-only caller cannot close an ARTIFACTS tab: exact kind is
+	// PermissionDenied, and disguising it as FILE fails precondition on stored
+	// kind mismatch while leaving the payload open.
+	deniedExact := callArtifactRPC(t, dispatcher, fileReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+		&leapmuxv1.CloseTabRequest{
+			Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
+		}, nil)
+	require.Len(t, deniedExact.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, deniedExact.errors[0].code)
+
+	deniedDisguised := callArtifactRPC(t, dispatcher, fileReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+		&leapmuxv1.CloseTabRequest{
+			Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE},
+		}, nil)
+	require.Len(t, deniedDisguised.errors, 1)
+	assert.EqualValues(t, codes.FailedPrecondition, deniedDisguised.errors[0].code)
+	storedKind, err := svc.TabPayloads.TabTypeOf(t.Context(), svc.RegisteredBy().String(), tabID)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, storedKind)
 
 	// agent:read caller can close the ARTIFACTS tab cleanly.
 	callArtifactRPC(t, dispatcher, agentReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
@@ -850,35 +860,32 @@ func TestArtifactsTabRejectsWorktreeRemoveBeforeGitWrite(t *testing.T) {
 	}
 
 	// Misdeclaring a stored ARTIFACTS tab as FILE with WORKTREE_ACTION_REMOVE
-	// must still reject after resolving the stored kind: PermissionDenied if
-	// lacking agent:read, InvalidArgument if authorized to close ARTIFACTS.
+	// is rejected with FailedPrecondition because the requested kind does not
+	// match the stored payload, regardless of caller scopes, leaving the tab open.
 	fileAndGit := artifactTestCaller(t, svc)
 	fileAndGit.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_FILE_READ, leapmuxv1.Scope_SCOPE_GIT_WRITE)
-	deniedMisdeclared := callArtifactRPC(t, dispatcher, fileAndGit, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		&leapmuxv1.CloseTabRequest{
-			Tab:            &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE},
-			WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-		}, nil)
-	require.Len(t, deniedMisdeclared.errors, 1)
-	assert.EqualValues(t, codes.PermissionDenied, deniedMisdeclared.errors[0].code)
-
 	fileAgentAndGit := artifactTestCaller(t, svc)
 	fileAgentAndGit.Scopes = authscope.MustNew(
 		leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_FILE_READ,
 		leapmuxv1.Scope_SCOPE_AGENT_READ, leapmuxv1.Scope_SCOPE_GIT_WRITE,
 	)
-	invalidMisdeclared := callArtifactRPC(t, dispatcher, fileAgentAndGit, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		&leapmuxv1.CloseTabRequest{
-			Tab:            &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE},
-			WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-		}, nil)
-	require.Len(t, invalidMisdeclared.errors, 1)
-	assert.EqualValues(t, codes.InvalidArgument, invalidMisdeclared.errors[0].code)
+	for _, caller := range []channel.Caller{fileAndGit, fileAgentAndGit} {
+		misdeclared := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+			&leapmuxv1.CloseTabRequest{
+				Tab:            &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE},
+				WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			}, nil)
+		require.Len(t, misdeclared.errors, 1)
+		assert.EqualValues(t, codes.FailedPrecondition, misdeclared.errors[0].code)
+	}
+	stillKind, err := svc.TabPayloads.TabTypeOf(t.Context(), svc.RegisteredBy().String(), tabID)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, stillKind)
 
 	// Pending creation cancellation for TAB_TYPE_ARTIFACTS also rejects
 	// WORKTREE_ACTION_REMOVE as InvalidArgument before git:write escalation.
 	pendingTabID := "artifacts-lib-pending-cancel"
-	_, err := svc.DB.ExecContext(t.Context(), `
+	_, err = svc.DB.ExecContext(t.Context(), `
 		INSERT INTO tab_creations(user_id, worker_id, tab_id, tab_type, request_hash, request_payload, publication_payload, runtime_payload, state)
 		VALUES (?, ?, ?, ?, zeroblob(32), X'', X'', X'', ?)
 	`, svc.RegisteredBy().String(), svc.WorkerID, pendingTabID, int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACTS), creationPending)

@@ -2048,7 +2048,7 @@ describe('MarkdownLocalLinkProvider wiring', () => {
     expect(localLinkCaptures.artifact?.workerId).toBe('worker-1')
     expect(localLinkCaptures.artifact?.workingDir).toBe('/repo/workspace')
 
-    artifactViewState.props?.onOriginAgentId?.('a2')
+    artifactViewState.props?.onOriginAgent?.('a2')
     expect(localLinkCaptures.artifact?.workingDir).toBe('/repo/worktree-b')
     expect(localLinkCaptures.artifact?.baseDir).toBe('/repo/worktree-b')
     expect(localLinkCaptures.artifactMounts).toBe(1)
