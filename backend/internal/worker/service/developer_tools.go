@@ -102,8 +102,3 @@ func (svc *Service) runSetupRefresh(ctx context.Context, host *developertools.Ho
 	}
 	return host.RefreshOnStartup(ctx)
 }
-
-// SetupRefreshDone closes when the in-flight startup refresh finishes.
-func (svc *Service) SetupRefreshDone() <-chan struct{} {
-	return svc.setupRefresh.DoneChan()
-}

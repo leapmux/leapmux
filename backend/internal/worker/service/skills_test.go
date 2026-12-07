@@ -110,7 +110,7 @@ func TestWorkerSkills_GetUpdateAndStartupSync(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(svc.HomeDir, ".agents", "skills", "leapmux")))
 	require.NoError(t, os.WriteFile(claudeSkill, []byte("# user custom\n"), 0o644))
 
-	svc.SyncConfiguredSkills()
+	require.NoError(t, svc.newSetupHost().RefreshOnStartup(t.Context()))
 	assert.FileExists(t, agentsSkill, "startup auto-sync must reinstall enabled skill")
 	gotCustom, err := os.ReadFile(claudeSkill)
 	require.NoError(t, err)

@@ -281,7 +281,7 @@ func TestNuInitStub_PreservesWhenUserEditedEscapedWindowsPath(t *testing.T) {
 	nuInit := initScriptPath(account, getenv, pb.SetupShell_SETUP_SHELL_NUSHELL)
 	nuConfig := resolveStaticShellProfile(account, getenv, "/opt/homebrew/bin/nu", runtime.GOOS)[0].profilePath
 	require.FileExists(t, nuInit)
-	// Edit the managed line so exact removal leaves it untouched while still referencing quoteNuPath(nuInit).
+	// Edit the managed line so exact removal leaves it untouched while still pointing at quoteNuPath(nuInit).
 	edited := "source " + quoteNuPath(nuInit) + " # user comment\n"
 	require.NoError(t, os.WriteFile(nuConfig, []byte(edited), 0o644))
 
@@ -291,7 +291,7 @@ func TestNuInitStub_PreservesWhenUserEditedEscapedWindowsPath(t *testing.T) {
 
 	nuStub, err := os.ReadFile(nuInit)
 	require.NoError(t, err)
-	assert.Empty(t, nuStub, "init.nu must remain as an empty stub when config.nu still references quoteNuPath(initPath)")
+	assert.Empty(t, nuStub, "init.nu must remain as an empty stub when config.nu still points at quoteNuPath(initPath)")
 }
 
 func TestShellInit_ReplacesSymlinkedInitAndIsIdempotent(t *testing.T) {
@@ -368,7 +368,7 @@ func TestShellInit_SymlinkRefusalAndOptOut(t *testing.T) {
 		assert.NotEmpty(t, manualPaths[bashrc])
 	})
 
-	t.Run("opt-out detection is read-only on Get, persisted on Set, resolvable, and reset on turn-off", func(t *testing.T) {
+	t.Run("opt-out detection is read-only on Get, respected on Set, resolvable, and reset on turn-off", func(t *testing.T) {
 		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
 		zshrc := filepath.Join(a.Home, ".zshrc")
 		require.NoError(t, os.WriteFile(zshrc, []byte("export A=1\n"), 0o600))
@@ -384,6 +384,8 @@ func TestShellInit_SymlinkRefusalAndOptOut(t *testing.T) {
 
 		// User deletes the LeapMux line.
 		require.NoError(t, os.WriteFile(zshrc, []byte("export A=1\n"), 0o600))
+		rawStateBeforeGet, err := os.ReadFile(stateFilePath(a))
+		require.NoError(t, err)
 
 		// Get emits LINE_REMOVED without mutating state.json.
 		getResp, err := h.Get(t.Context(), &pb.GetDeveloperToolsRequest{})
@@ -396,29 +398,33 @@ func TestShellInit_SymlinkRefusalAndOptOut(t *testing.T) {
 		}
 		require.NotNil(t, removedNote)
 		assert.True(t, removedNote.GetCanResolve())
-		stBefore, err := readAccountState(a)
+		rawStateAfterGet, err := os.ReadFile(stateFilePath(a))
 		require.NoError(t, err)
-		assert.False(t, stBefore.Shells[canonicalProfileKey(zshrc)].OptedOut, "Get must stay strictly read-only")
+		assert.Equal(t, rawStateBeforeGet, rawStateAfterGet, "Get must stay strictly read-only")
 
-		// Subsequent Set(terminal=true) respects opt-out and persists opted_out: true.
-		_, err = h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Terminal: &on})
+		// Subsequent Set(terminal=true) respects opt-out and keeps LINE_REMOVED note active.
+		setResp, err := h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Terminal: &on})
 		require.NoError(t, err)
 		rcAfter, err := os.ReadFile(zshrc)
 		require.NoError(t, err)
 		assert.Equal(t, "export A=1\n", string(rcAfter))
-		stAfter, err := readAccountState(a)
-		require.NoError(t, err)
-		assert.True(t, stAfter.Shells[canonicalProfileKey(zshrc)].OptedOut)
+		var stillRemoved bool
+		for _, n := range setResp.GetStatus().GetTerminal().GetNotes() {
+			if n.GetKind() == pb.SetupNoteKind_SETUP_NOTE_KIND_LINE_REMOVED {
+				stillRemoved = true
+			}
+		}
+		assert.True(t, stillRemoved, "LINE_REMOVED note must remain active while opted out")
 
-		// Resolving the LINE_REMOVED note re-adds the line and clears opted_out.
-		_, err = h.Set(t.Context(), &pb.SetDeveloperToolsRequest{ResolveNoteIds: []string{removedNote.GetId()}})
+		// Resolving the LINE_REMOVED note re-adds the line and clears the note.
+		resolveResp, err := h.Set(t.Context(), &pb.SetDeveloperToolsRequest{ResolveNoteIds: []string{removedNote.GetId()}})
 		require.NoError(t, err)
 		rcResolved, err := os.ReadFile(zshrc)
 		require.NoError(t, err)
 		assert.Contains(t, string(rcResolved), "init.zsh")
-		stResolved, err := readAccountState(a)
-		require.NoError(t, err)
-		assert.False(t, stResolved.Shells[canonicalProfileKey(zshrc)].OptedOut)
+		for _, n := range resolveResp.GetStatus().GetTerminal().GetNotes() {
+			assert.NotEqual(t, pb.SetupNoteKind_SETUP_NOTE_KIND_LINE_REMOVED, n.GetKind())
+		}
 
 		// Turning OFF resets state.Shells so a later turn-ON works cleanly even after opt-out.
 		require.NoError(t, os.WriteFile(zshrc, []byte("export A=1\n"), 0o600))

@@ -45,13 +45,13 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
 
     const termSwitch = row.getByRole('switch', { name: /Terminal$/ })
     const agentsSwitch = row.getByRole('switch', { name: /Coding agents$/ })
-    await expect(termSwitch).toHaveAttribute('aria-checked', 'false')
-    await expect(agentsSwitch).toHaveAttribute('aria-checked', 'false')
+    await expect(termSwitch).not.toBeChecked()
+    await expect(agentsSwitch).not.toBeChecked()
 
     await termSwitch.click()
-    await expect(termSwitch).toHaveAttribute('aria-checked', 'true')
+    await expect(termSwitch).toBeChecked()
     await agentsSwitch.click()
-    await expect(agentsSwitch).toHaveAttribute('aria-checked', 'true')
+    await expect(agentsSwitch).toBeChecked()
 
     const coreSkill = join(worker.home, '.agents', 'skills', 'leapmux', 'SKILL.md')
     const reviewSkill = join(worker.home, '.agents', 'skills', 'leapmux-review', 'SKILL.md')
@@ -63,13 +63,13 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     const reloadedPanel = page.getByTestId('developer-tools')
     await expect(reloadedPanel).toBeVisible()
     const reloadedRow = reloadedPanel.getByTestId(`developer-tools-row-${worker.workerId}`)
-    await expect(reloadedRow.getByRole('switch', { name: /Terminal$/ })).toHaveAttribute('aria-checked', 'true')
-    await expect(reloadedRow.getByRole('switch', { name: /Coding agents$/ })).toHaveAttribute('aria-checked', 'true')
+    await expect(reloadedRow.getByRole('switch', { name: /Terminal$/ })).toBeChecked()
+    await expect(reloadedRow.getByRole('switch', { name: /Coding agents$/ })).toBeChecked()
 
     // Edit one skill locally, then turn Coding agents OFF.
     await writeFile(reviewSkill, '# Custom local edit\n', 'utf8')
     await reloadedRow.getByRole('switch', { name: /Coding agents$/ }).click()
-    await expect(reloadedRow.getByRole('switch', { name: /Coding agents$/ })).toHaveAttribute('aria-checked', 'false')
+    await expect(reloadedRow.getByRole('switch', { name: /Coding agents$/ })).not.toBeChecked()
 
     // Unmodified skill is removed while the locally edited skill is preserved on disk.
     expect(existsSync(coreSkill)).toBe(false)
@@ -108,12 +108,12 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       const turnOnButtons = panel.locator('tfoot').getByRole('button', { name: 'Turn on for all' })
       await expect(turnOnButtons).toHaveCount(2)
       await turnOnButtons.first().click()
-      await expect(firstRow.getByRole('switch', { name: /Terminal$/ })).toHaveAttribute('aria-checked', 'true')
-      await expect(secondRow.getByRole('switch', { name: /Terminal$/ })).toHaveAttribute('aria-checked', 'true')
+      await expect(firstRow.getByRole('switch', { name: /Terminal$/ })).toBeChecked()
+      await expect(secondRow.getByRole('switch', { name: /Terminal$/ })).toBeChecked()
 
       await panel.locator('tfoot').getByRole('button', { name: 'Turn on for all' }).click()
-      await expect(firstRow.getByRole('switch', { name: /Coding agents$/ })).toHaveAttribute('aria-checked', 'true')
-      await expect(secondRow.getByRole('switch', { name: /Coding agents$/ })).toHaveAttribute('aria-checked', 'true')
+      await expect(firstRow.getByRole('switch', { name: /Coding agents$/ })).toBeChecked()
+      await expect(secondRow.getByRole('switch', { name: /Coding agents$/ })).toBeChecked()
 
       // Expand first Worker row and inspect shell line unconditionally.
       await firstRow.locator('button[aria-expanded]').click()

@@ -1031,33 +1031,7 @@ func runLocalSkillMutation(
 		}
 	} else {
 		host := cli.LocalSetupHost(inv.Context)
-		pruneEnabled := len(targets) == 0 || slices.ContainsFunc(targets, func(t string) bool {
-			return strings.EqualFold(strings.TrimSpace(t), string(skills.TargetAuto))
-		})
-		if remove && !pruneEnabled {
-			if ws, getErr := host.GetWorkerSkills(inv.Context, nil); getErr == nil {
-				configured := ws.GetConfiguredTargets()
-				covered := slices.Clone(labels)
-				for _, rawTarget := range targets {
-					trimmed := strings.TrimSpace(rawTarget)
-					if strings.HasPrefix(strings.ToLower(trimmed), "dir:") {
-						continue
-					}
-					if norm, normErr := skills.NormalizeTarget(trimmed); normErr == nil && !slices.Contains(covered, string(norm)) {
-						covered = append(covered, string(norm))
-					}
-				}
-				allCovered := true
-				for _, ct := range configured {
-					if !slices.Contains(covered, ct) {
-						allCovered = false
-						break
-					}
-				}
-				pruneEnabled = allCovered
-			}
-		}
-		outcomes, err = host.MutateLocalSkills(inv.Context, !remove, dirs, labels, pruneEnabled, names, opts)
+		outcomes, err = host.MutateLocalSkills(inv.Context, !remove, dirs, labels, targets, names, opts)
 		if err != nil {
 			return skillMutationResult{}, mapSkillDiskError(err, forceVerb)
 		}

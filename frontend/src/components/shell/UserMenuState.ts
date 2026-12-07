@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import { useNavigate, useSearchParams } from '@solidjs/router'
-import { createSignal, onCleanup } from 'solid-js'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { showWarnToast } from '~/components/common/Toast'
 import { DEFAULT_NAV_GROUP_ID } from '~/components/settings/navGroups'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
@@ -98,6 +98,10 @@ export const PreferencesAddress: Component = () => {
     clear: () => setParams({ [PREFERENCES_PARAM]: null }, { replace: true }),
     back: () => navigate(-1),
   })
+  createEffect(() => {
+    if (params[PREFERENCES_PARAM] !== 'developer-tools')
+      clearDeveloperToolsTarget()
+  })
   onCleanup(() => {
     setAddress(null)
     clearDeveloperToolsTarget()
@@ -113,12 +117,10 @@ export const PreferencesAddress: Component = () => {
 }
 
 const [showAboutDialog, setShowAboutDialog] = createSignal(false)
-const [developerToolsTargetSignal, setDeveloperToolsTargetSignal] = createSignal<string | null>(null)
+const [developerToolsTarget, setDeveloperToolsTargetSignal] = createSignal<string | null>(null)
 let targetScopeCleanup: (() => void) | null = null
 
-export function developerToolsTarget(): string | null {
-  return developerToolsTargetSignal()
-}
+export { developerToolsTarget }
 
 export function clearDeveloperToolsTarget(): void {
   targetScopeCleanup?.()
@@ -168,6 +170,8 @@ export function showPreferencesDialog(): string | null {
  * Router.
  */
 export function openPreferences(category: string = DEFAULT_NAV_GROUP_ID): void {
+  if (category !== 'developer-tools')
+    clearDeveloperToolsTarget()
   const here = address()
   if (!here)
     return

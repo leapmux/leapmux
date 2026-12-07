@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,12 +76,28 @@ func commandIsExecutable(path string) bool {
 }
 
 func fileSHA256(path string) (string, error) {
-	raw, err := readRegularNoFollow(path)
+	parent, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	defer func() { _ = parent.Close() }()
+	f, err := setupfs.OpenEntry(parent, filepath.Base(path), false)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", path)
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func findManagedCLIEntry(entries []ManagedCLIEntry, path string) (ManagedCLIEntry, bool) {
@@ -125,16 +142,15 @@ const (
 )
 
 type cliSpellingStatus struct {
-	spelling   string
-	dest       string
-	state      cliEntryState
-	winner     string
-	canResolve bool
+	spelling     string
+	dest         string
+	state        cliEntryState
+	canResolve   bool
+	managedEntry *ManagedCLIEntry
 }
 
 type cliInspection struct {
 	binDir            string
-	onPath            bool
 	sourceAvailable   bool
 	unavailableReason string
 	installedCount    int
@@ -155,7 +171,6 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 
 	out := cliInspection{
 		binDir:          binDir,
-		onPath:          onPath,
 		sourceAvailable: sourceAvailable,
 		entries:         make(map[string]cliSpellingStatus, len(cliSpellings)),
 		resolvableNotes: make(map[string]string),
@@ -168,12 +183,11 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 		dest := filepath.Join(binDir, commandFilename(spelling))
 		st := cliSpellingStatus{spelling: spelling, dest: dest, state: cliEntryAbsent}
 
-		// Check if another executable on PATH already provides or shadows this spelling.
+		// Check if another executable on PATH (or discovery dirs) provides or shadows this spelling.
 		winner := sp.winningCommand(spelling, sp.directories, nil)
 		if winner != "" && !sameCommandEntry(winner, dest) {
-			if externalLeapMux(winner) || sameTargetFile(winner, source) || sp.commandShadowsDestination(winner, dest, spelling, onPath) {
+			if sameTargetFile(winner, source) || externalLeapMux(winner) {
 				st.state = cliEntryExternal
-				st.winner = winner
 				out.installedCount++
 				out.notes = append(out.notes, &pb.SetupNote{
 					Id:         cliNoteID(pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, spelling),
@@ -186,6 +200,39 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 				})
 				out.entries[spelling] = st
 				continue
+			}
+			if sp.commandShadowsDestination(winner, dest, spelling, onPath) {
+				st.state = cliEntryConflict
+				st.canResolve = false
+				out.notes = append(out.notes, &pb.SetupNote{
+					Id:         cliNoteID(pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI, spelling),
+					Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
+					Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI,
+					Title:      fmt.Sprintf("Another %s is earlier on PATH", spelling),
+					Message:    fmt.Sprintf("%s shadows %s on PATH, so LeapMux left %s uninstalled.", winner, dest, spelling),
+					Path:       winner,
+					CanResolve: false,
+				})
+				out.entries[spelling] = st
+				continue
+			}
+		} else if len(sp.discovery) > 0 {
+			if discovered := sp.winningCommand(spelling, sp.discovery, nil); discovered != "" && !sameCommandEntry(discovered, dest) {
+				if sameTargetFile(discovered, source) || externalLeapMux(discovered) {
+					st.state = cliEntryExternal
+					out.installedCount++
+					out.notes = append(out.notes, &pb.SetupNote{
+						Id:         cliNoteID(pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, spelling),
+						Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
+						Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI,
+						Title:      fmt.Sprintf("Using existing %s", spelling),
+						Message:    fmt.Sprintf("Found %s at %s, so LeapMux left it in place.", spelling, discovered),
+						Path:       discovered,
+						CanResolve: false,
+					})
+					out.entries[spelling] = st
+					continue
+				}
 			}
 		}
 
@@ -210,6 +257,7 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 					out.installedCount++
 				} else {
 					st.state = cliEntryManagedCurrent
+					st.managedEntry = &ManagedCLIEntry{Path: dest, LinkTarget: target}
 					out.installedCount++
 				}
 			} else {
@@ -223,14 +271,23 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 					st.state = cliEntryManagedOutdated
 				} else {
 					st.state = cliEntryManagedCurrent
+					st.managedEntry = &ManagedCLIEntry{Path: dest, SHA256: hash}
 				}
 				out.installedCount++
-			} else if sourceHash != "" && hErr == nil && hash == sourceHash {
-				st.state = cliEntryManagedCurrent
-				out.installedCount++
 			} else if externalLeapMux(dest) {
-				st.state = cliEntryManagedCurrent
+				// Leave an unmanaged standalone LeapMux binary in place instead of
+				// adopting and later deleting it without backup.
+				st.state = cliEntryExternal
 				out.installedCount++
+				out.notes = append(out.notes, &pb.SetupNote{
+					Id:         cliNoteID(pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, spelling),
+					Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
+					Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI,
+					Title:      fmt.Sprintf("Using existing %s", spelling),
+					Message:    fmt.Sprintf("Found %s at %s, so LeapMux left it in place.", spelling, dest),
+					Path:       dest,
+					CanResolve: false,
+				})
 			} else {
 				st.state = cliEntryConflict
 				st.canResolve = true
@@ -267,6 +324,9 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 		return nil, []string{insp.unavailableReason}, nil
 	}
 	if !dryRun {
+		if err := validateDestinationPath(a, insp.binDir); err != nil {
+			return nil, nil, err
+		}
 		sweepOldWindowsBinaries(insp.binDir)
 	}
 	var changes []*pb.SetupPlannedChange
@@ -276,20 +336,10 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 		case cliEntryExternal:
 			continue
 		case cliEntryManagedCurrent:
-			// Ensure managed entry is tracked in state.
-			if !dryRun {
+			// Ensure managed entry is tracked in state without re-statting or re-hashing.
+			if !dryRun && st.managedEntry != nil {
 				if _, ok := findManagedCLIEntry(state.ManagedCLIPaths, st.dest); !ok {
-					if info, err := os.Lstat(st.dest); err == nil {
-						if info.Mode()&os.ModeSymlink != 0 {
-							if target, err := os.Readlink(st.dest); err == nil {
-								state.ManagedCLIPaths = upsertManagedCLIEntry(state.ManagedCLIPaths, ManagedCLIEntry{Path: st.dest, LinkTarget: target})
-							}
-						} else if info.Mode().IsRegular() {
-							if hash, err := fileSHA256(st.dest); err == nil {
-								state.ManagedCLIPaths = upsertManagedCLIEntry(state.ManagedCLIPaths, ManagedCLIEntry{Path: st.dest, SHA256: hash})
-							}
-						}
-					}
+					state.ManagedCLIPaths = upsertManagedCLIEntry(state.ManagedCLIPaths, *st.managedEntry)
 				}
 			}
 			continue
@@ -300,6 +350,9 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 			}
 			var backupPath string
 			if !dryRun {
+				if err := validateDestinationPath(a, st.dest); err != nil {
+					return changes, nil, err
+				}
 				var err error
 				backupPath, err = backupFile(a, now, st.dest)
 				if err != nil {
@@ -325,6 +378,9 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 				continue
 			}
 			if !dryRun {
+				if err := validateDestinationPath(a, st.dest); err != nil {
+					return changes, nil, err
+				}
 				entry, err := installCLIBinary(insp.binDir, spelling, h.cfg.CommandSource)
 				if err != nil {
 					return changes, nil, err
@@ -348,6 +404,9 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 func (h *Host) uninstallCLI(a Account, state *AccountState, dryRun bool) ([]*pb.SetupPlannedChange, error) {
 	binDir := userCommandDir(a)
 	if !dryRun {
+		if err := validateDestinationPath(a, binDir); err != nil {
+			return nil, err
+		}
 		sweepOldWindowsBinaries(binDir)
 	}
 	var changes []*pb.SetupPlannedChange
@@ -365,13 +424,16 @@ func (h *Host) uninstallCLI(a Account, state *AccountState, dryRun bool) ([]*pb.
 			owned = rErr == nil && entry.LinkTarget != "" && target == entry.LinkTarget
 		} else if info.Mode().IsRegular() {
 			hash, hErr := fileSHA256(entry.Path)
-			owned = (entry.SHA256 != "" && hErr == nil && hash == entry.SHA256) || externalLeapMux(entry.Path)
+			owned = entry.SHA256 != "" && hErr == nil && hash == entry.SHA256
 		}
 		if !owned {
-			// A foreign file or symlink replaced this path; leave it untouched.
+			// A foreign file, user standalone binary, or replacement symlink took this path; leave it untouched.
 			continue
 		}
 		if !dryRun {
+			if err := validateDestinationPath(a, entry.Path); err != nil {
+				return changes, err
+			}
 			if err := removeCLIBinary(entry.Path); err != nil {
 				return changes, fmt.Errorf("remove %s: %w", entry.Path, err)
 			}

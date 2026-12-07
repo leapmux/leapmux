@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('~/api/platformBridge', () => ({
   platformBridge: {
-    claimSetupSuggestion: () => mocks.claimSetupSuggestion(),
+    claimSetupSuggestion: (...args: unknown[]) => mocks.claimSetupSuggestion(...args),
   },
   desktopSetup: {
     getDeveloperTools: (...args: unknown[]) => mocks.getDeveloperTools(...args),
@@ -203,5 +203,29 @@ describe('DeveloperToolsInvitation', () => {
 
     expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument()
     expect(screen.queryByText(/connection closed after abort/)).not.toBeInTheDocument()
+  })
+
+  it('forwards AbortSignal to claimSetupSuggestion and omits unavailable capabilities from Set up', async () => {
+    mocks.getDeveloperTools.mockResolvedValueOnce({
+      status: setupHost('local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.UNAVAILABLE, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+
+    render(() => <DeveloperToolsInvitation ready={true} />)
+    const setUpBtn = await screen.findByRole('button', { name: 'Set up' })
+    expect(mocks.claimSetupSuggestion).toHaveBeenCalledWith(expect.objectContaining({
+      signal: expect.any(AbortSignal),
+    }))
+
+    fireEvent.click(setUpBtn)
+    await screen.findByText(/Developer tools set up/)
+    expect(mocks.setDeveloperTools).toHaveBeenCalledWith(
+      { agents: true },
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }),
+    )
   })
 })

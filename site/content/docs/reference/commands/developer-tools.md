@@ -44,7 +44,7 @@ leapmux setup [capability] [flags]
 | `--off` | turn off the selected developer tools and remove LeapMux-managed files |
 | `--yes` | apply changes without prompting |
 | `--dry-run` | preview changes without writing any files or settings |
-| `--force` | back up and overwrite locally edited skills or re-add removed shell lines |
+| `--force` | back up and replace conflicting CLI links or edited skills, re-add removed shell lines, or force-remove edited skills with --off |
 
 ```sh
 # Interactively set up CLI commands, shell completion, and Agent Skills on this computer.

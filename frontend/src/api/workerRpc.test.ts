@@ -115,14 +115,6 @@ beforeEach(() => {
 })
 
 describe('callWorker retries an Unavailable reply', () => {
-  it('returns the first Worker refusal when retryUnavailable is false', async () => {
-    const { workerSystem } = await import('./workerRpc')
-    const refusal = unavailable()
-    callWorkerMock.mockRejectedValueOnce(refusal).mockResolvedValue({})
-    await expect(workerSystem.getDeveloperTools('worker', {}, { retryUnavailable: false })).rejects.toBe(refusal)
-    expect(callWorkerMock).toHaveBeenCalledOnce()
-  })
-
   // The worker declares Unavailable as "the caller should retry": an
   // incomplete provider scan, a subagent registry that is not loaded, and
   // a steering message that arrives too early all answer with it. Handling

@@ -2,19 +2,20 @@ package cmd
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
-	"github.com/leapmux/leapmux/developertools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/util/termsanitize"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
+
+const maxSetupFanOut = 8
 
 func newSetupCommand() *cobra.Command {
 	root := cli.NewLeaf(cli.Leaf{
@@ -37,7 +38,7 @@ func newSetupCommand() *cobra.Command {
 			fs.Bool("off", false, "turn off the selected developer tools and remove LeapMux-managed files")
 			fs.Bool("yes", false, "apply changes without prompting")
 			fs.Bool("dry-run", false, "preview changes without writing any files or settings")
-			fs.Bool("force", false, "back up and overwrite locally edited skills or re-add removed shell lines")
+			fs.Bool("force", false, "back up and replace conflicting CLI links or edited skills, re-add removed shell lines, or force-remove edited skills with --off")
 			for _, name := range []string{"off", "yes", "dry-run", "force"} {
 				cli.SetFlagGroup(fs, name, "Action")
 			}
@@ -87,6 +88,32 @@ func parseSetupCapability(raw string) (wantTerminal, wantAgents bool, err error)
 	}
 }
 
+func runSetupPass(
+	destinations []setupDestination,
+	run func(setupDestination) *setupDestinationResult,
+) []*setupDestinationResult {
+	results := make([]*setupDestinationResult, len(destinations))
+	if len(destinations) <= 1 {
+		for i, d := range destinations {
+			results[i] = run(d)
+		}
+		return results
+	}
+	sem := make(chan struct{}, min(maxSetupFanOut, len(destinations)))
+	var wg sync.WaitGroup
+	for i, d := range destinations {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, dest setupDestination) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			results[idx] = run(dest)
+		}(i, d)
+	}
+	wg.Wait()
+	return results
+}
+
 func runSetupStatus(inv *cli.Invocation) (any, error) {
 	routes, err := openSetupRoutes(inv)
 	if err != nil {
@@ -95,24 +122,22 @@ func runSetupStatus(inv *cli.Invocation) (any, error) {
 	defer routes.close()
 
 	report := setupReport{
-		Destinations: make([]*setupDestinationResult, 0, len(routes.destinations)),
-		showStatus:   true,
-	}
-	for _, d := range routes.destinations {
-		row := &setupDestinationResult{
-			WorkerID:   d.workerID,
-			WorkerName: d.workerName,
-			Offline:    d.offline,
-		}
-		if !d.offline {
-			status, err := setupGet(inv.Context, d)
-			if err != nil {
-				row.Error = err.Error()
-			} else {
-				row.Status = status
+		Destinations: runSetupPass(routes.destinations, func(d setupDestination) *setupDestinationResult {
+			row := &setupDestinationResult{
+				WorkerID: d.workerID,
+				Offline:  d.offline,
 			}
-		}
-		report.Destinations = append(report.Destinations, row)
+			if !d.offline {
+				status, getErr := setupGet(inv.Context, d)
+				if getErr != nil {
+					row.Error = getErr.Error()
+				} else {
+					row.Status = status
+				}
+			}
+			return row
+		}),
+		showStatus: true,
 	}
 	return finishSetup(inv, report)
 }
@@ -139,7 +164,14 @@ func runSetup(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("non-interactive terminal requires --yes to apply changes (or pass --dry-run to preview)")
 	}
 
-	buildReq := func(ctx context.Context, d setupDestination, preview bool) (*pb.SetDeveloperToolsRequest, *pb.GetDeveloperToolsResponse, error) {
+	executeDestination := func(d setupDestination, preview bool) *setupDestinationResult {
+		row := &setupDestinationResult{
+			WorkerID: d.workerID,
+			Offline:  d.offline,
+		}
+		if d.offline {
+			return row
+		}
 		req := &pb.SetDeveloperToolsRequest{DryRun: preview, Force: force}
 		if wantTerminal {
 			v := desired
@@ -149,64 +181,31 @@ func runSetup(inv *cli.Invocation) (any, error) {
 			v := desired
 			req.Agents = &v
 		}
-		var current *pb.GetDeveloperToolsResponse
-		if (force && desired) || interactive {
-			st, getErr := setupGet(ctx, d)
-			if getErr != nil {
-				return nil, nil, getErr
-			}
-			current = st
-			if force && desired {
-				status := st.GetStatus()
-				if wantTerminal {
-					for _, n := range status.GetTerminal().GetNotes() {
-						if n.GetCanResolve() && n.GetId() != "" {
-							req.ResolveNoteIds = append(req.ResolveNoteIds, n.GetId())
-						}
-					}
-				}
-				if wantAgents {
-					for _, n := range status.GetAgents().GetNotes() {
-						if n.GetCanResolve() && n.GetId() != "" {
-							req.ResolveNoteIds = append(req.ResolveNoteIds, n.GetId())
-						}
-					}
-				}
-			}
+		res, setErr := setupSet(inv.Context, d, req)
+		if setErr != nil {
+			row.Error = setErr.Error()
+		} else {
+			row.Result = res
 		}
-		return req, current, nil
+		return row
 	}
 
 	if interactive {
-		previews := make([]*setupDestinationResult, 0, len(routes.destinations))
-		for _, d := range routes.destinations {
-			row := &setupDestinationResult{
-				WorkerID:   d.workerID,
-				WorkerName: d.workerName,
-				Offline:    d.offline,
-			}
-			if !d.offline {
-				req, current, reqErr := buildReq(inv.Context, d, true)
-				if reqErr != nil {
-					row.Error = reqErr.Error()
-				} else {
-					row.Status = current
-					res, setErr := setupSet(inv.Context, d, req)
-					if setErr != nil {
-						if errors.Is(setErr, developertools.ErrEphemeral) {
-							row.Error = setErr.Error()
-						} else {
-							row.Error = setErr.Error()
-						}
-					} else {
-						row.Result = res
-					}
-				}
-			}
-			previews = append(previews, row)
-		}
+		previews := runSetupPass(routes.destinations, func(d setupDestination) *setupDestinationResult {
+			return executeDestination(d, true)
+		})
 		if err := printInteractiveSetupSummary(inv.Printer.Out, previews, wantTerminal, wantAgents, off); err != nil {
 			return nil, err
+		}
+		hasApplicable := false
+		for _, p := range previews {
+			if !p.Offline && p.Error == "" {
+				hasApplicable = true
+				break
+			}
+		}
+		if !hasApplicable {
+			return finishSetup(inv, setupReport{Destinations: previews, DryRun: true, turningOff: off})
 		}
 		confirmed, err := confirmSetupPrompt(inv.Stdin, inv.Printer.Out, wantTerminal, wantAgents, off)
 		if err != nil {
@@ -219,31 +218,11 @@ func runSetup(inv *cli.Invocation) (any, error) {
 	}
 
 	report := setupReport{
-		Destinations: make([]*setupDestinationResult, 0, len(routes.destinations)),
-		DryRun:       dryRun,
-		turningOff:   off,
-	}
-	for _, d := range routes.destinations {
-		row := &setupDestinationResult{
-			WorkerID:   d.workerID,
-			WorkerName: d.workerName,
-			Offline:    d.offline,
-		}
-		if !d.offline {
-			req, current, reqErr := buildReq(inv.Context, d, dryRun)
-			if reqErr != nil {
-				row.Error = reqErr.Error()
-			} else {
-				row.Status = current
-				res, setErr := setupSet(inv.Context, d, req)
-				if setErr != nil {
-					row.Error = setErr.Error()
-				} else {
-					row.Result = res
-				}
-			}
-		}
-		report.Destinations = append(report.Destinations, row)
+		Destinations: runSetupPass(routes.destinations, func(d setupDestination) *setupDestinationResult {
+			return executeDestination(d, dryRun)
+		}),
+		DryRun:     dryRun,
+		turningOff: off,
 	}
 	return finishSetup(inv, report)
 }
@@ -281,7 +260,11 @@ func printInteractiveSetupSummary(w io.Writer, previews []*setupDestinationResul
 				}
 			}
 			if off {
-				if _, err := fmt.Fprintf(w, "  Terminal       remove LeapMux CLI links and shell integration (%s)\n", strings.Join(shells, ", ")); err != nil {
+				offSummary := "remove LeapMux CLI links and shell integration"
+				if len(shells) > 0 {
+					offSummary = fmt.Sprintf("%s (%s)", offSummary, strings.Join(shells, ", "))
+				}
+				if _, err := fmt.Fprintf(w, "  Terminal       %s\n", termsanitize.SingleLine(offSummary)); err != nil {
 					return err
 				}
 			} else {
@@ -343,6 +326,9 @@ func confirmSetupPrompt(r io.Reader, w io.Writer, wantTerminal, wantAgents, off 
 	line, err := bufio.NewReader(r).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
+	}
+	if errors.Is(err, io.EOF) && line == "" {
+		return false, nil
 	}
 	ans := strings.ToLower(strings.TrimSpace(line))
 	if ans == "" {

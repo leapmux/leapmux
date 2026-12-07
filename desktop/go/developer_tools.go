@@ -72,22 +72,32 @@ func (a *App) startDeveloperToolsRefresh() {
 }
 
 func (a *App) activeLocalWorkerID(c *desktopConnection) string {
-	if c == nil {
+	a.lifecycleMu.RLock()
+	defer a.lifecycleMu.RUnlock()
+	_, running, id := a.localWorkerInfoLocked(c)
+	if !running {
 		return ""
 	}
-	if c.solo != nil {
-		if c.solo.instance != nil {
-			return c.solo.instance.WorkerID()
-		}
-		return ""
+	return id
+}
+
+func backfillWorkerID(status *pb.DeveloperToolsStatus, workerID string) {
+	if workerID != "" && status != nil && status.GetWorkerId() == "" {
+		status.WorkerId = workerID
 	}
-	if a.localWorker != nil {
-		running, id := a.localWorker.RunningInfo()
-		if running {
-			return id
-		}
+}
+
+func (a *App) bindingStillValid(c *desktopConnection, expectedBinding string) error {
+	if c == nil || c.proxy == nil || c.proxy.jar == nil || expectedBinding == "" {
+		return errDesktopSessionChanged
 	}
-	return ""
+	a.lifecycleMu.RLock()
+	stillValid := a.connection == c && nativeSetupBinding(c.proxy.jar) == expectedBinding
+	a.lifecycleMu.RUnlock()
+	if !stillValid {
+		return errDesktopSessionChanged
+	}
+	return nil
 }
 
 // verifyDesktopSetupSession checks that the Desktop session binding is still
@@ -114,11 +124,8 @@ func (a *App) verifyDesktopSetupSession(ctx context.Context, c *desktopConnectio
 	if user.GetSessionReport().GetUser().GetId() == "" {
 		return nil, "", errors.New("sign in before opening developer tools")
 	}
-	a.lifecycleMu.RLock()
-	stillValid := a.connection == c && nativeSetupBinding(j) == binding
-	a.lifecycleMu.RUnlock()
-	if !stillValid {
-		return nil, "", errDesktopSessionChanged
+	if err := a.bindingStillValid(c, binding); err != nil {
+		return nil, "", err
 	}
 	return a.setup, a.activeLocalWorkerID(c), nil
 }
@@ -147,7 +154,18 @@ func runDesktopSetup[Resp any](
 	if err != nil {
 		return zero, err
 	}
-	return run(ctx, host, workerID)
+	admit := func() error {
+		return a.bindingStillValid(c, binding)
+	}
+	ctx = developertools.WithAdmission(ctx, admit)
+	resp, err := run(ctx, host, workerID)
+	if err != nil {
+		return zero, err
+	}
+	if err := admit(); err != nil {
+		return zero, err
+	}
+	return resp, nil
 }
 
 func (a *App) GetDeveloperTools(ctx context.Context, binding string, req *pb.GetDeveloperToolsRequest) (*pb.GetDeveloperToolsResponse, error) {
@@ -156,9 +174,7 @@ func (a *App) GetDeveloperTools(ctx context.Context, binding string, req *pb.Get
 		if err != nil {
 			return nil, err
 		}
-		if workerID != "" && resp.GetStatus() != nil && resp.GetStatus().GetWorkerId() == "" {
-			resp.Status.WorkerId = workerID
-		}
+		backfillWorkerID(resp.GetStatus(), workerID)
 		return resp, nil
 	})
 }
@@ -169,9 +185,7 @@ func (a *App) SetDeveloperTools(ctx context.Context, binding string, req *pb.Set
 		if err != nil {
 			return nil, err
 		}
-		if workerID != "" && resp.GetStatus() != nil && resp.GetStatus().GetWorkerId() == "" {
-			resp.Status.WorkerId = workerID
-		}
+		backfillWorkerID(resp.GetStatus(), workerID)
 		return resp, nil
 	})
 }

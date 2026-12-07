@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { overlineProperties } from '~/styles/shared.css'
 import { compactTextSize } from '~/styles/tokens'
 
 export const panel = style({
@@ -21,13 +22,6 @@ export const headerText = style({
   flexDirection: 'column',
   gap: 'var(--space-1)',
   minWidth: 0,
-})
-
-export const title = style({
-  margin: 0,
-  fontSize: 'var(--text-4)',
-  fontWeight: 600,
-  color: 'var(--foreground)',
 })
 
 export const subtitle = style({
@@ -117,48 +111,8 @@ export const switchCell = style({
   gap: 'var(--space-2)',
 })
 
-export const switchButton = style({
-  position: 'relative',
-  display: 'inline-flex',
-  alignItems: 'center',
-  width: '36px',
-  height: '20px',
-  padding: '2px',
-  borderRadius: '9999px',
-  border: '1px solid var(--border)',
-  background: 'var(--muted)',
-  cursor: 'pointer',
-  transition: 'background-color 120ms ease, border-color 120ms ease',
-  flexShrink: 0,
-  selectors: {
-    '&[aria-checked="true"]': {
-      background: 'var(--primary)',
-      borderColor: 'var(--primary)',
-    },
-    '&:disabled': {
-      opacity: 0.55,
-      cursor: 'not-allowed',
-    },
-  },
-})
-
-export const switchThumb = style({
-  display: 'block',
-  width: '14px',
-  height: '14px',
-  borderRadius: '9999px',
-  background: 'var(--background)',
-  transform: 'translateX(0)',
-  transition: 'transform 120ms ease',
-  selectors: {
-    [`${switchButton}[aria-checked="true"] &`]: {
-      transform: 'translateX(16px)',
-    },
-  },
-})
-
 export const okBadge = style({
-  color: 'var(--success)',
+  color: 'var(--success-text)',
   fontSize: 'var(--text-8)',
   fontWeight: 600,
 })
@@ -166,7 +120,7 @@ export const okBadge = style({
 export const noteBadge = style({
   display: 'inline-flex',
   alignItems: 'center',
-  gap: '4px',
+  gap: 'var(--space-1)',
   padding: '1px 6px',
   borderRadius: 'var(--radius-small)',
   background: 'color-mix(in srgb, var(--warning) 14%, transparent)',
@@ -224,12 +178,8 @@ export const detailSection = style({
 })
 
 export const sectionHeading = style({
+  ...overlineProperties,
   margin: 0,
-  fontSize: 'var(--text-8)',
-  fontWeight: 600,
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
-  color: 'var(--muted-foreground)',
 })
 
 export const shellRow = style({
@@ -242,7 +192,7 @@ export const shellRow = style({
   background: 'var(--background)',
 })
 
-export const shellRowTop = style({
+export const rowHeader = style({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
@@ -266,14 +216,6 @@ export const noteCard = style({
   borderRadius: 'var(--radius-small)',
   border: '1px solid var(--border)',
   background: 'var(--background)',
-})
-
-export const noteHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  flexWrap: 'wrap',
 })
 
 export const noteActions = style({
@@ -344,9 +286,9 @@ export const diffMeta = style({
 })
 
 export const diffAdd = style({
-  color: 'var(--success)',
+  color: 'var(--success-text)',
 })
 
 export const diffRemove = style({
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
 })

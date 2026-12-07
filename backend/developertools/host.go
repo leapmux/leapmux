@@ -24,7 +24,28 @@ var (
 	// ErrEphemeral indicates the destination is an ephemeral SSH Worker that
 	// cannot persist developer tools.
 	ErrEphemeral = errors.New("developer tools cannot be persisted on an ephemeral Worker")
+
+	errInvalidAccount = errors.New("developer tools setup could not establish the local account and installation")
 )
+
+type admissionContextKey struct{}
+
+// WithAdmission attaches a caller-supplied admission check (such as Desktop
+// session-binding validation) that Host runs under the account lock before any
+// disk mutation and before returning local inspection data.
+func WithAdmission(ctx context.Context, admit func() error) context.Context {
+	if admit == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, admissionContextKey{}, admit)
+}
+
+func checkAdmission(ctx context.Context) error {
+	if admit, _ := ctx.Value(admissionContextKey{}).(func() error); admit != nil {
+		return admit()
+	}
+	return nil
+}
 
 // Account identifies the current OS login independently of the service environment.
 type Account struct {
@@ -32,7 +53,6 @@ type Account struct {
 	InstallationID                    string
 	LoginShell                        string
 	LocalData, RoamingData, Documents string
-	ProgramFiles                      string
 }
 
 func (a Account) destinationID() string {
@@ -100,7 +120,7 @@ func (h *Host) resolveAccount(ctx context.Context) (Account, error) {
 		return a, err
 	}
 	if !checkAccount(a) {
-		return a, errors.New("developer tools setup could not establish the local account and installation")
+		return a, errInvalidAccount
 	}
 	return a, nil
 }

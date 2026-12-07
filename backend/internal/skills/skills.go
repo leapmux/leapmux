@@ -1205,12 +1205,22 @@ func executeInstall(targetDir string, plans []installPlan, anyWrite bool) ([]Ins
 	return outcomes, nil
 }
 
-func plannedInstallOutcomes(plans []installPlan) []InstallOutcome {
+func plannedOutcomes[T interface {
+	plannedOutcome() InstallOutcome
+}](plans []T) []InstallOutcome {
 	outcomes := make([]InstallOutcome, 0, len(plans))
 	for _, p := range plans {
-		outcomes = append(outcomes, InstallOutcome{Name: p.skill.Name, Action: p.action, Path: p.path})
+		outcomes = append(outcomes, p.plannedOutcome())
 	}
 	return outcomes
+}
+
+func (p installPlan) plannedOutcome() InstallOutcome {
+	return InstallOutcome{Name: p.skill.Name, Action: p.action, Path: p.path}
+}
+
+func (p uninstallPlan) plannedOutcome() InstallOutcome {
+	return InstallOutcome{Name: p.skill.Name, Action: p.action, Path: p.path}
 }
 
 // Install writes the requested bundled skills into targetDir. When opts.Force
@@ -1224,7 +1234,7 @@ func Install(targetDir string, names []string, opts Options) ([]InstallOutcome, 
 		return nil, err
 	}
 	if opts.DryRun {
-		return plannedInstallOutcomes(plans), nil
+		return plannedOutcomes(plans), nil
 	}
 	return executeInstall(targetDir, plans, anyWrite)
 }
@@ -1276,7 +1286,7 @@ func InstallTargets(dirs []string, names []string, opts Options) ([][]InstallOut
 		},
 		func(dir string, p installTargetPlan) ([]InstallOutcome, error) {
 			if opts.DryRun {
-				return plannedInstallOutcomes(p.plans), nil
+				return plannedOutcomes(p.plans), nil
 			}
 			return executeInstall(dir, p.plans, p.anyWrite)
 		},
@@ -1466,14 +1476,6 @@ func removeManagedSkillInRoot(targetRoot *os.Root, p uninstallPlan) error {
 	return nil
 }
 
-func plannedUninstallOutcomes(plans []uninstallPlan) []InstallOutcome {
-	outcomes := make([]InstallOutcome, 0, len(plans))
-	for _, p := range plans {
-		outcomes = append(outcomes, InstallOutcome{Name: p.skill.Name, Action: p.action, Path: p.path})
-	}
-	return outcomes
-}
-
 // Uninstall removes the requested LeapMux-managed skills from targetDir. When
 // opts.Force is false, only files tracked in the skill's manifest (plus the
 // marker and empty subdirectories) are removed so user-added files survive. When
@@ -1486,7 +1488,7 @@ func Uninstall(targetDir string, names []string, opts Options) ([]InstallOutcome
 		return nil, err
 	}
 	if opts.DryRun {
-		return plannedUninstallOutcomes(plans), nil
+		return plannedOutcomes(plans), nil
 	}
 	return executeUninstall(targetDir, plans)
 }
@@ -1502,7 +1504,7 @@ func UninstallTargets(dirs []string, names []string, opts Options) ([][]InstallO
 		},
 		func(dir string, plans []uninstallPlan) ([]InstallOutcome, error) {
 			if opts.DryRun {
-				return plannedUninstallOutcomes(plans), nil
+				return plannedOutcomes(plans), nil
 			}
 			return executeUninstall(dir, plans)
 		},

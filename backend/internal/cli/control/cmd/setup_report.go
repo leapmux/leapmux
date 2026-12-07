@@ -13,12 +13,11 @@ import (
 )
 
 type setupDestinationResult struct {
-	WorkerID   string                        `json:"worker_id,omitempty"`
-	WorkerName string                        `json:"worker_name,omitempty"`
-	Offline    bool                          `json:"offline,omitempty"`
-	Error      string                        `json:"error,omitempty"`
-	Status     *pb.GetDeveloperToolsResponse `json:"-"`
-	Result     *pb.SetDeveloperToolsResponse `json:"-"`
+	WorkerID string                        `json:"worker_id,omitempty"`
+	Offline  bool                          `json:"offline,omitempty"`
+	Error    string                        `json:"error,omitempty"`
+	Status   *pb.GetDeveloperToolsResponse `json:"-"`
+	Result   *pb.SetDeveloperToolsResponse `json:"-"`
 }
 
 func (r setupDestinationResult) MarshalJSON() ([]byte, error) {
@@ -62,8 +61,8 @@ func (r *setupDestinationResult) label() string {
 		acct := strings.TrimSpace(st.GetAccount())
 		host := strings.TrimSpace(st.GetHostname())
 		if acct != "" && host != "" {
-			if r.WorkerName != "" {
-				return fmt.Sprintf("%s (%s@%s)", r.WorkerName, acct, host)
+			if r.WorkerID != "" {
+				return fmt.Sprintf("%s (%s@%s)", r.WorkerID, acct, host)
 			}
 			return fmt.Sprintf("%s@%s", acct, host)
 		}
@@ -73,9 +72,6 @@ func (r *setupDestinationResult) label() string {
 		if acct != "" {
 			return acct
 		}
-	}
-	if r.WorkerName != "" {
-		return r.WorkerName
 	}
 	if r.WorkerID != "" {
 		return r.WorkerID
@@ -103,22 +99,43 @@ func setupShellName(s *pb.SetupShellStatus) string {
 	return strings.ToLower(strings.TrimPrefix(s.GetShell().String(), "SETUP_SHELL_"))
 }
 
-func formatCapabilitySummary(st *pb.DeveloperToolsStatus, capKind string) string {
+func allSetupNotes(st *pb.DeveloperToolsStatus) []*pb.SetupNote {
+	if st == nil {
+		return nil
+	}
+	termNotes := st.GetTerminal().GetNotes()
+	agNotes := st.GetAgents().GetNotes()
+	if len(termNotes) == 0 && len(agNotes) == 0 {
+		return nil
+	}
+	out := make([]*pb.SetupNote, 0, len(termNotes)+len(agNotes))
+	out = append(out, termNotes...)
+	out = append(out, agNotes...)
+	return out
+}
+
+func formatCapabilitySummary(st *pb.DeveloperToolsStatus, capKind pb.SetupCapability) string {
 	if st == nil {
 		return "unknown"
 	}
-	if capKind == "terminal" {
-		term := st.GetTerminal()
-		if term == nil {
-			return "off"
-		}
-		switch term.GetState() {
-		case pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON:
-			if len(term.GetNotes()) > 0 {
-				return fmt.Sprintf("on (%d %s)", len(term.GetNotes()), pluralWord(len(term.GetNotes()), "note", "notes"))
+	var capSt *pb.SetupCapabilityStatus
+	if capKind == pb.SetupCapability_SETUP_CAPABILITY_TERMINAL {
+		capSt = st.GetTerminal()
+	} else {
+		capSt = st.GetAgents()
+	}
+	if capSt == nil {
+		return "off"
+	}
+	noteCount := len(capSt.GetNotes())
+	switch capSt.GetState() {
+	case pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON:
+		if capKind == pb.SetupCapability_SETUP_CAPABILITY_TERMINAL {
+			if noteCount > 0 {
+				return fmt.Sprintf("on (%s)", pluralize(noteCount, "note", "notes"))
 			}
 			var shells []string
-			for _, s := range term.GetShells() {
+			for _, s := range capSt.GetShells() {
 				if s.GetConfigured() {
 					shells = append(shells, setupShellName(s))
 				}
@@ -127,47 +144,22 @@ func formatCapabilitySummary(st *pb.DeveloperToolsStatus, capKind string) string
 				return fmt.Sprintf("on (%s)", strings.Join(shells, ", "))
 			}
 			return "on"
-		case pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE:
-			if reason := term.GetUnavailableReason(); reason != "" {
-				return "unavailable (" + reason + ")"
-			}
-			return "unavailable"
-		default:
-			if len(term.GetNotes()) > 0 {
-				return fmt.Sprintf("off (%d %s)", len(term.GetNotes()), pluralWord(len(term.GetNotes()), "note", "notes"))
-			}
-			return "off"
 		}
-	}
-
-	ag := st.GetAgents()
-	if ag == nil {
-		return "off"
-	}
-	switch ag.GetState() {
-	case pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON:
-		if len(ag.GetNotes()) > 0 {
-			return fmt.Sprintf("on (%d/%d skills, %d %s)", ag.GetInstalledSkills(), ag.GetTotalSkills(), len(ag.GetNotes()), pluralWord(len(ag.GetNotes()), "note", "notes"))
+		if noteCount > 0 {
+			return fmt.Sprintf("on (%d/%d skills, %s)", capSt.GetInstalledSkills(), capSt.GetTotalSkills(), pluralize(noteCount, "note", "notes"))
 		}
-		return fmt.Sprintf("on (%d/%d skills)", ag.GetInstalledSkills(), ag.GetTotalSkills())
+		return fmt.Sprintf("on (%d/%d skills)", capSt.GetInstalledSkills(), capSt.GetTotalSkills())
 	case pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE:
-		if reason := ag.GetUnavailableReason(); reason != "" {
+		if reason := capSt.GetUnavailableReason(); reason != "" {
 			return "unavailable (" + reason + ")"
 		}
 		return "unavailable"
 	default:
-		if len(ag.GetNotes()) > 0 {
-			return fmt.Sprintf("off (%d %s)", len(ag.GetNotes()), pluralWord(len(ag.GetNotes()), "note", "notes"))
+		if noteCount > 0 {
+			return fmt.Sprintf("off (%s)", pluralize(noteCount, "note", "notes"))
 		}
 		return "off"
 	}
-}
-
-func pluralWord(n int, singular, plural string) string {
-	if n == 1 {
-		return singular
-	}
-	return plural
 }
 
 func formatNoteText(n *pb.SetupNote) string {
@@ -178,6 +170,26 @@ func formatNoteText(n *pb.SetupNote) string {
 		return n.GetMessage()
 	}
 	return n.GetTitle()
+}
+
+func writeSetupNote(w io.Writer, prefix string, n *pb.SetupNote, includePath bool) error {
+	if _, err := fmt.Fprintf(w, "%s%s", prefix, termsanitize.SingleLine(formatNoteText(n))); err != nil {
+		return err
+	}
+	if includePath && n.GetPath() != "" {
+		if _, err := fmt.Fprintf(w, " (%s)", termsanitize.SingleLine(n.GetPath())); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintln(w); err != nil {
+		return err
+	}
+	if manual := strings.TrimSpace(n.GetManualLine()); manual != "" {
+		if _, err := fmt.Fprintf(w, "    %s\n", termsanitize.SingleLine(manual)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r setupReport) RenderText(w io.Writer) error {
@@ -198,8 +210,8 @@ func (r setupReport) RenderText(w io.Writer) error {
 			default:
 				rows = append(rows, setupStatusTableRow{
 					Destination: destLabel,
-					Terminal:    termsanitize.SingleLine(formatCapabilitySummary(d.effectiveStatus(), "terminal")),
-					Agents:      termsanitize.SingleLine(formatCapabilitySummary(d.effectiveStatus(), "agents")),
+					Terminal:    termsanitize.SingleLine(formatCapabilitySummary(d.effectiveStatus(), pb.SetupCapability_SETUP_CAPABILITY_TERMINAL)),
+					Agents:      termsanitize.SingleLine(formatCapabilitySummary(d.effectiveStatus(), pb.SetupCapability_SETUP_CAPABILITY_AGENTS)),
 				})
 			}
 		}
@@ -207,11 +219,7 @@ func (r setupReport) RenderText(w io.Writer) error {
 			return err
 		}
 		for _, d := range r.Destinations {
-			st := d.effectiveStatus()
-			if st == nil {
-				continue
-			}
-			notes := append(append([]*pb.SetupNote(nil), st.GetTerminal().GetNotes()...), st.GetAgents().GetNotes()...)
+			notes := allSetupNotes(d.effectiveStatus())
 			if len(notes) == 0 {
 				continue
 			}
@@ -219,15 +227,7 @@ func (r setupReport) RenderText(w io.Writer) error {
 				return err
 			}
 			for _, n := range notes {
-				if _, err := fmt.Fprintf(w, "  - %s", termsanitize.SingleLine(formatNoteText(n))); err != nil {
-					return err
-				}
-				if n.GetPath() != "" {
-					if _, err := fmt.Fprintf(w, " (%s)", termsanitize.SingleLine(n.GetPath())); err != nil {
-						return err
-					}
-				}
-				if _, err := fmt.Fprintln(w); err != nil {
+				if err := writeSetupNote(w, "  - ", n, true); err != nil {
 					return err
 				}
 			}
@@ -295,8 +295,8 @@ func (r setupReport) RenderText(w io.Writer) error {
 		} else {
 			if _, err := fmt.Fprintf(w, "%s: done (terminal: %s; coding agents: %s)\n",
 				destLabel,
-				termsanitize.SingleLine(formatCapabilitySummary(st, "terminal")),
-				termsanitize.SingleLine(formatCapabilitySummary(st, "agents")),
+				termsanitize.SingleLine(formatCapabilitySummary(st, pb.SetupCapability_SETUP_CAPABILITY_TERMINAL)),
+				termsanitize.SingleLine(formatCapabilitySummary(st, pb.SetupCapability_SETUP_CAPABILITY_AGENTS)),
 			); err != nil {
 				return err
 			}
@@ -306,12 +306,9 @@ func (r setupReport) RenderText(w io.Writer) error {
 				return err
 			}
 		}
-		if st != nil {
-			notes := append(append([]*pb.SetupNote(nil), st.GetTerminal().GetNotes()...), st.GetAgents().GetNotes()...)
-			for _, n := range notes {
-				if _, err := fmt.Fprintf(w, "  Note: %s\n", termsanitize.SingleLine(formatNoteText(n))); err != nil {
-					return err
-				}
+		for _, n := range allSetupNotes(st) {
+			if err := writeSetupNote(w, "  Note: ", n, false); err != nil {
+				return err
 			}
 		}
 	}

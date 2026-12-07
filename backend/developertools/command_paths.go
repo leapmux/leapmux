@@ -148,9 +148,19 @@ func StableSetupCLI(program string) string {
 // installed by the OS account.
 func StableWorkerCLI(program, dataDir string) string {
 	source := StableSetupCLI(program)
-	parent := filepath.Dir(dataDir)
-	if source != "" && (filepath.Base(parent) == "hubs" || filepath.Base(parent) == "ephemeral") {
+	if source == "" || dataDir == "" {
+		return source
+	}
+	cleanData := filepath.Clean(dataDir)
+	if resolvedData, err := filepath.EvalSymlinks(cleanData); err == nil {
+		cleanData = resolvedData
+	}
+	parent := filepath.Dir(cleanData)
+	if filepath.Base(parent) == "hubs" || filepath.Base(parent) == "ephemeral" {
 		cache := filepath.Join(filepath.Dir(parent), "bin")
+		if resolvedCache, err := filepath.EvalSymlinks(cache); err == nil {
+			cache = resolvedCache
+		}
 		if rel, err := filepath.Rel(cache, source); err == nil && filepath.IsLocal(rel) {
 			return ""
 		}

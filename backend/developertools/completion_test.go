@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/util/version"
 	"github.com/stretchr/testify/assert"
@@ -23,7 +24,7 @@ func TestCompletionUsesOnlyTheSuppliedVersionMatchedCLI(t *testing.T) {
 	cli := filepath.Join(dir, "leapmux")
 	log := filepath.Join(dir, "calls")
 	message := `{"data":{"build_identity":` + strconv.Quote(version.Format()) + `,"script":"zsh"}}`
-	testutil.WriteExecutable(t, cli, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+quoteSh(log)+"\nprintf '%s\\n' "+quoteSh(message)+"\n")
+	testutil.WriteExecutable(t, cli, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+shellquote.POSIX.Quote(log)+"\nprintf '%s\\n' "+shellquote.POSIX.Quote(message)+"\n")
 	got, err := completionScript(t.Context(), cli, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
 	require.NoError(t, err)
 	assert.Equal(t, "zsh", string(got))

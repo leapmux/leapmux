@@ -325,7 +325,7 @@ func walkConditionalHandoff(cmd *cobra.Command, rest []string, unlessFlags []str
 		}
 		canDescend = false
 	}
-	return matchedUnless && (cur != cmd || !cli.HandoffRequiresSubcommand(cmd))
+	return matchedUnless
 }
 
 // scanConditionalFlag checks whether tok consumes the next argument as its

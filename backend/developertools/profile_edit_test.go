@@ -11,7 +11,7 @@ import (
 )
 
 func TestProfileEdit_AppendAndRemoveIdempotent(t *testing.T) {
-	line := `[ -f '/tmp/init.zsh' ] && . '/tmp/init.zsh'`
+	line := `if [ -f '/tmp/init.zsh' ]; then . '/tmp/init.zsh'; fi`
 
 	// Append to existing file without trailing newline.
 	updated, changed, err := appendProfileInclude([]byte("export FOO=1"), line)
@@ -40,7 +40,7 @@ func TestProfileEdit_AppendAndRemoveIdempotent(t *testing.T) {
 }
 
 func TestProfileEdit_PreservesBOMAndCRLF(t *testing.T) {
-	line := `if (Test-Path 'C:\init.ps1') { . 'C:\init.ps1' }`
+	line := `if (Test-Path -LiteralPath 'C:\init.ps1') { . 'C:\init.ps1' }`
 	orig := append([]byte{0xef, 0xbb, 0xbf}, []byte("$x = 1\r\n")...)
 
 	updated, changed, err := appendProfileInclude(orig, line)

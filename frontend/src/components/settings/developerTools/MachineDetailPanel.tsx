@@ -1,11 +1,11 @@
 import type { SetupMachine } from '~/api/developerTools'
 import type { SetupNote, SetupShellStatus, SetupSkillDiff } from '~/generated/proto/leapmux/v1/setup_pb'
-import { createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { Alert } from '~/components/common/Alert'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Spinner } from '~/components/common/Spinner'
 import { SetupCapabilityState, SetupNoteKind } from '~/generated/proto/leapmux/v1/setup_pb'
-import { formatErrorMessage } from '~/lib/errors'
+import { formatErrorMessage, isAbortError } from '~/lib/errors'
 import { CommandSnippet } from './CommandSnippet'
 import * as styles from './DeveloperTools.css'
 import { SetupDiffView } from './SetupDiffView'
@@ -14,7 +14,7 @@ export interface MachineDetailPanelProps {
   machine: SetupMachine
   isNoteResolving: (noteId: string) => boolean
   onResolveNote: (noteId: string) => void
-  onLoadDiff: (note: SetupNote) => Promise<SetupSkillDiff[]>
+  onLoadDiff: (note: SetupNote, signal: AbortSignal) => Promise<SetupSkillDiff[]>
   onClose: () => void
 }
 
@@ -28,9 +28,22 @@ interface DiffState {
 export function MachineDetailPanel(props: MachineDetailPanelProps) {
   const [expandedLines, setExpandedLines] = createSignal<Record<string, boolean>>({})
   const [diffByNote, setDiffByNote] = createSignal<Record<string, DiffState>>({})
+  const diffControllers = new Map<string, AbortController>()
   let disposed = false
+
+  function abortDiff(noteId: string) {
+    const existing = diffControllers.get(noteId)
+    if (existing) {
+      existing.abort()
+      diffControllers.delete(noteId)
+    }
+  }
+
   onCleanup(() => {
     disposed = true
+    for (const c of diffControllers.values())
+      c.abort()
+    diffControllers.clear()
   })
 
   const status = () => props.machine.status
@@ -38,6 +51,29 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
     ...(status()?.terminal?.notes ?? []),
     ...(status()?.agents?.notes ?? []),
   ]
+
+  // Prune stale diff state and abort in-flight loads when notes disappear.
+  createEffect(() => {
+    const ids = allNotes().map(n => n.id)
+    const activeIds = new Set(ids)
+    for (const noteId of Array.from(diffControllers.keys())) {
+      if (!activeIds.has(noteId))
+        abortDiff(noteId)
+    }
+    setDiffByNote((prev) => {
+      let changed = false
+      const next: Record<string, DiffState> = {}
+      for (const [id, state] of Object.entries(prev)) {
+        if (activeIds.has(id))
+          next[id] = state
+        else
+          changed = true
+      }
+      return changed
+        ? next
+        : prev
+    })
+  })
 
   function shellKey(shell: SetupShellStatus): string {
     return `${shell.shell}:${shell.profilePath}`
@@ -50,19 +86,23 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
   async function toggleDiff(note: SetupNote) {
     const existing = diffByNote()[note.id]
     if (existing?.open && !existing.error) {
+      abortDiff(note.id)
       setDiffByNote(prev => ({
         ...prev,
-        [note.id]: { ...existing, open: false },
+        [note.id]: { ...existing, loading: false, open: false },
       }))
       return
     }
+    abortDiff(note.id)
+    const controller = new AbortController()
+    diffControllers.set(note.id, controller)
     setDiffByNote(prev => ({
       ...prev,
       [note.id]: { loading: true, open: true, diffs: [] },
     }))
     try {
-      const diffs = await props.onLoadDiff(note)
-      if (disposed)
+      const diffs = await props.onLoadDiff(note, controller.signal)
+      if (disposed || controller.signal.aborted)
         return
       setDiffByNote(prev => ({
         ...prev,
@@ -70,7 +110,7 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
       }))
     }
     catch (err) {
-      if (disposed)
+      if (disposed || controller.signal.aborted || isAbortError(err))
         return
       setDiffByNote(prev => ({
         ...prev,
@@ -81,6 +121,10 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
           error: formatErrorMessage(err),
         },
       }))
+    }
+    finally {
+      if (diffControllers.get(note.id) === controller)
+        diffControllers.delete(note.id)
     }
   }
 
@@ -117,15 +161,29 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
       <Show when={status()}>
         {st => (
           <>
-            <Show when={st().terminal?.state === SetupCapabilityState.UNAVAILABLE && st().terminal?.unavailableReason}>
-              <Alert variant="warning" label="Terminal unavailable:">
-                {st().terminal?.unavailableReason}
-              </Alert>
+            <Show when={st().terminal?.unavailableReason}>
+              {reason => (
+                <Alert
+                  variant="warning"
+                  label={st().terminal?.state === SetupCapabilityState.UNAVAILABLE
+                    ? 'Terminal unavailable:'
+                    : 'Terminal note:'}
+                >
+                  {reason()}
+                </Alert>
+              )}
             </Show>
-            <Show when={st().agents?.state === SetupCapabilityState.UNAVAILABLE && st().agents?.unavailableReason}>
-              <Alert variant="warning" label="Coding agents unavailable:">
-                {st().agents?.unavailableReason}
-              </Alert>
+            <Show when={st().agents?.unavailableReason}>
+              {reason => (
+                <Alert
+                  variant="warning"
+                  label={st().agents?.state === SetupCapabilityState.UNAVAILABLE
+                    ? 'Coding agents unavailable:'
+                    : 'Coding agents note:'}
+                >
+                  {reason()}
+                </Alert>
+              )}
             </Show>
 
             <div class={styles.detailSection}>
@@ -142,7 +200,7 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                   const key = shellKey(sh)
                   return (
                     <div class={styles.shellRow}>
-                      <div class={styles.shellRowTop}>
+                      <div class={styles.rowHeader}>
                         <div class={styles.shellMeta}>
                           <strong>{sh.label || String(sh.shell)}</strong>
                           <Show when={sh.profilePath}>
@@ -195,9 +253,10 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                     const isSkillNote = note.kind === SetupNoteKind.SKILL_EDITED || note.kind === SetupNoteKind.SKILL_UNMANAGED
                     const diffState = () => diffByNote()[note.id]
                     const resolving = () => props.isNoteResolving(note.id)
+                    const totalDiffFiles = () => (diffState()?.diffs ?? []).reduce((sum, d) => sum + d.files.length, 0)
                     return (
                       <div class={styles.noteCard} data-testid={`setup-note-${note.id}`}>
-                        <div class={styles.noteHeader}>
+                        <div class={styles.rowHeader}>
                           <strong>{note.title}</strong>
                           <Show when={note.path}>
                             <code class={styles.metadata}>{note.path}</code>
@@ -269,6 +328,9 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                           </Show>
                           <Show when={diffState()?.error}>
                             {err => <Alert variant="error">{err()}</Alert>}
+                          </Show>
+                          <Show when={!diffState()?.loading && !diffState()?.error && totalDiffFiles() === 0}>
+                            <div class={styles.mutedState}>No differences found against the bundled skill.</div>
                           </Show>
                           <For each={diffState()?.diffs ?? []}>
                             {skillDiff => (

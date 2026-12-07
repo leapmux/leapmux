@@ -108,7 +108,8 @@ func completionScript(ctx context.Context, generator string, family leapmuxv1.Se
 	return script, nil
 }
 
-// completionFileNames lists the files that fish discovers natively.
+// completionFileNames lists the standalone completion file names written for
+// shells that keep completions separate from their init script (bash, zsh, fish).
 func completionFileNames(shell leapmuxv1.SetupShell) []string {
 	switch shell {
 	case leapmuxv1.SetupShell_SETUP_SHELL_BASH:
@@ -117,12 +118,6 @@ func completionFileNames(shell leapmuxv1.SetupShell) []string {
 		return []string{"_leapmux"}
 	case leapmuxv1.SetupShell_SETUP_SHELL_FISH:
 		return []string{"leapmux.fish", "lmx.fish"}
-	case leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL:
-		return []string{"init.nu"}
-	case leapmuxv1.SetupShell_SETUP_SHELL_ELVISH:
-		return []string{"leapmux.elv"}
-	case leapmuxv1.SetupShell_SETUP_SHELL_POWERSHELL:
-		return []string{"init.ps1"}
 	default:
 		return nil
 	}

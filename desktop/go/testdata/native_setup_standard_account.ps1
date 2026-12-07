@@ -146,10 +146,11 @@ if ($Phase -ne 'Parent') {
     $row = ($json | ConvertFrom-Json).data.destinations[0]
     if ($row.result.status.terminal.state -ne 'SETUP_CAPABILITY_STATE_ON') { throw 'Setup did not turn Terminal on.' }
     $profileChanges = @($row.result.changes | Where-Object { $_.paths -contains $profilePath -and $_.backup_path })
-    if ($profileChanges.Count -ge 1) {
-        $backup = [IO.File]::ReadAllBytes($profileChanges[0].backup_path)
-        if ([Convert]::ToBase64String($backup) -ne [Convert]::ToBase64String($encoding.GetBytes($original))) { throw 'The standard-user backup differs from the original profile.' }
+    if ($profileChanges.Count -lt 1) {
+        throw "The standard-user apply did not report a backup for $profilePath."
     }
+    $backup = [IO.File]::ReadAllBytes($profileChanges[0].backup_path)
+    if ([Convert]::ToBase64String($backup) -ne [Convert]::ToBase64String($encoding.GetBytes($original))) { throw 'The standard-user backup differs from the original profile.' }
     if (![IO.File]::ReadAllText($profilePath).Contains('init.ps1')) { throw 'The standard-user profile has no managed LeapMux init include.' }
     return
 }

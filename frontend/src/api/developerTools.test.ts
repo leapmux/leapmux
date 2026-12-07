@@ -175,4 +175,27 @@ describe('developerTools API', () => {
     expect(result.machines[0]?.route).toBe('desktop')
     expect(result.machines[0]?.status?.destinationId).toBe('local-dest')
   })
+
+  it('rejects empty remote workerId and avoids duplicating This computer when account and hostname are empty', async () => {
+    const { inspectMachines } = await import('./developerTools')
+    mocks.isTauri = true
+    mocks.desktopGet.mockResolvedValue({
+      status: setupHost('local-dest', {
+        workerId: '',
+        account: '',
+        hostname: '',
+        os: 'darwin',
+      }),
+    })
+    mocks.listAllWorkers.mockResolvedValue([
+      create(WorkerSchema, { id: 'w-bad', online: true, autoRegistered: false }),
+    ])
+    mocks.workerGet.mockResolvedValue({
+      status: setupHost('remote-dest', { workerId: '', hostname: 'gpu-box', os: 'linux' }),
+    })
+
+    const result = await inspectMachines(new AbortController().signal)
+    expect(result.machines[0]?.label).toBe('This computer')
+    expect(result.machines[1]?.error).toMatch(/identity changed/i)
+  })
 })

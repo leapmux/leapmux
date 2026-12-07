@@ -31,3 +31,5 @@ func nativeAccount(ctx context.Context) (Account, error) {
 func fixtureCommandSource(string) bool { return false }
 
 func commandPathInScope(string) bool { return true }
+
+func validateDestinationPath(Account, string) error { return nil }

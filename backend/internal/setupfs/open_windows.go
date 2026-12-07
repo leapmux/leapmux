@@ -30,27 +30,10 @@ func NativeEntry(parent *os.File, name string, access, options, disposition uint
 	if !filepath.IsLocal(name) || name == "." || filepath.Base(name) != name || strings.ContainsRune(name, ':') {
 		return nil, errors.New("invalid setup entry")
 	}
-	return NativeEntryWithSecurity(parent, name, access, options, disposition, nil)
+	return nativeEntry(parent, name, access, options, disposition, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE)
 }
 
-func NativeEntryWithSecurity(parent *os.File, name string, access, options, disposition uint32, sd *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
-	return nativeEntry(parent, name, access, options, disposition, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, sd)
-}
-
-// OpenExclusiveRegular opens or creates a handle that excludes data readers,
-// other writers and deletion while the caller verifies and writes the file.
-func OpenExclusiveRegular(parent *os.File, name string, access, disposition uint32) (*os.File, error) {
-	return OpenExclusiveRegularWithSecurity(parent, name, access, disposition, nil)
-}
-
-// OpenExclusiveRegularWithSecurity applies the supplied descriptor on creation
-// while keeping the same exclusive sharing and no-follow semantics.
-func OpenExclusiveRegularWithSecurity(parent *os.File, name string, access, disposition uint32, sd *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
-	const options = windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_NON_DIRECTORY_FILE | windows.FILE_WRITE_THROUGH
-	return nativeEntry(parent, name, access|windows.SYNCHRONIZE, options, disposition, 0, sd)
-}
-
-func nativeEntry(parent *os.File, name string, access, options, disposition, sharing uint32, sd *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
+func nativeEntry(parent *os.File, name string, access, options, disposition, sharing uint32) (*os.File, error) {
 	if !validName(name) || strings.ContainsRune(name, ':') {
 		return nil, errors.New("invalid file name below the reviewed directory")
 	}
@@ -58,7 +41,7 @@ func nativeEntry(parent *os.File, name string, access, options, disposition, sha
 	if err != nil {
 		return nil, err
 	}
-	oa := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(parent.Fd()), ObjectName: unicode, Attributes: windows.OBJ_DONT_REPARSE, SecurityDescriptor: sd}
+	oa := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(parent.Fd()), ObjectName: unicode, Attributes: windows.OBJ_DONT_REPARSE}
 	oa.Length = uint32(unsafe.Sizeof(oa))
 	var handle windows.Handle
 	var status windows.IO_STATUS_BLOCK

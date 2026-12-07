@@ -16,11 +16,10 @@ import (
 )
 
 type setupDestination struct {
-	host       *developertools.Host
-	session    *session
-	workerID   string
-	workerName string
-	offline    bool
+	host     *developertools.Host
+	session  *session
+	workerID string
+	offline  bool
 }
 
 type setupRoutes struct {
@@ -113,10 +112,9 @@ func openSetupRoutes(inv *cli.Invocation) (routes *setupRoutes, err error) {
 				continue
 			}
 			r.destinations = append(r.destinations, setupDestination{
-				session:    s,
-				workerID:   w.Id,
-				workerName: w.Id,
-				offline:    !w.Online,
+				session:  s,
+				workerID: w.Id,
+				offline:  !w.Online,
 			})
 		}
 		return r, nil
@@ -141,12 +139,22 @@ func openSetupRoutes(inv *cli.Invocation) (routes *setupRoutes, err error) {
 			continue
 		}
 		r.destinations = append(r.destinations, setupDestination{
-			session:    s,
-			workerID:   target.ID,
-			workerName: target.ID,
+			session:  s,
+			workerID: target.ID,
 		})
 	}
 	return r, nil
+}
+
+func validateRemoteWorkerStatus(d setupDestination, st *pb.DeveloperToolsStatus) error {
+	if d.host != nil {
+		return nil
+	}
+	got := st.GetWorkerId()
+	if got == "" || got != d.workerID {
+		return cli.Newf(cli.CodeUnavailable, "worker %s returned mismatched developer tools identity %q", d.workerID, got)
+	}
+	return nil
 }
 
 func setupCall[Q proto.Message, R proto.Message](
@@ -167,7 +175,7 @@ func setupCall[Q proto.Message, R proto.Message](
 }
 
 func setupGet(ctx context.Context, d setupDestination) (*pb.GetDeveloperToolsResponse, error) {
-	return setupCall(
+	resp, err := setupCall(
 		ctx,
 		d,
 		rpc.WorkerSystemServiceGetDeveloperToolsProcedure,
@@ -175,10 +183,17 @@ func setupGet(ctx context.Context, d setupDestination) (*pb.GetDeveloperToolsRes
 		new(pb.GetDeveloperToolsResponse),
 		(*developertools.Host).Get,
 	)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateRemoteWorkerStatus(d, resp.GetStatus()); err != nil {
+		return nil, err
+	}
+	return resp, nil
 }
 
 func setupSet(ctx context.Context, d setupDestination, req *pb.SetDeveloperToolsRequest) (*pb.SetDeveloperToolsResponse, error) {
-	return setupCall(
+	resp, err := setupCall(
 		ctx,
 		d,
 		rpc.WorkerSystemServiceSetDeveloperToolsProcedure,
@@ -186,4 +201,11 @@ func setupSet(ctx context.Context, d setupDestination, req *pb.SetDeveloperTools
 		new(pb.SetDeveloperToolsResponse),
 		(*developertools.Host).Set,
 	)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateRemoteWorkerStatus(d, resp.GetStatus()); err != nil {
+		return nil, err
+	}
+	return resp, nil
 }

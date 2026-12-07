@@ -30,7 +30,18 @@ func checkProfileWritable(path string) (os.FileMode, bool, error) {
 	if info.Mode().Perm()&0o222 == 0 {
 		return 0, false, nil
 	}
-	parent, err := os.Open(filepath.Dir(path))
+	dir := filepath.Dir(path)
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if !dirInfo.IsDir() || dirInfo.Mode().Perm()&0o222 == 0 || unix.Access(dir, unix.W_OK|unix.X_OK) != nil {
+		return 0, false, nil
+	}
+	parent, err := os.Open(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
 			return 0, false, nil
@@ -47,7 +58,20 @@ func checkProfileWritable(path string) (os.FileMode, bool, error) {
 			return 0, false, err
 		}
 	}
-	_ = unix.Close(fd)
+	defer func() { _ = unix.Close(fd) }()
+	if dirInfo.Mode()&os.ModeSticky != 0 && os.Geteuid() != 0 {
+		var dirSt, fileSt unix.Stat_t
+		if err := unix.Fstat(int(parent.Fd()), &dirSt); err != nil {
+			return 0, false, err
+		}
+		if err := unix.Fstat(fd, &fileSt); err != nil {
+			return 0, false, err
+		}
+		euid := uint32(os.Geteuid())
+		if fileSt.Uid != euid && dirSt.Uid != euid {
+			return 0, false, nil
+		}
+	}
 	return info.Mode().Perm(), true, nil
 }
 

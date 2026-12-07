@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"github.com/leapmux/leapmux/developertools"
 )
@@ -25,10 +27,27 @@ func LocalSetupHost(ctx context.Context) *developertools.Host {
 	}
 	executable, _ := os.Executable()
 	source := developertools.StableSetupCLI(executable)
-	if tab := os.Getenv("LEAPMUX_CONTROL_CLI"); filepath.IsAbs(tab) && filepath.Dir(executable) == filepath.Dir(tab) {
+	if tab := os.Getenv("LEAPMUX_CONTROL_CLI"); filepath.IsAbs(tab) && sameDirectoryPath(filepath.Dir(executable), filepath.Dir(tab)) {
 		source = ""
 	}
 	return developertools.New(developertools.Config{Generator: executable, CommandSource: source})
+}
+
+func sameDirectoryPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		if strings.EqualFold(ca, cb) {
+			return true
+		}
+	} else if ca == cb {
+		return true
+	}
+	fiA, errA := os.Stat(ca)
+	fiB, errB := os.Stat(cb)
+	return errA == nil && errB == nil && fiA.IsDir() && fiB.IsDir() && os.SameFile(fiA, fiB)
 }
 
 func SetupInteractive(inv *Invocation) bool {

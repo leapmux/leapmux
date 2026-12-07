@@ -7,41 +7,50 @@ import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
 import { openDeveloperTools } from '~/components/shell/UserMenuState'
 import { SetupCapabilityState } from '~/generated/proto/leapmux/v1/setup_pb'
-import { formatErrorMessage } from '~/lib/errors'
+import { formatErrorMessage, isAbortError } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
+import { pluralize } from '~/lib/plural'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 import * as styles from './DeveloperToolsInvitation.css'
 
 const log = createLogger('developerToolsInvitation')
 
-type BannerPhase = 'prompt' | 'applying' | 'done' | 'undoing' | 'error'
-
-interface InitialOffSnapshot {
-  terminal: boolean
-  agents: boolean
+interface InitialSnapshot {
+  offTerminal: boolean
+  offAgents: boolean
+  applyTerminal: boolean
+  applyAgents: boolean
 }
 
-function isAbortError(err: unknown): boolean {
-  return err instanceof DOMException && err.name === 'AbortError'
+type BannerState
+  = | { kind: 'hidden' }
+    | { kind: 'prompt' }
+    | { kind: 'applying', snapshot: InitialSnapshot | null }
+    | { kind: 'done', snapshot: InitialSnapshot, noteCount: number }
+    | { kind: 'undoing', snapshot: InitialSnapshot }
+    | { kind: 'error', snapshot: InitialSnapshot | null, failedAction: 'setup', message: string }
+    | { kind: 'error', snapshot: InitialSnapshot, failedAction: 'undo', message: string }
+
+function hasUndoableChanges(snapshot: InitialSnapshot): boolean {
+  return snapshot.offTerminal || snapshot.offAgents
 }
 
 export function DeveloperToolsInvitation(props: { ready: boolean }) {
-  const [show, setShow] = createSignal(false)
-  const [phase, setPhase] = createSignal<BannerPhase>('prompt')
-  const [noteCount, setNoteCount] = createSignal(0)
-  const [errorMessage, setErrorMessage] = createSignal('')
-  const [failedAction, setFailedAction] = createSignal<'setup' | 'undo'>('setup')
-  const [canUndo, setCanUndo] = createSignal(false)
+  const [state, setState] = createSignal<BannerState>({ kind: 'hidden' })
 
   let claimStarted = false
   let disposed = false
-  let initialOff: InitialOffSnapshot | null = null
   let activeController: AbortController | null = null
   let scopeAbortCleanup: (() => void) | null = null
 
   function clearScopeListener() {
     scopeAbortCleanup?.()
     scopeAbortCleanup = null
+  }
+
+  function resetSessionState() {
+    claimStarted = false
+    setState({ kind: 'hidden' })
   }
 
   onCleanup(() => {
@@ -53,19 +62,21 @@ export function DeveloperToolsInvitation(props: { ready: boolean }) {
   function dismiss() {
     activeController?.abort()
     activeController = null
-    setShow(false)
+    clearScopeListener()
+    setState({ kind: 'hidden' })
   }
 
   function bindScopeSignal(): AbortSignal | null {
     const scope = currentWorkerTrustScope()
-    if (!scope || scope.signal.aborted)
+    if (!scope || !scope.userId || scope.signal.aborted)
       return null
     activeController?.abort()
     const controller = new AbortController()
     activeController = controller
     const onScopeAbort = () => {
       controller.abort()
-      setShow(false)
+      clearScopeListener()
+      resetSessionState()
     }
     clearScopeListener()
     scope.signal.addEventListener('abort', onScopeAbort, { once: true })
@@ -76,82 +87,114 @@ export function DeveloperToolsInvitation(props: { ready: boolean }) {
   createEffect(() => {
     if (!props.ready || claimStarted)
       return
+    const signal = bindScopeSignal()
+    if (!signal)
+      return
     claimStarted = true
-    void claim()
+    void claim(signal)
   })
 
-  async function claim() {
+  async function claim(signal: AbortSignal) {
     try {
-      const signal = bindScopeSignal()
-      if (!signal)
-        return
-      const result = await platformBridge.claimSetupSuggestion()
+      const result = await platformBridge.claimSetupSuggestion({ signal })
       if (disposed || signal.aborted)
         return
       if (result.claimed)
-        setShow(true)
+        setState({ kind: 'prompt' })
     }
     catch (err) {
-      if (!disposed && !isAbortError(err))
+      if (!disposed && !signal.aborted && !isAbortError(err))
         log.warn('Could not check for a developer tools invitation', err)
     }
   }
 
-  async function runSetUp() {
+  async function runSetUp(existingSnapshot: InitialSnapshot | null = null) {
     const signal = bindScopeSignal()
     if (!signal)
       return
-    setPhase('applying')
-    setErrorMessage('')
+    let snapshot = existingSnapshot
+    setState({
+      kind: 'applying',
+      snapshot,
+    })
     try {
-      // Capture pre-click OFF snapshot once per banner session so Retry after a
+      // Capture pre-click state once per banner session so Retry after a
       // partial failure never overwrites what Undo should revert.
-      if (!initialOff) {
+      if (!snapshot) {
         const before = await desktopSetup.getDeveloperTools({}, { signal })
         if (disposed || signal.aborted)
           return
         const st = before.status
-        initialOff = {
-          terminal: st?.terminal?.state === SetupCapabilityState.OFF || st?.terminal?.state === SetupCapabilityState.UNSPECIFIED,
-          agents: st?.agents?.state === SetupCapabilityState.OFF || st?.agents?.state === SetupCapabilityState.UNSPECIFIED,
+        const termState = st?.terminal?.state
+        const agentsState = st?.agents?.state
+        snapshot = {
+          offTerminal: termState === SetupCapabilityState.OFF || termState === SetupCapabilityState.UNSPECIFIED,
+          offAgents: agentsState === SetupCapabilityState.OFF || agentsState === SetupCapabilityState.UNSPECIFIED,
+          applyTerminal: termState !== SetupCapabilityState.UNAVAILABLE,
+          applyAgents: agentsState !== SetupCapabilityState.UNAVAILABLE,
         }
-        setCanUndo(initialOff.terminal || initialOff.agents)
       }
-      const res = await desktopSetup.setDeveloperTools({ terminal: true, agents: true }, { signal })
+      if (!snapshot.applyTerminal && !snapshot.applyAgents) {
+        setState({
+          kind: 'error',
+          snapshot,
+          failedAction: 'setup',
+          message: 'Developer tools are unavailable in this session.',
+        })
+        return
+      }
+      const res = await desktopSetup.setDeveloperTools(
+        {
+          ...(snapshot.applyTerminal
+            ? { terminal: true }
+            : {}),
+          ...(snapshot.applyAgents
+            ? { agents: true }
+            : {}),
+        },
+        { signal },
+      )
       if (disposed || signal.aborted)
         return
       const status = res.status
       const totalNotes = (status?.terminal?.notes.length ?? 0) + (status?.agents?.notes.length ?? 0)
-      setNoteCount(totalNotes)
-      setPhase('done')
+      setState({
+        kind: 'done',
+        snapshot,
+        noteCount: totalNotes,
+      })
     }
     catch (err) {
       if (disposed || signal.aborted || isAbortError(err))
         return
-      setFailedAction('setup')
-      setErrorMessage(formatErrorMessage(err))
-      setPhase('error')
+      setState({
+        kind: 'error',
+        snapshot,
+        failedAction: 'setup',
+        message: formatErrorMessage(err),
+      })
     }
   }
 
-  async function runUndo() {
+  async function runUndo(snapshot: InitialSnapshot) {
     const signal = bindScopeSignal()
     if (!signal)
       return
-    const snap = initialOff
-    if (!snap || (!snap.terminal && !snap.agents)) {
+    if (!hasUndoableChanges(snapshot)) {
       dismiss()
       return
     }
-    setPhase('undoing')
-    setErrorMessage('')
+    setState({
+      kind: 'undoing',
+      snapshot,
+    })
     try {
       await desktopSetup.setDeveloperTools(
         {
-          ...(snap.terminal
+          ...(snapshot.offTerminal
             ? { terminal: false }
             : {}),
-          ...(snap.agents
+          ...(snapshot.offAgents
             ? { agents: false }
             : {}),
         },
@@ -164,19 +207,35 @@ export function DeveloperToolsInvitation(props: { ready: boolean }) {
     catch (err) {
       if (disposed || signal.aborted || isAbortError(err))
         return
-      setFailedAction('undo')
-      setErrorMessage(formatErrorMessage(err))
-      setPhase('error')
+      setState({
+        kind: 'error',
+        snapshot,
+        failedAction: 'undo',
+        message: formatErrorMessage(err),
+      })
     }
   }
 
+  const doneState = () => {
+    const s = state()
+    return s.kind === 'done'
+      ? s
+      : undefined
+  }
+  const errorState = () => {
+    const s = state()
+    return s.kind === 'error'
+      ? s
+      : undefined
+  }
+
   return (
-    <Show when={props.ready && show()}>
+    <Show when={props.ready && state().kind !== 'hidden'}>
       <aside class={styles.banner} aria-label="Developer tools invitation">
         <div class={styles.content}>
           <Icon icon={Terminal} size="xs" class={styles.icon} />
           <Switch>
-            <Match when={phase() === 'prompt'}>
+            <Match when={state().kind === 'prompt'}>
               <span class={styles.copy}>Let your coding agents drive LeapMux, and use lmx in any terminal.</span>
               <button
                 type="button"
@@ -193,59 +252,69 @@ export function DeveloperToolsInvitation(props: { ready: boolean }) {
                 Not now
               </button>
             </Match>
-            <Match when={phase() === 'applying'}>
+            <Match when={state().kind === 'applying'}>
               <Spinner size="xs" />
               <span class={styles.copy}>Setting up developer tools…</span>
             </Match>
-            <Match when={phase() === 'undoing'}>
+            <Match when={state().kind === 'undoing'}>
               <Spinner size="xs" />
               <span class={styles.copy}>Undoing developer tools setup…</span>
             </Match>
-            <Match when={phase() === 'done'}>
-              <span class={styles.copy}>
-                {noteCount() > 0
-                  ? `Set up with ${noteCount()} ${noteCount() === 1
-                    ? 'note'
-                    : 'notes'}.`
-                  : '✓ Developer tools set up. Open a new terminal to use lmx.'}
-              </span>
-              <button
-                type="button"
-                class={styles.secondaryButton}
-                onClick={() => openDeveloperTools('desktop')}
-              >
-                Details
-              </button>
-              <Show when={canUndo()}>
-                <button
-                  type="button"
-                  class={styles.secondaryButton}
-                  onClick={() => void runUndo()}
-                >
-                  Undo
-                </button>
-              </Show>
+            <Match when={doneState()}>
+              {s => (
+                <>
+                  <span class={styles.copy}>
+                    {s().noteCount > 0
+                      ? `Set up with ${pluralize(s().noteCount, 'note')}.`
+                      : '✓ Developer tools set up. Open a new terminal to use lmx.'}
+                  </span>
+                  <button
+                    type="button"
+                    class={styles.secondaryButton}
+                    onClick={() => openDeveloperTools('desktop')}
+                  >
+                    Details
+                  </button>
+                  <Show when={hasUndoableChanges(s().snapshot)}>
+                    <button
+                      type="button"
+                      class={styles.secondaryButton}
+                      onClick={() => void runUndo(s().snapshot)}
+                    >
+                      Undo
+                    </button>
+                  </Show>
+                </>
+              )}
             </Match>
-            <Match when={phase() === 'error'}>
-              <span class={styles.errorCopy} role="alert">
-                {errorMessage() || 'Developer tools setup failed.'}
-              </span>
-              <button
-                type="button"
-                class={styles.actionButton}
-                onClick={() => void (failedAction() === 'undo'
-                  ? runUndo()
-                  : runSetUp())}
-              >
-                Retry
-              </button>
-              <button
-                type="button"
-                class={styles.secondaryButton}
-                onClick={() => openDeveloperTools('desktop')}
-              >
-                Details
-              </button>
+            <Match when={errorState()}>
+              {s => (
+                <>
+                  <span class={styles.errorCopy} role="alert">
+                    {s().message || 'Developer tools setup failed.'}
+                  </span>
+                  <button
+                    type="button"
+                    class={styles.actionButton}
+                    onClick={() => {
+                      const current = s()
+                      if (current.failedAction === 'undo')
+                        void runUndo(current.snapshot)
+                      else
+                        void runSetUp(current.snapshot)
+                    }}
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    class={styles.secondaryButton}
+                    onClick={() => openDeveloperTools('desktop')}
+                  >
+                    Details
+                  </button>
+                </>
+              )}
             </Match>
           </Switch>
         </div>

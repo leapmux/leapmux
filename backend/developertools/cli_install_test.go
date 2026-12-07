@@ -55,7 +55,11 @@ func TestInstallCLI_ExternalHomebrewShadow(t *testing.T) {
 	brewBin := filepath.Join(a.Home, "homebrew", "bin")
 	require.NoError(t, os.MkdirAll(brewBin, 0o755))
 	externalBin := filepath.Join(brewBin, commandFilename("leapmux"))
-	testutil.WriteExecutable(t, externalBin, "homebrew leapmux")
+	if runtime.GOOS == "windows" {
+		require.NoError(t, os.Link(source, externalBin))
+	} else {
+		require.NoError(t, os.Symlink(source, externalBin))
+	}
 
 	binDir := userCommandDir(a)
 	h.cfg.Getenv = func(key string) string {

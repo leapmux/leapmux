@@ -13,7 +13,6 @@ import (
 type shellTarget struct {
 	shell       pb.SetupShell
 	label       string
-	edition     string
 	profilePath string
 }
 
@@ -36,18 +35,6 @@ func joinUnder(dir string, relative ...string) string {
 	return filepath.Join(append([]string{dir}, relative...)...)
 }
 
-func quoteSh(path string) string {
-	return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
-}
-
-func quotePowerShell(path string) string {
-	return "'" + strings.ReplaceAll(path, "'", "''") + "'"
-}
-
-func quoteElvish(path string) string {
-	return "'" + strings.ReplaceAll(path, "'", "''") + "'"
-}
-
 func quoteNuPath(path string) string {
 	return `"` + strings.NewReplacer(
 		`\`, `\\`,
@@ -59,8 +46,12 @@ func quoteNuPath(path string) string {
 }
 
 func configDirectories(account Account, getenv func(string) string) (config, data string) {
+	return configDirectoriesForOS(account, getenv, runtime.GOOS)
+}
+
+func configDirectoriesForOS(account Account, getenv func(string) string, goos string) (config, data string) {
 	config, data = joinUnder(account.Home, ".config"), joinUnder(account.Home, ".local", "share")
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		config, data = account.RoamingData, account.LocalData
 	}
 	return absoluteSetting(getenv, "XDG_CONFIG_HOME", config), absoluteSetting(getenv, "XDG_DATA_HOME", data)
@@ -86,11 +77,27 @@ func bashLoginProfile(home string) string {
 
 func bashrcSource(line string) bool {
 	trimmed := strings.TrimSpace(line)
-	switch trimmed {
-	case `. "$HOME/.bashrc"`, `source "$HOME/.bashrc"`, `. ~/.bashrc`, `source ~/.bashrc`, `. "${HOME}/.bashrc"`, `source "${HOME}/.bashrc"`:
-		return true
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return false
 	}
-	return strings.Contains(trimmed, ".bashrc") && (strings.HasPrefix(trimmed, ". ") || strings.HasPrefix(trimmed, "source "))
+	if !strings.Contains(trimmed, ".bashrc") {
+		return false
+	}
+	// Strip inline trailing comments before checking for dot/source invocations.
+	if idx := strings.IndexByte(trimmed, '#'); idx >= 0 {
+		trimmed = strings.TrimSpace(trimmed[:idx])
+	}
+	if !strings.Contains(trimmed, ".bashrc") {
+		return false
+	}
+	return strings.HasPrefix(trimmed, ". ") ||
+		strings.HasPrefix(trimmed, "source ") ||
+		strings.Contains(trimmed, "&& . ") ||
+		strings.Contains(trimmed, "&& source ") ||
+		strings.Contains(trimmed, "; . ") ||
+		strings.Contains(trimmed, "; source ") ||
+		strings.Contains(trimmed, "then . ") ||
+		strings.Contains(trimmed, "then source ")
 }
 
 func loginFileSourcesBashrc(raw []byte) bool {
@@ -111,24 +118,22 @@ func loginFileSourcesBashrc(raw []byte) bool {
 func resolveStaticShellProfile(account Account, getenv func(string) string, executable string, goos string) []shellTarget {
 	edition := shelldiscovery.BaseName(executable)
 	family := shellFamily(edition)
-	config, _ := configDirectories(account, getenv)
+	config, _ := configDirectoriesForOS(account, getenv, goos)
 	switch family {
 	case pb.SetupShell_SETUP_SHELL_ZSH:
 		base := absoluteSetting(getenv, "ZDOTDIR", account.Home)
 		return []shellTarget{{
 			shell:       family,
 			label:       "zsh",
-			edition:     edition,
 			profilePath: joinUnder(base, ".zshrc"),
 		}}
 	case pb.SetupShell_SETUP_SHELL_BASH:
 		targets := []shellTarget{{
 			shell:       family,
 			label:       "bash",
-			edition:     edition,
 			profilePath: joinUnder(account.Home, ".bashrc"),
 		}}
-		if goos == "darwin" {
+		if goos != "windows" {
 			loginPath := bashLoginProfile(account.Home)
 			if loginPath == "" {
 				loginPath = joinUnder(account.Home, ".bash_profile")
@@ -141,7 +146,6 @@ func resolveStaticShellProfile(account Account, getenv func(string) string, exec
 				targets = append(targets, shellTarget{
 					shell:       family,
 					label:       "bash (login)",
-					edition:     edition,
 					profilePath: loginPath,
 				})
 			}
@@ -151,7 +155,6 @@ func resolveStaticShellProfile(account Account, getenv func(string) string, exec
 		return []shellTarget{{
 			shell:       family,
 			label:       "fish",
-			edition:     edition,
 			profilePath: joinUnder(config, "fish", "completions"),
 		}}
 	case pb.SetupShell_SETUP_SHELL_NUSHELL:
@@ -162,14 +165,12 @@ func resolveStaticShellProfile(account Account, getenv func(string) string, exec
 		return []shellTarget{{
 			shell:       family,
 			label:       "Nushell",
-			edition:     edition,
 			profilePath: joinUnder(base, "config.nu"),
 		}}
 	case pb.SetupShell_SETUP_SHELL_ELVISH:
 		return []shellTarget{{
 			shell:       family,
 			label:       "Elvish",
-			edition:     edition,
 			profilePath: joinUnder(config, "elvish", "rc.elv"),
 		}}
 	case pb.SetupShell_SETUP_SHELL_POWERSHELL:
@@ -178,21 +179,18 @@ func resolveStaticShellProfile(account Account, getenv func(string) string, exec
 				return []shellTarget{{
 					shell:       family,
 					label:       "Windows PowerShell 5.1",
-					edition:     edition,
 					profilePath: joinUnder(account.Documents, "WindowsPowerShell", "profile.ps1"),
 				}}
 			}
 			return []shellTarget{{
 				shell:       family,
 				label:       "PowerShell 7",
-				edition:     edition,
 				profilePath: joinUnder(account.Documents, "PowerShell", "profile.ps1"),
 			}}
 		}
 		return []shellTarget{{
 			shell:       family,
 			label:       "PowerShell",
-			edition:     edition,
 			profilePath: joinUnder(config, "powershell", "profile.ps1"),
 		}}
 	default:

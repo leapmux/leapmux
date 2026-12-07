@@ -16,3 +16,8 @@ export function formatErrorMessage(err: unknown, fallback?: string): string {
     return fallback
   return String(err)
 }
+
+/** Report whether a caught value is a DOM `AbortError`. */
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError'
+}

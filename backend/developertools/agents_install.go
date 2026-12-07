@@ -9,7 +9,6 @@ import (
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
-	"github.com/leapmux/leapmux/util/version"
 )
 
 func skillNoteID(target skills.Target, skillName string) string {
@@ -30,15 +29,23 @@ type agentsInspection struct {
 
 func (h *Host) configuredOrDiscoveredTargets(a Account, state AccountState) []skills.Target {
 	if state.SkillTargets != nil {
-		out := make([]skills.Target, 0, len(*state.SkillTargets))
-		for _, raw := range *state.SkillTargets {
-			if norm, err := skills.NormalizeTarget(raw); err == nil && !slices.Contains(out, norm) {
-				out = append(out, norm)
-			}
-		}
-		return out
+		return normalizedSkillTargets(*state.SkillTargets)
 	}
 	return skills.DiscoverUserTargets(a.Home, h.cfg.Getenv)
+}
+
+func (h *Host) allInspectableTargets(a Account, state AccountState) []skills.Target {
+	targets := h.configuredOrDiscoveredTargets(a, state)
+	if state.SkillTargets == nil {
+		// configuredOrDiscoveredTargets already called DiscoverUserTargets.
+		return targets
+	}
+	for _, t := range skills.DiscoverUserTargets(a.Home, h.cfg.Getenv) {
+		if !slices.Contains(targets, t) {
+			targets = append(targets, t)
+		}
+	}
+	return targets
 }
 
 func (h *Host) inspectAgents(ctx context.Context, a Account, state AccountState) agentsInspection {
@@ -49,11 +56,7 @@ func (h *Host) inspectAgents(ctx context.Context, a Account, state AccountState)
 	if !state.AgentsEnabled {
 		// When OFF, also scan discovered targets so preserved locally edited
 		// skills still surface with SKILL_EDITED (can_resolve: false).
-		for _, t := range skills.DiscoverUserTargets(a.Home, h.cfg.Getenv) {
-			if !slices.Contains(targets, t) {
-				targets = append(targets, t)
-			}
-		}
+		targets = h.allInspectableTargets(a, state)
 	}
 
 	out := agentsInspection{
@@ -72,6 +75,18 @@ func (h *Host) inspectAgents(ctx context.Context, a Account, state AccountState)
 		targetDirs = append(targetDirs, dir)
 		rows, err := InspectSkillRoot(ctx, dir)
 		if err != nil {
+			if ctx.Err() == nil {
+				notes = append(notes, &pb.SetupNote{
+					Id:          fmt.Sprintf("skill:%s:inspect-error", target),
+					Capability:  pb.SetupCapability_SETUP_CAPABILITY_AGENTS,
+					Kind:        pb.SetupNoteKind_SETUP_NOTE_KIND_SKILL_UNMANAGED,
+					Title:       fmt.Sprintf("Could not inspect skills in %s", target),
+					Message:     fmt.Sprintf("LeapMux could not inspect %s (%v).", dir, err),
+					Path:        dir,
+					SkillTarget: string(target),
+					CanResolve:  false,
+				})
+			}
 			continue
 		}
 		for _, row := range rows {
@@ -131,16 +146,13 @@ func (h *Host) inspectAgents(ctx context.Context, a Account, state AccountState)
 	out.anyInstalled = installedCount > 0
 
 	capState := pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF
-	summary := fmt.Sprintf("Off (%d skills available)", totalSkills)
 	if state.AgentsEnabled {
 		capState = pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON
-		summary = fmt.Sprintf("%d/%d skills", installedCount, totalSkills)
 	}
 
 	out.status = &pb.SetupCapabilityStatus{
 		Capability:      pb.SetupCapability_SETUP_CAPABILITY_AGENTS,
 		State:           capState,
-		Summary:         summary,
 		SkillTargets:    targetDirs,
 		InstalledSkills: installedCount,
 		TotalSkills:     totalSkills,
@@ -166,8 +178,13 @@ func (h *Host) syncAgents(
 		if err != nil {
 			return changes, err
 		}
+		if !dryRun {
+			if err := validateDestinationPath(a, dir); err != nil {
+				return changes, err
+			}
+		}
 		// Back up any skill explicitly resolved or force-overwritten.
-		backupPaths := make(map[string]string)
+		handled := make(map[string]bool)
 		for _, name := range names {
 			noteID := skillNoteID(target, name)
 			if !force && !resolveIDs[noteID] {
@@ -179,26 +196,17 @@ func (h *Host) syncAgents(
 			}
 			st := skills.InspectOne(dir, s)
 			if st.State == skills.StateModified || st.State == skills.StateUnmanaged {
-				skillDir := filepath.Join(dir, name)
-				var bPath string
-				if !dryRun {
-					bPath, err = backupFile(a, now, skillDir)
-					if err != nil {
-						return changes, fmt.Errorf("back up skill %s: %w", name, err)
-					}
-				}
-				backupPaths[name] = bPath
-				outcomes, err := skills.Install(dir, []string{name}, skills.Options{Force: true, DryRun: dryRun})
+				ch, err := h.resolveSkillNote(a, skillTargetRef{
+					target:    target,
+					targetDir: dir,
+					skillName: name,
+				}, dryRun, now)
 				if err != nil {
 					return changes, err
 				}
-				for _, o := range outcomes {
-					changes = append(changes, &pb.SetupPlannedChange{
-						Capability: pb.SetupCapability_SETUP_CAPABILITY_AGENTS,
-						Summary:    fmt.Sprintf("Restore %s in %s", o.Name, target),
-						Paths:      []string{o.Path},
-						BackupPath: bPath,
-					})
+				handled[name] = true
+				if ch != nil {
+					changes = append(changes, ch)
 				}
 			}
 		}
@@ -206,7 +214,7 @@ func (h *Host) syncAgents(
 		// Sync remaining skills without touching protected (edited/unmanaged) copies.
 		remaining := make([]string, 0, len(names))
 		for _, name := range names {
-			if _, handled := backupPaths[name]; !handled {
+			if !handled[name] {
 				remaining = append(remaining, name)
 			}
 		}
@@ -243,13 +251,8 @@ func (h *Host) syncAgents(
 	return changes, nil
 }
 
-func (h *Host) removeAgents(a Account, state *AccountState, force, dryRun bool) ([]*pb.SetupPlannedChange, error) {
-	targets := h.configuredOrDiscoveredTargets(a, *state)
-	for _, t := range skills.DiscoverUserTargets(a.Home, h.cfg.Getenv) {
-		if !slices.Contains(targets, t) {
-			targets = append(targets, t)
-		}
-	}
+func (h *Host) removeAgents(a Account, state *AccountState, force, dryRun bool, now time.Time) ([]*pb.SetupPlannedChange, error) {
+	targets := h.allInspectableTargets(a, *state)
 	names := skills.Names()
 	var changes []*pb.SetupPlannedChange
 
@@ -257,6 +260,28 @@ func (h *Host) removeAgents(a Account, state *AccountState, force, dryRun bool) 
 		dir, err := skills.UserTargetDir(a.Home, target, h.cfg.Getenv)
 		if err != nil {
 			return changes, err
+		}
+		if !dryRun {
+			if err := validateDestinationPath(a, dir); err != nil {
+				return changes, err
+			}
+		}
+		backupPaths := make(map[string]string)
+		if force && !dryRun {
+			for _, name := range names {
+				s, ok := skills.Lookup(name)
+				if !ok {
+					continue
+				}
+				st := skills.InspectOne(dir, s)
+				if st.State == skills.StateModified || st.State == skills.StateUnmanaged {
+					bPath, bErr := backupFile(a, now, filepath.Join(dir, name))
+					if bErr != nil {
+						return changes, fmt.Errorf("back up skill %s: %w", name, bErr)
+					}
+					backupPaths[name] = bPath
+				}
+			}
 		}
 		outcomes, err := skills.Uninstall(dir, names, skills.Options{
 			Force:         force,
@@ -272,6 +297,7 @@ func (h *Host) removeAgents(a Account, state *AccountState, force, dryRun bool) 
 					Capability: pb.SetupCapability_SETUP_CAPABILITY_AGENTS,
 					Summary:    fmt.Sprintf("Remove skill %s from %s", o.Name, target),
 					Paths:      []string{o.Path},
+					BackupPath: backupPaths[o.Name],
 				})
 			}
 		}
@@ -289,6 +315,9 @@ func (h *Host) resolveSkillNote(a Account, ref skillTargetRef, dryRun bool, now 
 	skillDir := filepath.Join(ref.targetDir, ref.skillName)
 	var backupPath string
 	if !dryRun {
+		if err := validateDestinationPath(a, ref.targetDir); err != nil {
+			return nil, err
+		}
 		var err error
 		backupPath, err = backupFile(a, now, skillDir)
 		if err != nil {
@@ -312,59 +341,4 @@ func (h *Host) resolveSkillNote(a Account, ref skillTargetRef, dryRun bool, now 
 		Paths:      []string{path},
 		BackupPath: backupPath,
 	}, nil
-}
-
-// RefreshOnStartup silently refreshes managed shell scripts/completions and
-// unmodified managed skills whenever their capability is enabled. It never
-// modifies user dotfiles or locally edited skills.
-func (h *Host) RefreshOnStartup(ctx context.Context) error {
-	if h.cfg.Ephemeral {
-		return nil
-	}
-	a, err := h.resolveAccount(ctx)
-	if err != nil {
-		return err
-	}
-	return withAccountLock(ctx, a, func() error {
-		state, err := readAccountState(a)
-		if err != nil {
-			return err
-		}
-		if !state.TerminalEnabled && !state.AgentsEnabled {
-			return nil
-		}
-		dirty := false
-		defer func() {
-			if dirty {
-				_ = saveAccountState(a, state)
-			}
-		}()
-
-		now := h.cfg.Now()
-		if state.TerminalEnabled {
-			sp := h.searchPath(a)
-			inv := h.discoverShells(a, sp)
-			if _, _, err := h.installCLI(a, &state, sp, nil, false, false, true, now); err == nil {
-				dirty = true
-			}
-			if _, _, err := h.syncShellCompletions(ctx, a, &state, sp, inv, nil, false, false, now); err == nil {
-				dirty = true
-			}
-		}
-
-		if state.AgentsEnabled && len(state.EnabledSkills) > 0 {
-			targets := h.configuredOrDiscoveredTargets(a, state)
-			for _, target := range targets {
-				dir, err := skills.UserTargetDir(a.Home, target, h.cfg.Getenv)
-				if err != nil {
-					continue
-				}
-				_, _ = skills.SyncEnabled(dir, state.EnabledSkills, false)
-			}
-		}
-
-		state.LastVersion = version.Format()
-		dirty = true
-		return saveAccountState(a, state)
-	})
 }

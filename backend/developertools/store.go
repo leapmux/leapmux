@@ -44,14 +44,20 @@ func ensurePrivateDir(dir string) error {
 
 func withAccountLock(ctx context.Context, a Account, fn func() error) error {
 	if !checkAccount(a) {
-		return errors.New("developer tools setup could not establish the local account and installation")
+		return errInvalidAccount
 	}
 	root := a.stateRoot()
+	if err := validateDestinationPath(a, root); err != nil {
+		return err
+	}
 	if err := ensurePrivateDir(root); err != nil {
 		return fmt.Errorf("prepare account lock directory: %w", err)
 	}
 	lockPath := filepath.Join(root, "account.lock")
-	f, err := openAccountLockFile(root, lockPath)
+	if err := validateDestinationPath(a, lockPath); err != nil {
+		return err
+	}
+	f, err := filelock.Open(lockPath, false)
 	if err != nil {
 		return fmt.Errorf("open account lock: %w", err)
 	}
@@ -63,31 +69,10 @@ func withAccountLock(ctx context.Context, a Account, fn func() error) error {
 		return err
 	}
 	defer func() { _ = filelock.Unlock(f) }()
+	if err := checkAdmission(ctx); err != nil {
+		return err
+	}
 	return fn()
-}
-
-func openAccountLockFile(root, lockPath string) (*os.File, error) {
-	parent, err := os.Open(root)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = parent.Close() }()
-
-	if f, err := setupfs.OpenEntry(parent, "account.lock", false); err == nil {
-		return f, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-
-	// Create the lock file atomically without following symlinks.
-	created, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
-	if err == nil {
-		return created, nil
-	}
-	if !errors.Is(err, os.ErrExist) {
-		return nil, err
-	}
-	return setupfs.OpenEntry(parent, "account.lock", false)
 }
 
 // backupFile copies an existing file, symlink record, or directory into
@@ -104,12 +89,24 @@ func backupFile(a Account, now time.Time, srcPath string) (string, error) {
 	rel := backupRelPath(a.Home, srcPath)
 	stamp := now.UTC().Format("20060102-150405")
 	backupRoot := filepath.Join(a.stateRoot(), "backups", stamp)
-	dstPath := filepath.Join(backupRoot, rel)
+	basePath := filepath.Join(backupRoot, rel)
+	ext := ""
+	if info.Mode()&os.ModeSymlink != 0 {
+		ext = ".symlink.txt"
+	}
+	dstPath := basePath + ext
 	for suffix := 1; ; suffix++ {
-		if _, err := os.Lstat(dstPath); errors.Is(err, os.ErrNotExist) {
+		_, lErr := os.Lstat(dstPath)
+		if errors.Is(lErr, os.ErrNotExist) {
 			break
 		}
-		dstPath = fmt.Sprintf("%s-%d", filepath.Join(backupRoot, rel), suffix)
+		if lErr != nil {
+			return "", fmt.Errorf("inspect backup destination %s: %w", dstPath, lErr)
+		}
+		dstPath = fmt.Sprintf("%s-%d%s", basePath, suffix, ext)
+	}
+	if err := validateDestinationPath(a, dstPath); err != nil {
+		return "", err
 	}
 	if err := ensurePrivateDir(filepath.Dir(dstPath)); err != nil {
 		return "", fmt.Errorf("prepare backup directory: %w", err)
@@ -120,10 +117,10 @@ func backupFile(a Account, now time.Time, srcPath string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("read symlink for backup: %w", err)
 		}
-		if err := atomicfile.WriteFile(dstPath+".symlink.txt", []byte(target+"\n"), 0o600); err != nil {
+		if err := atomicfile.WriteFile(dstPath, []byte(target+"\n"), 0o600); err != nil {
 			return "", fmt.Errorf("write symlink backup: %w", err)
 		}
-		return dstPath + ".symlink.txt", nil
+		return dstPath, nil
 	}
 
 	if info.IsDir() {

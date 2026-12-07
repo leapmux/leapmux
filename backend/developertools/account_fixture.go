@@ -78,7 +78,11 @@ func validateFixturePath(root, path string) error {
 }
 
 func validateDestinationPath(_ Account, path string) error {
-	return validateFixturePath(os.Getenv("LEAPMUX_SETUP_TEST_ROOT"), path)
+	root := os.Getenv("LEAPMUX_SETUP_TEST_ROOT")
+	if root == "" {
+		return nil
+	}
+	return validateFixturePath(root, path)
 }
 
 // FixtureRoots returns the actual destination paths used by this build.
@@ -144,7 +148,7 @@ func commandPathInScope(dir string) bool {
 	if validateFixturePath(root, dir) == nil {
 		return true
 	}
-	for _, name := range []string{"leapmux", "lmx"} {
+	for _, name := range cliSpellings {
 		if _, err := os.Lstat(filepath.Join(dir, commandFilename(name))); !errors.Is(err, os.ErrNotExist) {
 			return false
 		}

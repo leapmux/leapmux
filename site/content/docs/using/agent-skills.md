@@ -56,7 +56,7 @@ leapmux skill show leapmux-review
 leapmux skill uninstall leapmux-council
 ```
 
-For remote `skill list` and `skill status`, your credential needs `worker:read`. Use `file:read` for `skill diff`, and `agent:write` for `skill install` and `skill uninstall`. Replacing or removing a protected file also requires `file:read`. [Combined setup permissions](/docs/using/cli-guide/#from-the-cli)
+For remote `skill list` and `skill status`, your credential needs `worker:read`. Use `file:read` for `skill diff`, and `agent:write` for `skill install` and `skill uninstall`. [Combined setup permissions](/docs/using/cli-guide/#from-the-cli)
 
 On a Worker, `skill uninstall` takes either skill names (or `--all`) to remove them from the selected targets, or `--target` alone to remove that target from startup refresh and uninstall its enabled copies. The second form keeps the directory itself and the skills selected in other directories.
 
@@ -83,7 +83,7 @@ npx skills add leapmux/leapmux
 ```
 
 {{< callout type="info" >}}
-Use `leapmux skill install --all` or Preferences auto-sync when you want skills guaranteed to match your installed LeapMux binary version.
+Use `leapmux skill install --all` or the **Coding agents** switch in **Preferences → Developer tools** when you want skills guaranteed to match your installed LeapMux binary version.
 {{< /callout >}}
 
 {{< /tab >}}

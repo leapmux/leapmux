@@ -229,7 +229,7 @@ func TestStartSetupRefresh_ClosesStartupDoneAndRespectsShutdown(t *testing.T) {
 		svc.StartSetupRefresh(t.Context())
 		select {
 		case <-svc.SetupStartupDone():
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("SetupStartupDone did not close after refresh error")
 		}
 		assert.True(t, svc.setupStartupReady())

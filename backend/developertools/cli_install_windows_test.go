@@ -40,11 +40,6 @@ func startLockedWindowsBinary(t *testing.T, exePath string) func() {
 	stdout, err := cmd.StdoutPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
-
-	line, err := bufio.NewReader(stdout).ReadString('\n')
-	require.NoError(t, err)
-	require.Equal(t, "ready\n", line)
-
 	stopped := false
 	stop := func() {
 		if stopped {
@@ -55,6 +50,10 @@ func startLockedWindowsBinary(t *testing.T, exePath string) func() {
 		_ = cmd.Wait()
 	}
 	t.Cleanup(stop)
+
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "ready\n", line)
 	return stop
 }
 
@@ -106,12 +105,14 @@ func TestCLI_WindowsLockedRenameAside(t *testing.T) {
 	_, err = h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Terminal: &on})
 	require.NoError(t, err)
 
-	gotLeapmux, err := os.ReadFile(leapmuxPath)
+	wantHash, err := fileSHA256(src2)
 	require.NoError(t, err)
-	assert.Equal(t, v2Payload, string(gotLeapmux))
-	gotLmx, err := os.ReadFile(lmxPath)
+	gotLeapmuxHash, err := fileSHA256(leapmuxPath)
 	require.NoError(t, err)
-	assert.Equal(t, v2Payload, string(gotLmx))
+	assert.Equal(t, wantHash, gotLeapmuxHash)
+	gotLmxHash, err := fileSHA256(lmxPath)
+	require.NoError(t, err)
+	assert.Equal(t, wantHash, gotLmxHash)
 
 	assert.GreaterOrEqual(t, countOldAsideEntries(t, binDir, "leapmux"), 1, "upgrade while locked must rename aside .leapmux-old-*.exe")
 	assert.GreaterOrEqual(t, countOldAsideEntries(t, binDir, "lmx"), 1, "upgrade while locked must rename aside .lmx-old-*.exe")

@@ -32,7 +32,6 @@ enum SetupNoteKind {
   SETUP_NOTE_KIND_SKILL_UNMANAGED = 4;
   SETUP_NOTE_KIND_LINE_REMOVED = 5;
   SETUP_NOTE_KIND_PROFILE_MANUAL = 6;
-  SETUP_NOTE_KIND_PATH_NOTE = 7;
 }
 
 message SetupNote {
@@ -61,14 +60,13 @@ message SetupShellStatus {
 message SetupCapabilityStatus {
   SetupCapability capability = 1;
   SetupCapabilityState state = 2;
-  string summary = 3;
-  string unavailable_reason = 4;
-  string cli_bin_dir = 5;
-  repeated SetupShellStatus shells = 6;
-  repeated string skill_targets = 7;
-  int32 installed_skills = 8;
-  int32 total_skills = 9;
-  repeated SetupNote notes = 10;
+  string unavailable_reason = 3;
+  string cli_bin_dir = 4;
+  repeated SetupShellStatus shells = 5;
+  repeated string skill_targets = 6;
+  int32 installed_skills = 7;
+  int32 total_skills = 8;
+  repeated SetupNote notes = 9;
 }
 
 message DeveloperToolsStatus {

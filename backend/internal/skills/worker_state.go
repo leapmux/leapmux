@@ -46,11 +46,6 @@ type WorkerState struct {
 	Targets  []Target `json:"targets"`
 }
 
-// Enrolls reports whether both the skill and the target belong to the saved selection.
-func (st WorkerState) Enrolls(target Target, skill string) bool {
-	return slices.Contains(st.Targets, target) && slices.Contains(st.Enabled, skill)
-}
-
 type targetOpStep struct {
 	target Target
 	skills []string
@@ -59,8 +54,6 @@ type targetOpStep struct {
 
 type workerStatePlan struct {
 	next           WorkerState
-	toUninstall    []string
-	removedTargets []Target
 	uninstallSteps []targetOpStep
 	syncSteps      []targetOpStep
 }
@@ -325,8 +318,6 @@ func planWorkerStateUpdate(prev WorkerState, req WorkerStateUpdate) (workerState
 
 	return workerStatePlan{
 		next:           next,
-		toUninstall:    toUninstall,
-		removedTargets: removedTargets,
 		uninstallSteps: uninstallSteps,
 		syncSteps:      syncSteps,
 	}, nil

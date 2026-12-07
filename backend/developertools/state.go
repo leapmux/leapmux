@@ -26,13 +26,12 @@ type ManagedCLIEntry struct {
 	SHA256     string `json:"sha256"`
 }
 
-// ShellRecord tracks whether LeapMux added its one-line guarded include to a
-// specific shell profile and whether the user later deleted it.
+// ShellRecord tracks that LeapMux added its one-line guarded include to a
+// specific shell profile so later deletion is recognized as an opt-out.
 type ShellRecord struct {
 	Shell       string `json:"shell"`
 	ProfilePath string `json:"profile_path"`
 	LineAdded   bool   `json:"line_added"`
-	OptedOut    bool   `json:"opted_out"`
 }
 
 // AccountState is the single account-scoped state file at <stateRoot>/state.json
@@ -54,9 +53,19 @@ func stateFilePath(a Account) string {
 
 func readAccountState(account Account) (AccountState, error) {
 	if !checkAccount(account) {
-		return AccountState{}, errors.New("developer tools setup could not establish the local account and installation")
+		return AccountState{}, errInvalidAccount
 	}
-	rootDir, err := os.OpenRoot(account.stateRoot())
+	root := account.stateRoot()
+	if _, err := os.Lstat(root); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return AccountState{}, nil
+		}
+		return AccountState{}, fmt.Errorf("inspect developer tools state directory: %w", err)
+	}
+	if err := useronly.VerifyDirectory(root); err != nil {
+		return AccountState{}, fmt.Errorf("verify developer tools state directory: %w", err)
+	}
+	rootDir, err := os.OpenRoot(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return AccountState{}, nil
@@ -101,9 +110,12 @@ func readAccountState(account Account) (AccountState, error) {
 
 func saveAccountState(account Account, st AccountState) error {
 	if !checkAccount(account) {
-		return errors.New("developer tools setup could not establish the local account and installation")
+		return errInvalidAccount
 	}
 	root := account.stateRoot()
+	if err := validateDestinationPath(account, root); err != nil {
+		return err
+	}
 	if err := ensurePrivateDir(root); err != nil {
 		return fmt.Errorf("prepare developer tools state directory: %w", err)
 	}
@@ -118,6 +130,16 @@ func saveAccountState(account Account, st AccountState) error {
 	return atomicfile.WriteFileDurable(stateFilePath(account), raw, 0o600)
 }
 
+func normalizedSkillTargets(rawTargets []string) []skills.Target {
+	targets := make([]skills.Target, 0, len(rawTargets))
+	for _, raw := range rawTargets {
+		if norm, err := skills.NormalizeTarget(raw); err == nil && !slices.Contains(targets, norm) {
+			targets = append(targets, norm)
+		}
+	}
+	return targets
+}
+
 func (st AccountState) toWorkerState() skills.WorkerState {
 	enabled := make([]string, 0, len(st.EnabledSkills))
 	for _, name := range st.EnabledSkills {
@@ -129,12 +151,7 @@ func (st AccountState) toWorkerState() skills.WorkerState {
 	if st.SkillTargets == nil {
 		targets = []skills.Target{skills.TargetAgents}
 	} else {
-		targets = make([]skills.Target, 0, len(*st.SkillTargets))
-		for _, raw := range *st.SkillTargets {
-			if norm, err := skills.NormalizeTarget(raw); err == nil && !slices.Contains(targets, norm) {
-				targets = append(targets, norm)
-			}
-		}
+		targets = normalizedSkillTargets(*st.SkillTargets)
 	}
 	return skills.WorkerState{
 		AutoSync: st.AgentsEnabled,
@@ -144,7 +161,7 @@ func (st AccountState) toWorkerState() skills.WorkerState {
 }
 
 func (st *AccountState) applyWorkerState(ws skills.WorkerState) {
-	st.AgentsEnabled = ws.AutoSync && len(ws.Enabled) > 0
+	st.AgentsEnabled = ws.AutoSync
 	st.EnabledSkills = slices.Clone(ws.Enabled)
 	if ws.Targets != nil {
 		targets := make([]string, len(ws.Targets))

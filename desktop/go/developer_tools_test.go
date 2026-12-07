@@ -516,3 +516,56 @@ func TestEndDesktopSessionRPCRejectsConflictingBindings(t *testing.T) {
 	assert.Empty(t, p.jar.Cookies(p.base))
 	assert.EqualValues(t, 1, calls.Load())
 }
+
+func TestDesktopSetDeveloperToolsRejectsSessionRotationBeforeMutation(t *testing.T) {
+	hub := newFakeLocalWorkerHub(t, "owner", "one")
+	p := mustNewProxy(t, hub.URL)
+	p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "one", Path: "/"}})
+	binding := nativeBinding(p.jar)
+
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	enteredAccount := make(chan struct{})
+	releaseAccount := make(chan struct{})
+	host := developertools.New(developertools.Config{
+		Account: func(ctx context.Context) (developertools.Account, error) {
+			close(enteredAccount)
+			select {
+			case <-releaseAccount:
+			case <-ctx.Done():
+				return developertools.Account{}, ctx.Err()
+			}
+			return developertools.Account{
+				Home: home, ID: "id", Name: "owner", InstallationID: "machine",
+				LocalData: home, RoamingData: home, Documents: home,
+			}, nil
+		},
+		Getenv: func(string) string { return "" },
+	})
+	app := &App{ctx: t.Context(), connection: &desktopConnection{ctx: t.Context(), proxy: p}, setup: host}
+
+	errCh := make(chan error, 1)
+	go func() {
+		on := true
+		_, setErr := app.SetDeveloperTools(t.Context(), binding, &pb.SetDeveloperToolsRequest{Agents: &on})
+		errCh <- setErr
+	}()
+
+	select {
+	case <-enteredAccount:
+	case <-time.After(30 * time.Second):
+		t.Fatal("SetDeveloperTools did not reach account resolution")
+	}
+
+	// Rotate the Desktop session while SetDeveloperTools is in flight before acquiring the lock.
+	p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "two", Path: "/"}})
+	close(releaseAccount)
+
+	select {
+	case setErr := <-errCh:
+		require.ErrorIs(t, setErr, errDesktopSessionChanged)
+	case <-time.After(30 * time.Second):
+		t.Fatal("SetDeveloperTools did not return after session rotation")
+	}
+	assert.NoDirExists(t, filepath.Join(home, ".agents", "skills", "leapmux"), "rotated session must not mutate disk")
+}

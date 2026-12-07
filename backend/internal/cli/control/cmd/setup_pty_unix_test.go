@@ -8,31 +8,23 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/creack/pty"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/util/agentenv"
-	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func scrubNonInteractiveEnv(t *testing.T) {
-	t.Helper()
-	t.Setenv(cli.NoPromptEnv, "")
-	t.Setenv(controlenv.TabTypeVariable, "")
-	t.Setenv("CI", "")
-	for _, key := range agentenv.HarnessDetectionMarkers {
-		t.Setenv(key, "")
-	}
-}
 
 func runSetupPTY(t *testing.T, f setupCLIFixture, input string, args ...string) (int, string) {
 	t.Helper()
 	ptmx, tty, err := pty.Open()
 	require.NoError(t, err)
 	defer func() { _ = ptmx.Close() }()
+	var closeTTYOnce sync.Once
+	closeTTY := func() { closeTTYOnce.Do(func() { _ = tty.Close() }) }
+	defer closeTTY()
 
 	// Drain master concurrently so TTY writes never block on PTY buffer fullness.
 	var captured bytes.Buffer
@@ -47,13 +39,13 @@ func runSetupPTY(t *testing.T, f setupCLIFixture, input string, args ...string) 
 
 	ctx := cli.WithLocalSetupHost(t.Context(), f.host())
 	code := cli.Execute(ctx, leapmuxRoot(NewCommand()), args, tty, tty, tty)
-	_ = tty.Close()
+	closeTTY()
 	<-drainDone
 	return code, captured.String()
 }
 
 func TestSetupCLI_InteractivePTYAcceptAndDecline(t *testing.T) {
-	scrubNonInteractiveEnv(t)
+	cli.ClearNonInteractiveEnv(t)
 	f := newSetupFixture(t)
 	skillMD := filepath.Join(f.home, ".agents", "skills", "leapmux", "SKILL.md")
 	leapmuxBin := filepath.Join(f.commandDir, "leapmux")

@@ -395,7 +395,7 @@ func Wire(p Params) *Wiring {
 	// (nudgeOnNewOwner over the service's ApplyWorkerIdentity), so the drift
 	// warning and the empty-owner refusal are shared by every worker.
 	// Refresh managed shell scripts and unmodified skills once at startup before
-	// startBackgroundLoops launches AgentResumer (which gates on SetupStartupDone).
+	// startBackgroundLoops launches AgentResumer (which waits on SetupStartupDone).
 	svc.StartSetupRefresh(p.Ctx)
 	resumer := startBackgroundLoops(p, svc, reconcileNow)
 

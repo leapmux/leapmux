@@ -244,8 +244,6 @@ export const UNAVAILABLE_RETRY_BASE_MS = 200
 
 /** What every worker RPC takes besides the request. */
 interface WorkerCallOptions {
-  /** Whether to retry when the Worker replies with Unavailable. */
-  retryUnavailable?: boolean
   /** Limits each attempt, not the whole sequence of retries. See `callWorker`. */
   timeoutMs?: number
   /** Stops the call, including during a retry backoff. */
@@ -263,8 +261,6 @@ function isWorkerUnavailable(err: unknown): err is ChannelError {
 
 /**
  * Worker RPCs retry an `Unavailable` reply with exponential backoff.
- * Apply and Resume issue one mutation and wait for its reply while connected.
- * Their caller can read the saved operation if the connection drops.
  *
  * The worker declares that code to mean "the caller should retry": it
  * answers with it when a provider scan did not finish, when a subagent
@@ -324,7 +320,7 @@ async function callWorker<I extends DescMessage, O extends DescMessage>(
         at: performance.now(),
         ok: false,
       }))
-      if (opts?.retryUnavailable === false || attempt >= UNAVAILABLE_MAX_RETRIES || !isWorkerUnavailable(err) || opts?.signal?.aborted)
+      if (attempt >= UNAVAILABLE_MAX_RETRIES || !isWorkerUnavailable(err) || opts?.signal?.aborted)
         throw err
       await sleep(UNAVAILABLE_RETRY_BASE_MS * (2 ** attempt), retrySignal)
     }

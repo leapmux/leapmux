@@ -164,7 +164,7 @@ describe('DeveloperToolsControl', () => {
     render(() => <DeveloperToolsControl />)
 
     const desktopTerminalSwitch = await screen.findByRole('switch', { name: 'This computer · dev@mbp Terminal' })
-    expect(desktopTerminalSwitch).toHaveAttribute('aria-checked', 'false')
+    expect(desktopTerminalSwitch).not.toBeChecked()
 
     // Offline and Unavailable rows show muted labels, not switches.
     expect(screen.getAllByText('Offline').length).toBeGreaterThanOrEqual(2)
@@ -177,8 +177,8 @@ describe('DeveloperToolsControl', () => {
     // Click Turn on for all in the Terminal column -> updates desktop + remote, never tempSsh or offline.
     fireEvent.click(turnOnButtons[0]!)
     await waitFor(() => {
-      expect(screen.getByRole('switch', { name: 'This computer · dev@mbp Terminal' })).toHaveAttribute('aria-checked', 'true')
-      expect(screen.getByRole('switch', { name: 'gpu-box Terminal' })).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByRole('switch', { name: 'This computer · dev@mbp Terminal' })).toBeChecked()
+      expect(screen.getByRole('switch', { name: 'gpu-box Terminal' })).toBeChecked()
     })
     expect(mocks.setCall).toHaveBeenCalledTimes(2)
     expect(mocks.setCall).not.toHaveBeenCalledWith('w-ephemeral', expect.anything(), expect.anything())
@@ -229,7 +229,7 @@ describe('DeveloperToolsControl', () => {
 
     const sw = await screen.findByRole('switch', { name: 'This computer · dev@mbp Terminal' })
     fireEvent.click(sw)
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'))
+    await waitFor(() => expect(sw).toBeChecked())
 
     // Now the earlier inspectMachines finishes with stale OFF state; must NOT revert switch.
     finalInspect.resolve({
@@ -237,7 +237,7 @@ describe('DeveloperToolsControl', () => {
     })
     await Promise.resolve()
     await Promise.resolve()
-    expect(screen.getByRole('switch', { name: 'This computer · dev@mbp Terminal' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('switch', { name: 'This computer · dev@mbp Terminal' })).toBeChecked()
   })
 
   it('shows leapmux setup command snippet when browser has zero Workers', async () => {
@@ -316,7 +316,7 @@ describe('DeveloperToolsControl', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('This computer: permission denied')
     expect(switchA).toBeEnabled()
-    expect(switchA).toHaveAttribute('aria-checked', 'false')
+    expect(switchA).not.toBeChecked()
   })
 
   it('retains developerToolsTarget while loading and clears an unmatched target once load completes', async () => {
@@ -388,8 +388,8 @@ describe('DeveloperToolsControl', () => {
     }))
 
     await waitFor(() => {
-      expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toHaveAttribute('aria-checked', 'true')
-      expect(screen.getByRole('switch', { name: 'This computer Coding agents' })).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toBeChecked()
+      expect(screen.getByRole('switch', { name: 'This computer Coding agents' })).toBeChecked()
     })
   })
 
@@ -560,7 +560,7 @@ describe('DeveloperToolsControl', () => {
       }),
     }))
     await waitFor(() =>
-      expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toHaveAttribute('aria-checked', 'true'),
+      expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toBeChecked(),
     )
 
     staleRefresh.resolve({
@@ -568,7 +568,7 @@ describe('DeveloperToolsControl', () => {
     })
     await Promise.resolve()
     await Promise.resolve()
-    expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toBeChecked()
   })
 
   it('tracks per-note resolving state across queued note resolutions without re-enabling the first note', async () => {
@@ -682,13 +682,45 @@ describe('DeveloperToolsControl', () => {
     }))
 
     await waitFor(() => {
-      expect(screen.getByRole('switch', { name: 'gpu-box Terminal' })).toHaveAttribute('aria-checked', 'true')
-      expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByRole('switch', { name: 'gpu-box Terminal' })).toBeChecked()
+      expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toBeChecked()
     })
     // Allow any queued turnOnForAll continuation to settle, then assert it did NOT flip Terminal off.
     await Promise.resolve()
     await Promise.resolve()
-    expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toBeChecked()
     expect(mocks.setCall).not.toHaveBeenCalledWith(undefined, { terminal: false }, expect.anything())
+  })
+
+  it('does not mount or inspect when signed out and surfaces SetDeveloperTools warnings', async () => {
+    setTrustScope({ userId: '', signal: new AbortController().signal })
+    render(() => <DeveloperToolsControl />)
+    expect(mocks.inspectMachines).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('developer-tools')).not.toBeInTheDocument()
+
+    cleanup()
+    setTrustScope({ userId: 'u-1', signal: new AbortController().signal })
+    const desktop = makeMachine({
+      route: 'desktop',
+      label: 'This computer',
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [desktop],
+    })
+    mocks.setCall.mockResolvedValue(create(SetDeveloperToolsResponseSchema, {
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+      warnings: ['could not generate zsh completion'],
+    }))
+
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await screen.findByRole('switch', { name: 'This computer Terminal' }))
+    await screen.findByText(/could not generate zsh completion/)
   })
 })

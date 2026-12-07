@@ -142,7 +142,7 @@ func TestMutateLocalSkills_SingleTargetAndCustomDir(t *testing.T) {
 
 	// Installing one skill into claude must not fan out other bundled skills into claude.
 	claudeDir := filepath.Join(a.Home, ".claude", "skills")
-	outs, err := h.MutateLocalSkills(t.Context(), true, []string{claudeDir}, []string{"claude"}, false, []string{"leapmux"}, skills.Options{})
+	outs, err := h.MutateLocalSkills(t.Context(), true, []string{claudeDir}, []string{"claude"}, []string{"claude"}, []string{"leapmux"}, skills.Options{})
 	require.NoError(t, err)
 	require.Len(t, outs, 1)
 	assert.Equal(t, skills.ActionInstalled, outs[0].Action)
@@ -158,7 +158,7 @@ func TestMutateLocalSkills_SingleTargetAndCustomDir(t *testing.T) {
 		true,
 		[]string{claudeDir, customDir},
 		[]string{"claude", "dir:" + customDir},
-		false,
+		[]string{"claude", "dir:" + customDir},
 		[]string{"leapmux-help"},
 		skills.Options{},
 	)
@@ -167,14 +167,14 @@ func TestMutateLocalSkills_SingleTargetAndCustomDir(t *testing.T) {
 
 	// Dry-run uninstall does not remove files or prune EnabledSkills.
 	agentsDir := filepath.Join(a.Home, ".agents", "skills")
-	dryOuts, err := h.MutateLocalSkills(t.Context(), false, []string{agentsDir}, []string{"agents"}, true, []string{"leapmux"}, skills.Options{DryRun: true})
+	dryOuts, err := h.MutateLocalSkills(t.Context(), false, []string{agentsDir}, []string{"agents"}, nil, []string{"leapmux"}, skills.Options{DryRun: true})
 	require.NoError(t, err)
 	require.Len(t, dryOuts, 1)
 	assert.Equal(t, skills.ActionRemoved, dryOuts[0].Action)
 	assert.FileExists(t, filepath.Join(agentsDir, "leapmux", "SKILL.md"))
 
 	// Real default-target uninstall prunes leapmux from EnabledSkills so RefreshOnStartup does not resurrect it.
-	_, err = h.MutateLocalSkills(t.Context(), false, []string{agentsDir}, []string{"agents"}, true, []string{"leapmux"}, skills.Options{})
+	_, err = h.MutateLocalSkills(t.Context(), false, []string{agentsDir}, []string{"agents"}, nil, []string{"leapmux"}, skills.Options{})
 	require.NoError(t, err)
 	assert.NoDirExists(t, filepath.Join(agentsDir, "leapmux"))
 	require.NoError(t, h.RefreshOnStartup(t.Context()))

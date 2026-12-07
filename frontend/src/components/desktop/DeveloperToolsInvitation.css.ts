@@ -46,7 +46,7 @@ export const copy = style({
 
 export const errorCopy = style({
   minWidth: 0,
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
 })
 
 export const actionButton = style({

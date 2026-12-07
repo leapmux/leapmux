@@ -238,4 +238,60 @@ describe('MachineDetailPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalledOnce()
   })
+
+  it('aborts in-flight diff on unmount, renders empty-diff message, and shows unavailableReason when state is ON', async () => {
+    let capturedSignal: AbortSignal | undefined
+    const onLoadDiff = vi.fn().mockImplementation((_note, signal: AbortSignal) => {
+      capturedSignal = signal
+      return Promise.resolve([])
+    })
+    const machine: SetupMachine = {
+      route: 'desktop',
+      label: 'This computer',
+      os: 'darwin',
+      online: true,
+      loading: false,
+      status: setupHost('dest-local', {
+        terminal: {
+          capability: SetupCapability.TERMINAL,
+          state: SetupCapabilityState.ON,
+          unavailableReason: 'No persistent CLI binary in this session.',
+          notes: [],
+        },
+        agents: {
+          capability: SetupCapability.AGENTS,
+          state: SetupCapabilityState.ON,
+          notes: [
+            {
+              id: 'skill:agents:leapmux',
+              capability: SetupCapability.AGENTS,
+              kind: SetupNoteKind.SKILL_EDITED,
+              title: 'Edited skill',
+              message: 'Local edits exist.',
+              skillName: 'leapmux',
+              skillTarget: 'agents',
+              canResolve: true,
+            },
+          ],
+        },
+      }),
+    }
+
+    const { unmount } = render(() => (
+      <MachineDetailPanel
+        machine={machine}
+        isNoteResolving={() => false}
+        onResolveNote={vi.fn()}
+        onLoadDiff={onLoadDiff}
+        onClose={vi.fn()}
+      />
+    ))
+
+    expect(screen.getByText('No persistent CLI binary in this session.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    await screen.findByText(/No differences found against the bundled skill/)
+    expect(capturedSignal).toBeInstanceOf(AbortSignal)
+    expect(capturedSignal?.aborted).toBe(false)
+    unmount()
+  })
 })

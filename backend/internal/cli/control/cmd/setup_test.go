@@ -322,7 +322,7 @@ func TestSetupCLI_AllWorkersFanOutReportsOfflineWithoutAborting(t *testing.T) {
 		r.CrossWorker = disp
 	})
 
-	// --all-workers fans out across online, ephemeral (errors without aborting), and offline Workers.
+	// --all-workers fans out across online, ephemeral (fails without aborting), and offline Workers.
 	o := runControl(t, "setup", "agents", "--all-workers", "--yes")
 	require.Equal(t, cli.ExitFailure, o.Code, "ephemeral worker error must make fan-out exit nonzero: %s", o.Stdout+o.Stderr)
 	assert.FileExists(t, filepath.Join(remote.home, ".agents", "skills", "leapmux", "SKILL.md"))
@@ -360,4 +360,94 @@ func TestSetupCLI_AllWorkersFanOutReportsOfflineWithoutAborting(t *testing.T) {
 	assert.Contains(t, stOut.Stdout, ephemeralID)
 	assert.Contains(t, stOut.Stdout, offlineID)
 	assert.Contains(t, stOut.Stdout, "offline")
+}
+
+func TestSetupCLI_DeepReviewRegressions(t *testing.T) {
+	t.Run("confirmSetupPrompt treats bare EOF as cancel", func(t *testing.T) {
+		var out bytes.Buffer
+		ok, err := confirmSetupPrompt(strings.NewReader(""), &out, true, true, false)
+		require.NoError(t, err)
+		assert.False(t, ok, "bare EOF (Ctrl-D) must cancel instead of accepting default yes")
+	})
+
+	t.Run("RenderText prints SetupNote ManualLine in status and apply views", func(t *testing.T) {
+		note := &pb.SetupNote{
+			Id:         "manual:shell:zsh:1",
+			Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
+			Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_PROFILE_MANUAL,
+			Title:      "zsh startup file is read-only",
+			Message:    "LeapMux cannot write /home/dev/.zshrc. Add this line yourself:",
+			Path:       "/home/dev/.zshrc",
+			ManualLine: "if [ -f '/home/dev/.local/share/leapmux/shell/init.zsh' ]; then . '/home/dev/.local/share/leapmux/shell/init.zsh'; fi",
+		}
+		st := &pb.DeveloperToolsStatus{
+			Account:  "dev",
+			Hostname: "box",
+			Terminal: &pb.SetupCapabilityStatus{
+				State: pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON,
+				Notes: []*pb.SetupNote{note},
+			},
+			Agents: &pb.SetupCapabilityStatus{
+				State: pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF,
+			},
+		}
+		var statusBuf bytes.Buffer
+		require.NoError(t, setupReport{
+			showStatus: true,
+			Destinations: []*setupDestinationResult{{
+				Status: &pb.GetDeveloperToolsResponse{Status: st},
+			}},
+		}.RenderText(&statusBuf))
+		assert.Contains(t, statusBuf.String(), note.GetManualLine(), "status view must print ManualLine")
+
+		var applyBuf bytes.Buffer
+		require.NoError(t, setupReport{
+			Destinations: []*setupDestinationResult{{
+				Result: &pb.SetDeveloperToolsResponse{Status: st},
+			}},
+		}.RenderText(&applyBuf))
+		assert.Contains(t, applyBuf.String(), note.GetManualLine(), "apply view must print ManualLine")
+	})
+
+	t.Run("printInteractiveSetupSummary sanitizes shell labels and omits empty parens", func(t *testing.T) {
+		var buf bytes.Buffer
+		previews := []*setupDestinationResult{{
+			Status: &pb.GetDeveloperToolsResponse{
+				Status: &pb.DeveloperToolsStatus{
+					Account:  "dev",
+					Hostname: "box",
+					Terminal: &pb.SetupCapabilityStatus{
+						Shells: []*pb.SetupShellStatus{{Label: "\x1b[31mzsh"}},
+					},
+				},
+			},
+		}}
+		require.NoError(t, printInteractiveSetupSummary(&buf, previews, true, false, true))
+		assert.NotContains(t, buf.String(), "\x1b[", "remote shell labels must be sanitized")
+
+		buf.Reset()
+		noShells := []*setupDestinationResult{{
+			Status: &pb.GetDeveloperToolsResponse{
+				Status: &pb.DeveloperToolsStatus{
+					Account:  "dev",
+					Hostname: "box",
+					Terminal: &pb.SetupCapabilityStatus{},
+				},
+			},
+		}}
+		require.NoError(t, printInteractiveSetupSummary(&buf, noShells, true, false, true))
+		assert.NotContains(t, buf.String(), "()", "must not print empty parentheses when no shells detected")
+	})
+
+	t.Run("remote setupGet rejects empty or mismatched worker_id", func(t *testing.T) {
+		targetID := "worker-expected"
+		badRemote := newSetupFixture(t)
+		badRemote.config.WorkerID = "" // missing worker_id
+		hub := &recordingHub{workers: []*pb.Worker{{Id: targetID, Online: true, RegisteredBy: "u-spawn"}}}
+		disp := &setupWorkerDispatcher{hosts: map[string]*developertools.Host{targetID: badRemote.host()}}
+		startSpawnIPC(t, hub, disp, func(r *controlipc.Router) { r.CrossWorker = disp })
+
+		out := runControl(t, "setup", "status", "--worker", targetID)
+		assert.Equal(t, cli.ExitFailure, out.Code, "missing remote status.worker_id must fail: %s", out.Stdout+out.Stderr)
+	})
 }

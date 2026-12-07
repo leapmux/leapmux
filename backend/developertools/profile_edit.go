@@ -98,37 +98,62 @@ func profileHasIncludeLine(raw []byte, includeLine string) (bool, error) {
 	return false, nil
 }
 
+type profileLine struct {
+	body string
+	eol  string
+}
+
+func splitProfileLines(text string) []profileLine {
+	if text == "" {
+		return nil
+	}
+	var lines []profileLine
+	start := 0
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\n' {
+			if i > start && text[i-1] == '\r' {
+				lines = append(lines, profileLine{body: text[start : i-1], eol: "\r\n"})
+			} else {
+				lines = append(lines, profileLine{body: text[start:i], eol: "\n"})
+			}
+			start = i + 1
+		}
+	}
+	if start < len(text) {
+		lines = append(lines, profileLine{body: text[start:], eol: ""})
+	}
+	return lines
+}
+
 // appendProfileInclude appends the one-line comment + include line at EOF if
-// the include line is not already present, preserving BOM and line endings.
+// the include line is not already present, preserving BOM and existing line endings.
 func appendProfileInclude(raw []byte, includeLine string) ([]byte, bool, error) {
 	text, enc, err := decodeProfile(raw)
 	if err != nil {
 		return nil, false, err
 	}
 	eol := detectProfileEOL(text)
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	want := strings.TrimSpace(includeLine)
-	for _, line := range strings.Split(normalized, "\n") {
-		if strings.TrimSpace(line) == want {
+	for _, line := range splitProfileLines(text) {
+		if strings.TrimSpace(line.body) == want {
 			return slices.Clone(raw), false, nil
 		}
 	}
 	var b strings.Builder
-	b.WriteString(normalized)
-	if len(normalized) > 0 && !strings.HasSuffix(normalized, "\n") {
-		b.WriteByte('\n')
+	b.WriteString(text)
+	if len(text) > 0 && !strings.HasSuffix(text, "\n") {
+		b.WriteString(eol)
 	}
 	b.WriteString(managedLineComment)
-	b.WriteByte('\n')
+	b.WriteString(eol)
 	b.WriteString(want)
-	b.WriteByte('\n')
-	out := strings.ReplaceAll(b.String(), "\n", eol)
-	return enc.encode(out), true, nil
+	b.WriteString(eol)
+	return enc.encode(b.String()), true, nil
 }
 
 // removeProfileInclude removes the exact unmodified include line (and its
 // immediately preceding LeapMux opt-out comment, if present), leaving any
-// user-edited lines untouched.
+// user-edited lines and existing line endings untouched.
 func removeProfileInclude(raw []byte, includeLine string) ([]byte, bool, error) {
 	if len(raw) == 0 {
 		return nil, false, nil
@@ -137,18 +162,14 @@ func removeProfileInclude(raw []byte, includeLine string) ([]byte, bool, error) 
 	if err != nil {
 		return nil, false, err
 	}
-	eol := detectProfileEOL(text)
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
-	trailingNewline := strings.HasSuffix(normalized, "\n")
-	lines := strings.Split(strings.TrimSuffix(normalized, "\n"), "\n")
-
+	lines := splitProfileLines(text)
 	want := strings.TrimSpace(includeLine)
-	out := make([]string, 0, len(lines))
+	out := make([]profileLine, 0, len(lines))
 	changed := false
 	for _, line := range lines {
-		if strings.TrimSpace(line) == want {
+		if strings.TrimSpace(line.body) == want {
 			changed = true
-			if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == managedLineComment {
+			if len(out) > 0 && strings.TrimSpace(out[len(out)-1].body) == managedLineComment {
 				out = out[:len(out)-1]
 			}
 			continue
@@ -158,11 +179,12 @@ func removeProfileInclude(raw []byte, includeLine string) ([]byte, bool, error) 
 	if !changed {
 		return slices.Clone(raw), false, nil
 	}
-	joined := strings.Join(out, "\n")
-	if len(out) > 0 && trailingNewline {
-		joined += "\n"
+	var b strings.Builder
+	for _, line := range out {
+		b.WriteString(line.body)
+		b.WriteString(line.eol)
 	}
-	return enc.encode(strings.ReplaceAll(joined, "\n", eol)), true, nil
+	return enc.encode(b.String()), true, nil
 }
 
 // readProfileNoFollow reads an existing regular profile file without following
