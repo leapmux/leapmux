@@ -65,3 +65,33 @@ export function isShellReady(args: ShellReadyArgs): boolean {
   // and the watchdog has not fired: keep the overlay up.
   return false
 }
+
+export interface BootstrapWatchdogArgs extends Omit<ShellReadyArgs, 'bootstrapTimedOut'> {
+  /** True when the active workspace has its CRDT record and projected tree. */
+  workspaceReady: boolean
+}
+
+/**
+ * Key for the CRDT bootstrap watchdog timer, or null when no timer is needed.
+ *
+ * Returns a non-null string whenever:
+ * - an active workspace is waiting on its CRDT tree (covering both cold boot
+ *   and mid-session workspace switches), OR
+ * - both lists have loaded and `isShellReady` would otherwise stay false
+ *   (notably `workspaceCount > 0 && activeWorkspaceId === null`, or a stale
+ *   active id whose workspace is absent from the loaded list).
+ *
+ * Returning a key rather than a boolean lets `AppShell` memoize the wait
+ * target: switching to another workspace changes the key and restarts the
+ * deadline, while an unrelated list-count refresh keeps the same key so the
+ * countdown is never reset.
+ */
+export function bootstrapWatchdogKey(args: BootstrapWatchdogArgs): string | null {
+  if (args.activeWorkspaceId !== null && !args.workspaceReady)
+    return args.activeWorkspaceId
+  if (!args.workspacesLoaded || !args.sectionsLoaded)
+    return null
+  if (isShellReady({ ...args, bootstrapTimedOut: false }))
+    return null
+  return args.activeWorkspaceId ?? ''
+}

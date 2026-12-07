@@ -732,6 +732,7 @@ tasks:
       - frontend/bun.lock
       - frontend/vite.config.ts
       - frontend/viteAssetAccess.ts
+      - frontend/scripts/workerEntryBackImportGuard.ts
       - frontend/tsconfig.json
       - frontend/.env*
       - frontend/src/**/*

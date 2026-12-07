@@ -304,12 +304,26 @@ function errorName(err: unknown): string {
  * a `blocked` delete leaves it PENDING FOREVER. Close the instance first, then
  * come here.
  */
-function deleteDatabaseByName(name: string): Promise<void> {
+function deleteDatabaseByName(name: string, timeoutMs?: number): Promise<void> {
   return new Promise<void>((resolve) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const finish = () => {
+      if (settled)
+        return
+      settled = true
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      resolve()
+    }
+    if (timeoutMs !== undefined && timeoutMs > 0)
+      timer = setTimeout(finish, timeoutMs)
     const request = indexedDB.deleteDatabase(name)
-    request.onsuccess = () => resolve()
-    request.onerror = () => resolve()
-    request.onblocked = () => resolve()
+    request.onsuccess = finish
+    request.onerror = finish
+    request.onblocked = finish
   })
 }
 
@@ -354,7 +368,7 @@ function preserveExistingSchema(factory: IDBFactory): IDBFactory {
 export function createIdbConnection<T extends Dexie = Dexie>(
   name: string,
   stores: IdbStores,
-  { onSchemaMismatch = 'recreate' }: { onSchemaMismatch?: 'recreate' | 'reject' } = {},
+  { onSchemaMismatch = 'recreate', openTimeoutMs }: { onSchemaMismatch?: 'recreate' | 'reject', openTimeoutMs?: number } = {},
 ): IdbConnection<T> {
   let dbPromise: Promise<Dexie> | null = null
 
@@ -421,7 +435,26 @@ export function createIdbConnection<T extends Dexie = Dexie>(
     const expected = declaredFingerprint(db)
 
     let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const clearOpenTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+    }
     const opened = await new Promise<Dexie>((resolve, reject) => {
+      // WebKit can leave `indexedDB.open` pending without firing success,
+      // error, or blocked. Bound the wait when requested, and keep the late
+      // handle cleanup below so an eventual open still closes cleanly.
+      if (openTimeoutMs !== undefined && openTimeoutMs > 0) {
+        timer = setTimeout(() => {
+          if (settled)
+            return
+          settled = true
+          timer = undefined
+          reject(new Error(`indexedDB ${name} open timed out`))
+        }, openTimeoutMs)
+      }
       // Dexie does NOT reject a blocked open. It fires this event and leaves
       // the request pending while another tab holds an older connection, so
       // without this the caller waits forever instead of degrading.
@@ -438,14 +471,16 @@ export function createIdbConnection<T extends Dexie = Dexie>(
         if (settled)
           return
         settled = true
+        clearOpenTimer()
         reject(new Error(`indexedDB ${name} open blocked`))
       })
       db.open().then(
         () => {
-          // A `blocked` event already rejected for us and the open completed
-          // anyway. Close the connection nothing will ever hold: it would
-          // otherwise answer `versionchange` for an instance no caller holds,
-          // and block the next schema repair's deleteDatabase.
+          clearOpenTimer()
+          // A `blocked` event or timeout already rejected for us and the open
+          // completed anyway. Close the connection nothing will ever hold: it
+          // would otherwise answer `versionchange` for an instance no caller
+          // holds, and block the next schema repair's deleteDatabase.
           if (settled) {
             db.close({ disableAutoOpen: true })
             return
@@ -454,6 +489,7 @@ export function createIdbConnection<T extends Dexie = Dexie>(
           resolve(db)
         },
         (err: unknown) => {
+          clearOpenTimer()
           if (settled)
             return
           settled = true
@@ -480,7 +516,7 @@ export function createIdbConnection<T extends Dexie = Dexie>(
    * just hang every caller.
    */
   async function recreate(): Promise<Dexie> {
-    await deleteDatabaseByName(name)
+    await deleteDatabaseByName(name, openTimeoutMs)
     const attempt = await openOnce()
     if (!attempt.ok)
       throw new Error(`indexedDB ${name}: schema still unusable after recreate`)

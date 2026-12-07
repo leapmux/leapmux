@@ -68,7 +68,17 @@ const STORES = {
   [TABLE]: `k, ${EXPIRES_INDEX}`,
 }
 
-const connection = createIdbConnection<KvDb>(DB_NAME, STORES)
+/**
+ * Deadline for opening `leapmux-kv` (milliseconds).
+ *
+ * WebKit's IndexedDB can leave `indexedDB.open` pending without firing
+ * success, error, or blocked. Bounding the open lets sign-in and session
+ * restore degrade to defaults and evict the wedged attempt so later calls can
+ * retry once the storage daemon recovers.
+ */
+export const KV_OPEN_TIMEOUT_MS = 5_000
+
+const connection = createIdbConnection<KvDb>(DB_NAME, STORES, { openTimeoutMs: KV_OPEN_TIMEOUT_MS })
 const trustConnection = createIdbConnection<KvDb>(IDB_TRUST_DATABASE_NAME, STORES, { onSchemaMismatch: 'reject' })
 
 type SetupHistoryDb = Dexie & { entries: Table<SetupBatch & { account: string }, [string, string]> }

@@ -59,9 +59,10 @@ describe('useBrowserCeremony', () => {
     })
   })
 
-  it('calls the success continuation when the result settles ok', async () => {
+  it('calls the success continuation when the result settles ok and resets if still mounted', async () => {
     const fx = flowFixture()
-    runBrowserAuth.mockResolvedValue(fx.flow)
+    const retryFx = flowFixture()
+    runBrowserAuth.mockResolvedValueOnce(fx.flow).mockResolvedValueOnce(retryFx.flow)
     const completion = deferred<void>()
     const onSuccess = vi.fn(() => completion.promise)
 
@@ -78,6 +79,34 @@ describe('useBrowserCeremony', () => {
 
       expect(onSuccess).toHaveBeenCalledOnce()
       expect(runBrowserAuth).toHaveBeenCalledExactlyOnceWith('step-up', expect.any(AbortSignal))
+      // Still mounted after onSuccess settled: return to idle instead of
+      // stranding the view behind disabled wait controls.
+      expect(ceremony.state()).toEqual({ phase: 'idle', failure: '' })
+
+      const second = ceremony.start()
+      await settle()
+      expect(ceremony.state()).toEqual({ phase: 'waiting', flow: retryFx.flow })
+      retryFx.result.resolve({ ok: false, failure: '' })
+      await second
+    })
+  })
+
+  it('keeps completing when the owner disposes during onSuccess', async () => {
+    const fx = flowFixture()
+    runBrowserAuth.mockResolvedValue(fx.flow)
+    let disposeOwner: (() => void) | undefined
+    const onSuccess = vi.fn(() => {
+      disposeOwner?.()
+    })
+
+    await inCeremonyRoot('sign-in', onSuccess, async (ceremony, dispose) => {
+      disposeOwner = dispose
+      const done = ceremony.start()
+      await settle()
+      fx.result.resolve({ ok: true, failure: '' })
+      await done
+
+      expect(onSuccess).toHaveBeenCalledOnce()
       expect(ceremony.state()).toEqual({ phase: 'completing' })
     })
   })

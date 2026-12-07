@@ -21,11 +21,14 @@ export interface BrowserCeremony {
  * The sign-in and the step-up views share this state machine and differ only
  * in what a settled success does, which `onSuccess` supplies. `start` runs the
  * ceremony and resolves once it settles: a failure returns the view to the
- * first state and shows the reason, and a success leaves the waiting state in
- * place, because `onSuccess` navigates or closes the view. `cancel` asks the
- * ceremony to stop but settles nothing itself; the one result event per
- * ceremony resets the state. An unmount aborts the run, which the sidecar
- * treats as a cancel.
+ * first state and shows the reason, and a success enters `completing` while
+ * `onSuccess` runs. Normal completions unmount the view (aborting `signal`),
+ * so `completing` stays in place across teardown; if the view is still mounted
+ * after `onSuccess` settles (for example, a superseded sign-in adoption), the
+ * state returns to `idle` so the user is not stranded behind disabled wait
+ * controls. `cancel` asks the ceremony to stop but settles nothing itself; the
+ * one result event per ceremony resets the state. An unmount aborts the run,
+ * which the sidecar treats as a cancel.
  */
 export function useBrowserCeremony(
   kind: BrowserAuthKind,
@@ -60,6 +63,12 @@ export function useBrowserCeremony(
       if (!signal.aborted)
         setState({ phase: 'completing' })
       await onSuccess(signal)
+      // Normal completions unmount this view before onSuccess returns (via
+      // SignedOutOnly, SignInRecoveryGate, or closing the step-up prompt),
+      // which aborts signal. If the view is still mounted after onSuccess
+      // settles, leave completing so the user can retry.
+      if (!signal.aborted)
+        setState({ phase: 'idle', failure: '' })
     }
     catch (err) {
       if (signal.aborted)

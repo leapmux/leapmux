@@ -342,6 +342,7 @@ export const NODE_TEST_FILES = [
   'scripts/syntaxColorWait.test.ts',
   'scripts/windowsCommandJob.integration.test.ts',
   'scripts/windowsCommandJob.test.ts',
+  'scripts/workerEntryBackImportGuard.test.ts',
   'scripts/run-vitest.test.mjs',
   'src/api/streamBuffer.test.ts',
   'src/api/workerErrors.test.ts',
