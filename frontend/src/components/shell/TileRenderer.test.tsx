@@ -1219,7 +1219,7 @@ describe('TileRenderer history jumps', () => {
     await screen.findByTestId('artifact-reader')
     const signal = new AbortController().signal
 
-    const pending = artifactViewState.props!.backToMessage('worker-1', 'a1', 5n, 'original-message', signal)
+    const pending = artifactViewState.props!.backToMessage!('worker-1', 'a1', 5n, 'original-message', signal)
     expect(seek).toHaveBeenCalledExactlyOnceWith('worker-1', 'a1', 5n, signal, 'original-message')
     expect(reveal).not.toHaveBeenCalled()
     response.resolve(false)
@@ -1239,7 +1239,7 @@ describe('TileRenderer history jumps', () => {
       return true
     }
     seek.mockImplementationOnce(provideExactSource)
-    const delayed = artifactViewState.props!.backToMessage('worker-1', 'a1', 5n, 'original-message', signal)
+    const delayed = artifactViewState.props!.backToMessage!('worker-1', 'a1', 5n, 'original-message', signal)
     await waitFor(() => expect(s.selection.activeTabForTile(tileId)?.id).toBe('a1'))
     expect(jumpToMessage).not.toHaveBeenCalled()
     jumpToMessage.mockResolvedValueOnce('missing')
@@ -1258,7 +1258,7 @@ describe('TileRenderer history jumps', () => {
     expect(s.selection.activeTabForTile(tileId)?.id).toBe('viewer')
 
     seek.mockImplementationOnce(provideExactSource)
-    await expect(artifactViewState.props!.backToMessage('worker-1', 'a1', 5n, 'original-message', signal)).resolves.toBe(true)
+    await expect(artifactViewState.props!.backToMessage!('worker-1', 'a1', 5n, 'original-message', signal)).resolves.toBe(true)
     expect(s.selection.activeTabForTile(tileId)?.id).toBe('a1')
 
     s.addAgent('newer-agent', tileId)
@@ -1266,7 +1266,7 @@ describe('TileRenderer history jumps', () => {
     const admission = deferred<'missing'>()
     jumpToMessage.mockReturnValueOnce(admission.promise)
     seek.mockImplementationOnce(provideExactSource)
-    const older = artifactViewState.props!.backToMessage('worker-1', 'a1', 5n, 'original-message', signal)
+    const older = artifactViewState.props!.backToMessage!('worker-1', 'a1', 5n, 'original-message', signal)
     await waitFor(() => expect(jumpToMessage).toHaveBeenCalledTimes(3))
     s.selection.setActive(s.view.getAgentTab('newer-agent')!)
     admission.resolve('missing')
@@ -2048,7 +2048,11 @@ describe('MarkdownLocalLinkProvider wiring', () => {
     expect(localLinkCaptures.artifact?.workerId).toBe('worker-1')
     expect(localLinkCaptures.artifact?.workingDir).toBe('/repo/workspace')
 
-    artifactViewState.props?.onOriginAgent?.('a2')
+    artifactViewState.props?.onRevisionMeta?.({
+      title: 'Artifact',
+      originAgentId: 'a2',
+      ordinal: 1n,
+    })
     expect(localLinkCaptures.artifact?.workingDir).toBe('/repo/worktree-b')
     expect(localLinkCaptures.artifact?.baseDir).toBe('/repo/worktree-b')
     expect(localLinkCaptures.artifactMounts).toBe(1)

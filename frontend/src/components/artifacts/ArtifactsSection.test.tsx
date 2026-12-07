@@ -8,9 +8,7 @@ import {
   ArtifactAddressSchema,
   ArtifactKind,
   ArtifactListScope,
-  ArtifactRepresentation,
   ArtifactSummarySchema,
-  GetArtifactResponseSchema,
   HideArtifactResponseSchema,
   ListArtifactsResponseSchema,
   UnhideArtifactResponseSchema,
@@ -77,7 +75,7 @@ describe('ArtifactsSection', () => {
     const rowBtn = await screen.findByRole('button', { name: /^Design Spec/u })
     fireEvent.click(rowBtn)
     expect(onOpenArtifact).toHaveBeenCalledOnce()
-    expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything())
+    expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything(), 'Design Spec')
 
     // Row actions menu: Open, Open as child tab…, Back to message, Copy revision link, Download, and Hide.
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
@@ -257,7 +255,7 @@ describe('ArtifactsSection', () => {
     }), expect.anything())
   })
 
-  it('shows open/active badges, focuses open tabs when archived, and previews unopened rows in a read-only dialog', async () => {
+  it('shows open/active badges and delegates both open and unopened clicks through onOpenArtifact when archived', async () => {
     const openSummary = create(ArtifactSummarySchema, {
       latest: {
         revision: {
@@ -292,12 +290,6 @@ describe('ArtifactsSection', () => {
       artifacts: [openSummary, closedSummary],
       nextCursor: '',
     }))
-    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
-      view: closedSummary.latest,
-      representation: ArtifactRepresentation.PREVIEW,
-      totalSize: 12n,
-      chunk: new TextEncoder().encode('# Hello arch'),
-    }))
     const onOpenArtifact = vi.fn()
     const openTab: ArtifactTab = {
       id: 'tab-open',
@@ -314,7 +306,6 @@ describe('ArtifactsSection', () => {
         {
           tabs: [openTab],
           activeTab: openTab,
-          revisionIds: new Set(['r-open']),
           tabForRevision: (rev: string) => rev === 'r-open'
             ? openTab
             : undefined,
@@ -322,7 +313,7 @@ describe('ArtifactsSection', () => {
       ],
     ])
 
-    render(() => (
+    const { unmount } = render(() => (
       <ArtifactsSection
         workers={[
           { workerId: 'worker-1', workerName: 'Local' },
@@ -338,14 +329,58 @@ describe('ArtifactsSection', () => {
     expect(openBtn.closest('[data-artifact-sidebar-row]')?.getAttribute('data-active')).toBe('true')
     expect(screen.getByText('Open')).toBeVisible()
 
-    // Clicking an already-open artifact in an archived workspace focuses its existing tab.
+    // Clicking an already-open artifact in an archived workspace delegates to onOpenArtifact.
     fireEvent.click(openBtn)
-    expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything())
+    expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything(), 'Open Report')
 
-    // Clicking an unopened artifact in an archived workspace opens the read-only preview modal instead.
+    // Clicking an unopened artifact in an archived workspace also delegates to onOpenArtifact
+    // so the shell's shared ArchivedPreviewDialog handles modal previewing.
     fireEvent.click(screen.getByRole('button', { name: /^Archived Notes/u }))
-    expect(onOpenArtifact).toHaveBeenCalledTimes(1)
-    await screen.findByTestId('artifact-preview-dialog')
+    expect(onOpenArtifact).toHaveBeenCalledTimes(2)
+    expect(onOpenArtifact).toHaveBeenLastCalledWith('worker-1', expect.anything(), 'Archived Notes')
+    unmount()
+  })
+
+  it('resets count to zero on unmount, clears missing locate requests after refresh, and counts workerFilter in empty state', async () => {
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [],
+      nextCursor: '',
+    }))
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    const onCountChange = vi.fn()
+    const { unmount } = render(() => (
+      <ArtifactsSection
+        workers={[
+          { workerId: 'w-1', workerName: 'Laptop' },
+          { workerId: 'w-2', workerName: 'Server' },
+        ]}
+        workspaceId="ws-empty-filter"
+        onCountChange={onCountChange}
+        ref={(h) => {
+          handle = h
+        }}
+      />
+    ))
+
+    await screen.findByText('No artifacts yet.')
+    // Selecting a worker filter with zero results reports a filtered empty state.
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Server' }))
+    await screen.findByText('No matching artifacts.')
+
+    // Locating a missing artifact already in All scope with clear filters forces a refresh
+    // and clears pendingLocate once the refresh settles without finding the item.
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All workers' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
+    await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(3))
+    const callsBeforeLocate = listSpy.mock.calls.length
+    handle!.locateArtifact('w-1', 'never-existed')
+    await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThan(callsBeforeLocate))
+
+    onCountChange.mockClear()
+    unmount()
+    expect(onCountChange).toHaveBeenCalledWith(0)
   })
 
   it('locates an active artifact by clearing filters and switching scope, and reports entry counts', async () => {
@@ -402,5 +437,75 @@ describe('ArtifactsSection', () => {
     const rowBtn = await screen.findByRole('button', { name: /^Target Spec/u })
     expect(rowBtn).toBeVisible()
     await waitFor(() => expect(onCountChange).toHaveBeenCalledWith(1))
+  })
+
+  it('fetches targeted artifactIds and pins row when locateArtifact misses page 1, and pauses fetches when visible is false', async () => {
+    const deepSummary = create(ArtifactSummarySchema, {
+      latest: {
+        revision: {
+          ref: { artifactId: 'a-deep', revisionId: 'r-deep' },
+          title: 'Deep History Spec',
+          kind: ArtifactKind.MARKDOWN,
+          ordinal: 1n,
+          createdAt: '2025-01-01T00:00:00Z',
+        },
+        source: {
+          reference: { case: 'library', value: true },
+        },
+      },
+      revisionCount: 1n,
+    })
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_wId, req) => {
+      if (req.artifactIds?.includes('a-deep')) {
+        return create(ListArtifactsResponseSchema, {
+          artifacts: [deepSummary],
+          nextCursor: '',
+        })
+      }
+      return create(ListArtifactsResponseSchema, {
+        artifacts: [],
+        nextCursor: '',
+      })
+    })
+
+    // Collapsed section (`visible={false}`) performs zero listArtifacts RPCs.
+    const collapsed = render(() => (
+      <ArtifactsSection
+        workers={[
+          { workerId: 'worker-1' },
+        ]}
+        workspaceId="ws-collapsed"
+        visible={false}
+      />
+    ))
+    await Promise.resolve()
+    expect(listSpy).not.toHaveBeenCalled()
+    collapsed.unmount()
+
+    // Visible section locates out-of-page artifact via targeted SCOPED artifactIds lookup.
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    render(() => (
+      <ArtifactsSection
+        workers={[
+          { workerId: 'worker-1', workerName: 'Local' },
+        ]}
+        workspaceId="ws-deep"
+        visible
+        ref={(h) => {
+          handle = h
+        }}
+      />
+    ))
+    await screen.findByText('No artifacts yet.')
+    handle!.locateArtifact('worker-1', 'a-deep')
+    const pinnedBtn = await screen.findByRole('button', { name: /^Deep History Spec/u })
+    expect(pinnedBtn).toBeVisible()
+    expect(screen.queryByText('No artifacts yet.')).toBeNull()
+    expect(listSpy).toHaveBeenCalledWith('worker-1', expect.objectContaining({
+      scope: ArtifactListScope.SCOPED,
+      artifactIds: ['a-deep'],
+      includeHidden: true,
+      limit: 1,
+    }), expect.anything())
   })
 })

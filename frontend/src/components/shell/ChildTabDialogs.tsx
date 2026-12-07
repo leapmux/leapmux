@@ -1,4 +1,5 @@
-import type { Component } from 'solid-js'
+import type { Accessor, Component, JSX, Setter } from 'solid-js'
+import type { TabParentDraft } from './TabParentPicker'
 import type { TabCreationOrigin } from './useTabCreation'
 import type { FileOpenSource, Tab } from '~/stores/tab.types'
 import { createMemo, createSignal, Show, untrack } from 'solid-js'
@@ -95,7 +96,87 @@ export const NewChildTabDialog: Component<{
 }
 
 type FileView = (typeof fileViews)[number]['key']
-export type FileOpenObserver = Pick<TabCreationOrigin, 'onParentInvalid' | 'onError' | 'onObserved' | 'viewIdentity' | 'parentTabId'>
+export type PayloadOpenObserver = Pick<TabCreationOrigin, 'onParentInvalid' | 'onError' | 'onObserved' | 'viewIdentity' | 'parentTabId'>
+
+function createChildOpenDialog(options: {
+  tabs: Accessor<readonly Tab[]>
+  defaultParentId: Accessor<string | undefined>
+  unresolved: Accessor<boolean>
+  canOpen?: Accessor<boolean>
+  errorState?: readonly [Accessor<string>, Setter<string>]
+  fallbackError: string
+  onOpen: (draft: TabParentDraft, observer: PayloadOpenObserver) => Promise<boolean>
+  onRetry?: ((observer: PayloadOpenObserver) => Promise<boolean> | undefined) | undefined
+}) {
+  const draft = createTabParentDraft(() => ({
+    initialPlacement: 'child',
+    defaultParentId: options.defaultParentId(),
+    tabs: options.tabs,
+  }))
+  const [error, setError] = options.errorState ?? createSignal('')
+  const [pending, setPending] = createSignal(false)
+  const canSubmit = () => !pending() && (options.unresolved() || (!draft.issue() && (options.canOpen?.() ?? true)))
+  const locked = () => pending() || options.unresolved()
+  const submit = async () => {
+    if (!canSubmit())
+      return
+    setPending(true)
+    setError('')
+    const observer: PayloadOpenObserver = {
+      onParentInvalid: draft.invalidate,
+      onError: cause => setError(formatErrorMessage(cause, options.fallbackError)),
+    }
+    try {
+      const retryPromise = options.unresolved()
+        ? options.onRetry?.(observer)
+        : undefined
+      if (retryPromise !== undefined)
+        await retryPromise
+      else
+        await options.onOpen(draft, observer)
+    }
+    catch (err) {
+      setError(formatErrorMessage(err, options.fallbackError))
+    }
+    finally {
+      setPending(false)
+    }
+  }
+  return {
+    draft,
+    error,
+    setError,
+    pending,
+    canSubmit,
+    locked,
+    submit,
+  }
+}
+
+const ChildOpenDialogShell: Component<{
+  title: string
+  submitLabel: string
+  pending: boolean
+  unresolved: boolean
+  canSubmit: boolean
+  error: string
+  onSubmit: () => void
+  onCancel: () => void
+  children: JSX.Element
+}> = props => (
+  <Dialog title={props.title} onClose={props.onCancel} busy={props.pending}>
+    {props.children}
+    <Show when={props.error}>{message => <p role="alert">{message()}</p>}</Show>
+    <footer class={actionsFooter}>
+      <button type="button" class="outline" disabled={props.pending} onClick={() => props.onCancel()}>Cancel</button>
+      <button type="button" disabled={!props.canSubmit} onClick={() => props.onSubmit()}>
+        {props.unresolved
+          ? 'Check original request'
+          : props.submitLabel}
+      </button>
+    </footer>
+  </Dialog>
+)
 
 export const OpenChildFileDialog: Component<{
   path: string
@@ -105,20 +186,14 @@ export const OpenChildFileDialog: Component<{
   tabs: () => readonly Tab[]
   defaultParentId?: string | undefined
   unresolved: () => boolean
-  onOpen: (path: string, mode: FileOpenSource, workerId: string, workingDir: string, observer: FileOpenObserver) => Promise<boolean>
-  onRetry: (observer: FileOpenObserver) => Promise<boolean>
+  onOpen: (path: string, mode: FileOpenSource, workerId: string, workingDir: string, observer: PayloadOpenObserver) => Promise<boolean>
+  onRetry: (observer: PayloadOpenObserver) => Promise<boolean>
   onCancel: () => void
 }> = (props) => {
-  const draft = createTabParentDraft(() => ({
-    initialPlacement: 'child',
-    defaultParentId: props.defaultParentId,
-    tabs: props.tabs,
-  }))
-  const [error, setError] = createSignal('')
-  const [pending, setPending] = createSignal(false)
+  const errorState = createSignal('')
   const worker = createWorkerDialogContext({
     preselectedWorkerId: untrack(() => props.workerId),
-    onError: setError,
+    onError: errorState[1],
   })
   const [path, setPath] = createSignal(untrack(() => props.path))
   const [mode, setMode] = createSignal<FileView>(untrack(() => props.openSource === 'unstaged'
@@ -129,56 +204,45 @@ export const OpenChildFileDialog: Component<{
     ? props.workingDir
     : worker.getHomeDir()
   const file = () => resolvePath(base(), path().trim(), flavor())
-  const canSubmit = () => !pending() && (props.unresolved()
-    || Boolean(worker.workerId() && path().trim() && isAbsolute(file(), flavor()) && !draft.issue()))
-  const submit = async () => {
-    if (!canSubmit())
-      return
-    setPending(true)
-    setError('')
-    const observer: FileOpenObserver = {
-      onParentInvalid: draft.invalidate,
-      onError: cause => setError(formatErrorMessage(cause, 'Cannot open the file.')),
-    }
-    try {
-      if (props.unresolved()) {
-        await props.onRetry(observer)
-      }
-      else {
-        await props.onOpen(file(), mode(), worker.workerId(), base() || parentDirectory(file(), flavor()), {
-          ...observer,
-          parentTabId: draft.parentTabId(),
-        })
-      }
-    }
-    catch (err) {
-      setError(formatErrorMessage(err, 'Cannot open the file.'))
-    }
-    finally {
-      setPending(false)
-    }
-  }
-  const locked = () => pending() || props.unresolved()
+  const dialog = createChildOpenDialog({
+    tabs: () => props.tabs(),
+    defaultParentId: () => props.defaultParentId,
+    unresolved: () => props.unresolved(),
+    canOpen: () => Boolean(worker.workerId() && path().trim() && isAbsolute(file(), flavor())),
+    errorState,
+    fallbackError: 'Cannot open the file.',
+    onRetry: observer => props.onRetry(observer),
+    onOpen: (draft, observer) => props.onOpen(
+      file(),
+      mode(),
+      worker.workerId(),
+      base() || parentDirectory(file(), flavor()),
+      {
+        ...observer,
+        parentTabId: draft.parentTabId(),
+      },
+    ),
+  })
   return (
-    <Dialog title="Open file" onClose={props.onCancel} busy={pending()}>
-      <TabParentPicker draft={draft} disabled={locked()} />
-      <fieldset disabled={locked()}>
+    <ChildOpenDialogShell
+      title="Open file"
+      submitLabel="Open file"
+      pending={dialog.pending()}
+      unresolved={props.unresolved()}
+      canSubmit={dialog.canSubmit()}
+      error={dialog.error()}
+      onSubmit={() => void dialog.submit()}
+      onCancel={props.onCancel}
+    >
+      <TabParentPicker draft={dialog.draft} disabled={dialog.locked()} />
+      <fieldset disabled={dialog.locked()}>
         <WorkerSelector state={worker} />
       </fieldset>
       <LabeledField label="File">
-        <input aria-label="File" value={path()} disabled={locked()} onInput={event => setPath(event.currentTarget.value)} />
+        <input aria-label="File" value={path()} disabled={dialog.locked()} onInput={event => setPath(event.currentTarget.value)} />
       </LabeledField>
-      <PillGroup label="View" options={fileViews} selectedKey={mode()} disabled={locked()} onSelect={setMode} />
-      <Show when={error()}>{message => <p role="alert">{message()}</p>}</Show>
-      <footer class={actionsFooter}>
-        <button type="button" class="outline" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
-        <button type="button" disabled={!canSubmit()} onClick={() => void submit()}>
-          {props.unresolved()
-            ? 'Check original request'
-            : 'Open file'}
-        </button>
-      </footer>
-    </Dialog>
+      <PillGroup label="View" options={fileViews} selectedKey={mode()} disabled={dialog.locked()} onSelect={setMode} />
+    </ChildOpenDialogShell>
   )
 }
 
@@ -186,49 +250,35 @@ export const OpenChildArtifactDialog: Component<{
   title?: string | undefined
   tabs: () => readonly Tab[]
   defaultParentId?: string | undefined
-  onOpen: (parentTabId: string, observer: FileOpenObserver) => Promise<boolean>
+  unresolved?: (() => boolean) | undefined
+  onOpen: (parentTabId: string, observer: PayloadOpenObserver) => Promise<boolean>
+  onRetry?: ((observer: PayloadOpenObserver) => Promise<boolean>) | undefined
   onCancel: () => void
 }> = (props) => {
-  const draft = createTabParentDraft(() => ({
-    initialPlacement: 'child',
-    defaultParentId: props.defaultParentId,
-    tabs: props.tabs,
-  }))
-  const [error, setError] = createSignal('')
-  const [pending, setPending] = createSignal(false)
-  const canSubmit = () => !pending() && !draft.issue()
-  const submit = async () => {
-    if (!canSubmit())
-      return
-    setPending(true)
-    setError('')
-    const observer: FileOpenObserver = {
-      onParentInvalid: draft.invalidate,
-      onError: cause => setError(formatErrorMessage(cause, 'Cannot open the artifact.')),
-    }
-    try {
-      await props.onOpen(draft.parentTabId() ?? '', observer)
-    }
-    catch (err) {
-      setError(formatErrorMessage(err, 'Cannot open the artifact.'))
-    }
-    finally {
-      setPending(false)
-    }
-  }
+  const isUnresolved = () => props.unresolved?.() === true
+  const dialog = createChildOpenDialog({
+    tabs: () => props.tabs(),
+    defaultParentId: () => props.defaultParentId,
+    unresolved: isUnresolved,
+    fallbackError: 'Cannot open the artifact.',
+    onRetry: observer => props.onRetry?.(observer),
+    onOpen: (draft, observer) => props.onOpen(draft.parentTabId() ?? '', observer),
+  })
   return (
-    <Dialog title="Open artifact as child tab" onClose={props.onCancel} busy={pending()}>
+    <ChildOpenDialogShell
+      title="Open artifact as child tab"
+      submitLabel="Open artifact"
+      pending={dialog.pending()}
+      unresolved={isUnresolved()}
+      canSubmit={dialog.canSubmit()}
+      error={dialog.error()}
+      onSubmit={() => void dialog.submit()}
+      onCancel={props.onCancel}
+    >
       <Show when={props.title}>
         {label => <p>{label()}</p>}
       </Show>
-      <TabParentPicker draft={draft} hidePlacement disabled={pending()} />
-      <Show when={error()}>{message => <p role="alert">{message()}</p>}</Show>
-      <footer class={actionsFooter}>
-        <button type="button" class="outline" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
-        <button type="button" disabled={!canSubmit()} onClick={() => void submit()}>
-          Open artifact
-        </button>
-      </footer>
-    </Dialog>
+      <TabParentPicker draft={dialog.draft} hidePlacement disabled={dialog.locked()} />
+    </ChildOpenDialogShell>
   )
 }

@@ -24,4 +24,6 @@ export interface ArtifactInlineContext {
    * edge causes zero scroll shift. Falls back to `visible()` when omitted.
    */
   mounted?: (() => boolean) | undefined
+  /** Current chat row content width in pixels, used to key inline preview height reservations. */
+  contentWidthPx?: (() => number | undefined) | undefined
 }

@@ -73,7 +73,7 @@ Closing an artifact or image tab releases that view's reference after the close 
 
 ### Moving and reordering tabs
 
-Inside each workspace, the left sidebar groups every root tab under a uniform flat **Place** header: git checkouts (`<repo> / <branch>`), non-git folders (`~/dir`), standalone viewers (**Artifacts**, **Images**, or **Artifacts & Images**), and pending or offline tabs. Every checkout row carries both branch actions and the **Repository** menu directly; workspace-wide **Collapse all groups** and **Expand all groups** live in the workspace menu.
+Inside each workspace, the left sidebar groups every root tab under a uniform flat **Place** header: git checkouts (`<repo> / <branch>`), non-git folders (`~/dir`), standalone viewers (**Viewers**), and pending or offline tabs. Every checkout row carries both branch actions and the **Repository** menu directly; workspace-wide **Collapse all groups** and **Expand all groups** live in the workspace menu.
 
 Drag a sidebar tab onto an agent or terminal tab row in the same workspace to attach it. Drop a child tab onto any Place header or the workspace row to move it back to the top level without shifting the tree layout. The context menu offers the same actions, and standalone artifact tabs also offer **Jump to source agent** when their originating agent is still open. Moving tabs across workspaces clears any links whose endpoints move apart.
 

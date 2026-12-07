@@ -433,6 +433,155 @@ func (svc *Service) canonicalizeArtifactPath(raw, errMsg string) (string, error)
 	return pathutil.CanonicalizeAbsent(sanitized), nil
 }
 
+type artifactFilterRequest interface {
+	GetKinds() []leapmuxv1.ArtifactKind
+	GetQuery() string
+	GetAgentIds() []string
+	GetWorkingDirs() []string
+	GetSourcePath() string
+	GetIncludeHidden() bool
+	GetScope() leapmuxv1.ArtifactListScope
+	GetArtifactIds() []string
+}
+
+type parsedArtifactFilter struct {
+	sourcePath        string
+	kindsJSON         string
+	agentIDsJSON      string
+	workingDirsJSON   string
+	artifactIDsJSON   string
+	queryLower        string
+	sqlQueryLower     string
+	unicodeFilterInGo bool
+	includeHidden     int64
+	filterKinds       int64
+	enforceScope      int64
+	filterAgents      int64
+	filterWorkingDirs int64
+	filterArtifactIDs int64
+	excludeArchived   int64
+}
+
+func (svc *Service) parseArtifactFilter(req artifactFilterRequest, direct bool) (parsedArtifactFilter, error) {
+	var out parsedArtifactFilter
+	if raw := req.GetSourcePath(); raw != "" {
+		var err error
+		out.sourcePath, err = svc.canonicalizeArtifactPath(raw, "invalid artifact path filter")
+		if err != nil {
+			return out, err
+		}
+	}
+
+	kinds := make([]int32, 0, len(req.GetKinds()))
+	seenKind := make(map[leapmuxv1.ArtifactKind]struct{}, len(req.GetKinds()))
+	for _, k := range req.GetKinds() {
+		if k == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
+			return out, artifactInvalid("artifact kind filter must specify a valid kind")
+		}
+		if _, known := leapmuxv1.ArtifactKind_name[int32(k)]; !known {
+			return out, artifactInvalid("artifact kind filter specifies an unknown kind")
+		}
+		if _, dup := seenKind[k]; dup {
+			continue
+		}
+		seenKind[k] = struct{}{}
+		kinds = append(kinds, int32(k))
+	}
+	kindsBytes, err := json.Marshal(kinds)
+	if err != nil {
+		return out, err
+	}
+	out.kindsJSON = string(kindsBytes)
+
+	out.agentIDsJSON, out.filterAgents, err = marshalNonEmptyFilter(req.GetAgentIds(), 0, "")
+	if err != nil {
+		return out, err
+	}
+
+	workingDirs := make([]string, 0, len(req.GetWorkingDirs()))
+	seenDir := make(map[string]struct{}, len(req.GetWorkingDirs()))
+	for _, rawDir := range req.GetWorkingDirs() {
+		if rawDir == "" {
+			continue
+		}
+		dir, err := svc.canonicalizeArtifactPath(rawDir, "invalid artifact path filter")
+		if err != nil {
+			return out, err
+		}
+		if _, dup := seenDir[dir]; dup {
+			continue
+		}
+		seenDir[dir] = struct{}{}
+		workingDirs = append(workingDirs, dir)
+	}
+	workingDirsBytes, err := json.Marshal(workingDirs)
+	if err != nil {
+		return out, err
+	}
+	out.workingDirsJSON = string(workingDirsBytes)
+
+	out.artifactIDsJSON, out.filterArtifactIDs, err = marshalNonEmptyFilter(req.GetArtifactIds(), contracts.MaxArtifactBatch, "too many artifact IDs in list filter")
+	if err != nil {
+		return out, err
+	}
+
+	switch req.GetScope() {
+	case leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_UNSPECIFIED,
+		leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_ALL:
+		out.enforceScope = 0
+	case leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_SCOPED:
+		out.enforceScope = 1
+	default:
+		return out, artifactInvalid("artifact list scope specifies an unknown scope")
+	}
+
+	if req.GetIncludeHidden() {
+		out.includeHidden = 1
+	}
+	if len(kinds) > 0 {
+		out.filterKinds = 1
+	}
+	if len(workingDirs) > 0 {
+		out.filterWorkingDirs = 1
+	}
+	if !direct {
+		out.excludeArchived = 1
+	}
+
+	out.queryLower = strings.ToLower(strings.TrimSpace(req.GetQuery()))
+	out.sqlQueryLower = out.queryLower
+	out.unicodeFilterInGo = out.queryLower != "" && !isASCIIString(out.queryLower)
+	if out.unicodeFilterInGo {
+		// SQLite built-in LOWER() only folds ASCII; filter Unicode queries in Go
+		// across paginated SQL batches so non-ASCII case folding stays accurate.
+		out.sqlQueryLower = ""
+	}
+	return out, nil
+}
+
+func (f parsedArtifactFilter) listParams(owner string, hasCursor int64, cursorTime sqltime.SQLiteTime, cursorID string, pageSize int64) db.ListArtifactFamiliesParams {
+	return db.ListArtifactFamiliesParams{
+		OwnerUserID:       owner,
+		IncludeHidden:     f.includeHidden,
+		SourcePath:        f.sourcePath,
+		FilterKinds:       f.filterKinds,
+		KindsJson:         f.kindsJSON,
+		QueryLower:        f.sqlQueryLower,
+		EnforceScope:      f.enforceScope,
+		FilterAgents:      f.filterAgents,
+		FilterWorkingDirs: f.filterWorkingDirs,
+		FilterArtifactIds: f.filterArtifactIDs,
+		AgentIdsJson:      f.agentIDsJSON,
+		WorkingDirsJson:   f.workingDirsJSON,
+		ArtifactIdsJson:   f.artifactIDsJSON,
+		ExcludeArchived:   f.excludeArchived,
+		HasCursor:         hasCursor,
+		CursorCreatedAt:   cursorTime,
+		CursorArtifactID:  cursorID,
+		PageSize:          pageSize,
+	}
+}
+
 func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListArtifactsRequest, sender channel.ResponseWriter) (*leapmuxv1.ListArtifactsResponse, error) {
 	launch := svc.artifactLaunch(caller)
 	direct, err := svc.authorizeArtifactCallerIdentity(caller, launch)
@@ -454,102 +603,9 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		hasCursor = 1
 	}
 
-	var sourcePath string
-	if raw := req.GetSourcePath(); raw != "" {
-		sourcePath, err = svc.canonicalizeArtifactPath(raw, "invalid artifact path filter")
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	kinds := make([]int32, 0, len(req.GetKinds()))
-	seenKind := make(map[leapmuxv1.ArtifactKind]struct{}, len(req.GetKinds()))
-	for _, k := range req.GetKinds() {
-		if k == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
-			return nil, artifactInvalid("artifact kind filter must specify a valid kind")
-		}
-		if _, known := leapmuxv1.ArtifactKind_name[int32(k)]; !known {
-			return nil, artifactInvalid("artifact kind filter specifies an unknown kind")
-		}
-		if _, dup := seenKind[k]; dup {
-			continue
-		}
-		seenKind[k] = struct{}{}
-		kinds = append(kinds, int32(k))
-	}
-	kindsJSON, err := json.Marshal(kinds)
+	filter, err := svc.parseArtifactFilter(req, direct)
 	if err != nil {
 		return nil, err
-	}
-
-	agentIDs := deduplicateNonEmpty(req.GetAgentIds())
-	if agentIDs == nil {
-		agentIDs = []string{}
-	}
-	agentIDsJSON, err := json.Marshal(agentIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	workingDirs := make([]string, 0, len(req.GetWorkingDirs()))
-	seenDir := make(map[string]struct{}, len(req.GetWorkingDirs()))
-	for _, rawDir := range req.GetWorkingDirs() {
-		if rawDir == "" {
-			continue
-		}
-		dir, err := svc.canonicalizeArtifactPath(rawDir, "invalid artifact path filter")
-		if err != nil {
-			return nil, err
-		}
-		if _, dup := seenDir[dir]; dup {
-			continue
-		}
-		seenDir[dir] = struct{}{}
-		workingDirs = append(workingDirs, dir)
-	}
-	workingDirsJSON, err := json.Marshal(workingDirs)
-	if err != nil {
-		return nil, err
-	}
-
-	artifactIDs := deduplicateNonEmpty(req.GetArtifactIds())
-	if artifactIDs == nil {
-		artifactIDs = []string{}
-	}
-	artifactIDsJSON, err := json.Marshal(artifactIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	var enforceScope int64
-	switch req.GetScope() {
-	case leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_UNSPECIFIED,
-		leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_ALL:
-		enforceScope = 0
-	case leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_SCOPED:
-		enforceScope = 1
-	default:
-		return nil, artifactInvalid("artifact list scope specifies an unknown scope")
-	}
-
-	var includeHidden, filterKinds, filterAgents, filterWorkingDirs, filterArtifactIDs, excludeArchived int64
-	if req.GetIncludeHidden() {
-		includeHidden = 1
-	}
-	if len(kinds) > 0 {
-		filterKinds = 1
-	}
-	if len(agentIDs) > 0 {
-		filterAgents = 1
-	}
-	if len(workingDirs) > 0 {
-		filterWorkingDirs = 1
-	}
-	if len(artifactIDs) > 0 {
-		filterArtifactIDs = 1
-	}
-	if !direct {
-		excludeArchived = 1
 	}
 
 	tx, err := svc.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -564,71 +620,25 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		}
 	}
 	owner := caller.UserID.String()
-	queryLower := strings.ToLower(strings.TrimSpace(req.GetQuery()))
-	sqlQueryLower := queryLower
-	unicodeFilterInGo := queryLower != "" && !isASCIIString(queryLower)
-	if unicodeFilterInGo {
-		// SQLite built-in LOWER() only folds ASCII; filter Unicode queries in Go
-		// across paginated SQL batches so non-ASCII case folding stays accurate.
-		sqlQueryLower = ""
-	}
 	var rows []db.ListArtifactFamiliesRow
 	needRows := int(limit) + 1
-	if !unicodeFilterInGo {
-		rows, err = q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
-			OwnerUserID:       owner,
-			IncludeHidden:     includeHidden,
-			SourcePath:        sourcePath,
-			FilterKinds:       filterKinds,
-			KindsJson:         string(kindsJSON),
-			QueryLower:        sqlQueryLower,
-			EnforceScope:      enforceScope,
-			FilterAgents:      filterAgents,
-			FilterWorkingDirs: filterWorkingDirs,
-			FilterArtifactIds: filterArtifactIDs,
-			AgentIdsJson:      string(agentIDsJSON),
-			WorkingDirsJson:   string(workingDirsJSON),
-			ArtifactIdsJson:   string(artifactIDsJSON),
-			ExcludeArchived:   excludeArchived,
-			HasCursor:         hasCursor,
-			CursorCreatedAt:   cursorTime,
-			CursorArtifactID:  cursorID,
-			PageSize:          int64(needRows),
-		})
+	baseParams := filter.listParams(owner, hasCursor, cursorTime, cursorID, int64(needRows))
+	if !filter.unicodeFilterInGo {
+		rows, err = q.ListArtifactFamilies(ctx, baseParams)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		scanHasCursor := hasCursor
-		scanCursorTime := cursorTime
-		scanCursorID := cursorID
+		scanParams := baseParams
 		const scanBatch = int64(200)
+		scanParams.PageSize = scanBatch
 		for len(rows) < needRows {
-			batch, batchErr := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
-				OwnerUserID:       owner,
-				IncludeHidden:     includeHidden,
-				SourcePath:        sourcePath,
-				FilterKinds:       filterKinds,
-				KindsJson:         string(kindsJSON),
-				QueryLower:        "",
-				EnforceScope:      enforceScope,
-				FilterAgents:      filterAgents,
-				FilterWorkingDirs: filterWorkingDirs,
-				FilterArtifactIds: filterArtifactIDs,
-				AgentIdsJson:      string(agentIDsJSON),
-				WorkingDirsJson:   string(workingDirsJSON),
-				ArtifactIdsJson:   string(artifactIDsJSON),
-				ExcludeArchived:   excludeArchived,
-				HasCursor:         scanHasCursor,
-				CursorCreatedAt:   scanCursorTime,
-				CursorArtifactID:  scanCursorID,
-				PageSize:          scanBatch,
-			})
+			batch, batchErr := q.ListArtifactFamilies(ctx, scanParams)
 			if batchErr != nil {
 				return nil, batchErr
 			}
 			for _, candidate := range batch {
-				if matchesArtifactQuery(candidate, queryLower) {
+				if matchesArtifactQuery(candidate, filter.queryLower) {
 					rows = append(rows, candidate)
 					if len(rows) >= needRows {
 						break
@@ -639,9 +649,9 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 				break
 			}
 			last := batch[len(batch)-1]
-			scanHasCursor = 1
-			scanCursorTime = last.ArtifactFamily.LatestRevisionCreatedAt
-			scanCursorID = last.ArtifactFamily.ID
+			scanParams.HasCursor = 1
+			scanParams.CursorCreatedAt = last.ArtifactFamily.LatestRevisionCreatedAt
+			scanParams.CursorArtifactID = last.ArtifactFamily.ID
 		}
 	}
 
@@ -769,4 +779,23 @@ func (svc *Service) unhideArtifact(ctx context.Context, caller channel.Caller, r
 		return nil, err
 	}
 	return &leapmuxv1.UnhideArtifactResponse{}, nil
+}
+
+func marshalNonEmptyFilter(raw []string, maxLen int, tooManyMsg string) (string, int64, error) {
+	items := deduplicateNonEmpty(raw)
+	if maxLen > 0 && len(items) > maxLen {
+		return "", 0, artifactInvalid(tooManyMsg)
+	}
+	if items == nil {
+		items = []string{}
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return "", 0, err
+	}
+	var active int64
+	if len(items) > 0 {
+		active = 1
+	}
+	return string(encoded), active, nil
 }

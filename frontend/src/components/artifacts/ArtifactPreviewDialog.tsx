@@ -1,8 +1,11 @@
 import type { Component } from 'solid-js'
+import type { LocalLinkActivationSource } from '~/components/shell/localLinkActivation'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
 import { createSignal, untrack } from 'solid-js'
+import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { Dialog } from '~/components/common/Dialog'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { previewDialogBody } from './artifactsLibrary.css'
 import { ArtifactTabView } from './ArtifactTabView'
 
@@ -13,7 +16,8 @@ export interface ArtifactPreviewDialogProps {
   initialTitle?: string | undefined
   initialViewMode?: ArtifactViewMode | undefined
   onClose: () => void
-  onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void) | undefined
+  onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => boolean | Promise<boolean>) | undefined
+  onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
 }
 
 /**
@@ -27,6 +31,17 @@ export const ArtifactPreviewDialog: Component<ArtifactPreviewDialogProps> = (pro
   const [title, setTitle] = createSignal(untrack(() => props.initialTitle || 'Artifact preview'))
   const [viewMode, setViewMode] = createSignal<ArtifactViewMode | undefined>(untrack(() => props.initialViewMode))
 
+  const homeDir = () => workerInfoStore.getHomeDir(props.workerId)
+  const localLinkContext = createMarkdownLocalLinkContext({
+    workerId: () => props.workerId,
+    baseDir: homeDir,
+    workingDir: homeDir,
+    homeDir,
+    workerOs: workerId => workerInfoStore.getOs(workerId),
+    getOnActivate: () => props.onActivateLocalLink,
+    canOpenChild: () => false,
+  })
+
   const backToMessage = async (
     workerId: string,
     agentId: string,
@@ -34,11 +49,13 @@ export const ArtifactPreviewDialog: Component<ArtifactPreviewDialogProps> = (pro
     messageId: string,
     signal: AbortSignal,
   ): Promise<boolean> => {
-    if (signal.aborted || !props.onRevealOrigin)
+    const reveal = props.onRevealOrigin
+    if (signal.aborted || !reveal)
       return false
-    props.onClose()
-    props.onRevealOrigin(workerId, agentId, messageSeq, messageId)
-    return true
+    const revealed = await reveal(workerId, agentId, messageSeq, messageId, signal)
+    if (revealed && !signal.aborted)
+      props.onClose()
+    return revealed
   }
 
   return (
@@ -49,18 +66,22 @@ export const ArtifactPreviewDialog: Component<ArtifactPreviewDialogProps> = (pro
       onClose={props.onClose}
     >
       <div class={previewDialogBody}>
-        <ArtifactTabView
-          workerId={props.workerId}
-          workspaceId={props.workspaceId}
-          workspaceArchived
-          address={address()}
-          visible
-          viewMode={viewMode()}
-          onViewModeChange={setViewMode}
-          onTitle={next => setTitle(next || 'Artifact preview')}
-          onRevision={setAddress}
-          backToMessage={backToMessage}
-        />
+        <MarkdownLocalLinkProvider value={localLinkContext}>
+          <ArtifactTabView
+            workerId={props.workerId}
+            workspaceId={props.workspaceId}
+            workspaceArchived
+            address={address()}
+            visible
+            viewMode={viewMode()}
+            onViewModeChange={setViewMode}
+            onRevisionMeta={meta => setTitle(meta.title || 'Artifact preview')}
+            onRevision={setAddress}
+            backToMessage={props.onRevealOrigin
+              ? backToMessage
+              : undefined}
+          />
+        </MarkdownLocalLinkProvider>
       </div>
     </Dialog>
   )

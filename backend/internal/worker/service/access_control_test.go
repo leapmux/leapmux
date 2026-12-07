@@ -1098,7 +1098,7 @@ func TestAStreamingMethodDeniesWithAStreamFrame(t *testing.T) {
 		code   codes.Code
 	}{
 		{"decode failure", channel.LocalAgentCaller(userid.MustNew("user-1")), []byte{0xff}, codes.InvalidArgument},
-		{"scope denial", channel.NewCaller(userid.MustNew("user-1"), mustScopes("worker:read terminal:read")), nil, codes.PermissionDenied},
+		{"scope denial", channel.NewCaller(userid.MustNew("user-1"), mustScopes("workspace:read")), nil, codes.PermissionDenied},
 		{"owner denial", channel.LocalAgentCaller(userid.MustNew("user-2")), nil, codes.PermissionDenied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1129,7 +1129,7 @@ func TestAUnaryMethodDeniesWithAUnaryError(t *testing.T) {
 		code   codes.Code
 	}{
 		{"decode failure", channel.LocalAgentCaller(userid.MustNew("user-1")), []byte{0xff}, codes.InvalidArgument},
-		{"scope denial", channel.NewCaller(userid.MustNew("user-1"), mustScopes("worker:read terminal:read")), nil, codes.PermissionDenied},
+		{"scope denial", channel.NewCaller(userid.MustNew("user-1"), mustScopes("workspace:read")), nil, codes.PermissionDenied},
 		{"owner denial", channel.LocalAgentCaller(userid.MustNew("user-2")), nil, codes.PermissionDenied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

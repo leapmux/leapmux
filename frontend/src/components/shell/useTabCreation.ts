@@ -580,9 +580,12 @@ export function useTabCreation(options: UseTabCreationOptions) {
     return undefined
   }
 
-  function retryFileOpen(input: Pick<TabCreationOrigin, 'viewIdentity' | 'onError' | 'onObserved' | 'onParentInvalid'>): Promise<boolean> {
+  function retryPayloadOpen(
+    type: TabType,
+    input: Pick<TabCreationOrigin, 'viewIdentity' | 'onError' | 'onObserved' | 'onParentInvalid'>,
+  ): Promise<boolean> {
     const frame = captureFrame(input)
-    const attempt = frame && unresolvedViewAttempt(TabType.FILE, 'payload-open', frame.viewIdentity)
+    const attempt = frame && unresolvedViewAttempt(type, 'payload-open', frame.viewIdentity)
     return attempt && frame
       ? observe(attempt, {
           ...input,
@@ -591,6 +594,14 @@ export function useTabCreation(options: UseTabCreationOptions) {
           retryKey: 'payload-open',
         }, frame)
       : Promise.resolve(false)
+  }
+
+  function retryFileOpen(input: Pick<TabCreationOrigin, 'viewIdentity' | 'onError' | 'onObserved' | 'onParentInvalid'>): Promise<boolean> {
+    return retryPayloadOpen(TabType.FILE, input)
+  }
+
+  function retryArtifactOpen(input: Pick<TabCreationOrigin, 'viewIdentity' | 'onError' | 'onObserved' | 'onParentInvalid'>): Promise<boolean> {
+    return retryPayloadOpen(TabType.ARTIFACT, input)
   }
 
   function getOperation(input: {
@@ -1016,6 +1027,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
     registerPayload,
     retryFileOpen,
     hasUnresolvedFileOpen: (identity: unknown) => Boolean(unresolvedViewAttempt(TabType.FILE, 'payload-open', identity)),
+    retryArtifactOpen,
+    hasUnresolvedArtifactOpen: (identity: unknown) => Boolean(unresolvedViewAttempt(TabType.ARTIFACT, 'payload-open', identity)),
     openWorkspace,
   }
 }

@@ -254,7 +254,7 @@ interface AppShellDialogsProps {
   onMoveTabParent?: ((tab: Tab, parentId: string) => Promise<boolean>) | undefined
   agentActivityState?: ((agentId: string) => AgentActivityState | undefined) | undefined
   messageContext?: ((workerId: string, agentId: string) => MessageContextResolver | undefined) | undefined
-  onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void) | undefined
+  onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => boolean | Promise<boolean>) | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
 }
 
@@ -740,10 +740,16 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               title={draft.title}
               tabs={() => props.tabView?.forWorkspace(draft.workspaceId) ?? []}
               defaultParentId={draft.focusedTabId}
+              unresolved={() => props.creation.hasUnresolvedArtifactOpen(viewIdentity())}
               onCancel={() => {
                 if (dialog.value() === draft)
                   dialog.close()
               }}
+              onRetry={observer => props.creation.retryArtifactOpen({
+                ...observer,
+                viewIdentity,
+                onObserved: () => dialog.close(),
+              })}
               onOpen={(parentTabId, observer) => {
                 if (dialog.value() !== draft)
                   return Promise.resolve(false)
@@ -773,6 +779,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
                 if (dialog.value() === preview)
                   dialog.close()
               }}
+              repoGitStore={props.repoGitStore}
               messageContext={props.messageContext}
               onRevealOrigin={props.onRevealArtifactOrigin}
               onActivateLocalLink={props.onActivateLocalLink}

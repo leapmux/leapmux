@@ -116,13 +116,9 @@ export const libraryRow = style({
 
 export const libraryRowSelected = style({
   backgroundColor: 'var(--accent)',
-})
-
-export const libraryRowActive = style({
-  backgroundColor: 'var(--secondary)',
   selectors: {
     '&:hover': {
-      backgroundColor: 'var(--muted)',
+      backgroundColor: 'var(--accent)',
     },
   },
 })
@@ -138,7 +134,7 @@ export const libraryMobileCard = style({
   flexDirection: 'column',
   gap: 'var(--space-1)',
   padding: 'var(--space-2)',
-  borderRadius: 'var(--radius-medium)',
+  borderRadius: 'var(--radius-large)',
   border: '1px solid var(--border)',
   backgroundColor: 'var(--card)',
 })
@@ -156,37 +152,41 @@ export const libraryMobileCardMeta = style({
   flexWrap: 'wrap',
   alignItems: 'center',
   gap: 'var(--space-2)',
-  fontSize: '11px',
+  fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
   fontVariantNumeric: 'tabular-nums',
 })
 
-export const libraryOpenBadge = style({
+const catalogPillBadgeBase = style({
   display: 'inline-flex',
   alignItems: 'center',
-  gap: '4px',
-  height: '18px',
-  padding: '0 6px',
   borderRadius: 'var(--radius-full)',
-  backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
-  color: 'var(--primary)',
-  fontSize: '11px',
-  fontWeight: 500,
-  marginLeft: 'var(--space-1)',
+  fontSize: 'var(--text-8)',
   flexShrink: 0,
 })
 
-export const libraryWorkerBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  height: '18px',
-  padding: '0 6px',
-  borderRadius: 'var(--radius-full)',
-  backgroundColor: 'var(--muted)',
-  color: 'var(--muted-foreground)',
-  fontSize: '11px',
-  flexShrink: 0,
-})
+export const libraryOpenBadge = style([
+  catalogPillBadgeBase,
+  {
+    gap: 'var(--space-1)',
+    height: '18px',
+    padding: '0 6px',
+    backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
+    color: 'var(--primary)',
+    fontWeight: 500,
+    marginLeft: 'var(--space-1)',
+  },
+])
+
+export const libraryWorkerBadge = style([
+  catalogPillBadgeBase,
+  {
+    height: '18px',
+    padding: '0 6px',
+    backgroundColor: 'var(--muted)',
+    color: 'var(--muted-foreground)',
+  },
+])
 
 export const previewDialogBody = style({
   display: 'flex',
@@ -235,24 +235,40 @@ export const libraryEmptyState = style({
   fontSize: 'var(--text-7)',
 })
 
-export const libraryFooter = style({
+export const libraryPartialNotice = style({
   display: 'flex',
-  justifyContent: 'center',
-  padding: 'var(--space-3) 0',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-1) var(--space-2)',
+  marginBottom: 'var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--muted)',
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-8)',
 })
 
-export const libraryHiddenBadge = style({
-  display: 'inline-flex',
+export const libraryFooter = style({
+  display: 'flex',
+  flexDirection: 'column',
   alignItems: 'center',
-  height: '18px',
-  padding: '0 6px',
-  borderRadius: 'var(--radius-full)',
-  backgroundColor: 'var(--faint)',
-  border: '1px solid var(--border)',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-3) 0',
+  fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
-  fontSize: '11px',
-  marginLeft: 'var(--space-1)',
 })
+
+export const libraryHiddenBadge = style([
+  catalogPillBadgeBase,
+  {
+    height: '18px',
+    padding: '0 6px',
+    backgroundColor: 'var(--faint)',
+    border: '1px solid var(--border)',
+    color: 'var(--muted-foreground)',
+    marginLeft: 'var(--space-1)',
+  },
+])
 
 // Compact sidebar section styles
 export const sectionRoot = style({
@@ -349,7 +365,9 @@ export const sectionRowTitleRow = style({
   minWidth: 0,
 })
 
-export const sectionRowActive = style({
+// Declared after both `libraryMobileCard` and `sectionRow` so active fill wins
+// at equal specificity across table rows, mobile cards, and sidebar rows.
+export const catalogRowActive = style({
   backgroundColor: 'var(--secondary)',
   selectors: {
     '&:hover': {
@@ -358,38 +376,44 @@ export const sectionRowActive = style({
   },
 })
 
+export const libraryRowActive = catalogRowActive
+export const sectionRowActive = catalogRowActive
+
+// Declared after `catalogRowActive` and `sectionRow` with matching `:hover`
+// so locating a row keeps its highlight even while the pointer rests on it.
 export const sectionRowLocated = style({
   backgroundColor: 'color-mix(in srgb, var(--primary) 16%, transparent)',
   boxShadow: 'inset 0 0 0 1.5px var(--primary)',
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'color-mix(in srgb, var(--primary) 16%, transparent)',
+    },
+  },
 })
 
-export const sectionRowOpenBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  height: '16px',
-  padding: '0 5px',
-  borderRadius: 'var(--radius-full)',
-  backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
-  color: 'var(--primary)',
-  fontSize: '10px',
-  fontWeight: 600,
-  flexShrink: 0,
-})
+export const sectionRowOpenBadge = style([
+  catalogPillBadgeBase,
+  {
+    height: '16px',
+    padding: '0 5px',
+    backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
+    color: 'var(--primary)',
+    fontWeight: 600,
+  },
+])
 
-export const sectionRowWorkerBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  height: '16px',
-  padding: '0 5px',
-  borderRadius: 'var(--radius-full)',
-  backgroundColor: 'var(--muted)',
-  color: 'var(--muted-foreground)',
-  fontSize: '10px',
-  flexShrink: 0,
-})
+export const sectionRowWorkerBadge = style([
+  catalogPillBadgeBase,
+  {
+    height: '16px',
+    padding: '0 5px',
+    backgroundColor: 'var(--muted)',
+    color: 'var(--muted-foreground)',
+  },
+])
 
 export const sectionRowMeta = style({
-  fontSize: '11px',
+  fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
   overflow: 'hidden',
   textOverflow: 'ellipsis',

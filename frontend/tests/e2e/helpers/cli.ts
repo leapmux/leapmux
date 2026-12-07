@@ -59,6 +59,8 @@ const E2E_CLI_SCOPES = [
   'worker:admin',
   'agent:read',
   'agent:write',
+  'artifact:read',
+  'artifact:write',
   'terminal:read',
   'terminal:write',
   'file:read',

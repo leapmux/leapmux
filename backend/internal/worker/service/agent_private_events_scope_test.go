@@ -103,9 +103,11 @@ func TestPrivateEventVisibleRestrictsImagePayloadsByAgentScope(t *testing.T) {
 // agent id on this wire any more, and a directory is already terminal data that
 // every TerminalInfo a terminal:read caller receives carries.
 func TestPrivateEventVisibleRequiresTerminalReadForQuakeCommands(t *testing.T) {
+	workerOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("worker:read")}
+	terminalOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("worker:read terminal:read")}
 	fileOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read")}
 	agentOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read agent:read")}
-	terminalOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read terminal:read")}
+	terminalAndFile := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read terminal:read")}
 
 	quake := &leapmuxv1.WorkerPrivateEvent{Event: &leapmuxv1.WorkerPrivateEvent_QuakePanelCommand{
 		QuakePanelCommand: &leapmuxv1.QuakePanelCommand{
@@ -114,12 +116,16 @@ func TestPrivateEventVisibleRequiresTerminalReadForQuakeCommands(t *testing.T) {
 		},
 	}}
 
+	assert.False(t, privateEventVisible(workerOnly, quake),
+		"worker:read alone must not receive quake panel commands")
+	assert.False(t, privateEventVisible(terminalOnly, quake),
+		"terminal:read without file:read must not receive quake panel working_dir")
 	assert.False(t, privateEventVisible(fileOnly, quake),
 		"a file:read caller must not be asked to reveal a shell it cannot read")
 	assert.False(t, privateEventVisible(agentOnly, quake),
 		"agent:read alone must not open a shell the caller cannot read")
-	assert.True(t, privateEventVisible(terminalOnly, quake),
-		"terminal:read is the whole check: the command specifies a directory, not a tab")
+	assert.True(t, privateEventVisible(terminalAndFile, quake),
+		"terminal:read + file:read may receive quake panel commands")
 }
 
 // A payload this binary cannot parse states no kind, so it states no scope
@@ -142,11 +148,31 @@ func TestPrivateEventVisibleRefusesAnUndecodablePayload(t *testing.T) {
 // about an agent and needs no per-kind gate. It must keep flowing, or a peer
 // that closed an image tab would leave a phantom on every other client.
 func TestPrivateEventVisiblePassesRevocations(t *testing.T) {
+	workerOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("worker:read")}
 	fileOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read")}
-	revoked := &leapmuxv1.WorkerPrivateEvent{Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked{
+	artifactOnly := channel.NewCaller(userid.MustNew("u1"), mustScopes("artifact:read").Close())
+	artifactOnly.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	revokedUnspecified := &leapmuxv1.WorkerPrivateEvent{Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked{
 		TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "i1"},
 	}}
-	assert.True(t, privateEventVisible(fileOnly, revoked))
+	revokedFile := &leapmuxv1.WorkerPrivateEvent{Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked{
+		TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "f1", TabType: leapmuxv1.TabType_TAB_TYPE_FILE},
+	}}
+	revokedArtifact := &leapmuxv1.WorkerPrivateEvent{Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked{
+		TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "a1", TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT},
+	}}
+	fileReg := &leapmuxv1.WorkerPrivateEvent{Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRegistered{
+		TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{TabId: "f1", Payload: filePayloadFor("/repo/a.txt")},
+	}}
+
+	assert.False(t, privateEventVisible(workerOnly, revokedUnspecified))
+	assert.False(t, privateEventVisible(workerOnly, revokedFile))
+	assert.False(t, privateEventVisible(workerOnly, fileReg))
+	assert.False(t, privateEventVisible(artifactOnly, fileReg))
+	assert.False(t, privateEventVisible(artifactOnly, revokedFile))
+	assert.True(t, privateEventVisible(fileOnly, revokedUnspecified))
+	assert.True(t, privateEventVisible(fileOnly, revokedFile))
+	assert.True(t, privateEventVisible(artifactOnly, revokedArtifact))
 }
 
 // privateEventVisible fails closed on a kind without a case, so a kind that the

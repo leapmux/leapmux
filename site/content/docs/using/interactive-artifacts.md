@@ -44,7 +44,7 @@ Edit or remove the quote in the Chat draft. Send it as an ordinary message when 
 
 ## Browse the Artifacts Library and promote files
 
-Open the built-in **Artifacts** section in the Right Sidebar to search, filter by kind, switch between the current workspace and all artifacts on the Worker, or click **Expand to tab** to open the full **Artifacts** tab with sortable columns, multi-select batch hide, and Undo restore.
+Open the built-in **Artifacts** section in the Right Sidebar to search, filter by kind, switch between the current workspace and all artifacts on the Worker, or click **Expand to tab** to open the full **Artifacts Library** tab with sortable columns, multi-select batch hide, and Undo restore.
 
 To promote a file directly from the File Viewer (up to **10 MiB**), use **Save as artifact** in the top-right action bar. If the file path was previously saved as an artifact, LeapMux offers **Save as v(N+1)** alongside **Save as new artifact** and **Add as version…**.
 

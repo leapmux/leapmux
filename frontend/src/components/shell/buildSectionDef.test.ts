@@ -444,4 +444,23 @@ describe('artifacts section', () => {
     expect(captured.artifactsProps?.onOpenArtifactAsChild).toBe(onOpenArtifactAsChild)
     expect(captured.artifactsProps?.onRevealOrigin).toBe(onRevealArtifactOrigin)
   })
+
+  it('does not fall back to an offline ctx.workerId when artifactWorkers is explicitly empty', () => {
+    const onOpenArtifactsLibrary = vi.fn()
+    const ctx = context({
+      workerId: 'w-offline',
+      workingDir: '/offline',
+      activeWorkspaceId: 'ws-1',
+      artifactWorkers: [],
+      onOpenArtifactsLibrary,
+    })
+
+    const definition = buildSectionDef(sectionOf(SectionType.ARTIFACTS, 'Artifacts'), ctx)
+    const { container } = render(() => definition.content())
+    expect(container.textContent).toContain('No online Worker')
+
+    const { getByTestId } = render(() => definition.headerActions?.())
+    expect(getByTestId('sidebar-artifacts-expand')).toBeDisabled()
+    expect(getByTestId('sidebar-artifacts-refresh')).toBeDisabled()
+  })
 })

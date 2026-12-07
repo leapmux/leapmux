@@ -16,15 +16,28 @@ import { artifactViewKey, artifactViewState } from './artifactViewState'
 import { parseDelimitedTable } from './parseDelimitedTable'
 import { useArtifactBody } from './useArtifactBody'
 
-export function CopyDelimitedMarkdown(props: { table: ArtifactReportTable, compact?: boolean }) {
+export function CopyDelimitedMarkdown(props: {
+  table: ArtifactReportTable
+  compact?: boolean
+  nonInteractive?: boolean | undefined
+}) {
   const [copied, setCopied] = createSignal<boolean>()
+  const buttonClass = () => props.compact
+    ? artifactActionGhost
+    : artifactActionOutline
   return (
-    <>
+    <Show
+      when={!props.nonInteractive}
+      fallback={(
+        <span class={buttonClass()} aria-hidden="true">
+          <Icon icon={Copy} size="xs" />
+          <span>Copy as Markdown</span>
+        </span>
+      )}
+    >
       <button
         type="button"
-        class={props.compact
-          ? artifactActionGhost
-          : artifactActionOutline}
+        class={buttonClass()}
         onClick={() => void copyTextToClipboard(copyGfmTable(props.table)).then(setCopied)}
       >
         <Icon
@@ -42,7 +55,7 @@ export function CopyDelimitedMarkdown(props: { table: ArtifactReportTable, compa
             : 'Copy failed'}
         </span>
       </Show>
-    </>
+    </Show>
   )
 }
 
@@ -51,6 +64,7 @@ export function ArtifactDelimitedTable(props: {
   workerId: string
   revisionId: string
   hideCopy?: boolean
+  nonInteractive?: boolean | undefined
 }) {
   const view = () => artifactViewState(props.workerId, props.revisionId)
   return (
@@ -59,9 +73,10 @@ export function ArtifactDelimitedTable(props: {
         table={props.table}
         sort={view().state.sorts[artifactViewKey(props.table.id)]}
         onSort={sort => view().setState('sorts', artifactViewKey(props.table.id), sort)}
+        nonInteractive={props.nonInteractive}
       />
       <Show when={!props.hideCopy}>
-        <CopyDelimitedMarkdown table={props.table} />
+        <CopyDelimitedMarkdown table={props.table} nonInteractive={props.nonInteractive} />
       </Show>
     </>
   )
@@ -76,6 +91,7 @@ export function ArtifactDelimited(props: {
   visible: boolean
   displayHeld?: boolean | undefined
   hideCopy?: boolean
+  nonInteractive?: boolean | undefined
   fallback: JSX.Element
 }): JSX.Element {
   const localTable = createMemo(() => {
@@ -116,6 +132,7 @@ export function ArtifactDelimited(props: {
             workerId={props.workerId}
             revisionId={props.address?.ref?.revisionId ?? ''}
             hideCopy={props.hideCopy === true}
+            nonInteractive={props.nonInteractive}
           />
         )}
       </Show>

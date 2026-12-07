@@ -1,13 +1,12 @@
 import type { StartupOptionGroup } from '../chat/providers/capabilities'
-import { ChevronDown } from 'lucide-solid'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { For, Show } from 'solid-js'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { LabeledField } from '~/components/common/LabeledField'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
-import { fieldTriggerChevron } from '~/styles/shared.css'
+import { fieldTriggerChevron, fullWidthFieldTrigger } from '~/styles/shared.css'
 import { resolveStartupOptionValues } from '../chat/providers/startupOptions'
-import * as styles from './AgentStartupOptions.css'
 
 export function AgentStartupOptions(props: {
   groups: readonly StartupOptionGroup[]
@@ -32,7 +31,7 @@ export function AgentStartupOptions(props: {
               <DropdownMenu
                 matchTriggerWidth
                 trigger={trigger => (
-                  <button type="button" class={styles.trigger} disabled={props.disabled} {...trigger}>
+                  <button type="button" class={fullWidthFieldTrigger} disabled={props.disabled} {...trigger}>
                     <span>{group.options.find(option => option.value === selected()[group.id])?.label}</span>
                     <ChevronDown size={16} class={fieldTriggerChevron} aria-hidden="true" />
                   </button>

@@ -1,8 +1,8 @@
 import type { Accessor } from 'solid-js'
 import type { ArtifactAddress, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactTab, Tab } from '~/stores/tab.types'
-import { create } from '@bufbuild/protobuf'
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { create, equals } from '@bufbuild/protobuf'
+import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
 import { showInfoToast, showNotificationToast, showWarnToast } from '~/components/common/Toast'
 import {
@@ -10,14 +10,18 @@ import {
   ArtifactKind,
   ArtifactListScope,
   ArtifactRepresentation,
+  ArtifactSummarySchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
+import { formatCompactAge } from '~/lib/dateFormat'
 import { saveBytesFile } from '~/lib/fileDownload'
+import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { tabKey } from '~/stores/tab.helpers'
 import { readArtifactBody } from './artifactData'
 import { artifactDownloadName } from './artifactExport'
 import { invalidateArtifactHistory, onArtifactHistoryChange } from './artifactHistory'
+import { copyArtifactRevisionLink } from './artifactLinks'
 
 export interface ArtifactCatalogQuery {
   kinds?: readonly ArtifactKind[] | undefined
@@ -54,12 +58,79 @@ export interface ArtifactCatalogEntry {
 
 const SEARCH_DEBOUNCE_MS = 150
 
-export function sameStringList(prev: readonly string[], next: readonly string[]): boolean {
-  return prev.length === next.length && prev.every((v, i) => v === next[i])
-}
-
 export function artifactEntryKey(workerId: string, artifactId: string): string {
   return `${workerId}\0${artifactId}`
+}
+
+export function compareIsoTimestamps(a: string, b: string): number {
+  if (a === b)
+    return 0
+  if (!a)
+    return -1
+  if (!b)
+    return 1
+  const msA = Date.parse(a)
+  const msB = Date.parse(b)
+  if (Number.isFinite(msA) && Number.isFinite(msB) && msA !== msB)
+    return msA - msB
+  return a < b
+    ? -1
+    : 1
+}
+
+export function formatArtifactAge(iso: string, fallback = ''): string {
+  if (!iso)
+    return fallback
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime()))
+    return fallback
+  return formatCompactAge(date)
+}
+
+export async function copyCatalogEntryLink(
+  entry: ArtifactCatalogEntry,
+  workspaceId: string,
+  linkOrigin: string | undefined,
+): Promise<void> {
+  const ref = entry.summary.latest?.revision?.ref
+  if (!linkOrigin || !ref?.artifactId || !ref.revisionId)
+    return
+  await copyArtifactRevisionLink({
+    workspaceId,
+    workerId: entry.workerId,
+    artifactId: ref.artifactId,
+    revisionId: ref.revisionId,
+    sourceKind: 'library',
+    sourceId: '',
+  }, linkOrigin)
+}
+
+export function catalogEntryInfo(
+  entry: ArtifactCatalogEntry,
+  openArtifacts: ReadonlyMap<string, OpenArtifactTabInfo> | undefined,
+) {
+  const rev = entry.summary.latest?.revision
+  const origin = entry.summary.latest?.origin
+  const artifactId = rev?.ref?.artifactId ?? ''
+  const revId = rev?.ref?.revisionId ?? ''
+  const key = artifactEntryKey(entry.workerId, artifactId)
+  const openInfo = openArtifacts?.get(key)
+  const isActive = Boolean(openInfo?.activeTab)
+  const hasLatestOpen = Boolean(revId && openInfo?.tabForRevision(revId))
+  const openBadge = openArtifactBadgeLabel(openInfo, revId)
+  const title = rev?.title || 'Artifact'
+  return {
+    rev,
+    origin,
+    artifactId,
+    revId,
+    key,
+    openInfo,
+    isActive,
+    hasLatestOpen,
+    openBadge,
+    title,
+  }
 }
 
 function sameWorkerTargets(
@@ -73,11 +144,11 @@ function sameWorkerTargets(
     const b = next[i]!
     if (a.workerId !== b.workerId || a.workerName !== b.workerName)
       return false
-    if (!sameStringList(a.agentIds ?? [], b.agentIds ?? []))
+    if (!shallowEqualArrays(a.agentIds ?? [], b.agentIds ?? []))
       return false
-    if (!sameStringList(a.workingDirs ?? [], b.workingDirs ?? []))
+    if (!shallowEqualArrays(a.workingDirs ?? [], b.workingDirs ?? []))
       return false
-    if (!sameStringList(a.openArtifactIds ?? [], b.openArtifactIds ?? []))
+    if (!shallowEqualArrays(a.openArtifactIds ?? [], b.openArtifactIds ?? []))
       return false
   }
   return true
@@ -97,8 +168,8 @@ export interface WorkspaceArtifactScopeTab {
  * Collects every online Worker represented by tabs in the active workspace
  * (falling back to `fallbackWorkerId` when the workspace has no tabs yet),
  * along with per-Worker agent IDs, working directories, and open artifact IDs
- * so `SCOPED` queries preserve open viewers even after their authoring agent or
- * worktree closes.
+ * so `SCOPED` queries preserve open viewers even after their originating agent
+ * or worktree closes.
  */
 export function createWorkspaceArtifactWorkers(options: {
   tabs: Accessor<readonly WorkspaceArtifactScopeTab[]>
@@ -143,12 +214,14 @@ export function createWorkspaceArtifactWorkers(options: {
       }
     }
 
-    const fallbackId = options.fallbackWorkerId?.()
-    if (fallbackId && isOnline(fallbackId)) {
-      const bucket = ensure(fallbackId)
-      const fallbackDir = options.fallbackWorkingDir?.()
-      if (fallbackDir)
-        bucket.workingDirs.add(fallbackDir)
+    if (byWorker.size === 0) {
+      const fallbackId = options.fallbackWorkerId?.()
+      if (fallbackId && isOnline(fallbackId)) {
+        const bucket = ensure(fallbackId)
+        const fallbackDir = options.fallbackWorkingDir?.()
+        if (fallbackDir)
+          bucket.workingDirs.add(fallbackDir)
+      }
     }
 
     const targets: ArtifactCatalogWorkerTarget[] = []
@@ -172,20 +245,21 @@ export function createWorkspaceArtifactWorkers(options: {
 export interface OpenArtifactTabInfo {
   tabs: readonly ArtifactTab[]
   activeTab?: ArtifactTab | undefined
-  revisionIds: ReadonlySet<string>
   tabForRevision: (revisionId: string) => ArtifactTab | undefined
 }
 
 /**
  * Reactive workspace-wide index of open `TAB_TYPE_ARTIFACT` viewer tabs keyed
  * by `artifactEntryKey(workerId, artifactId)`.
+ *
+ * Splits grouping (driven by `tabs`) from active-tab marking so switching
+ * between non-artifact tabs never rebuilds the index map.
  */
 export function createOpenArtifactTabsIndex(
   tabs: Accessor<readonly Tab[]>,
   activeTabKey: Accessor<string | null>,
 ): Accessor<ReadonlyMap<string, OpenArtifactTabInfo>> {
-  return createMemo(() => {
-    const active = activeTabKey()
+  const groupedTabs = createMemo(() => {
     const grouped = new Map<string, ArtifactTab[]>()
     for (const tab of tabs()) {
       if (tab.type !== TabType.ARTIFACT)
@@ -201,21 +275,34 @@ export function createOpenArtifactTabsIndex(
       else
         grouped.set(key, [tab])
     }
+    return grouped
+  })
+
+  const activeArtifact = createMemo<{ key: string, tab: ArtifactTab } | undefined>(() => {
+    const active = activeTabKey()
+    if (!active)
+      return undefined
+    for (const [key, list] of groupedTabs()) {
+      for (const tab of list) {
+        if (tabKey(tab) === active)
+          return { key, tab }
+      }
+    }
+    return undefined
+  }, undefined, {
+    equals: (prev, next) => prev?.key === next?.key && prev?.tab === next?.tab,
+  })
+
+  return createMemo(() => {
+    const grouped = groupedTabs()
+    const active = activeArtifact()
     const index = new Map<string, OpenArtifactTabInfo>()
     for (const [key, list] of grouped) {
-      const revisionIds = new Set<string>()
-      let activeTab: ArtifactTab | undefined
-      for (const tab of list) {
-        const revId = tab.artifactAddress?.ref?.revisionId
-        if (revId)
-          revisionIds.add(revId)
-        if (active && tabKey(tab) === active)
-          activeTab = tab
-      }
       index.set(key, {
         tabs: list,
-        activeTab,
-        revisionIds,
+        activeTab: active?.key === key
+          ? active.tab
+          : undefined,
         tabForRevision: revisionId => list.find(t => t.artifactAddress?.ref?.revisionId === revisionId),
       })
     }
@@ -262,6 +349,29 @@ export function mergeArtifactSummaries(
   return merged
 }
 
+function preserveCatalogEntryIdentity(
+  previous: readonly ArtifactCatalogEntry[],
+  next: ArtifactCatalogEntry[],
+): ArtifactCatalogEntry[] {
+  if (previous.length === 0 || next.length === 0)
+    return next
+  const priorByKey = new Map<string, ArtifactCatalogEntry>()
+  for (const entry of previous) {
+    const id = entry.summary.latest?.revision?.ref?.artifactId
+    if (id)
+      priorByKey.set(artifactEntryKey(entry.workerId, id), entry)
+  }
+  return next.map((entry) => {
+    const id = entry.summary.latest?.revision?.ref?.artifactId
+    if (!id)
+      return entry
+    const prev = priorByKey.get(artifactEntryKey(entry.workerId, id))
+    if (prev && prev.workerName === entry.workerName && equals(ArtifactSummarySchema, prev.summary, entry.summary))
+      return prev
+    return entry
+  })
+}
+
 export function mergeCatalogEntries(
   prior: readonly ArtifactCatalogEntry[],
   incoming: readonly ArtifactCatalogEntry[],
@@ -282,13 +392,22 @@ export function mergeCatalogEntries(
   ].toSorted((a, b) => {
     const timeA = a.summary.latest?.revision?.createdAt ?? ''
     const timeB = b.summary.latest?.revision?.createdAt ?? ''
-    if (timeA !== timeB)
-      return timeB.localeCompare(timeA)
+    const timeDiff = compareIsoTimestamps(timeB, timeA)
+    if (timeDiff !== 0)
+      return timeDiff
     const idA = a.summary.latest?.revision?.ref?.artifactId ?? ''
     const idB = b.summary.latest?.revision?.ref?.artifactId ?? ''
-    if (idA !== idB)
-      return idB.localeCompare(idA)
-    return a.workerId.localeCompare(b.workerId)
+    if (idA !== idB) {
+      return idA < idB
+        ? 1
+        : -1
+    }
+    if (a.workerId !== b.workerId) {
+      return a.workerId < b.workerId
+        ? -1
+        : 1
+    }
+    return 0
   })
 }
 
@@ -306,7 +425,6 @@ export async function fetchArtifactCatalogPage(
   q: ArtifactCatalogQuery,
   opts: {
     cursor?: string | undefined
-    priorItems?: readonly ArtifactSummary[] | undefined
     signal?: AbortSignal | undefined
   } = {},
 ): Promise<ArtifactCatalogPage> {
@@ -333,11 +451,8 @@ export async function fetchArtifactCatalogPage(
     ? { signal: opts.signal }
     : undefined)
 
-  const items = opts.cursor && opts.priorItems
-    ? mergeArtifactSummaries(opts.priorItems, response.artifacts)
-    : mergeArtifactSummaries([], response.artifacts)
   return {
-    items,
+    items: mergeArtifactSummaries([], response.artifacts),
     nextCursor: response.nextCursor,
   }
 }
@@ -354,14 +469,17 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
   const [debouncedSearch, setDebouncedSearch] = createSignal('')
   const [kindFilter, setKindFilter] = createSignal<ArtifactKind>(ArtifactKind.UNSPECIFIED)
   const [scope, setScope] = createSignal<ArtifactCatalogScope>('workspace')
-  const [workerFilter, setWorkerFilter] = createSignal('')
+  const [rawWorkerFilter, setWorkerFilter] = createSignal('')
   const [showHidden, setShowHidden] = createSignal(false)
   const [entries, setEntries] = createSignal<ArtifactCatalogEntry[]>([])
   const [cursors, setCursors] = createSignal<ReadonlyMap<string, string>>(new Map())
   const [loading, setLoading] = createSignal(false)
   const [loadingMore, setLoadingMore] = createSignal(false)
   const [error, setError] = createSignal('')
+  const [loadMoreError, setLoadMoreError] = createSignal('')
+  const [partialError, setPartialError] = createSignal('')
   const [refreshTick, setRefreshTick] = createSignal(0)
+  const [settledTick, setSettledTick] = createSignal(0)
 
   const isVisible = () => opts.visible
     ? opts.visible()
@@ -379,23 +497,41 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     onCleanup(() => globalThis.clearTimeout(timer))
   })
 
-  // Reset worker filter if the filtered Worker is no longer in the workspace.
-  createEffect(() => {
-    const selected = workerFilter()
+  // Derive the effective worker filter synchronously so removing a Worker never
+  // triggers an intermediate empty query before an effect can clear it.
+  const workerFilter = createMemo(() => {
+    const selected = rawWorkerFilter()
     if (!selected)
-      return
+      return ''
     const current = opts.workers()
     if (current.length <= 1 || !current.some(w => w.workerId === selected))
-      setWorkerFilter('')
+      return ''
+    return selected
   })
 
   const activeTargets = createMemo<readonly ArtifactCatalogWorkerTarget[]>(() => {
     const all = opts.workers()
     const selected = workerFilter()
-    if (!selected)
-      return all
-    return all.filter(w => w.workerId === selected)
+    const filtered = selected
+      ? all.filter(w => w.workerId === selected)
+      : all
+    if (scope() === 'worker') {
+      // In 'worker' scope (`ARTIFACT_LIST_SCOPE_ALL`), agent IDs, working dirs,
+      // and open artifact IDs are unused; stripping them keeps tab opens/closes
+      // from triggering redundant multi-Worker list fan-outs.
+      return filtered.map(w => ({
+        workerId: w.workerId,
+        workerName: w.workerName,
+      }))
+    }
+    return filtered
   }, [], { equals: sameWorkerTargets })
+
+  const workerIds = createMemo(
+    () => opts.workers().map(w => w.workerId),
+    [],
+    { equals: shallowEqualArrays },
+  )
 
   const queryForTarget = (target: ArtifactCatalogWorkerTarget): ArtifactCatalogQuery => {
     const kind = kindFilter()
@@ -431,12 +567,17 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
   const clearState = () => {
     generation++
     abortInFlight()
-    setEntries([])
-    setCursors(new Map())
-    setError('')
-    setLoading(false)
-    setLoadingMore(false)
-    opts.onResetPage?.()
+    batch(() => {
+      setEntries([])
+      setCursors(new Map())
+      setError('')
+      setLoadMoreError('')
+      setPartialError('')
+      setLoading(false)
+      setLoadingMore(false)
+      setSettledTick(n => n + 1)
+      opts.onResetPage?.()
+    })
   }
 
   onCleanup(abortInFlight)
@@ -460,15 +601,40 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     const controller = new AbortController()
     requestController = controller
     const token = ++generation
+    const priorEntries = entries()
     const prior = append
-      ? entries()
+      ? priorEntries
       : []
 
-    if (append)
-      setLoadingMore(true)
-    else
-      setLoading(true)
-    setError('')
+    batch(() => {
+      if (append) {
+        setLoadingMore(true)
+        setLoadMoreError('')
+      }
+      else {
+        setLoading(true)
+        setError('')
+        setLoadMoreError('')
+        setPartialError('')
+      }
+    })
+
+    const applyFailure = () => {
+      batch(() => {
+        if (append) {
+          setLoadMoreError(opts.loadErrorMessage)
+        }
+        else {
+          setEntries([])
+          setCursors(new Map())
+          setError(opts.loadErrorMessage)
+          setLoadMoreError('')
+          setPartialError('')
+          opts.onResetPage?.()
+        }
+        setSettledTick(n => n + 1)
+      })
+    }
 
     try {
       const results = await Promise.allSettled(
@@ -490,6 +656,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
         ? currentCursors
         : [])
       let successes = 0
+      const failedWorkers: string[] = []
       for (let i = 0; i < results.length; i++) {
         const target = batchTargets[i]!
         const result = results[i]!
@@ -508,28 +675,41 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
           else
             nextCursors.delete(target.workerId)
         }
+        else {
+          failedWorkers.push(target.workerName || target.workerId)
+        }
       }
 
       if (successes === 0) {
-        setError(opts.loadErrorMessage)
+        applyFailure()
         return
       }
 
-      setEntries(mergeCatalogEntries(prior, incoming))
-      setCursors(nextCursors)
-      if (!append)
-        opts.onResetPage?.()
+      const merged = preserveCatalogEntryIdentity(priorEntries, mergeCatalogEntries(prior, incoming))
+      const partialMessage = failedWorkers.length > 0
+        ? `Could not load artifacts from ${failedWorkers.join(', ')}.`
+        : ''
+      batch(() => {
+        setEntries(merged)
+        setCursors(nextCursors)
+        setPartialError(partialMessage)
+        if (!append)
+          opts.onResetPage?.()
+        setSettledTick(n => n + 1)
+      })
     }
     catch {
       if (!controller.signal.aborted && generation === token && isVisible())
-        setError(opts.loadErrorMessage)
+        applyFailure()
     }
     finally {
       if (requestController === controller)
         requestController = undefined
       if (!controller.signal.aborted) {
-        setLoading(false)
-        setLoadingMore(false)
+        batch(() => {
+          setLoading(false)
+          setLoadingMore(false)
+        })
       }
     }
   }
@@ -543,8 +723,10 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     }
     if (!visible) {
       abortInFlight()
-      setLoading(false)
-      setLoadingMore(false)
+      batch(() => {
+        setLoading(false)
+        setLoadingMore(false)
+      })
       return
     }
     void debouncedSearch()
@@ -558,10 +740,10 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
   })
 
   createEffect(() => {
-    const targets = opts.workers()
-    if (!isVisible() || targets.length === 0)
+    const ids = workerIds()
+    if (!isVisible() || ids.length === 0)
       return
-    const unsubs = targets.map(t => onArtifactHistoryChange(t.workerId, undefined, triggerRefresh))
+    const unsubs = ids.map(workerId => onArtifactHistoryChange(workerId, undefined, triggerRefresh))
     onCleanup(() => {
       for (const unsub of unsubs)
         unsub()
@@ -569,6 +751,31 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
   })
 
   const hasMore = () => cursors().size > 0
+  const hasActiveFilters = () => Boolean(search().trim() || kindFilter() !== ArtifactKind.UNSPECIFIED || workerFilter())
+
+  const resetFilters = (optsReset?: { scope?: ArtifactCatalogScope, keepWorkerId?: string }): boolean => {
+    let changed = false
+    batch(() => {
+      if (search().trim()) {
+        setSearch('')
+        changed = true
+      }
+      if (kindFilter() !== ArtifactKind.UNSPECIFIED) {
+        setKindFilter(ArtifactKind.UNSPECIFIED)
+        changed = true
+      }
+      const keepWorkerId = optsReset?.keepWorkerId
+      if (workerFilter() && (!keepWorkerId || workerFilter() !== keepWorkerId)) {
+        setWorkerFilter('')
+        changed = true
+      }
+      if (optsReset?.scope && scope() !== optsReset.scope) {
+        setScope(optsReset.scope)
+        changed = true
+      }
+    })
+    return changed
+  }
 
   return {
     search,
@@ -583,11 +790,68 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     setShowHidden,
     entries,
     hasMore,
+    hasActiveFilters,
     loading,
     loadingMore,
     error,
+    loadMoreError,
+    partialError,
+    settledTick,
+    resetFilters,
     loadMore: () => loadPage(true),
     triggerRefresh,
+  }
+}
+
+export type ArtifactCatalogController = ReturnType<typeof createArtifactCatalogController>
+
+export function catalogEntryOpenVerb(
+  info: Pick<ReturnType<typeof catalogEntryInfo>, 'hasLatestOpen'>,
+  workspaceArchived: boolean | undefined,
+): 'Focus open tab' | 'Preview' | 'Open' {
+  if (info.hasLatestOpen)
+    return 'Focus open tab'
+  if (workspaceArchived)
+    return 'Preview'
+  return 'Open'
+}
+
+export function openCatalogEntry(
+  entry: ArtifactCatalogEntry,
+  onOpenArtifact: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined,
+): void {
+  const addr = artifactSummaryAddress(entry.summary)
+  if (!addr)
+    return
+  onOpenArtifact?.(entry.workerId, addr, entry.summary.latest?.revision?.title || 'Artifact')
+}
+
+export function openCatalogEntryAsChild(
+  entry: ArtifactCatalogEntry,
+  title: string,
+  onOpenArtifactAsChild: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined,
+): void {
+  const addr = artifactSummaryAddress(entry.summary)
+  if (addr)
+    onOpenArtifactAsChild?.(entry.workerId, addr, title)
+}
+
+export function revealCatalogEntryOrigin(
+  entry: ArtifactCatalogEntry,
+  origin: ReturnType<typeof catalogEntryInfo>['origin'],
+  onRevealOrigin: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void | Promise<boolean>) | undefined,
+): void {
+  if (origin?.agentId)
+    void onRevealOrigin?.(entry.workerId, origin.agentId, origin.messageSeq, origin.messageId)
+}
+
+export function catalogEntryHideItem(entry: ArtifactCatalogEntry): { artifactId: string, title: string } | undefined {
+  const id = entry.summary.latest?.revision?.ref?.artifactId
+  if (!id)
+    return undefined
+  return {
+    artifactId: id,
+    title: entry.summary.latest?.revision?.title ?? 'Artifact',
   }
 }
 
@@ -650,23 +914,15 @@ export const ARTIFACT_FILTER_KINDS: readonly ArtifactKind[] = [
 export async function downloadCatalogArtifact(
   workerId: string,
   summary: ArtifactSummary,
-  signal?: AbortSignal,
 ): Promise<void> {
   const address = artifactSummaryAddress(summary)
   if (!address)
     return
-  const controller = signal
-    ? undefined
-    : new AbortController()
-  const activeSignal = signal ?? controller!.signal
   try {
-    const data = await readArtifactBody(workerId, address, ArtifactRepresentation.SOURCE, activeSignal)
-    activeSignal.throwIfAborted()
+    const data = await readArtifactBody(workerId, address, ArtifactRepresentation.SOURCE)
     await saveBytesFile(data.bytes, artifactDownloadName(data.revision), 'application/octet-stream', 'dialog')
   }
   catch (err: unknown) {
-    if (activeSignal.aborted)
-      return
     showWarnToast('Could not download artifact.', err)
   }
 }

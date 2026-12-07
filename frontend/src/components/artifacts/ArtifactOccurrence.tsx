@@ -85,16 +85,16 @@ export function ArtifactOccurrence(props: {
   })
   const kind = () => revision()?.kind ?? artifactKindForLocator(locator(), props.candidate)
   const title = () => revision()?.title || artifactTitleForLocator(locator(), props.candidate)
-  const canSave = () => {
+  const canSaveDomain = () => {
     const context = props.context
     const key = locator()
-    return !props.measure
-      && context !== undefined
+    return context !== undefined
       && !context.workspaceArchived
       && key !== undefined
       && context.save !== undefined
       && context.canSave?.() === true
   }
+  const canSave = () => !props.measure && canSaveDomain()
   const saving = () => {
     const key = locator()
     return key !== undefined && props.context?.saving?.(key) === true
@@ -167,7 +167,7 @@ export function ArtifactOccurrence(props: {
       }
     }
     const resolvedKind = kind()
-    if (canSave() && resolvedKind !== undefined) {
+    if ((canSave() || (props.measure && canSaveDomain())) && resolvedKind !== undefined) {
       return {
         workerId: context.workerId,
         workspaceId: context.workspaceId,
@@ -176,37 +176,33 @@ export function ArtifactOccurrence(props: {
           title: title(),
           messageId: context.messageId,
           seq: context.messageSeq,
-          resolve: saveOccurrence,
+          resolve: props.measure
+            ? async () => undefined
+            : saveOccurrence,
         },
       }
     }
     return undefined
   }
 
-  const showActions = () => !props.measure
-    && locator() !== undefined
-    && (address() !== undefined || canSave() || props.context?.failed() === true)
+  const hasActions = () => locator() !== undefined
+    && (address() !== undefined || canSaveDomain() || props.context?.failed() === true)
+  const showActions = () => !props.measure && hasActions()
+  const showChrome = () => props.renderHost === undefined && hasActions()
   const framed = () => props.renderHost === undefined && (props.candidate?.kind === 'table' || delimitedKind() !== undefined)
-  // During premeasure, reserve the frame and non-interactive footer slot for
-  // framed occurrences (tables, CSV, TSV) so premeasured height matches the
-  // live card without mounting interactive buttons.
-  const reserveFramedFooter = () => props.measure === true
-    && framed()
-    && locator() !== undefined
-    && props.context !== undefined
-    && !props.context.workspaceArchived
-  const showFrame = () => framed() && (showActions() || reserveFramedFooter())
+  const showFrame = () => framed() && hasActions()
   const label = () => occurrenceLabel(props.candidate)
 
   const renderContent = () => (
-    <Show when={!props.measure && delimitedKind() !== undefined} fallback={props.children}>
+    <Show when={delimitedKind() !== undefined} fallback={props.children}>
       <ArtifactDelimited
         address={address()}
         table={localTable()}
         workerId={props.context?.workerId ?? ''}
-        visible={props.context?.visible() === true}
+        visible={!props.measure && props.context?.visible() === true}
         displayHeld={props.displayHeld}
-        hideCopy={showActions() && localTable() !== undefined}
+        nonInteractive={props.measure === true}
+        hideCopy={hasActions() && localTable() !== undefined}
         fallback={props.children}
       />
     </Show>
@@ -215,14 +211,18 @@ export function ArtifactOccurrence(props: {
   const renderActions = () => (
     <ArtifactActions
       variant="occurrence"
+      nonInteractive={props.measure === true}
       address={address()}
       title={title()}
       open={props.context?.open}
       openAsChild={props.context && !props.context.workspaceArchived
         ? props.context.openAsChild
         : undefined}
-      onTurnIntoArtifact={canSave() && address() === undefined
-        ? () => { void turnIntoArtifact() }
+      onTurnIntoArtifact={(canSave() || (props.measure && canSaveDomain())) && address() === undefined
+        ? () => {
+            if (!props.measure)
+              void turnIntoArtifact()
+          }
         : undefined}
       saving={saving()}
       promotion={promotion()}
@@ -231,7 +231,7 @@ export function ArtifactOccurrence(props: {
         : undefined}
       leading={(
         <Show when={localTable()}>
-          {table => <CopyDelimitedMarkdown table={table()} compact />}
+          {table => <CopyDelimitedMarkdown table={table()} compact nonInteractive={props.measure === true} />}
         </Show>
       )}
     />
@@ -275,18 +275,11 @@ export function ArtifactOccurrence(props: {
       <Show when={!props.measure && (diagnostic() || saveError())}>
         <p role="status">{diagnostic() || saveError()}</p>
       </Show>
-      <Show when={reserveFramedFooter()}>
-        <div class={artifactOccurrenceFooter} aria-hidden="true">
-          <span class={artifactOccurrenceLabel}>
-            <span>{label()}</span>
-          </span>
-        </div>
-      </Show>
-      <Show when={props.renderHost === undefined && showActions()}>
+      <Show when={showChrome()}>
         <Show
           when={framed()}
           fallback={(
-            <div class={artifactOccurrenceBar}>
+            <div class={artifactOccurrenceBar} aria-hidden={props.measure ? 'true' : undefined}>
               <Show when={ordinal()}>
                 {value => (
                   <span class={artifactVersionBadge}>
@@ -299,7 +292,7 @@ export function ArtifactOccurrence(props: {
             </div>
           )}
         >
-          <div class={artifactOccurrenceFooter}>
+          <div class={artifactOccurrenceFooter} aria-hidden={props.measure ? 'true' : undefined}>
             <span class={artifactOccurrenceLabel}>
               <span>{label()}</span>
               <Show when={ordinal()}>

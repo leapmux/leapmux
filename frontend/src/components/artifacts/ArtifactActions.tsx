@@ -11,6 +11,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { createSignal, Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
+import { base as iconButtonBase, sizeMd as iconButtonSizeMd, sizeSm as iconButtonSizeSm } from '~/components/common/IconButton.css'
 import { artifactViewAddress } from './artifactData'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
@@ -46,6 +47,7 @@ export function ArtifactActions(props: {
   onRetry?: (() => void) | undefined
   promotion?: ArtifactPromotion | undefined
   leading?: JSX.Element
+  nonInteractive?: boolean | undefined
 }): JSX.Element {
   const [choosing, setChoosing] = createSignal(false)
   const [promoted, setPromoted] = createSignal<ArtifactRevisionView>()
@@ -72,104 +74,195 @@ export function ArtifactActions(props: {
     >
       {props.leading}
       <Show when={props.onRetry !== undefined}>
-        <button type="button" class={artifactActionGhost} onClick={() => props.onRetry?.()}>
-          <Icon icon={RotateCw} size="xs" />
-          <span>Retry</span>
-        </button>
+        <Show
+          when={!props.nonInteractive}
+          fallback={(
+            <span class={artifactActionGhost} aria-hidden="true">
+              <Icon icon={RotateCw} size="xs" />
+              <span>Retry</span>
+            </span>
+          )}
+        >
+          <button type="button" class={artifactActionGhost} onClick={() => props.onRetry?.()}>
+            <Icon icon={RotateCw} size="xs" />
+            <span>Retry</span>
+          </button>
+        </Show>
       </Show>
       <Show when={props.onDownload !== undefined}>
-        <button type="button" class={artifactActionGhost} onClick={() => props.onDownload?.()}>
-          <Icon icon={Download} size="xs" />
-          <span>Download</span>
-        </button>
+        <Show
+          when={!props.nonInteractive}
+          fallback={(
+            <span class={artifactActionGhost} aria-hidden="true">
+              <Icon icon={Download} size="xs" />
+              <span>Download</span>
+            </span>
+          )}
+        >
+          <button type="button" class={artifactActionGhost} onClick={() => props.onDownload?.()}>
+            <Icon icon={Download} size="xs" />
+            <span>Download</span>
+          </button>
+        </Show>
       </Show>
       <Show when={canPromote()}>
         <Show
           when={isOccurrence()}
           fallback={(
-            <IconButton
-              ref={(element) => {
-                promotionTrigger = element
-              }}
-              icon={BookmarkPlus}
-              size="md"
-              title="Add as version…"
-              onClick={() => setChoosing(true)}
-            />
+            <Show
+              when={!props.nonInteractive}
+              fallback={(
+                <span class={`${iconButtonBase} ${iconButtonSizeMd}`} aria-hidden="true">
+                  <Icon icon={BookmarkPlus} size="sm" />
+                </span>
+              )}
+            >
+              <IconButton
+                ref={(element) => {
+                  promotionTrigger = element
+                }}
+                icon={BookmarkPlus}
+                size="md"
+                title="Add as version…"
+                onClick={() => setChoosing(true)}
+              />
+            </Show>
           )}
         >
-          <button
-            ref={promotionTrigger}
-            type="button"
-            class={artifactActionGhost}
-            disabled={props.saving}
-            onClick={() => setChoosing(true)}
+          <Show
+            when={!props.nonInteractive}
+            fallback={(
+              <span class={artifactActionGhost} aria-hidden="true">
+                <Icon icon={BookmarkPlus} size="xs" />
+                <span>Add as version…</span>
+              </span>
+            )}
           >
-            <Icon icon={BookmarkPlus} size="xs" />
-            <span>Add as version…</span>
-          </button>
+            <button
+              ref={promotionTrigger}
+              type="button"
+              class={artifactActionGhost}
+              disabled={props.saving}
+              onClick={() => setChoosing(true)}
+            >
+              <Icon icon={BookmarkPlus} size="xs" />
+              <span>Add as version…</span>
+            </button>
+          </Show>
         </Show>
       </Show>
       <Show when={props.address !== undefined && props.open !== undefined}>
         <Show
           when={props.html}
           fallback={(
+            <Show
+              when={!props.nonInteractive}
+              fallback={(
+                <span
+                  class={isOccurrence()
+                    ? artifactActionGhost
+                    : artifactActionOutline}
+                  aria-hidden="true"
+                >
+                  <Icon icon={ExternalLink} size="xs" />
+                  <span>Open in tab</span>
+                </span>
+              )}
+            >
+              <button
+                type="button"
+                class={isOccurrence()
+                  ? artifactActionGhost
+                  : artifactActionOutline}
+                onClick={() => props.address && props.open?.(props.address)}
+              >
+                <Icon icon={ExternalLink} size="xs" />
+                <span>Open in tab</span>
+              </button>
+            </Show>
+          )}
+        >
+          <Show
+            when={!props.nonInteractive}
+            fallback={(
+              <>
+                <span class={artifactActionGhost} aria-hidden="true">Source</span>
+                <span class={artifactActionPrimary} aria-hidden="true">
+                  <Icon icon={ExternalLink} size="xs" />
+                  <span>Preview</span>
+                </span>
+              </>
+            )}
+          >
             <button
               type="button"
-              class={isOccurrence()
-                ? artifactActionGhost
-                : artifactActionOutline}
-              onClick={() => props.address && props.open?.(props.address)}
+              class={artifactActionGhost}
+              onClick={() => props.address && props.open?.(props.address, 'source')}
+            >
+              Source
+            </button>
+            <button
+              type="button"
+              class={artifactActionPrimary}
+              aria-label="Open interactive preview"
+              onClick={() => props.address && props.open?.(props.address, 'preview')}
             >
               <Icon icon={ExternalLink} size="xs" />
-              <span>Open in tab</span>
+              <span>Preview</span>
             </button>
+          </Show>
+        </Show>
+        <Show when={props.openAsChild !== undefined}>
+          <Show
+            when={!props.nonInteractive}
+            fallback={(
+              <span
+                class={`${iconButtonBase} ${isOccurrence()
+                  ? iconButtonSizeSm
+                  : iconButtonSizeMd}`}
+                aria-hidden="true"
+              >
+                <Icon icon={CornerDownRight} size="sm" />
+              </span>
+            )}
+          >
+            <IconButton
+              icon={CornerDownRight}
+              size={isOccurrence()
+                ? 'sm'
+                : 'md'}
+              title="Open as child tab…"
+              onClick={() => props.address && props.openAsChild?.(props.address, props.title, props.html ? 'preview' : undefined)}
+            />
+          </Show>
+        </Show>
+      </Show>
+      <Show when={props.address === undefined && props.onTurnIntoArtifact !== undefined}>
+        <Show
+          when={!props.nonInteractive}
+          fallback={(
+            <span class={artifactActionGhost} aria-hidden="true">
+              <Icon icon={ExternalLink} size="xs" />
+              <span>Turn into artifact</span>
+            </span>
           )}
         >
           <button
             type="button"
             class={artifactActionGhost}
-            onClick={() => props.address && props.open?.(props.address, 'source')}
-          >
-            Source
-          </button>
-          <button
-            type="button"
-            class={artifactActionPrimary}
-            aria-label="Open interactive preview"
-            onClick={() => props.address && props.open?.(props.address, 'preview')}
+            disabled={props.saving}
+            onClick={() => props.onTurnIntoArtifact?.()}
           >
             <Icon icon={ExternalLink} size="xs" />
-            <span>Preview</span>
+            <span>
+              {props.saving
+                ? 'Saving…'
+                : 'Turn into artifact'}
+            </span>
           </button>
         </Show>
-        <Show when={props.openAsChild !== undefined}>
-          <IconButton
-            icon={CornerDownRight}
-            size={isOccurrence()
-              ? 'sm'
-              : 'md'}
-            title="Open as child tab…"
-            onClick={() => props.address && props.openAsChild?.(props.address, props.title, props.html ? 'preview' : undefined)}
-          />
-        </Show>
       </Show>
-      <Show when={props.address === undefined && props.onTurnIntoArtifact !== undefined}>
-        <button
-          type="button"
-          class={artifactActionGhost}
-          disabled={props.saving}
-          onClick={() => props.onTurnIntoArtifact?.()}
-        >
-          <Icon icon={ExternalLink} size="xs" />
-          <span>
-            {props.saving
-              ? 'Saving…'
-              : 'Turn into artifact'}
-          </span>
-        </button>
-      </Show>
-      <Show when={choosing() && props.promotion
+      <Show when={!props.nonInteractive && choosing() && props.promotion
         ? {
             promotion: props.promotion,
             target: pickerTarget(),

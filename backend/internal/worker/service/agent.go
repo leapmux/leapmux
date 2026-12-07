@@ -5062,13 +5062,12 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 //
 // An AGENT or a TERMINAL tab's title, and an IMAGE payload's agent id, message
 // seq and title, all describe a transcript or a session. agent:read and
-// terminal:read are what govern those. A FILE tab's path describes neither, so
-// it rides the file:read floor that every caller of these RPCs already holds.
+// tabTypeReadScope returns the read scope governing a tab kind. Every real
+// TabType has an explicit scope; TAB_TYPE_UNSPECIFIED returns (_, false) and
+// callerReadsTabType fails closed on it.
 //
 // The switch lists every kind and has no default, so `exhaustive` fails the
-// build when a new TabType arrives without an answer here. A default would
-// silently give the next payload-backed kind the FILE answer, which is how the
-// IMAGE payload reached a file:read-only caller in the first place.
+// build when a new TabType arrives without an answer here.
 func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 	switch tabType {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE:
@@ -5077,20 +5076,22 @@ func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 		return leapmuxv1.Scope_SCOPE_ARTIFACT_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		return leapmuxv1.Scope_SCOPE_TERMINAL_READ, true
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
+	case leapmuxv1.TabType_TAB_TYPE_FILE:
+		return leapmuxv1.Scope_SCOPE_FILE_READ, true
+	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 		return leapmuxv1.Scope_SCOPE_UNSPECIFIED, false
 	}
 	return leapmuxv1.Scope_SCOPE_UNSPECIFIED, false
 }
 
 // callerReadsTabType reports whether this caller may learn the facts a tab of
-// this kind carries.
+// this kind carries. Fails closed on TAB_TYPE_UNSPECIFIED.
 func callerReadsTabType(caller channel.Caller, tabType leapmuxv1.TabType) bool {
 	if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !isDirectArtifactCaller(caller) {
 		return false
 	}
 	scope, governed := tabTypeReadScope(tabType)
-	return !governed || caller.Allows(scope)
+	return governed && caller.Allows(scope)
 }
 
 // callerReadsTabView requires workspace:read and the read scope of the tab's
@@ -5140,17 +5141,20 @@ func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEven
 		}
 		return callerReadsTabType(caller, tabType)
 	case *leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked:
-		if event.TabPayloadRevoked.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		tabType := event.TabPayloadRevoked.GetTabType()
+		if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
 			return callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
 		}
-		return true
+		if tabType == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
+			return caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ)
+		}
+		return callerReadsTabType(caller, tabType) || caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ)
 	case *leapmuxv1.WorkerPrivateEvent_QuakePanelCommand:
-		// TERMINAL alone, because that is all the event now spans: it gives a
-		// working DIRECTORY, and acting on it shows a shell. It used to give an
-		// AGENT id and so needed agent:read as well; a directory is already
-		// terminal data -- every TerminalInfo a terminal:read caller receives
-		// carries one.
-		return callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+		// QuakePanelCommand names an absolute working_dir and toggles a shell,
+		// matching ListTerminals(QuakeWorkingDirs) which requires both
+		// file:read and terminal:read.
+		return caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) &&
+			callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 	case *leapmuxv1.WorkerPrivateEvent_UserNotification:
 		return notificationDestinationVisible(caller, event.UserNotification.GetDestination())
 	case *leapmuxv1.WorkerPrivateEvent_TabRevealCommand:

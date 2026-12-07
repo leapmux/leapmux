@@ -165,6 +165,8 @@ describe('ArchivedPreviewDialog', () => {
 
     const onClose = vi.fn()
     const onRevealOrigin = vi.fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
     render(() => (
       <ArchivedPreviewDialog
         preview={{
@@ -186,11 +188,16 @@ describe('ArchivedPreviewDialog', () => {
     fireEvent.click(await screen.findByText('Version 2'))
     fireEvent.click(await screen.findByRole('button', { name: /Version 1/u }))
     await waitFor(() => expect(getSpy).toHaveBeenCalledWith('w-1', expect.objectContaining({ address: rev1 }), expect.anything()))
+    await screen.findAllByRole('heading', { name: 'Plan v1' })
     expect(onClose).not.toHaveBeenCalled()
 
-    // Back to message closes the preview dialog first and then reveals the origin.
+    // Failed origin reveal keeps the preview dialog open so the unavailable notice stays visible.
     fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
-    await waitFor(() => expect(onRevealOrigin).toHaveBeenCalledWith('w-1', 'ag-1', 5n, 'msg-1'))
-    expect(onClose).toHaveBeenCalledOnce()
+    await waitFor(() => expect(onRevealOrigin).toHaveBeenCalledWith('w-1', 'ag-1', 5n, 'msg-1', expect.any(AbortSignal)))
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Successful origin reveal closes the preview dialog.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
   })
 })

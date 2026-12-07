@@ -7,7 +7,7 @@ import { workerArtifact } from '~/api/workerRpc'
 import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
-import { clearArtifactBodyCache } from './artifactData'
+import { clearArtifactBodyCache, peekCachedArtifactBody, storeCachedArtifactBody } from './artifactData'
 import { useArtifactBody } from './useArtifactBody'
 
 afterEach(() => {
@@ -123,5 +123,94 @@ describe('useArtifactBody', () => {
     expect(third.result.loading()).toBe(true)
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3))
     third.cleanup()
+  })
+
+  it('scopes retry cache bypass to the retried read, untracks onBody cache hits, and rejects library=false cache keys', async () => {
+    setStorageAccountForTests('acct-body-retry')
+    clearArtifactBodyCache()
+    const bytes = new TextEncoder().encode('# Doc')
+    const makeAddr = (id: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId: id, revisionId: `${id}-r1` },
+      source: {
+        reference: { case: 'messageId', value: `m-${id}` },
+      },
+    })
+    const a1 = makeAddr('art-1')
+    const a2 = makeAddr('art-2')
+
+    const request = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_workerId, req) => {
+      const addr = req.address!
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: addr.ref,
+            title: addr.ref?.artifactId ?? '',
+            kind: ArtifactKind.MARKDOWN,
+            mediaType: 'text/markdown',
+            fileName: 'doc.md',
+            ordinal: 1n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: addr.source,
+        },
+        representation: ArtifactRepresentation.SOURCE,
+        totalSize: BigInt(bytes.length),
+        chunk: bytes,
+      })
+    })
+
+    // Pre-populate a2 in cache and verify invalid library=false is not cached.
+    const [currentAddr, setCurrentAddr] = createSignal(a1)
+    const [trackedSig, setTrackedSig] = createSignal(0)
+    const onBody = vi.fn(() => {
+      void trackedSig()
+    })
+    const invalidLibrary = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'bad', revisionId: 'bad-r1' },
+      source: {
+        reference: { case: 'library', value: false },
+      },
+    })
+    storeCachedArtifactBody('worker-1', invalidLibrary, ArtifactRepresentation.SOURCE, {
+      revision: create(GetArtifactResponseSchema).view?.revision ?? ({} as never),
+      origin: undefined,
+      bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    })
+    expect(peekCachedArtifactBody('worker-1', invalidLibrary, ArtifactRepresentation.SOURCE)).toBeUndefined()
+
+    const hook = renderHook(() => useArtifactBody(
+      currentAddr,
+      () => 'worker-1',
+      () => ArtifactRepresentation.SOURCE,
+      onBody,
+      { cache: true },
+    ))
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('art-1'))
+    expect(request).toHaveBeenCalledTimes(1)
+
+    // Load a2 so it is cached, then switch back to a1 and retry a1.
+    setCurrentAddr(a2)
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('art-2'))
+    expect(request).toHaveBeenCalledTimes(2)
+
+    setCurrentAddr(a1)
+    expect(hook.result.body()?.revision.title).toBe('art-1')
+    expect(request).toHaveBeenCalledTimes(2)
+
+    // Mutating a signal read inside onBody during cache hit must not re-trigger the effect.
+    const callsBeforeSig = onBody.mock.calls.length
+    setTrackedSig(1)
+    expect(onBody).toHaveBeenCalledTimes(callsBeforeSig)
+
+    // Retry a1 -> forces RPC; then switch to a2 -> must STILL hit cache (no 4th RPC).
+    hook.result.retry()
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+    await vi.waitFor(() => expect(hook.result.loading()).toBe(false))
+
+    setCurrentAddr(a2)
+    expect(hook.result.body()?.revision.title).toBe('art-2')
+    expect(request).toHaveBeenCalledTimes(3)
+    hook.cleanup()
   })
 })

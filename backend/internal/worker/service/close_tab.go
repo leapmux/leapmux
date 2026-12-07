@@ -91,7 +91,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 		}
 		if effectiveType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT || tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
 			defer unlock()
-			if effectiveType != tabType || !canWriteArtifactViewer(caller) || !caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) {
+			if effectiveType != tabType || !canWriteArtifactViewer(caller) {
 				sendPermissionDenied(sender, "artifact viewer close requires its exact tab kind and direct owner access")
 				return
 			}

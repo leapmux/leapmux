@@ -201,11 +201,11 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, and Undo re
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toBeVisible()
 
   // Expand to tab opens ArtifactsLibraryTabView and places it inside Left Sidebar Viewers.
-  await page.getByTestId('sidebar-artifacts-expand').click()
+  await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
   const libraryTab = visibleOnly(page.getByTestId('artifacts-library-tab'))
   await expect(libraryTab).toBeVisible()
   await expect(libraryTab.getByRole('button', { name: 'Sidebar Diagram', exact: true })).toBeVisible()
-  const viewersPlace = visibleOnly(page.getByTestId('tab-tree-viewers-group'))
+  const viewersPlace = visibleOnly(page.getByTestId('tab-tree-viewers-group')).first()
   await expect(viewersPlace).toBeVisible()
   await expect(viewersPlace).toContainText('Viewers')
 
@@ -214,10 +214,10 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, and Undo re
   const notesRow = sidebarSection.locator('[data-artifact-sidebar-row][data-active="true"]')
   await expect(notesRow).toContainText('Sidebar Notes')
   await expect(notesRow).toContainText('Open')
-  await expect(page.getByTestId('sidebar-artifacts-locate')).toBeVisible()
+  await expect(visibleOnly(page.getByTestId('sidebar-artifacts-locate')).first()).toBeVisible()
 
   // Switch back to Artifacts Library to test soft-hide and Undo restore.
-  await page.getByTestId('sidebar-artifacts-expand').click()
+  await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
   await expect(libraryTab).toBeVisible()
 
   // Soft-hide from the Library Tab disappears from both Library Tab and Sidebar.

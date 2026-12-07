@@ -938,6 +938,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         openAsChild: props.onOpenArtifactAsChild,
         visible: artifactVisible,
         mounted: artifactMounted,
+        contentWidthPx: () => rowWidth.held(),
       }
     },
     // A GETTER, for the reason `renderCache` below is one, and with a second effect

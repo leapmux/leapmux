@@ -72,6 +72,7 @@ interface UseTabOperationsOpts {
   busyProbe: Pick<TabBusyProbe, 'probe' | 'checkMany'>
   isWorkspaceArchived?: ((workspaceId: string) => boolean) | undefined
   onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
+  onFocusExistingTab?: (() => void) | undefined
 }
 
 export function useTabOperations(opts: UseTabOperationsOpts) {
@@ -286,6 +287,16 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   }
 
   const closeArtifactTab = async (tab: Tab, layoutCommitted = false): Promise<void> => {
+    if (layoutCommitted && tab.tileId) {
+      try {
+        if (tab.workspaceId === getActiveWorkspaceId())
+          migrateFocusAfterTabClose(tab.tileId)
+        removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tab.tileId, tab.workspaceId)
+      }
+      catch (error) {
+        showWarnToastWithLoggedCause('The viewer closed, but its layout could not be updated.', error)
+      }
+    }
     if (!tab.workerId)
       throw new Error('The artifact viewer has no hosting Worker.')
     const committed = !layoutCommitted && hasLiveTabRecord(tab.id)
@@ -295,16 +306,6 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       // A sibling client or a parent close batch can tombstone the viewer before
       // this helper runs. Confirm the exact close against the durable viewer record.
       await closeArtifactViewerById(tab.workerId, tab.id)
-      if (layoutCommitted && tab.tileId) {
-        try {
-          if (tab.workspaceId === getActiveWorkspaceId())
-            migrateFocusAfterTabClose(tab.tileId)
-          removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tab.tileId, tab.workspaceId)
-        }
-        catch (error) {
-          showWarnToastWithLoggedCause('The viewer closed, but its layout could not be updated.', error)
-        }
-      }
       return
     }
     const placement = committed.closedArtifactPlacements[tab.id]
@@ -425,6 +426,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     getActiveWorkspaceId,
     isWorkspaceArchived: opts.isWorkspaceArchived,
     onArchivedPreview: opts.onArchivedPreview,
+    onFocusExistingTab: opts.onFocusExistingTab,
   })
 
   /**

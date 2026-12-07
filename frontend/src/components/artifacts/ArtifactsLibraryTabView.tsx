@@ -13,32 +13,39 @@ import Eye from 'lucide-solid/icons/eye'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import Link2 from 'lucide-solid/icons/link-2'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSelector, createSignal, For, Show } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
-import { formatCompactAge } from '~/lib/dateFormat'
 import { formatBytes } from '~/lib/formatBytes'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import {
   artifactEntryKey,
   artifactKindLabel,
-  artifactSummaryAddress,
+  catalogEntryHideItem,
+  catalogEntryInfo,
+  catalogEntryOpenVerb,
+  compareIsoTimestamps,
+  copyCatalogEntryLink,
   createArtifactCatalogController,
   downloadCatalogArtifact,
+  formatArtifactAge,
   hideCatalogArtifacts,
-  openArtifactBadgeLabel,
+  openCatalogEntry,
+  openCatalogEntryAsChild,
+  revealCatalogEntryOrigin,
   unhideCatalogArtifacts,
 } from './artifactCatalog'
+import { ArtifactCatalogLoadMoreFooter, ArtifactCatalogStatus } from './ArtifactCatalogStates'
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
-import { copyArtifactRevisionLink } from './artifactLinks'
-import { ArtifactPreviewDialog } from './ArtifactPreviewDialog'
 import { artifactActionOutline, artifactTableSortButton } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
 
 type SortColumn = 'title' | 'kind' | 'version' | 'source' | 'worker' | 'updated' | 'size'
+
+const labelCollator = new Intl.Collator(undefined, { sensitivity: 'base' })
 
 export interface ArtifactsLibraryTabViewProps {
   workers: readonly ArtifactCatalogWorkerTarget[]
@@ -46,9 +53,9 @@ export interface ArtifactsLibraryTabViewProps {
   workspaceArchived?: boolean | undefined
   visible: boolean
   openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
-  onOpenArtifact: (workerId: string, address: ArtifactAddress) => void
+  onOpenArtifact: (workerId: string, address: ArtifactAddress, title?: string) => void
   onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
-  onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void) | undefined
+  onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void | Promise<boolean>) | undefined
 }
 
 function sourceLabel(entry: ArtifactCatalogEntry): string {
@@ -60,32 +67,28 @@ function sourceLabel(entry: ArtifactCatalogEntry): string {
   return 'Library'
 }
 
-function formatUpdatedAt(iso: string): string {
-  if (!iso)
-    return '—'
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime()))
-    return '—'
-  return formatCompactAge(date)
-}
-
 export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JSX.Element {
   const [sortColumn, setSortColumn] = createSignal<SortColumn>('updated')
   const [sortDirection, setSortDirection] = createSignal<'ascending' | 'descending'>('descending')
   const [selectedKeys, setSelectedKeys] = createSignal<Set<string>>(new Set())
   const [lastClickedKey, setLastClickedKey] = createSignal<string>()
   const [mutating, setMutating] = createSignal(false)
-  const [previewTarget, setPreviewTarget] = createSignal<{
-    workerId: string
-    address: ArtifactAddress
-    title: string
-  }>()
+
+  const isSelectedKey = createSelector(
+    selectedKeys,
+    (key: string, set: ReadonlySet<string>) => set.has(key),
+  )
+
+  const clearSelection = () => {
+    setSelectedKeys(new Set<string>())
+    setLastClickedKey(undefined)
+  }
 
   const catalog = createArtifactCatalogController({
     workers: () => props.workers,
     visible: () => props.visible,
     loadErrorMessage: 'Could not load artifacts from this Worker.',
-    onResetPage: () => setSelectedKeys(new Set<string>()),
+    onResetPage: clearSelection,
   })
 
   const linkOrigin = () => browserLinkOrigin()
@@ -96,30 +99,42 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     artifactEntryKey(entry.workerId, entry.summary.latest?.revision?.ref?.artifactId ?? '')
 
   const sortedEntries = createMemo(() => {
+    const raw = catalog.entries()
     const col = sortColumn()
-    const dir = sortDirection() === 'ascending'
+    const direction = sortDirection()
+    if (col === 'updated' && direction === 'descending')
+      return raw
+    const dir = direction === 'ascending'
       ? 1
       : -1
-    return catalog.entries().toSorted((a, b) => {
+    if (col === 'source') {
+      const labeled = raw.map(entry => ({
+        entry,
+        label: sourceLabel(entry),
+      }))
+      labeled.sort((a, b) => dir * labelCollator.compare(a.label, b.label))
+      return labeled.map(item => item.entry)
+    }
+    return raw.toSorted((a, b) => {
       const revA = a.summary.latest?.revision
       const revB = b.summary.latest?.revision
       switch (col) {
         case 'title':
-          return dir * (revA?.title ?? '').localeCompare(revB?.title ?? '', undefined, { sensitivity: 'base' })
+          return dir * labelCollator.compare(revA?.title ?? '', revB?.title ?? '')
         case 'kind':
-          return dir * artifactKindLabel(revA?.kind ?? ArtifactKind.UNSPECIFIED)
-            .localeCompare(artifactKindLabel(revB?.kind ?? ArtifactKind.UNSPECIFIED))
+          return dir * labelCollator.compare(
+            artifactKindLabel(revA?.kind ?? ArtifactKind.UNSPECIFIED),
+            artifactKindLabel(revB?.kind ?? ArtifactKind.UNSPECIFIED),
+          )
         case 'version':
           return dir * Number((revA?.ordinal ?? 0n) - (revB?.ordinal ?? 0n))
-        case 'source':
-          return dir * sourceLabel(a).localeCompare(sourceLabel(b), undefined, { sensitivity: 'base' })
         case 'worker':
-          return dir * (a.workerName || a.workerId).localeCompare(b.workerName || b.workerId, undefined, { sensitivity: 'base' })
+          return dir * labelCollator.compare(a.workerName || a.workerId, b.workerName || b.workerId)
         case 'size':
           return dir * Number((revA?.sourceSize ?? 0n) - (revB?.sourceSize ?? 0n))
         case 'updated':
         default:
-          return dir * (revA?.createdAt ?? '').localeCompare(revB?.createdAt ?? '')
+          return dir * compareIsoTimestamps(revA?.createdAt ?? '', revB?.createdAt ?? '')
       }
     })
   })
@@ -191,133 +206,82 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     return sortedEntries().filter(e => keys.has(entryKey(e)))
   })
 
-  function openEntry(entry: ArtifactCatalogEntry) {
-    const addr = artifactSummaryAddress(entry.summary)
-    const rev = entry.summary.latest?.revision
-    const artifactId = rev?.ref?.artifactId ?? ''
-    const revId = rev?.ref?.revisionId ?? ''
-    if (!addr || !artifactId)
-      return
-    const openInfo = props.openArtifacts?.get(artifactEntryKey(entry.workerId, artifactId))
-    if (revId && openInfo?.tabForRevision(revId)) {
-      props.onOpenArtifact(entry.workerId, addr)
-      return
-    }
-    if (props.workspaceArchived) {
-      setPreviewTarget({
-        workerId: entry.workerId,
-        address: addr,
-        title: rev?.title || 'Artifact',
-      })
-      return
-    }
-    props.onOpenArtifact(entry.workerId, addr)
-  }
-
-  async function hideSelected() {
-    const byWorker = new Map<string, { artifactId: string, title: string }[]>()
-    for (const entry of selectedEntries()) {
-      if (entry.summary.hidden)
-        continue
-      const artifactId = entry.summary.latest?.revision?.ref?.artifactId ?? ''
-      if (!artifactId)
-        continue
-      const list = byWorker.get(entry.workerId) ?? []
-      list.push({ artifactId, title: entry.summary.latest?.revision?.title ?? 'Artifact' })
-      byWorker.set(entry.workerId, list)
-    }
-    if (byWorker.size === 0 || mutating())
+  async function runMutation(work: () => Promise<void>, failureMessage: string) {
+    if (mutating())
       return
     setMutating(true)
     try {
-      await Promise.all([
-        ...byWorker.entries(),
-      ].map(([wId, targets]) => hideCatalogArtifacts(wId, targets)))
-      setSelectedKeys(new Set<string>())
+      await work()
     }
     catch (err: unknown) {
-      showWarnToast('Could not hide selected artifacts.', err)
+      showWarnToast(failureMessage, err)
     }
     finally {
       setMutating(false)
     }
   }
 
-  async function restoreSelected() {
-    const byWorker = new Map<string, string[]>()
+  async function mutateSelectedByWorker<T>(
+    extract: (entry: ArtifactCatalogEntry) => T | undefined,
+    apply: (workerId: string, items: T[]) => Promise<void>,
+    failureMessage: string,
+  ) {
+    const byWorker = new Map<string, T[]>()
     for (const entry of selectedEntries()) {
+      const item = extract(entry)
+      if (item === undefined)
+        continue
+      const list = byWorker.get(entry.workerId) ?? []
+      list.push(item)
+      byWorker.set(entry.workerId, list)
+    }
+    if (byWorker.size === 0)
+      return
+    await runMutation(async () => {
+      await Promise.all([
+        ...byWorker.entries(),
+      ].map(([wId, items]) => apply(wId, items)))
+      clearSelection()
+    }, failureMessage)
+  }
+
+  const hideSelected = () => mutateSelectedByWorker(
+    entry => entry.summary.hidden
+      ? undefined
+      : catalogEntryHideItem(entry),
+    hideCatalogArtifacts,
+    'Could not hide selected artifacts.',
+  )
+
+  const restoreSelected = () => mutateSelectedByWorker(
+    (entry) => {
       if (!entry.summary.hidden)
-        continue
+        return undefined
       const artifactId = entry.summary.latest?.revision?.ref?.artifactId ?? ''
-      if (!artifactId)
-        continue
-      const list = byWorker.get(entry.workerId) ?? []
-      list.push(artifactId)
-      byWorker.set(entry.workerId, list)
-    }
-    if (byWorker.size === 0 || mutating())
-      return
-    setMutating(true)
-    try {
-      await Promise.all([
-        ...byWorker.entries(),
-      ].map(([wId, ids]) => unhideCatalogArtifacts(wId, ids)))
-      setSelectedKeys(new Set<string>())
-    }
-    catch (err: unknown) {
-      showWarnToast('Could not restore selected artifacts.', err)
-    }
-    finally {
-      setMutating(false)
-    }
+      return artifactId || undefined
+    },
+    unhideCatalogArtifacts,
+    'Could not restore selected artifacts.',
+  )
+
+  const hideOne = (entry: ArtifactCatalogEntry) => {
+    const item = catalogEntryHideItem(entry)
+    if (!item)
+      return Promise.resolve()
+    return runMutation(
+      () => hideCatalogArtifacts(entry.workerId, [item]),
+      'Could not hide artifact.',
+    )
   }
 
-  async function copySummaryLink(entry: ArtifactCatalogEntry) {
-    const ref = entry.summary.latest?.revision?.ref
-    if (!ref?.artifactId || !ref.revisionId)
-      return
-    await copyArtifactRevisionLink({
-      workspaceId: props.workspaceId,
-      workerId: entry.workerId,
-      artifactId: ref.artifactId,
-      revisionId: ref.revisionId,
-      sourceKind: 'library',
-      sourceId: '',
-    }, linkOrigin())
-  }
-
-  async function hideOne(entry: ArtifactCatalogEntry) {
+  const unhideOne = (entry: ArtifactCatalogEntry) => {
     const id = entry.summary.latest?.revision?.ref?.artifactId
-    if (!id || mutating())
-      return
-    setMutating(true)
-    try {
-      await hideCatalogArtifacts(entry.workerId, [
-        { artifactId: id, title: entry.summary.latest?.revision?.title ?? 'Artifact' },
-      ])
-    }
-    catch (err: unknown) {
-      showWarnToast('Could not hide artifact.', err)
-    }
-    finally {
-      setMutating(false)
-    }
-  }
-
-  async function unhideOne(entry: ArtifactCatalogEntry) {
-    const id = entry.summary.latest?.revision?.ref?.artifactId
-    if (!id || mutating())
-      return
-    setMutating(true)
-    try {
-      await unhideCatalogArtifacts(entry.workerId, [id])
-    }
-    catch (err: unknown) {
-      showWarnToast('Could not restore artifact.', err)
-    }
-    finally {
-      setMutating(false)
-    }
+    if (!id)
+      return Promise.resolve()
+    return runMutation(
+      () => unhideCatalogArtifacts(entry.workerId, [id]),
+      'Could not restore artifact.',
+    )
   }
 
   const columns = createMemo<readonly { key: SortColumn, label: string }[]>(() => [
@@ -335,19 +299,13 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
   ])
 
   const renderRowActions = (entry: ArtifactCatalogEntry) => {
-    const rev = () => entry.summary.latest?.revision
-    const origin = () => entry.summary.latest?.origin
-    const artifactId = () => rev()?.ref?.artifactId ?? ''
-    const revId = () => rev()?.ref?.revisionId ?? ''
-    const openInfo = () => props.openArtifacts?.get(artifactEntryKey(entry.workerId, artifactId()))
-    const hasLatestOpen = () => Boolean(revId() && openInfo()?.tabForRevision(revId()))
+    const info = () => catalogEntryInfo(entry, props.openArtifacts)
     const openTitle = () => {
-      const label = rev()?.title || 'Artifact'
-      if (hasLatestOpen())
-        return `Focus open tab for ${label}`
-      if (props.workspaceArchived)
-        return `Preview ${label}`
-      return `Open ${label}`
+      const label = info().title
+      const verb = catalogEntryOpenVerb(info(), props.workspaceArchived)
+      return verb === 'Focus open tab'
+        ? `Focus open tab for ${label}`
+        : `${verb} ${label}`
     }
     return (
       <div class={styles.libraryRowActions}>
@@ -355,30 +313,22 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           icon={ExternalLink}
           size="sm"
           title={openTitle()}
-          onClick={() => openEntry(entry)}
+          onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
         />
         <Show when={!props.workspaceArchived && props.onOpenArtifactAsChild}>
           <IconButton
             icon={CornerDownRight}
             size="sm"
             title="Open as child tab…"
-            onClick={() => {
-              const addr = artifactSummaryAddress(entry.summary)
-              if (addr)
-                props.onOpenArtifactAsChild?.(entry.workerId, addr, rev()?.title || 'Artifact')
-            }}
+            onClick={() => openCatalogEntryAsChild(entry, info().title, props.onOpenArtifactAsChild)}
           />
         </Show>
-        <Show when={origin()?.agentId && props.onRevealOrigin}>
+        <Show when={info().origin?.agentId && props.onRevealOrigin}>
           <IconButton
             icon={CornerUpLeft}
             size="sm"
             title="Back to message"
-            onClick={() => {
-              const o = origin()
-              if (o?.agentId)
-                props.onRevealOrigin?.(entry.workerId, o.agentId, o.messageSeq, o.messageId)
-            }}
+            onClick={() => revealCatalogEntryOrigin(entry, info().origin, props.onRevealOrigin)}
           />
         </Show>
         <Show when={linkOrigin()}>
@@ -386,13 +336,13 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             icon={Link2}
             size="sm"
             title="Copy revision link"
-            onClick={() => void copySummaryLink(entry)}
+            onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}
           />
         </Show>
         <IconButton
           icon={Download}
           size="sm"
-          title={`Download ${rev()?.title || 'Artifact'}`}
+          title={`Download ${info().title}`}
           onClick={() => void downloadCatalogArtifact(entry.workerId, entry.summary)}
         />
         <Show when={!props.workspaceArchived}>
@@ -402,7 +352,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
               <IconButton
                 icon={Eye}
                 size="sm"
-                title={`Restore ${rev()?.title || 'Artifact'}`}
+                title={`Restore ${info().title}`}
                 onClick={() => void unhideOne(entry)}
               />
             )}
@@ -410,7 +360,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             <IconButton
               icon={EyeOff}
               size="sm"
-              title={`Hide ${rev()?.title || 'Artifact'}`}
+              title={`Hide ${info().title}`}
               onClick={() => void hideOne(entry)}
             />
           </Show>
@@ -482,35 +432,21 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
               Restore selected
             </button>
           </Show>
-          <button type="button" class={artifactActionOutline} onClick={() => setSelectedKeys(new Set())}>
+          <button type="button" class={artifactActionOutline} onClick={clearSelection}>
             Clear
           </button>
         </div>
       </Show>
 
       <div class={styles.libraryBody}>
-        <Show when={catalog.error()}>
-          {msg => (
-            <div class={styles.libraryEmptyState}>
-              <p role="alert">{msg()}</p>
-              <button type="button" class={artifactActionOutline} onClick={catalog.triggerRefresh}>
-                Retry
-              </button>
-            </div>
-          )}
-        </Show>
-
-        <Show when={!catalog.error() && catalog.loading() && sortedEntries().length === 0}>
-          <p class={styles.libraryEmptyState} role="status">Loading artifacts…</p>
-        </Show>
-
-        <Show when={!catalog.error() && !catalog.loading() && sortedEntries().length === 0}>
-          <p class={styles.libraryEmptyState}>
-            {catalog.search().trim() || catalog.kindFilter() !== ArtifactKind.UNSPECIFIED
+        <ArtifactCatalogStatus
+          catalog={catalog}
+          emptyMessage={props.workers.length === 0
+            ? 'No online Worker is connected to this workspace.'
+            : catalog.hasActiveFilters()
               ? 'No artifacts match the current filter.'
               : 'No artifacts saved yet. Publish via CLI, save a file from File Viewer, or turn a chat visual into an artifact.'}
-          </p>
-        </Show>
+        />
 
         <Show when={!catalog.error() && sortedEntries().length > 0}>
           <Show
@@ -519,45 +455,39 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
               <div class={styles.libraryMobileList} data-testid="artifacts-library-mobile-list">
                 <For each={sortedEntries()}>
                   {(entry) => {
-                    const rev = () => entry.summary.latest?.revision
-                    const artifactId = () => rev()?.ref?.artifactId ?? ''
-                    const revId = () => rev()?.ref?.revisionId ?? ''
-                    const key = () => entryKey(entry)
-                    const openInfo = () => props.openArtifacts?.get(key())
-                    const isActive = () => Boolean(openInfo()?.activeTab)
-                    const openBadge = () => openArtifactBadgeLabel(openInfo(), revId())
+                    const info = () => catalogEntryInfo(entry, props.openArtifacts)
                     return (
                       <div
                         class={[
                           styles.libraryMobileCard,
-                          isActive()
+                          info().isActive
                             ? styles.libraryRowActive
                             : '',
                         ].filter(Boolean).join(' ')}
-                        data-artifact-mobile-row={artifactId()}
+                        data-artifact-mobile-row={info().artifactId}
                         data-artifact-worker={entry.workerId}
                       >
                         <div class={styles.libraryMobileCardHeader}>
                           <button
                             type="button"
                             class={styles.libraryTitleButton}
-                            onClick={() => openEntry(entry)}
+                            onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                           >
-                            <span>{rev()?.title || 'Artifact'}</span>
+                            <span>{info().title}</span>
                           </button>
-                          <Show when={openBadge()}>
+                          <Show when={info().openBadge}>
                             {badge => <span class={styles.libraryOpenBadge}>{badge()}</span>}
                           </Show>
                         </div>
                         <div class={styles.libraryMobileCardMeta}>
-                          <span>{artifactKindLabel(rev()?.kind ?? ArtifactKind.UNSPECIFIED)}</span>
-                          <span>{`v${rev()?.ordinal ?? 1n}`}</span>
+                          <span>{artifactKindLabel(info().rev?.kind ?? ArtifactKind.UNSPECIFIED)}</span>
+                          <span>{`v${info().rev?.ordinal ?? 1n}`}</span>
                           <span>{sourceLabel(entry)}</span>
                           <Show when={multiWorker()}>
                             <span class={styles.libraryWorkerBadge}>{entry.workerName || entry.workerId}</span>
                           </Show>
-                          <span>{formatUpdatedAt(rev()?.createdAt ?? '')}</span>
-                          <span>{formatBytes(Number(rev()?.sourceSize ?? 0n))}</span>
+                          <span>{formatArtifactAge(info().rev?.createdAt ?? '', '—')}</span>
+                          <span>{formatBytes(Number(info().rev?.sourceSize ?? 0n))}</span>
                           <Show when={entry.summary.hidden}>
                             <span class={styles.libraryHiddenBadge}>Hidden</span>
                           </Show>
@@ -599,14 +529,8 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
               <tbody>
                 <For each={sortedEntries()}>
                   {(entry) => {
-                    const rev = () => entry.summary.latest?.revision
-                    const artifactId = () => rev()?.ref?.artifactId ?? ''
-                    const revId = () => rev()?.ref?.revisionId ?? ''
-                    const key = () => entryKey(entry)
-                    const isSelected = () => selectedKeys().has(key())
-                    const openInfo = () => props.openArtifacts?.get(key())
-                    const isActive = () => Boolean(openInfo()?.activeTab)
-                    const openBadge = () => openArtifactBadgeLabel(openInfo(), revId())
+                    const info = () => catalogEntryInfo(entry, props.openArtifacts)
+                    const isSelected = () => isSelectedKey(info().key)
                     return (
                       <tr
                         class={[
@@ -614,54 +538,54 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                           isSelected()
                             ? styles.libraryRowSelected
                             : '',
-                          isActive()
+                          info().isActive
                             ? styles.libraryRowActive
                             : '',
                         ].filter(Boolean).join(' ')}
-                        data-artifact-row={artifactId()}
+                        data-artifact-row={info().artifactId}
                         data-artifact-worker={entry.workerId}
-                        data-active={isActive()
+                        data-active={info().isActive
                           ? 'true'
                           : undefined}
                         onClick={(e) => {
                           if ((e.target as HTMLElement).closest('button, input'))
                             return
-                          handleRowSelect(key(), e)
+                          handleRowSelect(info().key, e)
                         }}
                       >
                         <td class={styles.libraryTd}>
                           <input
                             type="checkbox"
-                            aria-label={`Select ${rev()?.title || 'Artifact'}`}
+                            aria-label={`Select ${info().title}`}
                             checked={isSelected()}
-                            onChange={e => toggleCheckbox(key(), e.currentTarget.checked)}
+                            onChange={e => toggleCheckbox(info().key, e.currentTarget.checked)}
                           />
                         </td>
                         <td class={styles.libraryTd}>
                           <button
                             type="button"
                             class={styles.libraryTitleButton}
-                            onClick={() => openEntry(entry)}
+                            onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                           >
-                            <span>{rev()?.title || 'Artifact'}</span>
+                            <span>{info().title}</span>
                           </button>
-                          <Show when={openBadge()}>
+                          <Show when={info().openBadge}>
                             {badge => <span class={styles.libraryOpenBadge}>{badge()}</span>}
                           </Show>
                           <Show when={entry.summary.hidden}>
                             <span class={styles.libraryHiddenBadge}>Hidden</span>
                           </Show>
                         </td>
-                        <td class={styles.libraryTd}>{artifactKindLabel(rev()?.kind ?? ArtifactKind.UNSPECIFIED)}</td>
-                        <td class={styles.libraryTd}>{`v${rev()?.ordinal ?? 1n}`}</td>
+                        <td class={styles.libraryTd}>{artifactKindLabel(info().rev?.kind ?? ArtifactKind.UNSPECIFIED)}</td>
+                        <td class={styles.libraryTd}>{`v${info().rev?.ordinal ?? 1n}`}</td>
                         <td class={styles.libraryTd}>{sourceLabel(entry)}</td>
                         <Show when={multiWorker()}>
                           <td class={styles.libraryTd}>
                             <span class={styles.libraryWorkerBadge}>{entry.workerName || entry.workerId}</span>
                           </td>
                         </Show>
-                        <td class={styles.libraryTd}>{formatUpdatedAt(rev()?.createdAt ?? '')}</td>
-                        <td class={styles.libraryTd}>{formatBytes(Number(rev()?.sourceSize ?? 0n))}</td>
+                        <td class={styles.libraryTd}>{formatArtifactAge(info().rev?.createdAt ?? '', '—')}</td>
+                        <td class={styles.libraryTd}>{formatBytes(Number(info().rev?.sourceSize ?? 0n))}</td>
                         <td class={styles.libraryTd}>{renderRowActions(entry)}</td>
                       </tr>
                     )
@@ -671,35 +595,9 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             </table>
           </Show>
 
-          <Show when={catalog.hasMore()}>
-            <div class={styles.libraryFooter}>
-              <button
-                type="button"
-                class={artifactActionOutline}
-                disabled={catalog.loadingMore()}
-                onClick={() => void catalog.loadMore()}
-              >
-                {catalog.loadingMore()
-                  ? 'Loading…'
-                  : 'Load more'}
-              </button>
-            </div>
-          </Show>
+          <ArtifactCatalogLoadMoreFooter catalog={catalog} />
         </Show>
       </div>
-
-      <Show when={previewTarget()} keyed>
-        {target => (
-          <ArtifactPreviewDialog
-            workerId={target.workerId}
-            workspaceId={props.workspaceId}
-            address={target.address}
-            initialTitle={target.title}
-            onClose={() => setPreviewTarget(undefined)}
-            onRevealOrigin={props.onRevealOrigin}
-          />
-        )}
-      </Show>
     </section>
   )
 }

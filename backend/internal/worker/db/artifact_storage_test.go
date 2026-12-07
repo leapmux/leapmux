@@ -425,8 +425,8 @@ func TestListArtifactFamiliesQueryPlanUsesCoveringIndexWithoutTempSort(t *testin
 	stmt = strings.ReplaceAll(stmt, "sqlc.embed(r)", "r.id")
 	for _, arg := range []string{
 		"owner_user_id", "include_hidden", "source_path", "filter_kinds", "kinds_json",
-		"query_lower", "enforce_scope", "filter_agents", "filter_working_dirs",
-		"agent_ids_json", "working_dirs_json", "exclude_archived",
+		"query_lower", "enforce_scope", "filter_agents", "filter_working_dirs", "filter_artifact_ids",
+		"agent_ids_json", "working_dirs_json", "artifact_ids_json", "exclude_archived",
 		"has_cursor", "cursor_created_at", "cursor_artifact_id", "page_size",
 	} {
 		stmt = strings.ReplaceAll(stmt, "sqlc.arg("+arg+")", ":"+arg)
@@ -442,8 +442,10 @@ func TestListArtifactFamiliesQueryPlanUsesCoveringIndexWithoutTempSort(t *testin
 		sql.Named("enforce_scope", 0),
 		sql.Named("filter_agents", 0),
 		sql.Named("filter_working_dirs", 0),
+		sql.Named("filter_artifact_ids", 0),
 		sql.Named("agent_ids_json", "[]"),
 		sql.Named("working_dirs_json", "[]"),
+		sql.Named("artifact_ids_json", "[]"),
 		sql.Named("exclude_archived", 0),
 		sql.Named("has_cursor", 0),
 		sql.Named("cursor_created_at", "2026-01-01T00:00:00Z"),

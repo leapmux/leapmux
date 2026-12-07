@@ -4075,7 +4075,7 @@ describe('useTabOperations artifacts library tab', () => {
             expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
             const artifactTabs = view.forWorkspace('ws-test').filter(t => t.type === TabType.ARTIFACT)
             expect(artifactTabs).toHaveLength(2)
-            expect(artifactTabs.map(t => t.parentTabId || '')).toEqual(['', 'agent-1'])
+            expect(artifactTabs.map(t => t.parentTabId || '').toSorted()).toEqual(['', 'agent-1'])
             resolve()
           }
           catch (err) {
@@ -4167,6 +4167,41 @@ describe('useTabOperations artifacts library tab', () => {
               mode: 'source',
             })
 
+            // Child-origin artifact & file opens in an archived workspace still route to preview dialogs,
+            // and artifact opens without tileId focus existing tabs or open archived previews cleanly.
+            const childRev = create(ArtifactAddressSchema, {
+              ref: { artifactId: 'art-arch', revisionId: 'rev-arch-2' },
+              source: {
+                reference: { case: 'library', value: true },
+              },
+            })
+            onArchivedPreview.mockClear()
+            await ops.handleArtifactOpen(childRev, {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              parentTabId: 'agent-1',
+              title: 'Child v2',
+            })
+            expect(onArchivedPreview).toHaveBeenLastCalledWith({
+              kind: 'artifact',
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              address: childRev,
+              mode: undefined,
+              title: 'Child v2',
+            })
+            onArchivedPreview.mockClear()
+            await ops.handleFileOpen('/repo/child.ts', undefined, {
+              workerId: 'w-1',
+              workingDir: '/repo',
+              workspaceId: 'ws-test',
+              parentTabId: 'agent-1',
+            })
+            expect(onArchivedPreview).toHaveBeenLastCalledWith(expect.objectContaining({
+              kind: 'file',
+              filePath: '/repo/child.ts',
+            }))
+
             emitAddTab({
               type: TabType.ARTIFACT,
               id: 'open-art-1',
@@ -4176,9 +4211,13 @@ describe('useTabOperations artifacts library tab', () => {
             })
             metadata.patch('open-art-1', { artifactAddress: address })
             onArchivedPreview.mockClear()
-            await ops.handleArtifactOpen(address, { workerId: 'w-1', workspaceId: 'ws-test', tileId: 'tile-1' })
+            await ops.handleArtifactOpen(address, { workerId: 'w-1', workspaceId: 'ws-test' })
             expect(onArchivedPreview).not.toHaveBeenCalled()
             expect(selection.activeTabForWorkspace('ws-test')?.id).toBe('open-art-1')
+            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+
+            // Opening a new Artifacts Library tab in an archived workspace is refused without CRDT writes.
+            await expect(ops.handleOpenArtifactsLibrary('w-1', { workspaceId: 'ws-test', tileId: 'tile-1' })).resolves.toBe(false)
             expect(mockRegisterTabPayload).not.toHaveBeenCalled()
             resolve()
           }

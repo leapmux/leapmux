@@ -3,14 +3,18 @@ import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
+import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileTab } from '~/stores/tab.types'
-import { createSignal, Match, Switch, untrack } from 'solid-js'
+import { createMemo, createSignal, Match, Switch, untrack } from 'solid-js'
 import { ArtifactPreviewDialog } from '~/components/artifacts/ArtifactPreviewDialog'
 import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { Dialog } from '~/components/common/Dialog'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
+import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { optionalProp } from '~/lib/optionalProp'
 import { basename, parentDirectory } from '~/lib/paths'
+import { initialFileModes } from '~/stores/tabPresentation'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './ArchivedPreviewDialog.css'
 
@@ -45,25 +49,16 @@ export type ArchivedPreviewState
 export interface ArchivedPreviewDialogProps {
   preview: ArchivedPreviewState
   onClose: () => void
+  repoGitStore?: ReturnType<typeof createRepoGitStore> | undefined
   messageContext?: ((workerId: string, agentId: string) => MessageContextResolver | undefined) | undefined
-  onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void) | undefined
+  onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => boolean | Promise<boolean>) | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
-}
-
-function initialFileModes(openSource?: FileOpenSource): {
-  fileViewMode: NonNullable<FileTab['fileViewMode']>
-  fileDiffBase?: FileDiffBase | undefined
-} {
-  if (openSource === 'staged')
-    return { fileViewMode: 'unified-diff', fileDiffBase: 'head-vs-staged' }
-  if (openSource === 'changed' || openSource === 'unstaged')
-    return { fileViewMode: 'unified-diff', fileDiffBase: 'head-vs-working' }
-  return { fileViewMode: 'working' }
 }
 
 const ArchivedFilePreviewDialog: Component<{
   preview: Extract<ArchivedPreviewState, { kind: 'file' }>
   onClose: () => void
+  repoGitStore?: ReturnType<typeof createRepoGitStore> | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
 }> = (props) => {
   const initial = untrack(() => initialFileModes(props.preview.openSource))
@@ -74,6 +69,14 @@ const ArchivedFilePreviewDialog: Component<{
 
   const title = () => basename(props.preview.filePath) || props.preview.filePath
   const homeDir = () => workerInfoStore.getHomeDir(props.preview.workerId)
+  const gitEntry = createMemo(() => props.repoGitStore?.getFileStatus(props.preview.filePath))
+  const hasStagedAndUnstaged = createMemo(() => {
+    const entry = gitEntry()
+    if (!entry)
+      return false
+    return entry.stagedStatus !== GitFileStatusCode.UNSPECIFIED
+      && entry.unstagedStatus !== GitFileStatusCode.UNSPECIFIED
+  })
   const localLinkContext = createMarkdownLocalLinkContext({
     workerId: () => props.preview.workerId,
     baseDir: () => parentDirectory(props.preview.filePath) || props.preview.workingDir,
@@ -106,22 +109,14 @@ const ArchivedFilePreviewDialog: Component<{
               workspaceId={props.preview.workspaceId}
               workspaceArchived
               allowMention={false}
-              {...(() => {
-                const mode = displayMode()
-                return mode !== undefined
-                  ? { displayMode: mode }
-                  : {}
-              })()}
+              {...optionalProp('displayMode', displayMode())}
               onDisplayModeChange={setDisplayMode}
               fileViewMode={fileViewMode()}
               onFileViewModeChange={setFileViewMode}
-              {...(() => {
-                const base = fileDiffBase()
-                return base !== undefined
-                  ? { fileDiffBase: base }
-                  : {}
-              })()}
+              {...optionalProp('fileDiffBase', fileDiffBase())}
               onFileDiffBaseChange={setFileDiffBase}
+              {...optionalProp('gitFileStatus', gitEntry())}
+              hasStagedAndUnstaged={hasStagedAndUnstaged()}
               navigationTarget={navTarget()}
               onNavigationConsumed={(nonce) => {
                 if (navTarget()?.nonce === nonce)
@@ -157,6 +152,7 @@ export const ArchivedPreviewDialog: Component<ArchivedPreviewDialogProps> = (pro
             initialViewMode={item.mode}
             onClose={props.onClose}
             onRevealOrigin={props.onRevealOrigin}
+            onActivateLocalLink={props.onActivateLocalLink}
           />
         )}
       </Match>
@@ -198,6 +194,7 @@ export const ArchivedPreviewDialog: Component<ArchivedPreviewDialogProps> = (pro
           <ArchivedFilePreviewDialog
             preview={item}
             onClose={props.onClose}
+            repoGitStore={props.repoGitStore}
             onActivateLocalLink={props.onActivateLocalLink}
           />
         )}

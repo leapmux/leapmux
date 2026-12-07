@@ -114,7 +114,7 @@ export function ArtifactDocument(props: {
 }): JSX.Element {
   const revisionId = () => props.body.revision.ref?.revisionId ?? ''
   const view = () => artifactViewState(props.workerId, revisionId())
-  const raster = createMemo(() => props.visible && props.document?.kind === 'image'
+  const raster = createMemo(() => props.visible && props.body.revision.kind === ArtifactKind.IMAGE
     ? inspectArtifactRaster(props.body.bytes, props.body.revision.mediaType)
     : undefined)
   return (

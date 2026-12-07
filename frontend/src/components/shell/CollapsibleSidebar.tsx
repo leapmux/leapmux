@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-solid'
-import type { Component, JSX } from 'solid-js'
+import type { Accessor, Component, JSX } from 'solid-js'
 import { createDraggable, createDroppable, useDragDropContext } from '@thisbeyond/solid-dnd'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
 import { createMemo, createSignal, For, Show } from 'solid-js'
@@ -41,7 +41,7 @@ export interface SidebarSectionDef {
    * the returned JSX persists for the lifetime of the section.  Reactive props
    * inside the JSX still update fine-grainedly via SolidJS getters.
    */
-  content: () => JSX.Element
+  content: (ctx?: { visible: Accessor<boolean> }) => JSX.Element
   /** Whether section can be collapsed/expanded. Default: true. */
   collapsible?: boolean
   /** Whether the section is currently visible. Default: true. */
@@ -252,15 +252,15 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
         <For each={expandableSectionIds()}>
           {(id, index) => {
             const section = () => sectionById().get(id)!
+            const sectionOpen = () => isOpen(id)
+            const sectionVisible = () => !props.isCollapsed && sectionOpen()
             // Content is rendered once per section mount. Reactive props inside
             // the returned JSX update fine-grainedly via SolidJS prop getters.
-            const renderedContent = section().content()
+            const renderedContent = section().content({ visible: sectionVisible })
             // Rendered once per section mount, for the same reason as the
             // content above: a header action holds a popover trigger, and a
             // node rebuilt under an open popover takes the popover with it.
             const renderedHeaderActions = section().headerActions?.()
-
-            const sectionOpen = () => isOpen(id)
 
             const isStatic = () => section().collapsible === false
             const isDraggable = () => section().draggable === true

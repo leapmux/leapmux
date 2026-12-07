@@ -6,27 +6,32 @@ import type {
 } from './artifactCatalog'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSelector, createSignal, For, onCleanup, Show } from 'solid-js'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
-import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { formatCompactAge } from '~/lib/dateFormat'
+import { ArtifactKind, ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { createOwnedTimers } from '~/lib/ownedTimers'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import {
   artifactEntryKey,
   artifactKindLabel,
-  artifactSummaryAddress,
+  catalogEntryHideItem,
+  catalogEntryInfo,
+  catalogEntryOpenVerb,
+  copyCatalogEntryLink,
   createArtifactCatalogController,
   downloadCatalogArtifact,
+  fetchArtifactCatalogPage,
+  formatArtifactAge,
   hideCatalogArtifacts,
-  openArtifactBadgeLabel,
+  openCatalogEntry,
+  openCatalogEntryAsChild,
+  revealCatalogEntryOrigin,
 } from './artifactCatalog'
+import { ArtifactCatalogLoadMoreFooter, ArtifactCatalogStatus } from './ArtifactCatalogStates'
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
-import { copyArtifactRevisionLink } from './artifactLinks'
-import { ArtifactPreviewDialog } from './ArtifactPreviewDialog'
-import { artifactActionOutline } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
 
 export interface ArtifactsSectionHandle {
@@ -38,102 +43,154 @@ export interface ArtifactsSectionProps {
   workers: readonly ArtifactCatalogWorkerTarget[]
   workspaceId: string
   workspaceArchived?: boolean | undefined
+  visible?: boolean | undefined
   openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
-  onOpenArtifact?: ((workerId: string, address: ArtifactAddress) => void) | undefined
+  onOpenArtifact?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
   onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
-  onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void) | undefined
+  onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void | Promise<boolean>) | undefined
   onCountChange?: ((count: number) => void) | undefined
   ref?: ((handle: ArtifactsSectionHandle | undefined) => void) | undefined
 }
 
-function formatAge(iso: string): string {
-  if (!iso)
-    return ''
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime()))
-    return ''
-  return formatCompactAge(date)
-}
-
 export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   let listEl: HTMLDivElement | undefined
-  const [pendingLocate, setPendingLocate] = createSignal<{ workerId: string, artifactId: string }>()
-  const [locatedKey, setLocatedKey] = createSignal('')
-  const [previewTarget, setPreviewTarget] = createSignal<{
+  const [pendingLocate, setPendingLocate] = createSignal<{
     workerId: string
-    address: ArtifactAddress
-    title: string
+    artifactId: string
+    afterTick: number
+    targetedAttempted?: boolean
   }>()
+  const [pinnedEntry, setPinnedEntry] = createSignal<ArtifactCatalogEntry>()
+  const [locatedKey, setLocatedKey] = createSignal('')
+  const isLocated = createSelector(locatedKey)
+  const locateTimers = createOwnedTimers()
 
   const catalog = createArtifactCatalogController({
     workers: () => props.workers,
+    visible: () => props.visible !== false,
     loadErrorMessage: 'Could not load artifacts.',
+  })
+
+  // Clear any out-of-page pinned locate row when filters, scope, or workspace change.
+  createEffect(() => {
+    void props.workspaceId
+    void catalog.search()
+    void catalog.kindFilter()
+    void catalog.scope()
+    void catalog.workerFilter()
+    setPinnedEntry(undefined)
+  })
+
+  const displayedEntries = createMemo(() => {
+    const list = catalog.entries()
+    const pinned = pinnedEntry()
+    if (!pinned)
+      return list
+    const pinnedId = pinned.summary.latest?.revision?.ref?.artifactId ?? ''
+    if (!pinnedId || list.some(e => e.workerId === pinned.workerId && e.summary.latest?.revision?.ref?.artifactId === pinnedId))
+      return list
+    return [pinned, ...list]
+  })
+
+  let locateFetchController: AbortController | undefined
+  onCleanup(() => {
+    locateFetchController?.abort()
+    locateFetchController = undefined
   })
 
   const linkOrigin = () => browserLinkOrigin()
   const multiWorker = createMemo(() => props.workers.length > 1)
 
   createEffect(() => {
-    props.onCountChange?.(catalog.entries().length)
+    props.onCountChange?.(displayedEntries().length)
+  })
+  onCleanup(() => {
+    props.onCountChange?.(0)
   })
 
-  let locateTimer: ReturnType<typeof setTimeout> | undefined
-  const clearLocateTimer = () => {
-    if (locateTimer !== undefined) {
-      globalThis.clearTimeout(locateTimer)
-      locateTimer = undefined
-    }
-  }
-  onCleanup(clearLocateTimer)
-
   const highlightKey = (key: string) => {
-    clearLocateTimer()
+    locateTimers.clear()
     setLocatedKey(key)
-    locateTimer = globalThis.setTimeout(() => {
-      locateTimer = undefined
+    locateTimers.after(1600, () => {
       setLocatedKey('')
-    }, 1600)
+    })
   }
 
   const locateArtifact = (workerId: string, artifactId: string) => {
     if (!workerId || !artifactId)
       return
-    const key = artifactEntryKey(workerId, artifactId)
-    const present = catalog.entries().some(e =>
+    locateFetchController?.abort()
+    locateFetchController = undefined
+    const present = displayedEntries().some(e =>
       e.workerId === workerId && e.summary.latest?.revision?.ref?.artifactId === artifactId)
-    setPendingLocate({ workerId, artifactId })
-    if (!present) {
-      if (catalog.search().trim())
-        catalog.setSearch('')
-      if (catalog.kindFilter() !== ArtifactKind.UNSPECIFIED)
-        catalog.setKindFilter(ArtifactKind.UNSPECIFIED)
-      if (catalog.workerFilter() && catalog.workerFilter() !== workerId)
-        catalog.setWorkerFilter('')
-      if (catalog.scope() !== 'worker')
-        catalog.setScope('worker')
+    if (present) {
+      setPendingLocate({ workerId, artifactId, afterTick: -1 })
+      return
     }
-    else {
-      highlightKey(key)
-    }
+    const tickBefore = catalog.settledTick()
+    setPendingLocate({ workerId, artifactId, afterTick: tickBefore })
+    const changed = catalog.resetFilters({ scope: 'worker', keepWorkerId: workerId })
+    if (!changed)
+      catalog.triggerRefresh()
   }
 
   createEffect(() => {
     const target = pendingLocate()
     if (!target)
       return
-    const found = catalog.entries().some(e =>
+    const found = displayedEntries().some(e =>
       e.workerId === target.workerId && e.summary.latest?.revision?.ref?.artifactId === target.artifactId)
-    if (!found)
+    if (found) {
+      const key = artifactEntryKey(target.workerId, target.artifactId)
+      setPendingLocate(undefined)
+      highlightKey(key)
+      queueMicrotask(() => {
+        const row = listEl?.querySelector<HTMLElement>(
+          `[data-artifact-sidebar-row="${CSS.escape(target.artifactId)}"][data-artifact-worker="${CSS.escape(target.workerId)}"]`,
+        )
+        row?.scrollIntoView?.({ block: 'nearest' })
+      })
       return
-    const key = artifactEntryKey(target.workerId, target.artifactId)
-    setPendingLocate(undefined)
-    highlightKey(key)
-    queueMicrotask(() => {
-      const row = listEl?.querySelector<HTMLElement>(
-        `[data-artifact-sidebar-row="${CSS.escape(target.artifactId)}"][data-artifact-worker="${CSS.escape(target.workerId)}"]`,
+    }
+    if (target.afterTick >= 0 && catalog.settledTick() > target.afterTick && !catalog.loading()) {
+      if (target.targetedAttempted) {
+        setPendingLocate(undefined)
+        return
+      }
+      // Artifact was not in page 1 (e.g. older than the newest 50 or hidden);
+      // fetch that exact family in one RPC and pin it for highlight/scroll.
+      setPendingLocate({ ...target, targetedAttempted: true })
+      locateFetchController?.abort()
+      const controller = new AbortController()
+      locateFetchController = controller
+      const workerName = props.workers.find(w => w.workerId === target.workerId)?.workerName
+      void fetchArtifactCatalogPage(target.workerId, {
+        scope: ArtifactListScope.SCOPED,
+        artifactIds: [target.artifactId],
+        includeHidden: true,
+        limit: 1,
+      }, { signal: controller.signal }).then(
+        (page) => {
+          if (controller.signal.aborted)
+            return
+          const summary = page.items[0]
+          if (summary) {
+            setPinnedEntry({
+              workerId: target.workerId,
+              workerName,
+              summary,
+            })
+          }
+          else {
+            setPendingLocate(undefined)
+          }
+        },
+        () => {
+          if (!controller.signal.aborted)
+            setPendingLocate(undefined)
+        },
       )
-      row?.scrollIntoView?.({ block: 'nearest' })
-    })
+    }
   })
 
   createEffect(() => {
@@ -144,51 +201,12 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
     onCleanup(() => props.ref?.(undefined))
   })
 
-  function openEntry(entry: ArtifactCatalogEntry) {
-    const addr = artifactSummaryAddress(entry.summary)
-    const rev = entry.summary.latest?.revision
-    const artifactId = rev?.ref?.artifactId ?? ''
-    const revId = rev?.ref?.revisionId ?? ''
-    if (!addr || !artifactId)
-      return
-    const openInfo = props.openArtifacts?.get(artifactEntryKey(entry.workerId, artifactId))
-    if (revId && openInfo?.tabForRevision(revId)) {
-      props.onOpenArtifact?.(entry.workerId, addr)
-      return
-    }
-    if (props.workspaceArchived) {
-      setPreviewTarget({
-        workerId: entry.workerId,
-        address: addr,
-        title: rev?.title || 'Artifact',
-      })
-      return
-    }
-    props.onOpenArtifact?.(entry.workerId, addr)
-  }
-
-  async function copyLink(entry: ArtifactCatalogEntry) {
-    const ref = entry.summary.latest?.revision?.ref
-    if (!ref?.artifactId || !ref.revisionId)
-      return
-    await copyArtifactRevisionLink({
-      workspaceId: props.workspaceId,
-      workerId: entry.workerId,
-      artifactId: ref.artifactId,
-      revisionId: ref.revisionId,
-      sourceKind: 'library',
-      sourceId: '',
-    }, linkOrigin())
-  }
-
   async function hideOne(entry: ArtifactCatalogEntry) {
-    const id = entry.summary.latest?.revision?.ref?.artifactId
-    if (!id)
+    const item = catalogEntryHideItem(entry)
+    if (!item)
       return
     try {
-      await hideCatalogArtifacts(entry.workerId, [
-        { artifactId: id, title: entry.summary.latest?.revision?.title ?? 'Artifact' },
-      ])
+      await hideCatalogArtifacts(entry.workerId, [item])
     }
     catch (err: unknown) {
       showWarnToast('Could not hide artifact.', err)
@@ -233,82 +251,53 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
       </div>
 
       <div ref={listEl} class={styles.sectionList}>
-        <Show when={catalog.error()}>
-          {msg => (
-            <div class={styles.libraryEmptyState}>
-              <p role="alert">{msg()}</p>
-              <button type="button" class={artifactActionOutline} onClick={catalog.triggerRefresh}>
-                Retry
-              </button>
-            </div>
-          )}
-        </Show>
+        <ArtifactCatalogStatus
+          catalog={catalog}
+          hasEntries={displayedEntries().length > 0}
+          emptyMessage={catalog.hasActiveFilters()
+            ? 'No matching artifacts.'
+            : 'No artifacts yet.'}
+        />
 
-        <Show when={!catalog.error() && catalog.loading() && catalog.entries().length === 0}>
-          <p class={styles.libraryEmptyState} role="status">Loading artifacts…</p>
-        </Show>
-
-        <Show when={!catalog.error() && !catalog.loading() && catalog.entries().length === 0}>
-          <p class={styles.libraryEmptyState}>
-            {catalog.search().trim() || catalog.kindFilter() !== ArtifactKind.UNSPECIFIED
-              ? 'No matching artifacts.'
-              : 'No artifacts yet.'}
-          </p>
-        </Show>
-
-        <For each={catalog.entries()}>
+        <For each={displayedEntries()}>
           {(entry) => {
-            const rev = () => entry.summary.latest?.revision
-            const origin = () => entry.summary.latest?.origin
-            const artifactId = () => rev()?.ref?.artifactId ?? ''
-            const revId = () => rev()?.ref?.revisionId ?? ''
-            const entryKey = () => artifactEntryKey(entry.workerId, artifactId())
-            const openInfo = () => props.openArtifacts?.get(entryKey())
-            const isActive = () => Boolean(openInfo()?.activeTab)
-            const hasLatestOpen = () => Boolean(revId() && openInfo()?.tabForRevision(revId()))
-            const openBadge = () => openArtifactBadgeLabel(openInfo(), revId())
-            const age = () => formatAge(rev()?.createdAt ?? '')
+            const info = () => catalogEntryInfo(entry, props.openArtifacts)
+            const age = () => formatArtifactAge(info().rev?.createdAt ?? '')
             const meta = () => [
-              artifactKindLabel(rev()?.kind ?? ArtifactKind.UNSPECIFIED),
-              `v${rev()?.ordinal ?? 1n}`,
+              artifactKindLabel(info().rev?.kind ?? ArtifactKind.UNSPECIFIED),
+              `v${info().rev?.ordinal ?? 1n}`,
               ...(age()
                 ? [
                     age(),
                   ]
                 : []),
             ].join(' · ')
-            const primaryActionLabel = () => {
-              if (hasLatestOpen())
-                return 'Focus open tab'
-              if (props.workspaceArchived)
-                return 'Preview'
-              return 'Open'
-            }
+            const primaryActionLabel = () => catalogEntryOpenVerb(info(), props.workspaceArchived)
             return (
               <div
                 class={[
                   styles.sectionRow,
-                  isActive()
+                  info().isActive
                     ? styles.sectionRowActive
                     : '',
-                  locatedKey() === entryKey()
+                  isLocated(info().key)
                     ? styles.sectionRowLocated
                     : '',
                 ].filter(Boolean).join(' ')}
-                data-artifact-sidebar-row={artifactId()}
+                data-artifact-sidebar-row={info().artifactId}
                 data-artifact-worker={entry.workerId}
-                data-active={isActive()
+                data-active={info().isActive
                   ? 'true'
                   : undefined}
               >
                 <button
                   type="button"
                   class={styles.sectionRowMain}
-                  onClick={() => openEntry(entry)}
+                  onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                 >
                   <span class={styles.sectionRowTitleRow}>
-                    <span class={styles.sectionRowTitle}>{rev()?.title || 'Artifact'}</span>
-                    <Show when={openBadge()}>
+                    <span class={styles.sectionRowTitle}>{info().title}</span>
+                    <Show when={info().openBadge}>
                       {badge => <span class={styles.sectionRowOpenBadge}>{badge()}</span>}
                     </Show>
                     <Show when={multiWorker()}>
@@ -323,14 +312,14 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                       {...trigger}
                       icon={Ellipsis}
                       size="sm"
-                      title={`Actions for ${rev()?.title || 'Artifact'}`}
+                      title={`Actions for ${info().title}`}
                     />
                   )}
                 >
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => openEntry(entry)}
+                    onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                   >
                     {primaryActionLabel()}
                   </button>
@@ -338,30 +327,22 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => {
-                        const addr = artifactSummaryAddress(entry.summary)
-                        if (addr)
-                          props.onOpenArtifactAsChild?.(entry.workerId, addr, rev()?.title || 'Artifact')
-                      }}
+                      onClick={() => openCatalogEntryAsChild(entry, info().title, props.onOpenArtifactAsChild)}
                     >
                       Open as child tab…
                     </button>
                   </Show>
-                  <Show when={origin()?.agentId && props.onRevealOrigin}>
+                  <Show when={info().origin?.agentId && props.onRevealOrigin}>
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => {
-                        const o = origin()
-                        if (o?.agentId)
-                          props.onRevealOrigin?.(entry.workerId, o.agentId, o.messageSeq, o.messageId)
-                      }}
+                      onClick={() => revealCatalogEntryOrigin(entry, info().origin, props.onRevealOrigin)}
                     >
                       Back to message
                     </button>
                   </Show>
                   <Show when={linkOrigin()}>
-                    <button type="button" role="menuitem" onClick={() => void copyLink(entry)}>
+                    <button type="button" role="menuitem" onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}>
                       Copy revision link
                     </button>
                   </Show>
@@ -383,34 +364,8 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
           }}
         </For>
 
-        <Show when={catalog.hasMore()}>
-          <div class={styles.libraryFooter}>
-            <button
-              type="button"
-              class={artifactActionOutline}
-              disabled={catalog.loadingMore()}
-              onClick={() => void catalog.loadMore()}
-            >
-              {catalog.loadingMore()
-                ? 'Loading…'
-                : 'Load more'}
-            </button>
-          </div>
-        </Show>
+        <ArtifactCatalogLoadMoreFooter catalog={catalog} />
       </div>
-
-      <Show when={previewTarget()} keyed>
-        {target => (
-          <ArtifactPreviewDialog
-            workerId={target.workerId}
-            workspaceId={props.workspaceId}
-            address={target.address}
-            initialTitle={target.title}
-            onClose={() => setPreviewTarget(undefined)}
-            onRevealOrigin={props.onRevealOrigin}
-          />
-        )}
-      </Show>
     </div>
   )
 }

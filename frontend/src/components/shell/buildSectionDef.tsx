@@ -319,7 +319,7 @@ export function buildSectionDef(
 
   if (sectionType === SectionType.ARTIFACTS) {
     const resolvedWorkers = () => {
-      if (ctx.artifactWorkers && ctx.artifactWorkers.length > 0)
+      if (ctx.artifactWorkers !== undefined)
         return ctx.artifactWorkers
       return ctx.workerId
         ? [
@@ -327,7 +327,21 @@ export function buildSectionDef(
           ]
         : []
     }
-    const primaryWorkerId = () => ctx.workerId || resolvedWorkers()[0]?.workerId || ''
+    const primaryTarget = () => {
+      const list = resolvedWorkers()
+      if (list.length === 0)
+        return undefined
+      return list.find(w => w.workerId === ctx.workerId) ?? list[0]
+    }
+    const primaryWorkerId = () => primaryTarget()?.workerId ?? ''
+    const primaryWorkingDir = () => {
+      const target = primaryTarget()
+      if (!target)
+        return ''
+      if (target.workerId === ctx.workerId && ctx.workingDir)
+        return ctx.workingDir
+      return target.workingDirs?.[0] ?? ''
+    }
     const artifactCountBadge = () => {
       const count = ctx.artifactsCount?.() ?? 0
       return (
@@ -383,7 +397,7 @@ export function buildSectionDef(
               e.preventDefault()
               const wId = primaryWorkerId()
               if (wId)
-                ctx.onOpenArtifactsLibrary?.(wId, ctx.workingDir)
+                ctx.onOpenArtifactsLibrary?.(wId, primaryWorkingDir())
             }}
           />
           <IconButton
@@ -403,7 +417,7 @@ export function buildSectionDef(
           />
         </>
       ),
-      content: () => (
+      content: sectionCtx => (
         <Show
           when={resolvedWorkers().length > 0}
           fallback={<div class={emptySectionStyle}>No online Worker</div>}
@@ -412,6 +426,9 @@ export function buildSectionDef(
             workers={resolvedWorkers()}
             workspaceId={ctx.activeWorkspaceId ?? ''}
             workspaceArchived={ctx.workspaceArchived}
+            visible={sectionCtx
+              ? sectionCtx.visible()
+              : true}
             openArtifacts={ctx.openArtifacts}
             onOpenArtifact={ctx.onOpenArtifact}
             onOpenArtifactAsChild={ctx.onOpenArtifactAsChild}

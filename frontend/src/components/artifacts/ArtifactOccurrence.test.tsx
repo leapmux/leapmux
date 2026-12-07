@@ -5,7 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArtifactKind, DiscoveredArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { workspaceArtifactDiscovery } from './artifactDiscovery'
 import { ArtifactOccurrence } from './ArtifactOccurrence'
-import { artifactOccurrenceFooter, artifactOccurrenceFrame } from './artifacts.css'
+import {
+  artifactOccurrenceActions,
+  artifactOccurrenceBar,
+  artifactOccurrenceFooter,
+  artifactOccurrenceFrame,
+} from './artifacts.css'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -231,6 +236,54 @@ describe('ArtifactOccurrence', () => {
     const placeholderFooter = container.querySelector(`.${artifactOccurrenceFooter}`)
     expect(placeholderFooter).not.toBeNull()
     expect(placeholderFooter?.getAttribute('aria-hidden')).toBe('true')
+    expect(placeholderFooter?.querySelector(`.${artifactOccurrenceActions}`)).not.toBeNull()
+    expect(placeholderFooter?.textContent).toContain('Turn into artifact')
+    expect(placeholderFooter?.textContent).toContain('Add as version…')
+    expect(screen.queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('renders delimited CSV tables and non-framed occurrence bars non-interactively during premeasurement', () => {
+    const ctx = {
+      workerId: 'worker-1',
+      workspaceId: 'ws-measure-2',
+      messageId: 'msg-measure-2',
+      messageSeq: 6n,
+      lookup: () => undefined,
+      canSave: () => true,
+      save: vi.fn(),
+      open: vi.fn(),
+      failed: () => false,
+      retry: vi.fn(),
+      visible: () => true,
+    }
+    const { unmount } = render(() => (
+      <ArtifactOccurrence
+        measure
+        candidate={{
+          kind: 'csv',
+          startByte: 0,
+          endByte: 15,
+          source: 'ColA,ColB\n1,2\n',
+        }}
+        context={ctx}
+      >
+        <pre>ColA,ColB</pre>
+      </ArtifactOccurrence>
+    ))
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.queryByText('ColA,ColB')).toBeNull()
+    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    unmount()
+
+    const { container } = render(() => (
+      <ArtifactOccurrence measure locator="chart:v1:0" context={ctx}>
+        <div data-testid="chart-body" />
+      </ArtifactOccurrence>
+    ))
+    const bar = container.querySelector(`.${artifactOccurrenceBar}`)
+    expect(bar).not.toBeNull()
+    expect(bar?.getAttribute('aria-hidden')).toBe('true')
+    expect(bar?.querySelector(`.${artifactOccurrenceActions}`)).not.toBeNull()
     expect(screen.queryAllByRole('button')).toHaveLength(0)
   })
 })

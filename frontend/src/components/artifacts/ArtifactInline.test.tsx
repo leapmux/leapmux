@@ -478,25 +478,45 @@ describe('ArtifactInline', () => {
       visible: () => true,
     }
 
-    const first = render(() => <ArtifactInline publication={cachedPub} context={baseCtx} />)
+    let currentWidth = 600
+    const widthCtx = {
+      ...baseCtx,
+      contentWidthPx: () => currentWidth,
+    }
+    const first = render(() => <ArtifactInline publication={cachedPub} context={widthCtx} />)
     try {
       expect(await screen.findByText('Cached 99')).toBeVisible()
       vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 360))
       await triggerResizeObservers()
       first.unmount()
 
-      // Premeasure after unmount reserves the persisted height with zero RPCs.
-      const premeasure = render(() => <ArtifactInline publication={cachedPub} measure context={baseCtx} />)
-      const premeasureCard = screen.getByRole('region', { name: publication.title })
-      expect(premeasureCard.querySelector(':scope > div[aria-hidden="true"]')).toHaveStyle({ height: '360px' })
+      // While the body is still cached, premeasure renders it synchronously at the current width with zero RPCs.
+      const premeasureCached = render(() => <ArtifactInline publication={cachedPub} measure context={widthCtx} />)
+      expect(screen.getByText('Cached 99')).toBeVisible()
       expect(request).toHaveBeenCalledOnce()
-      premeasure.unmount()
+      premeasureCached.unmount()
 
       // Remounting synchronously paints from the immutable body cache with no second RPC.
-      const remount = render(() => <ArtifactInline publication={cachedPub} context={baseCtx} />)
+      const remount = render(() => <ArtifactInline publication={cachedPub} context={widthCtx} />)
       expect(screen.getByText('Cached 99')).toBeVisible()
       expect(request).toHaveBeenCalledOnce()
       remount.unmount()
+
+      // Once the body cache evicts the entry, premeasure reserves the persisted height ONLY for the matching width.
+      clearArtifactBodyCache()
+      const premeasureSameWidth = render(() => <ArtifactInline publication={cachedPub} measure context={widthCtx} />)
+      const sameWidthCard = screen.getByRole('region', { name: publication.title })
+      expect(sameWidthCard.querySelector(':scope > div[aria-hidden="true"]')).toHaveStyle({ height: '360px' })
+      expect(request).toHaveBeenCalledOnce()
+      premeasureSameWidth.unmount()
+
+      // At a different container width, the stale 600px height must NOT be replayed.
+      currentWidth = 340
+      const premeasureOtherWidth = render(() => <ArtifactInline publication={cachedPub} measure context={widthCtx} />)
+      const otherWidthCard = screen.getByRole('region', { name: publication.title })
+      expect(otherWidthCard.querySelector(':scope > div[aria-hidden="true"]')).toBeNull()
+      expect(request).toHaveBeenCalledOnce()
+      premeasureOtherWidth.unmount()
     }
     finally {
       globalThis.ResizeObserver = originalObserver

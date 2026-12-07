@@ -127,11 +127,12 @@ describe('createTabParentDraft', () => {
   })
 
   it('styles the parent picker trigger as a neutral field trigger rather than a primary button', () => {
-    const cssSource = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), 'TabParentPicker.css.ts'),
-      'utf8',
-    )
-    const triggerStyle = extractStyleCallBlock(cssSource, 'trigger')
+    const pickerDir = dirname(fileURLToPath(import.meta.url))
+    const cssSource = readFileSync(join(pickerDir, 'TabParentPicker.css.ts'), 'utf8')
+    expect(cssSource).toContain('export const trigger = fullWidthFieldTrigger')
+
+    const sharedSource = readFileSync(join(pickerDir, '../../styles/shared.css.ts'), 'utf8')
+    const triggerStyle = extractStyleCallBlock(sharedSource, 'fullWidthFieldTrigger')
     expect(triggerStyle).toContain('fieldTrigger')
   })
 })

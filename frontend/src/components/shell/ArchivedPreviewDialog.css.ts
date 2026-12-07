@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { previewDialogBody } from '~/components/artifacts/artifactsLibrary.css'
 
 export const previewNotice = style({
   padding: 'var(--space-1) var(--space-3)',
@@ -9,15 +10,7 @@ export const previewNotice = style({
   flexShrink: 0,
 })
 
-export const previewBody = style({
-  display: 'flex',
-  flexDirection: 'column',
-  flex: 1,
-  minHeight: '60vh',
-  height: '75vh',
-  minWidth: 0,
-  overflow: 'hidden',
-})
+export const previewBody = previewDialogBody
 
 export const previewPane = style({
   display: 'flex',

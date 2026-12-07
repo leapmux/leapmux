@@ -695,7 +695,7 @@ describe('ArtifactTabView', () => {
     expect(screen.getByRole('button', { name: 'Copy source' })).toBeVisible()
   })
 
-  it('reports the loaded origin agent ID to onOriginAgentId', async () => {
+  it('reports the loaded revision metadata to onRevisionMeta', async () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'report', revisionId: 'rev-1' },
       source: {
@@ -725,7 +725,7 @@ describe('ArtifactTabView', () => {
       representation: ArtifactRepresentation.SOURCE,
       chunk: bytes,
     }))
-    const onOriginAgent = vi.fn()
+    const onRevisionMeta = vi.fn()
     render(() => (
       <ArtifactTabView
         workerId="worker"
@@ -733,12 +733,16 @@ describe('ArtifactTabView', () => {
         address={address}
         visible
         onRevision={vi.fn()}
-        onOriginAgent={onOriginAgent}
+        onRevisionMeta={onRevisionMeta}
         backToMessage={vi.fn()}
       />
     ))
 
-    await waitFor(() => expect(onOriginAgent).toHaveBeenCalledWith('agent-origin-7'))
+    await waitFor(() => expect(onRevisionMeta).toHaveBeenCalledWith({
+      title: 'Report',
+      originAgentId: 'agent-origin-7',
+      ordinal: 1n,
+    }))
   })
 
   it('exports portable HTML from Source and Data views and shows a warning toast on failure', async () => {
@@ -874,5 +878,59 @@ describe('ArtifactTabView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Export as HTML' }))
     await waitFor(() => expect(saveSpy).toHaveBeenCalledOnce())
     expect(getSpy.mock.calls.some(([, req]) => req.representation === ArtifactRepresentation.PREVIEW)).toBe(true)
+  })
+
+  it('clears stale revision metadata when address switches to a revision that fails to load', async () => {
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'spec', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const rev2 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'spec', revisionId: 'rev-2' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const bytes = new TextEncoder().encode('# Rev 1')
+    vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: rev1.ref,
+            title: 'Spec v1',
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 1n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: rev1.source,
+          origin: { agentId: 'ag-1', messageId: 'm-1', messageSeq: 1n },
+        },
+        chunk: bytes,
+        totalSize: BigInt(bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      }))
+      .mockRejectedValueOnce(new Error('not found'))
+
+    const [addr, setAddr] = createSignal(rev1)
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={addr()}
+        visible
+        onRevision={vi.fn()}
+        backToMessage={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: 'Spec v1' })
+    expect(screen.getByRole('button', { name: 'Back to message' })).toBeVisible()
+
+    setAddr(rev2)
+    await screen.findByText('The saved revision is unavailable.')
+    expect(screen.queryByRole('heading', { name: 'Spec v1' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back to message' })).not.toBeInTheDocument()
   })
 })

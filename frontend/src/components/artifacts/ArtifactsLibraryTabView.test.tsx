@@ -5,9 +5,7 @@ import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import {
   ArtifactKind,
-  ArtifactRepresentation,
   ArtifactSummarySchema,
-  GetArtifactResponseSchema,
   HideArtifactResponseSchema,
   ListArtifactsResponseSchema,
   UnhideArtifactResponseSchema,
@@ -187,7 +185,7 @@ describe('ArtifactsLibraryTabView', () => {
 
     // Secondary row actions: Open, Open as child tab…, Back to message, Copy revision link, single-row Hide/Restore.
     fireEvent.click(screen.getByRole('button', { name: 'Alpha Plan' }))
-    expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything())
+    expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything(), 'Alpha Plan')
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Open as child tab…' })[0]!)
     expect(onOpenArtifactAsChild).toHaveBeenCalledOnce()
@@ -296,7 +294,7 @@ describe('ArtifactsLibraryTabView', () => {
     await screen.findByText(/No artifacts saved yet\./u)
   })
 
-  it('renders stacked mobile cards on narrow viewports and previews unopened rows when archived', async () => {
+  it('renders stacked mobile cards on narrow viewports, delegates archived clicks to onOpenArtifact, and shows offline message when no online worker exists', async () => {
     vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => true)
     const laptopItem = summary({ id: 'a-mob', title: 'Mobile Plan', kind: ArtifactKind.MARKDOWN })
     const serverItem = summary({ id: 'a-srv', title: 'Server Trace', kind: ArtifactKind.MARKDOWN })
@@ -308,15 +306,9 @@ describe('ArtifactsLibraryTabView', () => {
       ],
       nextCursor: '',
     }))
-    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
-      view: laptopItem.latest,
-      representation: ArtifactRepresentation.PREVIEW,
-      totalSize: 10n,
-      chunk: new TextEncoder().encode('# Mobile'),
-    }))
     const onOpenArtifact = vi.fn()
 
-    render(() => (
+    const { unmount } = render(() => (
       <ArtifactsLibraryTabView
         workers={[
           { workerId: 'w-1', workerName: 'Laptop' },
@@ -334,7 +326,18 @@ describe('ArtifactsLibraryTabView', () => {
     expect(screen.getByRole('button', { name: 'Filter by worker' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'Mobile Plan' }))
-    expect(onOpenArtifact).not.toHaveBeenCalled()
-    await screen.findByTestId('artifact-preview-dialog')
+    expect(onOpenArtifact).toHaveBeenCalledOnce()
+    expect(onOpenArtifact).toHaveBeenCalledWith('w-1', expect.anything(), 'Mobile Plan')
+    unmount()
+
+    render(() => (
+      <ArtifactsLibraryTabView
+        workers={[]}
+        workspaceId="ws-offline"
+        visible
+        onOpenArtifact={vi.fn()}
+      />
+    ))
+    await screen.findByText('No online Worker is connected to this workspace.')
   })
 })

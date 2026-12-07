@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,9 +98,9 @@ func TestArtifactLibraryDirectSourcePathAndSecurity(t *testing.T) {
 	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF, pdfView.GetRevision().GetKind())
 	assert.Equal(t, "application/pdf", pdfView.GetRevision().GetMediaType())
 
-	// Direct-owner caller holding SCOPE_AGENT_WRITE without SCOPE_FILE_READ is denied before disk touch.
+	// Direct-owner caller holding SCOPE_ARTIFACT_WRITE without SCOPE_FILE_READ is denied before disk touch.
 	noFileRead := direct
-	noFileRead.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_WRITE, leapmuxv1.Scope_SCOPE_AGENT_READ)
+	noFileRead.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE, leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
 	deniedScope := callArtifactRPC(t, dispatcher, noFileRead, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 		&leapmuxv1.PublishArtifactRequest{RequestId: "no-file-read", SourcePath: filepath.Join(dir, "does-not-exist.md")}, nil)
 	require.Len(t, deniedScope.errors, 1)
@@ -549,7 +550,7 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 
 	// Read-only caller and cross-user denied on HideArtifact/UnhideArtifact; same-owner missing ID -> NotFound.
 	readOnly := direct
-	readOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_READ)
+	readOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
 	for _, proc := range []string{
 		leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
 		leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
@@ -1054,4 +1055,56 @@ func TestArtifactRPCsRequireDedicatedArtifactScopes(t *testing.T) {
 		&leapmuxv1.HideArtifactRequest{ArtifactId: artifactID}, &leapmuxv1.HideArtifactResponse{})
 	callArtifactRPC(t, dispatcher, artifactWrite, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
 		&leapmuxv1.UnhideArtifactRequest{ArtifactId: artifactID}, &leapmuxv1.UnhideArtifactResponse{})
+
+	// artifact:write + workspace:write without file:read can open, read, and close
+	// an artifact viewer tab on the Worker, while still denied FILE payloads.
+	artifactViewerCaller := artifactTestCaller(t, svc)
+	artifactViewerCaller.Scopes = authscope.MustNew(
+		leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE,
+		leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE,
+	).Close()
+	viewerTabID := "artifact-viewer-close-without-file-read"
+	var createdViewer leapmuxv1.RegisterTabPayloadResponse
+	callArtifactRPC(t, dispatcher, artifactViewerCaller, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+		&leapmuxv1.RegisterTabPayloadRequest{
+			Creation: &leapmuxv1.TabCreation{
+				TabId: viewerTabID,
+				Placement: &leapmuxv1.TabPlacement{
+					WorkspaceId: "workspace",
+					Destination: &leapmuxv1.TabPlacement_TileId{TileId: "tile"},
+					Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+				},
+			},
+			Payload: &leapmuxv1.TabPayload{
+				Kind: &leapmuxv1.TabPayload_Artifact{
+					Artifact: testArtifactAddress(&published),
+				},
+			},
+		}, &createdViewer)
+	require.Equal(t, viewerTabID, createdViewer.GetPublication().GetTab().GetTabId())
+
+	var gotViewer leapmuxv1.GetTabPayloadResponse
+	callArtifactRPC(t, dispatcher, artifactViewerCaller, leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure,
+		&leapmuxv1.GetTabPayloadRequest{TabId: viewerTabID}, &gotViewer)
+	require.Equal(t, artifactID, gotViewer.GetPayload().GetArtifact().GetRef().GetArtifactId())
+
+	callArtifactRPC(t, dispatcher, artifactWrite, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+		&leapmuxv1.CloseTabRequest{
+			Tab: &leapmuxv1.TabIdent{TabId: viewerTabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT},
+		}, &leapmuxv1.CloseTabResponse{})
+	_, err := svc.TabPayloads.TabTypeOf(t.Context(), svc.RegisteredBy().String(), viewerTabID)
+	require.ErrorIs(t, err, ErrTabPayloadNotFound)
+
+	// Exceeding MaxArtifactBatch artifact_ids in ListArtifacts is rejected cleanly.
+	tooMany := make([]string, contracts.MaxArtifactBatch+1)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("art-%d", i)
+	}
+	tooManyResp := callArtifactRPC(t, dispatcher, artifactReadOnly, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
+		&leapmuxv1.ListArtifactsRequest{
+			Scope:       leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_SCOPED,
+			ArtifactIds: tooMany,
+		}, nil)
+	require.Len(t, tooManyResp.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, tooManyResp.errors[0].code)
 }

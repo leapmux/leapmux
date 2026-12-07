@@ -20,7 +20,7 @@ import { saveBytesFile } from '~/lib/fileDownload'
 import { formatBytes } from '~/lib/formatBytes'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { ArtifactActions } from './ArtifactActions'
-import { readArtifactBody } from './artifactData'
+import { peekCachedArtifactBody, readArtifactBody } from './artifactData'
 import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
 import { artifactDownloadName } from './artifactExport'
 import {
@@ -84,6 +84,9 @@ export function ArtifactInline(props: {
           },
         }),
   }))
+  const representation = () => props.publication.artifactKind === ArtifactKind.CSV || props.publication.artifactKind === ArtifactKind.TSV
+    ? ArtifactRepresentation.DELIMITED_TABLE
+    : ArtifactRepresentation.SOURCE
   const visible = () => !props.measure && props.context?.visible() === true
   const shouldLoadBody = () => !props.measure && (props.context?.mounted
     ? props.context.mounted()
@@ -93,12 +96,27 @@ export function ArtifactInline(props: {
       ? address()
       : undefined,
     () => props.context?.workerId ?? '',
-    () => props.publication.artifactKind === ArtifactKind.CSV || props.publication.artifactKind === ArtifactKind.TSV
-      ? ArtifactRepresentation.DELIMITED_TABLE
-      : ArtifactRepresentation.SOURCE,
+    representation,
     undefined,
     { cache: true },
   )
+  // During premeasure, reuse an already-cached body synchronously (zero RPCs)
+  // so pane resizes measure the actual ArtifactDocument at the new width.
+  const cachedMeasureBody = createMemo(() => {
+    if (!props.measure || !props.publication.inline)
+      return undefined
+    const workerId = props.context?.workerId ?? ''
+    return workerId
+      ? peekCachedArtifactBody(workerId, address(), representation())
+      : undefined
+  })
+  const effectiveBody = () => body() ?? cachedMeasureBody()
+  const document = createMemo(() => {
+    const loaded = effectiveBody()
+    return loaded !== undefined
+      ? readArtifactDocument(loaded)
+      : undefined
+  })
   const bodyReadiness = useRequestReadiness(() => ({ readiness: props.readiness }))
   createEffect(() => {
     if (!loading())
@@ -106,42 +124,64 @@ export function ArtifactInline(props: {
     const end = bodyReadiness.begin()
     onCleanup(end)
   })
-  const [previewHeight, setPreviewHeight] = createSignal<{ workerId: string, revisionId: string, height: number }>()
+  const containerWidthKey = () => {
+    const raw = props.context?.contentWidthPx?.()
+    return raw !== undefined && raw > 0 && Number.isFinite(raw)
+      ? Math.round(raw)
+      : 0
+  }
+  const [previewHeight, setPreviewHeight] = createSignal<{ workerId: string, revisionId: string, widthKey: number, height: number }>()
   const reservedHeight = () => {
     const workerId = props.context?.workerId ?? ''
     const revisionId = props.publication.revisionId
     if (!props.publication.inline || error() || !workerId || !revisionId)
       return undefined
+    const widthKey = containerWidthKey()
     const measured = previewHeight()
-    if (measured && measured.workerId === workerId && measured.revisionId === revisionId)
+    if (measured && measured.workerId === workerId && measured.revisionId === revisionId && measured.widthKey === widthKey)
       return measured.height
-    return peekInlinePreviewHeight(workerId, revisionId)
+    return peekInlinePreviewHeight(workerId, revisionId, widthKey)
   }
   const hasDeterministicInlineStage = () => props.publication.inline
     && !error()
     && (props.publication.artifactKind === ArtifactKind.IMAGE || props.publication.artifactKind === ArtifactKind.SVG)
 
   function measurePreview(element: HTMLDivElement, loaded: ArtifactBody) {
+    if (props.measure)
+      return
     const workerId = props.context?.workerId
     const revisionId = loaded.revision.ref?.revisionId
     if (!workerId || !revisionId)
       return
+    let lastKey = ''
     const recordHeight = (height: number | undefined) => {
       if (height && height > 0 && Number.isFinite(height)) {
-        setPreviewHeight({ workerId, revisionId, height })
-        rememberInlinePreviewHeight(workerId, revisionId, height)
+        const widthKey = containerWidthKey()
+        const key = `${widthKey}:${height}`
+        if (key === lastKey)
+          return
+        lastKey = key
+        setPreviewHeight({
+          workerId,
+          revisionId,
+          widthKey,
+          height,
+        })
+        rememberInlinePreviewHeight(workerId, revisionId, height, widthKey)
       }
     }
     const observer = createRafResizeObserver(([entry]) => {
       // Measure border-box height (including artifactCardBody's padding) so the
       // bare reserved placeholder matches the rendered body with zero delta.
       const borderHeight = entry?.borderBoxSize?.[0]?.blockSize
+      if (borderHeight && borderHeight > 0) {
+        recordHeight(borderHeight)
+        return
+      }
       const rectHeight = element.getBoundingClientRect().height
-      recordHeight(borderHeight && borderHeight > 0
-        ? borderHeight
-        : rectHeight > 0
-          ? rectHeight
-          : entry?.contentRect.height)
+      recordHeight(rectHeight > 0
+        ? rectHeight
+        : entry?.contentRect.height)
     })
     observer?.observe(element)
     onCleanup(() => observer?.disconnect())
@@ -189,7 +229,7 @@ export function ArtifactInline(props: {
       return meta
     return props.publication.summary || undefined
   }
-  const hasBody = () => body() !== undefined || reservedHeight() !== undefined || hasDeterministicInlineStage()
+  const hasBody = () => effectiveBody() !== undefined || reservedHeight() !== undefined || hasDeterministicInlineStage()
 
   return (
     <section
@@ -266,7 +306,7 @@ export function ArtifactInline(props: {
         </div>
       </Show>
       <Show
-        when={body()}
+        when={effectiveBody()}
         keyed
         fallback={(
           <Show
@@ -288,7 +328,7 @@ export function ArtifactInline(props: {
             <ArtifactDocument
               workerId={props.context?.workerId ?? ''}
               body={loaded}
-              document={readArtifactDocument(loaded)}
+              document={document()}
               visible={visible()}
               readiness={props.readiness}
               inline

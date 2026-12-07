@@ -1,6 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
-import type { FileOpenObserver } from './ChildTabDialogs'
+import type { PayloadOpenObserver } from './ChildTabDialogs'
 import type { TabContext } from './tabContext'
 import type { PayloadTabCreation, TabCreationCoordinator } from './useTabCreation'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -18,7 +18,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
 import { artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
-import { encodeFileViewMode } from '~/stores/tabPresentation'
+import { encodeFileViewMode, initialFileModes } from '~/stores/tabPresentation'
 import { readFileCheckoutRoot } from './fileTabCheckout'
 import { focusTile } from './tileLifecycle'
 import { isDefinitiveTabCreationError } from './useTabCreation'
@@ -34,6 +34,7 @@ interface UsePayloadTabOpenDeps {
   getActiveWorkspaceId: () => string | undefined
   isWorkspaceArchived?: ((workspaceId: string) => boolean) | undefined
   onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
+  onFocusExistingTab?: (() => void) | undefined
 }
 
 export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
@@ -48,6 +49,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     getActiveWorkspaceId,
     isWorkspaceArchived,
     onArchivedPreview,
+    onFocusExistingTab,
   } = deps
 
   interface PendingPayloadAttempt {
@@ -58,7 +60,23 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
   let fileNavNonce = 0
   const payloadOpenPatches = new Map<string, Partial<TabMetadata>>()
-  const pendingPayloadOpens = new Map<string, { attempt: PendingPayloadAttempt, completion: Promise<boolean> }>()
+  const pendingPayloadOpens = new Map<string, {
+    attempt: PendingPayloadAttempt
+    observers: PayloadOpenObserver[]
+    completion: Promise<boolean>
+  }>()
+
+  const tryOpenArchivedPreview = (
+    workspaceId: string,
+    preview: ArchivedPreviewState,
+    observer?: PayloadOpenObserver,
+  ): boolean => {
+    if (!workspaceId || !isWorkspaceArchived?.(workspaceId) || !onArchivedPreview)
+      return false
+    onArchivedPreview(preview)
+    observer?.onObserved?.()
+    return true
+  }
 
   const fileTargetMetadataPatch = (
     target: FileNavigationTarget,
@@ -92,7 +110,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     initialViewMode?: FileTab['fileViewMode'] | undefined
     fileOpenSource?: FileOpenSource
     explicitFile?: PayloadTabCreation['explicitFile']
-    observer?: FileOpenObserver | undefined
+    observer?: PayloadOpenObserver | undefined
     presentation?: MessageInitShape<typeof TabPresentationSchema>
     origin?: { workspaceId: string, tileId: string }
   }) => {
@@ -125,13 +143,17 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
     const key = JSON.stringify([
       workspaceId,
-      open.workerId,
+      open.payload.kind?.case === 'artifactLibrary'
+        ? ''
+        : open.workerId,
       open.parentTabId,
       open.payload.kind?.case,
       open.key,
     ])
     const pending = pendingPayloadOpens.get(key)
     if (pending) {
+      if (open.observer)
+        pending.observers.push(open.observer)
       if (open.metadataPatch && Object.keys(open.metadataPatch).length > 0) {
         const merged: Partial<TabMetadata> = {
           ...payloadOpenPatches.get(key),
@@ -152,8 +174,12 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       payloadOpenPatches.delete(key)
 
     const attempt: PendingPayloadAttempt = { initialViewMode: open.initialViewMode }
+    const observers: PayloadOpenObserver[] = open.observer
+      ? [open.observer]
+      : []
     const entry = {
       attempt,
+      observers,
       completion: creation.registerPayload({
         workspaceId,
         workerId: open.workerId,
@@ -168,14 +194,29 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         ...(open.presentation === undefined
           ? {}
           : { presentation: open.presentation }),
-        ...open.observer,
+        ...(open.observer?.viewIdentity
+          ? { viewIdentity: open.observer.viewIdentity }
+          : {}),
         parentTabId: open.parentTabId,
+        onObserved: () => {
+          for (const observer of observers)
+            observer.onObserved?.()
+        },
+        onParentInvalid: (parentTabId) => {
+          for (const observer of observers)
+            observer.onParentInvalid?.(parentTabId)
+        },
         onError: (error) => {
           if (isDefinitiveTabCreationError(error))
             payloadOpenPatches.delete(key)
-          if (open.observer?.onError)
-            open.observer.onError(error)
-          else
+          let handled = false
+          for (const observer of observers) {
+            if (observer.onError) {
+              handled = true
+              observer.onError(error)
+            }
+          }
+          if (!handled)
             showWarnToast(open.label, error)
         },
         onCommitted: (publication, isCurrent) => {
@@ -219,12 +260,12 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
   const handleArtifactOpen = (
     address: ArtifactAddress,
-    at: { workerId: string, tileId: string, workspaceId: string, parentTabId?: string | undefined },
+    at: { workerId: string, tileId?: string | undefined, workspaceId: string, parentTabId?: string | undefined, title?: string | undefined },
     mode?: ArtifactViewMode,
-    observer?: FileOpenObserver,
+    observer?: PayloadOpenObserver,
   ): Promise<boolean> => {
     const revisionId = address.ref?.revisionId
-    if (!revisionId || !at.workerId || !at.tileId || !at.workspaceId)
+    if (!revisionId || !at.workerId || !at.workspaceId)
       return Promise.resolve(false)
     const matching = findArtifactViewer(address, at.workerId, at.workspaceId, at.parentTabId)
     if (matching !== undefined) {
@@ -233,20 +274,22 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       selection.setActive(matching)
       if (matching.tileId)
         focusTile(layoutStore, floatingWindowStore, matching.tileId, matching.workspaceId)
+      onFocusExistingTab?.()
       observer?.onObserved?.()
       return Promise.resolve(true)
     }
-    if (at.parentTabId === undefined && isWorkspaceArchived?.(at.workspaceId) && onArchivedPreview) {
-      onArchivedPreview({
-        kind: 'artifact',
-        workerId: at.workerId,
-        workspaceId: at.workspaceId,
-        address,
-        mode,
-      })
-      observer?.onObserved?.()
+    if (tryOpenArchivedPreview(at.workspaceId, {
+      kind: 'artifact',
+      workerId: at.workerId,
+      workspaceId: at.workspaceId,
+      address,
+      mode,
+      title: at.title,
+    }, observer)) {
       return Promise.resolve(true)
     }
+    if (!at.tileId)
+      return Promise.resolve(false)
     return persistPayloadTab({
       key: revisionId,
       workerId: at.workerId,
@@ -280,8 +323,11 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       selection.setActive(existing)
       if (existing.tileId)
         focusTile(layoutStore, floatingWindowStore, existing.tileId, existing.workspaceId)
+      onFocusExistingTab?.()
       return Promise.resolve(true)
     }
+    if (targetWorkspaceId && isWorkspaceArchived?.(targetWorkspaceId))
+      return Promise.resolve(false)
     const targetTileId = at?.tileId ?? layoutStore.focusedTileId() ?? ''
     return persistPayloadTab({
       key: 'artifacts-library',
@@ -304,7 +350,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       : cleaned
   }
 
-  function selectOpenFile(tab: FileTab, nextTarget?: FileNavigationTarget, observer?: FileOpenObserver) {
+  function selectOpenFile(tab: FileTab, nextTarget?: FileNavigationTarget, observer?: PayloadOpenObserver) {
     batch(() => {
       selection.setActive(tab)
       // Focus its tile as well as selecting the tab so file navigation follows
@@ -314,6 +360,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       if (nextTarget !== undefined)
         metadata.patch(tab.id, fileTargetMetadataPatch(nextTarget, tab.fileViewMode))
     })
+    onFocusExistingTab?.()
     observer?.onObserved?.()
     return true
   }
@@ -328,7 +375,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
      */
     at?: { workerId: string, workingDir: string, parentTabId?: string | undefined, workspaceId?: string | undefined },
     target?: FileNavigationRequest,
-    observer?: FileOpenObserver,
+    observer?: PayloadOpenObserver,
   ) => {
     const ctx = at ?? getCurrentTabContext()
     if (!ctx.workerId)
@@ -339,16 +386,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       : undefined
 
     // Determine initial view mode based on open source.
-    let fileViewMode: FileTab['fileViewMode'] = 'working'
-    let fileDiffBase: FileTab['fileDiffBase']
-    if (openSource === 'staged') {
-      fileViewMode = 'unified-diff'
-      fileDiffBase = 'head-vs-staged'
-    }
-    else if (openSource === 'changed' || openSource === 'unstaged') {
-      fileViewMode = 'unified-diff'
-      fileDiffBase = 'head-vs-working'
-    }
+    const { fileViewMode, fileDiffBase } = initialFileModes(openSource)
 
     const workspaceId = at?.workspaceId ?? getActiveWorkspaceId() ?? ''
     const parentTabId = at?.parentTabId
@@ -377,26 +415,25 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       observer,
     }
 
-    if (parentTabId === undefined) {
+    if (parentTabId === undefined || (workspaceId && isWorkspaceArchived?.(workspaceId))) {
       const existingTab = view.forWorkspace(workspaceId).find(
         (tab): tab is FileTab => tab.type === TabType.FILE && tab.filePath === path && tab.workerId === ctx.workerId,
       )
       if (existingTab)
         return Promise.resolve(selectOpenFile(existingTab, nextTarget, observer))
-      if (workspaceId && isWorkspaceArchived?.(workspaceId) && onArchivedPreview) {
-        onArchivedPreview({
-          kind: 'file',
-          workerId: ctx.workerId,
-          workspaceId,
-          filePath: path,
-          workingDir: ctx.workingDir,
-          openSource,
-          navigationTarget: nextTarget,
-        })
-        observer?.onObserved?.()
+      if (tryOpenArchivedPreview(workspaceId, {
+        kind: 'file',
+        workerId: ctx.workerId,
+        workspaceId,
+        filePath: path,
+        workingDir: ctx.workingDir,
+        openSource,
+        navigationTarget: nextTarget,
+      }, observer)) {
         return Promise.resolve(true)
       }
-      return persistPayloadTab(open)
+      if (parentTabId === undefined)
+        return persistPayloadTab(open)
     }
 
     const initialView = observer?.viewIdentity?.()
@@ -515,18 +552,18 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       selection.setActive(existingTab)
       if (existingTab.tileId)
         focusTile(layoutStore, floatingWindowStore, existingTab.tileId, existingTab.workspaceId)
+      onFocusExistingTab?.()
       return
     }
-    if (workspaceId && isWorkspaceArchived?.(workspaceId) && onArchivedPreview) {
-      onArchivedPreview({
-        kind: 'image',
-        workerId: ctx.workerId,
-        workspaceId,
-        agentId: image.agentId,
-        seq: image.seq,
-        imageIndex: image.imageIndex,
-        title: image.title,
-      })
+    if (tryOpenArchivedPreview(workspaceId, {
+      kind: 'image',
+      workerId: ctx.workerId,
+      workspaceId,
+      agentId: image.agentId,
+      seq: image.seq,
+      imageIndex: image.imageIndex,
+      title: image.title,
+    })) {
       return
     }
 

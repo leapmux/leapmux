@@ -906,13 +906,29 @@ func TestRunTabClose_ArtifactsLibrarySkipsGitInspectAndRefusesDiscard(t *testing
 	}
 	assert.Zero(t, harness.channelOpens())
 
+	// Single-tab normal close of an ARTIFACTS tab skips Git inspection and returns
+	// the single-tab JSON object with id, type, and tombstoned fields.
+	singleLib := fullTestID("artifacts-lib-single")
+	hub.tabs = append(hub.tabs, &leapmuxv1.WorkspaceTab{
+		Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, TabId: singleLib},
+		TileId:      "root-1",
+		WorkerId:    hub.workers[0].GetId(),
+		WorkspaceId: "ws-1",
+	})
+	state.tabOnWorker(singleLib, "root-1", hub.workers[0].GetId(), leapmuxv1.TabType_TAB_TYPE_ARTIFACTS)
+	singleData := runControl(t, "tab", "close", "artifacts-lib-single", "--hub", harness.url).Data(t)
+	assert.Equal(t, singleLib, singleData["id"])
+	assert.Equal(t, "artifacts", singleData["type"])
+	assert.Equal(t, true, singleData["tombstoned"])
+	assert.Equal(t, []string{singleLib}, worker.closed())
+
 	// Batch close of 2 ARTIFACTS tabs skips InspectTabsClose and InspectLastTabClose
 	// while still closing both payload rows on the Worker.
 	data := runControl(t, "tab", "close", "artifacts-lib-a", "artifacts-lib-b", "--hub", harness.url).Data(t)
 	closed, ok := data["closed"].([]any)
 	require.True(t, ok, "%v", data)
 	require.Len(t, closed, 2)
-	assert.Equal(t, []string{libA, libB}, worker.closed())
+	assert.Equal(t, []string{singleLib, libA, libB}, worker.closed())
 	worker.mu.Lock()
 	inspectLastCalls := worker.inspectLastCalls
 	inspectBatchCalls := len(worker.inspectBatchReqs)

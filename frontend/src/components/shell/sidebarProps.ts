@@ -103,10 +103,10 @@ export interface SidebarSharedOptionalProps {
   openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
   activeArtifactTarget?: { workerId: string, artifactId: string } | undefined
   workspaceArchived?: boolean | undefined
-  onOpenArtifact?: ((workerId: string, address: ArtifactAddress) => void) | undefined
+  onOpenArtifact?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
   onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
   onOpenArtifactsLibrary?: ((workerId: string, workingDir: string) => void) | undefined
-  onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void) | undefined
+  onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => void | Promise<boolean>) | undefined
 }
 
 /**

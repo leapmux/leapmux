@@ -138,6 +138,9 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
       await confirm.getByRole('button', { name: 'Close 2 tabs' }).click()
       await expectToastRecorded(page, 'The test refused this viewer close.')
       await expect(confirm).toHaveCount(0)
+      // Multi-tab close flushes through opsSubmitter.enqueueAndWait, which retries
+      // RPC exceptions up to MAX_TRANSPORT_RETRIES before surfacing the toast, so
+      // an exact count of 1 is impossible here (unlike single-tab submitConfirmed below).
       expect(refused).toBeGreaterThanOrEqual(1)
       await expect(frame).toBeVisible()
       await expect(tabById(page, agentId)).toBeVisible()
@@ -185,6 +188,8 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
         refusingCleanup = true
         await closeArtifactTab.click()
         await expect(artifactTab).toHaveCount(0)
+        // Empty floating-window cleanup also flushes through opsSubmitter and
+        // retries RPC errors in the background, so poll for at least one refusal.
         await expect.poll(() => refused).toBeGreaterThan(refusedBeforeCleanup)
         await expect.poll(readWorkspaceTabIds).toEqual([])
         const result = await runCLI(cli, ['window', 'list', workspaceId]) as { windows: { id: string }[] }

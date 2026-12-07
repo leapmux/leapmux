@@ -824,7 +824,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 			assert.Equal(t, guardOwnerOnly, gates[method], "%s must authorize the Worker owner independently of the workspace", method)
 			continue
 		}
-		if scope != leapmuxv1.Scope_SCOPE_AGENT_WRITE && scope != leapmuxv1.Scope_SCOPE_TERMINAL_WRITE {
+		if scope != leapmuxv1.Scope_SCOPE_AGENT_WRITE && scope != leapmuxv1.Scope_SCOPE_TERMINAL_WRITE && scope != leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE {
 			continue
 		}
 		if _, ok := listed[method]; ok {

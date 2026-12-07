@@ -376,7 +376,7 @@ func TestArtifactViewerCancellationRecoversAfterWorkerRestart(t *testing.T) {
 	}
 	const getPayload = leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
 	getRequest := &leapmuxv1.GetTabPayloadRequest{TabId: id}
-	fileReader := channel.NewCaller(owner.UserID, mustScopes("file:read"))
+	fileReader := channel.NewCaller(owner.UserID, mustScopes("file:read").Close())
 	fileReader.ChannelLifetime = owner.ChannelLifetime
 	for _, caller := range []channel.Caller{fileReader, delegated, channel.LocalIPCCaller(owner.UserID)} {
 		hidden := dispatch(dispatcher, caller, getPayload, getRequest)

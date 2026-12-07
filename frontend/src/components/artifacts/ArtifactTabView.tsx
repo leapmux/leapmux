@@ -48,6 +48,12 @@ import { ArtifactVersionMenu } from './ArtifactVersionMenu'
 import { artifactViewState } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
 
+export interface ArtifactRevisionMeta {
+  title: string
+  originAgentId: string
+  ordinal: bigint
+}
+
 export function ArtifactTabView(props: {
   workerId: string
   workspaceId: string
@@ -57,12 +63,10 @@ export function ArtifactTabView(props: {
   viewMode?: ArtifactViewMode | undefined
   onViewModeChange?: (mode: ArtifactViewMode) => void
   onRevision: (address: ArtifactAddress) => void
-  onTitle?: (title: string) => void
-  onOriginAgent?: (agentId: string) => void
-  onRevisionOrdinal?: (ordinal: bigint) => void
+  onRevisionMeta?: (meta: ArtifactRevisionMeta) => void
   selectionDestination?: (agentId: string) => SelectionDestination | undefined
   closeOriginalViewer?: (() => Promise<boolean>) | undefined
-  backToMessage: (workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal: AbortSignal) => Promise<boolean>
+  backToMessage?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal: AbortSignal) => Promise<boolean>) | undefined
 }) {
   const [localView, setLocalView] = createSignal<ArtifactViewMode>('preview')
   const requestedView = () => props.viewMode ?? localView()
@@ -70,15 +74,28 @@ export function ArtifactTabView(props: {
     setLocalView(mode)
     props.onViewModeChange?.(mode)
   }
-  const [known, setKnown] = createSignal<Pick<ArtifactBody, 'revision' | 'origin'>>()
+  const [known, setKnown] = createSignal<{
+    workerId: string
+    revisionId: string
+    revision: ArtifactBody['revision']
+    origin: ArtifactBody['origin']
+  }>()
   const [notice, setNotice] = createSignal('')
   const [saving, setSaving] = createSignal(false)
   const [closingOriginal, setClosingOriginal] = createSignal(false)
   const [choosingRevision, setChoosingRevision] = createSignal(false)
   const [promoted, setPromoted] = createSignal<ArtifactAddress>()
   const compact = useIsMobileLayout()
-  const revision = () => known()?.revision
-  const origin = () => known()?.origin
+  const currentKnown = () => {
+    const entry = known()
+    if (!entry)
+      return undefined
+    return entry.workerId === props.workerId && entry.revisionId === (props.address.ref?.revisionId ?? '')
+      ? entry
+      : undefined
+  }
+  const revision = () => currentKnown()?.revision
+  const origin = () => currentKnown()?.origin
   const linkOrigin = () => browserLinkOrigin()
   const quoteDestination = () => {
     const agentId = origin()?.agentId
@@ -99,11 +116,17 @@ export function ArtifactTabView(props: {
     () => props.workerId,
     representation,
     (loaded) => {
-      setKnown({ revision: loaded.revision, origin: loaded.origin })
-      props.onTitle?.(loaded.revision.title)
-      props.onOriginAgent?.(loaded.origin?.agentId ?? '')
-      if (loaded.revision.ordinal > 0n)
-        props.onRevisionOrdinal?.(loaded.revision.ordinal)
+      setKnown({
+        workerId: props.workerId,
+        revisionId: loaded.revision.ref?.revisionId ?? '',
+        revision: loaded.revision,
+        origin: loaded.origin,
+      })
+      props.onRevisionMeta?.({
+        title: loaded.revision.title,
+        originAgentId: loaded.origin?.agentId ?? '',
+        ordinal: loaded.revision.ordinal,
+      })
     },
   )
   const document = createMemo(() => {
@@ -272,12 +295,15 @@ export function ArtifactTabView(props: {
   })
 
   async function backToMessage() {
+    const back = props.backToMessage
+    if (!back)
+      return
     sourceSeek?.abort()
     const controller = new AbortController()
     sourceSeek = controller
     const destination = origin()
     try {
-      if (destination?.agentId && await props.backToMessage(
+      if (destination?.agentId && await back(
         props.workerId,
         destination.agentId,
         destination.messageSeq,
@@ -465,7 +491,7 @@ export function ArtifactTabView(props: {
                 onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}
               />
             </Show>
-            <Show when={origin()?.agentId}>
+            <Show when={origin()?.agentId && props.backToMessage}>
               <Show
                 when={compact()}
                 fallback={(

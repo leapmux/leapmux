@@ -1,6 +1,6 @@
 import type { ArtifactTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { createRoot } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
@@ -18,6 +18,7 @@ import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { tabKey } from '~/stores/tab.helpers'
 import {
   artifactEntryKey,
+  compareIsoTimestamps,
   createArtifactCatalogController,
   createOpenArtifactTabsIndex,
   createWorkspaceArtifactWorkers,
@@ -51,7 +52,7 @@ afterEach(() => {
 })
 
 describe('artifactCatalog', () => {
-  it('merges cursor pages with priorItems and clears controller state on storage account change', async () => {
+  it('fetches cursor pages and clears controller state on storage account change', async () => {
     setStorageAccountForTests('account-a')
     const page1Summary = makeSummary('a1', 'Account A Spec')
     const page2Summary = makeSummary('a2', 'Account A Page 2')
@@ -69,12 +70,10 @@ describe('artifactCatalog', () => {
     expect(p1.items).toHaveLength(1)
     expect(p1.nextCursor).toBe('cursor-a')
 
-    // Cursor append merges priorItems cleanly without relying on a cross-worker global cache.
     const p2 = await fetchArtifactCatalogPage('worker-1', { limit: 50 }, {
       cursor: 'cursor-a',
-      priorItems: p1.items,
     })
-    expect(p2.items.map(s => s.latest?.revision?.ref?.artifactId)).toEqual(['a1', 'a2'])
+    expect(p2.items.map(s => s.latest?.revision?.ref?.artifactId)).toEqual(['a2'])
 
     // Controller drops cached items and cursors immediately on storage account change,
     // and an in-flight RPC started before account change is aborted and ignored.
@@ -327,6 +326,135 @@ describe('artifactCatalog', () => {
       expect(openArtifactBadgeLabel(a1Info, 'r3')).toBe('v2 open')
       expect(openArtifactBadgeLabel(a2Info, 'r2')).toBe('2 open')
       expect(openArtifactBadgeLabel(undefined, 'r1')).toBeUndefined()
+    })
+    dispose()
+  })
+
+  it('compares timestamps chronologically, preserves loaded rows on loadMore error, surfaces partial worker errors, and avoids redundant refetches in worker scope', async () => {
+    expect(compareIsoTimestamps('2026-01-01T12:00:00+02:00', '2026-01-01T11:00:00Z')).toBeLessThan(0)
+    expect(compareIsoTimestamps('2026-01-01T12:00:00Z', '2026-01-01T11:00:00Z')).toBeGreaterThan(0)
+
+    const a1 = makeSummary('a1', 'One', '2026-01-02T00:00:00Z')
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
+      // Page 1: w-1 succeeds with cursor, w-2 fails -> partialError set and a1 rendered.
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [a1],
+        nextCursor: 'c2',
+      }))
+      .mockRejectedValueOnce(new Error('w2 down'))
+      // Load more: w-1 fails -> preserves page-1 entry & sets loadMoreError without clobbering error.
+      .mockRejectedValueOnce(new Error('page 2 failed'))
+      // Initial page refresh (scope -> worker): both fail -> clears stale entries & cursors.
+      .mockRejectedValueOnce(new Error('w1 down'))
+      .mockRejectedValueOnce(new Error('w2 down'))
+
+    const [workers, setWorkers] = createSignal([
+      {
+        workerId: 'w-1',
+        workerName: 'Laptop',
+        agentIds: ['ag-1'],
+        workingDirs: ['/repo'],
+      },
+      {
+        workerId: 'w-2',
+        workerName: 'Server',
+        agentIds: ['ag-2'],
+        workingDirs: ['/srv'],
+      },
+    ])
+
+    let dispose!: () => void
+    let ctrl!: ReturnType<typeof createArtifactCatalogController>
+    createRoot((d) => {
+      dispose = d
+      ctrl = createArtifactCatalogController({
+        workers,
+        loadErrorMessage: 'load failed',
+      })
+    })
+    try {
+      await vi.waitFor(() => expect(ctrl.entries()).toHaveLength(1))
+      expect(ctrl.partialError()).toContain('Server')
+      expect(ctrl.error()).toBe('')
+      expect(ctrl.hasMore()).toBe(true)
+
+      await ctrl.loadMore()
+      expect(ctrl.entries()).toHaveLength(1)
+      expect(ctrl.error()).toBe('')
+      expect(ctrl.loadMoreError()).toBe('load failed')
+
+      ctrl.setScope('worker')
+      await vi.waitFor(() => expect(ctrl.error()).toBe('load failed'))
+      expect(ctrl.entries()).toEqual([])
+      expect(ctrl.hasMore()).toBe(false)
+
+      // Mutating agentIds/workingDirs in worker scope must NOT trigger a new listArtifacts fan-out.
+      const callsBefore = listSpy.mock.calls.length
+      setWorkers([
+        {
+          workerId: 'w-1',
+          workerName: 'Laptop',
+          agentIds: ['ag-1', 'ag-new'],
+          workingDirs: ['/repo', '/other'],
+        },
+        {
+          workerId: 'w-2',
+          workerName: 'Server',
+          agentIds: ['ag-2'],
+          workingDirs: ['/srv'],
+        },
+      ])
+      await Promise.resolve()
+      expect(listSpy).toHaveBeenCalledTimes(callsBefore)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('keeps open-artifacts Map reference stable on non-artifact tab switches and skips fallback when online tabs exist', () => {
+    const fallbackFn = vi.fn(() => 'w-fallback')
+    const tabs: Tab[] = [
+      {
+        id: 'ag-1',
+        type: TabType.AGENT,
+        workspaceId: 'ws',
+        workerId: 'w-1',
+        workingDir: '/repo',
+      },
+      {
+        id: 'ag-2',
+        type: TabType.AGENT,
+        workspaceId: 'ws',
+        workerId: 'w-1',
+        workingDir: '/repo',
+      },
+      {
+        id: 'art-1',
+        type: TabType.ARTIFACT,
+        workspaceId: 'ws',
+        workerId: 'w-1',
+        artifactAddress: create(ArtifactAddressSchema, {
+          ref: { artifactId: 'a1', revisionId: 'r1' },
+        }),
+      } as ArtifactTab,
+    ]
+    const [active, setActive] = createSignal<string | null>(tabKey(tabs[0]!))
+
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      const workers = createWorkspaceArtifactWorkers({
+        tabs: () => tabs,
+        fallbackWorkerId: fallbackFn,
+      })
+      expect(workers().map(w => w.workerId)).toEqual(['w-1'])
+      expect(fallbackFn).not.toHaveBeenCalled()
+
+      const index = createOpenArtifactTabsIndex(() => tabs, active)
+      const firstMap = index()
+      setActive(tabKey(tabs[1]!))
+      expect(index()).toBe(firstMap)
     })
     dispose()
   })

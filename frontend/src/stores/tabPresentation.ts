@@ -1,4 +1,4 @@
-import type { FileDiffBase, FileDisplayMode, FileViewMode } from './tab.types'
+import type { FileDiffBase, FileDisplayMode, FileOpenSource, FileTab, FileViewMode } from './tab.types'
 import { TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 
 // The browser interprets initial presentation. The Hub stores these values as
@@ -37,4 +37,15 @@ export function decodeFileDiffBase(value: string | undefined): FileDiffBase | un
   return value === 'head-vs-working' || value === 'head-vs-staged'
     ? value
     : undefined
+}
+
+export function initialFileModes(openSource?: FileOpenSource): {
+  fileViewMode: NonNullable<FileTab['fileViewMode']>
+  fileDiffBase?: FileDiffBase | undefined
+} {
+  if (openSource === 'staged')
+    return { fileViewMode: 'unified-diff', fileDiffBase: 'head-vs-staged' }
+  if (openSource === 'changed' || openSource === 'unstaged')
+    return { fileViewMode: 'unified-diff', fileDiffBase: 'head-vs-working' }
+  return { fileViewMode: 'working' }
 }

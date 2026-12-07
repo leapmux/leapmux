@@ -3,7 +3,8 @@ import { create, equals } from '@bufbuild/protobuf'
 import { workerArtifact } from '~/api/workerRpc'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { ArtifactAddressSchema, ArtifactKind, ArtifactRefSchema, ArtifactRepresentation, ArtifactRevisionSchema, ArtifactSourceSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
+import { createBudgetedLru } from '~/lib/mapLru'
+import { createAccountScopedCache } from './accountScopedCache'
 
 export interface ArtifactBody {
   revision: ArtifactRevision
@@ -16,23 +17,16 @@ const MAX_CACHED_BODIES = 32
 const MAX_CACHED_BODY_BYTES = 16 * 1024 * 1024
 const MAX_SINGLE_CACHED_BODY_BYTES = 4 * 1024 * 1024
 
-const bodyCache = new Map<string, ArtifactBody>()
-let cachedBodyBytes = 0
-let cachedAccount = storageAccountId()
+const bodyCache = createBudgetedLru<string, ArtifactBody>({
+  maxEntries: MAX_CACHED_BODIES,
+  maxCost: MAX_CACHED_BODY_BYTES,
+  cost: (_, body) => body.bytes.byteLength,
+})
+const bodyCacheAccount = createAccountScopedCache(() => bodyCache.clear())
 
 export function clearArtifactBodyCache(): void {
-  bodyCache.clear()
-  cachedBodyBytes = 0
-  cachedAccount = storageAccountId()
+  bodyCacheAccount.clear()
 }
-
-function syncBodyCacheAccount(): void {
-  const current = storageAccountId()
-  if (current !== cachedAccount)
-    clearArtifactBodyCache()
-}
-
-onStorageAccountChange(clearArtifactBodyCache)
 
 function artifactBodyCacheKey(
   workerId: string,
@@ -44,7 +38,7 @@ function artifactBodyCacheKey(
   if (!workerId || !ref?.artifactId || !ref.revisionId || !source?.case)
     return undefined
   const sourceVal = source.case === 'library'
-    ? String(source.value)
+    ? (source.value ? 'library' : '')
     : source.value
   if (!sourceVal)
     return undefined
@@ -64,16 +58,11 @@ export function peekCachedArtifactBody(
   address: ArtifactAddress,
   representation: ArtifactRepresentation,
 ): ArtifactBody | undefined {
-  syncBodyCacheAccount()
+  bodyCacheAccount.sync()
   const key = artifactBodyCacheKey(workerId, address, representation)
   if (!key)
     return undefined
-  const hit = bodyCache.get(key)
-  if (hit !== undefined) {
-    bodyCache.delete(key)
-    bodyCache.set(key, hit)
-  }
-  return hit
+  return bodyCache.get(key)
 }
 
 export function storeCachedArtifactBody(
@@ -82,29 +71,14 @@ export function storeCachedArtifactBody(
   representation: ArtifactRepresentation,
   body: ArtifactBody,
 ): void {
-  syncBodyCacheAccount()
+  bodyCacheAccount.sync()
   const size = body.bytes.byteLength
   if (size > MAX_SINGLE_CACHED_BODY_BYTES)
     return
   const key = artifactBodyCacheKey(workerId, address, representation)
   if (!key)
     return
-  const prior = bodyCache.get(key)
-  if (prior !== undefined) {
-    cachedBodyBytes -= prior.bytes.byteLength
-    bodyCache.delete(key)
-  }
-  while (bodyCache.size >= MAX_CACHED_BODIES || (bodyCache.size > 0 && cachedBodyBytes + size > MAX_CACHED_BODY_BYTES)) {
-    const oldestKey = bodyCache.keys().next().value
-    if (oldestKey === undefined)
-      break
-    const oldest = bodyCache.get(oldestKey)
-    if (oldest !== undefined)
-      cachedBodyBytes -= oldest.bytes.byteLength
-    bodyCache.delete(oldestKey)
-  }
   bodyCache.set(key, body)
-  cachedBodyBytes += size
 }
 
 export function artifactViewAddress(view: ArtifactRevisionView | undefined): ArtifactAddress | undefined {
@@ -150,20 +124,22 @@ export async function readArtifactBody(
   workerId: string,
   address: ArtifactAddress,
   representation: ArtifactRepresentation,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<ArtifactBody> {
   const { ref, source } = address
   let offset = 0
   let body: ArtifactBody | undefined
   do {
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     const reply = await workerArtifact.getArtifact(workerId, {
       address,
       representation,
       offset: BigInt(offset),
       limit: MAX_ARTIFACT_SOURCE_BYTES,
-    }, { signal })
-    signal.throwIfAborted()
+    }, signal
+      ? { signal }
+      : undefined)
+    signal?.throwIfAborted()
     const view = reply.view
     const current = view?.revision
     if (ref === undefined || source === undefined || current?.ref === undefined || view?.source === undefined

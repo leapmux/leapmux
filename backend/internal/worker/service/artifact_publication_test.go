@@ -320,7 +320,7 @@ func TestArtifactPublicationRejectsNonAgentOriginsThroughRPC(t *testing.T) {
 		"relay": relay, "relay without a source tab": relayWithoutTab, "unregistered terminal": terminal, "quake": quake,
 	} {
 		t.Run(label, func(t *testing.T) {
-			require.True(t, caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE))
+			require.True(t, caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE))
 			refusal := callArtifactRPC(t, dispatcher, caller, procedure, request, nil)
 			require.Len(t, refusal.errors, 1)
 			assert.EqualValues(t, codes.PermissionDenied, refusal.errors[0].code)
