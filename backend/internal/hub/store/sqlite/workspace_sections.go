@@ -131,6 +131,23 @@ func (s *workspaceSectionStore) Rename(ctx context.Context, p store.RenameWorksp
 	}))
 }
 
+func (s *workspaceSectionStore) UpdateDefaultName(ctx context.Context, p store.RenameWorkspaceSectionParams) error {
+	owner, ok := userid.OwnerFilter(p.UserID)
+	if !ok {
+		return store.ErrInvalidArgument
+	}
+	name, err := s.conn.ks.SealString(p.Name, sqlutil.WorkspaceSectionNameAAD(p.ID))
+	if err != nil {
+		return err
+	}
+	return s.conn.queryError(s.conn.q.UpdateDefaultWorkspaceSectionName(ctx, gendb.UpdateDefaultWorkspaceSectionNameParams{
+		Name:        name,
+		ID:          p.ID,
+		UserID:      owner,
+		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+	}))
+}
+
 func (s *workspaceSectionStore) UpdatePosition(ctx context.Context, p store.UpdateWorkspaceSectionPositionParams) error {
 	owner, ok := userid.OwnerFilter(p.UserID)
 	if !ok {

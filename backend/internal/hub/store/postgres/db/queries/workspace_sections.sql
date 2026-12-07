@@ -19,6 +19,13 @@ SELECT * FROM workspace_sections WHERE id = $1;
 UPDATE workspace_sections SET name = $1
 WHERE id = $2 AND user_id = $3 AND section_type = $4;
 
+-- name: UpdateDefaultWorkspaceSectionName :exec
+-- Built-in sections only (section_type != custom), bound from the enum so a
+-- renumber propagates. Used by EnsureDefaults to keep built-in labels aligned
+-- with sections.defaults without touching custom user-named sections.
+UPDATE workspace_sections SET name = $1
+WHERE id = $2 AND user_id = $3 AND section_type != $4;
+
 -- name: UpdateWorkspaceSectionPosition :exec
 UPDATE workspace_sections SET position = $1
 WHERE id = $2 AND user_id = $3;

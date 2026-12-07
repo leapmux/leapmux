@@ -82,14 +82,15 @@ func InitDefaults(ctx context.Context, st store.Store, userID userid.UserID) err
 }
 
 // EnsureDefaults inserts any built-in default sections missing from existing
-// for userID, returning true when at least one default section was missing
-// (whether this call inserted it or raced with a concurrent caller that did).
+// for userID and syncs the name of any existing built-in section whose stored
+// label has drifted from defaults. It returns true when at least one default
+// section was missing or had a stale name.
 //
 // Call it outside a transaction: each Create is independent so a concurrent
 // duplicate hits idx_workspace_sections_user_default_type, returns
 // store.ErrConflict, and is ignored without aborting a Postgres transaction.
-// When every default section already exists in existing, EnsureDefaults writes
-// nothing and returns (false, nil).
+// When every default section already exists with its canonical name,
+// EnsureDefaults writes nothing and returns (false, nil).
 func EnsureDefaults(
 	ctx context.Context,
 	st store.Store,
@@ -103,14 +104,15 @@ func EnsureDefaults(
 		}
 	}
 
-	missingAny := false
+	needsSync := false
 	for _, def := range defaults {
-		if _, ok := present[def.sectionType]; !ok {
-			missingAny = true
+		sec, ok := present[def.sectionType]
+		if !ok || sec.Name != def.name {
+			needsSync = true
 			break
 		}
 	}
-	if !missingAny {
+	if !needsSync {
 		return false, nil
 	}
 
@@ -123,7 +125,16 @@ func EnsureDefaults(
 	}
 
 	for i, def := range defaults {
-		if _, ok := present[def.sectionType]; ok {
+		if sec, ok := present[def.sectionType]; ok {
+			if sec.Name != def.name {
+				if err := st.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+					ID:     sec.ID,
+					UserID: userID,
+					Name:   def.name,
+				}); err != nil {
+					return false, err
+				}
+			}
 			continue
 		}
 

@@ -150,6 +150,70 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 		assert.Equal(t, int64(0), n)
 	})
 
+	t.Run("update default name", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "wsec-default-name-user")
+		owner := userid.MustNew(user.ID)
+
+		builtInID := id.Generate()
+		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
+			ID:          builtInID,
+			UserID:      owner,
+			Name:        "To-dos",
+			Position:    "a0",
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_TODOS,
+			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_RIGHT,
+		}))
+
+		customID := id.Generate()
+		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
+			ID:          customID,
+			UserID:      owner,
+			Name:        "My Custom",
+			Position:    "b0",
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
+		}))
+
+		// Updates a built-in section's name.
+		require.NoError(t, st.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+			ID:     builtInID,
+			UserID: owner,
+			Name:   "Goals & To-dos",
+		}))
+		sec, err := st.WorkspaceSections().GetByID(ctx, builtInID)
+		require.NoError(t, err)
+		assert.Equal(t, "Goals & To-dos", sec.Name)
+
+		// Must not touch a custom section.
+		require.NoError(t, st.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+			ID:     customID,
+			UserID: owner,
+			Name:   "Overwritten",
+		}))
+		custom, err := st.WorkspaceSections().GetByID(ctx, customID)
+		require.NoError(t, err)
+		assert.Equal(t, "My Custom", custom.Name)
+
+		// Wrong user is a no-op.
+		require.NoError(t, st.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+			ID:     builtInID,
+			UserID: userid.MustNew("other-user"),
+			Name:   "Hacked",
+		}))
+		sec, err = st.WorkspaceSections().GetByID(ctx, builtInID)
+		require.NoError(t, err)
+		assert.Equal(t, "Goals & To-dos", sec.Name)
+
+		// Unminted user ID is rejected.
+		err = st.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+			ID:     builtInID,
+			UserID: userid.UserID{},
+			Name:   "Rejected",
+		})
+		assert.ErrorIs(t, err, store.ErrInvalidArgument)
+	})
+
 	t.Run("update position", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsec-pos-user")

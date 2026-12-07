@@ -278,13 +278,14 @@ func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *test
 	owner := userid.MustNew(legacyID)
 
 	// Seed every default EXCEPT Artifacts and Needs attention, plus one custom section.
+	// Give In progress and Goals & To-dos older labels to verify name sync during backfill.
 	preExisting := []store.CreateWorkspaceSectionParams{
-		{ID: "sec-inprog", UserID: owner, Name: "In progress", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
+		{ID: "sec-inprog", UserID: owner, Name: "In Progress", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "sec-arch", UserID: owner, Name: "Archived", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "sec-workers", UserID: owner, Name: "Workers", Position: "nnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKERS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "sec-custom", UserID: owner, Name: "Custom", Position: "nnnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "sec-files", UserID: owner, Name: "Files", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_FILES, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
-		{ID: "sec-todos", UserID: owner, Name: "Goals & To-dos", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_TODOS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
+		{ID: "sec-todos", UserID: owner, Name: "To-dos", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_TODOS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
 		{ID: "sec-bgtasks", UserID: owner, Name: "Background tasks", Position: "nnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_BACKGROUND_TASKS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
 	}
 	for _, p := range preExisting {
@@ -303,7 +304,11 @@ func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *test
 		byType[s.GetSectionType()] = s
 	}
 	assert.Equal(t, "sec-inprog", byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS].GetId())
+	assert.Equal(t, "In progress", byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS].GetName())
+	assert.Equal(t, "sec-todos", byType[leapmuxv1.SectionType_SECTION_TYPE_TODOS].GetId())
+	assert.Equal(t, "Goals & To-dos", byType[leapmuxv1.SectionType_SECTION_TYPE_TODOS].GetName())
 	assert.Equal(t, "sec-custom", byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM].GetId())
+	assert.Equal(t, "Custom", byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM].GetName())
 	assert.Equal(t, "sec-files", byType[leapmuxv1.SectionType_SECTION_TYPE_FILES].GetId())
 
 	art := byType[leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS]

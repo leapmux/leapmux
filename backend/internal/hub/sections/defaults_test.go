@@ -25,8 +25,10 @@ func (f *fakeSectionsStore) WorkspaceSections() store.WorkspaceSectionStore {
 
 type fakeWorkspaceSectionStore struct {
 	store.WorkspaceSectionStore
-	created []store.CreateWorkspaceSectionParams
-	errFn   func(p store.CreateWorkspaceSectionParams) error
+	created     []store.CreateWorkspaceSectionParams
+	renamed     []store.RenameWorkspaceSectionParams
+	errFn       func(p store.CreateWorkspaceSectionParams) error
+	renameErrFn func(p store.RenameWorkspaceSectionParams) error
 }
 
 func (f *fakeWorkspaceSectionStore) Create(_ context.Context, p store.CreateWorkspaceSectionParams) error {
@@ -36,6 +38,16 @@ func (f *fakeWorkspaceSectionStore) Create(_ context.Context, p store.CreateWork
 		}
 	}
 	f.created = append(f.created, p)
+	return nil
+}
+
+func (f *fakeWorkspaceSectionStore) UpdateDefaultName(_ context.Context, p store.RenameWorkspaceSectionParams) error {
+	if f.renameErrFn != nil {
+		if err := f.renameErrFn(p); err != nil {
+			return err
+		}
+	}
+	f.renamed = append(f.renamed, p)
 	return nil
 }
 
@@ -75,6 +87,7 @@ func TestEnsureDefaults_NoOpWhenAllDefaultsPresent(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, changed)
 	assert.Empty(t, ws.created, "must perform zero writes when every default section exists")
+	assert.Empty(t, ws.renamed, "must perform zero renames when every default name matches")
 }
 
 func TestEnsureDefaults_EmptyUserMatchesInitDefaults(t *testing.T) {
@@ -297,6 +310,60 @@ func TestEnsureDefaults_IgnoresConflictAndPropagatesOtherErrors(t *testing.T) {
 			return nil
 		})
 		changed, err := EnsureDefaults(t.Context(), st, owner, nil)
+		require.ErrorIs(t, err, boom)
+		assert.False(t, changed)
+	})
+}
+
+func TestEnsureDefaults_SyncsStaleBuiltInNames(t *testing.T) {
+	t.Parallel()
+
+	owner := userid.MustNew("user-stale-names")
+
+	t.Run("renames only drifted built-in sections and leaves custom sections untouched", func(t *testing.T) {
+		t.Parallel()
+		existing := allSeededSections("user-stale-names")
+		for i := range existing {
+			switch existing[i].SectionType {
+			case leapmuxv1.SectionType_SECTION_TYPE_TODOS:
+				existing[i].Name = "To-dos"
+			case leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS:
+				existing[i].Name = "In Progress"
+			default:
+			}
+		}
+		existing = append(existing, store.WorkspaceSection{
+			ID:          "custom-1",
+			UserID:      "user-stale-names",
+			Name:        "To-dos",
+			Position:    "z",
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
+		})
+
+		st, ws := newFakeSectionsStore(nil)
+		changed, err := EnsureDefaults(t.Context(), st, owner, existing)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Empty(t, ws.created)
+		require.Len(t, ws.renamed, 2)
+		assert.Equal(t, "In progress", ws.renamed[0].Name)
+		assert.Equal(t, "Goals & To-dos", ws.renamed[1].Name)
+	})
+
+	t.Run("propagates UpdateDefaultName error", func(t *testing.T) {
+		t.Parallel()
+		existing := allSeededSections("user-stale-names")
+		for i := range existing {
+			if existing[i].SectionType == leapmuxv1.SectionType_SECTION_TYPE_TODOS {
+				existing[i].Name = "To-dos"
+			}
+		}
+
+		boom := errors.New("write failed")
+		st, ws := newFakeSectionsStore(nil)
+		ws.renameErrFn = func(store.RenameWorkspaceSectionParams) error { return boom }
+		changed, err := EnsureDefaults(t.Context(), st, owner, existing)
 		require.ErrorIs(t, err, boom)
 		assert.False(t, changed)
 	})

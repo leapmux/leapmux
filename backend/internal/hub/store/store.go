@@ -883,6 +883,7 @@ type WorkspaceSectionStore interface {
 	// prefixes), ordered by id ASC.
 	ListByIDPrefix(ctx context.Context, userID userid.UserID, idPrefix string) ([]WorkspaceSection, error)
 	Rename(ctx context.Context, p RenameWorkspaceSectionParams) (int64, error)
+	UpdateDefaultName(ctx context.Context, p RenameWorkspaceSectionParams) error
 	UpdatePosition(ctx context.Context, p UpdateWorkspaceSectionPositionParams) error
 	UpdateSidebarPosition(ctx context.Context, p UpdateWorkspaceSectionSidebarPositionParams) error
 	Delete(ctx context.Context, p DeleteWorkspaceSectionParams) (int64, error)
