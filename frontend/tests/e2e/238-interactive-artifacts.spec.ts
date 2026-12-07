@@ -5,7 +5,7 @@ import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLILocalText, runCLIText } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, assistantBubbles, composerEditor, PLATFORM_MOD, tabById, userBubbles, visibleOnly, waitForEditorDraft } from './helpers/ui'
+import { agentTabs, assistantBubbles, composerEditor, PLATFORM_MOD, readAttached, tabById, userBubbles, visibleOnly, waitForEditorDraft } from './helpers/ui'
 
 const sample = [
   'Saved build diagrams and data',
@@ -96,7 +96,10 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   const copyButton = visibleOnly(page.getByTestId('copy-selection-button'))
   expect(await captureClipboardText(page, () => copyButton.click())).toBe('0042')
   await originalCell.scrollIntoViewIfNeeded()
-  const prefix = await originalCell.evaluate((element) => {
+  const prefix = await readAttached(originalCell, 'the original CSV cell', (cells) => {
+    const element = cells.find(cell => cell.isConnected)
+    if (element === undefined)
+      return null
     const text = [...element.childNodes].find(node => node instanceof Text && node.data === '0042')
     if (!(text instanceof Text))
       throw new TypeError('The CSV value needs a text node.')

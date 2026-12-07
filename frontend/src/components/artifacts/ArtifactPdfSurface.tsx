@@ -9,9 +9,9 @@ import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { createPdfWorker } from '~/lib/pdfWorkerClient'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { artifactPdfCanvas } from './ArtifactPdfSurface.css'
 import {
   artifactActionOutline,
-  artifactPdfCanvas,
   artifactPdfStage,
   artifactStack,
   artifactToolbar,

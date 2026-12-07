@@ -746,12 +746,6 @@ export const artifactPdfStage = style({
   minHeight: '16rem',
 })
 
-export const artifactPdfCanvas = style({
-  display: 'block',
-  backgroundColor: '#ffffff',
-  boxShadow: 'var(--shadow-small)',
-})
-
 export const artifactGraphCanvas = style({
   display: 'block',
   width: '100%',

@@ -43,7 +43,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"google.golang.org/grpc/codes"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	"github.com/leapmux/leapmux/util/drain"
@@ -165,9 +164,12 @@ func (w *testResponseWriter) deliverStreamRequest(payload []byte, cancel bool) {
 	ctrl.OnClientFrame(payload)
 }
 
-// testChannelID is the channel id setupTestService's handshake
-// registers; every fresh testResponseWriter in this package shares it so a
-// dispatched handler always finds the same live channel session.
+// testChannelID is the channel id that every fresh testResponseWriter in this
+// package shares, so the watchers and writers that a test registers use one
+// key. setupTestService opens no channel session under it: every handshake
+// ends with an SLH-DSA signature, and one per fixture made this package
+// minutes slower. A test that needs a live session opens its own channel, as
+// artifact_discovery_session_test.go does.
 const testChannelID = "test-ch"
 
 // newTestWriter returns a testResponseWriter bound to the package's
@@ -317,8 +319,8 @@ func (r rewritingDBTX) QueryRowContext(ctx context.Context, query string, args .
 
 var serviceTestKeysOnce = sync.OnceValues(noiseutil.GenerateCompositeKeypair)
 
-// serviceTestKeys shares the complete keypair that every classic service fixture
-// reads but never mutates.
+// serviceTestKeys shares the complete keypair that the channel manager of every
+// service fixture reads but never mutates.
 func serviceTestKeys(t *testing.T) *noiseutil.CompositeKeypair {
 	t.Helper()
 	key, err := serviceTestKeysOnce()
@@ -341,24 +343,9 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, workerdb.Migrate(context.Background(), sqlDB))
 
-	// Set up a channel manager with a completed handshake so dispatched
-	// handlers see a real session.
-	ck := serviceTestKeys(t)
-	chmgr := channel.NewManager("worker-test", ck, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(*leapmuxv1.ConnectRequest) error { return nil }, nil, 0, 0)
+	// The manager opens no channel. See testChannelID for why.
+	chmgr := channel.NewManager("worker-test", serviceTestKeys(t), leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(*leapmuxv1.ConnectRequest) error { return nil }, nil, 0, 0)
 	t.Cleanup(chmgr.CloseAll)
-
-	slhdsaPub, err := ck.SlhdsaPublicKeyBytes()
-	require.NoError(t, err)
-	hs, msg1, err := noiseutil.InitiatorHandshake1("worker-test", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, ck.P521PublicKeyBytes(), ck.MlkemPublicKeyBytes(), slhdsaPub)
-	require.NoError(t, err)
-	chmgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
-		ChannelId:        testChannelID,
-		UserId:           "user-1",
-		HandshakePayload: msg1,
-		MaxMessageSize:   uint64(contracts.MaxMessageSize),
-		GrantedScopes:    testChannelGrant,
-	})
-	hs.Clear()
 
 	// Built through service.New, not by hand.
 	//
@@ -389,7 +376,7 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 		Terminals:             terminal.NewManager(terminalOptions...),
 		HomeDir:               t.TempDir(),
 		DataDir:               t.TempDir(),
-		// The test channel above is opened as "user-1", so make that the
+		// The test callers act as "user-1" (see dispatch), so make that the
 		// worker's owner: the owner is the ordinary caller in production,
 		// and the machine-scoped families (file/git/sysinfo/tunnel) admit
 		// only them. In production this arrives from the Hub's

@@ -85,6 +85,30 @@ func (svc *Service) prepareReviewedPush(ctx context.Context, owner userid.UserID
 	}, nil
 }
 
+// reviewedPushRoutingPattern selects the Git configuration that can send a push
+// through a proxy or another trust setup, at every configuration scope.
+const reviewedPushRoutingPattern = `^(http\.|remote\.origin\.proxy)`
+
+// reviewedPushTLSKeys are the only routing keys that a reviewed push accepts.
+// They choose how Git verifies TLS, not where it sends traffic, and Git for
+// Windows writes both into its system configuration by default. The isolated
+// push reads no system or user configuration and verifies TLS against the
+// default trust, so a custom CA here makes the push fail closed instead of
+// reaching another destination. Git reports configuration names in lowercase.
+var reviewedPushTLSKeys = map[string]bool{"http.sslbackend": true, "http.sslcainfo": true}
+
+// hasNonstandardPushRouting reports whether routing holds a key other than the
+// accepted TLS keys. The isolated push would not honor such a key, so a
+// reviewed push must not start.
+func hasNonstandardPushRouting(routing map[string]string) bool {
+	for key := range routing {
+		if !reviewedPushTLSKeys[key] {
+			return true
+		}
+	}
+	return false
+}
+
 func (svc *Service) reviewPushTarget(ctx context.Context, owner userid.UserID, workingDir string, info *gitPathInfo) (reviewedPushSelection, error) {
 	if owner.IsZero() || info.BranchName == "" || info.HeadSHA == "" {
 		return reviewedPushSelection{}, errors.New("reviewed push requires an attached local branch")
@@ -92,8 +116,8 @@ func (svc *Service) reviewPushTarget(ctx context.Context, owner userid.UserID, w
 	if err := reviewedPushHookAbsent(ctx, info.TopLevel); err != nil {
 		return reviewedPushSelection{}, err
 	}
-	routing, err := readGitConfigRegexp(ctx, info.TopLevel, `^(http\.|remote\.origin\.proxy)`)
-	if err != nil || len(routing) != 0 {
+	routing, err := readGitConfigRegexp(ctx, info.TopLevel, reviewedPushRoutingPattern)
+	if err != nil || hasNonstandardPushRouting(routing) {
 		return reviewedPushSelection{}, errors.New("reviewed push requires standard HTTPS routing and trust")
 	}
 	remote, err := directOriginPushURL(ctx, info.TopLevel)

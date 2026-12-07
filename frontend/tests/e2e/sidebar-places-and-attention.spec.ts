@@ -5,6 +5,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
+import { tabIdSelector } from './helpers/tabSelectors'
 import {
   assistantBubbles,
   directoryGroupRow,
@@ -107,7 +108,7 @@ test.describe('unified flat places and needs attention section', () => {
     ).toHaveCount(0)
 
     // Cross-repo child carries an interactive ChildContextPill showing its own checkout.
-    const childRow = subtree.locator(`[data-testid="tab-tree-leaf"][data-tab-id="${childShell.id}"]:visible`)
+    const childRow = subtree.locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(childShell.id)}:visible`)
     await expect(childRow.getByTestId('tab-tree-child-context-pill')).toContainText('flat-places-secondary')
 
     // Non-git folder Place renders and opens FolderContextMenu with Copy path.
@@ -121,7 +122,7 @@ test.describe('unified flat places and needs attention section', () => {
     // Artifact viewer lands in the Viewers Place (`Viewers`) with soft provenance.
     const viewersRow = viewersGroupRow(subtree)
     await expect(viewersRow).toContainText('Viewers')
-    const artifactLeaf = subtree.locator(`[data-testid="tab-tree-leaf"][data-tab-id="${artifactTabId}"]:visible`)
+    const artifactLeaf = subtree.locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(artifactTabId)}:visible`)
     await expect(artifactLeaf).toBeVisible()
     await expect(artifactLeaf.getByTestId('tab-tree-provenance')).toBeVisible()
 

@@ -347,3 +347,58 @@ func TestParseReviewedCredentialOutputStripsCRLF(t *testing.T) {
 	_, _, err = parseReviewedCredentialOutput([]byte("username=alice\r\npassword=bad\x00pass\r\n"))
 	require.Error(t, err)
 }
+
+// A reviewed push refuses every routing key except the two TLS keys that Git
+// for Windows writes into its system configuration by default.
+func TestHasNonstandardPushRouting(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		routing map[string]string
+		want    bool
+	}{
+		{name: "no routing configuration", routing: nil, want: false},
+		{name: "TLS backend", routing: map[string]string{"http.sslbackend": "openssl"}, want: false},
+		{name: "CA bundle", routing: map[string]string{"http.sslcainfo": "C:/Program Files/Git/mingw64/etc/ssl/certs/ca-bundle.crt"}, want: false},
+		{name: "both Git for Windows defaults", routing: map[string]string{"http.sslbackend": "schannel", "http.sslcainfo": "/ca.pem"}, want: false},
+		{name: "proxy", routing: map[string]string{"http.proxy": "http://proxy:3128"}, want: true},
+		{name: "URL-scoped proxy", routing: map[string]string{"http.https://example.com/.proxy": "http://proxy:3128"}, want: true},
+		{name: "remote proxy", routing: map[string]string{"remote.origin.proxy": "http://proxy:3128"}, want: true},
+		{name: "URL-scoped CA bundle", routing: map[string]string{"http.https://example.com/.sslcainfo": "/ca.pem"}, want: true},
+		{name: "disabled verification", routing: map[string]string{"http.sslverify": "false"}, want: true},
+		{name: "default beside a proxy", routing: map[string]string{"http.sslbackend": "openssl", "http.proxy": "http://proxy:3128"}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, hasNonstandardPushRouting(tc.routing))
+		})
+	}
+}
+
+// Git reports configuration names in lowercase, whatever case the file uses.
+// The TLS keys therefore match only through readGitConfigRegexp, so this test
+// reads a real repository. It isolates the system and user configuration with
+// t.Setenv, so it cannot run in parallel.
+func TestReviewedPushRoutingReadsGitsCanonicalKeyNames(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	ctx := t.Context()
+	repo := initRepo(t)
+	routing := func() map[string]string {
+		t.Helper()
+		values, err := readGitConfigRegexp(ctx, repo, reviewedPushRoutingPattern)
+		require.NoError(t, err)
+		return values
+	}
+	require.False(t, hasNonstandardPushRouting(routing()), "a repository without routing configuration")
+
+	require.NoError(t, gitutil.Run(ctx, repo, "config", "http.sslBackend", "openssl"))
+	require.NoError(t, gitutil.Run(ctx, repo, "config", "http.sslCAInfo", filepath.Join(repo, "ca-bundle.crt")))
+	values := routing()
+	require.Contains(t, values, "http.sslbackend")
+	require.Contains(t, values, "http.sslcainfo")
+	require.False(t, hasNonstandardPushRouting(values), "the Git for Windows TLS defaults")
+
+	require.NoError(t, gitutil.Run(ctx, repo, "config", "remote.origin.proxy", "http://proxy.invalid:3128"))
+	require.True(t, hasNonstandardPushRouting(routing()), "a proxy beside the TLS defaults")
+}

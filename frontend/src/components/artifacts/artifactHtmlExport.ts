@@ -22,8 +22,8 @@ import { ArtifactChartSnapshotSchema, ArtifactReportSchema, ArtifactReportTableS
 import { uint8ArrayToBase64 } from '~/lib/base64'
 import { diagramFonts } from '~/lib/diagramFontStore'
 import { escapeHtml } from '~/lib/escapeHtml'
-import { renderPlainOrSource } from '~/lib/markdownProcessor'
-import { RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
+import { plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
+import { markdownSourceFallbackHtml } from '~/lib/markdownSourceFallback'
 import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
 import { renderMermaidInWorker } from '~/lib/mermaidWorkerClient'
 import { syntaxStylesUsedBy } from '~/lib/syntaxStyleClass'
@@ -399,7 +399,9 @@ async function renderMarkdownString(markdown: string, signal?: AbortSignal): Pro
   signal?.throwIfAborted()
   const workerResult = await renderMarkdownInWorker(markdown, syntaxThemePair(), undefined, { artifactBlocks: false })
   signal?.throwIfAborted()
-  const doc = workerResult?.document ?? renderPlainOrSource(markdown).document
+  // A null result means no worker could render. Export the escaped source
+  // rather than parse on the main thread, as renderMarkdown does.
+  const doc = workerResult?.document ?? plainRenderedMarkdown(markdownSourceFallbackHtml(markdown))
   return renderMarkdownDocument(doc, signal)
 }
 

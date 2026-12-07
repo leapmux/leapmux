@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArtifactKind, ArtifactRepresentation, ArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactChartShape, ArtifactChartSnapshotSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
+import { MARKDOWN_SOURCE_FALLBACK_CLASS } from '~/lib/markdownSourceFallback'
 import * as markdownWorkerClient from '~/lib/markdownWorkerClient'
 import * as mermaidWorkerClient from '~/lib/mermaidWorkerClient'
 import { _resetSyntaxStyleClassesForTest, recordSyntaxStyle } from '~/lib/syntaxStyleClass'
@@ -95,6 +96,20 @@ describe('buildPortableArtifactHtml', () => {
     expect(html).toContain('--chart-series-1:')
     // Only the closing </style> of our stylesheet itself may exist.
     expect(html.match(/<\/style>/giu)).toHaveLength(1)
+  })
+
+  it('exports the escaped source when no Markdown worker can render, without parsing on the main thread', async () => {
+    vi.spyOn(markdownWorkerClient, 'renderMarkdownInWorker').mockResolvedValue(null)
+    const md = '# Heading\n\n**bold** <script>alert(1)</script>\n'
+    const html = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.MARKDOWN, new TextEncoder().encode(md)),
+    })
+    expect(html).toContain(`class="${MARKDOWN_SOURCE_FALLBACK_CLASS}"`)
+    expect(html).toContain('**bold** &#x3C;script>alert(1)&#x3C;/script>')
+    expect(html).toContain('# Heading')
+    expect(html).not.toMatch(/<h1[^>]*>Heading<\/h1>/)
+    expect(html).not.toContain('<strong>')
+    expect(html).not.toContain('<script>alert(1)</script>')
   })
 
   it('preserves Mermaid semantic CSS custom properties instead of flattening to one theme', async () => {

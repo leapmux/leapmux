@@ -10,7 +10,7 @@ import { captureClipboardText } from './helpers/clipboardCapture'
 import { withExtraClients } from './helpers/multiClient'
 import { nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, assistantBubbles, loginViaToken, openWorkspace, tabById, tiles, visibleOnly, waitForAgentStarted } from './helpers/ui'
+import { agentTabs, assistantBubbles, loginViaToken, openWorkspace, readAttached, tabById, tiles, visibleOnly, waitForAgentStarted } from './helpers/ui'
 import { waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI, waitForPathDeleted } from './helpers/worktree'
 
@@ -83,11 +83,16 @@ test('coalesces concurrent opens and exports the exact CSV and TSV revisions', a
     const trigger = inline.getByRole('button', { name: 'Turn into artifact' })
     await expect(inline.getByRole('cell', { name: sample.cell, exact: true })).toBeVisible()
     // Dispatch both user actions before the first registration can return.
-    await trigger.evaluate((target) => {
+    await readAttached(trigger, 'the Turn into artifact button', (buttons) => {
+      const target = buttons.find(button => button.isConnected)
+      if (target === undefined)
+        return null
       if (!(target instanceof HTMLButtonElement))
         throw new TypeError('The artifact open control must be a button.')
       target.click()
       target.click()
+      // A non-null result ends the retry, so the two clicks happen once.
+      return true
     })
     const viewer = artifactViewer(page, sample.title)
     const revisionId = await readViewerId(viewer)

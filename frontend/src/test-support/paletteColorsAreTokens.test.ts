@@ -30,9 +30,14 @@ const ROLE_COLOR_LITERAL = /(?:^|[^\w-])(color|backgroundColor|borderColor)\s*:\
  * (red -> orange -> yellow -> ...), not a role the palette has an opinion about,
  * and routing it through tokens would ask every theme to publish six hues it
  * never uses elsewhere.
+ *
+ * `ArtifactPdfSurface` paints the PDF page canvas white: a PDF page is white
+ * paper in every theme, and PDF.js paints the same white when it renders. The
+ * file holds that one style, so the exemption reaches no role colour.
  */
 const NOT_PALETTE_ROLES = new Set([
   join(srcRoot, 'components', 'chat', 'widgets', 'AnimatedCount.css.ts'),
+  join(srcRoot, 'components', 'artifacts', 'ArtifactPdfSurface.css.ts'),
 ])
 
 describe('palette role colours come from the palette', () => {
