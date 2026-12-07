@@ -23,7 +23,7 @@ import (
 // prompt turns the echo back on: the read itself cannot stop, so without the
 // restore the shell would go on without an echo after the command exits.
 func TestPromptPassword_AnInterruptRestoresTheEcho(t *testing.T) {
-	t.Setenv(noPromptEnv, "")
+	cli.ClearNonInteractiveEnv(t)
 	ptmx, tty, err := pty.Open()
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -90,7 +90,7 @@ func TestPromptPassword_AnInterruptRestoresTheEcho(t *testing.T) {
 }
 
 func TestPromptPassword_ReadsHiddenInputFromInjectedTerminal(t *testing.T) {
-	t.Setenv(noPromptEnv, "")
+	cli.ClearNonInteractiveEnv(t)
 	ptmx, tty, err := pty.Open()
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -145,6 +145,7 @@ func TestRequirePassword_UsesInjectedTerminalAndRespectsNoPromptEnv(t *testing.T
 	})
 
 	t.Run("noPromptEnv refuses even when injected input is a terminal", func(t *testing.T) {
+		cli.ClearNonInteractiveEnv(t)
 		t.Setenv(noPromptEnv, "1")
 		errOut := &syncBuffer{}
 		got, reqErr := RequirePassword(t.Context(), "", "Password: ", tty, errOut)
@@ -155,8 +156,20 @@ func TestRequirePassword_UsesInjectedTerminalAndRespectsNoPromptEnv(t *testing.T
 		assert.Empty(t, errOut.String())
 	})
 
+	t.Run("agent env marker refuses even when injected input is a terminal", func(t *testing.T) {
+		cli.ClearNonInteractiveEnv(t)
+		t.Setenv("CLAUDECODE", "1")
+		errOut := &syncBuffer{}
+		got, reqErr := RequirePassword(t.Context(), "", "Password: ", tty, errOut)
+		assert.Empty(t, got)
+		require.Error(t, reqErr)
+		assert.Equal(t, cli.CodeUsage, cli.FromError(reqErr).Code)
+		assert.Contains(t, reqErr.Error(), "CLAUDECODE")
+		assert.Empty(t, errOut.String())
+	})
+
 	t.Run("empty flag value prompts on injected terminal", func(t *testing.T) {
-		t.Setenv(noPromptEnv, "")
+		cli.ClearNonInteractiveEnv(t)
 		fd := int(tty.Fd())
 		before, stateErr := term.GetState(fd)
 		require.NoError(t, stateErr)

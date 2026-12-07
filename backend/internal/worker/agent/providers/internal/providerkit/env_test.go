@@ -62,8 +62,30 @@ func TestFinalizeAgentEnv_ExtraEnvSurvivesTheLockSetting(t *testing.T) {
 	})
 
 	assert.Contains(t, env, "LEAPMUX_CONTROL_SOCKET=/tmp/sock")
+	assert.Contains(t, env, controlenv.NoPromptVariable+"=1")
 	assert.Contains(t, env, gitutil.GitOptionalLocksOff)
 	assert.Contains(t, env, "LEAPMUX_WORKER=1")
+}
+
+func TestFinalizeAgentEnv_PinsNoPromptForAgents(t *testing.T) {
+	t.Parallel()
+
+	t.Run("always pins LEAPMUX_CONTROL_NO_PROMPT=1 even without ExtraEnv", func(t *testing.T) {
+		t.Parallel()
+		out := FinalizeAgentEnv([]string{
+			"PATH=/usr/bin",
+			controlenv.NoPromptVariable + "=0",
+		}, agent.Options{})
+		assert.Equal(t, []string{"1"}, envutil.ValuesFor(out, controlenv.NoPromptVariable))
+	})
+
+	t.Run("does not duplicate when ExtraEnv sets LEAPMUX_CONTROL_NO_PROMPT", func(t *testing.T) {
+		t.Parallel()
+		out := FinalizeAgentEnv([]string{"PATH=/usr/bin"}, agent.Options{
+			ExtraEnv: []string{controlenv.NoPromptVariable + "=custom"},
+		})
+		assert.Equal(t, []string{"custom"}, envutil.ValuesFor(out, controlenv.NoPromptVariable))
+	})
 }
 
 // TestFinalizeAgentEnv_KeepsTheLaunchEnv pins the other half of
@@ -198,13 +220,26 @@ func TestFinalizeAgentEnvScrubsTheQwenShellContext(t *testing.T) {
 func TestFinalizeAgentEnvScrubsTheSessionOfEachHarness(t *testing.T) {
 	t.Parallel()
 	for harness, keys := range map[string][]string{
-		"Grok Build": {"GROK_SESSION_ID"},
-		"Kiro":       {"KIRO_SESSION_ID"},
-		"Oh My Pi":   {"AGENT", "PI_SESSION_FILE"},
-		"MiMo Code":  {"MIMOCODE", "MIMOCODE_PID", "MIMOCODE_RUN_ID", "MIMOCODE_PROCESS_ROLE"},
-		"Codewhale":  {"CODEWHALE_SANDBOX", "DEEPSEEK_SANDBOX", "CODEWHALE_SESSION_ID"},
-		"Amp":        {"AMP_THREAD_ID", "AMP_CURRENT_THREAD_ID", "AGENT_THREAD_ID", "AI_AGENT"},
+		"Grok Build":       {"GROK_SESSION_ID"},
+		"Kiro":             {"KIRO_SESSION_ID", "KIRO_CHAT_SHELL", "AMAZON_Q_CHAT_SHELL"},
+		"Oh My Pi":         {"AGENT", "PI_SESSION_ID", "PI_SESSION_FILE"},
+		"MiMo Code":        {"MIMOCODE", "MIMOCODE_PID", "MIMOCODE_RUN_ID", "MIMOCODE_PROCESS_ROLE"},
+		"Codewhale":        {"CODEWHALE_SANDBOX", "DEEPSEEK_SANDBOX", "CODEWHALE_SESSION_ID"},
+		"Amp":              {"AMP_THREAD_ID", "AMP_CURRENT_THREAD_ID", "AGENT_THREAD_ID", "AI_AGENT"},
+		"GitHub Copilot":   {"COPILOT_CLI_BINARY_VERSION", "COPILOT_RUN_APP", "COPILOT_AGENT_SESSION_ID"},
+		"ZCode":            {"ZCODE_SESSION_ID", "ZCODE_PROJECT_DIR"},
+		"Kimi Code":        {"KIMI_CODE_SESSION_ID", "KIMI_CODE_WORKSPACE_ID"},
+		"CodeBuddy":        {"CODEBUDDY", "CODEBUDDY_SESSION_ID", "CODEBUDDY_SESSION_KIND"},
+		"Junie":            {"JUNIE_SESSION_ID", "MATTERHORN_SESSION_ID"},
+		"Dirac":            {"DIRAC_ACTIVE"},
+		"Qoder":            {"QODER_SESSION_ID", "QODER_CLI_VERSION", "QODER_CLI_BIN"},
+		"Command Code":     {"COMMANDCODE_SCRATCHPAD", "COMMAND_CODE_WORKTREE_NAME"},
+		"DeepSeek Harness": {"DSH_SHELL", "DSH_SESSION_ID"},
+		"Gemini CLI":       {"GEMINI_CLI_IN_SHELL", "GEMINI_CLI_NESTED_SESSION"},
+		"Muse Code":        {"MUSE_SESSION_ID", "MUSE_THREAD_ID", "MUSE_TOOL_USE_ID"},
+		"Antigravity":      {"ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN"},
 		"Cline": {
+			"CLINE_ACTIVE",
 			"CLINE_RUN_AS_HUB_DAEMON", "CLINE_NO_INTERACTIVE", "CLINE_WRAPPER_PATH",
 			"CLINE_CONNECTOR_CLI_LAUNCH", "CLINE_CONNECTOR_STARTING_INSTANCE", "CLINE_CONNECTOR_SUPERVISED",
 			"CLINE_HOOK_AGENT_RESUME", "CLINE_SANDBOX", "CLINE_SANDBOX_DATA_DIR",

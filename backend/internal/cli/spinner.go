@@ -12,8 +12,9 @@ import (
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 // Spinner renders a single-line animated wait indicator on stderr when stderr is
-// an interactive TTY and output is in non-quiet text mode. In non-TTY or
-// machine formats (--json, --quiet), it is a no-op so stdout/stderr stay clean.
+// an interactive TTY, output is in non-quiet text mode, and the environment is
+// not marked non-interactive (CI, LEAPMUX_CONTROL_NO_PROMPT, or a coding agent).
+// Otherwise it is a no-op so stdout/stderr stay clean.
 type Spinner struct {
 	w       io.Writer
 	active  bool
@@ -30,7 +31,7 @@ type Spinner struct {
 // Always call Stop before printing the final stdout result.
 func StartSpinner(p *Printer, label string) *Spinner {
 	s := &Spinner{}
-	if p == nil || p.Err == nil || p.Format != FormatText || !isTerminalWriter(p.Err) || !ColorEnabled(p.Err, p.Color) {
+	if p == nil || p.Err == nil || p.Format != FormatText || NonInteractiveReason() != "" || !isTerminalWriter(p.Err) || !ColorEnabled(p.Err, p.Color) {
 		return s
 	}
 	s.w = p.Err

@@ -18,7 +18,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
-	"github.com/leapmux/leapmux/internal/util/agentenv"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/util/termsanitize"
@@ -98,21 +97,11 @@ func shouldFocusNewTab(inv *cli.Invocation) bool {
 	return !isAgentEnvironment()
 }
 
-// isAgentEnvironment reports whether the CLI runs inside an agent tab, CI, or
-// another known coding-agent process where stealing window focus is disruptive.
+// isAgentEnvironment reports whether the CLI runs inside an agent tab, CI,
+// LEAPMUX_CONTROL_NO_PROMPT, or another known coding-agent process where
+// stealing window focus is disruptive.
 func isAgentEnvironment() bool {
-	if strings.EqualFold(strings.TrimSpace(os.Getenv(controlenv.TabTypeVariable)), "agent") {
-		return true
-	}
-	if strings.TrimSpace(os.Getenv("CI")) != "" {
-		return true
-	}
-	for _, key := range agentenv.HarnessDetectionMarkers {
-		if strings.TrimSpace(os.Getenv(key)) != "" {
-			return true
-		}
-	}
-	return false
+	return cli.NonInteractiveReason() != ""
 }
 
 // addWorkingDirFlag registers --dir, the working directory of a new tab.

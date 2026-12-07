@@ -121,7 +121,7 @@ func (*WorkerIPCClient) controlPeer() {}
 // terminal never does -- a supervisor that gives its child a pseudo-terminal
 // is the ordinary case. Presence is the whole test, the way NO_COLOR works:
 // ANY non-empty value refuses the prompt.
-const noPromptEnv = "LEAPMUX_CONTROL_NO_PROMPT"
+const noPromptEnv = cli.NoPromptEnv
 
 // promptsAllowed reports whether this process may open a prompt that ends
 // only when a person acts on os.Stdin.
@@ -130,18 +130,17 @@ func promptsAllowed() bool {
 }
 
 // PromptsAllowedFor reports whether this process may open an interactive
-// prompt on in, honoring LEAPMUX_CONTROL_NO_PROMPT and terminal detection.
+// prompt on in, honoring non-interactive environment signals (such as
+// LEAPMUX_CONTROL_NO_PROMPT, CI, and coding-agent markers) and terminal
+// detection.
 func PromptsAllowedFor(in *os.File) bool {
-	return os.Getenv(noPromptEnv) == "" && cli.IsTerminalFile(in)
+	return cli.PromptsAllowed(in)
 }
 
 // noPromptReason states WHY this process may not prompt, so a refusal can
 // state the condition the caller is able to change.
 func noPromptReason() string {
-	if os.Getenv(noPromptEnv) != "" {
-		return noPromptEnv + " is set"
-	}
-	return "stdin is not a terminal"
+	return cli.NoPromptReason()
 }
 
 // ConnectURL returns the base URL ConnectRPC clients should use.

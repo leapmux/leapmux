@@ -28,6 +28,7 @@ const setupDispatchConfirmationPrompt = "Apply the reviewed changes? [y/N]"
 
 func runSetupAfterReview(t *testing.T, host *developertools.Host, args []string, beforeConfirmation func()) (int, string) {
 	t.Helper()
+	cli.ClearNonInteractiveEnv(t)
 	master, terminal, err := pty.Open()
 	require.NoError(t, err)
 	defer func() { _ = master.Close(); _ = terminal.Close() }()

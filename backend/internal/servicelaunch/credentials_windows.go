@@ -9,6 +9,8 @@ import (
 	"os"
 
 	"golang.org/x/term"
+
+	"github.com/leapmux/leapmux/internal/cli"
 )
 
 // readAccountPassword uses the console's protected input mode. The native
@@ -17,8 +19,8 @@ func readAccountPassword(ctx context.Context, account string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return nil, fmt.Errorf("configure startup interactively to enter the password for %s", account)
+	if !cli.PromptsAllowed(os.Stdin) {
+		return nil, fmt.Errorf("configure startup interactively to enter the password for %s (%s)", account, cli.NoPromptReason())
 	}
 	if _, err := fmt.Fprintf(os.Stdout, "Password for %s (LeapMux does not store it): ", account); err != nil {
 		return nil, err

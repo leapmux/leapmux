@@ -31,6 +31,7 @@ func TestRequirePasswordReturnsTheFlagValueWithoutPrompting(t *testing.T) {
 // path: a piped password is a password in a script or a log, and reading
 // one would defeat the point of prompting.
 func TestRequirePasswordRefusesWhenStdinIsNotATerminal(t *testing.T) {
+	cli.ClearNonInteractiveEnv(t)
 	_, err := RequirePassword(t.Context(), "", "Password: ", nil, nil)
 	require.Error(t, err)
 	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code, "the missing flag is a usage error")
@@ -67,7 +68,7 @@ func TestPromptPassword_ReturnsImmediatelyWhenContextAlreadyCanceled(t *testing.
 }
 
 func TestPromptPassword_RefusesNonTerminalInjectedFile(t *testing.T) {
-	t.Setenv(noPromptEnv, "")
+	cli.ClearNonInteractiveEnv(t)
 	r, w, err := os.Pipe()
 	require.NoError(t, err)
 	t.Cleanup(func() {

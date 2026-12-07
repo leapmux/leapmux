@@ -21,7 +21,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/util/agentenv"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
@@ -121,17 +120,14 @@ func TestShouldFocusNewTab_AgentAwareDefaults(t *testing.T) {
 }
 
 func TestIsAgentEnvironment_DetectsOpenCodeMarkers(t *testing.T) {
-	t.Setenv(controlenv.TabTypeVariable, "")
-	t.Setenv("CI", "")
-	for _, key := range agentenv.HarnessDetectionMarkers {
-		t.Setenv(key, "")
-	}
+	cli.ClearNonInteractiveEnv(t)
 	assert.False(t, isAgentEnvironment())
 
 	for _, tc := range []struct {
 		key   string
 		value string
 	}{
+		{key: controlenv.NoPromptVariable, value: "1"},
 		{key: controlenv.TabTypeVariable, value: "agent"},
 		{key: "CI", value: "true"},
 		{key: "OPENCODE_CLIENT", value: "cli"},
@@ -140,17 +136,38 @@ func TestIsAgentEnvironment_DetectsOpenCodeMarkers(t *testing.T) {
 		{key: "MIMOCODE_CLIENT", value: "leapmux"},
 		{key: "QWEN_CODE", value: "1"},
 		{key: "GOOSE_TERMINAL", value: "1"},
+		{key: "ZCODE_SESSION_ID", value: "zc-1"},
+		{key: "KIMI_CODE_SESSION_ID", value: "kimi-1"},
+		{key: "DSH_SHELL", value: "1"},
+		{key: "CODEBUDDY_SESSION_ID", value: "cb-1"},
+		{key: "MUSE_SESSION_ID", value: "muse-1"},
+		{key: "JUNIE_SESSION_ID", value: "junie-1"},
+		{key: "COPILOT_AGENT_SESSION_ID", value: "cp-1"},
 	} {
 		t.Setenv(tc.key, tc.value)
 		assert.Truef(t, isAgentEnvironment(), "%s=%q must be detected as an agent environment", tc.key, tc.value)
 		t.Setenv(tc.key, "")
 	}
 
-	// Generic trace and ambient keys must not suppress focus in ordinary shells.
-	for _, key := range []string{"TRACEPARENT", "TRACESTATE", "CONVERSATION_ID", "MEMORY_DIR", "TRANSCRIPT_PATH", "AGENT_ID"} {
-		t.Setenv(key, "ambient-value")
-		assert.Falsef(t, isAgentEnvironment(), "%s must not trigger agent environment detection", key)
-		t.Setenv(key, "")
+	// Human terminal tabs, disabled CI, and generic trace/ambient keys must not
+	// suppress focus in ordinary shells.
+	for _, tc := range []struct {
+		key   string
+		value string
+	}{
+		{key: controlenv.TabTypeVariable, value: "terminal"},
+		{key: "CI", value: "false"},
+		{key: "CI", value: "0"},
+		{key: "TRACEPARENT", value: "ambient-value"},
+		{key: "TRACESTATE", value: "ambient-value"},
+		{key: "CONVERSATION_ID", value: "ambient-value"},
+		{key: "MEMORY_DIR", value: "ambient-value"},
+		{key: "TRANSCRIPT_PATH", value: "ambient-value"},
+		{key: "AGENT_ID", value: "ambient-value"},
+	} {
+		t.Setenv(tc.key, tc.value)
+		assert.Falsef(t, isAgentEnvironment(), "%s=%q must not trigger agent environment detection", tc.key, tc.value)
+		t.Setenv(tc.key, "")
 	}
 }
 

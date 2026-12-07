@@ -33,7 +33,7 @@ func LocalSetupHost(ctx context.Context) *developertools.Host {
 
 func SetupInteractive(inv *Invocation) bool {
 	in, ok := inv.Stdin.(*os.File)
-	return os.Getenv("LEAPMUX_CONTROL_NO_PROMPT") == "" && ok && IsTerminalFile(in) && isTerminalWriter(inv.Printer.Out) && isTerminalWriter(inv.Printer.Err) && inv.Printer.Format == FormatText
+	return NonInteractiveReason() == "" && ok && IsTerminalFile(in) && isTerminalWriter(inv.Printer.Out) && isTerminalWriter(inv.Printer.Err) && inv.Printer.Format == FormatText
 }
 
 // SuggestSetup lets the OS account arbitrate the one-time invitation. Neither
@@ -44,7 +44,7 @@ func SuggestSetup(inv *Invocation) {
 	})
 }
 func suggestSetup(inv *Invocation, present func(context.Context, func() error) (bool, error)) {
-	if !SetupInteractive(inv) || inv.Changed("format") || inv.Changed("quiet") || inv.Changed("json") || os.Getenv("CI") != "" || os.Getenv("LEAPMUX_CONTROL_SOCK") != "" {
+	if !SetupInteractive(inv) || inv.Changed("format") || inv.Changed("quiet") || inv.Changed("json") || os.Getenv("LEAPMUX_CONTROL_SOCK") != "" {
 		return
 	}
 	_, _ = present(inv.Context, func() error {

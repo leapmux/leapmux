@@ -106,7 +106,17 @@ func FinalizeAgentEnv(env []string, opts agent.Options) []string {
 	// these -- so appending would layer a second entry rather than replace the
 	// inherited one. See envutil.PinEnv.
 	env = envutil.PinEnv(env, "LEAPMUX_WORKER=1", gitutil.GitOptionalLocksOff)
-	return controlenv.Apply(env, opts.ExtraEnv)
+	// Always supply LEAPMUX_CONTROL_NO_PROMPT=1 before opts.ExtraEnv so every
+	// agent spawned by LeapMux (including providers that inject no
+	// provider-specific marker) disables interactive CLI prompts even inside a
+	// PTY, while keeping opts.ExtraEnv authoritative and last. Human terminal
+	// tabs do not pass through FinalizeAgentEnv.
+	extra := make([]string, 0, len(opts.ExtraEnv)+1)
+	if !envutil.HasKey(opts.ExtraEnv, controlenv.NoPromptVariable) {
+		extra = append(extra, controlenv.NoPromptVariable+"=1")
+	}
+	extra = append(extra, opts.ExtraEnv...)
+	return controlenv.Apply(env, extra)
 }
 
 // StoredSessionQueryForLaunch builds a StoredSessionQuery from a launch's home

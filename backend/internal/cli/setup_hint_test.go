@@ -25,9 +25,8 @@ func TestSuggestSetupClaimsOnlyForInteractiveSuccess(t *testing.T) {
 	master, slave, err := pty.Open()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })
-	for _, variable := range []string{"CI", "LEAPMUX_CONTROL_SOCK", "LEAPMUX_CONTROL_NO_PROMPT"} {
-		t.Setenv(variable, "")
-	}
+	ClearNonInteractiveEnv(t)
+	t.Setenv("LEAPMUX_CONTROL_SOCK", "")
 	makeInv := func() *Invocation {
 		cmd := &cobra.Command{Use: "up"}
 		AddOutputFlags(cmd)
@@ -54,9 +53,19 @@ func TestSuggestSetupClaimsOnlyForInteractiveSuccess(t *testing.T) {
 			})
 		})
 	}
-	for _, key := range []string{"CI", "LEAPMUX_CONTROL_SOCK", "LEAPMUX_CONTROL_NO_PROMPT"} {
-		t.Run(key, func(t *testing.T) {
-			t.Setenv(key, "1")
+	for _, tc := range []struct {
+		key   string
+		value string
+	}{
+		{"CI", "1"},
+		{"LEAPMUX_CONTROL_SOCK", "1"},
+		{"LEAPMUX_CONTROL_NO_PROMPT", "1"},
+		{"LEAPMUX_CONTROL_TAB_TYPE", "agent"},
+		{"CLAUDECODE", "1"},
+		{"ANTIGRAVITY_AGENT", "1"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
 			suggestSetup(makeInv(), func(context.Context, func() error) (bool, error) {
 				t.Fatal("environment suppressed the invitation")
 				return false, nil
@@ -76,9 +85,8 @@ func TestSuggestSetupClaimsOnlyForInteractiveSuccess(t *testing.T) {
 }
 
 func TestSuggestSetupPreservesTheInvitationWhenTheTerminalWriteFails(t *testing.T) {
-	for _, variable := range []string{"CI", "LEAPMUX_CONTROL_SOCK", "LEAPMUX_CONTROL_NO_PROMPT"} {
-		t.Setenv(variable, "")
-	}
+	ClearNonInteractiveEnv(t)
+	t.Setenv("LEAPMUX_CONTROL_SOCK", "")
 	master, slave, err := pty.Open()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/loopbackauth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -374,6 +375,8 @@ func TestElevate_RefusesWhenNobodyCanAnswerThePrompt(t *testing.T) {
 // that gives its child a pseudo-terminal is the ordinary case where the
 // detection says yes and the truth is no.
 func TestPromptsAllowed_ObeysTheOptOut(t *testing.T) {
+	cli.ClearNonInteractiveEnv(t)
+
 	t.Setenv(noPromptEnv, "1")
 	assert.False(t, promptsAllowed())
 
@@ -383,8 +386,17 @@ func TestPromptsAllowed_ObeysTheOptOut(t *testing.T) {
 	assert.False(t, promptsAllowed())
 
 	t.Setenv(noPromptEnv, "")
-	// With the variable clear the answer is the terminal detection, which
-	// under `go test` is false: no test process owns one.
+	// CI and coding-agent markers also refuse prompting even if stdin were a TTY.
+	t.Setenv("CI", "true")
+	assert.False(t, promptsAllowed())
+	t.Setenv("CI", "")
+
+	t.Setenv("CLAUDECODE", "1")
+	assert.False(t, promptsAllowed())
+	t.Setenv("CLAUDECODE", "")
+
+	// With non-interactive signals clear the answer is the terminal detection,
+	// which under `go test` is false: no test process owns one.
 	assert.Equal(t, isInteractive(), promptsAllowed())
 }
 

@@ -74,6 +74,9 @@ const (
 	// AgentProviderVariable holds the provider of an agent tab, as its
 	// contract token.
 	AgentProviderVariable = VariablePrefix + "AGENT_PROVIDER"
+	// NoPromptVariable disables interactive CLI prompts regardless of terminal
+	// detection. Any non-empty value turns prompting off.
+	NoPromptVariable = VariablePrefix + "NO_PROMPT"
 )
 
 // Apply returns environ with the remote-control context of one spawn applied.

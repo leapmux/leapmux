@@ -258,7 +258,7 @@ func TestAuthInterceptor_RepairFailureAttachesHintAndUnwrapsBoth(t *testing.T) {
 
 	t.Run("non-terminal stdin without env var states terminal reason", func(t *testing.T) {
 		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
-		t.Setenv(noPromptEnv, "")
+		cli.ClearNonInteractiveEnv(t)
 
 		mux := http.NewServeMux()
 		mux.HandleFunc(leapmuxv1connect.UserServiceListMyAPITokensProcedure, func(w http.ResponseWriter, _ *http.Request) {

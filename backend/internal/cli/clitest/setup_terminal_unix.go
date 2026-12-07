@@ -47,9 +47,8 @@ func NewSetupTerminal(t *testing.T) SetupTerminal {
 		}
 		return ""
 	}})
-	for _, key := range []string{"LEAPMUX_CONTROL_SOCK", "CI", "LEAPMUX_CONTROL_NO_PROMPT"} {
-		t.Setenv(key, "")
-	}
+	cli.ClearNonInteractiveEnv(t)
+	t.Setenv("LEAPMUX_CONTROL_SOCK", "")
 	master, slave, err := pty.Open()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = slave.Close(); _ = master.Close() })

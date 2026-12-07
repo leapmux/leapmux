@@ -269,12 +269,20 @@ func TestNoPromptEnvRefusesInteractiveSetup(t *testing.T) {
 	t.Cleanup(func() { isInteractiveInput = originalInteractive })
 
 	t.Run("empty env allows interactive input", func(t *testing.T) {
-		t.Setenv(lifecycleNoPromptEnv, "")
+		cli.ClearNonInteractiveEnv(t)
+		require.NoError(t, requireInteractiveInput("--startup=login or --startup=boot", "--yes"))
+	})
+
+	t.Run("human terminal tab and CI=false allow interactive input", func(t *testing.T) {
+		cli.ClearNonInteractiveEnv(t)
+		t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", "terminal")
+		t.Setenv("CI", "false")
 		require.NoError(t, requireInteractiveInput("--startup=login or --startup=boot", "--yes"))
 	})
 
 	for _, val := range []string{"1", "true", "0"} {
 		t.Run("non-empty env value "+val+" refuses interactive prompting", func(t *testing.T) {
+			cli.ClearNonInteractiveEnv(t)
 			t.Setenv(lifecycleNoPromptEnv, val)
 			err := requireInteractiveInput("--startup=login or --startup=boot", "--yes")
 			require.Error(t, err)
@@ -285,8 +293,31 @@ func TestNoPromptEnvRefusesInteractiveSetup(t *testing.T) {
 		})
 	}
 
+	for _, tc := range []struct {
+		name  string
+		key   string
+		value string
+		want  string
+	}{
+		{name: "CI", key: "CI", value: "true", want: "CI"},
+		{name: "agent tab", key: "LEAPMUX_CONTROL_TAB_TYPE", value: "agent", want: "LEAPMUX_CONTROL_TAB_TYPE=agent"},
+		{name: "coding agent marker", key: "CLAUDECODE", value: "1", want: "CLAUDECODE"},
+	} {
+		t.Run(tc.name+" refuses interactive prompting", func(t *testing.T) {
+			cli.ClearNonInteractiveEnv(t)
+			t.Setenv(tc.key, tc.value)
+			err := requireInteractiveInput("--startup=login or --startup=boot", "--yes")
+			require.Error(t, err)
+			assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.Contains(t, err.Error(), "--startup")
+			assert.Contains(t, err.Error(), "--yes")
+		})
+	}
+
 	for _, verb := range []string{"enable", "start", "restart"} {
 		t.Run(verb+" refuses without reading stdin or mutating", func(t *testing.T) {
+			cli.ClearNonInteractiveEnv(t)
 			t.Setenv(lifecycleNoPromptEnv, "1")
 			root := t.TempDir()
 			manager := &nativeStartRecorder{t: t}

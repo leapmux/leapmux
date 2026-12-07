@@ -95,9 +95,9 @@ func readTrimmedLine(ctx context.Context, in io.Reader) (string, error) {
 }
 
 // lifecycleNoPromptEnv disables interactive prompts regardless of terminal
-// detection, matching LEAPMUX_CONTROL_NO_PROMPT in internal/cli/control.
+// detection, matching LEAPMUX_CONTROL_NO_PROMPT in internal/cli.
 // Presence is the whole test: any non-empty value refuses prompting.
-const lifecycleNoPromptEnv = "LEAPMUX_CONTROL_NO_PROMPT"
+const lifecycleNoPromptEnv = cli.NoPromptEnv
 
 // isInteractiveInput reports whether standard input is an interactive terminal.
 // Tests replace it to exercise interactive prompt flows without a PTY.
@@ -106,10 +106,11 @@ var isInteractiveInput = func() bool {
 }
 
 // requireInteractiveInput refuses missing setup options when interactive
-// prompting is disabled via LEAPMUX_CONTROL_NO_PROMPT or stdin is not a TTY.
+// prompting is disabled via environment signals (LEAPMUX_CONTROL_NO_PROMPT, CI,
+// or coding-agent markers) or when stdin is not a TTY.
 func requireInteractiveInput(missingOptions ...string) error {
-	if os.Getenv(lifecycleNoPromptEnv) != "" {
-		return cli.Usagef("%s disables interactive prompts; pass %s", lifecycleNoPromptEnv, strings.Join(missingOptions, " and "))
+	if reason := cli.NonInteractiveReason(); reason != "" {
+		return cli.Usagef("%s; interactive prompts are disabled; pass %s", reason, strings.Join(missingOptions, " and "))
 	}
 	if isInteractiveInput() {
 		return nil
