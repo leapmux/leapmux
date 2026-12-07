@@ -1,8 +1,10 @@
+import type { MobileOverlay } from '~/components/shell/MobileLayout'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import * as solidDnd from '@thisbeyond/solid-dnd'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMobileOverlayState } from '~/components/shell/MobileLayout'
 import { TabBar } from '~/components/shell/TabBar'
 import * as terminalStatusStyles from '~/components/shell/terminalStatus.css'
 import { PreferencesProvider } from '~/context/PreferencesContext'
@@ -127,7 +129,9 @@ vi.mock('~/components/common/DropdownMenu', async () => {
       return (
         <>
           {trigger()}
-          {props.children}
+          {props['data-testid']
+            ? <div data-testid={props['data-testid']}>{props.children}</div>
+            : props.children}
         </>
       )
     },
@@ -180,6 +184,7 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   tabChipCount: 'tabChipCount',
   tabChipChevron: 'tabChipChevron',
   mobileNewTab: 'mobileNewTab',
+  mobileMenuTrigger: 'mobileMenuTrigger',
   sheetPanel: 'sheetPanel',
   sheetPanelOpen: 'sheetPanelOpen',
   sheetPanelClip: 'sheetPanelClip',
@@ -856,15 +861,22 @@ describe('tabBar mobile variant', () => {
     onRename?: (tab: Tab, title: string) => void
     onNewAgentAdvanced?: () => void
     onToggleDrawer?: (side: 'left' | 'right') => void
+    showAddButton?: boolean
+    archived?: boolean
+    initialOverlay?: MobileOverlay
   }
 
   /**
-   * Renders the mobile bar with a real signal behind the sheet-open prop, the
-   * same contract AppShell's overlay state feeds it.
+   * Renders the mobile bar with the real overlay state machine, the same
+   * contract AppShell's overlay state feeds it.
    */
   function renderMobileTabBar(tabs: Tab[] | (() => Tab[]), activeTabKey: string | null, opts: MobileOpts = {}) {
-    const [sheetOpen, setSheetOpen] = createSignal(false)
-    const onToggleSheetSpy = vi.fn(() => setSheetOpen(prev => !prev))
+    const mobileOverlay = createMobileOverlayState()
+    if (opts.initialOverlay === 'left' || opts.initialOverlay === 'right')
+      mobileOverlay.openDrawer(opts.initialOverlay)
+    else if (opts.initialOverlay === 'sheet')
+      mobileOverlay.toggleSheet()
+    const onToggleSheetSpy = vi.fn(() => mobileOverlay.toggleSheet())
     const view = render(() => (
       <PreferencesProvider>
         <TabBar
@@ -873,28 +885,34 @@ describe('tabBar mobile variant', () => {
             ? tabs()
             : tabs}
           activeTabKey={activeTabKey}
+          {...(opts.archived !== undefined
+            ? { archived: opts.archived }
+            : {})}
           onSelect={opts.onSelect ?? noop}
           onClose={opts.onClose ?? noop}
           onRename={opts.onRename ?? noop}
           newTab={{
             ...defaultProps.newTab,
+            ...(opts.showAddButton !== undefined
+              ? { showAddButton: opts.showAddButton }
+              : {}),
             ...(opts.onNewAgentAdvanced !== undefined
               ? { onNewAgentAdvanced: opts.onNewAgentAdvanced }
               : {}),
           }}
           mobile={{
-            sheetOpen,
+            overlay: mobileOverlay.overlay,
             onToggleDrawer: (side) => {
-              setSheetOpen(false)
+              mobileOverlay.toggleDrawer(side)
               opts.onToggleDrawer?.(side)
             },
             onToggleSheet: onToggleSheetSpy,
-            onCloseSheet: () => setSheetOpen(false),
+            onCloseSheet: mobileOverlay.closeSheet,
           }}
         />
       </PreferencesProvider>
     ))
-    return { view, sheetOpen, onToggleSheetSpy }
+    return { view, overlay: mobileOverlay.overlay, onToggleSheetSpy }
   }
 
   const twoTabs = () => [
@@ -1038,6 +1056,7 @@ describe('tabBar mobile variant', () => {
 
     const rendered = renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
     expect(barChromeLabels()).toEqual([
+      'Menu',
       'Toggle workspaces',
       'tab-chip',
       'collapsed-new-tab-button',
@@ -1046,26 +1065,68 @@ describe('tabBar mobile variant', () => {
     expect(screen.queryByTestId('tab-bar-spacer')).toBeNull()
     rendered.view.unmount()
 
-    renderMobileTabBar([], null)
-    expect(barChromeLabels()).toEqual(['Toggle workspaces', 'collapsed-new-tab-button', 'Toggle files'])
+    const noTabs = renderMobileTabBar([], null)
+    expect(barChromeLabels()).toEqual([
+      'Menu',
+      'Toggle workspaces',
+      'collapsed-new-tab-button',
+      'Toggle files',
+    ])
     expect(screen.getByTestId('tab-bar-spacer')).toBeInTheDocument()
+    noTabs.view.unmount()
+
+    renderMobileTabBar([], null, { showAddButton: false })
+    expect(barChromeLabels()).toEqual(['Menu', 'Toggle workspaces', 'Toggle files'])
+    expect(screen.getByTestId('tab-bar-spacer')).toBeInTheDocument()
+    expect(screen.queryByTestId('collapsed-new-tab-button')).toBeNull()
   })
 
-  it('puts About and Preferences in the + menu after Advanced (no titlebar app menu on mobile)', () => {
+  it('tracks drawer open state on the left and right sidebar toggles', () => {
+    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
+    const leftBtn = screen.getByRole('button', { name: 'Toggle workspaces' })
+    const rightBtn = screen.getByRole('button', { name: 'Toggle files' })
+
+    expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(leftBtn)
+    expect(leftBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
+
+    // Opening the opposite drawer closes the first through the shared overlay state.
+    fireEvent.click(rightBtn)
+    expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(rightBtn).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.click(rightBtn)
+    expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('exposes About, Developer tools, Preferences, and Log out in a dedicated app menu instead of the + menu', () => {
     setShowAboutDialog.mockClear()
     openPreferences.mockClear()
     renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
 
-    expect(screen.getByText('App')).toBeInTheDocument()
-    const prefs = screen.getByRole('menuitem', { name: /Preferences/ })
-    const about = screen.getByRole('menuitem', { name: /About/ })
-    const advanced = screen.getByText('Advanced')
-    expect(advanced.compareDocumentPosition(prefs) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-    expect(screen.getByRole('menuitem', { name: 'Log out' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: /Switch mode/ })).toBeNull()
+    const trigger = screen.getByTestId('app-menu-trigger')
+    expect(trigger).toHaveAttribute('aria-label', 'Menu')
+    expect(screen.queryByText('App')).toBeNull()
+
+    const appMenu = within(screen.getByTestId('app-menu'))
+    const about = appMenu.getByRole('menuitem', { name: /About/ })
+    const devTools = appMenu.getByRole('menuitem', { name: /Developer tools/ })
+    const prefs = appMenu.getByRole('menuitem', { name: /Preferences/ })
+    expect(appMenu.getByRole('menuitem', { name: 'Log out' })).toBeInTheDocument()
+    expect(appMenu.queryByRole('menuitem', { name: /Switch mode/ })).toBeNull()
+
+    // The "+" menu keeps only new-tab and view items, not UserMenuItems.
+    expect(screen.getAllByRole('menuitem', { name: /Preferences/ })).toHaveLength(1)
+    expect(screen.getAllByRole('menuitem', { name: 'Log out' })).toHaveLength(1)
 
     fireEvent.click(about)
     expect(setShowAboutDialog).toHaveBeenCalledWith(true)
+    fireEvent.click(devTools)
+    expect(openPreferences).toHaveBeenCalledWith('developer-tools')
+    openPreferences.mockClear()
     fireEvent.click(prefs)
     // No category: the entry points ask for the dialog, and the dialog's own
     // default decides which section that lands on (DEFAULT_NAV_GROUP_ID).
@@ -1074,22 +1135,47 @@ describe('tabBar mobile variant', () => {
     expect(openPreferences).toHaveBeenCalledWith()
   })
 
+  it('keeps the mobile app menu reachable when there are no workspaces or tabs', () => {
+    openPreferences.mockClear()
+    renderMobileTabBar([], null, { showAddButton: false })
+
+    expect(screen.queryByTestId('collapsed-new-tab-button')).toBeNull()
+    expect(screen.queryByTestId('tab-chip')).toBeNull()
+    expect(screen.getByTestId('app-menu-trigger')).toBeInTheDocument()
+
+    const appMenu = within(screen.getByTestId('app-menu'))
+    fireEvent.click(appMenu.getByRole('menuitem', { name: /Preferences/ }))
+    expect(openPreferences).toHaveBeenCalledWith()
+    expect(appMenu.getByRole('menuitem', { name: 'Log out' })).toBeInTheDocument()
+  })
+
+  it('keeps the mobile app menu reachable in an archived workspace with tabs', () => {
+    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { showAddButton: false, archived: true })
+
+    expect(screen.getByTestId('tab-chip')).toBeInTheDocument()
+    expect(screen.queryByTestId('collapsed-new-tab-button')).toBeNull()
+    expect(screen.getByTestId('app-menu-trigger')).toBeInTheDocument()
+    expect(within(screen.getByTestId('app-menu')).getByRole('menuitem', { name: /Preferences/ })).toBeInTheDocument()
+  })
+
   // A credential-free connection holds no session, so there is nothing to log
   // out of: the desktop app's local socket, or a solo hub whose account has no
   // password. A solo hub that HOLDS one hands its callers a real session and
   // keeps the item.
-  it('hides Log out from the mobile App menu on a credential-free connection', () => {
+  it('hides Log out from the mobile app menu on a credential-free connection', () => {
     isAutoAuthenticated.value = true
     renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
-    expect(screen.getByRole('menuitem', { name: /Preferences/ })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Log out' })).toBeNull()
+    const appMenu = within(screen.getByTestId('app-menu'))
+    expect(appMenu.getByRole('menuitem', { name: /Preferences/ })).toBeInTheDocument()
+    expect(appMenu.queryByRole('menuitem', { name: 'Log out' })).toBeNull()
   })
 
-  it('offers Switch mode on the mobile App menu in the desktop app', () => {
+  it('offers Switch mode on the mobile app menu in the desktop app', () => {
     isDesktopApp.value = true
     renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
-    expect(screen.getByRole('menuitem', { name: /Switch mode/ })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: /About LeapMux Desktop/ })).toBeInTheDocument()
+    const appMenu = within(screen.getByTestId('app-menu'))
+    expect(appMenu.getByRole('menuitem', { name: /Switch mode/ })).toBeInTheDocument()
+    expect(appMenu.getByRole('menuitem', { name: /About LeapMux Desktop/ })).toBeInTheDocument()
   })
 
   it('closing the last tab closes the sheet, whose only bar toggle (the chip) is gone', () => {

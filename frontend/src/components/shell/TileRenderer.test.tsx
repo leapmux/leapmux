@@ -314,6 +314,9 @@ interface RenderRendererOptions {
   /** Extra tiles to mount beside focusedTileId for split-pane tests. */
   extraTileIds?: string[]
   isMobileLayout?: () => boolean
+  isActiveWorkspaceMutatable?: () => boolean
+  mobileOverlay?: ReturnType<typeof createMobileOverlayState>
+  renderMobileTabBar?: boolean
   onActivateLocalLink?: NonNullable<Parameters<typeof createTileRenderer>[0]['onActivateLocalLink']>
   closeTabTree?: Parameters<typeof createTileRenderer>[0]['tab']['closeTabTree']
 }
@@ -387,7 +390,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         } as any,
       },
       workspace: {
-        isActiveWorkspaceMutatable: () => true,
+        isActiveWorkspaceMutatable: options.isActiveWorkspaceMutatable ?? (() => true),
         isActiveWorkspaceArchived: options.isActiveWorkspaceArchived ?? (() => false),
         activeWorkspace: options.activeWorkspace ?? (() => ({ id: s.workspaceId })),
       },
@@ -416,7 +419,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       },
       chrome: {
         isMobileLayout: options.isMobileLayout ?? (() => false),
-        mobileOverlay: createMobileOverlayState(),
+        mobileOverlay: options.mobileOverlay ?? createMobileOverlayState(),
       },
       refs: {
         focusEditorRef: createImperativeRef(),
@@ -433,7 +436,9 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
     options.onRenderer?.(r)
     return (
       <>
-        {r.renderTile(focusedTileId)}
+        {options.renderMobileTabBar
+          ? r.tabBarElement()
+          : r.renderTile(focusedTileId)}
         <For each={options.extraTileIds ?? []}>
           {tileId => r.renderTile(tileId)}
         </For>
@@ -2791,6 +2796,38 @@ describe('StartupPromptDialog', () => {
       outlineOpen = false
       expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
       expect(renderer.isFocusedChatOutlineOpen()).toBe(false)
+    })
+
+    it('wires mobile tabBarElement to overlay state and keeps app-menu-trigger when no workspace is mutatable', () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      const mobileOverlay = createMobileOverlayState()
+
+      renderRenderer(s, tileId, {
+        isMobileLayout: () => true,
+        isActiveWorkspaceMutatable: () => false,
+        activeWorkspace: () => null,
+        mobileOverlay,
+        renderMobileTabBar: true,
+      })
+
+      expect(screen.getByTestId('app-menu-trigger')).toBeInTheDocument()
+      expect(screen.queryByTestId('collapsed-new-tab-button')).toBeNull()
+
+      const leftBtn = screen.getByRole('button', { name: 'Toggle workspaces' })
+      const rightBtn = screen.getByRole('button', { name: 'Toggle files' })
+      expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
+      expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
+
+      fireEvent.click(leftBtn)
+      expect(mobileOverlay.overlay()).toBe('left')
+      expect(leftBtn).toHaveAttribute('aria-expanded', 'true')
+      expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
+
+      fireEvent.click(rightBtn)
+      expect(mobileOverlay.overlay()).toBe('right')
+      expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
+      expect(rightBtn).toHaveAttribute('aria-expanded', 'true')
     })
   })
 })

@@ -2220,7 +2220,7 @@ describe('submitLoginForm', () => {
 })
 
 describe('openAppAs', () => {
-  const shell = '(page >> testid=app-menu-trigger.first | page >> testid=collapsed-new-tab-button).first'
+  const shell = 'page >> testid=app-menu-trigger.first'
 
   it('sets the session cookie before the load, and requires the authenticated shell', async () => {
     const { root, log } = fakeTree()

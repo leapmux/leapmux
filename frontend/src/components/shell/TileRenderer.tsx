@@ -1061,7 +1061,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         {...(isMobileLayout()
           ? {
               mobile: {
-                sheetOpen: () => mobileOverlay.overlay() === 'sheet',
+                overlay: mobileOverlay.overlay,
                 onToggleDrawer: mobileOverlay.toggleDrawer,
                 onToggleSheet: mobileOverlay.toggleSheet,
                 onCloseSheet: mobileOverlay.closeSheet,

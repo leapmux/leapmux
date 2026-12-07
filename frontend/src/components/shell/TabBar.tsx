@@ -1,4 +1,5 @@
 import type { Component, JSX } from 'solid-js'
+import type { MobileOverlay } from './MobileLayout'
 import type { TileActions } from './TileActionsMenu'
 import type { TabPopAction } from '~/components/common/TabContextMenu'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -10,6 +11,7 @@ import Bot from 'lucide-solid/icons/bot'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Menu from 'lucide-solid/icons/menu'
+import PanelLeft from 'lucide-solid/icons/panel-left'
 import PanelRight from 'lucide-solid/icons/panel-right'
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
@@ -38,6 +40,7 @@ import { canCloseTab, canRenameTab, tabDisplayLabel, tabKey, tabTooltipShowWhen,
 import { canParentTab, isAgentTab } from '~/stores/tab.types'
 import { menuSectionHeader } from '~/styles/shared.css'
 import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
+import { PanelLeftFilled, PanelRightFilled } from './SidebarIcons'
 import * as styles from './TabBar.css'
 import { useTabDrag } from './TabDragContext'
 import { TabSheet } from './TabSheet'
@@ -106,8 +109,8 @@ interface TabBarNewTabProps {
  * rather than mobile chrome that silently does nothing.
  */
 interface TabBarMobileProps {
-  /** Whether the tab sheet is open — the shell's overlay state owns this. */
-  sheetOpen: () => boolean
+  /** Which mobile overlay is up — the shell's overlay state owns this. */
+  overlay: () => MobileOverlay
   onToggleDrawer: (side: 'left' | 'right') => void
   onToggleSheet: () => void
   onCloseSheet: () => void
@@ -677,8 +680,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   /**
    * The collapsed "+" new-tab dropdown, shared by the minimal strip variant
    * and the mobile bar — one UI in two visibility regimes, kept in lockstep
-   * by one component. On mobile the titlebar (and its app menu) is gone, so
-   * About / Preferences / Log out hitch a ride here after Advanced.
+   * by one component.
    */
   const CollapsedNewTabMenu: Component<{ wrapperClass: string }> = menuProps => (
     <div class={menuProps.wrapperClass}>
@@ -695,11 +697,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
         )}
       >
         {renderMoreMenuItems()}
-        <Show when={props.mobile}>
-          <hr />
-          <li class={menuSectionHeader}>App</li>
-          <UserMenuItems />
-        </Show>
       </DropdownMenu>
     </div>
   )
@@ -865,30 +862,57 @@ export const TabBar: Component<TabBarProps> = (props) => {
         )}
       >
         {(mobile) => {
+          const isSheetOpen = () => mobile().overlay() === 'sheet'
+          const isLeftOpen = () => mobile().overlay() === 'left'
+          const isRightOpen = () => mobile().overlay() === 'right'
           // Closing the last tab from inside the sheet removes the chip —
           // the sheet's only toggle — so the sheet closes with it instead
           // of staying open over the empty tile state with no bar control
           // left to dismiss it by (the scrim still works, but it should
           // not have to).
           createEffect(() => {
-            if (props.tabs.length === 0 && mobile().sheetOpen())
+            if (props.tabs.length === 0 && isSheetOpen())
               mobile().onCloseSheet()
           })
           return (
             <>
+              {/* Mobile has no CustomTitlebar, so the app menu sits at the far
+                  left of the tab bar — always reachable even with no workspace
+                  or an archived workspace, matching desktop's hamburger menu. */}
+              <DropdownMenu
+                trigger={triggerProps => (
+                  <IconButton
+                    icon={Menu}
+                    iconSize="lg"
+                    size="xl"
+                    class={styles.mobileMenuTrigger}
+                    aria-label="Menu"
+                    data-testid="app-menu-trigger"
+                    {...triggerProps}
+                  />
+                )}
+                data-testid="app-menu"
+              >
+                <UserMenuItems />
+              </DropdownMenu>
+
+              <IconButton
+                icon={isLeftOpen()
+                  ? PanelLeftFilled
+                  : PanelLeft}
+                iconSize="lg"
+                size="xl"
+                aria-label="Toggle workspaces"
+                aria-expanded={isLeftOpen()}
+                onClick={() => mobile().onToggleDrawer('left')}
+              />
+
               {/* Mobile: the strip collapses to a chip that opens the tab sheet.
                   The chip is hidden while the tile has no tabs — a "0" chip that
                   toggles an empty sheet explains nothing, and the main area's
                   empty-state buttons are the affordance for creating the first
                   tab. Its flex role (filling the middle so the files toggle
                   lands at the right end) is held by a spacer in its absence. */}
-              <IconButton
-                icon={Menu}
-                iconSize="lg"
-                size="xl"
-                aria-label="Toggle workspaces"
-                onClick={() => mobile().onToggleDrawer('left')}
-              />
               <Show
                 when={props.tabs.length > 0}
                 fallback={<div class={styles.mobileBarSpacer} data-testid="tab-bar-spacer" aria-hidden="true" />}
@@ -898,7 +922,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   class={styles.tabChip}
                   data-testid="tab-chip"
                   aria-haspopup="dialog"
-                  aria-expanded={mobile().sheetOpen()}
+                  aria-expanded={isSheetOpen()}
                   onClick={() => mobile().onToggleSheet()}
                 >
                   {/* Always truthy here — the chip renders only with tabs — but
@@ -931,10 +955,13 @@ export const TabBar: Component<TabBarProps> = (props) => {
               </Show>
 
               <IconButton
-                icon={PanelRight}
+                icon={isRightOpen()
+                  ? PanelRightFilled
+                  : PanelRight}
                 iconSize="lg"
                 size="xl"
                 aria-label="Toggle files"
+                aria-expanded={isRightOpen()}
                 onClick={() => mobile().onToggleDrawer('right')}
               />
             </>
@@ -949,7 +976,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
       <Show when={props.mobile}>
         {mobile => (
           <TabSheet
-            open={mobile().sheetOpen}
+            open={() => mobile().overlay() === 'sheet'}
             onClose={mobile().onCloseSheet}
             tileId={props.tileId}
             tabCount={() => props.tabs.length}
