@@ -90,8 +90,10 @@ describe('OpenChildArtifactDialog', () => {
     ))
 
     expect(screen.getByText('Release Checklist')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass('outline')
     const submit = screen.getByRole('button', { name: 'Open artifact' })
     expect(submit).toBeEnabled()
+    expect(submit).not.toHaveClass('outline')
 
     fireEvent.click(submit)
     expect(await screen.findByRole('alert')).toHaveTextContent('parent closed')

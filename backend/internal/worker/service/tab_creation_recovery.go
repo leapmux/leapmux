@@ -166,8 +166,8 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 		request = &leapmuxv1.RegisterTabPayloadRequest{}
 	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		if !caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) ||
-			!caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ) ||
-			!caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE) ||
+			!caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) ||
+			!caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) ||
 			!caller.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE) {
 			return errors.New("pending artifact creation has no creation grant")
 		}

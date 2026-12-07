@@ -61,6 +61,7 @@ describe('CloseTabTreeDialog', () => {
       />
     ))
     const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveClass('outline')
     expect(dialog.getByText('File', { exact: true })).toBeVisible()
     setLiveTab({ ...tab, filePath: '/linked/README.md' })
     expect(dialog.getAllByText('README.md')).toHaveLength(1)
@@ -359,6 +360,7 @@ describe('RemoveStaleTabDialog', () => {
       />
     ))
     const dialog = screen.getByRole('dialog', { name: 'Remove stale tab' })
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveClass('outline')
     expect(within(dialog).getByText('Stale Agent')).toBeVisible()
     expect(within(dialog).getByText(/Worker is unavailable/)).toBeVisible()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove tab from layout' }))

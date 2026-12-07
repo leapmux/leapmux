@@ -699,7 +699,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 }
 
 func (svc *Service) setArtifactLibraryHidden(ctx context.Context, caller channel.Caller, artifactID string, hidden bool) error {
-	if !caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE) {
+	if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) {
 		return errArtifactAccess
 	}
 	launch := svc.artifactLaunch(caller)

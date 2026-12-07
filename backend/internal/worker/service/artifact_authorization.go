@@ -22,7 +22,7 @@ func isDirectArtifactCaller(caller channel.Caller) bool {
 }
 
 func canWriteArtifactViewer(caller channel.Caller) bool {
-	return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE)
+	return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE)
 }
 
 func (svc *Service) authorizeArtifactViewerCreation(ctx context.Context, q *db.Queries, caller channel.Caller, address *leapmuxv1.ArtifactAddress) error {

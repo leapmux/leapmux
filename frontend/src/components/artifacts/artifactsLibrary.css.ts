@@ -119,8 +119,12 @@ export const libraryRowSelected = style({
 })
 
 export const libraryRowActive = style({
-  boxShadow: 'inset 2px 0 0 var(--primary)',
-  backgroundColor: 'color-mix(in srgb, var(--primary) 8%, transparent)',
+  backgroundColor: 'var(--secondary)',
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'var(--muted)',
+    },
+  },
 })
 
 export const libraryMobileList = style({
@@ -292,22 +296,20 @@ export const sectionList = style({
   flex: 1,
   minHeight: 0,
   overflowY: 'auto',
-  padding: 'var(--space-1)',
+  padding: 'var(--space-1) 0',
   display: 'flex',
   flexDirection: 'column',
-  gap: '2px',
 })
 
 export const sectionRow = style({
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
-  padding: '4px var(--space-1)',
-  borderRadius: 'var(--radius-small)',
+  padding: 'var(--space-1) var(--space-2)',
   minWidth: 0,
   selectors: {
     '&:hover': {
-      backgroundColor: 'var(--muted)',
+      backgroundColor: 'var(--card)',
     },
   },
 })
@@ -348,13 +350,17 @@ export const sectionRowTitleRow = style({
 })
 
 export const sectionRowActive = style({
-  backgroundColor: 'var(--accent)',
-  boxShadow: 'inset 2px 0 0 var(--primary)',
+  backgroundColor: 'var(--secondary)',
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'var(--muted)',
+    },
+  },
 })
 
 export const sectionRowLocated = style({
-  outline: '2px solid var(--primary)',
-  outlineOffset: '-1px',
+  backgroundColor: 'color-mix(in srgb, var(--primary) 16%, transparent)',
+  boxShadow: 'inset 0 0 0 1.5px var(--primary)',
 })
 
 export const sectionRowOpenBadge = style({

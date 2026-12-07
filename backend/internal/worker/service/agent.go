@@ -1250,7 +1250,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					// rather than wait for a SQLite lock, a wait with no
 					// practical limit (`sqlitedb.Open`).
 					events := svc.privateEventsSnapshot(ctx, owner)
-					if isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ) {
+					if isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) {
 						events = append(events, &leapmuxv1.WorkerPrivateEvent{
 							Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady{
 								ArtifactRevisionSubscriptionReady: &leapmuxv1.ArtifactRevisionSubscriptionReady{},
@@ -5071,8 +5071,10 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 // IMAGE payload reached a file:read-only caller in the first place.
 func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 	switch tabType {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE:
 		return leapmuxv1.Scope_SCOPE_AGENT_READ, true
+	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+		return leapmuxv1.Scope_SCOPE_ARTIFACT_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		return leapmuxv1.Scope_SCOPE_TERMINAL_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
@@ -5164,7 +5166,7 @@ func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEven
 	case *leapmuxv1.WorkerPrivateEvent_SshHostsChanged:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
 	case *leapmuxv1.WorkerPrivateEvent_ArtifactRevisionsChanged, *leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady:
-		return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ)
+		return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
 	default:
 		return false
 	}

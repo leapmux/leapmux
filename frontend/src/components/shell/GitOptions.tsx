@@ -512,7 +512,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
         <div class={warningText} role="status">
           Working-tree status is unavailable.
           {' '}
-          <button type="button" onClick={fetchWorkingTree} disabled={workingTreeFetcher.loading()}>Retry</button>
+          <button type="button" class="outline small" onClick={fetchWorkingTree} disabled={workingTreeFetcher.loading()}>Retry</button>
         </div>
       </Show>
     </>

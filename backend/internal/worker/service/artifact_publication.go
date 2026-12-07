@@ -179,7 +179,7 @@ func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.
 	if caller.UserID.IsZero() || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
 		return nil, errArtifactAccess
 	}
-	if !caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE) {
+	if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) {
 		return nil, errArtifactAccess
 	}
 	if isDirectArtifactCaller(caller) {

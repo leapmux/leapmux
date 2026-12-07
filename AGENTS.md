@@ -587,6 +587,21 @@ color-mix percents, light/dark shadows, focus halo, and motion).
     navigation/tab indicators, focus rings, and links. Keep passive metadata
     (date pills, step numbers, pre-release badges, secondary tags) neutral on
     `--muted` or `--card` with `--muted-foreground`.
+  - Plain `<button>` inherits Oat's solid `--primary` fill, so never leave a
+    Cancel button, secondary action, or dropdown trigger unstyled: give Cancel
+    and secondary buttons `class="outline"` (and `data-variant="danger"` when
+    opening a destructive confirmation), and compose `fieldTrigger` (plus
+    `fieldTriggerChevron` from `~/styles/shared.css`) on form-field dropdown
+    triggers.
+  - **No one-side borders; prefer full-bleed background fills.** Do not
+    introduce a one-side border or inset accent bar (`border-left`,
+    `border-inline-start`, or `box-shadow: inset Npx 0 0 …`) to mark selected,
+    active, or highlighted list, sidebar, or table rows. Prefer a full-bleed
+    background fill (`var(--secondary)`, with `var(--muted)` on hover, matching
+    `sharedTree.css.ts` and `FilesSection.css.ts`) where the list container
+    uses zero horizontal padding (`padding: var(--space-1) 0`) and each row
+    carries the horizontal inset and zero border radius so the highlight bleeds
+    cleanly to the left and right edges.
   - Use derived OKLab tokens (`--primary-hover`, `--warning-text`,
     `--success-text`, `--danger-text`) for hover fills and semantic text; raw
     `--warning`/`--success`/`--danger` fail light-mode contrast as text. Never

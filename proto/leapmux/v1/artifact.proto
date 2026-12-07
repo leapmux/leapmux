@@ -6,34 +6,34 @@ import "leapmux/v1/access.proto";
 service WorkerArtifactService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
   rpc PublishArtifact(PublishArtifactRequest) returns (ArtifactRevisionView) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
   rpc DiscoverArtifacts(DiscoverArtifactsRequest) returns (DiscoverArtifactsResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
   rpc StageArtifactDiscovery(StageArtifactDiscoveryRequest) returns (ArtifactDiscoveryProgress) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
   rpc GetArtifact(GetArtifactRequest) returns (GetArtifactResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
   }
   rpc ListArtifactRevisions(ListArtifactRevisionsRequest) returns (ListArtifactRevisionsResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
   }
   rpc LinkArtifactRevision(LinkArtifactRevisionRequest) returns (ArtifactRevisionView) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
   rpc ListMessageArtifacts(ListMessageArtifactsRequest) returns (ListMessageArtifactsResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
   }
   rpc ListArtifacts(ListArtifactsRequest) returns (ListArtifactsResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
   }
   rpc HideArtifact(HideArtifactRequest) returns (HideArtifactResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
   rpc UnhideArtifact(UnhideArtifactRequest) returns (UnhideArtifactResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
 }
 

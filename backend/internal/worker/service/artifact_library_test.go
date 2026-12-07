@@ -782,9 +782,11 @@ func TestArtifactLibraryUnicodeSearchAndRevisionlessSources(t *testing.T) {
 	assert.Equal(t, unicodeView.GetRevision().GetRef().GetRevisionId(), tabRevResp.GetRevisions()[0].GetRevision().GetRef().GetRevisionId())
 }
 
-func TestArtifactsTabCloseRequiresAgentReadScope(t *testing.T) {
+func TestArtifactsTabCloseRequiresArtifactReadScope(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher, _, _ := artifactPublicationFixture(t)
+	artifactReadOnly := artifactTestCaller(t, svc)
+	artifactReadOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
 	agentReadOnly := artifactTestCaller(t, svc)
 	agentReadOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_AGENT_READ)
 	fileReadOnly := artifactTestCaller(t, svc)
@@ -801,15 +803,17 @@ func TestArtifactsTabCloseRequiresAgentReadScope(t *testing.T) {
 		},
 	}))
 
-	// file:read-only caller cannot close an ARTIFACTS tab: exact kind is
-	// PermissionDenied, and disguising it as FILE fails precondition on stored
-	// kind mismatch while leaving the payload open.
-	deniedExact := callArtifactRPC(t, dispatcher, fileReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		&leapmuxv1.CloseTabRequest{
-			Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
-		}, nil)
-	require.Len(t, deniedExact.errors, 1)
-	assert.EqualValues(t, codes.PermissionDenied, deniedExact.errors[0].code)
+	// file:read-only and agent:read-only callers cannot close an ARTIFACTS tab:
+	// exact kind is PermissionDenied, and disguising it as FILE fails
+	// precondition on stored kind mismatch while leaving the payload open.
+	for _, caller := range []channel.Caller{fileReadOnly, agentReadOnly} {
+		deniedExact := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+			&leapmuxv1.CloseTabRequest{
+				Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
+			}, nil)
+		require.Len(t, deniedExact.errors, 1)
+		assert.EqualValues(t, codes.PermissionDenied, deniedExact.errors[0].code)
+	}
 
 	deniedDisguised := callArtifactRPC(t, dispatcher, fileReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 		&leapmuxv1.CloseTabRequest{
@@ -821,8 +825,8 @@ func TestArtifactsTabCloseRequiresAgentReadScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, storedKind)
 
-	// agent:read caller can close the ARTIFACTS tab cleanly.
-	callArtifactRPC(t, dispatcher, agentReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+	// artifact:read caller can close the ARTIFACTS tab cleanly.
+	callArtifactRPC(t, dispatcher, artifactReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 		&leapmuxv1.CloseTabRequest{
 			Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
 		}, &leapmuxv1.CloseTabResponse{})
@@ -831,10 +835,10 @@ func TestArtifactsTabCloseRequiresAgentReadScope(t *testing.T) {
 func TestArtifactsTabRejectsWorktreeRemoveBeforeGitWrite(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher, _, _ := artifactPublicationFixture(t)
-	agentReadOnly := artifactTestCaller(t, svc)
-	agentReadOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_AGENT_READ)
+	artifactReadOnly := artifactTestCaller(t, svc)
+	artifactReadOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
 	withGitWrite := artifactTestCaller(t, svc)
-	withGitWrite.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_AGENT_READ, leapmuxv1.Scope_SCOPE_GIT_WRITE)
+	withGitWrite.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_ARTIFACT_READ, leapmuxv1.Scope_SCOPE_GIT_WRITE)
 
 	tabID := "artifacts-lib-no-remove-tab"
 	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{
@@ -849,7 +853,7 @@ func TestArtifactsTabRejectsWorktreeRemoveBeforeGitWrite(t *testing.T) {
 
 	// Both with and without git:write, WORKTREE_ACTION_REMOVE on ARTIFACTS must
 	// return InvalidArgument rather than PermissionDenied or silently closing.
-	for _, caller := range []channel.Caller{agentReadOnly, withGitWrite} {
+	for _, caller := range []channel.Caller{artifactReadOnly, withGitWrite} {
 		w := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 			&leapmuxv1.CloseTabRequest{
 				Tab:            &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
@@ -864,12 +868,12 @@ func TestArtifactsTabRejectsWorktreeRemoveBeforeGitWrite(t *testing.T) {
 	// match the stored payload, regardless of caller scopes, leaving the tab open.
 	fileAndGit := artifactTestCaller(t, svc)
 	fileAndGit.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_FILE_READ, leapmuxv1.Scope_SCOPE_GIT_WRITE)
-	fileAgentAndGit := artifactTestCaller(t, svc)
-	fileAgentAndGit.Scopes = authscope.MustNew(
+	fileArtifactAndGit := artifactTestCaller(t, svc)
+	fileArtifactAndGit.Scopes = authscope.MustNew(
 		leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_FILE_READ,
-		leapmuxv1.Scope_SCOPE_AGENT_READ, leapmuxv1.Scope_SCOPE_GIT_WRITE,
+		leapmuxv1.Scope_SCOPE_ARTIFACT_READ, leapmuxv1.Scope_SCOPE_GIT_WRITE,
 	)
-	for _, caller := range []channel.Caller{fileAndGit, fileAgentAndGit} {
+	for _, caller := range []channel.Caller{fileAndGit, fileArtifactAndGit} {
 		misdeclared := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 			&leapmuxv1.CloseTabRequest{
 				Tab:            &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE},
@@ -890,7 +894,7 @@ func TestArtifactsTabRejectsWorktreeRemoveBeforeGitWrite(t *testing.T) {
 		VALUES (?, ?, ?, ?, zeroblob(32), X'', X'', X'', ?)
 	`, svc.RegisteredBy().String(), svc.WorkerID, pendingTabID, int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACTS), creationPending)
 	require.NoError(t, err)
-	for _, caller := range []channel.Caller{agentReadOnly, withGitWrite} {
+	for _, caller := range []channel.Caller{artifactReadOnly, withGitWrite} {
 		w := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 			&leapmuxv1.CloseTabRequest{
 				Tab:            &leapmuxv1.TabIdent{TabId: pendingTabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
@@ -994,4 +998,60 @@ func TestListArtifactsEnforcesExplicitScope(t *testing.T) {
 		}, nil)
 	require.Len(t, bad.errors, 1)
 	assert.EqualValues(t, codes.InvalidArgument, bad.errors[0].code)
+}
+
+func TestArtifactRPCsRequireDedicatedArtifactScopes(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _, _ := artifactPublicationFixture(t)
+
+	agentWriteOnly := artifactTestCaller(t, svc)
+	agentWriteOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_WRITE).Close()
+	artifactReadOnly := artifactTestCaller(t, svc)
+	artifactReadOnly.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_ARTIFACT_READ).Close()
+	artifactWrite := artifactTestCaller(t, svc)
+	artifactWrite.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE).Close()
+
+	pubReq := &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dedicated-scope-publish",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+		Title:     "Scope Check",
+		Source:    []byte("# Scope Check\n"),
+	}
+
+	// Neither agent:write nor artifact:read may publish an artifact.
+	for _, caller := range []channel.Caller{agentWriteOnly, artifactReadOnly} {
+		denied := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, pubReq, nil)
+		require.Len(t, denied.errors, 1)
+		assert.EqualValues(t, codes.PermissionDenied, denied.errors[0].code)
+	}
+
+	// artifact:write publishes cleanly without agent:write or file:read.
+	var published leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, artifactWrite, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, pubReq, &published)
+	artifactID := published.GetRevision().GetRef().GetArtifactId()
+	require.NotEmpty(t, artifactID)
+
+	// agent:write (which implies agent:read) cannot list or hide/unhide artifacts.
+	listReq := &leapmuxv1.ListArtifactsRequest{Scope: leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_ALL}
+	deniedList := callArtifactRPC(t, dispatcher, agentWriteOnly, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, listReq, nil)
+	require.Len(t, deniedList.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, deniedList.errors[0].code)
+
+	// artifact:read lists cleanly, but cannot hide.
+	var listed leapmuxv1.ListArtifactsResponse
+	callArtifactRPC(t, dispatcher, artifactReadOnly, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, listReq, &listed)
+	require.Len(t, listed.GetArtifacts(), 1)
+
+	for _, caller := range []channel.Caller{agentWriteOnly, artifactReadOnly} {
+		deniedHide := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
+			&leapmuxv1.HideArtifactRequest{ArtifactId: artifactID}, nil)
+		require.Len(t, deniedHide.errors, 1)
+		assert.EqualValues(t, codes.PermissionDenied, deniedHide.errors[0].code)
+	}
+
+	// artifact:write hides and unhides cleanly.
+	callArtifactRPC(t, dispatcher, artifactWrite, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
+		&leapmuxv1.HideArtifactRequest{ArtifactId: artifactID}, &leapmuxv1.HideArtifactResponse{})
+	callArtifactRPC(t, dispatcher, artifactWrite, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
+		&leapmuxv1.UnhideArtifactRequest{ArtifactId: artifactID}, &leapmuxv1.UnhideArtifactResponse{})
 }

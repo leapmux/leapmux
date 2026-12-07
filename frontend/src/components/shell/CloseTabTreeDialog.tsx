@@ -236,7 +236,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
                     <Show
                       when={pushRow() === key()}
                       fallback={(
-                        <button type="button" disabled={pending()} onClick={() => setPushRow(key())}>Push reviewed commits…</button>
+                        <button type="button" class="outline" disabled={pending()} onClick={() => setPushRow(key())}>Push reviewed commits…</button>
                       )}
                     >
                       <p class={styles.path}>
@@ -254,7 +254,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
                         {' '}
                         {selection.destinationRef}
                       </p>
-                      <button type="button" disabled={pending()} onClick={() => void push(row, selection)}>Push commit</button>
+                      <button type="button" class="outline" disabled={pending()} onClick={() => void push(row, selection)}>Push commit</button>
                     </Show>
                   )}
                 </Show>
@@ -267,9 +267,9 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
         </Show>
       </div>
       <footer class={actionsFooter}>
-        <button type="button" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
+        <button type="button" class="outline" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
         <Show when={props.onMove}>
-          {move => <button type="button" disabled={pending()} onClick={() => move()()}>Move tabs</button>}
+          {move => <button type="button" class="outline" disabled={pending()} onClick={() => move()()}>Move tabs</button>}
         </Show>
         <Show
           when={selectedRows().length > 0}

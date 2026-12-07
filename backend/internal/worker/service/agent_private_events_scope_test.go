@@ -303,9 +303,9 @@ func TestArtifactPrivateEventsFilterBeforeOverflow(t *testing.T) {
 	bus.bufSize = 1
 	t.Cleanup(bus.Stop)
 	owner := userid.MustNew("artifact-owner")
-	direct := channel.NewCaller(owner, mustScopes("file:read agent:read"))
+	direct := channel.NewCaller(owner, mustScopes("file:read artifact:read"))
 	direct.ChannelLifetime = channel.NewChannelLifetime(ctx)
-	fileOnly := channel.NewCaller(owner, mustScopes("file:read"))
+	fileOnly := channel.NewCaller(owner, mustScopes("file:read agent:read"))
 	fileOnly.ChannelLifetime = direct.ChannelLifetime
 	delegated := direct
 	delegated.RelayWorkerID = "other-worker"

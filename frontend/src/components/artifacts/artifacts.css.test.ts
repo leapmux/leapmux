@@ -14,6 +14,11 @@ const htmlPreviewSource = readFileSync(
   'utf8',
 )
 
+const librarySource = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), 'artifactsLibrary.css.ts'),
+  'utf8',
+)
+
 describe('artifacts.css', () => {
   it('bounds artifactReader and artifactReaderPane to the tile height with hidden overflow', () => {
     const reader = extractStyleCallBlock(source, 'artifactReader')
@@ -62,5 +67,25 @@ describe('artifacts.css', () => {
     const region = extractStyleCallBlock(htmlPreviewSource, 'previewRegion')
     expect(region).not.toContain('maxHeight')
     expect(region).toContain(`overflowX: 'auto'`)
+  })
+
+  it('bleeds Artifacts sidebar rows edge-to-edge without one-side accent borders', () => {
+    const list = extractStyleCallBlock(librarySource, 'sectionList')
+    expect(list).toContain(`padding: 'var(--space-1) 0'`)
+
+    const row = extractStyleCallBlock(librarySource, 'sectionRow')
+    expect(row).not.toContain('borderRadius')
+
+    const active = extractStyleCallBlock(librarySource, 'sectionRowActive')
+    expect(active).toContain(`backgroundColor: 'var(--secondary)'`)
+    expect(active).not.toContain('boxShadow')
+    expect(active).not.toContain('borderLeft')
+    expect(active).not.toContain('borderInlineStart')
+
+    const libraryActive = extractStyleCallBlock(librarySource, 'libraryRowActive')
+    expect(libraryActive).toContain(`backgroundColor: 'var(--secondary)'`)
+    expect(libraryActive).not.toContain('boxShadow')
+    expect(libraryActive).not.toContain('borderLeft')
+    expect(libraryActive).not.toContain('borderInlineStart')
   })
 })

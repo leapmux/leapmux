@@ -25,7 +25,7 @@ func TestArtifactHistoryUsesExclusiveCursorAndEncodedBudget(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
 	reader := artifactTestCaller(t, svc)
-	reader.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_READ)
+	reader.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
 	publish := func(index int, base *leapmuxv1.ArtifactAddress) *leapmuxv1.ArtifactRevisionView {
 		t.Helper()
 		var result leapmuxv1.ArtifactRevisionView
@@ -165,6 +165,8 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 	foreign.UserID = userid.MustNew("other-owner")
 	noRead := reader
 	noRead.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_FILE_READ)
+	agentOnlyRead := reader
+	agentOnlyRead.Scopes = authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_READ)
 	revokedLocal := publisher
 	revokedLocal.ControlLaunchID = "revoked-launch"
 
@@ -176,6 +178,7 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 		{reader, wrongFamily, codes.NotFound},
 		{foreign, testArtifactAddress(first), codes.PermissionDenied},
 		{noRead, testArtifactAddress(first), codes.PermissionDenied},
+		{agentOnlyRead, testArtifactAddress(first), codes.PermissionDenied},
 		{revokedLocal, testArtifactAddress(first), codes.PermissionDenied},
 	} {
 		for _, rpc := range []struct {

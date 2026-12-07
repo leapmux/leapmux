@@ -32,7 +32,7 @@ export const SetTabParentDialog: Component<{
       <TabParentPicker draft={draft} hidePlacement disabled={pending()} />
       <Show when={error()}>{message => <p role="alert">{message()}</p>}</Show>
       <footer class={actionsFooter}>
-        <button type="button" onClick={() => props.onCancel()} disabled={pending()}>Cancel</button>
+        <button type="button" class="outline" onClick={() => props.onCancel()} disabled={pending()}>Cancel</button>
         <button
           type="button"
           disabled={pending() || Boolean(draft.issue())}
@@ -87,7 +87,7 @@ export const NewChildTabDialog: Component<{
       </p>
       <PillGroup label="Tab type" options={kinds} selectedKey={kind()} onSelect={setKind} />
       <footer class={actionsFooter}>
-        <button type="button" onClick={() => props.onCancel()}>Cancel</button>
+        <button type="button" class="outline" onClick={() => props.onCancel()}>Cancel</button>
         <button type="button" onClick={() => props.onOpen(kind())}>Continue</button>
       </footer>
     </Dialog>
@@ -171,7 +171,7 @@ export const OpenChildFileDialog: Component<{
       <PillGroup label="View" options={fileViews} selectedKey={mode()} disabled={locked()} onSelect={setMode} />
       <Show when={error()}>{message => <p role="alert">{message()}</p>}</Show>
       <footer class={actionsFooter}>
-        <button type="button" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
+        <button type="button" class="outline" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
         <button type="button" disabled={!canSubmit()} onClick={() => void submit()}>
           {props.unresolved()
             ? 'Check original request'
@@ -224,7 +224,7 @@ export const OpenChildArtifactDialog: Component<{
       <TabParentPicker draft={draft} hidePlacement disabled={pending()} />
       <Show when={error()}>{message => <p role="alert">{message()}</p>}</Show>
       <footer class={actionsFooter}>
-        <button type="button" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
+        <button type="button" class="outline" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
         <button type="button" disabled={!canSubmit()} onClick={() => void submit()}>
           Open artifact
         </button>
