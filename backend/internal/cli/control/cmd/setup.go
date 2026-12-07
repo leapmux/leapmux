@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/developertools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/util/termsanitize"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -159,21 +162,60 @@ func runSetup(inv *cli.Invocation, completion bool) (any, error) {
 		return nil, cli.Usagef("select tools explicitly with --all, --path, --completion, or --skills")
 	}
 	if choose && !inv.Changed("worker") && !inv.Changed("ssh") && !inv.Changed("this-computer") && !inv.Changed("all-destinations") {
-		answer, err := setupAnswer(inv, "Include Workers from your current Hub in the destination chooser? [y/N] ")
-		if err != nil {
-			return nil, err
-		}
-		switch strings.ToLower(answer) {
-		case "yes", "y":
-			if err = inv.Command.Flags().Set("all-destinations", "true"); err != nil {
+		if hub, workerCount := setupHubWorkersProbe(inv); workerCount > 0 {
+			answer, err := setupAnswer(inv, formatSetupHubWorkersPrompt(hub, workerCount))
+			if err != nil {
 				return nil, err
 			}
-		case "", "n", "no":
-		default:
-			return nil, cli.Usagef("enter yes or no")
+			switch strings.ToLower(answer) {
+			case "yes", "y":
+				if err = inv.Command.Flags().Set("all-destinations", "true"); err != nil {
+					return nil, err
+				}
+			case "", "n", "no":
+			default:
+				return nil, cli.Usagef("enter yes or no")
+			}
 		}
 	}
 	return runReviewedSetup(inv, sel, choose)
+}
+
+var setupHubWorkersProbe = probeSetupHubWorkers
+
+// probeSetupHubWorkers checks whether the current Hub session is reachable and
+// owns any registered Workers so bare `leapmux setup` skips the remote-Workers
+// question when no Hub or Workers exist.
+func probeSetupHubWorkers(inv *cli.Invocation) (string, int) {
+	peer, err := control.NewClientFromEnv(explicitHub(inv.Command))
+	if err != nil {
+		return "", 0
+	}
+	probeCtx, cancel := context.WithTimeout(inv.Context, 2*time.Second)
+	defer cancel()
+	origin, user, err := setupPeerIdentity(probeCtx, peer)
+	if err != nil {
+		return "", 0
+	}
+	rows, err := listAllWorkers(probeCtx, peer)
+	if err != nil {
+		return "", 0
+	}
+	count := 0
+	for _, w := range rows {
+		if w.RegisteredBy == user {
+			count++
+		}
+	}
+	return origin, count
+}
+
+func formatSetupHubWorkersPrompt(hub string, count int) string {
+	noun := "Workers"
+	if count == 1 {
+		noun = "Worker"
+	}
+	return fmt.Sprintf("Also configure %d %s connected to %s? [y/N] ", count, noun, termsanitize.SingleLine(hub))
 }
 
 func parallelDestinations(routes *setupRoutes, run func(int, setupDestination)) {

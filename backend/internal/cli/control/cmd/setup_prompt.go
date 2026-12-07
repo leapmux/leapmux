@@ -82,13 +82,25 @@ func chooseDestinations(inv *cli.Invocation, r *setupRoutes) error {
 
 type promptOption struct {
 	key, label   string
-	tool         pb.SetupTool
+	tool, parent pb.SetupTool
 	on, eligible int
 }
 
-func chooseSetupOptions(inv *cli.Invocation, rows []*setupDestinationResult, s *setupSelection) error {
-	s.keepDefaultTools = true
-	var options []*promptOption
+func parentToolOf(k *pb.SetupKey) pb.SetupTool {
+	switch k.GetOption().(type) {
+	case *pb.SetupKey_CliDirectory:
+		return commandsTool
+	case *pb.SetupKey_Completion, *pb.SetupKey_StartupProfileId:
+		return completionTool
+	case *pb.SetupKey_SkillTarget, *pb.SetupKey_SkillName, *pb.SetupKey_StartupUpdates:
+		return skillsTool
+	default:
+		return 0
+	}
+}
+
+func collectSetupPromptOptions(rows []*setupDestinationResult) []*promptOption {
+	var raw []*promptOption
 	byKey := map[string]*promptOption{}
 	for _, r := range rows {
 		if r.Status == nil {
@@ -114,9 +126,9 @@ func chooseSetupOptions(inv *cli.Invocation, rows []*setupDestinationResult, s *
 			}
 			entry := byKey[key]
 			if entry == nil {
-				entry = &promptOption{key: key, label: label, tool: o.Key.GetTool()}
+				entry = &promptOption{key: key, label: label, tool: o.Key.GetTool(), parent: parentToolOf(o.Key)}
 				byKey[key] = entry
-				options = append(options, entry)
+				raw = append(raw, entry)
 			}
 			entry.eligible++
 			if optionValue(o) {
@@ -124,6 +136,51 @@ func chooseSetupOptions(inv *cli.Invocation, rows []*setupDestinationResult, s *
 			}
 		}
 	}
+	ordered := make([]*promptOption, 0, len(raw))
+	placed := make(map[*promptOption]bool, len(raw))
+	for _, group := range []pb.SetupTool{commandsTool, completionTool, skillsTool} {
+		for _, o := range raw {
+			if o.tool == group {
+				ordered = append(ordered, o)
+				placed[o] = true
+			}
+		}
+		for _, o := range raw {
+			if o.parent == group {
+				ordered = append(ordered, o)
+				placed[o] = true
+			}
+		}
+	}
+	for _, o := range raw {
+		if !placed[o] {
+			ordered = append(ordered, o)
+		}
+	}
+	return ordered
+}
+
+func setupOptionsPromptText(options []*promptOption) string {
+	hintIdx := -1
+	for i, o := range options {
+		if o.tool == skillsTool && o.on == 0 {
+			hintIdx = i
+			break
+		}
+		if o.tool != 0 && o.on == 0 && hintIdx < 0 {
+			hintIdx = i
+		}
+	}
+	if hintIdx >= 0 {
+		return fmt.Sprintf("Enter +number to enable or -number to disable (e.g. +%d to enable %s), or press Enter to keep these settings: ",
+			hintIdx+1, termsanitize.SingleLine(options[hintIdx].label))
+	}
+	return "Enter +number to enable or -number to disable (e.g. +1 or -1), or press Enter to keep these settings: "
+}
+
+func chooseSetupOptions(inv *cli.Invocation, rows []*setupDestinationResult, s *setupSelection) error {
+	s.keepDefaultTools = true
+	options := collectSetupPromptOptions(rows)
 	if len(options) == 0 {
 		return nil
 	}
@@ -134,11 +191,19 @@ func chooseSetupOptions(inv *cli.Invocation, rows []*setupDestinationResult, s *
 		} else if o.on > 0 {
 			mark = "mixed"
 		}
-		if _, err := fmt.Fprintf(inv.Printer.Err, "%2d. [%s] %s\n", i+1, mark, termsanitize.SingleLine(o.label)); err != nil {
+		indent := ""
+		if o.parent != 0 {
+			indent = "  "
+		}
+		suffix := ""
+		if o.tool != 0 && o.on == 0 {
+			suffix = " (off)"
+		}
+		if _, err := fmt.Fprintf(inv.Printer.Err, "%s%2d. [%s] %s%s\n", indent, i+1, mark, termsanitize.SingleLine(o.label), suffix); err != nil {
 			return err
 		}
 	}
-	a, err := setupAnswer(inv, "Enter +number to enable or -number to disable, separated by spaces. Press Enter to keep these settings: ")
+	a, err := setupAnswer(inv, setupOptionsPromptText(options))
 	if err != nil {
 		return err
 	}
@@ -153,33 +218,53 @@ func chooseSetupOptions(inv *cli.Invocation, rows []*setupDestinationResult, s *
 		}
 		choices[i-1] = word[0] == '+'
 	}
+	explicitTools := map[pb.SetupTool]bool{}
+	enabledChild := map[pb.SetupTool]bool{}
+	disabledChild := map[pb.SetupTool]bool{}
 	for i, o := range options {
 		v, changed := choices[i]
-		if o.tool != 0 {
-			if changed {
-				s.tools[o.tool] = v
-			}
-		} else if changed {
-			s.choices[o.key] = v
-		}
-	}
-	for _, row := range rows {
-		var skillsSelected bool
-		for _, option := range row.Status.GetOptions() {
-			if option.Key.GetTool() == skillsTool {
-				skillsSelected = s.toolSelected(option)
-				break
-			}
-		}
-		if skillsSelected {
+		if !changed {
 			continue
 		}
-		for _, option := range row.Status.GetOptions() {
-			if option.Key.GetSkillTarget() != "" && option.Applicable {
-				if _, changed := s.choices[setupKeyName(option.Key)]; changed {
-					return cli.Usagef("enable Agent Skills in the same answer to change a skill root")
+		if o.tool != 0 {
+			s.tools[o.tool] = v
+			explicitTools[o.tool] = v
+		} else {
+			s.choices[o.key] = v
+			if o.parent != 0 {
+				if v {
+					enabledChild[o.parent] = true
+				} else {
+					disabledChild[o.parent] = true
 				}
 			}
+		}
+	}
+	for _, pt := range []pb.SetupTool{commandsTool, completionTool, skillsTool} {
+		if !enabledChild[pt] && !disabledChild[pt] {
+			continue
+		}
+		if v, explicit := explicitTools[pt]; explicit && !v {
+			return cli.Usagef("cannot disable %s while changing its options", toolLabel(pt))
+		}
+		if enabledChild[pt] {
+			s.tools[pt] = true
+			continue
+		}
+		// Only disabling a sub-option while the parent tool is off would do
+		// nothing; ask the user to enable the parent tool explicitly instead of
+		// silently turning it on.
+		selectedAnywhere := false
+		for _, row := range rows {
+			for _, option := range row.Status.GetOptions() {
+				if option.Key.GetTool() == pt && s.toolSelected(option) {
+					selectedAnywhere = true
+					break
+				}
+			}
+		}
+		if !selectedAnywhere {
+			return cli.Usagef("enable %s in the same answer to change its options", toolLabel(pt))
 		}
 	}
 	return nil

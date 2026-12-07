@@ -66,7 +66,49 @@ func TestSetupTerminalDisclosesBackupBeforeConfirmation(t *testing.T) {
 	assert.Empty(t, records)
 }
 
-func TestSetupTerminalRejectsSkillRootChoicesWhileSkillsAreOff(t *testing.T) {
+func TestSetupTerminalSkipsHubQuestionWithoutHubOrWorkers(t *testing.T) {
+	isolatedHome := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
+		t.Setenv(key, isolatedHome)
+	}
+	t.Setenv("LEAPMUX_HUB", "")
+
+	f := clitest.NewSetupTerminal(t)
+	f.Enter(t, "\n")
+	code, out := f.Run(t, func() int {
+		return cli.Execute(f.Context, NewCommand(), []string{"setup", "--dry-run"}, f.Terminal, f.Terminal, f.Terminal)
+	})
+	require.Equal(t, cli.ExitOK, code, out)
+	assert.NotContains(t, out, "connected to")
+	assert.NotContains(t, out, "Include Workers")
+	assert.Contains(t, out, "[x] Command-line tools")
+}
+
+func TestSetupTerminalAsksPlainHubQuestionWhenWorkersExist(t *testing.T) {
+	orig := setupHubWorkersProbe
+	t.Cleanup(func() { setupHubWorkersProbe = orig })
+	setupHubWorkersProbe = func(*cli.Invocation) (string, int) {
+		return "https://hub.example", 2
+	}
+
+	f := clitest.NewSetupTerminal(t)
+	f.Enter(t, "n\n\n")
+	code, out := f.Run(t, func() int {
+		return cli.Execute(f.Context, NewCommand(), []string{"setup", "--dry-run"}, f.Terminal, f.Terminal, f.Terminal)
+	})
+	require.Equal(t, cli.ExitOK, code, out)
+	assert.Contains(t, out, "Also configure 2 Workers connected to https://hub.example? [y/N]")
+	assert.Contains(t, out, "[x] Command-line tools")
+
+	f.Enter(t, "maybe\n")
+	code, out = f.Run(t, func() int {
+		return cli.Execute(f.Context, NewCommand(), []string{"setup", "--dry-run"}, f.Terminal, f.Terminal, f.Terminal)
+	})
+	require.Equal(t, cli.ExitUsage, code, out)
+	assert.Contains(t, out, "enter yes or no")
+}
+
+func TestSetupTerminalSkillRootAutoEnableAndConflict(t *testing.T) {
 	fixture := newSetupFixture(t)
 	require.NoError(t, os.Mkdir(filepath.Join(fixture.home, ".claude"), 0o700))
 
@@ -75,12 +117,12 @@ func TestSetupTerminalRejectsSkillRootChoicesWhileSkillsAreOff(t *testing.T) {
 	ctx := cli.WithLocalSetupHost(terminal.Context, host)
 	status, err := host.Inspect(ctx, nil)
 	require.NoError(t, err)
-	numbers := make(map[string]int)
+	ordered := collectSetupPromptOptions([]*setupDestinationResult{{Status: status}})
+	numbers := make(map[string]int, len(ordered))
+	for i, option := range ordered {
+		numbers[option.key] = i + 1
+	}
 	for _, option := range status.Options {
-		key := setupKeyName(option.Key)
-		if option.Applicable && numbers[key] == 0 {
-			numbers[key] = len(numbers) + 1
-		}
 		if option.Key.GetTool() == pb.SetupTool_SETUP_TOOL_SKILLS {
 			require.False(t, optionValue(option))
 		}
@@ -96,10 +138,15 @@ func TestSetupTerminalRejectsSkillRootChoicesWhileSkillsAreOff(t *testing.T) {
 			return cli.Execute(ctx, NewCommand(), []string{"setup", "--this-computer", "--dry-run"}, terminal.Terminal, terminal.Terminal, terminal.Terminal)
 		})
 	}
-	code, out := run(fmt.Sprintf("+%d", root))
-	require.Equal(t, cli.ExitUsage, code, out)
-	assert.Contains(t, out, "enable Agent Skills in the same answer")
-	code, out = run(fmt.Sprintf("+%d +%d -%d", group, root, agents))
+	code, out := run(fmt.Sprintf("+%d -%d", root, agents))
 	require.Equal(t, cli.ExitOK, code, out)
 	assert.Contains(t, out, filepath.Join(fixture.home, ".claude", "skills", "leapmux", "SKILL.md"))
+
+	code, out = run(fmt.Sprintf("-%d +%d", group, root))
+	require.Equal(t, cli.ExitUsage, code, out)
+	assert.Contains(t, out, "cannot disable Agent Skills while changing its options")
+
+	code, out = run(fmt.Sprintf("-%d", agents))
+	require.Equal(t, cli.ExitUsage, code, out)
+	assert.Contains(t, out, "enable Agent Skills in the same answer")
 }
