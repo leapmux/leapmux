@@ -789,7 +789,10 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
     const root = opts.bodyEl()
     if (!root || !isInteractive() || !localLinks?.canOpenChild)
       return false
-    const target = findInteractiveLocalTarget(start, root)
+    const target = findInteractiveSpanTarget(start, root, {
+      localInteractive: true,
+      fragmentInteractive: false,
+    })
     const rawHref = target && rawHrefForInteractive(target)
     if (!target || !rawHref || classifyLocalLinkKind(rawHref, localLinks.flavor) === 'directory')
       return false

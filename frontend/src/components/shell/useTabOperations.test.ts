@@ -913,7 +913,7 @@ describe('useTabOperations', () => {
           await expect(ops.handleFileOpen('/shared/file.go', 'all', {
             workerId: 'w-1',
             workingDir: '/repo',
-          }, observer)).resolves.toBe(true)
+          }, undefined, observer)).resolves.toBe(true)
 
           expect(observer.onObserved).toHaveBeenCalledOnce()
           expect(selection.activeTabForWorkspace('ws-test')?.id).toBe('open-file')

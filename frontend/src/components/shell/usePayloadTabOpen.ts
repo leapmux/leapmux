@@ -122,8 +122,6 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       workspaceId,
       open.workerId,
       open.parentTabId,
-      open.presentation?.fileViewMode,
-      open.presentation?.fileDiffBase,
       open.payload.kind?.case,
       open.key,
     ])
