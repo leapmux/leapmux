@@ -67,8 +67,10 @@ const LOADERS: Record<string, () => Promise<{ default: Theme }>> = {
   'catppuccin-mocha': () => import('@pierre/highlights/themes/catppuccin-mocha'),
   'everforest-light': () => import('@pierre/highlights/themes/everforest-light'),
   'everforest-dark': () => import('@pierre/highlights/themes/everforest-dark'),
-  'github-light': () => import('@pierre/highlights/themes/github-light'),
-  'github-dark': () => import('@pierre/highlights/themes/github-dark'),
+  // Already statically imported above for synchronous first-paint ANSI seeding;
+  // resolving directly avoids a self-referencing dynamic import in worker chunks.
+  'github-light': () => Promise.resolve({ default: githubLight }),
+  'github-dark': () => Promise.resolve({ default: githubDark }),
   'gruvbox-light-hard': () => import('@pierre/highlights/themes/gruvbox-light-hard'),
   'gruvbox-light-medium': () => import('@pierre/highlights/themes/gruvbox-light-medium'),
   'gruvbox-light-soft': () => import('@pierre/highlights/themes/gruvbox-light-soft'),

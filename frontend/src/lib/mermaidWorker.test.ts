@@ -3,7 +3,7 @@ import { PeleError } from 'pele/lazy'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { APP_MERMAID_LINK_SCHEMES } from '~/lib/mermaidRenderOptions'
 import * as sanitizeMod from '~/lib/mermaidSanitize'
-import { answerMermaidRequest } from '~/lib/mermaidWorker'
+import { answerMermaidRequest } from '~/lib/mermaidWorkerMain'
 import { deferred, settle } from '~/test-support/async'
 
 const renderAsyncMock = vi.hoisted(() => vi.fn())
@@ -43,7 +43,7 @@ async function loadWorker(): Promise<{
     responses.push(response)
   })
   vi.resetModules()
-  await import('~/lib/mermaidWorker')
+  await import('~/lib/mermaidWorkerMain')
   const handler = globalThis.onmessage as unknown as (event: MessageEvent<MermaidRenderRequest>) => Promise<void> | undefined
   return {
     handle: request => handler({ data: request } as MessageEvent<MermaidRenderRequest>),
@@ -326,5 +326,23 @@ describe('mermaidWorker', () => {
       expect(responses[0].svg).toContain('First')
       expect(responses[1].svg).toContain('Second')
     }
+  })
+
+  it('buffers messages sent to the thin mermaidWorker entry until mermaidWorkerMain loads', async () => {
+    const responses: MermaidRenderResponse[] = []
+    vi.stubGlobal('postMessage', (response: MermaidRenderResponse) => {
+      responses.push(response)
+    })
+    vi.resetModules()
+    await import('~/lib/mermaidWorker')
+    globalThis.dispatchEvent(new MessageEvent('message', {
+      data: makeRequest('flowchart LR\n  A[Boot] --> B', undefined, 42),
+    }))
+    await vi.waitFor(() => {
+      expect(responses).toHaveLength(1)
+    })
+    expect(responses[0]).toMatchObject({ type: 'render-mermaid-result', id: 42, ok: true })
+    if (responses[0]?.ok)
+      expect(responses[0].svg).toContain('Boot')
   })
 })

@@ -73,6 +73,7 @@ const WORKER_ONLY_GROUPS: readonly WorkerOnlyGroup[] = [
     name: 'the Mermaid diagram pipeline',
     modules: [
       'src/lib/mermaidWorker.ts',
+      'src/lib/mermaidWorkerMain.ts',
       'src/lib/mermaidPreprocess.ts',
       'src/lib/mermaidSanitize.ts',
       'src/lib/mermaidSanitizeCore.ts',

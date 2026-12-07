@@ -5,6 +5,7 @@ import { solidStart } from '@solidjs/start/config'
 import { vanillaExtractPlugin } from '@vanilla-extract/vite-plugin'
 import { nitro } from 'nitro/vite'
 import { defineConfig } from 'vite'
+import { noWorkerEntryBackImportPlugin } from './scripts/workerEntryBackImportGuard.ts'
 import { VITE_SOURCE_DIRECTORIES } from './viteAssetAccess.ts'
 
 const require = createRequire(import.meta.url)
@@ -36,7 +37,14 @@ export default defineConfig({
   // route boundaries to split along, so the default limit only reports noise.
   build: { sourcemap: true, chunkSizeWarningLimit: 4096 },
   // The preview Worker loads QuickJS only after Run, via a separate ESM chunk.
-  worker: { format: 'es' },
+  // Reject any worker chunk that imports back from its own entry chunk
+  // (WebKit Bug #324459 evaluates module worker entries twice in Safari / WKWebView).
+  worker: {
+    format: 'es',
+    plugins: () => [
+      noWorkerEntryBackImportPlugin(),
+    ],
+  },
   plugins: [
     vanillaExtractPlugin({ identifiers: 'debug' }),
     solidStart({ ssr: false }),
