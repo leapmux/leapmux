@@ -3,16 +3,18 @@ import type { ArtifactAddress, ArtifactRepresentation } from '~/generated/proto/
 import { equals } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { readArtifactBody } from './artifactData'
+import { peekCachedArtifactBody, readArtifactBody, storeCachedArtifactBody } from './artifactData'
 
 export function useArtifactBody(
   address: () => ArtifactAddress | undefined,
   workerId: () => string,
   representation: () => ArtifactRepresentation,
   onBody?: (body: ArtifactBody) => void,
+  opts?: { cache?: boolean | undefined },
 ) {
   const [body, setBody] = createSignal<ArtifactBody>()
   const [error, setError] = createSignal<unknown>()
+  const [loading, setLoading] = createSignal(false)
   const [attempt, setAttempt] = createSignal(0)
   // A viewport measurement can change without changing which artifact is visible.
   const selectedRead = createMemo(() => {
@@ -35,29 +37,52 @@ export function useArtifactBody(
 
   createEffect(() => {
     const read = selectedRead()
-    attempt()
+    const retryAttempt = attempt()
     setError(undefined)
-    setBody(undefined)
-    if (!read)
+    if (!read) {
+      setBody(undefined)
+      setLoading(false)
       return
+    }
+    const useCache = opts?.cache === true
+    if (useCache && retryAttempt === 0) {
+      const cached = peekCachedArtifactBody(read.worker, read.source, read.form)
+      if (cached !== undefined) {
+        setBody(cached)
+        setLoading(false)
+        onBody?.(cached)
+        return
+      }
+    }
+    setBody(undefined)
+    setLoading(true)
     const controller = new AbortController()
-    onCleanup(() => controller.abort())
+    onCleanup(() => {
+      controller.abort()
+      setLoading(false)
+    })
     void readArtifactBody(read.worker, read.source, read.form, controller.signal).then(
       (result) => {
         if (!controller.signal.aborted) {
+          if (useCache)
+            storeCachedArtifactBody(read.worker, read.source, read.form, result)
           setBody(result)
+          setLoading(false)
           onBody?.(result)
         }
       },
       (failure: unknown) => {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
           setError(failure)
+          setLoading(false)
+        }
       },
     )
   })
   return {
     body,
     error,
+    loading,
     retry: () => setAttempt(value => value + 1),
   }
 }

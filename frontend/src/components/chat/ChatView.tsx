@@ -899,7 +899,11 @@ export const ChatView: Component<ChatViewProps> = (props) => {
    * Defined after `virt` so getHeightDebug can read it without a
    * use-before-define.
    */
-  const buildMessageHost = (entry: ClassifiedEntry, artifactVisible: () => boolean): MessageBubbleHost => ({
+  const buildMessageHost = (
+    entry: ClassifiedEntry,
+    artifactVisible: () => boolean,
+    artifactMounted: () => boolean,
+  ): MessageBubbleHost => ({
     ...hostLookups(),
     get artifact() {
       const workspaceId = props.artifactWorkspaceId
@@ -931,6 +935,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         retry: () => offerArtifact(entry, false, true),
         open: props.onOpenArtifact,
         visible: artifactVisible,
+        mounted: artifactMounted,
       }
     },
     // A GETTER, for the reason `renderCache` below is one, and with a second effect
@@ -1057,7 +1062,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   // asynchronous body inside it reports to the row instead of drawing a skeleton of
   // its own and letting the row commit a height without the body's content.
   const renderMessageBubble = (entry: ClassifiedEntry, readiness: RenderReadiness, premeasureMode = false) => {
-    const artifactVisible = createMemo(() => !premeasureMode && (props.tabActive ?? true) && virt.isInViewport(entry.rowId))
+    const artifactMounted = createMemo(() => !premeasureMode && (props.tabActive ?? true))
+    const artifactVisible = createMemo(() => artifactMounted() && virt.isInViewport(entry.rowId))
     if (!premeasureMode) {
       createEffect(() => {
         if (!artifactVisible())
@@ -1071,7 +1077,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       <MessageBubble
         message={entry.message}
         prepared={entry}
-        host={buildMessageHost(entry, artifactVisible)}
+        host={buildMessageHost(entry, artifactVisible, artifactMounted)}
         {...(props.workingDir !== undefined
           ? { workingDir: props.workingDir }
           : {})}

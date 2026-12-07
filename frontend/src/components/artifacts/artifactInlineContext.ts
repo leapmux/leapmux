@@ -14,5 +14,13 @@ export interface ArtifactInlineContext {
   failed: () => boolean
   retry: () => void
   open?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
+  /** Whether the row is currently intersecting the viewport (governs playback and viewport-scoped discovery). */
   visible: () => boolean
+  /**
+   * Whether the row is actively mounted in the chat virtualizer window
+   * (viewport or overscan) on an active tab. When provided, inline artifact
+   * bodies preload and stay mounted across overscan so crossing the viewport
+   * edge causes zero scroll shift. Falls back to `visible()` when omitted.
+   */
+  mounted?: (() => boolean) | undefined
 }

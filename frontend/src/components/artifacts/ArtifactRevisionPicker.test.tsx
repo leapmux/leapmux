@@ -6,6 +6,7 @@ import { workerArtifact } from '~/api/workerRpc'
 import {
   ArtifactAddressSchema,
   ArtifactKind,
+  ArtifactListScope,
   ArtifactRevisionViewSchema,
   ArtifactSummarySchema,
   ListArtifactRevisionsResponseSchema,
@@ -481,5 +482,74 @@ describe('ArtifactRevisionPicker', () => {
     // Even after the debounced server query returns empty for the synthetic "v1"
     // suffix, the loaded choice whose formatted label matches remains visible.
     expect(screen.getByRole('menuitemradio', { name: 'CSV table v1 · message 2' })).toBeVisible()
+    expect(listSpy.mock.calls[0]?.[1]?.scope).toBe(ArtifactListScope.ALL)
+    expect(listSpy.mock.calls[1]?.[1]?.scope).toBe(ArtifactListScope.ALL)
+  })
+
+  it('augments loaded choices with server search hits from later pages and restores loaded choices when cleared', async () => {
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [
+          makeSummary({
+            artifactId: 'page1',
+            revisionId: 'r1',
+            title: 'Recent Plan',
+            kind: ArtifactKind.MARKDOWN,
+          }),
+        ],
+        nextCursor: 'cursor-1',
+      }))
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [
+          makeSummary({
+            artifactId: 'page2',
+            revisionId: 'r2',
+            title: 'Archived Design',
+            kind: ArtifactKind.MARKDOWN,
+          }),
+        ],
+      }))
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [
+          makeSummary({
+            artifactId: 'page1',
+            revisionId: 'r1',
+            title: 'Recent Plan',
+            kind: ArtifactKind.MARKDOWN,
+          }),
+        ],
+        nextCursor: 'cursor-1',
+      }))
+
+    render(() => (
+      <ArtifactRevisionPicker
+        target={{
+          kind: 'select-base',
+          artifactKind: ArtifactKind.MARKDOWN,
+          title: 'plan.md',
+          onSelect: vi.fn(),
+        }}
+        workerId="worker"
+        workspaceId="ws-1"
+        close={vi.fn()}
+        saved={vi.fn()}
+      />
+    ))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    expect(await screen.findByRole('menuitemradio', { name: 'Recent Plan v1' })).toBeVisible()
+
+    const searchbox = screen.getByRole('searchbox', { name: 'Filter artifact revisions' })
+    fireEvent.input(searchbox, {
+      target: { value: 'Archived Design' },
+    })
+    expect(await screen.findByRole('menuitemradio', { name: 'Archived Design v1' })).toBeVisible()
+    expect(screen.queryByRole('menuitemradio', { name: 'Recent Plan v1' })).toBeNull()
+
+    fireEvent.input(searchbox, {
+      target: { value: '' },
+    })
+    await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(3))
+    expect(await screen.findByRole('menuitemradio', { name: 'Recent Plan v1' })).toBeVisible()
   })
 })

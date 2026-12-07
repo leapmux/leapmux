@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { artifactViewState } from './artifactViewState'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { ArtifactReport, ArtifactReportBlock, ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Download from 'lucide-solid/icons/download'
@@ -25,6 +26,7 @@ export function ArtifactReportBody(props: {
   visible: boolean
   view: State
   dataOnly?: boolean
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
   const reducedMotion = usePrefersReducedMotion()
   const tables = createMemo(() => new Map(props.report.tables.map(table => [table.id, table])))
@@ -85,9 +87,9 @@ export function ArtifactReportBody(props: {
   const renderBlock = (block: ArtifactReportBlock): JSX.Element => {
     switch (block.body.case) {
       case 'markdown':
-        return <MarkdownText text={block.body.value} context={artifactMarkdownViewContext(props.view, block.id)} />
+        return <MarkdownText text={block.body.value} context={artifactMarkdownViewContext(props.view, block.id, props.readiness)} />
       case 'mermaid':
-        return <MarkdownText text={fencedArtifactMarkdown('mermaid', block.body.value)} context={artifactMarkdownViewContext(props.view, block.id)} />
+        return <MarkdownText text={fencedArtifactMarkdown('mermaid', block.body.value)} context={artifactMarkdownViewContext(props.view, block.id, props.readiness)} />
       case 'metric':
         return (
           <p>

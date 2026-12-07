@@ -904,10 +904,16 @@ func TestGuardBulkCloseSkipsOfflineArtifactViewer(t *testing.T) {
 	srv := hubtransporttest.NewServer(t, mux)
 	client, err := control.NewClientOrAnonymous(srv.URL)
 	require.NoError(t, err)
-	const id = "saved-artifact"
-	state := newStateBuilder().tabOnWorker(id, "tile", fullTestID("offline-worker"), leapmuxv1.TabType_TAB_TYPE_ARTIFACT).st
+	const viewerID = "saved-artifact"
+	const libraryID = "artifacts-library"
+	state := newStateBuilder().
+		tabOnWorker(viewerID, "tile", fullTestID("offline-worker"), leapmuxv1.TabType_TAB_TYPE_ARTIFACT).
+		tabOnWorker(libraryID, "tile", fullTestID("offline-worker"), leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).st
 	cc := &crdtCall{ctx: t.Context(), c: client, bs: &CRDTBootstrap{State: state}}
-	refs := []crdt.TabRef{{TabID: id, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT}}
+	refs := []crdt.TabRef{
+		{TabID: viewerID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT},
+		{TabID: libraryID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
+	}
 	_, err = guardBulkCloseTabs(nil, cc, refs, false, true)
 	require.NoError(t, err)
 }

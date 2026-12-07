@@ -1,10 +1,12 @@
 import type { JSX } from 'solid-js'
 import type { InspectedArtifactRaster } from './artifactRasterSource'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { Size2D, ZoomMode } from '~/components/common/panZoomMath'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
+import { useRenderReadiness } from '~/components/chat/renderReadiness'
 import { Icon } from '~/components/common/Icon'
 import { PanZoomViewport } from '~/components/common/PanZoomViewport'
 import * as panZoomStyles from '~/components/common/PanZoomViewport.css'
@@ -21,6 +23,7 @@ export function ArtifactRaster(props: {
   inline?: boolean | undefined
   view?: ReturnType<typeof createArtifactViewState> | undefined
   openImage?: (() => void) | undefined
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
   const localView = createArtifactViewState()
   const view = () => props.view ?? localView
@@ -42,6 +45,7 @@ export function ArtifactRaster(props: {
     onCleanup(() => current.release(owner))
   })
   const [failed, setFailed] = createSignal(false)
+  useRenderReadiness(() => ({ readiness: props.readiness }), () => visible() && !failed() && url() === undefined)
   const zoom = () => view().state.rasterZoom
   const setZoom = (value: ZoomMode) => view().setState('rasterZoom', value)
 
@@ -162,9 +166,15 @@ export function ArtifactRaster(props: {
   return (
     <>
       <Show when={failed()}><p role="status">Image preview is unavailable.</p></Show>
-      <Show when={failed()
-        ? undefined
-        : url()}
+      <Show
+        when={failed()
+          ? undefined
+          : url()}
+        fallback={(
+          <Show when={props.inline && !failed()}>
+            <div class={artifactPanZoomInline} aria-hidden="true" />
+          </Show>
+        )}
       >
         {imageUrl => (
           <PanZoomViewport

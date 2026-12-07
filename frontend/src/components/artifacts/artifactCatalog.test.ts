@@ -5,6 +5,7 @@ import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import {
   ArtifactKind,
+  ArtifactListScope,
   ArtifactSummarySchema,
   HideArtifactResponseSchema,
   ListArtifactsResponseSchema,
@@ -135,5 +136,33 @@ describe('artifactCatalog', () => {
     expect(infoSpy).toHaveBeenCalledWith('Restored 2 artifacts to the Artifacts Library.')
 
     unsubscribe()
+  })
+
+  it('forwards explicit ArtifactListScope values and defaults omitted scope to UNSPECIFIED', async () => {
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [],
+      nextCursor: '',
+    }))
+
+    await fetchArtifactCatalogPage('worker-1', { limit: 10 })
+    expect(listSpy).toHaveBeenLastCalledWith('worker-1', expect.objectContaining({
+      scope: ArtifactListScope.UNSPECIFIED,
+    }), undefined)
+
+    await fetchArtifactCatalogPage('worker-1', {
+      scope: ArtifactListScope.SCOPED,
+      agentIds: [],
+      workingDirs: [],
+    })
+    expect(listSpy).toHaveBeenLastCalledWith('worker-1', expect.objectContaining({
+      scope: ArtifactListScope.SCOPED,
+      agentIds: [],
+      workingDirs: [],
+    }), undefined)
+
+    await fetchArtifactCatalogPage('worker-1', { scope: ArtifactListScope.ALL })
+    expect(listSpy).toHaveBeenLastCalledWith('worker-1', expect.objectContaining({
+      scope: ArtifactListScope.ALL,
+    }), undefined)
   })
 })

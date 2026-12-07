@@ -863,38 +863,62 @@ func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
 }
 
 func TestRunTabClose_ArtifactsLibrarySkipsGitInspectAndRefusesDiscard(t *testing.T) {
-	libID := fullTestID("artifacts-lib")
+	libA := fullTestID("artifacts-lib-a")
+	libB := fullTestID("artifacts-lib-b")
+	viewerID := fullTestID("artifact-viewer")
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m")
 	hub := tabCloseHub()
 	hub.workers = workerRows("worker-A")
-	hub.tabs = []*leapmuxv1.WorkspaceTab{{
-		Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, TabId: libID},
-		TileId:      "root-1",
-		WorkerId:    hub.workers[0].GetId(),
-		WorkspaceId: "ws-1",
-	}}
-	state.tab(libID, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACTS)
+	hub.tabs = []*leapmuxv1.WorkspaceTab{
+		{
+			Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, TabId: libA},
+			TileId:      "root-1",
+			WorkerId:    hub.workers[0].GetId(),
+			WorkspaceId: "ws-1",
+		},
+		{
+			Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, TabId: libB},
+			TileId:      "root-1",
+			WorkerId:    hub.workers[0].GetId(),
+			WorkspaceId: "ws-1",
+		},
+		{
+			Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: viewerID},
+			TileId:      "root-1",
+			WorkerId:    hub.workers[0].GetId(),
+			WorkspaceId: "ws-1",
+		},
+	}
+	state.
+		tab(libA, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).
+		tab(libB, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).
+		tab(viewerID, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
 	hub.materialized = state.st
 
 	worker := &childCloseWorker{}
 	harness := startHubChannelHarness(t, hub, worker)
 
-	// --worktree=discard must be refused upfront before touching CRDT or Worker.
-	res := runControl(t, "tab", "close", "artifacts-lib", "--worktree", "discard", "--hub", harness.url)
-	res.requireFailure(t, cli.CodeUsage)
-	assert.Contains(t, res.Stdout+res.Stderr, "cannot discard")
+	// --worktree=discard must be refused upfront for both ARTIFACTS and ARTIFACT tabs.
+	for _, target := range []string{"artifacts-lib-a", "artifact-viewer"} {
+		res := runControl(t, "tab", "close", target, "--worktree", "discard", "--hub", harness.url)
+		res.requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, res.Stdout+res.Stderr, "cannot discard")
+	}
 	assert.Zero(t, harness.channelOpens())
 
-	// Normal close tombstones and closes on the Worker without calling InspectLastTabClose.
-	data := runControl(t, "tab", "close", "artifacts-lib", "--hub", harness.url).Data(t)
-	assert.Equal(t, libID, data["id"])
-	assert.Equal(t, "artifacts", data["type"])
-	assert.Equal(t, true, data["tombstoned"])
-	assert.Equal(t, []string{libID}, worker.closed())
+	// Batch close of 2 ARTIFACTS tabs skips InspectTabsClose and InspectLastTabClose
+	// while still closing both payload rows on the Worker.
+	data := runControl(t, "tab", "close", "artifacts-lib-a", "artifacts-lib-b", "--hub", harness.url).Data(t)
+	closed, ok := data["closed"].([]any)
+	require.True(t, ok, "%v", data)
+	require.Len(t, closed, 2)
+	assert.Equal(t, []string{libA, libB}, worker.closed())
 	worker.mu.Lock()
 	inspectLastCalls := worker.inspectLastCalls
+	inspectBatchCalls := len(worker.inspectBatchReqs)
 	worker.mu.Unlock()
 	assert.Zero(t, inspectLastCalls)
+	assert.Zero(t, inspectBatchCalls)
 }
 
 // SWEEP-9: guardTabClose must reject a self target before closing any earlier

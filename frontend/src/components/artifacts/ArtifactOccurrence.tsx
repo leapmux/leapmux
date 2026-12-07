@@ -187,6 +187,15 @@ export function ArtifactOccurrence(props: {
     && locator() !== undefined
     && (address() !== undefined || canSave() || props.context?.failed() === true)
   const framed = () => props.renderHost === undefined && (props.candidate?.kind === 'table' || delimitedKind() !== undefined)
+  // During premeasure, reserve the frame and non-interactive footer slot for
+  // framed occurrences (tables, CSV, TSV) so premeasured height matches the
+  // live card without mounting interactive buttons.
+  const reserveFramedFooter = () => props.measure === true
+    && framed()
+    && locator() !== undefined
+    && props.context !== undefined
+    && !props.context.workspaceArchived
+  const showFrame = () => framed() && (showActions() || reserveFramedFooter())
   const label = () => occurrenceLabel(props.candidate)
 
   const renderContent = () => (
@@ -241,10 +250,10 @@ export function ArtifactOccurrence(props: {
 
   return (
     <div
-      style={framed() && showActions()
+      style={showFrame()
         ? undefined
         : { display: 'contents' }}
-      class={framed() && showActions()
+      class={showFrame()
         ? artifactOccurrenceFrame
         : undefined}
       data-artifact-revision={revision()?.ref?.revisionId}
@@ -261,6 +270,13 @@ export function ArtifactOccurrence(props: {
       </Show>
       <Show when={!props.measure && (diagnostic() || saveError())}>
         <p role="status">{diagnostic() || saveError()}</p>
+      </Show>
+      <Show when={reserveFramedFooter()}>
+        <div class={artifactOccurrenceFooter} aria-hidden="true">
+          <span class={artifactOccurrenceLabel}>
+            <span>{label()}</span>
+          </span>
+        </div>
       </Show>
       <Show when={props.renderHost === undefined && showActions()}>
         <Show

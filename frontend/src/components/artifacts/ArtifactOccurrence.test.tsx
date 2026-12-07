@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArtifactKind, DiscoveredArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { workspaceArtifactDiscovery } from './artifactDiscovery'
 import { ArtifactOccurrence } from './ArtifactOccurrence'
+import { artifactOccurrenceFooter, artifactOccurrenceFrame } from './artifacts.css'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -192,5 +193,44 @@ describe('ArtifactOccurrence', () => {
 
     expect(screen.queryByRole('button', { name: 'Turn into artifact' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add as version…' })).toBeNull()
+  })
+
+  it('reserves the framed footer slot during premeasurement without rendering interactive buttons', () => {
+    const { container } = render(() => (
+      <ArtifactOccurrence
+        measure
+        candidate={{
+          kind: 'table',
+          startByte: 0,
+          endByte: 20,
+          source: '| A |\n| --- |\n| 1 |',
+        }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'ws-measure',
+          messageId: 'msg-measure',
+          messageSeq: 5n,
+          lookup: () => undefined,
+          canSave: () => true,
+          save: vi.fn(),
+          open: vi.fn(),
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+        }}
+      >
+        <table>
+          <tbody>
+            <tr><td>1</td></tr>
+          </tbody>
+        </table>
+      </ArtifactOccurrence>
+    ))
+
+    expect(container.querySelector(`.${artifactOccurrenceFrame}`)).not.toBeNull()
+    const placeholderFooter = container.querySelector(`.${artifactOccurrenceFooter}`)
+    expect(placeholderFooter).not.toBeNull()
+    expect(placeholderFooter?.getAttribute('aria-hidden')).toBe('true')
+    expect(screen.queryAllByRole('button')).toHaveLength(0)
   })
 })

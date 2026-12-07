@@ -48,6 +48,7 @@ import {
   DESKTOP_RS_BEHAVIOR_NAMES,
   DESKTOP_RS_MACOS_ONLY_EVENTS,
   DESKTOP_TS_BEHAVIOR_NAMES,
+  emitGoArtifactKinds,
   emitGoArtifacts,
   emitGoBackgroundTaskRoles,
   emitGoChatHistory,
@@ -69,6 +70,7 @@ import {
   emitGoWire,
   emitGoWorkerVocab,
   emitRsDesktop,
+  emitTsArtifactKinds,
   emitTsArtifacts,
   emitTsBackgroundTaskRoles,
   emitTsChatHistory,
@@ -2115,15 +2117,40 @@ describe('generate', () => {
     expect(tsLimits.sort()).toEqual(limits)
   })
 
-  it('validates artifact-kinds enum coverage and unique extensions', () => {
+  it('validates artifact-kinds enum coverage, defaults, unique extensions, and emitters', () => {
     const contract = JSON.parse(readFileSync(new URL('../contracts/artifact-kinds.json', import.meta.url), 'utf8'))
     const kinds = Object.keys(contract.artifactKinds)
     expect(() => checkArtifactKinds(contract, kinds)).not.toThrow()
     expect(() => checkArtifactKinds(contract, [...kinds, 'ARTIFACT_KIND_EXTRA'])).toThrow(ContractError)
 
+    const removedFromProto = structuredClone(contract)
+    removedFromProto.artifactKinds.ARTIFACT_KIND_REMOVED = { inferExtensions: [], defaultExtension: '.x' }
+    expect(() => checkArtifactKinds(removedFromProto, kinds)).toThrow('matches no ArtifactKind enum value')
+
+    const nonEmptyUnspecified = structuredClone(contract)
+    nonEmptyUnspecified.artifactKinds.ARTIFACT_KIND_UNSPECIFIED.defaultExtension = '.bin'
+    expect(() => checkArtifactKinds(nonEmptyUnspecified, kinds)).toThrow('ARTIFACT_KIND_UNSPECIFIED must carry an empty defaultExtension')
+
+    const unspecifiedWithExt = structuredClone(contract)
+    unspecifiedWithExt.artifactKinds.ARTIFACT_KIND_UNSPECIFIED.inferExtensions = ['.foo']
+    expect(() => checkArtifactKinds(unspecifiedWithExt, kinds)).toThrow('ARTIFACT_KIND_UNSPECIFIED must carry an empty defaultExtension')
+
+    const missingDefault = structuredClone(contract)
+    missingDefault.artifactKinds.ARTIFACT_KIND_MARKDOWN.defaultExtension = ''
+    expect(() => checkArtifactKinds(missingDefault, kinds)).toThrow('must carry a non-empty defaultExtension')
+
     const duplicateExt = structuredClone(contract)
     duplicateExt.artifactKinds.ARTIFACT_KIND_PDF.inferExtensions.push('.md')
-    expect(() => checkArtifactKinds(duplicateExt, kinds)).toThrow(ContractError)
+    expect(() => checkArtifactKinds(duplicateExt, kinds)).toThrow('claimed by both')
+
+    const goCode = emitGoArtifactKinds(contract, kinds)
+    expect(goCode).toContain('ArtifactKindByExtension')
+    expect(goCode).toContain('".md":')
+    expect(goCode).toContain('ArtifactKindDefaultExtension')
+    const tsCode = emitTsArtifactKinds(contract, kinds)
+    expect(tsCode).toContain('ARTIFACT_KIND_BY_EXTENSION')
+    expect(tsCode).toContain('".md": ArtifactKind.MARKDOWN')
+    expect(tsCode).toContain('ARTIFACT_KIND_DEFAULT_EXTENSION')
   })
 
   it('preserves the canonical supplement type of each provider', () => {

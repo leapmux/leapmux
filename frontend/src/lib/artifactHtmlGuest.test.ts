@@ -703,8 +703,13 @@ describe('createArtifactHtmlGuest', () => {
   })
 
   it('enforces runtime-injected GUEST_PROTOCOL_CONFIG attribute allowlists and selector limits in the guest', async () => {
+    const exactLengthClass = 'a'.repeat(48)
+    const exactLengthSelector = `div.${exactLengthClass} div.${exactLengthClass} div.${'b'.repeat(GUEST_PROTOCOL_CONFIG.maxSelectorLength - (4 + 48 + 5 + 48 + 5))}`
+    expect(exactLengthSelector.length).toBe(GUEST_PROTOCOL_CONFIG.maxSelectorLength)
     const tooLongSelector = `.${'a'.repeat(GUEST_PROTOCOL_CONFIG.maxSelectorLength)}`
+    const exactSegments = Array.from({ length: GUEST_PROTOCOL_CONFIG.maxSelectorSegments }).fill('div').join(' ')
     const tooManySegments = Array.from({ length: GUEST_PROTOCOL_CONFIG.maxSelectorSegments + 1 }).fill('div').join(' ')
+    const exactTokens = `div${'.a'.repeat(GUEST_PROTOCOL_CONFIG.maxCompoundTokens - 1)}`
     const tooManyTokens = `div${'.a'.repeat(GUEST_PROTOCOL_CONFIG.maxCompoundTokens)}`
     const parsed = parseArtifactHtml(`
       <div id="wrap" data-role="card"><button id="btn" aria-pressed="true" disabled>Go</button></div>
@@ -712,8 +717,14 @@ describe('createArtifactHtmlGuest', () => {
       <script>
         const checks = [];
         checks.push(Boolean(document.querySelector('[data-role="card"] > button[aria-pressed="true"][disabled]')));
+        checks.push(document.querySelector(${JSON.stringify(exactLengthSelector)}) === null);
+        checks.push(document.querySelector(${JSON.stringify(exactSegments)}) === null);
+        checks.push(document.querySelector(${JSON.stringify(exactTokens)}) === null);
         for (const bad of [
           '[href="https://example.test"]',
+          '[title="x"]',
+          '[class="card"]',
+          '[data-1bad="x"]',
           ${JSON.stringify(tooLongSelector)},
           ${JSON.stringify(tooManySegments)},
           ${JSON.stringify(tooManyTokens)},
@@ -740,7 +751,7 @@ describe('createArtifactHtmlGuest', () => {
           ops: [
             {
               nodeId: outId,
-              text: 'true,rejected,rejected,rejected,rejected',
+              text: 'true,true,true,true,rejected,rejected,rejected,rejected,rejected,rejected,rejected',
             },
           ],
         },

@@ -242,6 +242,17 @@ func TestArtifactLibraryQueriesAndRetention(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// 4. Zero-revision family (no AppendArtifactRevision yet): stores canonical
+	// latest_revision_created_at = created_at, revision_count = 0, and is excluded by ListArtifactFamilies.
+	require.NoError(t, q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
+		ID: "fam-empty", OwnerUserID: "user", WorkingDir: "/work/empty", RetainedInLibrary: 1, CreatedAt: t4,
+	}))
+	emptyFam, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{OwnerUserID: "user", ID: "fam-empty"})
+	require.NoError(t, err)
+	assert.Empty(t, emptyFam.LatestRevisionID)
+	assert.Equal(t, t4, emptyFam.LatestRevisionCreatedAt)
+	assert.Zero(t, emptyFam.RevisionCount)
+
 	// List all ordered by latest revision created_at DESC: fam-agent (t4), fam-archived (t3), fam-term (t2).
 	rows, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
 		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]", PageSize: 10,

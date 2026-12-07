@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { createMemo, Match, Show, Switch } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
@@ -109,6 +110,7 @@ export function ArtifactDocument(props: {
   visible: boolean
   dataOnly?: boolean
   inline?: boolean | undefined
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
   const revisionId = () => props.body.revision.ref?.revisionId ?? ''
   const view = () => artifactViewState(props.workerId, revisionId())
@@ -120,7 +122,16 @@ export function ArtifactDocument(props: {
       {document => (
         <Switch>
           <Match when={document.kind === 'report' && document.value}>
-            {report => <ArtifactReportBody report={report()} revisionOrdinal={props.body.revision.ordinal} visible={props.visible} view={view()} dataOnly={props.dataOnly === true} />}
+            {report => (
+              <ArtifactReportBody
+                report={report()}
+                revisionOrdinal={props.body.revision.ordinal}
+                visible={props.visible}
+                view={view()}
+                dataOnly={props.dataOnly === true}
+                readiness={props.readiness}
+              />
+            )}
           </Match>
           <Match when={document.kind === 'chart' && document.value}>
             {chart => <ChartResultBody source={chart()} sectionTitle={props.body.revision.title} dataOnly={props.dataOnly} />}
@@ -138,7 +149,7 @@ export function ArtifactDocument(props: {
               <MarkdownText
                 text={markdown().value}
                 context={{
-                  ...artifactMarkdownViewContext(view(), 'document'),
+                  ...artifactMarkdownViewContext(view(), 'document', props.readiness),
                   sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
                 }}
               />
@@ -154,6 +165,7 @@ export function ArtifactDocument(props: {
               visible={props.visible}
               inline={props.inline}
               view={view()}
+              readiness={props.readiness}
             />
           </Match>
           <Match when={document.kind === 'svg'}>

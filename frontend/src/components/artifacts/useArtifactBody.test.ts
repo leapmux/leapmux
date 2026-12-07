@@ -4,12 +4,15 @@ import { cleanup, renderHook } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
-import { ArtifactAddressSchema, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
+import { clearArtifactBodyCache } from './artifactData'
 import { useArtifactBody } from './useArtifactBody'
 
 afterEach(() => {
   cleanup()
+  clearArtifactBodyCache()
   vi.restoreAllMocks()
 })
 
@@ -66,5 +69,59 @@ describe('useArtifactBody', () => {
     setSource('tabId')
     expect(initialSignal?.aborted).toBe(true)
     expect(request.mock.calls.map(([, input]) => input?.address?.source?.reference?.case)).toEqual(['messageId', 'tabId'])
+  })
+
+  it('serves cached immutable bodies synchronously for the same authorization source and bypasses cache on retry or account change', async () => {
+    setStorageAccountForTests('acct-body-a')
+    const content = new TextEncoder().encode('# Hello\n')
+    const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: 'a-cache', revisionId: 'r-cache' },
+          title: 'Hello',
+          kind: ArtifactKind.MARKDOWN,
+          ordinal: 1n,
+          sourceSize: BigInt(content.length),
+        },
+        source: {
+          reference: { case: 'messageId', value: 'msg-1' },
+        },
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'a-cache', revisionId: 'r-cache' },
+      source: {
+        reference: { case: 'messageId', value: 'msg-1' },
+      },
+    })
+
+    const first = renderHook(() => useArtifactBody(() => address, () => 'worker-1', () => ArtifactRepresentation.SOURCE, undefined, { cache: true }))
+    expect(first.result.loading()).toBe(true)
+    await vi.waitFor(() => expect(first.result.body()).toBeDefined())
+    expect(first.result.loading()).toBe(false)
+    expect(request).toHaveBeenCalledOnce()
+    first.cleanup()
+
+    // Remounting with the same source reads synchronously from cache with zero RPCs.
+    const second = renderHook(() => useArtifactBody(() => address, () => 'worker-1', () => ArtifactRepresentation.SOURCE, undefined, { cache: true }))
+    expect(second.result.loading()).toBe(false)
+    expect(second.result.body()?.revision.title).toBe('Hello')
+    expect(request).toHaveBeenCalledOnce()
+
+    // Calling retry() bypasses the cache and re-fetches.
+    second.result.retry()
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(second.result.loading()).toBe(false))
+    second.cleanup()
+
+    // Account change clears the cache so the next mount fetches fresh.
+    setStorageAccountForTests('acct-body-b')
+    const third = renderHook(() => useArtifactBody(() => address, () => 'worker-1', () => ArtifactRepresentation.SOURCE, undefined, { cache: true }))
+    expect(third.result.loading()).toBe(true)
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+    third.cleanup()
   })
 })

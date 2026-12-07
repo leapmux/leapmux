@@ -2,6 +2,7 @@ import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
 import type { ArtifactInlineContext } from './artifactInlineContext'
 import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPublication'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import { create } from '@bufbuild/protobuf'
 import ChartColumn from 'lucide-solid/icons/chart-column'
 import Code from 'lucide-solid/icons/code'
@@ -11,7 +12,8 @@ import GitBranch from 'lucide-solid/icons/git-branch'
 import Image from 'lucide-solid/icons/image'
 import Layers from 'lucide-solid/icons/layers'
 import Table from 'lucide-solid/icons/table'
-import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { useRequestReadiness } from '~/components/chat/renderReadiness'
 import { Icon } from '~/components/common/Icon'
 import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { saveBytesFile } from '~/lib/fileDownload'
@@ -34,8 +36,10 @@ import {
   artifactCardTitleText,
   artifactKindBadge,
   artifactKindBadgeAccent,
+  artifactPanZoomInline,
   artifactVersionBadge,
 } from './artifacts.css'
+import { peekInlinePreviewHeight, rememberInlinePreviewHeight } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
 
 function kindIcon(kind: ArtifactKind) {
@@ -68,6 +72,7 @@ export function ArtifactInline(props: {
   publication: ArtifactPublicationRow
   context?: ArtifactInlineContext | undefined
   measure?: boolean | undefined
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
   const address = createMemo(() => create(ArtifactAddressSchema, {
     ref: { artifactId: props.publication.artifactId, revisionId: props.publication.revisionId },
@@ -80,34 +85,63 @@ export function ArtifactInline(props: {
         }),
   }))
   const visible = () => !props.measure && props.context?.visible() === true
-  const { body, error, retry } = useArtifactBody(
-    () => visible() && props.publication.inline
+  const shouldLoadBody = () => !props.measure && (props.context?.mounted
+    ? props.context.mounted()
+    : props.context?.visible() === true)
+  const { body, error, loading, retry } = useArtifactBody(
+    () => shouldLoadBody() && props.publication.inline
       ? address()
       : undefined,
     () => props.context?.workerId ?? '',
     () => props.publication.artifactKind === ArtifactKind.CSV || props.publication.artifactKind === ArtifactKind.TSV
       ? ArtifactRepresentation.DELIMITED_TABLE
       : ArtifactRepresentation.SOURCE,
+    undefined,
+    { cache: true },
   )
+  const bodyReadiness = useRequestReadiness(() => ({ readiness: props.readiness }))
+  createEffect(() => {
+    if (!loading())
+      return
+    const end = bodyReadiness.begin()
+    onCleanup(end)
+  })
   const [previewHeight, setPreviewHeight] = createSignal<{ workerId: string, revisionId: string, height: number }>()
   const reservedHeight = () => {
-    const measured = previewHeight()
-    if (props.measure || error() || !measured || measured.workerId !== props.context?.workerId
-      || measured.revisionId !== props.publication.revisionId) {
+    const workerId = props.context?.workerId ?? ''
+    const revisionId = props.publication.revisionId
+    if (!props.publication.inline || error() || !workerId || !revisionId)
       return undefined
-    }
-    return measured.height
+    const measured = previewHeight()
+    if (measured && measured.workerId === workerId && measured.revisionId === revisionId)
+      return measured.height
+    return peekInlinePreviewHeight(workerId, revisionId)
   }
+  const hasDeterministicInlineStage = () => props.publication.inline
+    && !error()
+    && (props.publication.artifactKind === ArtifactKind.IMAGE || props.publication.artifactKind === ArtifactKind.SVG)
 
   function measurePreview(element: HTMLDivElement, loaded: ArtifactBody) {
     const workerId = props.context?.workerId
     const revisionId = loaded.revision.ref?.revisionId
     if (!workerId || !revisionId)
       return
-    const observer = createRafResizeObserver(([entry]) => {
-      const height = entry?.contentRect.height
-      if (height && height > 0)
+    const recordHeight = (height: number | undefined) => {
+      if (height && height > 0 && Number.isFinite(height)) {
         setPreviewHeight({ workerId, revisionId, height })
+        rememberInlinePreviewHeight(workerId, revisionId, height)
+      }
+    }
+    const observer = createRafResizeObserver(([entry]) => {
+      // Measure border-box height (including artifactCardBody's padding) so the
+      // bare reserved placeholder matches the rendered body with zero delta.
+      const borderHeight = entry?.borderBoxSize?.[0]?.blockSize
+      const rectHeight = element.getBoundingClientRect().height
+      recordHeight(borderHeight && borderHeight > 0
+        ? borderHeight
+        : rectHeight > 0
+          ? rectHeight
+          : entry?.contentRect.height)
     })
     observer?.observe(element)
     onCleanup(() => observer?.disconnect())
@@ -155,7 +189,7 @@ export function ArtifactInline(props: {
       return meta
     return props.publication.summary || undefined
   }
-  const hasBody = () => body() !== undefined || reservedHeight() !== undefined
+  const hasBody = () => body() !== undefined || reservedHeight() !== undefined || hasDeterministicInlineStage()
 
   return (
     <section
@@ -231,12 +265,30 @@ export function ArtifactInline(props: {
         when={body()}
         keyed
         fallback={(
-          <Show when={reservedHeight()}>{height => <div aria-hidden="true" style={{ height: `${height()}px` }} />}</Show>
+          <Show
+            when={reservedHeight()}
+            fallback={(
+              <Show when={hasDeterministicInlineStage()}>
+                <div class={artifactCardBody} aria-hidden="true">
+                  <div class={artifactPanZoomInline} />
+                </div>
+              </Show>
+            )}
+          >
+            {height => <div aria-hidden="true" style={{ height: `${height()}px` }} />}
+          </Show>
         )}
       >
         {loaded => (
           <div class={artifactCardBody} ref={element => measurePreview(element, loaded)}>
-            <ArtifactDocument workerId={props.context?.workerId ?? ''} body={loaded} document={readArtifactDocument(loaded)} visible={visible()} inline />
+            <ArtifactDocument
+              workerId={props.context?.workerId ?? ''}
+              body={loaded}
+              document={readArtifactDocument(loaded)}
+              visible={visible()}
+              readiness={props.readiness}
+              inline
+            />
           </div>
         )}
       </Show>

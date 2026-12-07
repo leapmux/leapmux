@@ -610,4 +610,31 @@ describe('ArtifactHtmlPreview', () => {
     fireEvent.click(link)
     expect(onActivateLocal).toHaveBeenCalledExactlyOnceWith('./README.md')
   })
+
+  it('projects body child combinators across the Shadow DOM surface wrapper', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const markup = `
+      <style>
+        html > body { color: rgb(10, 20, 30); }
+        body > .card { border-radius: 6px; }
+        html.dark .card { background: rgb(0, 0, 0); }
+      </style>
+      <div class="card">Projected card</div>
+    `
+    render(() => (
+      <ArtifactHtmlPreviewSurface
+        bytes={new TextEncoder().encode(markup)}
+        visible
+      />
+    ))
+
+    await waitFor(() => expect(previewRoot().querySelector('.card')).not.toBeNull())
+    const stylesheet = previewRoot().querySelector('style')?.textContent ?? ''
+    expect(stylesheet).toContain(':host{color:rgb(10,20,30)}')
+    expect(stylesheet).toContain(':host > div > .card{border-radius:6px}')
+    expect(stylesheet).not.toContain('html.dark')
+
+    const surface = Array.from(previewRoot().children).find(el => el.tagName === 'DIV')
+    expect(surface?.firstElementChild?.className).toBe('card')
+  })
 })

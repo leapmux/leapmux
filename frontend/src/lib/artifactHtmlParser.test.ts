@@ -279,6 +279,11 @@ describe('parseArtifactHtml', () => {
         :root.dark { --accent: #f90; }
         html[data-theme="dark"] > body { color: #fff; }
         body + .sibling { display: none; }
+        body ~ .sibling { display: none; }
+        :root:not(.light) .card { opacity: 0.5; }
+        body:hover .card { opacity: 0.8; }
+        HTML > BODY > .Upper { font-weight: bold; }
+        html.dark, .kept { color: #333; }
       </style>
       <div class="card"><span class="title">Hello</span></div>
     `
@@ -295,7 +300,13 @@ describe('parseArtifactHtml', () => {
       ':host .title',
       ':host > div > .card',
       ':host > div > .card',
+      ':host > div > .Upper',
+      '.kept',
     ])
     expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+
+    // Non-root unsupported selectors still emit a diagnostic.
+    const invalidNonRoot = parseArtifactHtml('<style>div::before { color: red; }</style><div>Hi</div>')
+    expect(invalidNonRoot.diagnostic).toBeDefined()
   })
 })
