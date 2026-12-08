@@ -164,6 +164,105 @@ $secret = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator
 $password = ConvertTo-SecureString $secret -AsPlainText -Force
 $stage = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) "LeapMux-setup-$tag"
 $account = $null
+
+# The engine creates the LeapMux data directory for the standard account alone,
+# so Windows refuses to open it for this administrator, even for its audit list
+# alone. An open with backup semantics under SeBackupPrivilege is admitted, and
+# SeSecurityPrivilege then grants the audit list. Get-Acl and the .NET access
+# control methods use neither. The kernel object calls read and write the one
+# object, without propagating to existing children.
+function Enable-AuditListAccess {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class LeapMuxAuditList
+{
+    const uint TokenAdjustPrivileges = 0x20, TokenQuery = 0x8, PrivilegeEnabled = 0x2;
+    const uint AccessSystemSecurity = 0x01000000, ShareAll = 0x7, OpenExisting = 3, BackupSemantics = 0x02000000;
+    const uint SaclSecurityInformation = 0x8;
+    const int NotAllAssigned = 1300, InsufficientBuffer = 122;
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct TokenPrivilege { public uint Count; public long Luid; public uint Attributes; }
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool LookupPrivilegeValue(string system, string name, out long luid);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TokenPrivilege state, uint length, IntPtr previous, IntPtr returned);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetKernelObjectSecurity(IntPtr handle, uint information, byte[] descriptor, uint length, out uint needed);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool SetKernelObjectSecurity(IntPtr handle, uint information, byte[] descriptor);
+
+    static Exception Failure(string operation)
+    {
+        return new InvalidOperationException(operation + " failed with Windows error " + Marshal.GetLastWin32Error() + ".");
+    }
+
+    public static void EnablePrivilege(string name)
+    {
+        IntPtr token;
+        if (!OpenProcessToken(GetCurrentProcess(), TokenAdjustPrivileges | TokenQuery, out token)) throw Failure("OpenProcessToken");
+        try
+        {
+            var state = new TokenPrivilege { Count = 1, Attributes = PrivilegeEnabled };
+            if (!LookupPrivilegeValue(null, name, out state.Luid)) throw Failure("LookupPrivilegeValue " + name);
+            if (!AdjustTokenPrivileges(token, false, ref state, 0, IntPtr.Zero, IntPtr.Zero)) throw Failure("AdjustTokenPrivileges " + name);
+            // AdjustTokenPrivileges succeeds without a privilege that the token lacks.
+            if (Marshal.GetLastWin32Error() == NotAllAssigned) throw new InvalidOperationException("The administrator token does not hold " + name + ".");
+        }
+        finally { CloseHandle(token); }
+    }
+
+    static IntPtr Open(string path)
+    {
+        IntPtr handle = CreateFile(path, AccessSystemSecurity, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
+        if (handle == new IntPtr(-1)) throw Failure("CreateFile " + path);
+        return handle;
+    }
+
+    // ReadAudit returns a self-relative security descriptor that holds the audit list of path alone.
+    public static byte[] ReadAudit(string path)
+    {
+        IntPtr handle = Open(path);
+        try
+        {
+            uint needed;
+            if (GetKernelObjectSecurity(handle, SaclSecurityInformation, null, 0, out needed) || Marshal.GetLastWin32Error() != InsufficientBuffer)
+                throw Failure("GetKernelObjectSecurity size " + path);
+            var descriptor = new byte[needed];
+            if (!GetKernelObjectSecurity(handle, SaclSecurityInformation, descriptor, needed, out needed)) throw Failure("GetKernelObjectSecurity " + path);
+            return descriptor;
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    // WriteAudit replaces the audit list of path with the audit list of descriptor.
+    public static void WriteAudit(string path, byte[] descriptor)
+    {
+        IntPtr handle = Open(path);
+        try
+        {
+            if (!SetKernelObjectSecurity(handle, SaclSecurityInformation, descriptor)) throw Failure("SetKernelObjectSecurity " + path);
+        }
+        finally { CloseHandle(handle); }
+    }
+}
+'@
+    foreach ($name in @('SeBackupPrivilege', 'SeRestorePrivilege', 'SeSecurityPrivilege')) {
+        [LeapMuxAuditList]::EnablePrivilege($name)
+    }
+}
+
 function Invoke-StandardUser([string]$Step) {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = (Get-Process -Id $PID).Path
@@ -216,21 +315,20 @@ try {
     if (!$profileRecord -or ![IO.Path]::GetFullPath($profilePath).StartsWith($profileRecord.LocalPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The standard-user profile falls outside its own home.' }
     $inherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
     $inheritableRule = [Security.AccessControl.FileSystemAuditRule]::new($account.SID, [Security.AccessControl.FileSystemRights]::WriteData, $inherit, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AuditFlags]::Success)
-    # The engine creates the LeapMux data directory for the standard account
-    # alone, so Get-Acl, which also reads the owner and the permissions, is
-    # denied to this administrator. SeSecurityPrivilege still grants the audit
-    # list, so read and write that section alone.
+    # See Enable-AuditListAccess for why the audit lists are not read with Get-Acl.
+    Enable-AuditListAccess
     $auditSection = [Security.AccessControl.AccessControlSections]::Audit
     foreach ($directory in @($prepared.scripts | ForEach-Object { [IO.Path]::GetDirectoryName($_) } | Sort-Object -Unique)) {
         if (![IO.Path]::GetFullPath($directory).StartsWith($profileRecord.LocalPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The completion directory falls outside the disposable home.' }
-        $directoryInfo = [IO.DirectoryInfo]::new($directory)
-        $parentAcl = [IO.FileSystemAclExtensions]::GetAccessControl($directoryInfo, $auditSection)
+        $parentAcl = [Security.AccessControl.DirectorySecurity]::new()
+        $parentAcl.SetSecurityDescriptorBinaryForm([LeapMuxAuditList]::ReadAudit($directory), $auditSection)
         $parentAcl.AddAuditRule($inheritableRule)
-        [IO.FileSystemAclExtensions]::SetAccessControl($directoryInfo, $parentAcl)
+        [LeapMuxAuditList]::WriteAudit($directory, $parentAcl.GetSecurityDescriptorBinaryForm())
     }
     Invoke-StandardUser 'Apply' | Out-Null
     foreach ($path in $prepared.scripts) {
-        $scriptAcl = [IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]::new($path), $auditSection)
+        $scriptAcl = [Security.AccessControl.FileSecurity]::new()
+        $scriptAcl.SetSecurityDescriptorBinaryForm([LeapMuxAuditList]::ReadAudit($path), $auditSection)
         $inherited = @($scriptAcl.GetAuditRules($false, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
             $_.IsInherited -and $_.IdentityReference.Value -eq $account.SID.Value -and
             ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData) -and

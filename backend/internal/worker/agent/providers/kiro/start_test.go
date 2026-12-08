@@ -362,6 +362,10 @@ func TestFinishStartupPreservesBindingContextCancellation(t *testing.T) {
 	a, _, _, _ := startFakeKiroWith(t, "auto", nil, agent.Options{})
 	a.Stop()
 	_ = a.Wait()
+	// The process cancels its context only after the exit that Wait reports,
+	// so Wait can return first. Without this wait, finishStartup can see the
+	// ended process before the cancellation.
+	<-a.Context().Done()
 	err := a.finishStartup(&acp.SessionResult{}, agent.Options{})
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorContains(t, err, "bind the Kiro process tree after its native handshake")
