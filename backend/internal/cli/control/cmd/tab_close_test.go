@@ -12,7 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
@@ -1712,13 +1711,14 @@ func TestDispatchWorkerCloseWaitsForTheOutcomeEvent(t *testing.T) {
 // close holds. A channel ends with its connection, so after the Hub connection
 // dropped during a slow close, the watch must open a fresh channel: the
 // bootstrap of that subscription replays the outcome that the Worker keeps.
+// The closes of one topology close share one watch, and their subscriptions
+// share the fresh channel.
 func TestCloseOutcomeWatchOpensAFreshChannelAfterItsChannelEnded(t *testing.T) {
 	workerID := fullTestID("worker-A")
 	disp := &closeDispatcher{}
 	harness := startHubChannelHarness(t, &recordingHub{workers: workerRows(workerID)}, disp)
-	// Two post-quantum handshakes run under this one limit, and each one takes
-	// seconds under the race detector, so the limit is generous.
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	// Each post-quantum handshake is real work.
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	hub, err := control.NewClientForHub(harness.url)
 	require.NoError(t, err)
@@ -1737,30 +1737,32 @@ func TestCloseOutcomeWatchOpensAFreshChannelAfterItsChannelEnded(t *testing.T) {
 		Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-1"}, CloseId: "after-drop",
 	}, outcome)
 
-	finished := make(chan *leapmuxv1.TabCloseFinished, 1)
-	ended := make(chan error, 1)
-	watch := newCloseOutcomeWatch(workerCall{hub: hub, workerID: workerID, ch: ch})
-	go func() {
-		ended <- watch.source(ctx, func(evt *leapmuxv1.WorkerPrivateEvent) {
-			if f := evt.GetTabCloseFinished(); f != nil {
-				select {
-				case finished <- f:
-				default:
+	const subscriptions = 2
+	finished := make(chan *leapmuxv1.TabCloseFinished, subscriptions)
+	ended := make(chan error, subscriptions)
+	watch := newCloseOutcomeWatch(hub, workerCall{workerID: workerID, ch: ch})
+	for range subscriptions {
+		go func() {
+			ended <- watch.source(ctx, func(evt *leapmuxv1.WorkerPrivateEvent) {
+				if f := evt.GetTabCloseFinished(); f != nil {
+					finished <- f
 				}
-			}
-		})
-	}()
-
-	select {
-	case f := <-finished:
-		assert.Equal(t, "after-drop", f.GetCloseId())
-		assert.True(t, proto.Equal(outcome, f.GetOutcome()))
-	case err := <-ended:
-		require.FailNow(t, "the subscription ended without the outcome", "%v", err)
-	case <-ctx.Done():
-		require.FailNow(t, "the outcome did not arrive")
+			})
+		}()
 	}
-	assert.Equal(t, 2, harness.channelOpens(), "the watch opened one fresh channel")
+
+	for range subscriptions {
+		select {
+		case f := <-finished:
+			assert.Equal(t, "after-drop", f.GetCloseId())
+			assert.True(t, proto.Equal(outcome, f.GetOutcome()))
+		case err := <-ended:
+			require.FailNow(t, "a subscription ended without the outcome", "%v", err)
+		case <-ctx.Done():
+			require.FailNow(t, "the outcome did not arrive")
+		}
+	}
+	assert.Equal(t, 2, harness.channelOpens(), "the subscriptions share one fresh channel")
 }
 
 func TestRunTabClose_ReviewedDiscardReportsAKeptBranch(t *testing.T) {

@@ -472,7 +472,7 @@ func finishPlannedTabClose(ctx context.Context, cc *crdtCall, topology tabCloseT
 		tabs := byWorker[host]
 		workersGroup.Go(func() error {
 			channelErr := withBestEffortWorkerChannel(ctx, cc.c, host, func(w workerCall) error {
-				watch := newCloseOutcomeWatch(w)
+				watch := newCloseOutcomeWatch(cc.c, w)
 				var tabsGroup errgroup.Group
 				tabsGroup.SetLimit(8)
 				for _, tab := range tabs {

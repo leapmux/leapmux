@@ -18,6 +18,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/tabcreation"
@@ -504,7 +505,7 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	// deletion runs afterwards through WorkerGitService.RemoveReviewedWorktree
 	// using the checkout review's removal_selection_id so tracked and untracked
 	// linked worktrees share one verification path.
-	closeResp, closeErr := dispatchWorkerClose(ctx, callWorker, newCloseOutcomeWatch(w), got.WorkerID, got.ID, tt, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
+	closeResp, closeErr := dispatchWorkerClose(ctx, callWorker, newCloseOutcomeWatch(cc.c, w), got.WorkerID, got.ID, tt, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
 	// The Worker retires any late native views. Report its result alongside the
 	// native views already closed by the acknowledged layout batch.
 	subagents := slices.Clone(closeResp.GetDescendantAgentIds())
@@ -804,32 +805,28 @@ type closeOutcomeWatch struct {
 	clock  quartz.Clock
 }
 
-// newCloseOutcomeWatch builds the watch of a close that w sends. It reads the
-// private events as `leapmux events` does: over local IPC inside a tab, or over
-// an E2EE channel when it reaches the Worker through the Hub. A subscription
-// uses the channel that w already holds while that channel lives, so the close
-// pays for one channel handshake. A channel ends with its connection, so after
-// it ended, each subscription opens a fresh channel, and the bootstrap of that
-// subscription replays the outcome that the Worker keeps.
-func newCloseOutcomeWatch(w workerCall) closeOutcomeWatch {
+// newCloseOutcomeWatch builds the watch of a close that w sends to its Worker
+// through peer. It reads the private events as `leapmux events` does: over
+// local IPC inside a tab, or over an E2EE channel when it reaches the Worker
+// through the Hub. A subscription uses the channel that w already holds while
+// that channel lives, so the close pays for one channel handshake. A channel
+// ends with its connection, so after it ended, a subscription goes through
+// channels of its own that the subscriptions of the watch share, and the
+// bootstrap of that subscription replays the outcome that the Worker keeps.
+func newCloseOutcomeWatch(peer control.Peer, w workerCall) closeOutcomeWatch {
+	fresh := workerPrivateSourceOf(peer, w.workerID, newSharedWorkerChannels(peer))
 	source := func(ctx context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error {
 		if w.openErr != nil {
 			return w.openErr
+		}
+		if w.ch == nil || w.ch.Context().Err() != nil {
+			return fresh(ctx, onEvent)
 		}
 		payload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{})
 		if err != nil {
 			return err
 		}
-		decode := privateEventDecoder(onEvent)
-		const procedure = leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure
-		switch {
-		case w.ch != nil && w.ch.Context().Err() == nil:
-			return readPrivateEventsOnChannel(ctx, w.ch, payload, decode)
-		case w.hub != nil:
-			return streamWorkerInner(ctx, w.hub, w.workerID, procedure, payload, decode)
-		default:
-			return streamWorkerInner(ctx, w.ipc, w.workerID, procedure, payload, decode)
-		}
+		return readPrivateEventsOnChannel(ctx, w.ch, payload, privateEventDecoder(onEvent))
 	}
 	return closeOutcomeWatch{source: source, clock: quartz.NewReal()}
 }
