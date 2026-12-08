@@ -204,7 +204,9 @@ func (a *Agent) loadCatalog(ctx context.Context) error {
 // applies the permission policy.
 //
 // A requested value the catalog cannot serve falls back to the catalog's own
-// default, and the settings snapshot then reports the value that runs.
+// default, and the settings snapshot then reports the value that runs. An
+// effort that nobody chose stays absent, so the prompts state no variant and
+// MiMo's configuration decides.
 //
 // The worker sets both permission switches for every policy, Ask included. MiMo
 // seeds its auto-approve-delete switch from two environment variables.
@@ -219,7 +221,6 @@ func (a *Agent) applyStartupSettings(ctx context.Context, opts agent.Options) {
 	requested := opts.Options
 	current := mimoSettings{
 		model:            catalog.defaultModel,
-		effort:           agent.EffortAuto,
 		mode:             contracts.MiMoDefaultMode,
 		permissionPolicy: contracts.MiMoPermissionPolicyAsk,
 	}

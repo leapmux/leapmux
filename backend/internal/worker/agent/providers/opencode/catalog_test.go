@@ -88,13 +88,49 @@ func TestOpenCodeVariantOptionsHaveNoDefaultCollision(t *testing.T) {
 		require.True(t, valid)
 		assert.Equal(t, native, decoded)
 	}
-	assert.Equal(t, agent.EffortAuto, openCodeVariantOption(""))
 	decoded, valid := openCodeVariantFromOption(agent.EffortAuto)
 	assert.True(t, valid)
 	assert.Empty(t, decoded)
 	for _, option := range []string{"", "variant:", "low", "prefix:low"} {
 		_, valid := openCodeVariantFromOption(option)
 		assert.False(t, valid, "%q", option)
+	}
+}
+
+// A selection reports its variant. A selection without one reports Auto only
+// while LeapMux's Auto request holds, and no effort otherwise.
+func TestOpenCodeEffortOption(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		variant    string
+		autoEffort bool
+		effort     string
+	}{
+		{"high", false, "variant:high"},
+		{"high", true, "variant:high"},
+		{"", false, ""},
+		{"", true, agent.EffortAuto},
+		{"default", false, ""},
+		{"default", true, agent.EffortAuto},
+	} {
+		ref := openCodeModelRef{ProviderID: "provider", ID: "model", Variant: tc.variant}
+		assert.Equal(t, tc.effort, openCodeEffortOption(ref, tc.autoEffort), "%q, Auto %t", tc.variant, tc.autoEffort)
+	}
+}
+
+func TestOpenCodeAutoEffortModel(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		variant    string
+		ranVariant bool
+	}{
+		{"high", true},
+		{"", false},
+		{"default", false},
+	} {
+		pinned, ranVariant := openCodeAutoEffortModel(openCodeModelRef{ProviderID: "provider", ID: "model", Variant: tc.variant})
+		assert.Equal(t, openCodeModelRef{ProviderID: "provider", ID: "model"}, pinned, "%q", tc.variant)
+		assert.Equal(t, tc.ranVariant, ranVariant, "%q", tc.variant)
 	}
 }
 

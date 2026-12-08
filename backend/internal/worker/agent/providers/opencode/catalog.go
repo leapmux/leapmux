@@ -320,7 +320,12 @@ func (c openCodeCatalog) modelOptions() []*agent.ModelInfo {
 				effort.Id = openCodeVariantOption(effort.Id)
 			}
 			info.DefaultEffort = agent.EffortAuto
-			info.SupportedEfforts = append([]*agent.EffortInfo{{Id: agent.EffortAuto, Name: "Model default"}}, efforts...)
+			// Auto selects the model without a variant (openCodeAutoEffortModel).
+			auto := &agent.EffortInfo{
+				Id: agent.EffortAuto, Name: "Model default",
+				Description: "Use the model's own settings, not the variant that your OpenCode agent configuration sets",
+			}
+			info.SupportedEfforts = append([]*agent.EffortInfo{auto}, efforts...)
 		}
 		models = append(models, info)
 	}
@@ -330,11 +335,41 @@ func (c openCodeCatalog) modelOptions() []*agent.ModelInfo {
 // Native variant IDs share no namespace with the app's default-effort option.
 const openCodeVariantOptionPrefix = "variant:"
 
+// openCodeVariantOption returns the effort option of a native variant. A
+// session without a variant has no such option; see openCodeEffortOption.
 func openCodeVariantOption(nativeID string) string {
-	if nativeID == "" {
-		return agent.EffortAuto
-	}
 	return openCodeVariantOptionPrefix + nativeID
+}
+
+// openCodeRunsVariant reports whether a selection runs a variant. OpenCode
+// maps the variant `default` to none (`x7` in OpenCode 2.4.3).
+func openCodeRunsVariant(ref openCodeModelRef) bool {
+	return ref.Variant != "" && ref.Variant != "default"
+}
+
+// openCodeEffortOption returns the effort that a session reports for the
+// selection that it runs: the selection's variant, else Auto while LeapMux's
+// Auto request holds, else no effort. A session without a variant runs the
+// model's own default, which is Auto only when the user chose it. Otherwise the
+// configuration decides, and the browser shows no level.
+func openCodeEffortOption(ref openCodeModelRef, autoEffort bool) string {
+	switch {
+	case openCodeRunsVariant(ref):
+		return openCodeVariantOption(ref.Variant)
+	case autoEffort:
+		return agent.EffortAuto
+	default:
+		return ""
+	}
+}
+
+// openCodeAutoEffortModel returns the selection that runs ref at the model's
+// own default: ref without its variant. It reports whether ref ran a variant,
+// which only a pin of that selection removes.
+func openCodeAutoEffortModel(ref openCodeModelRef) (openCodeModelRef, bool) {
+	runs := openCodeRunsVariant(ref)
+	ref.Variant = ""
+	return ref, runs
 }
 
 func openCodeVariantFromOption(value string) (string, bool) {
@@ -350,7 +385,7 @@ func (c openCodeCatalog) settleVariant(ref openCodeModelRef) (openCodeModelRef, 
 	if model == nil {
 		return openCodeModelRef{}, fmt.Errorf("OpenCode model %q is absent or disabled", openCodeModelKey(ref))
 	}
-	if ref.Variant == "" || ref.Variant == "default" {
+	if !openCodeRunsVariant(ref) {
 		ref.Variant = ""
 		return ref, nil
 	}

@@ -1,8 +1,19 @@
+import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { expect } from '@playwright/test'
 import { MOCK_MODELS, MOCK_PROVIDER_IDS, OPENCODE_FAMILY_PLAIN_MODEL_ID } from '../helpers/mockAgentEnvironment'
-import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption } from '../helpers/nativeSettings'
+import { openNativeAgent } from '../helpers/nativeAgentOpen'
+import { sendNativeAnswer } from '../helpers/nativeConversation'
+import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { opencodeTest } from '../opencode-fixtures'
+import { nativeContext } from './scenarios'
 import { exercisePlanAndEffort } from './settingsScenario'
+
+/** Require a request on `model` that runs no variant: the mock model receives no `reasoning_effort`. */
+function expectModelDefault(request: MockModelRequestRecord, model: string): void {
+  expect(request.body).toMatchObject({ model })
+  expect(request.body).not.toHaveProperty('reasoning_effort')
+}
 
 opencodeTest('keeps its Plan mode and effort after a turn and reload', async ({ native }) => {
   await exercisePlanAndEffort(native, 'effort')
@@ -35,4 +46,70 @@ opencodeTest('hides the effort for a model without variants and restores the pre
       expect(request.body).toMatchObject({ reasoning_effort: 'low' })
     },
   })
+})
+
+// Auto selects the model without a variant, live (`opencode/settings.go`, `UpdateSettings`), so the model runs its
+// own settings. The agent keeps its own record of the choice, because OpenCode reports Auto only as a selection
+// without a variant. No readback replaces Auto after a reload or a model switch. The fixture pins High.
+opencodeTest('choosing Auto runs the model default and stays after a reload and a model switch', async ({ native }) => {
+  const { page } = native
+  await waitForNativeSettingsHydrated(page)
+  await chooseSettingsOption(page, 'effort-auto')
+  await waitForSettingsIdle(page)
+  await waitForNativeOptionApplied(native, 'effort', 'auto')
+  await expectSettingsOptionChosen(page, 'effort-auto')
+  const live = await sendNativeAnswer(native, 'Reply once at the automatic effort.', 'OpenCode answered at the automatic effort.')
+  expectModelDefault(live, MOCK_MODELS.zai)
+  await exerciseRestoredNativeOption(native, {
+    groupId: 'effort',
+    value: 'auto',
+    nativeProof: request => expectModelDefault(request, MOCK_MODELS.zai),
+  })
+
+  await chooseNativeModel(native, `${MOCK_PROVIDER_IDS.openCode}/${MOCK_MODELS.pi}`)
+  await waitForNativeOptionApplied(native, 'effort', 'auto')
+  await expectSettingsOptionChosen(page, 'effort-auto')
+  const switched = await sendNativeAnswer(native, 'Reply once after the model switch.', 'OpenCode answered on the new model.')
+  expectModelDefault(switched, MOCK_MODELS.pi)
+})
+
+// A new agent that nobody chose an effort for states none. OpenCode then runs the model without a variant, and the
+// agent reports no level instead of an Auto that nobody chose, so the chip says the configuration decides.
+opencodeTest('a new agent that nobody chose an effort for reports none', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
+  const native = await nativeContext({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedEmptyWorkspace.workspaceId,
+  })
+  await openNativeAgent(native, {
+    directoryPrefix: 'opencode-unset-effort-',
+    overrides: {
+      optionValues: { effort: '' },
+    },
+  })
+  await waitForNativeOptionApplied(native, 'effort', '')
+  await expectSettingsChip(page, 'Configured')
+  const request = await sendNativeAnswer(native, 'Reply once with no chosen effort.', 'OpenCode answered with no chosen effort.')
+  expectModelDefault(request, MOCK_MODELS.zai)
+})
+
+// A new agent opened on Auto keeps Auto from its first readback (`opencode/start.go`, `openRootSession`).
+opencodeTest('a new agent opened on Auto reports Auto', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
+  const native = await nativeContext({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedEmptyWorkspace.workspaceId,
+  })
+  await openNativeAgent(native, {
+    directoryPrefix: 'opencode-auto-effort-',
+    overrides: {
+      optionValues: { effort: 'auto' },
+    },
+  })
+  await waitForNativeOptionApplied(native, 'effort', 'auto')
+  await expectSettingsOptionChosen(page, 'effort-auto')
+  const request = await sendNativeAnswer(native, 'Reply once at the automatic effort.', 'OpenCode answered at the automatic effort.')
+  expectModelDefault(request, MOCK_MODELS.zai)
 })

@@ -622,7 +622,11 @@ func TestOpenCodeRuntimeSettingsObservationRequiresTheOwnedSession(t *testing.T)
 	require.Error(t, runtime.observeSessionInfo(openCodeSessionInfo{ID: "ses_other", Agent: "plan"}))
 	assert.Equal(t, "build", runtime.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDPrimaryAgent])
 	require.NoError(t, runtime.observeSessionInfo(openCodeSessionInfo{ID: "ses_1", Agent: "plan", Model: &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "default"}}))
-	assert.Equal(t, agent.EffortAuto, runtime.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Equal(t, "plan", runtime.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDPrimaryAgent])
+	_, surfaced := runtime.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort]
+	assert.False(t, surfaced, "the default variant is no level, and nobody chose Auto")
+	runtime.setAutoEffort(true)
+	assert.Equal(t, agent.EffortAuto, runtime.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort], "the default variant runs a chosen Auto")
 }
 
 func TestOpenCodeRuntimeSnapshotCannotChangeTheNativeParent(t *testing.T) {

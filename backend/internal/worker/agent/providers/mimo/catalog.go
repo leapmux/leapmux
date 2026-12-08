@@ -62,6 +62,15 @@ type mimoAgentInfo struct {
 	// can run on.
 	Mode   string `json:"mode"`
 	Hidden bool   `json:"hidden"`
+	// Model is the agent's configured model, from a `provider/model` string in
+	// the configuration.
+	Model *mimoModelRef `json:"model"`
+	// ModelRef is the agent's configured model group, from a configured model
+	// without a provider. MiMo resolves it first, before Model.
+	ModelRef string `json:"modelRef"`
+	// Variant is the agent's configured variant. MiMo applies it to a prompt that
+	// states no variant, when the prompt's model is the agent's configured model.
+	Variant string `json:"variant"`
 }
 
 // Agent modes of GET /agent that can run a prompt.
@@ -70,12 +79,14 @@ const (
 	agentModeAll     = "all"
 )
 
-// mimoAutoEffort is the entry that sends no variant, which leaves the model on
-// the request options its configuration sets without one.
+// mimoAutoEffort is the entry that runs the model on its own request options.
+// A prompt on Auto states the variant `default` (mimoDefaultVariant): MiMo
+// takes a prompt's variant before the variant that its configuration gives the
+// agent, so that configured variant does not apply.
 var mimoAutoEffort = &agent.EffortInfo{
 	Id:          agent.EffortAuto,
 	Name:        providerkit.EffortLabel(agent.EffortAuto),
-	Description: "Use MiMo's default for the model; send no variant",
+	Description: "Use the model's own options, not the variant that your MiMo agent configuration sets",
 }
 
 // mimoCatalog is what the server states about its models and agents. It is
@@ -88,6 +99,16 @@ type mimoCatalog struct {
 	defaultModel string
 	// modes are the primary agents a prompt can run on.
 	modes []agent.OptionDef
+	// agentVariants maps an agent to the variant that MiMo's configuration gives
+	// it, for each agent whose configured model the catalog can name.
+	agentVariants map[string]mimoAgentVariant
+}
+
+// mimoAgentVariant is an agent's configured variant and the model that it
+// applies to: the agent's configured model, as `<provider>/<model>`.
+type mimoAgentVariant struct {
+	model   string
+	variant string
 }
 
 // buildMiMoCatalog projects the server's answers into the catalog.
@@ -134,7 +155,25 @@ func buildMiMoCatalog(providers mimoConfigProviders, config mimoConfig, agents [
 		model.IsDefault = true
 	}
 	catalog.modes = mimoModes(agents)
+	catalog.agentVariants = mimoAgentVariants(agents)
 	return catalog
+}
+
+// mimoAgentVariants lists the configured variant of each agent whose
+// configured model is a `provider/model`. MiMo resolves a model group
+// (`modelRef`) before the model, with alternates and fallbacks of its own, so
+// LeapMux cannot tell which model the variant of such an agent applies to.
+func mimoAgentVariants(agents []mimoAgentInfo) map[string]mimoAgentVariant {
+	variants := make(map[string]mimoAgentVariant)
+	for _, info := range agents {
+		if info.Name == "" || info.Variant == "" || info.ModelRef != "" || info.Model == nil {
+			continue
+		}
+		if model := joinModelID(*info.Model); model != "" {
+			variants[info.Name] = mimoAgentVariant{model: model, variant: info.Variant}
+		}
+	}
+	return variants
 }
 
 // mimoModelDisplayName labels a model with its provider, as MiMo's own picker
@@ -154,8 +193,8 @@ func mimoEfforts(variants map[string]json.RawMessage) []*agent.EffortInfo {
 	levels := make([]*agent.EffortInfo, 0, len(variants))
 	keys := make([]string, 0, len(variants))
 	for key := range variants {
-		// `default` names the model's own request options, which is what Auto
-		// already sends, so it would be the same entry twice. MiMo's ACP mode
+		// `default` names the model's own request options, which is the variant
+		// that Auto sends, so it would be the same entry twice. MiMo's ACP mode
 		// drops it for the same reason.
 		if key == "" || key == mimoDefaultVariant {
 			continue
@@ -175,11 +214,17 @@ func mimoEfforts(variants map[string]json.RawMessage) []*agent.EffortInfo {
 	return append([]*agent.EffortInfo{mimoAutoEffort}, levels...)
 }
 
-// mimoDefaultVariant is the variant name MiMo reserves for "no variant".
+// mimoDefaultVariant is the variant that runs a model on its own request
+// options. A model can define it, and MiMo then merges its options. MiMo 0.1.18
+// adds no options for a model without it, and it accepts the prompt
+// (`mimo-code/reasoning-effort.spec.ts` sends Auto to such a model). Auto states
+// it in every prompt.
 const mimoDefaultVariant = "default"
 
-// mimoDefaultEffort is Auto for a model with variants: MiMo applies no variant
-// unless a prompt names one.
+// mimoDefaultEffort is Auto for a model with variants: the model's own request
+// options are its default. A prompt that states no variant can run another
+// level, the agent variant of MiMo's configuration, which the agent reports in
+// place of an absent effort (mimoCatalog.configuredEffort).
 func mimoDefaultEffort(variants map[string]json.RawMessage) string {
 	if len(mimoEfforts(variants)) == 0 {
 		return ""
@@ -253,22 +298,54 @@ func (c mimoCatalog) resolveModel(model string) string {
 }
 
 // resolveEffort returns the variant a prompt sends for model at effort: the
-// effort itself when the model offers it, else "". Auto and an unknown effort
-// both send no variant.
+// effort itself when the model offers it, and `default` for Auto. No effort, and
+// an effort the model does not offer, send no variant, so MiMo's configuration
+// decides.
 func (c mimoCatalog) resolveEffort(model, effort string) string {
-	if effort == "" || effort == agent.EffortAuto {
+	if !c.offersEffort(model, effort) {
 		return ""
+	}
+	if effort == agent.EffortAuto {
+		return mimoDefaultVariant
+	}
+	return effort
+}
+
+// offersEffort reports whether model offers effort. No model offers "".
+func (c mimoCatalog) offersEffort(model, effort string) bool {
+	if effort == "" {
+		return false
 	}
 	info := agent.FindAvailableModel(c.models, model)
 	if info == nil {
-		return ""
+		return false
 	}
 	for _, level := range info.SupportedEfforts {
 		if level.GetId() == effort {
-			return effort
+			return true
 		}
 	}
-	return ""
+	return false
+}
+
+// configuredEffort returns the level that MiMo runs for a prompt on model in
+// mode that states no variant: the variant that MiMo's configuration gives the
+// agent of mode, when model is that agent's configured model and offers the
+// variant as a level. It returns "" otherwise. A `default` variant is no level
+// of the menu, and a variant spelled `auto` would read as a chosen Auto.
+func (c mimoCatalog) configuredEffort(mode, model string) string {
+	configured, found := c.agentVariants[mode]
+	if !found || configured.model != model {
+		return ""
+	}
+	switch configured.variant {
+	case mimoDefaultVariant, agent.EffortAuto:
+		return ""
+	}
+	if !c.offersEffort(model, configured.variant) {
+		return ""
+	}
+	return configured.variant
 }
 
 // contextWindow returns the context window of a model, or 0 when unknown.

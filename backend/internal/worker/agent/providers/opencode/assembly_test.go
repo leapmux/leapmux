@@ -65,11 +65,40 @@ func TestNativeAssemblyRestoresEffortFromNativeModelHistory(t *testing.T) {
 	})
 	a, _ := assemblyAgent(t, rpc)
 	a.root.selectedModel = &openCodeModelRef{ProviderID: "other", ID: "model/special"}
-	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "provider/model", agent.OptionIDEffort: "auto"})
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "provider/model"})
 	require.True(t, result.AppliedLive)
 	assert.EqualValues(t, 1, historyReads.Load())
 	assert.Equal(t, "low", selected.Variant)
 	assert.Equal(t, "variant:low", result.SurfacedOptions[agent.OptionIDEffort])
+}
+
+// A chosen Auto wins over the native model history: the switch from a model
+// without variants reads no history and states the new model without a variant.
+func TestNativeAssemblyExplicitAutoSkipsTheModelHistory(t *testing.T) {
+	t.Parallel()
+	var selected []openCodeModelRef
+	var historyReads atomic.Int32
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/session/ses_1/message" {
+			historyReads.Add(1)
+			_, _ = w.Write([]byte(`{"data":[{"id":"switch_1","type":"model-switched","model":{"providerID":"other","id":"model/special"},"previous":{"providerID":"provider","id":"model","variant":"low"}}],"cursor":{}}`))
+			return
+		}
+		assert.Equal(t, "/api/session/ses_1/model", r.URL.Path)
+		var body struct {
+			Model openCodeModelRef `json:"model"`
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		selected = append(selected, body.Model)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	a, _ := assemblyAgent(t, rpc)
+	a.root.selectedModel = &openCodeModelRef{ProviderID: "other", ID: "model/special"}
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "provider/model", agent.OptionIDEffort: agent.EffortAuto})
+	require.True(t, result.AppliedLive)
+	assert.Zero(t, historyReads.Load())
+	assert.Equal(t, []openCodeModelRef{{ProviderID: "provider", ID: "model"}}, selected)
+	assert.Equal(t, agent.EffortAuto, result.SurfacedOptions[agent.OptionIDEffort])
 }
 
 func TestNativeAssemblyRefusesModelChangeWhenPreferenceReadFails(t *testing.T) {
@@ -83,7 +112,7 @@ func TestNativeAssemblyRefusesModelChangeWhenPreferenceReadFails(t *testing.T) {
 	})
 	a, _ := assemblyAgent(t, rpc)
 	a.root.selectedModel = &openCodeModelRef{ProviderID: "other", ID: "model/special"}
-	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "provider/model", agent.OptionIDEffort: "auto"})
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "provider/model"})
 	require.True(t, result.AppliedLive, "the failure must settle without restarting")
 	assert.Equal(t, "other/model/special", result.SurfacedOptions[agent.OptionIDModel])
 	assert.Zero(t, writes.Load())

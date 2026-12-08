@@ -128,13 +128,14 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.Mu.Lock()
 	a.catalog = catalog
 	a.Mu.Unlock()
-	info, err := a.openRootSession(ctx, opts)
+	info, autoEffort, err := a.openRootSession(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
 	a.dispatch.Lock()
 	run, err := a.newRun(info, a.sink)
 	if err == nil {
+		run.setAutoEffort(autoEffort)
 		a.sink.AdoptNativeSession(info.ID)
 		a.Mu.Lock()
 		a.root = run
@@ -219,33 +220,39 @@ func (a *Agent) moveForkedSession(ctx context.Context, sessionID, targetDir stri
 	}
 }
 
-func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCodeSessionInfo, error) {
+// openRootSession forks, resumes or creates the root session. A new session
+// states the requested agent, model and effort in its create request, and the
+// returned flag reports whether that request applied Auto (the record that
+// openCodeSessionRuntime.autoEffort keeps). Start applies the stored settings to
+// a forked or resumed session through UpdateSettings, which keeps the record
+// itself, so those sessions report false.
+func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCodeSessionInfo, bool, error) {
 	if err := opts.ValidateSessionSource(); err != nil {
-		return openCodeSessionInfo{}, err
+		return openCodeSessionInfo{}, false, err
 	}
 	if forkID := opts.Session.ForkID(); forkID != "" {
 		info, err := a.rpc.forkSession(ctx, forkID)
 		if err != nil {
-			return info, fmt.Errorf("fork OpenCode session %q: %w", forkID, err)
+			return info, false, fmt.Errorf("fork OpenCode session %q: %w", forkID, err)
 		}
 		if opts.WorkingDir != "" && !openCodeSameDirectory(info.Location.Directory, opts.WorkingDir) {
 			targetDir := filepath.Clean(opts.WorkingDir)
 			info, err = a.moveForkedSession(ctx, info.ID, targetDir, opts.EffectiveStartupTimeout())
 			if err != nil {
-				return info, fmt.Errorf("move forked OpenCode session %q to %q: %w", info.ID, targetDir, err)
+				return info, false, fmt.Errorf("move forked OpenCode session %q to %q: %w", info.ID, targetDir, err)
 			}
 		}
-		return info, nil
+		return info, false, nil
 	}
 	if resumeID := opts.Session.ResumeID(); resumeID != "" {
 		info, err := a.rpc.session(ctx, resumeID)
 		if err != nil {
-			return info, providerkit.ResumeFailedError(resumeID, err)
+			return info, false, providerkit.ResumeFailedError(resumeID, err)
 		}
 		if info.ParentID != "" {
-			return info, providerkit.ResumeFailedError(resumeID, errors.New("a native subagent must be opened through its owning conversation"))
+			return info, false, providerkit.ResumeFailedError(resumeID, errors.New("a native subagent must be opened through its owning conversation"))
 		}
-		return info, nil
+		return info, false, nil
 	}
 	request := openCodeSessionCreate{Location: &openCodeLocation{Directory: opts.WorkingDir}}
 	primary := opts.Get(agent.OptionIDPrimaryAgent)
@@ -254,36 +261,50 @@ func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCo
 	}
 	if primary != "" {
 		if !a.catalog.offersAgent(primary) {
-			return openCodeSessionInfo{}, fmt.Errorf("OpenCode does not offer agent %q", primary)
+			return openCodeSessionInfo{}, false, fmt.Errorf("OpenCode does not offer agent %q", primary)
 		}
 		request.Agent = primary
 	}
 	if model := opts.Model(); model != "" {
 		ref, found := a.catalog.modelRef(model)
 		if !found && !opts.NewSessionDefaultOptionIDs[agent.OptionIDModel] {
-			return openCodeSessionInfo{}, fmt.Errorf("OpenCode does not offer model %q", model)
+			return openCodeSessionInfo{}, false, fmt.Errorf("OpenCode does not offer model %q", model)
 		}
 		if found {
 			request.Model = &ref
 		}
 	}
-	if effort := opts.Effort(); effort != "" && effort != agent.EffortAuto {
+	autoEffort := false
+	if effort := opts.Effort(); effort != "" {
 		ref, err := a.catalog.effectiveModel(request.Model, primary)
 		if err != nil {
-			return openCodeSessionInfo{}, err
+			return openCodeSessionInfo{}, false, err
 		}
-		if !a.catalog.offersEffortOption(openCodeModelKey(ref), effort) {
-			if !opts.NewSessionDefaultOptionIDs[agent.OptionIDEffort] {
-				return openCodeSessionInfo{}, fmt.Errorf("OpenCode does not offer effort %q for model %q", effort, openCodeModelKey(ref))
+		switch {
+		case effort == agent.EffortAuto:
+			// Auto must not run the variant of the agent's configured model, which
+			// a session without a model inherits. A session pinned to that model
+			// without the variant runs the model's own default. Without such a
+			// variant, the session keeps the inheritance.
+			if a.catalog.offersEffortOption(openCodeModelKey(ref), agent.EffortAuto) {
+				autoEffort = true
+				if pinned, ranVariant := openCodeAutoEffortModel(ref); ranVariant {
+					request.Model = &pinned
+				}
 			}
-		} else {
+		case !a.catalog.offersEffortOption(openCodeModelKey(ref), effort):
+			if !opts.NewSessionDefaultOptionIDs[agent.OptionIDEffort] {
+				return openCodeSessionInfo{}, false, fmt.Errorf("OpenCode does not offer effort %q for model %q", effort, openCodeModelKey(ref))
+			}
+		default:
 			variant, valid := openCodeVariantFromOption(effort)
 			if !valid {
-				return openCodeSessionInfo{}, fmt.Errorf("the OpenCode effort %q has no native variant", effort)
+				return openCodeSessionInfo{}, false, fmt.Errorf("the OpenCode effort %q has no native variant", effort)
 			}
 			ref.Variant = variant
 			request.Model = &ref
 		}
 	}
-	return a.rpc.createSession(ctx, request)
+	info, err := a.rpc.createSession(ctx, request)
+	return info, autoEffort, err
 }

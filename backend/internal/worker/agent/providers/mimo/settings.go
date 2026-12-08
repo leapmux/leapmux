@@ -31,13 +31,24 @@ func (a *Agent) settingsLocked() mimoSettings {
 	return mimoSettings{model: a.model, effort: a.effort, mode: a.mode, permissionPolicy: a.permissionPolicy}
 }
 
+// reportedEffort is the effort that the agent reports for settings: the effort
+// that every prompt states, or for none, the agent variant that MiMo's
+// configuration applies (mimoCatalog.configuredEffort). It is "" when MiMo runs
+// no variant that the agent can tell.
+func (c mimoCatalog) reportedEffort(settings mimoSettings) string {
+	if settings.effort != "" {
+		return settings.effort
+	}
+	return c.configuredEffort(settings.mode, settings.model)
+}
+
 // OptionGroups returns the model, the model's effort, the mode and the
 // permission policy.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	catalog, current := a.catalog, a.settingsLocked()
 	a.Mu.Unlock()
-	groups := providerkit.ModelAndEffortGroups(catalog.models, current.model, current.effort, agent.EffortGroupLabel, nil)
+	groups := providerkit.ModelAndEffortGroups(catalog.models, current.model, catalog.reportedEffort(current), agent.EffortGroupLabel, nil)
 	modes := catalog.modes
 	if len(modes) == 0 {
 		modes = mimoStaticModes
@@ -82,7 +93,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	a.Mu.Unlock()
 	a.sink.PersistSettingsRefresh(optionmap.Map{
 		agent.OptionIDModel:                  next.model,
-		agent.OptionIDEffort:                 next.effort,
+		agent.OptionIDEffort:                 catalog.reportedEffort(next),
 		agent.OptionIDPermissionMode:         next.mode,
 		contracts.MiMoOptionPermissionPolicy: next.permissionPolicy,
 	})
@@ -91,7 +102,8 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 
 // resolveSettings folds the requested options over current, keeping each axis
 // whose request the catalog cannot serve. An effort the settled model does not
-// offer falls back to Auto, the model's own default.
+// offer settles to no effort, so the prompt states none and MiMo's
+// configuration decides.
 func resolveSettings(catalog mimoCatalog, current mimoSettings, options optionmap.Map) mimoSettings {
 	next := current
 	if requested := options[agent.OptionIDModel]; requested != "" {
@@ -112,19 +124,15 @@ func resolveSettings(catalog mimoCatalog, current mimoSettings, options optionma
 	return next
 }
 
-// settleEffort returns effort when model offers it, else Auto for a model with
-// variants and "" for a model without.
+// settleEffort returns effort when model offers it, else "". An absent effort
+// stays absent. Auto is never the fallback, because Auto is a choice. A level
+// that the model lacks settles to no effort, as the Worker clears such a level
+// on a model switch, so that MiMo's configuration decides.
 func settleEffort(catalog mimoCatalog, model, effort string) string {
-	info := agent.FindAvailableModel(catalog.models, model)
-	if info == nil || len(info.SupportedEfforts) == 0 {
+	if !catalog.offersEffort(model, effort) {
 		return ""
 	}
-	for _, level := range info.SupportedEfforts {
-		if level.GetId() == effort {
-			return effort
-		}
-	}
-	return agent.EffortAuto
+	return effort
 }
 
 func catalogOffersMode(catalog mimoCatalog, mode string) bool {

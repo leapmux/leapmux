@@ -41,6 +41,13 @@ type openCodeSessionRuntime struct {
 	location        openCodeLocation
 	selectedAgentID string
 	selectedModel   *openCodeModelRef
+	// autoEffort records that LeapMux asked this session for Auto and asked for
+	// no other effort since. OpenCode runs Auto as a session without a variant,
+	// and a session that nobody chose an effort for can read the same, so only
+	// this record lets the readback state Auto for the user's choice alone. Only
+	// LeapMux's own requests change it, because a native observation cannot tell
+	// the two states apart.
+	autoEffort      bool
 	catalog         openCodeCatalog
 	active          bool
 	compacting      bool
@@ -321,6 +328,13 @@ func copyOpenCodeModelRef(model *openCodeModelRef) *openCodeModelRef {
 	}
 	copied := *model
 	return &copied
+}
+
+// setAutoEffort sets the record of an Auto request (autoEffort).
+func (s *openCodeSessionRuntime) setAutoEffort(auto bool) {
+	s.mu.Lock()
+	s.autoEffort = auto
+	s.mu.Unlock()
 }
 
 func (s *openCodeSessionRuntime) observeSessionInfo(info openCodeSessionInfo) error {

@@ -75,7 +75,9 @@ type Agent struct {
 	// model is the `<provider>/<model>` every prompt states. Empty until the
 	// catalog supplies one, and then the server picks.
 	model string
-	// effort is the variant every prompt states, or agent.EffortAuto for none.
+	// effort is the effort that every prompt states (resolveEffort): a variant,
+	// agent.EffortAuto for the model's own options, or "" for none, which leaves
+	// the variant to MiMo's configuration.
 	effort string
 	// mode is the primary agent every prompt runs on.
 	mode string

@@ -36,7 +36,8 @@ func (nopStdin) Close() error                { return nil }
 // a fake server, and whose events a test feeds through HandleOutput.
 //
 // The agent holds a session and the fake catalog.
-// It uses build mode on mock/alpha with the Ask policy, as Start does.
+// It uses build mode on mock/alpha with the Ask policy and no effort, as Start
+// does for a new agent.
 // Nil services record nothing.
 //
 // The agent runs on a mock clock, so no timer of it fires unless a test
@@ -69,7 +70,6 @@ func newTestAgent(t *testing.T, services agent.ProviderServices) (*Agent, *fakeS
 	a.sessionID = testSessionID
 	a.catalog = testCatalog(t)
 	a.model = "mock/alpha"
-	a.effort = agent.EffortAuto
 	a.mode = contracts.MiMoModeBuild
 	a.permissionPolicy = contracts.MiMoPermissionPolicyAsk
 	return a, server

@@ -191,7 +191,8 @@ func TestMiMoCatalogResolve(t *testing.T) {
 	assert.Empty(t, catalog.resolveModel(agent.DefaultModelSentinel), "the account default names no model of the catalog")
 
 	assert.Equal(t, "high", catalog.resolveEffort("mock/alpha", "high"))
-	assert.Empty(t, catalog.resolveEffort("mock/alpha", agent.EffortAuto), "Auto sends no variant")
+	assert.Equal(t, mimoDefaultVariant, catalog.resolveEffort("mock/alpha", agent.EffortAuto), "Auto sends the default variant")
+	assert.Empty(t, catalog.resolveEffort("mock/beta", agent.EffortAuto), "a model with no variant offers no Auto")
 	assert.Empty(t, catalog.resolveEffort("mock/alpha", "extreme"), "a variant the model lacks sends none")
 	assert.Empty(t, catalog.resolveEffort("mock/beta", "high"))
 	assert.Empty(t, catalog.resolveEffort("mock/gone", "high"))
@@ -202,6 +203,26 @@ func TestMiMoCatalogResolve(t *testing.T) {
 
 	assert.True(t, catalog.hasMode("max"))
 	assert.False(t, catalog.hasMode("general"), "a subagent cannot run a prompt")
+}
+
+// GET /agent states each agent's configured model as MiMo 0.1.18's Agent
+// schema does: `model` for a `provider/model` string, `modelRef` for a model
+// group, and the configured `variant`.
+func TestMiMoAgentInfoReadsTheConfiguredModel(t *testing.T) {
+	t.Parallel()
+	var agents []mimoAgentInfo
+	require.NoError(t, json.Unmarshal([]byte(`[
+  {"name":"build","mode":"primary","model":{"modelID":"alpha","providerID":"mock"},"variant":"low","options":{}},
+  {"name":"plan","mode":"primary","modelRef":"standard","variant":"high"},
+  {"name":"general","mode":"subagent"}
+]`), &agents))
+	require.Len(t, agents, 3)
+	assert.Equal(t, &mimoModelRef{ProviderID: "mock", ModelID: "alpha"}, agents[0].Model)
+	assert.Equal(t, "low", agents[0].Variant)
+	assert.Equal(t, "standard", agents[1].ModelRef)
+	assert.Nil(t, agents[1].Model)
+	assert.Nil(t, agents[2].Model)
+	assert.Empty(t, agents[2].Variant)
 }
 
 func TestMiMoEfforts(t *testing.T) {
