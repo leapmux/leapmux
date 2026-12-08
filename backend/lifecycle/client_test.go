@@ -15,13 +15,14 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/filelock"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 	"github.com/leapmux/leapmux/locallisten"
 )
 
 func TestObserveHeldLockWithUnreadableTokenIsUnresponsive(t *testing.T) {
 	for _, fault := range []string{"missing", "directory"} {
 		t.Run(fault, func(t *testing.T) {
-			runtimeEnv(t)
+			lifecycletest.IsolateRuntimeDir(t)
 			r := startTestRuntime(t, RoleWorker, t.TempDir())
 			require.NoError(t, os.Remove(r.Paths().ControlToken))
 			if fault == "directory" {
@@ -35,7 +36,7 @@ func TestObserveHeldLockWithUnreadableTokenIsUnresponsive(t *testing.T) {
 }
 
 func TestObserveClosesItsControlConnection(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	root := mustCanonical(t, t.TempDir())
 	lease, err := AcquireDirectory(NewDirectoryOwner(RoleWorker, root), RoleWorker, root)
 	require.NoError(t, err)
@@ -187,7 +188,7 @@ func TestWaitForRuntimeReleaseReturnsOnceTheLockIsFree(t *testing.T) {
 }
 
 func TestObserveRejectsDifferentInstanceResponse(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	first := startTestRuntime(t, RoleWorker, t.TempDir())
 	second := startTestRuntime(t, RoleWorker, t.TempDir())
 	firstLease, secondLease := first.Lease(), second.Lease()
@@ -213,7 +214,7 @@ func TestObserveRejectsDifferentInstanceResponse(t *testing.T) {
 // unresponsive, never stopped: the evidence says the process still
 // exists, and a missing endpoint alone cannot outweigh it.
 func TestHeldRuntimeWithoutEndpointIsUnresponsive(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	root := filepath.Join(t.TempDir(), "held")
 	paths := pathsFor(mustCanonical(t, root))
 	require.NoError(t, os.MkdirAll(paths.Dir, 0o700))
@@ -228,7 +229,7 @@ func TestHeldRuntimeWithoutEndpointIsUnresponsive(t *testing.T) {
 		Execution:  ExecutionService,
 		DataDir:    mustCanonical(t, root),
 		PID:        4127,
-		ControlURL: "unix:" + runtimeEnv(t) + "/nonexistent.sock",
+		ControlURL: "unix:" + lifecycletest.IsolateRuntimeDir(t) + "/nonexistent.sock",
 	}
 	require.NoError(t, WriteRuntimeRecord(paths.RuntimeRecord, record))
 
@@ -290,7 +291,7 @@ func TestProcessReportsRunningDoesNotProbeTheStartupLock(t *testing.T) {
 }
 
 func TestProcessReportsRunningRequiresTheLiveProcessAndAttempt(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	r := startTestRuntime(t, RoleWorker, t.TempDir())
 	root := r.Paths().DataDir
 	original := r.Record()

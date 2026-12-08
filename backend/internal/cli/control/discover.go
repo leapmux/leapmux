@@ -2,15 +2,22 @@ package control
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
 
-	internalconfig "github.com/leapmux/leapmux/internal/config"
+	"github.com/spf13/pflag"
+
+	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
+	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
+	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
-	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/leapmux/leapmux/solo"
 )
 
 const localHubProbeTimeout = 150 * time.Millisecond
@@ -20,9 +27,9 @@ const localHubProbeTimeout = 150 * time.Millisecond
 // `leapmux up`. Priority order is deterministic: solo, then dev, then
 // standalone.
 //
-// On Unix, solo and dev Hubs bind `<data-root>/{solo,dev}/hub/hub.sock`, and
-// a standalone Hub binds `<data-root>/hub/hub.sock`, where LocalDataRoot gives
-// the data root. On Windows, local Hubs bind the per-user named pipe
+// On Unix, solo and dev Hubs bind `<data_dir>/hub/hub.sock`, and a standalone
+// Hub binds `<data_dir>/hub.sock`, where LocalInstances selects the data_dir
+// of each mode. On Windows, local Hubs bind the per-user named pipe
 // `npipe:leapmux-hub-<SID>`. LEAPMUX_CONTROL_CONFIG_DIR isolates the CLI, so
 // with it set, no Hub is discovered on any platform.
 func DiscoverLocalHub() string {
@@ -72,45 +79,112 @@ func DiscoverLocalHub() string {
 	return ""
 }
 
-// LocalDataRoot returns the data root of the local LeapMux instances with ~
-// expanded: each mode keeps its default data directory in it. It returns ""
-// when LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI from the files of its
-// account, so that an isolated run never reaches the account's own Hub, or
-// when the home directory is unknown.
-func LocalDataRoot() string {
-	if os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR") != "" {
-		return ""
+// ErrIsolated reports that LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI from
+// the files of its account, so that the CLI reaches no local instance of the
+// account.
+var ErrIsolated = errors.New("LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI from the local instances of its account")
+
+// isolated reports whether LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI. It
+// reads the variable as ConfigDir does.
+func isolated() bool {
+	return os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR") != ""
+}
+
+// The local modes of LeapMux, as LocalInstances takes them.
+const (
+	ModeSolo   = "solo"
+	ModeDev    = "dev"
+	ModeHub    = "hub"
+	ModeWorker = "worker"
+)
+
+// LocalInstance is the data directory of one local mode of the account.
+type LocalInstance struct {
+	Mode    string
+	DataDir string
+	// Err reports why the data directory of the mode could not be selected,
+	// such as a configuration file that does not parse.
+	Err error
+}
+
+// LocalInstances selects the data directory of each of modes as
+// `leapmux daemon <mode> status` does without flags: from the default
+// configuration file of the mode, its environment variables, and its
+// defaults, which follow XDG_CONFIG_HOME and XDG_DATA_HOME. It returns
+// ErrIsolated when LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI, so that an
+// isolated run never reaches the account's own instances.
+func LocalInstances(modes ...string) ([]LocalInstance, error) {
+	if isolated() {
+		return nil, ErrIsolated
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
+	out := make([]LocalInstance, 0, len(modes))
+	for _, mode := range modes {
+		dataDir, err := selectLocalDataDirectory(mode)
+		out = append(out, LocalInstance{Mode: mode, DataDir: dataDir, Err: err})
 	}
-	return pathutil.ExpandHome(internalconfig.DefaultDataRoot, home)
+	return out, nil
+}
+
+// selectLocalDataDirectory selects the data directory of mode through the
+// selector of its own configuration.
+func selectLocalDataDirectory(mode string) (string, error) {
+	fs := pflag.NewFlagSet(mode, pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	switch mode {
+	case ModeSolo, ModeDev:
+		flags := solo.Flags(solo.Config{DevMode: mode == ModeDev})
+		flags.Register(fs)
+		if err := fs.Parse(nil); err != nil {
+			return "", err
+		}
+		return solo.SelectParsedDataDirectory(flags, fs)
+	case ModeHub:
+		flags := hubconfig.NewFlags(hubconfig.LoadOptions{})
+		flags.Register(fs)
+		if err := fs.Parse(nil); err != nil {
+			return "", err
+		}
+		return flags.SelectDataDirectory(fs)
+	case ModeWorker:
+		flags := workerconfig.NewFlags(workerconfig.LoadOptions{})
+		flags.Register(fs)
+		if err := fs.Parse(nil); err != nil {
+			return "", err
+		}
+		return flags.SelectDataDirectory(fs)
+	}
+	return "", fmt.Errorf("unknown mode %q", mode)
 }
 
 func localHubCandidates() []string {
+	// An isolated run never reaches the account's own Hub, through its socket
+	// or through the per-user named pipe of Windows.
+	if isolated() {
+		return nil
+	}
 	if runtime.GOOS == "windows" {
-		// An isolated run never escapes to the per-user named pipe of the host.
-		if os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR") != "" {
-			return nil
-		}
 		if addr, err := locallisten.DefaultHubAddress(""); err == nil && addr != "" {
 			return []string{addr}
 		}
 		return nil
 	}
-	root := LocalDataRoot()
-	if root == "" {
+	instances, err := LocalInstances(ModeSolo, ModeDev, ModeHub)
+	if err != nil {
 		return nil
 	}
 	var out []string
-	for _, dataDir := range []string{
-		filepath.Join(root, "solo", "hub"),
-		filepath.Join(root, "dev", "hub"),
-		filepath.Join(root, "hub"),
-	} {
-		if _, err := os.Stat(locallisten.DefaultHubSocketPath(dataDir)); err == nil {
-			if addr, err := locallisten.DefaultHubAddress(dataDir); err == nil {
+	for _, instance := range instances {
+		if instance.Err != nil {
+			continue
+		}
+		hubDir := instance.DataDir
+		if instance.Mode != ModeHub {
+			// A solo or dev instance runs its Hub in the hub component of its
+			// data directory.
+			hubDir = filepath.Join(hubDir, string(lifecycle.RoleHub))
+		}
+		if _, err := os.Stat(locallisten.DefaultHubSocketPath(hubDir)); err == nil {
+			if addr, err := locallisten.DefaultHubAddress(hubDir); err == nil {
 				out = append(out, addr)
 			}
 		}

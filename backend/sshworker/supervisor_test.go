@@ -4329,9 +4329,7 @@ func TestStopRemoteWorkerUsesUnlockedVaultSigners(t *testing.T) {
 	kr := agent.NewKeyring()
 	require.NoError(t, kr.Add(agent.AddedKey{PrivateKey: rawKey}))
 
-	sockDir, err := os.MkdirTemp("/tmp", "lmx-stop-ag-")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockDir := testutil.ShortTempDir(t, "lmx-stop-ag-")
 	agentSock := filepath.Join(sockDir, "agent.sock")
 	ln, err := net.Listen("unix", agentSock)
 	require.NoError(t, err)
@@ -4722,9 +4720,7 @@ func TestTakeExecProcessFallbackPassesExecConfig(t *testing.T) {
 	kr := agent.NewKeyring()
 	require.NoError(t, kr.Add(agent.AddedKey{PrivateKey: rawKey}))
 
-	sockDir, err := os.MkdirTemp("/tmp", "lmx-fb-ag-")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockDir := testutil.ShortTempDir(t, "lmx-fb-ag-")
 	agentSock := filepath.Join(sockDir, "agent.sock")
 	ln, err := net.Listen("unix", agentSock)
 	require.NoError(t, err)

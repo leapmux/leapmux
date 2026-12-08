@@ -64,7 +64,7 @@ These settings control chat display and composer behavior.
 
 ## Developer tools
 
-Open **Developer tools** (or choose **Developer tools…** from any Worker’s context menu in the Workers sidebar) to toggle **Terminal** (CLI commands and shell completions) and **Coding agents** (bundled Agent Skills) across your fleet. Desktop shows this computer and your Workers; a browser shows your Workers. Click any row to inspect paths, shell include lines, or inline notes and skill diffs. [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Command reference](/docs/reference/commands/developer-tools/)
+Open **Developer tools** (or choose **Developer tools…** from any Worker’s context menu in the Workers sidebar) to toggle **Terminal** (CLI commands and shell completions) and **Coding agents** (bundled Agent Skills) across your fleet. Desktop shows this computer and your Workers; a browser shows your Workers. Click any row to inspect paths, shell include lines, or inline notes and skill diffs. [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Command reference](/docs/reference/commands/devtools/)
 
 ## Terminal
 

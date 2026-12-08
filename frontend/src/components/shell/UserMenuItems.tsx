@@ -49,7 +49,7 @@ export const UserMenuItems: Component = () => {
   return (
     <>
       <AppAboutMenuItem />
-      <button role="menuitem" onClick={() => openPreferences('developer-tools')}>Developer tools...</button>
+      <button role="menuitem" onClick={() => openPreferences('devtools')}>Developer tools...</button>
       <button role="menuitem" onClick={() => openPreferences()}>
         <DropdownMenuItemContent
           label="Preferences..."

@@ -531,7 +531,7 @@ func TestNewTakesTheNextBaseWhenTheParentIsNotADirectory(t *testing.T) {
 func TestNewSkipsABaseTooLongForTheSocket(t *testing.T) {
 	t.Parallel()
 	spec := Spec{Prefix: "sock", SocketName: "bridge.sock"}
-	short := newShortBase(t)
+	short := testutil.ShortTempDir(t, "ad")
 	long := filepath.Join(newBase(t), strings.Repeat("d", locallisten.MaxUnixSocketPathBytes()))
 	require.NoError(t, os.Mkdir(long, 0o700))
 	dirs := startDirs(t, Config{Specs: []Spec{spec}, Bases: []string{long, short}})
@@ -543,20 +543,6 @@ func TestNewSkipsABaseTooLongForTheSocket(t *testing.T) {
 	only := startDirs(t, Config{Specs: []Spec{spec}, Bases: []string{long}})
 	_, err := only.New(context.Background(), spec)
 	require.ErrorContains(t, err, "the limit is "+strconv.Itoa(locallisten.MaxUnixSocketPathBytes()))
-}
-
-// newShortBase creates a base short enough for a socket path on every
-// platform.
-func newShortBase(t *testing.T) string {
-	t.Helper()
-	parent := ""
-	if runtime.GOOS != "windows" {
-		parent = "/tmp"
-	}
-	dir, err := os.MkdirTemp(parent, "ad")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
 }
 
 func TestCloseRemovesTheDirectoryAndReleasesItsLock(t *testing.T) {
@@ -687,7 +673,7 @@ func TestMaxSocketPathBytes(t *testing.T) {
 func TestNewAcceptsASocketPathThatTakesTheWholeLimit(t *testing.T) {
 	t.Parallel()
 	spec := Spec{Prefix: "sock", SocketName: "s"}
-	short := newShortBase(t)
+	short := testutil.ShortTempDir(t, "ad")
 	// tail is the part of the longest socket path that follows the base: the
 	// separator, the parent, the longest directory name and the socket.
 	tail := 1 + len(filepath.Join(parentName(), namePattern(spec)+maxRandomSuffix, spec.SocketName))

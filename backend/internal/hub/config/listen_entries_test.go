@@ -74,7 +74,7 @@ func TestListenEntries_BindSetRules(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &Config{DataDir: t.TempDir(), Listen: tc.listen}
+			cfg := &Config{DataDir: shortDataDir, Listen: tc.listen}
 			entries, err := cfg.ListenEntries()
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantTCP, emptyToNil(tcpOf(t, entries)))
@@ -104,7 +104,7 @@ func TestListenEntries_AlwaysBindsAtLeastOneLocalIPCAddress(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &Config{DataDir: t.TempDir(), Listen: tc.listen}
+			cfg := &Config{DataDir: shortDataDir, Listen: tc.listen}
 			entries, err := cfg.ListenEntries()
 			require.NoError(t, err)
 			assert.NotEmpty(t, localOf(t, entries),
@@ -151,7 +151,7 @@ func TestListenEntries_LocalEntriesReplaceThePlatformLocalSocket(t *testing.T) {
 // live in default_listen_{unix,windows}.go -- this test is platform-agnostic
 // but its expectation branches on runtime.GOOS.
 func TestListenEntries_DefaultPerPlatform(t *testing.T) {
-	cfg := &Config{DataDir: "/data/leapmux/hub"}
+	cfg := &Config{DataDir: shortDataDir}
 	local, err := cfg.LocalListenURLs()
 	require.NoError(t, err)
 	require.Len(t, local, 1)
@@ -215,7 +215,7 @@ func TestPrimaryTCPListen(t *testing.T) {
 		{name: "a local entry beside a TCP one keeps the TCP primary", listen: []string{"unix:/x", ":8080"}, want: ":8080"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &Config{DataDir: t.TempDir(), Listen: tc.listen, defaultTCP: tc.defaultTCP}
+			cfg := &Config{DataDir: shortDataDir, Listen: tc.listen, defaultTCP: tc.defaultTCP}
 			assert.Equal(t, tc.want, cfg.PrimaryTCPListen())
 		})
 	}
@@ -303,6 +303,11 @@ func TestSplitListen_ALocalLookingPrefixCannotClaimTCPAddresses(t *testing.T) {
 		assert.True(t, locallisten.IsLocal(e), "%q must classify as local IPC", e)
 	}
 }
+
+// shortDataDir is a data directory whose default Hub socket fits the path
+// limit of every platform. The tests only compute the entries, so the
+// directory need not exist.
+const shortDataDir = "/data/leapmux/hub"
 
 func mustEntries(t *testing.T, cfg *Config) []string {
 	t.Helper()

@@ -13,11 +13,11 @@ import (
 )
 
 type setupDestinationResult struct {
-	WorkerID string                        `json:"worker_id,omitempty"`
-	Offline  bool                          `json:"offline,omitempty"`
-	Error    string                        `json:"error,omitempty"`
-	Status   *pb.GetDeveloperToolsResponse `json:"-"`
-	Result   *pb.SetDeveloperToolsResponse `json:"-"`
+	WorkerID string                  `json:"worker_id,omitempty"`
+	Offline  bool                    `json:"offline,omitempty"`
+	Error    string                  `json:"error,omitempty"`
+	Status   *pb.GetDevtoolsResponse `json:"-"`
+	Result   *pb.SetDevtoolsResponse `json:"-"`
 }
 
 func (r setupDestinationResult) MarshalJSON() ([]byte, error) {
@@ -45,7 +45,7 @@ func (r setupDestinationResult) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-func (r *setupDestinationResult) effectiveStatus() *pb.DeveloperToolsStatus {
+func (r *setupDestinationResult) effectiveStatus() *pb.DevtoolsStatus {
 	if r.Result != nil && r.Result.GetStatus() != nil {
 		return r.Result.GetStatus()
 	}
@@ -99,7 +99,7 @@ func setupShellName(s *pb.SetupShellStatus) string {
 	return strings.ToLower(strings.TrimPrefix(s.GetShell().String(), "SETUP_SHELL_"))
 }
 
-func allSetupNotes(st *pb.DeveloperToolsStatus) []*pb.SetupNote {
+func allSetupNotes(st *pb.DevtoolsStatus) []*pb.SetupNote {
 	if st == nil {
 		return nil
 	}
@@ -114,7 +114,7 @@ func allSetupNotes(st *pb.DeveloperToolsStatus) []*pb.SetupNote {
 	return out
 }
 
-func formatCapabilitySummary(st *pb.DeveloperToolsStatus, capKind pb.SetupCapability) string {
+func formatCapabilitySummary(st *pb.DevtoolsStatus, capKind pb.SetupCapability) string {
 	if st == nil {
 		return "unknown"
 	}

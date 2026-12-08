@@ -24,7 +24,7 @@ For every command's complete argument and flag table, see the **[Control Command
 
 The same CLI commands run both **outside LeapMux** (on your laptop or in CI) and **inside any Worker-spawned agent or terminal tab**:
 
-1. **Hub resolution order:** `--hub <url|socket>` → tab local socket (`LEAPMUX_CONTROL_SOCK`) → `LEAPMUX_HUB` → saved context (`leapmux context use`) or default logged-in Hub (`leapmux auth use`) → auto-discovered local `solo`, `dev`, or standalone Hub socket.
+1. **Hub resolution order:** `--hub <url|socket>` → tab local socket (`LEAPMUX_CONTROL_SOCK`) → `LEAPMUX_HUB` → saved context (`leapmux context use`) or default logged-in Hub (`leapmux auth use`) → auto-discovered local `solo`, `dev`, or standalone Hub socket, unless `LEAPMUX_CONTROL_CONFIG_DIR` is set.
 2. **Sign in once outside a tab:**
 
 ```bash
@@ -36,13 +36,16 @@ leapmux auth login --hub https://leapmux.example.com --device-code
 
 # Narrow or administrative scopes (admin scopes and worker:setup require explicit requests)
 leapmux auth login --hub https://leapmux.example.com --scope "file:read git:read"
+
+# An API token that an administrator issued, read from standard input (for CI)
+leapmux auth login --hub https://leapmux.example.com --with-token < token.txt
 ```
 
 Pass `--device-name` to label the machine in [Connected Apps](/docs/using/accounts-and-apps/#connected-apps). Access tokens renew automatically for up to {{< duration absolute-cap >}} (with a sliding {{< duration refresh-token >}} refresh window); check status or sign out with `leapmux auth status`, `auth list`, `auth use`, `auth credentials`, and `auth logout`.
 
 - **Solo mode over local IPC:** Commands talking to a local `solo` socket need no login. TCP connections require a normal login once the `solo` password is set.
 - **Persistent defaults:** Save default `--hub`, `--worker`, `--ssh`, `--workspace`, and `--provider` outside a tab with `leapmux context use` (inspect with `context show`, reset with `context clear`). Run `leapmux doctor` to verify daemons, connectivity, credentials, OpenSSH availability, configured SSH hosts, and online Workers.
-- **Credential storage:** Stored one file per Hub (`credentials/<scheme>_<host>.json`, mode `0600`) under the first matching location: `LEAPMUX_CONTROL_CONFIG_DIR`, `$XDG_CONFIG_HOME/leapmux/control`, `~/.config/leapmux/control` (Unix/macOS), or `%APPDATA%\leapmux\control` (Windows). Set `LEAPMUX_CONTROL_CONFIG_DIR` in CI to isolate job credentials.
+- **Credential storage:** Stored one file per Hub (`credentials/<scheme>_<host>.json`, mode `0600`) under the first matching location: `LEAPMUX_CONTROL_CONFIG_DIR`, `$XDG_CONFIG_HOME/leapmux/control`, `~/.config/leapmux/control` (Unix/macOS), or `%APPDATA%\leapmux\control` (Windows). Set `LEAPMUX_CONTROL_CONFIG_DIR` in CI to isolate job credentials. The variable also turns off the discovery of local Hubs, so pass `--hub` or set `LEAPMUX_HUB` with it.
 
 ## Command syntax, aliases, and completions
 
@@ -65,7 +68,7 @@ Desktop can configure this computer and every Worker you own (with this computer
 
 On first launch, Desktop offers a one-click invitation banner (**Set up** / **Not now**). Clicking **Set up** enables both **Terminal** and **Coding agents** immediately, then lets you open **Details** or **Undo** any capability that was previously off.
 
-{{< screenshot src="preferences-developer-tools" alt="Developer tools fleet table showing Terminal and Coding agents switches for Linux and Windows Workers" caption="Toggle Terminal and Coding agents per machine, or use Turn on for all." >}}
+{{< screenshot src="preferences-devtools" alt="Developer tools fleet table showing Terminal and Coding agents switches for Linux and Windows Workers" caption="Toggle Terminal and Coding agents per machine, or use Turn on for all." >}}
 
 1. Flip the **Terminal** or **Coding agents** switch for any online machine — changes apply immediately and idempotently.
 2. When two or more online machines have a capability turned off, use **Turn on for all** in that column's footer to configure them together.
@@ -83,7 +86,7 @@ leapmux setup --yes
 leapmux setup terminal --off --yes
 ```
 
-Pass `terminal` or `agents` to target a single capability, and `--force` to replace a conflicting CLI link or locally edited skill (LeapMux saves a timestamped backup first). For a raw completion script without editing shell startup files, run `leapmux completion <bash|zsh|fish|powershell|elvish|nushell>`. [Developer tools command reference](/docs/reference/commands/developer-tools/)
+Pass `terminal` or `agents` to target a single capability, and `--force` to replace a conflicting CLI link or locally edited skill (LeapMux saves a timestamped backup first). For a raw completion script without editing shell startup files, run `leapmux completion <bash|zsh|fish|powershell|elvish|nushell>`. [Developer tools command reference](/docs/reference/commands/devtools/)
 
 To configure remote Workers, sign in to their Hub as the Worker owner and request `worker:setup` explicitly (add `file:read` if you also want `leapmux skill diff`). A new login replaces the credential’s previous scopes, so include any other permissions you need:
 

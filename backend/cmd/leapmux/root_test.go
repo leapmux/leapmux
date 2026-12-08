@@ -18,7 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/clitest"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
@@ -864,7 +865,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		commands:    []string{"auth", "context", "settings", "whoami", "doctor", "guide", "version", "rpc"},
 	},
 	{
-		slug:        "developer-tools",
+		slug:        "devtools",
 		title:       "Developer tools",
 		description: "Reference for leapmux setup, completion, and skill commands.",
 		icon:        "code",
@@ -949,7 +950,7 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 	switch g.slug {
 	case "auth-and-session":
 		out.WriteString("\nOnline commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
-	case "developer-tools":
+	case "devtools":
 		out.WriteString("\nUse these commands on this computer or on a Worker you own. Local setup does not require a Hub login. For a walkthrough of setting up CLI commands, shell completion, and Agent Skills, see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools). For output options, see [Shared CLI flags](/docs/reference/commands/#flags-of-every-command).\n\n")
 	default:
 		out.WriteString("\nEvery command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
@@ -1168,9 +1169,9 @@ func TestSetupTerminalInstallsIntoAFreshHome(t *testing.T) {
 	testutil.WriteCompletionGenerator(t, generator, version.Format(), raw.stdout)
 	source := filepath.Join(home, "leapmux-bin")
 	testutil.WriteExecutable(t, source, "#!/bin/sh\nexit 0\n")
-	host := developertools.New(developertools.Config{
-		Account: func(context.Context) (developertools.Account, error) {
-			return developertools.Account{ID: "fixture", Name: "fixture", Home: home, InstallationID: "bash-example"}, nil
+	host := devtools.New(devtools.Config{
+		Account: func(context.Context) (devtools.Account, error) {
+			return devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "fixture", Name: "fixture", Home: home, InstallationID: "bash-example"}), nil
 		},
 		CommandSource: source,
 		Generator:     generator,

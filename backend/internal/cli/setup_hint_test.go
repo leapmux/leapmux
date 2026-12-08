@@ -13,7 +13,8 @@ import (
 	"testing"
 
 	"github.com/creack/pty"
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -99,10 +100,10 @@ func TestSuggestSetupPreservesTheInvitationWhenTheTerminalWriteFails(t *testing.
 	require.NoError(t, err)
 	source := filepath.Join(home, "fixture-cli")
 	testutil.WriteExecutable(t, source, "#!/bin/sh\nexit 0\n")
-	host := developertools.New(developertools.Config{
+	host := devtools.New(devtools.Config{
 		CommandSource: source,
-		Account: func(context.Context) (developertools.Account, error) {
-			return developertools.Account{ID: "fixture", Home: home, InstallationID: "suggestion-write"}, nil
+		Account: func(context.Context) (devtools.Account, error) {
+			return devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "fixture", Home: home, InstallationID: "suggestion-write"}), nil
 		},
 		Getenv: func(string) string { return "" },
 	})

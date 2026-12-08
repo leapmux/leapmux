@@ -12,7 +12,7 @@ import { createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import { compactControl } from '~/components/common/CompactControl.css'
-import { openDeveloperTools } from '~/components/shell/UserMenuState'
+import { openDevtools } from '~/components/shell/UserMenuState'
 import { actionSlot, actionSlotResting } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
@@ -71,9 +71,9 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
 
 // The verify button's one action: the browser channel path that resolves the
 // Worker key pin. Mocked so a test sees the call without opening a channel.
-const openDeveloperToolsSpy = vi.hoisted(() => vi.fn())
+const openDevtoolsSpy = vi.hoisted(() => vi.fn())
 vi.mock('~/components/shell/UserMenuState', () => ({
-  openDeveloperTools: openDeveloperToolsSpy,
+  openDevtools: openDevtoolsSpy,
 }))
 
 const verifyWorkerKey = vi.hoisted(() => vi.fn<(workerId: string, scope: WorkerTrustScope, signal?: AbortSignal) => Promise<TunnelKeyApproval>>())
@@ -1748,7 +1748,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
   })
 
   it('opens developer tools targeting the clicked Worker route from the Worker context menu', () => {
-    openDeveloperToolsSpy.mockReset()
+    openDevtoolsSpy.mockReset()
     const w = create(WorkerSchema, { id: 'w-remote-1', online: true })
     const localTunnelStore = createTunnelStore(authState.scope!)
     render(() => (
@@ -1763,8 +1763,8 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         </TabTunnelProvider>
       </TunnelProvider>
     ))
-    const item = screen.getByTestId('worker-menu-developer-tools')
+    const item = screen.getByTestId('worker-menu-devtools')
     fireEvent.click(item)
-    expect(openDeveloperTools).toHaveBeenCalledExactlyOnceWith('w-remote-1')
+    expect(openDevtools).toHaveBeenCalledExactlyOnceWith('w-remote-1')
   })
 })

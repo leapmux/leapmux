@@ -60,9 +60,7 @@ func TestShutdownReplySurvivesTheHandlerDeadlineDuringControlledWorkerCleanup(t 
 
 func assertControlledWorkerCleanupReply(t *testing.T, expireDeadline bool, cleanupErr error) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	setTestHome(t)
 	deadline, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	app := NewApp("")

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -556,24 +555,11 @@ func TestNewClientFromEnv_SetsHubSourceProvenance(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Unix socket discovery applies only to non-Windows hosts")
 		}
-		root := controltest.IsolateLocalDataRoot(t, "lmxenvsrc-*")
+		root := controltest.IsolateLocalDataRoot(t)
 		soloDir := filepath.Join(root, "solo", "hub")
-		require.NoError(t, os.MkdirAll(soloDir, 0o700))
-		t.Setenv("LEAPMUX_CONTROL_SOCK", "")
 
 		sockPath := filepath.Join(soloDir, "hub.sock")
-		ln, err := net.Listen("unix", sockPath)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = ln.Close() })
-		go func() {
-			for {
-				c, acceptErr := ln.Accept()
-				if acceptErr != nil {
-					return
-				}
-				_ = c.Close()
-			}
-		}()
+		controltest.ListenLocalHubSocket(t, soloDir)
 
 		p, err := NewClientFromEnv("")
 		require.NoError(t, err)

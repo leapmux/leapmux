@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,6 +33,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
@@ -42,15 +42,13 @@ import (
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 )
 
-// shortIPCSocket builds a unix-socket path under os.TempDir() short
-// enough to fit the platform's sun_path limit (~104 chars on macOS).
-// t.TempDir() routinely produces directories that exceed it.
+// shortIPCSocket builds a unix-socket path in a short directory (see
+// testutil.ShortTempDir), so that it fits the platform's sun_path limit
+// (~104 chars on macOS). t.TempDir() routinely produces directories that
+// exceed it.
 func shortIPCSocket(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(os.TempDir(), "leapmux-cli-")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return "unix:" + filepath.Join(dir, "ipc.sock")
+	return "unix:" + filepath.Join(testutil.ShortTempDir(t, "leapmux-cli-"), "ipc.sock")
 }
 
 // TestNewClientFromEnv_LocalWhoami exercises the full local-IPC path
@@ -854,24 +852,11 @@ func TestNewClientFromEnv_PrecedenceAndErrorPaths(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
 		}
-		root := controltest.IsolateLocalDataRoot(t, "lmxenv-*")
+		root := controltest.IsolateLocalDataRoot(t)
 		soloDir := filepath.Join(root, "solo", "hub")
-		require.NoError(t, os.MkdirAll(soloDir, 0o700))
-		t.Setenv("LEAPMUX_CONTROL_SOCK", "")
 
 		soloSock := filepath.Join(soloDir, "hub.sock")
-		ln, err := net.Listen("unix", soloSock)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = ln.Close() })
-		go func() {
-			for {
-				conn, acceptErr := ln.Accept()
-				if acceptErr != nil {
-					return
-				}
-				_ = conn.Close()
-			}
-		}()
+		controltest.ListenLocalHubSocket(t, soloDir)
 
 		p, err := control.NewClientFromEnv("")
 		require.NoError(t, err)

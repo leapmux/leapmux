@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,7 +35,7 @@ func (l *pausedCloseListener) Close() error {
 }
 
 func TestControlClose_PreservesListenerThatReusesReleasedPath(t *testing.T) {
-	path := filepath.Join(runtimeEnv(t), "replacement.sock")
+	path := filepath.Join(lifecycletest.IsolateRuntimeDir(t), "replacement.sock")
 	listener, err := locallisten.Listen("unix:" + path)
 	require.NoError(t, err)
 	adapter := &pausedCloseListener{Listener: listener, closed: make(chan struct{}), release: make(chan struct{})}

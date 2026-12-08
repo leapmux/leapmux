@@ -19,7 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
@@ -132,10 +133,8 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 		t.Skip("ssh binary not found in PATH")
 	}
 
-	// Build a short temp root so Unix socket paths stay well within sun_path limits.
-	root, err := os.MkdirTemp("", "lmx-sshe2e-*")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	// A short temp root keeps the Unix socket paths well within sun_path limits.
+	root := testutil.ShortTempDir(t, "lmx-sshe2e-")
 
 	remoteHome := filepath.Join(root, "rhome")
 	require.NoError(t, os.MkdirAll(remoteHome, 0o700))
@@ -182,12 +181,12 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	soloHome := filepath.Join(root, "solo-home")
 	require.NoError(t, os.MkdirAll(soloHome, 0o700))
 	inst, err := solo.Start(t.Context(), solo.Config{
-		ConfigDir:  soloDir,
-		DataDir:    soloDir,
+		ConfigFile: filepath.Join(soloDir, "solo.yaml"),
+		Args:       []string{"--data-dir", soloDir},
 		NoTCP:      true,
 		ControlCLI: os.Args[0],
-		SetupAccount: func(context.Context) (developertools.Account, error) {
-			return developertools.Account{
+		SetupAccount: func(context.Context) (devtools.Account, error) {
+			return devtoolstest.WithDefaultDataRoot(devtools.Account{
 				ID:             "ssh-e2e-solo",
 				Name:           "ssh-e2e-solo",
 				Home:           soloHome,
@@ -195,7 +194,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 				LocalData:      filepath.Join(soloHome, "localdata"),
 				RoamingData:    filepath.Join(soloHome, "roaming"),
 				Documents:      filepath.Join(soloHome, "Documents"),
-			}, nil
+			}), nil
 		},
 	})
 	require.NoError(t, err)
@@ -398,12 +397,9 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	require.NotEmpty(t, persistentStateBefore)
 
 	// 9. Standalone Ephemeral --ssh with NO Hub configured or running!
-	// A command without a configured Hub probes the parent of its config
-	// directory for a solo, dev, or standalone Hub socket. The persistent Solo
-	// Hub above listens at <root>/solo/hub/hub.sock, so the standalone config
-	// directory sits one level deeper than <root>. A sibling of the solo
-	// directory would discover the persistent Hub, and no command below would
-	// start a temporary Hub.
+	// LEAPMUX_CONTROL_CONFIG_DIR isolates each command below from the files of
+	// the account, so no command discovers the persistent Solo Hub above, and
+	// each one starts a temporary Hub.
 	ephemCfgDir := filepath.Join(root, "ephem", "cli-cfg")
 	require.NoError(t, os.MkdirAll(ephemCfgDir, 0o700))
 	ephemEnv := []string{
@@ -444,6 +440,13 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	// command reaches its agent. Each failed wait below keeps its receipt and
 	// gives no recovery command. The stub does not answer a prompt that holds
 	// NEVER_REPLY, so the first wait ends by its timeout.
+	//
+	// --timeout also limits the SSH bootstrap of the temporary Hub
+	// (sshBootstrapTimeout), so it must exceed the bootstrap time as well as
+	// end the wait. The bootstrap takes about 2 seconds on an idle machine and
+	// took up to 10 seconds at a load average of 76. A timeout of 3 seconds
+	// failed the bootstrap with "the call timed out" before the wait began.
+	const neverReplyTimeout = "15s"
 	const ephemeralHubEnded = "this command started a temporary Hub and closes it when it exits, so no later command can check or replay this launch"
 	type standaloneReceipt struct {
 		RequestID    string `json:"request_id"`
@@ -472,7 +475,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 		"agent", "open",
 		"--ssh", alias,
 		"--provider", "claude",
-		"--wait", "--timeout", "3s", "--json",
+		"--wait", "--timeout", neverReplyTimeout, "--json",
 		"NEVER_REPLY to this prompt",
 	}, ephemEnv...)
 	require.Equal(t, cli.ExitWaitEnded, timedOutCode, "stdout:\n%s\nstderr:\n%s", timedOutOut, timedOutErr)

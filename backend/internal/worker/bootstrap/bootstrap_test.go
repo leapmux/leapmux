@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -56,6 +56,7 @@ import (
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/drain"
 
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	"github.com/leapmux/leapmux/internal/authscope"
 )
 
@@ -365,8 +366,8 @@ func wireForTestWithKeypair(
 		Name:           "test",
 		HomeDir:        homeDir,
 		DataDir:        shortWorkerDataDir(t),
-		SetupAccount: func(context.Context) (developertools.Account, error) {
-			return developertools.Account{
+		SetupAccount: func(context.Context) (devtools.Account, error) {
+			return devtoolstest.WithDefaultDataRoot(devtools.Account{
 				ID:             "test",
 				Name:           "test",
 				Home:           homeDir,
@@ -374,7 +375,7 @@ func wireForTestWithKeypair(
 				LocalData:      homeDir,
 				RoamingData:    homeDir,
 				Documents:      homeDir,
-			}, nil
+			}), nil
 		},
 	}
 	adjust(&params)
@@ -1330,17 +1331,8 @@ func TestNewControlIPCFactory_PlacesSocketsInTheDataDir(t *testing.T) {
 // socket limits. A test of fallback selection explicitly supplies a deep path.
 func shortWorkerDataDir(t *testing.T) string {
 	t.Helper()
-	var dir string
-	if runtime.GOOS == "windows" {
-		dir = t.TempDir()
-	} else {
-		var err error
-		dir, err = os.MkdirTemp("/tmp", "lw-")
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
-	}
 	// Match preparation's canonical spelling, including /private/tmp on macOS.
-	canonical, err := filepath.EvalSymlinks(dir)
+	canonical, err := filepath.EvalSymlinks(testutil.ShortTempDir(t, "lw-"))
 	require.NoError(t, err)
 	return canonical
 }

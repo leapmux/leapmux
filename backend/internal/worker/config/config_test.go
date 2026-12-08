@@ -13,6 +13,8 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/clitest"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +29,56 @@ func TestLoadWithOptionsNormalizesBeforeEnvironmentLayerPrecedence(t *testing.T)
 	assert.Equal(t, 9, cfg.MaxMessageSize)
 }
 
+// An empty data_dir selects the default data directory, as an absent one does.
+// A blank YAML value, or an environment variable that a template leaves empty,
+// must not move the data into the configuration directory.
+func TestLoadTreatsAnEmptyDataDirAsTheDefault(t *testing.T) {
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	want := filepath.Join(home, ".local", "share", "leapmux", "worker")
+	for _, tc := range []struct {
+		name string
+		// yaml is the content of the config file, if not empty.
+		yaml string
+		env  internalconfig.EnvironmentInput
+		args []string
+	}{
+		{name: "an empty environment variable", env: internalconfig.EnvironmentInput{"LEAPMUX_WORKER_DATA_DIR="}},
+		{name: "a YAML null", yaml: "data_dir:\n"},
+		{name: "an empty YAML string", yaml: "data_dir: \"\"\n"},
+		{name: "an empty flag", args: []string{"--data-dir="}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := tc.args
+			if tc.yaml != "" {
+				configPath := filepath.Join(t.TempDir(), "worker.yaml")
+				require.NoError(t, os.WriteFile(configPath, []byte(tc.yaml), 0o600))
+				args = append([]string{"--config", configPath}, args...)
+			}
+			env := tc.env
+			if env == nil {
+				env = internalconfig.EnvironmentInput{}
+			}
+			opts := LoadOptions{Environment: internalconfig.EnvironmentLayers{env}}
+			cfg, err := LoadWithOptions(args, opts)
+			require.NoError(t, err)
+			assert.Equal(t, want, cfg.DataDir)
+
+			fs := pflag.NewFlagSet("worker", pflag.ContinueOnError)
+			flags := NewFlags(opts)
+			flags.Register(fs)
+			require.NoError(t, fs.Parse(args))
+			selected, err := flags.SelectDataDirectory(fs)
+			require.NoError(t, err)
+			assert.Equal(t, want, selected)
+		})
+	}
+}
+
 func TestLoad(t *testing.T) {
+	// The defaults lie in the home directory only without the XDG base
+	// directories of the machine.
+	testutil.ClearXDGBaseDirectories(t)
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 
@@ -536,4 +587,34 @@ func TestResolveStartupConcurrency(t *testing.T) {
 func flagsHelp(t *testing.T, opts LoadOptions) string {
 	t.Helper()
 	return clitest.FlagsHelp(t, NewFlags(opts).Register)
+}
+
+// The defaults follow XDG_CONFIG_HOME and XDG_DATA_HOME when they hold an
+// absolute path, as the hub's defaults do, and ignore a relative one.
+func TestLoadDefaultsFollowTheXDGBaseDirectories(t *testing.T) {
+	t.Run("absolute paths move the config file and the data directory", func(t *testing.T) {
+		xdg := t.TempDir()
+		configDir := filepath.Join(xdg, "config", "leapmux", "worker")
+		require.NoError(t, os.MkdirAll(configDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(configDir, "worker.yaml"), []byte("log_level: debug\n"), 0o600))
+		environment := internalconfig.EnvironmentLayers{{
+			"XDG_CONFIG_HOME=" + filepath.Join(xdg, "config"),
+			"XDG_DATA_HOME=" + filepath.Join(xdg, "data"),
+		}}
+		cfg, err := LoadWithOptions(nil, LoadOptions{Environment: environment})
+		require.NoError(t, err)
+		assert.Equal(t, "debug", cfg.LogLevel, "the config file comes from XDG_CONFIG_HOME")
+		assert.Equal(t, filepath.Join(xdg, "data", "leapmux", "worker"), cfg.DataDir)
+
+		fs := pflag.NewFlagSet("worker", pflag.ContinueOnError)
+		NewFlags(LoadOptions{Environment: environment}).Register(fs)
+		assert.Equal(t, filepath.Join(xdg, "config", "leapmux", "worker", "worker.yaml"), fs.Lookup("config").DefValue)
+		assert.Equal(t, filepath.Join(xdg, "data", "leapmux", "worker"), fs.Lookup("data-dir").DefValue)
+	})
+	t.Run("relative paths are ignored", func(t *testing.T) {
+		fs := pflag.NewFlagSet("worker", pflag.ContinueOnError)
+		NewFlags(LoadOptions{Environment: internalconfig.EnvironmentLayers{{"XDG_CONFIG_HOME=config", "XDG_DATA_HOME=data"}}}).Register(fs)
+		assert.Equal(t, "~/.config/leapmux/worker/worker.yaml", fs.Lookup("config").DefValue)
+		assert.Equal(t, "~/.local/share/leapmux/worker", fs.Lookup("data-dir").DefValue)
+	})
 }

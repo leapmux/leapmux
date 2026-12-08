@@ -184,12 +184,16 @@ func TestShutdownBoundsWaitForStuckTransition(t *testing.T) {
 
 // setTestHome sets HOME and USERPROFILE to one t.TempDir and returns it.
 // os.UserHomeDir reads HOME on Unix and USERPROFILE on Windows; setting both
-// ensures the redirect takes on every GOOS.
+// ensures the redirect takes on every GOOS. It also clears XDG_CONFIG_HOME and
+// XDG_DATA_HOME, which move the configuration and the data of the desktop, so
+// that both lie in that home whatever the machine sets.
 func setTestHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
 	return home
 }
 
@@ -773,7 +777,7 @@ func TestResetTunnelsBumpsChannelEpochAndKeepsConnection(t *testing.T) {
 // identity-change teardown can never clear the next identity's tunnels and a
 // retry after an uncertain delivery is harmless.
 func TestResetTunnelsReplayOfRetiredEpochIsANoOp(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 	app := NewApp("")
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 

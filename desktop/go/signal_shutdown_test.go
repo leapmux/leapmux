@@ -36,7 +36,7 @@ func TestAppShutdownReturnsSoloError(t *testing.T) {
 }
 
 func TestSwitchModeClearsStateWhenSoloStopFails(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 	wantErr := errors.New("lease release failed")
 	app := NewApp("")
 	t.Cleanup(func() { _ = app.Shutdown() })

@@ -27,13 +27,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// namespaceTestRoot returns a short root for the socket namespace of a test,
+// so that a socket path under it stays within the limit of the platform.
 func namespaceTestRoot(t *testing.T) string {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "ln-")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
-	return root
+	return testutil.ShortTempDir(t, "ln-")
 }
+
 func namespaceDeepDataDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), strings.Repeat("d", 120))

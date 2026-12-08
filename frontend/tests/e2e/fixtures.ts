@@ -61,7 +61,7 @@ const ISOLATED_CONTEXT_SPECS = new Set([
   '080-turn-end-sound-preferences.spec.ts',
   '161-watch-stream-continuity.spec.ts',
   '426-desktop-solo-stop-confirm.spec.ts',
-  '427-developer-tools.spec.ts',
+  '427-devtools.spec.ts',
   'ssh-hosts.spec.ts',
   // These install the Playwright clock, which no API removes from its context again.
   'codex/rate-limit-countdown.spec.ts',

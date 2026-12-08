@@ -72,6 +72,7 @@ sequenceDiagram
 | `POST /oauth/token` | `application/x-www-form-urlencoded` | Client auth (+ target Bearer or Cookie for step-up codes) | Shared anonymous | `200 OK` |
 | `POST /oauth/step-up` | `application/x-www-form-urlencoded` (optional) | `Authorization: Bearer <access_token>` (API token) | Shared anonymous | `200 OK` |
 | `POST /oauth/revoke` | `application/x-www-form-urlencoded` | Client auth for API tokens; none for delegation tokens | Shared anonymous | `200 OK` |
+| `GET /oauth/credential` | — | `Authorization: Bearer <access_token>` (API token) | Shared anonymous | `200 OK` |
 | `GET /oauth/apps/<client_id>/icon` | — | None (verified apps only) | Shared anonymous | `200 OK` |
 
 ## Discovery
@@ -305,6 +306,33 @@ Revocation follows RFC 7009 with strict ownership checks and non-disclosure:
    - If no client identity was presented, the Hub rejects it with `400` `invalid_request` (public owner) or `401` `invalid_client` (confidential owner).
 5. If the token is a delegation token, it has no owning app and the full secret alone revokes it (`200 OK`).
 
+## Describing a credential
+
+An app calls `GET /oauth/credential` to learn what its own credential is: the account that holds it, what it grants, and when it expires. The endpoint requires no scope, because the caller presents the credential that it describes, and it describes no other credential. `leapmux auth login --with-token` calls it to write the credential file of the CLI.
+
+**Request**
+
+| Location & Field | Required | Description |
+|---|---|---|
+| Header `Authorization` | Yes | `Bearer <access_token>` of the app credential to describe. |
+
+**Responses**
+
+| Status & Error Code | Meaning |
+|---|---|
+| `200 OK` | Returns the JSON fields below, with `Cache-Control: no-store`. |
+| `401` `invalid_token` | Missing, malformed, expired, or revoked bearer token. |
+| `400` `unsupported_credential` | Presented bearer is not an API token (for example, a delegation token). |
+
+| Field | Description |
+|---|---|
+| `token_id` | ID of the credential. |
+| `client_id` | The app that holds the credential. |
+| `user_id` | ID of the account that the credential acts for. |
+| `username` | Username of that account. Present only when the grant reaches `account:read`. |
+| `scope` | The grant, in the RFC 6749 section 3.3 form that `/oauth/token` returns. |
+| `expires_in` | Seconds until the presented access token expires. |
+
 ## Step-up elevation
 
 Sensitive operations require a recently proven factor. A credential without an active elevation window receives `FAILED_PRECONDITION` with the `Leapmux-Elevation-Required: 1` header. Both step-up ceremonies require the app's registration to have `elevation_allowed` enabled; see [Security & Authentication](/docs/admin/security-and-auth/).
@@ -350,12 +378,12 @@ HTTP status codes across the OAuth endpoints:
 |---|---|---|
 | `400` (JSON) | RFC 6749 `{"error": ...}` | Grant, request, scope, or client-metadata errors (`invalid_grant`, `invalid_request`, `invalid_scope`, `unauthorized_client`, `unsupported_grant_type`, `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `unsupported_credential`, `browser_step_up_required`), and `invalid_client` on `/oauth/device-authorization` when called for a private app. |
 | `400` (plain text) | `bad form` | Malformed `application/x-www-form-urlencoded` body on form endpoints (`/oauth/token`, `/oauth/device-authorization`, `/oauth/revoke`, `/oauth/consent`, `/oauth/device`). |
-| `401` (JSON) | `invalid_client` or `invalid_token` | Failed client authentication (`invalid_client`) on `/oauth/token`, `/oauth/device-authorization`, or `/oauth/revoke` (including confidential owner mismatch); missing or rejected credential (`invalid_token`) when redeeming a step-up code on `/oauth/token` or calling `/oauth/step-up`. Includes `WWW-Authenticate`. |
+| `401` (JSON) | `invalid_client` or `invalid_token` | Failed client authentication (`invalid_client`) on `/oauth/token`, `/oauth/device-authorization`, or `/oauth/revoke` (including confidential owner mismatch); missing or rejected credential (`invalid_token`) when redeeming a step-up code on `/oauth/token` or calling `/oauth/step-up` or `/oauth/credential`. Includes `WWW-Authenticate`. |
 | `403` (JSON) | `access_denied`, `insufficient_scope`, `unauthorized_client` | Disabled open registration on `/oauth/register`, or forbidden/disallowed step-up on `/oauth/step-up`. |
 | `413` (JSON) | `invalid_client_metadata` | `POST /oauth/register` JSON body exceeds 16 KiB. |
 | `429` (JSON) | `slow_down` | Shared per-address anonymous rate limit exceeded (`rate_limit.oauth_anonymous`). |
 
-The six anonymous-surface endpoints — `/oauth/device-authorization`, `/oauth/token`, `/oauth/revoke`, `/oauth/register`, `/oauth/step-up`, and `/oauth/apps/<client_id>/icon` — share one per-client-address rate-limit budget (`rate_limit.oauth_anonymous`), counting admitted requests rather than failures.
+The seven anonymous-surface endpoints — `/oauth/device-authorization`, `/oauth/token`, `/oauth/revoke`, `/oauth/register`, `/oauth/step-up`, `/oauth/credential`, and `/oauth/apps/<client_id>/icon` — share one per-client-address rate-limit budget (`rate_limit.oauth_anonymous`), counting admitted requests rather than failures.
 
 ## See also
 

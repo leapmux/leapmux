@@ -10,11 +10,11 @@ import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { collectFiles, frontendRoot, posixRelative } from '~/test-support/sourceTree'
 import {
-  clearDeveloperToolsTarget,
+  clearDevtoolsTarget,
   closePreferences,
-  developerToolsTarget,
-  openDeveloperTools,
-  openDeveloperToolsFromNativeMenu,
+  devtoolsTarget,
+  openDevtools,
+  openDevtoolsFromNativeMenu,
   openPreferences,
   PreferencesAddress,
   showPreferencesDialog,
@@ -58,16 +58,16 @@ describe('preferences address', () => {
   // bookmarked link opens the dialog on the section it specifies.
   it('guides the native menu to a workspace when Preferences is unavailable', async () => {
     vi.mocked(showWarnToast).mockClear()
-    openDeveloperToolsFromNativeMenu()
+    openDevtoolsFromNativeMenu()
     expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Open a connected workspace to use developer tools')
 
     const address = mountAddress()
-    openDeveloperToolsFromNativeMenu()
-    await waitFor(() => expect(showPreferencesDialog()).toBe('developer-tools'))
+    openDevtoolsFromNativeMenu()
+    await waitFor(() => expect(showPreferencesDialog()).toBe('devtools'))
     expect(showWarnToast).toHaveBeenCalledTimes(1)
     address.unmount()
 
-    openDeveloperToolsFromNativeMenu()
+    openDevtoolsFromNativeMenu()
     expect(showWarnToast).toHaveBeenCalledTimes(2)
   })
 
@@ -207,7 +207,7 @@ describe('preferences address', () => {
     expect(showPreferencesDialog()).toBeNull()
   })
 
-  it('stores developerToolsTarget and clears it on closePreferences and trust-scope abort', async () => {
+  it('stores devtoolsTarget and clears it on closePreferences and trust-scope abort', async () => {
     mountAddress()
     const controller = new AbortController()
     const clearScopeReader = setWorkerTrustScopeReader(() => ({
@@ -217,20 +217,20 @@ describe('preferences address', () => {
       signal: controller.signal,
     }))
     try {
-      openDeveloperTools('w-remote')
-      await waitFor(() => expect(showPreferencesDialog()).toBe('developer-tools'))
-      expect(developerToolsTarget()).toBe('w-remote')
+      openDevtools('w-remote')
+      await waitFor(() => expect(showPreferencesDialog()).toBe('devtools'))
+      expect(devtoolsTarget()).toBe('w-remote')
 
       closePreferences()
       await waitFor(() => expect(showPreferencesDialog()).toBeNull())
-      expect(developerToolsTarget()).toBeNull()
+      expect(devtoolsTarget()).toBeNull()
 
-      openDeveloperTools('desktop')
-      expect(developerToolsTarget()).toBe('desktop')
+      openDevtools('desktop')
+      expect(devtoolsTarget()).toBe('desktop')
       controller.abort()
-      expect(developerToolsTarget()).toBeNull()
+      expect(devtoolsTarget()).toBeNull()
 
-      clearDeveloperToolsTarget()
+      clearDevtoolsTarget()
     }
     finally {
       clearScopeReader()

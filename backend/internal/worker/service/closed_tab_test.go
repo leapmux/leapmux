@@ -18,7 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 
 	"github.com/coder/quartz"
@@ -967,7 +967,7 @@ func TestShutdown_NotifiesAndStopsInputBeforeSetupDrain(t *testing.T) {
 	svc, d, w := setupTestService(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	svc.refreshSetupSkills = func(context.Context, *developertools.Host) error {
+	svc.refreshSetupSkills = func(context.Context, *devtools.Host) error {
 		close(entered)
 		<-release
 		return nil

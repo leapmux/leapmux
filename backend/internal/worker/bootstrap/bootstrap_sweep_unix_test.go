@@ -12,13 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
 func TestNewControlIPCFactory_SweepsLeftoverSockets(t *testing.T) {
-	dataDir, err := os.MkdirTemp("/tmp", "leapmux-")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dataDir)) })
+	dataDir := testutil.ShortTempDir(t, "leapmux-")
 	dir := controlipc.SocketDir(dataDir)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	path := filepath.Join(dir, "stale.sock")

@@ -676,6 +676,9 @@ func TestNativeRestartRejectsBrokenEnvironmentBeforeStopping(t *testing.T) {
 }
 
 func TestNativeWorkerSelectionUsesSavedLaunchDespiteMalformedInvokingMode(t *testing.T) {
+	// The default config file lies in HOME only without the XDG base
+	// directories of the machine.
+	testutil.ClearXDGBaseDirectories(t)
 	spec := managedModeTestSpec(t, lifecycle.RoleWorker)
 	spec.RuntimeArguments = []string{"--encryption-mode", "pq"}
 	saveManagedTestSpec(t, spec)

@@ -31,7 +31,7 @@ flowchart BT
 
 ## Config files and data directories
 
-Each mode looks for an optional YAML file under `~/.config/leapmux/`, and keeps its data under `~/.local/share/leapmux/` (`~` expands to your home directory). The two roots follow the XDG Base Directory specification, which separates configuration from data:
+Each mode looks for an optional YAML file under `~/.config/leapmux/`, and keeps its data under `~/.local/share/leapmux/` (`~` expands to your home directory). The two roots follow the XDG Base Directory specification, which separates configuration from data. `XDG_CONFIG_HOME` moves the configuration root to `$XDG_CONFIG_HOME/leapmux`, and `XDG_DATA_HOME` moves the data root to `$XDG_DATA_HOME/leapmux`. As the specification requires, LeapMux ignores a variable that does not hold an absolute path. The defaults are:
 
 | Mode | Default config file | Default data directory |
 | --- | --- | --- |
@@ -40,9 +40,9 @@ Each mode looks for an optional YAML file under `~/.config/leapmux/`, and keeps 
 | `solo` | `~/.config/leapmux/solo/solo.yaml` | `~/.local/share/leapmux/solo` |
 | `dev` | `~/.config/leapmux/dev/dev.yaml` | `~/.local/share/leapmux/dev` |
 
-Override the file path with `--config` (accepted in any argument position) and pass the same `--config` or `--data-dir` to every command targeting that instance. A config file in another place does not move the data directory: set `data_dir` in it, or pass `--data-dir`.
+Override the file path with `--config` (accepted in any argument position) and pass the same `--config` or `--data-dir` to every command targeting that instance. A config file in another place does not move the data directory: set `data_dir` in it, or pass `--data-dir`. Without `data_dir` or `--data-dir`, the data directory is in the home directory of the account that runs the command, so a command that runs as another account, such as through `sudo`, selects another instance.
 
-`data_dir` (`--data-dir`) holds the SQLite database, `encryption.key`, and the local inter-process communication (IPC) socket. Absolute paths are used verbatim; relative paths resolve against the config file's directory when it exists, or the default config directory otherwise. LeapMux creates `data_dir` with mode `0750`. In `solo` and `dev` modes, the in-process Hub uses `<data_dir>/hub/` and the bundled Worker uses `<data_dir>/worker/`.
+`data_dir` (`--data-dir`) holds the SQLite database, `encryption.key`, and the local inter-process communication (IPC) socket. Absolute paths are used verbatim; relative paths resolve against the directory of the config file, whether the file exists or not, so that creating the file later does not move the data directory. An empty value selects the default data directory, as an absent one does. LeapMux creates `data_dir` with mode `0700`. In `solo` and `dev` modes, the in-process Hub uses `<data_dir>/hub/` and the bundled Worker uses `<data_dir>/worker/`.
 
 ## Environment variable mapping
 

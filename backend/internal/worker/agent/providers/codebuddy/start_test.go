@@ -15,6 +15,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
@@ -207,7 +208,7 @@ func newAgentDirs(t *testing.T) (*agentdir.Dirs, string) {
 	t.Helper()
 	spec := Registration().AgentDir
 	require.NotNil(t, spec, "the registration states the agent directory, so the worker sweeps it")
-	base := agentdirtest.ShortBase(t)
+	base := testutil.ShortTempDir(t, "ad")
 	return agentdirtest.NewDirs(t, []agentdir.Spec{*spec}, base), base
 }
 

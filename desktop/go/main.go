@@ -48,7 +48,7 @@ func run() (exitCode int) {
 	slog.SetDefault(slog.New(handler))
 	app := NewApp(os.Getenv(envBinaryHash))
 	installSignalShutdown(app)
-	app.startDeveloperToolsRefresh()
+	app.startDevtoolsRefresh()
 
 	// Report the periods in which this process did not run. The sidecar is the one
 	// component that outlives every mode switch, so starting the detector here

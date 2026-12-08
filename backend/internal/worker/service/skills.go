@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -80,8 +80,8 @@ func workerSkillsErrorCode(err error) codes.Code {
 		return codes.DeadlineExceeded
 	case errors.Is(err, skills.ErrUnknownSkill):
 		return codes.NotFound
-	case errors.Is(err, developertools.ErrInvalidArgument),
-		errors.Is(err, developertools.ErrEphemeral),
+	case errors.Is(err, devtools.ErrInvalidArgument),
+		errors.Is(err, devtools.ErrEphemeral),
 		errors.Is(err, skills.ErrInvalidWorkerStateUpdate),
 		errors.Is(err, skills.ErrInvalidTarget):
 		return codes.InvalidArgument

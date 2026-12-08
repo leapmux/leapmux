@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,7 +25,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/lifecycle"
-	"github.com/leapmux/leapmux/util/useronly"
+	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -139,7 +138,7 @@ func doctorCheckByName(t *testing.T, data map[string]any, name string) map[strin
 	return nil
 }
 
-func TestDoctorDeveloperToolsAreInformational(t *testing.T) {
+func TestDoctorDevtoolsAreInformational(t *testing.T) {
 	isolateCLIEnv(t)
 	hub := startDoctorHubServer(t, &doctorTestHub{})
 	liveCredentialFor(t, hub.URL)
@@ -148,7 +147,7 @@ func TestDoctorDeveloperToolsAreInformational(t *testing.T) {
 	data := out.Data(t)
 	assert.Equal(t, true, data["healthy"])
 	for _, n := range []string{"leapmux", "lmx"} {
-		chk := doctorCheckByName(t, data, "developer_tools_"+n)
+		chk := doctorCheckByName(t, data, "devtools_"+n)
 		assert.Equal(t, "info", chk["status"])
 		assert.Contains(t, chk["detail"], "No command")
 	}
@@ -547,7 +546,7 @@ func TestDoctor_PostAuthChecksGetFreshDeadlinesAndRunConcurrently(t *testing.T) 
 	for _, raw := range checks {
 		names = append(names, raw.(map[string]any)["name"].(string))
 	}
-	assert.Equal(t, []string{"developer_tools_leapmux", "developer_tools_lmx", "local-daemons", "openssh", "connection", "auth", "admin-network", "hub", "worker-pins", "workers"}, names)
+	assert.Equal(t, []string{"devtools_leapmux", "devtools_lmx", "local-daemons", "openssh", "connection", "auth", "admin-network", "hub", "worker-pins", "workers"}, names)
 	assert.Equal(t, "0 pinned workers", doctorCheckByName(t, data, "worker-pins")["detail"])
 
 	mu.Lock()
@@ -922,19 +921,12 @@ func TestDoctor_OpenSSHRunsConcurrentlyWithHubChecks(t *testing.T) {
 // an isolated CLI probes none.
 func TestCheckLocalDaemons(t *testing.T) {
 	t.Run("reports a daemon in its default data directory", func(t *testing.T) {
-		root := controltest.IsolateLocalDataRoot(t, "lmxdoc-*")
-		assert.Equal(t, doctorCheck{Name: "local-daemons", Status: "info", Detail: "no local daemon running in default directories"},
+		root := controltest.IsolateLocalDataRoot(t)
+		assert.Equal(t, doctorCheck{Name: "local-daemons", Status: "info", Detail: "no local daemon running"},
 			checkLocalDaemons(t.Context()))
 
-		// The control socket of the runtime needs a short directory too.
-		base := "/tmp"
-		if runtime.GOOS == "windows" {
-			base = t.TempDir()
-		}
-		runtimeDir, err := useronly.MkdirTemp(base, "lmrt-")
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = os.RemoveAll(runtimeDir) })
-		t.Setenv("LEAPMUX_RUNTIME_DIR", runtimeDir)
+		// The Hub below must not meet the runtime directory of the account.
+		lifecycletest.IsolateRuntimeDir(t)
 		hubDir := filepath.Join(root, "hub")
 		require.NoError(t, os.MkdirAll(hubDir, 0o700))
 		hub, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleHub, DataDir: hubDir, Execution: lifecycle.ExecutionForeground})
@@ -945,8 +937,16 @@ func TestCheckLocalDaemons(t *testing.T) {
 	})
 	t.Run("probes nothing for an isolated CLI", func(t *testing.T) {
 		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
+		assert.Equal(t, doctorCheck{Name: "local-daemons", Status: "info", Detail: "no local instance to probe: " + control.ErrIsolated.Error()},
+			checkLocalDaemons(t.Context()))
+	})
+	t.Run("warns about a mode whose config file does not parse", func(t *testing.T) {
+		root := controltest.IsolateLocalDataRoot(t)
+		home := filepath.Dir(filepath.Dir(filepath.Dir(root)))
+		require.NoError(t, os.MkdirAll(filepath.Join(home, ".config", "leapmux", "worker"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(home, ".config", "leapmux", "worker", "worker.yaml"), []byte("data_dir: [\n"), 0o600))
 		check := checkLocalDaemons(t.Context())
-		assert.Equal(t, "info", check.Status)
-		assert.Contains(t, check.Detail, "LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI")
+		assert.Equal(t, "warn", check.Status)
+		assert.Contains(t, check.Detail, "no local daemon running. Cannot select the data directory of worker (")
 	})
 }

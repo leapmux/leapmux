@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 
 	"github.com/knadh/koanf/parsers/yaml"
@@ -39,6 +40,30 @@ type EnvironmentInput []string
 // Nil reads the process environment as one layer. A non-nil empty value reads
 // no environment. Each layer normalizes its keys before the next layer merges.
 type EnvironmentLayers []EnvironmentInput
+
+// Getenv returns the value of the environment variable name as the layers give
+// it: the last layer that sets the variable wins, and a nil layer, like nil
+// layers, reads the process environment. A variable that no layer sets is "".
+func (l EnvironmentLayers) Getenv(name string) string {
+	if l == nil {
+		return os.Getenv(name)
+	}
+	value := ""
+	for _, input := range l {
+		if input == nil {
+			if v, ok := os.LookupEnv(name); ok {
+				value = v
+			}
+			continue
+		}
+		for _, entry := range input {
+			if key, v, ok := strings.Cut(entry, "="); ok && key == name {
+				value = v
+			}
+		}
+	}
+	return value
+}
 
 // envProvider reads the environment as koanf keys. Keys in listKeys take a
 // comma-delimited value and become a []string, which is the one shape a

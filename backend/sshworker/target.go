@@ -19,13 +19,16 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"google.golang.org/protobuf/proto"
 )
 
 // DefaultRemoteDataDir is the default remote directory storing SSH Worker
-// state and cached binaries.
-const DefaultRemoteDataDir = "~/.local/share/leapmux/ssh-worker"
+// state and cached binaries. It sits in the default data root of the remote
+// account: the remote shell expands ~, and the local environment cannot tell
+// the remote XDG_DATA_HOME.
+const DefaultRemoteDataDir = accountpaths.DefaultDataRoot + "/ssh-worker"
 
 // EnvSSHConfig overrides ~/.ssh/config for SSH discovery and connections.
 const EnvSSHConfig = contracts.EnvSshConfig

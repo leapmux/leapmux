@@ -28,7 +28,7 @@ import type {
 import type { SshTestDaemonHandle, SshTestDaemonOptions } from './sshFixture'
 import { Buffer } from 'node:buffer'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -142,18 +142,16 @@ export function systemOpenSshSupportsInteractiveAuth(): boolean {
   return parseOpenSshInteractiveSupport(`${res.stderr ?? ''}\n${res.stdout ?? ''}`)
 }
 
-/** Creates the isolated home directory of the sidecar, short enough for its local Hub socket. */
+/**
+ * Creates the isolated home directory of the sidecar, short enough for its local Hub socket within macOS's 103-byte
+ * sockaddr_un.sun_path limit. On Unix the directory sits in /tmp, as the run root of the suite does (runRootParent in
+ * frontend/scripts/run-e2e.ts), because macOS puts $TMPDIR in a /var/folders path that alone takes about half of the
+ * limit.
+ */
 export function createShortWorkDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'lm-'))
-  // Keep `<workDir>/.local/share/leapmux/solo/hub/hub.sock` within macOS's 103-byte
-  // sockaddr_un.sun_path limit even when $TMPDIR is a long /var/folders/... path.
-  // LeapMux resolves symbolic links in its data directory, and macOS's /var is a
-  // link to /private/var, so the check measures the resolved path.
-  if (process.platform !== 'win32' && join(realpathSync(dir), '.local', 'share', 'leapmux', 'solo', 'hub', 'hub.sock').length > 103) {
-    rmSync(dir, { recursive: true, force: true })
-    return mkdtempSync('/tmp/lm-')
-  }
-  return dir
+  return mkdtempSync(process.platform === 'win32'
+    ? join(tmpdir(), 'lm-')
+    : '/tmp/lm-')
 }
 
 function buildDesktopSidecarBinary(workDir: string): string {
@@ -952,7 +950,6 @@ export async function startDesktopSidecarFixture(
       LEAPMUX_SSH_ASKPASS_HELPER: undefined,
       LEAPMUX_DESKTOP_DEV_ENDPOINT: undefined,
       LEAPMUX_HUB_LISTEN: undefined,
-      LEAPMUX_DATA_DIR: undefined,
     })
     const cleanEnv: NodeJS.ProcessEnv = {}
     for (const [key, value] of Object.entries(rawEnv)) {

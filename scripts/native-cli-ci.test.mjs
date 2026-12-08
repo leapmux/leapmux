@@ -79,7 +79,7 @@ describe('runHostedSetup', () => {
     const commands = task.cmds.map(step => typeof step === 'string'
       ? step
       : step.cmd ?? '')
-    for (const testName of ['HostedDeveloperToolsSetup', 'NativeSetupBrowserSignIn'])
+    for (const testName of ['HostedDevtoolsSetup', 'NativeSetupBrowserSignIn'])
       expect(commands.findIndex(command => command.includes(testName))).toBeGreaterThan(install)
   })
 })

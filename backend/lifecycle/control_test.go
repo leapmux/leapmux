@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 	"github.com/leapmux/leapmux/locallisten"
 
 	"github.com/stretchr/testify/assert"
@@ -77,7 +78,7 @@ func (s *stopCountingReporter) RequestStop() {
 // one that inspected an earlier attempt -- is refused with zero
 // shutdown calls.
 func TestControlAuthenticationAndGeneration(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	root := t.TempDir()
 	r := startTestRuntime(t, RoleWorker, root)
 	reporter := &stopCountingReporter{runtime: r}
@@ -200,7 +201,7 @@ func TestServeControl_ReportsAnOverlongSocketPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows uses named pipes")
 	}
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	path := "/" + strings.Repeat("x", locallisten.MaxUnixSocketPathBytes())
 	server, err := serveControl(RuntimeRecord{ControlURL: "unix:" + path}, "secret", &stopCountingReporter{})
 	require.Nil(t, server)
@@ -209,7 +210,7 @@ func TestServeControl_ReportsAnOverlongSocketPath(t *testing.T) {
 }
 
 func TestControlReconnectEndpoint(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	ctx := context.Background()
 
 	t.Run("authenticated worker reconnect wakes signal and rejects mismatches, unauthenticated, stopping, and released lock", func(t *testing.T) {

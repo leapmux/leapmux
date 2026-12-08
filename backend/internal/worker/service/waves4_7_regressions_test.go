@@ -14,7 +14,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
@@ -187,8 +188,8 @@ func TestWorkerSkills_FailedSyncDoesNotPersistMutatedState(t *testing.T) {
 	svc.HomeDir = home
 	svc.DataDir = t.TempDir()
 	svc.WorkerID = "worker-traps-15"
-	svc.SetupAccount = func(context.Context) (developertools.Account, error) {
-		return developertools.Account{
+	svc.SetupAccount = func(context.Context) (devtools.Account, error) {
+		return devtoolstest.WithDefaultDataRoot(devtools.Account{
 			ID:             "test",
 			Name:           "test",
 			Home:           home,
@@ -196,7 +197,7 @@ func TestWorkerSkills_FailedSyncDoesNotPersistMutatedState(t *testing.T) {
 			LocalData:      home,
 			RoamingData:    home,
 			Documents:      home,
-		}, nil
+		}), nil
 	}
 
 	// Create a regular file at ~/.agents/skills so SyncEnabled fails to create directories under it.

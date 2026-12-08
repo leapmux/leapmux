@@ -2,7 +2,6 @@ package controlipc_test
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -69,10 +68,7 @@ func socketDirectory(t *testing.T) string {
 	if runtime.GOOS == "windows" {
 		return ""
 	}
-	dir, err := os.MkdirTemp("/tmp", "leapmux-")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
-	return dir
+	return testutil.ShortTempDir(t, "leapmux-")
 }
 
 // TestFactory_AgentSpawnAcquiresAndCleanupReleases pins the lifecycle

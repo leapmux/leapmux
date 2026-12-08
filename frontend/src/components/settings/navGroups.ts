@@ -54,9 +54,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     admin: false,
   },
   {
-    id: 'developer-tools',
+    id: 'devtools',
     title: 'Developer tools',
-    category: 'developer-tools',
+    category: 'devtools',
     admin: false,
   },
   {

@@ -103,7 +103,7 @@ type recoverSelection struct {
 }
 
 func (r *recoverSelection) register(fs *pflag.FlagSet) {
-	fs.StringVar(&r.dataDir, "data-dir", "", "data directory of the instance; the data_dir of --config, or "+config.DefaultHubDataDirHelp+" without --config")
+	fs.StringVar(&r.dataDir, "data-dir", "", "data directory of the instance; the data_dir of --config, or "+config.DefaultHubDataDirHelp()+" without --config")
 	fs.StringVar(&r.configFile, "config", "", "configuration file whose storage settings select the database, for a Hub on PostgreSQL or MySQL; without it, the command opens the SQLite database in --data-dir")
 }
 

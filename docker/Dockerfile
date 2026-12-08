@@ -174,17 +174,24 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 COPY --from=builder /src/leapmux /usr/local/bin/leapmux
 RUN ln -s /usr/local/bin/leapmux /usr/local/bin/lmx
 
-# Copy the startup scripts. s6 runs every command of the container through
+# Copy the startup scripts. s6 runs the command of the container through
 # leapmux-switch (S6_CMD_ARG0), which runs it as the account that the
-# container uses, and preserves its exit status. The default command,
-# leapmux-start, prepares and runs the daemon of LEAPMUX_MODE.
+# container uses, and preserves its exit status. The command is the default,
+# leapmux-start, which prepares and runs the daemon of LEAPMUX_MODE, or a
+# command after the image name. `docker exec` does not pass through the switch.
 COPY --chmod=0755 docker/rootfs/usr/local/bin/leapmux-switch /usr/local/bin/leapmux-switch
 COPY --chmod=0755 docker/rootfs/usr/local/bin/leapmux-start /usr/local/bin/leapmux-start
 ENV S6_CMD_ARG0=/usr/local/bin/leapmux-switch
+# The command receives the signal that stops the container, and the container
+# stops when the command exits. Without this, s6 kills the command 3 seconds
+# after the signal (S6_KILL_GRACETIME), whatever time `docker stop` allows, and
+# a daemon that still drains its connections or persists its state loses that
+# work.
+ENV S6_CMD_RECEIVE_SIGNALS=1
 
 # Create the unprivileged leapmux account that runs LeapMux, and the default
 # roots of its files (DefaultConfigRoot and DefaultDataRoot in
-# backend/internal/config). UID and GID 1000 match the first account of most
+# backend/util/accountpaths). UID and GID 1000 match the first account of most
 # Linux hosts. Ubuntu ships an ubuntu account with UID 1000, so the build
 # removes it. The leapmux account owns these directories:
 # - Its home directory and the two roots, so that a new named volume takes
@@ -206,7 +213,12 @@ RUN if [ -f /etc/alpine-release ]; then \
     chown leapmux:leapmux /run
 
 EXPOSE 4327
-VOLUME ["/home/leapmux/.config/leapmux", "/home/leapmux/.local/share/leapmux"]
+# One volume holds the whole home directory: LeapMux's files in its two roots,
+# and the files that developer tools writes elsewhere in the home. A volume
+# that the operator mounts at a root, or at the home directory, takes the place
+# of its part. A declared volume for each root instead would put the roots in
+# anonymous volumes when the operator mounts only the home directory.
+VOLUME ["/home/leapmux"]
 
 # Kubernetes verifies runAsNonRoot only for a numeric user.
 USER 1000:1000

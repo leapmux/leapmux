@@ -1,5 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createShortWorkDir, parseOpenSshInteractiveSupport, systemOpenSshSupportsInteractiveAuth } from './desktopSidecarFixture'
@@ -69,28 +69,11 @@ describe('createShortWorkDir', () => {
       rmSync(path, { recursive: true, force: true })
   })
 
-  it.skipIf(process.platform === 'win32')('keeps the directory in a short temporary directory', () => {
+  // A $TMPDIR, even a short one, never holds the directory on Unix, so the socket path cannot depend on it.
+  it.skipIf(process.platform === 'win32')('creates the directory in /tmp whatever TMPDIR holds', () => {
     const base = mkdtempSync('/tmp/lmbase-')
     created.push(base)
     vi.stubEnv('TMPDIR', base)
-    const dir = createShortWorkDir()
-    created.push(dir)
-    expect(realpathSync(dirname(dir))).toBe(realpathSync(base))
-  })
-
-  // LeapMux resolves symbolic links in its data directory, so a short link to a
-  // deep directory must not pass the check: the socket path that LeapMux binds
-  // is the resolved one.
-  it.skipIf(process.platform === 'win32')('moves to /tmp when the resolved socket path would pass the limit of macOS', () => {
-    const base = mkdtempSync('/tmp/lmdeep-')
-    created.push(base)
-    const deep = join(base, 'd'.repeat(70))
-    mkdirSync(deep)
-    const link = `${base}-link`
-    symlinkSync(deep, link)
-    created.push(link)
-    expect(join(link, 'lm-000000', '.local', 'share', 'leapmux', 'solo', 'hub', 'hub.sock').length).toBeLessThanOrEqual(103)
-    vi.stubEnv('TMPDIR', link)
     const dir = createShortWorkDir()
     created.push(dir)
     expect(dirname(dir)).toBe('/tmp')

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -16,14 +16,14 @@ import (
 )
 
 type setupDestination struct {
-	host     *developertools.Host
+	host     *devtools.Host
 	session  *session
 	workerID string
 	offline  bool
 }
 
 type setupRoutes struct {
-	host         *developertools.Host
+	host         *devtools.Host
 	sessions     []*session
 	destinations []setupDestination
 }
@@ -146,7 +146,7 @@ func openSetupRoutes(inv *cli.Invocation) (routes *setupRoutes, err error) {
 	return r, nil
 }
 
-func validateRemoteWorkerStatus(d setupDestination, st *pb.DeveloperToolsStatus) error {
+func validateRemoteWorkerStatus(d setupDestination, st *pb.DevtoolsStatus) error {
 	if d.host != nil {
 		return nil
 	}
@@ -163,7 +163,7 @@ func setupCall[Q proto.Message, R proto.Message](
 	method string,
 	q Q,
 	reply R,
-	local func(*developertools.Host, context.Context, Q) (R, error),
+	local func(*devtools.Host, context.Context, Q) (R, error),
 ) (R, error) {
 	if d.host != nil {
 		return local(d.host, ctx, q)
@@ -174,14 +174,14 @@ func setupCall[Q proto.Message, R proto.Message](
 	return reply, err
 }
 
-func setupGet(ctx context.Context, d setupDestination) (*pb.GetDeveloperToolsResponse, error) {
+func setupGet(ctx context.Context, d setupDestination) (*pb.GetDevtoolsResponse, error) {
 	resp, err := setupCall(
 		ctx,
 		d,
-		rpc.WorkerSystemServiceGetDeveloperToolsProcedure,
-		&pb.GetDeveloperToolsRequest{},
-		new(pb.GetDeveloperToolsResponse),
-		(*developertools.Host).Get,
+		rpc.WorkerSystemServiceGetDevtoolsProcedure,
+		&pb.GetDevtoolsRequest{},
+		new(pb.GetDevtoolsResponse),
+		(*devtools.Host).Get,
 	)
 	if err != nil {
 		return nil, err
@@ -192,14 +192,14 @@ func setupGet(ctx context.Context, d setupDestination) (*pb.GetDeveloperToolsRes
 	return resp, nil
 }
 
-func setupSet(ctx context.Context, d setupDestination, req *pb.SetDeveloperToolsRequest) (*pb.SetDeveloperToolsResponse, error) {
+func setupSet(ctx context.Context, d setupDestination, req *pb.SetDevtoolsRequest) (*pb.SetDevtoolsResponse, error) {
 	resp, err := setupCall(
 		ctx,
 		d,
-		rpc.WorkerSystemServiceSetDeveloperToolsProcedure,
+		rpc.WorkerSystemServiceSetDevtoolsProcedure,
 		req,
-		new(pb.SetDeveloperToolsResponse),
-		(*developertools.Host).Set,
+		new(pb.SetDevtoolsResponse),
+		(*devtools.Host).Set,
 	)
 	if err != nil {
 		return nil, err

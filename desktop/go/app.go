@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/coder/websocket"
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/sshworker/sshauth"
@@ -61,7 +61,7 @@ type App struct {
 	sshAuthSweepStop       func()
 	afterSshAuthConfigSave func()
 	externalApps           *ExternalAppRegistry
-	setup                  *developertools.Host
+	setup                  *devtools.Host
 	// startSolo launches the in-process Hub+Worker. A function field (mirroring
 	// TunnelManager.openCh/dial) so tests can block startup and assert
 	// lifecycleMu is released across it rather than held for the whole boot.
@@ -101,7 +101,7 @@ func NewApp(binaryHash string) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	cli := bundledCliPath()
 	app := &App{
-		setup:            developertools.New(developertools.Config{Generator: cli, CommandSource: cli}),
+		setup:            devtools.New(devtools.Config{Generator: cli, CommandSource: cli}),
 		ctx:              ctx,
 		cancel:           cancel,
 		tunnels:          NewTunnelManager(),

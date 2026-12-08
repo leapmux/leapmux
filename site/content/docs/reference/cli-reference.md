@@ -39,7 +39,7 @@ Control commands and `leapmux admin` resolve the Hub in this order:
 | 3 | `LEAPMUX_HUB` | Environment variable for external shells and scripts. |
 | 4 | `context.json` | Default set via `leapmux context use --hub <url>` or `leapmux auth use <url>`. |
 | 5 | Stored credential default | Used when only one stored credential exists. |
-| 6 | Local auto-discovery | Live local `solo`, `dev`, or standalone `hub` IPC socket in its default data directory (checked in that order) when no credential file exists. `LEAPMUX_CONTROL_CONFIG_DIR` turns it off. |
+| 6 | Local auto-discovery | Live local `solo`, `dev`, or standalone `hub` IPC socket (checked in that order) when no credential file exists. The CLI selects the data directory of each mode as `leapmux daemon <mode> status` does without flags: from the default config file of the mode, its environment variables, and its defaults. `LEAPMUX_CONTROL_CONFIG_DIR` turns it off. |
 
 ## Top-level command groups and global flags
 
@@ -52,7 +52,7 @@ Run `leapmux --help` or `leapmux help <command>` for live usage. Unambiguous com
 | Layout & Windows | `tile`, `window`, `layout` | [Layout & Windows](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel` | [Auth & Session](/docs/reference/commands/auth-and-session/), [Workers & Events](/docs/reference/commands/workers-and-events/) |
 | Admin & Recovery | `admin`, `rpc`, `recover` | [Admin](/docs/reference/commands/admin/), [Recovery](/docs/admin/recover/) |
-| Developer tools | `setup`, `completion`, `skill` | [Developer tools commands](/docs/reference/commands/developer-tools/) |
+| Developer tools | `setup`, `completion`, `skill` | [Developer tools commands](/docs/reference/commands/devtools/) |
 | Meta | `guide`, `version`, `commands`, `help` | [CLI Guide](/docs/using/cli-guide/) |
 | Local Daemon | `daemon`, `up` (`daemon solo start`), `down` (`daemon solo stop`) | [Mode commands](#mode-commands) |
 
@@ -139,7 +139,7 @@ See [Configuration Reference](/docs/admin/configuration-reference/) for complete
 | Flag | Default (`solo` / `dev`) | Meaning |
 |---|---|---|
 | `--listen` | `127.0.0.1:4327` (`solo`), `:4327` (`dev`) + IPC | Repeatable TCP or IPC (`unix:<path>`, `npipe:<name>`) bind; local IPC added if omitted. |
-| `--data-dir` / `--config` | `~/.local/share/leapmux/solo` or `/dev`; `~/.config/leapmux/solo/solo.yaml` or `/dev/dev.yaml` | Data dir (`hub/` and `worker/` subdirs) and config file. |
+| `--data-dir` / `--config` | `~/.local/share/leapmux/solo` or `~/.local/share/leapmux/dev`; `~/.config/leapmux/solo/solo.yaml` or `~/.config/leapmux/dev/dev.yaml` | Data dir (`hub/` and `worker/` subdirs) and config file. |
 | `--dev-frontend` / `--log-level` | empty / `info` | Dev frontend proxy URL; log level (`debug`, `info`, `warn`, `error`). |
 | `--storage-sqlite-max-conns` / `-cache-size` / `-mmap-size` | `4` / `0` / `0` | SQLite pool, page cache (`+` pages / `-` KiB), mmap bytes. |
 | `--encryption-mode` / `--use-login-shell` | `post-quantum` / `true` | Bundled Worker E2EE mode and login-shell wrap. |
@@ -216,7 +216,7 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | Print a shell completion script | `leapmux completion <bash\|zsh\|fish\|powershell\|elvish\|nushell>` |
 | Inspect, diff, install, or uninstall Agent Skills | `leapmux skill <list\|show\|status\|diff\|install\|uninstall>` |
 
-Pass `--force` with `leapmux setup` to replace a conflicting CLI link or locally edited skill (backing up the original first). [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Complete command reference](/docs/reference/commands/developer-tools/)
+Pass `--force` with `leapmux setup` to replace a conflicting CLI link or locally edited skill (backing up the original first). [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Complete command reference](/docs/reference/commands/devtools/)
 
 ## Environment variables
 

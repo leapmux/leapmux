@@ -11,7 +11,8 @@ import (
 	"testing"
 
 	"github.com/leapmux/leapmux/channelwire"
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -32,7 +33,7 @@ type setupCLIFixture struct {
 	t          *testing.T
 	home       string
 	commandDir string
-	config     developertools.Config
+	config     devtools.Config
 }
 
 func newSetupFixture(t *testing.T) setupCLIFixture {
@@ -45,11 +46,11 @@ func newSetupFixture(t *testing.T) setupCLIFixture {
 
 func setupFixtureAtHome(t *testing.T, home string) setupCLIFixture {
 	t.Helper()
-	account := developertools.Account{
+	account := devtoolstest.WithDefaultDataRoot(devtools.Account{
 		ID: "test", Name: "fixture", Home: home, InstallationID: "cli-fixture",
 		LocalData: filepath.Join(home, "AppData", "Local"), RoamingData: filepath.Join(home, "AppData", "Roaming"),
 		Documents: filepath.Join(home, "Documents"),
-	}
+	})
 	commandDir := filepath.Join(home, ".local", "bin")
 	source := filepath.Join(home, "leapmux-src")
 	if runtime.GOOS == "windows" {
@@ -58,8 +59,8 @@ func setupFixtureAtHome(t *testing.T, home string) setupCLIFixture {
 	}
 	gen := filepath.Join(home, "completion-gen")
 	testutil.WriteCompletionGenerator(t, gen, version.Format(), "# completion\n")
-	config := developertools.Config{
-		Account: func(context.Context) (developertools.Account, error) { return account, nil },
+	config := devtools.Config{
+		Account: func(context.Context) (devtools.Account, error) { return account, nil },
 		Getenv: func(k string) string {
 			if k == "PATH" {
 				return commandDir
@@ -85,8 +86,8 @@ func (o setupRunOutput) ok(t *testing.T) []byte {
 	return []byte(o.stdout)
 }
 
-func (f setupCLIFixture) host() *developertools.Host {
-	return developertools.New(f.config)
+func (f setupCLIFixture) host() *devtools.Host {
+	return devtools.New(f.config)
 }
 
 func (f setupCLIFixture) run(args ...string) setupRunOutput {
@@ -94,7 +95,7 @@ func (f setupCLIFixture) run(args ...string) setupRunOutput {
 	return f.runWithHost(f.host(), args...)
 }
 
-func (f setupCLIFixture) runWithHost(h *developertools.Host, args ...string) setupRunOutput {
+func (f setupCLIFixture) runWithHost(h *devtools.Host, args ...string) setupRunOutput {
 	f.t.Helper()
 	var stdout, stderr bytes.Buffer
 	ctx := cli.WithLocalSetupHost(f.t.Context(), h)
@@ -103,16 +104,16 @@ func (f setupCLIFixture) runWithHost(h *developertools.Host, args ...string) set
 }
 
 type setupWorkerDispatcher struct {
-	hosts map[string]*developertools.Host
+	hosts map[string]*devtools.Host
 }
 
-func (d *setupWorkerDispatcher) callHost(ctx context.Context, host *developertools.Host, req *pb.InnerRpcRequest) ([]byte, int32, string) {
+func (d *setupWorkerDispatcher) callHost(ctx context.Context, host *devtools.Host, req *pb.InnerRpcRequest) ([]byte, int32, string) {
 	if host == nil {
 		return nil, int32(codes.NotFound), "unknown worker"
 	}
 	switch req.GetMethod() {
-	case rpc.WorkerSystemServiceGetDeveloperToolsProcedure:
-		var q pb.GetDeveloperToolsRequest
+	case rpc.WorkerSystemServiceGetDevtoolsProcedure:
+		var q pb.GetDevtoolsRequest
 		if err := proto.Unmarshal(req.GetPayload(), &q); err != nil {
 			return nil, int32(codes.InvalidArgument), err.Error()
 		}
@@ -125,8 +126,8 @@ func (d *setupWorkerDispatcher) callHost(ctx context.Context, host *developertoo
 			return nil, int32(codes.Internal), err.Error()
 		}
 		return raw, 0, ""
-	case rpc.WorkerSystemServiceSetDeveloperToolsProcedure:
-		var q pb.SetDeveloperToolsRequest
+	case rpc.WorkerSystemServiceSetDevtoolsProcedure:
+		var q pb.SetDevtoolsRequest
 		if err := proto.Unmarshal(req.GetPayload(), &q); err != nil {
 			return nil, int32(codes.InvalidArgument), err.Error()
 		}
@@ -314,7 +315,7 @@ func TestSetupCLI_AllWorkersFanOutReportsOfflineWithoutAborting(t *testing.T) {
 		{Id: id.Generate(), Online: true, RegisteredBy: "other-user"},
 	}
 	hub := &recordingHub{workers: workers}
-	disp := &setupWorkerDispatcher{hosts: map[string]*developertools.Host{
+	disp := &setupWorkerDispatcher{hosts: map[string]*devtools.Host{
 		onlineID:    remoteHost,
 		ephemeralID: ephemeralHost,
 	}}
@@ -380,7 +381,7 @@ func TestSetupCLI_DeepReviewRegressions(t *testing.T) {
 			Path:       "/home/dev/.zshrc",
 			ManualLine: "if [ -f '/home/dev/.local/share/leapmux/shell/init.zsh' ]; then . '/home/dev/.local/share/leapmux/shell/init.zsh'; fi",
 		}
-		st := &pb.DeveloperToolsStatus{
+		st := &pb.DevtoolsStatus{
 			Account:  "dev",
 			Hostname: "box",
 			Terminal: &pb.SetupCapabilityStatus{
@@ -395,7 +396,7 @@ func TestSetupCLI_DeepReviewRegressions(t *testing.T) {
 		require.NoError(t, setupReport{
 			showStatus: true,
 			Destinations: []*setupDestinationResult{{
-				Status: &pb.GetDeveloperToolsResponse{Status: st},
+				Status: &pb.GetDevtoolsResponse{Status: st},
 			}},
 		}.RenderText(&statusBuf))
 		assert.Contains(t, statusBuf.String(), note.GetManualLine(), "status view must print ManualLine")
@@ -403,7 +404,7 @@ func TestSetupCLI_DeepReviewRegressions(t *testing.T) {
 		var applyBuf bytes.Buffer
 		require.NoError(t, setupReport{
 			Destinations: []*setupDestinationResult{{
-				Result: &pb.SetDeveloperToolsResponse{Status: st},
+				Result: &pb.SetDevtoolsResponse{Status: st},
 			}},
 		}.RenderText(&applyBuf))
 		assert.Contains(t, applyBuf.String(), note.GetManualLine(), "apply view must print ManualLine")
@@ -412,8 +413,8 @@ func TestSetupCLI_DeepReviewRegressions(t *testing.T) {
 	t.Run("printInteractiveSetupSummary sanitizes shell labels and omits empty parens", func(t *testing.T) {
 		var buf bytes.Buffer
 		previews := []*setupDestinationResult{{
-			Status: &pb.GetDeveloperToolsResponse{
-				Status: &pb.DeveloperToolsStatus{
+			Status: &pb.GetDevtoolsResponse{
+				Status: &pb.DevtoolsStatus{
 					Account:  "dev",
 					Hostname: "box",
 					Terminal: &pb.SetupCapabilityStatus{
@@ -427,8 +428,8 @@ func TestSetupCLI_DeepReviewRegressions(t *testing.T) {
 
 		buf.Reset()
 		noShells := []*setupDestinationResult{{
-			Status: &pb.GetDeveloperToolsResponse{
-				Status: &pb.DeveloperToolsStatus{
+			Status: &pb.GetDevtoolsResponse{
+				Status: &pb.DevtoolsStatus{
 					Account:  "dev",
 					Hostname: "box",
 					Terminal: &pb.SetupCapabilityStatus{},
@@ -444,7 +445,7 @@ func TestSetupCLI_DeepReviewRegressions(t *testing.T) {
 		badRemote := newSetupFixture(t)
 		badRemote.config.WorkerID = "" // missing worker_id
 		hub := &recordingHub{workers: []*pb.Worker{{Id: targetID, Online: true, RegisteredBy: "u-spawn"}}}
-		disp := &setupWorkerDispatcher{hosts: map[string]*developertools.Host{targetID: badRemote.host()}}
+		disp := &setupWorkerDispatcher{hosts: map[string]*devtools.Host{targetID: badRemote.host()}}
 		startSpawnIPC(t, hub, disp, func(r *controlipc.Router) { r.CrossWorker = disp })
 
 		out := runControl(t, "setup", "status", "--worker", targetID)

@@ -27,7 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -66,7 +66,7 @@ type Params struct {
 	Name         string
 	HomeDir      string
 	DataDir      string
-	SetupAccount func(context.Context) (developertools.Account, error)
+	SetupAccount func(context.Context) (devtools.Account, error)
 
 	// ControlCLI is the absolute path of the program that serves
 	// `leapmux control` for this worker. Wire links it into a directory of this
@@ -310,7 +310,7 @@ func Wire(p Params) *Wiring {
 		Name:                p.Name,
 		ControlCLI:          p.ControlCLI,
 		SetupAccount:        p.SetupAccount,
-		SetupCommandSource:  developertools.StableWorkerCLI(p.ControlCLI, p.DataDir),
+		SetupCommandSource:  devtools.StableWorkerCLI(p.ControlCLI, p.DataDir),
 		EphemeralSetup:      os.Getenv(sshworker.EphemeralSetupEnv) == "1",
 		HubEndpoint:         p.Client.Endpoint(),
 		EncryptionMode:      encryptionModeString(p.EncryptionMode),

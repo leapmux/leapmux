@@ -801,7 +801,7 @@ type fakeBridgeRequest struct {
 
 func newFakeBridge(t *testing.T, answer string) *fakeBridge {
 	t.Helper()
-	path := filepath.Join(shortTempDir(t), bridgeSocketName)
+	path := filepath.Join(testutil.ShortTempDir(t, "amp"), bridgeSocketName)
 	listener, err := net.Listen(bridgeNetwork, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })

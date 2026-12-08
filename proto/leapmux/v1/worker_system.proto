@@ -23,10 +23,10 @@ service WorkerSystemService {
   rpc UpdateWorkerSkills(UpdateWorkerSkillsRequest) returns (UpdateWorkerSkillsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
-  rpc GetDeveloperTools(GetDeveloperToolsRequest) returns (GetDeveloperToolsResponse) {
+  rpc GetDevtools(GetDevtoolsRequest) returns (GetDevtoolsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
   }
-  rpc SetDeveloperTools(SetDeveloperToolsRequest) returns (SetDeveloperToolsResponse) {
+  rpc SetDevtools(SetDevtoolsRequest) returns (SetDevtoolsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
   }
   rpc DiffWorkerSkills(DiffWorkerSkillsRequest) returns (DiffWorkerSkillsResponse) {

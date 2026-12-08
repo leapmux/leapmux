@@ -174,7 +174,7 @@ Run the one-shot registration container from [Running LeapMux](/docs/admin/runni
 docker exec <container> leapmux daemon worker status
 ```
 
-In a container that starts as root, add `--user leapmux` after `docker exec`.
+In a container that starts as root and switches with `LEAPMUX_UID` or `LEAPMUX_GID`, add `--user leapmux` after `docker exec`. `docker exec` runs as root there, and the files of LeapMux belong to the `leapmux` account.
 
 ### Container cannot write its data directory
 
@@ -191,9 +191,9 @@ The container runs LeapMux as a non-root account, and another account owns a dir
 For a host directory, choose one:
 
 - Start the container as root with `LEAPMUX_UID` and `LEAPMUX_GID` set to the IDs of the directory's owner.
-- Give UID 1000 the directory on the host, such as `sudo chown -R 1000:1000 <host-directory>`.
+- Give UID 1000 the directory on the host, such as `sudo chown -R 1000:1000 <host-directory>`. This works only for a directory that holds no LeapMux files yet.
 
-For a volume that another UID used, run the container under that UID again, or start with new volumes.
+For a volume or a host directory that another UID used, run the container under that UID again, or start with new volumes. A change of owner does not help, because LeapMux binds its files to the UID that created them.
 
 See [Choosing the container user](/docs/admin/running-leapmux/#choosing-the-container-user).
 

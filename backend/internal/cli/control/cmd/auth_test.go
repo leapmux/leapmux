@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -148,7 +147,7 @@ func TestPersistTokenResponse_WritesCredentials(t *testing.T) {
 	}`)
 	result, err := persistTokenResponse("https://hub.example", body, oauthapp.ControlCLIClientID, "admin:read")
 	require.NoError(t, err)
-	assert.Equal(t, &loginResult{HubURL: "https://hub.example", Username: "alice", UserID: "user-1", Scope: "admin:read"}, result,
+	assert.Equal(t, &loginResult{HubURL: "https://hub.example", Username: "alice", UserID: "user-1", Scope: "admin:read", tokenID: "tok-1"}, result,
 		"a login that got every permission it asked for carries no warning")
 
 	loaded, err := control.LoadCredentials("https://hub.example")
@@ -1541,23 +1540,11 @@ func TestRunAuthLogin_IgnoresAutoDiscoveredLocalSoloSocket(t *testing.T) {
 	isolateCLIEnv(t)
 	// LEAPMUX_CONTROL_CONFIG_DIR turns discovery off, so this test isolates
 	// the home directory instead.
-	root := controltest.IsolateLocalDataRoot(t, "lmxlogin-*")
+	root := controltest.IsolateLocalDataRoot(t)
 	soloDir := filepath.Join(root, "solo", "hub")
-	require.NoError(t, os.MkdirAll(soloDir, 0o700))
 
 	soloSock := filepath.Join(soloDir, "hub.sock")
-	ln, err := net.Listen("unix", soloSock)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		for {
-			c, acceptErr := ln.Accept()
-			if acceptErr != nil {
-				return
-			}
-			_ = c.Close()
-		}
-	}()
+	controltest.ListenLocalHubSocket(t, soloDir)
 	require.Equal(t, "unix:"+soloSock, control.DiscoverLocalHub())
 
 	f := runControl(t, "auth", "login").requireFailure(t, cli.CodeUsage)
@@ -2136,7 +2123,7 @@ func TestAuthCommands_NoticeAutoDiscoveredLocalHubInTextMode(t *testing.T) {
 	isolateCLIEnv(t)
 	// LEAPMUX_CONTROL_CONFIG_DIR turns discovery off, so this test isolates
 	// the home directory instead.
-	root := controltest.IsolateLocalDataRoot(t, "lmxnot-*")
+	root := controltest.IsolateLocalDataRoot(t)
 	soloDir := filepath.Join(root, "solo", "hub")
 	require.NoError(t, os.MkdirAll(soloDir, 0o700))
 

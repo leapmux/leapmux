@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 )
 
 // Only the acceptance build has this early, read-only entry point. The launcher
@@ -17,7 +17,7 @@ func init() {
 	if len(os.Args) != 2 || os.Args[1] != "__setup-fixture-roots" {
 		return
 	}
-	roots, err := developertools.FixtureRoots(context.Background())
+	roots, err := devtools.FixtureRoots(context.Background())
 	if err == nil {
 		err = json.NewEncoder(os.Stdout).Encode(roots)
 	}

@@ -9,12 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestUnsupportedUnixPeerVerificationRefusesBeforeBindOrStaleRemoval(t *testing.T) {
-	root, err := os.MkdirTemp("", "lp")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
+	root := testutil.ShortTempDir(t, "lp")
 	existing := filepath.Join(root, "old.sock")
 	raw, err := net.ListenUnix("unix", &net.UnixAddr{Name: existing, Net: "unix"})
 	require.NoError(t, err)

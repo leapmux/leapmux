@@ -5,36 +5,21 @@ package agentdirtest
 
 import (
 	"context"
-	"os"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 )
 
-// ShortBase creates a base directory for a test and removes it when the test
-// ends. t.TempDir() holds the test's name, and a socket path under it can pass
-// the platform's limit of about 104 bytes, so on Unix the base lies in /tmp.
-func ShortBase(t testing.TB) string {
-	t.Helper()
-	parent := ""
-	if runtime.GOOS != "windows" {
-		parent = "/tmp"
-	}
-	dir, err := os.MkdirTemp(parent, "ad")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
-}
-
 // NewDirs returns the agent directories of specs under bases, or under one
-// ShortBase when bases is empty. It returns once the sweep ended.
+// short base (see testutil.ShortTempDir) when bases is empty. It returns once
+// the sweep ended.
 func NewDirs(t testing.TB, specs []agentdir.Spec, bases ...string) *agentdir.Dirs {
 	t.Helper()
 	if len(bases) == 0 {
-		bases = []string{ShortBase(t)}
+		bases = []string{testutil.ShortTempDir(t, "ad")}
 	}
 	dirs, err := agentdir.Start(context.Background(), agentdir.Config{Specs: specs, Bases: bases})
 	require.NoError(t, err)

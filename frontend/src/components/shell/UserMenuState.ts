@@ -99,12 +99,12 @@ export const PreferencesAddress: Component = () => {
     back: () => navigate(-1),
   })
   createEffect(() => {
-    if (params[PREFERENCES_PARAM] !== 'developer-tools')
-      clearDeveloperToolsTarget()
+    if (params[PREFERENCES_PARAM] !== 'devtools')
+      clearDevtoolsTarget()
   })
   onCleanup(() => {
     setAddress(null)
-    clearDeveloperToolsTarget()
+    clearDevtoolsTarget()
     // The claim goes with the tree that made it. This unmounts under a running
     // app -- the app-root ErrorBoundary tears its subtree down when it catches,
     // and the desktop launcher does the same when the connection drops -- and
@@ -117,34 +117,34 @@ export const PreferencesAddress: Component = () => {
 }
 
 const [showAboutDialog, setShowAboutDialog] = createSignal(false)
-const [developerToolsTarget, setDeveloperToolsTargetSignal] = createSignal<string | null>(null)
+const [devtoolsTarget, setDevtoolsTargetSignal] = createSignal<string | null>(null)
 let targetScopeCleanup: (() => void) | null = null
 
-export { developerToolsTarget }
+export { devtoolsTarget }
 
-export function clearDeveloperToolsTarget(): void {
+export function clearDevtoolsTarget(): void {
   targetScopeCleanup?.()
   targetScopeCleanup = null
-  setDeveloperToolsTargetSignal(null)
+  setDevtoolsTargetSignal(null)
 }
 
-export function openDeveloperTools(targetRoute?: string): void {
-  clearDeveloperToolsTarget()
+export function openDevtools(targetRoute?: string): void {
+  clearDevtoolsTarget()
   if (targetRoute) {
     const signal = currentWorkerTrustScope()?.signal
     if (signal?.aborted) {
-      setDeveloperToolsTargetSignal(null)
+      setDevtoolsTargetSignal(null)
     }
     else {
-      setDeveloperToolsTargetSignal(targetRoute)
+      setDevtoolsTargetSignal(targetRoute)
       if (signal) {
-        const onAbort = () => clearDeveloperToolsTarget()
+        const onAbort = () => clearDevtoolsTarget()
         signal.addEventListener('abort', onAbort, { once: true })
         targetScopeCleanup = () => signal.removeEventListener('abort', onAbort)
       }
     }
   }
-  openPreferences('developer-tools')
+  openPreferences('devtools')
 }
 
 /**
@@ -170,8 +170,8 @@ export function showPreferencesDialog(): string | null {
  * Router.
  */
 export function openPreferences(category: string = DEFAULT_NAV_GROUP_ID): void {
-  if (category !== 'developer-tools')
-    clearDeveloperToolsTarget()
+  if (category !== 'devtools')
+    clearDevtoolsTarget()
   const here = address()
   if (!here)
     return
@@ -181,16 +181,16 @@ export function openPreferences(category: string = DEFAULT_NAV_GROUP_ID): void {
     openedByPush = true
 }
 
-export function openDeveloperToolsFromNativeMenu(): void {
+export function openDevtoolsFromNativeMenu(): void {
   if (address())
-    openPreferences('developer-tools')
+    openPreferences('devtools')
   else
     showWarnToast('Open a connected workspace to use developer tools')
 }
 
 /** Close the Preferences dialog. */
 export function closePreferences(): void {
-  clearDeveloperToolsTarget()
+  clearDevtoolsTarget()
   const here = address()
   if (!here)
     return

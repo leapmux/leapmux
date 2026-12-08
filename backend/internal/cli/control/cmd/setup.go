@@ -172,7 +172,7 @@ func runSetup(inv *cli.Invocation) (any, error) {
 		if d.offline {
 			return row
 		}
-		req := &pb.SetDeveloperToolsRequest{DryRun: preview, Force: force}
+		req := &pb.SetDevtoolsRequest{DryRun: preview, Force: force}
 		if wantTerminal {
 			v := desired
 			req.Terminal = &v

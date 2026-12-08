@@ -18,7 +18,8 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
@@ -68,8 +69,8 @@ type Instance struct {
 func Start(t testing.TB) Instance {
 	t.Helper()
 
-	// Use a short path under /tmp to stay within the 104-byte macOS Unix
-	// socket path limit. The solo instance creates hub.sock inside dataDir.
+	// The data directory of the instance. The Hub binds no socket in it,
+	// because LEAPMUX_HUB_LISTEN below gives it a short local socket.
 	dataDir, err := os.MkdirTemp("", "lm")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
@@ -92,11 +93,10 @@ func Start(t testing.TB) Instance {
 	setupHome := t.TempDir()
 	inst, err := solo.Start(ctx, solo.Config{
 		Listen:     addr,
-		ConfigDir:  dataDir,
 		ConfigFile: dataDir + "/solo.yaml",
-		DataDir:    dataDir,
-		SetupAccount: func(context.Context) (developertools.Account, error) {
-			return developertools.Account{
+		Args:       []string{"--data-dir", dataDir},
+		SetupAccount: func(context.Context) (devtools.Account, error) {
+			return devtoolstest.WithDefaultDataRoot(devtools.Account{
 				ID:             "solotest",
 				Name:           "solotest",
 				Home:           setupHome,
@@ -104,7 +104,7 @@ func Start(t testing.TB) Instance {
 				LocalData:      setupHome,
 				RoamingData:    setupHome,
 				Documents:      setupHome,
-			}, nil
+			}), nil
 		},
 	})
 	require.NoError(t, err)

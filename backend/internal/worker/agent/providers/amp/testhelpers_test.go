@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
@@ -481,21 +482,10 @@ func permissionPayload(t *testing.T, payload []byte) contracts.AmpPermissionRequ
 	return request
 }
 
-// shortTempDir creates a private directory for a test and removes it when the
-// test ends. t.TempDir() holds the test's name, and a socket path in it can pass
-// the platform's limit of about 104 bytes.
-func shortTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "amp")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
-}
-
 // newTestBridge opens a bridge for a test and closes it when the test ends.
 func newTestBridge(t *testing.T) *permissionBridge {
 	t.Helper()
-	bridge, err := newPermissionBridge(shortTempDir(t), quartz.NewMock(t))
+	bridge, err := newPermissionBridge(testutil.ShortTempDir(t, "amp"), quartz.NewMock(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { bridge.close(errAgentStopped) })
 	return bridge

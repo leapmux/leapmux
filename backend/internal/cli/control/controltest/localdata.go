@@ -2,35 +2,63 @@
 package controltest
 
 import (
+	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/locallisten/locallistentest"
 )
 
-// IsolateLocalDataRoot gives the test a new home directory, and clears the
-// variables that isolate or redirect the control CLI, so that local Hub
-// discovery probes only that home and the CLI keeps its credentials there. On
-// Unix the home sits in /tmp, so that a socket path in it stays under the
-// 104-byte limit of macOS, which a temporary directory under /var/folders can
-// exceed. It returns the data root that discovery probes, without creating it.
+// IsolateLocalDataRoot gives the test a new home directory, without the XDG
+// base directories (see locallistentest.SandboxHome), and clears the
+// variables that isolate or redirect the control CLI or move the data
+// directory of a mode, so that local Hub discovery probes only that home and
+// the CLI keeps its credentials there. The home directory is short (see
+// locallistentest.SandboxHome), so that a socket path in it stays within the
+// limit of macOS. It returns the data root that discovery probes, without
+// creating it.
 //
 // It calls t.Setenv, so a test that calls it cannot run in parallel.
-func IsolateLocalDataRoot(t testing.TB, pattern string) string {
+func IsolateLocalDataRoot(t *testing.T) string {
 	t.Helper()
-	parent := "/tmp"
-	if runtime.GOOS == "windows" {
-		parent = ""
+	home := locallistentest.SandboxHome(t)
+	for _, name := range []string{
+		"LEAPMUX_CONTROL_CONFIG_DIR",
+		"LEAPMUX_HUB",
+		"LEAPMUX_CONTROL_SOCK",
+		"LEAPMUX_HUB_DATA_DIR",
+		"LEAPMUX_WORKER_DATA_DIR",
+	} {
+		// t.Setenv restores the variable after the test. The variable must be
+		// unset, not empty: an empty data directory variable overrides the
+		// config file and selects the default.
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
 	}
-	home, err := os.MkdirTemp(parent, pattern)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(home) })
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", "")
-	t.Setenv("XDG_CONFIG_HOME", "")
-	t.Setenv("LEAPMUX_HUB", "")
 	return filepath.Join(home, ".local", "share", "leapmux")
+}
+
+// ListenLocalHubSocket creates hubDir, the data directory of a local Hub, and
+// listens on the Hub socket in it until the test ends. The listener accepts
+// each connection and closes it, so that a probe of the socket finds a live
+// Hub.
+func ListenLocalHubSocket(t testing.TB, hubDir string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(hubDir, 0o700))
+	ln, err := net.Listen("unix", locallisten.DefaultHubSocketPath(hubDir))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
 }

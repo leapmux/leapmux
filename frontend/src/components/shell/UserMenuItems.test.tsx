@@ -151,7 +151,7 @@ describe('UserMenuItems', () => {
   it('opens the developer tools category directly', () => {
     render(() => <UserMenuItems />)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Developer tools...' }))
-    expect(openPreferences).toHaveBeenCalledWith('developer-tools')
+    expect(openPreferences).toHaveBeenCalledWith('devtools')
   })
 
   it('always offers About and Preferences', () => {

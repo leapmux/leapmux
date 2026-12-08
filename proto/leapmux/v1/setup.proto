@@ -69,7 +69,7 @@ message SetupCapabilityStatus {
   repeated SetupNote notes = 9;
 }
 
-message DeveloperToolsStatus {
+message DevtoolsStatus {
   string destination_id = 1;
   string worker_id = 2;
   string hostname = 3;
@@ -80,13 +80,13 @@ message DeveloperToolsStatus {
   SetupCapabilityStatus agents = 8;
 }
 
-message GetDeveloperToolsRequest {}
+message GetDevtoolsRequest {}
 
-message GetDeveloperToolsResponse {
-  DeveloperToolsStatus status = 1;
+message GetDevtoolsResponse {
+  DevtoolsStatus status = 1;
 }
 
-message SetDeveloperToolsRequest {
+message SetDevtoolsRequest {
   optional bool terminal = 1;
   optional bool agents = 2;
   bool dry_run = 3;
@@ -101,8 +101,8 @@ message SetupPlannedChange {
   string backup_path = 4;
 }
 
-message SetDeveloperToolsResponse {
-  DeveloperToolsStatus status = 1;
+message SetDevtoolsResponse {
+  DevtoolsStatus status = 1;
   repeated SetupPlannedChange changes = 2;
   repeated string warnings = 3;
 }

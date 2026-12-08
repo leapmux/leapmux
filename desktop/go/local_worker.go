@@ -21,6 +21,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/huburl"
@@ -159,12 +160,16 @@ func (m *DesktopLocalWorkerManager) invokeSshAuthLock() {
 	}
 }
 
+// defaultDesktopWorkersDir is the parent of the data directories of the local
+// Workers, which hold their databases, keys, and state. It sits in the data
+// root of the account, beside the data of each mode, because the
+// configuration root holds configuration only.
 func defaultDesktopWorkersDir() (string, error) {
-	p, err := configPath()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(filepath.Dir(p), "workers"), nil
+	return filepath.Join(accountpaths.DataRootIn(os.Getenv, home), "desktop", "workers"), nil
 }
 
 func (m *DesktopLocalWorkerManager) dataDirFor(hubOrigin, userID string) (string, error) {

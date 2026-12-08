@@ -1,15 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import { EXAMPLES_DIR, PROXIES, PUBLIC_HOST, ROOT } from './reverse-proxy-examples.mjs'
 import { DockerSession } from './reverse-proxy-runtime.mjs'
 import { parseArguments, ProxyEnvironment } from './test-reverse-proxies.mjs'
-import { scratchDirectories } from './test-support.mjs'
-
-const scratch = scratchDirectories()
-afterEach(scratch.cleanup)
 
 function runProxyCliWithoutDocker(args) {
   // Windows treats environment keys case-insensitively, so remove every casing.
@@ -217,24 +212,45 @@ describe('ProxyEnvironment signIn', () => {
 })
 
 describe('ProxyEnvironment authorizeCli', () => {
-  it('writes the credential where the CLI reads it', async () => {
+  it('saves the token through auth login --with-token on standard input', async () => {
     const environment = headerEnvironment()
-    environment.cliDirectory = scratch.create('reverse-proxy-cli')
-    environment.rpc = async (method) => {
+    environment.rpc = async (method, body) => {
       expect(method).toBe('AdminUserService/IssueAPIToken')
+      expect(body.scopes).toEqual(['worker:read', 'file:read'])
       return {
         body: { accessToken: 'api-token' },
       }
     }
+    const runs = []
+    environment.leapmux = async (args, options) => {
+      runs.push({ args, options })
+      return { status: 0, stdout: '{"data":{}}', stderr: '' }
+    }
     await environment.authorizeCli('leapmux-session=s_secret', 'admin')
-    // CredentialsPath in backend/internal/cli/control/creds.go: <config dir>/credentials/<scheme>_<host>.json.
-    const path = join(environment.cliDirectory, 'credentials', `https_${PUBLIC_HOST}.json`)
-    const credential = JSON.parse(readFileSync(path, 'utf8'))
-    expect(credential.hub_url).toBe(`https://${PUBLIC_HOST}`)
-    expect(credential.access_token).toBe('api-token')
-    expect(credential.user_id).toBe('admin')
-    if (process.platform !== 'win32')
-      expect(statSync(path).mode & 0o777).toBe(0o600)
+    expect(runs).toEqual([
+      {
+        args: [
+          'auth',
+          'login',
+          '--hub',
+          `https://${PUBLIC_HOST}`,
+          '--with-token',
+          '--json',
+        ],
+        options: { input: 'api-token\n' },
+      },
+    ])
+  })
+
+  it('fails when the CLI refuses the token', async () => {
+    const environment = headerEnvironment()
+    environment.rpc = async () => ({
+      body: { accessToken: 'api-token' },
+    })
+    environment.leapmux = async () => ({ status: 3, stdout: '', stderr: 'error: not_logged_in: the hub refused this token' })
+    await expect(environment.authorizeCli('leapmux-session=s_secret', 'admin'))
+      .rejects
+      .toThrow('auth login --with-token failed:\nerror: not_logged_in: the hub refused this token')
   })
 })
 
@@ -261,6 +277,25 @@ describe('ProxyEnvironment leapmux', () => {
     const args = runs[0]
     expect(args.slice(args.indexOf('--user'), args.indexOf('--user') + 2)).toEqual(['--user', `${process.getuid()}:${process.getgid()}`])
     expect(args).toContain('/host/cli:/cli')
+  })
+
+  it('passes input to the command through --interactive', async () => {
+    const { environment, runs } = cliEnvironment()
+    let options
+    environment.commands.runContainer = async (args, runOptions) => {
+      runs.push(args)
+      options = runOptions
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    await environment.leapmux(['auth', 'login', '--with-token'], { input: 'api-token\n' })
+    expect(runs[0]).toContain('--interactive')
+    expect(options).toMatchObject({ input: 'api-token\n' })
+  })
+
+  it('runs a command without input without --interactive', async () => {
+    const { environment, runs } = cliEnvironment()
+    await environment.leapmux(['file', 'read', '/tmp/x'])
+    expect(runs[0]).not.toContain('--interactive')
   })
 
   it('runs a command that writes a Worker volume as the image\'s account', async () => {

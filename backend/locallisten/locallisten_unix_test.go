@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestListen_UnixRefusesAnOverlongPath(t *testing.T) {
@@ -33,22 +35,12 @@ func TestListen_UnixRefusesAnOverlongPath(t *testing.T) {
 	assert.ErrorIs(t, statErr, os.ErrNotExist)
 }
 
-// uniqueUnixPathShort returns a per-test socket path whose full length stays
-// well under the AF_UNIX sun_path limit (104 bytes on macOS).
-//
-// We avoid t.TempDir() because its path embeds the full test name plus a
-// sequence counter; on macOS that yields paths like
-// /var/folders/.../<TestName>/001/ which can push past the limit once a
-// filename is appended. Instead we mint a short temp dir with prefix "lm"
-// and register cleanup ourselves.
+// uniqueUnixPathShort returns a per-test socket path in a short directory
+// (see testutil.ShortTempDir), so that its full length stays well under the
+// AF_UNIX sun_path limit (104 bytes on macOS).
 func uniqueUnixPathShort(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "lm")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return filepath.Join(dir, "s.sock")
+	return filepath.Join(testutil.ShortTempDir(t, "lm"), "s.sock")
 }
 
 func TestListen_UnixBindsAcceptsAndRoundTrips(t *testing.T) {

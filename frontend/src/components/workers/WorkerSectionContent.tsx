@@ -13,7 +13,7 @@ import ChevronsLeftRightEllipsis from 'lucide-solid/icons/chevrons-left-right-el
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
-import { canonicalRouteForWorker } from '~/api/developerTools'
+import { canonicalRouteForWorker } from '~/api/devtools'
 import { getCapabilities, platformBridge } from '~/api/platformBridge'
 import { ClippedText } from '~/components/common/ClippedText'
 import { compactControl } from '~/components/common/CompactControl.css'
@@ -22,7 +22,7 @@ import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
-import { openDeveloperTools } from '~/components/shell/UserMenuState'
+import { openDevtools } from '~/components/shell/UserMenuState'
 import * as shared from '~/components/tree/sharedTree.css'
 import { actionSlot, actionSlotResting, sidebarActions } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
@@ -590,7 +590,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                               props.onAddTunnel({ worker, scope })
                           },
                           onDeleteAllTunnels: () => deletion.open({ kind: 'all', workerId: worker.id }),
-                          onDeveloperTools: () => openDeveloperTools(canonicalRouteForWorker(props.workers, worker.id)),
+                          onDevtools: () => openDevtools(canonicalRouteForWorker(props.workers, worker.id)),
                           onDeregister: () => props.onDeregister(worker),
                         }}
                         sshHost={linkedSsh()}

@@ -17,7 +17,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -1306,13 +1307,13 @@ func TestSkillCLILocalUserUninstallPrunesEnabledState(t *testing.T) {
 	home := setupTestDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	host := developertools.New(developertools.Config{
-		Account: func(context.Context) (developertools.Account, error) {
-			return developertools.Account{ID: "fixture", Home: home, LocalData: home, InstallationID: "prune"}, nil
+	host := devtools.New(devtools.Config{
+		Account: func(context.Context) (devtools.Account, error) {
+			return devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "fixture", Home: home, LocalData: home, InstallationID: "prune"}), nil
 		},
 	})
 	on := true
-	_, err := host.Set(t.Context(), &leapmuxv1.SetDeveloperToolsRequest{Agents: &on})
+	_, err := host.Set(t.Context(), &leapmuxv1.SetDevtoolsRequest{Agents: &on})
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(home, ".agents", "skills", "leapmux", "SKILL.md"))
 
@@ -1330,12 +1331,12 @@ func TestSkillCLILocalUserUninstallPrunesEnabledState(t *testing.T) {
 		home2 := setupTestDir(t)
 		t.Setenv("HOME", home2)
 		t.Setenv("USERPROFILE", home2)
-		host2 := developertools.New(developertools.Config{
-			Account: func(context.Context) (developertools.Account, error) {
-				return developertools.Account{ID: "fixture2", Home: home2, LocalData: home2, InstallationID: "prune-explicit"}, nil
+		host2 := devtools.New(devtools.Config{
+			Account: func(context.Context) (devtools.Account, error) {
+				return devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "fixture2", Home: home2, LocalData: home2, InstallationID: "prune-explicit"}), nil
 			},
 		})
-		_, err := host2.Set(t.Context(), &leapmuxv1.SetDeveloperToolsRequest{Agents: &on})
+		_, err := host2.Set(t.Context(), &leapmuxv1.SetDevtoolsRequest{Agents: &on})
 		require.NoError(t, err)
 		require.FileExists(t, filepath.Join(home2, ".agents", "skills", "leapmux", "SKILL.md"))
 
@@ -1356,13 +1357,13 @@ func TestSkillCLILocalUserUninstallPrunesEnabledState(t *testing.T) {
 		t.Setenv("USERPROFILE", home3)
 		t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home3, ".claude"))
 		require.NoError(t, os.MkdirAll(filepath.Join(home3, ".claude"), 0o755))
-		host3 := developertools.New(developertools.Config{
-			Account: func(context.Context) (developertools.Account, error) {
-				return developertools.Account{ID: "fixture3", Home: home3, LocalData: home3, InstallationID: "prune-subset"}, nil
+		host3 := devtools.New(devtools.Config{
+			Account: func(context.Context) (devtools.Account, error) {
+				return devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "fixture3", Home: home3, LocalData: home3, InstallationID: "prune-subset"}), nil
 			},
 			Getenv: os.Getenv,
 		})
-		_, err := host3.Set(t.Context(), &leapmuxv1.SetDeveloperToolsRequest{Agents: &on})
+		_, err := host3.Set(t.Context(), &leapmuxv1.SetDevtoolsRequest{Agents: &on})
 		require.NoError(t, err)
 		require.FileExists(t, filepath.Join(home3, ".agents", "skills", "leapmux", "SKILL.md"))
 		require.FileExists(t, filepath.Join(home3, ".claude", "skills", "leapmux", "SKILL.md"))
@@ -1392,9 +1393,9 @@ func TestSkillCLILocalUserUninstallPrunesEnabledState(t *testing.T) {
 		t.Setenv("USERPROFILE", home4)
 		t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home4, ".claude"))
 		require.NoError(t, os.MkdirAll(filepath.Join(home4, ".claude"), 0o755))
-		host4 := developertools.New(developertools.Config{
-			Account: func(context.Context) (developertools.Account, error) {
-				return developertools.Account{ID: "fixture4", Home: home4, LocalData: home4, InstallationID: "prune-empty-targets"}, nil
+		host4 := devtools.New(devtools.Config{
+			Account: func(context.Context) (devtools.Account, error) {
+				return devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "fixture4", Home: home4, LocalData: home4, InstallationID: "prune-empty-targets"}), nil
 			},
 			Getenv: os.Getenv,
 		})
@@ -1428,12 +1429,12 @@ func TestSkillCLILocalUserUninstallPrunesEnabledState(t *testing.T) {
 		home5 := setupTestDir(t)
 		t.Setenv("HOME", home5)
 		t.Setenv("USERPROFILE", home5)
-		host5 := developertools.New(developertools.Config{
-			Account: func(context.Context) (developertools.Account, error) {
-				return developertools.Account{ID: "fixture5", Home: home5, LocalData: home5, InstallationID: "prune-mixed-dir"}, nil
+		host5 := devtools.New(devtools.Config{
+			Account: func(context.Context) (devtools.Account, error) {
+				return devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "fixture5", Home: home5, LocalData: home5, InstallationID: "prune-mixed-dir"}), nil
 			},
 		})
-		_, err := host5.Set(t.Context(), &leapmuxv1.SetDeveloperToolsRequest{Agents: &on})
+		_, err := host5.Set(t.Context(), &leapmuxv1.SetDevtoolsRequest{Agents: &on})
 		require.NoError(t, err)
 		agentsDir := filepath.Join(home5, ".agents", "skills")
 		require.FileExists(t, filepath.Join(agentsDir, "leapmux", "SKILL.md"))

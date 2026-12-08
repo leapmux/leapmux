@@ -2434,3 +2434,12 @@ func TestDesktopLocalWorker_ResetEpochProxyActionsAndValidation(t *testing.T) {
 	assert.Equal(t, uint64(7), epoch)
 	assert.Nil(t, proxy)
 }
+
+// The data directories of the local Workers hold databases, keys, and state, so
+// they sit in the LeapMux data root of the account, not beside desktop.json.
+func TestDefaultDesktopWorkersDirIsInTheDataRoot(t *testing.T) {
+	home := setTestHome(t)
+	dir, err := defaultDesktopWorkersDir()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "desktop", "workers"), dir)
+}

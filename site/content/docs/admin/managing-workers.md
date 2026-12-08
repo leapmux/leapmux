@@ -97,7 +97,7 @@ If `daemon worker register` stops before completing (Ctrl+C or timeout), run the
 
 ## Files in the Worker data directory
 
-`--data-dir` defaults to `~/.local/share/leapmux/worker`. A relative path resolves against the directory of the config file:
+`--data-dir` defaults to `~/.local/share/leapmux/worker`. A relative path resolves against the directory of the config file, whether the file exists or not:
 
 | File | Contents | Secret | Back up |
 | --- | --- | --- | --- |

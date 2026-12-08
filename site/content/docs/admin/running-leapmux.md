@@ -166,16 +166,16 @@ Both variants support `linux/amd64` and `linux/arm64`. Pin a specific `:<version
 
 ### Selecting the mode and volumes
 
-Set `LEAPMUX_MODE` to `hub`, `worker`, `dev`, or `solo`. The container keeps LeapMux's files at the default paths of its account, `leapmux`, with the same layout as on a host. Mount a named volume or a host directory at each of these paths, so that the files survive the replacement of the container:
+Set `LEAPMUX_MODE` to `hub`, `worker`, `dev`, or `solo`. The container keeps LeapMux's files at the default paths of its account, `leapmux`, with the same layout as on a host. The command of the container runs with the home directory of its account, whatever `HOME` you pass. The image declares `/home/leapmux` as one volume. Mount a named volume or a host directory at `/home/leapmux`, or at each of these paths, so that the files survive the replacement of the container:
 
 | Path | Holds |
 | --- | --- |
 | `/home/leapmux/.config/leapmux` | The config file of each mode, such as `hub/hub.yaml`, and the credentials of the `leapmux` CLI |
-| `/home/leapmux/.local/share/leapmux` | The data directory of each mode, with its databases, encryption keys, and Worker credentials, and the developer-tools installation identity, desired-state configuration (`state.json`), and file backups |
+| `/home/leapmux/.local/share/leapmux` | The data directory of each mode, with its databases, encryption keys, and Worker credentials, and the developer-tools installation identity, desired-state configuration (`state.json`), file backups, and shell init scripts |
 
-Configure the selected mode through `/home/leapmux/.config/leapmux/<mode>/<mode>.yaml` or its environment variables (`LEAPMUX_HUB_*` or `LEAPMUX_WORKER_*`). The container creates an empty config file at its first start. Use the YAML file for nested `storage.*` settings; see [Configuration Reference](/docs/admin/configuration-reference/). Keep the data volume even with an external database, because `encryption.key` still lives on disk.
+Configure the selected mode through `/home/leapmux/.config/leapmux/<mode>/<mode>.yaml` or its environment variables (`LEAPMUX_HUB_*` or `LEAPMUX_WORKER_*`). The file is optional. Use the YAML file for nested `storage.*` settings; see [Configuration Reference](/docs/admin/configuration-reference/). Keep the data volume even with an external database, because `encryption.key` still lives on disk.
 
-Persist the command directories, shell init and startup files, and skill directories that you configure with developer tools if you want those files to survive replacement.
+Developer tools also writes files outside these two paths: the command directory (`~/.local/bin` or `~/bin`), the shell startup files, such as `~/.bashrc`, the Elvish init file in `~/.config/elvish/lib`, and the skill directories. A volume at `/home/leapmux` keeps those files too.
 
 ### Running Hub, Dev, and Worker containers
 
@@ -230,7 +230,7 @@ The image runs LeapMux as `leapmux`, an unprivileged account with UID 1000 and G
 | **Start as root, then switch** | `--user root -e LEAPMUX_UID=<uid> -e LEAPMUX_GID=<gid>` | You mount host directories that your own host account owns. |
 | Run as root (not recommended) | `--user root` | An agent must run as root. |
 
-In each option, a command that you give after the image name, such as the Worker registration above, runs as the same account as the daemon. LeapMux binds each data directory to the UID that created it, so a volume belongs to the UID that first used it. To change the UID, start with new volumes.
+A command that you give after the image name, such as the Worker registration above, runs as the account that the flags of its own container select. Give that container the same `--user`, `LEAPMUX_UID`, and `LEAPMUX_GID` as the container of the daemon, so that both run as one account. LeapMux binds each data directory to the UID that created it, so a volume belongs to the UID that first used it. To change the UID, start with new volumes.
 
 #### Run as a non-root user
 
@@ -257,8 +257,14 @@ docker run -d --name leapmux-dev --restart unless-stopped \
 When the container starts as root and sets `LEAPMUX_UID`, `LEAPMUX_GID`, or both, the startup does these steps:
 
 1. It gives the `leapmux` account these IDs. A variable that you do not set keeps the image's value, 1000. The UID must not belong to another account of the image, such as `nobody` (65534). The GID can belong to another group, such as GID 20, which is `staff` on macOS and `dialout` in the image.
-2. It gives the account `/home/leapmux`, each entry directly in it, `/home/leapmux/.local/share`, and the two volume directories, where another account owns them. It never enters a volume, and it leaves each other file or directory that you mount inside `/home/leapmux` as it is.
-3. It runs the command as `leapmux`: the daemon, or the command that you give after the image name.
+2. It gives the account each file and directory in `/home/leapmux` that another account owns, such as the files that a derived image creates as UID 1000. It leaves each file or directory that you mount inside `/home/leapmux` as it is. It also leaves the two paths above as they are when they hold files, because LeapMux binds its files to the UID that created them, and it gives the account each of them that is still empty, as a new volume is.
+3. It runs the command as `leapmux`, with each supplementary group that the container adds, such as with `--group-add`: the daemon, or the command that you give after the image name.
+
+Before these steps, the startup reads the owner of `/home/leapmux/.local/share/leapmux`. When that directory holds files and another UID owns it, the startup stops with an error and changes nothing, because LeapMux binds its files to the UID that created them. The error states the UID that owns the files and how to start the container as that UID. Otherwise, give the new UID a new volume.
+
+The startup changes `/etc/passwd` and `/etc/group`, so this option needs a writable root file system. It does not work with `--read-only`, or with `readOnlyRootFilesystem` in Kubernetes.
+
+The startup changes the owner of a file in place. Without a volume at `/home/leapmux`, as in Kubernetes, which ignores the volumes that an image declares, the first start copies each such file of the image into the writable layer of the container.
 
 `docker exec` runs as root in this container. LeapMux accepts a local command only from its own account, so pass `--user leapmux`:
 
@@ -268,7 +274,18 @@ docker exec --user leapmux <container> leapmux daemon worker status
 
 #### Run as root
 
-Start the container with `--user root`, and set neither `LEAPMUX_UID` nor `LEAPMUX_GID`. The startup prints a warning. LeapMux then keeps its files in the home directory of root, so mount the volumes at `/root/.config/leapmux` and `/root/.local/share/leapmux`.
+Start the container with `--user root`, and set neither `LEAPMUX_UID` nor `LEAPMUX_GID`. A Worker, dev, or solo container prints a warning at startup, because its agents and terminals then run as root. LeapMux keeps its files in the home directory of root, so mount the volumes at `/root/.config/leapmux` and `/root/.local/share/leapmux`.
+
+#### Restricting the container
+
+The image starts through s6-overlay, whose start helper is a setuid program. Each option needs these flags and capabilities:
+
+| Setting | Requirement |
+| --- | --- |
+| `--cap-drop ALL` | Also pass `--security-opt no-new-privileges`. In Compose, that is `security_opt: [no-new-privileges:true]`. In Kubernetes, it is `allowPrivilegeEscalation: false`, which the restricted Pod Security Standard requires anyway. Otherwise the container stops with `s6-overlay-suexec: fatal: unable to setgid to root`. |
+| `--read-only` with `--cap-drop ALL` | Mount `/run` with `--tmpfs /run:exec,uid=1000,gid=1000`. |
+| Run as root | `CHOWN`. |
+| Start as root, then switch | `CHOWN`, `SETUID`, and `SETGID`. The Ubuntu variant also needs `DAC_READ_SEARCH`, because its home directory has mode `0750`. The switch also needs a writable root file system (see above). |
 
 #### Extending the image
 
@@ -281,6 +298,8 @@ USER root
 RUN apk add --no-cache python3
 USER 1000:1000
 ```
+
+A derived image that wraps the command in its own script must not start the script with `#!/command/with-contenv`. The startup restores the container environment before it runs the command. A second restore after a switch sets `HOME` back to `/root`, where the account cannot create LeapMux's files.
 
 ## Upgrading
 

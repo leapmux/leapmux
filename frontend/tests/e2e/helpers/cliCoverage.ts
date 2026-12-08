@@ -19,7 +19,7 @@ export interface CLICommandNode {
 /** Command runner function names whose argument-array literal specifies a CLI subcommand. */
 const RUNNER_CALLS = new Map<string, number>([
   ['runCLI', 1],
-  ['runDeveloperToolsCLI', 1],
+  ['runDevtoolsCLI', 1],
   ['runCLIText', 1],
   ['runCLILocal', 0],
   ['runCLILocalText', 0],
