@@ -12,7 +12,9 @@ import (
 )
 
 // openRootSession states the selections of a new session in its create request,
-// and reports whether it applied an Auto request. A chosen Auto must not run the
+// and returns the effort selection that the request applied: a level, Auto, or
+// none. A level that nobody chose never becomes the selection. A chosen Auto must
+// not run the
 // variant that the agent's configuration sets, so the request then pins the
 // agent's configured model without its variant. Without such a variant, the
 // session keeps the native inheritance of the agent's model.
@@ -23,26 +25,27 @@ func TestOpenRootSessionStatesTheEffortOfANewSession(t *testing.T) {
 		buildVariant string
 		options      optionmap.Map
 		model        *openCodeModelRef
-		auto         bool
+		defaults     map[string]bool
+		selection    string
 	}{
 		{
 			name:         "Auto over the variant of the agent's model",
 			buildVariant: "high",
 			options:      optionmap.Map{agent.OptionIDEffort: agent.EffortAuto},
 			model:        &openCodeModelRef{ProviderID: "provider", ID: "model"},
-			auto:         true,
+			selection:    agent.EffortAuto,
 		},
 		{
-			name:    "Auto for an agent without a variant",
-			options: optionmap.Map{agent.OptionIDEffort: agent.EffortAuto},
-			auto:    true,
+			name:      "Auto for an agent without a variant",
+			options:   optionmap.Map{agent.OptionIDEffort: agent.EffortAuto},
+			selection: agent.EffortAuto,
 		},
 		{
 			name:         "Auto with a stored model",
 			buildVariant: "high",
 			options:      optionmap.Map{agent.OptionIDModel: "provider/model", agent.OptionIDEffort: agent.EffortAuto},
 			model:        &openCodeModelRef{ProviderID: "provider", ID: "model"},
-			auto:         true,
+			selection:    agent.EffortAuto,
 		},
 		{
 			name:         "no effort lets the agent's variant run",
@@ -53,6 +56,13 @@ func TestOpenRootSessionStatesTheEffortOfANewSession(t *testing.T) {
 			buildVariant: "high",
 			options:      optionmap.Map{agent.OptionIDEffort: "variant:low"},
 			model:        &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "low"},
+			selection:    "variant:low",
+		},
+		{
+			name:         "a default level that the model lacks",
+			buildVariant: "high",
+			options:      optionmap.Map{agent.OptionIDEffort: "variant:max"},
+			defaults:     map[string]bool{agent.OptionIDEffort: true},
 		},
 		{
 			name:    "Auto for a model without variants",
@@ -74,19 +84,19 @@ func TestOpenRootSessionStatesTheEffortOfANewSession(t *testing.T) {
 				a.catalog.agents[0].Model = nil
 			}
 
-			info, auto, err := a.openRootSession(t.Context(), agent.Options{WorkingDir: "/work", Options: tc.options})
+			info, selection, err := a.openRootSession(t.Context(), agent.Options{WorkingDir: "/work", Options: tc.options, NewSessionDefaultOptionIDs: tc.defaults})
 
 			require.NoError(t, err)
 			assert.Equal(t, "ses_new", info.ID)
 			assert.Equal(t, tc.model, created.Model)
-			assert.Equal(t, tc.auto, auto)
+			assert.Equal(t, tc.selection, selection)
 		})
 	}
 }
 
-// A resumed session reports no Auto request: Start applies the stored effort to
-// it through UpdateSettings, which records Auto.
-func TestOpenRootSessionReportsNoAutoForAResumedSession(t *testing.T) {
+// A resumed session returns no selection: Start applies the stored effort to it
+// through UpdateSettings, which keeps the selection.
+func TestOpenRootSessionReturnsNoSelectionForAResumedSession(t *testing.T) {
 	t.Parallel()
 	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "GET /api/session/ses_old", r.Method+" "+r.URL.Path)
@@ -94,7 +104,7 @@ func TestOpenRootSessionReportsNoAutoForAResumedSession(t *testing.T) {
 	})
 	a := &Agent{rpc: rpc, catalog: openCodeCatalogFixture(t)}
 
-	info, auto, err := a.openRootSession(t.Context(), agent.Options{
+	info, selection, err := a.openRootSession(t.Context(), agent.Options{
 		WorkingDir: "/work",
 		Session:    agent.ResumeSession("ses_old"),
 		Options:    optionmap.Map{agent.OptionIDEffort: agent.EffortAuto},
@@ -102,5 +112,5 @@ func TestOpenRootSessionReportsNoAutoForAResumedSession(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "ses_old", info.ID)
-	assert.False(t, auto)
+	assert.Empty(t, selection)
 }

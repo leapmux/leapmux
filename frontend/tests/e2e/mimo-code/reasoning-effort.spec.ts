@@ -15,6 +15,9 @@ const MIMO_MODEL = `${MOCK_PROVIDER_IDS.openCode}/${MOCK_MODELS.zai}`
 /** The variant that the MiMo configuration of the private Worker below gives the build agent. */
 const CONFIGURED_VARIANT = 'low'
 
+/** The effort chip of an agent that nobody chose an effort for, while MiMo runs {@link CONFIGURED_VARIANT}. */
+const CONFIGURED_CHIP = 'Low (configured)'
+
 /** Require a request on the fixture model that runs no variant: the mock model receives no `reasoning_effort`. */
 function expectModelOptions(request: MockModelRequestRecord): void {
   expect(request.body).toMatchObject({ model: MOCK_MODELS.zai })
@@ -101,7 +104,8 @@ mimoTest('choosing Auto runs the model options and stays selected after a reload
 })
 
 // A new agent that nobody chose an effort for states none, so MiMo runs the variant that its configuration gives the
-// build agent, and the menu shows that level. Auto then runs the model's own options in place of that variant.
+// build agent. The agent observes that level and stores no effort, so the chip reads "Low (configured)" and every
+// later prompt still states no variant. Auto then runs the model's own options in place of that variant.
 mimoTest('a new agent runs the agent variant of the MiMo configuration, and Auto ignores it', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
   const native = await nativeContext({
     page,
@@ -126,8 +130,8 @@ mimoTest('a new agent runs the agent variant of the MiMo configuration, and Auto
           optionValues: { effort: '' },
         },
       })
-      await waitForNativeOptionApplied(context, 'effort', CONFIGURED_VARIANT)
-      await expectSettingsOptionChosen(page, `effort-${CONFIGURED_VARIANT}`)
+      await waitForNativeOptionApplied(context, 'effort', '')
+      await expectSettingsChip(page, CONFIGURED_CHIP)
       const configured = await sendNativeAnswer(context, 'Reply once at the configured variant.', 'MiMo answered at the configured variant.')
       expect(configured.body).toMatchObject({ model: MOCK_MODELS.zai, reasoning_effort: CONFIGURED_VARIANT })
 

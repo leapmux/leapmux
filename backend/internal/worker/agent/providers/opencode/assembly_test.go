@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -17,6 +18,39 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// D7: an effort that nobody chose is never stored. The snapshot and the refresh
+// of a settings change report no effort, while the option groups observe the
+// variant that the agent's configuration runs, before and after an agent switch.
+func TestNativeAssemblyStoresNoEffortThatNobodyChose(t *testing.T) {
+	t.Parallel()
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	a, sink := assemblyAgent(t, rpc)
+	a.root.catalog.agents[0].Model = &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "high"}
+	a.root.catalog.agents[1].Model = &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "low"}
+	observed := func() (string, string) {
+		group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+		require.NotNil(t, group)
+		return group.GetCurrentValue(), group.GetObservedValue()
+	}
+
+	_, surfaced := a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort]
+	assert.False(t, surfaced, "the snapshot reports no effort")
+	current, running := observed()
+	assert.Empty(t, current)
+	assert.Equal(t, "variant:high", running)
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDPrimaryAgent: "plan"})
+
+	require.True(t, result.AppliedLive)
+	_, surfaced = result.SurfacedOptions[agent.OptionIDEffort]
+	assert.False(t, surfaced, "the result reports no effort")
+	require.Positive(t, sink.SettingsRefreshCount())
+	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the refresh stores no effort")
+	current, running = observed()
+	assert.Empty(t, current)
+	assert.Equal(t, "variant:low", running)
+}
 
 func TestNativeAssemblyModelChangeKeepsUnchangedEffort(t *testing.T) {
 	t.Parallel()

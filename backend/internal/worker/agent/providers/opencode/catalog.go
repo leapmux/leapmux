@@ -336,7 +336,7 @@ func (c openCodeCatalog) modelOptions() []*agent.ModelInfo {
 const openCodeVariantOptionPrefix = "variant:"
 
 // openCodeVariantOption returns the effort option of a native variant. A
-// session without a variant has no such option; see openCodeEffortOption.
+// session without a variant has no such option; see openCodeRunningEffort.
 func openCodeVariantOption(nativeID string) string {
 	return openCodeVariantOptionPrefix + nativeID
 }
@@ -347,20 +347,14 @@ func openCodeRunsVariant(ref openCodeModelRef) bool {
 	return ref.Variant != "" && ref.Variant != "default"
 }
 
-// openCodeEffortOption returns the effort that a session reports for the
-// selection that it runs: the selection's variant, else Auto while LeapMux's
-// Auto request holds, else no effort. A session without a variant runs the
-// model's own default, which is Auto only when the user chose it. Otherwise the
-// configuration decides, and the browser shows no level.
-func openCodeEffortOption(ref openCodeModelRef, autoEffort bool) string {
-	switch {
-	case openCodeRunsVariant(ref):
-		return openCodeVariantOption(ref.Variant)
-	case autoEffort:
-		return agent.EffortAuto
-	default:
+// openCodeRunningEffort returns the level that a model selection runs, as an
+// effort option: its variant, or "" for none. A session reports it as the
+// observed effort while nobody chose one, so the Worker never stores it.
+func openCodeRunningEffort(ref openCodeModelRef) string {
+	if !openCodeRunsVariant(ref) {
 		return ""
 	}
+	return openCodeVariantOption(ref.Variant)
 }
 
 // openCodeAutoEffortModel returns the selection that runs ref at the model's

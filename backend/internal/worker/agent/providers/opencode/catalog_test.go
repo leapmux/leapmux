@@ -98,24 +98,13 @@ func TestOpenCodeVariantOptionsHaveNoDefaultCollision(t *testing.T) {
 	}
 }
 
-// A selection reports its variant. A selection without one reports Auto only
-// while LeapMux's Auto request holds, and no effort otherwise.
-func TestOpenCodeEffortOption(t *testing.T) {
+// A selection runs its variant, and a selection without one, or with the
+// `default` variant, runs no level.
+func TestOpenCodeRunningEffort(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		variant    string
-		autoEffort bool
-		effort     string
-	}{
-		{"high", false, "variant:high"},
-		{"high", true, "variant:high"},
-		{"", false, ""},
-		{"", true, agent.EffortAuto},
-		{"default", false, ""},
-		{"default", true, agent.EffortAuto},
-	} {
-		ref := openCodeModelRef{ProviderID: "provider", ID: "model", Variant: tc.variant}
-		assert.Equal(t, tc.effort, openCodeEffortOption(ref, tc.autoEffort), "%q, Auto %t", tc.variant, tc.autoEffort)
+	for variant, effort := range map[string]string{"high": "variant:high", "": "", "default": ""} {
+		ref := openCodeModelRef{ProviderID: "provider", ID: "model", Variant: variant}
+		assert.Equal(t, effort, openCodeRunningEffort(ref), "%q", variant)
 	}
 }
 

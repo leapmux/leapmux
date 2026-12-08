@@ -31,24 +31,19 @@ func (a *Agent) settingsLocked() mimoSettings {
 	return mimoSettings{model: a.model, effort: a.effort, mode: a.mode, permissionPolicy: a.permissionPolicy}
 }
 
-// reportedEffort is the effort that the agent reports for settings: the effort
-// that every prompt states, or for none, the agent variant that MiMo's
-// configuration applies (mimoCatalog.configuredEffort). It is "" when MiMo runs
-// no variant that the agent can tell.
-func (c mimoCatalog) reportedEffort(settings mimoSettings) string {
-	if settings.effort != "" {
-		return settings.effort
-	}
-	return c.configuredEffort(settings.mode, settings.model)
-}
-
 // OptionGroups returns the model, the model's effort, the mode and the
 // permission policy.
+//
+// The current effort is the effort that someone chose. While nobody chose one,
+// the effort group observes the agent variant that MiMo's configuration
+// applies (mimoCatalog.configuredEffort), which the Worker never stores, so
+// every prompt keeps stating no variant and the configuration keeps deciding.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	catalog, current := a.catalog, a.settingsLocked()
 	a.Mu.Unlock()
-	groups := providerkit.ModelAndEffortGroups(catalog.models, current.model, catalog.reportedEffort(current), agent.EffortGroupLabel, nil)
+	groups := providerkit.ModelAndEffortGroups(catalog.models, current.model, current.effort, agent.EffortGroupLabel, nil)
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, catalog.configuredEffort(current.mode, current.model))
 	modes := catalog.modes
 	if len(modes) == 0 {
 		modes = mimoStaticModes
@@ -93,7 +88,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	a.Mu.Unlock()
 	a.sink.PersistSettingsRefresh(optionmap.Map{
 		agent.OptionIDModel:                  next.model,
-		agent.OptionIDEffort:                 catalog.reportedEffort(next),
+		agent.OptionIDEffort:                 next.effort,
 		agent.OptionIDPermissionMode:         next.mode,
 		contracts.MiMoOptionPermissionPolicy: next.permissionPolicy,
 	})

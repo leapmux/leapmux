@@ -625,7 +625,7 @@ func TestOpenCodeRuntimeSettingsObservationRequiresTheOwnedSession(t *testing.T)
 	assert.Equal(t, "plan", runtime.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDPrimaryAgent])
 	_, surfaced := runtime.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort]
 	assert.False(t, surfaced, "the default variant is no level, and nobody chose Auto")
-	runtime.setAutoEffort(true)
+	runtime.setEffortSelection(agent.EffortAuto)
 	assert.Equal(t, agent.EffortAuto, runtime.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort], "the default variant runs a chosen Auto")
 }
 
@@ -645,7 +645,7 @@ func TestOpenCodeRuntimeOwnsTheObservedModelSelection(t *testing.T) {
 	model := &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "high"}
 	require.NoError(t, runtime.observeSessionInfo(openCodeSessionInfo{ID: "ses_1", Agent: "build", Model: model}))
 	model.Variant = "low"
-	assert.Equal(t, "variant:high", runtime.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+	assertOpenCodeEffort(t, runtime, "", "variant:high")
 }
 
 func TestOpenCodeSubmitInputUncertainRequestsRecoveryAfterCleanupAndUnlock(t *testing.T) {

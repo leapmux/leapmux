@@ -217,12 +217,12 @@ func TestOpenCodeRuntimeAgentChangeKeepsTheNativeModelInheritance(t *testing.T) 
 }
 
 // A session that inherits its agent's model runs the agent's configured
-// variant. Nobody chose an effort, so the readback states that variant, or no
-// effort when the agent sets none, and never Auto. An agent switch then lets the
-// new agent's variant apply, because the configuration decides.
+// variant. Nobody chose an effort, so the group states no current value and
+// observes that variant, which the Worker never stores. An agent switch then
+// lets the new agent's variant apply, because the configuration decides.
 func TestOpenCodeRuntimeSettingsUseEffectiveVariant(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, variant, effort string }{
+	for _, tc := range []struct{ name, variant, observed string }{
 		{"a variant", "high", "variant:high"},
 		{"no variant", "", ""},
 		{"the default variant", "default", ""},
@@ -233,15 +233,47 @@ func TestOpenCodeRuntimeSettingsUseEffectiveVariant(t *testing.T) {
 			runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
 			runtime.selectedAgentID = ""
 			runtime.catalog.agents[0].Model = &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: tc.variant}
-			assert.Equal(t, tc.effort, openCodeEffortGroupValue(t, runtime))
+			assertOpenCodeEffort(t, runtime, "", tc.observed)
+			assertNoOpenCodeEffortSurfaced(t, runtime.SettingsSnapshot())
 			runtime.catalog.agents[1].Model = &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "low"}
 			result := runtime.UpdateSettings(optionmap.Map{agent.OptionIDPrimaryAgent: "plan"})
 			require.True(t, result.AppliedLive)
-			assert.Equal(t, "variant:low", result.ConfirmedOptions()[agent.OptionIDEffort])
+			assertNoOpenCodeEffortSurfaced(t, result)
+			assertOpenCodeEffort(t, runtime, "", "variant:low")
 			assert.Nil(t, runtime.selectedModel)
 			assert.Equal(t, []string{"/api/session/ses_1/agent"}, recorder.paths())
 		})
 	}
+}
+
+// A session that holds a model with a variant that nobody chose, such as a
+// resumed session whose row stores no effort, observes that variant. No
+// readback makes it the selection.
+func TestOpenCodeRuntimeObservesAVariantThatNobodyChose(t *testing.T) {
+	t.Parallel()
+	recorder := &openCodeSettingsRecorder{}
+	runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
+	require.NoError(t, runtime.observeSessionInfo(openCodeSessionInfo{ID: "ses_1", Agent: "build", Model: &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "high"}}))
+
+	assertOpenCodeEffort(t, runtime, "", "variant:high")
+	assertNoOpenCodeEffortSurfaced(t, runtime.SettingsSnapshot())
+}
+
+// A model switch with no selection states no variant, and stores no effort.
+// The new selection runs no variant, so nothing is observed either.
+func TestOpenCodeRuntimeModelSwitchWithoutASelectionStoresNoEffort(t *testing.T) {
+	t.Parallel()
+	recorder := &openCodeSettingsRecorder{}
+	runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
+	runtime.catalog.models[1].Variants = runtime.catalog.models[0].Variants
+	runtime.selectedModel = &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "high"}
+
+	result := runtime.UpdateSettings(optionmap.Map{agent.OptionIDModel: "other/model/special"})
+
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, []openCodeModelRef{{ProviderID: "other", ID: "model/special"}}, recorder.models())
+	assertNoOpenCodeEffortSurfaced(t, result)
+	assertOpenCodeEffort(t, runtime, "", "")
 }
 
 // Auto runs the model's own default and ignores the agent's configured variant.
@@ -252,12 +284,13 @@ func TestOpenCodeRuntimeSettingsApplyAutoLive(t *testing.T) {
 	recorder := &openCodeSettingsRecorder{}
 	runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
 	runtime.catalog.agents[0].Model = &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "high"}
-	require.Equal(t, "variant:high", openCodeEffortGroupValue(t, runtime))
+	assertOpenCodeEffort(t, runtime, "", "variant:high")
 
 	result := runtime.UpdateSettings(optionmap.Map{agent.OptionIDEffort: agent.EffortAuto})
 
 	require.True(t, result.AppliedLive)
 	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+	assertOpenCodeEffort(t, runtime, agent.EffortAuto, "")
 	assert.Equal(t, []string{"/api/session/ses_1/model"}, recorder.paths())
 	assert.Equal(t, []openCodeModelRef{{ProviderID: "provider", ID: "model"}}, recorder.models(), "the selection states no variant")
 }
@@ -268,7 +301,7 @@ func TestOpenCodeRuntimeSettingsRecordAutoWithoutARequest(t *testing.T) {
 	t.Parallel()
 	recorder := &openCodeSettingsRecorder{}
 	runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
-	require.Empty(t, openCodeEffortGroupValue(t, runtime), "nobody chose an effort")
+	assertOpenCodeEffort(t, runtime, "", "")
 
 	result := runtime.UpdateSettings(optionmap.Map{agent.OptionIDEffort: agent.EffortAuto})
 
@@ -290,7 +323,7 @@ func TestOpenCodeRuntimeAgentSwitchKeepsAHeldAuto(t *testing.T) {
 		recorder := &openCodeSettingsRecorder{}
 		runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
 		runtime.catalog.agents[1].Model = &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "low"}
-		runtime.setAutoEffort(true)
+		runtime.setEffortSelection(agent.EffortAuto)
 
 		result := runtime.UpdateSettings(optionmap.Map{agent.OptionIDPrimaryAgent: "plan"})
 
@@ -307,7 +340,7 @@ func TestOpenCodeRuntimeAgentSwitchKeepsAHeldAuto(t *testing.T) {
 		runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
 		runtime.catalog.models[1].Variants = runtime.catalog.models[0].Variants
 		runtime.catalog.agents[2].Model = &openCodeModelRef{ProviderID: "other", ID: "model/special"}
-		runtime.setAutoEffort(true)
+		runtime.setEffortSelection(agent.EffortAuto)
 
 		result := runtime.UpdateSettings(optionmap.Map{agent.OptionIDPrimaryAgent: "custom"})
 
@@ -333,7 +366,7 @@ func TestOpenCodeRuntimeModelSwitchKeepsAHeldAuto(t *testing.T) {
 			runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
 			runtime.catalog.models[1].Variants = runtime.catalog.models[0].Variants
 			runtime.selectedModel = &openCodeModelRef{ProviderID: "provider", ID: "model"}
-			runtime.setAutoEffort(true)
+			runtime.setEffortSelection(agent.EffortAuto)
 
 			result := runtime.UpdateSettings(options)
 
@@ -344,58 +377,61 @@ func TestOpenCodeRuntimeModelSwitchKeepsAHeldAuto(t *testing.T) {
 	}
 }
 
-// A level after Auto is stated, and it ends the Auto request: a later model
-// switch with no effort then states no effort instead of Auto.
-func TestOpenCodeRuntimeLevelAfterAutoClearsTheRecord(t *testing.T) {
+// A level after Auto is stated and replaces Auto. A later model switch whose
+// request states no effort keeps the chosen level on the new model.
+func TestOpenCodeRuntimeLevelAfterAutoReplacesIt(t *testing.T) {
 	t.Parallel()
 	recorder := &openCodeSettingsRecorder{}
 	runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
 	runtime.catalog.models[1].Variants = runtime.catalog.models[0].Variants
 	runtime.selectedModel = &openCodeModelRef{ProviderID: "provider", ID: "model"}
-	runtime.setAutoEffort(true)
+	runtime.setEffortSelection(agent.EffortAuto)
 
 	result := runtime.UpdateSettings(optionmap.Map{agent.OptionIDEffort: "variant:high"})
 	require.True(t, result.AppliedLive)
 	assert.Equal(t, "variant:high", result.ConfirmedOptions()[agent.OptionIDEffort])
+	assertOpenCodeEffort(t, runtime, "variant:high", "")
 
 	result = runtime.UpdateSettings(optionmap.Map{agent.OptionIDModel: "other/model/special"})
 	require.True(t, result.AppliedLive)
-	assert.Empty(t, openCodeEffortGroupValue(t, runtime), "no Auto request holds")
-	assert.Equal(t, []openCodeModelRef{{ProviderID: "provider", ID: "model", Variant: "high"}, {ProviderID: "other", ID: "model/special"}}, recorder.models())
+	assert.Equal(t, "variant:high", result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Equal(t, []openCodeModelRef{{ProviderID: "provider", ID: "model", Variant: "high"}, {ProviderID: "other", ID: "model/special", Variant: "high"}}, recorder.models())
 }
 
 // D1: a model switch whose new model lacks the held level stops stating it. The
-// session then runs no variant, and the readback states no effort, not Auto.
+// selection becomes empty, the session runs no variant, and the readback states
+// no effort, neither the dropped level nor Auto.
 func TestOpenCodeRuntimeModelSwitchDropsAnUnofferedVariant(t *testing.T) {
 	t.Parallel()
 	recorder := &openCodeSettingsRecorder{}
 	runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
 	require.NoError(t, json.Unmarshal([]byte(`[{"id":"low"}]`), &runtime.catalog.models[1].Variants))
 	runtime.selectedModel = &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "high"}
+	runtime.setEffortSelection("variant:high")
 
 	result := runtime.UpdateSettings(optionmap.Map{agent.OptionIDModel: "other/model/special", agent.OptionIDEffort: "variant:high"})
 
 	require.True(t, result.AppliedLive)
 	assert.Equal(t, []openCodeModelRef{{ProviderID: "other", ID: "model/special"}}, recorder.models())
-	assert.Empty(t, openCodeEffortGroupValue(t, runtime))
-	_, surfaced := result.SurfacedOptions[agent.OptionIDEffort]
-	assert.False(t, surfaced, "the settlement deletes the dropped level")
+	assertOpenCodeEffort(t, runtime, "", "")
+	assertNoOpenCodeEffortSurfaced(t, result)
 }
 
 // A refused Auto keeps the existing failure path, and the readback keeps the
-// level that still runs.
+// level that the user chose and that still runs.
 func TestOpenCodeRuntimeRefusedAutoKeepsTheRunningLevel(t *testing.T) {
 	t.Parallel()
 	recorder := &openCodeSettingsRecorder{modelStatus: http.StatusInternalServerError}
 	runtime := inputRuntime(t, recorder.rpc(t), &agenttest.Sink{})
 	runtime.selectedModel = &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "high"}
+	runtime.setEffortSelection("variant:high")
 	options := optionmap.Map{agent.OptionIDEffort: agent.EffortAuto}
 
 	assert.Equal(t, agent.RestartRequiredSettings(options), runtime.UpdateSettings(options))
-	assert.Equal(t, "variant:high", openCodeEffortGroupValue(t, runtime))
+	assertOpenCodeEffort(t, runtime, "variant:high", "")
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
-	assert.False(t, runtime.autoEffort, "the record returns to its prior value")
+	assert.Equal(t, "variant:high", runtime.effortSelection, "the selection returns to its prior value")
 }
 
 // openCodeSettingsRecorder answers the settings requests of a runtime and keeps
@@ -441,13 +477,24 @@ func (r *openCodeSettingsRecorder) models() []openCodeModelRef {
 	return append([]openCodeModelRef(nil), r.recordedModels...)
 }
 
-// openCodeEffortGroupValue returns the current value of the runtime's effort
-// group, which is "" when the group states no effort.
-func openCodeEffortGroupValue(t *testing.T, runtime *openCodeSessionRuntime) string {
+// assertOpenCodeEffort requires the runtime's effort group to state current as
+// the effort that someone chose, and observed as the level that runs while
+// nobody chose one.
+func assertOpenCodeEffort(t *testing.T, runtime *openCodeSessionRuntime, current, observed string) {
 	t.Helper()
 	group := optionids.GroupByID(runtime.OptionGroups(), agent.OptionIDEffort)
 	require.NotNil(t, group, "the model offers an effort")
-	return group.GetCurrentValue()
+	assert.Equal(t, current, group.GetCurrentValue(), "the current effort")
+	assert.Equal(t, observed, group.GetObservedValue(), "the observed effort")
+}
+
+// assertNoOpenCodeEffortSurfaced requires a settings result to report and
+// confirm no effort, so the Worker stores none.
+func assertNoOpenCodeEffortSurfaced(t *testing.T, result agent.SettingsApplyResult) {
+	t.Helper()
+	_, surfaced := result.SurfacedOptions[agent.OptionIDEffort]
+	assert.False(t, surfaced, "the result reports no effort")
+	assert.Empty(t, result.ConfirmedOptions()[agent.OptionIDEffort], "the result confirms no effort")
 }
 
 func TestOpenCodeRuntimeSettingsReplaceUnavailableModel(t *testing.T) {

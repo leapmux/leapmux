@@ -39,7 +39,7 @@ func TestBuildMiMoCatalog(t *testing.T) {
 	assert.Equal(t, int64(128000), alpha.ContextWindow)
 	assert.Equal(t, []string{agent.EffortAuto, "high", "low"}, effortIDs(alpha),
 		"Auto comes first, the strongest variant next, and the `default` variant is Auto already")
-	assert.Equal(t, agent.EffortAuto, alpha.DefaultEffort)
+	assert.Empty(t, alpha.DefaultEffort, "Auto is a choice, not the default of a model")
 	assert.False(t, alpha.Hidden)
 
 	beta := agent.FindAvailableModel(catalog.models, "mock/beta")

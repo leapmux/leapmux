@@ -133,9 +133,10 @@ func buildMiMoCatalog(providers mimoConfigProviders, config mimoConfig, agents [
 				continue
 			}
 			models = append(models, &agent.ModelInfo{
-				Id:                 id,
-				DisplayName:        mimoModelDisplayName(provider, model, modelID),
-				DefaultEffort:      mimoDefaultEffort(model.Variants),
+				Id:          id,
+				DisplayName: mimoModelDisplayName(provider, model, modelID),
+				// A model declares no default level: Auto is a choice, and a prompt
+				// that states no variant runs what MiMo's configuration decides.
 				SupportedEfforts:   mimoEfforts(model.Variants),
 				ContextWindow:      model.Limit.Context,
 				Hidden:             model.Status == mimoModelStatusDeprecated,
@@ -220,17 +221,6 @@ func mimoEfforts(variants map[string]json.RawMessage) []*agent.EffortInfo {
 // (`mimo-code/reasoning-effort.spec.ts` sends Auto to such a model). Auto states
 // it in every prompt.
 const mimoDefaultVariant = "default"
-
-// mimoDefaultEffort is Auto for a model with variants: the model's own request
-// options are its default. A prompt that states no variant can run another
-// level, the agent variant of MiMo's configuration, which the agent reports in
-// place of an absent effort (mimoCatalog.configuredEffort).
-func mimoDefaultEffort(variants map[string]json.RawMessage) string {
-	if len(mimoEfforts(variants)) == 0 {
-		return ""
-	}
-	return agent.EffortAuto
-}
 
 // mimoDefaultModel resolves the model a prompt runs when LeapMux names none, in
 // MiMo's own order: the configured model, then the first provider's top-ranked
@@ -332,7 +322,9 @@ func (c mimoCatalog) offersEffort(model, effort string) bool {
 // mode that states no variant: the variant that MiMo's configuration gives the
 // agent of mode, when model is that agent's configured model and offers the
 // variant as a level. It returns "" otherwise. A `default` variant is no level
-// of the menu, and a variant spelled `auto` would read as a chosen Auto.
+// of the menu, and a variant spelled `auto` would read as a chosen Auto. The
+// agent observes it for an effort that nobody chose; it never becomes the
+// effort.
 func (c mimoCatalog) configuredEffort(mode, model string) string {
 	configured, found := c.agentVariants[mode]
 	if !found || configured.model != model {
