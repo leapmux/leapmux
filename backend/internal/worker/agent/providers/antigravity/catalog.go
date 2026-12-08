@@ -13,19 +13,37 @@ import (
 
 var effortSuffixes = []string{"xhigh", "medium", "high", "low", "max"}
 
+// antigravityAutoEffort is LeapMux's own Auto. The protocol has no value for it:
+// every request names one variant, and Auto names the variant of the model's
+// default level (catalogFamily.modelDefaultEffort).
 var antigravityAutoEffort = &agent.EffortInfo{
 	Id:          agent.EffortAuto,
 	Name:        providerkit.EffortLabel(agent.EffortAuto),
-	Description: "Use Antigravity's default reasoning effort for the model",
+	Description: "Use the model's default effort, not the level in your Antigravity settings",
 }
 
 func antigravityAccountDefaultModel() *agent.ModelInfo {
 	return agent.AccountDefaultModelEntry("Use the model that Antigravity selects")
 }
 
+// antigravityCatalogReply is the part of the GetCascadeModelConfigData reply
+// that LeapMux reads.
+//
+//   - DefaultOverrideModelConfig is the variant that the Antigravity settings
+//     select, such as the `model` of `settings.json`.
+//   - GroupedModels maps a family id, such as "gemini-4-neon", to the levels
+//     that the server offers for the family.
 type antigravityCatalogReply struct {
-	ClientModelConfigs         []antigravityModelConfig `json:"clientModelConfigs"`
-	DefaultOverrideModelConfig *antigravityModelConfig  `json:"defaultOverrideModelConfig"`
+	ClientModelConfigs         []antigravityModelConfig         `json:"clientModelConfigs"`
+	DefaultOverrideModelConfig *antigravityModelConfig          `json:"defaultOverrideModelConfig"`
+	GroupedModels              map[string]antigravityModelGroup `json:"groupedModels"`
+}
+
+// antigravityModelGroup is the part of a grouped model that LeapMux reads.
+type antigravityModelGroup struct {
+	// DefaultThinkingSuffix is the server's default level for the family, such
+	// as "high". The replies of agy 1.5.25 leave it empty for every family.
+	DefaultThinkingSuffix string `json:"defaultThinkingSuffix"`
 }
 
 type antigravityModelAlias struct {
@@ -45,9 +63,26 @@ type catalogVariant struct {
 	mimeTypes map[string]bool
 }
 
+// catalogFamily is one model with its variants, keyed by level. The key ""
+// is the variant with no level.
 type catalogFamily struct {
-	variants      map[string]catalogVariant
-	defaultEffort string
+	variants map[string]catalogVariant
+	// configured reports whether the Antigravity settings select a variant of
+	// this family, and configuredEffort is the level of that variant.
+	configured       bool
+	configuredEffort string
+	// modelDefaultEffort is the level of the variant that runs the model's own
+	// default (antigravityModelDefaultEffort).
+	modelDefaultEffort string
+}
+
+// unchosenEffort is the level that runs when nobody chose one: the level that
+// the Antigravity settings select, else the model's default.
+func (f catalogFamily) unchosenEffort() string {
+	if f.configured {
+		return f.configuredEffort
+	}
+	return f.modelDefaultEffort
 }
 
 type catalogEntry struct {
@@ -77,6 +112,8 @@ func buildAntigravityCatalog(reply antigravityCatalogReply) antigravityCatalog {
 	familiesInfo := map[string]*agent.ModelInfo{}
 	var familyOrder []string
 	var entries []catalogEntry
+	// listedEfforts holds the levels of each family in the order of the reply.
+	listedEfforts := map[string][]string{}
 	for _, config := range reply.ClientModelConfigs {
 		if config.Disabled || config.ModelID == "" || config.ModelOrAlias.Model == "" {
 			continue
@@ -84,24 +121,25 @@ func buildAntigravityCatalog(reply antigravityCatalogReply) antigravityCatalog {
 		family, effort := splitModelEffort(config.ModelID)
 		fam, seenFamily := catalog.families[family]
 		if !seenFamily {
-			fam = catalogFamily{variants: map[string]catalogVariant{}, defaultEffort: effort}
+			fam = catalogFamily{variants: map[string]catalogVariant{}}
 			familiesInfo[family] = &agent.ModelInfo{Id: family, DisplayName: modelFamilyLabel(config.Label, effort), Description: family}
 			familyOrder = append(familyOrder, family)
 		}
 		_, exists := fam.variants[effort]
 		fam.variants[effort] = catalogVariant{token: config.ModelOrAlias.Model, mimeTypes: config.SupportedMimeTypes}
-		if effort == "" {
-			fam.defaultEffort = ""
-		}
 		catalog.families[family] = fam
 		if !exists {
 			entries = append(entries, catalogEntry{family: family, effort: effort})
+			listedEfforts[family] = append(listedEfforts[family], effort)
 			if effort != "" {
 				familiesInfo[family].SupportedEfforts = append(familiesInfo[family].SupportedEfforts, providerkit.EffortTier(effort))
 			}
 		}
 	}
 	for _, id := range familyOrder {
+		fam := catalog.families[id]
+		fam.modelDefaultEffort = antigravityModelDefaultEffort(fam, listedEfforts[id], reply.GroupedModels[id].DefaultThinkingSuffix)
+		catalog.families[id] = fam
 		info := familiesInfo[id]
 		if len(info.SupportedEfforts) > 0 {
 			providerkit.SortEffortsDescending(info.SupportedEfforts)
@@ -113,7 +151,7 @@ func buildAntigravityCatalog(reply antigravityCatalogReply) antigravityCatalog {
 		if matchedFamily, matchedEffort, ok := matchDefaultOverride(override, entries, catalog.families); ok {
 			catalog.defaultModel = matchedFamily
 			fam := catalog.families[matchedFamily]
-			fam.defaultEffort = matchedEffort
+			fam.configured, fam.configuredEffort = true, matchedEffort
 			catalog.families[matchedFamily] = fam
 			familiesInfo[matchedFamily].IsDefault = true
 		} else if override.ModelOrAlias.Model != "" {
@@ -139,6 +177,35 @@ func buildAntigravityCatalog(reply antigravityCatalogReply) antigravityCatalog {
 		catalog.models = append(catalog.models, familiesInfo[id])
 	}
 	return catalog
+}
+
+// antigravityModelDefaultEffort is the level that runs the model's own default.
+// It follows agy's rule for a model that is given no level: the server's
+// default for the model, otherwise medium, otherwise the lowest level. A
+// variant with no level comes before medium, because it is the model run
+// without a level. listed holds the family's levels in the order of the reply,
+// and its first entry decides only for a family whose levels the ladder does
+// not rank.
+func antigravityModelDefaultEffort(family catalogFamily, listed []string, serverDefault string) string {
+	serverDefault = strings.ToLower(strings.TrimSpace(serverDefault))
+	if _, ok := family.variants[serverDefault]; ok && serverDefault != "" {
+		return serverDefault
+	}
+	for _, effort := range []string{"", "medium"} {
+		if _, ok := family.variants[effort]; ok {
+			return effort
+		}
+	}
+	lowest, lowestRank := "", math.MaxInt
+	for _, effort := range listed {
+		if rank, ranked := providerkit.EffortRankOf(effort); ranked && rank < lowestRank {
+			lowest, lowestRank = effort, rank
+		}
+	}
+	if lowestRank == math.MaxInt && len(listed) > 0 {
+		return listed[0]
+	}
+	return lowest
 }
 
 func matchDefaultOverride(override *antigravityModelConfig, entries []catalogEntry, families map[string]catalogFamily) (string, string, bool) {
@@ -211,27 +278,61 @@ func (c antigravityCatalog) settleSelection(model, effort string) (string, strin
 	if _, settled, err := c.resolveModel(model, effort); err == nil {
 		return model, settled
 	}
+	// Nobody chose the default model, so nobody chose a level for it either.
 	if c.defaultModel != "" {
-		if _, settled, err := c.resolveModel(c.defaultModel, agent.EffortAuto); err == nil {
+		if _, settled, err := c.resolveModel(c.defaultModel, ""); err == nil {
 			return c.defaultModel, settled
 		}
 	}
 	return agent.DefaultModelSentinel, ""
 }
 
+// offersEffort reports whether model offers effort as a choice: a level that it
+// lists, or Auto when it lists any level.
+func (c antigravityCatalog) offersEffort(model, effort string) bool {
+	if agent.UsesAccountDefaultModel(model) {
+		model = c.defaultModel
+	}
+	family, ok := c.families[model]
+	if !ok || !family.hasEfforts() || effort == "" {
+		return false
+	}
+	if effort == agent.EffortAuto {
+		return true
+	}
+	_, ok = family.variants[effort]
+	return ok
+}
+
+// settleAntigravityEffort returns the level of the variant that a request runs,
+// and the effort that the agent then reports.
+//
+//   - An effort that nobody chose runs unchosenEffort and reports that level, so
+//     the menu shows the level that runs.
+//   - Auto runs the model's default and reports Auto.
+//   - An offered level runs as it is. Another ranked level runs the nearest
+//     offered rank.
+//   - Every other request runs and reports unchosenEffort, so a reported Auto
+//     always means that someone chose Auto.
+//
+// A family without levels runs its one variant and reports no effort.
 func settleAntigravityEffort(family catalogFamily, requested string) (string, string) {
 	if !family.hasEfforts() {
-		return family.defaultEffort, ""
+		return family.modelDefaultEffort, ""
 	}
-	if requested == "" || requested == agent.EffortAuto {
-		return family.defaultEffort, agent.EffortAuto
+	unchosen := family.unchosenEffort()
+	switch requested {
+	case "":
+		return unchosen, unchosen
+	case agent.EffortAuto:
+		return family.modelDefaultEffort, agent.EffortAuto
 	}
 	if _, ok := family.variants[requested]; ok {
 		return requested, requested
 	}
 	requestedRank, ok := providerkit.EffortRankOf(requested)
 	if !ok {
-		return family.defaultEffort, agent.EffortAuto
+		return unchosen, unchosen
 	}
 	best := ""
 	bestDistance := math.MaxInt
@@ -247,7 +348,7 @@ func settleAntigravityEffort(family catalogFamily, requested string) (string, st
 		}
 	}
 	if best == "" {
-		return family.defaultEffort, agent.EffortAuto
+		return unchosen, unchosen
 	}
 	return best, best
 }

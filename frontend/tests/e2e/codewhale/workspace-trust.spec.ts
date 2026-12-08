@@ -40,9 +40,11 @@ codewhaleTest('keeps project config unloaded and applies the actual global confi
       const selectedModel = nativeOptionValue(baselineAgent, 'model')
       if (!selectedModel || !baselineAgent.agentSessionId)
         throw new Error('The native Codewhale baseline requires its selected model and session ID.')
+      // Nobody chose an effort, and the runtime reports no level, so the agent reports none: not Auto, which is a
+      // choice of its own.
       const effort = nativeOptionGroup(baselineAgent, 'effort')
-      expect(effort?.currentValue).toBe('auto')
-      expect(effort?.defaultValue).toBe('auto')
+      expect(effort?.currentValue).toBe('')
+      expect(effort?.defaultValue).toBe('')
       expect(effort?.options.map(option => option.id)).toEqual(expect.arrayContaining(['low', 'high']))
       const baselinePrompt = 'Reply once before any project effort configuration exists.'
       const baseline = await sendNativeAnswer(context, baselinePrompt, 'The native project configuration baseline completed.')
@@ -70,7 +72,7 @@ codewhaleTest('keeps project config unloaded and applies the actual global confi
             expect(projectAgent.workingDir).toBe(directory)
             expect(projectAgent.agentSessionId).not.toBe(baselineAgent.agentSessionId)
             expect(nativeOptionValue(projectAgent, 'model')).toBe(selectedModel)
-            expect(nativeOptionValue(projectAgent, 'effort')).toBe('auto')
+            expect(nativeOptionValue(projectAgent, 'effort')).toBe('')
             for (const prompt of ['Reply once while the project effort file is present.', 'Reply once again while the same project effort file remains present.']) {
               const project = await sendNativeAnswer(privateContext, prompt, `The native project configuration check completed for ${prompt}`)
               if (!isObject(project.body))
@@ -88,7 +90,7 @@ codewhaleTest('keeps project config unloaded and applies the actual global confi
             expect(restoredAgent.workingDir).toBe(directory)
             expect(restoredAgent.agentSessionId).not.toBe(projectAgent.agentSessionId)
             expect(nativeOptionValue(restoredAgent, 'model')).toBe(selectedModel)
-            expect(nativeOptionValue(restoredAgent, 'effort')).toBe('auto')
+            expect(nativeOptionValue(restoredAgent, 'effort')).toBe('')
             const restored = await sendNativeAnswer(privateContext, 'Reply once after the project effort configuration is removed.', 'The native project configuration default returned.')
             if (!isObject(restored.body))
               throw new Error('The restored native Codewhale turn requires a model request object.')
@@ -126,7 +128,7 @@ codewhaleTest('keeps project config unloaded and applies the actual global confi
           leapmuxServer: server,
           workspaceId,
         })
-        await expectNativeOptionValue(context, 'effort', 'auto')
+        await expectNativeOptionValue(context, 'effort', '')
         const global = await sendNativeAnswer(context, 'Reply through the actual private global Codewhale configuration.', 'The native global configuration control completed.')
         expect(global.body).toHaveProperty('model', baseline.model)
         expect(global.body).toHaveProperty('reasoning_effort', baseline.control)

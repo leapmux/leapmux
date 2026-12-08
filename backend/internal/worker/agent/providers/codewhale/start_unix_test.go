@@ -134,6 +134,29 @@ func TestStartOpensAThreadOnAFreshStore(t *testing.T) {
 	awaitReply(t, sink)
 }
 
+// A new agent states no effort, and the runtime reports none, so the start
+// reports and persists none: Auto is a choice, and nobody made it.
+func TestStartReportsNoEffortForANewAgent(t *testing.T) {
+	installFakeCodewhale(t, "")
+	a, sink := startAgent(t, startOptions(t, startHome(t), optionmap.Map{}))
+
+	assert.Empty(t, a.settings.effort)
+	assert.NotContains(t, a.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort)
+	require.Positive(t, sink.SettingsRefreshCount())
+	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the start persists no effort")
+}
+
+// A start with Auto stored keeps it: the next turn states it, and nothing
+// replaces it with a level.
+func TestStartKeepsAStoredAuto(t *testing.T) {
+	installFakeCodewhale(t, "")
+	a, sink := startAgent(t, startOptions(t, startHome(t), optionmap.Map{agent.OptionIDEffort: agent.EffortAuto}))
+
+	assert.Equal(t, agent.EffortAuto, a.settings.effort, "the next turn states Auto")
+	assert.Equal(t, agent.EffortAuto, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
+}
+
 func TestStartRecordsTheNativeListenerBehindAProfileFunction(t *testing.T) {
 	record := installFakeCodewhale(t, "")
 	runtimePath, err := exec.LookPath("codewhale")

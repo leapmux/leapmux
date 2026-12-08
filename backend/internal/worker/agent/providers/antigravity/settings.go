@@ -51,6 +51,15 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 	return agent.ConfirmedSettings(agent.CurrentOptions(a.OptionGroups()))
 }
 
+// UpdateSettings settles the model, the effort and the permission mode, and
+// applies them to the next request, which names the variant of the model and the
+// effort. Every change therefore applies live.
+//
+// A model switch whose request carries no effort keeps a held effort that the
+// new model offers: a plan passes only its own axes, so a missing effort is no
+// choice. A held level that the new model lacks is dropped, so the new model
+// runs the level that nobody chose (settleAntigravityEffort), as the worker's
+// own clear of that level intends.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
@@ -71,6 +80,8 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	}
 	if requested := options[agent.OptionIDEffort]; requested != "" {
 		effort = requested
+	} else if model != a.model && !catalog.offersEffort(model, effort) {
+		effort = ""
 	}
 	if validAntigravityMode(requestedMode) && (requestedMode != contracts.AntigravityModeAuto || autoAllowed) {
 		mode = requestedMode

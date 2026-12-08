@@ -44,9 +44,12 @@ func TestSendInputStartsATurn(t *testing.T) {
 	assert.Equal(t, testTurnID, a.turnID)
 }
 
-func TestSendInputSendsTheEffortUnlessItIsAuto(t *testing.T) {
+// A turn states a chosen effort, and Auto as Codewhale's own `auto` tier, which
+// overrides the configuration. An effort that nobody chose states nothing, so the
+// thread default, then the configuration, decides.
+func TestSendInputStatesTheChosenEffort(t *testing.T) {
 	t.Parallel()
-	for effort, want := range map[string]any{"high": "high", agent.EffortAuto: nil, "": nil} {
+	for effort, want := range map[string]any{"high": "high", agent.EffortAuto: agent.EffortAuto, "": nil} {
 		rt := newFakeRuntime(t)
 		acceptTurns(rt, testTurnID)
 		a, _ := newTestAgent(t, rt)

@@ -32,19 +32,174 @@ func settledAgent(t *testing.T, rt *fakeRuntime) (*Agent, *agenttest.ControlSink
 	return a, sink
 }
 
+// An agent that nobody chose an effort for reports none: the runtime reports no
+// level, and Auto is a choice of its own.
 func TestOptionGroupsStateEveryAxis(t *testing.T) {
 	t.Parallel()
 	a, _ := settledAgent(t, nil)
 	options := agent.CurrentOptions(a.OptionGroups())
 	want := map[string]string{
 		agent.OptionIDModel:           "deepseek-flash",
-		agent.OptionIDEffort:          agent.EffortAuto,
 		contracts.CodewhaleOptionMode: contracts.CodewhaleModeAgent,
 		agent.OptionIDPermissionMode:  contracts.CodewhalePostureAsk,
 		"outputStyle":                 "auto",
 	}
 	assert.Equal(t, want, map[string]string(options))
 	assert.Equal(t, want, map[string]string(a.SettingsSnapshot().SurfacedOptions))
+	effort := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, effort)
+	assert.Empty(t, effort.GetCurrentValue())
+	assert.Empty(t, effort.GetDefaultValue(), "Auto is not what runs when nobody chose an effort")
+	assert.Equal(t, agent.EffortAuto, effort.GetOptions()[0].GetId(), "Auto stays the first choice")
+}
+
+// nextTurnEffort sends one turn and returns the reasoning_effort of its request,
+// or nil when the request states none.
+func nextTurnEffort(t *testing.T, rt *fakeRuntime, a *Agent) any {
+	t.Helper()
+	acceptTurns(rt, testTurnID)
+	require.NoError(t, agenttest.SendInput(a, "Go.", nil))
+	return rt.lastBody(t, http.MethodPost, turnsRoute)["reasoning_effort"]
+}
+
+// requireConfirmedEffort requires a confirmed effort settlement of want.
+func requireConfirmedEffort(t *testing.T, result agent.SettingsApplyResult, want string) {
+	t.Helper()
+	settlement := result.Settlements[agent.OptionIDEffort]
+	assert.Equal(t, agent.OptionSettlementConfirmed, settlement.State)
+	require.NotNil(t, settlement.Value)
+	assert.Equal(t, want, *settlement.Value)
+	assert.Equal(t, want, result.SurfacedOptions[agent.OptionIDEffort])
+}
+
+// Auto applies live: no thread update and no restart, and the next turn states
+// Codewhale's own `auto` tier, which overrides the configuration.
+func TestUpdateSettingsAppliesAutoLive(t *testing.T) {
+	t.Parallel()
+	rt := newFakeRuntime(t)
+	a, sink := settledAgent(t, rt)
+	a.settings.effort = "low"
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: agent.EffortAuto})
+	assert.True(t, result.AppliedLive)
+	assert.Empty(t, rt.requestsTo(http.MethodPatch, threadRoute))
+	requireConfirmedEffort(t, result, agent.EffortAuto)
+	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
+	assert.Equal(t, agent.EffortAuto, agent.CurrentOptions(a.OptionGroups())[agent.OptionIDEffort])
+	assert.Equal(t, agent.EffortAuto, nextTurnEffort(t, rt, a))
+}
+
+// A level after Auto replaces it, and the next turn states the level.
+func TestUpdateSettingsStatesALevelAfterAuto(t *testing.T) {
+	t.Parallel()
+	rt := newFakeRuntime(t)
+	a, _ := settledAgent(t, rt)
+	a.settings.effort = agent.EffortAuto
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: "low"})
+	requireConfirmedEffort(t, result, "low")
+	assert.Equal(t, "low", nextTurnEffort(t, rt, a))
+}
+
+// Every model with an effort axis offers Auto, so a model switch keeps it,
+// whether the request restates it or carries no effort, and the next turn on
+// the new model states it again.
+func TestUpdateSettingsKeepsAutoAcrossAModelSwitch(t *testing.T) {
+	t.Parallel()
+	for name, requested := range map[string]optionmap.Map{
+		"restated":  {agent.OptionIDModel: "deepseek-lite", agent.OptionIDEffort: agent.EffortAuto},
+		"no effort": {agent.OptionIDModel: "deepseek-lite"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rt := newFakeRuntime(t)
+			rt.respondJSON(http.MethodPatch, threadRoute, http.StatusOK, threadRecord{
+				ID: testThreadID, Model: "deepseek-lite", ModelProvider: "deepseek", ModelProviderID: "deepseek", Mode: "agent", PermissionPosture: "ask",
+			})
+			a, _ := settledAgent(t, rt)
+			a.applyModelCatalog([]providerModel{
+				{ID: "deepseek-flash", ReasoningEffort: capabilitySupported, ReasoningEffortLevels: []string{"low", "high"}},
+				{ID: "deepseek-lite", ReasoningEffort: capabilitySupported, ReasoningEffortLevels: []string{"high"}},
+			})
+			a.settings.effort = agent.EffortAuto
+
+			result := a.UpdateSettings(requested)
+			assert.Equal(t, map[string]any{"model": "deepseek-lite"}, rt.lastBody(t, http.MethodPatch, threadRoute))
+			assert.Equal(t, agent.EffortAuto, result.SurfacedOptions[agent.OptionIDEffort])
+			assert.Equal(t, agent.EffortAuto, nextTurnEffort(t, rt, a))
+		})
+	}
+}
+
+// A model switch whose request carries no effort stops stating a held effort that
+// the new model does not offer, so the configuration decides again. A model whose
+// effort capability is `unsupported` offers none, Auto included. The worker
+// clears the stored effort for the same switch (clearEffortUnsupportedByModel).
+func TestUpdateSettingsDropsAHeldEffortThatTheNewModelLacks(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, held, model string
+	}{
+		{name: "a level that the new model does not list", held: "high", model: "deepseek-lite"},
+		{name: "a level on a model without effort", held: "high", model: "deepseek-pro"},
+		{name: "Auto on a model without effort", held: agent.EffortAuto, model: "deepseek-pro"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rt := newFakeRuntime(t)
+			rt.respondJSON(http.MethodPatch, threadRoute, http.StatusOK, threadRecord{
+				ID: testThreadID, Model: tc.model, ModelProvider: "deepseek", ModelProviderID: "deepseek", Mode: "agent", PermissionPosture: "ask",
+			})
+			a, _ := settledAgent(t, rt)
+			a.applyModelCatalog([]providerModel{
+				{ID: "deepseek-flash", ReasoningEffort: capabilitySupported, ReasoningEffortLevels: []string{"low", "high"}},
+				{ID: "deepseek-lite", ReasoningEffort: capabilitySupported, ReasoningEffortLevels: []string{"low"}},
+				{ID: "deepseek-pro", ReasoningEffort: capabilityUnsupported},
+			})
+			a.settings.effort = tc.held
+
+			result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: tc.model})
+			assert.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDModel].State)
+			assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+			assert.Empty(t, a.settings.effort)
+			assert.Nil(t, nextTurnEffort(t, rt, a), "the turn states no effort")
+		})
+	}
+}
+
+// A model switch keeps a held level that the new model offers, although the
+// request carries no effort: a plan passes only its own axes.
+func TestUpdateSettingsKeepsAHeldEffortThatTheNewModelOffers(t *testing.T) {
+	t.Parallel()
+	rt := newFakeRuntime(t)
+	rt.respondJSON(http.MethodPatch, threadRoute, http.StatusOK, threadRecord{
+		ID: testThreadID, Model: "deepseek-lite", ModelProvider: "deepseek", ModelProviderID: "deepseek", Mode: "agent", PermissionPosture: "ask",
+	})
+	a, _ := settledAgent(t, rt)
+	a.applyModelCatalog([]providerModel{
+		{ID: "deepseek-flash", ReasoningEffort: capabilitySupported, ReasoningEffortLevels: []string{"low", "high"}},
+		{ID: "deepseek-lite", ReasoningEffort: capabilitySupported, ReasoningEffortLevels: []string{"high"}},
+	})
+	a.settings.effort = "high"
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "deepseek-lite"})
+	assert.Equal(t, "high", result.SurfacedOptions[agent.OptionIDEffort])
+	assert.Equal(t, "high", nextTurnEffort(t, rt, a))
+}
+
+// A model switch that the runtime refuses leaves the thread on its model, which
+// still offers the held level.
+func TestUpdateSettingsKeepsAHeldEffortWhenTheModelSwitchFails(t *testing.T) {
+	t.Parallel()
+	rt := newFakeRuntime(t)
+	rt.respondStatus(http.MethodPatch, threadRoute, http.StatusBadRequest, "unknown model")
+	a, _ := settledAgent(t, rt)
+	a.settings.effort = "high"
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "deepseek-pro"})
+	assert.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[agent.OptionIDModel].State)
+	assert.Equal(t, "high", result.SurfacedOptions[agent.OptionIDEffort])
+	assert.Equal(t, "high", a.settings.effort)
 }
 
 func TestOperateModeIsOffered(t *testing.T) {
