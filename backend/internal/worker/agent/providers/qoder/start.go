@@ -133,6 +133,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		credentials:    credentials,
 		directory:      directory,
 	}
+	// A resume of an unset effort runs Qoder's Auto, which get_settings reports as null.
+	a.launchAutoEffort = qoderLaunchStatesAuto(effort, thinking, resumeID != "")
 
 	if err := a.StartCmd(); err != nil {
 		cancel()
@@ -230,7 +232,7 @@ func qoderConfigRoot(opts agent.Options) string {
 // decides.
 func qoderReasoningArgs(effort, thinking string, resume bool) []string {
 	level := effort
-	if level == agent.EffortAuto || level == "" && resume {
+	if level == agent.EffortAuto || qoderLaunchStatesAuto(effort, thinking, resume) {
 		level = contracts.QoderEffortLevelAuto
 	}
 	var args []string
@@ -244,6 +246,13 @@ func qoderReasoningArgs(effort, thinking string, resume bool) []string {
 		args = append(args, "--reasoning-effort", level)
 	}
 	return args
+}
+
+// qoderLaunchStatesAuto reports whether a launch states `auto` for an effort that nobody chose: a
+// resume, unless thinking is Off, which states `none` (see qoderReasoningArgs). The launch model
+// then runs Qoder's Auto, its own default effort.
+func qoderLaunchStatesAuto(effort, thinking string, resume bool) bool {
+	return effort == "" && resume && qoderThinkingValue(thinking) != qoderThinkingOff
 }
 
 // qoderOutputStyleArgs returns the `--output-style` pair of one launch.

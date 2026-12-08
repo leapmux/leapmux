@@ -35,6 +35,7 @@ type Agent struct {
 	planMode                 bool
 	effort                   string   // The effort that someone chose, or "" when nobody chose one.
 	observedEffort           string   // The level that the Qoder configuration gives the model while nobody chose one (readConfiguredEffort).
+	launchAutoEffort         bool     // The launch stated `auto` for an unset effort, and no model switch followed (qoderLaunchStatesAuto).
 	thinking                 string   // The Extended Thinking value at launch; Qoder reads it only then.
 	outputStyle              string   // The Output Style value at launch; empty or auto sends no flag.
 	outputStyles             []string // The styles that the initialize reply lists, under mu.

@@ -246,6 +246,86 @@ func TestQoderObservesTheConfiguredEffort(t *testing.T) {
 	}
 }
 
+// A resume of an unset effort states `auto` (qoderReasoningArgs), so the launch model runs Qoder's
+// Auto, its own default, and get_settings reports null. The chip says what runs: the observed value
+// is Auto while that launch holds. The effort stays unset, and nothing persists it. A level that
+// get_settings reports replaces the observed Auto.
+func TestQoderObservesAutoAfterAResumeOfAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		reply    string
+		refused  bool
+		observed string
+	}{
+		{name: "the model default", reply: `{"applied":{"effort":null,"ultracode":false}}`, observed: agent.EffortAuto},
+		{name: "a refused read", refused: true, observed: agent.EffortAuto},
+		{name: "a reported level", reply: `{"applied":{"effort":"high","ultracode":false}}`, observed: contracts.QoderEffortLevelHigh},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, sink, stdin := newModelSwitchAgent(t)
+			a.launchAutoEffort = qoderLaunchStatesAuto("", "", true)
+			stdin.replies = map[string]string{contracts.QoderControlRequestSubtypeGetSettings: tc.reply}
+			if tc.refused {
+				stdin.refusals = map[string]string{contracts.QoderControlRequestSubtypeGetSettings: "get_settings not supported"}
+			}
+			refreshes := sink.SettingsRefreshCount()
+
+			a.readConfiguredEffort()
+
+			assert.NotContains(t, a.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort, "the launch Auto is no choice")
+			group := qoderOptionGroup(a.OptionGroups(), agent.OptionIDEffort)
+			require.NotNil(t, group)
+			assert.Empty(t, group.CurrentValue)
+			assert.Equal(t, tc.observed, group.ObservedValue)
+			assert.Equal(t, refreshes, sink.SettingsRefreshCount(), "nothing persists the observed value")
+		})
+	}
+}
+
+// A model switch ends the launch Auto: `--reasoning-effort auto` applies to the launch model only,
+// so the new model runs its own configuration, which the readback reports as usual.
+func TestQoderModelSwitchEndsTheObservedLaunchAuto(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		reply    string
+		observed string
+	}{
+		{name: "the model default", reply: `{"applied":{"effort":null,"ultracode":false}}`, observed: ""},
+		{name: "a configured level", reply: `{"applied":{"effort":"high","ultracode":false}}`, observed: contracts.QoderEffortLevelHigh},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, _, stdin := newModelSwitchAgent(t)
+			a.launchAutoEffort = true
+			a.observedEffort = agent.EffortAuto
+			stdin.replies = map[string]string{contracts.QoderControlRequestSubtypeGetSettings: tc.reply}
+
+			result := a.UpdateSettings(map[string]string{agent.OptionIDModel: "model-b"})
+
+			require.True(t, result.AppliedLive)
+			assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+			group := qoderOptionGroup(a.OptionGroups(), agent.OptionIDEffort)
+			require.NotNil(t, group)
+			assert.Equal(t, tc.observed, group.ObservedValue)
+		})
+	}
+}
+
+// Only a resume of an unset effort states the launch Auto. Thinking Off states `none`, and a new
+// session states nothing.
+func TestQoderLaunchStatesAuto(t *testing.T) {
+	t.Parallel()
+	assert.True(t, qoderLaunchStatesAuto("", qoderThinkingAuto, true))
+	assert.True(t, qoderLaunchStatesAuto("", qoderThinkingOn, true))
+	assert.False(t, qoderLaunchStatesAuto("", qoderThinkingOff, true))
+	assert.False(t, qoderLaunchStatesAuto("", qoderThinkingAuto, false))
+	assert.False(t, qoderLaunchStatesAuto(agent.EffortAuto, qoderThinkingAuto, true), "a chosen Auto is a choice")
+	assert.False(t, qoderLaunchStatesAuto(contracts.QoderEffortLevelLow, qoderThinkingAuto, true))
+}
+
 // A chosen effort, and thinking Off, need no readback, and keep no observed value of an earlier one.
 func TestQoderReadsNoConfiguredEffortForAChoiceOrWhileThinkingIsOff(t *testing.T) {
 	t.Parallel()

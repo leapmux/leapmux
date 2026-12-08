@@ -245,6 +245,10 @@ func (a *Agent) applyModel(model, effort string) error {
 		return err
 	}
 	a.mu.Lock()
+	if a.model != model {
+		// `--reasoning-effort auto` applies to the launch model only.
+		a.launchAutoEffort = false
+	}
 	a.model = model
 	a.effort = effort
 	a.mu.Unlock()
@@ -281,10 +285,17 @@ func qoderNativeEffort(effort, thinking string) (level *string, stated bool) {
 // and nothing persists it (D7): every launch states no effort, and the configuration decides again.
 // Thinking Off runs `none`, which the Extended Thinking setting owns, so the agent then reads
 // nothing. A read that fails leaves no observed value.
+//
+// A resume of an unset effort states `auto` (qoderLaunchStatesAuto), so until a model switch the
+// launch model runs Qoder's Auto, its own default, and get_settings reports null. The observed value
+// is then Auto, so the chip says what runs. A level that get_settings reports replaces it.
 func (a *Agent) readConfiguredEffort() {
 	a.mu.Lock()
 	skip := a.effort != "" || qoderThinkingValue(a.thinking) == qoderThinkingOff
 	a.observedEffort = ""
+	if !skip && a.launchAutoEffort {
+		a.observedEffort = agent.EffortAuto
+	}
 	a.mu.Unlock()
 	if skip {
 		return
