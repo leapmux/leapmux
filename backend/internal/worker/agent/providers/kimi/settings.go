@@ -40,11 +40,14 @@ const (
 // kimiSettings is the live configuration of the session's main agent.
 type kimiSettings struct {
 	model string
-	// effort is LeapMux's effort value:
+	// effort is LeapMux's effort value, the selection:
 	//   - "" when nobody chose one. The session states no level, so the server
-	//     binds the level that the user's Kimi configuration gives, and the next
-	//     status read adopts it.
-	//   - A thinking level, which the session states.
+	//     binds the level that the user's Kimi configuration gives. A status read
+	//     never makes that level the selection: it stays observed
+	//     (observedEffortLocked), so LeapMux never stores it, and each launch lets
+	//     the configuration decide again.
+	//   - A thinking level, which the session states. A status read takes the
+	//     level that the server settles on.
 	//   - EffortAuto, which states `on`. The server then runs the model's own
 	//     default and ignores the configuration. It reports the level that `on`
 	//     resolved to, so this value is the only record of the choice. A status
@@ -101,13 +104,25 @@ func kimiSwarmGroup(current string) *leapmuxv1.AvailableOptionGroup {
 // The registration and OptionGroups both read them.
 var kimiStaticOptionGroups = []*leapmuxv1.AvailableOptionGroup{kimiPermissionGroup(""), kimiSwarmGroup("")}
 
-// OptionGroups returns every axis with its current value.
+// OptionGroups returns every axis with its current value, and the level that runs
+// as the observed value of an effort that nobody chose.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	settings, models := a.settings, a.catalog.models
+	observed := a.observedEffortLocked()
 	a.Mu.Unlock()
 	groups := providerkit.ModelAndEffortGroups(models, settings.model, settings.effort, agent.EffortGroupLabel, nil)
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, observed)
 	return append(groups, kimiPermissionGroup(settings.permissionOption()), kimiSwarmGroup(settings.swarmOption()))
+}
+
+// observedEffortLocked returns the level that the current model runs while
+// nobody chose an effort, or "". The caller holds a.Mu.
+func (a *Agent) observedEffortLocked() string {
+	if a.settings.effort != "" || a.lastThinking.model != a.settings.model {
+		return ""
+	}
+	return a.lastThinking.level
 }
 
 // SettingsSnapshot confirms every current value.
@@ -150,24 +165,24 @@ func (a *Agent) confirmProfileStatus(ctx context.Context, sessionID string, conf
 	})
 }
 
-// applyStatus folds a status read into the settings. An effort of Auto stays
-// Auto while the status reports the level that Auto resolved to, which is not a
-// choice that the user made (foldThinkingLocked). Any other effort takes the
-// reported level, so an effort that nobody chose shows the level that the
-// configuration gives.
+// applyStatus folds a status read into the settings. The reported level never
+// becomes a selection that nobody made (foldThinkingLocked).
 func (a *Agent) applyStatus(status kimiStatus) {
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
-	a.applyStatusLocked(status)
+	a.applyStatusLocked(status, false)
 }
 
-// applyStatusLocked is applyStatus for a caller that holds a.Mu.
-func (a *Agent) applyStatusLocked(status kimiStatus) bool {
+// applyStatusLocked is applyStatus for a caller that holds a.Mu. frame is true
+// for a status frame that the stream's dispatcher folds in stream order, and
+// false for a status read, which is the newest state that the stream observed:
+// the dispatcher can still hold older frames.
+func (a *Agent) applyStatusLocked(status kimiStatus, frame bool) bool {
 	if status.Model != "" {
 		a.settings.model = status.Model
 	}
 	if status.ThinkingLevel != "" {
-		a.foldThinkingLocked(a.settings.model, status.ThinkingLevel)
+		a.foldThinkingLocked(a.settings.model, status.ThinkingLevel, frame)
 	}
 	if status.Permission != "" {
 		a.settings.permission = status.Permission
@@ -209,16 +224,32 @@ type kimiAutoResolution struct {
 // foldThinkingLocked folds a level that a status reports on model. The caller
 // holds a.Mu.
 //
-// Auto stays Auto while the level is unknown, while its own request settles, and
-// on a model other than the one that Auto resolved for. On that model, another
-// level came from outside LeapMux: another client's profile write or prompt with a
-// `thinking` override, or the `/effort` command of a Kimi terminal UI on the
-// session. That level replaces Auto.
-func (a *Agent) foldThinkingLocked(model, level string) {
+//   - With no selection, the level stays observed: it never becomes the selection.
+//   - A chosen level takes the level that the server settles on.
+//   - Auto stays Auto while the level is unknown, while its own request settles,
+//     and on a model other than the one that Auto resolved for. On that model,
+//     another level came from outside LeapMux: another client's profile write or
+//     prompt with a `thinking` override, or the `/effort` command of a Kimi
+//     terminal UI on the session. That level replaces Auto.
+//
+// Only a frame judges Auto. A status read (frame is false) is the newest state
+// that the stream observed, and the dispatcher can still hold an older frame of
+// LeapMux's own request, with the level that the old model carried over.
+func (a *Agent) foldThinkingLocked(model, level string, frame bool) {
 	reported := kimiModelLevel{model: model, level: level}
 	a.lastThinking = reported
-	if a.settings.effort != agent.EffortAuto {
+	if frame {
+		a.lastFrameThinking = reported
+	}
+	switch a.settings.effort {
+	case "":
+		return
+	case agent.EffortAuto:
+	default:
 		a.settings.effort = level
+		return
+	}
+	if !frame {
 		return
 	}
 	auto := &a.autoResolution
@@ -261,20 +292,31 @@ func (a *Agent) postSettingsProfile(ctx context.Context, sessionID, effort strin
 		a.autoResolution = kimiAutoResolution{}
 	default:
 		resolved := kimiModelLevel{model: reply.Agent.Model, level: reply.Agent.Thinking}
-		// The status of the request can be folded before the reply arrives.
-		a.autoResolution = kimiAutoResolution{resolved: resolved, settling: a.lastThinking != resolved}
+		// The dispatcher can fold the frame of the request before the reply arrives.
+		a.autoResolution = kimiAutoResolution{resolved: resolved, settling: a.lastFrameThinking != resolved}
 	}
 	return err
 }
 
-// foldStatus folds a status read into the settings and the context readout,
-// and reports what moved. A new connection receives current state after its
-// subscription acknowledgement.
+// foldStatus folds a status frame of the stream's dispatcher into the settings and
+// the context readout, and reports what moved. A new connection receives current
+// state after its subscription acknowledgement.
 func (a *Agent) foldStatus(status kimiStatus) {
+	a.foldStatusFrom(status, true)
+}
+
+// foldReadStatus is foldStatus for a status read (applyStatusLocked).
+func (a *Agent) foldReadStatus(status kimiStatus) {
+	a.foldStatusFrom(status, false)
+}
+
+func (a *Agent) foldStatusFrom(status kimiStatus, frame bool) {
 	a.Mu.Lock()
 	before := a.settings
-	contextChanged := a.applyStatusLocked(status)
+	observedBefore := a.observedEffortLocked()
+	contextChanged := a.applyStatusLocked(status, frame)
 	after := a.settings
+	observedMoved := a.observedEffortLocked() != observedBefore
 	// A model that the catalog lists with no level has no effort axis. An unknown
 	// model may be one that the configuration gained after the catalog was read.
 	entry := a.catalog.model(after.model)
@@ -287,7 +329,7 @@ func (a *Agent) foldStatus(status kimiStatus) {
 	if len(usage) > 0 {
 		a.sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyContextUsage: usage})
 	}
-	a.reportSettingsChange(before, after, effortAxis)
+	a.reportSettingsChange(before, after, effortAxis, observedMoved)
 }
 
 // reportSettingsChange reports each confirmed axis change. The permission-mode axis goes through
@@ -296,7 +338,14 @@ func (a *Agent) foldStatus(status kimiStatus) {
 // The effort is reported only on a model with an effort axis. The `off` of a model that cannot
 // think is no value to store: the Worker merges a stored effort into the next model switch, so
 // that `off` would return as a chosen level of the next model.
-func (a *Agent) reportSettingsChange(before, after kimiSettings, effortAxis bool) {
+//
+// A moved observed level stores nothing. It still sends a refresh, empty when nothing else
+// moved, because the refresh makes the Worker publish the option groups again.
+//
+// A refresh never carries an empty effort: the merge deletes a key whose value is empty, so ""
+// could delete a choice that the Worker stored a moment earlier. A status never empties the
+// selection (foldThinkingLocked); only UpdateSettings drops it, and its own result reports that.
+func (a *Agent) reportSettingsChange(before, after kimiSettings, effortAxis, observedMoved bool) {
 	if before.permissionOption() != after.permissionOption() {
 		a.sink.UpdatePermissionMode(after.permissionOption())
 	}
@@ -306,13 +355,13 @@ func (a *Agent) reportSettingsChange(before, after kimiSettings, effortAxis bool
 		// The plan limits only its own models, so the windows follow the model.
 		a.requestUsageRefresh()
 	}
-	if effortAxis && before.effort != after.effort {
+	if effortAxis && after.effort != "" && before.effort != after.effort {
 		refresh[agent.OptionIDEffort] = after.effort
 	}
 	if before.swarmMode != after.swarmMode {
 		refresh[kimiOptionSwarmMode] = after.swarmOption()
 	}
-	if len(refresh) > 0 {
+	if len(refresh) > 0 || observedMoved {
 		a.sink.PersistSettingsRefresh(refresh)
 	}
 }
@@ -461,8 +510,8 @@ func (a *Agent) UpdateSettings(requested optionmap.Map) agent.SettingsApplyResul
 	if want.effort != have.effort {
 		// The effort that the user picked is the axis value from now on: Auto, or
 		// the level. A dropped one is "". The status read below then settles a
-		// level against the one that the server runs, adopts the level for "", and
-		// leaves Auto as Auto (applyStatus).
+		// level against the one that the server runs, observes the level for "",
+		// and leaves Auto as Auto (applyStatus).
 		a.Mu.Lock()
 		a.settings.effort = want.effort
 		a.Mu.Unlock()
@@ -475,7 +524,7 @@ func (a *Agent) UpdateSettings(requested optionmap.Map) agent.SettingsApplyResul
 		result.SurfacedOptions = agent.CurrentOptions(a.OptionGroups())
 		return result
 	}
-	a.foldStatus(status)
+	a.foldReadStatus(status)
 	result.SurfacedOptions = agent.CurrentOptions(a.OptionGroups())
 	for key := range result.Settlements {
 		value := result.SurfacedOptions[key]
@@ -526,7 +575,7 @@ func kimiStatusMatchesProfile(status kimiStatus, config map[string]any) bool {
 //   - An effort that nobody chose states the level that the user's
 //     configuration gives the new model, which a new session would bind to.
 //     Without it, the `off` of a model that cannot think would reach the next
-//     model that thinks.
+//     model that thinks. The level stays observed: the selection stays empty.
 //   - A level that the new model offers needs nothing: the server keeps it.
 func (a *Agent) restateThinkingOnModelSwitch(config map[string]any, want kimiSettings) {
 	if _, stated := config[kimiConfigThinking]; stated {

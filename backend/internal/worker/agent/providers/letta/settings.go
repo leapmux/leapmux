@@ -43,9 +43,10 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	if currentModel == "" {
 		currentModel = models[0].id
 	}
-	// A record with no level reads as Auto only while LeapMux's own Auto request
-	// holds; otherwise nobody chose a level, and the effort stays empty.
+	// The effort axis holds only a choice. While nobody chose one, the level that
+	// the record runs is observed, which LeapMux never stores.
 	groups := providerkit.ModelAndEffortGroups(infos, currentModel, settings.effort(), agent.EffortGroupLabel, nil)
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, settings.observed())
 	groups = append(groups, &leapmuxv1.AvailableOptionGroup{
 		Id:           agent.OptionIDPermissionMode,
 		Label:        PermissionModeLabel,
@@ -138,9 +139,15 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	}
 	a.Mu.Lock()
 	modelChanged := a.settings.model != previous.model
+	observedMoved := a.settings.observed() != previous.observed()
 	a.Mu.Unlock()
 	if modelChanged {
 		a.requestQuotaRefresh()
+	}
+	if observedMoved {
+		// The observed level is never stored, so the refresh is empty. It makes the
+		// Worker publish the option groups again, with the level that now runs.
+		a.sink.PersistSettingsRefresh(optionmap.Map{})
 	}
 	return a.SettingsSnapshot()
 }

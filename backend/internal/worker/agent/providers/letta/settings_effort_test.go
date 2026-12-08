@@ -199,27 +199,42 @@ func TestLettaStartupKeepsAutoOverTheModelDefault(t *testing.T) {
 
 // Letta Code has no configuration level for effort. A new agent's record holds no
 // effort field, so the agent reports no effort: nobody chose one, and nothing
-// turns that into Auto.
+// turns that into Auto. A record with a level, such as a server default, runs that
+// level, which is observed and never stored.
 func TestLettaNewAgentReportsNoEffort(t *testing.T) {
 	t.Parallel()
-	fake, a := newFakeAppServer(t)
-	options := newTestOptions()
-	options.Options[agent.OptionIDModel] = "openai/one"
-	returned := startLettaConversation(t, fake, a, options, map[string]any{"provider_type": "openai", "max_tokens": 7000})
-	require.NoError(t, waitLettaStartup(t, returned))
-	select {
-	case command := <-fake.commands:
-		t.Fatalf("startup with no effort sent a settings command: %v", command["type"])
-	default:
+	for name, tc := range map[string]struct {
+		settings map[string]any
+		observed string
+	}{
+		"a record with no effort field": {settings: map[string]any{"provider_type": "openai", "max_tokens": 7000}},
+		"a record with a level":         {settings: map[string]any{"provider_type": "openai", "reasoning_effort": "high"}, observed: "high"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake, a := newFakeAppServer(t)
+			options := newTestOptions()
+			options.Options[agent.OptionIDModel] = "openai/one"
+			returned := startLettaConversation(t, fake, a, options, tc.settings)
+			require.NoError(t, waitLettaStartup(t, returned))
+			select {
+			case command := <-fake.commands:
+				t.Fatalf("startup with no effort sent a settings command: %v", command["type"])
+			default:
+			}
+			assert.NotContains(t, a.SettingsSnapshot().ConfirmedOptions(), agent.OptionIDEffort, "the readback reports no effort")
+			effort := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+			require.NotNil(t, effort, "the model still offers its levels")
+			assert.Empty(t, effort.GetCurrentValue(), "no level is selected")
+			assert.Equal(t, tc.observed, effort.GetObservedValue(), "the level that runs is observed")
+		})
 	}
-	assert.NotContains(t, a.SettingsSnapshot().ConfirmedOptions(), agent.OptionIDEffort, "the readback reports no effort")
-	effort := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
-	require.NotNil(t, effort, "the model still offers its levels")
-	assert.Empty(t, effort.GetCurrentValue(), "no level is selected")
 }
 
+// configureLettaEffortTest gives the agent the level Low, which LeapMux chose.
 func configureLettaEffortTest(a *Agent) {
 	a.settings.model = "openai/one"
+	a.settings.selection = "low"
 	a.settings.reasoningLevel = "low"
 	a.catalog.models = []lettaModel{{id: "openai/one", displayName: "One", variants: []lettaModelVariant{
 		{id: "one-low", effort: "low", providerType: "openai"},

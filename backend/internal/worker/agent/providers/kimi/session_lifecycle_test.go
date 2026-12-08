@@ -193,7 +193,7 @@ func TestKimiResumeSession(t *testing.T) {
 				t.Parallel()
 				fake, server := newFakeKap(t)
 				fake.store("session_stored", tc.stored)
-				connectKimiTestRig(t, fake, server.URL, agent.Options{
+				rig := connectKimiTestRig(t, fake, server.URL, agent.Options{
 					Session: agent.ResumeSession("session_stored"),
 					Options: options(agent.OptionIDModel, tc.target),
 				})
@@ -203,6 +203,7 @@ func TestKimiResumeSession(t *testing.T) {
 				session, ok := fake.session("session_stored")
 				require.True(t, ok)
 				assert.Equal(t, tc.want, session.Thinking, "the level of the old model does not survive the resume")
+				assert.NotContains(t, rig.agent.SettingsSnapshot().ConfirmedOptions(), agent.OptionIDEffort, "the configured level is no choice")
 			})
 		}
 	})
@@ -252,8 +253,11 @@ func TestKimiResumeSession(t *testing.T) {
 		t.Parallel()
 		fake, server := newFakeKap(t)
 		fake.store("session_stored", fakeKapSession{Model: "kimi-k2", Thinking: "high", Permission: "manual"})
-		connectKimiTestRig(t, fake, server.URL, agent.Options{Session: agent.ResumeSession("session_stored"), Options: options(agent.OptionIDModel, "kimi-k2")})
+		rig := connectKimiTestRig(t, fake, server.URL, agent.Options{Session: agent.ResumeSession("session_stored"), Options: options(agent.OptionIDModel, "kimi-k2")})
 		assert.Empty(t, fake.requestsTo("POST "+kimiSessionPath("session_stored", "/profile")), "no model moved, so nothing needs restating")
+		assert.NotContains(t, rig.agent.SettingsSnapshot().ConfirmedOptions(), agent.OptionIDEffort, "no reported level becomes the selection")
+		assert.Equal(t, "high", observedEffort(rig.agent), "the level of the stored session is observed")
+		assertNoStoredEffort(t, rig.sink)
 	})
 
 	t.Run("a resumed session whose launch states a level moves only that level", func(t *testing.T) {

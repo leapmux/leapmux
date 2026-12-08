@@ -81,7 +81,7 @@ func TestLettaReportedEffortUsesDocumentedFields(t *testing.T) {
 	}{
 		// A record reports only a concrete level. Null, empty and absent fields all run
 		// the model's default, and a server default can hold them too, so none of them
-		// reads as Auto: only LeapMux's own Auto request does (lettaSettings.autoEffort).
+		// reads as Auto: only LeapMux's own Auto request does (lettaSettings.selection).
 		// An empty string still ends the lookup, as Letta Code's `typeof === "string"`
 		// test ends it.
 		{`{}`, "", false, false},
@@ -284,7 +284,7 @@ func TestLettaAutoIsLeapMuxsOwnRequest(t *testing.T) {
 		_, a := openedAgent(t)
 		configureLettaEffortTest(a)
 		a.settings.reasoningLevel = ""
-		a.settings.autoEffort = true
+		a.settings.selection = agent.EffortAuto
 		require.NoError(t, a.recordNativeModelSettings(nulls, nil))
 		assert.Equal(t, agent.EffortAuto, a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
 	})
@@ -294,7 +294,7 @@ func TestLettaAutoIsLeapMuxsOwnRequest(t *testing.T) {
 		_, a := openedAgent(t)
 		configureLettaEffortTest(a)
 		a.settings.reasoningLevel = ""
-		a.settings.autoEffort = true
+		a.settings.selection = agent.EffortAuto
 		require.NoError(t, a.recordNativeModelSettings(level, nil))
 		assert.Equal(t, "high", a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
 		require.NoError(t, a.recordNativeModelSettings(nulls, nil))
@@ -438,7 +438,7 @@ func TestLettaRepeatedEffortKeepsTheConfirmedSettings(t *testing.T) {
 			configureLettaEffortTest(a)
 			if effort == agent.EffortAuto {
 				a.settings.reasoningLevel = ""
-				a.settings.autoEffort = true
+				a.settings.selection = agent.EffortAuto
 			} else {
 				a.settings.reasoningLevel = effort
 			}

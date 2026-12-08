@@ -212,11 +212,12 @@ func (a *Agent) openConversation(opts agent.Options) error {
 }
 
 // restoreChosenEffort states the stored effort at startup. An effort that nobody
-// chose keeps the record's own, including that of a resumed conversation.
+// chose keeps the record's own, including that of a resumed conversation, and its
+// level stays observed: the selection stays empty.
 //
 // A stored Auto is a choice, and the record can hold another level, set while the
 // agent was stopped. A record whose effort fields are null, empty or absent already
-// runs the model's default, so Auto then needs no write: it only records LeapMux's
+// runs the model's default, so Auto then needs no write: it only selects LeapMux's
 // own Auto request again, which the record cannot tell from a server default.
 func (a *Agent) restoreChosenEffort(effort string) error {
 	if effort == "" {
@@ -226,7 +227,7 @@ func (a *Agent) restoreChosenEffort(effort string) error {
 		a.Mu.Lock()
 		runsDefault := a.settings.reasoningLevel == ""
 		if runsDefault {
-			a.settings.autoEffort = true
+			a.settings.selection = agent.EffortAuto
 		}
 		a.Mu.Unlock()
 		if runsDefault {

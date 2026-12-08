@@ -31,6 +31,8 @@ func TestLettaEffortCatalog(t *testing.T) {
 			t.Parallel()
 			a := &Agent{sink: agent.NewProviderServices(&agenttest.Sink{})}
 			a.settings.model = tc.current
+			// LeapMux chose High: a level that nobody chose would be observed only.
+			a.settings.selection = "high"
 			a.settings.reasoningLevel = "high"
 			var frame map[string]any
 			require.NoError(t, json.Unmarshal([]byte(`{"type":"list_models_response","request_id":"lm-1","success":true,"entries":[

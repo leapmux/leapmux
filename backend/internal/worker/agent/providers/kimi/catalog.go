@@ -30,6 +30,10 @@ type kimiModelItem struct {
 	// OffEffort is the level that the model sends for `off`. GET /models does not
 	// carry it: it comes from the model's record in GET /config.
 	OffEffort string `json:"-"`
+	// ProviderType and Protocol are the type of the model's provider and the
+	// protocol of its record in GET /config, which choose the wire of its requests.
+	ProviderType string `json:"-"`
+	Protocol     string `json:"-"`
 }
 
 // kimiCatalog is the models the server reported and the configured defaults.
@@ -94,11 +98,9 @@ var kimiAutoEffort = &agent.EffortInfo{
 // then `off` where Kimi Code accepts it. A model that cannot think takes no level
 // at all.
 //
-// A model that always thinks refuses `off`. So does a model with a ladder that
-// declares no off effort, on Kimi's OpenAI-compatible wires ("off-needs-offeffort"
-// in its `resolveThinkingEffort`). Kimi's own wire and the Anthropic wire turn
-// thinking off natively, but the worker cannot see a model's wire, so a model with
-// a ladder offers Off only with a declared off effort.
+// A model that always thinks refuses `off`. A model with a ladder takes it only
+// with a declared off effort, or on a wire that turns thinking off natively
+// (kimiWireTurnsThinkingOff).
 func kimiModelEfforts(item kimiModelItem) []*agent.EffortInfo {
 	thinks := slices.Contains(item.Capabilities, kimiCapabilityThinking)
 	always := slices.Contains(item.Capabilities, kimiCapabilityAlwaysThinking)
@@ -118,21 +120,70 @@ func kimiModelEfforts(item kimiModelItem) []*agent.EffortInfo {
 	if len(levels) == 0 {
 		out = append(out, providerkit.EffortTier(kimiThinkingOn))
 	}
-	if !always && (len(levels) == 0 || strings.TrimSpace(item.OffEffort) != "") {
+	if !always && (len(levels) == 0 || strings.TrimSpace(item.OffEffort) != "" || kimiWireTurnsThinkingOff(item.ProviderType, item.Protocol)) {
 		out = append(out, providerkit.EffortTier(kimiThinkingOff))
 	}
 	return out
 }
 
+// The provider type and the protocols of GET /config that decide whether a wire
+// turns thinking off natively.
+const (
+	kimiProviderTypeKimi  = "kimi"
+	kimiProtocolOpenAI    = "openai"
+	kimiProtocolAnthropic = "anthropic"
+)
+
+// kimiWireTurnsThinkingOff reports whether the wire of a model with providerType
+// and the record's protocol turns thinking off natively, so that Kimi Code
+// accepts `off` with no declared off effort. It copies the rule of Kimi Code
+// 2.8.1 (`dist/main.mjs`); check these lines against each new version:
+//   - `resolveModelProtocol` (:179297) takes the record's protocol, else the
+//     provider type when the type names a protocol (`anthropic`), else the first
+//     definition of the type: `kimi` is registered on `openai` first
+//     (:179176-179185).
+//   - `routeFor` (:225104) sends the request through the type's requester for that
+//     protocol. Kimi's own `kimi` type sends `thinking: {type: "disabled"}` on
+//     `openai` (`kimiOpenAIThinkingParams` :177790) and on `anthropic`
+//     (`kimiAnthropicProtocol` :177878). Its `openai_responses` wire is the generic
+//     Responses encoder (`kimiResponsesProtocol` :177890).
+//   - The Anthropic encoder turns thinking off unless the model cannot
+//     (`encodeThinkingParams` :168308), and Kimi marks such a model
+//     `always_thinking` (`withAnthropicProfile` :179269).
+//   - The generic OpenAI chat and Responses encoders refuse `off` for a model with
+//     a ladder and no off effort ("off-needs-offeffort", `resolveThinkingEffort`
+//     :176084, used by `encodeThinking$2` :176460 and `encodeThinking$1` :177177).
+func kimiWireTurnsThinkingOff(providerType, protocol string) bool {
+	switch {
+	case protocol == kimiProtocolAnthropic:
+		return true
+	case protocol == "" && providerType == kimiProtocolAnthropic:
+		return true
+	case providerType == kimiProviderTypeKimi:
+		return protocol == "" || protocol == kimiProtocolOpenAI
+	default:
+		return false
+	}
+}
+
 // kimiModelRecord is the part of a model record of GET /config that the worker
 // reads. GET /config returns each record as Kimi Code stores it, in camelCase,
 // keyed by the id that GET /models reports for the model. An override wins over
-// the record's own field (`effectiveModelConfig`).
+// the record's own field (`effectiveModelConfig`). Kimi writes the models of a Kimi
+// account here too, under the provider `managed:kimi-code` of type `kimi`.
 type kimiModelRecord struct {
+	Provider  string `json:"provider"`
+	Protocol  string `json:"protocol"`
 	OffEffort string `json:"offEffort"`
 	Overrides struct {
 		OffEffort string `json:"offEffort"`
 	} `json:"overrides"`
+}
+
+// kimiProviderRecord is the part of a provider record of GET /config that the
+// worker reads.
+type kimiProviderRecord struct {
+	Type string `json:"type"`
 }
 
 // offEffort returns the off effort that the record declares, or "".
@@ -185,9 +236,9 @@ func buildKimiCatalog(items []kimiModelItem, defaultModel string) kimiCatalog {
 	return catalog
 }
 
-// loadKimiCatalog reads the model list, the configured default, and the off
-// effort of each model record of the configuration. Kimi Code writes the models
-// of a Kimi account into the configuration too, but with no off effort.
+// loadKimiCatalog reads the model list, the configured default, and the record
+// of each model and provider of the configuration, which decide where the model
+// takes `off` (kimiModelEfforts).
 func (a *Agent) loadKimiCatalog(ctx context.Context) (kimiCatalog, error) {
 	var models struct {
 		Items []kimiModelItem `json:"items"`
@@ -199,16 +250,28 @@ func (a *Agent) loadKimiCatalog(ctx context.Context) (kimiCatalog, error) {
 		DefaultModel string                     `json:"default_model"`
 		Thinking     json.RawMessage            `json:"thinking"`
 		Models       map[string]json.RawMessage `json:"models"`
+		Providers    map[string]json.RawMessage `json:"providers"`
 	}
 	if err := a.api.get(ctx, kimiRouteConfig, &config); err != nil {
 		return kimiCatalog{}, err
 	}
 	for i, item := range models.Items {
+		// A record that the worker cannot read declares nothing.
 		var record kimiModelRecord
-		// A record that the worker cannot read declares no off effort.
-		if json.Unmarshal(config.Models[strings.TrimSpace(item.Model)], &record) == nil {
-			models.Items[i].OffEffort = record.offEffort()
+		if json.Unmarshal(config.Models[strings.TrimSpace(item.Model)], &record) != nil {
+			record = kimiModelRecord{}
 		}
+		providerID := strings.TrimSpace(record.Provider)
+		if providerID == "" {
+			providerID = strings.TrimSpace(item.Provider)
+		}
+		var provider kimiProviderRecord
+		if json.Unmarshal(config.Providers[providerID], &provider) != nil {
+			provider = kimiProviderRecord{}
+		}
+		models.Items[i].OffEffort = record.offEffort()
+		models.Items[i].ProviderType = strings.TrimSpace(provider.Type)
+		models.Items[i].Protocol = strings.TrimSpace(record.Protocol)
 	}
 	catalog := buildKimiCatalog(models.Items, strings.TrimSpace(config.DefaultModel))
 	if len(config.Thinking) > 0 {

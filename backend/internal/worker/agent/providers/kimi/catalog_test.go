@@ -41,6 +41,25 @@ func TestKimiModelEfforts(t *testing.T) {
 			[]string{agent.EffortAuto, "high"}},
 		{"a blank off effort is none", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"high"}, OffEffort: " "},
 			[]string{agent.EffortAuto, "high"}},
+		// Kimi's own provider and the Anthropic wire turn thinking off natively.
+		{"Kimi's own provider", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, ProviderType: "kimi"},
+			[]string{agent.EffortAuto, "high", "low", "off"}},
+		{"Kimi's own provider on its OpenAI protocol", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, ProviderType: "kimi", Protocol: "openai"},
+			[]string{agent.EffortAuto, "high", "low", "off"}},
+		{"Kimi's own provider on its Anthropic protocol", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, ProviderType: "kimi", Protocol: "anthropic"},
+			[]string{agent.EffortAuto, "high", "low", "off"}},
+		{"Kimi's own provider on its Responses protocol", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, ProviderType: "kimi", Protocol: "openai_responses"},
+			[]string{agent.EffortAuto, "high", "low"}},
+		{"an Anthropic provider", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, ProviderType: "anthropic"},
+			[]string{agent.EffortAuto, "high", "low", "off"}},
+		{"a record on the Anthropic protocol", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, ProviderType: "openai", Protocol: "anthropic"},
+			[]string{agent.EffortAuto, "high", "low", "off"}},
+		{"a generic OpenAI provider", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, ProviderType: "openai"},
+			[]string{agent.EffortAuto, "high", "low"}},
+		{"an OpenAI Responses provider", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, ProviderType: "openai_responses"},
+			[]string{agent.EffortAuto, "high", "low"}},
+		{"a model that always thinks on Kimi's own provider", kimiModelItem{Capabilities: []string{"always_thinking"}, SupportEfforts: []string{"high"}, ProviderType: "kimi"},
+			[]string{agent.EffortAuto, "high"}},
 		{"a model that cannot think", kimiModelItem{Capabilities: []string{"image_in"}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,6 +199,45 @@ func TestLoadKimiCatalog(t *testing.T) {
 		assert.Contains(t, offers("kimi-k4"), "off", "the override declares an off effort")
 		assert.NotContains(t, offers("kimi-k5"), "off", "a record that the worker cannot read declares nothing")
 		assert.Nil(t, catalog.model("kimi-text").SupportedEfforts, "a model that cannot think takes no level")
+	})
+
+	// GET /config states each provider's type, and a record's provider and protocol.
+	// Kimi writes the models of a Kimi account there, with no off effort, under the
+	// provider `managed:kimi-code` of type `kimi`.
+	t.Run("offers Off for a laddered model on a wire that turns thinking off", func(t *testing.T) {
+		t.Parallel()
+		fake, server := newFakeKap(t)
+		ladder := func(model, provider string) map[string]any {
+			return map[string]any{"model": model, "provider": provider, "capabilities": []string{"thinking"}, "support_efforts": []string{"low", "high"}}
+		}
+		fake.models = append(fake.models,
+			ladder("kimi-code/account", kimiManagedProvider),
+			ladder("kimi-code/responses", kimiManagedProvider),
+			ladder("claude-proxy", "anthropic-proxy"),
+			ladder("generic", "openai-proxy"),
+		)
+		fake.mu.Lock()
+		fake.config["providers"] = map[string]any{
+			kimiManagedProvider: map[string]any{"type": "kimi"},
+			"anthropic-proxy":   map[string]any{"type": "anthropic"},
+			"openai-proxy":      map[string]any{"type": "openai"},
+		}
+		fake.config["models"] = map[string]any{
+			"kimi-code/account":   map[string]any{"provider": kimiManagedProvider, "protocol": "openai"},
+			"kimi-code/responses": map[string]any{"provider": kimiManagedProvider, "protocol": "openai_responses"},
+			"claude-proxy":        map[string]any{"provider": "anthropic-proxy"},
+			"generic":             map[string]any{"provider": "openai-proxy"},
+		}
+		fake.mu.Unlock()
+		rig := connectKimiTestRig(t, fake, server.URL, agent.Options{})
+		rig.agent.Mu.Lock()
+		catalog := rig.agent.catalog
+		rig.agent.Mu.Unlock()
+		offers := func(model string) []string { return effortIDs(catalog.model(model).SupportedEfforts) }
+		assert.Contains(t, offers("kimi-code/account"), "off", "Kimi's own wire turns thinking off")
+		assert.NotContains(t, offers("kimi-code/responses"), "off", "Kimi's Responses wire needs an off effort")
+		assert.Contains(t, offers("claude-proxy"), "off", "the Anthropic wire turns thinking off")
+		assert.NotContains(t, offers("generic"), "off", "the OpenAI wire needs an off effort")
 	})
 
 	t.Run("a configuration with no default runs the first model", func(t *testing.T) {
