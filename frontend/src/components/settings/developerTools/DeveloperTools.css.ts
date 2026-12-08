@@ -173,16 +173,15 @@ export const detailPanel = style({
 
 export const detailHeader = style({
   display: 'flex',
-  alignItems: 'center',
+  alignItems: 'flex-start',
   justifyContent: 'space-between',
-  gap: 'var(--space-2)',
+  gap: 'var(--space-3)',
 })
 
 export const detailHeaderMain = style({
   display: 'flex',
-  alignItems: 'baseline',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
+  flexDirection: 'column',
+  gap: '2px',
   minWidth: 0,
 })
 
