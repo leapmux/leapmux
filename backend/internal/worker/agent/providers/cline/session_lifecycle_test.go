@@ -614,3 +614,60 @@ func TestRebuildSessionClosesOpenTeamRunsAndResetsTeamState(t *testing.T) {
 	r.feed(t, eventAssistantDelta, map[string]any{"text": "lead"})
 	assert.True(t, r.turnActive(), "no stale team state suppresses lead output after rebuild")
 }
+
+// A create on Auto that cannot clear the configured level leaves no session behind: the
+// session would run the level that Auto must not run. The open then fails, as a failed
+// create does, and holds no claim.
+func TestAFailedNullUpdateDetachesTheCreatedSession(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) {
+		c.opts.Options = options(agent.OptionIDEffort, agent.EffortAuto)
+		c.noSession = true
+	})
+	r.hub.handle(commandUpdateConnection, func(fakeCommand) fakeReply {
+		return fakeReply{Code: "invalid_config", Message: "The update was refused."}
+	})
+	_, err := r.agent.openSession(context.Background(), r.agent.settings, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "clear the configured reasoning effort")
+	nulls := r.hub.commandsNamed(commandUpdateConnection)
+	require.Len(t, nulls, 1)
+	created := nulls[0].str("sessionId")
+	detaches := r.hub.commandsNamed(commandSessionDetach)
+	require.Len(t, detaches, 1)
+	assert.Equal(t, created, detaches[0].str("sessionId"), "the session that the create left is detached")
+	assert.Empty(t, r.sessionID())
+	assert.Empty(t, r.hub.subscribeFrames())
+	require.NoError(t, claimSession(created, "someone"), "the failed open holds no claim")
+	releaseSession(created, "someone")
+}
+
+// A rebuild on Auto whose null update fails builds the session again with the settings
+// that it had, as a rebuild whose create fails does.
+func TestARebuildWhoseNullUpdateFailsKeepsTheSession(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) { c.opts.Options = options(agent.OptionIDEffort, agent.EffortAuto) })
+	sessionID := r.sessionID()
+	r.hub.store(sessionID, []any{})
+	calls := 0
+	r.hub.handle(commandUpdateConnection, func(fakeCommand) fakeReply {
+		calls++
+		if calls == 1 {
+			return fakeReply{Code: "invalid_config", Message: "The update was refused."}
+		}
+		return fakeReply{Payload: map[string]any{"sessionId": sessionID, "updated": true}}
+	})
+	result := r.agent.UpdateSettings(options(agent.OptionIDPermissionMode, contracts.ClinePermissionModePlan))
+	assert.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[agent.OptionIDPermissionMode].State)
+	assert.Equal(t, contracts.ClinePermissionModeAct, r.agent.settings.permissionMode)
+	assert.Equal(t, agent.EffortAuto, result.SurfacedOptions[agent.OptionIDEffort])
+	creates := r.hub.commandsNamed(commandSessionCreate)
+	require.Len(t, creates, 3, "the open, the refused build, and the restore")
+	var runtime map[string]any
+	require.True(t, creates[2].field("runtimeOptions", &runtime))
+	assert.Equal(t, sessionModeAct, runtime["mode"])
+	assert.Len(t, r.hub.commandsNamed(commandSessionDetach), 2, "the rebuild's detach, and the detach of the refused build")
+	assert.Equal(t, 2, calls, "the restore states the null again")
+	assert.Equal(t, sessionID, r.sessionID())
+	assert.False(t, r.turnActive())
+}

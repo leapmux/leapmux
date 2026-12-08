@@ -42,10 +42,17 @@ func TestThinkingStartupConfiguration(t *testing.T) {
 		name     string
 		thinking string
 		effort   string
+		// config holds the reasoning fields of sessionConfig.
+		config map[string]any
+		// clears states that the null update follows the create.
+		clears bool
 	}{
-		{name: "off retains low preference", thinking: "false", effort: "low"},
-		{name: "on uses high", thinking: "true", effort: "high"},
-		{name: "auto uses native defaults", thinking: "auto", effort: "auto"},
+		{name: "off retains low preference", thinking: "false", effort: "low", config: map[string]any{"thinking": false}},
+		{name: "on uses high", thinking: "true", effort: "high", config: map[string]any{"thinking": true, "reasoningEffort": "high"}},
+		{name: "auto effort runs the model's default", thinking: "auto", effort: "auto", config: map[string]any{"thinking": true}, clears: true},
+		{name: "on with auto effort runs the model's default", thinking: "true", effort: "auto", config: map[string]any{"thinking": true}, clears: true},
+		{name: "off with auto effort states nothing more", thinking: "false", effort: "auto", config: map[string]any{"thinking": false}},
+		{name: "no effort uses the configured defaults", thinking: "auto", effort: "", config: map[string]any{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -59,17 +66,15 @@ func TestThinkingStartupConfiguration(t *testing.T) {
 			require.True(t, creates[0].field("runtimeOptions", &runtime))
 			assert.NotContains(t, runtime, "thinking", "Cline ignores thinking under runtimeOptions")
 			assert.NotContains(t, runtime, "reasoningEffort", "Cline reads effort from sessionConfig")
-			if tc.thinking == "auto" {
-				assert.NotContains(t, config, "thinking")
-				assert.NotContains(t, config, "reasoningEffort")
-			} else {
-				assert.Equal(t, tc.thinking == "true", config["thinking"])
-				if tc.thinking == "true" {
-					assert.Equal(t, tc.effort, config["reasoningEffort"])
+			for _, key := range []string{"thinking", "reasoningEffort"} {
+				if want, present := tc.config[key]; present {
+					assert.Equal(t, want, config[key], key)
 				} else {
-					assert.NotContains(t, config, "reasoningEffort")
+					assert.NotContains(t, config, key)
 				}
 			}
+			_, cleared := lastNullUpdate(t, r.hub)
+			assert.Equal(t, tc.clears, cleared)
 			assert.Equal(t, tc.effort, r.agent.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
 			assert.Equal(t, tc.thinking, r.agent.SettingsSnapshot().SurfacedOptions["thinking"])
 		})
@@ -84,15 +89,16 @@ func TestThinkingFields(t *testing.T) {
 		want     map[string]any
 	}{
 		{name: "zero settings"},
-		{name: "auto effort", settings: clineSettings{effort: "auto"}},
-		{name: "both auto", settings: clineSettings{thinking: "auto", effort: "auto"}},
+		{name: "auto thinking with no effort", settings: clineSettings{thinking: "auto"}},
+		{name: "auto effort", settings: clineSettings{effort: "auto"}, want: map[string]any{"thinking": true, "reasoningEffort": nil}},
+		{name: "both auto", settings: clineSettings{thinking: "auto", effort: "auto"}, want: map[string]any{"thinking": true, "reasoningEffort": nil}},
 		{name: "auto with max", settings: clineSettings{thinking: "auto", effort: "max"}, want: map[string]any{"thinking": true, "reasoningEffort": "max"}},
 		{name: "omitted thinking with max", settings: clineSettings{effort: "max"}, want: map[string]any{"thinking": true, "reasoningEffort": "max"}},
 		{name: "off with empty effort", settings: clineSettings{thinking: "false"}, want: map[string]any{"thinking": false}},
 		{name: "off with auto", settings: clineSettings{thinking: "false", effort: "auto"}, want: map[string]any{"thinking": false}},
 		{name: "off with low", settings: clineSettings{thinking: "false", effort: "low"}, want: map[string]any{"thinking": false}},
 		{name: "on with empty effort", settings: clineSettings{thinking: "true"}, want: map[string]any{"thinking": true}},
-		{name: "on with auto", settings: clineSettings{thinking: "true", effort: "auto"}, want: map[string]any{"thinking": true}},
+		{name: "on with auto", settings: clineSettings{thinking: "true", effort: "auto"}, want: map[string]any{"thinking": true, "reasoningEffort": nil}},
 		{name: "on with low", settings: clineSettings{thinking: "true", effort: "low"}, want: map[string]any{"thinking": true, "reasoningEffort": "low"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,6 +181,24 @@ func TestThinkingEffortWhileOff(t *testing.T) {
 	assert.Equal(t, "low", result.SurfacedOptions[agent.OptionIDEffort])
 }
 
+// Thinking Off clears the effort natively, so Auto while it is Off changes nothing native,
+// and Thinking On then states Auto with the null.
+func TestThinkingAutoEffortWhileOff(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) { c.opts.Options = options("thinking", "false", agent.OptionIDEffort, "high") })
+	result := r.agent.UpdateSettings(options(agent.OptionIDEffort, agent.EffortAuto))
+	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Empty(t, updates(t, r.hub))
+	assert.Empty(t, r.hub.commandsNamed(commandSessionDetach))
+	result = r.agent.UpdateSettings(options("thinking", "true"))
+	assert.Equal(t, "true", result.ConfirmedOptions()[OptionThinking])
+	assert.Equal(t, []map[string]any{{"thinking": true, "reasoningEffort": nil}}, updates(t, r.hub))
+	assert.Empty(t, r.hub.commandsNamed(commandSessionDetach), "Auto needs no configured value, so no rebuild")
+}
+
+// A move to a value that the Cline settings supply builds the session again: Cline reads
+// those values only when it builds a session, and an update can only state or clear a
+// field. Thinking Auto is such a value, and so is no effort with thinking moving to On.
 func TestThinkingDefaultReset(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -184,13 +208,14 @@ func TestThinkingDefaultReset(t *testing.T) {
 		thinking        string
 		effort          string
 		fields          map[string]any
+		// clears states that the null update follows the build.
+		clears bool
 	}{
-		{name: "restore both defaults", currentThinking: "true", currentEffort: "high", thinking: "auto", effort: "auto"},
+		{name: "restore thinking with Auto effort", currentThinking: "true", currentEffort: "high", thinking: "auto", effort: "auto", fields: map[string]any{"thinking": true}, clears: true},
 		{name: "restore thinking with selected effort", currentThinking: "true", currentEffort: "low", thinking: "auto", effort: "low", fields: map[string]any{"thinking": true, "reasoningEffort": "low"}},
-		{name: "enable configured effort after off", currentThinking: "false", currentEffort: "auto", thinking: "true", effort: "auto", fields: map[string]any{"thinking": true}},
-		{name: "enable configured effort from auto", currentThinking: "auto", currentEffort: "auto", thinking: "true", effort: "auto", fields: map[string]any{"thinking": true}},
-		{name: "restore defaults after off", currentThinking: "false", currentEffort: "auto", thinking: "auto", effort: "auto"},
-		{name: "reset effort while off", currentThinking: "false", currentEffort: "high", thinking: "false", effort: "auto", fields: map[string]any{"thinking": false}},
+		{name: "enable configured effort after off", currentThinking: "false", thinking: "true", fields: map[string]any{"thinking": true}},
+		{name: "enable configured effort from auto", currentThinking: "auto", thinking: "true", fields: map[string]any{"thinking": true}},
+		{name: "restore defaults after off", currentThinking: "false", thinking: "auto"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -204,7 +229,6 @@ func TestThinkingDefaultReset(t *testing.T) {
 			result := r.agent.UpdateSettings(options("thinking", tc.thinking, agent.OptionIDEffort, tc.effort))
 			assert.Equal(t, tc.thinking, result.ConfirmedOptions()[OptionThinking])
 			assert.Equal(t, tc.effort, result.ConfirmedOptions()[agent.OptionIDEffort])
-			assert.Empty(t, updates(t, r.hub), "a reset reloads defaults rather than sending null")
 			require.Len(t, r.hub.commandsNamed(commandSessionDetach), 1)
 			creates := r.hub.commandsNamed(commandSessionCreate)
 			require.Len(t, creates, 2)
@@ -224,6 +248,13 @@ func TestThinkingDefaultReset(t *testing.T) {
 				} else {
 					assert.NotContains(t, config, key)
 				}
+			}
+			if tc.clears {
+				target, cleared := lastNullUpdate(t, r.hub)
+				assert.True(t, cleared, "Auto states the null after the build")
+				assert.Equal(t, sessionID, target)
+			} else {
+				assert.Empty(t, updates(t, r.hub), "a reset reloads the configured values rather than sending null")
 			}
 			assert.Equal(t, sessionID, r.sessionID())
 			assert.False(t, r.turnActive())
@@ -265,6 +296,10 @@ func TestThinkingDeferredReset(t *testing.T) {
 			r.endRun(t, requestID, contracts.ClineRunReasonCompleted)
 			waitFor(t, func() bool { return !r.turnActive() }, "the pending reasoning change finishes")
 			assert.Len(t, r.hub.commandsNamed(commandSessionCreate), creates)
+			if !cancelReset {
+				_, cleared := lastNullUpdate(t, r.hub)
+				assert.True(t, cleared, "the build on Auto states the null")
+			}
 			snapshot := r.agent.SettingsSnapshot().SurfacedOptions
 			assert.Equal(t, wantThinking, snapshot[OptionThinking])
 			assert.Equal(t, wantEffort, snapshot[agent.OptionIDEffort])
@@ -338,5 +373,6 @@ func TestThinkingModelAndModeChanges(t *testing.T) {
 	r.agent.Mu.Lock()
 	effort := r.agent.settings.effort
 	r.agent.Mu.Unlock()
-	assert.Equal(t, agent.EffortAuto, effort)
+	assert.Empty(t, effort, "a model without levels takes no effort, and the Cline settings decide")
+	assert.Len(t, r.hub.commandsNamed(commandSessionDetach), 1, "thinking is Off, so the switch needs no build")
 }

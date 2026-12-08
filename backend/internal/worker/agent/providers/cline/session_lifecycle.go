@@ -184,7 +184,11 @@ func (a *Agent) createPayload(settings clineSettings, spec sessionSpec) map[stri
 		"clientContributions": contributions(settings.sessionMode()),
 	}
 	for key, value := range reasoningFields(settings) {
-		sessionConfig[key] = value
+		// A build reads `reasoningEffort ?? <configured level>`, so a null here would
+		// load the configured level. createSession sends the null after the create.
+		if value != nil {
+			sessionConfig[key] = value
+		}
 	}
 	if extensions := settings.configExtensions(); extensions != nil {
 		runtimeOptions["configExtensions"] = extensions
@@ -206,7 +210,15 @@ func (a *Agent) createPayload(settings clineSettings, spec sessionSpec) map[stri
 	return payload
 }
 
-// createSession creates a runtime session and returns its id.
+// createSession creates a runtime session with settings and returns its id.
+//
+// session.create cannot carry a null effort: the build loads the configured level in
+// its place. So a session on Auto receives the null through session.update_connection
+// right after the create. When that update fails, the session would run the configured
+// level that Auto must not run, so createSession detaches it and fails as a create
+// that fails does. A failed createSession therefore leaves no session behind, and each
+// caller keeps its own failure path: a failed open, the rebuild's restore, or the
+// context clear that keeps its old session.
 func (a *Agent) createSession(ctx context.Context, settings clineSettings, spec sessionSpec) (string, error) {
 	reply, err := a.hub.command(ctx, commandSessionCreate, spec.sessionID, a.createPayload(settings, spec))
 	if err != nil {
@@ -220,7 +232,23 @@ func (a *Agent) createSession(ctx context.Context, settings clineSettings, spec 
 	if err := json.Unmarshal(reply, &created); err != nil || created.Session.SessionID == "" {
 		return "", fmt.Errorf("create the Cline session: the reply states no session id")
 	}
-	return created.Session.SessionID, nil
+	sessionID := created.Session.SessionID
+	nulls := map[string]any{}
+	for key, value := range reasoningFields(settings) {
+		if value == nil {
+			nulls[key] = nil
+		}
+	}
+	if len(nulls) == 0 {
+		return sessionID, nil
+	}
+	if _, err := a.hub.command(ctx, commandUpdateConnection, sessionID, map[string]any{"sessionId": sessionID, "updates": nulls}); err != nil {
+		if _, detachErr := a.hub.command(ctx, commandSessionDetach, sessionID, map[string]any{"sessionId": sessionID}); detachErr != nil {
+			slog.Warn("cline detach a session whose effort could not be cleared", "agent_id", a.AgentID(), "error", detachErr)
+		}
+		return "", fmt.Errorf("create the Cline session: clear the configured reasoning effort: %w", err)
+	}
+	return sessionID, nil
 }
 
 // readMessages reads a session's stored conversation.

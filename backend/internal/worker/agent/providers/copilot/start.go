@@ -3,6 +3,7 @@ package copilot
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
 
 	"github.com/coder/quartz"
@@ -115,6 +116,11 @@ func startNativeCopilotWithClock(ctx context.Context, opts agent.Options, sink a
 			startupSettings[key] = value
 		}
 	}
+	// The open states a level itself (newCopilotSessionConfig), but it cannot carry the
+	// null that selects the model's default, so a stored Auto is stated here.
+	if opts.Effort() == agent.EffortAuto {
+		startupSettings[agent.OptionIDEffort] = agent.EffortAuto
+	}
 	if len(startupSettings) > 0 {
 		// A permission mode that LeapMux chose for the user falls back to Manual when the
 		// runtime refuses it. A mode that the user chose fails the startup instead.
@@ -122,9 +128,15 @@ func startNativeCopilotWithClock(ctx context.Context, opts agent.Options, sink a
 		applied := a.applyOpeningSettings(startupSettings, opts.NewSessionDefaultOptionIDs)
 		a.sessionMu.Unlock()
 		for key := range startupSettings {
-			if applied.Settlements[key].State != agent.OptionSettlementConfirmed {
-				return cleanup(fmt.Errorf("the Copilot runtime did not confirm the requested %s setting", key))
+			if applied.Settlements[key].State == agent.OptionSettlementConfirmed {
+				continue
 			}
+			if !copilotOpeningRefusalIsFatal(key) {
+				slog.Warn("The Copilot runtime did not apply a setting at startup",
+					"agent_id", opts.AgentID, "option", key, "requested", startupSettings[key], "surfaced", applied.SurfacedOptions[key])
+				continue
+			}
+			return cleanup(fmt.Errorf("the Copilot runtime did not confirm the requested %s setting", key))
 		}
 	}
 	// A resumed session can already hold an objective. Read it before the first

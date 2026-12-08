@@ -33,8 +33,14 @@ type Agent struct {
 	stateMu   sync.Mutex
 	sessionID string
 	options   optionmap.Map
-	models    []*agent.ModelInfo
-	active    bool
+	// autoEffort records that the last effort request that the runtime accepted for this
+	// session selected Auto: a session.model.switchTo with a null reasoningEffort, which
+	// clears the session's override so the model's own default runs. A read of
+	// session.model.getCurrent cannot tell that state apart from a pinned level, so
+	// refreshNativeSettings reports Auto while the record holds. stateMu guards it.
+	autoEffort bool
+	models     []*agent.ModelInfo
+	active     bool
 	// A compaction holds a queue turn but does not accept steering. Its request
 	// revision also keeps a late reply from clearing a replacement session.
 	compactingRevision uint64

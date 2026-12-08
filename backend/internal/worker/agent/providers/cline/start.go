@@ -156,12 +156,12 @@ func (a *Agent) registration() map[string]any {
 // launchSettings resolves the launch options against the session's catalog.
 // The account default -- and a model the catalog does not offer -- runs the
 // model that the user's Cline settings select, or the provider's first model
-// when they select none. An effort the model does not offer runs Auto, and a
-// mode that is not one of the axis's runs the registration's fallback.
+// when they select none. No effort, and an effort the model does not offer,
+// state nothing, so the level of the user's Cline settings runs. A mode that is
+// not one of the axis's runs the registration's fallback.
 func (a *Agent) launchSettings(opts agent.Options) clineSettings {
 	settings := clineSettings{
 		model:          a.configuredModel(),
-		effort:         agent.EffortAuto,
 		thinking:       thinkingAuto,
 		agentTeams:     agentTeamsOn,
 		permissionMode: Registration().PermissionDefaults.Fallback,

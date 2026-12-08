@@ -148,12 +148,12 @@ var staticCatalog = []catalogEntry{
 // state none and the catalog lists none either.
 const fallbackModel = "anthropic/claude-sonnet-4.6"
 
-// clineAutoEffort is the entry that sends no reasoning setting at all, which
-// leaves the model on the reasoning that the user's Cline settings state.
+// clineAutoEffort is the entry that runs the model's own default reasoning: it
+// clears the level that the user's Cline settings state (reasoningFields).
 var clineAutoEffort = &agent.EffortInfo{
 	Id:          agent.EffortAuto,
 	Name:        providerkit.EffortLabel(agent.EffortAuto),
-	Description: "Use the reasoning that your Cline settings state for the model",
+	Description: "Use the model's default reasoning, not the level in your Cline settings",
 }
 
 // Native models can list none, but Cline's effort field refuses that value.

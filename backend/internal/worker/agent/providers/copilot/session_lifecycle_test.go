@@ -309,8 +309,9 @@ func TestCopilotNativeSessionConfigAsksForAssistedApproval(t *testing.T) {
 
 func TestCopilotNativeSessionConfig(t *testing.T) {
 	for _, resume := range []bool{false, true} {
-		// Both sentinels mean "let the runtime choose", and neither word is one the
-		// runtime's own catalogue holds. Each must be omitted rather than sent.
+		// Neither sentinel is a word that the runtime's own catalogue holds, so each must be
+		// omitted rather than sent. The opening path selects Auto after the open
+		// (TestNativeCopilotStartupStatesAStoredAuto).
 		config := newCopilotSessionConfig(agent.Options{WorkingDir: "/project", Options: map[string]string{
 			agent.OptionIDModel: agent.DefaultModelSentinel, agent.OptionIDEffort: agent.EffortAuto,
 		}}, "session", resume)
