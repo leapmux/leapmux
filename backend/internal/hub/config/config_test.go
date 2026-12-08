@@ -10,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/clitest"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,6 +43,9 @@ func unsetAmbientEnvPrefix(t *testing.T, prefix string) {
 }
 
 func TestLoad(t *testing.T) {
+	// The defaults lie in the home directory only without the XDG base
+	// directories of the machine.
+	testutil.ClearXDGBaseDirectories(t)
 	unsetAmbientEnvPrefix(t, "LEAPMUX_HUB_")
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
@@ -54,7 +58,7 @@ func TestLoad(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{":4327"}, tcpOf(t, entries))
 		assert.NotEmpty(t, localOf(t, entries))
-		assert.Equal(t, filepath.Join(home, ".config/leapmux/hub"), cfg.DataDir)
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), cfg.DataDir)
 		assert.Equal(t, "", cfg.DevFrontend)
 		assert.Equal(t, sqlitedb.DefaultMaxConns, cfg.SQLiteDBConfig().MaxConns)
 		assert.Equal(t, "info", cfg.LogLevel)
@@ -76,8 +80,9 @@ log_level: "debug"
 		assert.Equal(t, []string{":9999"}, cfg.Listen)
 		assert.Equal(t, 16, cfg.SQLiteDBConfig().MaxConns)
 		assert.Equal(t, "debug", cfg.LogLevel)
-		// data_dir defaults to "." resolved against config file dir.
-		assert.Equal(t, tmpDir, cfg.DataDir)
+		// A config file without data_dir keeps the default data directory: the
+		// location of the configuration does not move the data.
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), cfg.DataDir)
 	})
 
 	t.Run("env vars override config file", func(t *testing.T) {
@@ -160,7 +165,74 @@ log_level: "debug"
 	})
 }
 
+// An empty data_dir selects the default data directory, as an absent one does.
+// A blank YAML value, or an environment variable that a template leaves empty,
+// must not move the database and the encryption key into the configuration
+// directory.
+func TestLoadTreatsAnEmptyDataDirAsTheDefault(t *testing.T) {
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		// yaml is the content of the config file, if not empty.
+		yaml string
+		env  internalconfig.EnvironmentInput
+		args []string
+	}{
+		{name: "an empty environment variable", env: internalconfig.EnvironmentInput{"LEAPMUX_HUB_DATA_DIR="}},
+		{name: "a YAML null", yaml: "data_dir:\n"},
+		{name: "an empty YAML string", yaml: "data_dir: \"\"\n"},
+		{name: "an empty flag", args: []string{"--data-dir="}},
+	} {
+		for _, mode := range []struct {
+			name string
+			opts LoadOptions
+			want string
+		}{
+			{name: "hub", want: filepath.Join(home, ".local", "share", "leapmux", "hub")},
+			{
+				name: "solo",
+				opts: LoadOptions{DefaultDataDir: "~/.local/share/leapmux/solo"},
+				want: filepath.Join(home, ".local", "share", "leapmux", "solo"),
+			},
+		} {
+			t.Run(tc.name+" for "+mode.name, func(t *testing.T) {
+				args := tc.args
+				opts := mode.opts
+				opts.DefaultConfigFile = filepath.Join(t.TempDir(), "absent.yaml")
+				if tc.yaml != "" {
+					configPath := filepath.Join(t.TempDir(), "hub.yaml")
+					require.NoError(t, os.WriteFile(configPath, []byte(tc.yaml), 0o600))
+					args = append([]string{"--config", configPath}, args...)
+				}
+				env := tc.env
+				if env == nil {
+					env = internalconfig.EnvironmentInput{}
+				}
+				opts.Environment = internalconfig.EnvironmentLayers{env}
+				cfg, err := LoadWithOptions(args, opts)
+				require.NoError(t, err)
+				assert.Equal(t, mode.want, cfg.DataDir)
+
+				fs := pflag.NewFlagSet("hub", pflag.ContinueOnError)
+				flags := NewFlags(opts)
+				flags.Register(fs)
+				require.NoError(t, fs.Parse(args))
+				selected, err := flags.SelectDataDirectory(fs)
+				require.NoError(t, err)
+				assert.Equal(t, mode.want, selected)
+			})
+		}
+	}
+}
+
 func TestLoadWithOptions(t *testing.T) {
+	// The defaults lie in the home directory only without the XDG base
+	// directories of the machine.
+	testutil.ClearXDGBaseDirectories(t)
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+
 	unsetAmbientEnvPrefix(t, "LEAPMUX_HUB_")
 	t.Run("custom DefaultListen applied", func(t *testing.T) {
 		cfg, err := LoadWithOptions(nil, LoadOptions{
@@ -221,15 +293,53 @@ encryption_key_path: "/tmp/leapmux-enc.key"
 		assert.Equal(t, "/tmp/leapmux-enc.key", cfg.EncryptionKeyPath)
 	})
 
-	t.Run("custom DefaultConfigDir used for data dir resolution", func(t *testing.T) {
-		home, err := os.UserHomeDir()
-		require.NoError(t, err)
-
+	t.Run("custom DefaultDataDir is the default data dir", func(t *testing.T) {
 		cfg, err := LoadWithOptions(nil, LoadOptions{
-			DefaultConfigDir: "~/.config/leapmux/solo",
+			DefaultConfigFile: filepath.Join(t.TempDir(), "absent.yaml"),
+			DefaultDataDir:    "~/.local/share/leapmux/solo",
 		})
 		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(home, ".config/leapmux/solo"), cfg.DataDir)
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "solo"), cfg.DataDir)
+	})
+
+	// The directory of the config file is the base whether the file exists or
+	// not, so creating the file cannot move the data directory.
+	t.Run("a relative data dir resolves against the directory of a missing config file", func(t *testing.T) {
+		dir := t.TempDir()
+		cfg, err := LoadWithOptions([]string{"--data-dir", "relative"}, LoadOptions{
+			DefaultConfigFile: filepath.Join(dir, "absent.yaml"),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(dir, "relative"), cfg.DataDir)
+	})
+
+	t.Run("the defaults follow XDG_CONFIG_HOME and XDG_DATA_HOME", func(t *testing.T) {
+		xdg := t.TempDir()
+		configDir := filepath.Join(xdg, "config", "leapmux", "hub")
+		require.NoError(t, os.MkdirAll(configDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(configDir, "hub.yaml"), []byte("log_level: debug\n"), 0o600))
+		cfg, err := LoadWithOptions(nil, LoadOptions{Environment: internalconfig.EnvironmentLayers{{
+			"XDG_CONFIG_HOME=" + filepath.Join(xdg, "config"),
+			"XDG_DATA_HOME=" + filepath.Join(xdg, "data"),
+		}}})
+		require.NoError(t, err)
+		assert.Equal(t, "debug", cfg.LogLevel, "the config file comes from XDG_CONFIG_HOME")
+		assert.Equal(t, filepath.Join(xdg, "data", "leapmux", "hub"), cfg.DataDir)
+	})
+
+	t.Run("the help of --data-dir states the default with ~", func(t *testing.T) {
+		fs := pflag.NewFlagSet("hub", pflag.ContinueOnError)
+		NewFlags(LoadOptions{DefaultDataDir: "~/.local/share/leapmux/dev"}).Register(fs)
+		assert.Equal(t, "~/.local/share/leapmux/dev", fs.Lookup("data-dir").DefValue)
+		fs = pflag.NewFlagSet("hub", pflag.ContinueOnError)
+		NewFlags(LoadOptions{}).Register(fs)
+		assert.Equal(t, DefaultHubDataDirHelp(), fs.Lookup("data-dir").DefValue)
+		assert.Equal(t, "~/.local/share/leapmux/hub", DefaultHubDataDirHelp())
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), DefaultHubDataDir())
+
+		xdg := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", xdg)
+		assert.Equal(t, filepath.Join(xdg, "leapmux", "hub"), DefaultHubDataDirHelp(), "XDG_DATA_HOME moves the default")
 	})
 
 	t.Run("ExtraFlags register, default, and group under their Category", func(t *testing.T) {

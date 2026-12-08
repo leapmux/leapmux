@@ -32,9 +32,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
-// TestHostedDeveloperToolsSetup runs only from the native CLI job, after it
+// TestHostedDevtoolsSetup runs only from the native CLI job, after it
 // builds the package. Its fixtures occupy the disposable runner's real account.
-func TestHostedDeveloperToolsSetup(t *testing.T) {
+func TestHostedDevtoolsSetup(t *testing.T) {
 	root := os.Getenv("LEAPMUX_NATIVE_SETUP_CHECKOUT")
 	if root == "" {
 		t.Skip("task test-native-setup supplies the packaged artifacts")
@@ -196,7 +196,7 @@ func checkRedirectedNativeDocuments(t *testing.T, cli, userDirectory string) {
 	require.Positive(t, profiles)
 }
 
-func checkNativeSidecarRestart(t *testing.T, sidecar string, cli *pb.DeveloperToolsStatus) {
+func checkNativeSidecarRestart(t *testing.T, sidecar string, cli *pb.DevtoolsStatus) {
 	t.Helper()
 	setUniqueSoloLocalListen(t)
 	var workerID string
@@ -214,7 +214,7 @@ func checkNativeSidecarRestart(t *testing.T, sidecar string, cli *pb.DeveloperTo
 }
 
 // The fixture build proves its roots before this local replay can write a file.
-func TestDeveloperToolsSetupWithFixtureBinary(t *testing.T) {
+func TestDevtoolsSetupWithFixtureBinary(t *testing.T) {
 	cli := os.Getenv("LEAPMUX_NATIVE_SETUP_FIXTURE_BINARY")
 	if cli == "" {
 		t.Skip("an explicit setup_e2e binary is required for a local replay")
@@ -370,17 +370,17 @@ func nativeReport(t *testing.T, cli string, allowConflict bool, args ...string) 
 	return row
 }
 
-func nativeStatus(t *testing.T, cli string) *pb.DeveloperToolsStatus {
+func nativeStatus(t *testing.T, cli string) *pb.DevtoolsStatus {
 	t.Helper()
-	resp := new(pb.GetDeveloperToolsResponse)
+	resp := new(pb.GetDevtoolsResponse)
 	require.NoError(t, protojson.Unmarshal(nativeReport(t, cli, false, "setup", "status").Status, resp))
 	require.NotNil(t, resp.GetStatus())
 	return resp.GetStatus()
 }
 
-func nativeSetResult(t *testing.T, row nativeSetupRow) *pb.SetDeveloperToolsResponse {
+func nativeSetResult(t *testing.T, row nativeSetupRow) *pb.SetDevtoolsResponse {
 	t.Helper()
-	res := new(pb.SetDeveloperToolsResponse)
+	res := new(pb.SetDevtoolsResponse)
 	require.NoError(t, protojson.Unmarshal(row.Result, res))
 	return res
 }
@@ -390,7 +390,7 @@ type nativeCommandPath struct {
 	path string
 }
 
-func nativeCommandPaths(t *testing.T, inv *pb.DeveloperToolsStatus) []nativeCommandPath {
+func nativeCommandPaths(t *testing.T, inv *pb.DevtoolsStatus) []nativeCommandPath {
 	t.Helper()
 	binDir := inv.GetTerminal().GetCliBinDir()
 	require.NotEmpty(t, binDir)
@@ -542,7 +542,7 @@ type nativeTestProfile struct {
 	path       string
 }
 
-func checkNativeProfiles(t *testing.T, cli, userDirectory string, initial *pb.DeveloperToolsStatus) {
+func checkNativeProfiles(t *testing.T, cli, userDirectory string, initial *pb.DevtoolsStatus) {
 	t.Helper()
 	family := "zsh"
 	shellKind := pb.SetupShell_SETUP_SHELL_ZSH
@@ -570,7 +570,7 @@ func checkNativeProfiles(t *testing.T, cli, userDirectory string, initial *pb.De
 	}
 }
 
-func stageNativeProfiles(t *testing.T, initial *pb.DeveloperToolsStatus, shellKind pb.SetupShell) ([]nativeTestProfile, map[string][]byte) {
+func stageNativeProfiles(t *testing.T, initial *pb.DevtoolsStatus, shellKind pb.SetupShell) ([]nativeTestProfile, map[string][]byte) {
 	t.Helper()
 	var profiles []nativeTestProfile
 	originals := make(map[string][]byte)
@@ -617,7 +617,7 @@ func checkProfileOriginals(t *testing.T, originals map[string][]byte) {
 	}
 }
 
-func checkStaticNativeNuProfile(t *testing.T, cli string, inv *pb.DeveloperToolsStatus) {
+func checkStaticNativeNuProfile(t *testing.T, cli string, inv *pb.DevtoolsStatus) {
 	t.Helper()
 	i := slices.IndexFunc(inv.GetTerminal().GetShells(), func(shell *pb.SetupShellStatus) bool {
 		return shell.GetShell() == pb.SetupShell_SETUP_SHELL_NUSHELL
@@ -641,7 +641,7 @@ func checkStaticNativeNuProfile(t *testing.T, cli string, inv *pb.DeveloperTools
 	require.Contains(t, string(after), "init.nu")
 }
 
-func checkProfileBackups(t *testing.T, family string, originals map[string][]byte, res *pb.SetDeveloperToolsResponse) {
+func checkProfileBackups(t *testing.T, family string, originals map[string][]byte, res *pb.SetDevtoolsResponse) {
 	t.Helper()
 	for path, original := range originals {
 		index := slices.IndexFunc(res.GetChanges(), func(ch *pb.SetupPlannedChange) bool {
@@ -698,7 +698,7 @@ Write-Output "candidate=completion"
 
 // Launch the executable from the shipped package and use its release stdio
 // protocol. The native adapter must reach the actual Solo Hub and Worker.
-func inspectPackagedSidecar(t *testing.T, executable string) *pb.DeveloperToolsStatus {
+func inspectPackagedSidecar(t *testing.T, executable string) *pb.DevtoolsStatus {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -744,14 +744,14 @@ func inspectPackagedSidecar(t *testing.T, executable string) *pb.DeveloperToolsS
 	binding := session.GetProxyHttp().GetSessionBinding()
 	require.NotEmpty(t, binding)
 
-	r := call(&desktop.Request{RequestId: uuid.NewString(), ExpectedSessionBinding: binding, Method: &desktop.Request_GetDeveloperTools{GetDeveloperTools: &pb.GetDeveloperToolsRequest{}}})
+	r := call(&desktop.Request{RequestId: uuid.NewString(), ExpectedSessionBinding: binding, Method: &desktop.Request_GetDevtools{GetDevtools: &pb.GetDevtoolsRequest{}}})
 	require.Empty(t, r.Error)
-	inv := r.GetGetDeveloperTools().GetStatus()
+	inv := r.GetGetDevtools().GetStatus()
 	require.NotNil(t, inv)
 
-	unbound := call(&desktop.Request{RequestId: uuid.NewString(), Method: &desktop.Request_GetDeveloperTools{GetDeveloperTools: &pb.GetDeveloperToolsRequest{}}})
+	unbound := call(&desktop.Request{RequestId: uuid.NewString(), Method: &desktop.Request_GetDevtools{GetDevtools: &pb.GetDevtoolsRequest{}}})
 	require.Equal(t, errDesktopSessionChanged.Error(), unbound.Error)
-	require.Nil(t, unbound.GetGetDeveloperTools())
+	require.Nil(t, unbound.GetGetDevtools())
 	stop := call(&desktop.Request{Method: &desktop.Request_Shutdown{Shutdown: &desktop.ShutdownRequest{}}})
 	require.Empty(t, stop.Error)
 	require.NoError(t, in.Close())

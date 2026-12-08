@@ -141,7 +141,7 @@ describe('discoveredTestCoverage files', () => {
       ],
     })
     const ordinary = playwrightSpec('ordinary case')
-    ordinary.file = '428-developer-tools-cli.spec.ts'
+    ordinary.file = '428-devtools-cli.spec.ts'
     expect(discoveredTestCoverage(playwrightReport([tagged, ordinary])))
       .toHaveProperty('setupFixtureFiles', ['renamed-setup.spec.ts'])
   })

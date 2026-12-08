@@ -22,7 +22,7 @@ import {
   RelayCloseSchema,
   RelayReadResponseSchema,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
-import { SetDeveloperToolsRequestSchema, SetDeveloperToolsResponseSchema } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetDevtoolsRequestSchema, SetDevtoolsResponseSchema } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
@@ -439,7 +439,7 @@ describe('desktopSetup', () => {
       throw new Error(`Unexpected native command ${command}`)
     })
     const controller = new AbortController()
-    const read = desktopSetup.getDeveloperTools({}, { signal: controller.signal }).catch((err: unknown) => err)
+    const read = desktopSetup.getDevtools({}, { signal: controller.signal }).catch((err: unknown) => err)
     await entered.promise
     controller.abort()
     try {
@@ -457,13 +457,13 @@ describe('desktopSetup', () => {
     platformBridge.adoptSetupSession('first-session')
     mockIPC((command, payload) => {
       expect(command).toBe('set_developer_tools')
-      const request = fromBinary(SetDeveloperToolsRequestSchema, payload as Uint8Array)
+      const request = fromBinary(SetDevtoolsRequestSchema, payload as Uint8Array)
       expect(request.terminal).toBe(true)
-      return toBinary(SetDeveloperToolsResponseSchema, create(SetDeveloperToolsResponseSchema, {
+      return toBinary(SetDevtoolsResponseSchema, create(SetDevtoolsResponseSchema, {
         status: { destinationId: 'machine' },
       }))
     })
-    const result = await desktopSetup.setDeveloperTools({ terminal: true })
+    const result = await desktopSetup.setDevtools({ terminal: true })
     expect(result.status?.destinationId).toBe('machine')
   })
 
@@ -476,7 +476,7 @@ describe('desktopSetup', () => {
     })
     await platformBridge.endDesktopSession('outgoing')
     platformBridge.adoptSetupSession('outgoing')
-    await expect(desktopSetup.getDeveloperTools({})).rejects.toThrow('Sign in again')
+    await expect(desktopSetup.getDevtools({})).rejects.toThrow('Sign in again')
   })
 
   it('accepts a session binding only from the private envelope', async () => {

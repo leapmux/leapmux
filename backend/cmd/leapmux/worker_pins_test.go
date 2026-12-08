@@ -16,8 +16,8 @@ import (
 )
 
 // The --data-dir help states the variable that the configuration of the
-// mode reads. LEAPMUX_DATA_DIR belongs to the Docker start script only, so the
-// binary never reads it.
+// mode reads. No component reads LEAPMUX_DATA_DIR, so the help must not state
+// it.
 func TestDataDirHelpStatesTheVariableOfTheMode(t *testing.T) {
 	for _, tc := range []struct {
 		args     []string
@@ -146,7 +146,7 @@ func TestCrossWorkerPinsExplicitDataDirIgnoresMalformedDefaultConfig(t *testing.
 	t.Setenv("USERPROFILE", home)
 
 	// Write a malformed default worker.yaml in the default config directory.
-	defaultCfgDir := filepath.Join(home, ".config", "leapmux")
+	defaultCfgDir := filepath.Join(home, ".config", "leapmux", "worker")
 	require.NoError(t, os.MkdirAll(defaultCfgDir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(defaultCfgDir, "worker.yaml"), []byte(":::not valid yaml::: ["), 0o600))
 

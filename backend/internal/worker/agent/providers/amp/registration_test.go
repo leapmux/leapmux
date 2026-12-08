@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/locallisten"
 )
 
@@ -30,8 +31,8 @@ func TestAgentDirLeavesRoomForTheBridgeSocket(t *testing.T) {
 	assert.Equal(t, bridgeSocketName, registered.SocketName)
 	assert.Nil(t, registered.OnStale, "an Amp agent leaves no process that outlives its worker")
 
-	short := agentdirtest.ShortBase(t)
-	long := filepath.Join(agentdirtest.ShortBase(t), strings.Repeat("d", locallisten.MaxUnixSocketPathBytes()))
+	short := testutil.ShortTempDir(t, "ad")
+	long := filepath.Join(testutil.ShortTempDir(t, "ad"), strings.Repeat("d", locallisten.MaxUnixSocketPathBytes()))
 	dir, err := agentdirtest.NewDirs(t, []agentdir.Spec{spec}, long, short).New(context.Background(), spec)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = dir.Close() })

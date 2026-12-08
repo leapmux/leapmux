@@ -1,7 +1,9 @@
 //go:build linux || darwin
 
-// Test the startup script's portable shell logic with /bin/sh on Linux and
-// macOS. The image lifecycle tests exercise s6 and environment restoration.
+// Test the portable shell logic of the image's startup scripts with /bin/sh
+// on Linux and macOS. The image lifecycle tests (scripts/test-docker.mjs)
+// exercise s6, environment restoration, and the switch from root to the
+// leapmux account.
 
 package main
 
@@ -10,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -18,48 +21,306 @@ import (
 )
 
 func TestDockerStartupScriptSoloMode(t *testing.T) {
-	tmp := t.TempDir()
-	dataDir := filepath.Join(tmp, "data")
-	capturePath := filepath.Join(tmp, "args.txt")
-	fakeLeapMux := filepath.Join(tmp, "leapmux")
-	testutil.WriteExecutable(t, fakeLeapMux, `#!/bin/sh
+	for _, tc := range []struct{ name, home, suffix string }{
+		{"a home directory", "home", ""},
+		{"a home directory with a trailing slash", "home", "/"},
+		// Each path that the script builds from HOME must stay one argument.
+		{"a home directory with a space", "home dir", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), tc.home)
+			command := newCapturedCommand(t)
+
+			output, err := runDockerScript(t, "leapmux-start", nil,
+				"HOME="+home+tc.suffix,
+				"XDG_DATA_HOME=",
+				"LEAPMUX_MODE=solo",
+				"LEAPMUX_BIN="+command.path,
+				command.env(),
+			)
+			require.NoError(t, err, output)
+
+			// The daemon reads its default configuration file by itself.
+			assert.Equal(t, "daemon\nsolo\nrun\n", command.args())
+			assert.DirExists(t, filepath.Join(home, ".local", "share", "leapmux"))
+			assert.NoDirExists(t, filepath.Join(home, ".config"))
+		})
+	}
+}
+
+// The data root follows XDG_DATA_HOME as the daemon does: an absolute path
+// moves it, and a relative path does not.
+func TestDockerStartupScriptFollowsXDGDataHome(t *testing.T) {
+	for _, tc := range []struct{ name, xdg, want string }{
+		{"an absolute path", "xdg", filepath.Join("xdg", "leapmux")},
+		{"an absolute path with a trailing slash", "xdg/", filepath.Join("xdg", "leapmux")},
+		{"a relative path", "relative", filepath.Join("home", ".local", "share", "leapmux")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			xdg := tc.xdg
+			if xdg != "relative" {
+				xdg = filepath.Join(tmp, xdg)
+				if tc.xdg[len(tc.xdg)-1] == '/' {
+					xdg += "/"
+				}
+			}
+			command := newCapturedCommand(t)
+
+			output, err := runDockerScript(t, "leapmux-start", nil,
+				"HOME="+filepath.Join(tmp, "home"),
+				"XDG_DATA_HOME="+xdg,
+				"LEAPMUX_MODE=hub",
+				"LEAPMUX_BIN="+command.path,
+				command.env(),
+			)
+			require.NoError(t, err, output)
+			assert.DirExists(t, filepath.Join(tmp, tc.want))
+			assert.Equal(t, "daemon\nhub\nrun\n", command.args())
+		})
+	}
+}
+
+func TestDockerStartupScriptRejectsInvalidModeBeforeCreatingFiles(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+
+	output, err := runDockerScript(t, "leapmux-start", nil,
+		"HOME="+home,
+		"LEAPMUX_MODE=bogus",
+	)
+	require.Error(t, err)
+	assert.Contains(t, output, "LEAPMUX_MODE must be one of: hub, worker, dev, solo")
+	assert.NoDirExists(t, home)
+}
+
+// Root can write a directory whatever its mode, so this test needs a non-root
+// account.
+func TestDockerStartupScriptExplainsAnUnwritableDataRoot(t *testing.T) {
+	skipAsRoot(t)
+	uid := strconv.Itoa(os.Getuid())
+	for _, tc := range []struct {
+		name string
+		// prepare makes one directory of home read-only.
+		prepare func(t *testing.T, home string)
+	}{
+		{
+			name: "a data root that the account cannot create",
+			prepare: func(t *testing.T, home string) {
+				require.NoError(t, os.Mkdir(home, 0o700))
+				readOnlyDirectory(t, filepath.Join(home, ".local"))
+			},
+		},
+		{
+			// A mounted directory exists already, so mkdir succeeds on it.
+			name: "an existing data root that the account cannot write",
+			prepare: func(t *testing.T, home string) {
+				require.NoError(t, os.MkdirAll(filepath.Join(home, ".local", "share"), 0o700))
+				readOnlyDirectory(t, filepath.Join(home, ".local", "share", "leapmux"))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			home := filepath.Join(tmp, "home")
+			tc.prepare(t, home)
+			command := newCapturedCommand(t)
+
+			output, err := runDockerScript(t, "leapmux-start", nil,
+				"HOME="+home,
+				"XDG_DATA_HOME=",
+				"LEAPMUX_MODE=hub",
+				"LEAPMUX_BIN="+command.path,
+				command.env(),
+			)
+			require.Error(t, err)
+			assert.Contains(t, output, "error: UID "+uid+" cannot write "+filepath.Join(home, ".local", "share", "leapmux")+". Make UID "+uid+" the owner of it and of each directory in it")
+			command.assertNotRun()
+		})
+	}
+}
+
+// Docker gives a UID without an account the home directory /, where the
+// account cannot create the data root. The error states that cause, not an
+// owner.
+func TestDockerStartupScriptExplainsTheHomeDirectoryOfAUIDWithoutAnAccount(t *testing.T) {
+	skipAsRoot(t)
+	uid := strconv.Itoa(os.Getuid())
+	command := newCapturedCommand(t)
+
+	output, err := runDockerScript(t, "leapmux-start", nil,
+		"HOME=/",
+		"XDG_DATA_HOME=",
+		"LEAPMUX_MODE=hub",
+		"LEAPMUX_BIN="+command.path,
+		command.env(),
+	)
+	require.Error(t, err)
+	assert.Contains(t, output, "error: UID "+uid+" cannot write /.local/share/leapmux. Its home directory is /, as Docker sets it for a UID without an account in this container.")
+	assert.NotContains(t, output, "the owner of")
+	command.assertNotRun()
+}
+
+func TestDockerSwitchScriptRunsTheCommandUnchangedWithoutIDs(t *testing.T) {
+	skipAsRoot(t)
+	command := newCapturedCommand(t)
+
+	output, err := runDockerScript(t, "leapmux-switch", []string{command.path, "first", "second word"},
+		command.env(),
+		"LEAPMUX_UID=",
+		"LEAPMUX_GID=",
+	)
+	require.NoError(t, err, output)
+	assert.Equal(t, "first\nsecond word\n", command.args())
+	assert.NotContains(t, output, "warning:")
+}
+
+func TestDockerSwitchScriptRejectsAMissingCommand(t *testing.T) {
+	output, err := runDockerScript(t, "leapmux-switch", nil)
+	require.Error(t, err)
+	assert.Contains(t, output, "error: no command to run")
+}
+
+// The script validates both IDs before it acts on them, so this test runs
+// safely as root too.
+func TestDockerSwitchScriptRejectsInvalidAccountIDs(t *testing.T) {
+	const uidRange = "LEAPMUX_UID must be a decimal number from 1 to 4294967294"
+	const gidRange = "LEAPMUX_GID must be a decimal number from 0 to 4294967294"
+	for _, tc := range []struct {
+		name, variable, value, message string
+	}{
+		{"root UID", "LEAPMUX_UID", "0", "LEAPMUX_UID must not be 0"},
+		{"account name as UID", "LEAPMUX_UID", "leapmux", uidRange},
+		{"negative UID", "LEAPMUX_UID", "-1", uidRange},
+		{"UID with a leading zero", "LEAPMUX_UID", "01000", uidRange},
+		{"UID with a sign", "LEAPMUX_UID", "+1000", uidRange},
+		{"UID with a space", "LEAPMUX_UID", "1000 ", uidRange},
+		{"UID of (uid_t)-1", "LEAPMUX_UID", "4294967295", uidRange},
+		{"UID longer than ten digits", "LEAPMUX_UID", "100000000000", uidRange},
+		{"group name as GID", "LEAPMUX_GID", "staff", gidRange},
+		{"GID with a leading zero", "LEAPMUX_GID", "020", gidRange},
+		{"GID of (gid_t)-1", "LEAPMUX_GID", "4294967295", gidRange},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command := newCapturedCommand(t)
+			output, err := runDockerScript(t, "leapmux-switch", []string{command.path},
+				command.env(),
+				tc.variable+"="+tc.value,
+			)
+			require.Error(t, err)
+			assert.Contains(t, output, tc.message)
+			command.assertNotRun()
+		})
+	}
+}
+
+func TestDockerSwitchScriptRefusesAccountChangeWithoutRoot(t *testing.T) {
+	skipAsRoot(t)
+	uid, gid := os.Getuid(), os.Getgid()
+	cases := []struct{ name, variable, value string }{
+		{"another UID", "LEAPMUX_UID", strconv.Itoa(uid + 1)},
+		{"another GID", "LEAPMUX_GID", strconv.Itoa(gid + 1)},
+	}
+	// GID 0 passes the validation, so only the account check can refuse it.
+	if gid != 0 {
+		cases = append(cases, struct{ name, variable, value string }{"GID 0", "LEAPMUX_GID", "0"})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			command := newCapturedCommand(t)
+			output, err := runDockerScript(t, "leapmux-switch", []string{command.path},
+				command.env(),
+				tc.variable+"="+tc.value,
+			)
+			require.Error(t, err)
+			assert.Contains(t, output, "LEAPMUX_UID and LEAPMUX_GID can change the IDs only when the container starts as root")
+			assert.Contains(t, output, "This container runs as UID "+strconv.Itoa(uid)+" and GID "+strconv.Itoa(gid))
+			command.assertNotRun()
+		})
+	}
+}
+
+func TestDockerSwitchScriptAcceptsTheCurrentAccountIDs(t *testing.T) {
+	skipAsRoot(t)
+	command := newCapturedCommand(t)
+
+	output, err := runDockerScript(t, "leapmux-switch", []string{command.path, "ran"},
+		command.env(),
+		"LEAPMUX_UID="+strconv.Itoa(os.Getuid()),
+		"LEAPMUX_GID="+strconv.Itoa(os.Getgid()),
+	)
+	require.NoError(t, err, output)
+	assert.Equal(t, "ran\n", command.args())
+}
+
+// skipAsRoot skips a test that runs leapmux-switch with valid IDs, or that
+// needs a directory that its account cannot write. As root, the switch would
+// give those IDs to an account of this machine.
+func skipAsRoot(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("as root, the startup scripts change the account files of this machine")
+	}
+}
+
+// readOnlyDirectory creates a directory that its owner can enter but not
+// write, and makes it writable again for the cleanup of t.TempDir.
+func readOnlyDirectory(t *testing.T, path string) {
+	t.Helper()
+	require.NoError(t, os.Mkdir(path, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
+}
+
+// runDockerScript runs one of the image's scripts with /bin/sh, the given
+// arguments, and the test's environment plus env.
+func runDockerScript(t *testing.T, name string, args []string, env ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", append([]string{dockerScriptPath(t, name)}, args...)...)
+	cmd.Env = append(os.Environ(), env...)
+	output, err := cmd.CombinedOutput()
+	return string(output), err
+}
+
+// capturedCommand is a stand-in for a command, which saves its arguments, one
+// per line, to the file that $LEAPMUX_CAPTURE gives.
+type capturedCommand struct {
+	t *testing.T
+	// path is the executable, and out is the file of the arguments.
+	path, out string
+}
+
+func newCapturedCommand(t *testing.T) capturedCommand {
+	t.Helper()
+	dir := t.TempDir()
+	command := capturedCommand{t: t, path: filepath.Join(dir, "leapmux"), out: filepath.Join(dir, "args.txt")}
+	testutil.WriteExecutable(t, command.path, `#!/bin/sh
 printf '%s\n' "$@" > "$LEAPMUX_CAPTURE"
 `)
-
-	cmd := exec.Command("/bin/sh", dockerStartupScriptPath(t))
-	cmd.Env = append(os.Environ(),
-		"LEAPMUX_MODE=solo",
-		"LEAPMUX_BIN="+fakeLeapMux,
-		"LEAPMUX_DATA_DIR="+dataDir,
-		"LEAPMUX_CAPTURE="+capturePath,
-	)
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, string(output))
-
-	args, err := os.ReadFile(capturePath)
-	require.NoError(t, err)
-	assert.Equal(t, "daemon\nsolo\nrun\n--config\n"+filepath.Join(dataDir, "solo", "solo.yaml")+"\n", string(args))
-	assert.FileExists(t, filepath.Join(dataDir, "solo", "solo.yaml"))
+	return command
 }
 
-func TestDockerStartupScriptRejectsInvalidModeBeforeCreatingConfig(t *testing.T) {
-	tmp := t.TempDir()
-	dataDir := filepath.Join(tmp, "data")
-
-	cmd := exec.Command("/bin/sh", dockerStartupScriptPath(t))
-	cmd.Env = append(os.Environ(),
-		"LEAPMUX_MODE=bogus",
-		"LEAPMUX_DATA_DIR="+dataDir,
-	)
-	output, err := cmd.CombinedOutput()
-	require.Error(t, err)
-	assert.Contains(t, string(output), "LEAPMUX_MODE must be one of: hub, worker, dev, solo")
-	assert.NoDirExists(t, filepath.Join(dataDir, "bogus"))
+// env returns the environment entry that tells the command where to save its
+// arguments.
+func (c capturedCommand) env() string {
+	return "LEAPMUX_CAPTURE=" + c.out
 }
 
-func dockerStartupScriptPath(t *testing.T) string {
+// args returns the arguments that the command saved.
+func (c capturedCommand) args() string {
+	c.t.Helper()
+	args, err := os.ReadFile(c.out)
+	require.NoError(c.t, err)
+	return string(args)
+}
+
+// assertNotRun asserts that the command did not run.
+func (c capturedCommand) assertNotRun() {
+	c.t.Helper()
+	assert.NoFileExists(c.t, c.out, "the command must not run")
+}
+
+func dockerScriptPath(t *testing.T, name string) string {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
 	require.True(t, ok)
-	return filepath.Join(filepath.Dir(file), "..", "..", "..", "docker", "rootfs", "usr", "local", "bin", "leapmux-start")
+	return filepath.Join(filepath.Dir(file), "..", "..", "..", "docker", "rootfs", "usr", "local", "bin", name)
 }

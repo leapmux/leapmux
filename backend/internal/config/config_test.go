@@ -192,51 +192,84 @@ func TestExpandHome(t *testing.T) {
 	}
 }
 
+// A config path that starts with ~ resolves a relative data_dir against its own
+// directory, as an absolute config path does. Load reads the file through the
+// expanded path.
+func TestResolveDataDirExpandsTheConfigPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	assert.Equal(t, filepath.Join(home, "custom", "data"), ResolveDataDir("data", "~/custom/hub.yaml", "~/.local/share/leapmux/hub"))
+}
+
 func TestResolveDataDir(t *testing.T) {
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
+	const defaultDataDir = "~/.local/share/leapmux/hub"
 
 	t.Run("absolute data dir used as-is", func(t *testing.T) {
 		// Pick a path that's absolute on whatever OS we're running on so the
 		// "return as-is" branch of ResolveDataDir is actually exercised.
 		absDir := t.TempDir() // always absolute
-		result := ResolveDataDir(absDir, "/some/config.yaml", "/default/config/dir")
-		assert.Equal(t, absDir, result)
+		assert.Equal(t, absDir, ResolveDataDir(absDir, "/some/config.yaml", defaultDataDir))
 	})
 
 	t.Run("relative data dir resolved against config file directory", func(t *testing.T) {
-		// Create a temp config file so os.Stat succeeds.
 		tmpDir := t.TempDir()
 		configPath := filepath.Join(tmpDir, "config.yaml")
 		require.NoError(t, os.WriteFile(configPath, []byte(""), 0o644))
 
-		result := ResolveDataDir(".", configPath, "/default/dir")
-		assert.Equal(t, tmpDir, result)
+		assert.Equal(t, tmpDir, ResolveDataDir(".", configPath, defaultDataDir))
+		assert.Equal(t, filepath.Join(tmpDir, "data/sub"), ResolveDataDir("data/sub", configPath, defaultDataDir))
 	})
 
-	t.Run("relative data dir with subpath resolved against config file directory", func(t *testing.T) {
+	// Creating the config file later must not move the data directory, so the
+	// rule does not depend on whether the file exists.
+	t.Run("relative data dir resolves against the directory of a missing config file", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		configPath := filepath.Join(tmpDir, "config.yaml")
+		before := ResolveDataDir("data", configPath, defaultDataDir)
+		require.NoError(t, os.WriteFile(configPath, []byte(""), 0o644))
+		after := ResolveDataDir("data", configPath, defaultDataDir)
+		assert.Equal(t, filepath.Join(tmpDir, "data"), before)
+		assert.Equal(t, before, after)
+	})
+
+	t.Run("relative data dir resolves against the working directory without a config path", func(t *testing.T) {
+		assert.Equal(t, "data", ResolveDataDir("data", "", defaultDataDir))
+	})
+
+	t.Run("empty data dir selects the default data dir", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		configPath := filepath.Join(tmpDir, "config.yaml")
 		require.NoError(t, os.WriteFile(configPath, []byte(""), 0o644))
 
-		result := ResolveDataDir("data/sub", configPath, "/default/dir")
-		assert.Equal(t, filepath.Join(tmpDir, "data/sub"), result)
-	})
-
-	t.Run("relative data dir falls back to default config dir when config file missing", func(t *testing.T) {
-		result := ResolveDataDir(".", "/nonexistent/config.yaml", "~/.config/leapmux/hub")
-		assert.Equal(t, filepath.Join(home, ".config/leapmux/hub"), result)
-	})
-
-	t.Run("relative data dir falls back to default config dir when config path empty", func(t *testing.T) {
-		result := ResolveDataDir(".", "", "~/.config/leapmux/hub")
-		assert.Equal(t, filepath.Join(home, ".config/leapmux/hub"), result)
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), ResolveDataDir("", configPath, defaultDataDir))
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), ResolveDataDir("", "", defaultDataDir))
 	})
 
 	t.Run("tilde in data dir expanded", func(t *testing.T) {
-		result := ResolveDataDir("~/custom/data", "/some/config.yaml", "/default/dir")
-		assert.Equal(t, filepath.Join(home, "custom/data"), result)
+		assert.Equal(t, filepath.Join(home, "custom/data"), ResolveDataDir("~/custom/data", "/some/config.yaml", defaultDataDir))
 	})
+}
+
+func TestEnvironmentLayersGetenv(t *testing.T) {
+	t.Setenv("LEAPMUX_LAYER_PROBE", "process")
+	assert.Equal(t, "process", EnvironmentLayers(nil).Getenv("LEAPMUX_LAYER_PROBE"), "nil layers read the process environment")
+	assert.Equal(t, "", EnvironmentLayers{}.Getenv("LEAPMUX_LAYER_PROBE"), "empty layers read no environment")
+	assert.Equal(t, "", EnvironmentLayers{{}}.Getenv("LEAPMUX_LAYER_PROBE"))
+	assert.Equal(t, "process", EnvironmentLayers{nil}.Getenv("LEAPMUX_LAYER_PROBE"), "a nil layer reads the process environment")
+	assert.Equal(t, "second", EnvironmentLayers{
+		{"LEAPMUX_LAYER_PROBE=first"},
+		{"OTHER=x", "LEAPMUX_LAYER_PROBE=second"},
+	}.Getenv("LEAPMUX_LAYER_PROBE"), "the last layer that sets the variable wins")
+	assert.Equal(t, "first", EnvironmentLayers{
+		{"LEAPMUX_LAYER_PROBE=first"},
+		{"OTHER=x"},
+	}.Getenv("LEAPMUX_LAYER_PROBE"), "a later layer without the variable keeps it")
+	assert.Equal(t, "", EnvironmentLayers{{"LEAPMUX_LAYER_PROBE="}}.Getenv("LEAPMUX_LAYER_PROBE"))
+	assert.Equal(t, "a=b", EnvironmentLayers{{"LEAPMUX_LAYER_PROBE=a=b"}}.Getenv("LEAPMUX_LAYER_PROBE"), "the value keeps each later =")
 }
 
 func TestHiddenFunc(t *testing.T) {

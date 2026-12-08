@@ -9,10 +9,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 )
 
 func TestStartupRejectsUnsafeExistingRecordsBeforeReplacement(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	for _, recordName := range []string{ownershipRecordName, controlTokenName, runtimeRecordName, serviceSpecName} {
 		t.Run(recordName, func(t *testing.T) {
 			root := mustCanonical(t, t.TempDir())
@@ -60,7 +62,7 @@ func TestPrivateResourcesRejectForeignOwner(t *testing.T) {
 	})
 
 	t.Run("a wider token is refused", func(t *testing.T) {
-		runtimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		root := filepath.Join(t.TempDir(), "wide-token")
 		lease := acquireForTest(t, root)
 		paths := pathsFor(mustCanonical(t, root))

@@ -64,7 +64,7 @@ LeapMux will configure solo:
   Executable: /usr/local/bin/leapmux
   Working directory: /Users/alice
   Configuration: /Users/alice/.config/leapmux/solo/solo.yaml
-  Data directory: /Users/alice/.config/leapmux/solo
+  Data directory: /Users/alice/.local/share/leapmux/solo
   Private environment overrides: PATH
 
 Apply this configuration? [y/N]:
@@ -85,9 +85,9 @@ Solo started.
 Open http://localhost:4327 in your browser.
 
 Commands for this instance:
-  Status:  leapmux daemon solo status --config /Users/alice/.config/leapmux/solo/solo.yaml --data-dir /Users/alice/.config/leapmux/solo
-  Stop:    leapmux daemon solo stop --config /Users/alice/.config/leapmux/solo/solo.yaml --data-dir /Users/alice/.config/leapmux/solo
-  Disable: leapmux daemon solo disable --config /Users/alice/.config/leapmux/solo/solo.yaml --data-dir /Users/alice/.config/leapmux/solo
+  Status:  leapmux daemon solo status --config /Users/alice/.config/leapmux/solo/solo.yaml --data-dir /Users/alice/.local/share/leapmux/solo
+  Stop:    leapmux daemon solo stop --config /Users/alice/.config/leapmux/solo/solo.yaml --data-dir /Users/alice/.local/share/leapmux/solo
+  Disable: leapmux daemon solo disable --config /Users/alice/.config/leapmux/solo/solo.yaml --data-dir /Users/alice/.local/share/leapmux/solo
 ```
 
 Later `start` runs reuse your saved answers unless you change the configuration. To register the service without starting it immediately, run `leapmux daemon <mode> enable`. Always manage the service through `leapmux daemon <mode>` rather than `systemctl`, `launchctl`, or Windows service tools directly — `leapmux` reloads systemd automatically, waits for readiness, and keeps saved settings synchronized.

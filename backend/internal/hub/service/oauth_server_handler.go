@@ -273,6 +273,10 @@ func (h *OAuthServerHandler) RegisterRoutes(mux interface {
 	// through anonymousLeg because every bearer it validates drives store
 	// reads an unauthenticated caller can loop.
 	mux.HandleFunc("/oauth/step-up", h.anonymousLeg(h.handleStepUpAuthorization))
+	// The caller presents the credential it asks about, so the answer needs no
+	// scope. It mounts through anonymousLeg for the reason step-up does: each
+	// bearer it validates drives store reads.
+	mux.HandleFunc("/oauth/credential", h.anonymousLeg(h.handleDescribeCredential))
 	// Same-origin app icons, so the consent page's img-src stays 'self'. Each
 	// request reads the app row, so this endpoint shares the anonymous budget too.
 	mux.HandleFunc("/oauth/apps/", h.anonymousLeg(h.handleAppAsset))
@@ -637,8 +641,9 @@ func writeInternalError(w http.ResponseWriter, operation string, err error) {
 //
 // EVERY endpoint mounted through anonymousLeg draws on it: device
 // authorization, the token exchange, revocation, dynamic registration,
-// step-up, and the app icons. All of them read the store for a caller that
-// carries no session, and no Connect interceptor sees them --
+// step-up, the credential description, and the app icons. All of them read
+// the store for a caller that carries no session, and no Connect interceptor
+// sees them --
 // ratelimit.NewInterceptor is a Connect interceptor, and none of these is a
 // Connect procedure.
 //

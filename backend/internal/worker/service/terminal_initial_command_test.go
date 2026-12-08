@@ -357,6 +357,12 @@ func TestListTerminals_ReportsTheExitCodeOfAShellThatEnded(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	id := openTerminalViaRPC(t, svc, d, w, t.TempDir())
+	// The PTY exists when openTerminalViaRPC returns, and the status becomes
+	// READY after it, so a loaded machine can still report STARTING here.
+	testutil.RequireEventually(t, func() bool {
+		row, err := svc.terminalCatalog().get(t.Context(), id)
+		return err == nil && svc.deriveTerminalStatus(&row).status == leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY
+	}, "the shell becomes ready")
 	running := listOneTerminal(t, d, id)
 	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY, running.GetStatus())
 	assert.Nil(t, running.ExitCode, "a running shell has no exit code")

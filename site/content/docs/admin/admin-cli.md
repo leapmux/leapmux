@@ -173,7 +173,7 @@ leapmux admin api-token issue ci-bot --installation-name "ci-runner-3" \
   --scope "admin:read admin:workers" --ttl 86400
 ```
 
-Save the printed `access_token` (`lmx_a<id>_<secret>`) in a credential file at `LEAPMUX_CONTROL_CONFIG_DIR/credentials/<hub-key>.json` (see [CLI Guide](/docs/using/cli-guide/)) or pass it in `Authorization: Bearer`.
+Save the printed `access_token` (`lmx_a<id>_<secret>`) on the runner with `leapmux auth login --hub <url> --with-token < token.txt`, which reads it from standard input (see [CLI Guide](/docs/using/cli-guide/)), or pass it in `Authorization: Bearer`. `--with-token` saves the access token alone, without a refresh token, so issue the token with `--ttl`: the access token of a renewing credential expires after {{< duration access-token >}}.
 
 - Service tokens belong to the built-in **service account** registration and appear under the user's connected apps.
 - A credential issued by another CLI credential does not renew and expires no later than its issuer, capping delegation chains.

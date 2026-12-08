@@ -1346,7 +1346,7 @@ function fixtureSelection(cases: readonly { file: string, title: string, needsFi
 }
 
 describe('setup fixture discovery', () => {
-  it.each(['428-developer-tools-cli.spec.ts', 'renamed-fixture.spec.ts'])('provides a private tagged binary to a serial selection in %s', async (file) => {
+  it.each(['428-devtools-cli.spec.ts', 'renamed-fixture.spec.ts'])('provides a private tagged binary to a serial selection in %s', async (file) => {
     const tests = join(projectRoot, 'frontend', 'tests', 'e2e')
     mkdirSync(tests, { recursive: true })
     writeFileSync(join(tests, file), '')
@@ -1377,7 +1377,7 @@ describe('setup fixture discovery', () => {
   })
 
   it('keeps the ordinary case in a tagged spec on the ordinary binary', async () => {
-    const file = '428-developer-tools-cli.spec.ts'
+    const file = '428-devtools-cli.spec.ts'
     const tests = join(projectRoot, 'frontend', 'tests', 'e2e')
     mkdirSync(tests, { recursive: true })
     writeFileSync(join(tests, file), '')
@@ -1476,7 +1476,7 @@ describe('setup fixture discovery', () => {
   })
 
   it('uses the selected annotations from each static shard', async () => {
-    const file = '428-developer-tools-cli.spec.ts'
+    const file = '428-devtools-cli.spec.ts'
     const tests = join(projectRoot, 'frontend', 'tests', 'e2e')
     mkdirSync(tests, { recursive: true })
     writeFileSync(join(tests, file), '')

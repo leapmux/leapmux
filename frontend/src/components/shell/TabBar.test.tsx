@@ -1125,7 +1125,7 @@ describe('tabBar mobile variant', () => {
     fireEvent.click(about)
     expect(setShowAboutDialog).toHaveBeenCalledWith(true)
     fireEvent.click(devTools)
-    expect(openPreferences).toHaveBeenCalledWith('developer-tools')
+    expect(openPreferences).toHaveBeenCalledWith('devtools')
     openPreferences.mockClear()
     fireEvent.click(prefs)
     // No category: the entry points ask for the dialog, and the dialog's own

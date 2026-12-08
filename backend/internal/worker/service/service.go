@@ -21,7 +21,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/channelwire"
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
@@ -61,7 +61,7 @@ type Service struct {
 	setupStartupArmed  atomic.Bool
 	setupStartupDone   chan struct{}
 	setupStartupOnce   sync.Once
-	refreshSetupSkills func(context.Context, *developertools.Host) error
+	refreshSetupSkills func(context.Context, *devtools.Host) error
 	setupContext       context.Context
 	cancelSetup        context.CancelFunc
 
@@ -692,7 +692,7 @@ func (svc *Service) agentAPITimeout() time.Duration {
 // it, so every field below is readable as svc.<Field>.
 type Config struct {
 	EphemeralSetup     bool
-	SetupAccount       func(context.Context) (developertools.Account, error)
+	SetupAccount       func(context.Context) (devtools.Account, error)
 	SetupCommandSource string
 
 	ResolveTabPublication func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error)

@@ -17,7 +17,7 @@ Sign this CLI in to a hub, and manage its credentials.
 
 ### `leapmux auth login`
 
-Sign this CLI in to a hub through a browser.
+Sign this CLI in to a hub through a browser, or save an API token.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -30,12 +30,16 @@ leapmux auth login [flags]
 | `--device-name string` | a label for this credential; the account's list of connected apps shows it (default: &lt;user&gt;@&lt;host&gt; of this machine) |
 | `--device-code` | sign in with a code that you enter on any device with a browser (for SSH and containers) |
 | `--scope string` | permissions to ask for, separated by spaces or commas, such as "file:read git:read" (omitting this flag excludes admin:* and worker:setup) |
+| `--with-token` | read an API token from standard input and save it, instead of signing in through a browser |
 
 ```sh
 leapmux auth login --hub https://hub.example.com
 
 # Sign in from a machine without a browser.
 leapmux auth login --hub https://hub.example.com --device-code
+
+# Save an API token that an administrator issued, such as in CI.
+leapmux auth login --hub https://hub.example.com --with-token < token.txt
 ```
 
 ### `leapmux auth logout`

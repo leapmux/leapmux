@@ -1,6 +1,5 @@
 // Package crdt implements the per-user commutative CRDT for workspace
-// layouts and tabs. The model is documented in the plan at
-// `~/.config/leapmux/solo/worker/plans/2026/05/`. In short:
+// layouts and tabs. In short:
 //
 //   - Every CRDT op is a single LWW register write or a tombstone.
 //   - The hub assigns canonical HLCs on commit; client-supplied HLCs

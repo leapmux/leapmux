@@ -9,7 +9,7 @@ import { AccountProfile } from '../account/AccountProfile'
 import { AppRegistrations } from '../account/AppRegistrations'
 import { LocalWorkerSettingRow } from '../desktop/LocalWorkerSettingRow'
 import { SshAuthSettingRow } from '../desktop/SshAuthSettingRow'
-import { DeveloperToolsControl } from '../developerTools/DeveloperToolsControl'
+import { DevtoolsControl } from '../devtools/DevtoolsControl'
 import { KeybindingsControl } from './KeybindingsControl'
 import { KeyPinsControl } from './KeyPinsControl'
 import { NetworkAccessControl } from './NetworkAccessControl'
@@ -105,7 +105,7 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   terminalTheme: TerminalThemeControl,
   /** Highlighted code. Separate from the terminal: different surface, different habits. */
   syntaxTheme: SyntaxThemeControl,
-  developerTools: DeveloperToolsControl,
+  devtools: DevtoolsControl,
   /** Opt-in local Worker toggle and status row for Desktop Distributed mode. */
   desktopLocalWorker: LocalWorkerSettingRow,
   /** Device-local interactive SSH authentication settings and diagnostics. */

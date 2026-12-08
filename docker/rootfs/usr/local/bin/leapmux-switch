@@ -1,0 +1,232 @@
+#!/command/with-contenv sh
+# Runs a command as the account that the container uses. s6-overlay runs the
+# command of the container through this script (S6_CMD_ARG0 in the
+# Dockerfile): the daemon that leapmux-start prepares, or a command that the
+# operator gives after the image name. `docker exec` does not pass through it.
+#
+# LEAPMUX_UID and LEAPMUX_GID give the IDs of the image's leapmux account. A
+# container that starts as root gives the account these IDs and its
+# directories, then runs the command as that account. Any other container must
+# already run with these IDs.
+#
+# The command runs with the home directory that /etc/passwd gives its account,
+# whatever HOME the container gives, so that LeapMux keeps its files where
+# developer tools finds them. A UID without an account keeps its HOME.
+#
+# Only this script restores the container environment (with-contenv). The
+# environment that s6 saved at boot holds root's HOME, so a later restore would
+# undo the HOME that the switch sets.
+set -eu
+
+account=leapmux
+target_uid="${LEAPMUX_UID:-}"
+target_gid="${LEAPMUX_GID:-}"
+
+# fail prints an error and stops the script. printf formats the error with the
+# format $1, which must be a literal, and the arguments after it.
+fail() {
+	format="$1"
+	shift
+	# shellcheck disable=SC2059 # Each caller gives a literal format.
+	printf "error: $format\n" "$@" >&2
+	exit 1
+}
+
+# valid_id succeeds for a decimal ID without leading zeros, up to the largest
+# ID that Linux assigns. 4294967295 is (uid_t)-1, which setuid rejects.
+valid_id() {
+	case "$1" in
+	''|*[!0-9]*|0?*) return 1 ;;
+	esac
+	[ "${#1}" -le 10 ] && [ "$1" -le 4294967294 ]
+}
+
+if [ -n "$target_uid" ]; then
+	[ "$target_uid" != 0 ] || fail 'LEAPMUX_UID must not be 0. To run LeapMux as root, start the container as root without LEAPMUX_UID and LEAPMUX_GID'
+	valid_id "$target_uid" || fail 'LEAPMUX_UID must be a decimal number from 1 to 4294967294: %s' "$target_uid"
+fi
+if [ -n "$target_gid" ]; then
+	valid_id "$target_gid" || fail 'LEAPMUX_GID must be a decimal number from 0 to 4294967294: %s' "$target_gid"
+fi
+[ "$#" -gt 0 ] || fail 'no command to run'
+
+# mount_points_in prints each mount point inside the directory $1, one per
+# line, such as a volume or a bind mount. A bind mount can share the device of
+# its parent, so only the mount table tells it apart. /proc/self/mountinfo
+# writes a space, a tab, a newline, and a backslash in a mount point as an
+# octal escape.
+mount_points_in() {
+	PARENT="$1" awk '
+		function decode(s,   out, i, code) {
+			out = ""
+			while ((i = index(s, "\\")) > 0) {
+				out = out substr(s, 1, i - 1)
+				code = substr(s, i + 1, 3)
+				if (code == "040") out = out " "
+				else if (code == "011") out = out "\t"
+				else if (code == "012") out = out "\n"
+				else if (code == "134") out = out "\\"
+				else { out = out "\\"; s = substr(s, i + 1); continue }
+				s = substr(s, i + 4)
+			}
+			return out s
+		}
+		{
+			mount = decode($5)
+			if (index(mount, ENVIRON["PARENT"] "/") == 1) print mount
+		}
+	' /proc/self/mountinfo
+}
+
+# root_in prints a root of LeapMux's files, as LeapMux resolves it: leapmux in
+# the XDG base directory $1 when $1 is an absolute path, and $2/leapmux
+# otherwise.
+root_in() {
+	case "$1" in
+	/*) printf '%s/leapmux\n' "${1%/}" ;;
+	*) printf '%s/leapmux\n' "$2" ;;
+	esac
+}
+
+# find_pattern prints a find -path pattern that matches the path $1 itself.
+find_pattern() {
+	printf '%s\n' "$1" | sed 's/[][*?\\]/\\&/g'
+}
+
+# claim gives the leapmux account each path that another account owns. It
+# changes the path itself, never what is inside it.
+claim() {
+	for path; do
+		owner="$(stat -c %u:%g "$path")"
+		if [ "$owner" != "$new_uid:$new_gid" ]; then
+			chown -h "$new_uid:$new_gid" "$path"
+		fi
+	done
+}
+
+# claim_new_root gives the account a root of LeapMux's files when the root is
+# a new volume: an empty directory, which takes the owner of the image's
+# directory. A root that holds files keeps its owner, because those files
+# belong to the UID that created them, and LeapMux refuses them under another
+# UID. The root can also be a read-only mount, such as a Kubernetes ConfigMap.
+# leapmux-start creates a missing root as the account.
+claim_new_root() {
+	if [ -d "$1" ] && [ -z "$(ls -A "$1")" ]; then
+		claim "$1"
+	fi
+}
+
+# claim_home gives the leapmux account each file and directory of the home
+# directory that another account owns, such as a file that a derived image
+# created as UID 1000. It never enters a mount, such as a host directory or a
+# volume inside the home directory, and it never enters a root of LeapMux's
+# files: LeapMux binds each data directory to the UID that created it, so a
+# change of owner cannot move data from one UID to another.
+claim_home() {
+	set -- "$home" "(" -path "$(find_pattern "$config_root")" -o -path "$(find_pattern "$data_root")"
+	while IFS= read -r mount; do
+		if [ -n "$mount" ]; then
+			set -- "$@" -o -path "$(find_pattern "$mount")"
+		fi
+	done <<MOUNTS
+$(mount_points_in "$home")
+MOUNTS
+	find "$@" ")" -prune -o "(" ! -user "$new_uid" -o ! -group "$new_gid" ")" -exec chown -h "$new_uid:$new_gid" {} +
+}
+
+# refuse_foreign_data_root stops the switch before it changes anything when the
+# data root holds the files of another UID. LeapMux binds its files to the UID
+# that created them, so the account could not use them, and a claim of the rest
+# of the home directory would take it from the UID that owns the data. The
+# switch states the cause itself, because only root can read the owner: a home
+# directory with mode 0750, as the Ubuntu variant has, refuses the new UID.
+# leapmux-start gives the same explanation to a container that does not switch.
+refuse_foreign_data_root() {
+	if [ ! -d "$data_root" ] || [ -z "$(ls -A "$data_root")" ]; then
+		return 0
+	fi
+	owner="$(stat -c %u "$data_root")"
+	if [ "$owner" = "$new_uid" ]; then
+		return 0
+	fi
+	if [ "$owner" = 0 ]; then
+		fail 'UID %s cannot write %s. UID 0 owns it, and LeapMux binds its files to the UID that created them. Start the container as root without LEAPMUX_UID and LEAPMUX_GID, or give UID %s a new volume.' "$new_uid" "$data_root" "$new_uid"
+	fi
+	fail 'UID %s cannot write %s. UID %s owns it, and LeapMux binds its files to the UID that created them. Start the container as root with LEAPMUX_UID=%s, or give UID %s a new volume.' "$new_uid" "$data_root" "$owner" "$owner" "$new_uid"
+}
+
+# account_has_ids succeeds when the leapmux account has the requested IDs.
+account_has_ids() {
+	[ "$(id -u "$account")" = "$new_uid" ] && [ "$(id -g "$account")" = "$new_gid" ]
+}
+
+# supplementary_groups lists the supplementary groups of the command, separated
+# by commas: the groups of the account, and each group that the container
+# added for its process, such as with `docker run --group-add` or the
+# supplementalGroups of Kubernetes. The groups of root's own account stay
+# behind.
+supplementary_groups() {
+	root_groups=" $(id -G root) "
+	list="$(id -G "$account" | tr ' ' ',')"
+	for group in $(id -G); do
+		case "$root_groups" in
+		*" $group "*) ;;
+		*)
+			case ",$list," in
+			*",$group,"*) ;;
+			*) list="$list,$group" ;;
+			esac
+			;;
+		esac
+	done
+	printf '%s\n' "$list"
+}
+
+# switch_account gives the leapmux account the requested IDs and its
+# directories, then runs the command as that account.
+switch_account() {
+	new_uid="${target_uid:-$(id -u "$account")}"
+	new_gid="${target_gid:-$(id -g "$account")}"
+	# LeapMux finds its account by UID, so the UID must identify one account.
+	# A GID may repeat, such as GID 20, which macOS hosts use for staff.
+	other="$(awk -F: -v uid="$new_uid" -v account="$account" '$3 == uid && $1 != account { print $1; exit }' /etc/passwd)"
+	[ -z "$other" ] || fail 'LEAPMUX_UID %s already belongs to the account %s in this image. Choose another UID.' "$new_uid" "$other"
+	# The ID change below keeps the home directory of the account.
+	home="$(awk -F: -v account="$account" '$1 == account { print $6; exit }' /etc/passwd)"
+	config_root="$(root_in "${XDG_CONFIG_HOME:-}" "$home/.config")"
+	data_root="$(root_in "${XDG_DATA_HOME:-}" "$home/.local/share")"
+	refuse_foreign_data_root
+	if ! account_has_ids; then
+		# sed -i writes a new file beside each account file. For root, test -w
+		# reports a read-only file system as writable in busybox, so the
+		# startup creates a file there instead.
+		if ! probe="$(mktemp /etc/.leapmux-switch.XXXXXX 2>/dev/null)"; then
+			fail 'LEAPMUX_UID and LEAPMUX_GID need a writable /etc, where the startup gives the %s account its IDs. Do not make the root file system read-only, or run the container with the IDs of the account instead.' "$account"
+		fi
+		rm -f "$probe"
+		sed -i "s/^$account:\([^:]*\):[0-9]*:[0-9]*:/$account:\1:$new_uid:$new_gid:/" /etc/passwd
+		sed -i "s/^$account:\([^:]*\):[0-9]*:/$account:\1:$new_gid:/" /etc/group
+		account_has_ids || fail 'could not give the %s account UID %s and GID %s' "$account" "$new_uid" "$new_gid"
+	fi
+	claim_home
+	claim_new_root "$config_root"
+	claim_new_root "$data_root"
+	groups="$(supplementary_groups)"
+	HOME="$home"
+	export HOME
+	exec /command/s6-applyuidgid -u "$new_uid" -g "$new_gid" -G "$groups" "$@"
+}
+
+uid="$(id -u)"
+gid="$(id -g)"
+if [ "$uid" = 0 ] && [ -n "$target_uid$target_gid" ]; then
+	switch_account "$@"
+fi
+if { [ -n "$target_uid" ] && [ "$target_uid" != "$uid" ]; } || { [ -n "$target_gid" ] && [ "$target_gid" != "$gid" ]; }; then
+	fail 'LEAPMUX_UID and LEAPMUX_GID can change the IDs only when the container starts as root. This container runs as UID %s and GID %s.' "$uid" "$gid"
+fi
+if entry="$(getent passwd "$uid")"; then
+	HOME="$(printf '%s\n' "$entry" | cut -d: -f6)"
+	export HOME
+fi
+exec "$@"

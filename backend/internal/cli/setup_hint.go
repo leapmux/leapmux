@@ -8,29 +8,29 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 )
 
 type localSetupKey struct{}
 
 // WithLocalSetupHost supplies the OS account and executable inventory for an
 // embedded CLI invocation. Child commands share its destination.
-func WithLocalSetupHost(ctx context.Context, h *developertools.Host) context.Context {
+func WithLocalSetupHost(ctx context.Context, h *devtools.Host) context.Context {
 	return context.WithValue(ctx, localSetupKey{}, h)
 }
 
 // LocalSetupHost uses this process as the completion generator. A private tab
 // CLI can disappear when its Worker stops, so it cannot supply installed links.
-func LocalSetupHost(ctx context.Context) *developertools.Host {
-	if h, ok := ctx.Value(localSetupKey{}).(*developertools.Host); ok {
+func LocalSetupHost(ctx context.Context) *devtools.Host {
+	if h, ok := ctx.Value(localSetupKey{}).(*devtools.Host); ok {
 		return h
 	}
 	executable, _ := os.Executable()
-	source := developertools.StableSetupCLI(executable)
+	source := devtools.StableSetupCLI(executable)
 	if tab := os.Getenv("LEAPMUX_CONTROL_CLI"); filepath.IsAbs(tab) && sameDirectoryPath(filepath.Dir(executable), filepath.Dir(tab)) {
 		source = ""
 	}
-	return developertools.New(developertools.Config{Generator: executable, CommandSource: source})
+	return devtools.New(devtools.Config{Generator: executable, CommandSource: source})
 }
 
 func sameDirectoryPath(a, b string) bool {

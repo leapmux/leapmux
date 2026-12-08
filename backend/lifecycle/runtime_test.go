@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -14,11 +13,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/util/useronly"
+	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 )
 
 func TestServiceRuntimeRequiresSavedSpecification(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	root := filepath.Join(t.TempDir(), "not-created")
 	runtime, err := StartRuntime(RuntimeConfig{Mode: RoleHub, DataDir: root, Execution: ExecutionService})
 	if runtime != nil {
@@ -31,7 +30,7 @@ func TestServiceRuntimeRequiresSavedSpecification(t *testing.T) {
 func TestRuntimeReadySignalsApplicationInitializationOnce(t *testing.T) {
 	for _, ready := range []string{ReadinessReady, ReadinessReadyForSetup} {
 		t.Run(ready, func(t *testing.T) {
-			runtimeEnv(t)
+			lifecycletest.IsolateRuntimeDir(t)
 			runtime := startTestRuntime(t, RoleHub, t.TempDir())
 			for _, initial := range []string{ReadinessStarting, ReadinessFailed} {
 				runtime.SetReadiness(initial)
@@ -53,7 +52,7 @@ func TestRuntimeReadySignalsApplicationInitializationOnce(t *testing.T) {
 }
 
 func TestRuntimeShutdownReleasesUntransferredLease(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	r := startTestRuntime(t, RoleWorker, t.TempDir())
 	lease := r.Lease()
 	t.Cleanup(func() { _ = lease.Close() })
@@ -65,7 +64,7 @@ func TestRuntimeShutdownReleasesUntransferredLease(t *testing.T) {
 }
 
 func TestRuntimeRejectsInvalidExecutionBeforePublication(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	for _, execution := range []ExecutionKind{"", "background"} {
 		t.Run(string(execution), func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "must-not-exist")
@@ -80,7 +79,7 @@ func TestRuntimeRejectsInvalidExecutionBeforePublication(t *testing.T) {
 }
 
 func TestRuntimeStatusDoesNotExposeMutableState(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	r := startTestRuntime(t, RoleWorker, t.TempDir())
 	workerID, hubURL, lastError, source := new("original worker"), new("original hub"), new("original error"), new("original source")
 	r.SetRegistration(RegistrationStatus{State: RegistrationRegistered, WorkerID: workerID, HubURL: hubURL})
@@ -103,7 +102,7 @@ func TestRuntimeStatusDoesNotExposeMutableState(t *testing.T) {
 }
 
 func TestRuntimeShutdownPersistsFailure(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	r := startTestRuntime(t, RoleWorker, t.TempDir())
 	lease := r.Lease()
 	t.Cleanup(func() { _ = lease.Close() })
@@ -122,22 +121,14 @@ func TestRuntimeShutdownPersistsFailure(t *testing.T) {
 	})
 }
 
-// runtimeEnv redirects the control sockets into one private, SHORT
-// directory for the test, so tests never collide on the account's real
-// one and macOS's sockaddr_un limit cannot bite a deep TMPDIR. The
-// literal path length is what bind sees, so the short spelling works
-// even though /tmp is a symlink on macOS.
-func runtimeEnv(t *testing.T) string {
-	t.Helper()
-	base := "/tmp"
-	if runtime.GOOS == "windows" {
-		base = t.TempDir()
-	}
-	dir, err := useronly.MkdirTemp(base, "lmrt-")
+// lifecycletest spells the variable of the runtime directory itself, because
+// it cannot import lifecycle. The runtime directory that lifecycle resolves is
+// the directory that the helper gives, so the two spellings agree.
+func TestIsolateRuntimeDirMovesTheRuntimeDirectory(t *testing.T) {
+	dir := lifecycletest.IsolateRuntimeDir(t)
+	resolved, err := runtimeDir()
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	t.Setenv("LEAPMUX_RUNTIME_DIR", dir)
-	return dir
+	assert.Equal(t, dir, resolved)
 }
 
 // startTestRuntime starts a foreground runtime for the mode and data
@@ -155,7 +146,7 @@ func startTestRuntime(t *testing.T, mode Role, dataDir string) *Runtime {
 // the directory-scoped data lock and the ownership record both refuse.
 // Both orders refuse, and the first instance's files survive.
 func TestDifferentModesCannotShareDirectory(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	for _, order := range [][2]Role{{RoleHub, RoleWorker}, {RoleWorker, RoleHub}, {RoleSolo, RoleHub}} {
 		t.Run(order[0].String()+" then "+order[1].String(), func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "shared")
@@ -187,7 +178,7 @@ func TestDifferentModesCannotShareDirectory(t *testing.T) {
 // or the containing-owner record (stopped), before any credential
 // write or registration.
 func TestEmbeddedAndStandaloneStorageCannotOverlap(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	t.Run("combined running, then direct", func(t *testing.T) {
 		root := filepath.Join(t.TempDir(), "solo-root")
 		combined := startTestRuntime(t, RoleSolo, root)
@@ -254,7 +245,7 @@ func TestEmbeddedAndStandaloneStorageCannotOverlap(t *testing.T) {
 // Two same-instance starts synchronized at the gate: exactly one owns
 // the runtime.
 func TestConcurrentRunsHaveOneOwner(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	root := filepath.Join(t.TempDir(), "instance")
 
 	start := make(chan struct{})
@@ -314,14 +305,14 @@ func TestHelperProcessLifecycle(t *testing.T) {
 // allow a later start, and the stale socket does not block the new
 // one's endpoint.
 func TestCrashLeavesRecoverableRuntimeFiles(t *testing.T) {
-	socketDir := runtimeEnv(t)
+	socketDir := lifecycletest.IsolateRuntimeDir(t)
 	root := filepath.Join(t.TempDir(), "crash")
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcessLifecycle$")
 	cmd.Env = append(os.Environ(),
 		"LEAPMUX_LIFECYCLE_HELPER=runtime-holder",
 		"LEAPMUX_LIFECYCLE_HELPER_DIR="+root,
-		"LEAPMUX_RUNTIME_DIR="+socketDir)
+		lifecycletest.RuntimeDirEnv+"="+socketDir)
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	cmd.Stderr = os.Stderr
@@ -355,7 +346,7 @@ func mustCanonical(t *testing.T, dir string) string {
 // the attempt ends, because nothing answers there any more. An empty URL
 // reports none.
 func TestRuntimeReportsTheAccessURLUntilTheAttemptEnds(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	r := startTestRuntime(t, RoleHub, t.TempDir())
 	assert.Nil(t, r.Status().URL, "no URL before the instance reports one")
 

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -198,7 +197,7 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 		if file, err := exec.LookPath(spelling); err == nil {
 			detail = file
 		}
-		addCheck(doctorCheck{Name: "developer_tools_" + spelling, Status: "info", Detail: detail})
+		addCheck(doctorCheck{Name: "devtools_" + spelling, Status: "info", Detail: detail})
 	}
 
 	// 1. Start OpenSSH detection concurrently so it overlaps local daemon
@@ -756,54 +755,46 @@ func checkDoctorSshHosts(ctx context.Context, c control.Peer, workersRes doctorW
 	}, reports
 }
 
+// checkLocalDaemons reports the local daemons that run in the data directory
+// of their mode, as `leapmux daemon <mode> status` selects it without flags.
 func checkLocalDaemons(ctx context.Context) doctorCheck {
-	var parent string
-	if strings.TrimSpace(os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR")) != "" {
-		if cfgDir, err := control.ConfigDir(); err == nil {
-			parent = filepath.Dir(cfgDir)
-		}
-	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
-		parent = filepath.Join(home, ".config", "leapmux")
-	} else if cfgDir, err := control.ConfigDir(); err == nil {
-		parent = filepath.Dir(cfgDir)
-	}
-	if parent == "" {
-		return doctorCheck{Name: "local-daemons", Status: "info", Detail: "config directory unavailable"}
+	instances, err := control.LocalInstances(control.ModeSolo, control.ModeHub, control.ModeWorker, control.ModeDev)
+	if err != nil {
+		return doctorCheck{Name: "local-daemons", Status: "info", Detail: "no local instance to probe: " + err.Error()}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	modes := []string{"solo", "hub", "worker", "dev"}
-	up := make([]bool, len(modes))
+	up := make([]bool, len(instances))
 	var wg sync.WaitGroup
-	wg.Add(len(modes))
-	for i, mode := range modes {
-		go func(idx int, m string) {
-			defer wg.Done()
-			st, err := lifecycle.Observe(probeCtx, filepath.Join(parent, m))
-			if err == nil && st.Process.State == lifecycle.ProcessRunning {
-				up[idx] = true
-			}
-		}(i, mode)
+	for i, instance := range instances {
+		if instance.Err != nil {
+			continue
+		}
+		wg.Go(func() {
+			st, err := lifecycle.Observe(probeCtx, instance.DataDir)
+			up[i] = err == nil && st.Process.State == lifecycle.ProcessRunning
+		})
 	}
 	wg.Wait()
-	var running []string
-	for i, mode := range modes {
-		if up[i] {
-			running = append(running, mode)
+	var running, unselected []string
+	for i, instance := range instances {
+		switch {
+		case instance.Err != nil:
+			unselected = append(unselected, instance.Mode+" ("+instance.Err.Error()+")")
+		case up[i]:
+			running = append(running, instance.Mode)
 		}
 	}
-	if len(running) == 0 {
-		return doctorCheck{
-			Name:   "local-daemons",
-			Status: "info",
-			Detail: "no local daemon running in default directories",
-		}
+	check := doctorCheck{Name: "local-daemons", Status: "info", Detail: "no local daemon running"}
+	if len(running) > 0 {
+		check.Status = "ok"
+		check.Detail = "running: " + strings.Join(running, ", ")
 	}
-	return doctorCheck{
-		Name:   "local-daemons",
-		Status: "ok",
-		Detail: "running: " + strings.Join(running, ", "),
+	if len(unselected) > 0 {
+		check.Status = "warn"
+		check.Detail += ". Cannot select the data directory of " + strings.Join(unselected, ", ")
 	}
+	return check
 }
 
 func probeDoctorWorkers(ctx context.Context, c control.Peer, workers []*leapmuxv1.Worker) ([]doctorWorkerCheck, []*leapmuxv1.SshHost, int) {

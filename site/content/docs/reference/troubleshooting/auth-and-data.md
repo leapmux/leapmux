@@ -161,8 +161,8 @@ Workspaces, accounts, agents, or terminals reset after restarting a container or
 The Hub stores its database (`hub.db`) and key file (`encryption.key`) in its data directory, and Workers store `state.json` and `worker.db` in theirs. Running without persistent storage starts fresh on every restart.
 
 **Fix**
-- **Docker:** mount a persistent volume at `/data` (`-v leapmux-data:/data`).
-- **CLI:** use a stable `--data-dir` (or the defaults under `~/.config/leapmux/<mode>/`).
+- **Docker:** mount persistent volumes at `/home/leapmux/.config/leapmux` and `/home/leapmux/.local/share/leapmux`.
+- **CLI:** use a stable `--data-dir` (or the defaults under `~/.local/share/leapmux/<mode>/`).
 - **Upgrades:** keep the same data directory or volume; migrations run automatically at startup.
 
 ### Hub fails to start or decrypt after restore

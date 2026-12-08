@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -23,7 +24,9 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // startTestServer spins up a per-agent IPC server on a local-IPC
@@ -547,8 +550,11 @@ func TestSocketURL_DefaultMacOSLayoutFitsTheLimit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows uses named pipes")
 	}
-	dir := "/Users/" + strings.Repeat("u", 32) + "/.config/leapmux/solo/worker/run/control"
-	url := controlipc.SocketURL(dir, strings.Repeat("w", 48), controlipc.SocketKindAgent, strings.Repeat("a", 48))
+	// The default data directory of the Solo Worker of a macOS account with a
+	// long name. The test derives it from the defaults, so that a move of the
+	// default data root also moves what this test measures.
+	dataDir := filepath.Join(accountpaths.DataRootIn(func(string) string { return "" }, "/Users/"+strings.Repeat("u", 32)), "solo", string(lifecycle.RoleWorker))
+	url := controlipc.SocketURL(controlipc.SocketDir(dataDir), strings.Repeat("w", 48), controlipc.SocketKindAgent, strings.Repeat("a", 48))
 	assert.LessOrEqual(t, len(strings.TrimPrefix(url, "unix:")), 103)
 }
 

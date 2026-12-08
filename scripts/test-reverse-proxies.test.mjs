@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import process from 'node:process'
 import { describe, expect, it } from 'bun:test'
-import { EXAMPLES_DIR, PROXIES, ROOT } from './reverse-proxy-examples.mjs'
+import { EXAMPLES_DIR, PROXIES, PUBLIC_HOST, ROOT } from './reverse-proxy-examples.mjs'
 import { DockerSession } from './reverse-proxy-runtime.mjs'
 import { parseArguments, ProxyEnvironment } from './test-reverse-proxies.mjs'
 
@@ -42,10 +42,11 @@ function forwardedHeaderFixture({ values, address, secure = true, sessionPresent
   environment.signIn = async () => {
     calls.push('login')
     logins++
+    // The Hub issues `<session id>_<secret>` and lists the session by its ID alone.
     return {
       cookie: logins === 1
-        ? 'leapmux-session=first'
-        : `${secure ? '__Host-' : ''}leapmux-session=current`,
+        ? 'leapmux-session=first_firstsecret'
+        : `${secure ? '__Host-' : ''}leapmux-session=current_currentsecret`,
       userId: 'admin',
     }
   }
@@ -134,7 +135,7 @@ describe('ProxyEnvironment checkForwardedHeaders', () => {
   it('checks the effective setting and performs one fresh login', async () => {
     const { environment, calls } = forwardedHeaderFixture()
     const session = await environment.checkForwardedHeaders()
-    expect(session.cookie).toBe('__Host-leapmux-session=current')
+    expect(session.cookie).toBe('__Host-leapmux-session=current_currentsecret')
     expectOneFreshLogin(calls)
   })
 
@@ -208,4 +209,100 @@ describe('ProxyEnvironment signIn', () => {
       await expect(environment.signIn()).rejects.toThrow('user identity for the proxy check')
     })
   }
+})
+
+describe('ProxyEnvironment authorizeCli', () => {
+  it('saves the token through auth login --with-token on standard input', async () => {
+    const environment = headerEnvironment()
+    environment.rpc = async (method, body) => {
+      expect(method).toBe('AdminUserService/IssueAPIToken')
+      expect(body.scopes).toEqual(['worker:read', 'file:read'])
+      return {
+        body: { accessToken: 'api-token' },
+      }
+    }
+    const runs = []
+    environment.leapmux = async (args, options) => {
+      runs.push({ args, options })
+      return { status: 0, stdout: '{"data":{}}', stderr: '' }
+    }
+    await environment.authorizeCli('leapmux-session=s_secret', 'admin')
+    expect(runs).toEqual([
+      {
+        args: [
+          'auth',
+          'login',
+          '--hub',
+          `https://${PUBLIC_HOST}`,
+          '--with-token',
+          '--json',
+        ],
+        options: { input: 'api-token\n' },
+      },
+    ])
+  })
+
+  it('fails when the CLI refuses the token', async () => {
+    const environment = headerEnvironment()
+    environment.rpc = async () => ({
+      body: { accessToken: 'api-token' },
+    })
+    environment.leapmux = async () => ({ status: 3, stdout: '', stderr: 'error: not_logged_in: the hub refused this token' })
+    await expect(environment.authorizeCli('leapmux-session=s_secret', 'admin'))
+      .rejects
+      .toThrow('auth login --with-token failed:\nerror: not_logged_in: the hub refused this token')
+  })
+})
+
+describe('ProxyEnvironment leapmux', () => {
+  function cliEnvironment() {
+    const environment = headerEnvironment()
+    const runs = []
+    environment.network = 'test-network'
+    environment.trustDirectory = '/host/trust'
+    environment.cliDirectory = '/host/cli'
+    environment.commands = {
+      runContainer: async (args) => {
+        runs.push(args)
+        return { status: 0, stdout: '', stderr: '' }
+      },
+    }
+    return { environment, runs }
+  }
+
+  it.skipIf(process.platform === 'win32')('runs a CLI command as the account that owns the CLI directory', async () => {
+    const { environment, runs } = cliEnvironment()
+    await environment.leapmux(['file', 'read', '/tmp/x'])
+    expect(runs).toHaveLength(1)
+    const args = runs[0]
+    expect(args.slice(args.indexOf('--user'), args.indexOf('--user') + 2)).toEqual(['--user', `${process.getuid()}:${process.getgid()}`])
+    expect(args).toContain('/host/cli:/cli')
+  })
+
+  it('passes input to the command through --interactive', async () => {
+    const { environment, runs } = cliEnvironment()
+    let options
+    environment.commands.runContainer = async (args, runOptions) => {
+      runs.push(args)
+      options = runOptions
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    await environment.leapmux(['auth', 'login', '--with-token'], { input: 'api-token\n' })
+    expect(runs[0]).toContain('--interactive')
+    expect(options).toMatchObject({ input: 'api-token\n' })
+  })
+
+  it('runs a command without input without --interactive', async () => {
+    const { environment, runs } = cliEnvironment()
+    await environment.leapmux(['file', 'read', '/tmp/x'])
+    expect(runs[0]).not.toContain('--interactive')
+  })
+
+  it('runs a command that writes a Worker volume as the image\'s account', async () => {
+    const { environment, runs } = cliEnvironment()
+    await environment.leapmux(['daemon', 'worker', 'register'], { volume: 'worker-volume' })
+    expect(runs).toHaveLength(1)
+    expect(runs[0]).not.toContain('--user')
+    expect(runs[0]).toContain('worker-volume:/home/leapmux/.local/share/leapmux')
+  })
 })

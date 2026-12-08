@@ -53,10 +53,10 @@ describe('the section the dialog opens on (DEFAULT_NAV_GROUP_ID)', () => {
 
 describe('Developer tools navigation', () => {
   it('keeps setup in a user category shared by browser and Desktop', () => {
-    expect(NAV_GROUPS.filter(group => group.id === 'developer-tools')).toEqual([
+    expect(NAV_GROUPS.filter(group => group.id === 'devtools')).toEqual([
       {
-        category: 'developer-tools',
-        id: 'developer-tools',
+        category: 'devtools',
+        id: 'devtools',
         title: 'Developer tools',
         admin: false,
       },

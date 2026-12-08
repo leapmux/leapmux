@@ -40,8 +40,8 @@ describe('CLI E2E command coverage', () => {
     const commands = new Set(['setup status', 'setup result', 'setup retire'])
     const source = `
       const resultArgs = ['setup', 'result', operation]
-      await runDeveloperToolsCLI(home, resultArgs)
-      await runDeveloperToolsCLI(home, ['setup', 'status', '--json'], env)
+      await runDevtoolsCLI(home, resultArgs)
+      await runDevtoolsCLI(home, ['setup', 'status', '--json'], env)
       await unrelatedHelper(home, ['setup', 'retire', operation])
     `
     expect([

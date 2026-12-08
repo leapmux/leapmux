@@ -37,7 +37,7 @@ An observing Hub cannot read agent transcripts, tool calls, terminal output, or 
 
 ## The encryption key file (`encryption.key`)
 
-The Hub keystore is a plain-text file (mode `0600`, parent directory `0750`) holding a **versioned `XChaCha20-Poly1305` key ring** plus a separate **token pepper**:
+The Hub keystore is a plain-text file (mode `0600`, parent directory `0700`) holding a **versioned `XChaCha20-Poly1305` key ring** plus a separate **token pepper**:
 
 - **Default path:** `{data_dir}/encryption.key` (`{data_dir}/hub/encryption.key` in `solo` and `dev` modes). Override with `encryption_key_path` in YAML or `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` (no CLI flag).
 - **Auto-generated:** created automatically on first Hub start with key version `1` and a random token pepper.

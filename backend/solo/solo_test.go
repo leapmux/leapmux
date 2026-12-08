@@ -25,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/hub"
 	"github.com/leapmux/leapmux/internal/cli"
+	internalconfig "github.com/leapmux/leapmux/internal/config"
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/keystore"
 	"github.com/leapmux/leapmux/internal/hub/store"
@@ -53,17 +54,21 @@ import (
 func TestSoloLoadOptionsDerivesEachModesDefaults(t *testing.T) {
 	t.Parallel()
 
-	solo, soloMode := soloLoadOptions(Config{})
+	// An empty environment, so that the defaults do not follow the XDG base
+	// directories of the machine.
+	noEnvironment := internalconfig.EnvironmentLayers{}
+	solo, soloMode := soloLoadOptions(Config{Environment: noEnvironment})
 	assert.Equal(t, "solo", soloMode)
 	assert.Equal(t, "127.0.0.1:4327", solo.DefaultListen, "solo binds loopback only")
-	assert.Equal(t, "~/.config/leapmux/solo", solo.DefaultConfigDir)
 	assert.Equal(t, "~/.config/leapmux/solo/solo.yaml", solo.DefaultConfigFile)
+	assert.Equal(t, "~/.local/share/leapmux/solo", solo.DefaultDataDir, "data lives apart from configuration")
 	assert.True(t, solo.SoloMode, "solo mode injects the soloUser; dev does not")
 
-	dev, devMode := soloLoadOptions(Config{DevMode: true})
+	dev, devMode := soloLoadOptions(Config{DevMode: true, Environment: noEnvironment})
 	assert.Equal(t, "dev", devMode)
 	assert.Equal(t, ":4327", dev.DefaultListen, "dev serves a frontend from another origin")
 	assert.Equal(t, "~/.config/leapmux/dev/dev.yaml", dev.DefaultConfigFile)
+	assert.Equal(t, "~/.local/share/leapmux/dev", dev.DefaultDataDir)
 	assert.False(t, dev.SoloMode)
 
 	// The lists the CLI used to duplicate. Asserting them HERE is what makes the
@@ -75,16 +80,24 @@ func TestSoloLoadOptionsDerivesEachModesDefaults(t *testing.T) {
 	// An explicit Config still wins over every derived default.
 	custom, _ := soloLoadOptions(Config{
 		Listen:     "0.0.0.0:9999",
-		ConfigDir:  "/tmp/cd",
 		ConfigFile: "/tmp/cf.yaml",
 		CLIFlags:   []string{"listen"},
 		ExtraFlags: []hubconfig.ExtraFlagDef{},
 	})
 	assert.Equal(t, "0.0.0.0:9999", custom.DefaultListen)
-	assert.Equal(t, "/tmp/cd", custom.DefaultConfigDir)
 	assert.Equal(t, "/tmp/cf.yaml", custom.DefaultConfigFile)
 	assert.Equal(t, []string{"listen"}, custom.CLIFlags)
 	assert.Empty(t, custom.ExtraFlags, "an explicit empty list is not 'unset'")
+
+	// The defaults follow the XDG base directories when they hold an absolute
+	// path.
+	xdg := t.TempDir()
+	moved, _ := soloLoadOptions(Config{Environment: internalconfig.EnvironmentLayers{{
+		"XDG_CONFIG_HOME=" + filepath.Join(xdg, "config"),
+		"XDG_DATA_HOME=" + filepath.Join(xdg, "data"),
+	}}})
+	assert.Equal(t, filepath.Join(xdg, "config", "leapmux", "solo", "solo.yaml"), moved.DefaultConfigFile)
+	assert.Equal(t, filepath.Join(xdg, "data", "leapmux", "solo"), moved.DefaultDataDir)
 }
 
 // The warning asks the HUB whether it is exposed, so it covers every address

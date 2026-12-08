@@ -30,6 +30,7 @@ import (
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	workerhub "github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker/mux"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -107,7 +108,7 @@ func helperWorkerCommand(t *testing.T, extraEnv ...string) func(dataDir, workerN
 }
 
 func TestDetachedWorkerGetsItsOwnRegistrationLifetime(t *testing.T) {
-	isolatedRuntimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	for _, tc := range []struct {
 		name            string
 		ephemeral       bool
@@ -137,18 +138,6 @@ func TestDetachedWorkerGetsItsOwnRegistrationLifetime(t *testing.T) {
 	}
 }
 
-func isolatedRuntimeEnv(t *testing.T) {
-	t.Helper()
-	// The remote bridge uses Unix sockets on Linux and macOS. Keep
-	// LEAPMUX_RUNTIME_DIR short so long t.TempDir paths do not exceed the
-	// macOS sun_path limit of 103 bytes.
-	rtDir, err := os.MkdirTemp("/tmp", "lmx-rt-")
-	require.NoError(t, err)
-	require.NoError(t, os.Chmod(rtDir, 0o700))
-	t.Cleanup(func() { _ = os.RemoveAll(rtDir) })
-	t.Setenv("LEAPMUX_RUNTIME_DIR", rtDir)
-}
-
 func TestRemoteBridgeLifecycle(t *testing.T) {
 	t.Run("BridgeSocketPath reserves +9-byte suffix inside (Max-9, Max] and falls back to /tmp", func(t *testing.T) {
 		hubKey := "0123456789abcdef"
@@ -159,9 +148,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		// Build an XDG_RUNTIME_DIR whose finalSocketPath falls strictly inside
 		// (maxLen-9, maxLen] so finalSocketPath itself fits sun_path but
 		// finalSocketPath + ".<8hex>" exceeds maxLen.
-		baseDir, err := os.MkdirTemp("/tmp", "lmx-xdg-")
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = os.RemoveAll(baseDir) })
+		baseDir := testutil.ShortTempDir(t, "lmx-xdg-")
 
 		targetPathLen := maxLen - 2 // strictly in (maxLen-9, maxLen]
 		neededXdgLen := targetPathLen - 1 - len(tail)
@@ -185,15 +172,12 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 	})
 
 	t.Run("long 150-char HOME works; non-blocking overlapping bridge replacement preserves newer socket via os.SameFile", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		longHome := filepath.Join(t.TempDir(), strings.Repeat("h", 60), strings.Repeat("m", 60))
 		require.NoError(t, os.MkdirAll(longHome, 0o700))
 		t.Setenv("HOME", longHome)
 
-		shortXDG, err := os.MkdirTemp("/tmp", "lmx-s-")
-		require.NoError(t, err)
-		require.NoError(t, os.Chmod(shortXDG, 0o700))
-		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		shortXDG := testutil.ShortTempDir(t, "lmx-s-")
 		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
 
 		hubKey := "aabbccddeeff0011"
@@ -233,13 +217,10 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 	})
 
 	t.Run("bridge mode handshake, pending-registration K1 recovery + deleted-worker CodeFailedPrecondition replacement, detached Observe wait on stdin EOF, stop_worker, HubURL change, and ephemeral cleanup preserving hubs/", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		shortXDG, err := os.MkdirTemp("/tmp", "lmx-b-")
-		require.NoError(t, err)
-		require.NoError(t, os.Chmod(shortXDG, 0o700))
-		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		shortXDG := testutil.ShortTempDir(t, "lmx-b-")
 		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
 
 		hubKey := "1122334455667788"
@@ -473,13 +454,10 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 	})
 
 	t.Run("handles detached startup wait, registration cancel, draining lock, and concurrent bridges", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		shortXDG, err := os.MkdirTemp("/tmp", "lmx-e-")
-		require.NoError(t, err)
-		require.NoError(t, os.Chmod(shortXDG, 0o700))
-		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		shortXDG := testutil.ShortTempDir(t, "lmx-e-")
 		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
 
 		// A. Stdin EOF immediately after spawn: bridge waits under detached
@@ -745,7 +723,7 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 	})
 
 	t.Run("ensureRemoteRegistration rejects ResetStaleRegistration with empty RegistrationKey without stopping Worker or clearing state.json", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 
@@ -797,13 +775,10 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 	})
 
 	t.Run("bridge and direct modes emit registration_required when state.json and RegistrationKey are absent", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		shortXDG, err := os.MkdirTemp("/tmp", "lmx-rr-")
-		require.NoError(t, err)
-		require.NoError(t, os.Chmod(shortXDG, 0o700))
-		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		shortXDG := testutil.ShortTempDir(t, "lmx-rr-")
 		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
 
 		// Direct mode: single-shot JSON carries error_code="registration_required".
@@ -871,13 +846,10 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 
 func TestRemoteBridgeTeardownClosesStalledLocalUnixPeers(t *testing.T) {
 	t.Run("normal teardown closes stalled local Unix peer and completes ephemeral cleanup", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		shortXDG, err := os.MkdirTemp("/tmp", "lmx-s2a-")
-		require.NoError(t, err)
-		require.NoError(t, os.Chmod(shortXDG, 0o700))
-		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		shortXDG := testutil.ShortTempDir(t, "lmx-s2a-")
 		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
 
 		env := BootstrapEnvelope{
@@ -967,13 +939,10 @@ func TestRemoteBridgeTeardownClosesStalledLocalUnixPeers(t *testing.T) {
 	})
 
 	t.Run("setup error cancels muxCtx and closes active Unix peers before acceptWG.Wait", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		shortXDG, err := os.MkdirTemp("/tmp", "lmx-s2b-")
-		require.NoError(t, err)
-		require.NoError(t, os.Chmod(shortXDG, 0o700))
-		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		shortXDG := testutil.ShortTempDir(t, "lmx-s2b-")
 		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
 
 		regEntered := make(chan struct{})
@@ -1050,13 +1019,10 @@ func TestRemoteBridgeTeardownClosesStalledLocalUnixPeers(t *testing.T) {
 
 func TestRemoteBridgeEphemeralCleansUpOnEarlySetupErrors(t *testing.T) {
 	t.Run("removes ephemeral dir when registration fails", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		shortXDG, err := os.MkdirTemp("/tmp", "lmx-s3a-")
-		require.NoError(t, err)
-		require.NoError(t, os.Chmod(shortXDG, 0o700))
-		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		shortXDG := testutil.ShortTempDir(t, "lmx-s3a-")
 		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
 
 		env := BootstrapEnvelope{
@@ -1100,13 +1066,10 @@ func TestRemoteBridgeEphemeralCleansUpOnEarlySetupErrors(t *testing.T) {
 	})
 
 	t.Run("stops timed-out detached worker and removes ephemeral dir when startup observe times out", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		shortXDG, err := os.MkdirTemp("/tmp", "lmx-s3b-")
-		require.NoError(t, err)
-		require.NoError(t, os.Chmod(shortXDG, 0o700))
-		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		shortXDG := testutil.ShortTempDir(t, "lmx-s3b-")
 		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
 
 		neverGate := filepath.Join(home, "never_release_gate")
@@ -1155,7 +1118,7 @@ func TestRemoteBridgeEphemeralCleansUpOnEarlySetupErrors(t *testing.T) {
 
 func TestRemoteBridgeDirectModeDeadlineExceededMapsToTimeout(t *testing.T) {
 	t.Run("registration DeadlineExceeded emits timeout error_code", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 
@@ -1185,7 +1148,7 @@ func TestRemoteBridgeDirectModeDeadlineExceededMapsToTimeout(t *testing.T) {
 	})
 
 	t.Run("worker startup observe timeout emits timeout error_code", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		gateDir := t.TempDir()
 		home := t.TempDir()
 		t.Setenv("HOME", home)
@@ -1240,7 +1203,7 @@ func TestRemoteBridgeDirectModeDeadlineExceededMapsToTimeout(t *testing.T) {
 
 func TestRemoteBridgePendingRefusalRetentionAndCanonicalHubURL(t *testing.T) {
 	t.Run("non-replaceable refusal retains pending-registration.json without calling fresh registration", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 
@@ -1291,7 +1254,7 @@ func TestRemoteBridgePendingRefusalRetentionAndCanonicalHubURL(t *testing.T) {
 	})
 
 	t.Run("canonically equivalent direct Hub URL reuses saved state without restarting running worker", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 
@@ -1347,7 +1310,7 @@ func TestRemoteBridgePendingRefusalRetentionAndCanonicalHubURL(t *testing.T) {
 }
 
 func TestRunRemoteBridgeRejectsUnsupportedEncryptionModeBeforeReset(t *testing.T) {
-	isolatedRuntimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	dir := filepath.Join(t.TempDir(), "not-created")
 	env := BootstrapEnvelope{
 		HubKey: "1122334455667788", WorkerName: "worker", RegistrationKey: "reg-1",
@@ -1370,7 +1333,7 @@ func TestRunRemoteBridgeRejectsUnsupportedEncryptionModeBeforeReset(t *testing.T
 }
 
 func TestRunRemoteBridgeRejectsEphemeralDirect(t *testing.T) {
-	isolatedRuntimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
@@ -1409,13 +1372,10 @@ func TestRunRemoteBridgeRejectsEphemeralDirect(t *testing.T) {
 
 func TestRunRemoteBridgeInBandRetryRegisterBridgeAndDirect(t *testing.T) {
 	t.Run("bridge mode handles ErrRegistrationRequired retry_register and post-start stale reset retry_register with Seq echo on one process", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		shortXDG, err := os.MkdirTemp("/tmp", "lmx-ibr-")
-		require.NoError(t, err)
-		require.NoError(t, os.Chmod(shortXDG, 0o700))
-		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		shortXDG := testutil.ShortTempDir(t, "lmx-ibr-")
 		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
 
 		hubKey := "abcdef0123456789"
@@ -1535,7 +1495,7 @@ func TestRunRemoteBridgeInBandRetryRegisterBridgeAndDirect(t *testing.T) {
 	})
 
 	t.Run("direct mode handles AwaitingRetry and AwaitingAck proceed/retry_register in-band on one process", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 
@@ -1616,7 +1576,7 @@ func TestRunRemoteBridgeInBandRetryRegisterBridgeAndDirect(t *testing.T) {
 	})
 
 	t.Run("direct mode handles AwaitingAck retry_register stale reset in-band on one process", func(t *testing.T) {
-		isolatedRuntimeEnv(t)
+		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 

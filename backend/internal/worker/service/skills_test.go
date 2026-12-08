@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -28,8 +29,8 @@ func configureSkillFixture(t *testing.T, svc *Service) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	svc.HomeDir, svc.DataDir = home, dir
 	svc.WorkerID = "fixture-worker"
-	svc.SetupAccount = func(context.Context) (developertools.Account, error) {
-		return developertools.Account{
+	svc.SetupAccount = func(context.Context) (devtools.Account, error) {
+		return devtoolstest.WithDefaultDataRoot(devtools.Account{
 			ID:             "test",
 			Name:           "test",
 			Home:           home,
@@ -37,7 +38,7 @@ func configureSkillFixture(t *testing.T, svc *Service) {
 			LocalData:      home,
 			RoamingData:    home,
 			Documents:      home,
-		}, nil
+		}), nil
 	}
 }
 
@@ -412,7 +413,7 @@ func TestWorkerSkillsKeepsAnEmptySelectionAfterRestart(t *testing.T) {
 	assert.Empty(t, reloaded.GetConfiguredTargets())
 }
 
-func TestWorkerSkillsAndDeveloperToolsShareStateJSON(t *testing.T) {
+func TestWorkerSkillsAndDevtoolsShareStateJSON(t *testing.T) {
 	svc, d, _ := setupTestService(t)
 	configureSkillFixture(t, svc)
 	setupGrant := authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_SETUP).Close()
@@ -433,11 +434,11 @@ func TestWorkerSkillsAndDeveloperToolsShareStateJSON(t *testing.T) {
 	})
 	require.Empty(t, updated.GetFailure())
 
-	// GetDeveloperTools reads the same state.json and reports Agents ON with 2 installed skills.
-	getW := dispatchSetup(leapmuxv1connect.WorkerSystemServiceGetDeveloperToolsProcedure, &leapmuxv1.GetDeveloperToolsRequest{})
+	// GetDevtools reads the same state.json and reports Agents ON with 2 installed skills.
+	getW := dispatchSetup(leapmuxv1connect.WorkerSystemServiceGetDevtoolsProcedure, &leapmuxv1.GetDevtoolsRequest{})
 	require.Empty(t, getW.errors)
 	require.Len(t, getW.responses, 1)
-	var devToolsResp leapmuxv1.GetDeveloperToolsResponse
+	var devToolsResp leapmuxv1.GetDevtoolsResponse
 	require.NoError(t, proto.Unmarshal(getW.responses[0].GetPayload(), &devToolsResp))
 	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, devToolsResp.GetStatus().GetAgents().GetState())
 	assert.Equal(t, int32(2), devToolsResp.GetStatus().GetAgents().GetInstalledSkills())
@@ -453,34 +454,34 @@ func TestWorkerSkillsAndDeveloperToolsShareStateJSON(t *testing.T) {
 	}, failW)
 	require.NotEmpty(t, failW.errors)
 	assert.Equal(t, []string{"agents"}, getWorkerSkills(t, d).GetConfiguredTargets())
-	getAfterFail := dispatchSetup(leapmuxv1connect.WorkerSystemServiceGetDeveloperToolsProcedure, &leapmuxv1.GetDeveloperToolsRequest{})
+	getAfterFail := dispatchSetup(leapmuxv1connect.WorkerSystemServiceGetDevtoolsProcedure, &leapmuxv1.GetDevtoolsRequest{})
 	require.Empty(t, getAfterFail.errors)
-	var afterFailResp leapmuxv1.GetDeveloperToolsResponse
+	var afterFailResp leapmuxv1.GetDevtoolsResponse
 	require.NoError(t, proto.Unmarshal(getAfterFail.responses[0].GetPayload(), &afterFailResp))
 	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, afterFailResp.GetStatus().GetAgents().GetState())
 	require.NoError(t, os.Remove(blocker))
 
-	// 3. SetDeveloperTools (SCOPE_WORKER_SETUP) turning Agents off updates state.json for both RPCs.
+	// 3. SetDevtools (SCOPE_WORKER_SETUP) turning Agents off updates state.json for both RPCs.
 	off := false
-	setOffW := dispatchSetup(leapmuxv1connect.WorkerSystemServiceSetDeveloperToolsProcedure, &leapmuxv1.SetDeveloperToolsRequest{Agents: &off})
+	setOffW := dispatchSetup(leapmuxv1connect.WorkerSystemServiceSetDevtoolsProcedure, &leapmuxv1.SetDevtoolsRequest{Agents: &off})
 	require.Empty(t, setOffW.errors)
 	require.Len(t, setOffW.responses, 1)
-	var setOffResp leapmuxv1.SetDeveloperToolsResponse
+	var setOffResp leapmuxv1.SetDevtoolsResponse
 	require.NoError(t, proto.Unmarshal(setOffW.responses[0].GetPayload(), &setOffResp))
 	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF, setOffResp.GetStatus().GetAgents().GetState())
 
 	wsAfterOff := getWorkerSkills(t, d)
 	assert.False(t, wsAfterOff.GetAutoSync())
 	for _, s := range wsAfterOff.GetSkills() {
-		assert.False(t, s.GetEnabled(), "skill %s should be disabled after SetDeveloperTools(Agents=false)", s.GetName())
+		assert.False(t, s.GetEnabled(), "skill %s should be disabled after SetDevtools(Agents=false)", s.GetName())
 	}
 
-	// 4. SetDeveloperTools turning Agents back on enables all bundled skills in both views.
+	// 4. SetDevtools turning Agents back on enables all bundled skills in both views.
 	on := true
-	setOnW := dispatchSetup(leapmuxv1connect.WorkerSystemServiceSetDeveloperToolsProcedure, &leapmuxv1.SetDeveloperToolsRequest{Agents: &on})
+	setOnW := dispatchSetup(leapmuxv1connect.WorkerSystemServiceSetDevtoolsProcedure, &leapmuxv1.SetDevtoolsRequest{Agents: &on})
 	require.Empty(t, setOnW.errors)
 	require.Len(t, setOnW.responses, 1)
-	var setOnResp leapmuxv1.SetDeveloperToolsResponse
+	var setOnResp leapmuxv1.SetDevtoolsResponse
 	require.NoError(t, proto.Unmarshal(setOnW.responses[0].GetPayload(), &setOnResp))
 	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, setOnResp.GetStatus().GetAgents().GetState())
 	assert.Equal(t, int32(len(skills.Catalog())), setOnResp.GetStatus().GetAgents().GetInstalledSkills())
@@ -488,6 +489,6 @@ func TestWorkerSkillsAndDeveloperToolsShareStateJSON(t *testing.T) {
 	wsAfterOn := getWorkerSkills(t, d)
 	assert.True(t, wsAfterOn.GetAutoSync())
 	for _, s := range wsAfterOn.GetSkills() {
-		assert.True(t, s.GetEnabled(), "skill %s should be enabled after SetDeveloperTools(Agents=true)", s.GetName())
+		assert.True(t, s.GetEnabled(), "skill %s should be enabled after SetDevtools(Agents=true)", s.GetName())
 	}
 }

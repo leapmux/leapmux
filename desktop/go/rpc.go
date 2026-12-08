@@ -438,7 +438,7 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 	id := req.Id
 
 	switch req.Method.(type) {
-	case *desktoppb.Request_ProxyHttp, *desktoppb.Request_GetDeveloperTools, *desktoppb.Request_DiffDeveloperSkills:
+	case *desktoppb.Request_ProxyHttp, *desktoppb.Request_GetDevtools, *desktoppb.Request_DiffDeveloperSkills:
 		readCtx, finish, err := s.cancellableRequests.begin(ctx, req.RequestId)
 		if err != nil {
 			s.writeError(id, err)
@@ -691,21 +691,21 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			go s.onShutdown()
 		}
 
-	case *desktoppb.Request_GetDeveloperTools:
-		result, err := s.app.GetDeveloperTools(ctx, req.ExpectedSessionBinding, m.GetDeveloperTools)
+	case *desktoppb.Request_GetDevtools:
+		result, err := s.app.GetDevtools(ctx, req.ExpectedSessionBinding, m.GetDevtools)
 		if err != nil {
 			s.writeError(id, err)
 			return
 		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_GetDeveloperTools{GetDeveloperTools: result}})
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_GetDevtools{GetDevtools: result}})
 
-	case *desktoppb.Request_SetDeveloperTools:
-		result, err := s.app.SetDeveloperTools(ctx, req.ExpectedSessionBinding, m.SetDeveloperTools)
+	case *desktoppb.Request_SetDevtools:
+		result, err := s.app.SetDevtools(ctx, req.ExpectedSessionBinding, m.SetDevtools)
 		if err != nil {
 			s.writeError(id, err)
 			return
 		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_SetDeveloperTools{SetDeveloperTools: result}})
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_SetDevtools{SetDevtools: result}})
 
 	case *desktoppb.Request_DiffDeveloperSkills:
 		result, err := s.app.DiffDeveloperSkills(ctx, req.ExpectedSessionBinding, m.DiffDeveloperSkills)

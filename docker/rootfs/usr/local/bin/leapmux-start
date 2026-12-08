@@ -1,4 +1,9 @@
-#!/command/with-contenv sh
+#!/bin/sh
+# Prepares the data root of LeapMux and runs the daemon of LEAPMUX_MODE.
+# leapmux-switch runs this script as the account that the container uses, has
+# restored the container environment, and has set HOME to the home directory of
+# that account. A UID without an account keeps the HOME of the container:
+# Docker gives it /, and the operator can set another one.
 set -eu
 
 mode="${LEAPMUX_MODE:-}"
@@ -10,32 +15,54 @@ hub|worker|dev|solo) ;;
 	;;
 esac
 
-data_dir="${LEAPMUX_DATA_DIR:-/data}"
 bin="${LEAPMUX_BIN:-/usr/local/bin/leapmux}"
-config="${data_dir}/${mode}/${mode}.yaml"
-mkdir -p "$(dirname "$config")"
-# Setup identity belongs to the mounted installation, not to the image.
-installation_id="$data_dir/.setup-installation-id"
-if [ ! -f "$installation_id" ]; then
-	if ! (
-		umask 077
-		tmp="$(mktemp "$data_dir/.setup-installation-id.XXXXXX")" || exit 1
-		trap 'rm -f "$tmp"' EXIT
-		cat /proc/sys/kernel/random/uuid > "$tmp" || exit 1
-		sync -f "$tmp" || exit 1
-		# Link without replacing an ID from a concurrent startup.
-		ln -T "$tmp" "$installation_id" 2>/dev/null || [ -f "$installation_id" ] || exit 1
-		sync -f "$data_dir"
-	); then
-		echo "warning: developer tools setup could not provision the installation identity" >&2
+home="${HOME%/}"
+# The data root of LeapMux, as the daemon resolves it: leapmux in
+# XDG_DATA_HOME when that variable holds an absolute path, and in
+# ~/.local/share otherwise.
+case "${XDG_DATA_HOME:-}" in
+/*) data_root="${XDG_DATA_HOME%/}/leapmux" ;;
+*) data_root="$home/.local/share/leapmux" ;;
+esac
+
+uid="$(id -u)"
+case "$mode" in
+worker|dev|solo)
+	# A Worker gives its agents and terminals its own account, with the home
+	# directory and the login shell of that account.
+	if [ "$uid" = 0 ]; then
+		echo "warning: LeapMux runs as root, so its agents and terminals run as root too. Run the container as a non-root user, or set LEAPMUX_UID and LEAPMUX_GID to switch to the leapmux account." >&2
+	elif ! getent passwd "$uid" >/dev/null 2>&1; then
+		printf 'warning: UID %s has no account in this container, so agents and terminals get no home directory. Run the container as the leapmux account, or start it as root with LEAPMUX_UID and LEAPMUX_GID.\n' "$uid" >&2
 	fi
-fi
-if [ ! -e "$config" ]; then
-	# Exclusive creation prevents another startup from overwriting this file.
-	(umask 077; set -C; : > "$config")
-fi
-if [ ! -f "$config" ]; then
-	printf 'error: configuration path is not a regular file: %s\n' "$config" >&2
+	;;
+esac
+
+# cannot_write stops the startup when the account cannot write the data root,
+# and explains the cause. A command that failed to write it printed its own
+# error before.
+cannot_write() {
+	printf 'error: UID %s cannot write %s.' "$uid" "$data_root" >&2
+	# ls prints the numeric owner on every platform, unlike stat.
+	owner="$(ls -ldn "$data_root" 2>/dev/null | awk '{ print $3 }')" || owner=
+	if [ "$uid" = 0 ]; then
+		printf '\n' >&2
+	elif [ -z "$home" ]; then
+		printf ' Its home directory is /, as Docker sets it for a UID without an account in this container. Run the container as the leapmux account, or start it as root with LEAPMUX_UID and LEAPMUX_GID.\n' >&2
+	elif [ -n "$owner" ] && [ "$owner" != "$uid" ] && [ "$owner" != 0 ]; then
+		# A data root of another UID holds the files of that UID, or it is a
+		# host directory of that UID. A switch to that UID serves both.
+		printf ' UID %s owns it, and LeapMux binds its files to the UID that created them. Start the container as root with LEAPMUX_UID=%s, or give UID %s a new volume.\n' "$owner" "$owner" "$uid" >&2
+	else
+		printf ' Make UID %s the owner of it and of each directory in it, or start the container as root with LEAPMUX_UID and LEAPMUX_GID.\n' "$uid" >&2
+	fi
 	exit 1
-fi
-exec "$bin" daemon "$mode" run --config "$config"
+}
+
+mkdir -p "$data_root" || cannot_write
+# An existing root, such as a mounted host directory, can refuse the account
+# although mkdir succeeds.
+[ -w "$data_root" ] || cannot_write
+# The daemon reads its default configuration file, and creates its data
+# directory, by itself.
+exec "$bin" daemon "$mode" run

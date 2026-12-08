@@ -17,6 +17,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/huburl"
 )
@@ -159,14 +160,17 @@ func HubHost(hubURL string) (string, error) {
 }
 
 // ConfigDir returns the control CLI configuration directory:
-// $LEAPMUX_CONTROL_CONFIG_DIR, else $XDG_CONFIG_HOME/leapmux/control, else
-// %APPDATA%\leapmux\control on Windows or ~/.config/leapmux/control on POSIX.
+// $LEAPMUX_CONTROL_CONFIG_DIR, else control in the configuration root of the
+// account when XDG_CONFIG_HOME moves it, else %APPDATA%\leapmux\control on
+// Windows, else control in the default configuration root,
+// ~/.config/leapmux/control. XDG_CONFIG_HOME applies only when it holds an
+// absolute path, as accountpaths reads it.
 func ConfigDir() (string, error) {
 	if env := os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR"); env != "" {
 		return env, nil
 	}
-	if env := os.Getenv("XDG_CONFIG_HOME"); env != "" {
-		return filepath.Join(env, "leapmux", "control"), nil
+	if root := accountpaths.ConfigRoot(os.Getenv); filepath.IsAbs(root) {
+		return filepath.Join(root, "control"), nil
 	}
 	if runtime.GOOS == "windows" {
 		if dir, err := os.UserConfigDir(); err == nil && dir != "" {
@@ -177,7 +181,7 @@ func ConfigDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".config", "leapmux", "control"), nil
+	return filepath.Join(accountpaths.ConfigRootIn(os.Getenv, home), "control"), nil
 }
 
 const credentialsDirName = "credentials"

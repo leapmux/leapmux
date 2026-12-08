@@ -12,7 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -101,11 +102,11 @@ func TestRunRetainsCleanupFailureWhenStartupIsRejected(t *testing.T) {
 	assert.True(t, lease.Closed())
 }
 
-func testWorkerSetupAccount(t *testing.T) func(context.Context) (developertools.Account, error) {
+func testWorkerSetupAccount(t *testing.T) func(context.Context) (devtools.Account, error) {
 	t.Helper()
 	home := t.TempDir()
-	return func(context.Context) (developertools.Account, error) {
-		return developertools.Account{
+	return func(context.Context) (devtools.Account, error) {
+		return devtoolstest.WithDefaultDataRoot(devtools.Account{
 			ID:             "worker-test",
 			Name:           "worker-test",
 			Home:           home,
@@ -113,6 +114,6 @@ func testWorkerSetupAccount(t *testing.T) func(context.Context) (developertools.
 			LocalData:      home,
 			RoamingData:    home,
 			Documents:      home,
-		}, nil
+		}), nil
 	}
 }

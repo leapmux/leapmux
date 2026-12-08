@@ -153,7 +153,7 @@ func TestHandleCreateTunnelRejectsMissingConfig(t *testing.T) {
 }
 
 func TestHandleResetTunnelsAcksOK(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 	app := NewApp("")
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 	var output bytes.Buffer
@@ -377,7 +377,7 @@ func TestHandleListExternalAppsMapsTheListing(t *testing.T) {
 }
 
 func TestSwitchModeResponseCarriesLauncherStateWithCleanupError(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 	wantErr := errors.New("lease release failed")
 	app := NewApp("")
 	t.Cleanup(func() { _ = app.Shutdown() })
@@ -451,9 +451,7 @@ func TestShutdownResponseReportsCleanupError(t *testing.T) {
 // App.Shutdown cancels app.ctx before native cleanup ends, so Run starts its drain during cleanup.
 // The controlled deadline expires before cleanup ends and must not discard its response.
 func TestShutdownResponseSurvivesSlowTeardownThroughRunLoop(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	setTestHome(t)
 	wantErr := errors.New("lease release failed")
 	app := NewApp("")
 	cleanup := controlledWorkerCleanup{
@@ -758,7 +756,7 @@ func TestCloseRelayForUndeliverableEvent_LeavesSuccessorRelayAlone(t *testing.T)
 }
 
 func TestRPCSessionWaitsForAdmittedHandlers(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 	blocking := blockingSoloInstance{entered: make(chan struct{}), release: make(chan struct{})}
 	app := NewApp("")
 	t.Cleanup(func() { _ = app.Shutdown() })
@@ -904,7 +902,7 @@ func TestRPCSessionShutdownProceedsWithInFlightProxyHandlers(t *testing.T) {
 }
 
 func TestRPCSessionShutdownIsAdmittedWhileSwitchModeRuns(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 	blocking := blockingSoloInstance{entered: make(chan struct{}), release: make(chan struct{})}
 	app := NewApp("")
 	installTestConnection(app, mustNewProxy(t, "http://localhost"), blocking, "")
@@ -1099,7 +1097,7 @@ func TestRPCSessionDisconnectCancelsDistributedProbe(t *testing.T) {
 		}
 	}))
 	t.Cleanup(upstream.Close)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 
 	app := NewApp("")
 	serverConn, clientConn := net.Pipe()
@@ -1277,7 +1275,7 @@ func TestRPCSessionAdmitsEveryRequestWithoutExhaustion(t *testing.T) {
 // (here, solo.Stop wedged on a test channel) cannot hang session teardown. Run
 // returns within the cap instead of waiting forever for the wedged handler.
 func TestRPCSessionDrainAbandonsHandlerIgnoringSessionContext(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 
 	blocking := blockingSoloInstance{entered: make(chan struct{}), release: make(chan struct{})}
 	app := NewApp("")

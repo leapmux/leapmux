@@ -13,7 +13,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
@@ -26,16 +26,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/solo"
 )
 
-func testSetupAccount(t *testing.T) func(context.Context) (developertools.Account, error) {
+func testSetupAccount(t *testing.T) func(context.Context) (devtools.Account, error) {
 	t.Helper()
 	home := t.TempDir()
-	return func(context.Context) (developertools.Account, error) {
-		return developertools.Account{
+	return func(context.Context) (devtools.Account, error) {
+		return devtoolstest.WithDefaultDataRoot(devtools.Account{
 			ID:             "solo-test",
 			Name:           "solo-test",
 			Home:           home,
@@ -43,7 +44,7 @@ func testSetupAccount(t *testing.T) func(context.Context) (developertools.Accoun
 			LocalData:      home,
 			RoamingData:    home,
 			Documents:      home,
-		}, nil
+		}), nil
 	}
 }
 
@@ -382,7 +383,7 @@ func TestSoloStart_KeepsItsWorkerAcrossRestarts(t *testing.T) {
 	assert.Equal(t, firstFingerprint, secondFingerprint,
 		"a restart must restore the same keys, which is what the dialog's Actual fingerprint shows")
 
-	matches, err := filepath.Glob(filepath.Join(home, ".config", "leapmux", "*", "worker", "state.json"))
+	matches, err := filepath.Glob(filepath.Join(home, ".local", "share", "leapmux", "*", "worker", "state.json"))
 	require.NoError(t, err)
 	require.Len(t, matches, 1, "the launch must have written one worker state file")
 	corrupt, err := filepath.Glob(matches[0] + ".corrupt-*")

@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // A socket in a directory that other users can reach may belong to another
@@ -38,7 +40,7 @@ func TestPermissionHelperRefusesASocketThatIsNotPrivate(t *testing.T) {
 func TestPermissionHelperRefusesALinkedSocketDirectory(t *testing.T) {
 	t.Parallel()
 	fake := newFakeBridge(t, `{"decision":"allow"}`)
-	link := filepath.Join(shortTempDir(t), "link")
+	link := filepath.Join(testutil.ShortTempDir(t, "amp"), "link")
 	require.NoError(t, os.Symlink(filepath.Dir(fake.path), link))
 
 	config, err := json.Marshal(helperConfig{Endpoint: filepath.Join(link, bridgeSocketName), Secret: "the-secret"})
@@ -52,7 +54,7 @@ func TestPermissionHelperRefusesALinkedSocketDirectory(t *testing.T) {
 // path, or no file, fails the check before any connection.
 func TestCheckPrivateSocketRefusesAPathThatIsNotASocket(t *testing.T) {
 	t.Parallel()
-	dir := shortTempDir(t)
+	dir := testutil.ShortTempDir(t, "amp")
 	file := filepath.Join(dir, bridgeSocketName)
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	assert.ErrorContains(t, checkPrivateSocket(file), "is not a socket")

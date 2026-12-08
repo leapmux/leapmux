@@ -57,15 +57,6 @@ function createPaymentsRepo(runDir: string): string {
   return repoDir
 }
 
-function hubHostForURL(hubURL: string): string {
-  const parsed = new URL(hubURL)
-  const scheme = parsed.protocol.replace(/:$/, '').toLowerCase() || 'https'
-  const host = parsed.hostname.toLowerCase()
-  return parsed.port
-    ? `${scheme}_${host}_${parsed.port}`
-    : `${scheme}_${host}`
-}
-
 async function mintCLIConfigInDir(
   hubURL: string,
   cookie: string,
@@ -82,8 +73,8 @@ async function mintCLIConfigInDir(
     'git:write',
   ]
   const user = await getCurrentUser(hubURL, cookie)
-  if (!user.id || !user.username)
-    throw new Error('mintCLIConfigInDir: missing admin user id or username')
+  if (!user.id)
+    throw new Error('mintCLIConfigInDir: missing admin user id')
   await elevateSessionViaAPI(hubURL, cookie, TEST_ADMIN_PASSWORD)
   const minted = await callHub<{ accessToken?: string }>(hubURL, 'AdminUserService/IssueAPIToken', {
     user: { id: user.id },
@@ -94,28 +85,18 @@ async function mintCLIConfigInDir(
   if (!minted.accessToken)
     throw new Error('mintCLIConfigInDir: no accessToken in response')
 
+  // The CLI reads the token from standard input, asks the hub whom it belongs
+  // to and when it expires, and writes its own credential file.
   const configDir = join(runDir, 'cli-cfg')
-  const credsDir = join(configDir, 'credentials')
-  mkdirSync(credsDir, { recursive: true })
-  const credPath = join(credsDir, `${hubHostForURL(hubURL)}.json`)
-  writeFileSync(
-    credPath,
-    JSON.stringify(
-      {
-        hub_url: hubURL,
-        hub_id: 'site-cast',
-        access_token: minted.accessToken,
-        refresh_token: '',
-        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-        user_id: user.id,
-        username: user.username,
-        scope: scopes.join(' '),
-      },
-      null,
-      2,
-    ),
-    { mode: 0o600 },
-  )
+  mkdirSync(configDir, { recursive: true })
+  await runRealCLI(configDir, hubURL, runDir, [
+    'auth',
+    'login',
+    '--with-token',
+    '--json',
+  ], {
+    input: `${minted.accessToken}\n`,
+  })
   return configDir
 }
 
@@ -124,27 +105,30 @@ async function runRealCLI(
   hubURL: string,
   cwd: string,
   args: string[],
-  extraEnv: Record<string, string> = {},
+  { env = {}, input }: { env?: Record<string, string>, input?: string } = {},
 ): Promise<string> {
   const cleanEnv: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined && !k.startsWith('LEAPMUX_'))
       cleanEnv[k] = v
   }
-  const { stdout } = await execFileAsync(
+  const run = execFileAsync(
     BINARY_PATH,
     ['--hub', hubURL, ...args],
     {
       cwd,
       env: {
         ...cleanEnv,
-        ...extraEnv,
+        ...env,
         LEAPMUX_CONTROL_CONFIG_DIR: configDir,
         LEAPMUX_CONTROL_NO_PROMPT: '1',
       },
       maxBuffer: 10 * 1024 * 1024,
     },
   )
+  // The promise of a promisified execFile carries its child process.
+  run.child.stdin?.end(input ?? '')
+  const { stdout } = await run
   return stdout
 }
 
@@ -227,7 +211,7 @@ async function main(): Promise<void> {
         'bypassPermissions',
         '-q',
       ],
-      baseEnv,
+      { env: baseEnv },
     )
     const a1 = a1Raw.trim()
     if (!a1)
@@ -252,7 +236,7 @@ async function main(): Promise<void> {
         'main',
         '-q',
       ],
-      baseEnv,
+      { env: baseEnv },
     )
     const a2 = a2Raw.trim()
     if (!a2)
@@ -275,7 +259,7 @@ async function main(): Promise<void> {
           '--color',
           'always',
         ],
-        baseEnv,
+        { env: baseEnv },
       )
       if (!listOut.includes('starting'))
         break
@@ -296,7 +280,7 @@ async function main(): Promise<void> {
         '--color',
         'always',
       ],
-      baseEnv,
+      { env: baseEnv },
     )
     const send2Out = await runRealCLI(
       cliConfigDir,
@@ -312,7 +296,7 @@ async function main(): Promise<void> {
         '--color',
         'always',
       ],
-      baseEnv,
+      { env: baseEnv },
     )
 
     const waitJsonRaw = await runRealCLI(
@@ -329,7 +313,7 @@ async function main(): Promise<void> {
         '--any',
         '--json',
       ],
-      baseEnv,
+      { env: baseEnv },
     )
     const waitParsed = JSON.parse(waitJsonRaw.trim()) as Record<string, unknown>
 
@@ -345,7 +329,7 @@ async function main(): Promise<void> {
         a1,
         '--json',
       ],
-      baseEnv,
+      { env: baseEnv },
     )
     const messagesParsed = JSON.parse(messagesJsonRaw.trim()) as {
       data?: { messages?: Array<{ source?: string, reply_text?: string }> }

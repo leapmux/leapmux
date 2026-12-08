@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 )
 
 func runtimeServiceSpec(t *testing.T) ServiceSpec {
@@ -33,7 +35,7 @@ func runtimeServiceSpec(t *testing.T) ServiceSpec {
 func TestServiceRuntimeRejectsWithdrawnOrChangedSpecification(t *testing.T) {
 	for _, change := range []string{"removed", "changed", "different account", "different mode", "forged instance"} {
 		t.Run(change, func(t *testing.T) {
-			runtimeEnv(t)
+			lifecycletest.IsolateRuntimeDir(t)
 			captured := runtimeServiceSpec(t)
 			paths := PathsOf(captured.DataDirectory)
 			state := filepath.Join(captured.DataDirectory, "state.json")
@@ -75,7 +77,7 @@ func TestServiceRuntimeRejectsWithdrawnOrChangedSpecification(t *testing.T) {
 }
 
 func TestServiceRuntimeAcceptsUnchangedSavedValues(t *testing.T) {
-	runtimeEnv(t)
+	lifecycletest.IsolateRuntimeDir(t)
 	spec := runtimeServiceSpec(t)
 	runtime, err := StartServiceRuntime(spec)
 	require.NoError(t, err)

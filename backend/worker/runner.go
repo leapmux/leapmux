@@ -18,7 +18,7 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/channelwire"
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/logging"
@@ -124,7 +124,7 @@ type RunConfig struct {
 	OnBusyWorkInspector func(busywork.Inspector)
 	// SetupAccount optionally overrides OS account discovery for developer tools
 	// (used by tests to isolate startup refresh from the real host $HOME).
-	SetupAccount func(context.Context) (developertools.Account, error)
+	SetupAccount func(context.Context) (devtools.Account, error)
 	// OnReady, when non-nil, runs after local database initialization
 	// and runtime wiring complete: the point at which the worker is
 	// locally ready whatever its Hub connection is doing. It runs at
@@ -164,7 +164,7 @@ type ConnectionState struct {
 }
 
 type runCleanup struct {
-	setupAccount   func(context.Context) (developertools.Account, error)
+	setupAccount   func(context.Context) (devtools.Account, error)
 	inspectGate    *drain.Gate
 	closeDatabase  func(*sql.DB) error
 	closeDirectory func(*lifecycle.DirectoryLease) error

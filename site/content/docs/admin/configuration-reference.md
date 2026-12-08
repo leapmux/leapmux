@@ -20,7 +20,7 @@ Environment variable prefix: `LEAPMUX_HUB_` (used by `hub`, `solo`, and `dev`). 
 | Config key | CLI flag | Default | Meaning |
 | --- | --- | --- | --- |
 | `listen` | `--listen` (repeatable) | *(empty = platform default)* | Bind set: a YAML list of TCP addresses (`:4327`, `127.0.0.1:4327`) and local IPC URLs (`unix:<path>`, `npipe:<name>`). LeapMux adds the default local IPC URL when none is given. |
-| `data_dir` | `--data-dir` | `.` | Data directory; relative paths resolve against the config directory. |
+| `data_dir` | `--data-dir` | `~/.local/share/leapmux/<mode>` | Data directory; relative paths resolve against the directory of the config file. |
 | `dev_frontend` | `--dev-frontend` | *(empty)* | Frontend dev-server URL for local development. |
 | `log_level` | `--log-level` | `info` | Log level: `debug`, `info`, `warn`, `error` (case-insensitive). |
 
@@ -96,7 +96,7 @@ Environment variable prefix: `LEAPMUX_WORKER_`. Each key's CLI flag is `--` foll
 | Config key | CLI flag | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `--name` | *(empty → hostname)* | Worker display name. |
-| `data_dir` | `--data-dir` | `.` | Data directory; relative paths resolve against the config directory. |
+| `data_dir` | `--data-dir` | `~/.local/share/leapmux/worker` | Data directory; relative paths resolve against the directory of the config file. |
 | `log_level` | `--log-level` | `info` | Log level: `debug`, `info`, `warn`, `error`. |
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | Supported E2EE handshake mode. Aliases are `pq` and `post_quantum`. An empty value selects the default. An unrecognized value fails validation. See [Cryptography & Key Architecture](/docs/admin/cryptography/). |
 | `use_login_shell` | `--use-login-shell` | `true` | Wrap agent invocation in your login shell. |

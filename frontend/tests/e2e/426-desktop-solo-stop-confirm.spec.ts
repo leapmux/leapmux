@@ -261,7 +261,7 @@ test('keeps the macOS Solo workspace usable when the developer tools invitation 
     openWorkspace(page, workspace),
   ])
 
-  expect(warning.text()).toContain('[developerToolsInvitation]')
+  expect(warning.text()).toContain('[devtoolsInvitation]')
   await expect(page.getByRole('complementary', { name: 'Developer tools invitation' })).toHaveCount(0)
 })
 

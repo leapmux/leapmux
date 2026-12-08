@@ -15,6 +15,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
@@ -194,7 +195,7 @@ func TestStartCancelsAnExportAndRemovesTheAgentDirectory(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	base := agentdirtest.ShortBase(t)
+	base := testutil.ShortTempDir(t, "ad")
 	dirs := agentdirtest.NewDirs(t, []agentdir.Spec{agentDirSpec()}, base)
 	var privateDirectory string
 	sink := &agenttest.ControlSink{}

@@ -13,13 +13,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func nativeDeveloperToolsState(t *testing.T, _ string) string {
+func nativeDevtoolsState(t *testing.T, _ string) string {
 	t.Helper()
 	base, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, windows.KF_FLAG_DONT_VERIFY)
 	require.NoError(t, err)
 	base, err = filepath.EvalSymlinks(base)
 	require.NoError(t, err)
-	return filepath.Join(base, "LeapMux", "developer-tools")
+	return filepath.Join(base, "LeapMux", "devtools")
 }
 
 // removeNativeStage removes the extracted MSI. Windows signals the end of a

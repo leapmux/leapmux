@@ -346,7 +346,7 @@ describe('ChannelManager callWorker', () => {
     await h.mockWs.waitForOpenListener()
     const controller = new AbortController()
     const rejected = vi.fn()
-    const mutation = h.mgr.callWorker('w1', WorkerSystemService.method.setDeveloperTools, {}, {
+    const mutation = h.mgr.callWorker('w1', WorkerSystemService.method.setDevtools, {}, {
       signal: controller.signal,
     }).catch(rejected)
     const reason = new Error('Closed setup')

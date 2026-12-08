@@ -15,7 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -26,7 +27,7 @@ import (
 type SetupTerminal struct {
 	Terminal *os.File
 	Context  context.Context
-	Host     *developertools.Host
+	Host     *devtools.Host
 	master   *os.File
 	read     *bufio.Reader
 }
@@ -39,8 +40,8 @@ func NewSetupTerminal(t *testing.T) SetupTerminal {
 	testutil.WriteExecutable(t, exe, "#!/bin/sh\nexit 1\n")
 	bin := filepath.Join(home, ".local", "bin")
 	require.NoError(t, os.MkdirAll(bin, 0700))
-	h := developertools.New(developertools.Config{CommandSource: exe, Account: func(context.Context) (developertools.Account, error) {
-		return developertools.Account{ID: "test", Name: "fixture", Home: home, LocalData: home, InstallationID: "test"}, nil
+	h := devtools.New(devtools.Config{CommandSource: exe, Account: func(context.Context) (devtools.Account, error) {
+		return devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "test", Name: "fixture", Home: home, LocalData: home, InstallationID: "test"}), nil
 	}, Shells: func() shelldiscovery.Inventory { return shelldiscovery.Inventory{} }, Getenv: func(k string) string {
 		if k == "PATH" {
 			return bin

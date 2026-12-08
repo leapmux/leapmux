@@ -31,7 +31,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
 )
 
 // Each record states the core of Cline 3.0.64, so each case checks the
@@ -705,7 +704,7 @@ func orphanAgentDir(t *testing.T, base string) string {
 // daemon ended and the old directory went.
 func TestANewAgentDirectoryWaitsForTheDaemonThatACrashedWorkerLeft(t *testing.T) {
 	t.Parallel()
-	base := agentdirtest.ShortBase(t)
+	base := testutil.ShortTempDir(t, "ad")
 	orphan := orphanAgentDir(t, base)
 	d := newFakeDaemon(t)
 	writeRecord(t, filepath.Join(orphan, discoveryFileName), d.record)

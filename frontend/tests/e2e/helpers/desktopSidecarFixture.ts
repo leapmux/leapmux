@@ -142,15 +142,16 @@ export function systemOpenSshSupportsInteractiveAuth(): boolean {
   return parseOpenSshInteractiveSupport(`${res.stderr ?? ''}\n${res.stdout ?? ''}`)
 }
 
-function createShortWorkDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'lm-'))
-  // Keep `<workDir>/.config/leapmux/solo/hub/hub.sock` under macOS's 103-byte
-  // sockaddr_un.sun_path limit even when $TMPDIR is a long /var/folders/... path.
-  if (process.platform !== 'win32' && join(dir, '.config', 'leapmux', 'solo', 'hub', 'hub.sock').length > 100) {
-    rmSync(dir, { recursive: true, force: true })
-    return mkdtempSync('/tmp/lm-')
-  }
-  return dir
+/**
+ * Creates the isolated home directory of the sidecar, short enough for its local Hub socket within macOS's 103-byte
+ * sockaddr_un.sun_path limit. On Unix the directory sits in /tmp, as the run root of the suite does (runRootParent in
+ * frontend/scripts/run-e2e.ts), because macOS puts $TMPDIR in a /var/folders path that alone takes about half of the
+ * limit.
+ */
+export function createShortWorkDir(): string {
+  return mkdtempSync(process.platform === 'win32'
+    ? join(tmpdir(), 'lm-')
+    : '/tmp/lm-')
 }
 
 function buildDesktopSidecarBinary(workDir: string): string {
@@ -949,7 +950,6 @@ export async function startDesktopSidecarFixture(
       LEAPMUX_SSH_ASKPASS_HELPER: undefined,
       LEAPMUX_DESKTOP_DEV_ENDPOINT: undefined,
       LEAPMUX_HUB_LISTEN: undefined,
-      LEAPMUX_DATA_DIR: undefined,
     })
     const cleanEnv: NodeJS.ProcessEnv = {}
     for (const [key, value] of Object.entries(rawEnv)) {

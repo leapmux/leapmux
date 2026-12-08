@@ -29,5 +29,5 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 	})
 	registerSkillsHandlers(d, svc)
-	registerDeveloperTools(d, svc)
+	registerDevtools(d, svc)
 }

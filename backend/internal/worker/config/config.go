@@ -22,14 +22,16 @@ import (
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/useronly"
 )
 
 const (
-	defaultConfigDir  = "~/.config/leapmux/worker"
-	defaultConfigFile = "~/.config/leapmux/worker/worker.yaml"
-	defaultLogLevel   = "info"
+	defaultLogLevel = "info"
+	// workerMode names the Worker's configuration file and data directory in
+	// the roots of the account (see accountpaths).
+	workerMode = "worker"
 
 	// DefaultAgentStartupTimeout is the default timeout for the agent startup
 	// handshake. Must match the hub's default. Sized for agents that initialize
@@ -351,30 +353,34 @@ func (fd flagDef) register(fs *pflag.FlagSet) {
 	cli.SetFlagGroup(fs, fd.name, fd.group)
 }
 
-// workerFlagDefs is the single definition table for worker flags, in help order.
-// An empty koanfKey marks CLI-only flags (such as --config).
-var workerFlagDefs = []flagDef{
-	{name: "config", group: "Common options", usage: "path to config file", value: defaultConfigFile},
-	{name: "name", koanfKey: "name", group: "Worker options", usage: "worker display name (default: hostname)", value: ""},
-	{name: "data-dir", koanfKey: "data_dir", group: "Worker options", usage: "data directory, which LEAPMUX_WORKER_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", value: "."},
-	{name: "log-level", koanfKey: "log_level", group: "Worker options", usage: "log level (debug, info, warn, error)", value: defaultLogLevel},
-	{name: "encryption-mode", koanfKey: "encryption_mode", group: "Worker options", usage: "encryption mode (post-quantum)", value: DefaultEncryptionMode},
-	{name: "use-login-shell", koanfKey: "use_login_shell", group: "Worker options", usage: "wrap each agent invocation in the user's login shell", value: true},
-	{name: "ssh-enabled", koanfKey: "ssh_enabled", group: "Worker options", usage: "allow this Worker to supervise remote SSH hosts", value: true},
-	{name: "max-incomplete-chunked", koanfKey: "max_incomplete_chunked", group: "Timeout and limit options", usage: fmt.Sprintf("maximum in-flight chunked sequences per channel (0 = %d)", contracts.DefaultMaxIncompleteChunked), value: 0},
-	{name: "max-message-size", koanfKey: "max_message_size", group: "Timeout and limit options", usage: "maximum application payload size in bytes (0 = 16 MiB default); reassembled ceiling is this plus 64 KiB headroom", value: 0},
-	{name: "agent-startup-timeout", koanfKey: "agent_startup_timeout", group: "Timeout and limit options", usage: "agent startup timeout; " + internalconfig.UnitSyntax, value: DefaultAgentStartupTimeout},
-	{name: "api-timeout", koanfKey: "api_timeout", group: "Timeout and limit options", usage: "JSON-RPC request timeout; " + internalconfig.UnitSyntax, value: DefaultAPITimeout},
-	// 0 means "resolve from this machine's core count" -- see Config.AgentStartupConcurrency.
-	{name: "agent-startup-concurrency", koanfKey: "agent_startup_concurrency", group: "Timeout and limit options", usage: fmt.Sprintf("how many agents to bring back at once after a restart (0 = %d, or the CPU count when that is lower); it never delays an agent you start yourself", DefaultMaxStartupConcurrency), value: 0},
-	{name: "db-max-conns", koanfKey: "db_max_conns", group: "SQLite database options", usage: "maximum number of open database connections", value: sqlitedb.DefaultMaxConns},
-	{name: "db-cache-size", koanfKey: "db_cache_size", group: "SQLite database options", usage: "SQLite page cache size (positive = pages, negative = KiB, e.g. -65536 = 64 MiB; 0 = default)", value: 0},
-	{name: "db-mmap-size", koanfKey: "db_mmap_size", group: "SQLite database options", usage: "SQLite memory-mapped I/O size in bytes (0 = disabled)", value: 0},
+// workerFlagDefs returns the single definition table for worker flags, in help
+// order. An empty koanfKey marks CLI-only flags (such as --config). getenv
+// selects the defaults of the config file and the data directory, which follow
+// XDG_CONFIG_HOME and XDG_DATA_HOME.
+func workerFlagDefs(getenv func(string) string) []flagDef {
+	return []flagDef{
+		{name: "config", group: "Common options", usage: "path to config file", value: accountpaths.ConfigFile(getenv, workerMode)},
+		{name: "name", koanfKey: "name", group: "Worker options", usage: "worker display name (default: hostname)", value: ""},
+		{name: "data-dir", koanfKey: "data_dir", group: "Worker options", usage: "data directory, which LEAPMUX_WORKER_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", value: accountpaths.DataDir(getenv, workerMode)},
+		{name: "log-level", koanfKey: "log_level", group: "Worker options", usage: "log level (debug, info, warn, error)", value: defaultLogLevel},
+		{name: "encryption-mode", koanfKey: "encryption_mode", group: "Worker options", usage: "encryption mode (post-quantum)", value: DefaultEncryptionMode},
+		{name: "use-login-shell", koanfKey: "use_login_shell", group: "Worker options", usage: "wrap each agent invocation in the user's login shell", value: true},
+		{name: "ssh-enabled", koanfKey: "ssh_enabled", group: "Worker options", usage: "allow this Worker to supervise remote SSH hosts", value: true},
+		{name: "max-incomplete-chunked", koanfKey: "max_incomplete_chunked", group: "Timeout and limit options", usage: fmt.Sprintf("maximum in-flight chunked sequences per channel (0 = %d)", contracts.DefaultMaxIncompleteChunked), value: 0},
+		{name: "max-message-size", koanfKey: "max_message_size", group: "Timeout and limit options", usage: "maximum application payload size in bytes (0 = 16 MiB default); reassembled ceiling is this plus 64 KiB headroom", value: 0},
+		{name: "agent-startup-timeout", koanfKey: "agent_startup_timeout", group: "Timeout and limit options", usage: "agent startup timeout; " + internalconfig.UnitSyntax, value: DefaultAgentStartupTimeout},
+		{name: "api-timeout", koanfKey: "api_timeout", group: "Timeout and limit options", usage: "JSON-RPC request timeout; " + internalconfig.UnitSyntax, value: DefaultAPITimeout},
+		// 0 means "resolve from this machine's core count" -- see Config.AgentStartupConcurrency.
+		{name: "agent-startup-concurrency", koanfKey: "agent_startup_concurrency", group: "Timeout and limit options", usage: fmt.Sprintf("how many agents to bring back at once after a restart (0 = %d, or the CPU count when that is lower); it never delays an agent you start yourself", DefaultMaxStartupConcurrency), value: 0},
+		{name: "db-max-conns", koanfKey: "db_max_conns", group: "SQLite database options", usage: "maximum number of open database connections", value: sqlitedb.DefaultMaxConns},
+		{name: "db-cache-size", koanfKey: "db_cache_size", group: "SQLite database options", usage: "SQLite page cache size (positive = pages, negative = KiB, e.g. -65536 = 64 MiB; 0 = default)", value: 0},
+		{name: "db-mmap-size", koanfKey: "db_mmap_size", group: "SQLite database options", usage: "SQLite memory-mapped I/O size in bytes (0 = disabled)", value: 0},
+	}
 }
 
 // Register adds the flags to fs, in the groups that the help prints.
 func (f *Flags) Register(fs *pflag.FlagSet) {
-	for _, fd := range workerFlagDefs {
+	for _, fd := range workerFlagDefs(f.opts.Environment.Getenv) {
 		if f.opts.CLIFlags != nil && fd.name != "config" && !slices.Contains(f.opts.CLIFlags, fd.name) {
 			continue
 		}
@@ -400,7 +406,7 @@ func (f *Flags) Load(fs *pflag.FlagSet) (*Config, error) {
 	cfg.applyDurationDefaults()
 
 	// Resolve relative data_dir against config file directory.
-	cfg.DataDir = internalconfig.ResolveDataDir(cfg.DataDir, configPath, defaultConfigDir)
+	cfg.DataDir = internalconfig.ResolveDataDir(cfg.DataDir, configPath, accountpaths.DataDir(f.opts.Environment.Getenv, workerMode))
 
 	return &cfg, nil
 }
@@ -411,7 +417,7 @@ func (f *Flags) SelectDataDirectory(fs *pflag.FlagSet) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return internalconfig.SelectDataDirectory(k, configPath, defaultConfigDir)
+	return internalconfig.SelectDataDirectory(k, configPath, accountpaths.DataDir(f.opts.Environment.Getenv, workerMode))
 }
 
 // SelectEncryptionMode resolves only the launch mode for native preflight.
@@ -432,9 +438,10 @@ func (f *Flags) SelectEncryptionMode(fs *pflag.FlagSet) (leapmuxv1.EncryptionMod
 func (f *Flags) loadSources(fs *pflag.FlagSet) (*koanf.Koanf, string, error) {
 	configPath := fs.Lookup("config").Value.String()
 
-	fieldMap := make(map[string]string, len(workerFlagDefs))
-	defaults := make(map[string]any, len(workerFlagDefs))
-	for _, fd := range workerFlagDefs {
+	flagDefs := workerFlagDefs(f.opts.Environment.Getenv)
+	fieldMap := make(map[string]string, len(flagDefs))
+	defaults := make(map[string]any, len(flagDefs))
+	for _, fd := range flagDefs {
 		if fd.koanfKey == "" {
 			continue
 		}

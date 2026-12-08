@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
@@ -56,7 +56,7 @@ func TestSetupCLIInstallsTerminalInAFreshHome(t *testing.T) {
 		remoteHost := remote.host()
 
 		hub := &recordingHub{workers: []*pb.Worker{{Id: workerID, Online: true, RegisteredBy: "u-spawn"}}}
-		startSpawnIPC(t, hub, &setupWorkerDispatcher{hosts: map[string]*developertools.Host{"default": remoteHost}})
+		startSpawnIPC(t, hub, &setupWorkerDispatcher{hosts: map[string]*devtools.Host{"default": remoteHost}})
 
 		o := runControl(t, "setup", "terminal", "--worker", workerID, "--dry-run")
 		require.Equal(t, cli.ExitOK, o.Code, o.Stdout+o.Stderr)

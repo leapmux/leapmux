@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -28,18 +27,17 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
-// shortSocketPath builds a path under os.TempDir() short enough to fit
-// the platform's sun_path limit (~104 chars on macOS). t.TempDir()
-// produces directories under /var/folders/.../T/<long-test-name>/...
-// which routinely exceed the limit and fail bind() with EINVAL.
+// shortSocketPath builds a path in a short directory (see
+// testutil.ShortTempDir), so that it fits the platform's sun_path limit
+// (~104 chars on macOS). t.TempDir() produces directories under
+// /var/folders/.../T/<long-test-name>/... which routinely exceed the limit
+// and fail bind() with EINVAL.
 func shortSocketPath(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(os.TempDir(), "leapmux-")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return filepath.Join(dir, "h.sock")
+	return filepath.Join(testutil.ShortTempDir(t, "leapmux-"), "h.sock")
 }
 
 // The plan calls out: a multi-user hub listening on a Unix domain socket

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
+	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 	"github.com/leapmux/leapmux/util/useronly"
 )
 
@@ -19,7 +20,7 @@ func TestControlStartupDoesNotClaimAnotherAccountScratchPath(t *testing.T) {
 	parent := t.TempDir()
 	t.Setenv("TEMP", parent)
 	t.Setenv("TMP", parent)
-	t.Setenv("LEAPMUX_RUNTIME_DIR", "")
+	t.Setenv(lifecycletest.RuntimeDirEnv, "")
 	unrelated := filepath.Join(parent, "leapmux")
 	contents := []byte("an unrelated account resource")
 	require.NoError(t, os.WriteFile(unrelated, contents, 0o600))

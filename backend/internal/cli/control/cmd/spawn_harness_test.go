@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -21,6 +20,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
@@ -42,15 +42,13 @@ import (
 // tolerance is the behaviour under test: the CLI must complete whatever
 // the bearer was granted.
 
-// shortIPCSocket builds a unix-socket path under os.TempDir() short
-// enough to fit the platform's sun_path limit (~104 chars on macOS).
-// t.TempDir() routinely produces directories that exceed it.
+// shortIPCSocket builds a unix-socket path in a short directory (see
+// testutil.ShortTempDir), so that it fits the platform's sun_path limit
+// (~104 chars on macOS). t.TempDir() routinely produces directories that
+// exceed it.
 func shortIPCSocket(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(os.TempDir(), "leapmux-spawn-")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return "unix:" + filepath.Join(dir, "ipc.sock")
+	return "unix:" + filepath.Join(testutil.ShortTempDir(t, "leapmux-spawn-"), "ipc.sock")
 }
 
 // recordingHub is a controlipc.HubClient stub that serves

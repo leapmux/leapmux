@@ -682,8 +682,8 @@ function setupCommand<I extends DescMessage, O extends DescMessage>(command: str
 }
 
 export const desktopSetup = {
-  getDeveloperTools: setupCommand('get_developer_tools', setup.GetDeveloperToolsRequestSchema, setup.GetDeveloperToolsResponseSchema, 'cancellable'),
-  setDeveloperTools: setupCommand('set_developer_tools', setup.SetDeveloperToolsRequestSchema, setup.SetDeveloperToolsResponseSchema),
+  getDevtools: setupCommand('get_developer_tools', setup.GetDevtoolsRequestSchema, setup.GetDevtoolsResponseSchema, 'cancellable'),
+  setDevtools: setupCommand('set_developer_tools', setup.SetDevtoolsRequestSchema, setup.SetDevtoolsResponseSchema),
   diffDeveloperSkills: setupCommand('diff_developer_skills', setup.DiffWorkerSkillsRequestSchema, setup.DiffWorkerSkillsResponseSchema, 'cancellable'),
 }
 

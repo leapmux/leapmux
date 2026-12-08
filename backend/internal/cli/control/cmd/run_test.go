@@ -13,7 +13,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/id"
 )
@@ -67,8 +68,8 @@ func runTree(t *testing.T, tree *cobra.Command, stdin string, args ...string) cl
 	ctx := context.Background()
 	if len(args) > 0 && (args[0] == "skill" || args[0] == "skills" || args[0] == "setup") {
 		home := setupTestDir(t)
-		h := developertools.New(developertools.Config{Account: func(context.Context) (developertools.Account, error) {
-			return developertools.Account{ID: "cli-test", Name: "test", Home: home, InstallationID: "test", LocalData: home}, nil
+		h := devtools.New(devtools.Config{Account: func(context.Context) (devtools.Account, error) {
+			return devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "cli-test", Name: "test", Home: home, InstallationID: "test", LocalData: home}), nil
 		}})
 		ctx = cli.WithLocalSetupHost(ctx, h)
 	}

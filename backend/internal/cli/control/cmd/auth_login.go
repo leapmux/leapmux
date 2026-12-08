@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -23,7 +24,8 @@ import (
 // runAuthLogin implements `leapmux auth login`. Tries the
 // local-redirect (PKCE) flow by default; falls back to (or honors
 // --device-code) when the local listener can't be reached from a
-// browser.
+// browser. --with-token runs no ceremony: it saves an API token that it reads
+// from standard input.
 //
 // A solo hub needs no login over local IPC. Its TCP addresses use ordinary
 // sessions after first-password setup. Solo still authorizes apps: the solo
@@ -45,29 +47,10 @@ func runAuthLogin(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	deviceName := strings.TrimSpace(stringFlag(inv, "device-name"))
-	if deviceName == "" {
-		deviceName = control.DefaultDeviceName()
-	}
-	deviceCode := boolFlag(inv, "device-code")
-	scopeFlag := stringFlag(inv, "scope")
 	ctx := inv.Context
-
-	// Validate every flag before starting the login flow so invalid input fails
-	// immediately without opening a browser or requesting a device code.
-	scope, scopeErr := requestedScope(scopeFlag)
-	if scopeErr != nil {
-		return nil, scopeErr
-	}
-	if !deviceCode && locallisten.IsLocal(hub) {
-		// The local-redirect flow needs a browser to reach BOTH the hub (to
-		// load the consent page) and this CLI (the loopback callback). A
-		// socket hub URL gives the browser no hub origin to visit — solo
-		// deployments need no login at all, and a socket-reached multi-user
-		// hub has an http(s) origin derived from its settings. State the
-		// working alternative instead of failing mysteriously.
-		return nil, cli.Usagef("a unix: or npipe: hub URL gives the browser no hub origin to visit").
-			WithHint("pass --device-code to sign in through the hub's public origin")
+	login, err := selectLogin(inv, hub)
+	if err != nil {
+		return nil, err
 	}
 
 	ep, err := hubtransport.New(hub)
@@ -93,13 +76,7 @@ func runAuthLogin(inv *cli.Invocation) (any, error) {
 		prevCorruptErr = loadErr
 	}
 
-	var result *loginResult
-	var loginErr error
-	if deviceCode {
-		result, loginErr = runDeviceCodeLogin(ctx, inv.Printer, ep, hub, deviceName, scope)
-	} else {
-		result, loginErr = runLocalRedirectLogin(ctx, inv.Printer, ep, hub, deviceName, scope)
-	}
+	result, loginErr := login(ctx, ep)
 	if loginErr != nil {
 		return nil, loginErr
 	}
@@ -107,6 +84,10 @@ func runAuthLogin(inv *cli.Invocation) (any, error) {
 	// Best-effort cleanup of the previous grant AFTER the new credential is
 	// safely persisted on disk.
 	switch {
+	case prevCreds != nil && prevCreds.TokenID != "" && prevCreds.TokenID == result.tokenID:
+		// The login saved the credential that the file already held, as
+		// --with-token does for a token that it saved before. A revoke of the
+		// previous credential would end the new one.
 	case prevCreds != nil:
 		if revokeErr := revokeBearer(ctx, ep, hub, prevCreds.AccessToken, prevCreds.ClientIDOrBuiltIn()); revokeErr != nil {
 			msg := fmt.Sprintf("could not revoke previous login (%s on %s): %v; %s", prevCreds.Username, prevCreds.HubURL, revokeErr, disconnectInPreferences)
@@ -120,6 +101,59 @@ func runAuthLogin(inv *cli.Invocation) (any, error) {
 	}
 	cli.SuggestSetup(inv)
 	return result, nil
+}
+
+// loginFlow runs one way of signing in, and saves the credential that it gets.
+type loginFlow func(context.Context, *hubtransport.Endpoint) (*loginResult, error)
+
+// selectLogin validates the flags of `auth login` and returns the flow that
+// they select. It reads standard input for --with-token, and it opens no
+// connection, so an invalid input fails before a browser opens or a request
+// leaves.
+func selectLogin(inv *cli.Invocation, hub string) (loginFlow, error) {
+	if boolFlag(inv, "with-token") {
+		// The token already holds its grant and its label, and no ceremony
+		// runs to ask for either.
+		for _, name := range []string{"device-code", "device-name", "scope"} {
+			if inv.Changed(name) {
+				return nil, cli.Usagef("--with-token cannot take --%s, because the token already holds its grant", name)
+			}
+		}
+		token, err := readLoginToken(inv.Stdin)
+		if err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context, ep *hubtransport.Endpoint) (*loginResult, error) {
+			return runTokenLogin(ctx, ep, hub, token)
+		}, nil
+	}
+
+	deviceName := strings.TrimSpace(stringFlag(inv, "device-name"))
+	if deviceName == "" {
+		deviceName = control.DefaultDeviceName()
+	}
+	scope, err := requestedScope(stringFlag(inv, "scope"))
+	if err != nil {
+		return nil, err
+	}
+	if boolFlag(inv, "device-code") {
+		return func(ctx context.Context, ep *hubtransport.Endpoint) (*loginResult, error) {
+			return runDeviceCodeLogin(ctx, inv.Printer, ep, hub, deviceName, scope)
+		}, nil
+	}
+	if locallisten.IsLocal(hub) {
+		// The local-redirect flow needs a browser to reach BOTH the hub (to
+		// load the consent page) and this CLI (the loopback callback). A
+		// socket hub URL gives the browser no hub origin to visit — solo
+		// deployments need no login at all, and a socket-reached multi-user
+		// hub has an http(s) origin derived from its settings. State the
+		// working alternative instead of failing mysteriously.
+		return nil, cli.Usagef("a unix: or npipe: hub URL gives the browser no hub origin to visit").
+			WithHint("pass --device-code to sign in through the hub's public origin")
+	}
+	return func(ctx context.Context, ep *hubtransport.Endpoint) (*loginResult, error) {
+		return runLocalRedirectLogin(ctx, inv.Printer, ep, hub, deviceName, scope)
+	}, nil
 }
 
 func joinWarnings(a, b string) string {
@@ -274,6 +308,9 @@ type loginResult struct {
 	// Warning lists the permissions that the login asked for and the hub
 	// did not grant.
 	Warning string `json:"warning,omitempty"`
+	// tokenID identifies the saved credential, so that runAuthLogin does not
+	// revoke it as the previous one. The output does not carry it.
+	tokenID string
 }
 
 // persistTokenResponse writes the freshly minted credential and returns the
@@ -308,11 +345,109 @@ func persistTokenResponse(hubURL string, body io.Reader, clientID, requestedScop
 		return nil, err
 	}
 
-	result := &loginResult{HubURL: hubURL, Username: out.Username, UserID: out.UserID, Scope: out.Scope}
+	result := &loginResult{HubURL: hubURL, Username: out.Username, UserID: out.UserID, Scope: out.Scope, tokenID: out.TokenID}
 	if missing := control.MissingScopes(requestedScope, out.Scope); len(missing) > 0 {
 		// Say so HERE rather than letting the first call that needs one fail
 		// with a permission error that specifies nothing the user did.
 		result.Warning = "these permissions were requested but not granted: " + strings.Join(missing, ", ")
 	}
 	return result, nil
+}
+
+// maxLoginTokenBytes limits what --with-token reads. A LeapMux bearer is far
+// shorter, so a larger input is the wrong file, and the limit keeps the CLI
+// from reading all of it.
+const maxLoginTokenBytes = 4096
+
+// readLoginToken reads the token of --with-token from stdin, which must hold
+// one token and nothing else. It refuses a terminal, so that the token never
+// echoes on the screen and the command never waits for input that nobody
+// pipes in.
+func readLoginToken(stdin io.Reader) (string, error) {
+	const pipeHint = "pipe the token into the command, such as: leapmux auth login --hub <url> --with-token < token.txt"
+	if isTerminalIO(stdin) {
+		return "", cli.Usagef("--with-token reads the token from standard input, which is a terminal").WithHint(pipeHint)
+	}
+	data, err := io.ReadAll(io.LimitReader(stdin, maxLoginTokenBytes+1))
+	if err != nil {
+		return "", cli.Wrap(cli.CodeInternal, err, "read the token from standard input")
+	}
+	token := strings.TrimSpace(string(data))
+	switch {
+	case token == "":
+		return "", cli.Usagef("--with-token read no token from standard input").WithHint(pipeHint)
+	case len(data) > maxLoginTokenBytes, strings.ContainsFunc(token, unicode.IsSpace):
+		return "", cli.Usagef("standard input must hold one token and nothing else")
+	}
+	return token, nil
+}
+
+// credentialDescription is the answer of the hub's GET /oauth/credential.
+type credentialDescription struct {
+	TokenID  string `json:"token_id"`
+	ClientID string `json:"client_id"`
+	UserID   string `json:"user_id"`
+	// Username is empty when the token does not grant account:read.
+	Username  string `json:"username"`
+	Scope     string `json:"scope"`
+	ExpiresIn *int   `json:"expires_in"`
+}
+
+// runTokenLogin saves token, an API token that --with-token read, as the
+// credential of hubURL. The hub describes the token first, so the file
+// records the account, the grant and the expiry that the hub states, and the
+// CLI never saves a token that the hub refuses. The file holds no refresh
+// secret, so the CLI uses the token until it expires.
+func runTokenLogin(ctx context.Context, ep *hubtransport.Endpoint, hubURL, token string) (*loginResult, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, locallisten.JoinPath(ep.BaseURL(), "/oauth/credential"), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := ep.UnaryClient(hubtransport.DefaultUnaryTimeout).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized:
+		return nil, cli.Newf(cli.CodeNotLoggedIn, "the hub refused the token: %s", loopbackauth.ReadOAuthError(resp).Message()).
+			WithHint("check that the token is complete, and that it has not expired and was not revoked")
+	case http.StatusBadRequest:
+		return nil, cli.Newf(cli.CodeInvalidArgument, "the hub cannot describe the token: %s", loopbackauth.ReadOAuthError(resp).Message()).
+			WithHint("pass an API token, such as one that an administrator issued")
+	default:
+		return nil, cli.Newf(cli.CodeInternal, "the hub did not describe the token: %s", resp.Status)
+	}
+	var described credentialDescription
+	if err := json.NewDecoder(resp.Body).Decode(&described); err != nil {
+		return nil, cli.Wrap(cli.CodeInternal, err, "read the description of the token")
+	}
+	if described.TokenID == "" || described.UserID == "" {
+		return nil, cli.Newf(cli.CodeInternal, "the hub described the token without its ID or its account")
+	}
+
+	creds := control.CredentialFile{
+		HubURL:      hubURL,
+		AccessToken: token,
+		ClientID:    described.ClientID,
+		UserID:      described.UserID,
+		Username:    described.Username,
+		TokenID:     described.TokenID,
+		Scope:       described.Scope,
+	}
+	if described.ExpiresIn != nil {
+		creds.ExpiresAt = time.Now().Add(time.Duration(*described.ExpiresIn) * time.Second)
+	}
+	if err := control.SaveCredentials(hubURL, creds); err != nil {
+		return nil, err
+	}
+	return &loginResult{
+		HubURL:   hubURL,
+		Username: described.Username,
+		UserID:   described.UserID,
+		Scope:    described.Scope,
+		tokenID:  described.TokenID,
+	}, nil
 }

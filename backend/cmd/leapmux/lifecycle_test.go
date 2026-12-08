@@ -19,6 +19,7 @@ import (
 
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -145,6 +146,9 @@ func TestForegroundAllowsAnEmptyFlagTerminator(t *testing.T) {
 // it selects the managed launch before it reads any configuration file: a
 // malformed default file fails a plain run and never a managed one.
 func TestManagedRunSelectionPrecedesConfigurationIO(t *testing.T) {
+	// The default config file lies in HOME only without the XDG base
+	// directories of the machine.
+	testutil.ClearXDGBaseDirectories(t)
 	for _, mode := range []string{"hub", "worker", "solo", "dev"} {
 		t.Run(mode, func(t *testing.T) {
 			home := t.TempDir()

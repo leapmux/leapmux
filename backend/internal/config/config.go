@@ -121,38 +121,33 @@ func (f *FlagProvider) Read() (map[string]interface{}, error) {
 }
 
 // SelectDataDirectory decodes only the merged instance selector.
-func SelectDataDirectory(k *koanf.Koanf, configPath, defaultConfigDir string) (string, error) {
+func SelectDataDirectory(k *koanf.Koanf, configPath, defaultDataDir string) (string, error) {
 	var selection struct {
 		DataDir string `koanf:"data_dir"`
 	}
 	if err := Unmarshal(k, &selection); err != nil {
 		return "", fmt.Errorf("unmarshal config: %w", err)
 	}
-	return ResolveDataDir(selection.DataDir, configPath, defaultConfigDir), nil
+	return ResolveDataDir(selection.DataDir, configPath, defaultDataDir), nil
 }
 
-// ResolveDataDir resolves a relative data_dir against the config file's directory.
-// If the config file was not loaded (doesn't exist), resolves against defaultConfigDir.
-func ResolveDataDir(dataDir, configFilePath, defaultConfigDir string) string {
+// ResolveDataDir resolves data_dir. An empty value selects defaultDataDir, as
+// an absent value does: a blank YAML value or an environment variable that a
+// template leaves empty must not move the data. A relative value resolves
+// against the directory of the config file, whether that file exists or not,
+// so that creating the file can never move the data directory. With an empty
+// config path, the directory is the working directory.
+func ResolveDataDir(dataDir, configFilePath, defaultDataDir string) string {
+	if dataDir == "" {
+		dataDir = defaultDataDir
+	}
 	dataDir = ExpandHome(dataDir)
-
 	if filepath.IsAbs(dataDir) {
 		return dataDir
 	}
-
-	// Determine the base directory for resolution.
-	var baseDir string
-	if configFilePath != "" {
-		if info, err := os.Stat(configFilePath); err == nil && !info.IsDir() {
-			baseDir = filepath.Dir(configFilePath)
-		} else {
-			baseDir = ExpandHome(defaultConfigDir)
-		}
-	} else {
-		baseDir = ExpandHome(defaultConfigDir)
-	}
-
-	return filepath.Join(baseDir, dataDir)
+	// Load reads the config file through the expanded path, so the directory
+	// of the file must come from that path too.
+	return filepath.Join(filepath.Dir(ExpandHome(configFilePath)), dataDir)
 }
 
 // ExpandHome expands a leading ~ in a path to the PROCESS's home directory.

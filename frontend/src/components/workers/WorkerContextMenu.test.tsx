@@ -107,7 +107,7 @@ describe('WorkerContextMenu', () => {
   it('places Developer tools directly below Mention in chat and above SSH and tunnel items', async () => {
     const { isTunnelAvailable } = await import('~/api/platformBridge')
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
-    const onDeveloperTools = vi.fn()
+    const onDevtools = vi.fn()
     render(() => (
       <ContextSelectionComposer.Provider value={() => ({
         title: 'Recent agent',
@@ -132,7 +132,7 @@ describe('WorkerContextMenu', () => {
             hasTunnels: false,
             onAddTunnel: vi.fn(),
             onDeleteAllTunnels: vi.fn(),
-            onDeveloperTools,
+            onDevtools,
             onDeregister: vi.fn(),
           }}
           workerMention="Worker build-box"
@@ -151,11 +151,11 @@ describe('WorkerContextMenu', () => {
     expect(devToolsIdx).toBe(mentionIdx + 1)
     expect(tunnelIdx).toBeGreaterThan(devToolsIdx)
 
-    screen.getByTestId('worker-menu-developer-tools').click()
-    expect(onDeveloperTools).toHaveBeenCalledOnce()
+    screen.getByTestId('worker-menu-devtools').click()
+    expect(onDevtools).toHaveBeenCalledOnce()
   })
 
-  it('separates Add tunnel from Worker info when onDeveloperTools is omitted and separates Developer tools when no composer is mounted', async () => {
+  it('separates Add tunnel from Worker info when onDevtools is omitted and separates Developer tools when no composer is mounted', async () => {
     const { isTunnelAvailable } = await import('~/api/platformBridge')
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
 
@@ -168,7 +168,7 @@ describe('WorkerContextMenu', () => {
     expect(tunnelIdx).toBeGreaterThan(0)
     expect(itemsWithoutDevTools[tunnelIdx - 1]).toBe('divider')
 
-    // Render without ContextSelectionComposer while passing both workerMention and onDeveloperTools.
+    // Render without ContextSelectionComposer while passing both workerMention and onDevtools.
     document.body.innerHTML = ''
     render(() => (
       <WorkerContextMenu
@@ -188,7 +188,7 @@ describe('WorkerContextMenu', () => {
           hasTunnels: false,
           onAddTunnel: vi.fn(),
           onDeleteAllTunnels: vi.fn(),
-          onDeveloperTools: vi.fn(),
+          onDevtools: vi.fn(),
           onDeregister: vi.fn(),
         }}
         workerMention="Worker build-box"
@@ -557,7 +557,7 @@ describe('WorkerContextMenu', () => {
 
   describe('developer tools action', () => {
     it('renders Developer tools… for a registered Worker and omits it for an unlinked SSH host', () => {
-      const onDeveloperTools = vi.fn()
+      const onDevtools = vi.fn()
       const { unmount } = render(() => (
         <WorkerContextMenu
           worker={{
@@ -567,16 +567,16 @@ describe('WorkerContextMenu', () => {
             hasTunnels: false,
             onAddTunnel: vi.fn(),
             onDeleteAllTunnels: vi.fn(),
-            onDeveloperTools,
+            onDevtools,
             onDeregister: vi.fn(),
           }}
         />
       ))
       screen.getByRole('button').click()
-      const item = screen.getByTestId('worker-menu-developer-tools')
+      const item = screen.getByTestId('worker-menu-devtools')
       expect(item).toHaveTextContent('Developer tools…')
       item.click()
-      expect(onDeveloperTools).toHaveBeenCalledOnce()
+      expect(onDevtools).toHaveBeenCalledOnce()
       unmount()
 
       render(() => (
@@ -598,7 +598,7 @@ describe('WorkerContextMenu', () => {
         />
       ))
       screen.getByRole('button').click()
-      expect(screen.queryByTestId('worker-menu-developer-tools')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('worker-menu-devtools')).not.toBeInTheDocument()
     })
   })
 })

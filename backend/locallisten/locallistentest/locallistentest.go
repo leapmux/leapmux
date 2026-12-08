@@ -11,29 +11,20 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
-// shortTempDir mints a fresh temp dir with the minimal prefix "lm" and
-// registers cleanup. The short prefix matters because downstream Unix
-// socket paths built under this dir (e.g. <dir>/.../hub.sock) must stay
-// within the 104-byte AF_UNIX sun_path limit on macOS; t.TempDir() embeds
-// the full test name and routinely exceeds that limit.
-func shortTempDir(t testing.TB) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "lm")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
-}
-
-// SandboxHome redirects home-directory lookups to a fresh temp directory for
-// the duration of the test. Sets both HOME and USERPROFILE so os.UserHomeDir
-// returns the sandbox on every platform. Returns the sandbox path.
+// SandboxHome redirects home-directory lookups to a fresh short temp directory
+// (see testutil.ShortTempDir) for the duration of the test, so that a socket
+// path under the home directory stays within the limit of the platform. Sets
+// both HOME and USERPROFILE so os.UserHomeDir returns the sandbox on every
+// platform, and clears the XDG base directories, so that the default paths of
+// LeapMux lie in the sandbox too. Returns the sandbox path.
 func SandboxHome(t *testing.T) string {
 	t.Helper()
-	home := filepath.Clean(shortTempDir(t))
+	home := filepath.Clean(testutil.ShortTempDir(t, "lm"))
+	testutil.ClearXDGBaseDirectories(t)
 	t.Setenv("HOME", home)
 	if runtime.GOOS == "windows" {
 		t.Setenv("USERPROFILE", home)
@@ -56,5 +47,5 @@ func UniqueListenURL(t testing.TB, prefix string) string {
 	if runtime.GOOS == "windows" {
 		return fmt.Sprintf("npipe:%s-%d-%d-%d", prefix, os.Getpid(), time.Now().UnixNano(), n)
 	}
-	return "unix:" + filepath.Join(shortTempDir(t), "s.sock")
+	return "unix:" + filepath.Join(testutil.ShortTempDir(t, "lm"), "s.sock")
 }

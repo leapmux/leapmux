@@ -453,8 +453,8 @@ export const browserSettings: BrowserSettingDecl[] = [
     resetBrowser: prefs => prefs.setEnterKeyMode(null),
   },
   {
-    id: 'developerTools.setup',
-    category: 'developer-tools',
+    id: 'devtools.setup',
+    category: 'devtools',
     label: 'Developer tools',
     help: 'Turn on Terminal and Coding agents on each machine.',
     keywords: [
@@ -473,7 +473,7 @@ export const browserSettings: BrowserSettingDecl[] = [
       'Coding agents',
     ],
     scope: 'destination',
-    control: { kind: 'custom', id: 'developerTools' },
+    control: { kind: 'custom', id: 'devtools' },
     sentinel: 'nullable',
     bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
   },

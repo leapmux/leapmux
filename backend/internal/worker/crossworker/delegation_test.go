@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -430,15 +429,13 @@ func TestDelegationStore_ReleaseRejectsEmptyArgs(t *testing.T) {
 	assert.Empty(t, store.cached, "no refused call may leave a cached bearer")
 }
 
-// shortDelegationSocket builds a unix-socket path under os.TempDir()
-// short enough to fit the platform's sun_path limit (~104 chars on
-// macOS). t.TempDir() routinely produces directories that exceed it.
+// shortDelegationSocket builds a unix-socket path in a short directory
+// (see testutil.ShortTempDir), so that it fits the platform's sun_path
+// limit (~104 chars on macOS). t.TempDir() routinely produces directories
+// that exceed it.
 func shortDelegationSocket(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(os.TempDir(), "leapmux-deleg-")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return filepath.Join(dir, "hub.sock")
+	return filepath.Join(testutil.ShortTempDir(t, "leapmux-deleg-"), "hub.sock")
 }
 
 // TestDelegationStore_MintAndRevokeOverUnixSocket exercises the solo /

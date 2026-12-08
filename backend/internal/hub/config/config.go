@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,15 +23,17 @@ import (
 	"github.com/leapmux/leapmux/internal/util/memlimit"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/drain"
 )
 
 const (
-	defaultListen     = ":4327"
-	defaultConfigDir  = "~/.config/leapmux/hub"
-	defaultConfigFile = "~/.config/leapmux/hub/hub.yaml"
-	defaultLogLevel   = "info"
+	defaultListen   = ":4327"
+	defaultLogLevel = "info"
+	// hubMode names the Hub's configuration file and data directory in the
+	// roots of the account (see accountpaths).
+	hubMode = "hub"
 )
 
 // Queue memory sizing constants.
@@ -671,8 +674,8 @@ const EnvironmentPrefix = "LEAPMUX_HUB_"
 // LoadOptions parameterizes differences between hub and solo/dev mode config loading.
 type LoadOptions struct {
 	DefaultListen     string         // default TCP listen address (hub: ":4327", solo: "127.0.0.1:4327")
-	DefaultConfigDir  string         // for data_dir resolution (e.g. "~/.config/leapmux/solo")
-	DefaultConfigFile string         // default config file path
+	DefaultConfigFile string         // default config file path (default: the Hub's, in the configuration root of the account)
+	DefaultDataDir    string         // default data_dir (default: the Hub's, in the data root of the account)
 	CLIFlags          []string       // if non-nil, only register these flags (solo exposes a subset)
 	ExtraFlags        []ExtraFlagDef // additional flags not in the hub's allFlags list
 	SoloMode          bool           // set on resulting Config
@@ -705,9 +708,11 @@ func LoadWithOptions(args []string, opts LoadOptions) (*Config, error) {
 // adds them to the command's flag set, and Load reads that set after the
 // parse, so the help, the parse and the load read one declaration.
 type Flags struct {
-	opts      LoadOptions
-	listen    string
-	configDir string
+	opts   LoadOptions
+	listen string
+	// defaultDataDir is the data directory that an absent or empty data_dir
+	// selects.
+	defaultDataDir string
 	// registered lists the flags that Register adds, in help order.
 	registered []flagDef
 	fieldMap   map[string]string
@@ -721,13 +726,15 @@ func NewFlags(opts LoadOptions) *Flags {
 	if listen == "" {
 		listen = defaultListen
 	}
-	configDir := opts.DefaultConfigDir
-	if configDir == "" {
-		configDir = defaultConfigDir
-	}
+	// The defaults follow XDG_CONFIG_HOME and XDG_DATA_HOME in the environment
+	// that the configuration reads.
 	configFile := opts.DefaultConfigFile
 	if configFile == "" {
-		configFile = defaultConfigFile
+		configFile = accountpaths.ConfigFile(opts.Environment.Getenv, hubMode)
+	}
+	dataDir := opts.DefaultDataDir
+	if dataDir == "" {
+		dataDir = accountpaths.DataDir(opts.Environment.Getenv, hubMode)
 	}
 
 	// prefixFlags creates flagDefs by prepending a CLI and koanf prefix to
@@ -769,7 +776,7 @@ func NewFlags(opts LoadOptions) *Flags {
 
 	allFlags := []flagDef{
 		strSliceFlag("listen", "listen", "Server options", "listen address, a TCP address (':4327', '127.0.0.1:4327') or a local IPC URL ('unix:<path>', 'npipe:<name>'). The list is the bind set, and at least one local IPC address is always bound: the platform's local IPC URL is added when the list specifies none, so that leapmux keeps the access that socket carries. LEAPMUX_HUB_LISTEN takes the same addresses comma-delimited", nil),
-		strFlag("data-dir", "data_dir", "Server options", "data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", "."),
+		strFlag("data-dir", "data_dir", "Server options", "data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", dataDir),
 		strFlag("dev-frontend", "dev_frontend", "Server options", "frontend dev server URL for local development reverse proxy", ""),
 		strFlag("log-level", "log_level", "Server options", "log level (debug, info, warn, error)", defaultLogLevel),
 		// Storage configuration
@@ -800,7 +807,7 @@ func NewFlags(opts LoadOptions) *Flags {
 	// Build fieldMap/defaults from the canonical list. The config file flag
 	// comes first, so the help lists it first.
 	f := &Flags{
-		opts: opts, listen: listen, configDir: configDir,
+		opts: opts, listen: listen, defaultDataDir: dataDir,
 		registered: []flagDef{strFlag("config", "", "Common options", "path to config file", configFile)},
 		fieldMap:   make(map[string]string, len(allFlags)),
 		defaults:   make(map[string]interface{}, len(allFlags)),
@@ -877,7 +884,7 @@ func (f *Flags) Load(fs *pflag.FlagSet) (*Config, error) {
 	}
 
 	// Resolve relative data_dir against config file directory.
-	cfg.DataDir = internalconfig.ResolveDataDir(cfg.DataDir, configPath, f.configDir)
+	cfg.DataDir = internalconfig.ResolveDataDir(cfg.DataDir, configPath, f.defaultDataDir)
 	cfg.defaultTCP = f.listen
 	cfg.SoloMode = opts.SoloMode
 
@@ -902,7 +909,7 @@ func (f *Flags) SelectDataDirectory(fs *pflag.FlagSet) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return internalconfig.SelectDataDirectory(k, configPath, f.configDir)
+	return internalconfig.SelectDataDirectory(k, configPath, f.defaultDataDir)
 }
 
 // SelectExtraString resolves one extra launch option without decoding the
@@ -1043,13 +1050,15 @@ func (c *Config) Validate() error {
 
 // DefaultHubDataDir returns the default hub data directory with ~ expanded.
 func DefaultHubDataDir() string {
-	return internalconfig.ExpandHome(defaultConfigDir)
+	return internalconfig.ExpandHome(DefaultHubDataDirHelp())
 }
 
-// DefaultHubDataDirHelp is the default data directory of the Hub as a help
-// text prints it: with "~", so the text never holds the home directory of the
-// machine that prints it.
-const DefaultHubDataDirHelp = defaultConfigDir
+// DefaultHubDataDirHelp returns the default data directory of the Hub as a help
+// text prints it: with "~" unless XDG_DATA_HOME moves it, so the text never
+// holds the home directory of the machine that prints it.
+func DefaultHubDataDirHelp() string {
+	return accountpaths.DataDir(os.Getenv, hubMode)
+}
 
 // SQLiteDBPath returns the path to the SQLite database file.
 // Uses Storage.SQLite.Path if set, otherwise defaults to {DataDir}/hub.db.

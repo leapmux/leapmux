@@ -22,7 +22,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
@@ -445,10 +446,10 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(hubEndpoint.CloseIdleConnections)
 
-	setupAccount := developertools.Account{ID: "local-account", Home: t.TempDir(), InstallationID: "installation"}
+	setupAccount := devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "local-account", Home: t.TempDir(), InstallationID: "installation"})
 	cfg := Config{
 		EphemeralSetup:             true,
-		SetupAccount:               func(context.Context) (developertools.Account, error) { return setupAccount, nil },
+		SetupAccount:               func(context.Context) (devtools.Account, error) { return setupAccount, nil },
 		SetupCommandSource:         "/opt/leapmux/bin/leapmux",
 		Channels:                   channel.NewManager("worker-test", nil, 0, nil, nil, 0, 0),
 		Send:                       func(*leapmuxv1.ConnectRequest) error { return nil },

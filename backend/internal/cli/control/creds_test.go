@@ -2,7 +2,6 @@ package control
 
 import (
 	"context"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/cli/control/controltest"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // TestDeleteCredentials_SweepsWhatAnInterruptedWriteLeft is what makes
@@ -194,23 +196,10 @@ func TestIsLocalIPCLive_InvalidAddrAndCanceledContext(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return
 	}
-	dir, err := os.MkdirTemp("", "lmxlive-*")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := testutil.ShortTempDir(t, "lmxlive-")
 
 	sockPath := filepath.Join(dir, "hub.sock")
-	ln, err := net.Listen("unix", sockPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		for {
-			c, acceptErr := ln.Accept()
-			if acceptErr != nil {
-				return
-			}
-			_ = c.Close()
-		}
-	}()
+	controltest.ListenLocalHubSocket(t, dir)
 
 	assert.True(t, isLocalIPCLive(t.Context(), "unix:"+sockPath))
 
@@ -262,30 +251,11 @@ func TestResolveDefaultHub_ReturnsSourceProvenance(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Unix socket discovery applies only to non-Windows hosts")
 		}
-		root, err := os.MkdirTemp("", "lmxsrc-*")
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = os.RemoveAll(root) })
-
-		cfgDir := filepath.Join(root, "control")
+		root := controltest.IsolateLocalDataRoot(t)
 		soloDir := filepath.Join(root, "solo", "hub")
-		require.NoError(t, os.MkdirAll(cfgDir, 0o700))
-		require.NoError(t, os.MkdirAll(soloDir, 0o700))
-		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
-		t.Setenv("LEAPMUX_HUB", "")
 
 		sockPath := filepath.Join(soloDir, "hub.sock")
-		ln, err := net.Listen("unix", sockPath)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = ln.Close() })
-		go func() {
-			for {
-				c, acceptErr := ln.Accept()
-				if acceptErr != nil {
-					return
-				}
-				_ = c.Close()
-			}
-		}()
+		controltest.ListenLocalHubSocket(t, soloDir)
 
 		hub, source, err := DefaultHubWithSource()
 		require.NoError(t, err)
@@ -401,4 +371,37 @@ func TestCredentialFile_ExpiryState(t *testing.T) {
 		assert.Equal(t, -time.Hour, st.RefreshRemaining)
 		assert.False(t, st.CanRefresh)
 	})
+}
+
+// ConfigDir takes LEAPMUX_CONTROL_CONFIG_DIR first, then an absolute
+// XDG_CONFIG_HOME, and ignores a relative or empty one, as the XDG Base
+// Directory specification requires.
+func TestConfigDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	defaultDir := filepath.Join(home, ".config", "leapmux", "control")
+	if runtime.GOOS == "windows" {
+		appData, err := os.UserConfigDir()
+		require.NoError(t, err)
+		defaultDir = filepath.Join(appData, "leapmux", "control")
+	}
+	xdg := t.TempDir()
+	for _, tc := range []struct {
+		name, isolated, xdg, want string
+	}{
+		{name: "the default", want: defaultDir},
+		{name: "an empty XDG_CONFIG_HOME", xdg: "", want: defaultDir},
+		{name: "a relative XDG_CONFIG_HOME", xdg: "relative", want: defaultDir},
+		{name: "an absolute XDG_CONFIG_HOME", xdg: xdg, want: filepath.Join(xdg, "leapmux", "control")},
+		{name: "LEAPMUX_CONTROL_CONFIG_DIR before XDG_CONFIG_HOME", isolated: filepath.Join(home, "isolated"), xdg: xdg, want: filepath.Join(home, "isolated")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", tc.isolated)
+			t.Setenv("XDG_CONFIG_HOME", tc.xdg)
+			dir, err := ConfigDir()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, dir)
+		})
+	}
 }

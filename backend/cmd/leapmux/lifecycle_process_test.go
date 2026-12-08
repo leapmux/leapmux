@@ -423,7 +423,7 @@ func TestForegroundVersionDoesNotStartRuntime(t *testing.T) {
 			assert.Equal(t, cli.ExitUsage, result.exitCode, result.stderr)
 			assert.Contains(t, result.stderr, "unknown flag: --version")
 			assert.NotContains(t, result.stderr, "panic:")
-			assert.NoDirExists(t, filepath.Join(home, ".config", "leapmux", mode, ".lifecycle"))
+			assert.NoDirExists(t, filepath.Join(home, ".local", "share", "leapmux", mode, ".lifecycle"))
 		})
 	}
 }

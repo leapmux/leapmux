@@ -30,7 +30,7 @@ export interface WorkerContextMenuWorker {
   hasTunnels: boolean
   onAddTunnel: () => void
   onDeleteAllTunnels: () => void
-  onDeveloperTools?: () => void
+  onDevtools?: () => void
   onDeregister: () => void
 }
 
@@ -192,7 +192,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           />
         )}
       </Show>
-      <Show when={props.worker?.onDeveloperTools && props.worker}>
+      <Show when={props.worker?.onDevtools && props.worker}>
         {worker => (
           <>
             <Show when={!showsMention() && infoRows().length > 0}>
@@ -200,8 +200,8 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             </Show>
             <button
               role="menuitem"
-              data-testid="worker-menu-developer-tools"
-              onClick={() => worker().onDeveloperTools?.()}
+              data-testid="worker-menu-devtools"
+              onClick={() => worker().onDevtools?.()}
             >
               Developer tools…
             </button>
@@ -254,7 +254,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker}>
         {worker => (
           <>
-            <Show when={canManageSsh() || Boolean(props.worker?.onDeveloperTools) || showsMention() || infoRows().length > 0}>
+            <Show when={canManageSsh() || Boolean(props.worker?.onDevtools) || showsMention() || infoRows().length > 0}>
               <hr />
             </Show>
             <Show when={worker().online}>

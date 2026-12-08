@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/solo/solotest"
 	"github.com/leapmux/leapmux/util/procutil"
@@ -25,7 +26,7 @@ func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string)
 	t.Helper()
 	skillRoot := filepath.Join(home, ".agents", "skills")
 	stageNativeDirectory(t, skillRoot)
-	stageNativeDirectory(t, nativeDeveloperToolsState(t, home))
+	stageNativeDirectory(t, nativeDevtoolsState(t, home))
 	config, err := configPath()
 	require.NoError(t, err)
 	assertNativePath(t, filepath.Join(home, ".config", "leapmux", "desktop", "desktop.json"), config)
@@ -192,7 +193,7 @@ func TestPackagedSetupKeepsAnUnrecognizedReplacementDirectory(t *testing.T) {
 func TestPackagedSetupInstallsBundledSkills(t *testing.T) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	account := developertools.Account{
+	account := devtoolstest.WithDefaultDataRoot(devtools.Account{
 		ID:             "packaged-fixture",
 		Name:           "packaged-fixture",
 		Home:           home,
@@ -200,14 +201,14 @@ func TestPackagedSetupInstallsBundledSkills(t *testing.T) {
 		LocalData:      filepath.Join(home, "localdata"),
 		RoamingData:    filepath.Join(home, "roaming"),
 		Documents:      filepath.Join(home, "Documents"),
-	}
-	host := developertools.New(developertools.Config{
-		Account: func(context.Context) (developertools.Account, error) { return account, nil },
+	})
+	host := devtools.New(devtools.Config{
+		Account: func(context.Context) (devtools.Account, error) { return account, nil },
 		Getenv:  func(string) string { return "" },
 	})
 
 	on := true
-	resp, err := host.Set(t.Context(), &pb.SetDeveloperToolsRequest{Agents: &on})
+	resp, err := host.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &on})
 	require.NoError(t, err)
 	agents := resp.GetStatus().GetAgents()
 	require.NotNil(t, agents)

@@ -51,7 +51,8 @@ Run one container that holds the whole application, with persistent storage:
 ```sh
 docker run -d --name leapmux \
   -p 127.0.0.1:4327:4327 \
-  -v leapmux-data:/data \
+  -v leapmux-config:/home/leapmux/.config/leapmux \
+  -v leapmux-data:/home/leapmux/.local/share/leapmux \
   -e LEAPMUX_MODE=dev \
   ghcr.io/leapmux/leapmux:latest
 ```

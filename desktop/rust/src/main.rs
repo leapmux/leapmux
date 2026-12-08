@@ -1657,13 +1657,13 @@ macro_rules! setup_command {
 
 setup_command!(
     get_developer_tools,
-    leapmux::v1::GetDeveloperToolsRequest,
-    GetDeveloperTools
+    leapmux::v1::GetDevtoolsRequest,
+    GetDevtools
 );
 setup_command!(
     set_developer_tools,
-    leapmux::v1::SetDeveloperToolsRequest,
-    SetDeveloperTools
+    leapmux::v1::SetDevtoolsRequest,
+    SetDevtools
 );
 setup_command!(
     diff_developer_skills,
@@ -4787,7 +4787,7 @@ mod tests {
                 .unwrap();
             frame
         });
-        let request = leapmux::v1::SetDeveloperToolsRequest {
+        let request = leapmux::v1::SetDevtoolsRequest {
             terminal: Some(true),
             agents: None,
             resolve_note_ids: vec!["shell:zsh".into()],
@@ -4796,7 +4796,7 @@ mod tests {
         };
         let response = tauri::async_runtime::block_on(send_session_request(
             &sidecar,
-            proto::request::Method::SetDeveloperTools(request),
+            proto::request::Method::SetDevtools(request),
             binding,
             String::new(),
         ))
@@ -4811,7 +4811,7 @@ mod tests {
             request.expected_session_binding, "initiating-session",
             "setup request lost the initiating session"
         );
-        let Some(proto::request::Method::SetDeveloperTools(set_req)) = request.method else {
+        let Some(proto::request::Method::SetDevtools(set_req)) = request.method else {
             panic!("expected set_developer_tools");
         };
         assert_eq!(set_req.terminal, Some(true));

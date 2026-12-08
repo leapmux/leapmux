@@ -342,11 +342,26 @@ func TestListAgentSessions_RefusesAnUnacceptableWorkingDir(t *testing.T) {
 	assert.Empty(t, w.responses)
 }
 
+// isolateOpenCodeStore makes the reader of OpenCode's sessions resolve the
+// store under the temporary home of the service, where these tests write it.
+// The reader follows XDG_DATA_HOME and OPENCODE_DB of the process, so on a
+// machine that sets them a test would write into the user's real store, and
+// the tests would share it.
+//
+// It calls t.Setenv, so a test that calls it cannot run in parallel.
+func isolateOpenCodeStore(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_DATA_HOME", "")
+	// An empty OPENCODE_DB turns the store off, so the variable must be unset.
+	t.Setenv("OPENCODE_DB", "")
+	require.NoError(t, os.Unsetenv("OPENCODE_DB"))
+}
+
 // TestListAgentSessions_SurvivesAProviderStoreFailure pins the degradation
 // rule: a provider store is another program's data, and a failure to read it
 // must not lose the records the worker itself holds.
 func TestListAgentSessions_SurvivesAProviderStoreFailure(t *testing.T) {
-	t.Parallel()
+	isolateOpenCodeStore(t)
 	svc, d, w := setupTestService(t)
 	dir := t.TempDir()
 	seedResumableAgent(t, svc, "a-1", "handle-1", "Mine", dir, leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, true)
@@ -366,7 +381,7 @@ func TestListAgentSessions_SurvivesAProviderStoreFailure(t *testing.T) {
 // TestListAgentSessions_MergesTheProviderStore drives the whole path with a
 // real store on disk, so the handler's two halves are proven to meet.
 func TestListAgentSessions_MergesTheProviderStore(t *testing.T) {
-	t.Parallel()
+	isolateOpenCodeStore(t)
 	svc, d, w := setupTestService(t)
 	dir := t.TempDir()
 
@@ -447,7 +462,7 @@ func TestListAgentSessions_ExcludesATabOpenInAnotherDirectory(t *testing.T) {
 }
 
 func TestListAgentSessions_ExcludesAPendingResumeClaim(t *testing.T) {
-	t.Parallel()
+	isolateOpenCodeStore(t)
 	svc, d, w := setupTestService(t)
 	dirA := t.TempDir()
 	dirB := t.TempDir()

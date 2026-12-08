@@ -69,9 +69,9 @@ const BINARY_PATH = resolve(ROOT, process.platform === 'win32'
   ? 'leapmux.exe'
   : 'leapmux')
 
-async function captureDeveloperToolsViews(recorded: Record<string, ClipRect>) {
-  const { startDeveloperToolsMedia } = await import('./siteDeveloperToolsServer')
-  const fixture = await startDeveloperToolsMedia()
+async function captureDevtoolsViews(recorded: Record<string, ClipRect>) {
+  const { startDevtoolsMedia } = await import('./siteDevtoolsServer')
+  const fixture = await startDevtoolsMedia()
   try {
     const browser = await chromium.launch()
     try {
@@ -81,8 +81,8 @@ async function captureDeveloperToolsViews(recorded: Record<string, ClipRect>) {
       })
       for (const theme of ['light', 'dark'] as const) {
         await page.goto(`${fixture.url}?theme=${theme}`)
-        await page.getByTestId('developer-tools-row-build-linux').waitFor()
-        await snap(page, 'preferences-developer-tools', theme, await requireBox(page.locator('main'), 'developer tools status'), recorded)
+        await page.getByTestId('devtools-row-build-linux').waitFor()
+        await snap(page, 'preferences-devtools', theme, await requireBox(page.locator('main'), 'developer tools status'), recorded)
       }
     }
     finally {
@@ -797,8 +797,8 @@ async function capturePreferences(page: Page, theme: 'light' | 'dark', recorded:
   await snap(page, 'preferences-apps', theme, prefsClip, recorded)
 
   // 14d. Developer tools (Agent Skills + Terminal fleet table).
-  await prefsDialog.getByTestId('preferences-nav-developer-tools').click()
-  await prefsDialog.getByTestId('developer-tools').waitFor({ state: 'visible', timeout: 10_000 })
+  await prefsDialog.getByTestId('preferences-nav-devtools').click()
+  await prefsDialog.getByTestId('devtools').waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(200)
   await snap(page, 'preferences-agent-skills', theme, prefsClip, recorded)
 
@@ -1968,8 +1968,8 @@ async function main(): Promise<void> {
   const recordedClips: Record<string, ClipRect> = {}
 
   try {
-    if (plan.groups.has('developer-tools')) {
-      await captureDeveloperToolsViews(recordedClips)
+    if (plan.groups.has('devtools')) {
+      await captureDevtoolsViews(recordedClips)
       if (plan.groups.size === 1 && !plan.clips.length)
         return
     }
@@ -2008,7 +2008,7 @@ async function main(): Promise<void> {
 
     if (plan.groups.has('preferences')) {
       await captureAccountPreferences(state.hubUrl, state.adminToken, recordedClips)
-      if (!plan.clips.length && [...plan.groups].every(group => group === 'preferences' || group === 'developer-tools'))
+      if (!plan.clips.length && [...plan.groups].every(group => group === 'preferences' || group === 'devtools'))
         return
     }
     if (plan.needsSshFixture) {

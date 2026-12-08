@@ -323,6 +323,8 @@ var handMountedRoutes = map[string]struct {
 		"RFC 7591, anonymous by definition and behind the open_app_registration setting"},
 	"/oauth/step-up": {routeNoLeapMuxBearer, 0,
 		"the app presents its own credential to start the browser ceremony; the ceremony is what proves the factor"},
+	"/oauth/credential": {routeNoLeapMuxBearer, 0,
+		"the app presents its own credential and learns what that credential is; the username needs account:read"},
 	"/oauth/apps/": {routeNoLeapMuxBearer, 0,
 		"a verified app's icon, read by the consent page before any credential exists"},
 

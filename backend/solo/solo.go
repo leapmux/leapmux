@@ -17,7 +17,7 @@ import (
 
 	"github.com/coder/quartz"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hub"
@@ -33,6 +33,7 @@ import (
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/worker"
 	"github.com/leapmux/leapmux/worker/busywork"
@@ -229,8 +230,6 @@ const nonLoopbackListenWarnMsg = "solo mode binds a non-loopback address, so thi
 type Config struct {
 	// Listen is the TCP listen address (default: "127.0.0.1:4327").
 	Listen string
-	// ConfigDir overrides the default config directory.
-	ConfigDir string
 	// ConfigFile overrides the default config file path.
 	ConfigFile string
 	// Args are the flags of the launch, for Prepare and Start. A command that
@@ -258,7 +257,7 @@ type Config struct {
 	SshAuthBroker sshworker.InteractiveAuthBroker
 	// SetupAccount optionally overrides OS account discovery for developer tools
 	// (used by tests to isolate startup refresh from the real host $HOME).
-	SetupAccount func(context.Context) (developertools.Account, error)
+	SetupAccount func(context.Context) (devtools.Account, error)
 }
 
 // Instance represents a running solo Hub+Worker pair.
@@ -781,14 +780,13 @@ func soloLoadOptions(cfg Config) (hubconfig.LoadOptions, string) {
 		}
 	}
 
-	configDir := cfg.ConfigDir
-	if configDir == "" {
-		configDir = "~/.config/leapmux/" + modeName
-	}
+	// The defaults follow XDG_CONFIG_HOME and XDG_DATA_HOME in the environment
+	// that the configuration reads.
 	configFile := cfg.ConfigFile
 	if configFile == "" {
-		configFile = configDir + "/" + modeName + ".yaml"
+		configFile = accountpaths.ConfigFile(cfg.Environment.Getenv, modeName)
 	}
+	dataDir := accountpaths.DataDir(cfg.Environment.Getenv, modeName)
 
 	cliFlags := cfg.CLIFlags
 	if cliFlags == nil {
@@ -802,8 +800,8 @@ func soloLoadOptions(cfg Config) (hubconfig.LoadOptions, string) {
 
 	return hubconfig.LoadOptions{
 		DefaultListen:     defaultListen,
-		DefaultConfigDir:  configDir,
 		DefaultConfigFile: configFile,
+		DefaultDataDir:    dataDir,
 		CLIFlags:          cliFlags,
 		ExtraFlags:        extraFlags,
 		SoloMode:          !cfg.DevMode,
@@ -1220,7 +1218,7 @@ type workerBringUp struct {
 	// controlCLI is Config.ControlCLI, which worker.Run receives unchanged.
 	controlCLI      string
 	sshAuthBroker   sshworker.InteractiveAuthBroker
-	setupAccount    func(context.Context) (developertools.Account, error)
+	setupAccount    func(context.Context) (devtools.Account, error)
 	runWorker       func(ctx context.Context, cfg worker.RunConfig) error
 	onExit          func(error)
 	onStarting      func(lifecycle.RegistrationStatus)

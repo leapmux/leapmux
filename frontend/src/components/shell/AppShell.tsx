@@ -38,7 +38,7 @@ import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { Dialog } from '~/components/common/Dialog'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
-import { DeveloperToolsInvitation } from '~/components/desktop/DeveloperToolsInvitation'
+import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
@@ -2317,7 +2317,7 @@ export const AppShell: Component = () => {
   )
 
   // Keep the invitation owned by the shell while its active workspace changes.
-  const invitation = isTauriApp() && <DeveloperToolsInvitation ready={shellChromeVisible() && centerReady() && isWorkspaceRoute()} />
+  const invitation = isTauriApp() && <DevtoolsInvitation ready={shellChromeVisible() && centerReady() && isWorkspaceRoute()} />
 
   const MobileShellLayer = () => (
     <MobileLayout

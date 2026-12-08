@@ -9,7 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/devtools"
+	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
@@ -135,11 +136,11 @@ func TestRunRefusesAMissingWorkerID(t *testing.T) {
 	assertNoWorkerDB(t, lease)
 }
 
-func testSetupAccount(t *testing.T) func(context.Context) (developertools.Account, error) {
+func testSetupAccount(t *testing.T) func(context.Context) (devtools.Account, error) {
 	t.Helper()
 	home := t.TempDir()
-	return func(context.Context) (developertools.Account, error) {
-		return developertools.Account{
+	return func(context.Context) (devtools.Account, error) {
+		return devtoolstest.WithDefaultDataRoot(devtools.Account{
 			ID:             "worker-test",
 			Name:           "worker-test",
 			Home:           home,
@@ -147,7 +148,7 @@ func testSetupAccount(t *testing.T) func(context.Context) (developertools.Accoun
 			LocalData:      home,
 			RoamingData:    home,
 			Documents:      home,
-		}, nil
+		}), nil
 	}
 }
 

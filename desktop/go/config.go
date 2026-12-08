@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
@@ -94,12 +95,14 @@ type DesktopBehavior struct {
 	StartMinimized StartMinimized
 }
 
+// configPath is the desktop configuration file, in the configuration root of
+// the account.
 func configPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".config", "leapmux", "desktop", "desktop.json"), nil
+	return filepath.Join(accountpaths.ConfigRootIn(os.Getenv, home), "desktop", "desktop.json"), nil
 }
 
 func sshKeyringIndexPath() string {

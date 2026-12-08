@@ -4,13 +4,14 @@
  * Tests use that binary for control and recover commands and parse its standard output as JSON.
  *
  * LEAPMUX_CONTROL_CONFIG_DIR selects a private credential directory instead of the default user directory.
- * mintCLITokenForAdmin requests a token through AdminUserService/IssueAPIToken and writes the credential file.
- * The resulting CLI requests use the same credential path as a user login, without repeating the OAuth login flow.
+ * mintCLITokenForAdmin requests a token through AdminUserService/IssueAPIToken and saves it through
+ * `leapmux auth login --with-token`. The resulting CLI requests use the same credential path as a user login,
+ * without repeating the OAuth login flow.
  */
 
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
@@ -75,7 +76,7 @@ const E2E_CLI_SCOPES = [
 ]
 
 /**
- * Issue an administrator API token through the hub and write it in a new private credential directory.
+ * Issue an administrator API token through the hub and save it in a new private credential directory.
  * Return the directory and token for later CLI requests. This avoids repeating the device-code or local-redirect login flow.
  * The recover command supports bootstrap only. Token issuance uses AdminUserService/IssueAPIToken.
  * The token belongs to the user of the adminToken session, and the credential file targets source.hubUrl.
@@ -88,8 +89,8 @@ export async function mintCLITokenForAdmin(
   const cookie = source.adminToken
   const scopes = options.scopes ?? E2E_CLI_SCOPES
   const user = await mintStep('read the administrator', () => getCurrentUser(hubURL, cookie))
-  if (!user.id || !user.username)
-    throw new Error('mintCLITokenForAdmin: the session user has no ID or username.')
+  if (!user.id)
+    throw new Error('mintCLITokenForAdmin: the session user has no ID.')
   const userID = user.id
   // IssueAPIToken and OAuth consent require a recent factor check. A session does not start elevated.
   // Elevate the issuing session before the request, as the OAuth consent flow does.
@@ -112,31 +113,11 @@ export async function mintCLITokenForAdmin(
     throw new Error('mintCLITokenForAdmin: no accessToken in IssueAPIToken response')
   }
 
-  // LEAPMUX_CONTROL_CONFIG_DIR selects the control CLI config root. Credential
-  // files live under `<configDir>/credentials/<hubHost>.json` (mirroring
-  // `control.CredentialsPath` in backend/internal/cli/control/creds.go).
+  // The CLI asks the hub whom the token belongs to, what it grants, and when it
+  // expires, and writes its own credential file. So `auth status` reports the
+  // grant that the hub states, and no copy of the file format lives here.
   const configDir = createTestDirectory('leapmux-cli-cfg-')
-  const credsDir = join(configDir, 'credentials')
-  mkdirSync(credsDir, { recursive: true })
-
-  // The CLI keys the credential file by HubHost(hubURL); replicate
-  // that here. For http(s) URLs the host is `<host>_<port>`; for
-  // unix:/npipe: sockets the helper flattens the URL.
-  const hubHost = hubHostForURL(hubURL)
-  const credPath = join(credsDir, `${hubHost}.json`)
-  const cred = {
-    hub_url: hubURL,
-    hub_id: 'e2e',
-    access_token: bearer,
-    refresh_token: '',
-    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-    user_id: userID,
-    username: user.username,
-    // This local scope list lets auth status describe the grant without a request.
-    // The hub remains authoritative. Keep the list equal to the issuance request.
-    scope: scopes.join(' '),
-  }
-  writeFileSync(credPath, JSON.stringify(cred, null, 2), { mode: 0o600 })
+  await mintStep('save the token through auth login --with-token', () => saveCLIToken(configDir, hubURL, bearer))
 
   // Elevate the new credential separately from the session that issued it.
   // Hub settings and some admin procedures check the acting credential, so the issuer elevation does not transfer.
@@ -150,6 +131,27 @@ export async function mintCLITokenForAdmin(
     bearer,
     userID,
   }
+}
+
+/**
+ * Save an API token as the CLI credential of hubURL in configDir through `leapmux auth login --with-token`, which
+ * reads the token from standard input.
+ */
+export async function saveCLIToken(configDir: string, hubURL: string, bearer: string): Promise<void> {
+  const proc = spawnCLILive(null, [
+    'auth',
+    'login',
+    '--hub',
+    hubURL,
+    '--with-token',
+  ], {
+    json: true,
+    env: { LEAPMUX_CONTROL_CONFIG_DIR: configDir },
+  })
+  proc.child.stdin?.end(`${bearer}\n`)
+  const done = await proc.finished
+  if (done.code !== 0)
+    throw new Error(`auth login --with-token exited with ${done.code ?? done.error}:\n${proc.diagnostic()}`)
 }
 
 /** Run one setup step of mintCLITokenForAdmin, and name the step in its failure. */

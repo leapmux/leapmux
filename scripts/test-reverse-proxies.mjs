@@ -34,6 +34,8 @@ const CURL_IMAGE = pinnedImage(CLIENT_IMAGE_KEY)
 const OPENSSL_IMAGE = pinnedImage('ALPINE_IMAGE')
 const HUB_URL = `https://${PUBLIC_HOST}`
 const ADMIN_USERNAME = 'proxy-admin'
+// The data root of the image's leapmux account, which the image declares as a volume.
+const DATA_ROOT = '/home/leapmux/.local/share/leapmux'
 const TRUSTED_PROXY_RANGES = '["127.0.0.1","::1"]'
 const READY_DEADLINE_MS = 60_000
 // Exceeds nginx's default 1 MiB body limit so a baseline HTTP/2 Worker stream fails without its override.
@@ -243,10 +245,23 @@ export class ProxyEnvironment {
     return { cookie: sessionCookie, userId }
   }
 
-  /** Run the LeapMux CLI in a new container on the test network, as a remote machine does. */
-  async leapmux(args, { volume } = {}) {
+  /**
+   * Run the LeapMux CLI in a new container on the test network, as a remote machine does. A run with a volume writes
+   * Worker files for the Worker container, so it runs as that container's default account. Any other run reads and
+   * writes the CLI directory, which belongs to the account that runs this test, so it runs as that account. A Linux
+   * host applies that ownership inside the container. Any input becomes the standard input of the command.
+   */
+  async leapmux(args, { volume, input } = {}) {
+    const user = !volume && typeof process.getuid === 'function'
+      ? ['--user', `${process.getuid()}:${process.getgid()}`]
+      : []
     return this.commands.runContainer([
       '--rm',
+      // docker run passes standard input to the command only with --interactive.
+      ...(input === undefined
+        ? []
+        : ['--interactive']),
+      ...user,
       '--network',
       this.network,
       '--volume',
@@ -254,7 +269,7 @@ export class ProxyEnvironment {
       '--volume',
       `${this.cliDirectory}:/cli`,
       ...(volume
-        ? ['--volume', `${volume}:/data`]
+        ? ['--volume', `${volume}:${DATA_ROOT}`]
         : []),
       '--env',
       'SSL_CERT_FILE=/trust/ca.pem',
@@ -264,7 +279,7 @@ export class ProxyEnvironment {
       '/usr/local/bin/leapmux',
       this.image,
       ...args,
-    ], { timeoutMs: 180_000 })
+    ], { timeoutMs: 180_000, input })
   }
 
   async start() {
@@ -278,15 +293,13 @@ export class ProxyEnvironment {
     await this.commands.dockerContainer([
       '--rm',
       '--volume',
-      `${hubVolume}:/data`,
+      `${hubVolume}:${DATA_ROOT}`,
       '--entrypoint',
       '/usr/local/bin/leapmux',
       this.image,
       'recover',
       'create-admin',
       ADMIN_USERNAME,
-      '--data-dir',
-      '/data/hub',
       '--password',
       this.password,
     ])
@@ -300,7 +313,7 @@ export class ProxyEnvironment {
       '--sysctl',
       'net.ipv4.ip_unprivileged_port_start=0',
       '--volume',
-      `${hubVolume}:/data`,
+      `${hubVolume}:${DATA_ROOT}`,
       '--env',
       'LEAPMUX_MODE=hub',
       '--env',
@@ -458,7 +471,9 @@ export class ProxyEnvironment {
     assert.deepEqual(effectiveRanges, JSON.parse(TRUSTED_PROXY_RANGES), 'The Hub did not apply trusted_proxy_ranges')
     const session = await this.signIn()
     const { body } = await this.rpc('AdminUserService/ListSessions', {}, session.cookie)
-    const sessionId = session.cookie.slice(session.cookie.indexOf('=') + 1)
+    // The cookie holds `<session id>_<secret>` (FormatSessionToken in backend/internal/hub/auth/cookie.go), and the
+    // Hub lists the session by its ID alone.
+    const sessionId = session.cookie.slice(session.cookie.indexOf('=') + 1).split('_')[0]
     const sessions = Array.isArray(body?.sessions)
       ? body.sessions
       : []
@@ -556,8 +571,6 @@ export class ProxyEnvironment {
       'daemon',
       'worker',
       'register',
-      '--data-dir',
-      '/data/worker',
       '--hub',
       HUB_URL,
       '--registration-key',
@@ -574,7 +587,7 @@ export class ProxyEnvironment {
       '--network',
       this.network,
       '--volume',
-      `${this.workerVolume}:/data`,
+      `${this.workerVolume}:${DATA_ROOT}`,
       '--volume',
       `${this.trustDirectory}:/trust:ro`,
       '--env',
@@ -591,8 +604,6 @@ export class ProxyEnvironment {
         'daemon',
         'worker',
         'status',
-        '--data-dir',
-        '/data/worker',
         '--json',
       ])
       // With --json, `leapmux daemon worker status` prints the report as {"data": ...}.
@@ -605,7 +616,7 @@ export class ProxyEnvironment {
     this.log(`PASS: the Worker connects through the proxy (${this.workerId})`)
   }
 
-  /** Write a CLI credential for an API token, as `leapmux auth login` would after its browser step. */
+  /** Save an API token as the CLI credential through `leapmux auth login --with-token`, which reads it from stdin. */
   async authorizeCli(cookie, userId) {
     const { body } = await this.rpc('AdminUserService/IssueAPIToken', {
       user: { id: userId },
@@ -613,16 +624,18 @@ export class ProxyEnvironment {
       ttlSeconds: String(API_TOKEN_TTL_SECONDS),
       scopes: ['worker:read', 'file:read'],
     }, cookie)
-    writeFileSync(join(this.cliDirectory, `https_${PUBLIC_HOST}.json`), JSON.stringify({
-      hub_url: HUB_URL,
-      hub_id: 'reverse-proxy-test',
-      access_token: body.accessToken,
-      refresh_token: '',
-      expires_at: new Date(Date.now() + API_TOKEN_TTL_SECONDS * 1000).toISOString(),
-      user_id: userId,
-      username: ADMIN_USERNAME,
-      scope: 'worker:read file:read',
-    }), { mode: 0o600 })
+    const result = await this.leapmux([
+      'auth',
+      'login',
+      '--hub',
+      HUB_URL,
+      '--with-token',
+      '--json',
+    ], {
+      input: `${body.accessToken}\n`,
+    })
+    assert.equal(result.status, 0, `auth login --with-token failed:\n${result.stdout}${result.stderr}`)
+    this.log('PASS: the CLI saves an API token through the proxy')
   }
 
   /**

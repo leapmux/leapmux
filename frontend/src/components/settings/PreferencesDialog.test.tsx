@@ -1543,7 +1543,7 @@ describe('PreferencesDialog developer tools navigation', () => {
       })
       const link = screen.getByRole('button', { name: /Developer tools.*Developer tools/i })
       fireEvent.click(link)
-      expect(select).toHaveBeenLastCalledWith('developer-tools')
+      expect(select).toHaveBeenLastCalledWith('devtools')
     }
   })
 })

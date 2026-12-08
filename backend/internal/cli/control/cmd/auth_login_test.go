@@ -56,3 +56,16 @@ func TestAuthLoginSetupHintSharesTheAccountInvitation(t *testing.T) {
 		})
 	}
 }
+
+// --with-token refuses a terminal on standard input, so that the token never
+// echoes on the screen and the command never waits for input that nobody
+// pipes in.
+func TestAuthLoginWithTokenRefusesATerminal(t *testing.T) {
+	isolateCLIEnv(t)
+	f := clitest.NewSetupTerminal(t)
+	code, text := f.Run(t, func() int {
+		return cli.Execute(f.Context, NewCommand(), []string{"auth", "login", "--with-token", "--hub", "https://hub.example.test"}, f.Terminal, f.Terminal, f.Terminal)
+	})
+	assert.Equal(t, cli.ExitUsage, code, text)
+	assert.Contains(t, text, "--with-token reads the token from standard input, which is a terminal")
+}

@@ -52,7 +52,7 @@ func newAuthCommand() *cobra.Command {
 			Use:              "login",
 			Mutates:          true,
 			QuietUnsupported: true,
-			Short:            "Sign this CLI in to a hub through a browser",
+			Short:            "Sign this CLI in to a hub through a browser, or save an API token",
 			Next: []string{
 				"leapmux whoami",
 				"leapmux tree",
@@ -61,6 +61,7 @@ func newAuthCommand() *cobra.Command {
 			Examples: []cli.Example{
 				{Command: "leapmux auth login --hub https://hub.example.com"},
 				{Comment: "Sign in from a machine without a browser.", Command: "leapmux auth login --hub https://hub.example.com --device-code"},
+				{Comment: "Save an API token that an administrator issued, such as in CI.", Command: "leapmux auth login --hub https://hub.example.com --with-token < token.txt"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				// The label is recorded on the grant and surfaces in the
@@ -75,6 +76,7 @@ func newAuthCommand() *cobra.Command {
 				fs.String("device-name", "", "a label for this credential; the account's list of connected apps shows it (default: <user>@<host> of this machine)")
 				fs.Bool("device-code", false, "sign in with a code that you enter on any device with a browser (for SSH and containers)")
 				fs.String("scope", "", `permissions to ask for, separated by spaces or commas, such as "file:read git:read" (omitting this flag excludes admin:* and worker:setup)`)
+				fs.Bool("with-token", false, "read an API token from standard input and save it, instead of signing in through a browser")
 			},
 			Run: runAuthLogin,
 		}),
